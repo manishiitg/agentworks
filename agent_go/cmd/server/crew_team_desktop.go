@@ -106,7 +106,7 @@ func fetchDesktopTeamStatusRemote(ctx context.Context, owner string, c desktopCo
 	defer cancel()
 
 	var t crewTeam
-	if err := crewTeamRemoteJSON(reqCtx, owner, c, http.MethodGet, "/api/crew-teams/"+url.PathEscape(project), nil, &t); err != nil {
+	if err := crewTeamRemoteJSON(withCrewTeamCaller(reqCtx, "desktop_status"), owner, c, http.MethodGet, "/api/crew-teams/"+url.PathEscape(project), nil, &t); err != nil {
 		var transportErr *crewRemoteTransportError
 		if errors.As(err, &transportErr) {
 			markDesktopProxyUnreachable(c.ID)
@@ -341,7 +341,7 @@ func (api *StreamingAPI) crewTeamLocalDirFor(ctx context.Context, owner, connect
 		return "", fmt.Errorf("Connect your company in the app first.")
 	}
 	var t crewTeam
-	if err = crewTeamRemoteJSON(ctx, owner, c, http.MethodGet, "/api/crew-teams/"+url.PathEscape(project), nil, &t); err != nil {
+	if err = crewTeamRemoteJSON(withCrewTeamCaller(ctx, "desktop_local_dir"), owner, c, http.MethodGet, "/api/crew-teams/"+url.PathEscape(project), nil, &t); err != nil {
 		return "", fmt.Errorf("Your company is offline; try again when connected.")
 	}
 	if !t.FolderAccess {

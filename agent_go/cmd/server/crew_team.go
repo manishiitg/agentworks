@@ -15,7 +15,9 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -458,11 +460,10 @@ func (t crewTeam) viewLedger(user string, writerLocked bool) crewTeam {
 	t.FolderAccess = t.edits(user)
 	t.OwnerName = shareOwnerLabel(t.OwnerID)
 	if t.edits(user) {
-		if summary, e := readCrewTeamLedgerSummary(t.ProjectID, t.Folder, writerLocked); e == nil {
-			d := &crewTeamServerData{Kind: "team_folder", Name: t.Folder.display(), TeamProjectID: t.ProjectID}
-			d.SizeBytes = summary.bytes
-			t.ServerData = d
-		}
+		// Polling Team cards never displays ServerData.SizeBytes (Team tab reads
+		// folder totals from /tab via crewTeamTabSyncFor), so avoid opening and
+		// scanning team.sqlite on every GET /api/crew-teams/{project} (#6917).
+		t.ServerData = &crewTeamServerData{Kind: "team_folder", Name: t.Folder.display(), TeamProjectID: t.ProjectID}
 	}
 	// Only an agent's person receives its editable settings snapshot.
 	visible := map[string]crewTeamRegisteredAgent{}
@@ -537,7 +538,7 @@ func liveCrewTeam(project string) (crewTeam, error) {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			var t crewTeam
-			e = crewTeamRemoteJSON(ctx, owner, c, http.MethodGet, "/api/crew-teams/"+url.PathEscape(b.PeerProjectID), nil, &t)
+			e = crewTeamRemoteJSON(withCrewTeamCaller(ctx, "live_team"), owner, c, http.MethodGet, "/api/crew-teams/"+url.PathEscape(b.PeerProjectID), nil, &t)
 			return t, e
 		}
 	}
@@ -589,6 +590,7 @@ func (api *StreamingAPI) handleCrewTeam(w http.ResponseWriter, r *http.Request) 
 	}
 	owner := ownerOfCrewProjectID(project)
 	if r.Method == http.MethodGet {
+		noteCrewTeamGetRequest(r)
 		t, e := readCrewTeam(project)
 		if os.IsNotExist(e) && crewProjectOwnedByCallerStrict(claims.UserID, crewProjectRootByID(project)) {
 			t = crewTeam{ProjectID: project, OwnerID: owner, People: []crewTeamPerson{}}
@@ -956,6 +958,9 @@ func crewTeamRemoteDo(ctx context.Context, localOwner string, c desktopConnectio
 		return nil, e
 	}
 	req.Header.Set("Content-Type", contentType)
+	if caller := crewTeamCallerFromContext(ctx); caller != "" {
+		req.Header.Set(crewTeamCallerHeader, caller)
+	}
 	setCrewMacPair(req.Header, localOwner, c, route)
 	resp, e := desktopServerDo(crewTeamHTTPClient(ctx), localOwner, c, req)
 	if e != nil {
@@ -1188,4 +1193,126 @@ func deleteCrewTeamRecord(w http.ResponseWriter, caller, project, owner string) 
 	log.Printf("[CREW_TEAM] project=%s actor=%s event=deleted reason=crew_deleted agents=%d people=%d", project, logUsernameForUserID(caller), len(t.Agents), len(t.People))
 	publishCrewPanelChanged(project)
 	externalJSON(w, map[string]any{"deleted": true})
+}
+
+const crewTeamCallerHeader = "X-Crew-Team-Caller"
+
+type crewTeamCallerKey struct{}
+type crewTeamPrefetchedKey struct{}
+
+func withCrewTeamCaller(ctx context.Context, caller string) context.Context {
+	if caller == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, crewTeamCallerKey{}, caller)
+}
+
+func crewTeamCallerFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	caller, _ := ctx.Value(crewTeamCallerKey{}).(string)
+	return caller
+}
+
+func withCrewTeamPrefetched(ctx context.Context, team crewTeam) context.Context {
+	return context.WithValue(ctx, crewTeamPrefetchedKey{}, team)
+}
+
+func crewTeamPrefetchedFromContext(ctx context.Context, project string) (crewTeam, bool) {
+	if ctx == nil || project == "" {
+		return crewTeam{}, false
+	}
+	team, ok := ctx.Value(crewTeamPrefetchedKey{}).(crewTeam)
+	if !ok || team.ProjectID != project {
+		return crewTeam{}, false
+	}
+	return team, true
+}
+
+func sanitizeCrewTeamCallerLabel(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	var b strings.Builder
+	for i := 0; i < len(raw) && b.Len() < 32; i++ {
+		c := raw[i]
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' {
+			b.WriteByte(c)
+		} else if c >= 'A' && c <= 'Z' {
+			b.WriteByte(c + ('a' - 'A'))
+		}
+	}
+	return b.String()
+}
+
+func classifyCrewTeamGetCaller(r *http.Request) string {
+	if r == nil {
+		return "unknown"
+	}
+	if label := sanitizeCrewTeamCallerLabel(r.Header.Get(crewTeamCallerHeader)); label != "" {
+		return label
+	}
+	if r.RemoteAddr == "" && r.Host == "team-server-copy.invalid" {
+		return "in_process"
+	}
+	ua := r.Header.Get("User-Agent")
+	switch {
+	case strings.HasPrefix(ua, "Go-http-client/"):
+		return "go_client_legacy"
+	case strings.Contains(ua, "Mozilla/"):
+		return "browser"
+	case ua == "":
+		return "internal"
+	default:
+		return "other"
+	}
+}
+
+const crewTeamGetLogWindow = time.Minute
+
+var crewTeamGetStats = struct {
+	mu      sync.Mutex
+	since   time.Time
+	total   int
+	callers map[string]int
+}{}
+
+// noteCrewTeamGetRequest aggregates GET /api/crew-teams/{project} counts by
+// caller and logs one summary line per minute when traffic occurs (#6917).
+func noteCrewTeamGetRequest(r *http.Request) {
+	caller := classifyCrewTeamGetCaller(r)
+	now := time.Now()
+	crewTeamGetStats.mu.Lock()
+	if crewTeamGetStats.since.IsZero() {
+		crewTeamGetStats.since = now
+	}
+	if crewTeamGetStats.callers == nil {
+		crewTeamGetStats.callers = map[string]int{}
+	}
+	crewTeamGetStats.total++
+	crewTeamGetStats.callers[caller]++
+	if now.Sub(crewTeamGetStats.since) < crewTeamGetLogWindow {
+		crewTeamGetStats.mu.Unlock()
+		return
+	}
+	total := crewTeamGetStats.total
+	elapsed := now.Sub(crewTeamGetStats.since).Round(time.Second)
+	snapshot := crewTeamGetStats.callers
+	crewTeamGetStats.total = 0
+	crewTeamGetStats.callers = map[string]int{}
+	crewTeamGetStats.since = now
+	crewTeamGetStats.mu.Unlock()
+
+	names := make([]string, 0, len(snapshot))
+	for k := range snapshot {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	parts := make([]string, 0, len(names))
+	for _, k := range names {
+		parts = append(parts, fmt.Sprintf("%s=%d", k, snapshot[k]))
+	}
+	log.Printf("[CREW_TEAM] event=get window=%s total=%d callers=%s", elapsed, total, strings.Join(parts, ","))
 }

@@ -193,17 +193,53 @@ func (api *StreamingAPI) desktopCrewTeamMessagePreviews(ctx context.Context, own
 //   - metadata-only work_context (all In-team agents, including Agent only; never Only me), and
 //   - ephemeral active work_files for overlap detection (all In-team agents; never Only me).
 func (api *StreamingAPI) desktopCrewTeamTabMetadata(ctx context.Context, owner, localProject, serverProject string, connection desktopConnection, rows []AgentProfileSideChat) (map[string]crewTeamMessagePreview, map[string]*crewTeamWorkContext, map[string][]crewTeamWorkFileSet) {
+	return api.desktopCrewTeamTabMetadataWithPolicy(ctx, owner, localProject, serverProject, connection, rows, nil)
+}
+
+// desktopCrewTeamTabMetadataWithPolicy applies a server-delivered relay policy
+// when present (avoiding a boomerang GET /api/crew-teams/{project} on every
+// 15 s tabs probe, #6917) and falls back to live GET when policy is nil.
+func (api *StreamingAPI) desktopCrewTeamTabMetadataWithPolicy(ctx context.Context, owner, localProject, serverProject string, connection desktopConnection, rows []AgentProfileSideChat, policy *crewTeamTabPolicy) (map[string]crewTeamMessagePreview, map[string]*crewTeamWorkContext, map[string][]crewTeamWorkFileSet) {
 	out := map[string]crewTeamMessagePreview{}
 	workContexts := map[string]*crewTeamWorkContext{}
 	workFiles := map[string][]crewTeamWorkFileSet{}
 	var team crewTeam
-	if crewTeamRefusedRecently(serverProject) {
-		return out, workContexts, workFiles
-	}
-	err := crewTeamRemoteJSON(ctx, owner, connection, http.MethodGet, "/api/crew-teams/"+url.PathEscape(serverProject), nil, &team)
-	noteCrewTeamRead(serverProject, err)
-	if err != nil || !team.On || !team.member(connection.User.ID) {
-		return out, workContexts, workFiles
+	if policy != nil {
+		if !policy.On || !policy.Member {
+			return out, workContexts, workFiles
+		}
+		readable := map[string]bool{}
+		for _, tab := range policy.ReadableTabs {
+			readable[tab] = true
+		}
+		agents := make(map[string]crewTeamRegisteredAgent, len(policy.InTeamTabs))
+		for _, tab := range policy.InTeamTabs {
+			share := "private"
+			if readable[tab] {
+				share = "whole"
+			}
+			agents[tab] = crewTeamRegisteredAgent{
+				OwnerID: connection.User.ID,
+				Tab:     tab,
+				InTeam:  true,
+				Rule:    crewTeamAgentRule{ChatShare: share},
+			}
+		}
+		team = crewTeam{
+			ProjectID: serverProject,
+			OwnerID:   connection.User.ID,
+			On:        true,
+			Agents:    agents,
+		}
+	} else {
+		if crewTeamRefusedRecently(serverProject) {
+			return out, workContexts, workFiles
+		}
+		err := crewTeamRemoteJSON(withCrewTeamCaller(ctx, "tab_metadata"), owner, connection, http.MethodGet, "/api/crew-teams/"+url.PathEscape(serverProject), nil, &team)
+		noteCrewTeamRead(serverProject, err)
+		if err != nil || !team.On || !team.member(connection.User.ID) {
+			return out, workContexts, workFiles
+		}
 	}
 	var previews map[string]crewTeamMessagePreview
 	for _, row := range rows {

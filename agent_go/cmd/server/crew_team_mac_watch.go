@@ -365,9 +365,47 @@ func refreshPersonMacTabs(key, person, project, pair string, withDefault bool) {
 	}()
 }
 
+// buildCrewTeamTabPolicy builds the server-owned per-tab visibility policy for
+// person's own tabs on project from the local Team record (zero SQLite touch).
+func buildCrewTeamTabPolicy(project, person string) *crewTeamTabPolicy {
+	t, err := readCrewTeamReadOnly(project)
+	if err != nil {
+		return nil
+	}
+	policy := &crewTeamTabPolicy{
+		On:     t.On,
+		Member: t.member(person),
+	}
+	if !policy.On || !policy.Member {
+		return policy
+	}
+	inTeamSeen := map[string]bool{}
+	readableSeen := map[string]bool{}
+	for _, agent := range t.Agents {
+		if agent.OwnerID != person || !agent.InTeam || agent.Tab == "" {
+			continue
+		}
+		if !inTeamSeen[agent.Tab] {
+			inTeamSeen[agent.Tab] = true
+			policy.InTeamTabs = append(policy.InTeamTabs, agent.Tab)
+		}
+		if crewChatShareReadable(agent.Rule.ChatShare) && !readableSeen[agent.Tab] {
+			readableSeen[agent.Tab] = true
+			policy.ReadableTabs = append(policy.ReadableTabs, agent.Tab)
+		}
+	}
+	slices.Sort(policy.InTeamTabs)
+	slices.Sort(policy.ReadableTabs)
+	return policy
+}
+
 // readPersonMacTabsNow asks the Mac for its agents (and its default agent); ok is false when the Mac did not answer the list.
 func readPersonMacTabsNow(ctx context.Context, person, project, pair string, withDefault bool) ([]crewMacTeamTab, bool) {
-	result := callCrewMacPair(ctx, person, project, pair, crewChatCall{Operation: "tabs", Query: map[string][]string{"team_preview": {"1"}}}, 10*time.Second)
+	result := callCrewMacPair(ctx, person, project, pair, crewChatCall{
+		Operation:     "tabs",
+		Query:         map[string][]string{"team_preview": {"1"}},
+		TeamTabPolicy: buildCrewTeamTabPolicy(project, person),
+	}, 10*time.Second)
 	var rows []AgentProfileSideChat
 	if result.Status != http.StatusOK || json.Unmarshal(result.Body, &rows) != nil {
 		noteCrewMacTabsFailure(person, project, crewMacTabsFailureReason(result))

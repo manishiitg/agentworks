@@ -328,17 +328,19 @@ func (api *StreamingAPI) startCrewTeamSync() context.CancelFunc {
 						Teams []crewTeam `json:"teams"`
 					}
 					cached, haveList := lists[c.ID]
+					freshList := false
 					if woken && !all && len(dirtyRemote) == 0 && live && haveList && !checkDue {
 						out.Teams = cached
 					} else {
 						checked[c.ID] = time.Now()
 						check, stop := context.WithTimeout(ctx, 15*time.Second)
-						e = crewTeamRemoteJSON(check, owner, c, http.MethodGet, "/api/crew-teams", nil, &out)
+						e = crewTeamRemoteJSON(withCrewTeamCaller(check, "sync_list"), owner, c, http.MethodGet, "/api/crew-teams", nil, &out)
 						stop()
 						if e != nil {
 							continue
 						}
 						lists[c.ID] = out.Teams
+						freshList = true
 					}
 					if _, live := desktopRelayLive.Load(c.ID); len(out.Teams) > 0 && !live {
 						pushed = false
@@ -371,6 +373,9 @@ func (api *StreamingAPI) startCrewTeamSync() context.CancelFunc {
 							continue
 						}
 						round, done := context.WithTimeout(ctx, 20*time.Minute)
+						if freshList {
+							round = withCrewTeamPrefetched(round, t)
+						}
 						if woken && !all && !dirtyRemote[t.ProjectID] && live && !checkDue {
 							round = context.WithValue(round, crewTeamSendOnlyKey{}, true)
 						}
@@ -483,9 +488,13 @@ func syncCrewTeamRound(ctx context.Context, owner string, c desktopConnection, d
 		return fmt.Errorf("this folder belongs to a different saved account")
 	}
 	// Recheck before reading anything, in addition to the server's checks on every request.
-	var team crewTeam
-	if e = crewTeamRemoteJSON(ctx, owner, c, http.MethodGet, "/api/crew-teams/"+url.PathEscape(b.Project), nil, &team); e != nil {
-		return e
+	// Reuse the fresh crewTeam just fetched by startCrewTeamSync on this tick so a sync round
+	// does not immediately fire a duplicate GET /api/crew-teams/{project} (#6917).
+	team, hasPrefetched := crewTeamPrefetchedFromContext(ctx, b.Project)
+	if !hasPrefetched {
+		if e = crewTeamRemoteJSON(withCrewTeamCaller(ctx, "sync_round"), owner, c, http.MethodGet, "/api/crew-teams/"+url.PathEscape(b.Project), nil, &team); e != nil {
+			return e
+		}
 	}
 	if team.Folder.ID != b.FolderID {
 		return fmt.Errorf("the shared folder changed; this previous copy is no longer shared")
@@ -588,8 +597,8 @@ func syncCrewTeamRound(ctx context.Context, owner string, c desktopConnection, d
 			b.Downloaded = false
 			pending = true // reconciliation may preserve edits made after the upload scan
 		}
-		if b.Mounted {
-			if e = crewTeamRemoteJSON(ctx, owner, c, http.MethodGet, route, nil, &team); e != nil {
+		if b.Mounted && (len(page.Files) > 0 || page.CatchUp) {
+			if e = crewTeamRemoteJSON(withCrewTeamCaller(ctx, "sync_mount_recheck"), owner, c, http.MethodGet, route, nil, &team); e != nil {
 				return e
 			}
 			if e = b.reconcileMounts(team.Folder); e != nil {
