@@ -611,7 +611,9 @@ async function main() {
       await Promise.resolve();
       try {
         // Also a turn not in plan mode: Claude may enter plan mode itself, and an approved plan returns to this mode.
-        planExitMode = next.settings?.permission_mode === 'plan' ? next.settings.plan_exit_mode || 'default' : next.settings?.permission_mode || '';
+        // A turn without settings keeps the session's mode (#6851: Claude's own EnterPlanMode must not leave it stuck).
+        const keptMode = turnSettings.permission_mode !== 'plan' ? turnSettings.permission_mode : '';
+        planExitMode = next.settings?.permission_mode === 'plan' ? next.settings.plan_exit_mode || 'default' : next.settings?.permission_mode || keptMode || 'default';
         const fields = await applySDKTurnSettings(run, turnSettings, next.settings);
         if (fields.length) emit({type:'sdk_turn_settings', settings_fields:fields});
         const askedMode = next.settings?.permission_mode;

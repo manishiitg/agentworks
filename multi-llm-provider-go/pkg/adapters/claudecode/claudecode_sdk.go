@@ -239,6 +239,25 @@ func claudeSDKPermission(ctx context.Context, tool string, input json.RawMessage
 			// Claude's own rule, kept for this chat's Claude session only: never written to the Crew's folder.
 			return map[string]any{"behavior": "allow", "updatedInput": value, "updatedPermissions": rules}
 		}
+	case "EnterPlanMode", "ToolSearch", "TaskStop", "LSP", "ListMcpResourcesTool", "ReadMcpResourceTool", "ReadMcpResourceDirTool", "ArtifactComments", "ArtifactData":
+		// #6851: Claude Code runs these without asking: they read, load deferred tools, stop Claude's own
+		// background work or start planning (ExitPlanMode still asks).
+		log.Printf("[NATIVE_APPROVAL] provider=claude-code kind=no_prompt tool=%s action=accept", tool)
+	case "EnterWorktree", "ExitWorktree", "Artifact":
+		// #6851: a git worktree changes where Claude works; an Artifact publishes to the person's Claude account.
+		rules := claudeSDKChatScopedRules(suggestions...)
+		choice, err := nativeinput.ApproveCommandChoice(ctx, claudeSDKToolDescription(tool, value), len(rules) > 0)
+		if err != nil {
+			log.Printf("[NATIVE_APPROVAL] provider=claude-code kind=tool tool=%s action=decline reason=not_answered", tool)
+			return claudeSDKDeny(err, "Not done: no answer. Ask again in chat when you are ready.")
+		}
+		log.Printf("[NATIVE_APPROVAL] provider=claude-code kind=tool tool=%s action=%s", tool, map[nativeinput.ApprovalChoice]string{nativeinput.ApprovalDeny: "decline", nativeinput.ApprovalOnce: "accept", nativeinput.ApprovalAlways: "accept_chat"}[choice])
+		switch choice {
+		case nativeinput.ApprovalDeny:
+			return map[string]any{"behavior": "deny", "message": "Not done: you chose Deny."}
+		case nativeinput.ApprovalAlways:
+			return map[string]any{"behavior": "allow", "updatedInput": value, "updatedPermissions": rules}
+		}
 	case "Edit", "MultiEdit", "Write", "NotebookEdit":
 		// #3133: a file change Claude may not make on its own in this mode.
 		rules := claudeSDKChatScopedRules(suggestions...)
@@ -390,6 +409,26 @@ const claudeApprovalPreviewBytes = 4000
 
 // claudeFileChangeDescription names the file and shows what changes, cut to a
 // readable size.
+// claudeSDKToolDescription is the approval card's question for a native tool that is not a command or a file change.
+func claudeSDKToolDescription(tool string, input map[string]any) string {
+	name := ""
+	for _, key := range []string{"title", "name", "path"} {
+		if v, ok := input[key].(string); ok && strings.TrimSpace(v) != "" {
+			name = strings.TrimSpace(v)
+			break
+		}
+	}
+	question := map[string]string{
+		"EnterWorktree": "Allow Claude to create a git worktree and continue working in it?",
+		"ExitWorktree":  "Allow Claude to leave its git worktree?",
+		"Artifact":      "Allow Claude to publish an artifact to your Claude account?",
+	}[tool]
+	if name != "" {
+		question += "\n\n" + name
+	}
+	return question
+}
+
 func claudeFileChangeDescription(tool string, input map[string]any) string {
 	path, _ := input["file_path"].(string)
 	if path == "" {

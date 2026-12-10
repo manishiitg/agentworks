@@ -4390,6 +4390,7 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 
 		applySharedLLMAgentTuning(&agentConfig, &req, presetLLMConfig)
 		api.applyCompactEarlyToClaude(&agentConfig, sessionID, currentUserID)
+		applyClaudeArtifacts(&agentConfig, sessionID, currentUserID, admittedQueryAccount)
 
 		// Set agent mode based on request
 		agentConfig.AgentMode = mcpagent.SimpleAgent
