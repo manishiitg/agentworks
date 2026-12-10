@@ -6,7 +6,7 @@ import { formatTokens } from '../../utils/formatTokens'
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import * as Menu from '@radix-ui/react-dropdown-menu'
-import { ArrowRight, BarChart3, Check, ChevronDown, ChevronLeft, ChevronRight, Laptop, LogIn, Plus, Search, Server, Settings2, Terminal, Wand2, X } from 'lucide-react'
+import { ArrowRight, BarChart3, Check, ChevronDown, ChevronLeft, ChevronRight, Image as ImageIcon, Laptop, LogIn, Paperclip, Plus, Search, Server, Settings2, Terminal, Wand2, X } from 'lucide-react'
 import { useMobileViewport } from '../../hooks/useMobileViewport'
 import { useComposerCommandPreviewList } from '../../components/chat/SlashCommandsSubmenu'
 import { useQueryClient } from '@tanstack/react-query'
@@ -202,12 +202,13 @@ export function useOpenFromStatusBar(sessionId: string | undefined, open: () => 
  * offers; the server saves them for this chat and checks them. Only shown when the server lets this person open
  * Models (the project's owner); otherwise `fallback` (the plain label).
  */
-export default function ComposerModelChips({ tabId, workspacePath, label, fallback, actions, busy = false }: {
+export default function ComposerModelChips({ tabId, workspacePath, label, fallback, actions, onAttachPhoto, busy = false }: {
   tabId: string
   workspacePath: string
   label: string
   fallback: ReactNode
   actions?: ComposerActions
+  onAttachPhoto?: () => void
   busy?: boolean
 }) {
   const phone = useMobileViewport()
@@ -218,7 +219,6 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
   const [saving, setSaving] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
   const [mobileSheetView, setMobileSheetView] = useState<'main' | 'model' | 'cli' | 'account' | 'commands'>('main')
-  const [mobileEffortOpen, setMobileEffortOpen] = useState(false)
   // This chat's switch note, read when the menu opens, and a model picked in a long chat waiting for the choice.
   const [switchNote, setSwitchNote] = useState('')
   const [contextTokens, setContextTokens] = useState(0)
@@ -292,7 +292,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
     selectedOption, selectedConnectionId: connectionId,
     inUseConnectionId: connectionId || ownDefaultConnectionId(sources.accounts, selectedOption?.provider),
     workspacePath: effectiveWorkspacePath, accountProduct: profileId, connection: sourceConnection, macProject,
-    fetchModels: menuOpen || mobileEffortOpen,
+    fetchModels: menuOpen,
   })
 
   const destinationConnection = pendingSwitch
@@ -343,18 +343,17 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
     actions?.onOpenChange?.(open)
   }
   useEffect(() => {
-    if (!phone || (!menuOpen && !mobileEffortOpen)) return
+    if (!phone || !menuOpen) return
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setMenuOpen(false)
-        setMobileEffortOpen(false)
         setPendingSwitch(null)
         setMobileSheetView('main')
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [phone, menuOpen, mobileEffortOpen])
+  }, [phone, menuOpen])
   const onMenuClose = (event: Event) => { const action = afterClose.current; afterClose.current = null; if (action) { event.preventDefault(); action() } }
   const triggerExtra = <>
   </>
@@ -537,17 +536,21 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
   const accountKind = inUseAccount ? (inUseAccount.via_connection ? 'server' : 'mac') : undefined
   const confirmDisabled = Boolean(changesCLI && (!destinationReady || destination.accountModelsLoading))
 
-  // On phones, nested Radix Menu.SubContent overflows the right edge of the viewport; use full-width bottom sheets
-  // with in-place drill-down for Model, Effort, CLI, Account, and Slash commands (#6517).
+  // On phones, fold secondary composer controls (Attach, Model, Effort, CLI, Account, Slash commands, Context, Runs-on)
+  // behind one compact + button opening a full-width bottom sheet so the composer stays a clean single row (#6517, #6909).
   if (phone) {
     const mobileEffortChoices = agyModel ? agyEfforts : levels
     const mobileEffortValue = agyModel ? agyModel.effort : currentEffort
     const mobileEffortDisplay = agyModel ? agyEffortLabel : effortLabel
     const mobilePickEffort = (nextEffort: string) => {
-      setMobileEffortOpen(false)
       if (agyModel) void save(selectedOption, agyModelId(models, agyModel.base, nextEffort), nextEffort)
       else pickEffort(nextEffort)
     }
+    const mobileUsedTokens = contextView?.used_tokens ?? 0
+    const mobileWindowTokens = contextView?.window_tokens ?? 0
+    const mobileContextPct = mobileUsedTokens > 0 && mobileWindowTokens > 0
+      ? Math.min(100, Math.round((mobileUsedTokens / mobileWindowTokens) * 100))
+      : 0
     const mobileRowClass = 'flex w-full items-center gap-2.5 rounded-xl px-3 py-3 text-left text-sm text-foreground hover:bg-muted active:bg-muted disabled:pointer-events-none disabled:opacity-50'
     const currentCliLabel = selectedOption.label || selectedOption.provider || selectedOption.id
     const mobileSheetTitle = pendingSwitch
@@ -560,59 +563,23 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
             ? 'Account'
             : mobileSheetView === 'commands'
               ? 'Slash commands'
-              : 'Model & actions'
+              : 'Chat controls'
     return <>
-      {attach}
       <button type="button" disabled={saving} data-testid={TID.COMPOSER_MODEL_CHIP}
         data-cli={selectedOption.provider || selectedOption.id} data-model={currentModel} data-account-kind={accountKind}
-        aria-label={`Model: ${chipLabel}${shownEffortLabel ? `, effort ${shownEffortLabel}` : ''}`}
+        aria-label={`Chat controls · ${chipLabel}${shownEffortLabel ? `, ${shownEffortLabel}` : ''}`}
         aria-expanded={menuOpen}
+        aria-haspopup="dialog"
+        title={`Chat controls (${chipLabel}${shownEffortLabel ? ` · ${shownEffortLabel}` : ''})`}
         onClick={() => onMenuOpen(!menuOpen)}
-        className="inline-flex min-w-0 shrink max-w-[132px] items-center gap-0.5 rounded px-1 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
-        {(inUseAccountChoice?.accent_color || inUseAccount?.accent_color) && (
-          <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: inUseAccountChoice?.accent_color || inUseAccount?.accent_color }} aria-hidden="true" />
-        )}
-        <span className="min-w-0 truncate">{chipLabel}</span>
-        <ChevronDown className="h-3 w-3 shrink-0" aria-hidden="true" />
+        className="order-first inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-border bg-muted/60 text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
+        <Plus className="h-4 w-4" aria-hidden="true" />
       </button>
-      {mobileEffortChoices.length > 1 && mobileEffortDisplay && (
-        <button type="button" disabled={saving} data-testid={TID.COMPOSER_EFFORT_CHIP} data-effort={mobileEffortValue}
-          aria-label={`Effort: ${mobileEffortDisplay}`} aria-expanded={mobileEffortOpen}
-          onClick={() => setMobileEffortOpen(true)}
-          className="inline-flex shrink-0 items-center gap-0.5 rounded px-1 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
-          <span>{mobileEffortDisplay}</span>
-          <ChevronDown className="h-3 w-3 shrink-0" aria-hidden="true" />
-        </button>
-      )}
       {queuedSwitch && queuedSwitch.stage !== 'failed' && <span data-testid={TID.MODEL_SWITCH_QUEUED} className="inline-flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground">
         <span className="truncate">{queuedSwitch.stage === 'compacting' ? `Summarizing → ${queuedSwitch.label}` : `→ ${queuedSwitch.label}`}</span>
       </span>}
 
-      {/* Mobile Effort bottom sheet */}
-      {mobileEffortOpen && typeof document !== 'undefined' && createPortal(
-        <div data-mobile-sheet="" className="fixed inset-0 z-[100] flex flex-col justify-end bg-overlay/60 backdrop-blur-[2px]" role="dialog" aria-modal="true" aria-label="Reasoning effort" onClick={() => setMobileEffortOpen(false)}>
-          <div data-testid="mobile-effort-sheet" className="max-h-[75dvh] w-full max-w-none overflow-y-auto overscroll-contain rounded-t-2xl border-t border-border bg-popover text-popover-foreground shadow-2xl pb-[max(1.25rem,env(safe-area-inset-bottom))]" onClick={event => event.stopPropagation()}>
-            <div className="flex items-center justify-between border-b border-border px-3.5 py-2.5">
-              <span className="text-sm font-semibold text-foreground">Reasoning effort</span>
-              <button type="button" aria-label="Close" onClick={() => setMobileEffortOpen(false)} className="inline-flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground">
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
-            </div>
-            <div className="space-y-0.5 p-2">
-              {mobileEffortChoices.map(choice => (
-                <button key={choice.id} type="button" disabled={saving} data-selected={choice.id === mobileEffortValue ? 'true' : undefined}
-                  onClick={() => mobilePickEffort(choice.id)} className={mobileRowClass}>
-                  <span className="min-w-0 flex-1 font-medium">{choice.label}</span>
-                  {choice.id === mobileEffortValue && <Check className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>,
-        document.body,
-      )}
-
-      {/* Mobile Model / CLI / Account bottom sheet */}
+      {/* Mobile Chat controls bottom sheet (quick actions + model/effort/CLI/account + session status) */}
       {menuOpen && typeof document !== 'undefined' && createPortal(
         <div data-mobile-sheet="" className="fixed inset-0 z-[100] flex flex-col justify-end bg-overlay/60 backdrop-blur-[2px]" role="dialog" aria-modal="true" aria-label={mobileSheetTitle} onClick={() => onMenuOpen(false)}>
           <div data-testid={TID.MODEL_SETUP_MENU} className="max-h-[82dvh] w-full max-w-none overflow-y-auto overscroll-contain rounded-t-2xl border-t border-border bg-popover text-popover-foreground shadow-2xl pb-[max(1.25rem,env(safe-area-inset-bottom))]" onClick={event => event.stopPropagation()}>
@@ -726,50 +693,106 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
             ) : mobileSheetView === 'commands' && actions?.commands ? (
               <MobileModelCommandsView commands={actions.commands} onPick={name => { onMenuOpen(false); window.setTimeout(() => actions.commands!.onSelectCommand(name), 0) }} onOpenAll={() => { onMenuOpen(false); window.setTimeout(() => actions.commands!.onOpenCommands(), 0) }} />
             ) : (
-              <div className="space-y-0.5 p-2">
-                {sourceText && <div className="flex items-center gap-1.5 px-3 pb-1.5 pt-1 text-xs text-muted-foreground">
-                  {sshMachine ? <Terminal className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> : sourceTag === machine.shortName ? <Laptop className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> : <Server className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
-                  <span className="min-w-0 truncate">{sourceText}</span>
-                </div>}
-                <button type="button" data-testid={TID.MODEL_SETUP_MODEL} onClick={() => setMobileSheetView('model')} className={mobileRowClass}>
-                  <span className="flex-1 font-medium">Model</span>
-                  <span className="max-w-[55%] truncate text-xs text-muted-foreground">{modelLabel}</span>
-                  <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                </button>
-                {mobileEffortChoices.length > 1 && mobileEffortDisplay && (
-                  <button type="button" onClick={() => { onMenuOpen(false); setMobileEffortOpen(true) }} className={mobileRowClass}>
-                    <span className="flex-1 font-medium">Effort</span>
-                    <span className="text-xs text-muted-foreground">{mobileEffortDisplay}</span>
-                    <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                  </button>
+              <div className="space-y-2.5 p-3">
+                {(onAttachPhoto || actions?.onAttach || actions?.commands) && (
+                  <div className="grid grid-cols-3 gap-2">
+                    {onAttachPhoto && (
+                      <button type="button" disabled={actions?.uploading} onClick={() => { onMenuOpen(false); window.setTimeout(() => onAttachPhoto(), 0) }}
+                        className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-border bg-muted/50 px-2 py-2.5 text-xs font-medium text-foreground hover:bg-muted active:bg-muted disabled:opacity-50">
+                        <ImageIcon className="h-4 w-4 text-primary" aria-hidden="true" />
+                        <span>Photo</span>
+                      </button>
+                    )}
+                    {actions?.onAttach && (
+                      <button type="button" disabled={actions.uploading} onClick={() => { const attachFile = actions.onAttach; onMenuOpen(false); window.setTimeout(() => attachFile?.(), 0) }}
+                        className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-border bg-muted/50 px-2 py-2.5 text-xs font-medium text-foreground hover:bg-muted active:bg-muted disabled:opacity-50">
+                        <Paperclip className="h-4 w-4 text-primary" aria-hidden="true" />
+                        <span>{actions.uploading ? 'Uploading…' : 'Attach file'}</span>
+                      </button>
+                    )}
+                    {actions?.commands && (
+                      <button type="button" data-testid={TID.MODEL_SETUP_SLASH} onClick={() => setMobileSheetView('commands')}
+                        className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-border bg-muted/50 px-2 py-2.5 text-xs font-medium text-foreground hover:bg-muted active:bg-muted">
+                        <Wand2 className="h-4 w-4 text-primary" aria-hidden="true" />
+                        <span>Commands</span>
+                      </button>
+                    )}
+                  </div>
                 )}
-                <button type="button" data-testid={TID.MODEL_SETUP_CLI} onClick={() => setMobileSheetView('cli')} className={mobileRowClass}>
-                  <span className="flex-1 font-medium">CLI</span>
-                  <span className="max-w-[55%] truncate text-xs text-muted-foreground">{currentCliLabel}</span>
-                  <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                </button>
-                {currentAccounts.length > 0 && (
-                  <button type="button" data-testid={TID.MODEL_SETUP_ACCOUNT} onClick={() => setMobileSheetView('account')} className={mobileRowClass}>
-                    <span className="flex-1 font-medium">Account</span>
-                    <span className="max-w-[55%] truncate text-xs text-muted-foreground">{inUseAccountChoice ? accountChoiceLabel(inUseAccountChoice) : NO_LONGER_AVAILABLE}</span>
+
+                <div className="space-y-1">
+                  <p className="px-1 text-[11px] font-medium text-muted-foreground">Model &amp; effort</p>
+                  <button type="button" data-testid={TID.MODEL_SETUP_MODEL} onClick={() => setMobileSheetView('model')} className={mobileRowClass}>
+                    <span className="flex-1 font-medium">Model</span>
+                    <span className="max-w-[55%] truncate text-xs text-muted-foreground">{modelLabel}</span>
                     <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                   </button>
+                  {mobileEffortChoices.length > 1 && mobileEffortDisplay && (
+                    <div role="radiogroup" aria-label="Reasoning effort" data-testid={TID.COMPOSER_EFFORT_CHIP} className="flex overflow-hidden rounded-xl border border-border bg-muted/40">
+                      {mobileEffortChoices.map(choice => {
+                        const selected = choice.id === mobileEffortValue
+                        return (
+                          <button key={choice.id} type="button" role="radio" aria-checked={selected} disabled={saving}
+                            data-selected={selected ? 'true' : undefined}
+                            onClick={() => mobilePickEffort(choice.id)}
+                            className={`flex-1 border-r border-border px-2 py-2 text-xs font-medium transition-colors last:border-r-0 disabled:opacity-50 ${
+                              selected ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+                            }`}>
+                            {choice.label}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  )}
+                  <button type="button" data-testid={TID.MODEL_SETUP_CLI} onClick={() => setMobileSheetView('cli')} className={mobileRowClass}>
+                    <span className="flex-1 font-medium">CLI</span>
+                    <span className="max-w-[55%] truncate text-xs text-muted-foreground">{currentCliLabel}</span>
+                    <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  </button>
+                  {currentAccounts.length > 0 && (
+                    <button type="button" data-testid={TID.MODEL_SETUP_ACCOUNT} onClick={() => setMobileSheetView('account')} className={mobileRowClass}>
+                      <span className="flex-1 font-medium">Account</span>
+                      <span className="max-w-[55%] truncate text-xs text-muted-foreground">{inUseAccountChoice ? accountChoiceLabel(inUseAccountChoice) : NO_LONGER_AVAILABLE}</span>
+                      <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+
+                {(mobileContextPct > 0 || sourceText || !macProject) && (
+                  <div className="space-y-1 border-t border-border pt-2">
+                    <p className="px-1 text-[11px] font-medium text-muted-foreground">Session status</p>
+                    {mobileContextPct > 0 && (
+                      <div className="flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-sm text-foreground">
+                        <span className="inline-flex items-center gap-2">
+                          <svg width="16" height="16" viewBox="0 0 14 14" aria-hidden="true" className={mobileContextPct > 90 ? 'text-diff-del' : mobileContextPct > 75 ? 'text-amber-500' : 'text-primary'}>
+                            <circle cx="7" cy="7" r={5} fill="none" stroke="currentColor" strokeOpacity="0.25" strokeWidth="2" />
+                            <circle cx="7" cy="7" r={5} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"
+                              strokeDasharray={`${(Math.max(mobileContextPct, 3) / 100) * (2 * Math.PI * 5)} ${2 * Math.PI * 5}`} transform="rotate(-90 7 7)" />
+                          </svg>
+                          <span className="font-medium">Context · {mobileContextPct}% used</span>
+                        </span>
+                        {sessionId && (
+                          <button type="button" onClick={() => { onMenuOpen(false); window.dispatchEvent(new CustomEvent(openChatContextPanelEvent, { detail: { sessionId } })) }}
+                            className="text-xs font-medium text-primary hover:underline">
+                            Details
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    {sourceText && (
+                      <div className="flex items-center gap-2 rounded-xl px-3 py-2 text-xs text-muted-foreground">
+                        {sshMachine ? <Terminal className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> : sourceTag === machine.shortName ? <Laptop className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> : <Server className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
+                        <span className="min-w-0 flex-1 truncate">{sourceText}</span>
+                      </div>
+                    )}
+                    {!macProject && (
+                      <button type="button" data-testid={TID.MODEL_SETUP_ACCOUNTS_PAGE} onClick={() => { onMenuOpen(false); openModels() }} className={mobileRowClass}>
+                        <Settings2 className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                        <span className="flex-1 font-medium">Models &amp; accounts</span>
+                      </button>
+                    )}
+                  </div>
                 )}
-                {actions?.commands && <>
-                  <div className="my-1.5 h-px bg-border" />
-                  <button type="button" data-testid={TID.MODEL_SETUP_SLASH} onClick={() => setMobileSheetView('commands')} className={mobileRowClass}>
-                    <Wand2 className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                    <span className="flex-1 font-medium">Slash commands</span>
-                    <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                  </button>
-                </>}
-                {!macProject && <>
-                  <div className="my-1.5 h-px bg-border" />
-                  <button type="button" data-testid={TID.MODEL_SETUP_ACCOUNTS_PAGE} onClick={() => { onMenuOpen(false); openModels() }} className={mobileRowClass}>
-                    <Settings2 className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                    <span className="flex-1 font-medium">Models &amp; accounts</span>
-                  </button>
-                </>}
               </div>
             )}
           </div>
