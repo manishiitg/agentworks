@@ -127,13 +127,13 @@ let agentHoverCooldownUntil = 0
 export const openSlackWatchesEvent = 'agentworks:open-slack-watches'
 
 /** The open agent's Slack watches in the phone's header (#6909), opening the computer's own list; nothing while it watches
- * none. children is the rest of the header's agent buttons. */
-export function PhoneAgentSlack({ tabId, children }: { tabId: string | null; children: (watching: boolean) => ReactNode }) {
+ * none. */
+export function PhoneAgentSlack({ tabId }: { tabId: string | null }) {
   const agent = useOpenAgentStore()
   const info = agent.tabId === tabId && !agent.info?.owner ? agent.info : null
   const { waits } = useSessionSlackWaits(info?.slackWatchSession?.sessionId || '')
   const watching = waits.some(wait => wait.reply_wait?.source === 'slack' && wait.enabled && !wait.completed_at)
-  return <>{children(watching)}{watching && info && <AgentHoverCard info={info} clickToOpen phoneHeader />}</>
+  return watching && info ? <AgentHoverCard info={info} clickToOpen phoneHeader /> : null
 }
 
 export function AgentHoverCard({ info, children, side = 'below', clickToOpen = false, actions, sidebarHidden, shortcut, onRename, automationShortcut = false, shareShortcut = false, phoneHeader = false }: { info?: AgentCardInfo; children?: ReactNode | ((detailsOpen: boolean) => ReactNode); side?: 'below' | 'right'; clickToOpen?: boolean; actions?: CrewAgentActions; sidebarHidden?: boolean; shortcut?: number; onRename?: () => void; automationShortcut?: boolean; shareShortcut?: boolean; /** The phone's header (#6909): only the Slack watch, as an icon. */ phoneHeader?: boolean }) {
