@@ -95,9 +95,10 @@ import { retireWorkActivityCopies, belongsToWorkProject, findCanonicalWorkProjec
 import { ChatEmptyState, startInChat, useChatShareLines } from './ChatEmptyState'
 import { changeChatContext, chatSendMessageEvent } from './ChatContextItems'
 import { ProjectWelcome, useProjectWelcome } from './ProjectWelcome'
-import { onMacRemoteControl, onlineAgentSideChats, teamSideChats } from './teamApi'
-import { keepOnlinePlaceChat, onlinePlaceSideChats } from './onlinePlaces'
-import { sshAgentSideChats, sshConnectionUnavailableReason } from './sshChatPlaces'
+import { agentsElsewhere, lastAgentsElsewhere } from './agentsElsewhere'
+import { onMacRemoteControl, teamSideChats } from './teamApi'
+import { keepOnlinePlaceChat } from './onlinePlaces'
+import { sshConnectionUnavailableReason } from './sshChatPlaces'
 import { LINKED_PROJECTS_CHANGED_EVENT } from './WorkLinkedProjectsPanel'
 import { reportClientEvent } from '../../services/clientEvents'
 import { useTeammateChatIdentity } from './TeammateChatIdentity'
@@ -687,9 +688,6 @@ const workAgentLists = new Map<string, { listed: AgentProfileSideChat[] }>()
 // route's first list (without them) keeps these, so their rows do not drop out of their groups and come back on
 // the next read (owner, 20 Nov).
 const lastTeammateAgents = new Map<string, AgentProfileSideChat[]>()
-/** The last good list of the person's own online agents per Mac project, kept through a failed read (#4121). */
-const lastOnlineAgents = new Map<string, AgentProfileSideChat[]>()
-const lastSSHAgents = new Map<string, AgentProfileSideChat[]>()
 let workAgentCachesIdentity = captureChatIdentity()
 
 function ensureCurrentWorkAgentCaches(): void {
@@ -698,8 +696,6 @@ function ensureCurrentWorkAgentCaches(): void {
     workAgentCachesIdentity = identity
     workAgentLists.clear()
     lastTeammateAgents.clear()
-    lastOnlineAgents.clear()
-    lastSSHAgents.clear()
   }
 }
 
@@ -723,7 +719,7 @@ export function rememberWorkAgentList(projectId: string, rows: AgentProfileSideC
   ensureCurrentWorkAgentCaches()
   const key = workAgentScopeKey('work', projectId)
   // Main is one of the server's agent rows, listed like every other (PLAT-746-885).
-  setBoundedMap(workAgentLists, key, { listed: [...rows, ...(lastTeammateAgents.get(key) ?? [])] })
+  setBoundedMap(workAgentLists, key, { listed: [...rows, ...(lastTeammateAgents.get(key) ?? []), ...lastAgentsElsewhere('work', projectId)] })
 }
 
 // Shared project setup is independent of any agent's browser tab.
@@ -805,7 +801,10 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
   const listCacheKey = JSON.stringify([workspaceId, userId, profileId, projectId])
   const [listed, setListed] = useState<AgentProfileSideChat[] | null>(() => {
     ensureCurrentWorkAgentCaches()
-    return workAgentLists.get(listCacheKey)?.listed ?? peekProjectSideChats(profileId, projectId, true)
+    const first = workAgentLists.get(listCacheKey)?.listed
+    if (first) return first
+    const rows = peekProjectSideChats(profileId, projectId, true)
+    return rows && [...rows, ...lastAgentsElsewhere(profileId, projectId)]
   })
   // Reuse only this account/connection/project's last server list while refreshing.
   useEffect(() => {
@@ -958,26 +957,19 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
       try {
         // In the Mac app the Team members' own agents are listed from the Crew's online copy, as real tabs like on the
         // website (they are read from the server; only their owner types).
-        // The person's own agents in online projects the Team uses are real tabs here too, running on the server (#4121);
-        // they open from the right side (Team panel, Team › Always-on agents), not the left menu (owner, 9 Dec).
-        const [rows, teammates, online, sshChats, placeChats] = await Promise.all([
+        // The person's own agents online or on a machine are real tabs here too, running there (#4121, #6730).
+        const [rows, teammates, elsewhere] = await Promise.all([
           listProjectSideChats(profileId, projectId, true, force),
           teamSideChats(profileId, projectId).catch(() => undefined),
-          onlineAgentSideChats(profileId, projectId).catch(() => undefined),
-          sshAgentSideChats(profileId, projectId).catch(() => undefined),
-          onlinePlaceSideChats(profileId, projectId).catch(() => []),
+          agentsElsewhere(profileId, projectId),
         ])
         if (cancelled || !isChatIdentityCurrent(identity)) return
         ensureCurrentWorkAgentCaches()
         const scopeKey = workAgentScopeKey(profileId, projectId)
         if (teammates) setBoundedMap(lastTeammateAgents, scopeKey, teammates)
-        if (online) setBoundedMap(lastOnlineAgents, scopeKey, online)
-        if (sshChats) setBoundedMap(lastSSHAgents, scopeKey, sshChats)
         rows.push(
           ...(teammates ?? lastTeammateAgents.get(scopeKey) ?? []),
-          ...(online ?? lastOnlineAgents.get(scopeKey) ?? []),
-          ...(sshChats ?? lastSSHAgents.get(scopeKey) ?? []),
-          ...placeChats,
+          ...elsewhere,
         )
         if (cancelled || !isChatIdentityCurrent(identity)) return
         // Main is one of the server's agent rows, listed like every other (PLAT-746-885): a browser tab whose

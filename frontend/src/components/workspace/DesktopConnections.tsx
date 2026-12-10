@@ -7,7 +7,7 @@ import { AddPreviewTabDialog } from '../../products/work/SidebarToolTabCanvas'
 import { markSidebarInteraction, revealSidebarTarget, sidebarProjectShortcuts } from '../../utils/sidebarProjectOrder'
 import { teamSideChats } from '../../products/work/teamApi'
 import { queueTeammateAgent } from '../../products/work/openTeammateAgent'
-import { onlinePlaceSideChats } from '../../products/work/onlinePlaces'
+import { agentsElsewhere, lastAgentsElsewhere } from '../../products/work/agentsElsewhere'
 import { matchesWorkConversation, workConversationAgent } from '../../utils/workConversationKey'
 import { openAgentTab } from '../../utils/openAgentTab'
 import { agentApi, getAuthToken, getDesktopApiBaseUrl, getLocalApiBaseUrl } from '../../services/api'
@@ -654,6 +654,9 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
   </div>
 }
 
+// The left menu reads a project's agents elsewhere at most this often; the open project reads its own every 15 s.
+const ELSEWHERE_FRESH_MS = 30_000
+
 /** Each expanded Crew loads its own admitted chats, including on other connections. */
 function ExpandableCrew({ projectId, connectionId, selected, initialOpen, children }: { projectId: string; connectionId: string; selected: boolean; initialOpen: boolean; children: (expanded: boolean, onToggle: () => void, activityLabel?: string, activityTitle?: string, expand?: () => void) => ReactNode }) {
   const key = sidebarExpansionKey(connectedWorkHistoryScope(), 'crew', connectionId, projectId)
@@ -711,19 +714,23 @@ function ExpandableCrew({ projectId, connectionId, selected, initialOpen, childr
           }
           result = await response.json()
         }
-        // An online project's agents on this Mac and the person's machines are in the same list (#6952).
-        if (!current) result = [...(Array.isArray(result) ? result : []), ...await onlinePlaceSideChats('work', projectId)]
         // A failed Team read leaves the person's own agents listed (owner, 11 Nov: a Team failure hid them all), and
         // keeps the teammates' agents last read, so they do not drop out and come back (owner, 20 Nov).
         const teammates = await teamSideChats('work', projectId, connectionId).catch(() => undefined)
-        if (!cancelled && isChatIdentityCurrent(identity)) {
+        // The agents that run online, on a machine or on this Mac are in the same list as when the project is open, so
+        // switching projects doesn't move the menu (owner, 10 Dec).
+        const show = (elsewhere: AgentProfileSideChat[]) => {
+          if (cancelled || !isChatIdentityCurrent(identity)) return
           setLoadedChats(previous => {
             const kept = teammates ?? (previous.identity === identity ? previous.chats.filter(chat => chat.conversation_key.includes(':team:')) : [])
-            const rows = [...(Array.isArray(result) ? result : []), ...kept]
+            const rows = [...(Array.isArray(result) ? result : []), ...kept, ...elsewhere]
             return { identity, chats: rows.filter((row, index) => rows.findIndex(other => other.conversation_key === row.conversation_key) === index) }
           })
           setError(false)
         }
+        show(lastAgentsElsewhere('work', projectId))
+        const elsewhere = await agentsElsewhere('work', projectId, ELSEWHERE_FRESH_MS).catch(() => undefined)
+        if (elsewhere) show(elsewhere)
       } catch (cause) {
         const status = (cause as { response?: { status?: number }; status?: number } | null | undefined)?.response?.status
           ?? (cause as { status?: number } | null | undefined)?.status
@@ -743,7 +750,10 @@ function ExpandableCrew({ projectId, connectionId, selected, initialOpen, childr
       window.dispatchEvent(new Event('close-app-sidebar'))
       return
     }
-    if (chat.online_project && connectionId !== getRawActiveWorkspaceId()) {
+    // A project on another connection opens in place too (#3383): its requests go to its own server.
+    const existing = Object.values(useChatStore.getState().chatTabs).find(tab => matchesWorkConversation(tab, 'work', projectId, chat.conversation_key))
+    if (chat.online_project && !existing) {
+      // It runs elsewhere, so the project's link can't name it: the project opens, then its strip opens the agent.
       queueTeammateAgent({ projectId, key: chat.conversation_key })
       openProjectInPlace(connectionId, { surface: 'work', id: projectId }, 'left_menu_chat')
       window.dispatchEvent(new Event('close-app-sidebar'))
@@ -751,9 +761,7 @@ function ExpandableCrew({ projectId, connectionId, selected, initialOpen, childr
     }
     const agent = chat.is_default_agent || chat.can_write === false ? undefined : workConversationAgent(chat.conversation_key)
     const route = { surface: 'work' as const, id: projectId, agent }
-    // A project on another connection opens in place too (#3383): its requests go to its own server.
-    const existing = Object.values(useChatStore.getState().chatTabs).find(tab => matchesWorkConversation(tab, 'work', projectId, chat.conversation_key))
-    if (existing && useProductSurfaceStore.getState().selectedWorkProjectId === projectId) openAgentTab(existing.tabId)
+    if (existing && (chat.online_project || useProductSurfaceStore.getState().selectedWorkProjectId === projectId)) openAgentTab(existing.tabId)
     else openProjectInPlace(connectionId, route, 'left_menu_chat')
     window.dispatchEvent(new Event('close-app-sidebar'))
   }
