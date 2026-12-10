@@ -121,7 +121,7 @@ it('does not apply my working-copy move gate to a teammate I am watching or my l
 // fork it now. A chat hidden after the list was read is still refused by the server without touching the watched tab.
 it('offers Fork only when the server allows it and shows a later Hidden refusal without touching the watched chat',async()=>{
  f.tabs.watch={name:'Peer agent',metadata:{agentProfileProjectId:'crew',agentProfileTabCanWrite:false,agentProfileTabOwnerID:'peer',agentProfileConversationKey:'peer-chat'}}
- f.team={target:{project:'remote-crew',connection:'saved',localProject:'crew'},view:{agents:[{id:'peer',name:'Peer agent',owner_name:'Colleague',place:'mac',in_team:true}]}}
+ f.team={target:{project:'remote-crew',connection:'saved',localProject:'crew'},view:{agents:[{id:'peer',name:'Peer agent',owner_name:'Colleague',place:'mac',in_team:true,chat_share:'agent'}]}}
  const request=vi.fn().mockResolvedValue({ok:false,json:async()=>({error:{message:"This chat is hidden. You can't fork it."}})})
  vi.stubGlobal('fetch',request)
  // Fork sits at the box, never in the header (#6071).
@@ -149,7 +149,7 @@ it('offers Fork only when the server allows it and shows a later Hidden refusal 
 // never "not available to you now" or "another computer".
 it('shows a server-project co-owner chat when team.on is false and backend admits the agent',async()=>{
  f.tabs.watch={name:'Co-owner agent',metadata:{agentProfileProjectId:'crew',agentProfileTabCanWrite:false,agentProfileTabOwnerID:'colleague',agentProfileConversationKey:'crew:chat:helper'}}
- f.team={target:{project:'crew'},view:{team:{on:false},agents:[{id:'peer',name:'Co-owner agent',owner_name:'Colleague',place:'server',in_team:true},{id:'own',mine:true,in_team:true,name:'My agent',address:'agent:viewer/own'}],reachable:[{agent_id:'peer',address:'agent:colleague/peer',online:true,chat_readable:true}]}}
+ f.team={target:{project:'crew'},view:{team:{on:false},agents:[{id:'peer',name:'Co-owner agent',owner_name:'Colleague',place:'server',in_team:true,chat_share:'live'},{id:'own',mine:true,in_team:true,name:'My agent',address:'agent:viewer/own'}],reachable:[{agent_id:'peer',address:'agent:colleague/peer',online:true,chat_readable:true,chat_share:'live'}]}}
  function Probe(){const lines=useChatShareLines('watch');return <><span data-testid="private">{lines.private||'visible'}</span><TeammateChatIdentity tabId="watch"/><TeamAgentAsk tabId="watch"/></>}
  await act(async()=>root.render(<Probe/>))
  expect(host.querySelector('[data-testid="private"]')?.textContent).toBe('visible')
@@ -161,7 +161,7 @@ it('shows a server-project co-owner chat when team.on is false and backend admit
 // Owner, 7 Dec: an Only-me chat its owner is pairing with you (not in the Team) shows its chat, not a blank view.
 it('shows the chat of an Only-me agent its owner is pairing with you',async()=>{
  f.tabs.watch={name:'Paired agent',metadata:{agentProfileProjectId:'crew',agentProfileTabCanWrite:false,agentProfileTabOwnerID:'colleague',agentProfileConversationKey:'crew:chat:paired'}}
- f.team={target:{project:'crew'},view:{team:{on:true},agents:[{id:'peer',name:'Paired agent',owner_name:'Colleague',place:'mac',in_team:false,can_pair_write:true,chat_private_line:'Colleague keeps this chat private.'}],reachable:[]}}
+ f.team={target:{project:'crew'},view:{team:{on:true},agents:[{id:'peer',name:'Paired agent',owner_name:'Colleague',place:'mac',in_team:false,can_pair_write:true,chat_share:'agent',chat_private_line:'Colleague keeps this chat private.'}],reachable:[]}}
  function Probe(){const lines=useChatShareLines('watch');return <span data-testid="private">{lines.private||'visible'}</span>}
  await act(async()=>root.render(<Probe/>))
  expect(host.querySelector('[data-testid="private"]')?.textContent).toBe('visible')
@@ -171,7 +171,7 @@ it('shows the chat of an Only-me agent its owner is pairing with you',async()=>{
 // announces when the owner stops pairing on a shared chat, and locks cleanly on a private chat.
 it('hides Quick answer and Use my agent while Pairing is live and announces when the owner stops it',async()=>{
  f.tabs.watch={name:'Peer agent',metadata:{agentProfileId:'work',agentProfileProjectId:'crew',agentProfileTabCanWrite:false,agentProfileTabOwnerID:'colleague',agentProfileTabOwnerName:'Colleague',agentProfileConversationKey:'peer-native'}}
- f.team={target:{project:'crew'},view:{team:{on:true},agents:[{id:'peer',name:'Peer agent',owner_name:'Colleague',place:'mac',activity:'idle',in_team:true,can_pair_write:true},{id:'helper',name:'Helper',mine:true,in_team:true,address:'agent:viewer/helper'}],reachable:[{agent_id:'peer',online:true,chat_readable:true,address:'agent:colleague/review'}]}}
+ f.team={target:{project:'crew'},view:{team:{on:true},agents:[{id:'peer',name:'Peer agent',owner_name:'Colleague',place:'mac',activity:'idle',in_team:true,can_pair_write:true,chat_share:''},{id:'helper',name:'Helper',mine:true,in_team:true,address:'agent:viewer/helper'}],reachable:[{agent_id:'peer',online:true,chat_readable:true,address:'agent:colleague/review'}]}}
  await render()
  expect(host.querySelector('[role="radiogroup"]')).toBeNull()
  // Owner, 9 Dec: no "You're pairing" strip; the live box is the Pairing mode (the header intro explains it once).
@@ -180,18 +180,18 @@ it('hides Quick answer and Use my agent while Pairing is live and announces when
  expect(host.textContent).not.toContain('Quick answer')
  expect(host.textContent).not.toContain('Use my agent')
  // Owner stops Pairing on shared chat: teammate sees aligned revert notice.
- f.team={...f.team,view:{...f.team.view,agents:[{...f.team.view.agents[0],can_pair_write:false},f.team.view.agents[1]],reachable:[{...f.team.view.reachable[0]}]}}
+ f.team={...f.team,view:{...f.team.view,agents:[{...f.team.view.agents[0],can_pair_write:false,chat_share:''},f.team.view.agents[1]],reachable:[{...f.team.view.reachable[0]}]}}
  await render()
  expect(host.querySelector('[role="status"]')?.textContent).toContain('Colleague stopped pairing — teammates can still ask and read this chat.')
  // Owner, 7 Dec (Pairing / Ask / Private): a readable chat you aren't pairing in is Ask mode.
  expect(host.querySelector('[data-testid="teammate-mode-strip"][data-mode="ask"]')).toBeTruthy()
  // Owner starts Pairing back on: notice clears and live composer returns.
- f.team={...f.team,view:{...f.team.view,agents:[{...f.team.view.agents[0],can_pair_write:true},f.team.view.agents[1]],reachable:[{...f.team.view.reachable[0]}]}}
+ f.team={...f.team,view:{...f.team.view,agents:[{...f.team.view.agents[0],can_pair_write:true,chat_share:''},f.team.view.agents[1]],reachable:[{...f.team.view.reachable[0]}]}}
  await render()
  expect(host.querySelector('[role="status"]')).toBeNull()
  expect(host.querySelector('[data-testid="team-ask-input"]')).toBeTruthy()
  // Owner stops Pairing on a private (not in_team) chat: teammate sees locked private card instead of Ask box.
- f.team={...f.team,view:{...f.team.view,agents:[{...f.team.view.agents[0],in_team:false,can_pair_write:false},f.team.view.agents[1]],reachable:[]}}
+ f.team={...f.team,view:{...f.team.view,agents:[{...f.team.view.agents[0],in_team:false,can_pair_write:false,chat_share:''},f.team.view.agents[1]],reachable:[]}}
  await render()
  expect(host.querySelector('[role="status"]')?.textContent).toContain('This chat is private again')
  expect(host.textContent).toContain('Back to my chat')
@@ -204,7 +204,7 @@ it('paints an optimistic Chat together bubble immediately on send and rolls back
  let rejectSend!: (reason?: unknown) => void
  f.pairSend.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectSend = reject }))
  f.tabs.watch={name:'Peer agent',sessionId:'sess-pair',metadata:{agentProfileId:'work',agentProfileProjectId:'crew',agentProfileTabCanWrite:false,agentProfileTabOwnerID:'colleague',agentProfileTabOwnerName:'Colleague',agentProfileConversationKey:'peer-native'}}
- f.team={target:{project:'crew'},view:{team:{on:true},agents:[{id:'peer',name:'Peer agent',owner_name:'Colleague',place:'mac',activity:'idle',in_team:true,can_pair_write:true}],reachable:[{agent_id:'peer',online:true,chat_readable:true,address:'agent:colleague/review',can_pair_write:true}]}}
+ f.team={target:{project:'crew'},view:{team:{on:true},agents:[{id:'peer',name:'Peer agent',owner_name:'Colleague',place:'mac',activity:'idle',in_team:true,can_pair_write:true,chat_share:'write'}],reachable:[{agent_id:'peer',online:true,chat_readable:true,address:'agent:colleague/review',can_pair_write:true}]}}
  await render()
  await type('Ship it')
  await act(async()=>{host.querySelector('form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))})

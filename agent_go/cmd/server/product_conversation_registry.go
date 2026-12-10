@@ -78,8 +78,6 @@ type ProductConversationRecord struct {
 	ProjectWorkflowContextPaths []string                       `json:"-"`
 	CreatedAt                   string                         `json:"created_at"`
 	UpdatedAt                   string                         `json:"updated_at"`
-	// NewForTeam: a new agent made while the project's Team was on, so it starts as Team (crewNewAgentStartsTeam).
-	NewForTeam bool `json:"new_for_team,omitempty"`
 }
 
 // Current manual step-run selection, not a second execution registry. The
@@ -1168,7 +1166,6 @@ type productConversationBinding struct {
 	ProjectSelectedSkills       []string
 	ProjectWorkflowContextPaths []string
 	ProjectNativeAgentTools     bool
-	NewForTeam                  bool // kept on a record this makes (ProductConversationRecord.NewForTeam)
 }
 
 type productConversationRegistryStore struct {
@@ -1318,7 +1315,6 @@ func (store productConversationRegistryStore) resolveOrCreate(
 		Description:                 binding.Description,
 		CreatedAt:                   now,
 		UpdatedAt:                   now,
-		NewForTeam:                  binding.NewForTeam,
 		ProjectLLMConfig:            binding.ProjectLLMConfig,
 		ProjectSelectedServers:      append([]string(nil), binding.ProjectSelectedServers...),
 		ProjectSelectedSkills:       append([]string(nil), binding.ProjectSelectedSkills...),
@@ -1391,7 +1387,6 @@ func (store productConversationRegistryStore) rotate(
 		ProjectWorkflowContextPaths: append([]string(nil), binding.ProjectWorkflowContextPaths...),
 		CreatedAt:                   createdAt,
 		UpdatedAt:                   now,
-		NewForTeam:                  document.Entries[entryKey].NewForTeam,
 	}
 
 	// A project manifest is an authoritative runtime binding. Update it before

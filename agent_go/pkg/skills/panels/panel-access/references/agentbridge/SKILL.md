@@ -16,7 +16,7 @@ not automatically a project tab or an AgentBridge identity. Do not substitute on
 kind of agent for another.
 
 A project agent has no Discovery setting: other people reach it only through
-its Team (**Private** or **Team**) or when shared as a Bot
+its Team (`Private`, only you, or `Team`, whose chat is **Whole chat** or **Summaries only**, the default for new agents) or when shared as a Bot
 (`references/bots/SKILL.md`). Same-laptop external agents still use the
 existing network route, not a separate local transport. Always rely on the
 backend's reachable directory and returned access result rather than assuming
@@ -26,7 +26,7 @@ private delivery. For Mac reach and server execution, read
 ## Discover, send and reply
 
 Use `messages action=list_agents` to discover only agents the caller may reach.
-To see what an agent is doing without messaging it, use the `agent_status` tool in app chat (`target=<address>`; over external MCP, `messages action=agent_status`): its status and `recent`, its last messages and tool calls with their results (add `limit`, default 5, at most 50).
+To see what an agent is doing without messaging it, use the `agent_status` tool in app chat (`target=<address>`; over external MCP, `messages action=agent_status`): its status and `recent`, its last messages and tool calls with their results (add `limit`, default 5, at most 50). Another person's agent shows `recent` only when its chat is **Whole chat**.
 The default is a compact summary (at most 20 rows). Use `query` with a name or
 Team to find the rest; narrow it when matches are truncated. Copy an exact
 returned target, never a shortened address. CLI: `agentworks agents --query NAME`.
@@ -55,7 +55,7 @@ Connect or disconnect only the person's own current native chat when they ask;
 do not select or attach someone else's chat. Load `crew-agents` in project or the
 current network guidance for exact own-chat setup, returning the actual setup
 link/instructions from the backend. Keep tool names and wire fields (`share`,
-`unshare`, `only_me`, `team`) as returned.
+`unshare`, `only_me`, `team`, `chat_level`, `whole`, `summaries`) as returned.
 
 Every message to an agent lands in that agent's one chat, marked with who sent
 it. A message does not let its sender type in or control another person's tab,
@@ -67,7 +67,7 @@ Project agent and inspect their Runs.
 
 Teammates' shared agents are reached only through AgentBridge at the exact `agent:` address returned by discovery; there is no separate in-app Team messaging route or `team:` target. Current membership and Shared with team are checked on every use. Use `messages action=ask` for a question. If the agent is offline, follow the Team guide (`references/team/SKILL.md`). Read and reply in the original inbox.
 
-Claude Code or Codex joins a project from the installed plugin project skill (Claude: `/agentworks:crew <project ID>`), or its `agentworks` tool `action=join` with `project=<project ID>`; explicit `action=leave` removes it. This exact session must already be connected. The person must own the project or be a current member of its active Team, not just have dashboard Run access. The server returns project instructions and an owner-admitted local folder or accepted Team copy; follow the instructions and work there. With no local copy it returns `copy=null`, `folders=[]`: the files stay on the server; ask its agents or add the project to this Mac in AgentWorks. Never supply or guess a server/local path or a native session. Keep the Mac app running for shared sync. Joining a project whose Team is on shares this chat as **Team** (teammates can read it and ask it): tell the person, and that "make this chat private" undoes it. A chat that joined by itself, or while the Team is off, is **Private** until its person shares it. Rejoin keeps the saved choice. One terminal agent joins one project until it leaves. Saved Discovery stays saved but grants no audience while joined; leaving restores it. Team keys stay server-only.
+Claude Code or Codex joins a project from the installed plugin project skill (Claude: `/agentworks:crew <project ID>`), or its `agentworks` tool `action=join` with `project=<project ID>`; explicit `action=leave` removes it. This exact session must already be connected. The person must own the project or be a current member of its active Team, not just have dashboard Run access. The server returns project instructions and an owner-admitted local folder or accepted Team copy; follow the instructions and work there. With no local copy it returns `copy=null`, `folders=[]`: the files stay on the server; ask its agents or add the project to this Mac in AgentWorks. Never supply or guess a server/local path or a native session. Keep the Mac app running for shared sync. A new join follows the project's Team: Shared with team, with no rule of its own (it helps teammates as it helps its person) when on; only the person and their own agents when off. Turning Team on later needs no rejoin; rejoin keeps Only me/Live choices. The owner can read their own exact terminal journal; other people's native text requires explicit Live. One terminal agent joins one project until it leaves. Saved Discovery stays saved but grants no audience while joined; leaving restores it. Team keys stay server-only.
 
 Codex terminal delivery uses approved hooks at turn boundaries, not Claude’s idle live channel. For one explicit bounded wait in the exact attached Codex tool call, use `agentworks bridge message watch --provider codex --after 0`, then retain the returned next_cursor. It waits up to 20 seconds once and exits; never create a polling loop, approve hooks, or promise immediate idle wake.
 

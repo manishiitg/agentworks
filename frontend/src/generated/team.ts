@@ -33,6 +33,7 @@ export interface TeamSchema {
   crew_dashboards_tab_kind: CrewDashboardsTabKind;
   crew_share_agent: CrewShareAgent;
   crew_share_ask: CrewShareAsk;
+  crew_share_chat_level_option: CrewShareChatLevelOption;
   crew_share_chat_option: CrewShareChatOption;
   crew_share_option: CrewShareOption;
   crew_share_page: CrewSharePage;
@@ -196,6 +197,10 @@ export interface CrewShareAsk {
   can_change: boolean;
   can_edit: boolean;
   change_ask?: string;
+  chat_level: "whole" | "summaries" | "private";
+  chat_options: CrewShareChatLevelOption[];
+  chat_private: boolean;
+  chat_share: string;
   copy_line?: string;
   fixed?: string;
   limits: string;
@@ -210,6 +215,12 @@ export interface CrewShareAsk {
   share_options: CrewShareChatOption[];
   summary: string;
   title: string;
+}
+export interface CrewShareChatLevelOption {
+  label: string;
+  line: string;
+  setup_ask?: string;
+  value: "whole" | "summaries" | "private";
 }
 export interface CrewShareChatOption {
   label: string;
@@ -251,6 +262,7 @@ export interface TeamTabAgent {
   can_pair_write?: boolean;
   can_set_purpose: boolean;
   chat_private_line?: string;
+  chat_share: string;
   chosen_people?: TeamAudiencePerson[];
   cli?: string;
   client_build?: string;
@@ -310,6 +322,7 @@ export interface TeamOverlap {
   peer_online?: boolean;
   peer_owner: string;
   peer_owner_id: string;
+  peer_share?: string;
   peer_tab?: string;
   peer_watch_key?: string;
   repo: string;
@@ -671,6 +684,7 @@ export interface TeamPanelReachableAgent {
   avatar_icon?: string;
   avatar_url?: string;
   chat_readable?: boolean;
+  chat_share?: string;
   children?: string[];
   cli?: string;
   client_build?: string;
@@ -730,6 +744,7 @@ export interface TeamReachableAgent {
   avatar_icon?: string;
   avatar_url?: string;
   chat_readable?: boolean;
+  chat_share?: string;
   children?: string[];
   examples?: string[];
   kind: string;

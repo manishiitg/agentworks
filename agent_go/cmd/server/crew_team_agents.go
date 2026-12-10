@@ -20,16 +20,16 @@ import (
 // them from their own agents.
 
 type crewTeamAgent struct {
-	newForTeam  bool   // a new chat made while the Team was on starts as Team (ProductConversationRecord.NewForTeam)
-	ID          string `json:"id"`
-	sessionID   string
-	lastMessage crewTeamMessagePreview
-	WorkContext *crewTeamWorkContext `json:"work_context,omitempty"`
-	workFiles   []crewTeamWorkFileSet
-	Tab         string   `json:"tab"`
-	Name        string   `json:"name"`
-	Purpose     string   `json:"purpose,omitempty"`
-	Examples    []string `json:"examples,omitempty"`
+	initialInTeam *bool
+	ID            string `json:"id"`
+	sessionID     string
+	lastMessage   crewTeamMessagePreview
+	WorkContext   *crewTeamWorkContext `json:"work_context,omitempty"`
+	workFiles     []crewTeamWorkFileSet
+	Tab           string               `json:"tab"`
+	Name          string   `json:"name"`
+	Purpose       string   `json:"purpose,omitempty"`
+	Examples      []string `json:"examples,omitempty"`
 	// Place is where it runs: "mac" (its maker's own machine) or "server" (published).
 	Place       string `json:"place"`
 	MachineKind string `json:"machine_kind,omitempty"`
@@ -107,10 +107,10 @@ func crewTeamAgentAddressIn(t crewTeam, id string) string {
 }
 
 type crewTeamAgentsPerson struct {
-	UserID      string `json:"user_id"`
-	Name        string `json:"name"`
-	You         bool   `json:"you,omitempty"`
-	Owner       bool   `json:"owner,omitempty"`
+	UserID string `json:"user_id"`
+	Name   string `json:"name"`
+	You    bool   `json:"you,omitempty"`
+	Owner  bool   `json:"owner,omitempty"`
 	MacOn       bool   `json:"mac_on"`
 	MachineKind string `json:"machine_kind,omitempty"`
 	MachineName string `json:"machine_name,omitempty"`
@@ -160,7 +160,6 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 	ownerForkedFrom := map[string]string{}
 	ownerWorkers := map[string]bool{}
 	ownerMachines := map[string]string{}
-	ownerNew := map[string]bool{}
 	if onMac {
 		for _, tab := range crewMacTabsForTeam(ctx, t.OwnerID, t, caller) {
 			ownerConversations[tab.Tab] = tab.ConversationID
@@ -180,8 +179,6 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 		if tabs, ownerTabsKnown = readPersonMacTabsForTeam(ctx, t.OwnerID, t, true); ownerTabsKnown {
 			for _, tab := range tabs {
 				ownerTabs[tab.Tab] = true
-				// From the read that lists the tab: one made between the two reads would otherwise be saved as Private.
-				ownerNew[tab.Tab] = tab.NewForTeam
 			}
 		}
 	}
@@ -199,7 +196,7 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 		if agent.Tab == macDefaultTab {
 			name = defaultAgentName(agent.Name, false)
 		}
-		row := crewTeamAgent{newForTeam: ownerNew[agent.Tab], lastMessage: ownerPreviews[agent.Tab], WorkContext: ownerWorkContexts[agent.Tab], workFiles: ownerWorkFiles[agent.Tab], Tab: agent.Tab, Name: name, Purpose: agent.Purpose, Examples: agent.Examples, Place: place, MachineKind: owner.MachineKind, MachineName: owner.MachineName, ChatKey: macSharedAgentChatKey(t.ProjectID, agent.Tab), InTeam: t.agentInTeam(t.OwnerID, agent.Tab), forkedFrom: ownerForkedFrom[agent.Tab], worker: ownerWorkers[agent.Tab]}
+		row := crewTeamAgent{lastMessage: ownerPreviews[agent.Tab], WorkContext: ownerWorkContexts[agent.Tab], workFiles: ownerWorkFiles[agent.Tab], Tab: agent.Tab, Name: name, Purpose: agent.Purpose, Examples: agent.Examples, Place: place, MachineKind: owner.MachineKind, MachineName: owner.MachineName, ChatKey: macSharedAgentChatKey(t.ProjectID, agent.Tab), InTeam: t.agentInTeam(t.OwnerID, agent.Tab), forkedFrom: ownerForkedFrom[agent.Tab], worker: ownerWorkers[agent.Tab]}
 		if agent.Tab == macDefaultTab {
 			row.ChatKey = defaultKey
 		}
@@ -243,7 +240,7 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 				if tab.Tab == macDefaultTab {
 					name = defaultAgentName(tab.Name, false)
 				}
-				row := crewTeamAgent{newForTeam: tab.NewForTeam, lastMessage: tab.crewTeamMessagePreview, WorkContext: tab.WorkContext, workFiles: tab.WorkFiles, Tab: tab.Tab, Name: name, Purpose: tab.Purpose, Examples: tab.Examples, Place: "mac", MachineKind: person.MachineKind, MachineName: person.MachineName, ChatKey: crewMacTabRow(t.ProjectID, tab).ConversationKey, InTeam: !tab.OnlyMe, forkedFrom: tab.ForkedFrom, worker: tab.Worker}
+				row := crewTeamAgent{initialInTeam: tab.InitialInTeam, lastMessage: tab.crewTeamMessagePreview, WorkContext: tab.WorkContext, workFiles: tab.WorkFiles, Tab: tab.Tab, Name: name, Purpose: tab.Purpose, Examples: tab.Examples, Place: "mac", MachineKind: person.MachineKind, MachineName: person.MachineName, ChatKey: crewMacTabRow(t.ProjectID, tab).ConversationKey, InTeam: !tab.OnlyMe, forkedFrom: tab.ForkedFrom, worker: tab.Worker}
 				// The same chip as the owner's machine agents (owner, 6 Nov: Team members are equal).
 				row.PlaceLabel, row.PlaceTone = crewMacPlaceLabelFor(person.MacOn, caller == p.UserID, person.MachineKind, person.MachineName)
 				if tab.MachineName != "" {
@@ -430,7 +427,7 @@ func memberTeamAgentsWithDefault(ctx context.Context, t crewTeam, member, caller
 		if waiting {
 			activity, label = "waiting", crewTeamWaitingLabel(crewPersonShortName(member), member == caller)
 		}
-		out = append(out, crewTeamAgent{newForTeam: record.NewForTeam, Tab: tab, Name: name, Purpose: identity.Purpose, Examples: identity.Examples, Place: "server", ChatKey: record.ConversationKey, sessionID: record.SessionID, lastWorkedAt: crewServerChatLastWorkedAt(record.SessionID), InTeam: t.agentInTeam(member, record.ConversationKey), Activity: activity, waitingSince: since, StatusLabel: label, PlaceLabel: crewServerAgentPlaceLabel, forkedFrom: crewTeamParentTab(project, defaultKey, identity.ForkedFrom), worker: identity.workerOn()})
+		out = append(out, crewTeamAgent{Tab: tab, Name: name, Purpose: identity.Purpose, Examples: identity.Examples, Place: "server", ChatKey: record.ConversationKey, sessionID: record.SessionID, lastWorkedAt: crewServerChatLastWorkedAt(record.SessionID), InTeam: t.agentInTeam(member, record.ConversationKey), Activity: activity, waitingSince: since, StatusLabel: label, PlaceLabel: crewServerAgentPlaceLabel, forkedFrom: crewTeamParentTab(project, defaultKey, identity.ForkedFrom), worker: identity.workerOn()})
 	}
 	return out
 }

@@ -66,6 +66,9 @@ func checkCrewTeamRegistries(out io.Writer) error {
 			if !a.Rule.empty() {
 				rules++
 			}
+			if a.Rule.ChatShare != crewChatShareLive && a.Rule.ChatShare != crewChatShareSummaries && a.Rule.ChatShare != crewChatShareAgent && a.Rule.ChatShare != crewChatShareWrite {
+				valid = false
+			}
 		}
 		if valid {
 			result["result"], result["owner"] = "ok", t.OwnerID

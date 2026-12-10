@@ -39,20 +39,22 @@ func TestTeamSubdomainsWireContractsMatch(t *testing.T) {
 			Person:    "alice",
 			AgentName: "api",
 			Online:    true,
+			ChatShare: "whole_chat",
 			PRNumber:  42,
 			PRURL:     "https://example.com/pr/42",
 			IssueRef:  "#42",
 		}},
 		Visibility: crewTeamSearchVisibility{
-			SharedAgents:   1,
-			UnsyncedAgents: 1,
+			WholeChatAgents:   1,
+			PrivateAgentNames: []string{"secret-agent"},
+			UnsyncedAgents:    1,
 		},
 	})
 	if err != nil {
 		t.Fatalf("marshal crewTeamSearchReply: %v", err)
 	}
 	singleJSON := string(rawSingle)
-	for _, want := range []string{`"team_name":"Core"`, `"pr_number":42`, `"pr_url":"https://example.com/pr/42"`, `"issue_ref":"#42"`, `"shared_agents":1`, `"unsynced_agents":1`} {
+	for _, want := range []string{`"team_name":"Core"`, `"pr_number":42`, `"pr_url":"https://example.com/pr/42"`, `"issue_ref":"#42"`, `"private_agent_names":["secret-agent"]`, `"unsynced_agents":1`} {
 		if !strings.Contains(singleJSON, want) {
 			t.Fatalf("expected %s in TeamSearchReply JSON, got %s", want, singleJSON)
 		}

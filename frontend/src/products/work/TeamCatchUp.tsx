@@ -545,7 +545,7 @@ export function TeamCatchUpModal({
                     <li key={a.agent_id} className="flex items-baseline gap-2">
                       <Check aria-hidden="true" className="h-3 w-3 shrink-0 text-emerald-600 dark:text-emerald-400" />
                       <span className="truncate font-medium text-foreground">{a.owner_name} · {a.agent_name}</span>
-                      {a.mode === 'status' ? (
+                      {a.mode === 'private_status' ? (
                         <>
                           <span className="rounded-full border border-border px-1.5 py-px text-[10px] text-muted-foreground">Private</span>
                           <span className="truncate text-[11px] text-muted-foreground">status and PRs only</span>
@@ -787,7 +787,7 @@ export function TeamCatchUpModal({
                 <p className="text-[11px] text-muted-foreground">
                   {ask.writer_name ? `${ask.writer_name} checked ` : 'Your agent checked '}
                   {ask.digests_included} {ask.digests_included === 1 ? 'digest' : 'digests'}
-                  {ask.shared_agents > 0 ? ` · ${ask.shared_agents} shared ${ask.shared_agents === 1 ? 'agent' : 'agents'} available` : ''}
+                  {ask.whole_chat_agents > 0 ? ` · ${ask.whole_chat_agents} Whole-chat ${ask.whole_chat_agents === 1 ? 'agent' : 'agents'} available` : ''}
                 </p>
               </div>
             )}

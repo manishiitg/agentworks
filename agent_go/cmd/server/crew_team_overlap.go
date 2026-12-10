@@ -783,6 +783,7 @@ type overlapAgentInput struct {
 	chatKey   string
 	watchKey  string
 	address   string
+	share     string
 	online    bool
 	wc        *crewTeamWorkContext
 	fileSets  []crewTeamWorkFileSet
@@ -850,6 +851,10 @@ func crewTeamComputeOverlaps(ctx context.Context, team crewTeam, people []crewTe
 			if !own && person.Owner && onMac && agent.Tab == macDefaultTab {
 				watchKey = crewMacTabRow(team.ProjectID, crewMacTeamTab{Person: person.UserID, Tab: macDefaultTab}).ConversationKey
 			}
+			share := ""
+			if !own {
+				share = team.agentChatShareFor(ctx, viewer, person.UserID, agent.ChatKey)
+			}
 			online := agent.Place != "mac" || person.MacOn
 			if agent.Place == "mac" && agent.StatusLabel != "" && strings.EqualFold(agent.StatusLabel, "Offline") {
 				online = false
@@ -864,6 +869,7 @@ func crewTeamComputeOverlaps(ctx context.Context, team crewTeam, people []crewTe
 				chatKey:   agent.ChatKey,
 				watchKey:  watchKey,
 				address:   agent.Address,
+				share:     share,
 				online:    online,
 				wc:        wc,
 				fileSets:  sets,
@@ -915,6 +921,7 @@ func crewTeamComputeOverlaps(ctx context.Context, team crewTeam, people []crewTe
 						PeerChatKey:  b.chatKey,
 						PeerWatchKey: b.watchKey,
 						PeerAddress:  b.address,
+						PeerShare:    b.share,
 						PeerOnline:   b.online,
 						PeerBranch:   sb.Branch,
 						Files:        slices.Clone(sharedFiles),
@@ -931,6 +938,7 @@ func crewTeamComputeOverlaps(ctx context.Context, team crewTeam, people []crewTe
 						PeerChatKey:  a.chatKey,
 						PeerWatchKey: a.watchKey,
 						PeerAddress:  a.address,
+						PeerShare:    a.share,
 						PeerOnline:   a.online,
 						PeerBranch:   sa.Branch,
 						Files:        slices.Clone(sharedFiles),

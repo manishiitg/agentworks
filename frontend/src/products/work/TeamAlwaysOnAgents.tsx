@@ -130,7 +130,10 @@ export function TeamAlwaysOnAgents({
       address: string
       last_message?: string
       last_message_at?: string
+      chatShare?: string
       canPairWrite: boolean
+      isSummaries: boolean
+      isPrivate: boolean
       onlyYou?: boolean
       match?: TeamTabView['agents'][number]
     }> = []
@@ -140,6 +143,7 @@ export function TeamAlwaysOnAgents({
       const onlinePid = row.online_project.replace(/^project:/, '')
       const projectName = projectNames.get(onlinePid) || row.person || 'Online project'
       const working = row.activity === 'running' || row.activity === 'waiting'
+      const chatShare = row.chat_share || match?.chat_share
       seen.add(row.agent_id)
       rows.push({
         id: row.agent_id,
@@ -152,12 +156,15 @@ export function TeamAlwaysOnAgents({
         address: row.address || match?.address || '',
         last_message: row.last_message,
         last_message_at: row.last_message_at,
+        chatShare,
         canPairWrite: Boolean(match?.can_pair_write),
+        isSummaries: chatShare === 'summaries',
+        isPrivate: chatShare === 'agent' || Boolean(match?.chat_private_line),
         match,
       })
     }
     // Include the viewer's own online-project agents (#6057): view.reachable excludes own agents, while view.agents
-    // projects them with mine=true and online_project=<id>. Private ones too (owner, 9 Dec): they left the left menu.
+    // projects them with mine=true and online_project=<id>. Only-me ones too (owner, 9 Dec): they left the left menu.
     for (const agent of view.agents || []) {
       if (!agent.mine || !agent.online_project) continue
       const id = agent.id || agent.key
@@ -177,7 +184,10 @@ export function TeamAlwaysOnAgents({
         address: agent.address || '',
         last_message: agent.last_message,
         last_message_at: agent.last_message_at,
+        chatShare: agent.chat_share,
         canPairWrite: true,
+        isSummaries: false,
+        isPrivate: false,
         onlyYou: !agent.in_team,
         match: agent,
       })
@@ -200,7 +210,7 @@ export function TeamAlwaysOnAgents({
       onRefusalNote(`"${row.name}" does not have a direct ask address yet. Open its online project instead.`)
       return
     }
-    // A teammate's agent opens its chat view in every mode (owner, 7 Dec): the view says Pairing or Ask.
+    // A teammate's agent opens its chat view in every mode (owner, 7 Dec): the view says Pairing, Ask or Private.
     if (!row.mine && row.match) {
       openTeammateAgent(projectId, row.match.watch_key || row.match.key, row.match.owner_id)
       return
@@ -347,10 +357,10 @@ export function TeamAlwaysOnAgents({
                   </span>
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="truncate text-xs font-semibold text-foreground" title={!row.mine ? `${row.name} · ${MODE_WORD[teammateChatMode({ canPairWrite: row.canPairWrite })]}` : row.name}>
+                      <span className="truncate text-xs font-semibold text-foreground" title={!row.mine ? `${row.name} · ${MODE_WORD[teammateChatMode({ canPairWrite: row.canPairWrite, chatShare: row.isSummaries ? 'summaries' : row.isPrivate ? 'agent' : undefined })]}` : row.name}>
                         {row.name}
                       </span>
-                      {row.onlyYou && <span className="text-[10.5px] text-muted-foreground" title="Not shared with the Team">Private</span>}
+                      {row.onlyYou && <span className="text-[10.5px] text-muted-foreground" title="Not shared with the Team">Only you</span>}
                     </div>
                     <p className="truncate text-[11px] text-muted-foreground" title={secondaryLine ? `${row.projectName} · ${secondaryLine}` : row.projectName}>
                       {row.projectName}{secondaryLine ? ` · ${secondaryLine}` : ''}

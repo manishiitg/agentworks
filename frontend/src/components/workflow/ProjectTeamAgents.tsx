@@ -10,7 +10,7 @@ const errorText = (cause: unknown, fallback: string) => {
   return (typeof data?.error === 'string' ? data.error : data?.error?.message) || fallback
 }
 
-const words = { only_me: 'Private', whole_team: 'Team', chosen: 'People I pick' } as const
+const words = { only_me: 'Private', whole_team: 'Whole Team', chosen: 'Chosen people' } as const
 
 /**
  * The project's agents under a Team in its Users (owner, 26 Nov): who made each and who in the Team may ask it. The
@@ -46,12 +46,12 @@ export function ProjectTeamAgents({ teamId, projectId, connection, newAgents, ag
   }
   const yours = projectId && <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pl-9 text-xs">
     {mine.length > 1 && <span className="inline-flex items-center gap-1.5">All yours:
-      <button type="button" disabled={busy} onClick={() => void post('online-agents', { project_id: projectId, all_now: 'whole_team' })} className="rounded-md border border-border px-2 py-0.5 hover:bg-muted">Team</button>
-      <button type="button" disabled={busy} onClick={() => void post('online-agents', { project_id: projectId, all_now: 'only_me' })} className="rounded-md border border-border px-2 py-0.5 hover:bg-muted">Private</button>
+      <button type="button" disabled={busy} onClick={() => void post('online-agents', { project_id: projectId, all_now: 'whole_team' })} className="rounded-md border border-border px-2 py-0.5 hover:bg-muted">Whole Team</button>
+      <button type="button" disabled={busy} onClick={() => void post('online-agents', { project_id: projectId, all_now: 'only_me' })} className="rounded-md border border-border px-2 py-0.5 hover:bg-muted">Only me</button>
     </span>}
     <label className="inline-flex items-center gap-1.5">Your new agents start as
       <select aria-label="How your new agents start" value={newAgents || 'whole_team'} disabled={busy} onChange={event => void post('online-agents', { project_id: projectId, new_agents: event.target.value })} className="h-7 rounded-md border border-border bg-background px-1.5 text-xs">
-        <option value="whole_team">Team</option><option value="only_me">Private</option>
+        <option value="only_me">Private</option><option value="whole_team">Whole Team</option>
       </select>
     </label>
   </div>

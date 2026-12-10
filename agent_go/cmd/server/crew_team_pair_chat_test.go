@@ -49,7 +49,7 @@ func TestCrewTeamPairChatAdmissionAndOwnQueueCancel(t *testing.T) {
 				Name:    "Checkout refactor",
 				Place:   "server",
 				InTeam:  true,
-				Rule:    crewTeamAgentRule{Audience: crewTeamAudienceChosen, People: []string{"priya"}},
+				Rule:    crewTeamAgentRule{ChatShare: crewChatShareLive, Audience: crewTeamAudienceChosen, People: []string{"priya"}},
 			},
 			"team-agent-full": {
 				ID:      "team-agent-full",
@@ -59,6 +59,7 @@ func TestCrewTeamPairChatAdmissionAndOwnQueueCancel(t *testing.T) {
 				Name:    "Reader",
 				Place:   "server",
 				InTeam:  true,
+				Rule:    crewTeamAgentRule{ChatShare: crewChatShareLive},
 			},
 			"team-agent-term": {
 				ID:      "team-agent-term",
@@ -69,6 +70,7 @@ func TestCrewTeamPairChatAdmissionAndOwnQueueCancel(t *testing.T) {
 				Kind:    "terminal",
 				Place:   "mac",
 				InTeam:  true,
+				Rule:    crewTeamAgentRule{ChatShare: crewChatShareLive},
 			},
 		},
 		Pairs: map[string]crewTeamPairSession{
@@ -225,9 +227,9 @@ func TestCrewTeamPairChatAdmissionAndOwnQueueCancel(t *testing.T) {
 		{UserID: "sam", Name: "Sam", Active: true},
 	}
 	reachPriya := []crewTeamReachableAgent{
-		{ID: "team-agent-pair", Kind: "agent", Name: "Checkout refactor", Place: "server", Online: true},
-		{ID: "team-agent-full", Kind: "agent", Name: "Reader", Place: "server", Online: true},
-		{ID: "team-agent-term", Kind: "agent", Name: "Terminal", Place: "mac", Online: true},
+		{ID: "team-agent-pair", Kind: "agent", Name: "Checkout refactor", Place: "server", Online: true, ChatShare: crewChatShareLive},
+		{ID: "team-agent-full", Kind: "agent", Name: "Reader", Place: "server", Online: true, ChatShare: crewChatShareLive},
+		{ID: "team-agent-term", Kind: "agent", Name: "Terminal", Place: "mac", Online: true, ChatShare: crewChatShareLive},
 	}
 	livePriya := crewTeamLiveFrom(t.Context(), team, people, "priya", reachPriya)
 	byID := map[string]crewTeamLiveAgent{}
@@ -238,7 +240,7 @@ func TestCrewTeamPairChatAdmissionAndOwnQueueCancel(t *testing.T) {
 		t.Fatalf("chosen teammate should see joinable pair agent in live monitor, got %+v", byID["team-agent-pair"])
 	}
 	if byID["team-agent-full"].CanPairWrite || byID["team-agent-term"].CanPairWrite {
-		t.Fatalf("Shared and terminal agents must not be joinable: full=%+v term=%+v", byID["team-agent-full"], byID["team-agent-term"])
+		t.Fatalf("Full chat and terminal agents must not be joinable: full=%+v term=%+v", byID["team-agent-full"], byID["team-agent-term"])
 	}
 	liveOwner := crewTeamLiveFrom(t.Context(), team, people, "owner", nil)
 	ownerByID := map[string]crewTeamLiveAgent{}
@@ -249,10 +251,10 @@ func TestCrewTeamPairChatAdmissionAndOwnQueueCancel(t *testing.T) {
 		t.Fatalf("owner should see own live Chat together agent for the hosting pill (without CanFork), got %+v", ownerByID["team-agent-pair"])
 	}
 	if ownerByID["team-agent-full"].CanPairWrite || ownerByID["team-agent-term"].CanPairWrite {
-		t.Fatalf("owner's Shared and terminal agents must not show as Chat together: full=%+v term=%+v", ownerByID["team-agent-full"], ownerByID["team-agent-term"])
+		t.Fatalf("owner's Full chat and terminal agents must not show as Chat together: full=%+v term=%+v", ownerByID["team-agent-full"], ownerByID["team-agent-term"])
 	}
 	liveSam := crewTeamLiveFrom(t.Context(), team, people, "sam", []crewTeamReachableAgent{
-		{ID: "team-agent-full", Kind: "agent", Name: "Reader", Place: "server", Online: true},
+		{ID: "team-agent-full", Kind: "agent", Name: "Reader", Place: "server", Online: true, ChatShare: crewChatShareLive},
 	})
 	for _, r := range append(liveSam.Agents, liveSam.Idle...) {
 		if r.CanPairWrite {
@@ -390,6 +392,7 @@ func TestCrewTeamPairSessionsPrivateExpiryAndRequests(t *testing.T) {
 				Name:    "Shared helper",
 				Place:   "server",
 				InTeam:  true,
+				Rule:    crewTeamAgentRule{ChatShare: crewChatShareLive},
 			},
 		},
 		Pairs: map[string]crewTeamPairSession{
@@ -483,7 +486,7 @@ func TestCrewTeamPairSessionsPrivateExpiryAndRequests(t *testing.T) {
 	if !saved.pairAllows("team-agent-shared", "sam", time.Now().UTC()) || saved.pairAllows("team-agent-shared", "priya", time.Now().UTC()) {
 		t.Fatalf("approved Pair should admit only sam, got %+v", saved.Pairs["team-agent-shared"])
 	}
-	if !saved.Agents["team-agent-shared"].InTeam {
+	if saved.Agents["team-agent-shared"].Rule.ChatShare != crewChatShareLive {
 		t.Fatalf("approving Pair must not alter Share rule, got %+v", saved.Agents["team-agent-shared"].Rule)
 	}
 }
@@ -519,6 +522,7 @@ func TestCrewTeamPairKeepOpenAndJoinedState(t *testing.T) {
 				Name:    "Dev agent",
 				Place:   "server",
 				InTeam:  true,
+				Rule:    crewTeamAgentRule{ChatShare: crewChatShareLive},
 			},
 		},
 	}
@@ -729,7 +733,7 @@ func TestCrewTeamPairOnOnlineProjectChatReachesLinkedTeam(t *testing.T) {
 		People: []crewTeamPerson{{UserID: "priya"}, {UserID: "sam"}},
 		Agents: map[string]crewTeamRegisteredAgent{
 			"team-agent-lip":   {ID: "team-agent-lip", OwnerID: "owner", Tab: "lip", ChatKey: "pair-proj:chat:lip", Name: "Lip sync", Place: "server", InTeam: true},
-			"team-agent-quiet": {ID: "team-agent-quiet", OwnerID: "owner", Tab: "quiet", ChatKey: "pair-proj:chat:quiet", Name: "Quiet", Place: "server", InTeam: false},
+			"team-agent-quiet": {ID: "team-agent-quiet", OwnerID: "owner", Tab: "quiet", ChatKey: "pair-proj:chat:quiet", Name: "Quiet", Place: "server", InTeam: false, Rule: crewTeamAgentRule{ChatShare: crewChatShareSummaries}},
 		},
 		AgentDefaults: map[string]string{"owner": crewShareOnlyMe},
 		Pairs: map[string]crewTeamPairSession{
@@ -746,7 +750,7 @@ func TestCrewTeamPairOnOnlineProjectChatReachesLinkedTeam(t *testing.T) {
 		Agents: map[string]crewTeamRegisteredAgent{
 			"team-agent-linked": {ID: "team-agent-linked", OwnerID: crewTeamProjectMakerID("pair-proj", "owner"), Tab: "lip", ChatKey: "pair-proj:chat:lip", Name: "Lip sync", Place: "server", InTeam: true},
 			// The Team's stale copy says shared; the maker set it to Only me on the project's own record.
-			"team-agent-stale": {ID: "team-agent-stale", OwnerID: crewTeamProjectMakerID("pair-proj", "owner"), Tab: "quiet", ChatKey: "pair-proj:chat:quiet", Name: "Quiet", Place: "server", InTeam: true},
+			"team-agent-stale": {ID: "team-agent-stale", OwnerID: crewTeamProjectMakerID("pair-proj", "owner"), Tab: "quiet", ChatKey: "pair-proj:chat:quiet", Name: "Quiet", Place: "server", InTeam: true, Rule: crewTeamAgentRule{ChatShare: crewChatShareLive}},
 		},
 	}
 	if !linked.pairAllows("team-agent-linked", "priya", now) || linked.pairViewForViewer("team-agent-linked", "priya", now) == nil {
@@ -771,8 +775,8 @@ func TestCrewTeamPairOnOnlineProjectChatReachesLinkedTeam(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stale := read.Agents["team-agent-stale"]; stale.InTeam {
-		t.Fatalf("the Team's copy of an Only me online chat was read as shared")
+	if stale := read.Agents["team-agent-stale"]; stale.InTeam || stale.Rule.ChatShare != crewChatShareSummaries {
+		t.Fatalf("the Team's copy of an Only me online chat was read as shared: in_team=%t chat_share=%q", stale.InTeam, stale.Rule.ChatShare)
 	}
 	if !read.Agents["team-agent-linked"].InTeam {
 		t.Fatal("a shared online chat was read as Only me")

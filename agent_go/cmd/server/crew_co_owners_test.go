@@ -570,9 +570,9 @@ func TestServerCoOwnersReachEachOthersAgents(t *testing.T) {
 	}
 }
 
-// #4940 (owner, 30 Nov): server projects use the same agent sharing model as Mac Teams (Private or Team, #6870),
-// co-owners see each other's shared chats and own header sharing controls, browser
-// Ask over seat: is admitted for co-owners, and linked Teams appear as In Team rows under People.
+// #4940 (owner, 30 Nov): server projects use the same 4-level agent sharing model as Mac Teams (Only me, Agent only,
+// Full chat, Chat together), co-owners see each other's shared chats and own header sharing controls, new agents start
+// Only me, browser Ask over seat: is admitted for co-owners, and linked Teams appear as In Team rows under People.
 func TestServerUnifiedAgentSharingAndInTeamRow(t *testing.T) {
 	f, _ := newExternalCrewCommandFixture(t)
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
@@ -608,7 +608,7 @@ func TestServerUnifiedAgentSharingAndInTeamRow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Co-owner gets own agents + owner's existing unconfigured agent, shared, + SharedIn = "Co-owners".
+	// Co-owner gets own agents + owner's existing unconfigured agent as Full chat + SharedIn = "Co-owners".
 	otherTab := crewTeamTabFor(otherCtx, teamRecord, "other")
 	if otherTab.SharedIn != "Co-owners" {
 		t.Fatalf("expected SharedIn=Co-owners, got %q", otherTab.SharedIn)
@@ -618,7 +618,7 @@ func TestServerUnifiedAgentSharingAndInTeamRow(t *testing.T) {
 		if a.Mine && a.WatchKey == otherChat.ConversationKey && a.CanChange {
 			sawOwn = true
 		}
-		if !a.Mine && a.WatchKey == ownerChat.ConversationKey && a.InTeam && a.Place == "server" {
+		if !a.Mine && a.WatchKey == ownerChat.ConversationKey && a.InTeam && a.Place == "server" && a.ChatShare == crewChatShareLive {
 			sawOwner = true
 		}
 	}
@@ -640,11 +640,11 @@ func TestServerUnifiedAgentSharingAndInTeamRow(t *testing.T) {
 	if len(otherTab.Reachable) == 0 || !otherTab.Reachable[0].Online || !otherTab.Reachable[0].ChatReadable {
 		t.Fatalf("co-owner tab missing online readable reach row: %+v", otherTab.Reachable)
 	}
-	// A chat made while nothing was shared starts Private (#6870): the owner never sees it.
+	// A new agent starts in the Team with a Summaries-only chat (owner, 1 Dec): the owner never gets its chat.
 	ownerTab := crewTeamTabFor(ownerCtx, teamRecord, "owner")
 	for _, a := range ownerTab.Agents {
-		if !a.Mine && a.WatchKey == newPrivateChat.ConversationKey {
-			t.Fatalf("a private agent is listed to the owner: %+v", a)
+		if !a.Mine && a.WatchKey == newPrivateChat.ConversationKey && crewChatShareReadable(a.ChatShare) {
+			t.Fatalf("new agent's chat readable by the owner: %+v", a)
 		}
 	}
 	// Co-owner shares their agent with Team and starts a standalone Pair session (#5108); owner sees CanPairWrite=true.

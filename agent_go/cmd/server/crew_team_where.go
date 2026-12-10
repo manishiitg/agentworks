@@ -166,7 +166,7 @@ func (api *StreamingAPI) handleCrewTeamWhere(w http.ResponseWriter, r *http.Requ
 				continue // an agent already on the Team keeps its saved choice
 			}
 			id := crewTeamAgentIDPrefix + uuid.NewString()
-			agents[id] = crewTeamRegisteredAgent{ID: id, OwnerID: claims.UserID, Tab: choice.Tab, Name: choice.Name, ChatKey: chat, Place: "mac", InTeam: false}
+			agents[id] = crewTeamRegisteredAgent{ID: id, OwnerID: claims.UserID, Tab: choice.Tab, Name: choice.Name, ChatKey: chat, Place: "mac", InTeam: false, Rule: crewTeamDefaultRule()}
 			saved = append(saved, agents[id])
 		}
 	}); err != nil {
@@ -174,7 +174,7 @@ func (api *StreamingAPI) handleCrewTeamWhere(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	for _, a := range saved {
-		log.Printf("[TEAM_AGENT_DEFAULT] project=%s actor=%s agent=%s tab=%s outcome=saved in_team=false reason=linked_existing_project", project, claims.UserID, a.ID, a.Tab)
+		log.Printf("[TEAM_AGENT_DEFAULT] project=%s actor=%s agent=%s tab=%s outcome=saved in_team=false rule=%s reason=linked_existing_project", project, claims.UserID, a.ID, a.Tab, a.Rule.ChatShare)
 	}
 	log.Printf("[CREW_TEAM] project=%s actor=%s event=where where=%s place=%s machine_kind=%s revision=%d", project, logUsernameForUserID(claims.UserID), in.Where, in.Where, firstNonEmptyTrimmed(machineKind, "none"), t.Revision)
 	if in.Where == "mac" {
