@@ -353,6 +353,12 @@ func (api *StreamingAPI) crewSync(ctx context.Context, claims *UserClaims, id st
 		out := crewSyncReply{ProjectID: id, Binding: b, Workspace: roots.Virtual, Place: crewPlace(claims.UserID, id, b)}
 		if IsLocalMode() {
 			dr := directRemote.Status()
+			pwaCount := 0
+			for _, dev := range dr.Devices {
+				if dev.PWA {
+					pwaCount++
+				}
+			}
 			out.DirectRemote = &directRemoteStatusSummary{
 				Status:             dr.Status,
 				Method:             dr.Method,
@@ -361,6 +367,8 @@ func (api *StreamingAPI) crewSync(ctx context.Context, claims *UserClaims, id st
 				HelperInstalled:    dr.HelperInstalled,
 				TailscaleAvailable: dr.TailscaleAvailable,
 				DeviceCount:        len(dr.Devices),
+				PWADeviceCount:     pwaCount,
+				HasPWADevice:       pwaCount > 0,
 				RefusalReason:      dr.RefusalReason,
 				AllowedProjects:    dr.AllowedProjects,
 				ProjectAllowed:     directRemote.AllowsProject(id),

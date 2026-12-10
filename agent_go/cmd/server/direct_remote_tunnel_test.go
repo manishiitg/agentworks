@@ -1426,3 +1426,54 @@ func TestDirectRemoteFullMacAppScope(t *testing.T) {
 		t.Fatalf("expected 200 for proj-b after switching back to all, got %d", code)
 	}
 }
+
+func TestDirectRemoteDevicePWADetection(t *testing.T) {
+	_, mgr, _ := setupDirectRemoteTestRouter(t)
+
+	// 1. Device recorded directly from a Home Screen PWA carries pwa=true.
+	mgr.recordDevice("sess-pwa-direct", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148", directRemoteMethodTailscale, true)
+	// 2. Device recorded from regular mobile Safari starts with pwa=false.
+	mgr.recordDevice("sess-browser-upgrade", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Safari/604.1", directRemoteMethodTailscale, false)
+
+	st := mgr.Status()
+	byID := map[string]directRemoteDevice{}
+	for _, d := range st.Devices {
+		byID[d.ID] = d
+	}
+	if !byID["sess-pwa-direct"].PWA {
+		t.Fatalf("expected sess-pwa-direct to have PWA=true, got %+v", byID["sess-pwa-direct"])
+	}
+	if byID["sess-browser-upgrade"].PWA {
+		t.Fatalf("expected sess-browser-upgrade to start with PWA=false, got %+v", byID["sess-browser-upgrade"])
+	}
+
+	// 3. Subsequent authenticated request with X-AgentWorks-Display: standalone promotes PWA=true and persists immediately.
+	tok, err := generateSessionJWT("default", "user", "", "local", "sess-browser-upgrade")
+	if err != nil {
+		t.Fatalf("generateSessionJWT: %v", err)
+	}
+	reqStandalone := httptest.NewRequest(http.MethodGet, "/api/health", nil)
+	reqStandalone.Header.Set("Authorization", "Bearer "+tok)
+	reqStandalone.Header.Set(directRemoteDisplayHeader, "standalone")
+	mgr.touchDeviceFromRequest(reqStandalone)
+
+	// Reload from disk right away (within 5-min throttle window) to prove immediate persistence.
+	reloaded := newDirectRemoteManager()
+	reloadedByID := map[string]directRemoteDevice{}
+	for _, d := range reloaded.Status().Devices {
+		reloadedByID[d.ID] = d
+	}
+	if !reloadedByID["sess-browser-upgrade"].PWA {
+		t.Fatalf("expected promoted PWA=true to persist immediately across reload, got %+v", reloadedByID["sess-browser-upgrade"])
+	}
+
+	// 4. A later request without the header must not downgrade PWA back to false.
+	reqPlain := httptest.NewRequest(http.MethodGet, "/api/health", nil)
+	reqPlain.Header.Set("Authorization", "Bearer "+tok)
+	reloaded.touchDeviceFromRequest(reqPlain)
+	for _, d := range reloaded.Status().Devices {
+		if d.ID == "sess-browser-upgrade" && !d.PWA {
+			t.Fatalf("expected PWA=true to remain sticky when header is omitted")
+		}
+	}
+}

@@ -19,6 +19,7 @@ import {
   type DirectRemoteProjectChoice,
 } from '../../products/work/DirectRemoteLocalSection'
 import { RemoteControlPhoneQr } from '../../products/work/RemoteControlPhoneQr'
+import { DirectRemotePwaTip } from '../../products/work/DirectRemotePwaTip'
 import { DIRECT_REMOTE_CHANGED_EVENT, notifyDirectRemoteChanged } from '../../products/work/useCrewPanel'
 
 function hostOf(rawUrl?: string): string {
@@ -356,6 +357,16 @@ export default function MacRemoteControlSettings() {
           onStopDirect={() => { void stopDirect(false) }}
           onSelectTailscale={() => { setSelectedMethod('tailscale'); void startDirect('tailscale') }}
           onSwitchToServerMode={() => {}}
+        />
+
+        <DirectRemotePwaTip
+          isOn={isDirectOn}
+          method={activeMethod}
+          devices={devices}
+          tailscaleAvailable={Boolean(remote?.tailscale_available)}
+          busy={busy}
+          onUseTailscale={() => { setSelectedMethod('tailscale'); void startDirect('tailscale') }}
+          onChangeLink={() => setShowOptions(true)}
         />
 
         {!isDirectOn && !isStarting && !showOptions && !isDirectRefused && directStatus !== 'needs_helper' && directStatus !== 'error' && (

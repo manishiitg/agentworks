@@ -24,6 +24,8 @@ type directRemoteStatusSummary struct {
 	HelperInstalled    bool     `json:"helper_installed"`
 	TailscaleAvailable bool     `json:"tailscale_available"`
 	DeviceCount        int      `json:"device_count"`
+	PWADeviceCount     int      `json:"pwa_device_count"`
+	HasPWADevice       bool     `json:"has_pwa_device"`
 	RefusalReason      string   `json:"refusal_reason,omitempty"`
 	AllowedProjects    []string `json:"allowed_projects"`
 	ProjectAllowed     bool     `json:"project_allowed"`

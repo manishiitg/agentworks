@@ -6,6 +6,7 @@ import type {
   WorkspaceNavigationItem as WireWorkspaceNavigationItem,
 } from '../generated/sidebar'
 import { admissionWindowHeaders } from '../utils/chatDeliveryTelemetry'
+import { isStandaloneWebApp } from '../utils/phoneShortCode'
 console.log('Cache bust: 2026-02-08-150000');
 import { folderConnection, remoteProjectConnection, remoteRequestConnection } from '../utils/remoteSessions'
 import axios from 'axios'
@@ -605,6 +606,10 @@ api.interceptors.request.use((config) => {
     config.headers['Authorization'] = `Bearer ${authToken}`
   }
 
+  if (isStandaloneWebApp() && !config.headers['X-AgentWorks-Display']) {
+    config.headers['X-AgentWorks-Display'] = 'standalone'
+  }
+
   return markRequestStart(config)
 }, error => { throw error }, { synchronous: true })
 
@@ -714,6 +719,10 @@ workspaceApi.interceptors.request.use((config) => {
     if (userId && !config.headers['X-User-ID']) {
       config.headers['X-User-ID'] = userId
     }
+  }
+
+  if (isStandaloneWebApp() && !config.headers['X-AgentWorks-Display']) {
+    config.headers['X-AgentWorks-Display'] = 'standalone'
   }
 
   return markRequestStart(config)
@@ -2651,6 +2660,7 @@ export interface DirectRemoteDevice {
   method: string
   signed_in_at: string
   seen_at: string
+  pwa?: boolean
 }
 
 export type DirectRemoteScope = 'selected' | 'all'

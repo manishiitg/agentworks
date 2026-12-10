@@ -12,6 +12,7 @@ import {
   DirectLocalStatusAlerts,
   DirectMethodPicker,
 } from '../../products/work/DirectRemoteLocalSection'
+import { DirectRemotePwaTip, hasDirectRemotePwaDevice } from '../../products/work/DirectRemotePwaTip'
 import { RemoteControlPhoneQr } from '../../products/work/RemoteControlPhoneQr'
 import { DIRECT_REMOTE_CHANGED_EVENT, notifyDirectRemoteChanged } from '../../products/work/useCrewPanel'
 import { Switch } from '../ui/Switch'
@@ -305,6 +306,16 @@ export function MacRemoteControlSidebarButton() {
             }}
           />
 
+          <DirectRemotePwaTip
+            isOn={isOn}
+            method={activeMethod}
+            devices={remote.devices ?? []}
+            tailscaleAvailable={remote.tailscale_available}
+            busy={busy}
+            onUseTailscale={() => { setSelectedMethod('tailscale'); void startDirect('tailscale') }}
+            onChangeLink={() => setShowOptions(true)}
+          />
+
           {!isRefused && !isOn && !isStarting && !showOptions && directStatus !== 'needs_helper' && directStatus !== 'error' && (
             <Button
               type="button"
@@ -375,6 +386,12 @@ export function MacRemoteControlSidebarButton() {
           <div className="flex items-center justify-between gap-2 border-t border-border pt-2 text-[11.5px]">
             <span className="text-muted-foreground">
               {devicesCount} signed-in {devicesCount === 1 ? 'device' : 'devices'}
+              {hasDirectRemotePwaDevice(remote.devices) && (
+                <>
+                  {' · '}
+                  <span className="font-medium text-emerald-600 dark:text-emerald-400">Home Screen app</span>
+                </>
+              )}
             </span>
             <button
               type="button"
