@@ -28,6 +28,9 @@ var runAgyUsageCommand = runAgyUsageCLI
 // refresh and endpoint selection stay in agy itself.
 func ReadAccountUsage(ctx context.Context, environment []string) (llmtypes.AccountUsage, error) {
 	result := llmtypes.AccountUsage{CheckedAt: time.Now().UTC()}
+	if agyEnvValue(environment, "GEMINI_API_KEY") != "" {
+		return result, nil
+	}
 	home := agyEnvValue(environment, "HOME")
 	if home == "" {
 		return result, llmtypes.AccountUsageFailure("no_account_home")

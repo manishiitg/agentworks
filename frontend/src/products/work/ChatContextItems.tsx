@@ -48,11 +48,16 @@ export function shortResetIn(iso: string | undefined, now: number): string {
 }
 
 /**
- * Plan use for the collapsed Context row ("5h 8% · 7d 62% · Tue"). A window at least half used also shows when it resets:
- * the 5h window the time left ("2h"), others the weekday, or "in 5h" when under a day away. Full times are in its hover text.
+ * Plan use for the collapsed Context row ("5h 8% · 7d 62% · Tue"). Keeps headline windows only (split or
+ * model-scoped windows like "7d · Opus" or "month · Auto" stay in the expanded Your plan block and hover text).
+ * A window at least half used also shows when it resets: the 5h window the time left ("2h"), others the weekday,
+ * or "in 5h" when under a day away.
  */
 export function chatLimitsPercent(limits: ChatContextView['limits'], now = Date.now()): string {
-  return (limits ?? []).map(limit => {
+  const all = limits ?? []
+  const headline = all.filter(limit => !limit.label.includes(' · '))
+  const shown = headline.length > 0 ? headline : all
+  return shown.map(limit => {
     const base = `${limit.label} ${Math.round(limit.used_percent)}%`
     const left = limit.used_percent >= 50 ? shortResetIn(limit.resets_at, now) : ''
     if (!left) return base

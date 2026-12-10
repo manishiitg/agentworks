@@ -8,12 +8,22 @@ vi.mock('../../services/api', () => ({ agentApi: {} }))
 vi.mock('../../stores/useChatStore', () => ({ useChatStore: Object.assign((select: (state: { activeTabId: string; chatTabs: Record<string, never> }) => unknown) => select({ activeTabId: '', chatTabs: {} }), { getState: () => ({ addToast: () => {} }) }) }))
 import { ComposerDisplayMenu } from './ComposerDisplayMenu'
 import { useChatDisplayStore } from '../../stores/useChatDisplayStore'
-import { chatLimitsPercent, PlanWindowRow } from './ChatContextItems'
+import { chatLimitsPeak, chatLimitsPercent, chatLimitsText, PlanWindowRow } from './ChatContextItems'
 
 it('shows every reported subscription window, not just the fullest, without inventing absent windows', () => {
  expect(chatLimitsPercent([{label:'5h',used_percent:40},{label:'7d',used_percent:100,resets_at:'2026-11-20T12:00:00Z'}])).toBe('5h 40% · 7d 100%')
  expect(chatLimitsPercent([{label:'5h',used_percent:0}])).toBe('5h 0%')
  expect(chatLimitsPercent(undefined)).toBe('')
+})
+
+it('keeps split and model-scoped windows out of the collapsed header while keeping them in hover text and peak', () => {
+ const limits=[{label:'5h',used_percent:20},{label:'7d',used_percent:45},{label:'7d · Opus',used_percent:88}]
+ expect(chatLimitsPercent(limits)).toBe('5h 20% · 7d 45%')
+ expect(chatLimitsText(limits)).toBe('5h 20% · 7d 45% · 7d · Opus 88%')
+ expect(chatLimitsPeak(limits)).toBe('88%')
+ const cursor=[{label:'month',used_percent:42},{label:'month · Auto',used_percent:15},{label:'month · API',used_percent:60}]
+ expect(chatLimitsPercent(cursor)).toBe('month 42%')
+ expect(chatLimitsText(cursor)).toBe('month 42% · month · Auto 15% · month · API 60%')
 })
 
 it('adds a short reset to a collapsed-row window only once it is at least half used', () => {

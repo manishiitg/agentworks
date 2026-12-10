@@ -9,7 +9,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"time"
 	"unicode"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentprofiles"
@@ -122,40 +121,54 @@ func (api *StreamingAPI) chatFallbackAccounts(ctx context.Context, userID, sessi
 		if signIn, needed := accountSignIns.get(view.Provider, connID); needed && signIn.Needed {
 			continue
 		}
+		modelID := pickFallbackModelID(option, view.AllowedModels, sameProvider, next.ModelID)
+		if modelID == "" {
+			continue
+		}
 		maxPct := -1.0
 		quotaSummary := ""
 		if snapshot, hasSnap := subscriptionLimits.get(view.Provider, connID); hasSnap {
+			selected := selectChatUsageLimits(view.Provider, modelID, snapshot.Windows)
 			exhausted := false
-			var limits []chatUsageLimit
-			for _, w := range snapshot.Windows {
-				if w.UsedPercent >= 100 {
+			for _, l := range selected {
+				if !fallbackLimitAppliesToModel(view.Provider, modelID, l.Label) {
+					continue
+				}
+				if l.UsedPercent >= 100 {
 					exhausted = true
 					break
 				}
-				if w.UsedPercent > maxPct {
-					maxPct = w.UsedPercent
+				if l.UsedPercent > maxPct {
+					maxPct = l.UsedPercent
 				}
-				var resets time.Time
-				if w.ResetsAt != nil {
-					resets = *w.ResetsAt
+			}
+			// Fallback safety: if no window mapped through selectChatUsageLimits (for example an
+			// unknown provider label), still respect 100% exhaustion on raw snapshot windows.
+			if len(selected) == 0 {
+				for _, w := range snapshot.Windows {
+					if w.UsedPercent >= 100 {
+						exhausted = true
+						break
+					}
+					if w.UsedPercent > maxPct {
+						maxPct = w.UsedPercent
+					}
 				}
-				limits = appendChatUsageLimit(limits, chatProbeWindowName(w.Label), w.UsedPercent, resets)
 			}
 			if exhausted {
 				continue
 			}
-			parts := make([]string, 0, len(limits))
-			for _, l := range limits {
+			parts := make([]string, 0, len(selected))
+			for _, l := range selected {
+				if strings.Contains(l.Label, " · ") {
+					continue
+				}
 				parts = append(parts, fmt.Sprintf("%s %.0f%%", l.Label, l.UsedPercent))
 			}
 			quotaSummary = strings.Join(parts, " · ")
 		}
 		if quotaSummary == "" && accountBilling(ctx, view.Provider, connID) == billingAPIKey {
 			quotaSummary = "API key"
-		}
-		modelID := pickFallbackModelID(option, view.AllowedModels, sameProvider, next.ModelID)
-		if modelID == "" {
-			continue
 		}
 		candidates = append(candidates, candidate{
 			account: usageLimitFallbackAccount{
@@ -201,6 +214,24 @@ func (api *StreamingAPI) chatFallbackAccounts(ctx context.Context, userID, sessi
 		out = out[:capacityFallbackMax]
 	}
 	return true, out
+}
+
+// fallbackLimitAppliesToModel reports whether a projected plan window applies to the candidate
+// fallback model. Cursor's Auto and API pools are distinct; all other providers' windows are
+// already filtered to the active model by selectChatUsageLimits.
+func fallbackLimitAppliesToModel(provider, model, label string) bool {
+	if chatProviderKey(provider) != "cursor" {
+		return true
+	}
+	isAuto := strings.EqualFold(strings.TrimSpace(model), "auto")
+	switch label {
+	case "month · Auto":
+		return isAuto || strings.TrimSpace(model) == ""
+	case "month · API":
+		return strings.TrimSpace(model) != "" && !isAuto
+	default:
+		return true
+	}
 }
 
 // pickOtherModelID is a model this account may use other than the one at

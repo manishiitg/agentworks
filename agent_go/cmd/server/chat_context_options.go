@@ -258,6 +258,10 @@ func appendChatUsageLimit(limits []chatUsageLimit, name string, percent float64,
 	case "month":
 		label = "month"
 	}
+	return appendCustomChatUsageLimit(limits, label, percent, resets)
+}
+
+func appendCustomChatUsageLimit(limits []chatUsageLimit, label string, percent float64, resets time.Time) []chatUsageLimit {
 	if label == "" || math.IsNaN(percent) {
 		return limits
 	}
@@ -423,8 +427,14 @@ func (api *StreamingAPI) chatUsage(sessionID string, subject chatUsageSubject, w
 	if !subject.switched {
 		used, window, limits = api.chatContextUsage(sessionID, subject.provider, subject.model, withLimits)
 	}
-	if withLimits && len(limits) == 0 {
-		limits = api.probedChatLimits(subject.owner, subject.provider, subject.connection)
+	if withLimits {
+		if len(limits) == 0 {
+			limits = api.probedChatLimitsForModel(subject.owner, subject.provider, subject.model, subject.connection)
+		} else if subject.connection != "" {
+			if snapshot, ok := subscriptionLimits.get(subject.provider, subject.connection); ok {
+				limits = mergeExtraChatUsageLimits(limits, selectChatUsageLimits(subject.provider, subject.model, snapshot.Windows))
+			}
+		}
 	}
 	return used, window, limits
 }
