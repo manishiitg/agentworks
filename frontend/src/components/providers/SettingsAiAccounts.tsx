@@ -586,10 +586,7 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
                               kind={extraCreditsTarget.kind}
                               existingAccounts={accounts}
                               piVersion={providerMap.get('pi-cli')?.installed_version}
-                              onUpdatePi={providerMap.get('pi-cli')?.install_available ? () => {
-                                setExtraCreditsTarget(null)
-                                void startCliUpdate('pi-cli')
-                              } : undefined}
+                              piInstallAvailable={providerMap.get('pi-cli')?.install_available}
                               onClose={() => setExtraCreditsTarget(null)}
                               onSaved={() => void refresh()}
                             />

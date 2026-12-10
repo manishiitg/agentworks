@@ -79,20 +79,21 @@ export function ExtraCreditsCard({
   kind,
   existingAccounts,
   piVersion,
-  onUpdatePi,
+  piInstallAvailable,
   onClose,
   onSaved,
 }: {
   kind: ExtraCreditsKind
   existingAccounts: ProviderConnection[]
   piVersion?: string
-  onUpdatePi?: () => void
+  piInstallAvailable?: boolean
   onClose: () => void
   onSaved: () => void
 }) {
   const [keyValue, setKeyValue] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const [updateSession, setUpdateSession] = useState<ProviderSetupSession | null>(null)
   const [session, setSession] = useState<ProviderSetupSession | null>(null)
   const cardRef = useRef<HTMLElement>(null)
 
@@ -163,8 +164,22 @@ export function ExtraCreditsCard({
     }
   }
 
+  const handleUpdatePiThenSignIn = async () => {
+    setSaving(true)
+    setError('')
+    try {
+      const started = await llmConfigService.startProviderSetup('pi-cli', 'install', 100, 24)
+      setUpdateSession(started)
+    } catch (err) {
+      setError(providerApiErrorText(err, 'Could not start Pi update.'))
+    } finally {
+      setSaving(false)
+    }
+  }
+
   if (kind === 'ultra') {
     const needsPiUpdate = isPiVersionBelow(piVersion, 1, 9)
+    const canChainUpdate = needsPiUpdate && Boolean(piInstallAvailable)
     return (
       <section ref={cardRef} className="rounded-lg border border-primary/35 bg-card p-3.5 shadow-sm" aria-label="Use Google AI Ultra in Pi">
         <div className="flex items-start justify-between gap-3">
@@ -182,29 +197,41 @@ export function ExtraCreditsCard({
           </button>
         </div>
 
-        {needsPiUpdate && !session && (
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
-            <span>
-              Pi <strong className="font-semibold">v{piVersion}</strong> is installed — Google AI Ultra sign-in requires <strong className="font-semibold">Pi 1.9.0+</strong>.
-            </span>
-            {onUpdatePi && (
-              <Button size="sm" variant="outline" onClick={onUpdatePi}>
-                Update Pi to 1.9.0+
-              </Button>
-            )}
+        {needsPiUpdate && !session && !updateSession && (
+          <div className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+            Pi <strong className="font-semibold">v{piVersion}</strong> is installed — Google AI Ultra sign-in requires <strong className="font-semibold">Pi 1.9.0+</strong>.
+            {canChainUpdate ? ' Clicking below updates Pi first, then opens Google sign-in automatically.' : ' Update Pi to 1.9.0+ before signing in.'}
           </div>
         )}
 
         <ol className="mt-3 list-decimal space-y-1 pl-5 text-xs text-muted-foreground">
-          <li>Click <strong className="text-foreground">Sign in with Google</strong> below — AgentWorks creates an isolated Pi account and starts <code className="rounded bg-muted px-1 py-0.5 text-foreground">/login google-ai-ultra</code> for you.</li>
+          <li>Click <strong className="text-foreground">{canChainUpdate ? 'Update Pi & sign in with Google' : 'Sign in with Google'}</strong> below — AgentWorks creates an isolated Pi account and starts <code className="rounded bg-muted px-1 py-0.5 text-foreground">/login google-ai-ultra</code> for you.</li>
           <li>Approve in your browser when the Google sign-in link appears (renews every 7 days).</li>
         </ol>
 
         {error && <p role="alert" className="mt-2.5 text-xs text-destructive">{error}</p>}
 
-        {session ? (
+        {updateSession ? (
+          <div className="mt-3 space-y-1.5">
+            <p className="text-xs font-medium text-muted-foreground">Step 1 of 2 — Updating Pi to 1.9.0+ (Google sign-in opens automatically next)…</p>
+            <GuidedProviderTerminal
+              key={updateSession.id}
+              session={updateSession}
+              onFinished={done => {
+                setUpdateSession(null)
+                if (done.status === 'completed' || done.exit_code === 0) {
+                  void handleStartUltraSignIn()
+                } else if (done.status !== 'cancelled') {
+                  setError(done.error || 'Pi update did not complete. Try again or run `pi update`.')
+                }
+              }}
+              onClose={() => setUpdateSession(null)}
+            />
+          </div>
+        ) : session ? (
           <div className="mt-3">
             <GuidedProviderTerminal
+              key={session.id}
               session={session}
               initialCommand="/login google-ai-ultra"
               onFinished={finish}
@@ -213,9 +240,13 @@ export function ExtraCreditsCard({
           </div>
         ) : (
           <div className="mt-3 flex flex-wrap items-center gap-2">
-            <Button size="sm" onClick={() => void handleStartUltraSignIn()} disabled={saving}>
+            <Button
+              size="sm"
+              onClick={() => void (canChainUpdate ? handleUpdatePiThenSignIn() : handleStartUltraSignIn())}
+              disabled={saving}
+            >
               {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
-              Sign in with Google
+              {canChainUpdate ? 'Update Pi & sign in with Google' : 'Sign in with Google'}
             </Button>
             <Button size="sm" variant="ghost" onClick={onClose} disabled={saving}>Cancel</Button>
           </div>
