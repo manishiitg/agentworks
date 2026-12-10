@@ -138,8 +138,11 @@ func crewTeamRowProject(t crewTeam, owner string) string {
 	return t.ProjectID
 }
 
-// crewTeamsJoinedBy are the Teams on this server that have the online project as a member now.
-func crewTeamsJoinedBy(project string) []crewTeam {
+// crewTeamsJoinedByRecord returns the raw saved Team records (without loading
+// online-project agent overrides) that are on and include project as a member.
+// Use this for membership-only checks; callers needing agent rules or online
+// records must call crewTeamsJoinedBy (#6932).
+func crewTeamsJoinedByRecord(project string) []crewTeam {
 	if project == "" {
 		return nil
 	}
@@ -156,9 +159,26 @@ func crewTeamsJoinedBy(project string) []crewTeam {
 		if !entry.IsDir() || entry.Name() == project {
 			continue
 		}
-		if t, ok := readCrewTeamUnchanged(filepath.Join(state, "team-folders", entry.Name(), "team.json"), entry.Name()); ok && t.On && t.hasProject(project) {
+		file := filepath.Join(state, "team-folders", entry.Name(), "team.json")
+		t, ok := readCrewTeamRecordUnchanged(file, entry.Name())
+		if !ok {
+			if _, statErr := os.Stat(file); statErr == nil {
+				logOnChange("crew_team_membership_read_failed|"+entry.Name(), "[CREW_TEAM] project=%s event=membership_scan_skipped reason=team_read_failed", entry.Name())
+			}
+			continue
+		}
+		if t.On && t.hasProject(project) {
 			out = append(out, t)
 		}
+	}
+	return out
+}
+
+// crewTeamsJoinedBy are the Teams on this server that have the online project as a member now.
+func crewTeamsJoinedBy(project string) []crewTeam {
+	out := crewTeamsJoinedByRecord(project)
+	for i := range out {
+		out[i] = out[i].withProjectRecords()
 	}
 	return out
 }
@@ -211,11 +231,26 @@ func readCrewTeamRecordUnchanged(file, project string) (crewTeam, bool) {
 // readCrewTeamReadOnly returns a read-only crewTeam for project via readCrewTeamUnchanged
 // (one stat per call; re-parses immediately on atomic write). Callers must never mutate the returned maps/slices.
 func readCrewTeamReadOnly(project string) (crewTeam, error) {
+	t, err := readCrewTeamReadOnlyErr(project)
+	if err != nil {
+		return crewTeam{}, fmt.Errorf("team record is unavailable")
+	}
+	return t, nil
+}
+
+// readCrewTeamReadOnlyErr is readCrewTeamReadOnly preserving os.ErrNotExist when
+// team.json does not exist, so callers like handleCrewTeam GET can distinguish a
+// missing/deleted Team from a corrupt record without deep-cloning the whole map (#6932).
+func readCrewTeamReadOnlyErr(project string) (crewTeam, error) {
 	dir, err := crewTeamDir(project)
 	if err != nil {
 		return crewTeam{}, err
 	}
-	if t, ok := readCrewTeamUnchanged(filepath.Join(dir, "team.json"), project); ok {
+	file := filepath.Join(dir, "team.json")
+	if _, err := os.Stat(file); err != nil {
+		return crewTeam{}, err
+	}
+	if t, ok := readCrewTeamUnchanged(file, project); ok {
 		return t, nil
 	}
 	return crewTeam{}, fmt.Errorf("team record is unavailable")
@@ -386,7 +421,7 @@ func crewTeamBuilderProject(e agentMessageEndpoint) string {
 // crewTeamAskerOf is who a sending endpoint is in the Teams: a joined online project's Builder turn is the project; every
 // other endpoint its person (publishedAsker).
 func crewTeamAskerOf(e agentMessageEndpoint) string {
-	if project := crewTeamBuilderProject(e); project != "" && len(crewTeamsJoinedBy(project)) > 0 {
+	if project := crewTeamBuilderProject(e); project != "" && len(crewTeamsJoinedByRecord(project)) > 0 {
 		return crewTeamProjectMemberID(project)
 	}
 	return publishedAsker(e)
