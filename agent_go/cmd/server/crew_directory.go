@@ -175,8 +175,12 @@ func (api *StreamingAPI) handleListSharedProjects(w http.ResponseWriter, r *http
 		return
 	}
 	rows := []sharedProjectSummary{}
+	var callerTeamSet *crewCallerTeamProjectSet
+	if !IsLocalMode() {
+		callerTeamSet = buildCrewCallerTeamProjectSet(claims.UserID)
+	}
 	for _, ownerID := range crewProjectOwnerCandidates(claims.UserID) {
-		for _, row := range listSharedProjectsForOwner(r.Context(), claims, profile, ownerID) {
+		for _, row := range listSharedProjectsForOwnerWithTeamSet(r.Context(), claims, profile, ownerID, callerTeamSet) {
 			if isDirectTunnelRequest(r) && !directRemote.AllowsProject(row.ID) {
 				continue
 			}
@@ -291,7 +295,11 @@ func (api *StreamingAPI) handleReserveAgentProfileProject(w http.ResponseWriter,
 }
 
 func listSharedProjectsForOwner(ctx context.Context, claims *UserClaims, profile agentprofiles.Profile, ownerID string) []sharedProjectSummary {
-	return listProjectsForOwner(ctx, claims, profile, ownerID, true)
+	return listSharedProjectsForOwnerWithTeamSet(ctx, claims, profile, ownerID, nil)
+}
+
+func listSharedProjectsForOwnerWithTeamSet(ctx context.Context, claims *UserClaims, profile agentprofiles.Profile, ownerID string, teamSet *crewCallerTeamProjectSet) []sharedProjectSummary {
+	return listProjectsForOwnerWithTeamSet(ctx, claims, profile, ownerID, true, teamSet)
 }
 
 // listProjectsForOwner lists an owner's projects of one product. sharedOnly
@@ -299,8 +307,12 @@ func listSharedProjectsForOwner(ctx context.Context, claims *UserClaims, profile
 // on it); the admin Code listing passes false, since Code is never shared and
 // a reviewer must see every Code (PLAT-725 filtered them all out).
 func listProjectsForOwner(ctx context.Context, claims *UserClaims, profile agentprofiles.Profile, ownerID string, sharedOnly bool) []sharedProjectSummary {
+	return listProjectsForOwnerWithTeamSet(ctx, claims, profile, ownerID, sharedOnly, nil)
+}
+
+func listProjectsForOwnerWithTeamSet(ctx context.Context, claims *UserClaims, profile agentprofiles.Profile, ownerID string, sharedOnly bool, teamSet *crewCallerTeamProjectSet) []sharedProjectSummary {
 	rows := []sharedProjectSummary{}
-	forEachProjectOfOwner(ctx, claims, profile, ownerID, sharedOnly, readCrewProjectManifests, func(root string, manifest productProjectManifest) {
+	forEachProjectOfOwnerWithTeamSet(ctx, claims, profile, ownerID, sharedOnly, teamSet, readCrewProjectManifests, func(root string, manifest productProjectManifest) {
 		rows = append(rows, summarizeSharedProject(ctx, claims, ownerID, root, manifest))
 	})
 	return rows
@@ -310,9 +322,17 @@ func listProjectsForOwner(ctx context.Context, claims *UserClaims, profile agent
 // IDs and names passes readCrewProjectMetadata, which skips each project's settings, functions and schedules.
 func forEachProjectOfOwner(ctx context.Context, claims *UserClaims, profile agentprofiles.Profile, ownerID string, sharedOnly bool,
 	read func(context.Context, string, string) (productProjectManifest, error), use func(string, productProjectManifest)) {
+	forEachProjectOfOwnerWithTeamSet(ctx, claims, profile, ownerID, sharedOnly, nil, read, use)
+}
+
+func forEachProjectOfOwnerWithTeamSet(ctx context.Context, claims *UserClaims, profile agentprofiles.Profile, ownerID string, sharedOnly bool, teamSet *crewCallerTeamProjectSet,
+	read func(context.Context, string, string) (productProjectManifest, error), use func(string, productProjectManifest)) {
 	paths, _, err := listProjectManifestPaths(ctx, defaultProductProjectStore(), ownerID, profile)
 	if err != nil {
 		return
+	}
+	if sharedOnly && teamSet == nil && !IsLocalMode() && claims != nil {
+		teamSet = buildCrewCallerTeamProjectSet(claims.UserID)
 	}
 	seenManifests := make(map[string]bool)
 	seenProjects := make(map[string]bool)
@@ -335,8 +355,8 @@ func forEachProjectOfOwner(ctx context.Context, claims *UserClaims, profile agen
 		if !projectDiscoveryRootIsCurrent(projectRoot) {
 			continue
 		}
-		// One check: crewSharedWith is crewIsCoOwner, and each call reads every Team on the server (#2989).
-		if sharedOnly && !crewSharedWith(projectRoot, claims.UserID) {
+		// One check: reuse the request-scoped Team membership set instead of scanning every Team per project (#6988).
+		if sharedOnly && !crewSharedWithTeamSet(projectRoot, claims.UserID, teamSet) {
 			continue
 		}
 
@@ -741,8 +761,12 @@ func (api *StreamingAPI) whatsappOtherCrews(ctx context.Context, userID string) 
 		return nil
 	}
 	var crews []services.WhatsAppOtherCrew
+	var callerTeamSet *crewCallerTeamProjectSet
+	if !IsLocalMode() {
+		callerTeamSet = buildCrewCallerTeamProjectSet(userID)
+	}
 	for _, ownerID := range crewProjectOwnerCandidates(userID) {
-		for _, row := range listSharedProjectsForOwner(ctx, claims, profile, ownerID) {
+		for _, row := range listSharedProjectsForOwnerWithTeamSet(ctx, claims, profile, ownerID, callerTeamSet) {
 			crews = append(crews, services.WhatsAppOtherCrew{ID: row.ID, Title: firstNonEmptyTrimmed(row.Title, row.Name), OwnerName: row.OwnerUsername, WorkspacePath: row.WorkspacePath})
 		}
 	}

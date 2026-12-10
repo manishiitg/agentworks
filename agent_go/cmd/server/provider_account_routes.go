@@ -914,9 +914,13 @@ func (api *StreamingAPI) handleProviderShareTargets(w http.ResponseWriter, r *ht
 	if api.agentProfiles != nil && userAllowedProduct(claims, productCrews) {
 		if profile, err := api.agentProfiles.Resolve(crewProfileID, 0, userID); err == nil {
 			owners := append([]string{sanitizeUserIDForPath(userID)}, crewProjectOwnerCandidates(userID)...)
+			var callerTeamSet *crewCallerTeamProjectSet
+			if !IsLocalMode() {
+				callerTeamSet = buildCrewCallerTeamProjectSet(userID)
+			}
 			seen := map[string]bool{}
 			for _, owner := range owners {
-				for _, row := range listSharedProjectsForOwner(r.Context(), claims, profile, owner) {
+				for _, row := range listSharedProjectsForOwnerWithTeamSet(r.Context(), claims, profile, owner, callerTeamSet) {
 					ref, ok := resolveCrewPath(r.Context(), userID, row.WorkspacePath)
 					if !ok || seen[ref.Root] {
 						continue

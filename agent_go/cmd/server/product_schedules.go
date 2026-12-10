@@ -586,18 +586,24 @@ func (s *ProjectActionDispatcher) JobsForBuilderWorkspace(ctx context.Context, u
 			jobs = append(jobs, job)
 		}
 	}
-	if owner, ok := crewProjectOwnerID(workspaceFilter); ok && owner != "" && owner != userID && crewIsCoOwner(workspaceFilter, userID) {
-		other, err := s.jobsForUserFiltered(ctx, owner, workspaceFilter, "")
-		if err != nil {
-			log.Printf("[SCHEDULES] skipping the project owner's schedules for a Team member: %v", err)
-		} else {
-			for _, job := range other {
-				workspace := job.WorkspacePath
-				if job.WatcherSource != nil {
-					workspace = job.WatcherSource.Path
-				}
-				if job.ProjectID != "" && isProjectProfileID(job.Profile.ID) && crewIsCoOwner(workspace, userID) && crewScheduleVisibleTo(job, userID) {
-					jobs = append(jobs, job)
+	if owner, ok := crewProjectOwnerID(workspaceFilter); ok && owner != "" && owner != userID {
+		var teamSet *crewCallerTeamProjectSet
+		if !IsLocalMode() {
+			teamSet = buildCrewCallerTeamProjectSet(userID)
+		}
+		if crewIsCoOwnerWithTeamSet(workspaceFilter, userID, teamSet) {
+			other, err := s.jobsForUserFiltered(ctx, owner, workspaceFilter, "")
+			if err != nil {
+				log.Printf("[SCHEDULES] skipping the project owner's schedules for a Team member: %v", err)
+			} else {
+				for _, job := range other {
+					workspace := job.WorkspacePath
+					if job.WatcherSource != nil {
+						workspace = job.WatcherSource.Path
+					}
+					if job.ProjectID != "" && isProjectProfileID(job.Profile.ID) && crewIsCoOwnerWithTeamSet(workspace, userID, teamSet) && crewScheduleVisibleTo(job, userID) {
+						jobs = append(jobs, job)
+					}
 				}
 			}
 		}
@@ -622,9 +628,13 @@ func (s *ProjectActionDispatcher) JobsForBuilder(ctx context.Context, userID str
 	if err != nil {
 		return nil, err
 	}
+	var teamSet *crewCallerTeamProjectSet
+	if !IsLocalMode() {
+		teamSet = buildCrewCallerTeamProjectSet(userID)
+	}
 	owners := map[string]bool{}
 	for _, record := range records {
-		if crewIsCoOwner(firstNonEmptyTrimmed(record.CanonicalRoot, workspaceref.SharedProjectPath(record.Folder)), userID) {
+		if crewIsCoOwnerWithTeamSet(firstNonEmptyTrimmed(record.CanonicalRoot, workspaceref.SharedProjectPath(record.Folder)), userID, teamSet) {
 			owners[record.OwnerID] = true
 		}
 	}
@@ -640,7 +650,7 @@ func (s *ProjectActionDispatcher) JobsForBuilder(ctx context.Context, userID str
 			if job.WatcherSource != nil {
 				workspace = job.WatcherSource.Path
 			}
-			if job.ProjectID != "" && isProjectProfileID(job.Profile.ID) && crewIsCoOwner(workspace, userID) && crewScheduleVisibleTo(job, userID) {
+			if job.ProjectID != "" && isProjectProfileID(job.Profile.ID) && crewIsCoOwnerWithTeamSet(workspace, userID, teamSet) && crewScheduleVisibleTo(job, userID) {
 				jobs = append(jobs, job)
 			}
 		}

@@ -90,7 +90,11 @@ func isCrewProjectPath(workspacePath string) bool {
 // Crew/<id> path (or an old spelling of a migrated crew) is owned by the
 // owner in the server's registry.
 func crewProjectOwnedByCaller(callerID, workspacePath string) bool {
-	return crewProjectOwnedByCallerStrict(callerID, workspacePath) || crewIsCoOwner(workspacePath, callerID)
+	return crewProjectOwnedByCallerWithTeamSet(callerID, workspacePath, nil)
+}
+
+func crewProjectOwnedByCallerWithTeamSet(callerID, workspacePath string, teamSet *crewCallerTeamProjectSet) bool {
+	return crewProjectOwnedByCallerStrict(callerID, workspacePath) || crewIsCoOwnerWithTeamSet(workspacePath, callerID, teamSet)
 }
 
 // crewProjectOwnedByCallerStrict is crewProjectOwnedByCaller for the places that mean the MAIN owner's own things (their

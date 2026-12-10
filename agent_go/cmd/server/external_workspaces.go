@@ -335,7 +335,7 @@ func (api *StreamingAPI) listExternalWorkspaces(w http.ResponseWriter, r *http.R
 			manifest productProjectManifest
 		}
 		rows := []discoveredProject{}
-		forEachProjectOfOwner(r.Context(), claims, profile, owner, owner != claims.UserID, readCrewProjectMetadata, func(root string, row productProjectManifest) {
+		forEachProjectOfOwnerWithTeamSet(r.Context(), claims, profile, owner, owner != claims.UserID, callerTeamSet, readCrewProjectMetadata, func(root string, row productProjectManifest) {
 			rows = append(rows, discoveredProject{root: root, manifest: row})
 		})
 		callerOwnerID := sanitizeUserIDForPath(claims.UserID)
