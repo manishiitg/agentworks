@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -21,6 +22,7 @@ import (
 	llm "github.com/manishiitg/multi-llm-provider-go"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/agycli"
+	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/musecli"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -254,6 +256,44 @@ var accountModelListers = map[string]accountModelLister{
 	"agy-cli": {name: "Antigravity", command: func(context.Context) (providerSetupCommand, error) {
 		return providerSetupCommand{command: "agy", args: []string{"models"}}, nil
 	}, parse: parseAgyModelList, fallback: agyFallbackModels, choices: func(models []dynamicModelEntry) []dynamicModelEntry { return models }},
+	"muse-cli": {name: "Muse", cacheTag: "msp-model-list", list: museAccountModels},
+}
+
+// museAccountModels asks the account's own `muse serve` for MSP model/list,
+// in a throwaway folder with only the account's environment (#6808).
+// AgentWorks' default Muse model is kept even when Muse leaves it out (Muse
+// lists contributor tiers under their base id), since it is what new chats run.
+func museAccountModels(ctx context.Context, target providerAccountTarget) ([]dynamicModelEntry, string, error) {
+	dir, err := os.MkdirTemp("", "agentworks-muse-models-*")
+	if err != nil {
+		return nil, "", err
+	}
+	defer os.RemoveAll(dir)
+	started := time.Now()
+	listed, raw, err := musecli.ListMuseModels(ctx, nonInteractiveCLIEnv(target.Env), dir)
+	if err != nil {
+		log.Printf("[MUSE] event=model_list result=failed account=%s ms=%d reason=%s", target.ID, time.Since(started).Milliseconds(), safeProviderText(err.Error()))
+		return nil, raw, err
+	}
+	models, added := museAccountModelEntries(listed)
+	log.Printf("[MUSE] event=model_list result=ok account=%s listed=%d default_added=%t ms=%d", target.ID, len(listed), added, time.Since(started).Milliseconds())
+	return models, raw, nil
+}
+
+// museAccountModelEntries turns Muse's list into picker entries with
+// AgentWorks' default first when Muse left it out; added reports that.
+func museAccountModelEntries(listed []musecli.MuseListedModel) (models []dynamicModelEntry, added bool) {
+	models = make([]dynamicModelEntry, 0, len(listed)+1)
+	hasDefault := false
+	for _, m := range listed {
+		isDefault := strings.EqualFold(m.ID, musecli.DefaultModelID)
+		hasDefault = hasDefault || isDefault
+		models = append(models, dynamicModelEntry{ModelID: m.ID, ModelName: m.Name, IsDefault: isDefault, SupportsTools: true, ContextWindow: m.ContextWindow})
+	}
+	if !hasDefault {
+		models = append([]dynamicModelEntry{{ModelID: musecli.DefaultModelID, IsDefault: true, SupportsTools: true}}, models...)
+	}
+	return models, !hasDefault
 }
 
 type persistedAccountModelEntry struct {
