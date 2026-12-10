@@ -98,6 +98,8 @@ export default function VoiceSettings() {
   const setVoiceLanguage = useChatDisplayStore(state => state.setVoiceLanguage)
   const voiceTranscriptMode = useChatDisplayStore(state => state.voiceTranscriptMode)
   const setVoiceTranscriptMode = useChatDisplayStore(state => state.setVoiceTranscriptMode)
+  const voiceHoldSpaceEmpty = useChatDisplayStore(state => state.voiceHoldSpaceEmpty)
+  const setVoiceHoldSpaceEmpty = useChatDisplayStore(state => state.setVoiceHoldSpaceEmpty)
 
   const refreshStatus = useCallback(async (): Promise<VoiceEngineStatus | undefined> => {
     try {
@@ -247,7 +249,8 @@ export default function VoiceSettings() {
             <h3 className="text-sm font-semibold text-foreground">Show microphone in message box</h3>
             <p className="mt-1 text-xs text-muted-foreground">
               Adds the mic button to chat and enables{' '}
-              <kbd className="rounded border border-border bg-muted px-1 py-0.5 font-sans text-[11px] text-foreground">⌥</kbd> tap and{' '}
+              <kbd className="rounded border border-border bg-muted px-1 py-0.5 font-sans text-[11px] text-foreground">Hold ⌥</kbd>,{' '}
+              <kbd className="rounded border border-border bg-muted px-1 py-0.5 font-sans text-[11px] text-foreground">Tap ⌥</kbd>, and{' '}
               <kbd className="rounded border border-border bg-muted px-1 py-0.5 font-sans text-[11px] text-foreground">⌘⇧M</kbd> dictation shortcuts.
               Stays synced with <em>Display &amp; shortcuts</em>.
             </p>
@@ -497,6 +500,66 @@ export default function VoiceSettings() {
               )
             })}
           </div>
+        </div>
+      </section>
+
+      {/* Card 4: Keyboard dictation shortcuts */}
+      <section aria-label="Keyboard dictation" className="space-y-4 rounded-xl border border-border bg-card p-4">
+        <div>
+          <h3 className="text-sm font-semibold text-foreground">Keyboard dictation</h3>
+          <p className="mt-1 text-xs text-muted-foreground">Start speaking without clicking the microphone icon.</p>
+        </div>
+
+        <dl className="space-y-2 text-xs">
+          <div className="flex items-center justify-between gap-3">
+            <dt className="text-muted-foreground">Push-to-talk (hold to speak, release to finish)</dt>
+            <dd><kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-sans text-[11px] font-medium text-foreground">Hold ⌥</kbd></dd>
+          </div>
+          <div className="flex items-center justify-between gap-3">
+            <dt className="text-muted-foreground">Hands-free toggle (tap to start / stop)</dt>
+            <dd className="flex items-center gap-1 text-muted-foreground">
+              <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-sans text-[11px] font-medium text-foreground">Tap ⌥</kbd>
+              <span>or</span>
+              <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-sans text-[11px] font-medium text-foreground">⌘⇧M</kbd>
+            </dd>
+          </div>
+          <div className="flex items-center justify-between gap-3">
+            <dt className="text-muted-foreground">Finish and insert text</dt>
+            <dd><kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-sans text-[11px] font-medium text-foreground">Enter</kbd></dd>
+          </div>
+          <div className="flex items-center justify-between gap-3">
+            <dt className="text-muted-foreground">Cancel and discard recording</dt>
+            <dd><kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-sans text-[11px] font-medium text-foreground">Esc</kbd></dd>
+          </div>
+        </dl>
+
+        <div className="border-t border-border" />
+
+        <div className="flex items-start justify-between gap-4">
+          <div className="min-w-0">
+            <h4 className="text-xs font-semibold text-foreground">Hold Space to talk when box is empty</h4>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Optional extra shortcut. Only triggers when the message box is empty and focused.
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={available && voiceHoldSpaceEmpty}
+            aria-label="Hold Space to talk when box is empty"
+            disabled={!available}
+            onClick={() => setVoiceHoldSpaceEmpty(!voiceHoldSpaceEmpty)}
+            className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border border-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-45 ${
+              available && voiceHoldSpaceEmpty ? 'bg-primary' : 'bg-muted'
+            }`}
+          >
+            <span
+              aria-hidden="true"
+              className={`pointer-events-none block h-4 w-4 rounded-full bg-background shadow-sm transition-transform ${
+                available && voiceHoldSpaceEmpty ? 'translate-x-4' : 'translate-x-0.5'
+              }`}
+            />
+          </button>
         </div>
       </section>
     </div>

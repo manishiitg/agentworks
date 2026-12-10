@@ -6,6 +6,7 @@ import { useVoiceDictation } from '../../shared/voice/useVoiceDictation'
 import { getApiBaseUrl, getAuthToken } from '../services/api'
 import type { VoiceEngineStatus } from '../services/api-types'
 import { useCapabilitiesStore } from '../stores/useCapabilitiesStore'
+import { useChatDisplayStore } from '../stores/useChatDisplayStore'
 import { buildVoiceStreamUrl } from './voiceStreamUrl'
 
 /** Shared dictation states for chat composers. */
@@ -43,9 +44,22 @@ interface MicButtonProps {
    * while hiding the mic button itself (e.g. when typing shows Send in the compact
    * composer slot). */
   hideButton?: boolean
+  /** Returns true when holding Space may trigger push-to-talk (the chat composer
+   * is focused and empty). Only checked when voiceHoldSpaceEmpty is enabled. */
+  canHoldSpace?: () => boolean
 }
 
 type SetupPhase = 'unknown' | 'needed' | 'offer' | 'downloading' | 'ready' | 'failed'
+type DictationTrigger = 'click' | 'hold-alt' | 'hold-space' | 'tap'
+
+const ALT_HOLD_MS = 300
+const SPACE_HOLD_MS = 280
+
+function isCompactTouchDevice(): boolean {
+  return typeof window !== 'undefined'
+    && typeof window.matchMedia === 'function'
+    && window.matchMedia('(max-width: 767px), (pointer: coarse)').matches
+}
 
 /**
  * Push-to-talk mic for the chat composer, on the shared
@@ -81,8 +95,12 @@ export const MicButton = forwardRef(function MicButton({
   disabled,
   autoSubmitOnStop,
   hideButton = false,
+  canHoldSpace,
 }: MicButtonProps, ref: React.ForwardedRef<MicButtonHandle>) {
   const initialStatus = useCapabilitiesStore(state => state.capabilities?.voice)
+  const shortcutTipDismissed = useChatDisplayStore(state => state.voiceShortcutTipDismissed)
+  const dismissShortcutTip = useChatDisplayStore(state => state.dismissVoiceShortcutTip)
+  const holdSpaceEmpty = useChatDisplayStore(state => state.voiceHoldSpaceEmpty)
   // The capabilities snapshot is fetched once at app start. If the engine was still loading then,
   // it says "loading" for the rest of the session, and every remount (each workflow or Crew switch)
   // put the loading bar back up until the first poll. An in-flight snapshot is only a hint: start
@@ -93,12 +111,16 @@ export const MicButton = forwardRef(function MicButton({
   })
   const [engine, setEngine] = useState<VoiceEngineStatus | undefined>(initialStatus)
   const [setupError, setSetupError] = useState<string | null>(null)
+  const [triggerMode, setTriggerMode] = useState<DictationTrigger>('click')
+  const finishWhenListeningRef = useRef(false)
+  const altHoldActiveRef = useRef(false)
+  const spaceHoldActiveRef = useRef(false)
 
   // /api/voice/stream on this agent server. Auth rides in the query because
   // a browser cannot set a custom header on a WebSocket upgrade; profile_id
   // (when set) is what the server gates the product's capability on.
   const streamUrl = useCallback(() => buildVoiceStreamUrl({ profileId }), [profileId])
-  const { state, error, level, transcript, start, stop, clearError } = useVoiceDictation({ streamUrl })
+  const { state, error, level, transcript, start, stop, cancel, clearError } = useVoiceDictation({ streamUrl })
 
   const micState: MicState =
     state === 'starting' ? 'preparing'
@@ -181,12 +203,34 @@ export const MicButton = forwardRef(function MicButton({
   }, [profileId, authHeaders])
 
   const finish = useCallback(async () => {
+    finishWhenListeningRef.current = false
     const text = (await stop()).trim()
     if (text) onText(text, autoSubmitOnStop?.() ?? false)
   }, [stop, onText, autoSubmitOnStop])
 
-  const begin = useCallback(async () => {
+  const cancelDictation = useCallback(() => {
+    finishWhenListeningRef.current = false
+    altHoldActiveRef.current = false
+    spaceHoldActiveRef.current = false
+    cancel()
+  }, [cancel])
+
+  // If the user released a hold-to-talk key while the mic/socket was still
+  // opening, finish cleanly as soon as capture transitions to listening.
+  useEffect(() => {
+    if (micState === 'recording' && finishWhenListeningRef.current) {
+      finishWhenListeningRef.current = false
+      void finish()
+    } else if (micState === 'idle') {
+      finishWhenListeningRef.current = false
+    }
+  }, [micState, finish])
+
+  const begin = useCallback(async (trigger: DictationTrigger = 'click') => {
     setSetupError(null)
+    finishWhenListeningRef.current = false
+    setTriggerMode(trigger)
+    if (trigger !== 'click') dismissShortcutTip()
     if (setup === 'ready') { void start(); return }
     if (setup === 'downloading') return
     if (setup === 'offer') { void beginSetup(); return }
@@ -203,11 +247,11 @@ export const MicButton = forwardRef(function MicButton({
       return
     }
     setSetupError('Voice isn’t reachable right now.')
-  }, [setup, start, beginSetup, refreshStatus, profileId, authHeaders])
+  }, [setup, start, beginSetup, refreshStatus, profileId, authHeaders, dismissShortcutTip])
 
-  const toggle = useCallback(() => {
+  const toggle = useCallback((trigger: DictationTrigger = 'click') => {
     if (micStateRef.current === 'recording') void finish()
-    else if (micStateRef.current === 'idle') void begin()
+    else if (micStateRef.current === 'idle') void begin(trigger)
   }, [finish, begin])
 
   const stopDictation = useCallback(() => {
@@ -216,54 +260,182 @@ export const MicButton = forwardRef(function MicButton({
   }, [finish])
   useImperativeHandle(ref, () => ({ stopDictation }), [stopDictation])
 
+  // Esc cancels an active dictation without inserting partial text and before
+  // any chat-level Escape handler (such as stopping a running agent turn).
+  useEffect(() => {
+    if (micState === 'idle') return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.preventDefault()
+      e.stopPropagation()
+      e.stopImmediatePropagation()
+      cancelDictation()
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [micState, cancelDictation])
+
   // ⌘⇧M (Ctrl⇧M) toggles dictation from anywhere in the window.
   useEffect(() => {
     if (!shortcutEnabled || disabled) return
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && (e.key === 'm' || e.key === 'M')) {
         e.preventDefault()
-        toggle()
+        toggle('tap')
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [shortcutEnabled, disabled, toggle])
 
-  // A solo tap of ⌥ (Option) toggles too — the one-finger shortcut. A held or
-  // combined ⌥ (⌥+arrow, ⌥+letter) is left alone.
+  // ⌥ (Option) supports BOTH hold-to-talk (>300 ms, release to finish) and
+  // quick solo tap (<300 ms, hands-free toggle). Combined ⌥ chords (⌥+arrow,
+  // ⌥+letter) cancel the solo guard and are left untouched.
   useEffect(() => {
     if (!shortcutEnabled || disabled) return
     let downAt = 0
-    let soloTap = false
+    let solo = false
+    let holdTimer: number | null = null
+
+    const clearHoldTimer = () => {
+      if (holdTimer !== null) {
+        window.clearTimeout(holdTimer)
+        holdTimer = null
+      }
+    }
+
+    const finishHoldIfNeeded = () => {
+      clearHoldTimer()
+      if (!altHoldActiveRef.current) return
+      altHoldActiveRef.current = false
+      if (micStateRef.current === 'recording') {
+        void finish()
+      } else if (micStateRef.current === 'preparing') {
+        finishWhenListeningRef.current = true
+      }
+    }
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Alt') {
-        if (e.repeat) return
+        if (e.repeat || e.metaKey || e.ctrlKey || e.shiftKey) return
         downAt = Date.now()
-        soloTap = true
+        solo = true
+        altHoldActiveRef.current = false
+        clearHoldTimer()
+        if (micStateRef.current === 'idle') {
+          holdTimer = window.setTimeout(() => {
+            holdTimer = null
+            if (!solo || micStateRef.current !== 'idle') return
+            altHoldActiveRef.current = true
+            void begin('hold-alt')
+          }, ALT_HOLD_MS)
+        }
         return
       }
-      soloTap = false
+      solo = false
+      clearHoldTimer()
     }
+
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.key !== 'Alt') return
-      const wasTap = soloTap && Date.now() - downAt < 500
-      soloTap = false
-      if (wasTap) toggle()
+      clearHoldTimer()
+      if (altHoldActiveRef.current) {
+        solo = false
+        finishHoldIfNeeded()
+        return
+      }
+      const wasTap = solo && Date.now() - downAt < ALT_HOLD_MS
+      solo = false
+      if (wasTap) toggle('tap')
     }
-    const cancel = () => { soloTap = false }
+
+    const onInterrupt = () => {
+      solo = false
+      finishHoldIfNeeded()
+    }
+
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('keyup', onKeyUp)
-    window.addEventListener('mousedown', cancel)
-    window.addEventListener('blur', cancel)
+    window.addEventListener('mousedown', onInterrupt)
+    window.addEventListener('blur', onInterrupt)
     return () => {
+      clearHoldTimer()
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('keyup', onKeyUp)
-      window.removeEventListener('mousedown', cancel)
-      window.removeEventListener('blur', cancel)
+      window.removeEventListener('mousedown', onInterrupt)
+      window.removeEventListener('blur', onInterrupt)
     }
-  }, [shortcutEnabled, disabled, toggle])
+  }, [shortcutEnabled, disabled, begin, finish, toggle])
 
-  const stopOrStart = () => toggle()
+  // Optional Hold Space push-to-talk when the composer is focused and empty.
+  useEffect(() => {
+    if (!shortcutEnabled || disabled || !holdSpaceEmpty || !canHoldSpace) return
+    let holding = false
+    let holdTimer: number | null = null
+
+    const clearHoldTimer = () => {
+      if (holdTimer !== null) {
+        window.clearTimeout(holdTimer)
+        holdTimer = null
+      }
+    }
+
+    const finishSpaceHold = () => {
+      clearHoldTimer()
+      holding = false
+      if (!spaceHoldActiveRef.current) return
+      spaceHoldActiveRef.current = false
+      if (micStateRef.current === 'recording') {
+        void finish()
+      } else if (micStateRef.current === 'preparing') {
+        finishWhenListeningRef.current = true
+      }
+    }
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const isSpace = e.code === 'Space' || e.key === ' '
+      if (!isSpace || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) {
+        if (holding && !spaceHoldActiveRef.current) {
+          holding = false
+          clearHoldTimer()
+        }
+        return
+      }
+      if (holding) {
+        e.preventDefault()
+        return
+      }
+      if (e.repeat || micStateRef.current !== 'idle' || !canHoldSpace()) return
+      e.preventDefault()
+      holding = true
+      spaceHoldActiveRef.current = false
+      holdTimer = window.setTimeout(() => {
+        holdTimer = null
+        if (!holding || micStateRef.current !== 'idle') return
+        spaceHoldActiveRef.current = true
+        void begin('hold-space')
+      }, SPACE_HOLD_MS)
+    }
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code !== 'Space' && e.key !== ' ') return
+      if (!holding && !spaceHoldActiveRef.current) return
+      e.preventDefault()
+      finishSpaceHold()
+    }
+
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('keyup', onKeyUp)
+    window.addEventListener('blur', finishSpaceHold)
+    return () => {
+      clearHoldTimer()
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('keyup', onKeyUp)
+      window.removeEventListener('blur', finishSpaceHold)
+    }
+  }, [shortcutEnabled, disabled, holdSpaceEmpty, canHoldSpace, begin, finish])
+
+  const stopOrStart = () => toggle('click')
 
   const preparing = micState === 'preparing'
   const recording = micState === 'recording'
@@ -274,7 +446,7 @@ export const MicButton = forwardRef(function MicButton({
   const transcriptPreview = latestTranscriptPreview(transcript)
 
   const label = recording
-    ? 'Stop dictation (tap ⌥)'
+    ? 'Stop dictation (tap ⌥, Enter, or Esc to cancel)'
     : preparing
       ? 'Getting voice ready…'
       : micState === 'transcribing'
@@ -283,7 +455,17 @@ export const MicButton = forwardRef(function MicButton({
           ? (engine?.downloading ? `Downloading the voice model… ${pct}%` : 'Loading the voice model…')
           : setup === 'offer'
             ? `Set up voice (one-time ${sizeLabel} download)`
-            : 'Speak your message (tap ⌥, or ⌘⇧M)'
+            : 'Speak your message (hold or tap ⌥, or ⌘⇧M)'
+
+  const touchDevice = isCompactTouchDevice()
+  const showFirstClickTip = !touchDevice && recording && triggerMode === 'click' && !shortcutTipDismissed
+  const liveModeHint = touchDevice
+    ? ''
+    : triggerMode === 'hold-alt'
+      ? 'Release ⌥ to finish · Esc cancels'
+      : triggerMode === 'hold-space'
+        ? 'Release Space to finish · Esc cancels'
+        : 'Enter or ⌥ to finish · Esc cancels'
 
   const bannerClass = 'flex items-center gap-2 rounded-xl border border-border bg-card px-3 py-1.5 text-xs text-foreground shadow-sm'
   let banner: React.ReactNode = null
@@ -296,15 +478,40 @@ export const MicButton = forwardRef(function MicButton({
     )
   } else if (recording || micState === 'transcribing') {
     banner = (
-      <span className={`${bannerClass} items-start`} role="status">
-        <span className="mt-1 h-2 w-2 shrink-0 animate-pulse rounded-full bg-red-500" aria-hidden="true" />
-        <span className="sr-only">{recording ? 'Listening' : 'Finishing'}</span>
-        <span
-          className={`min-w-0 flex-1 whitespace-pre-wrap break-words leading-5 ${transcriptPreview ? '' : 'italic text-muted-foreground'}`}
-          title={transcript || undefined}
-        >
-          {transcriptPreview || 'Listening…'}
+      <span className="flex flex-col gap-1.5 rounded-xl border border-border bg-card px-3 py-2 text-xs text-foreground shadow-sm" role="status">
+        <span className="flex items-start gap-2">
+          <span className="mt-1.5 h-2 w-2 shrink-0 animate-pulse rounded-full bg-red-500" aria-hidden="true" />
+          <span className="sr-only">{recording ? 'Listening' : 'Finishing'}</span>
+          <span
+            className={`min-w-0 flex-1 whitespace-pre-wrap break-words leading-5 ${transcriptPreview ? '' : 'italic text-muted-foreground'}`}
+            title={transcript || undefined}
+          >
+            {transcriptPreview || 'Listening…'}
+          </span>
+          {recording && liveModeHint && (
+            <span className="hidden shrink-0 pt-0.5 text-[11px] text-muted-foreground sm:inline">{liveModeHint}</span>
+          )}
         </span>
+        {showFirstClickTip && (
+          <span className="flex items-center justify-between gap-2 border-t border-border pt-1.5 text-[11px] text-muted-foreground">
+            <span className="flex min-w-0 flex-wrap items-center gap-1">
+              <span>Tip: Next time,</span>
+              <kbd className="rounded border border-border bg-muted px-1 py-0.5 font-sans text-[10px] font-medium text-foreground">Hold ⌥</kbd>
+              <span>to talk ·</span>
+              <kbd className="rounded border border-border bg-muted px-1 py-0.5 font-sans text-[10px] font-medium text-foreground">Tap ⌥</kbd>
+              <span>for hands-free ·</span>
+              <kbd className="rounded border border-border bg-muted px-1 py-0.5 font-sans text-[10px] font-medium text-foreground">Esc</kbd>
+              <span>cancels</span>
+            </span>
+            <button
+              type="button"
+              onClick={dismissShortcutTip}
+              className="shrink-0 rounded border border-border bg-muted px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-accent"
+            >
+              Got it
+            </button>
+          </span>
+        )}
       </span>
     )
   } else if (setup === 'downloading') {

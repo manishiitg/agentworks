@@ -63,6 +63,7 @@ beforeEach(() => {
     showMicrophone: true,
     voiceLanguage: 'auto',
     voiceTranscriptMode: 'clean',
+    voiceHoldSpaceEmpty: false,
   })
   useCapabilitiesStore.setState({
     capabilities: { voice: cohereReadyStatus } as never,
@@ -112,6 +113,11 @@ it('syncs the microphone toggle with useChatDisplayStore and persists language/c
   const verbatimBtn = [...host.querySelectorAll('button')].find(b => b.textContent === 'Verbatim')!
   await act(async () => verbatimBtn.click())
   expect(useChatDisplayStore.getState().voiceTranscriptMode).toBe('verbatim')
+
+  const holdSpaceSwitch = host.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Hold Space to talk when box is empty"]')!
+  expect(holdSpaceSwitch.getAttribute('aria-checked')).toBe('false')
+  await act(async () => holdSpaceSwitch.click())
+  expect(useChatDisplayStore.getState().voiceHoldSpaceEmpty).toBe(true)
 
   const wsUrl = buildVoiceStreamUrl()
   expect(wsUrl).toBe('ws://127.0.0.1:18743/api/voice/stream?language=fr&mode=verbatim&token=tok-123')

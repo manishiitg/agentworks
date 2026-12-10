@@ -61,6 +61,7 @@ export function useVoiceDictation(options: VoiceDictationOptions) {
   const committedRef = useRef('')
   const finishWaiterRef = useRef<((text: string) => void) | null>(null)
   const stateRef = useRef<VoiceDictationState>('idle')
+  const sessionSeqRef = useRef(0)
   const mounted = useRef(true)
   const setStateBoth = useCallback((next: VoiceDictationState) => { stateRef.current = next; setState(next) }, [])
 
@@ -102,6 +103,7 @@ export function useVoiceDictation(options: VoiceDictationOptions) {
 
   const start = useCallback(async () => {
     if (stateRef.current === 'starting' || stateRef.current === 'listening' || stateRef.current === 'finishing') return
+    const seq = ++sessionSeqRef.current
     onStart?.()
     setStateBoth('starting')
     setError(null)
@@ -134,10 +136,10 @@ export function useVoiceDictation(options: VoiceDictationOptions) {
       socketOpen.catch(() => {})
 
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-      if (!mounted.current) { stream.getTracks().forEach(track => track.stop()); return }
+      if (!mounted.current || sessionSeqRef.current !== seq) { stream.getTracks().forEach(track => track.stop()); return }
       mediaStreamRef.current = stream
       await Promise.all([socketOpen, workletReady])
-      if (!mounted.current) return
+      if (!mounted.current || sessionSeqRef.current !== seq) { stopCapture(); closeSocket(); return }
 
       ws.onmessage = (event) => {
         let msg: VoiceStreamMessage
@@ -198,11 +200,12 @@ export function useVoiceDictation(options: VoiceDictationOptions) {
       const capture = await startPcmCapture(audioCtx, stream, (pcm16) => {
         if (ws.readyState === WebSocket.OPEN) ws.send(pcm16)
       })
-      if (!mounted.current) { capture.stop(); return }
+      if (!mounted.current || sessionSeqRef.current !== seq) { capture.stop(); stopCapture(); closeSocket(); return }
       captureRef.current = capture
 
       setStateBoth('listening')
     } catch (err) {
+      if (sessionSeqRef.current !== seq) return
       stopCapture()
       closeSocket()
       if (!mounted.current) return
@@ -241,12 +244,27 @@ export function useVoiceDictation(options: VoiceDictationOptions) {
     })
   }, [stopCapture, closeSocket, finishTimeoutMs, setStateBoth])
 
+  /** Aborts the active recording without flushing or delivering any text. */
+  const cancel = useCallback(() => {
+    sessionSeqRef.current += 1
+    const waiter = finishWaiterRef.current
+    finishWaiterRef.current = null
+    stopCapture()
+    closeSocket()
+    committedRef.current = ''
+    setLiveText('')
+    setTranscript('')
+    setError(null)
+    setStateBoth('idle')
+    waiter?.('')
+  }, [stopCapture, closeSocket, setStateBoth])
+
   const clearError = useCallback(() => {
     setError(null)
     if (stateRef.current === 'error') setStateBoth('idle')
   }, [setStateBoth])
 
-  return { state, error, level, liveText, transcript, start, stop, clearError }
+  return { state, error, level, liveText, transcript, start, stop, cancel, clearError }
 }
 
 function joinPhrases(base: string, text: string): string {

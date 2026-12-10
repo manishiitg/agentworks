@@ -3209,6 +3209,10 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   const micMounted = voiceCapabilityEnabled && (showMicrophone || micActive)
   // Compact chat box: the mic holds the send corner until there is something to send (or while dictating).
   const micInSendSlot = compactComposerActions && micMounted && (!hasValidQuery || micActive)
+  const canHoldSpaceForVoice = useCallback(
+    () => document.activeElement === textareaRef.current && !latestInputTextRef.current.trim(),
+    [],
+  )
   const micEl = micMounted && (
     <MicButton
       ref={micRef}
@@ -3218,6 +3222,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       bannerHost={micBannerHost}
       shortcutEnabled={!scopedTabId}
       hideButton={compactComposerActions && !micInSendSlot}
+      canHoldSpace={canHoldSpaceForVoice}
     />
   )
   const attachmentEl = (
