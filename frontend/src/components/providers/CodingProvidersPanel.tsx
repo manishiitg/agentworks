@@ -2,6 +2,7 @@ import { takeSubscriptionLimitsRequest } from '../../utils/subscriptionLimitsNav
 import { codingProviderName } from '../../utils/codingProviderName'
 import { WorkspacePageHeader } from '../workspace/WorkspacePageHeader'
 import ProviderAccounts from './ProviderAccounts'
+import AiPlacesTable from './AiPlacesTable'
 import AccountLimits from './AccountLimits'
 import { ServersOverview } from './ProvidersOverview'
 import { takeServersPageRequest } from '../workspace/ConnectedServersMenuItem'
@@ -145,7 +146,7 @@ export default function CodingProvidersPanel({ isOpen, onClose, embedded = false
   const [providers, setProviders] = useState<ProviderManifestEntry[]>([])
   const [providerOrder, setProviderOrder] = useState<string[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(initialProviderId ?? new URLSearchParams(window.location.search).get('provider'))
-  const [view, setView] = useState<'servers' | 'provider' | 'limits'>(() => takeSubscriptionLimitsRequest() ? 'limits' : takeServersPageRequest() ? 'servers' : 'provider')
+  const [view, setView] = useState<'places' | 'servers' | 'provider' | 'limits'>(() => takeSubscriptionLimitsRequest() ? 'limits' : takeServersPageRequest() ? 'servers' : 'provider')
   useEffect(() => {
     const show = () => { takeServersPageRequest(); setView('servers') }
     const limits = () => { takeSubscriptionLimitsRequest(); setView('limits') }
@@ -348,6 +349,14 @@ export default function CodingProvidersPanel({ isOpen, onClose, embedded = false
                   </button>}
                 </div>
               </div>
+              <button
+                type="button"
+                onClick={() => setView('places')}
+                aria-pressed={view === 'places'}
+                className={`mb-3 rounded-lg border px-3 py-2 text-left text-sm font-medium text-foreground transition-colors ${view === 'places' ? 'border-primary bg-card' : 'border-border hover:bg-muted'}`}
+              >
+                Where your AI works
+              </button>
               {loading && providers.length === 0 ? (
                 <div className="flex items-center gap-2 px-2 py-4 text-sm text-gray-500">
                   <Loader2 className="h-4 w-4 animate-spin" /> Checking the server…
@@ -389,6 +398,7 @@ export default function CodingProvidersPanel({ isOpen, onClose, embedded = false
             </aside>}
 
             <main className="min-h-0 overflow-y-auto px-4 py-5 sm:px-7 sm:py-6">
+              {view === 'places' && <AiPlacesTable onOpenProvider={provider => { setSelectedId(provider); setView('provider') }} />}
               {view === 'limits' && <AccountLimits onOpenProvider={provider => { setSelectedId(provider); setView('provider') }} />}
               {view === 'servers' && <ServersOverview providers={orderedProviders} />}
               {selectedProvider && <ConfirmationDialog
