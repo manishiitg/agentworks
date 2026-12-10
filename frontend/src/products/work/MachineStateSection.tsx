@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ChevronRight, Server } from 'lucide-react'
-import { getSSHMachineHealth, restartSSHMachine, type SSHMachineHealth } from '../../services/desktopConnections'
-import { SSHMachineHealthMetrics, SSHMachineLogsDrawer } from './SSHMachineHealthSection'
+import { getSSHMachineHealth, type SSHMachineHealth } from '../../services/desktopConnections'
+import { SSHMachineHealthMetrics } from './SSHMachineHealthSection'
 import { MachineAIAccountsModal } from './MachineAITools'
 
 const REFRESH_MS = 15_000
@@ -13,14 +13,12 @@ export function machineStateLine(health: SSHMachineHealth): string {
   return `CPU ${health.cpu_percent}% · Mem ${memory}% · Disk ${health.disk_used_percent}%`
 }
 
-/** The machine this chat runs on, after Context (owner, 9 Dec): its load in one line; open it for the meters, log and Restart. */
+/** The machine this chat runs on, after Context (owner, 9 Dec): its load in one line; open it for the meters and AI accounts. Logs and Restart are in Settings (owner, 10 Dec). */
 export function MachineStateSection({ connectionId, machineName, enabled }: { connectionId: string; machineName: string; enabled: boolean }) {
   const [health, setHealth] = useState<SSHMachineHealth>()
   const [error, setError] = useState('')
   const [open, setOpen] = useState(false)
-  const [logs, setLogs] = useState(false)
   const [accountsOpen, setAccountsOpen] = useState(false)
-  const [restart, setRestart] = useState<'ask' | 'working'>()
 
   const load = useCallback(async () => {
     try { setHealth(await getSSHMachineHealth(connectionId)); setError('') }
@@ -33,13 +31,6 @@ export function MachineStateSection({ connectionId, machineName, enabled }: { co
     return () => window.clearInterval(timer)
   }, [enabled, load])
 
-  const doRestart = async () => {
-    setRestart('working')
-    try { await restartSSHMachine(connectionId); await load() }
-    catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not restart the machine.') }
-    finally { setRestart(undefined) }
-  }
-
   const line = error ? 'Can’t reach it' : health ? machineStateLine(health) : 'Checking…'
   return <details open={open} onToggle={event => setOpen((event.target as HTMLDetailsElement).open)} data-testid="machine-state-section" className="group/machine mt-2 border-t border-border pt-2 first:mt-0 first:border-t-0 first:pt-0">
     <summary className="flex cursor-pointer list-none items-center gap-1.5 py-1 text-[11px] font-medium text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
@@ -51,17 +42,7 @@ export function MachineStateSection({ connectionId, machineName, enabled }: { co
     {open && <div className="pb-1 pl-1.5 pr-1 text-xs">
       {error && <p role="status" className="pt-1 text-[11px] text-warning">{error}</p>}
       {health && !error && <SSHMachineHealthMetrics health={health} narrow />}
-      {restart === 'ask'
-        ? <div className="mt-2 space-y-1.5">
-          <p className="text-[11px] text-muted-foreground">Restart AgentWorks on {machineName}? {health && health.active_chats > 0 ? 'Its chats pause briefly and reconnect.' : 'Takes a few seconds.'}</p>
-          <div className="flex gap-1.5"><button type="button" className={button} onClick={() => void doRestart()}>Restart</button><button type="button" className={button} onClick={() => setRestart(undefined)}>Cancel</button></div>
-        </div>
-        : <div className="mt-2 flex flex-wrap gap-1.5">
-          <button type="button" className={button} onClick={() => setAccountsOpen(true)}>AI accounts</button>
-          <button type="button" className={button} aria-expanded={logs} onClick={() => setLogs(value => !value)}>{logs ? 'Hide logs' : 'Logs'}</button>
-          <button type="button" className={button} disabled={restart === 'working'} onClick={() => setRestart('ask')}>{restart === 'working' ? 'Restarting…' : 'Restart'}</button>
-        </div>}
-      {logs && <SSHMachineLogsDrawer connectionId={connectionId} machineName={machineName} />}
+      <button type="button" className={`mt-2 ${button}`} onClick={() => setAccountsOpen(true)}>AI accounts</button>
       {accountsOpen && (
         <MachineAIAccountsModal
           server={{ id: connectionId, name: machineName, server: '', kind: 'ssh' }}
