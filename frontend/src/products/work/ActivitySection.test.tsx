@@ -26,9 +26,9 @@ it('lists only the person\'s own Needs-you cards, the newest open',async()=>{
  f.activity={}
 })
 
-// #2965: a review request shows its PR and plan on the card, and the person's note goes back with their button.
+// #2965, #7000: a review request shows its PR and plan on the card, and buttons answer directly without an inline note box.
 // The card shows the request's own words, not only its title: a card with just the title left people guessing.
-it('opens a review card files and sends a note with the answer',async()=>{
+it('opens review card files, answers with buttons, omits Add a note, and spaces Show all from Open link',async()=>{
  const answer=vi.fn().mockResolvedValue({note:'Sent'}), open=vi.fn().mockResolvedValue({name:'plan.md',content_base64:btoa('# The plan')})
  const need={id:'msg-1',line:'Review my plan',message:'Step 2 changes the schedule format.',for:'You',for_me:true,buttons:['Approve','Changes needed'],agent:'Helper',person:'Peer',state:'waiting',at:'2026-11-17T12:00:00Z',links:['https://github.com/example/repo/pull/12'],files:[{id:'file-1',name:'plan.md',size:200}]}
  await act(async()=>root.render(<section aria-label="Needs you"><NeedCard need={need} onAnswer={answer} openFile={open}/></section>))
@@ -38,11 +38,19 @@ it('opens a review card files and sends a note with the answer',async()=>{
  expect(open).toHaveBeenCalledWith('msg-1',need.files[0])
  expect(card.textContent).toContain('The plan')
  expect(card.textContent).toContain('Step 2 changes the schedule format.')
- await act(async()=>{[...card.querySelectorAll('button')].find(b=>b.textContent==='Add a note')!.click()})
- const note=card.querySelector('textarea')!
- await act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(note,'Split step 2');note.dispatchEvent(new Event('input',{bubbles:true}))})
+ expect([...card.querySelectorAll('button')].find(b=>b.textContent==='Add a note')).toBeUndefined()
+ expect(card.querySelector('textarea')).toBeNull()
  await act(async()=>{[...card.querySelectorAll('button')].find(b=>b.textContent==='Changes needed')!.click()})
- expect(answer).toHaveBeenCalledWith('msg-1','Changes needed',undefined,'Split step 2')
+ expect(answer).toHaveBeenCalledWith('msg-1','Changes needed',undefined)
+
+ const longNeed={...need,id:'msg-2',message:'x'.repeat(300),links:undefined,files:undefined,link:'https://example.com/issue/1'}
+ await act(async()=>root.render(<section aria-label="Needs you"><NeedCard need={longNeed} onAnswer={answer}/></section>))
+ const showAll=[...host.querySelectorAll('button')].find(b=>b.textContent==='Show all')
+ const openLink=host.querySelector('a[href="https://example.com/issue/1"]')
+ expect(showAll).toBeTruthy()
+ expect(openLink).toBeTruthy()
+ expect(showAll?.parentElement).toBe(openLink?.parentElement)
+ expect(showAll?.parentElement?.className).toContain('gap-3')
 })
 
 // #4181: closing the right panel pauses Team activity reads instead of polling while hidden.
