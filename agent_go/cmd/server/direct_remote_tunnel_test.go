@@ -660,8 +660,29 @@ func TestDirectRemoteCrewPlaceLightsUpWhenActive(t *testing.T) {
 	mgr.url = "https://amber-cedar-4821.trycloudflare.com"
 	mgr.mu.Unlock()
 
+	// Default-deny when selected scope has no allowed projects yet.
+	if got := crewPlace("default", "proj-1", nil); got != "offline" {
+		t.Fatalf("expected crewPlace=offline when project is not in allowed_projects, got %q", got)
+	}
+
+	// Allowing proj-1 lights up only proj-1; proj-2 stays offline.
+	mgr.mu.Lock()
+	mgr.allowedProjects["proj-1"] = struct{}{}
+	mgr.mu.Unlock()
+
 	if got := crewPlace("default", "proj-1", nil); got != "mac" {
-		t.Fatalf("expected crewPlace=mac when direct remote is active, got %q", got)
+		t.Fatalf("expected crewPlace=mac when direct remote is active and project is allowed, got %q", got)
+	}
+	if got := crewPlace("default", "proj-2", nil); got != "offline" {
+		t.Fatalf("expected crewPlace=offline for unallowed proj-2, got %q", got)
+	}
+
+	// Full Mac app scope lights up all local projects.
+	mgr.mu.Lock()
+	mgr.scope = directRemoteScopeAll
+	mgr.mu.Unlock()
+	if got := crewPlace("default", "proj-2", nil); got != "mac" {
+		t.Fatalf("expected crewPlace=mac for proj-2 when scope=all, got %q", got)
 	}
 
 	mgr.Stop()
@@ -1312,5 +1333,90 @@ func TestDirectRemoteAllowedProjectsScopeAndAutoStop(t *testing.T) {
 	}
 	if st.Status != directRemoteStatusOff || len(st.AllowedProjects) != 0 {
 		t.Fatalf("expected tunnel auto-stopped with 0 allowed projects, got status=%q allowed=%+v", st.Status, st.AllowedProjects)
+	}
+}
+
+func TestDirectRemoteFullMacAppScope(t *testing.T) {
+	router, mgr, localToken := setupDirectRemoteTestRouter(t)
+	router.HandleFunc("/api/crews/{project}/panel", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}).Methods("GET")
+	tunnelHandler := mgr.wrapTunnelHandler(router)
+
+	mgr.mu.Lock()
+	mgr.status = directRemoteStatusOn
+	mgr.method = directRemoteMethodInstant
+	mgr.url = "https://amber-cedar-4821.trycloudflare.com"
+	mgr.allowedProjects["proj-a"] = struct{}{}
+	mgr.mu.Unlock()
+
+	callTunnel := func(target string) int {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		req.Header.Set("Authorization", "Bearer "+localToken)
+		rec := httptest.NewRecorder()
+		tunnelHandler.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	// Default scope is "selected": proj-b is blocked.
+	if st := mgr.Status(); st.Scope != directRemoteScopeSelected {
+		t.Fatalf("expected default scope=%q, got %q", directRemoteScopeSelected, st.Scope)
+	}
+	if code := callTunnel("/api/crews/proj-b/panel"); code != http.StatusForbidden {
+		t.Fatalf("expected 403 for proj-b in selected scope, got %d", code)
+	}
+
+	// Switch to Full Mac app scope ("all") locally.
+	req := httptest.NewRequest(http.MethodPut, "/api/direct-remote/projects", strings.NewReader(`{"scope":"all"}`))
+	req.Header.Set("Authorization", "Bearer "+localToken)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 switching to all scope, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var st directRemoteStatusResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
+		t.Fatalf("decode status: %v", err)
+	}
+	if st.Scope != directRemoteScopeAll {
+		t.Fatalf("expected scope=all, got %q", st.Scope)
+	}
+
+	// Both proj-a and proj-b, workspace paths, and root "/" QR now work.
+	if code := callTunnel("/api/crews/proj-b/panel"); code != http.StatusOK {
+		t.Fatalf("expected 200 for proj-b in full Mac app scope, got %d", code)
+	}
+	if reason := mgr.WorkspaceProxyRefusal("Crew/proj-b/product.json"); reason != "" {
+		t.Fatalf("expected empty WorkspaceProxyRefusal in all scope, got %q", reason)
+	}
+	req = httptest.NewRequest(http.MethodPost, "/api/direct-remote/qr", strings.NewReader(`{"return_to":"/"}`))
+	req.Header.Set("Authorization", "Bearer "+localToken)
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 minting full Mac app QR (/), got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Persisted scope survives reload.
+	reloaded := newDirectRemoteManager()
+	if !reloaded.AllowsProject("proj-b") {
+		t.Fatalf("expected reloaded manager to restore scope=all")
+	}
+
+	// Switching back to selected scope immediately blocks proj-b again while keeping proj-a allowed.
+	req = httptest.NewRequest(http.MethodPut, "/api/direct-remote/projects", strings.NewReader(`{"scope":"selected"}`))
+	req.Header.Set("Authorization", "Bearer "+localToken)
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 switching back to selected scope, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if code := callTunnel("/api/crews/proj-a/panel"); code != http.StatusOK {
+		t.Fatalf("expected 200 for proj-a after switching back to selected, got %d", code)
+	}
+	if code := callTunnel("/api/crews/proj-b/panel"); code != http.StatusForbidden {
+		t.Fatalf("expected 403 for proj-b after switching back to selected, got %d", code)
 	}
 }

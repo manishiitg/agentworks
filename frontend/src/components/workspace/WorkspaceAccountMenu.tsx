@@ -5,8 +5,10 @@ import { connectedLocations, useConnectedWorkPolling, useConnectedWorkStore } fr
 import { useWorkspaceConnectionStore } from '../../stores/useWorkspaceConnectionStore'
 import AppearanceControl from './AppearanceControl'
 import { GetApp } from './GetApp'
-import { AlertCircle, Download, RotateCw, Settings } from 'lucide-react'
+import { AlertCircle, Download, RotateCw, Settings, Smartphone } from 'lucide-react'
 import { ProductSettingsMenu } from './ProductSettingsMenu'
+import { MacRemoteControlSidebarButton } from './MacRemoteControlSidebarButton'
+import { isLocalDeployment } from '../../products/productSurfaceConfig'
 import NotificationsControl from '../topbar/NotificationsControl'
 import AccountControl from '../topbar/AccountControl'
 import { useAuthStore } from '../../stores/useAuthStore'
@@ -183,10 +185,11 @@ export function WorkspaceAccountMenu() {
     </button>
   )
 
-  return <ProductSettingsMenu accountTrigger={trigger} attention={attention} attentionTone={attentionTone}>
+  return <ProductSettingsMenu accountTrigger={trigger} beforeTrigger={isLocalDeployment() ? <MacRemoteControlSidebarButton /> : undefined} attention={attention} attentionTone={attentionTone}>
     <AccountControl menuOnly accountLabel={label} hideVersion>
       {updateMenuRow}
       {signInNeeded > 0 && <button type="button" role="menuitem" data-product-navigation-action onClick={openSubscriptionLimits} className="rounded-lg border border-destructive/30 bg-destructive/5 font-medium text-destructive hover:bg-destructive/10"><AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" /><span className="min-w-0 flex-1 truncate">{signInLabel}</span></button>}
+      {isLocalDeployment() && <button type="button" role="menuitem" data-product-navigation-action onClick={() => openWorkspaceSettings('connections', 'remote')}><Smartphone className="h-4 w-4" aria-hidden="true" /><span>Remote Control</span></button>}
       <button type="button" role="menuitem" data-product-navigation-action onClick={() => openWorkspaceSettings('connections')}><Settings className="h-4 w-4" aria-hidden="true" /><span>Settings</span></button>
       <GetApp />
       <NotificationsControl />

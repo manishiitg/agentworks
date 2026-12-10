@@ -2651,6 +2651,8 @@ export interface DirectRemoteDevice {
   seen_at: string
 }
 
+export type DirectRemoteScope = 'selected' | 'all'
+
 export interface DirectRemoteStatusResponse {
   status: DirectRemoteState
   method: DirectRemoteMethod
@@ -2665,6 +2667,7 @@ export interface DirectRemoteStatusResponse {
   refusal_reason?: string
   devices: DirectRemoteDevice[]
   allowed_projects?: string[]
+  scope?: DirectRemoteScope
 }
 
 export interface DirectRemoteStartInput {
@@ -2673,12 +2676,14 @@ export interface DirectRemoteStartInput {
   domain_token?: string
   auto_install?: boolean
   project_id?: string
+  scope?: DirectRemoteScope
 }
 
 export interface DirectRemoteProjectsInput {
   allowed_projects?: string[]
   add_project_id?: string
   remove_project_id?: string
+  scope?: DirectRemoteScope
 }
 
 export const directRemoteApi = {
