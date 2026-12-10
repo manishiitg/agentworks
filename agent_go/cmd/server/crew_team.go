@@ -591,7 +591,7 @@ func (api *StreamingAPI) handleCrewTeam(w http.ResponseWriter, r *http.Request) 
 	owner := ownerOfCrewProjectID(project)
 	if r.Method == http.MethodGet {
 		noteCrewTeamGetRequest(r)
-		t, e := readCrewTeam(project)
+		t, e := readCrewTeamReadOnlyErr(project)
 		if os.IsNotExist(e) && crewProjectOwnedByCallerStrict(claims.UserID, crewProjectRootByID(project)) {
 			t = crewTeam{ProjectID: project, OwnerID: owner, People: []crewTeamPerson{}}
 			e = nil
@@ -606,8 +606,14 @@ func (api *StreamingAPI) handleCrewTeam(w http.ResponseWriter, r *http.Request) 
 			externalError(w, 403, "team_forbidden", "This project isn't shared with you right now. Ask its owner to add you to its Team.")
 			return
 		}
-		// Exclude disabled/deleted members from all live audience resolutions.
-		t.People = slices.DeleteFunc(t.People, func(p crewTeamPerson) bool { return !crewTeamAccountActive(p.UserID) })
+		// Exclude disabled/deleted members without mutating the shared read-only slice (#6932).
+		activePeople := make([]crewTeamPerson, 0, len(t.People))
+		for _, p := range t.People {
+			if crewTeamAccountActive(p.UserID) {
+				activePeople = append(activePeople, p)
+			}
+		}
+		t.People = activePeople
 		view := t.view(claims.UserID)
 		if crewOwnerOnlineOfMacCrew(r, project, claims.UserID) {
 			view.ChangeOnMac, view.CanManage = crewChangeOnMacLine(project), false

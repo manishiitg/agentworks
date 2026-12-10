@@ -1,7 +1,12 @@
 package server
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
+	"time"
+
+	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
 // Who builds a Crew. A Crew has ONE main owner (the creator, the registry's OwnerID: it never changes, and every turn,
@@ -110,7 +115,7 @@ func crewUserIDs(root string) []string {
 // and co-owners keep their own place and are left out.
 func crewProjectTeamUserIDs(rec projectOwnerRecord) []string {
 	ids := []string{}
-	for _, t := range crewTeamsJoinedBy(rec.ProjectID) {
+	for _, t := range crewTeamsJoinedByRecord(rec.ProjectID) {
 		for _, id := range append([]string{t.OwnerID}, crewTeamJoinedPeople(t)...) {
 			if id != "" && id != rec.OwnerID && !containsID(rec.CoOwners, id) && !containsID(ids, id) {
 				ids = append(ids, id)
@@ -118,6 +123,93 @@ func crewProjectTeamUserIDs(rec projectOwnerRecord) []string {
 		}
 	}
 	return ids
+}
+
+// crewCallerTeamProjectSet is a request-scoped snapshot (never cached across
+// requests) built from ONE pass over team-folders for a single caller (#6932).
+// It maps each online project ID to the caller's raw UserIDs matched in active
+// Teams (t.On == true) that include that project (excluding the project's own
+// Team folder). Unreadable or corrupt Team records are skipped fail-closed.
+type crewCallerTeamProjectSet struct {
+	callerTarget string
+	projects     map[string][]string
+	teamsScanned int
+	scanMS       int64
+}
+
+func buildCrewCallerTeamProjectSet(userID string) *crewCallerTeamProjectSet {
+	started := time.Now()
+	target := sanitizeUserIDForPath(strings.TrimSpace(userID))
+	set := &crewCallerTeamProjectSet{
+		callerTarget: target,
+		projects:     map[string][]string{},
+	}
+	if target == "" || IsLocalMode() {
+		return set
+	}
+	state, err := crewroot.StateRoot()
+	if err != nil {
+		return set
+	}
+	entries, err := os.ReadDir(filepath.Join(state, "team-folders"))
+	if err != nil {
+		return set
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		set.teamsScanned++
+		file := filepath.Join(state, "team-folders", entry.Name(), "team.json")
+		t, ok := readCrewTeamRecordUnchanged(file, entry.Name())
+		if !ok {
+			if _, statErr := os.Stat(file); statErr == nil {
+				logOnChange("crew_team_membership_read_failed|"+entry.Name(), "[CREW_TEAM] project=%s event=membership_scan_skipped reason=team_read_failed", entry.Name())
+			}
+			continue
+		}
+		if !t.On || len(t.Projects) == 0 {
+			continue
+		}
+		var matched []string
+		if t.OwnerID != "" && sanitizeUserIDForPath(t.OwnerID) == target {
+			matched = append(matched, t.OwnerID)
+		}
+		for _, p := range t.People {
+			if !p.Invited && p.UserID != "" && sanitizeUserIDForPath(p.UserID) == target && !containsID(matched, p.UserID) {
+				matched = append(matched, p.UserID)
+			}
+		}
+		if len(matched) == 0 {
+			continue
+		}
+		for _, p := range t.Projects {
+			if p.ProjectID == "" || p.ProjectID == entry.Name() {
+				continue
+			}
+			for _, id := range matched {
+				if !containsID(set.projects[p.ProjectID], id) {
+					set.projects[p.ProjectID] = append(set.projects[p.ProjectID], id)
+				}
+			}
+		}
+	}
+	set.scanMS = time.Since(started).Milliseconds()
+	return set
+}
+
+// hasActiveTeamUser reports whether rec's Team-joined users include the set's
+// caller with an active account, matching crewProjectTeamUserIDs + crewTeamAccountActive.
+func (s *crewCallerTeamProjectSet) hasActiveTeamUser(rec projectOwnerRecord) bool {
+	if s == nil {
+		return false
+	}
+	for _, id := range s.projects[rec.ProjectID] {
+		if id != "" && id != rec.OwnerID && !containsID(rec.CoOwners, id) && crewTeamAccountActive(id) {
+			return true
+		}
+	}
+	return false
 }
 
 // crewTeamJoinedPeople are a Team's joined people (not open invites).
@@ -133,6 +225,10 @@ func crewTeamJoinedPeople(t crewTeam) []string {
 
 // crewIsCoOwner says whether userID builds the Crew at root besides its main owner (crewCoOwnerIDs).
 func crewIsCoOwner(root, userID string) bool {
+	return crewIsCoOwnerWithTeamSet(root, userID, nil)
+}
+
+func crewIsCoOwnerWithTeamSet(root, userID string, teamSet *crewCallerTeamProjectSet) bool {
 	userID = strings.TrimSpace(userID)
 	if userID == "" || IsLocalMode() {
 		return false
@@ -157,6 +253,9 @@ func crewIsCoOwner(root, userID string) bool {
 				return crewTeamAccountActive(id)
 			}
 		}
+		if teamSet != nil && teamSet.callerTarget == target {
+			return teamSet.hasActiveTeamUser(rec)
+		}
 		for _, id := range crewProjectTeamUserIDs(rec) {
 			if sanitizeUserIDForPath(id) == target {
 				return crewTeamAccountActive(id)
@@ -171,6 +270,34 @@ func crewIsCoOwner(root, userID string) bool {
 	for _, p := range t.People {
 		if !p.Invited && p.UserID != t.OwnerID && sanitizeUserIDForPath(p.UserID) == target {
 			return crewTeamAccountActive(p.UserID)
+		}
+	}
+	return false
+}
+
+// crewIsProjectUserWithTeamSet matches crewIsProjectUser using a request-scoped
+// crewCallerTeamProjectSet when supplied, avoiding repeated team-folders scans (#6932).
+func crewIsProjectUserWithTeamSet(root, userID string, teamSet *crewCallerTeamProjectSet) bool {
+	userID = strings.TrimSpace(userID)
+	if userID == "" || IsLocalMode() {
+		return false
+	}
+	target := sanitizeUserIDForPath(userID)
+	rec, found := crewOwnerRecordAt(root)
+	if !found || !crewLivesOnServer(rec.ProjectID) {
+		return false
+	}
+	for _, id := range rec.Users {
+		if id != rec.OwnerID && sanitizeUserIDForPath(id) == target && crewTeamAccountActive(id) {
+			return true
+		}
+	}
+	if teamSet != nil && teamSet.callerTarget == target {
+		return teamSet.hasActiveTeamUser(rec)
+	}
+	for _, id := range crewProjectTeamUserIDs(rec) {
+		if id != rec.OwnerID && sanitizeUserIDForPath(id) == target && crewTeamAccountActive(id) {
+			return true
 		}
 	}
 	return false
@@ -192,13 +319,17 @@ func crewIsCoOwnerOnly(root, userID string) bool {
 
 // crewRoleOf is the caller's role in the Crew at root.
 func crewRoleOf(root, userID string) string {
+	return crewRoleOfWithTeamSet(root, userID, nil)
+}
+
+func crewRoleOfWithTeamSet(root, userID string, teamSet *crewCallerTeamProjectSet) string {
 	if owner, ok := crewProjectOwnerID(root); ok && owner == sanitizeUserIDForPath(userID) {
 		return crewRoleOwner
 	}
-	if crewIsProjectUser(root, userID) {
+	if crewIsProjectUserWithTeamSet(root, userID, teamSet) {
 		return crewRoleUser
 	}
-	if crewIsCoOwner(root, userID) {
+	if crewIsCoOwnerWithTeamSet(root, userID, teamSet) {
 		return crewRoleCoOwner
 	}
 	if crewSharedWith(root, userID) {

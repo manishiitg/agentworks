@@ -79,7 +79,7 @@ func ownTeamAgentByPerson(claims *UserClaims, peer agentMessageEndpoint) bool {
 	if peer.UserID != claims.UserID || (claims.AccessToken != nil && claims.AccessToken.BoundAgentID != "") || IsLocalMode() {
 		return false
 	}
-	return crewRelayTwin(peer.ID) || peer.Kind == triggerCallerCrew && len(crewTeamsJoinedBy(peer.ID)) > 0
+	return crewRelayTwin(peer.ID) || peer.Kind == triggerCallerCrew && len(crewTeamsJoinedByRecord(peer.ID)) > 0
 }
 
 // This authority belongs to the original inbox, not to the connection's tools.

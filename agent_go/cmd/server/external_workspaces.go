@@ -289,11 +289,22 @@ func (api *StreamingAPI) listExternalWorkspaces(w http.ResponseWriter, r *http.R
 	items := []apicontract.WorkspaceNavigationItem{}
 	seen := map[string]bool{}
 	liveReads := map[string]map[string]apicontract.TeamLiveView{}
-	// #2965 speed: how much of a slow list is the Teams' live summaries.
+	// #2965/#6932 speed: track live summaries and single-pass Team membership scan.
 	start, liveTime, teams := time.Now(), time.Duration(0), 0
+	var callerTeamSet *crewCallerTeamProjectSet
+	teamScans := 0
 	defer func() {
-		if total := time.Since(start); total >= 200*time.Millisecond {
-			log.Printf("[WORKSPACES_LIST] user=%s event=slow items=%d teams=%d team_live_ms=%d total_ms=%d", claims.UserID, len(items), teams, liveTime.Milliseconds(), total.Milliseconds())
+		totalMS := time.Since(start).Milliseconds()
+		teamScanMS := int64(0)
+		teamsChecked := 0
+		if callerTeamSet != nil {
+			teamScanMS = callerTeamSet.scanMS
+			teamsChecked = callerTeamSet.teamsScanned
+		}
+		if totalMS >= 200 {
+			log.Printf("[WORKSPACES_LIST] user=%s event=slow items=%d teams=%d team_scans=%d teams_checked=%d team_scan_ms=%d team_live_ms=%d total_ms=%d", claims.UserID, len(items), teams, teamScans, teamsChecked, teamScanMS, liveTime.Milliseconds(), totalMS)
+		} else if teamScans > 0 {
+			logAtMostEvery("workspaces_list_summary|"+claims.UserID, logOnChangeRepeat, "[WORKSPACES_LIST] user=%s event=summary items=%d teams=%d team_scans=%d teams_checked=%d team_scan_ms=%d total_ms=%d", claims.UserID, len(items), teams, teamScans, teamsChecked, teamScanMS, totalMS)
 		}
 	}()
 	product := crewProduct
@@ -306,12 +317,16 @@ func (api *StreamingAPI) listExternalWorkspaces(w http.ResponseWriter, r *http.R
 		externalJSON(w, apicontract.WorkspaceNavigationResponse{Workspaces: items})
 		return
 	}
+	if !IsLocalMode() {
+		callerTeamSet = buildCrewCallerTeamProjectSet(claims.UserID)
+		teamScans = 1
+	}
 	owners := append([]string{claims.UserID}, crewProjectOwnerCandidates(claims.UserID)...)
 	for _, owner := range owners {
 		// Navigation keeps only work the caller builds; another owner's Crew qualifies only when the caller
 		// co-owns it. Skipping the other owners here (registry only) avoids reading and resolving every Crew
 		// shared with the caller on each sidebar refresh; the kept rows are still resolved below.
-		if navigation && owner != claims.UserID && !ownerHasCrewCoOwnedBy(r.Context(), profile, owner, claims.UserID) {
+		if navigation && owner != claims.UserID && !ownerHasCrewCoOwnedByWithTeamSet(r.Context(), profile, owner, claims.UserID, callerTeamSet) {
 			continue
 		}
 		// The list shows only IDs, names and access, so neither read below loads settings, functions or schedules.
@@ -361,7 +376,7 @@ func (api *StreamingAPI) listExternalWorkspaces(w http.ResponseWriter, r *http.R
 				if !projectSharingEnabled() {
 					continue
 				}
-				coOwner := crewIsCoOwner(projectRoot, claims.UserID)
+				coOwner := crewIsCoOwnerWithTeamSet(projectRoot, claims.UserID, callerTeamSet)
 				if !coOwner && !crewBotAdmitsAny(projectRoot, callerOwnerID) {
 					continue
 				}
@@ -414,7 +429,7 @@ func (api *StreamingAPI) listExternalWorkspaces(w http.ResponseWriter, r *http.R
 			}
 			if !IsLocalMode() {
 				// The caller's role, for the Mac app's project list (#4331): owner, co_owner or user.
-				item.Role = crewRoleOf(binding.Binding.WorkspacePath, claims.UserID)
+				item.Role = crewRoleOfWithTeamSet(binding.Binding.WorkspacePath, claims.UserID, callerTeamSet)
 			}
 			if IsLocalMode() {
 				if live := crewTeamLocalNavigationLive(r.Context(), claims.UserID, doc.ID, liveReads); live != nil {
@@ -478,12 +493,16 @@ func (api *StreamingAPI) listExternalWorkspaces(w http.ResponseWriter, r *http.R
 // ownerHasCrewCoOwnedBy reports whether any of owner's projects of profile has callerID as a joined Team member. A listing
 // failure answers true so the full path decides.
 func ownerHasCrewCoOwnedBy(ctx context.Context, profile agentprofiles.Profile, owner, callerID string) bool {
+	return ownerHasCrewCoOwnedByWithTeamSet(ctx, profile, owner, callerID, nil)
+}
+
+func ownerHasCrewCoOwnedByWithTeamSet(ctx context.Context, profile agentprofiles.Profile, owner, callerID string, teamSet *crewCallerTeamProjectSet) bool {
 	paths, _, err := listProjectManifestPaths(ctx, defaultProductProjectStore(), owner, profile)
 	if err != nil {
 		return true
 	}
 	for _, candidate := range paths {
-		if crewIsCoOwner(strings.TrimSuffix(candidate, "/product.json"), callerID) {
+		if crewIsCoOwnerWithTeamSet(strings.TrimSuffix(candidate, "/product.json"), callerID, teamSet) {
 			return true
 		}
 	}
