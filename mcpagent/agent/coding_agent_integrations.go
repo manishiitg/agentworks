@@ -81,13 +81,14 @@ const (
 // are the current todo tools; TodoWrite is the legacy name, ignored where
 // unknown. For parity with Claude Code (#6851) it also has Monitor and
 // TaskStop (watch or stop its own background work), ToolSearch (loads deferred
-// tools on demand), LSP, the MCP resource readers, EnterWorktree/ExitWorktree,
-// and Artifact (Claude's own artifacts; the CLI offers it only when the server
+// tools on demand), LSP, the MCP resource readers and Artifact (Claude's own artifacts; the CLI offers it only when the server
 // sets CLAUDE_CODE_ARTIFACT for a chat on the person's own Claude login).
 // Claude's schedules (Cron*, ScheduleWakeup), messaging and Remote Control
-// tools and SetGoal stay off: AgentWorks Schedules, messages and goals own
-// those jobs.
-const claudeFullCLINativeTools = "WebSearch,WebFetch,Read,Grep,Glob,Skill,Agent,TaskCreate,TaskGet,TaskUpdate,TaskList,TodoWrite,Bash,Write,Edit,MultiEdit,NotebookEdit,Monitor,TaskStop,ToolSearch,LSP,ListMcpResourcesTool,ReadMcpResourceTool,ReadMcpResourceDirTool,EnterWorktree,ExitWorktree,Artifact,ArtifactComments,ArtifactData"
+// tools, SetGoal and its worktrees (EnterWorktree/ExitWorktree) stay off:
+// AgentWorks Schedules, messages, goals and worktrees own those jobs, and a
+// worktree under .claude/worktrees/ is one the Changes panel and worktree
+// actions don't know about (#6879).
+const claudeFullCLINativeTools = "WebSearch,WebFetch,Read,Grep,Glob,Skill,Agent,TaskCreate,TaskGet,TaskUpdate,TaskList,TodoWrite,Bash,Write,Edit,MultiEdit,NotebookEdit,Monitor,TaskStop,ToolSearch,LSP,ListMcpResourcesTool,ReadMcpResourceTool,ReadMcpResourceDirTool,Artifact,ArtifactComments,ArtifactData"
 
 // claudeFullCLINativeToolsFor adds PowerShell where Claude Code has it: only
 // Windows; macOS and Linux never advertise it.

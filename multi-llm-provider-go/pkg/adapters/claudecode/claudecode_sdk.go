@@ -243,8 +243,8 @@ func claudeSDKPermission(ctx context.Context, tool string, input json.RawMessage
 		// #6851: Claude Code runs these without asking: they read, load deferred tools, stop Claude's own
 		// background work or start planning (ExitPlanMode still asks).
 		log.Printf("[NATIVE_APPROVAL] provider=claude-code kind=no_prompt tool=%s action=accept", tool)
-	case "EnterWorktree", "ExitWorktree", "Artifact":
-		// #6851: a git worktree changes where Claude works; an Artifact publishes to the person's Claude account.
+	case "Artifact":
+		// #6851: an Artifact publishes to, or deletes or shares from, the person's Claude account.
 		rules := claudeSDKChatScopedRules(suggestions...)
 		choice, err := nativeinput.ApproveCommandChoice(ctx, claudeSDKToolDescription(tool, value), len(rules) > 0)
 		if err != nil {
@@ -419,9 +419,7 @@ func claudeSDKToolDescription(tool string, input map[string]any) string {
 		}
 	}
 	question := map[string]string{
-		"EnterWorktree": "Allow Claude to create a git worktree and continue working in it?",
-		"ExitWorktree":  "Allow Claude to leave its git worktree?",
-		"Artifact":      "Allow Claude to publish an artifact to your Claude account?",
+		"Artifact": "Allow Claude to publish an artifact to your Claude account?",
 	}[tool]
 	if tool == "Artifact" {
 		// Claude asks a person before deleting or sharing an artifact (#6873); name the page it means.
