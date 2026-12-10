@@ -440,6 +440,7 @@ export type ConnectedWatchSourceKind = 'slack' | 'github' | 'gmail'
 export interface ProjectWatcherNudgeSummary {
   panelLoaded: boolean
   connectedSources: ConnectedWatchSourceKind[]
+  totalWatcherCount: number
   activeWatcherCount: number
   ongoingWatcherCount: number
   autopilotExists: boolean
@@ -448,7 +449,7 @@ export interface ProjectWatcherNudgeSummary {
 
 /**
  * Derive project-level Watcher nudge eligibility from cached CrewPanel + triggers (#6984):
- * - First connect: 0 active Watchers + >=1 connected source (Slack / GitHub / Gmail).
+ * - First connect: 0 Watchers ever created (including disabled/completed) + >=1 connected source.
  * - Optional Autopilot bridge: >=2 ongoing Watchers + Autopilot off.
  */
 export function summarizeProjectWatcherNudgeState(
@@ -465,7 +466,7 @@ export function summarizeProjectWatcherNudgeState(
         const dest = (row.destination || '').toLowerCase()
         const id = (row.id || '').toLowerCase()
         const label = (row.label || '').toLowerCase()
-        if (dest === 'mcp:slack' || dest === 'mcp:slack-bot' || id.includes('slack') || label.includes('slack')) {
+        if (dest.startsWith('mcp:slack') || id.includes('slack') || label.includes('slack')) {
           connected.add('slack')
         } else if (dest === 'mcp:github' || id.includes('github') || label.includes('github')) {
           connected.add('github')
@@ -483,6 +484,7 @@ export function summarizeProjectWatcherNudgeState(
   return {
     panelLoaded: Boolean(panel),
     connectedSources: (['slack', 'github', 'gmail'] as ConnectedWatchSourceKind[]).filter(k => connected.has(k)),
+    totalWatcherCount: triggers.length,
     activeWatcherCount: active.length,
     ongoingWatcherCount: ongoing.length,
     autopilotExists,

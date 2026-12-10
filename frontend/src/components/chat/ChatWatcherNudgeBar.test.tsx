@@ -83,8 +83,8 @@ function makePanel(opts: {
   autopilotMode?: 'auto' | 'ask' | 'off' | null
 }): CrewPanel {
   const connectionRows = [
-    ...(opts.slack ? [{ id: 'slack', label: 'Slack', destination: 'mcp:slack', connected: true }] : []),
-    ...(opts.gmail ? [{ id: 'google', label: 'Google', destination: 'mcp:google', connected: true }] : []),
+    ...(opts.slack ? [{ id: 'slack-acct', label: 'acme-team', destination: 'mcp:slack-account', connected: true }] : []),
+    ...(opts.gmail ? [{ id: 'google', label: 'Google', destination: 'mcp:gmail', connected: true }] : []),
   ]
   const activityRows = opts.autopilotMode
     ? [{ id: 'tasks', label: 'Tasks', group: 'project-tasks', tasks_mode: opts.autopilotMode }]
@@ -290,7 +290,7 @@ it('extracts gmail_send offers, suppresses when inbox watcher active, and sends 
   )
 })
 
-it('ChatWatcherNudgeBar shows First connect nudge for 0 Watchers, suppresses on Slack URL or streaming, and opens source picker', async () => {
+it('ChatWatcherNudgeBar shows First connect nudge only on empty chat with 0 watchers ever created, detects mcp:slack-account, and suppresses on active chats or Slack URLs', async () => {
   mockState.panel = makePanel({ slack: true, github: true, autopilotMode: null })
   mockState.triggers = []
   const onSendPrompt = vi.fn()
@@ -298,6 +298,8 @@ it('ChatWatcherNudgeBar shows First connect nudge for 0 Watchers, suppresses on 
   host = document.createElement('div')
   document.body.appendChild(host)
   const root = createRoot(host)
+
+  // Suppressed on active (non-empty) chats so it never stacks above TodoBar
   await act(async () => {
     root.render(
       <ChatWatcherNudgeBar
@@ -305,11 +307,27 @@ it('ChatWatcherNudgeBar shows First connect nudge for 0 Watchers, suppresses on 
         workspacePath="Crew/proj-1"
         sessionId="chat-1"
         draft=""
+        isEmptyChat={false}
         onSendPrompt={onSendPrompt}
       />,
     )
   })
-  expect(host.querySelector('[data-testid="watcher-nudge-first-connect"]')).not.toBeNull()
+  expect(host.querySelector('[data-testid="watcher-nudge-first-connect"]')).toBeNull()
+
+  // Shown on empty chat with Slack (mcp:slack-account) + GitHub detected
+  await act(async () => {
+    root.render(
+      <ChatWatcherNudgeBar
+        projectId="proj-1"
+        workspacePath="Crew/proj-1"
+        sessionId="chat-1"
+        draft=""
+        isEmptyChat
+        onSendPrompt={onSendPrompt}
+      />,
+    )
+  })
+  expect(host.querySelector('[data-testid="watcher-nudge-first-connect"]')?.textContent).toContain('Slack channel or GitHub repo')
 
   // Suppressed when user pastes a Slack link (SlackWatchComposerChip owns that slot)
   await act(async () => {
@@ -319,6 +337,7 @@ it('ChatWatcherNudgeBar shows First connect nudge for 0 Watchers, suppresses on 
         workspacePath="Crew/proj-1"
         sessionId="chat-1"
         draft="https://example.slack.com/archives/C0CHAN0001/p1796284443679519"
+        isEmptyChat
         onSendPrompt={onSendPrompt}
       />,
     )
@@ -333,6 +352,7 @@ it('ChatWatcherNudgeBar shows First connect nudge for 0 Watchers, suppresses on 
         workspacePath="Crew/proj-1"
         sessionId="chat-1"
         draft=""
+        isEmptyChat
         onSendPrompt={onSendPrompt}
       />,
     )
@@ -348,6 +368,22 @@ it('ChatWatcherNudgeBar shows First connect nudge for 0 Watchers, suppresses on 
     ;(host!.querySelector('[data-testid="watcher-nudge-start-source"]') as HTMLButtonElement).click()
   })
   expect(onSendPrompt).toHaveBeenCalledWith(expect.stringContaining('GitHub Watcher'))
+
+  // Also suppressed when a project already has disabled/completed watchers (not a first-connect project)
+  mockState.triggers = [{
+    id: 'w-disabled',
+    name: 'Paused Slack watch',
+    enabled: false,
+    cron_expression: '* * * * *',
+    timezone: '',
+    script: '',
+    sha256: '',
+    revision: 'r1',
+    target: { kind: 'agent', chat_id: 'c1' },
+  }]
+  const summary = summarizeProjectWatcherNudgeState(mockState.triggers, mockState.panel)
+  expect(summary.totalWatcherCount).toBe(1)
+  expect(summary.activeWatcherCount).toBe(0)
 })
 
 it('ChatWatcherNudgeBar shows optional Autopilot bridge when 2+ ongoing Watchers run with Autopilot off, and honors Keep in chat only', async () => {

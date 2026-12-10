@@ -79,6 +79,7 @@ export function ChatWatcherNudgeBar({
   workspacePath = '',
   sessionId,
   draft,
+  isEmptyChat = false,
   streaming = false,
   onSendPrompt,
   onToast,
@@ -87,6 +88,7 @@ export function ChatWatcherNudgeBar({
   workspacePath?: string
   sessionId: string
   draft: string
+  isEmptyChat?: boolean
   streaming?: boolean
   onSendPrompt?: (message: string) => void
   onToast?: (message: string) => void
@@ -111,7 +113,7 @@ export function ChatWatcherNudgeBar({
     const identity = captureChatIdentity()
     const load = () => {
       void conditionTriggersApi
-        .list(projectId, 'work', false)
+        .list(projectId, 'work', true)
         .then(res => {
           if (live && isChatIdentityCurrent(identity)) {
             setTriggers(res.triggers || [])
@@ -152,7 +154,8 @@ export function ChatWatcherNudgeBar({
   const autopilotBridgeDismissed = isWatcherNudgeDismissed(projectId, AUTOPILOT_BRIDGE_KEY)
 
   const showFirstConnect =
-    summary.activeWatcherCount === 0 &&
+    isEmptyChat &&
+    summary.totalWatcherCount === 0 &&
     summary.connectedSources.length > 0 &&
     !firstConnectDismissed
 
