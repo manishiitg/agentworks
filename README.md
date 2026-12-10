@@ -4,11 +4,13 @@
 
 ![AI coding just went multiplayer: teammate joins, Codex hands work to Claude, human approves](docs/assets/github/multiplayer-hero.gif)
 
-⭐ **On your phone?** Star the repo so it's waiting for you on your Mac.
+⭐ **Star the repo** so you can find it again — on your phone, it'll be waiting for you on your Mac.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/manishiitg/agentworks/main/install.sh | bash
 ```
+
+macOS app (Apple Silicon & Intel) — not signed or notarized yet ([inspect `install.sh`](install.sh) · [manual install & Gatekeeper steps](#install) · Windows & Linux previews below).
 
 [![Latest Release](https://img.shields.io/github/v/release/manishiitg/agentworks?label=release)](https://github.com/manishiitg/agentworks/releases/latest)
 ![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon%20%7C%20Intel-000000?logo=apple)
@@ -19,6 +21,8 @@ curl -fsSL https://raw.githubusercontent.com/manishiitg/agentworks/main/install.
 - **Alone:** run the coding CLIs you already pay for in one app, and let one model review another's work.
 - **With your team:** share an agent, ask a teammate's agent what changed, hand work from Codex to Claude, approve from your phone.
 - **Yours:** runs on your Mac or your own server. No AgentWorks account needed.
+
+Setting up a team? You'll need a self-hosted AgentWorks server on your own Linux machine (one-command setup). [How to start](docs/features/team.md#how-to-start)
 
 [Website](https://agentworkshq.com) · [Walkthroughs](https://agentworkshq.com/#walkthroughs) · [Docs](docs/README.md) · [User guides](https://agentworkshq.com/docs/) · [Releases](https://github.com/manishiitg/agentworks/releases)
 

@@ -39,8 +39,22 @@ On a server, the owner adds co-owners who build the project with them, and Users
 
 More: [sharing](../security/sharing.md), [where your data goes](../PRIVACY.md).
 
-## Try it
+## How to start
 
-1. In a project, open **Share**, then **Team**, and add a teammate.
-2. Choose which of your agents to share, and how.
-3. Ask: "Ask my teammate's agent what it changed today."
+1. **Stand up your Team server** on a fresh Ubuntu 22.04+ or Debian 12+ x86_64 machine (2 vCPU, 4 GB RAM, 30 GB disk, ports 80 and 443 open):
+
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/manishiitg/agentworks/main/deploy/server/install.sh | sudo bash
+   ```
+
+   This downloads the latest published server build, sets up HTTPS with Caddy (pass `DOMAIN=agents.example.com`, or use the default `<ip>.sslip.io` address), creates an admin account, and prints its password ([inspect `deploy/server/install.sh`](../../deploy/server/install.sh) · [full server guide](../../deploy/README.md#your-own-server-one-command)).
+
+2. **Add a teammate** on the server (creates their account and isolated Linux slot), then set their password on the server's **Users** page:
+
+   ```bash
+   sudo PRODUCT=agentworks SLOT_COUNT=20 bash /usr/local/libexec/agentworks-slot-repair-agentworks.sh adduser teammate@example.com
+   ```
+
+3. **Connect your Macs to the server:** install the AgentWorks desktop app, sign in to your server URL (or run `agentworks login https://<your-server>`), open a project folder, open **Share → Team**, and add your teammate.
+
+4. **Share an agent and try a handover:** choose a sharing mode for your agent, then ask your own agent: *"Ask my teammate's agent what it changed today."*
