@@ -2458,7 +2458,58 @@ if [ -f "$FRONTEND_DIR/package.json" ]; then
     dev_phase dashboard_assets
 fi
 
+# Prepare the Apple Silicon Swift Core ML voice helper (Cohere Transcribe 2 Nano,
+# ~505 MB) so local `./run_agentworks` matches the packaged Mac app. Cached under
+# agent_go/.bin/voice/voice-helper and only rebuilt when Swift sources change.
+# Any failure falls back cleanly to the in-process sherpa-onnx engine.
+prepare_local_voice_helper() {
+    if [ -n "${AGENTWORKS_VOICE_HELPER_BIN:-}" ] || [ "${AGENTWORKS_DARWIN_VOICE_BACKEND:-coreml}" = "sherpa" ]; then
+        return 0
+    fi
+    if [ "$(uname -s)" != "Darwin" ] || [ "$(uname -m)" != "arm64" ]; then
+        return 0
+    fi
+    local macos_major
+    macos_major="$(sw_vers -productVersion 2>/dev/null | cut -d. -f1 || true)"
+    if [ -z "$macos_major" ] || ! [ "$macos_major" -ge 15 ] 2>/dev/null; then
+        return 0
+    fi
+    local repo_root swift_pkg build_script helper_bin
+    repo_root="$(cd "$SCRIPT_DIR/.." && pwd)"
+    swift_pkg="$repo_root/desktop/voice-helper-swift"
+    build_script="$repo_root/scripts/build-darwin-voice-binary.sh"
+    helper_bin="$SCRIPT_DIR/.bin/voice/voice-helper"
+    if [ ! -f "$swift_pkg/Package.swift" ] || [ ! -f "$build_script" ]; then
+        return 0
+    fi
+    if ! command -v swift >/dev/null 2>&1; then
+        dev_detail "🎙️ swift toolchain not found; using in-process voice engine"
+        return 0
+    fi
+
+    local needs_build=false
+    if [ ! -x "$helper_bin" ]; then
+        needs_build=true
+    elif [ -n "$(find "$swift_pkg/Sources" "$swift_pkg"/Package*.swift "$swift_pkg/Package.resolved" -type f -newer "$helper_bin" 2>/dev/null | head -n 1)" ]; then
+        needs_build=true
+    fi
+
+    if [ "$needs_build" = true ]; then
+        echo "🎙️ Building Apple Silicon voice helper (Cohere Core ML, cached after first build)..."
+        if ! bash "$build_script" "$SCRIPT_DIR/cmd/voice-helper" "$helper_bin" arm64 >> "$LOG_PATH" 2>&1; then
+            echo "⚠️  Could not build Apple Silicon voice helper; falling back to in-process speech engine. See $LOG_PATH"
+            return 0
+        fi
+    fi
+
+    if [ -x "$helper_bin" ]; then
+        export AGENTWORKS_VOICE_HELPER_BIN="$helper_bin"
+        dev_detail "🎙️ Using Apple Silicon Core ML voice helper: $AGENTWORKS_VOICE_HELPER_BIN"
+    fi
+}
+
 # Run the server with all the enhanced configuration
+prepare_local_voice_helper
 echo "🚀 Starting local backend..."
 
 if [ "$WITH_FRONTEND" != true ] || [ "$WITHOUT_ELECTRON" = true ]; then
