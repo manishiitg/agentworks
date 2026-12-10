@@ -258,6 +258,9 @@ func cachedAccountModelsForProvider(provider string) []dynamicModelEntry {
 }
 
 var accountModelListers = map[string]accountModelLister{
+	"claude-code": {name: "Claude Code", cacheTag: "sdk-supported-models", list: func(ctx context.Context, target providerAccountTarget) ([]dynamicModelEntry, string, error) {
+		return listClaudeAccountModels(ctx, target)
+	}},
 	"codex-cli": {
 		name:     "Codex",
 		cacheTag: "app-server-model-list",
