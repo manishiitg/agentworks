@@ -97,6 +97,20 @@ func (l *Ledger) visitEntriesWhere(ctx context.Context, visit func(Entry) error,
 	return rows.Err()
 }
 
+// workTokensExpr matches Aggregate.AddEntry + crewTeamWorkTokens in SQL so
+// summary queries avoid scanning and JSON-decoding all 42 columns in Go.
+const workTokensExpr = `(
+	CASE
+		WHEN json_extract(operation_metadata_json, '$.prompt_tokens_include_cache') = 1
+			OR (
+				json_extract(operation_metadata_json, '$.prompt_tokens_include_cache') IS NULL
+				AND LOWER(TRIM(CASE WHEN effective_provider != '' THEN effective_provider ELSE requested_provider END)) IN ('muse-cli', 'muse_cli')
+			)
+		THEN MAX(prompt_tokens - cache_read_tokens, 0)
+		ELSE MAX(prompt_tokens + cache_write_tokens, 0)
+	END + completion_tokens
+)`
+
 // CrewSessionWorkTokens returns per-session [day, week] work tokens (new input
 // + completion, excluding cached prompt reads) for one crew project since
 // weekAgo, split at dayAgo. It matches Aggregate.AddEntry + crewTeamWorkTokens
@@ -118,18 +132,6 @@ func (l *Ledger) CrewSessionWorkTokens(ctx context.Context, productID string, da
 	indexFloor := weekUTC.Add(-time.Second).Format(time.RFC3339Nano)
 	weekCutoff := weekUTC.Format(time.RFC3339Nano)
 	dayCutoff := dayUTC.Format(time.RFC3339Nano)
-
-	const workTokensExpr = `(
-		CASE
-			WHEN json_extract(operation_metadata_json, '$.prompt_tokens_include_cache') = 1
-				OR (
-					json_extract(operation_metadata_json, '$.prompt_tokens_include_cache') IS NULL
-					AND LOWER(TRIM(CASE WHEN effective_provider != '' THEN effective_provider ELSE requested_provider END)) IN ('muse-cli', 'muse_cli')
-				)
-			THEN MAX(prompt_tokens - cache_read_tokens, 0)
-			ELSE MAX(prompt_tokens + cache_write_tokens, 0)
-		END + completion_tokens
-	)`
 
 	rows, err := store.db.QueryContext(ctx, `SELECT
 		session_id,
@@ -156,4 +158,180 @@ func (l *Ledger) CrewSessionWorkTokens(ctx context.Context, productID string, da
 		out[sessionID] = [2]int64{dayTokens, weekTokens}
 	}
 	return out, rows.Err()
+}
+
+// CompanyUsageGroup is one SQL-aggregated (person, activity, product, provider)
+// row for the Company usage overview over the last 7 days, with 24-hour work tokens.
+type CompanyUsageGroup struct {
+	Person      string
+	Activity    string
+	ProductKind string
+	ProductID   string
+	ProductName string
+	Provider    string
+	LastAt      time.Time
+	DayTokens   int64
+}
+
+// CompanyUsageSession is one distinct session seen in the last 24 hours for a
+// (person, activity, product, provider) tuple so overall/project/agent counts
+// deduplicate sessions identically to raw VisitEntries.
+type CompanyUsageSession struct {
+	Person    string
+	Activity  string
+	ProductID string
+	Provider  string
+	SessionID string
+}
+
+// CompanyUsageSlotRange is one SQL-grouped 5-minute active time range
+// [StartSlot, EndSlot] (inclusive, Unix seconds / 300) in the last 24 hours.
+type CompanyUsageSlotRange struct {
+	Person    string
+	Activity  string
+	ProductID string
+	Provider  string
+	StartSlot int64
+	EndSlot   int64
+}
+
+// CompanyUsageResult holds the SQL-aggregated Company usage summary (#7003).
+type CompanyUsageResult struct {
+	Groups   []CompanyUsageGroup
+	Sessions []CompanyUsageSession
+	Slots    []CompanyUsageSlotRange
+}
+
+// CompanyUsageSummary aggregates the Company tab's 7-day presence + 24-hour
+// work metrics directly in SQL, avoiding scanning and JSON-decoding all 42
+// columns of every cost_events row in Go (#7003).
+func (l *Ledger) CompanyUsageSummary(ctx context.Context, since, today, end time.Time) (CompanyUsageResult, error) {
+	if l == nil {
+		return CompanyUsageResult{}, fmt.Errorf("costledger: ledger required")
+	}
+	store, ok := l.db.(*sqliteLedger)
+	if !ok || store == nil {
+		return CompanyUsageResult{}, fmt.Errorf("costledger: company usage aggregation requires SQLite")
+	}
+
+	sinceUTC := since.UTC()
+	todayUTC := today.UTC()
+	endUTC := end.UTC()
+	indexFloor7d := sinceUTC.Add(-time.Second).Format(time.RFC3339Nano)
+	sinceCutoff := sinceUTC.Format(time.RFC3339Nano)
+	indexFloor24h := todayUTC.Add(-time.Second).Format(time.RFC3339Nano)
+	todayCutoff := todayUTC.Format(time.RFC3339Nano)
+	endBound := endUTC.Format(time.RFC3339Nano)
+
+	const (
+		personExpr   = `CASE WHEN TRIM(actor_id) != '' THEN TRIM(actor_id) ELSE TRIM(user_id) END`
+		providerExpr = `CASE WHEN TRIM(effective_provider) != '' THEN TRIM(effective_provider) ELSE TRIM(requested_provider) END`
+	)
+
+	var res CompanyUsageResult
+
+	// 1. 7-day grouped presence + last active + 24-hour work tokens.
+	groupRows, err := store.db.QueryContext(ctx, `SELECT
+		`+personExpr+` AS person,
+		activity,
+		product_kind,
+		product_id,
+		COALESCE(MAX(NULLIF(TRIM(product_name), '')), ''),
+		`+providerExpr+` AS provider,
+		MAX(occurred_at) AS last_at,
+		COALESCE(SUM(CASE WHEN julianday(occurred_at) >= julianday(?) THEN `+workTokensExpr+` ELSE 0 END), 0) AS day_tokens
+		FROM cost_events
+		WHERE occurred_at >= ?
+			AND occurred_at < ?
+			AND julianday(occurred_at) >= julianday(?)
+			AND `+personExpr+` != ''
+		GROUP BY person, activity, product_kind, product_id, provider`,
+		todayCutoff, indexFloor7d, endBound, sinceCutoff)
+	if err != nil {
+		return CompanyUsageResult{}, fmt.Errorf("costledger: company usage groups: %w", err)
+	}
+	defer groupRows.Close()
+	for groupRows.Next() {
+		var row CompanyUsageGroup
+		var lastRaw string
+		if err := groupRows.Scan(&row.Person, &row.Activity, &row.ProductKind, &row.ProductID, &row.ProductName, &row.Provider, &lastRaw, &row.DayTokens); err != nil {
+			return CompanyUsageResult{}, fmt.Errorf("costledger: scan company usage group: %w", err)
+		}
+		row.LastAt, err = time.Parse(time.RFC3339Nano, lastRaw)
+		if err != nil {
+			return CompanyUsageResult{}, fmt.Errorf("costledger: invalid group last_at: %w", err)
+		}
+		res.Groups = append(res.Groups, row)
+	}
+	if err := groupRows.Err(); err != nil {
+		return CompanyUsageResult{}, err
+	}
+
+	// 2. 24-hour distinct sessions per (person, activity, product_id, provider).
+	sessionRows, err := store.db.QueryContext(ctx, `SELECT DISTINCT
+		`+personExpr+` AS person,
+		activity,
+		product_id,
+		`+providerExpr+` AS provider,
+		session_id
+		FROM cost_events
+		WHERE occurred_at >= ?
+			AND occurred_at < ?
+			AND julianday(occurred_at) >= julianday(?)
+			AND `+personExpr+` != ''
+			AND session_id != ''`,
+		indexFloor24h, endBound, todayCutoff)
+	if err != nil {
+		return CompanyUsageResult{}, fmt.Errorf("costledger: company usage sessions: %w", err)
+	}
+	defer sessionRows.Close()
+	for sessionRows.Next() {
+		var row CompanyUsageSession
+		if err := sessionRows.Scan(&row.Person, &row.Activity, &row.ProductID, &row.Provider, &row.SessionID); err != nil {
+			return CompanyUsageResult{}, fmt.Errorf("costledger: scan company usage session: %w", err)
+		}
+		res.Sessions = append(res.Sessions, row)
+	}
+	if err := sessionRows.Err(); err != nil {
+		return CompanyUsageResult{}, err
+	}
+
+	// 3. 24-hour 5-minute active time slot ranges (duration capped at 1 hour).
+	// end_sec + sub-second fraction - min(max(dur_ms, 0), 3600000)/1000 matches
+	// e.Timestamp.Add(-min(dur, 1h)).Unix() / 300.
+	const (
+		endSecExpr   = `CAST(strftime('%s', occurred_at) AS INTEGER)`
+		endExactExpr = `(CAST(strftime('%s', occurred_at) AS REAL) + (CAST(strftime('%f', occurred_at) AS REAL) - CAST(strftime('%S', occurred_at) AS INTEGER)))`
+		durSecExpr   = `(MIN(MAX(llm_generation_duration_ms, 0), 3600000) / 1000.0)`
+	)
+	slotRows, err := store.db.QueryContext(ctx, `SELECT
+		`+personExpr+` AS person,
+		activity,
+		product_id,
+		`+providerExpr+` AS provider,
+		MIN(CAST(CAST(`+endExactExpr+` - `+durSecExpr+` AS INTEGER) / 300 AS INTEGER)) AS start_slot,
+		CAST(`+endSecExpr+` / 300 AS INTEGER) AS end_slot
+		FROM cost_events
+		WHERE occurred_at >= ?
+			AND occurred_at < ?
+			AND julianday(occurred_at) >= julianday(?)
+			AND `+personExpr+` != ''
+		GROUP BY person, activity, product_id, provider, end_slot`,
+		indexFloor24h, endBound, todayCutoff)
+	if err != nil {
+		return CompanyUsageResult{}, fmt.Errorf("costledger: company usage slots: %w", err)
+	}
+	defer slotRows.Close()
+	for slotRows.Next() {
+		var row CompanyUsageSlotRange
+		if err := slotRows.Scan(&row.Person, &row.Activity, &row.ProductID, &row.Provider, &row.StartSlot, &row.EndSlot); err != nil {
+			return CompanyUsageResult{}, fmt.Errorf("costledger: scan company usage slot: %w", err)
+		}
+		res.Slots = append(res.Slots, row)
+	}
+	if err := slotRows.Err(); err != nil {
+		return CompanyUsageResult{}, err
+	}
+
+	return res, nil
 }

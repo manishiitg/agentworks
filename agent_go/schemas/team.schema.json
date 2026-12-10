@@ -1408,6 +1408,9 @@
         "error": {
           "type": "string"
         },
+        "has_company": {
+          "type": "boolean"
+        },
         "network": {
           "type": "string"
         },

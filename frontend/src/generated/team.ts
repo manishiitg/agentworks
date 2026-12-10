@@ -646,6 +646,7 @@ export interface TeamMonitorConnection {
   company?: TeamAdminPerson[];
   connection: string;
   error?: string;
+  has_company?: boolean;
   network?: string;
   network_id?: string;
   teams: TeamLiveView[];

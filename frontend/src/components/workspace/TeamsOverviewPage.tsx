@@ -110,7 +110,7 @@ export default function TeamsOverviewPage({ embedded = false }: { embedded?: boo
   const [period, setPeriod] = useState<'day' | 'week'>('day')
   const [view, setView] = useState<'team' | 'person' | 'company'>('team')
   const [catchUp, setCatchUp] = useState<{ target: TeamTarget; teamName: string; members?: CatchUpMemberOption[]; users?: string[] } | null>(null)
-  const { sources, notice, people, summary, loading } = useTeamCrews(period)
+  const { sources, notice, people, summary, loading } = useTeamCrews(period, view === 'company')
   const [showInHeader, setShowInHeader] = useTeamMonitorInHeader()
   const seen = new Set<string>()
   const cards: Card[] = []
@@ -130,6 +130,7 @@ export default function TeamsOverviewPage({ embedded = false }: { embedded?: boo
   const isQuiet = (c: Card) => !!c.live.overview?.quiet && !c.live.work?.working
   const busy = people.filter(p => p.working > 0), earlier = people.filter(p => !p.working && (p.done || p.last)), quietPeople = people.filter(p => !p.working && !p.done && !p.last)
   const company = sources.filter(s => s.company?.length)
+  const hasCompany = sources.some(s => s.hasCompany || s.company?.length)
   const [lead, ...rest] = summary.split(' · ')
   const catchUpForPerson = (p: TeamOverviewPerson): (() => void) | undefined => {
     const match = cards.find(c =>
@@ -148,7 +149,7 @@ export default function TeamsOverviewPage({ embedded = false }: { embedded?: boo
         <div className="flex flex-wrap items-center gap-2">
           <p className="min-w-0 flex-1 text-sm text-muted-foreground">{summary ? <>{lead.includes('working') ? <b className="font-semibold text-emerald-700 dark:text-emerald-400">{lead}</b> : lead}{rest.map(part => ` · ${part}`).join('')}</> : loading ? 'Loading Teams…' : 'Nothing happening in your Teams.'}</p>
           <Segmented label="Period" value={period} onChange={setPeriod} options={[['day', 'Today'], ['week', 'This week']]} />
-          <Segmented label="Group" value={view} onChange={setView} options={[['team', 'By Team'], ['person', 'By person'], ...(company.length ? [['company', 'Company'] as ['company', string]] : [])]} />
+          <Segmented label="Group" value={view} onChange={setView} options={[['team', 'By Team'], ['person', 'By person'], ...(hasCompany ? [['company', 'Company'] as ['company', string]] : [])]} />
           <button
             type="button"
             aria-pressed={showInHeader}

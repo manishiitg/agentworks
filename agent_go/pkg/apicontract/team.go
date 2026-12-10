@@ -561,7 +561,8 @@ type TeamMonitorConnection struct {
 	Network    string            `json:"network,omitempty"`
 	NetworkID  string            `json:"network_id,omitempty"`
 	Teams      []TeamLiveView    `json:"teams"`
-	Company    []TeamAdminPerson `json:"company,omitempty"` // everyone on that server and their work
+	Company    []TeamAdminPerson `json:"company,omitempty"`     // everyone on that server and their work
+	HasCompany bool              `json:"has_company,omitempty"` // server exposes Company view even when company=0 omits rows
 	Error      string            `json:"error,omitempty"`
 }
 
