@@ -594,6 +594,12 @@ func (api *StreamingAPI) handleCrewTeam(w http.ResponseWriter, r *http.Request) 
 			t = crewTeam{ProjectID: project, OwnerID: owner, People: []crewTeamPerson{}}
 			e = nil
 		}
+		if os.IsNotExist(e) && owner == "" {
+			// Deleting a project removes its Team with it. Said plainly, so a member's computer drops the Team too (#6813).
+			logOnChange("crew_team_project_deleted|"+project+"|"+claims.UserID, "[CREW_TEAM] project=%s actor=%s event=read_refused reason=project_deleted", project, logUsernameForUserID(claims.UserID))
+			externalError(w, 404, crewTeamProjectDeleted, "This project was deleted.")
+			return
+		}
 		if e != nil || !crewTeamCanManage(t, claims.UserID) || t.OwnerID != owner || !crewTeamAccountActive(owner) {
 			externalError(w, 403, "team_forbidden", "This project isn't shared with you right now. Ask its owner to add you to its Team.")
 			return
