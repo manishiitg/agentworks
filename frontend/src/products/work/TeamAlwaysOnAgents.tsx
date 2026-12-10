@@ -1,113 +1,37 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { CalendarClock, Globe, Loader2, Play } from 'lucide-react'
-import './TeamHubToday.css'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Globe } from 'lucide-react'
 import { MODE_WORD, teammateChatMode } from './TeammateChatMode'
 import { formatRelativeIso } from '../../utils/relativeTime'
 import { openProjectInPlace } from '../../utils/openProjectInPlace'
-import { useChatStore } from '../../stores/useChatStore'
 import { type CrewTeamSection } from './MacSharedAgents'
 import { openTeammateAgent } from './openTeammateAgent'
 import { openOwnOnlineAgent } from './openOwnOnlineAgent'
 import { openTerminalConversation } from './terminalConversationSelection'
-import {
-  isSteadyTeamRefusal,
-  runTeamOnlineSchedule,
-  teamFailure,
-  teamOnlineSchedules,
-  type TeamOnlineSchedule,
-  type TeamOnlineSchedulesView,
-  type TeamTabView,
-  type TeamTarget,
-} from './teamApi'
+import { TeamOnlineSchedules } from './TeamOnlineSchedules'
+import { type TeamTabView, type TeamTarget } from './teamApi'
 
 const RAIL_LIMIT = 4
 
 /** Team › Always-on agents (owner, 8 Dec, approved `team-tabs-naming-mockup` v2): the Team's agents that run 24/7 on
- * the server and their schedules, a daily tab of its own (was a card on Today). */
+ * the server and their schedules, a daily tab of its own (was a card on Today). Every online schedule is managed here
+ * (owner, 10 Dec, approved `online-schedules` mockup; TeamOnlineSchedules). */
 export function TeamAlwaysOnAgents({
   target,
   projectId,
   view,
   onSelectTab,
+  onOpenSummary,
   onRefusalNote,
 }: {
   target: TeamTarget
   projectId: string
   view: TeamTabView
   onSelectTab: (tab: CrewTeamSection) => void
+  onOpenSummary: () => void
   onRefusalNote: (note: string) => void
 }) {
   const [expandAgents, setExpandAgents] = useState(false)
-  const [expandSchedules, setExpandSchedules] = useState(false)
-  const [schedulesData, setSchedulesData] = useState<TeamOnlineSchedulesView | null>(null)
-  const [schedulesLoading, setSchedulesLoading] = useState(true)
-  const [schedulesError, setSchedulesError] = useState('')
-  const [triggeringKey, setTriggeringKey] = useState('')
-  const [openWhyKey, setOpenWhyKey] = useState('')
-
-  const schedSeqRef = useRef(0)
-  const schedInFlightRef = useRef(false)
-  const schedAbortRef = useRef<AbortController | null>(null)
-  const schedStoppedRef = useRef(false)
-
-  useEffect(() => {
-    setSchedulesData(null)
-    setSchedulesLoading(true)
-    setSchedulesError('')
-    setExpandAgents(false)
-    setExpandSchedules(false)
-    setOpenWhyKey('')
-    schedStoppedRef.current = false
-  }, [target.project, target.connection])
-
-  const loadSchedules = useCallback(async (force = false) => {
-    if (!force && schedStoppedRef.current) return
-    schedAbortRef.current?.abort()
-    const abort = new AbortController()
-    schedAbortRef.current = abort
-    const seq = ++schedSeqRef.current
-    schedInFlightRef.current = true
-    if (force) {
-      schedStoppedRef.current = false
-      setSchedulesError('')
-    }
-    try {
-      const data = await teamOnlineSchedules(target, abort.signal)
-      if (abort.signal.aborted || schedSeqRef.current !== seq) return
-      setSchedulesData(data)
-      setSchedulesError('')
-    } catch (e) {
-      if (abort.signal.aborted || schedSeqRef.current !== seq) return
-      if (isSteadyTeamRefusal(e)) schedStoppedRef.current = true
-      setSchedulesError(teamFailure(e).message || 'Could not load linked online schedules.')
-    } finally {
-      if (schedSeqRef.current === seq) {
-        schedInFlightRef.current = false
-        setSchedulesLoading(false)
-      }
-    }
-  }, [target.project, target.connection]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  useEffect(() => {
-    void loadSchedules()
-    const onUpdate = () => { void loadSchedules(true) }
-    window.addEventListener('agentworks:team-updated', onUpdate)
-    return () => {
-      window.removeEventListener('agentworks:team-updated', onUpdate)
-      schedAbortRef.current?.abort()
-    }
-  }, [loadSchedules])
-
-  const hasRunningSchedule = Boolean(schedulesData?.schedules?.some(s => s.running))
-  useEffect(() => {
-    if (!hasRunningSchedule) return
-    const timer = window.setInterval(() => {
-      if (!document.hidden && !schedInFlightRef.current && !schedStoppedRef.current) {
-        void loadSchedules()
-      }
-    }, 4000)
-    return () => window.clearInterval(timer)
-  }, [hasRunningSchedule, loadSchedules])
+  useEffect(() => { setExpandAgents(false) }, [target.project, target.connection])
 
   const openOnlineProject = useCallback((onlineProjectId: string) => {
     const pid = onlineProjectId.replace(/^project:/, '')
@@ -245,50 +169,15 @@ export function TeamAlwaysOnAgents({
     }
   }
 
-  const allSchedules = schedulesData?.schedules || []
-  const visibleSchedules = expandSchedules ? allSchedules : allSchedules.slice(0, RAIL_LIMIT)
-  const runningScheduleCount = allSchedules.filter(s => s.running).length
-  const scheduleRowKey = (s: TeamOnlineSchedule) => `${s.online_project_id}:${s.id}`
-
-  const triggerSchedule = async (sched: TeamOnlineSchedule) => {
-    const key = scheduleRowKey(sched)
-    if (!sched.can_run) {
-      setOpenWhyKey(prev => (prev === key ? '' : key))
-      return
-    }
-    onRefusalNote('')
-    setOpenWhyKey('')
-    setTriggeringKey(key)
-    try {
-      const reply = await runTeamOnlineSchedule(target, sched.online_project_id, sched.id)
-      const nowIso = new Date().toISOString()
-      setSchedulesData(prev => prev ? {
-        ...prev,
-        schedules: prev.schedules.map(item =>
-          scheduleRowKey(item) === key
-            ? { ...item, running: true, last_status: 'running', last_run_at: nowIso, run_session_id: reply.session_id || item.run_session_id }
-            : item,
-        ),
-      } : prev)
-      useChatStore.getState().addToast(
-        reply.message || `Started "${sched.name}" in ${sched.online_project}.`,
-        'info',
-      )
-      void loadSchedules(true)
-    } catch (e) {
-      onRefusalNote(teamFailure(e).message || `Could not start "${sched.name}".`)
-    } finally {
-      setTriggeringKey(prev => (prev === key ? '' : prev))
-    }
-  }
-
   return (
-    <div className="team-hub-today"><div className="team-hub-grid">
+    <div className="space-y-4">
+      <TeamOnlineSchedules target={target} projectId={projectId} view={view} onOpenProject={openOnlineProject} onOpenSummary={onOpenSummary} onNote={onRefusalNote} />
+
       <section aria-label="Always-on agents" className="space-y-2.5 rounded-xl border border-border bg-card p-4">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="flex flex-1 items-center gap-1.5 text-sm font-semibold text-foreground">
             <Globe className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-            <span>Always-on agents</span>
+            <span>Agents</span>
           </h3>
           <span className={onlineAgents.length > 0
             ? 'rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[10.5px] font-medium text-emerald-700 dark:text-emerald-400'
@@ -402,183 +291,6 @@ export function TeamAlwaysOnAgents({
           </div>
         )}
       </section>
-
-      <section aria-label="Always-on schedules" className="space-y-2.5 rounded-xl border border-border bg-card p-4">
-        <div className="flex flex-wrap items-center gap-2">
-          <h3 className="flex flex-1 items-center gap-1.5 text-sm font-semibold text-foreground">
-            <CalendarClock className="h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-400" aria-hidden="true" />
-            <span>Their schedules</span>
-          </h3>
-          {schedulesLoading ? (
-            <span className="rounded-full border border-border bg-muted/40 px-2 py-0.5 text-[10.5px] font-medium text-muted-foreground">
-              Loading…
-            </span>
-          ) : schedulesError ? (
-            <button
-              type="button"
-              onClick={() => {
-                setSchedulesLoading(true)
-                void loadSchedules(true)
-              }}
-              className="rounded-md border border-border bg-background px-2 py-0.5 text-[11px] text-foreground hover:bg-muted"
-            >
-              Retry
-            </button>
-          ) : (
-            <span className={runningScheduleCount > 0
-              ? 'rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[10.5px] font-medium text-emerald-700 dark:text-emerald-400'
-              : allSchedules.length > 0
-                ? 'rounded-full bg-blue-500/10 px-2 py-0.5 text-[10.5px] font-medium text-blue-700 dark:text-blue-400'
-                : 'rounded-full border border-border bg-muted/40 px-2 py-0.5 text-[10.5px] font-medium text-muted-foreground'}>
-              {runningScheduleCount > 0
-                ? `${runningScheduleCount} running`
-                : allSchedules.length > 0
-                  ? `${allSchedules.length} ready`
-                  : '0 schedules'}
-            </span>
-          )}
-        </div>
-
-        {schedulesLoading ? (
-          <div className="space-y-2" aria-busy="true">
-            <div className="h-11 animate-pulse rounded-lg bg-muted/60" />
-            <div className="h-11 animate-pulse rounded-lg bg-muted/60" />
-          </div>
-        ) : schedulesError ? (
-          <div role="alert" className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-foreground">
-            {schedulesError}
-          </div>
-        ) : allSchedules.length === 0 ? (
-          <div className="space-y-2 rounded-lg border border-dashed border-border p-3 text-xs text-muted-foreground">
-            <p>
-              No runnable online schedules yet. Schedules created inside any linked online project appear here so teammates can run them in one click.
-            </p>
-            {view.online_projects?.[0]?.project_id ? (
-              <button
-                type="button"
-                onClick={() => openOnlineProject(view.online_projects![0].project_id)}
-                className="rounded-md border border-border bg-background px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-muted"
-              >
-                Open {view.online_projects[0].name || 'online project'}
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => onSelectTab('agents')}
-                className="rounded-md border border-border bg-background px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-muted"
-              >
-                Add online project
-              </button>
-            )}
-          </div>
-        ) : (
-          <div className="space-y-2">
-            {schedulesData?.scheduler_paused && (
-              <div role="status" className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11.5px] text-foreground">
-                {schedulesData.paused_reason || 'All server schedules are currently paused by an admin. Ask an admin to resume them in Schedules, or ask an online agent directly.'}
-              </div>
-            )}
-
-            {visibleSchedules.map(sched => {
-              const key = scheduleRowKey(sched)
-              const isTriggering = triggeringKey === key
-              const isRunning = sched.running || isTriggering
-              const showWhy = openWhyKey === key && !sched.can_run
-              return (
-                <div key={key} className="space-y-1.5 rounded-lg border border-border bg-muted/20 p-2.5">
-                  <div className="flex items-start gap-2">
-                    <div className="min-w-0 flex-1 space-y-0.5">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="truncate text-xs font-semibold text-foreground" title={sched.name}>
-                          {sched.name}
-                        </span>
-                        {isRunning ? (
-                          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium leading-none text-emerald-700 dark:text-emerald-400">
-                            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" aria-hidden="true" />
-                            Running
-                          </span>
-                        ) : sched.last_status === 'failed' ? (
-                          <span className="rounded-full border border-rose-500/30 bg-rose-500/10 px-1.5 py-0.5 text-[10px] font-medium leading-none text-rose-700 dark:text-rose-400">
-                            Failed
-                          </span>
-                        ) : sched.last_status === 'paused' || !sched.enabled || schedulesData?.scheduler_paused ? (
-                          <span className="rounded-full border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium leading-none text-amber-700 dark:text-amber-400">
-                            Paused
-                          </span>
-                        ) : sched.last_status === 'ok' ? (
-                          <span className="rounded-full border border-border bg-background px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted-foreground">
-                            OK
-                          </span>
-                        ) : null}
-                      </div>
-                      <p className="truncate text-[11px] text-muted-foreground">
-                        {sched.online_project} · {sched.cadence}
-                        {sched.last_run_at
-                          ? ` · ${sched.running ? 'Started ' : ''}${formatRelativeIso(sched.last_run_at)}`
-                          : ''}
-                      </p>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1">
-                      {sched.running ? (
-                        <button
-                          type="button"
-                          onClick={() => openOnlineProject(sched.online_project_id)}
-                          className="rounded-md border border-emerald-500/35 bg-emerald-500/10 px-2 py-1 text-[11px] font-medium text-emerald-700 hover:bg-emerald-500/15 dark:text-emerald-400"
-                        >
-                          Open run
-                        </button>
-                      ) : sched.can_run ? (
-                        <button
-                          type="button"
-                          disabled={Boolean(triggeringKey)}
-                          onClick={() => void triggerSchedule(sched)}
-                          className="inline-flex items-center gap-1 rounded-md bg-primary px-2 py-1 text-[11px] font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
-                        >
-                          {isTriggering ? (
-                            <>
-                              <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
-                              Running
-                            </>
-                          ) : (
-                            <>
-                              <Play className="h-2.5 w-2.5 fill-current" aria-hidden="true" />
-                              Run now
-                            </>
-                          )}
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          aria-expanded={showWhy}
-                          onClick={() => setOpenWhyKey(prev => (prev === key ? '' : key))}
-                          className="rounded-md border border-border bg-background px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
-                        >
-                          Why?
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  {showWhy && (
-                    <p role="status" className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-foreground">
-                      {sched.refusal_reason || 'This schedule cannot be run right now. Ask a project owner or message an online agent instead.'}
-                    </p>
-                  )}
-                </div>
-              )
-            })}
-
-            {allSchedules.length > RAIL_LIMIT && (
-              <button
-                type="button"
-                onClick={() => setExpandSchedules(prev => !prev)}
-                className="rounded-md px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
-              >
-                {expandSchedules ? 'Show fewer' : `Show all ${allSchedules.length}`}
-              </button>
-            )}
-          </div>
-        )}
-      </section>
-    </div></div>
+    </div>
   )
 }

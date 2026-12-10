@@ -600,6 +600,14 @@ type TeamOnlineSchedule struct {
 	NextRunAt       string `json:"next_run_at,omitempty"`
 	CanRun          bool   `json:"can_run"`
 	RefusalReason   string `json:"refusal_reason,omitempty"`
+	CronExpression  string `json:"cron_expression,omitempty"`
+	Timezone        string `json:"timezone,omitempty"`
+	// CanEdit: the viewer may pause it and change when it runs and what it does (#6979). Message is what it does,
+	// only for whoever may change it and only when it is one message.
+	CanEdit bool   `json:"can_edit"`
+	Message string `json:"message,omitempty"`
+	// TeamSummary marks this Team's own Daily digest schedule, managed through the digest settings.
+	TeamSummary bool `json:"team_summary,omitempty"`
 }
 
 // TeamOnlineSchedulesView is GET /api/crew-teams/{project}/online-schedules (#6041).

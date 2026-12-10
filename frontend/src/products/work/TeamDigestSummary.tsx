@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ChevronDown, ChevronRight, FileText, Loader2, Settings } from 'lucide-react'
 import { MarkdownRenderer } from '../../components/ui/MarkdownRenderer'
-import { openCrewAccess } from './MacSharedAgents'
 import { teamRequest, type TeamDigestView, type TeamTarget } from './teamApi'
+import { openTeamSummarySchedule, teamSummaryWhen } from './teamSummarySchedule'
 
 type DigestSource = { label: string; url?: string }
 type DigestRow = {
@@ -151,7 +151,7 @@ function DigestSourcePill({ source }: { source?: DigestSource }) {
 /**
  * Compact collapsible "Today's team summary" at the top of the Team panel (#5143).
  * Reads committed `team/digests/<YYYY-MM-DD>.md` from the server and lets teammates switch
- * between recent days or jump to Team › Get set up › Daily digest.
+ * between recent days or jump to its schedule under Team › Always-on agents.
  */
 export function TeamDigestSummary({
   target,
@@ -205,11 +205,11 @@ export function TeamDigestSummary({
       <div className="flex items-center gap-1.5 rounded-lg border border-border/70 bg-muted/20 px-2 py-1.5 text-[11px] text-muted-foreground">
         <FileText aria-hidden="true" className="h-3 w-3 shrink-0" />
         <span className="min-w-0 flex-1 truncate">
-          {view.config.enabled ? `Daily team summary · next at ${view.config.time}` : 'Daily team summary · not set up'}
+          {view.config.enabled ? `Team summary · ${teamSummaryWhen(view.config)}` : 'Team summary is off'}
         </span>
         <button
           type="button"
-          onClick={() => openCrewAccess(projectId, '', 'team', 'setups')}
+          onClick={() => openTeamSummarySchedule(projectId)}
           className="shrink-0 font-medium text-primary hover:underline"
         >
           {view.config.enabled ? 'Settings' : 'Set up'}
@@ -243,9 +243,9 @@ export function TeamDigestSummary({
         </button>
         <button
           type="button"
-          title="Daily digest settings"
-          aria-label="Daily digest settings"
-          onClick={() => openCrewAccess(projectId, '', 'team', 'setups')}
+          title="Team summary schedule"
+          aria-label="Team summary schedule"
+          onClick={() => openTeamSummarySchedule(projectId)}
           className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
         >
           <Settings className="h-3 w-3" />

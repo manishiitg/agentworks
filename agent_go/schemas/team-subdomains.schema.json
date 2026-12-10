@@ -1244,8 +1244,14 @@
         "cadence": {
           "type": "string"
         },
+        "can_edit": {
+          "type": "boolean"
+        },
         "can_run": {
           "type": "boolean"
+        },
+        "cron_expression": {
+          "type": "string"
         },
         "description": {
           "type": "string"
@@ -1272,6 +1278,9 @@
           ],
           "type": "string"
         },
+        "message": {
+          "type": "string"
+        },
         "name": {
           "type": "string"
         },
@@ -1292,6 +1301,12 @@
         },
         "running": {
           "type": "boolean"
+        },
+        "team_summary": {
+          "type": "boolean"
+        },
+        "timezone": {
+          "type": "string"
         }
       },
       "required": [
@@ -1303,7 +1318,8 @@
         "cadence",
         "enabled",
         "running",
-        "can_run"
+        "can_run",
+        "can_edit"
       ],
       "type": "object"
     },

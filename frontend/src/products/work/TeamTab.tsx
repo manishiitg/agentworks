@@ -140,6 +140,7 @@ export function TeamTab({ projectId, goOnline, onBack, agents, initialTab }: { p
   const setups=useTeamSetupsList(target,projectId,!!view?.team.on&&!error)
   const [notice, setNotice] = useState('') // the server's line after a partly saved wizard, until dismissed
   const [liveRefusalNote, setLiveRefusalNote] = useState('')
+  const [summaryAsked, setSummaryAsked] = useState(false) // Open summary in Always-on agents: Catch up opens on it
   useEffect(() => { setLiveRefusalNote('') }, [projectId, section?.tab])
   useEffect(() => {
     const show = (event: Event) => setNotice(String((event as CustomEvent).detail || ''))
@@ -201,7 +202,7 @@ export function TeamTab({ projectId, goOnline, onBack, agents, initialTab }: { p
         {tabs.map(tab => <button key={tab} type="button" role="tab"
           id={`${tabId}-${tab}`} aria-controls={`${tabId}-${tab}-panel`} aria-selected={selected === tab}
           tabIndex={selected === tab ? 0 : -1}
-          onClick={() => setSection({ project: projectId, tab })}
+          onClick={() => { setSummaryAsked(false); setSection({ project: projectId, tab }) }}
           onKeyDown={event => {
             if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
             event.preventDefault()
@@ -232,7 +233,7 @@ export function TeamTab({ projectId, goOnline, onBack, agents, initialTab }: { p
     <div className={team.on ? 'mx-auto max-w-6xl space-y-3 p-4' : 'space-y-3'}>
       {notice && <p role="alert" className="flex items-start gap-2 rounded-lg border border-destructive/40 px-3 py-2 text-xs text-destructive"><span className="min-w-0 flex-1">{notice}</span><button type="button" aria-label="Dismiss" onClick={() => setNotice('')} className="shrink-0 hover:text-foreground"><X className="h-3.5 w-3.5" /></button></p>}
       <div role={team.on ? 'tabpanel' : undefined} id={`${tabId}-${selected}-panel`} aria-labelledby={team.on && tabs.includes(selected) ? `${tabId}-${selected}` : undefined} aria-label={team.on && !tabs.includes(selected) ? tabLabel[selected] : undefined} tabIndex={0} className="space-y-3">
-        {selected === 'today' && <TeamHubToday target={target} projectId={projectId} teamState={state} view={view} onSelectTab={tab => setSection({ project: projectId, tab })} />}
+        {selected === 'today' && <TeamHubToday target={target} projectId={projectId} teamState={state} view={view} showSummary={summaryAsked} onSelectTab={tab => setSection({ project: projectId, tab })} />}
         {selected === 'live' && (
           <div className="space-y-3">
             {liveRefusalNote && (
@@ -257,7 +258,7 @@ export function TeamTab({ projectId, goOnline, onBack, agents, initialTab }: { p
         {selected === 'deploys' && <TeamReleaseProcess target={target} projectId={projectId} folder={team.folder.folders?.find(item=>!item.file)?.path} view={view} refreshKey={setups.version} />}
         {selected === 'setups' && (setups.error?<p role="alert" className="text-sm text-destructive">{setups.error}</p>:<TeamKit key={`${captureChatIdentity()}:${target.connection||''}:${target.project}`} target={target} projectId={projectId} list={setups.data} refreshKey={setups.version} folder={team.folder.folders?.find(item=>!item.file)?.path}/>)}
         {selected === 'online' && liveRefusalNote && <p role="status" className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-foreground">{liveRefusalNote}</p>}
-        {selected === 'online' && <TeamAlwaysOnAgents target={target} projectId={projectId} view={view} onSelectTab={tab => setSection({ project: projectId, tab })} onRefusalNote={setLiveRefusalNote} />}
+        {selected === 'online' && <TeamAlwaysOnAgents target={target} projectId={projectId} view={view} onSelectTab={tab => setSection({ project: projectId, tab })} onOpenSummary={() => { setSummaryAsked(true); setSection({ project: projectId, tab: 'today' }) }} onRefusalNote={setLiveRefusalNote} />}
         {selected === 'people' && <><PeopleCard view={view} target={target} projectId={projectId} />{view.can_leave && view.leave_confirm && <LeaveTeam target={target} confirm={view.leave_confirm} />}{view.stop_confirm && <StopTeam view={view} target={target} confirm={view.stop_confirm} />}</>}
         {selected === 'agents' && <section aria-label="Agents" className="space-y-3">{agents}</section>}
         {selected === 'sync' && (() => {
