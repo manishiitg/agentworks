@@ -487,7 +487,7 @@ export function AgentHeaderLine({ agent: row, workerFor, crewName, projectId, on
   </div>
 }
 
-/** Clickable "Worker for <parent>" pill in the chat header (#5766): explains what Worker does and offers a quick turn-off. */
+/** Clickable icon-only Worker indicator in the chat header (#5766, #6981): explains what Worker does and offers a quick turn-off. */
 function HeaderWorkerBadge({ workerFor, onStop }: { workerFor: string; onStop?: () => Promise<void> }) {
   const [open, setOpen] = useState(false)
   const [stopping, setStopping] = useState(false)
@@ -499,11 +499,9 @@ function HeaderWorkerBadge({ workerFor, onStop }: { workerFor: string; onStop?: 
   return <Menu.Root modal={false} open={open} onOpenChange={setOpen}>
     <Menu.Trigger asChild>
       <button type="button" data-agent-header-worker aria-label={`Worker for ${workerFor}`}
-        title={`Worker for ${workerFor}: click to see what this does`}
-        className="hidden min-w-0 shrink items-center gap-1 rounded-full border border-border/80 bg-muted/50 px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:border-input hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-muted data-[state=open]:text-foreground sm:inline-flex">
-        <Cog aria-hidden="true" className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
-        <span className="max-w-44 truncate">Worker for {workerFor}</span>
-        <ChevronDown aria-hidden="true" className="h-3 w-3 shrink-0 opacity-70" />
+        title={`Worker for ${workerFor} — click to see what this does`}
+        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-muted data-[state=open]:text-foreground max-md:h-10 max-md:w-10">
+        <Cog aria-hidden="true" className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
       </button>
     </Menu.Trigger>
     <Menu.Portal>
