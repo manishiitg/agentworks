@@ -1,18 +1,14 @@
 #!/usr/bin/env bash
-# Builds a macOS Go binary WITH the shared speech engine (agent_go/pkg/voicestt)
-# and stages the native libraries it links beside it, in <out-dir>/lib.
+# Builds the macOS speech binary for desktop development and CI:
 #
 #   scripts/build-darwin-voice-binary.sh <package-dir> <output-binary> [arm64|amd64]
 #
-# Why: pkg/voicestt links sherpa-onnx's prebuilt dylibs, so the binary must be
-# built with cgo — a plain `GOOS=darwin GOARCH=arm64 go build` on a different
-# host arch silently turns cgo OFF and ships the stub that answers the mic
-# with 503. The dylibs carry @rpath install names and are found through the
-# extra rpath baked in here (@executable_path/lib), which is where the desktop
-# apps' extraResources put them (Contents/Resources/lib beside the server).
-#
-# Used by desktop development and CI to build the standalone voice-helper
-# binary (and standalone darwin-live agent-server artifacts).
+# - On Apple Silicon (arm64) for voice-helper: builds the Swift FluidAudio
+#   Core ML helper (desktop/voice-helper-swift, Cohere Transcribe 2.0 Nano,
+#   macOS 15+, zero bundled dylibs) unless AGENTWORKS_DARWIN_VOICE_BACKEND=sherpa.
+# - On Intel (amd64), standalone agent-server targets, or when sherpa is
+#   requested: builds the Go sherpa-onnx binary with cgo and stages its dylibs
+#   in <out-dir>/lib with @executable_path/lib rpath.
 set -euo pipefail
 
 PKG_DIR="$1"
@@ -24,9 +20,28 @@ case "$ARCH" in
   *) echo "unknown arch $ARCH (want arm64 or amd64)" >&2; exit 1 ;;
 esac
 
-mkdir -p "$(dirname "$OUT")/lib"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+mkdir -p "$(dirname "$OUT")"
 OUT_DIR="$(cd "$(dirname "$OUT")" && pwd)"
 OUT="$OUT_DIR/$(basename "$OUT")"
+
+if [ "$GOARCH" = "arm64" ] && [ "$(basename "$OUT")" = "voice-helper" ] && [ "${AGENTWORKS_DARWIN_VOICE_BACKEND:-coreml}" != "sherpa" ]; then
+  SWIFT_PKG="$ROOT/desktop/voice-helper-swift"
+  test -f "$SWIFT_PKG/Package.swift" || { echo "Swift voice helper package not found under $SWIFT_PKG" >&2; exit 1; }
+  echo "Building Apple Silicon Core ML voice-helper (FluidAudio + Cohere Transcribe 2.0 Nano)..."
+  (cd "$SWIFT_PKG" && MACOSX_DEPLOYMENT_TARGET=15.0 swift build -c release --arch arm64)
+  BIN_DIR="$(cd "$SWIFT_PKG" && MACOSX_DEPLOYMENT_TARGET=15.0 swift build --show-bin-path -c release --arch arm64)"
+  BUILT="$BIN_DIR/voice-helper"
+  test -x "$BUILT" || { echo "Swift voice-helper binary not found at $BUILT" >&2; exit 1; }
+  rm -rf "$OUT_DIR/lib"
+  install -m 0755 "$BUILT" "$OUT"
+  file "$OUT"
+  "$OUT" --help >/dev/null
+  echo "Built Core ML voice-helper at $OUT"
+  exit 0
+fi
+
+mkdir -p "$OUT_DIR/lib"
 
 MOD_DIR="$(cd "$PKG_DIR" && go list -m -f '{{.Dir}}' github.com/k2-fsa/sherpa-onnx-go-macos)"
 LIB_SRC="$MOD_DIR/lib/$LIB_ARCH"

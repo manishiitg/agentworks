@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -297,5 +298,30 @@ func TestHelperClientLifecycleTranscribeAndStream(t *testing.T) {
 	}
 	if text != "samples=1 first=0.25" {
 		t.Fatalf("Transcribe after unload = %q, want %q", text, "samples=1 first=0.25")
+	}
+}
+
+func TestHelperStatusRecognizesCohereCoreMLModel(t *testing.T) {
+	dir := t.TempDir()
+	if CohereCoreMLModelInstalled(dir) {
+		t.Fatal("empty dir must not report Cohere Core ML installed")
+	}
+	base := filepath.Join(dir, CohereCoreMLModelSubdir)
+	for _, rel := range cohereCoreMLMarkerFiles {
+		full := filepath.Join(base, rel)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", full, err)
+		}
+		if err := os.WriteFile(full, []byte("ok"), 0o644); err != nil {
+			t.Fatalf("write %s: %v", full, err)
+		}
+	}
+	if !CohereCoreMLModelInstalled(dir) {
+		t.Fatal("CohereCoreMLModelInstalled = false after writing marker files")
+	}
+	c := NewHelperClient("/nonexistent/voice-helper", dir)
+	st := c.Status()
+	if !st.Available || !st.Installed || st.SizeMB != CohereCoreMLModelSizeMB {
+		t.Fatalf("status = %+v, want available=true installed=true size_mb=%d", st, CohereCoreMLModelSizeMB)
 	}
 }
