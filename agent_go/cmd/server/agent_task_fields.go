@@ -185,7 +185,7 @@ func agentTaskOpenRequest(c agentConversation, side int, now time.Time) (agentMe
 			continue
 		}
 		switch state, _ := agentTaskState(c, request, now); state {
-		case "done", "blocked", "needs_you":
+		case "", "done", "blocked", "needs_you":
 			continue
 		}
 		return request, true
