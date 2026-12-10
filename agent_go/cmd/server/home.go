@@ -53,8 +53,9 @@ func (api *StreamingAPI) homeInventory(ctx context.Context) ([]homeWork, error) 
 		return nil, err
 	}
 	out := []homeWork{}
+	directScoped := isDirectTunnelContext(ctx)
 	for _, item := range filterWorkflowManifestsForUser(claims, discovered) {
-		if item.Manifest == nil {
+		if directScoped || item.Manifest == nil {
 			continue
 		}
 		surface := "agentworks"
@@ -73,10 +74,14 @@ func (api *StreamingAPI) homeInventory(ctx context.Context) ([]homeWork, error) 
 				return nil, err
 			}
 			for _, row := range crews {
-				if claims.AccessToken != nil && !claims.AccessToken.AllowsCrew(fmt.Sprint(row["id"])) {
+				id := fmt.Sprint(row["id"])
+				if directScoped && !directRemote.AllowsProject(id) {
 					continue
 				}
-				out = append(out, homeWork{Surface: "work", ID: fmt.Sprint(row["id"]), Label: fmt.Sprint(row["name"]), WorkspacePath: fmt.Sprint(row["workspace_path"])})
+				if claims.AccessToken != nil && !claims.AccessToken.AllowsCrew(id) {
+					continue
+				}
+				out = append(out, homeWork{Surface: "work", ID: id, Label: fmt.Sprint(row["name"]), WorkspacePath: fmt.Sprint(row["workspace_path"])})
 			}
 		}
 		// Code-origin projects keep their existing audience rules; scoped external tokens have no Code scope.

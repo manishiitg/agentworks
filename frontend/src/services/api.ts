@@ -2664,6 +2664,7 @@ export interface DirectRemoteStatusResponse {
   error?: string
   refusal_reason?: string
   devices: DirectRemoteDevice[]
+  allowed_projects?: string[]
 }
 
 export interface DirectRemoteStartInput {
@@ -2671,6 +2672,13 @@ export interface DirectRemoteStartInput {
   domain_url?: string
   domain_token?: string
   auto_install?: boolean
+  project_id?: string
+}
+
+export interface DirectRemoteProjectsInput {
+  allowed_projects?: string[]
+  add_project_id?: string
+  remove_project_id?: string
 }
 
 export const directRemoteApi = {
@@ -2689,8 +2697,19 @@ export const directRemoteApi = {
     })
     return response.data
   },
-  stop: async (connection?: string): Promise<DirectRemoteStatusResponse> => {
-    const response = await api.post('/api/direct-remote/stop', undefined, {
+  stop: async (connection?: string, clearProjects?: boolean): Promise<DirectRemoteStatusResponse> => {
+    const response = await api.post(
+      '/api/direct-remote/stop',
+      clearProjects ? { clear_projects: true } : undefined,
+      {
+        skipSessionContext: true,
+        ...(connection ? { connection } : {}),
+      },
+    )
+    return response.data
+  },
+  setProjects: async (input: DirectRemoteProjectsInput, connection?: string): Promise<DirectRemoteStatusResponse> => {
+    const response = await api.put('/api/direct-remote/projects', input, {
       skipSessionContext: true,
       ...(connection ? { connection } : {}),
     })

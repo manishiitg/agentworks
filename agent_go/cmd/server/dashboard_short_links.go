@@ -67,6 +67,10 @@ func (api *StreamingAPI) handleDashboardByCode(w http.ResponseWriter, r *http.Re
 			externalError(w, 404, "not_found", "dashboard unavailable")
 			return
 		}
+		if isDirectTunnelRequest(r) && !directRemote.AllowsProject(resolved.Target.ID) {
+			writeDirectTunnelProjectForbidden(w, r, resolved.Target.ID)
+			return
+		}
 		log.Printf("[DASHBOARD_LINK] event=opened code=%s user=%s resource=%s project=%s product=%s dashboard=%s", code, claims.UserID, resource.ID, resolved.Target.ID, resolved.Target.Kind, resource.Dashboard)
 		externalJSON(w, map[string]any{
 			"resource_id": resource.ID, "project_id": resolved.Target.ID, "product": resolved.Target.Kind,

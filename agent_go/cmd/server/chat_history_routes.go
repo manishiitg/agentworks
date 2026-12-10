@@ -151,7 +151,8 @@ func listChatHistoryHandler(api *StreamingAPI) http.HandlerFunc {
 			return
 		}
 		fetchLimit, fetchOffset := limit, offset
-		if workflowScoped {
+		directScoped := isDirectTunnelRequest(r)
+		if workflowScoped || directScoped {
 			// Ownership is stored in transcript metadata, not the filename. Load
 			// the indexed set, filter it, and only then paginate so a user's own
 			// older chats are not pushed off their page by another user's newer ones.
@@ -164,6 +165,17 @@ func listChatHistoryHandler(api *StreamingAPI) http.HandlerFunc {
 		}
 		if workflowScoped {
 			sessions = visibleChatHistorySessions(sessions, userID, false)
+		}
+		if directScoped {
+			filtered := make([]ChatHistorySession, 0, len(sessions))
+			for _, s := range sessions {
+				if directRemote.AllowsWorkspacePath(s.WorkspacePath) {
+					filtered = append(filtered, s)
+				}
+			}
+			sessions = filtered
+		}
+		if workflowScoped || directScoped {
 			sessions = paginateChatHistorySessions(sessions, limit, offset)
 		}
 		decorateChatHistorySessions(sessions, userID, false, workflowScoped)
@@ -752,6 +764,21 @@ func getChatHistoryConversationHandler(api *StreamingAPI) http.HandlerFunc {
 			log.Printf("[CHAT_HISTORY] read session=%s user=%s workspace=%q result=not_found reason=%v", sessionID, userID, workspacePath, err)
 			http.Error(w, "Session not found", http.StatusNotFound)
 			return
+		}
+		if isDirectTunnelRequest(r) {
+			effectiveWS := strings.TrimSpace(workspacePath)
+			if effectiveWS == "" {
+				var meta struct {
+					WorkspacePath string `json:"workspace_path"`
+				}
+				_ = json.Unmarshal(data, &meta)
+				effectiveWS = strings.TrimSpace(meta.WorkspacePath)
+			}
+			if !directRemote.AllowsWorkspacePath(effectiveWS) {
+				pid, _ := directTunnelProjectIDForWorkspacePath(effectiveWS)
+				writeDirectTunnelProjectForbidden(w, r, pid)
+				return
+			}
 		}
 		if workflowScoped {
 			ownerID, _ := chatHistoryConversationIdentity(data)

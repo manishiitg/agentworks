@@ -141,6 +141,16 @@ func (api *StreamingAPI) agentProfileConversationSlot(w http.ResponseWriter, r *
 		writeAgentProfileError(w, http.StatusUnprocessableEntity, err.Error())
 		return "", profileAndBinding{}, false
 	}
+	if isDirectTunnelRequest(r) {
+		pid := strings.TrimSpace(binding.ResourceID)
+		if pid == "" {
+			pid, _ = directTunnelProjectIDForWorkspacePath(binding.WorkspacePath)
+		}
+		if !directRemote.AllowsProject(pid) {
+			writeDirectTunnelProjectForbidden(w, r, pid)
+			return "", profileAndBinding{}, false
+		}
+	}
 	if r.Method != http.MethodGet {
 		if err := crewTabWriteError(r.Context(), userID, profile.ID, binding.ConversationKey, binding.WorkspacePath); err != nil {
 			externalError(w, 403, "tab_owner", err.Error())

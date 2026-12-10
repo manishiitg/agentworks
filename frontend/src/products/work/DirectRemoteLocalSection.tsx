@@ -360,3 +360,108 @@ export function DirectSignedInDevices({ devices, busy, onRevokeDevice }: DirectS
     </div>
   )
 }
+
+export interface DirectRemoteProjectChoice {
+  id: string
+  title: string
+}
+
+interface DirectAllowedProjectsSectionProps {
+  currentProjectId: string
+  allowedIds: string[]
+  projects: DirectRemoteProjectChoice[]
+  manageOpen: boolean
+  busy: boolean
+  onToggleManage: () => void
+  onToggleProject: (projectId: string, nextAllowed: boolean) => void
+  onStopAll: () => void
+}
+
+export function DirectAllowedProjectsSection({
+  currentProjectId,
+  allowedIds,
+  projects,
+  manageOpen,
+  busy,
+  onToggleManage,
+  onToggleProject,
+  onStopAll,
+}: DirectAllowedProjectsSectionProps) {
+  const allowedSet = new Set(allowedIds)
+  const totalAllowed = allowedIds.length
+  const totalCount = projects.length
+  const summaryLabel = totalCount > 0
+    ? `${totalAllowed} of ${totalCount} ${totalCount === 1 ? 'project' : 'projects'}`
+    : `${totalAllowed} ${totalAllowed === 1 ? 'project' : 'projects'}`
+
+  const rows: DirectRemoteProjectChoice[] = projects.length > 0
+    ? projects
+    : allowedIds.map(id => ({ id, title: id }))
+
+  return (
+    <div className="space-y-2" data-testid="direct-allowed-projects">
+      <div className="flex items-center gap-2 rounded-lg border border-border bg-muted/25 px-2.5 py-1.5 text-xs">
+        <span className="shrink-0 text-muted-foreground">On phone</span>
+        <span className="min-w-0 flex-1 truncate font-medium text-foreground">{summaryLabel}</span>
+        <button
+          type="button"
+          disabled={busy}
+          className="shrink-0 font-medium text-primary hover:underline disabled:opacity-50"
+          onClick={onToggleManage}
+        >
+          {manageOpen ? 'Done' : 'Manage'}
+        </button>
+      </div>
+
+      {manageOpen && (
+        <div className="overflow-hidden rounded-lg border border-border bg-muted/20 text-xs">
+          <div className="flex items-center justify-between gap-2 border-b border-border px-2.5 py-2">
+            <span className="font-semibold text-foreground">Projects reachable on phone</span>
+            <span className="text-muted-foreground">{totalAllowed} selected</span>
+          </div>
+          <div className="max-h-[210px] divide-y divide-border overflow-y-auto">
+            {rows.map(project => {
+              const checked = allowedSet.has(project.id)
+              const isCurrent = project.id === currentProjectId
+              return (
+                <label
+                  key={project.id}
+                  className="flex cursor-pointer items-center gap-2 px-2.5 py-2 hover:bg-muted/40"
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    disabled={busy}
+                    onChange={e => onToggleProject(project.id, e.target.checked)}
+                    className="h-3.5 w-3.5 shrink-0 cursor-pointer accent-primary"
+                  />
+                  <span className="min-w-0 flex-1 truncate text-foreground" title={project.title}>
+                    {project.title}
+                  </span>
+                  {isCurrent && (
+                    <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                      This project
+                    </span>
+                  )}
+                </label>
+              )
+            })}
+          </div>
+          <div className="flex items-center justify-between gap-2 border-t border-border px-2.5 py-1.5 text-[11px] text-muted-foreground">
+            <span>Unchecked projects stay hidden and blocked.</span>
+            {totalAllowed > 1 && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={onStopAll}
+                className="shrink-0 font-medium text-destructive hover:underline disabled:opacity-50"
+              >
+                Stop all
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

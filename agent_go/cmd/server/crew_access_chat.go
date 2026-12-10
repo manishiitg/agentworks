@@ -19,7 +19,7 @@ func (api *StreamingAPI) crewAccessChatAction(ctx context.Context, project, acti
 	claims, binding, connection, err := api.desktopCrewChatBinding(ctx, project)
 	if err != nil || binding.Mode != "relay" {
 		if action == "links" && IsLocalMode() {
-			if activeURL, method, ok := directRemote.ActiveURL(); ok {
+			if activeURL, method, ok := directRemote.ActiveURL(); ok && directRemote.AllowsProject(project) {
 				link := strings.TrimRight(activeURL, "/") + "/projects/" + project
 				return out(map[string]any{
 					"mode":    "direct",

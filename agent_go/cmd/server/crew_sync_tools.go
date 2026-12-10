@@ -17,14 +17,16 @@ import (
 )
 
 type directRemoteStatusSummary struct {
-	Status             string `json:"status"`
-	Method             string `json:"method"`
-	URL                string `json:"url,omitempty"`
-	Host               string `json:"host,omitempty"`
-	HelperInstalled    bool   `json:"helper_installed"`
-	TailscaleAvailable bool   `json:"tailscale_available"`
-	DeviceCount        int    `json:"device_count"`
-	RefusalReason      string `json:"refusal_reason,omitempty"`
+	Status             string   `json:"status"`
+	Method             string   `json:"method"`
+	URL                string   `json:"url,omitempty"`
+	Host               string   `json:"host,omitempty"`
+	HelperInstalled    bool     `json:"helper_installed"`
+	TailscaleAvailable bool     `json:"tailscale_available"`
+	DeviceCount        int      `json:"device_count"`
+	RefusalReason      string   `json:"refusal_reason,omitempty"`
+	AllowedProjects    []string `json:"allowed_projects"`
+	ProjectAllowed     bool     `json:"project_allowed"`
 }
 
 func directRemoteMethodFromNetwork(network string) (string, bool) {
@@ -66,7 +68,7 @@ func (api *StreamingAPI) pairedCrewReach(w http.ResponseWriter, r *http.Request,
 			if method == "" {
 				method = directRemoteMethodInstant
 			}
-			snap, code := directRemote.Start(r.Context(), directRemoteStartRequest{Method: method})
+			snap, code := directRemote.Start(r.Context(), directRemoteStartRequest{Method: method, ProjectID: project})
 			if code != http.StatusOK || snap.Status != directRemoteStatusOn {
 				msg := snap.RefusalReason
 				if msg == "" {
@@ -101,8 +103,8 @@ func (api *StreamingAPI) pairedCrewReach(w http.ResponseWriter, r *http.Request,
 		}
 	}
 	if !on && binding == nil {
-		if _, _, active := directRemote.ActiveURL(); active {
-			directRemote.Stop()
+		if _, _, active := directRemote.ActiveURL(); active || directRemote.AllowsProject(project) {
+			directRemote.RemoveProject(project)
 		}
 		externalJSON(w, map[string]any{"reach": "off"})
 		return
