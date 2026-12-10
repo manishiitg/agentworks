@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/accesstokens"
 )
 
 // #6933: teamAgentsByPersonWithDefault must load readAgentMessageSnapshot once
@@ -161,8 +163,191 @@ func TestTeamAgentsByPersonSingleSnapshotParityAndReadCount(t *testing.T) {
 
 	// 3. Verify teamAgentsByPersonWithDefault logged store_reads=1 for 6 terminals.
 	logText := logs.String()
-	wantLog := fmt.Sprintf("[CREW_TEAM] project=%s event=agents_build people=2 terminals=6 store_reads=1 claims_reads=2", project)
+	wantLog := fmt.Sprintf("[CREW_TEAM] project=%s event=agents_build people=2 terminals=6 snapshot_agents=6 store_reads=1 claims_reads=2", project)
 	if !strings.Contains(logText, wantLog) {
 		t.Fatalf("expected log line containing %q, got:\n%s", wantLog, logText)
+	}
+}
+
+func makeCrewTeamBenchmarkSnapshot(totalAgents int) agentMessageStore {
+	now := time.Now().UTC()
+	agents := make([]namedMessageAgent, 0, totalAgents)
+	for i := 0; i < totalAgents; i++ {
+		user := fmt.Sprintf("user-%02d", i%20)
+		connID := fmt.Sprintf("oauth-fam-%02d", i%20)
+		agents = append(agents, namedMessageAgent{
+			ID:          fmt.Sprintf("na-%04d", i),
+			UserID:      user,
+			Name:        fmt.Sprintf("agent-%04d", i),
+			Label:       fmt.Sprintf("Agent %04d", i),
+			Purpose:     "Handles team notifications and background checks",
+			Examples:    []string{"Check status", "Summarize recent updates"},
+			Connections: []string{connID},
+			Attachment: &namedAgentAttachment{
+				ID:               fmt.Sprintf("att-%04d", i),
+				DeliveryContract: 2,
+				ConnectionID:     connID,
+				SessionID:        fmt.Sprintf("sess-%04d", i),
+				Provider:         "claude",
+				Repository:       "example/repo",
+				Branch:           "main",
+				Activity:         "idle",
+				ActivityAt:       now,
+			},
+		})
+	}
+	return agentMessageStore{Agents: agents}
+}
+
+// Legacy PR #6953 map-index strategy kept test-local only for apples-to-apples
+// before/after allocation benchmarking (#6933).
+func buildLegacySnapshotIndexes(snap agentMessageStore) (map[string]namedMessageAgent, map[string][]namedMessageAgent) {
+	byID := make(map[string]namedMessageAgent, len(snap.Agents))
+	byName := make(map[string][]namedMessageAgent, len(snap.Agents))
+	for _, a := range snap.Agents {
+		byID[a.UserID+"\x00"+a.ID] = a
+		nameKey := a.UserID + "\x00" + a.Name
+		byName[nameKey] = append(byName[nameKey], a)
+	}
+	return byID, byName
+}
+
+// #6933: ensureSnapshot must not allocate/copy server-wide agent maps, and
+// direct lookups across a realistic 500-agent snapshot must cut allocations by
+// >95% compared to full-snapshot indexing.
+func TestCrewTeamTerminalLookupAllocsBenchmark(t *testing.T) {
+	t.Setenv("MULTI_USER_MODE", "true")
+	var usersJSON strings.Builder
+	usersJSON.WriteString(`{"users":[`)
+	for i := 0; i < 20; i++ {
+		if i > 0 {
+			usersJSON.WriteByte(',')
+		}
+		fmt.Fprintf(&usersJSON, `{"id":"user-%02d","username":"user-%02d","can_create":true,"products":["work"]}`, i, i)
+	}
+	usersJSON.WriteString(`]}`)
+	withMemoryUserDirectory(t, usersJSON.String())
+	snap := makeCrewTeamBenchmarkSnapshot(500)
+	ctx := context.Background()
+
+	type target struct {
+		user, id, name string
+		claims         *UserClaims
+	}
+	targets := make([]target, 0, 6)
+	for i := 0; i < 6; i++ {
+		idx := i * 80
+		a := snap.Agents[idx]
+		targets = append(targets, target{
+			user: a.UserID,
+			id:   a.ID,
+			name: a.Name,
+			claims: &UserClaims{
+				UserID: a.UserID,
+				AccessToken: &accesstokens.Token{
+					ID: a.Attachment.ConnectionID,
+				},
+			},
+		})
+	}
+
+	beforeZero := testing.Benchmark(func(b *testing.B) {
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			byID, byName := buildLegacySnapshotIndexes(snap)
+			if len(byID) == 0 || len(byName) == 0 {
+				b.Fatal("empty index")
+			}
+		}
+	})
+	afterZero := testing.Benchmark(func(b *testing.B) {
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			lookup := crewTeamTerminalLookup{snapshot: snap, loaded: true}
+			got, err := lookup.ensureSnapshot(ctx)
+			if err != nil || len(got.Agents) != len(snap.Agents) {
+				b.Fatalf("unexpected snapshot: err=%v len=%d", err, len(got.Agents))
+			}
+		}
+	})
+
+	beforeSix := testing.Benchmark(func(b *testing.B) {
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			byID, byName := buildLegacySnapshotIndexes(snap)
+			for _, tc := range targets {
+				a, ok := byID[tc.user+"\x00"+tc.id]
+				if !ok {
+					b.Fatalf("missing %s", tc.id)
+				}
+				_ = cloneNamedAgent(a)
+				found := false
+				for _, cand := range byName[tc.user+"\x00"+tc.name] {
+					if namedAgentConnectionAllowed(cand, tc.claims) {
+						_ = cloneNamedAgent(cand)
+						found = true
+						break
+					}
+				}
+				if !found {
+					b.Fatalf("missing by name %s", tc.name)
+				}
+			}
+		}
+	})
+	afterSix := testing.Benchmark(func(b *testing.B) {
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			lookup := crewTeamTerminalLookup{snapshot: snap, loaded: true}
+			for _, tc := range targets {
+				ref, err := lookup.namedByIDRef(ctx, tc.user, tc.id)
+				if err != nil || ref == nil || ref.ID != tc.id {
+					b.Fatalf("namedByIDRef(%s) failed: %v", tc.id, err)
+				}
+				got, err := lookup.namedForClaims(ctx, tc.claims, tc.name)
+				if err != nil || got.ID != tc.id {
+					b.Fatalf("namedForClaims(%s) failed: %v", tc.name, err)
+				}
+			}
+		}
+	})
+
+	t.Logf("[BENCH_6933] 500_agents zero_terminals: before=%d B/op (%d allocs/op, %d ns/op) -> after=%d B/op (%d allocs/op, %d ns/op)",
+		beforeZero.AllocedBytesPerOp(), beforeZero.AllocsPerOp(), beforeZero.NsPerOp(),
+		afterZero.AllocedBytesPerOp(), afterZero.AllocsPerOp(), afterZero.NsPerOp())
+	t.Logf("[BENCH_6933] 500_agents six_terminals: before=%d B/op (%d allocs/op, %d ns/op) -> after=%d B/op (%d allocs/op, %d ns/op)",
+		beforeSix.AllocedBytesPerOp(), beforeSix.AllocsPerOp(), beforeSix.NsPerOp(),
+		afterSix.AllocedBytesPerOp(), afterSix.AllocsPerOp(), afterSix.NsPerOp())
+
+	if afterZero.AllocedBytesPerOp() != 0 {
+		t.Fatalf("expected 0 B/op for zero-terminal ensureSnapshot, got %d B/op (%d allocs/op)", afterZero.AllocedBytesPerOp(), afterZero.AllocsPerOp())
+	}
+	if afterSix.AllocedBytesPerOp()*20 >= beforeSix.AllocedBytesPerOp() {
+		t.Fatalf("expected >95%% allocation drop for 6 terminals across 500 agents: before=%d B/op after=%d B/op", beforeSix.AllocedBytesPerOp(), afterSix.AllocedBytesPerOp())
+	}
+}
+
+func BenchmarkCrewTeamTerminalLookupSixTerminals(b *testing.B) {
+	snap := makeCrewTeamBenchmarkSnapshot(500)
+	ctx := context.Background()
+	claims := &UserClaims{
+		UserID: snap.Agents[0].UserID,
+		AccessToken: &accesstokens.Token{
+			ID: snap.Agents[0].Attachment.ConnectionID,
+		},
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		lookup := crewTeamTerminalLookup{snapshot: snap, loaded: true}
+		for k := 0; k < 6; k++ {
+			a := snap.Agents[k*20]
+			if _, err := lookup.namedByIDRef(ctx, a.UserID, a.ID); err != nil {
+				b.Fatal(err)
+			}
+			if _, err := lookup.namedForClaims(ctx, claims, a.Name); err != nil {
+				b.Fatal(err)
+			}
+		}
 	}
 }
