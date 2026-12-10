@@ -14,7 +14,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentworksclient"
-	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/projectinstructions"
 )
 
@@ -245,7 +244,7 @@ func (api *StreamingAPI) externalTeamTerminalSync(w http.ResponseWriter, r *http
 	createdRegistry := team.RegistryVersion == 0
 	team.RegistryVersion = 1
 	team.Revision++
-	if err = fsutil.WriteJSONAtomic(filepath.Join(dir, "team.json"), team, 0600); err != nil {
+	if err = writeCrewTeamFileAtomic(dir, team); err != nil {
 		crewTeamTerminalRefused(w, 503, project, named, "write_failed", "The Team could not save this session.")
 		return
 	}

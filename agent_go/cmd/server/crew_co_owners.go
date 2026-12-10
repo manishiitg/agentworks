@@ -171,20 +171,22 @@ func crewProjectTeamUserIDsWithTeamSet(rec projectOwnerRecord, teamSet *crewCall
 //     (excluding the project's own Team folder).
 // Unreadable or corrupt Team records are skipped fail-closed.
 type crewCallerTeamProjectSet struct {
-	callerTarget string
-	projects     map[string][]string
-	projectUsers map[string][]string
-	teamsScanned int
-	scanMS       int64
+	callerTarget  string
+	projects      map[string][]string
+	projectUsers  map[string][]string
+	knownTeamDirs map[string]bool
+	teamsScanned  int
+	scanMS        int64
 }
 
 func buildCrewCallerTeamProjectSet(userID string) *crewCallerTeamProjectSet {
 	started := time.Now()
 	target := sanitizeUserIDForPath(strings.TrimSpace(userID))
 	set := &crewCallerTeamProjectSet{
-		callerTarget: target,
-		projects:     map[string][]string{},
-		projectUsers: map[string][]string{},
+		callerTarget:  target,
+		projects:      map[string][]string{},
+		projectUsers:  map[string][]string{},
+		knownTeamDirs: map[string]bool{},
 	}
 	if IsLocalMode() {
 		return set
@@ -201,6 +203,7 @@ func buildCrewCallerTeamProjectSet(userID string) *crewCallerTeamProjectSet {
 		if !entry.IsDir() {
 			continue
 		}
+		set.knownTeamDirs[entry.Name()] = true
 		set.teamsScanned++
 		file := filepath.Join(state, "team-folders", entry.Name(), "team.json")
 		t, ok := readCrewTeamRecordUnchanged(file, entry.Name())

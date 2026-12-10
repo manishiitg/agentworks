@@ -13,7 +13,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentworksclient"
-	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 )
 
 const crewTeamAgentIDPrefix = "team-agent-"
@@ -198,7 +197,7 @@ func assignCrewTeamAgentIDsWithDefault(t crewTeam, people []crewTeamAgentsPerson
 	if err = agentworksclient.EnsurePrivateDirectory(dir); err != nil {
 		return err
 	}
-	if err = fsutil.WriteJSONAtomic(filename, current, 0600); err != nil {
+	if err = writeCrewTeamFileAtomic(dir, current); err != nil {
 		return err
 	}
 	for _, a := range created {
@@ -261,7 +260,7 @@ func updateCrewTeamRegisteredAgent(project, person, id string, change func(*crew
 	change(&a)
 	t.Agents[id] = a
 	t.Revision++
-	if err = fsutil.WriteJSONAtomic(filepath.Join(dir, "team.json"), t, 0600); err != nil {
+	if err = writeCrewTeamFileAtomic(dir, t); err != nil {
 		return err
 	}
 	publishCrewPanelChanged(project)
@@ -398,7 +397,7 @@ func removeCrewAgentListing(project, person, key string) error {
 		}
 	}
 	t.Revision++
-	err = fsutil.WriteJSONAtomic(filepath.Join(dir, "team.json"), t, 0600)
+	err = writeCrewTeamFileAtomic(dir, t)
 	mu.Unlock()
 	if err == nil {
 		go pushCrewTeamRecordChanged(t)

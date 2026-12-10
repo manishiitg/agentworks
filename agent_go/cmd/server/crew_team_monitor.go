@@ -58,16 +58,30 @@ func crewTeamMonitorFor(ctx context.Context, viewer, period string) ([]crewTeamL
 		return out, err
 	}
 	teams := []crewTeam{}
+	headerSkipped := 0
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
 		}
-		team, err := readCrewTeam(entry.Name())
-		if err != nil || !crewTeamReachOpen(team, viewer) {
+		// Read team.json live from disk (no auth cache), decoding only header
+		// membership fields first; only admitted Teams pay for full Agents map
+		// decode and withProjectRecords() (#7004).
+		hdr, raw, path, err := readCrewTeamHeaderRaw(entry.Name())
+		if err != nil {
+			continue
+		}
+		if !crewTeamReachOpen(hdr, viewer) {
+			crewTeamRecordHeaderOnly.Add(1)
+			headerSkipped++
+			continue
+		}
+		team, err := decodeCrewTeamFull(entry.Name(), path, raw)
+		if err != nil {
 			continue
 		}
 		teams = append(teams, team)
 	}
+	logAtMostEvery("crew_team_monitor_scan|"+viewer, logOnChangeRepeat, "[CREW_TEAM_READ] caller=monitor viewer=%s total_dirs=%d full_decodes=%d header_skipped=%d", viewer, len(entries), len(teams), headerSkipped)
 	// Independent admitted Teams do not wait in series behind one slow Mac.
 	out = make([]crewTeamLiveView, len(teams))
 	var wg sync.WaitGroup

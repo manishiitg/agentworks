@@ -64,14 +64,14 @@ func (api *StreamingAPI) handleCrewTeamHistory(w http.ResponseWriter, r *http.Re
 	if rel == "" {
 		rel = "."
 	}
-	if _, e := crewTeamRequestAuthorize(r, claims, project, rel, r.Method == http.MethodPost, true); e != nil {
+	team, e := crewTeamRequestAuthorize(r, claims, project, rel, r.Method == http.MethodPost, true)
+	if e != nil {
 		externalError(w, 403, "team_folder_forbidden", e.Error())
 		return
 	}
 	// Read-only clashes and events queries use targeted SQLite reads without
 	// taking the exclusive workspace lock or decoding full versions/chunks (#6920).
 	if r.Method == http.MethodGet && (op == "clashes" || op == "events") {
-		team, _ := readCrewTeam(project)
 		allowedFor := func(onPurpose map[string]bool) func(string) bool {
 			return func(p string) bool {
 				if !crewTeamAllowed(p, onPurpose) || !team.Folder.holds(p) {
@@ -132,7 +132,8 @@ func (api *StreamingAPI) handleCrewTeamHistory(w http.ResponseWriter, r *http.Re
 		return
 	}
 	defer unlock()
-	if _, e = crewTeamRequestAuthorize(r, claims, project, rel, r.Method == http.MethodPost, true); e != nil {
+	lockedTeam, e := crewTeamRequestAuthorize(r, claims, project, rel, r.Method == http.MethodPost, true)
+	if e != nil {
 		externalError(w, 403, "team_folder_forbidden", e.Error())
 		return
 	}
@@ -141,10 +142,9 @@ func (api *StreamingAPI) handleCrewTeamHistory(w http.ResponseWriter, r *http.Re
 		externalError(w, 409, "team_history_unavailable", e.Error())
 		return
 	}
-	team, _ := readCrewTeam(project)
 	allowed := func(p string) bool {
 		// History and restores are of files the caller may read now: inside what the team shares, not private.
-		if !crewTeamAllowed(p, s.onPurpose()) || !team.Folder.holds(p) {
+		if !crewTeamAllowed(p, s.onPurpose()) || !lockedTeam.Folder.holds(p) {
 			return false
 		}
 		return claims.AccessToken == nil || claims.AccessToken.FileGuard == nil || claims.AccessToken.FileGuard.Allows(p, false)

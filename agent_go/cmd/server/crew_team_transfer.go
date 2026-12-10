@@ -129,7 +129,8 @@ func (api *StreamingAPI) handleCrewTeamSync(w http.ResponseWriter, r *http.Reque
 	claims := GetUserFromContext(r.Context())
 	project, op := mux.Vars(r)["project"], mux.Vars(r)["op"]
 	write := op != "changes"
-	if _, e := crewTeamRequestAuthorize(r, claims, project, ".", write, true); e != nil {
+	team, e := crewTeamRequestAuthorize(r, claims, project, ".", write, true)
+	if e != nil {
 		externalError(w, 403, "team_folder_forbidden", e.Error())
 		return
 	}
@@ -158,11 +159,9 @@ func (api *StreamingAPI) handleCrewTeamSync(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		if in.Since < state.HistoryFloor || in.Since > state.Revision {
-			team, _ := readCrewTeam(project)
 			writeCrewTeamCatchUp(w, project, claims, team, state, in.Since)
 			return
 		}
-		team, _ := readCrewTeam(project)
 		store, e := crewTeamChunkStore(project)
 		if e != nil {
 			externalError(w, 409, "transfer_failed", e.Error())
@@ -200,16 +199,15 @@ func (api *StreamingAPI) handleCrewTeamSync(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		defer unlock()
-		if _, e = crewTeamRequestAuthorize(r, claims, project, ".", true, true); e != nil {
+		lockedTeam, e := crewTeamRequestAuthorize(r, claims, project, ".", true, true)
+		if e != nil {
 			externalError(w, 403, "team_folder_forbidden", e.Error())
 			return
 		}
 		wire, _ := json.Marshal(in.Changes)
 		changes := in.Changes
-		if team, e := readCrewTeam(project); e == nil {
-			if state, e := readCrewTeamCurrentState(project); e == nil {
-				changes, _ = crewTeamShareableChanges(project, claims.UserID, team, state.onPurpose().with(in.OnPurpose), in.Changes)
-			}
+		if state, e := readCrewTeamCurrentState(project); e == nil {
+			changes, _ = crewTeamShareableChanges(project, claims.UserID, lockedTeam, state.onPurpose().with(in.OnPurpose), in.Changes)
 		}
 		receipt, e := commitCrewTeamChangesAtRevision(r.Context(), project, claims.UserID, in.Client+"/"+in.TransferID, crewTransferDigest(string(wire)), &in.Since, changes, in.OnPurpose...)
 		if errors.Is(e, errCrewTeamHistoryCatchUp) {
@@ -218,8 +216,7 @@ func (api *StreamingAPI) handleCrewTeamSync(w http.ResponseWriter, r *http.Reque
 				externalError(w, 409, "transfer_failed", readErr.Error())
 				return
 			}
-			team, _ := readCrewTeam(project)
-			writeCrewTeamCatchUp(w, project, claims, team, state, in.Since)
+			writeCrewTeamCatchUp(w, project, claims, lockedTeam, state, in.Since)
 			return
 		}
 		if e != nil {
@@ -241,7 +238,6 @@ func (api *StreamingAPI) handleCrewTeamSync(w http.ResponseWriter, r *http.Reque
 				externalError(w, 409, "transfer_failed", e.Error())
 				return
 			}
-			team, _ := readCrewTeam(project)
 			out := crewTeamCatchUpManifest(claims, team, state)
 			log.Printf("[CREW_TEAM_LEDGER] project=%s event=sync_catch_up requested_revision=%d current_revision=%d history_floor=%d", project, in.Since, state.Revision, state.HistoryFloor)
 			done(200, len(out.Files), 0)
@@ -253,7 +249,6 @@ func (api *StreamingAPI) handleCrewTeamSync(w http.ResponseWriter, r *http.Reque
 			out.Through, out.More = through, true
 		}
 		op := state.onPurpose()
-		team, _ := readCrewTeam(project)
 		for _, p := range paths {
 			if !crewTeamAllowed(p, op) || !team.Folder.holds(p) || !crewTeamGuardAllows(claims, p, false) {
 				continue
@@ -307,7 +302,8 @@ func (api *StreamingAPI) handleCrewTeamChunks(w http.ResponseWriter, r *http.Req
 	claims := GetUserFromContext(r.Context())
 	project := mux.Vars(r)["project"]
 	write := r.Method == http.MethodPut
-	if _, e := crewTeamRequestAuthorize(r, claims, project, ".", write, true); e != nil {
+	team, e := crewTeamRequestAuthorize(r, claims, project, ".", write, true)
+	if e != nil {
 		externalError(w, 403, "team_folder_forbidden", e.Error())
 		return
 	}
@@ -335,7 +331,6 @@ func (api *StreamingAPI) handleCrewTeamChunks(w http.ResponseWriter, r *http.Req
 		if e != nil {
 			return nil, e
 		}
-		team, _ := readCrewTeam(project)
 		readable, op := map[string]bool{}, state.onPurpose()
 		for p, v := range state.Versions {
 			if v.File == nil || !crewTeamAllowed(p, op) || !team.Folder.holds(p) || !crewTeamGuardAllows(claims, p, false) {

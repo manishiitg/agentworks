@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -176,18 +177,45 @@ func crewTeamReachAndOwnProjectRows(ctx context.Context, viewer string, loadTeam
 	if err != nil {
 		return reaches, own
 	}
-	if loadTeam == nil {
-		loadTeam = readCrewTeam
-	}
 	askerActive := crewTeamAskerActive(viewer)
+	viewerActive := crewTeamAccountActive(viewer)
+	fullDecodes, headerSkipped := 0, 0
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
 		}
-		t, err := loadTeam(entry.Name())
+		// Live uncached header check first: skip allocating the large Agents map
+		// for Teams where viewer can neither reach teammates nor own online-project
+		// rows (#7004).
+		hdr, raw, path, err := readCrewTeamHeaderRaw(entry.Name())
 		if err != nil {
 			continue
 		}
+		reachOpen := askerActive && crewTeamReachOpen(hdr, viewer)
+		mayOwnProjectRow := false
+		if !reachOpen && viewerActive && len(hdr.Projects) > 0 {
+			saved := viewer == hdr.OwnerID || slices.ContainsFunc(hdr.People, func(p crewTeamPerson) bool { return p.UserID == viewer && !p.Invited }) || crewServerProjectBuilder(hdr.ProjectID, viewer)
+			if saved {
+				mayOwnProjectRow = true
+			} else if project, ok := crewTeamMemberProjectID(viewer); ok && hdr.hasProject(project) {
+				mayOwnProjectRow = true
+			}
+		}
+		if !reachOpen && !mayOwnProjectRow {
+			crewTeamRecordHeaderOnly.Add(1)
+			headerSkipped++
+			continue
+		}
+		var t crewTeam
+		if loadTeam != nil {
+			t, err = loadTeam(entry.Name())
+		} else {
+			t, err = decodeCrewTeamFull(entry.Name(), path, raw)
+		}
+		if err != nil {
+			continue
+		}
+		fullDecodes++
 		if askerActive && crewTeamReachOpen(t, viewer) {
 			reaches = append(reaches, crewTeamReachableIn(ctx, t, viewer)...)
 		}
@@ -197,6 +225,7 @@ func crewTeamReachAndOwnProjectRows(ctx context.Context, viewer string, loadTeam
 			}
 		}
 	}
+	logAtMostEvery("crew_team_reach_scan|"+viewer, logOnChangeRepeat, "[CREW_TEAM_READ] caller=reach_scan viewer=%s total_dirs=%d full_decodes=%d header_skipped=%d", viewer, len(entries), fullDecodes, headerSkipped)
 	return reaches, own
 }
 

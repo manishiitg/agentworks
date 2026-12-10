@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -393,6 +394,27 @@ func (api *StreamingAPI) listExternalWorkspaces(w http.ResponseWriter, r *http.R
 			if navigation && !binding.OwnedByCaller {
 				continue
 			}
+			// Read doc.ID's team.json at most once per project (live uncached header first),
+			// skipping projects absent from callerTeamSet.knownTeamDirs (#7004).
+			var (
+				docTeamLoaded bool
+				docTeamHdr    crewTeam
+				docTeamRaw    []byte
+				docTeamPath   string
+				docTeamErr    error
+			)
+			loadDocTeamHeader := func() (crewTeam, []byte, string, error) {
+				if docTeamLoaded {
+					return docTeamHdr, docTeamRaw, docTeamPath, docTeamErr
+				}
+				docTeamLoaded = true
+				if callerTeamSet != nil && !callerTeamSet.knownTeamDirs[doc.ID] {
+					docTeamErr = os.ErrNotExist
+					return crewTeam{}, nil, "", docTeamErr
+				}
+				docTeamHdr, docTeamRaw, docTeamPath, docTeamErr = readCrewTeamHeaderRaw(doc.ID)
+				return docTeamHdr, docTeamRaw, docTeamPath, docTeamErr
+			}
 			// A Crew that lives on its owner's Mac is listed online for its owner and for the people who joined its
 			// Team (owner, 5 Nov: "we only have crews"); no Run person (PLAT-856-509). Once moved
 			// online it is an ordinary server Crew.
@@ -401,7 +423,7 @@ func (api *StreamingAPI) listExternalWorkspaces(w http.ResponseWriter, r *http.R
 				relay = nil
 			}
 			if relay != nil && binding.OwnerID != claims.UserID {
-				if t, err := readCrewTeam(doc.ID); err != nil || !t.member(claims.UserID) {
+				if hdr, _, _, err := loadDocTeamHeader(); err != nil || !hdr.member(claims.UserID) {
 					continue
 				}
 				relay = nil // its Mac is the owner's: the member's row is an ordinary Crew row
@@ -435,11 +457,17 @@ func (api *StreamingAPI) listExternalWorkspaces(w http.ResponseWriter, r *http.R
 				if live := crewTeamLocalNavigationLive(r.Context(), claims.UserID, doc.ID, liveReads); live != nil {
 					item.TeamLive = live
 				}
-			} else if team, err := readCrewTeam(doc.ID); err == nil && crewTeamAgentsVisible(team, claims.UserID) {
-				began := time.Now()
-				item.TeamLive = crewTeamLiveFor(r.Context(), team, teamAgentsByPerson(r.Context(), team, claims.UserID), claims.UserID).toWire()
-				liveTime += time.Since(began)
-				teams++
+			} else if hdr, raw, path, err := loadDocTeamHeader(); err == nil {
+				if crewTeamAgentsVisible(hdr, claims.UserID) {
+					if team, err := decodeCrewTeamFull(doc.ID, path, raw); err == nil {
+						began := time.Now()
+						item.TeamLive = crewTeamLiveFor(r.Context(), team, teamAgentsByPerson(r.Context(), team, claims.UserID), claims.UserID).toWire()
+						liveTime += time.Since(began)
+						teams++
+					}
+				} else {
+					crewTeamRecordHeaderOnly.Add(1)
+				}
 			}
 			// A Team member's working copy on this Mac says whose Crew it is (owner, 10 Nov).
 			if IsLocalMode() {
