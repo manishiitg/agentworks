@@ -24,9 +24,9 @@ import {
 import { replyFileChangesByMessage, replyPullRequestsByMessage, replyReviewOutcomeByMessage } from '../utils/replyFileChanges'
 import { ReplyReviewOutcome } from './chat/ReplyReviewOutcome'
 import { ReplyLinkedPullRequests } from './chat/ReplyLinkedPullRequests'
-import { ReplySlackReadOffers, ReplySlackWaits, useSessionSlackWaits } from './chat/ReplySlackWaits'
+import { ReplyEmailWatchOffers, ReplySlackReadOffers, ReplySlackWaits, useSessionSlackWaits } from './chat/ReplySlackWaits'
 import { SlackDraftCards } from './chat/SlackDraftCards'
-import { slackReadTargetsByReply, slackWaitsByReply } from '../utils/slackWaits'
+import { emailSendTargetsByReply, slackReadTargetsByReply, slackWaitsByReply } from '../utils/slackWaits'
 import { TranscriptFind } from './chat/TranscriptFind'
 import { ChatTurnRail } from './chat/ChatTurnRail'
 import {
@@ -1905,9 +1905,10 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
   // Slack messages this chat sent, with their reply waits (#5550), under the reply that followed each send.
   // The chat screen passes terminal={null} (#5646): the chat's session comes from its own events.
   const slackSessionId = useMemo(() => terminal?.session_id || [...(events ?? [])].reverse().find(event => event.session_id)?.session_id || '', [terminal?.session_id, events])
-  const { waits: slackWaits, refresh: refreshSlackWaits } = useSessionSlackWaits(slackSessionId)
+  const { waits: slackWaits, projectTriggers, refresh: refreshSlackWaits } = useSessionSlackWaits(slackSessionId)
   const slackWaitRows = useMemo(() => slackWaitsByReply(items.flatMap(item => item.kind === 'event' && isAgentResponseEvent(item.event) && item.event.id ? [{ id: item.event.id, timestamp: item.event.timestamp, session_id: item.event.session_id }] : []), slackWaits, slackSessionId), [items, slackWaits, slackSessionId])
-  const slackReadOfferRows = useMemo(() => slackReadTargetsByReply(events ?? [], replyIds, slackWaits, slackSessionId), [events, replyIds, slackWaits, slackSessionId])
+  const slackReadOfferRows = useMemo(() => slackReadTargetsByReply(events ?? [], replyIds, projectTriggers.length ? projectTriggers : slackWaits, slackSessionId), [events, replyIds, projectTriggers, slackWaits, slackSessionId])
+  const emailSendOfferRows = useMemo(() => emailSendTargetsByReply(events ?? [], replyIds, projectTriggers, slackSessionId), [events, replyIds, projectTriggers, slackSessionId])
   // Retry belongs to the latest human turn, never an older failed message
   // after the user has continued the conversation.
   const retryItem = useMemo(() => [...items].reverse().find(item =>
@@ -2397,6 +2398,8 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
           const reviewOutcome = origins.map(id => reviewOutcomes.get(id)).find(Boolean)
           const slackWaitsHere = item.kind === 'event' && item.event.id ? slackWaitRows.get(item.event.id) : undefined
           const slackReadOffersHere = item.kind === 'event' ? origins.map(id => slackReadOfferRows.get(id)).find(Boolean) : undefined
+          const emailSendOffersHere = item.kind === 'event' ? origins.map(id => emailSendOfferRows.get(id)).find(Boolean) : undefined
+          const turnStreamingNow = Boolean(workingNow && index === turnSlots.length - 1)
           const replySessionId = item.kind === 'event' ? item.event.session_id || terminal?.session_id || '' : ''
           const displayedBody = (
             <SearchMatchContext.Provider value={match}>
@@ -2421,7 +2424,15 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
                 <ReplySlackReadOffers
                   offers={slackReadOffersHere}
                   sessionId={slackSessionId}
+                  streaming={turnStreamingNow}
                   onStarted={refreshSlackWaits}
+                />
+              )}
+              {!slackReadOffersHere && emailSendOffersHere && (
+                <ReplyEmailWatchOffers
+                  offers={emailSendOffersHere}
+                  sessionId={slackSessionId}
+                  streaming={turnStreamingNow}
                 />
               )}
               {reviewOutcome && <ReplyReviewOutcome outcome={reviewOutcome} />}

@@ -1,21 +1,28 @@
-import { Check, ChevronDown, GitPullRequest, Hourglass, Loader2, MessageSquare } from 'lucide-react'
+import { Check, ChevronDown, Eye, GitPullRequest, Hourglass, Loader2, Mail, MessageSquare, SlidersHorizontal, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import axios from 'axios'
-import { CONDITION_TRIGGERS_CHANGED_EVENT, conditionTriggersApi, type ConditionTrigger } from '../../api/conditionTriggers'
+import { CONDITION_TRIGGERS_CHANGED_EVENT, conditionTriggersApi, type ConditionTrigger, type ReplyWaitMode } from '../../api/conditionTriggers'
 import { useChatStore } from '../../stores/useChatStore'
 import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
+import { sendWorkspacePaneMessageToChat } from '../../utils/workspacePaneChat'
+import { quoteIntoComposer } from './ReplyQuote'
 import {
   activeWatchSourceLabel,
   activeWatchSourceOf,
+  dismissWatcherNudge,
   effectiveReplyMode,
   isReplyWaitTrigger,
+  isWatcherNudgeDismissed,
+  replyModeDescription,
   replyModeLabel,
   replyWaitDeliveredCount,
   replyWaitSessionId,
   replyWaitWhere,
+  restoreWatcherNudge,
   slackWaitRemaining,
   slackWaitStatus,
   type ActiveWatchSource,
+  type ReplyEmailSendOffer,
   type ReplySlackReadOffer,
 } from '../../utils/slackWaits'
 
@@ -61,29 +68,57 @@ function errorRecoveryHint(source: ActiveWatchSource): string {
   return 'Reconnect GitHub in Integrations; waiting picks up where it stopped.'
 }
 
-/** Reply waits this chat started (Slack and GitHub issues), refreshed every minute while visible. */
+function useChatTabId(sessionId: string) {
+  return useChatStore(state => {
+    if (!sessionId) return ''
+    for (const [key, item] of Object.entries(state.chatTabs)) {
+      if (item.sessionId === sessionId) return item.tabId || key
+    }
+    return ''
+  })
+}
+
+const REPLY_MODE_OPTIONS: ReplyWaitMode[] = ['observe', 'draft', 'safe', 'full']
+
+/** Reply waits this chat started (Slack and GitHub issues), plus all project triggers (same cached read), refreshed every minute while visible. */
 export function useSessionSlackWaits(sessionId: string) {
   const projectId = useChatProject(sessionId)
   const [waits, setWaits] = useState<ConditionTrigger[]>([])
+  const [projectTriggers, setProjectTriggers] = useState<ConditionTrigger[]>([])
   const sessionIdRef = useRef(sessionId)
   sessionIdRef.current = sessionId
   const load = useCallback(async () => {
-    if (!projectId || !sessionId) return []
+    if (!projectId || !sessionId) return { sessionWaits: [] as ConditionTrigger[], all: [] as ConditionTrigger[] }
     const result = await conditionTriggersApi.list(projectId, 'work', true)
-    return result.triggers.filter(item => isReplyWaitTrigger(item) && replyWaitSessionId(item) === sessionId)
+    const all = result.triggers || []
+    return {
+      sessionWaits: all.filter(item => isReplyWaitTrigger(item) && replyWaitSessionId(item) === sessionId),
+      all,
+    }
   }, [projectId, sessionId])
   const refresh = useCallback(() => {
     const targetSession = sessionId
     const identity = captureChatIdentity()
-    void load().then(items => {
-      if (sessionIdRef.current === targetSession && isChatIdentityCurrent(identity)) setWaits(items)
+    void load().then(({ sessionWaits, all }) => {
+      if (sessionIdRef.current === targetSession && isChatIdentityCurrent(identity)) {
+        setWaits(sessionWaits)
+        setProjectTriggers(all)
+      }
     }).catch(() => undefined)
   }, [load, sessionId])
   useEffect(() => {
     setWaits([])
+    setProjectTriggers([])
     if (!projectId || !sessionId) return
     let live = true
-    const tick = () => { void load().then(items => { if (live) setWaits(items) }).catch(() => undefined) }
+    const tick = () => {
+      void load().then(({ sessionWaits, all }) => {
+        if (live) {
+          setWaits(sessionWaits)
+          setProjectTriggers(all)
+        }
+      }).catch(() => undefined)
+    }
     tick()
     const timer = window.setInterval(() => { if (document.visibilityState !== 'hidden') tick() }, 60_000)
     const onChanged = (event: Event) => {
@@ -99,7 +134,7 @@ export function useSessionSlackWaits(sessionId: string) {
       window.removeEventListener(CONDITION_TRIGGERS_CHANGED_EVENT, onChanged)
     }
   }, [load, projectId, sessionId])
-  return { waits, refresh }
+  return { waits, projectTriggers, refresh }
 }
 
 // Under the reply that sent a message/email/comment: where it went, whether the chat is waiting
@@ -258,26 +293,50 @@ export function ReplySlackWaits({ waits, sessionId, onChange }: { waits: Conditi
 }
 
 /**
- * 1-click "Watch for new replies" offer rendered under a reply where the agent read a Slack DM/thread (#5963).
+ * 1-click "Watch for new messages/replies" offer rendered under a reply where the agent
+ * read an unwatched Slack channel, DM, or thread (#5963, #6984).
+ * Includes Draft-first default, inline Rules popover (4 reply modes + pre-LLM filters),
+ * permanent per-channel dismiss with Undo, and streaming suppression.
  */
 export function ReplySlackReadOffers({
   offers,
   sessionId,
+  streaming = false,
   onStarted,
 }: {
   offers: ReplySlackReadOffer[]
   sessionId: string
+  streaming?: boolean
   onStarted?: () => void
 }) {
   const projectId = useChatProject(sessionId)
   const [busyKey, setBusyKey] = useState('')
-  const [dismissed, setDismissed] = useState<Set<string>>(() => new Set())
+  const [startedKeys, setStartedKeys] = useState<Set<string>>(() => new Set())
+  const [justDismissed, setJustDismissed] = useState<Map<string, ReplySlackReadOffer>>(() => new Map())
+  const [openRulesKey, setOpenRulesKey] = useState('')
+  const [replyMode, setReplyMode] = useState<ReplyWaitMode>('draft')
+  const [skipBots, setSkipBots] = useState(true)
+  const [skipSelf, setSkipSelf] = useState(true)
+  const [mentionsOnly, setMentionsOnly] = useState(false)
+  const [keepWatching, setKeepWatching] = useState<boolean | null>(null)
   const [error, setError] = useState('')
 
-  const visible = offers.filter(o => !dismissed.has(o.key))
-  if (!projectId || !sessionId || !visible.length) return null
+  if (!projectId || !sessionId || streaming) return null
 
-  const start = async (offer: ReplySlackReadOffer, ongoing: boolean) => {
+  const dismissIdFor = (offer: ReplySlackReadOffer) => `slack-read:${offer.channelId}`
+  const visible = offers.filter(o => !startedKeys.has(o.key) && !isWatcherNudgeDismissed(projectId, dismissIdFor(o)))
+  const undoItems = [...justDismissed.values()].filter(o => !startedKeys.has(o.key))
+  if (!visible.length && !undoItems.length) return null
+
+  const start = async (
+    offer: ReplySlackReadOffer,
+    opts?: { ongoing?: boolean; mode?: ReplyWaitMode; skipBots?: boolean; skipSelf?: boolean; mentionsOnly?: boolean },
+  ) => {
+    const ongoing = opts?.ongoing ?? !offer.threadTs
+    const mode = opts?.mode ?? replyMode
+    const effectiveSkipBots = opts?.skipBots ?? skipBots
+    const effectiveSkipSelf = opts?.skipSelf ?? skipSelf
+    const effectiveMentionsOnly = opts?.mentionsOnly ?? mentionsOnly
     setBusyKey(offer.key)
     setError('')
     try {
@@ -285,12 +344,19 @@ export function ReplySlackReadOffers({
         sessionId,
         target: {
           channel_id: offer.channelId,
-          thread_ts: offer.threadTs,
+          ...(offer.threadTs ? { thread_ts: offer.threadTs } : {}),
+          ...(offer.label.startsWith('#') ? { label: offer.label } : {}),
         },
         durationSeconds: ongoing ? undefined : WAIT_LIMIT_SECONDS,
         ongoing,
+        replyMode: mode,
+        autoReply: mode === 'safe' || mode === 'full',
+        skipBots: effectiveSkipBots,
+        skipSelf: effectiveSkipSelf,
+        mentionsOnly: effectiveMentionsOnly,
       })
-      setDismissed(prev => new Set(prev).add(offer.key))
+      setOpenRulesKey('')
+      setStartedKeys(prev => new Set(prev).add(offer.key))
       onStarted?.()
     } catch (err) {
       setError(axios.isAxiosError(err) && typeof err.response?.data === 'string' ? err.response.data : err instanceof Error ? err.message : 'Could not start watching Slack.')
@@ -299,42 +365,294 @@ export function ReplySlackReadOffers({
     }
   }
 
+  const dismiss = (offer: ReplySlackReadOffer) => {
+    dismissWatcherNudge(projectId, dismissIdFor(offer))
+    setOpenRulesKey(prev => (prev === offer.key ? '' : prev))
+    setJustDismissed(prev => {
+      const next = new Map(prev)
+      next.set(offer.key, offer)
+      return next
+    })
+  }
+
+  const undoDismiss = (offer: ReplySlackReadOffer) => {
+    restoreWatcherNudge(projectId, dismissIdFor(offer))
+    setJustDismissed(prev => {
+      const next = new Map(prev)
+      next.delete(offer.key)
+      return next
+    })
+  }
+
   return (
-    <div className="mt-1 flex flex-col gap-1 text-xs" aria-label="Watch Slack conversations read in this turn">
-      {visible.map(offer => {
+    <div className="mt-1.5 flex flex-col gap-1.5 text-xs" aria-label="Watch Slack conversations read in this turn">
+      {visible.slice(0, 1).map(offer => {
+        const busy = busyKey === offer.key
+        const rulesOpen = openRulesKey === offer.key
+        const effectiveOngoing = keepWatching ?? !offer.threadTs
+        return (
+          <div key={offer.key} className="flex flex-col gap-1.5">
+            <div
+              data-testid="slack-read-offer-row"
+              className="inline-flex w-fit max-w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-dashed border-border bg-muted/40 px-2.5 py-1 text-foreground transition-colors hover:border-primary/40 hover:bg-muted/60"
+            >
+              <Eye className="h-3.5 w-3.5 shrink-0 text-warning" aria-hidden="true" />
+              <span className="min-w-0 truncate">
+                Watch <span className="font-medium">{offer.label}</span> for new {offer.threadTs ? 'replies' : 'messages'}
+              </span>
+              <span className="rounded-full bg-warning/15 px-1.5 py-0.5 text-[10.5px] font-medium text-warning">
+                {replyModeLabel(replyMode)}
+              </span>
+              <button
+                type="button"
+                data-testid="slack-read-offer-watch"
+                disabled={busy}
+                onClick={() => void start(offer, { ongoing: !offer.threadTs })}
+                className="inline-flex items-center gap-1 rounded-md bg-primary px-2 py-0.5 text-[11px] font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {busy && <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />}
+                Turn on
+              </button>
+              <button
+                type="button"
+                data-testid="slack-read-offer-rules"
+                disabled={busy}
+                onClick={() => {
+                  setKeepWatching(!offer.threadTs)
+                  setOpenRulesKey(prev => (prev === offer.key ? '' : offer.key))
+                }}
+                className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-0.5 text-[11px] text-foreground hover:bg-muted disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <SlidersHorizontal className="h-3 w-3 text-muted-foreground" aria-hidden="true" />
+                Rules…
+              </button>
+              <button
+                type="button"
+                data-testid="slack-read-offer-dismiss"
+                disabled={busy}
+                aria-label={`Dismiss watch offer for ${offer.label}`}
+                title="Don't suggest watching this conversation again"
+                onClick={() => dismiss(offer)}
+                className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+
+            {rulesOpen && (
+              <div
+                data-testid="slack-read-offer-rules-popover"
+                className="flex w-full max-w-[420px] flex-col gap-2.5 rounded-lg border border-border bg-popover p-3 text-popover-foreground shadow-md"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold">Watch {offer.label} — Rules</span>
+                  <button
+                    type="button"
+                    onClick={() => setOpenRulesKey('')}
+                    className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
+                  >
+                    Close
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {REPLY_MODE_OPTIONS.map(mode => (
+                    <button
+                      key={mode}
+                      type="button"
+                      data-testid={`slack-read-offer-mode-${mode}`}
+                      onClick={() => setReplyMode(mode)}
+                      className={`flex flex-col gap-0.5 rounded-md border p-2 text-left transition-colors ${
+                        replyMode === mode
+                          ? 'border-primary bg-primary/10 text-foreground'
+                          : 'border-border bg-background text-foreground hover:border-primary/40'
+                      }`}
+                    >
+                      <span className="text-[11.5px] font-medium">{replyModeLabel(mode)}</span>
+                      <span className="text-[10.5px] leading-snug text-muted-foreground">{replyModeDescription(mode)}</span>
+                    </button>
+                  ))}
+                </div>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[11.5px] text-muted-foreground">
+                  <label className="inline-flex cursor-pointer items-center gap-1.5">
+                    <input type="checkbox" checked={skipBots} onChange={e => setSkipBots(e.target.checked)} />
+                    <span>Skip bots</span>
+                  </label>
+                  <label className="inline-flex cursor-pointer items-center gap-1.5">
+                    <input type="checkbox" checked={skipSelf} onChange={e => setSkipSelf(e.target.checked)} />
+                    <span>Skip my own</span>
+                  </label>
+                  <label className="inline-flex cursor-pointer items-center gap-1.5">
+                    <input type="checkbox" checked={mentionsOnly} onChange={e => setMentionsOnly(e.target.checked)} />
+                    <span>Mentions only</span>
+                  </label>
+                  <label className="inline-flex cursor-pointer items-center gap-1.5">
+                    <input type="checkbox" checked={effectiveOngoing} onChange={e => setKeepWatching(e.target.checked)} />
+                    <span>Keep watching</span>
+                  </label>
+                </div>
+                <div className="flex items-center justify-end gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setOpenRulesKey('')}
+                    className="rounded-md border border-border bg-card px-2 py-1 text-[11px] text-foreground hover:bg-muted"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="slack-read-offer-ongoing"
+                    disabled={busy}
+                    onClick={() => void start(offer, { ongoing: effectiveOngoing })}
+                    className="inline-flex items-center gap-1 rounded-md bg-primary px-2.5 py-1 text-[11px] font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                  >
+                    {busy && <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />}
+                    Start watching
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )
+      })}
+      {undoItems.map(offer => (
+        <div key={`undo-${offer.key}`} data-testid="slack-read-offer-dismissed" className="inline-flex items-center gap-2 text-[11.5px] text-muted-foreground">
+          <span>Won&apos;t suggest watching {offer.label} again.</span>
+          <button
+            type="button"
+            data-testid="slack-read-offer-undo"
+            onClick={() => undoDismiss(offer)}
+            className="rounded px-1.5 py-0.5 text-primary hover:bg-muted"
+          >
+            Undo
+          </button>
+        </div>
+      ))}
+      {error && <span role="alert" className="text-destructive">{error}</span>}
+    </div>
+  )
+}
+
+/**
+ * 1-click "Watch for a reply" offer rendered under a reply where the agent sent an email (#6984).
+ * Suppressed while streaming, if an active inbox/Gmail Watcher already runs, or once dismissed.
+ */
+export function ReplyEmailWatchOffers({
+  offers,
+  sessionId,
+  streaming = false,
+}: {
+  offers: ReplyEmailSendOffer[]
+  sessionId: string
+  streaming?: boolean
+}) {
+  const projectId = useChatProject(sessionId)
+  const tabId = useChatTabId(sessionId)
+  const [busyKey, setBusyKey] = useState('')
+  const [startedKeys, setStartedKeys] = useState<Set<string>>(() => new Set())
+  const [justDismissed, setJustDismissed] = useState<Map<string, ReplyEmailSendOffer>>(() => new Map())
+  const [error, setError] = useState('')
+
+  if (!projectId || !sessionId || streaming) return null
+
+  const visible = offers.filter(o => !startedKeys.has(o.key) && !isWatcherNudgeDismissed(projectId, o.key))
+  const undoItems = [...justDismissed.values()].filter(o => !startedKeys.has(o.key))
+  if (!visible.length && !undoItems.length) return null
+
+  const watchEmail = async (offer: ReplyEmailSendOffer) => {
+    setBusyKey(offer.key)
+    setError('')
+    const details = [
+      offer.recipient ? `from ${offer.recipient}` : '',
+      offer.subject ? `with subject "${offer.subject}"` : '',
+      offer.threadId ? `(thread ${offer.threadId})` : '',
+    ].filter(Boolean).join(' ')
+    const prompt = `Set up a one-time personal Gmail Watcher (check_mode=inbox, email_source=personal_gmail, once=true) attached to this chat to notify me when a reply arrives ${details || 'on the email you just sent'}. Draft any follow-up reply for my approval first — do not send automatically.`
+    try {
+      if (tabId) {
+        await sendWorkspacePaneMessageToChat({ tabId, message: prompt })
+      } else {
+        quoteIntoComposer(tabId, prompt)
+      }
+      setStartedKeys(prev => new Set(prev).add(offer.key))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not start watching this email thread.')
+    } finally {
+      setBusyKey('')
+    }
+  }
+
+  const dismiss = (offer: ReplyEmailSendOffer) => {
+    dismissWatcherNudge(projectId, offer.key)
+    setJustDismissed(prev => {
+      const next = new Map(prev)
+      next.set(offer.key, offer)
+      return next
+    })
+  }
+
+  const undoDismiss = (offer: ReplyEmailSendOffer) => {
+    restoreWatcherNudge(projectId, offer.key)
+    setJustDismissed(prev => {
+      const next = new Map(prev)
+      next.delete(offer.key)
+      return next
+    })
+  }
+
+  return (
+    <div className="mt-1.5 flex flex-col gap-1 text-xs" aria-label="Watch email threads sent in this turn">
+      {visible.slice(0, 1).map(offer => {
         const busy = busyKey === offer.key
         return (
           <div
             key={offer.key}
-            data-testid="slack-read-offer-row"
-            className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-muted-foreground"
+            data-testid="email-watch-offer-row"
+            className="inline-flex w-fit max-w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-dashed border-border bg-muted/40 px-2.5 py-1 text-foreground transition-colors hover:border-primary/40 hover:bg-muted/60"
           >
-            <span className="inline-flex items-center gap-1.5">
-              <MessageSquare className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>Read {offer.label}</span>
+            <Mail className="h-3.5 w-3.5 shrink-0 text-warning" aria-hidden="true" />
+            <span className="min-w-0 truncate">
+              Watch email thread{offer.recipient ? <> (<span className="font-medium">{offer.recipient}</span>)</> : ''} for a reply
+            </span>
+            <span className="rounded-full bg-warning/15 px-1.5 py-0.5 text-[10.5px] font-medium text-warning">
+              Draft &amp; ask
             </span>
             <button
               type="button"
-              data-testid="slack-read-offer-watch"
+              data-testid="email-watch-offer-start"
               disabled={busy}
-              onClick={() => void start(offer, false)}
-              className="inline-flex items-center gap-1 rounded-full border border-primary/35 bg-primary/10 px-2 py-0.5 text-[11.5px] font-medium text-primary transition-colors hover:bg-primary/15 disabled:opacity-50"
+              onClick={() => void watchEmail(offer)}
+              className="inline-flex items-center gap-1 rounded-md bg-primary px-2 py-0.5 text-[11px] font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               {busy && <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />}
-              Watch for new replies
+              Watch
             </button>
             <button
               type="button"
-              data-testid="slack-read-offer-ongoing"
+              data-testid="email-watch-offer-dismiss"
               disabled={busy}
-              onClick={() => void start(offer, true)}
-              className="rounded px-1.5 py-0.5 text-[11.5px] text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+              aria-label={`Dismiss watch offer for ${offer.label}`}
+              title="Don't suggest watching this email thread again"
+              onClick={() => dismiss(offer)}
+              className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              Keep watching
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           </div>
         )
       })}
+      {undoItems.map(offer => (
+        <div key={`undo-${offer.key}`} data-testid="email-watch-offer-dismissed" className="inline-flex items-center gap-2 text-[11.5px] text-muted-foreground">
+          <span>Dismissed email watch offer.</span>
+          <button
+            type="button"
+            data-testid="email-watch-offer-undo"
+            onClick={() => undoDismiss(offer)}
+            className="rounded px-1.5 py-0.5 text-primary hover:bg-muted"
+          >
+            Undo
+          </button>
+        </div>
+      ))}
       {error && <span role="alert" className="text-destructive">{error}</span>}
     </div>
   )
