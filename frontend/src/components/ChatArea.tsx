@@ -39,6 +39,7 @@ import { ComposerPendingPrompt } from './chat/ComposerPendingPrompt'
 import { extractLastStepStats } from '../utils/mobileCompanion'
 import { openReviewPicker } from '../utils/secondOpinionReview'
 import { ContinueOnlinePlanCard, HandOffCard } from './chat/ContinueOnline'
+import { UseMineCard } from './chat/UseMineCard'
 import { currentTurnActivity } from '../utils/turnStart'
 import { codingAgentQuestionCards, questionsOfThisTurn, takesTypedAnswer, typedAnswers, withClosedQuestions, type CodingAgentQuestionAnswerHandler } from '../utils/codingAgentQuestions'
 import { StepInspectionTabs } from './chat/StepInspectionTabs'
@@ -3849,6 +3850,9 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
           chatKey={activeTab.metadata.agentProfileConversationKey || activeSessionId || undefined}
           isDefault={activeTab.metadata.agentProfileIsDefaultAgent === true}
         />
+      )}
+      {!hideInput && !observingOwnerTab && activeTab?.metadata?.agentProfileId === 'work' && activeTab.metadata.agentProfileConversationKey && !activeTab.metadata.isViewOnly && !isReadOnlyRunView && (
+        <UseMineCard key={`use-mine:${activeTab.tabId}`} tab={activeTab} empty={transcriptEvents.length === 0 && !activeHistoryPending && !historyRestore.error} />
       )}
       {!hideInput && !observingOwnerTab && (
         <ChatInput

@@ -241,6 +241,7 @@ export const checks = [
       await send(page, 'Hello there')
       await replies(page).first().waitFor({ timeout: 180_000 })
       place.replied = true
+      assert.equal(await page.getByTestId('use-mine-card').filter({ visible: true }).count(), 0, 'A chat whose account works asks for one')
     },
   },
   {
