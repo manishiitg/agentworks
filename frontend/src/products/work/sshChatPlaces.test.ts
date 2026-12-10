@@ -29,7 +29,7 @@ describe('sshChatPlaces (#6730)', () => {
         { id: 'ssh-box', name: 'gpu-1', server: '', kind: 'ssh', ssh_state: 'online' },
       ],
     })
-    vi.spyOn(api, 'get').mockResolvedValueOnce({
+    const apiGetSpy = vi.spyOn(api, 'get').mockResolvedValueOnce({
       data: {
         project_id: 'mac-proj',
         workspace_path: 'Crew/mac-proj',
@@ -65,6 +65,7 @@ describe('sshChatPlaces (#6730)', () => {
     // its Files pane asked this Mac, which refused, and stayed empty.
     registerRemoteProject('ssh-proj-1', 'ssh-box', 'Crew/gpu-app', 'Crew/gpu-app/_files')
     const rows = await sshAgentSideChats('work', 'mac-proj', 'local')
+    expect(apiGetSpy).toHaveBeenCalledWith('/api/crews/mac-proj/linked-projects', { skipSessionContext: true, params: { saved_only: 1 } })
     setRemoteActivePaneProject('ssh-proj-1')
     expect(folderConnection('Crew/gpu-app/_files')).toBe('ssh-box')
     setRemoteActivePaneProject(undefined)

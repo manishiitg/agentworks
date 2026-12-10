@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -563,5 +564,136 @@ func TestSSHMachineOfAnotherCompanyIsNotOffered(t *testing.T) {
 		if got := sameCompanyMachine(c.project, c.machine); got != c.want {
 			t.Errorf("%s: offered=%t, want %t", name, got, c.want)
 		}
+	}
+}
+
+// #6834: GET /api/crews/{project}/linked-projects?saved_only=1 returns saved SSH
+// machine links from disk without live SSH or agent-directory fan-out.
+func TestCrewLinkedProjectsSavedOnlySkipsSSHFanout(t *testing.T) {
+	f := newMultiUserFixture(t, sharedIdentityLayout())
+	t.Setenv("MULTI_USER_MODE", "false")
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+	t.Setenv("AGENTWORKS_STATE_DIR", f.State)
+	resetDesktopAgentNetworkCacheForTest()
+
+	owner := fixtureUserA
+	macProjPath := f.Layout.CrewPhysical(owner, "mac-main")
+	f.put(macProjPath+"/product.json", `{"schema_version":1,"product":"work","id":"mac-proj-1","title":"Mac Main","session_id":"work:project:mac-proj-1","owner_id":"`+owner+`"}`)
+	f.put(macProjPath+"/workflow.json", `{"schema_version":1,"id":"mac-proj-1","label":"Mac Main","capabilities":{}}`)
+	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: "mac-main", OwnerID: owner, ProjectID: "mac-proj-1"}); err != nil {
+		t.Fatal(err)
+	}
+
+	sockDir, err := os.MkdirTemp("", "aw-linked-saved-only-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sockPath := filepath.Join(sockDir, "agent.sock")
+	ln, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	var remoteHits atomic.Int64
+	remoteMux := http.NewServeMux()
+	remoteMux.HandleFunc("/api/workspaces", func(w http.ResponseWriter, r *http.Request) {
+		remoteHits.Add(1)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"workspaces": []map[string]any{
+				{"id": "remote-demo", "name": "Demo App", "workspace_path": "Crew/demo-app", "owner_name": "dev"},
+			},
+		})
+	})
+	remoteMux.HandleFunc("/api/agent-directory", func(w http.ResponseWriter, r *http.Request) {
+		remoteHits.Add(1)
+		_ = json.NewEncoder(w).Encode(map[string]any{"agents": []map[string]any{}})
+	})
+	remoteMux.HandleFunc("/api/crews/remote-demo/linked-projects", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+	})
+	srv := &http.Server{Handler: remoteMux}
+	go func() { _ = srv.Serve(ln) }()
+	defer srv.Close()
+
+	connID := "aabbccdd11223344aabbccdd11223355"
+	conn := desktopConnection{
+		ID:     connID,
+		Name:   "gpu-box",
+		Server: "ssh://dev@example.com",
+		Kind:   desktopConnectionKindSSH,
+		SSH:    &desktopSSHConfig{Target: "dev@example.com"},
+		User:   UserInfo{ID: owner, Username: "dev"},
+	}
+	if err := writeDesktopConnections(owner, []desktopConnection{conn}); err != nil {
+		t.Fatal(err)
+	}
+	sshTunnels.mu.Lock()
+	sshTunnels.entries[connID] = &sshTunnelEntry{
+		id:           connID,
+		localSock:    sockPath,
+		sessionToken: "ssh-link-jwt",
+		state:        "online",
+		readyCh:      make(chan struct{}),
+	}
+	sshTunnels.mu.Unlock()
+	t.Cleanup(func() {
+		sshTunnels.mu.Lock()
+		delete(sshTunnels.entries, connID)
+		sshTunnels.mu.Unlock()
+		resetDesktopAgentNetworkCacheForTest()
+	})
+
+	ctx := f.Ctx(owner)
+	targetRef := formatLinkedMachineTarget(linkedMachineSideSSH, connID, "remote-demo")
+	if _, _, err := saveLinkedMachineProject(ctx, owner, "mac-proj-1", macProjPath, targetRef, linkedMachineSaveMeta{
+		MachineName:         "gpu-box",
+		ProjectName:         "Demo App",
+		RemoteWorkspacePath: "Crew/demo-app",
+		Folder:              "/srv/demo-app",
+		SkipLinkBack:        true,
+	}, nil, false); err != nil {
+		t.Fatalf("saveLinkedMachineProject: %v", err)
+	}
+	remoteHits.Store(0)
+
+	router := mux.NewRouter()
+	router.HandleFunc("/api/crews/{project}/linked-projects", f.API.handleCrewLinkedProjects).Methods("GET")
+
+	// 1. saved_only=1 returns the saved SSH link with zero remote SSH hits.
+	req := httptest.NewRequest(http.MethodGet, "/api/crews/mac-proj-1/linked-projects?saved_only=1", nil).WithContext(ctx)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("saved_only status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if hits := remoteHits.Load(); hits != 0 {
+		t.Fatalf("saved_only made %d remote SSH calls, want 0", hits)
+	}
+	var savedResp crewLinkedProjectsResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &savedResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(savedResp.LinkedProjects) != 1 {
+		t.Fatalf("saved_only linked_projects = %d, want 1: %+v", len(savedResp.LinkedProjects), savedResp.LinkedProjects)
+	}
+	got := savedResp.LinkedProjects[0]
+	if got.ID != "remote-demo" || got.ConnectionID != connID || got.MachineName != "gpu-box" || got.RemoteWorkspacePath != "Crew/demo-app" || got.Folder != "/srv/demo-app" {
+		t.Fatalf("unexpected saved_only SSH item: %+v", got)
+	}
+	if len(savedResp.AvailableProjects) != 0 {
+		t.Fatalf("saved_only available_projects = %d, want 0", len(savedResp.AvailableProjects))
+	}
+
+	// 2. Full mode (without saved_only=1) still fetches live SSH projects.
+	fullReq := httptest.NewRequest(http.MethodGet, "/api/crews/mac-proj-1/linked-projects", nil).WithContext(ctx)
+	fullRec := httptest.NewRecorder()
+	router.ServeHTTP(fullRec, fullReq)
+	if fullRec.Code != http.StatusOK {
+		t.Fatalf("full status = %d body=%s", fullRec.Code, fullRec.Body.String())
+	}
+	if hits := remoteHits.Load(); hits == 0 {
+		t.Fatal("expected full mode to query remote SSH machine")
 	}
 }
