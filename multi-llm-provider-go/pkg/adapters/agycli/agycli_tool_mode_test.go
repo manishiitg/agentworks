@@ -81,6 +81,93 @@ func TestAgyFullModeNativeShellOffByDefault(t *testing.T) {
 	}
 }
 
+// #6883: Full CLI blocks native tools that collide with AgentWorks Schedules,
+// Team/project agents, and worktree/Changes management, while keeping ordinary
+// read/edit/search_web and inherit-workspace subagents working.
+func TestAgyFullModeBlocksClashingNativeTools(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 unavailable")
+	}
+	t.Setenv(nativeshell.EnvVar, "on")
+	for _, tc := range []struct {
+		name         string
+		mode         string
+		call         map[string]interface{}
+		wantDecision string
+		wantReason   string
+	}{
+		{
+			name:         "full_blocks_schedule",
+			mode:         "full",
+			call:         map[string]interface{}{"toolCall": map[string]interface{}{"name": "schedule", "args": map[string]interface{}{"DurationSeconds": 60, "Prompt": "ping"}}},
+			wantDecision: "deny",
+			wantReason:   "AgentWorks Schedules",
+		},
+		{
+			name:         "full_blocks_swarm",
+			mode:         "full",
+			call:         map[string]interface{}{"toolCall": map[string]interface{}{"name": "swarm", "args": map[string]interface{}{"action": "add", "name": "worker"}}},
+			wantDecision: "deny",
+			wantReason:   "AgentWorks Team",
+		},
+		{
+			name:         "full_blocks_subagent_branch",
+			mode:         "full",
+			call:         map[string]interface{}{"toolCall": map[string]interface{}{"name": "invoke_subagent", "args": map[string]interface{}{"TypeName": "self", "Role": "Helper", "Prompt": "hi", "Workspace": "branch"}}},
+			wantDecision: "deny",
+			wantReason:   "workspace branch or share",
+		},
+		{
+			name:         "full_blocks_subagent_share_lowercase",
+			mode:         "full",
+			call:         map[string]interface{}{"toolCall": map[string]interface{}{"name": "invoke_subagent", "args": map[string]interface{}{"TypeName": "self", "Role": "Helper", "Prompt": "hi", "workspace": " SHARE "}}},
+			wantDecision: "deny",
+			wantReason:   "workspace branch or share",
+		},
+		{
+			name:         "full_allows_subagent_inherit",
+			mode:         "full",
+			call:         map[string]interface{}{"toolCall": map[string]interface{}{"name": "invoke_subagent", "args": map[string]interface{}{"TypeName": "research", "Role": "Reader", "Prompt": "hi", "Workspace": "inherit"}}},
+			wantDecision: "allow",
+		},
+		{
+			name:         "full_allows_subagent_omitted_workspace",
+			mode:         "full",
+			call:         map[string]interface{}{"toolCall": map[string]interface{}{"name": "invoke_subagent", "args": map[string]interface{}{"TypeName": "research", "Role": "Reader", "Prompt": "hi"}}},
+			wantDecision: "allow",
+		},
+		{
+			name:         "full_allows_search_web",
+			mode:         "full",
+			call:         map[string]interface{}{"toolCall": map[string]interface{}{"name": "search_web", "args": map[string]interface{}{"query": "golang"}}},
+			wantDecision: "allow",
+		},
+		{
+			name:         "mcp_only_unchanged_allows_search_web",
+			mode:         "mcp_only",
+			call:         map[string]interface{}{"toolCall": map[string]interface{}{"name": "search_web", "args": map[string]interface{}{"query": "golang"}}},
+			wantDecision: "allow",
+		},
+		{
+			name:         "mcp_only_unchanged_denies_subagent",
+			mode:         "mcp_only",
+			call:         map[string]interface{}{"toolCall": map[string]interface{}{"name": "invoke_subagent", "args": map[string]interface{}{"TypeName": "research", "Workspace": "inherit"}}},
+			wantDecision: "deny",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			decision, reason := agyRunHook(t, python, tc.mode, tc.call)
+			if decision != tc.wantDecision {
+				t.Fatalf("decision = %q (reason=%q), want %q", decision, reason, tc.wantDecision)
+			}
+			if tc.wantReason != "" && !strings.Contains(reason, tc.wantReason) {
+				t.Fatalf("reason = %q, want substring %q", reason, tc.wantReason)
+			}
+		})
+	}
+}
+
 func TestAgyFullNativeToolsLaunchPolicy(t *testing.T) {
 	for _, mode := range []string{"mcp_only"} {
 		opts := &llmtypes.CallOptions{}

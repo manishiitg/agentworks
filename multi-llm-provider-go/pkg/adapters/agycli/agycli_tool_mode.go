@@ -72,6 +72,14 @@ const agyShellRedirectReason = `This shell has no platform credentials, so this 
 // shell in Full mode. No single quotes: it is embedded in a python literal.
 const agyNativeShellOffReason = `The built-in shell is turned off in this chat. Run shell commands through the call_mcp_tool tool on the api-bridge MCP server (ServerName starting with agentworks-api-bridge) with ToolName execute_shell_command. File read and edit tools still work.`
 
+// Clashing native tools turned off in Full CLI mode (#6883). No single quotes:
+// each reason is embedded in a single-quoted python string literal.
+const (
+	agyScheduleOffReason          = `Built-in schedule is turned off in this chat because ephemeral CLI timers collide with AgentWorks Schedules. Use the AgentWorks schedules tool on the api-bridge MCP server instead.`
+	agySwarmOffReason             = `Built-in swarm is turned off in this chat because it collides with AgentWorks Team and project agents. Use the AgentWorks sessions or messages tools on the api-bridge MCP server instead.`
+	agySubagentWorkspaceOffReason = `invoke_subagent with workspace branch or share is turned off in this chat because isolated CLI worktrees are outside AgentWorks worktree actions and the Changes panel. Call invoke_subagent with workspace inherit (or omit workspace), or use AgentWorks worktrees instead.`
+)
+
 // Unreadable PDF/media reasons shown when read_file targets a file that Gemini
 // will reject with 400 INVALID_ARGUMENT and poison the conversation history.
 // No single quotes: embedded in python string literals.
@@ -121,6 +129,24 @@ allowed=isinstance(name,str) and bool(name) and (bridge or name=="search_web" or
 if ` + shellOff + ` and name in ("run_command","send_command_input"):
     print(json.dumps({"decision":"deny","reason":'` + agyNativeShellOffReason + `'}))
     sys.exit(0)
+if ` + fullEnabled + ` and name=="schedule":
+    print(json.dumps({"decision":"deny","reason":'` + agyScheduleOffReason + `'}))
+    sys.exit(0)
+if ` + fullEnabled + ` and name=="swarm":
+    print(json.dumps({"decision":"deny","reason":'` + agySwarmOffReason + `'}))
+    sys.exit(0)
+if ` + fullEnabled + ` and name=="invoke_subagent":
+    args=call.get("args")
+    ws=""
+    if isinstance(args,dict):
+        for k in ("Workspace","workspace"):
+            v=args.get(k)
+            if isinstance(v,str) and v.strip():
+                ws=v.strip().lower()
+                break
+    if ws in ("branch","share"):
+        print(json.dumps({"decision":"deny","reason":'` + agySubagentWorkspaceOffReason + `'}))
+        sys.exit(0)
 if ` + fullEnabled + ` and name in ("read_file","view_file"):
     args=call.get("args")
     p=None

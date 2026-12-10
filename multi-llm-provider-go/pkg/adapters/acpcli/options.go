@@ -15,6 +15,11 @@ const (
 	// document; its stdio servers are passed to the agent in session/new.
 	MetadataKeyMCPConfig       = "acp_mcp_config"
 	MetadataKeyNativeToolsMode = "acp_native_tools_mode"
+	// MetadataKeyAttendedTurn records whether a person is attending this turn
+	// and can answer permission/approval cards (#6883). Evaluated per turn so
+	// switching between attended and unattended turns never restarts the warm
+	// ACP process.
+	MetadataKeyAttendedTurn = "acp_attended_turn"
 )
 
 func setMetadata(key, value string) llmtypes.CallOption {
@@ -56,10 +61,34 @@ func WithNativeToolsMode(mode string) llmtypes.CallOption {
 	return setMetadata(MetadataKeyNativeToolsMode, mode)
 }
 
+// WithAttendedTurn tells acpcli whether a person is attending this turn and can
+// answer approval cards. Attended Full-CLI turns route any session/request_permission
+// not covered by PreApproved to the approval card; unattended turns keep auto-allowing.
+func WithAttendedTurn(attended bool) llmtypes.CallOption {
+	if attended {
+		return setMetadata(MetadataKeyAttendedTurn, "true")
+	}
+	return setMetadata(MetadataKeyAttendedTurn, "false")
+}
+
 func stringMetadata(opts *llmtypes.CallOptions, key string) string {
 	if opts == nil || opts.Metadata == nil || opts.Metadata.Custom == nil {
 		return ""
 	}
 	s, _ := opts.Metadata.Custom[key].(string)
 	return strings.TrimSpace(s)
+}
+
+func boolMetadata(opts *llmtypes.CallOptions, key string) bool {
+	if opts == nil || opts.Metadata == nil || opts.Metadata.Custom == nil {
+		return false
+	}
+	switch v := opts.Metadata.Custom[key].(type) {
+	case bool:
+		return v
+	case string:
+		return strings.EqualFold(strings.TrimSpace(v), "true")
+	default:
+		return false
+	}
 }

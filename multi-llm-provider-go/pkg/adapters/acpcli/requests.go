@@ -58,7 +58,7 @@ func (s *session) answer(ctx context.Context, msg message, requests *nativeinput
 		var req permissionRequest
 		_ = json.Unmarshal(msg.Params, &req)
 		s.mu.Lock()
-		current, planning := s.sessionID, s.planning
+		current, planning, attended := s.sessionID, s.planning, s.turnAttended
 		s.mu.Unlock()
 		if req.SessionID != current {
 			_ = s.rpc.reply(msg.ID, cancelledOutcome())
@@ -79,7 +79,11 @@ func (s *session) answer(ctx context.Context, msg message, requests *nativeinput
 				return
 			}
 		}
-		if s.autoApprove {
+		// Attended Full-CLI turns route any session/request_permission the agent still
+		// sends (beyond PreApproved AgentWorks MCP tools) to the approval card (#6883).
+		// Unattended turns keep auto-allowing so workers, agent messages, and schedules
+		// never stall on an unanswerable approval prompt.
+		if s.autoApprove && !(attended && s.fullTools) {
 			// The chat's tools mode already allows the agent's tools, the
 			// same rule the other coding agents launch with.
 			choice := req.option("allow_once", "allow_always")

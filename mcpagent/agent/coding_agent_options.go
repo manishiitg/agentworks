@@ -9,7 +9,9 @@ import (
 	"strings"
 
 	"github.com/manishiitg/mcpagent/llm"
+	loggerv2 "github.com/manishiitg/mcpagent/logger/v2"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
+	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/agycli"
 	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/cursorcli"
 	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/musecli"
 )
@@ -383,6 +385,28 @@ func (a *Agent) appendAgyCLIIntegrationOptions(opts []llmtypes.CallOption) ([]ll
 	opts = append(opts, llm.WithAgyMCPConfig(bridgeConfig))
 	toolMode := a.agyNativeToolsMode()
 	opts = append(opts, llm.WithAgyNativeToolsMode(toolMode))
+	// #6883 / #6887: "attended" means a person is truly attending this ACP turn
+	// (userAnswersNativeQuestions), not merely that the CLI supports questions.
+	// Attended Full-CLI turns route any session/request_permission agy still sends
+	// to our approval card (without prompting on ordinary work or restarting the
+	// warm session); unattended turns (workers, agent messages, schedules) keep
+	// skipping approvals.
+	acp := agycli.AgyACPSelected() && a.agyPersistentInteractiveSession && !a.wantsStructuredTransport()
+	attended := acp && a.userAnswersNativeQuestions
+	opts = append(opts, llm.WithAgyAttendedTurn(attended))
+	if a.logger != nil {
+		permMode := "skip_approvals"
+		if toolMode == codingAgentToolsFull && attended {
+			permMode = "attended_card"
+		}
+		a.logger.Info("[AGY_PERMISSIONS] event=mode",
+			loggerv2.String("session", a.sessionID),
+			loggerv2.String("mode", permMode),
+			loggerv2.String("tools_mode", toolMode),
+			loggerv2.Any("acp", acp),
+			loggerv2.Any("attended", attended),
+		)
+	}
 	if a.bridgeReadyFile != "" {
 		// Hold a cold session's first prompt until the bridge reports the
 		// tools connected — same cold-turn race as cursor/muse.
