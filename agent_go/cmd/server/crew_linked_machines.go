@@ -932,6 +932,11 @@ func crewSSHMachinesFor(ctx context.Context, userID, projectID, workspace string
 	if isPaired {
 		projectServer = paired.conn.Server
 	}
+	return crewSSHMachinesOf(ctx, userID, projectID, projectServer, connections)
+}
+
+// crewSSHMachinesOf is the same for a project on that company server.
+func crewSSHMachinesOf(ctx context.Context, userID, projectID, projectServer string, connections []desktopConnection) []crewSSHMachine {
 	var machines []desktopConnection
 	for _, c := range connections {
 		if c.Kind == desktopConnectionKindSSH {

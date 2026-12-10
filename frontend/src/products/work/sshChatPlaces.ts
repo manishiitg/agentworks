@@ -151,7 +151,13 @@ export async function sshAgentSideChats(
 ): Promise<AgentProfileSideChat[]> {
   const identity = captureChatIdentity()
   const linked = await listLinkedSSHProjects(projectId, workspace)
-  if (linked.length === 0 || !isChatIdentityCurrent(identity)) return []
+  return isChatIdentityCurrent(identity) ? listSSHChats(profileId, projectId, linked) : []
+}
+
+/** The person's own chats in these projects on SSH machines, as rows of the project open here. */
+export async function listSSHChats(profileId: string, projectId: string, linked: LinkedSSHProject[]): Promise<AgentProfileSideChat[]> {
+  if (linked.length === 0) return []
+  const identity = captureChatIdentity()
   const headers = { Authorization: `Bearer ${getAuthToken() || ''}` }
   const connections = useConnectedWorkStore.getState().connections
   const out: AgentProfileSideChat[] = []

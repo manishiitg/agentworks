@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { expect, it } from 'vitest'
-import { registerRemoteProject, registerRemoteSession, remoteRequestConnection, remoteSessionConnection, setRemoteActivePaneProject, setRemoteOpenProjectLookup, setRemoteSessionProjectLookup } from './remoteSessions'
+import { registerRemoteProject, registerRemoteSession, remoteRequestConnection, remoteSessionConnection, setPlaceProjects, setRemoteActivePaneProject, setRemoteOpenProjectLookup, setRemoteSessionProjectLookup } from './remoteSessions'
 
 // A server project opened in place (#3383) sends only its own requests to its server; everything that does not name
 // it, its chats or (while it is open) its folders stays on this Mac. A Mac copy can share the folder name.
@@ -82,4 +82,20 @@ it('routes a project by the lists that contain it, the window list first', async
   // A server's next list replaces what it said before.
   setServerProjectList('example-server', ['paired-crew'])
   expect(request('server-crew')).toBeUndefined()
+})
+
+// #6952: an online project is open, and one of its agents runs on this Mac. That chat's requests stay here even while one
+// of the project's online chats is the open one, and the online chats' requests still go to the server.
+it('keeps the chat of an online project that runs on this Mac on this Mac', () => {
+  setRemoteOpenProjectLookup(() => 'host-crew')
+  setRemoteSessionProjectLookup(session => session === 'host-chat' ? 'host-crew' : session === 'place-chat' ? 'place-crew' : undefined)
+  registerRemoteProject('host-crew', 'srv')
+  setPlaceProjects(['place-crew'])
+  const conversation = { url: '/api/agent-profiles/work/conversation', headers: { 'X-Session-ID': 'host-chat' } }
+  expect(remoteRequestConnection({ ...conversation, data: { conversation_key: 'place-crew:chat:a' } })).toBeUndefined()
+  expect(remoteRequestConnection({ url: '/api/query', headers: { 'X-Session-ID': 'place-chat' }, params: { workspace_id: 'work:host-crew' } })).toBeUndefined()
+  expect(remoteRequestConnection({ url: '/api/stop', headers: { 'X-Session-ID': 'host-chat' }, data: { session_id: 'place-chat' } })).toBeUndefined()
+  expect(remoteRequestConnection({ ...conversation, data: { conversation_key: 'host-crew:chat:b' } })).toBe('srv')
+  expect(remoteRequestConnection({ url: '/api/query', headers: { 'X-Session-ID': 'host-chat' } })).toBe('srv')
+  setPlaceProjects([])
 })

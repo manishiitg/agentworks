@@ -1,4 +1,5 @@
-import { Cloud, Server } from 'lucide-react'
+import { Cloud, Laptop, Server } from 'lucide-react'
+import { desktopLabels } from '../../utils/desktopPlatform'
 import type { ChatTab } from '../../stores/useChatStore'
 import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import { homeFolder } from './FolderChoice'
@@ -8,6 +9,7 @@ import { homeFolder } from './FolderChoice'
  * has (#6765):
  * - Online: '☁ Online · <project> · Runs with your Mac closed'.
  * - SSH machine: '<machine icon> <machine> · <folder>'.
+ * - This Mac, for an online project's agent (#6952): 'This Mac · <folder>'.
  * The right pane follows this chat's remote project directly, so Open ↗ is not needed here.
  */
 export function AgentPlacePill({ tab }: { tab: ChatTab }) {
@@ -40,6 +42,16 @@ export function AgentPlacePill({ tab }: { tab: ChatTab }) {
           Try again
         </button>
       )}
+    </div>
+  }
+
+  if (online.kind === 'mac') {
+    const here = desktopLabels().ThisComputer
+    return <div className="flex min-w-0 items-center gap-2 text-sm" data-chat-place="mac">
+      <span className="inline-flex min-w-0 shrink items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground" title={`Runs on ${online.folder ? `${here} · ${online.folder}` : here}`}>
+        <Laptop aria-hidden="true" className="h-3 w-3 shrink-0" />
+        <span className="truncate">{online.folder ? `${here} · ${homeFolder(online.folder)}` : here}</span>
+      </span>
     </div>
   }
 

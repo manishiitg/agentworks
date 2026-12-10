@@ -156,6 +156,7 @@ import type { Skill } from '../types/skills'
 import { getClipboardImageFiles } from './clipboardImages'
 import { isMainAgentTerminal } from '../utils/terminalIdentity'
 import { loadProfileAtFiles } from '../utils/profileAtFiles'
+import { remoteProjectConnection } from '../utils/remoteSessions'
 import { proxyCrewFileClient, sharedCrewFileClient } from '../products/work/sharedCrewFiles'
 import { changeChatContext, chatSendMessageEvent } from '../products/work/ChatContextItems'
 import { ChatModeMenu, composerKeyHint, SendWithLimitMenu } from './chat/ChatModeMenu'
@@ -1716,7 +1717,8 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         macFiles.catch(() => [] as PlannerFile[]),
       ]).then(([server, mac]) => {
         const under = (entries: PlannerFile[]): PlannerFile[] => entries.map(entry => ({ ...entry, filepath: `${ONLINE_TAB_MAC_FOLDER}/${entry.filepath}`, ...(entry.children ? { children: under(entry.children) } : {}) }))
-        return mac.length ? [...server, { filepath: ONLINE_TAB_MAC_FOLDER, type: 'folder' as const, children: under(mac) }] : server
+        // An online project's agent on this Mac or a machine: this project's own files are online, not on this Mac.
+        return mac.length && !remoteProjectConnection(agentProfileProjectId) ? [...server, { filepath: ONLINE_TAB_MAC_FOLDER, type: 'folder' as const, children: under(mac) }] : server
       })
       : macFiles
     files
@@ -3483,7 +3485,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
             </div>
             {isDraggingFiles && (
               <div className="text-[11px] text-blue-600 dark:text-blue-400 px-1">
-                {onlineProject ? `Drop files to send them · copied to ${onlineProject.name} on the server` : 'Drop files to add them to this message'}
+                {onlineProject && onlineProject.kind !== 'mac' ? `Drop files to send them · copied to ${onlineProject.name} on the server` : 'Drop files to add them to this message'}
               </div>
             )}
 <ChatComposerControls>

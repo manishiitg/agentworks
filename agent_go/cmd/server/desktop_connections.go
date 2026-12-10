@@ -494,11 +494,12 @@ func (api *StreamingAPI) handleDesktopConnections(w http.ResponseWriter, r *http
 		records[i].Name = friendlyServerName(records[i].Name, records[i].Server)
 	}
 	desktopJSON(w, map[string]any{
-		"connections":  records,
-		"device_id":    desktopMachineID(),
-		"machine_id":   remoteMachineID(),
-		"machine_name": desktopMachineDisplayName(),
-		"machine_kind": currentMachineKind(),
+		"connections":   records,
+		"device_id":     desktopMachineID(),
+		"machine_id":    remoteMachineID(),
+		"machine_name":  desktopMachineDisplayName(),
+		"machine_kind":  currentMachineKind(),
+		"online_places": shownOnlinePlaces(owner, records),
 	})
 }
 

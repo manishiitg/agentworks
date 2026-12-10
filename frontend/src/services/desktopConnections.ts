@@ -180,6 +180,29 @@ export async function desktopMachineRequest<T>(sshConnectionId: string | undefin
   return response.status === 204 ? undefined as T : response.json()
 }
 
+/** Where an online project's agents also run: a project of the person's own on this Mac or an SSH machine (#6952). */
+export type OnlinePlace = {
+  /** The company server, and the project there. */
+  connection: string
+  online_project: string
+  kind: 'mac' | 'ssh'
+  /** SSH: the machine's connection. */
+  machine?: string
+  place_project: string
+  name?: string
+  folder?: string
+  /** Made for the online project: all its chats belong there and the left menu doesn't list it. */
+  whole?: boolean
+  chats?: string[]
+}
+
+export const listOnlinePlaceMachines = (connectionId: string, projectId: string) =>
+  desktopRequest<{ machines?: { connection_id: string; unreachable?: boolean }[] | null }>(`/${encodeURIComponent(connectionId)}/online-places?online_project=${encodeURIComponent(projectId)}`)
+
+/** Saves a place, or one more chat of one already saved; answers with every place this Mac knows. */
+export const postOnlinePlace = (connectionId: string, place: OnlinePlace) =>
+  desktopRequest<{ online_places?: OnlinePlace[] | null }>(`/${encodeURIComponent(connectionId)}/online-places`, 'POST', place)
+
 export const startSSHServerSignIn = (sshConnectionId: string, server: string) =>
   desktopRequest<{ state: string; url: string }>(`/ssh/connections/${encodeURIComponent(sshConnectionId)}/server-sign-in`, 'POST', { server })
 

@@ -56,7 +56,7 @@ export function AgentRowLine({ agentId, projectId, name, title, workerFor, forwa
   person?: string
   inTeam?: { on?: boolean; share?: AgentTeamShare }
   setup?: ComponentProps<typeof AgentSetupMark>['setup']
-  place?: 'mac' | 'server' | 'ssh'
+  place?: 'mac' | 'server' | 'ssh' | 'laptop'
   placeLabel?: string
   status?: string
   /** Teammate Chat together joinability (#4952, #6031) or owner's own live Pair session (#5968). */
