@@ -7,7 +7,6 @@ import { TeammateChatIdentity } from '../../products/work/TeammateChatIdentity'
 import { ChatPresencePills } from '../../products/work/ChatPresencePills'
 import { OverlapChip } from '../../products/work/OverlapChip'
 import { AgentPlacePill } from '../../products/work/AgentPlacePill'
-import { desktopLabels } from '../../utils/desktopPlatform'
 import { LocalMcpImportDialog } from '../../products/work/LocalMcpImport'
 import { ForkToTeammate } from './ForkToTeammate'
 import { ForkToProjectDialog } from '../../products/work/ForkToProjectDialog'
@@ -16,7 +15,7 @@ import { continueInTerminal } from './TerminalResume'
 import { forkChatTab } from '../../utils/forkChatTab'
 import { createPortal } from 'react-dom'
 import { Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type ReactNode } from 'react'
-import { ArrowDown, ArrowUp, ChevronDown, Cloud, GripVertical, Info, Laptop, Loader2, MoreHorizontal, Pencil, Plus, Server, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronDown, GripVertical, Info, Loader2, MoreHorizontal, Pencil, Plus, X } from 'lucide-react'
 import type { AgentProfileSideChat, OnlineProjectRef } from '../../services/api-types'
 import { useChatStore, type ChatTab } from '../../stores/useChatStore'
 import { useProductSurfaceStore } from '../../stores/useProductSurfaceStore'
@@ -30,11 +29,8 @@ import { compactOwnerChatName, ownerShortName } from './chatTabName'
 import { ProjectWorkspaceTitle } from './ProjectWorkspaceTitle'
 import { MobileWorkspaceNavigationContext } from '../workspace/MobileWorkspaceNavigation'
 import { openCrewAccess, openCrewAskThread, useCrewAsking, useCrewLivesOnMac, useYourComputerSummary, type CloudState } from '../../products/work/YourComputerPanel'
-import { agentSetupForTab, createOnlineAgent, createOnlineProjectForMac, forgetOnlineProjects, teamAgentForTab, teamChanged, teamFailure, useTeamTab } from '../../products/work/teamApi'
-import { createSSHChat, linkSSHMachineFolder, listSSHMachineChoices, sshConnectionUnavailableReason, type SSHMachineChoice } from '../../products/work/sshChatPlaces'
-import { LINKED_PROJECTS_CHANGED_EVENT } from '../../products/work/WorkLinkedProjectsPanel'
-import { FolderChoice, homeFolder, type FolderChoiceValue } from '../../products/work/FolderChoice'
-import { ConnectSSHModal } from '../../products/work/ConnectSSHModal'
+import { agentSetupForTab, teamAgentForTab, useTeamTab } from '../../products/work/teamApi'
+import { replaceEmptyChat as replaceEmptyChatTab } from '../../products/work/AgentPlaces'
 import type { ChatTabPillProps } from './ChatTabPill'
 import { AgentHeaderLine, useCrewAgentsStore, useOpenAgentStore, type CrewAgentActions, type CrewAgentRow, type CrewClosedAgent } from './AgentCard'
 import { WATCH_SLACK_CHAT_PROMPT } from './SlackWatchPicker'
@@ -103,36 +99,23 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
   const [forkTo, setForkTo] = useState<{ id: string; name: string } | null>(null)
   const [forkToProject, setForkToProject] = useState<{ tabId: string; name: string } | null>(null)
   const [newTabName, setNewTabName] = useState<string | null>(null)
-  const [addMode, setAddMode] = useState<'place' | 'new' | 'fork' | null>(null)
+  const [addMode, setAddMode] = useState<'new' | 'fork' | null>(null)
   // A new agent's empty chat that Give it a name or Fork replaces once the named or forked agent opens (#6198).
   const [replaceTab, setReplaceTab] = useState<string | null>(null)
-  // New agent's Where does it run? (#6730): always defaults to 'mac' (never remembered).
-  const [newWhere, setNewWhere] = useState('mac')
-  const [makingOnline, setMakingOnline] = useState(false)
   const [forking, setForking] = useState(false)
-  const [sshChoices, setSSHChoices] = useState<SSHMachineChoice[]>([])
-  // The folder picked on each machine (#6754): one this project already uses there, or another one.
-  const [machineFolder, setMachineFolder] = useState<Record<string, { linked?: string; folder: FolderChoiceValue }>>({})
-  const [addingMachine, setAddingMachine] = useState(false)
   // A chat without a name (#4439): the server names it from its first message, then from a short AI title.
   const startBlankChat = async () => {
-    if (opening) return
-    try { if (await onOpen('') !== false) { setAddMode(null); phoneNavigation?.onChange('chat') } }
+    if (opening) return false
+    try { if (await onOpen('') !== false) { setAddMode(null); phoneNavigation?.onChange('chat'); return true } }
     catch (cause) { useChatStore.getState().addToast(cause instanceof Error ? cause.message : 'Could not open a new chat.', 'error') }
+    return false
   }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { if (startChat) { onRequestHandled?.(); void startBlankChat() } }, [startChat])
-  // New agent (#6730): if the person has more than This Mac (Online or linked SSH machines), ask "Where does it run?"
-  // defaulting to This Mac (not remembered); with only This Mac, start an empty chat right away.
+  // New agent opens an empty chat on this Mac at once; the empty chat offers the other places (#6841).
   const openNewAgentAction = () => {
     if (surface !== 'work') { setNewTabName(''); return }
-    if (hasExtraPlacesRef.current) {
-      setNewWhere('mac')
-      setMachineFolder({})
-      setAddMode('place')
-    } else {
-      void startBlankChat()
-    }
+    void startBlankChat()
   }
   const beginAddAgent = () => { openNewAgentAction() }
   useEffect(() => { setAddMode(null) }, [canonicalTabId])
@@ -155,83 +138,6 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
   const closeProjectTab = onCloseTab
   const renameSideChat = onRename
   const replaceEmptyChat = () => { if (replaceTab) (onDiscardEmptyTab ?? closeProjectTab)(replaceTab); setReplaceTab(null) }
-  const startChatInPlace = async (where: string) => {
-    if (opening || makingOnline) return
-    if (where === 'mac') {
-      console.info('[CREW_PLACE]', { event: 'new_agent_place', project: placeProject || '', place: 'mac', target_project: placeProject || '', connection: '' })
-      await startBlankChat()
-      return
-    }
-    if (where === 'online:new') {
-      if (!placeProject || !teamState.target) return
-      setMakingOnline(true)
-      try {
-        const madeProject = await createOnlineProjectForMac(placeProject, `${projectName} online`)
-        if (!madeProject.project_id) throw new Error('Could not create the online project.')
-        const made = await createOnlineAgent(teamState.target, madeProject.project_id, 'New chat')
-        console.info('[CREW_PLACE]', { event: 'new_agent_place', project: placeProject, place: 'online', target_project: madeProject.project_id, connection: teamState.target.connection || '', created_project: true })
-        teamChanged(placeProject)
-        replaceEmptyChat(); setNewTabName(null); setAddMode(null); setNewWhere('mac')
-        if (made.chat_id) {
-          forgetOnlineProjects(placeProject)
-          window.dispatchEvent(new CustomEvent('agentworks:open-team-agent', { detail: { projectId: placeProject, key: `${madeProject.project_id}:chat:${made.chat_id}` } }))
-        }
-      } catch (cause) {
-        const msg = teamFailure(cause).message
-        console.warn('[CREW_PLACE]', { event: 'new_agent_refused', project: placeProject, place: 'online', reason: msg })
-        useChatStore.getState().addToast(msg, 'error')
-      } finally {
-        setMakingOnline(false)
-      }
-      return
-    }
-    if (where.startsWith('ssh:')) {
-      const machine = sshChoices.find(item => item.connectionId === where.slice(4))
-      if (!machine || !placeProject) return
-      const choice = machineFolderFor(machine)
-      const used = machine.linked.find(item => item.id === choice.linked)
-      if (!used && !choice.folder) return
-      setMakingOnline(true)
-      try {
-        const target = used ?? await linkSSHMachineFolder(placeProject, projectName, machine, choice.folder!)
-        const created = await createSSHChat('work', target)
-        console.info('[CREW_PLACE]', { event: 'new_agent_place', project: placeProject, place: 'ssh', target_project: target.id, connection: target.connectionId })
-        replaceEmptyChat(); setNewTabName(null); setAddMode(null); setNewWhere('mac')
-        window.dispatchEvent(new CustomEvent('crew-agents-refresh', { detail: { projectId: placeProject } }))
-        window.dispatchEvent(new CustomEvent('agentworks:open-team-agent', { detail: { projectId: placeProject, key: created.conversation_key } }))
-      } catch (cause) {
-        const msg = teamFailure(cause).message
-        console.warn('[CREW_PLACE]', { event: 'new_agent_refused', project: placeProject, place: 'ssh', connection: machine.connectionId, reason: msg })
-        useChatStore.getState().addToast(msg, 'error')
-      } finally {
-        setMakingOnline(false)
-      }
-      return
-    }
-    const onlineId = where.startsWith('online:') ? where.slice(7) : where
-    const online = onlineChoices.find(item => item.project_id === onlineId)
-    if (online && teamState.target) {
-      setMakingOnline(true)
-      try {
-        const made = await createOnlineAgent(teamState.target, online.project_id, 'New chat')
-        console.info('[CREW_PLACE]', { event: 'new_agent_place', project: placeProject || '', place: 'online', target_project: online.project_id, connection: teamState.target.connection || '' })
-        teamChanged(placeProject || teamState.target.localProject || teamState.target.project)
-        replaceEmptyChat(); setNewTabName(null); setAddMode(null); setNewWhere('mac')
-        // It opens as a tab here at once: the strip lists it again and opens it (WorkSurface open-team-agent).
-        if (placeProject && made.chat_id) {
-          forgetOnlineProjects(placeProject)
-          window.dispatchEvent(new CustomEvent('agentworks:open-team-agent', { detail: { projectId: placeProject, key: `${online.project_id}:chat:${made.chat_id}` } }))
-        }
-      } catch (cause) {
-        const msg = teamFailure(cause).message
-        console.warn('[CREW_PLACE]', { event: 'new_agent_refused', project: placeProject || '', place: 'online', target_project: online.project_id, reason: msg })
-        useChatStore.getState().addToast(msg, 'error')
-      } finally {
-        setMakingOnline(false)
-      }
-      return
-    }
-  }
   const submitLocalNamedAgent = async (name: string) => {
     // Give it a name on an empty local chat (#6300): rename the placeholder chat in place instead of creating a second
     // chat and removing the first (which triggered the destructive "Remove New chat?" dialog).
@@ -251,7 +157,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
   }
   const submitNewAgent = async (requested: string) => {
     const name = requested.trim()
-    if (!name || opening || makingOnline) return
+    if (!name || opening) return
     await submitLocalNamedAgent(name)
   }
   const isAgentTab = (tab: ChatTab) => !tab.metadata?.isViewOnly && !tab.metadata?.isScheduledRun && !tab.metadata?.isBotRun
@@ -302,10 +208,16 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
   useEffect(() => {
     const start = (event: Event) => {
       const request = (event as CustomEvent<AgentStartOption>).detail
-      if (surface !== 'work' || !request || request.projectId !== placeProject || opening) return
+      if (surface !== 'work' || !request || request.projectId !== placeProject) return
+      if (opening) { request.done?.(); return }
       if (request.option === 'chat') {
         if (request.place) onImportPlaceChat?.(request.place, !!request.otherOnly)
         else onImportLocalChat?.()
+        return
+      }
+      if (request.option === 'mac') {
+        // This empty chat was elsewhere: the one just opened on this Mac takes its place (#6841).
+        void startBlankChat().then(opened => { if (opened) replaceEmptyChatTab(request.tabId, tab => Boolean(tab.key?.startsWith(`${placeProject}:`))) }).finally(request.done)
         return
       }
       setReplaceTab(request.tabId)
@@ -351,75 +263,6 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
   const sharesWithTeam = Boolean(team?.team.on || team?.shared_in)
   // This Mac's own project: paired with its Team (localProject) or the Mac app's Crew before pairing (unbound).
   const macProject = teamState.target?.localProject || (teamState.unbound ? placeProject : undefined)
-  // Online projects the Team uses that this person owns: New agent may run there instead of on the Mac.
-  const onlineChoices = (team?.online_projects || []).filter(item => item.can_make_agents && item.project_id)
-  const sshConnectionKey = useConnectedWorkStore(state => state.connections.filter(item => item.kind === 'ssh').map(item => `${item.id}:${item.ssh_state || ''}`).join(','))
-  useEffect(() => {
-    if (surface !== 'work' || !placeProject || !macProject) { setSSHChoices([]); return }
-    let cancelled = false
-    const load = () => {
-      void listSSHMachineChoices(placeProject).then(items => { if (!cancelled) setSSHChoices(items) }).catch(() => { if (!cancelled) setSSHChoices([]) })
-    }
-    load()
-    const onLinked = (event: Event) => {
-      const detail = (event as CustomEvent<{ projectId?: string }>).detail
-      if (!detail?.projectId || detail.projectId === placeProject) load()
-    }
-    window.addEventListener(LINKED_PROJECTS_CHANGED_EVENT, onLinked)
-    return () => { cancelled = true; window.removeEventListener(LINKED_PROJECTS_CHANGED_EVENT, onLinked) }
-  }, [surface, placeProject, macProject, sshConnectionKey])
-  // Online with no online project yet = the same make-one path Continue online uses (#6730).
-  const canMakeOnlineProject = Boolean(macProject && teamState.target?.connection && onlineChoices.length === 0)
-  const machineFolderFor = (machine: SSHMachineChoice) => machineFolder[machine.connectionId] ?? { linked: machine.linked[0]?.id, folder: null }
-  const placeChoices: Array<{ id: string; kind: 'mac' | 'online' | 'online_new' | 'ssh'; name: string; line: string; unavailable?: boolean; pick?: SSHMachineChoice }> = [
-    { id: 'mac', kind: 'mac', name: desktopLabels().ThisComputer, line: `Only while ${desktopLabels().yourComputer} is on` },
-    ...onlineChoices.map(item => ({ id: `online:${item.project_id}`, kind: 'online' as const, name: `Online · ${item.name}`, line: 'Runs with your Mac closed' })),
-    ...(canMakeOnlineProject ? [{ id: 'online:new', kind: 'online_new' as const, name: 'Online', line: `Creates “${projectName} online” on the server · Runs with your Mac closed` }] : []),
-    ...sshChoices.flatMap(machine => {
-      const online = useConnectedWorkStore.getState().connections.some(item => item.id === machine.connectionId && item.ssh_state === 'online')
-      const reason = (online ? undefined : sshConnectionUnavailableReason(machine.connectionId))
-        || (machine.unreachable ? `${machine.machineName} can’t be reached right now.` : undefined)
-      const base = { kind: 'ssh' as const, name: machine.machineName, unavailable: Boolean(reason) }
-      return [{ ...base, id: `ssh:${machine.connectionId}`, line: reason || `Runs with ${desktopLabels().yourComputer} closed`, pick: machine }]
-    }),
-  ]
-  // The company server this project uses: a machine added from here uses it too (#6753).
-  const projectServer = useConnectedWorkStore(state => state.connections.find(item => item.id === teamState.target?.connection && item.kind !== 'ssh')?.server)
-  // With no machine to run on, New agent offers to add one; it comes back with that machine chosen.
-  const machineAdded = async (machine: { id: string; name: string }) => {
-    setAddingMachine(false); setNewWhere('mac'); setAddMode('place')
-    if (!placeProject) return
-    try {
-      await useConnectedWorkStore.getState().refresh(true)
-      const machines = await listSSHMachineChoices(placeProject)
-      setSSHChoices(machines)
-      if (machines.some(item => item.connectionId === machine.id)) setNewWhere(`ssh:${machine.id}`)
-      else useChatStore.getState().addToast(`${machine.name} uses another company’s server, so it can’t run ${projectName} chats.`, 'error')
-    } catch (cause) { useChatStore.getState().addToast(teamFailure(cause).message, 'error') }
-  }
-  // A chat on a machine works in a folder there; choosing it is required (owner, 7 Dec), and nothing is picked for the
-  // person except a folder this project already uses on that machine.
-  const machineFolderPicker = (machine?: SSHMachineChoice) => {
-    if (!machine) return null
-    const choice = machineFolderFor(machine)
-    const choose = (next: { linked?: string; folder: FolderChoiceValue }) => setMachineFolder(current => ({ ...current, [machine.connectionId]: next }))
-    return <span className="mt-2 block space-y-1.5 border-t border-border pt-2">
-      <span className="block text-xs">Folder on {machine.machineName}</span>
-      {machine.linked.length > 0 && <select aria-label={`Folder on ${machine.machineName}`} value={choice.linked ?? ''} onChange={event => choose({ linked: event.target.value || undefined, folder: null })}
-        className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs">
-        {machine.linked.map(item => <option key={item.id} value={item.id}>{item.folder ? homeFolder(item.folder) : item.name}</option>)}
-        <option value="">Another folder…</option>
-      </select>}
-      {!choice.linked && <FolderChoice inline value={choice.folder} onChange={folder => choose({ folder })} connection={machine.connectionId} machineName={machine.machineName} newFolderName={projectName} newFolderLine={`named “${projectName}”`} disabled={makingOnline} />}
-      <span className="block text-xs text-muted-foreground">The chat works with the files in this folder. Files on {desktopLabels().yourComputer} stay on {desktopLabels().yourComputer}.</span>
-    </span>
-  }
-  const needsMachineFolder = sshChoices.some(machine => {
-    const choice = machineFolderFor(machine)
-    return newWhere === `ssh:${machine.connectionId}` && !choice.linked && !choice.folder
-  })
-  const hasExtraPlacesRef = useRef(false)
-  hasExtraPlacesRef.current = Boolean(macProject) && placeChoices.length > 1
   const crewOwner = team && !team.can_switch && !team.team.change_on_mac ? team.people.find(person => person.note === 'owner')?.name : undefined
   const placeWord = crewOwner
     ? place === 'mac' ? `On ${crewOwner}'s Mac` : place === 'mac_off' ? `${crewOwner}'s Mac is off` : ''
@@ -987,44 +830,16 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
       {moreMenu}
 
       {newTabForm}
-      {addingMachine && createPortal(<ConnectSSHModal projectServer={projectServer} onConnected={machine => void machineAdded(machine)} onClose={() => { setAddingMachine(false); setAddMode('place') }} />, document.body)}
       {addMode && createPortal(
-        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-background/60 p-4 backdrop-blur-[1px]" onClick={() => { if (!forking && !opening && !makingOnline) setAddMode(null) }}>
-          <div data-testid={TID.ADD_AGENT_DIALOG} data-state="open" data-theme-surface="dialog" role="dialog" aria-modal="true" aria-label={addMode === 'place' ? 'Where does it run?' : addMode === 'new' ? 'Name this agent' : 'Fork existing agent'}
+        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-background/60 p-4 backdrop-blur-[1px]" onClick={() => { if (!forking && !opening) setAddMode(null) }}>
+          <div data-testid={TID.ADD_AGENT_DIALOG} data-state="open" data-theme-surface="dialog" role="dialog" aria-modal="true" aria-label={addMode === 'new' ? 'Name this agent' : 'Fork existing agent'}
             style={{ width: '28rem', maxWidth: 'calc(100vw - 2rem)', maxHeight: 'calc(100vh - 2rem)' }}
             className="min-w-0 overflow-y-auto break-words rounded-xl border border-border bg-surface-panel p-3 shadow-xl" onClick={event => event.stopPropagation()}>
             <div className="mb-2 flex items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold">{addMode === 'place' ? 'Where does it run?' : addMode === 'new' ? 'Name this agent' : 'Fork existing agent'}</h2>
-              <button type="button" autoFocus={addMode !== 'new'} disabled={forking || opening || makingOnline} aria-label="Close" onClick={() => setAddMode(null)} className="rounded p-2 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"><X className="h-4 w-4" /></button>
+              <h2 className="text-sm font-semibold">{addMode === 'new' ? 'Name this agent' : 'Fork existing agent'}</h2>
+              <button type="button" autoFocus={addMode !== 'new'} disabled={forking || opening} aria-label="Close" onClick={() => setAddMode(null)} className="rounded p-2 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"><X className="h-4 w-4" /></button>
             </div>
-            {addMode === 'place' ? <form className="space-y-3" onSubmit={event => { event.preventDefault(); if (event.target === event.currentTarget && !needsMachineFolder) void startChatInPlace(newWhere) }}>
-              <fieldset className="space-y-1.5" disabled={opening || makingOnline}>
-                <legend className="sr-only">Where does it run?</legend>
-                {placeChoices.map(option => (
-                  <label key={option.id} className={`flex items-start gap-2.5 rounded-lg border px-3 py-2 text-sm ${option.unavailable ? 'opacity-60' : 'cursor-pointer'} ${newWhere === option.id ? 'border-primary bg-primary/5' : 'border-border hover:bg-muted/40'}`}>
-                    <input type="radio" name="new-agent-place" disabled={option.unavailable} value={option.id} checked={newWhere === option.id} onChange={() => setNewWhere(option.id)} className="mt-1" />
-                    <span className="min-w-0 flex-1">
-                      <span className="flex items-center gap-1.5 font-medium">
-                        {option.kind === 'mac' && <Laptop aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
-                        {(option.kind === 'online' || option.kind === 'online_new') && <Cloud aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-sky-500" />}
-                        {option.kind === 'ssh' && <Server aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
-                        <span className="truncate">{option.name}</span>
-                      </span>
-                      <span className="block text-xs text-muted-foreground">{option.line}</span>
-                      {newWhere === option.id && machineFolderPicker(option.pick)}
-                    </span>
-                  </label>
-                ))}
-                {macProject && sshChoices.length === 0 && <button type="button" onClick={() => { setAddMode(null); setAddingMachine(true) }} className="flex w-full items-start gap-2.5 rounded-lg border border-dashed border-border px-3 py-2 text-left text-sm hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                  <Plus aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                  <span className="min-w-0"><span className="block font-medium">Add a machine…</span><span className="block text-xs text-muted-foreground">Your own Linux machine, over SSH</span></span>
-                </button>}
-              </fieldset>
-              <div className="flex justify-end gap-2">
-                <button type="button" data-testid={TID.ADD_AGENT_CANCEL} disabled={opening || makingOnline} onClick={() => setAddMode(null)} className="rounded-md px-3 py-2 text-sm hover:bg-muted">Cancel</button>
-                <button type="submit" data-testid={TID.ADD_AGENT_CREATE} disabled={opening || makingOnline || needsMachineFolder} className="inline-flex items-center gap-2 rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground disabled:opacity-50">{(opening || makingOnline) && <Loader2 className="h-4 w-4 animate-spin" />}{newWhere === 'online:new' ? 'Create online & start' : 'New chat'}</button>
-              </div>
-            </form> : addMode === 'new' ? <form className="space-y-3" onSubmit={event => { event.preventDefault(); if (event.target === event.currentTarget) void submitNewAgent(newTabName || '') }}>
+            {addMode === 'new' ? <form className="space-y-3" onSubmit={event => { event.preventDefault(); if (event.target === event.currentTarget) void submitNewAgent(newTabName || '') }}>
               <label className="block text-sm">Agent name
                 <input autoFocus name="agent-name" value={newTabName || ''} onChange={event => setNewTabName(event.target.value)} maxLength={120} disabled={opening} placeholder="e.g. Research" aria-label="Agent name" data-testid={TID.ADD_AGENT_NAME_INPUT} className="mt-1.5 h-10 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" />
               </label>

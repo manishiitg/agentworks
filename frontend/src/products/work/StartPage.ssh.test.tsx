@@ -98,7 +98,7 @@ describe('StartPage SSH machine flow', () => {
       expect(finishBtn).not.toBeNull()
 
       await act(async () => { finishBtn.click() })
-      expect(host.querySelector(`[data-testid="${TID.NEW_PROJECT_LOCATION}"]`)?.textContent).toContain('gpu-box')
+      expect(host.querySelector(`[data-testid="${TID.AGENT_PLACE}"][aria-checked="true"]`)?.textContent).toContain('gpu-box')
       expect(host.querySelector('[data-testid="mock-model-chip"]')?.getAttribute('data-connection')).toBe('aabbccdd11223344aabbccdd11223344')
     } finally {
       await act(async () => root.unmount())

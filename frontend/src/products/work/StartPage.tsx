@@ -9,6 +9,7 @@ import { TID } from '../../testids'
 import { desktopLabels } from '../../utils/desktopPlatform'
 import { FolderSetupSheet, FolderSetupSummary, useFolderSetupScan, useProjectSetupImport, type FolderSetupResult } from './FolderSetup'
 import { ConnectSSHModal } from './ConnectSSHModal'
+import { PlaceCards, type PlaceCard } from './PlaceCards'
 import { desktopRequest, setSSHConnectionKey } from '../../services/desktopConnections'
 import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 
@@ -146,6 +147,17 @@ export function StartPage({ mode, place, projectId, projectFolder, canChooseFold
   const sub = 'block text-xs text-muted-foreground'
   const machine = desktopLabels()
   const displayPlace = place === 'This Mac' ? machine.ThisComputer : place
+  // Where it runs (#6841): this computer, then the place chosen, then the rest, at most four; More places has them all.
+  const choosesPlace = mode === 'new' && (servers.length > 0 || canChooseFolder)
+  // A machine connected a moment ago may not be in the list yet.
+  const placeServers = liveServer && !servers.some(entry => entry.id === liveServer.id) ? [liveServer, ...servers] : servers
+  const awayLine = `Keeps going with ${machine.yourComputer} closed`
+  const placeCards: PlaceCard[] = [
+    { id: 'mac', kind: 'mac', name: displayPlace, line: place === 'This Mac' ? `While ${machine.yourComputer} is on` : 'Runs on the server' },
+    ...[...placeServers].sort((a, b) => Number(b.id === server?.id) - Number(a.id === server?.id) || Number(b.online) - Number(a.online)).slice(0, 3)
+      .sort((a, b) => placeServers.indexOf(a) - placeServers.indexOf(b))
+      .map(entry => ({ id: entry.id, kind: entry.kind === 'ssh' ? 'ssh' as const : 'online' as const, name: entry.name, line: entry.online ? awayLine : 'Can’t be reached right now', unavailable: !entry.online })),
+  ]
   const imports = (liveServer && !isSSH) ? [] : [
     scan && scan.items.length > 0 && { key: 'setup', icon: Sparkles, label: 'Bring in this folder’s setup', line: `Found in ${setupFolder}: ${scan.summary}`, run: () => setSheet(true) },
     project.hasOwn ? { key: 'setup', icon: Sparkles, label: 'Bring in this folder’s setup', line: `Found in ${setupFolder}: ${project.own?.summary}`, run: project.open }
@@ -165,6 +177,10 @@ export function StartPage({ mode, place, projectId, projectFolder, canChooseFold
     {setupResults && setupResults.length > 0 && !summaryClosed && <FolderSetupSummary folder={setupFolder || 'the folder'} results={setupResults} onClose={() => setSummaryClosed(true)} />}
     {/* Like Claude desktop: the box sits in the middle under one line, with the folder choice right under it (owner, 7 Dec). */}
     <h1 className="text-center text-xl font-medium text-foreground">What should we work on?</h1>
+    {choosesPlace && placeServers.length > 0 && <div className="w-full max-w-3xl">
+      <p className="mb-1.5 text-xs text-muted-foreground">Runs on</p>
+      <PlaceCards places={placeCards} value={liveServer?.id ?? 'mac'} onPick={id => pickPlace(placeServers.find(entry => entry.id === id))} />
+    </div>}
     <div className="w-full max-w-3xl">
       <form data-chat-composer-card="" onSubmit={event => { event.preventDefault(); send() }} className="flex items-end gap-2 rounded-2xl border border-border bg-background py-2 pl-4 pr-2 shadow-sm">
         <textarea ref={input} name="new-project-input" value={text} onChange={event => setText(event.target.value)} rows={1} disabled={submitting}
@@ -175,8 +191,8 @@ export function StartPage({ mode, place, projectId, projectFolder, canChooseFold
           className="h-8 w-8 shrink-0 rounded-full">{submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}</ChatComposerSendButton>
       </form>
       <div ref={under} className="relative mt-1.5 flex flex-wrap items-center gap-1">
-        {mode === 'new' && (servers.length > 0 || canChooseFolder)
-          ? <button type="button" aria-expanded={menu === 'place'} onClick={() => setMenu(menu === 'place' ? false : 'place')} className={`${pill} hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`} data-testid={TID.NEW_PROJECT_LOCATION}>{liveServer ? (isSSH ? <Server className="h-3.5 w-3.5" /> : <Cloud className="h-3.5 w-3.5" />) : <Laptop className="h-3.5 w-3.5" />}{liveServer ? liveServer.name : displayPlace}<ChevronDown className="h-3 w-3" /></button>
+        {choosesPlace
+          ? <button type="button" aria-expanded={menu === 'place'} onClick={() => setMenu(menu === 'place' ? false : 'place')} className={`${pill} hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`} data-testid={TID.NEW_PROJECT_LOCATION}>{servers.length > 0 ? 'More places' : 'Add a machine'}<ChevronDown className="h-3 w-3" /></button>
           : <span data-testid={TID.NEW_PROJECT_LOCATION} className={pill} title={place === 'This Mac' ? `Runs on ${machine.thisComputer} while it is on and awake` : `Runs on ${place}`}>{place === 'This Mac' ? <Laptop className="h-3.5 w-3.5" /> : <Server className="h-3.5 w-3.5" />}{displayPlace}</span>}
         {mode === 'project' ? projectFolder && <span data-testid={TID.NEW_PROJECT_FOLDER} className={pill} title="This project's folder"><Folder className="h-3.5 w-3.5" />{projectFolder}</span>
           : supportsFolderAndImport && <FolderChoice value={choice} connection={isSSH ? liveServer?.id : undefined} machineName={isSSH ? liveServer?.name : undefined} onChange={next => { setChoice(next); input.current?.focus() }} />}

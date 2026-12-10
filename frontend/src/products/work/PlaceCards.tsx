@@ -1,0 +1,25 @@
+import { Cloud, Laptop, Loader2, Server } from 'lucide-react'
+import { TID } from '../../testids'
+
+/** A place a chat can run, as its card shows it. */
+export type PlaceCard = { id: string; kind: 'mac' | 'online' | 'ssh'; name: string; line: string; unavailable?: boolean }
+
+const ICONS = { mac: Laptop, online: Cloud, ssh: Server }
+
+/** "Runs on": one card for each place, shown by a new agent's empty chat and by New project (#6841). */
+export function PlaceCards({ places, value, busy, onPick }: { places: PlaceCard[]; value?: string; busy?: string; onPick: (id: string) => void }) {
+  return <div role="radiogroup" aria-label="Runs on" className="grid grid-cols-1 gap-2 sm:grid-cols-[repeat(auto-fit,minmax(10rem,1fr))]">
+    {places.map(place => {
+      const Icon = ICONS[place.kind]
+      const on = (busy ?? value) === place.id
+      return <button key={place.id} type="button" role="radio" aria-checked={on} data-testid={TID.AGENT_PLACE} data-id={place.id} disabled={place.unavailable || Boolean(busy)} onClick={() => onPick(place.id)}
+        className={`flex min-w-0 flex-col justify-start rounded-xl border px-3 py-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${on ? 'border-primary ring-1 ring-primary' : 'border-border hover:bg-muted'} ${place.unavailable ? 'opacity-60' : ''}`}>
+        <span className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-foreground">
+          {busy === place.id ? <Loader2 aria-hidden="true" className="h-3.5 w-3.5 shrink-0 animate-spin" /> : <Icon aria-hidden="true" className={`h-3.5 w-3.5 shrink-0 ${place.kind === 'online' ? 'text-sky-500' : 'text-muted-foreground'}`} />}
+          <span className="truncate">{place.name}</span>
+        </span>
+        <span className="mt-0.5 text-xs text-muted-foreground">{busy === place.id ? 'Starting…' : place.line}</span>
+      </button>
+    })}
+  </div>
+}
