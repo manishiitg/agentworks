@@ -465,6 +465,9 @@ func discoveryCandidateKind(provider string) string {
 func discoveryModelOptions(provider string) []string {
 	switch provider {
 	case "codex-cli":
+		if ids := cliDiscoveryModelIDs("codex-cli", "codex-cli"); len(ids) > 0 {
+			return ids
+		}
 		return []string{"codex-cli", "high", "medium", "low"}
 	case "cursor-cli":
 		if ids := cliDiscoveryModelIDs("cursor-cli", ""); len(ids) > 0 {

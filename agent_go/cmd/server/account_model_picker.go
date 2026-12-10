@@ -251,6 +251,12 @@ func cachedAccountModelsForProvider(provider string) []dynamicModelEntry {
 }
 
 var accountModelListers = map[string]accountModelLister{
+	"codex-cli": {
+		name:     "Codex",
+		cacheTag: "app-server-model-list",
+		list:     listCodexAccountModels,
+		choices:  codexModelChoices,
+	},
 	"cursor-cli": {name: "Cursor", command: func(ctx context.Context) (providerSetupCommand, error) { return cursorAccountCommand(ctx, "models") },
 		parse: func(out string) []dynamicModelEntry { models, _ := parseCursorModelList(out); return models }, fallback: cursorFallbackModels, choices: cursorModelChoices},
 	"agy-cli": {name: "Antigravity", command: func(context.Context) (providerSetupCommand, error) {
