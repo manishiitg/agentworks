@@ -5,6 +5,7 @@ const VOICE_LANG_KEY = 'agentworks-voice-language'
 const VOICE_MODE_KEY = 'agentworks-voice-transcript-mode'
 const VOICE_TIP_DISMISSED_KEY = 'agentworks-voice-shortcut-tip-dismissed'
 const VOICE_HOLD_SPACE_KEY = 'agentworks-voice-hold-space-empty'
+const VOICE_AUTO_SEND_PHONE_KEY = 'agentworks-voice-auto-send-phone'
 const initial = () => { try { return localStorage.getItem(KEY) === 'true' } catch { return false } }
 
 export type VoiceTranscriptMode = 'clean' | 'verbatim'
@@ -38,6 +39,8 @@ export const useChatDisplayStore = create<{
   dismissVoiceShortcutTip: () => void
   voiceHoldSpaceEmpty: boolean
   setVoiceHoldSpaceEmpty: (enabled: boolean) => void
+  voiceAutoSendPhone: boolean
+  setVoiceAutoSendPhone: (enabled: boolean) => void
   showTools: boolean
   setShowTools: (show: boolean) => void
   showThinking: boolean
@@ -72,6 +75,11 @@ export const useChatDisplayStore = create<{
   setVoiceHoldSpaceEmpty: voiceHoldSpaceEmpty => {
     try { localStorage.setItem(VOICE_HOLD_SPACE_KEY, String(voiceHoldSpaceEmpty)) } catch { /* Device preference only. */ }
     set({ voiceHoldSpaceEmpty })
+  },
+  voiceAutoSendPhone: (() => { try { return localStorage.getItem(VOICE_AUTO_SEND_PHONE_KEY) !== 'false' } catch { return true } })(),
+  setVoiceAutoSendPhone: voiceAutoSendPhone => {
+    try { localStorage.setItem(VOICE_AUTO_SEND_PHONE_KEY, String(voiceAutoSendPhone)) } catch { /* Device preference only. */ }
+    set({ voiceAutoSendPhone })
   },
   showTools: (() => { try { return localStorage.getItem('agentworks-show-tools') === 'true' } catch { return false } })(),
   setShowTools: showTools => {

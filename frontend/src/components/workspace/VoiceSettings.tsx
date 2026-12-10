@@ -100,6 +100,8 @@ export default function VoiceSettings() {
   const setVoiceTranscriptMode = useChatDisplayStore(state => state.setVoiceTranscriptMode)
   const voiceHoldSpaceEmpty = useChatDisplayStore(state => state.voiceHoldSpaceEmpty)
   const setVoiceHoldSpaceEmpty = useChatDisplayStore(state => state.setVoiceHoldSpaceEmpty)
+  const voiceAutoSendPhone = useChatDisplayStore(state => state.voiceAutoSendPhone)
+  const setVoiceAutoSendPhone = useChatDisplayStore(state => state.setVoiceAutoSendPhone)
 
   const refreshStatus = useCallback(async (): Promise<VoiceEngineStatus | undefined> => {
     try {
@@ -561,6 +563,53 @@ export default function VoiceSettings() {
             />
           </button>
         </div>
+      </section>
+
+      {/* Card 5: Phone & touch dictation */}
+      <section aria-label="Phone dictation" className="space-y-4 rounded-xl border border-border bg-card p-4">
+        <div className="flex items-start justify-between gap-4">
+          <div className="min-w-0">
+            <h3 className="text-sm font-semibold text-foreground">Send automatically on phone</h3>
+            <p className="mt-1 text-xs text-muted-foreground">
+              When on, releasing the mic or tapping Send submits right away on phones. Turn off to review and edit in the message box first.
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={available && voiceAutoSendPhone}
+            aria-label="Send automatically on phone"
+            disabled={!available}
+            onClick={() => setVoiceAutoSendPhone(!voiceAutoSendPhone)}
+            className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border border-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-45 ${
+              available && voiceAutoSendPhone ? 'bg-primary' : 'bg-muted'
+            }`}
+          >
+            <span
+              aria-hidden="true"
+              className={`pointer-events-none block h-4 w-4 rounded-full bg-background shadow-sm transition-transform ${
+                available && voiceAutoSendPhone ? 'translate-x-4' : 'translate-x-0.5'
+              }`}
+            />
+          </button>
+        </div>
+
+        <div className="border-t border-border" />
+
+        <dl className="space-y-2 text-xs">
+          <div className="flex items-center justify-between gap-3">
+            <dt className="text-muted-foreground">Hold mic (&gt;0.25 s)</dt>
+            <dd className="text-right text-foreground">
+              Push-to-talk · release to {voiceAutoSendPhone ? 'send' : 'insert'} · slide left to cancel
+            </dd>
+          </div>
+          <div className="flex items-center justify-between gap-3">
+            <dt className="text-muted-foreground">Tap mic</dt>
+            <dd className="text-right text-foreground">
+              Hands-free · Cancel &amp; {voiceAutoSendPhone ? 'Send' : 'Done'} buttons
+            </dd>
+          </div>
+        </dl>
       </section>
     </div>
   )

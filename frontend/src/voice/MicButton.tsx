@@ -1,7 +1,7 @@
 import { LoadingIndicator } from '../components/ui/LoadingIndicator'
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Mic, Square, Download } from 'lucide-react'
+import { ArrowUp, Check, Download, Lock, Mic, Square, X } from 'lucide-react'
 import { useVoiceDictation } from '../../shared/voice/useVoiceDictation'
 import { getApiBaseUrl, getAuthToken } from '../services/api'
 import type { VoiceEngineStatus } from '../services/api-types'
@@ -50,10 +50,19 @@ interface MicButtonProps {
 }
 
 type SetupPhase = 'unknown' | 'needed' | 'offer' | 'downloading' | 'ready' | 'failed'
-type DictationTrigger = 'click' | 'hold-alt' | 'hold-space' | 'tap'
+type DictationTrigger = 'click' | 'hold-alt' | 'hold-space' | 'hold-touch' | 'tap'
 
 const ALT_HOLD_MS = 300
 const SPACE_HOLD_MS = 280
+const TOUCH_HOLD_MS = 250
+const TOUCH_SLIDE_CANCEL_PX = 72
+const TOUCH_SLIDE_LOCK_PX = 56
+
+function formatElapsed(seconds: number): string {
+  const mins = Math.floor(seconds / 60)
+  const secs = seconds % 60
+  return `${mins}:${secs < 10 ? '0' : ''}${secs}`
+}
 
 function isCompactTouchDevice(): boolean {
   return typeof window !== 'undefined'
@@ -101,6 +110,7 @@ export const MicButton = forwardRef(function MicButton({
   const shortcutTipDismissed = useChatDisplayStore(state => state.voiceShortcutTipDismissed)
   const dismissShortcutTip = useChatDisplayStore(state => state.dismissVoiceShortcutTip)
   const holdSpaceEmpty = useChatDisplayStore(state => state.voiceHoldSpaceEmpty)
+  const autoSendPhone = useChatDisplayStore(state => state.voiceAutoSendPhone)
   // The capabilities snapshot is fetched once at app start. If the engine was still loading then,
   // it says "loading" for the rest of the session, and every remount (each workflow or Crew switch)
   // put the loading bar back up until the first poll. An in-flight snapshot is only a hint: start
@@ -112,9 +122,20 @@ export const MicButton = forwardRef(function MicButton({
   const [engine, setEngine] = useState<VoiceEngineStatus | undefined>(initialStatus)
   const [setupError, setSetupError] = useState<string | null>(null)
   const [triggerMode, setTriggerMode] = useState<DictationTrigger>('click')
+  const [touchSlideCancel, setTouchSlideCancel] = useState(false)
+  const [elapsedSec, setElapsedSec] = useState(0)
   const finishWhenListeningRef = useRef(false)
   const altHoldActiveRef = useRef(false)
   const spaceHoldActiveRef = useRef(false)
+  const touchPressRef = useRef<{
+    pointerId: number
+    startX: number
+    startY: number
+    timer: number | null
+    holding: boolean
+    cancelledBySlide: boolean
+  } | null>(null)
+  const suppressClickUntilRef = useRef(0)
 
   // /api/voice/stream on this agent server. Auth rides in the query because
   // a browser cannot set a custom header on a WebSocket upgrade; profile_id
@@ -202,18 +223,49 @@ export const MicButton = forwardRef(function MicButton({
     }
   }, [profileId, authHeaders])
 
+  const clearTouchPress = useCallback(() => {
+    const active = touchPressRef.current
+    if (active?.timer !== null && active?.timer !== undefined) {
+      window.clearTimeout(active.timer)
+    }
+    touchPressRef.current = null
+    setTouchSlideCancel(false)
+  }, [])
+
   const finish = useCallback(async () => {
     finishWhenListeningRef.current = false
+    clearTouchPress()
     const text = (await stop()).trim()
     if (text) onText(text, autoSubmitOnStop?.() ?? false)
-  }, [stop, onText, autoSubmitOnStop])
+  }, [stop, onText, autoSubmitOnStop, clearTouchPress])
 
   const cancelDictation = useCallback(() => {
     finishWhenListeningRef.current = false
     altHoldActiveRef.current = false
     spaceHoldActiveRef.current = false
+    clearTouchPress()
     cancel()
-  }, [cancel])
+  }, [cancel, clearTouchPress])
+
+  const lockHandsFree = useCallback(() => {
+    clearTouchPress()
+    setTriggerMode('click')
+  }, [clearTouchPress])
+
+  useEffect(() => clearTouchPress, [clearTouchPress])
+
+  useEffect(() => {
+    if (micState === 'idle') {
+      setElapsedSec(0)
+      return
+    }
+    if (micState !== 'recording') return
+    setElapsedSec(0)
+    const id = window.setInterval(() => {
+      setElapsedSec(prev => prev + 1)
+    }, 1000)
+    return () => window.clearInterval(id)
+  }, [micState])
 
   // If the user released a hold-to-talk key while the mic/socket was still
   // opening, finish cleanly as soon as capture transitions to listening.
@@ -442,7 +494,91 @@ export const MicButton = forwardRef(function MicButton({
     }
   }, [shortcutEnabled, disabled, holdSpaceEmpty, canHoldSpace])
 
-  const stopOrStart = () => toggle('click')
+  const stopOrStart = () => {
+    if (Date.now() < suppressClickUntilRef.current) {
+      suppressClickUntilRef.current = 0
+      return
+    }
+    toggle('click')
+  }
+
+  const handleTouchPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.pointerType !== 'touch' || disabled || busy) return
+    if (micStateRef.current !== 'idle') return
+    // Only engage hold-to-talk when the voice model is ready or already on disk;
+    // a first-time install still uses a normal tap to show the download offer.
+    if (setup !== 'ready' && !engine?.installed) return
+    clearTouchPress()
+    suppressClickUntilRef.current = 0
+    try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* synthetic/unsupported pointer capture */ }
+    const press = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      timer: null as number | null,
+      holding: false,
+      cancelledBySlide: false,
+    }
+    press.timer = window.setTimeout(() => {
+      if (touchPressRef.current !== press || micStateRef.current !== 'idle') return
+      press.timer = null
+      press.holding = true
+      suppressClickUntilRef.current = Date.now() + 600
+      setTouchSlideCancel(false)
+      void beginRef.current('hold-touch')
+    }, TOUCH_HOLD_MS)
+    touchPressRef.current = press
+  }
+
+  const handleTouchPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const press = touchPressRef.current
+    if (!press || press.pointerId !== e.pointerId) return
+    const dx = e.clientX - press.startX
+    const dy = e.clientY - press.startY
+    if (!press.holding) {
+      if (Math.hypot(dx, dy) > 16) clearTouchPress()
+      return
+    }
+    if (dy <= -TOUCH_SLIDE_LOCK_PX && dx > -TOUCH_SLIDE_CANCEL_PX) {
+      suppressClickUntilRef.current = Date.now() + 400
+      lockHandsFree()
+      return
+    }
+    const shouldCancel = dx <= -TOUCH_SLIDE_CANCEL_PX
+    if (press.cancelledBySlide !== shouldCancel) {
+      press.cancelledBySlide = shouldCancel
+      setTouchSlideCancel(shouldCancel)
+    }
+  }
+
+  const handleTouchPointerEnd = (e: React.PointerEvent<HTMLButtonElement>, cancelled = false) => {
+    const press = touchPressRef.current
+    if (!press || press.pointerId !== e.pointerId) return
+    if (press.timer !== null) {
+      window.clearTimeout(press.timer)
+      press.timer = null
+    }
+    try {
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId)
+      }
+    } catch { /* ignore */ }
+    const wasHolding = press.holding
+    const slideCancelled = press.cancelledBySlide
+    touchPressRef.current = null
+    setTouchSlideCancel(false)
+    if (!wasHolding) return
+    suppressClickUntilRef.current = Date.now() + 400
+    if (cancelled || slideCancelled) {
+      cancelDictation()
+      return
+    }
+    if (micStateRef.current === 'recording') {
+      void finishRef.current()
+    } else {
+      finishWhenListeningRef.current = true
+    }
+  }
 
   const preparing = micState === 'preparing'
   const recording = micState === 'recording'
@@ -465,6 +601,8 @@ export const MicButton = forwardRef(function MicButton({
             : 'Speak your message (hold or tap ⌥, or ⌘⇧M)'
 
   const touchDevice = isCompactTouchDevice()
+  const willAutoSendTouch = autoSubmitOnStop ? autoSubmitOnStop() : autoSendPhone
+  const touchHolding = touchDevice && triggerMode === 'hold-touch'
   const showFirstClickTip = !touchDevice && recording && triggerMode === 'click' && !shortcutTipDismissed
   const liveModeHint = touchDevice
     ? ''
@@ -484,7 +622,83 @@ export const MicButton = forwardRef(function MicButton({
       </span>
     )
   } else if (recording || micState === 'transcribing') {
-    banner = (
+    banner = touchDevice ? (
+      <span
+        className={`flex flex-col gap-2 rounded-2xl border bg-card px-3 py-2.5 text-xs text-foreground shadow-sm ${
+          touchHolding && touchSlideCancel ? 'border-destructive/60' : 'border-border'
+        }`}
+        role="status"
+      >
+        <span className="flex items-start gap-2">
+          <span className="mt-1.5 h-2 w-2 shrink-0 animate-pulse rounded-full bg-red-500" aria-hidden="true" />
+          <span className="sr-only">{recording ? 'Listening' : 'Finishing'}</span>
+          <span
+            className={`min-w-0 flex-1 whitespace-pre-wrap break-words text-[13px] leading-5 ${transcriptPreview ? '' : 'italic text-muted-foreground'}`}
+            title={transcript || undefined}
+          >
+            {transcriptPreview || 'Listening…'}
+          </span>
+        </span>
+        {touchHolding ? (
+          <span className="flex items-center justify-between gap-2 border-t border-border pt-2">
+            <span className={`text-[11px] ${touchSlideCancel ? 'font-semibold text-destructive' : 'text-muted-foreground'}`}>
+              {touchSlideCancel ? 'Release to cancel' : '← Slide left to cancel'}
+            </span>
+            <span className="inline-flex items-center gap-2">
+              <span className="text-[11px] tabular-nums text-muted-foreground">{formatElapsed(elapsedSec)}</span>
+              <button
+                type="button"
+                data-testid="voice-lock-button"
+                onClick={lockHandsFree}
+                className="inline-flex h-7 items-center gap-1 rounded-full border border-border bg-muted px-2.5 text-[11px] font-medium text-foreground hover:bg-accent"
+              >
+                <Lock className="h-3 w-3" aria-hidden="true" />
+                Lock
+              </button>
+            </span>
+          </span>
+        ) : (
+          <span className="flex items-center justify-between gap-2 border-t border-border pt-2">
+            <span className="inline-flex items-center gap-2">
+              <span className="h-1.5 w-10 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+                <span
+                  className="block h-full rounded-full bg-red-500 transition-[width] duration-75"
+                  style={{ width: `${Math.min(100, Math.max(12, Math.round(level * 140)))}%` }}
+                />
+              </span>
+              <span className="text-[11px] tabular-nums text-muted-foreground">
+                {micState === 'transcribing' ? 'Finishing…' : formatElapsed(elapsedSec)}
+              </span>
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <button
+                type="button"
+                data-testid="voice-cancel-button"
+                aria-label="Cancel recording"
+                onClick={cancelDictation}
+                className="inline-flex h-8 items-center gap-1 rounded-full border border-destructive/30 bg-destructive/10 px-3 text-xs font-semibold text-destructive hover:bg-destructive/15"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+                Cancel
+              </button>
+              <button
+                type="button"
+                data-testid="voice-finish-button"
+                aria-label={willAutoSendTouch ? 'Send voice message' : 'Finish dictation'}
+                disabled={micState === 'transcribing'}
+                onClick={() => { void finish() }}
+                className="inline-flex h-8 items-center gap-1 rounded-full bg-primary px-3 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
+              >
+                {willAutoSendTouch
+                  ? <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
+                  : <Check className="h-3.5 w-3.5" aria-hidden="true" />}
+                {willAutoSendTouch ? 'Send' : 'Done'}
+              </button>
+            </span>
+          </span>
+        )}
+      </span>
+    ) : (
       <span className="flex flex-col gap-1.5 rounded-xl border border-border bg-card px-3 py-2 text-xs text-foreground shadow-sm" role="status">
         <span className="flex items-start gap-2">
           <span className="mt-1.5 h-2 w-2 shrink-0 animate-pulse rounded-full bg-red-500" aria-hidden="true" />
@@ -565,7 +779,12 @@ export const MicButton = forwardRef(function MicButton({
       <button
         type="button"
         onClick={stopOrStart}
-        disabled={disabled || busy}
+        onPointerDown={handleTouchPointerDown}
+        onPointerMove={handleTouchPointerMove}
+        onPointerUp={e => handleTouchPointerEnd(e, false)}
+        onPointerCancel={e => handleTouchPointerEnd(e, true)}
+        onContextMenu={e => { if (touchDevice) e.preventDefault() }}
+        disabled={disabled || (busy && triggerMode !== 'hold-touch')}
         title={label}
         aria-label={label}
         data-testid="chat-input-mic-button"
@@ -573,7 +792,11 @@ export const MicButton = forwardRef(function MicButton({
         data-theme-control="button"
         data-voice-state={micState}
         data-voice-setup={setup}
-        className={`relative inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors ${
+        className={`relative inline-flex items-center justify-center transition-colors ${
+          touchDevice
+            ? 'h-9 w-9 touch-none select-none rounded-full'
+            : 'h-7 w-7 rounded-md max-md:h-9 max-md:w-9 max-md:touch-none max-md:select-none max-md:rounded-full'
+        } ${
           recording
             ? 'bg-red-100 text-red-700 ring-1 ring-red-300 dark:bg-red-500/15 dark:text-red-400 dark:ring-red-500/40'
             : 'border border-input bg-background text-muted-foreground shadow-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring'
