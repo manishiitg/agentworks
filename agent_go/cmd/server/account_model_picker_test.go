@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -196,5 +197,50 @@ func TestAgyPickerEnrichesLiveAndFallbackModels(t *testing.T) {
 	future, ok := byID["gemini-future-ultra-high"]
 	if !ok || future.Family != "Gemini Future Ultra" || future.Variant != "High" || future.Group != "Google" || !future.SupportsTools {
 		t.Fatalf("unknown future model dropped or malformed: %+v", future)
+	}
+}
+
+// #6808: the Allowed models editor (dynamic list, no account choice) once ran its own cursor-agent
+// with the server's bare environment and no pricing; it must read the shared account through the
+// same lister and cache as the account picker.
+func TestCursorAllowedModelsUsesSharedAccountLister(t *testing.T) {
+	newProviderAccountsEnv(t, "")
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "cursor-agent"), []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	orig := accountModelListers["cursor-cli"]
+	calls := 0
+	lister := orig
+	lister.cacheTag = "test-list"
+	lister.list = func(_ context.Context, target providerAccountTarget) ([]dynamicModelEntry, string, error) {
+		calls++
+		if target.ID != "global:cursor-cli" || !target.Server {
+			t.Errorf("listed %q server=%v, want the shared server account", target.ID, target.Server)
+		}
+		return []dynamicModelEntry{{ModelID: "new-cursor-model", ModelName: "New Cursor Model"}}, "", nil
+	}
+	accountModelListers["cursor-cli"] = lister
+	reset := func() {
+		accountModelCatalog.Lock()
+		accountModelCatalog.models = make(map[string][]dynamicModelEntry)
+		accountModelCatalog.fetched = make(map[string]time.Time)
+		accountModelCatalog.diskEntries = make(map[string]persistedAccountModelEntry)
+		accountModelCatalog.Unlock()
+	}
+	reset()
+	t.Cleanup(func() { accountModelListers["cursor-cli"] = orig; reset() })
+
+	resp := fetchCursorCLIModels()
+	if resp.Source != "cli_account" || len(resp.Models) != 1 || resp.Models[0].ModelID != "new-cursor-model" {
+		t.Fatalf("fetchCursorCLIModels = source %q models %+v, want the shared account's live list", resp.Source, resp.Models)
+	}
+	if got := cachedAccountModelsForProvider("cursor-cli"); len(got) != 1 || got[0].ModelID != "new-cursor-model" {
+		t.Fatalf("shared account cache = %+v, want the listed model stored for the picker", got)
+	}
+	fetchCursorCLIModels()
+	if calls != 1 {
+		t.Fatalf("lister ran %d times, want 1 (second call reads the shared cache)", calls)
 	}
 }

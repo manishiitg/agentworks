@@ -687,51 +687,30 @@ func invalidatePiProviderCaches() {
 	piCLIAuthProbeCache.Unlock()
 }
 
+// fetchCursorCLIModels is the Cursor list for model pickers without an account choice (Allowed models,
+// published-model tools). It reads the shared server account through the same lister as the account picker,
+// so login, keys, pricing and retired IDs match (#6808).
 func fetchCursorCLIModels() *dynamicModelsResponse {
 	resp := &dynamicModelsResponse{
 		Provider:           "cursor-cli",
 		ModelSelectionMode: "dynamic",
 		SupportsCustom:     true,
 		CustomModelHint:    "Enter a model ID (e.g., gpt-5.5-high)",
-		Source:             "cli_dynamic",
+		Source:             "cli_account",
 		CacheTTLSeconds:    300,
 		CachedAt:           time.Now().UTC().Format(time.RFC3339),
 	}
-
-	_, err := runtimeAvailableForProvider("cursor-cli")
-	if err != nil {
-		resp.Source = "fallback_metadata"
-		resp.Models = cursorFallbackModels()
-		return resp
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-
-	spec, err := cursorAccountCommand(ctx, "models")
-	if err != nil {
-		resp.Source = "fallback_metadata"
-		resp.Models = cursorFallbackModels()
-		return resp
-	}
-	listCmd := exec.CommandContext(ctx, spec.command, spec.args...)
-	listCmd.Env = append(minimalChildEnv(), passthroughChildEnv("CURSOR_API_KEY")...)
-	out, err := listCmd.Output()
-	if err != nil {
-		resp.Source = "fallback_metadata"
-		resp.Models = cursorFallbackModels()
-		return resp
-	}
-
-	models, groups := parseCursorModelList(string(out))
+	models, reason := globalAccountModels(ctx, "cursor-cli")
 	if len(models) == 0 {
+		models = accountModelListers["cursor-cli"].fallbackModels("cursor-cli")
 		resp.Source = "fallback_metadata"
-		resp.Models = cursorFallbackModels()
-		return resp
+		logOnChange("cli_models|fallback|cursor-cli|global|"+reason,
+			"[CLI_MODELS] event=fallback_to_catalog provider=cursor-cli account=global:cursor-cli reason=%s count=%d", reason, len(models))
 	}
-
 	resp.Models = models
-	resp.Groups = groups
+	resp.Groups = dynamicModelGroups(models)
 	return resp
 }
 

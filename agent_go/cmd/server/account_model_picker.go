@@ -450,6 +450,53 @@ func writeAccountModelDiskSnapshot(path string, snap map[string]persistedAccount
 
 var accountModelFetchGroup singleflight.Group
 
+// globalAccountModels lists the shared server account's models for callers without a picker request (the
+// Allowed models editor, published-model tools): the account's cached list first, else one run of the same
+// lister (login, keys, pricing, retired IDs) stored in the same cache the picker reads (#6808).
+func globalAccountModels(ctx context.Context, provider string) ([]dynamicModelEntry, string) {
+	lister, ok := accountModelListers[provider]
+	if !ok {
+		return nil, "no_lister"
+	}
+	if cached := cachedAccountModelsForProvider(provider); len(cached) > 0 {
+		return cached, ""
+	}
+	if _, err := runtimeAvailableForProvider(provider); err != nil {
+		return nil, "runtime_not_installed"
+	}
+	target, err := globalProviderAccountTarget(ctx, provider)
+	if err != nil {
+		return nil, "provider_disabled"
+	}
+	var spec providerSetupCommand
+	if lister.list == nil {
+		if spec, err = lister.command(ctx); err != nil {
+			return nil, "setup_incomplete"
+		}
+	}
+	id := target.ID
+	key := lister.cacheKey(id, target, spec)
+	val, _, _ := accountModelFetchGroup.Do(key, func() (any, error) {
+		listed, _, runErr := lister.fetch(ctx, provider, target, spec)
+		if runErr != nil {
+			return []dynamicModelEntry(nil), nil
+		}
+		return listed, nil
+	})
+	models, _ := val.([]dynamicModelEntry)
+	if len(models) == 0 {
+		return nil, "list_command_failed"
+	}
+	now := time.Now()
+	accountModelCatalog.Lock()
+	accountModelCatalog.models[key] = append([]dynamicModelEntry(nil), models...)
+	accountModelCatalog.fetched[key] = now
+	diskPath, diskSnap := snapshotAccountModelDiskLocked(key, provider, id, models, now)
+	accountModelCatalog.Unlock()
+	writeAccountModelDiskSnapshot(diskPath, diskSnap)
+	return append([]dynamicModelEntry(nil), models...), ""
+}
+
 // accountModelsFresh is how long an account's own list is reused without
 // refreshing; accountModelsStale is how long a cached list can still be served
 // immediately while refreshing in the background (#4576).
