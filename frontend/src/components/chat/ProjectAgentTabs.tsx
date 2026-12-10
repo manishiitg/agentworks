@@ -405,7 +405,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
       rename: key ? name => renameSideChat(tab, name) : undefined,
       moveUp: key && !elsewhere && before ? () => { void moveSideChat(key, before) } : undefined,
       moveDown: key && !elsewhere && after ? () => { void moveSideChat(key, after) } : undefined,
-      dropHere: key && !elsewhere ? from => { void moveSideChat(from, key) } : undefined,
+      dropHere: key && !elsewhere ? (from, placement = 'before') => { void moveSideChat(from, key, undefined, placement) } : undefined,
       forkParent: key && !elsewhere && ownedSideChat && onForkParent ? (parentKey, makeWorker) => onForkParent(key, parentKey, makeWorker) : undefined,
       setWorker: key && ownedSideChat && onSetWorker && listedFor(tab)?.forked_from && listedFor(tab)?.session_id ? on => onSetWorker(key, listedFor(tab)!.session_id, on) : undefined,
       setSidebarHidden: surface === 'work' && key && ownedSideChat && onSetSidebarHidden ? hidden => { void saveSidebarHidden(key, hidden) } : undefined,
@@ -543,7 +543,12 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
     void moveSideChat(attempt.key, key, attempt)
     setDropKey(null)
   }
-  const moveSideChat = async (fromKey: string, toKey: string, attempt: { key: string; tabId: string; attemptId: string; dropped: boolean } = { key: fromKey, tabId: sideChats.find(tab => sideChatKey(tab) === fromKey)?.tabId || '', attemptId: randomUUID(), dropped: true }) => {
+  const moveSideChat = async (
+    fromKey: string,
+    toKey: string,
+    attempt: { key: string; tabId: string; attemptId: string; dropped: boolean } = { key: fromKey, tabId: sideChats.find(tab => sideChatKey(tab) === fromKey)?.tabId || '', attemptId: randomUUID(), dropped: true },
+    placement?: 'before' | 'after',
+  ) => {
     const keys = ownedListed.map(chat => chat.conversation_key)
     const from = keys.indexOf(fromKey)
     const to = keys.indexOf(toKey)
@@ -551,7 +556,17 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
     const trace = (status: 'drop' | 'no_change' | 'saved' | 'failed') => { if (canonicalSessionId) recordTabReorderTelemetry(canonicalSessionId, attempt.attemptId, status, attempt.tabId, targetId) }
     trace('drop')
     if (from < 0 || to < 0 || from === to) { trace('no_change'); return }
-    keys.splice(to, 0, ...keys.splice(from, 1))
+    if (placement) {
+      const next = keys.filter(key => key !== fromKey)
+      const targetIndex = next.indexOf(toKey)
+      if (targetIndex < 0) { trace('no_change'); return }
+      const insertAt = placement === 'after' ? targetIndex + 1 : targetIndex
+      if (insertAt === from) { trace('no_change'); return }
+      next.splice(insertAt, 0, fromKey)
+      keys.splice(0, keys.length, ...next)
+    } else {
+      keys.splice(to, 0, ...keys.splice(from, 1))
+    }
     try {
       await onOrder(keys)
       trace('saved')

@@ -209,6 +209,8 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
   const [dragging, setDragging] = useState<string | null>(null)
   const [draggingGroup, setDraggingGroup] = useState<string | null>(null)
   const [dropOn, setDropOn] = useState('')
+  const [topDrop, setTopDrop] = useState<{ before: string | null } | null>(null)
+  const listRef = useRef<HTMLDivElement>(null)
   // Read the groups again when an agent is added or removed: a new agent may already be in a group.
   const groupScope = local ? projectId : undefined
   const roster = rawAgents.map(agent => agent.tabId).join(' ')
@@ -419,8 +421,14 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
     ...topAgents.map(agent => ({ id: rootId(agent), value: agent })),
   ], mixed ? order : [])
   const topIds = top.map(item => item.id)
-  const draggedRoot = [...roots, ...pairedTeammates].find(agent => topDragKey(agent) === dragging)
-  const draggedTop = draggingGroup !== null ? sidebarGroupId(draggingGroup) : draggedRoot ? rootId(draggedRoot) : null
+  const clearDrag = () => { setDragging(null); setDraggingGroup(null); setDropOn(''); setTopDrop(null) }
+  const draggedAgent = dragging ? (byKey.get(dragging) || pairedTeammates.find(agent => topDragKey(agent) === dragging)) : undefined
+  const draggedNestedParent = dragging ? nestedParent(dragging) : undefined
+  const draggedCanLeaveParent = !draggedNestedParent || Boolean(draggedAgent?.actions?.forkParent)
+  const canDragToTop = Boolean(draggingGroup) || Boolean(draggedAgent && draggedCanLeaveParent)
+  const draggedTopId = draggingGroup !== null ? sidebarGroupId(draggingGroup) : draggedAgent ? rootId(draggedAgent) : null
+  const draggedTopInList = draggedTopId && topIds.includes(draggedTopId) ? draggedTopId : null
+  const promotingToTop = Boolean(dragging && (draggedNestedParent || (draggedAgent && groupOf(draggedAgent))))
   const reorderTop = (id: string, before: string | null, visible = topIds) => {
     if (!saveOrder(moveSidebarRow(order, visible, id, before))) setFailed('Couldn’t save this sidebar order. Try again.')
     else setFailed('')
@@ -429,6 +437,89 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
     const index = topIds.indexOf(id)
     if (index < 0 || !topIds[index + direction]) return
     reorderTop(id, topIds[index + (direction === -1 ? -1 : 2)] ?? null)
+  }
+  // A slot immediately before or after an item already at top level is a no-op (#6915).
+  const isNoopTopSlot = (beforeId: string | null): boolean => {
+    if (!draggedTopInList) return false
+    if (beforeId === draggedTopInList) return true
+    const idx = topIds.indexOf(draggedTopInList)
+    if (idx < 0) return false
+    return (topIds[idx + 1] ?? null) === beforeId
+  }
+  const canDropAtTopSlot = (beforeId: string | null): boolean => {
+    if (!canDragToTop || isNoopTopSlot(beforeId)) return false
+    if (mixed) return true
+    if (draggingGroup !== null) return false
+    if (beforeId !== null) {
+      const idx = topIds.indexOf(beforeId)
+      if (idx < 0) return false
+      const target = top[idx]?.value
+      const prev = idx > 0 ? top[idx - 1]?.value : undefined
+      return Boolean(
+        (typeof target !== 'string' && target?.actions?.dropHere) ||
+        (typeof prev !== 'string' && prev?.actions?.dropHere),
+      )
+    }
+    const last = top[top.length - 1]?.value
+    return Boolean(typeof last !== 'string' && last?.actions?.dropHere)
+  }
+  const placeNonMixedAtTop = (fromKey: string, beforeId: string | null) => {
+    if (beforeId !== null) {
+      const idx = topIds.indexOf(beforeId)
+      if (idx < 0) return
+      const target = top[idx]?.value
+      if (typeof target !== 'string' && target?.actions?.dropHere) {
+        if (target.key !== fromKey) target.actions.dropHere(fromKey)
+        return
+      }
+      const prev = idx > 0 ? top[idx - 1]?.value : undefined
+      if (typeof prev !== 'string' && prev?.actions?.dropHere && prev.key !== fromKey) {
+        prev.actions.dropHere(fromKey, 'after')
+      }
+      return
+    }
+    const last = top[top.length - 1]?.value
+    if (typeof last !== 'string' && last?.actions?.dropHere && last.key !== fromKey) {
+      last.actions.dropHere(fromKey, 'after')
+    }
+  }
+  // One-step top-level placement: reorders top items, ungroups grouped chats, and promotes sub-chats directly into the chosen slot (#6915).
+  const dropAtTop = (beforeId: string | null) => {
+    const activeGroup = draggingGroup
+    const activeKey = dragging
+    const source = draggedAgent
+    const sourceId = draggedTopId
+    const allowed = canDropAtTopSlot(beforeId)
+    clearDrag()
+    if (!allowed) return
+    if (activeGroup !== null && sourceId) {
+      reorderTop(sourceId, beforeId)
+      return
+    }
+    if (!activeKey || !source || !sourceId) return
+    const run = async () => {
+      const parent = nestedParent(activeKey)
+      if (parent && !(await moveOut(source, parent))) return
+      const currentGroup = groupOf(source)
+      const leavingLastGroupMember = Boolean(
+        currentGroup &&
+        names.length === 1 &&
+        ungroupedPairTeammates.length === 0 &&
+        roots.filter(agent => groupOf(agent) === currentGroup).length + pairedTeammates.filter(agent => groupOf(agent) === currentGroup).length <= 1,
+      )
+      if (currentGroup && source.key) {
+        const error = await edit({ op: 'move', key: source.key, group: '' })
+        if (error) return
+      }
+      if (mixed) {
+        const visible = topIds.includes(sourceId) ? topIds : [...topIds, sourceId]
+        reorderTop(sourceId, beforeId, visible)
+        if (leavingLastGroupMember) placeNonMixedAtTop(activeKey, beforeId)
+        return
+      }
+      placeNonMixedAtTop(activeKey, beforeId)
+    }
+    void run()
   }
 
   const status = (agent: CrewAgentRow) => teamRowFor(agent)?.status_label || ''
@@ -450,8 +541,8 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
       {current && <button type="button" role="menuitem" className={menuItem} onClick={() => { void edit({ op: 'move', key: agent.key, group: '' }); done() }}>Take out of {current}</button>}
     </div>
   }
-  // Dropping a fork onto a row outside its agent's list moves it out too; among its siblings it only reorders.
-  const dropTarget = (agent: CrewAgentRow): CrewAgentRow => {
+  // Provide Move up/down for mixed top-level rows, and clean in-group / sibling reorder for non-top rows (#6915).
+  const dropTarget = (agent: CrewAgentRow, inGroupName?: string): CrewAgentRow => {
     const id = rootId(agent)
     const position = mixed && topDragKey(agent) ? topIds.indexOf(id) : -1
     const moves = position < 0 ? {} : {
@@ -460,13 +551,29 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
     }
     const reorder = agent.actions?.dropHere
     if (!reorder && position < 0) return agent
-    return { ...agent, actions: { ...agent.actions, ...moves, dropHere: from => {
-      const source = topAgents.find(row => topDragKey(row) === from)
-      if (source && position >= 0) { reorderTop(rootId(source), id); return }
+    return { ...agent, actions: { ...agent.actions, ...moves, dropHere: (from, placement) => {
       if (!reorder) return
+      const callReorder = () => {
+        if (placement === 'after') reorder(from, 'after')
+        else reorder(from)
+      }
+      const source = byKey.get(from) || pairedTeammates.find(candidate => topDragKey(candidate) === from)
       const parent = nestedParent(from)
-      if (!parent || parent.key === agent.key || nestedParent(agent.key)?.key === parent.key) { reorder(from); return }
-      void dropOut(from, () => reorder(from))
+      const sameSiblingParent = Boolean(parent && nestedParent(agent.key)?.key === parent.key)
+      if (inGroupName) {
+        const moveIntoGroupAndPlace = async () => {
+          if (parent && source && !(await moveOut(source, parent))) return
+          if (source?.key && groupOf(source) !== inGroupName) {
+            const error = await edit({ op: 'move', key: source.key, group: inGroupName })
+            if (error) return
+          }
+          callReorder()
+        }
+        void moveIntoGroupAndPlace()
+        return
+      }
+      if (!parent || parent.key === agent.key || sameSiblingParent) { callReorder(); return }
+      void dropOut(from, callReorder)
     } } }
   }
   const watchesFor = (agent: CrewAgentRow): SessionActiveWatches | undefined => {
@@ -478,13 +585,65 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
     if (chatId && activeWatches.byChatId.has(chatId)) return activeWatches.byChatId.get(chatId)
     return undefined
   }
-  const row = (agent: CrewAgentRow, isRoot: boolean, nested = false, containsActive = false, trailing?: ReactNode) => {
+  const row = (agent: CrewAgentRow, isRoot: boolean, nested = false, containsActive = false, trailing?: ReactNode, hasExpandedChildren = false) => {
     const nestTargets = editable && !agent.ownerId && !agent.isDefault && agent.key && agent.actions?.forkParent
       ? shown.filter(candidate => canNestUnder(agent.key!, candidate).ok)
       : undefined
-    return <AgentRow key={agent.tabId} projectId={projectId} editable={editable} agent={editable ? dropTarget(agent) : agent} workerFor={workerFor(agent)} status={status(agent)} pairJoin={pairJoinFor(agent)} teamProvider={teamProviderFor(agent)} watches={watchesFor(agent)} active={isAgentActive(agent)} containsActive={containsActive} nested={nested} trailing={trailing}
-      dragging={editable ? dragging : null} onDrag={key => { setDragging(key); setDropOn('') }}
-      draggingGroup={editable ? draggingGroup : null} onDragGroupEnd={() => { setDraggingGroup(null); setDropOn('') }}
+    const inGroupName = isRoot ? groupOf(agent) : undefined
+    const isTopRow = isRoot && !inGroupName
+    const topIndex = isTopRow ? topIds.indexOf(rootId(agent)) : -1
+    const topBeforeId = topIndex >= 0 ? topIds[topIndex] : null
+    const topAfterId = topIndex >= 0 ? (topIds[topIndex + 1] ?? null) : null
+    const topDropSlot: TopDropSlot | undefined = editable && isTopRow && topIndex >= 0 ? {
+      beforeId: topBeforeId,
+      afterId: topAfterId,
+      canBefore: canDropAtTopSlot(topBeforeId),
+      canAfter: !hasExpandedChildren && canDropAtTopSlot(topAfterId),
+      ignoreNoopBefore: isNoopTopSlot(topBeforeId),
+      ignoreNoopAfter: !hasExpandedChildren && isNoopTopSlot(topAfterId),
+    } : undefined
+    let localReorder: LocalReorderSlot | undefined
+    if (editable && !isTopRow && dragging && dragging !== (agent.key || topDragKey(agent)) && agent.actions?.dropHere) {
+      if (inGroupName && draggedCanLeaveParent) {
+        const members = roots.filter(member => groupOf(member) === inGroupName)
+        const targetIdx = members.findIndex(member => member.key === agent.key)
+        const draggedIdx = !draggedNestedParent && draggedAgent && groupOf(draggedAgent) === inGroupName
+          ? members.findIndex(member => member.key === draggedAgent.key)
+          : -1
+        const noopBefore = draggedIdx >= 0 && targetIdx === draggedIdx + 1
+        const noopAfter = draggedIdx >= 0 && targetIdx === draggedIdx - 1
+        localReorder = {
+          canBefore: !noopBefore,
+          canAfter: !hasExpandedChildren && !noopAfter,
+          ignoreNoopBefore: noopBefore,
+          ignoreNoopAfter: !hasExpandedChildren && noopAfter,
+          indented: true,
+        }
+      } else if (nested) {
+        const myParent = nestedParent(agent.key)
+        if (myParent && draggedNestedParent?.key === myParent.key) {
+          const siblings = forks.get(myParent.key || '') || []
+          const targetIdx = siblings.findIndex(child => child.key === agent.key)
+          const draggedIdx = siblings.findIndex(child => child.key === draggedAgent?.key)
+          const noopBefore = draggedIdx >= 0 && targetIdx === draggedIdx + 1
+          const noopAfter = draggedIdx >= 0 && targetIdx === draggedIdx - 1
+          localReorder = {
+            canBefore: !noopBefore,
+            canAfter: !hasExpandedChildren && !noopAfter,
+            ignoreNoopBefore: noopBefore,
+            ignoreNoopAfter: !hasExpandedChildren && noopAfter,
+            indented: true,
+          }
+        }
+      }
+    }
+    return <AgentRow key={agent.tabId} projectId={projectId} editable={editable} agent={editable ? dropTarget(agent, inGroupName) : agent} workerFor={workerFor(agent)} status={status(agent)} pairJoin={pairJoinFor(agent)} teamProvider={teamProviderFor(agent)} watches={watchesFor(agent)} active={isAgentActive(agent)} containsActive={containsActive} nested={nested} trailing={trailing}
+      dragging={editable ? dragging : null} onDrag={key => { setDragging(key); setDropOn(''); setTopDrop(null) }}
+      draggingGroup={editable ? draggingGroup : null} onDragGroupEnd={clearDrag}
+      topDropSlot={topDropSlot}
+      localReorder={localReorder}
+      onTopDropChange={next => setTopDrop(current => (current === null && next === null) || (current !== null && next !== null && current.before === next.before) ? current : next)}
+      onDropAtTop={dropAtTop}
       popup={popup} reordering={editable && reordering}
       person={agent.ownerId ? (agent.owner || 'Teammate') : undefined}
       groupMenu={editable ? (isRoot ? moveMenu(agent) : forkMenu(agent)) : undefined}
@@ -506,38 +665,41 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
     const foldKey = `agent:${agent.key}`
     const hasActiveDescendant = isSelectedProject && Boolean(activeTab.tabId) && below(agent).some(isAgentActive)
     const folded = isAgentFolded(foldKey, hasActiveDescendant)
+    const hasExpandedChildren = !folded && children.length > 0
     const forkControl = children.length > 0 ? <span className="flex shrink-0 items-center gap-0.5 pr-0.5">
       {folded && <span title={`${below(agent).length} fork${below(agent).length > 1 ? 's' : ''}`} className="flex shrink-0 items-center gap-1 pl-1 text-[11px] tabular-nums text-muted-foreground">{below(agent).length}<FoldedMarks projectId={projectId} agents={below(agent)} /></span>}
       <button type="button" aria-label={`${folded ? 'Show' : 'Hide'} forks of ${agent.name}`} aria-expanded={!folded} onClick={() => toggleAgentFold(foldKey, folded)} className={depth > 0 ? nestedChevronCell : chevronCell}>{foldArrow(!folded)}</button>
     </span> : undefined
     return <div key={agent.tabId} role="group" aria-label={children.length ? `${agent.name} and its forks` : undefined}>
-      {row(agent, depth === 0, depth > 0, folded && hasActiveDescendant, forkControl)}
-      {!folded && children.length > 0 && <div className="ml-2.5 mb-1 border-l border-border/55 pl-1.5">{children.map(child => tree(child, depth + 1))}</div>}
+      {row(agent, depth === 0, depth > 0, folded && hasActiveDescendant, forkControl, hasExpandedChildren)}
+      {hasExpandedChildren && <div className="ml-2.5 mb-1 border-l border-border/55 pl-1.5">{children.map(child => tree(child, depth + 1))}</div>}
     </div>
   }
   const dropZone = (id: string, drop: (key: string) => void) => ({
-    onDragOver: (event: DragEvent) => { if (!dragging) return; event.preventDefault(); event.dataTransfer.dropEffect = 'move'; setDropOn(id) },
+    onDragOver: (event: DragEvent) => { if (!dragging) return; event.preventDefault(); event.dataTransfer.dropEffect = 'move'; setTopDrop(null); setDropOn(id) },
     onDragLeave: () => setDropOn(current => current === id ? '' : current),
-    onDrop: (event: DragEvent) => { event.preventDefault(); const key = dragging; setDragging(null); setDropOn(''); if (key) drop(key) },
+    onDrop: (event: DragEvent) => { event.preventDefault(); const key = dragging; clearDrag(); if (key) drop(key) },
   })
-  const between = (before: string | null) => {
-    if (!mixed || !draggedTop || draggedTop === before) return null
-    const id = 'between:' + (before ?? 'end')
+  const between = (before: string | null, roomy = false) => {
+    if (!canDropAtTopSlot(before)) return null
+    const active = topDrop !== null && topDrop.before === before
     // Zero-height overlay so appearing on dragstart never shifts rows below out from under the cursor (#4152).
+    // Invisible until hovered so dragstart stays calm, while bridging row/group margins with one unified indicator (#6915).
     return <div className="relative !mt-0 h-0">
-      <div data-sidebar-drop-before={before ?? ''} title="Drop here to reorder"
-        className={`absolute inset-x-1 -top-1 z-20 h-2 rounded ${dropOn === id ? 'bg-primary' : 'bg-border/40'}`}
-        onDragOver={event => { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; setDropOn(id) }}
-        onDragLeave={() => setDropOn(current => current === id ? '' : current)}
+      <div data-sidebar-drop-before={before ?? ''} title={promotingToTop ? 'Drop here to move to top level' : 'Drop here to reorder'}
+        className={`absolute inset-x-0 z-20 ${roomy ? '-top-1.5 h-3' : '-top-1 h-2'}`}
+        onDragOver={event => {
+          event.preventDefault()
+          event.dataTransfer.dropEffect = 'move'
+          setDropOn('')
+          setTopDrop(current => current?.before === before ? current : { before })
+        }}
         onDrop={event => {
           event.preventDefault()
-          if (draggedRoot?.key && groupOf(draggedRoot)) {
-            void edit({ op: 'move', key: draggedRoot.key, group: '' }).then(error => {
-              if (!error) reorderTop(draggedTop, before, [...topIds, draggedTop])
-            })
-          } else reorderTop(draggedTop, before)
-          setDragging(null); setDraggingGroup(null); setDropOn('')
+          event.stopPropagation()
+          dropAtTop(before)
         }} />
+      {active && <DropInsertionLine edge="seam" label={promotingToTop ? 'Top level' : undefined} />}
     </div>
   }
   const nameBox = (label: string, save: (name: string) => Promise<string>) => naming && <div className="px-1 py-0.5">
@@ -561,13 +723,69 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
     const inside = [...members.flatMap(agent => [agent, ...below(agent)]), ...theirs]
     const count = members.length + theirs.length + theirsClosed.length
     const renaming = naming?.kind === 'rename' && naming.group === name
+    const groupIndex = topIds.indexOf(foldKey)
+    const afterGroupBeforeId = groupIndex >= 0 ? (topIds[groupIndex + 1] ?? null) : null
+    const canGroupBefore = groupIndex >= 0 && canDropAtTopSlot(foldKey)
+    const canGroupAfter = folded && groupIndex >= 0 && canDropAtTopSlot(afterGroupBeforeId)
+    const canDropIntoGroup = Boolean(dragging && draggedAgent && draggedCanLeaveParent && (groupOf(draggedAgent) !== name || Boolean(draggedNestedParent)))
+    const groupHeaderMode = (event: DragEvent<HTMLDivElement>): 'before' | 'after' | 'into' | null => {
+      if (draggingGroup === name) return null
+      const rect = event.currentTarget.getBoundingClientRect()
+      if (draggingGroup !== null) {
+        if (rect.height > 0) {
+          const ratio = (event.clientY - rect.top) / rect.height
+          if (ratio < 0.5 && canGroupBefore) return 'before'
+          if (ratio >= 0.5 && canGroupAfter) return 'after'
+        }
+        return canGroupBefore ? 'before' : canGroupAfter ? 'after' : null
+      }
+      if (!dragging) return null
+      if (rect.height > 0) {
+        const ratio = (event.clientY - rect.top) / rect.height
+        if (ratio < 0.3 && canGroupBefore) return 'before'
+        if (folded && ratio > 0.75 && canGroupAfter) return 'after'
+      }
+      return canDropIntoGroup ? 'into' : null
+    }
+    const canInteractGroupHeader = Boolean(dragging || (draggingGroup && draggingGroup !== name))
     return <div key={name} role="group" aria-label={`Group ${name}`} className="mb-2 mt-1 first:mt-0 last:mb-0">
       {editable && renaming ? nameBox(`New name for ${name}`, draft => edit({ op: 'rename', group: name, name: draft }))
         : editable ? <div data-sidebar-group-header={name} draggable onDragStart={event => {
           event.dataTransfer.setData('text/plain', name); event.dataTransfer.effectAllowed = 'move'
-          setDragging(null); setDraggingGroup(name); setDropOn(''); setGroupMenu('')
-        }} onDragEnd={() => { setDraggingGroup(null); setDropOn('') }}
-          className={`group relative flex min-w-0 items-center rounded-md ${dropOn === foldKey ? 'bg-primary/10 ring-1 ring-primary' : ''}`} {...dropZone(foldKey, key => { void dropOut(key, () => edit({ op: 'move', key, group: name })) })}>
+          setDragging(null); setDraggingGroup(name); setDropOn(''); setTopDrop(null); setGroupMenu('')
+        }} onDragEnd={clearDrag}
+          onDragOver={canInteractGroupHeader ? event => {
+            const mode = groupHeaderMode(event)
+            if (!mode) {
+              setDropOn(current => current === foldKey ? '' : current)
+              setTopDrop(null)
+              return
+            }
+            event.preventDefault()
+            event.dataTransfer.dropEffect = 'move'
+            if (mode === 'before') {
+              setDropOn('')
+              setTopDrop(current => current?.before === foldKey ? current : { before: foldKey })
+            } else if (mode === 'after') {
+              setDropOn('')
+              setTopDrop(current => current?.before === afterGroupBeforeId ? current : { before: afterGroupBeforeId })
+            } else {
+              setTopDrop(null)
+              setDropOn(foldKey)
+            }
+          } : undefined}
+          onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropOn(current => current === foldKey ? '' : current) }}
+          onDrop={canInteractGroupHeader ? event => {
+            event.preventDefault()
+            event.stopPropagation()
+            const mode = groupHeaderMode(event)
+            if (mode === 'before') { dropAtTop(foldKey); return }
+            if (mode === 'after') { dropAtTop(afterGroupBeforeId); return }
+            const key = dragging
+            clearDrag()
+            if (mode === 'into' && key) void dropOut(key, () => edit({ op: 'move', key, group: name }))
+          } : undefined}
+          className={`group relative flex min-w-0 items-center rounded-md transition-opacity ${draggingGroup === name ? 'opacity-40' : ''} ${dropOn === foldKey ? 'bg-primary/10 ring-1 ring-primary' : ''}`}>
           <button type="button" aria-expanded={!folded} onClick={() => toggleGroupFold(foldKey)} className={sidebarGroupHeaderClass}>
             {/* A group is a heading inside its project: small grey capitals, never bold like the project name (#3369). */}
             <span className="min-w-0 truncate">{name}</span>
@@ -576,6 +794,7 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
             {folded && <FoldedMarks projectId={projectId} agents={inside} />}
             {foldArrow(!folded)}
           </button>
+          {dropOn === foldKey && <span className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 rounded-full bg-primary px-1.5 py-0.5 text-[10px] font-semibold leading-none text-primary-foreground">Move here</span>}
           <button type="button" aria-label={`More for group ${name}`} aria-expanded={groupMenu === name} onClick={() => { setGroupMenu(current => current === name ? '' : name); setGroupPickingTarget('') }}
             className={`absolute right-1 top-1/2 h-6 w-6 -translate-y-1/2 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground max-md:h-9 max-md:w-9 ${groupMenu === name ? 'grid' : 'hidden group-hover:grid group-focus-within:grid max-md:grid [@media(hover:none)]:grid'}`}>
             <MoreHorizontal aria-hidden="true" className="h-3.5 w-3.5" />
@@ -637,7 +856,8 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
   }
   const draggedGrouped = dragging ? grouped.has(dragging) : false
   const draggedParent = dragging && byKey.get(dragging)?.actions?.forkParent ? nestedParent(dragging) : undefined
-  return <div role="list" aria-label="Agents" className={popup ? 'space-y-0.5 pb-1' : sidebarAgentListClass}>
+  return <div ref={listRef} role="list" aria-label="Agents" className={popup ? 'space-y-0.5 pb-1' : sidebarAgentListClass}
+    onDragLeave={event => { if (!listRef.current?.contains(event.relatedTarget as Node | null)) { setTopDrop(null); setDropOn('') } }}>
     {editable && naming?.kind === 'new' && nameBox('New group name', draft => edit({ op: 'new', key: naming.key, name: draft }))}
     {loaded?.error ? <span className="px-2 text-xs text-muted-foreground">Could not load agents</span> : <>
       {toolTabs
@@ -653,8 +873,12 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
             onOpen={() => useSidebarToolTabsStore.getState().openTab(projectId, tab.id)}
           />
         ))}
-      {top.map(({ id, value }) => <Fragment key={id}>{editable && between(id)}{typeof value === 'string' ? groupBlock(value) : tree(value)}</Fragment>)}
-      {editable && between(null)}
+      {top.map(({ id, value }, index) => {
+        const prevIsGroup = index > 0 && typeof top[index - 1]?.value === 'string'
+        const isGroup = typeof value === 'string'
+        return <Fragment key={id}>{editable && between(id, isGroup || prevIsGroup)}{isGroup ? groupBlock(value) : tree(value)}</Fragment>
+      })}
+      {editable && between(null, true)}
     </>}
     {editable && draggedGrouped && <div className={`mx-1 my-1 rounded-md border border-dashed px-2 py-2 text-center text-[11px] text-muted-foreground ${dropOn === 'out' ? 'border-primary bg-primary/10' : 'border-border'}`}
       {...dropZone('out', key => { void edit({ op: 'move', key, group: '' }) })}>Drop here to take it out of the group</div>}
@@ -761,18 +985,75 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
 }
 
 
-type NestCheck = { ok: boolean; reason?: string }
-type RowDropMode = 'before' | 'nest' | 'refuse' | null
+export type NestCheck = { ok: boolean; reason?: string }
+export type RowDropMode = 'before' | 'after' | 'nest' | 'refuse' | null
 
-function rowDropMode(clientY: number, rect: { top: number; height: number }, canReorder: boolean, nest: NestCheck): RowDropMode {
-  const inTopEdge = rect.height > 0 && (clientY - rect.top) / rect.height < 0.3
-  if (inTopEdge && canReorder) return 'before'
-  if (nest.ok) return 'nest'
-  if (nest.reason) return 'refuse'
-  return canReorder ? 'before' : null
+type TopDropSlot = {
+  beforeId: string | null
+  afterId: string | null
+  canBefore: boolean
+  canAfter: boolean
+  ignoreNoopBefore: boolean
+  ignoreNoopAfter: boolean
 }
 
-function AgentRow({ projectId, editable, agent, workerFor, status, pairJoin, teamProvider, watches, active, containsActive, nested, trailing, dragging, onDrag, draggingGroup, onDragGroupEnd, popup, reordering, onSelect, person, groupMenu, canNest, onNest, canNestGroup, onNestGroup, nestTargets, onNestUnder, onWatchSlack }: { projectId: string; editable: boolean; popup: boolean; reordering: boolean; onSelect: (tabId: string) => void; agent: CrewAgentRow; workerFor?: string; status: string; pairJoin?: 'live' | 'joined' | 'offline' | 'hosting'; teamProvider?: string; watches?: SessionActiveWatches; active: boolean; containsActive?: boolean; nested?: boolean; trailing?: ReactNode; dragging: string | null; onDrag: (key: string | null) => void; draggingGroup: string | null; onDragGroupEnd: () => void; person?: string; groupMenu?: (done: () => void) => ReactNode; canNest?: (fromKey: string) => NestCheck; onNest?: (fromKey: string) => void; canNestGroup?: (groupName: string) => NestCheck; onNestGroup?: (groupName: string) => void; nestTargets?: CrewAgentRow[]; onNestUnder?: (target: CrewAgentRow) => void; onWatchSlack?: () => void }) {
+type LocalReorderSlot = {
+  canBefore: boolean
+  canAfter: boolean
+  ignoreNoopBefore: boolean
+  ignoreNoopAfter: boolean
+  indented: boolean
+}
+
+/** Symmetric 3-zone drop resolver: top 33% inserts above, bottom 33% inserts below, middle nests (#6915). */
+export function rowDropMode(
+  clientY: number,
+  rect: { top: number; height: number },
+  options: { canBefore: boolean; canAfter: boolean; nest: NestCheck; ignoreEdgeNoopBefore?: boolean; ignoreEdgeNoopAfter?: boolean },
+): RowDropMode {
+  const { canBefore, canAfter, nest, ignoreEdgeNoopBefore = false, ignoreEdgeNoopAfter = false } = options
+  if (rect.height > 0) {
+    const ratio = (clientY - rect.top) / rect.height
+    if (ratio < 0.33) {
+      if (canBefore) return 'before'
+      if (ignoreEdgeNoopBefore) return null
+    }
+    if (ratio > 0.67) {
+      if (canAfter) return 'after'
+      if (ignoreEdgeNoopAfter) return null
+    }
+    if (nest.ok) return 'nest'
+    if (nest.reason) return 'refuse'
+    return ratio < 0.5 ? (canBefore ? 'before' : null) : (canAfter ? 'after' : null)
+  }
+  if (nest.ok) return 'nest'
+  if (nest.reason) return 'refuse'
+  if (canBefore) return 'before'
+  if (canAfter) return 'after'
+  return null
+}
+
+/** Crisp 2px insertion line with left anchor dot and optional top-level tag; zero layout shift (#6915). */
+function DropInsertionLine({ edge, indented = false, label }: { edge: 'seam' | 'top' | 'bottom'; indented?: boolean; label?: string }) {
+  const edgePos = edge === 'bottom' ? 'bottom-0 translate-y-1/2' : 'top-0 -translate-y-1/2'
+  return (
+    <div
+      aria-hidden="true"
+      data-sidebar-drop-line={edge}
+      className={`pointer-events-none absolute inset-x-0 z-30 flex items-center ${edgePos} ${indented ? 'pl-2.5 pr-1' : 'px-0.5'}`}
+    >
+      <span className="h-2 w-2 shrink-0 rounded-full bg-primary ring-2 ring-background" />
+      <span className="h-[2px] flex-1 rounded-full bg-primary" />
+      {label && (
+        <span className="ml-1 shrink-0 rounded-full bg-primary px-1.5 py-0.5 text-[10px] font-semibold leading-none text-primary-foreground shadow-sm">
+          {label}
+        </span>
+      )}
+    </div>
+  )
+}
+
+function AgentRow({ projectId, editable, agent, workerFor, status, pairJoin, teamProvider, watches, active, containsActive, nested, trailing, dragging, onDrag, draggingGroup, onDragGroupEnd, topDropSlot, localReorder, onTopDropChange, onDropAtTop, popup, reordering, onSelect, person, groupMenu, canNest, onNest, canNestGroup, onNestGroup, nestTargets, onNestUnder, onWatchSlack }: { projectId: string; editable: boolean; popup: boolean; reordering: boolean; onSelect: (tabId: string) => void; agent: CrewAgentRow; workerFor?: string; status: string; pairJoin?: 'live' | 'joined' | 'offline' | 'hosting'; teamProvider?: string; watches?: SessionActiveWatches; active: boolean; containsActive?: boolean; nested?: boolean; trailing?: ReactNode; dragging: string | null; onDrag: (key: string | null) => void; draggingGroup: string | null; onDragGroupEnd: () => void; topDropSlot?: TopDropSlot; localReorder?: LocalReorderSlot; onTopDropChange?: (next: { before: string | null } | null) => void; onDropAtTop?: (beforeId: string | null) => void; person?: string; groupMenu?: (done: () => void) => ReactNode; canNest?: (fromKey: string) => NestCheck; onNest?: (fromKey: string) => void; canNestGroup?: (groupName: string) => NestCheck; onNestGroup?: (groupName: string) => void; nestTargets?: CrewAgentRow[]; onNestUnder?: (target: CrewAgentRow) => void; onWatchSlack?: () => void }) {
   const state = useSidebarAgentState(projectId, agent)
   // An idle row shows when it was last active, from the active-session list the app already holds (nothing new is read).
   const tabLastActivity = useChatStore(store => {
@@ -815,34 +1096,57 @@ function AgentRow({ projectId, editable, agent, workerFor, status, pairJoin, tea
   const targetKey = agent.key || dragKey
   const nestCheck = dragging && targetKey && dragging !== targetKey && canNest ? canNest(dragging) : { ok: false }
   const groupNestCheck = draggingGroup && targetKey && canNestGroup ? canNestGroup(draggingGroup) : { ok: false }
-  const canDropAgent = Boolean(editable && dragging && targetKey && dragging !== targetKey && (actions?.dropHere || nestCheck.ok || nestCheck.reason))
-  const canDropGroup = Boolean(editable && draggingGroup && targetKey && (groupNestCheck.ok || groupNestCheck.reason))
+  const canReorderBefore = Boolean(topDropSlot ? topDropSlot.canBefore : localReorder?.canBefore)
+  const canReorderAfter = Boolean(topDropSlot ? topDropSlot.canAfter : localReorder?.canAfter)
+  const ignoreNoopBefore = Boolean(topDropSlot ? topDropSlot.ignoreNoopBefore : localReorder?.ignoreNoopBefore)
+  const ignoreNoopAfter = Boolean(topDropSlot ? topDropSlot.ignoreNoopAfter : localReorder?.ignoreNoopAfter)
+  const canDropAgent = Boolean(editable && dragging && targetKey && dragging !== targetKey && (canReorderBefore || canReorderAfter || nestCheck.ok || nestCheck.reason))
+  const canDropGroup = Boolean(editable && draggingGroup && targetKey && (canReorderBefore || canReorderAfter || groupNestCheck.ok || groupNestCheck.reason))
   const canDrop = canDropAgent || canDropGroup
   const hasNestMenu = Boolean(editable && nestTargets?.length && onNestUnder)
   const hasActions = editable && (canMarkUnread || Boolean(groupMenu) || hasNestMenu || Boolean(onWatchSlack) || Boolean(agent.info?.onRemove) || Boolean(actions && (actions.fork || actions.forkToProject || actions.rename || actions.moveUp || actions.moveDown || actions.setSidebarHidden)))
   const activeDrag = Boolean((dragging && dragging !== targetKey) || draggingGroup)
+  const isBeingDragged = Boolean(dragKey && dragging === dragKey)
   const dropClass = !activeDrag || !dropState.mode ? ''
-    : dropState.mode === 'before' ? 'border-t-2 border-primary bg-primary/10'
     : dropState.mode === 'nest' ? 'ring-1 ring-primary bg-primary/10'
-    : 'ring-1 ring-destructive bg-destructive/10'
+    : dropState.mode === 'refuse' ? 'ring-1 ring-destructive bg-destructive/10'
+    : ''
   const rowSurface = active
     ? sidebarSelectedRowClass
     : containsActive
       ? `${sidebarContainsActiveRowClass} hover:bg-card`
       : 'hover:bg-muted'
-  // Top edge reorders above this row; middle/body nests the dragged chat under it (#4152). Dragging a group nests its chats (#5917).
-  return <div ref={box} data-sidebar-agent-row={targetKey} {...agentRowThemeProps(state, active)} className={`group relative rounded-md ${rowSurface} ${dropClass}`}
+  const resolveMode = (clientY: number, rect: { top: number; height: number }): RowDropMode => {
+    const nest = draggingGroup ? groupNestCheck : nestCheck
+    return rowDropMode(clientY, rect, {
+      canBefore: canReorderBefore,
+      canAfter: canReorderAfter,
+      nest,
+      ignoreEdgeNoopBefore: ignoreNoopBefore,
+      ignoreEdgeNoopAfter: ignoreNoopAfter,
+    })
+  }
+  // Top/bottom edges insert above or below (unified top-level seam or local indented line); middle nests (#4152, #5917, #6915).
+  return <div ref={box} data-sidebar-agent-row={targetKey} {...agentRowThemeProps(state, active)} className={`group relative rounded-md transition-opacity ${isBeingDragged ? 'opacity-40' : ''} ${rowSurface} ${dropClass}`}
     draggable={!!dragKey} onDragStart={dragKey ? event => { event.dataTransfer.setData('application/x-agentworks-chat-key', dragKey); event.dataTransfer.setData('text/plain', dragKey); event.dataTransfer.effectAllowed = 'move'; setMenu(false); onDrag(dragKey) } : undefined} onDragEnd={() => { onDrag(null); setDropState({ mode: null }) }}
     onDragOver={canDrop ? event => {
-      event.preventDefault()
-      event.dataTransfer.dropEffect = 'move'
-      if (draggingGroup) {
-        const mode: RowDropMode = groupNestCheck.ok ? 'nest' : groupNestCheck.reason ? 'refuse' : null
-        setDropState(current => current.mode === mode && current.reason === groupNestCheck.reason ? current : { mode, reason: groupNestCheck.reason })
+      const nest = draggingGroup ? groupNestCheck : nestCheck
+      const mode = resolveMode(event.clientY, event.currentTarget.getBoundingClientRect())
+      if (!mode) {
+        onTopDropChange?.(null)
+        setDropState(current => current.mode === null ? current : { mode: null })
         return
       }
-      const mode = rowDropMode(event.clientY, event.currentTarget.getBoundingClientRect(), Boolean(actions?.dropHere), nestCheck)
-      setDropState(current => current.mode === mode && current.reason === nestCheck.reason ? current : { mode, reason: nestCheck.reason })
+      event.preventDefault()
+      event.dataTransfer.dropEffect = 'move'
+      if (topDropSlot && (mode === 'before' || mode === 'after')) {
+        const beforeId = mode === 'before' ? topDropSlot.beforeId : topDropSlot.afterId
+        onTopDropChange?.({ before: beforeId })
+        setDropState(current => current.mode === mode && current.reason === undefined ? current : { mode })
+        return
+      }
+      onTopDropChange?.(null)
+      setDropState(current => current.mode === mode && current.reason === nest.reason ? current : { mode, reason: nest.reason })
     } : undefined}
     onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropState({ mode: null }) }}
     onDrop={canDrop ? event => {
@@ -850,18 +1154,26 @@ function AgentRow({ projectId, editable, agent, workerFor, status, pairJoin, tea
       event.stopPropagation()
       const currentMode = dropState.mode
       setDropState({ mode: null })
+      const mode = currentMode || resolveMode(event.clientY, event.currentTarget.getBoundingClientRect())
+      if (topDropSlot && (mode === 'before' || mode === 'after')) {
+        onDropAtTop?.(mode === 'before' ? topDropSlot.beforeId : topDropSlot.afterId)
+        return
+      }
       if (draggingGroup) {
-        if (groupNestCheck.ok || groupNestCheck.reason) onNestGroup?.(draggingGroup)
+        if ((mode === 'nest' || mode === 'refuse') && (groupNestCheck.ok || groupNestCheck.reason)) onNestGroup?.(draggingGroup)
         onDragGroupEnd()
         return
       }
-      const mode = currentMode || rowDropMode(event.clientY, event.currentTarget.getBoundingClientRect(), Boolean(actions?.dropHere), nestCheck)
       if (dragging && dragging !== targetKey) {
         if (mode === 'nest' || mode === 'refuse') onNest?.(dragging)
         else if (mode === 'before') actions?.dropHere?.(dragging)
+        else if (mode === 'after') actions?.dropHere?.(dragging, 'after')
       }
       onDrag(null)
     } : undefined}>
+    {activeDrag && !topDropSlot && (dropState.mode === 'before' || dropState.mode === 'after') && (
+      <DropInsertionLine edge={dropState.mode === 'before' ? 'top' : 'bottom'} indented={Boolean(localReorder?.indented)} />
+    )}
     <div className="flex min-w-0 items-center">
       <div className="relative min-w-0 flex-1">
         <AgentRowLine agentId={agent.key || agent.sessionId || agent.tabId} projectId={projectId} name={agent.name} workerFor={workerFor} forwardAt={forwardAt} nextPick={nextPick} person={person} inTeam={agent.ownerId ? undefined : { on: agent.inTeam, share: agent.teamShare }} setup={agent.info?.setup && { ...agent.info.setup, reach: '' }}

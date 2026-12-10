@@ -2,7 +2,7 @@
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
-import { SidebarCrewAgents, type SidebarLoadedAgents } from './SidebarCrewAgents'
+import { rowDropMode, SidebarCrewAgents, type SidebarLoadedAgents } from './SidebarCrewAgents'
 import { workConversationAgent, workConversationKey } from '../../utils/workConversationKey'
 import { useTerminalConversationSelection } from '../../products/work/terminalConversationSelection'
 import { captureChatIdentity } from '../../utils/chatIdentity'
@@ -780,6 +780,123 @@ it('keeps active selection visible in loaded mode for the selected project and m
   f.active = 'a'
   f.chatTabsExtra = {}
   f.hidden.clear()
+  await act(async () => root.unmount())
+ }
+})
+
+// #6915: 3-zone hit target, crisp insertion lines, and 1-step top-level placement for sub-chats and grouped agents.
+it('splits rows cleanly into before / nest / after zones and suppresses no-op edges', () => {
+ const rect = { top: 100, height: 30 }
+ expect(rowDropMode(104, rect, { canBefore: true, canAfter: true, nest: { ok: true } })).toBe('before')
+ expect(rowDropMode(115, rect, { canBefore: true, canAfter: true, nest: { ok: true } })).toBe('nest')
+ expect(rowDropMode(126, rect, { canBefore: true, canAfter: true, nest: { ok: true } })).toBe('after')
+ // No-op adjacent edges never fall back to accidental nesting.
+ expect(rowDropMode(104, rect, { canBefore: false, canAfter: true, nest: { ok: true }, ignoreEdgeNoopBefore: true })).toBeNull()
+ expect(rowDropMode(126, rect, { canBefore: true, canAfter: false, nest: { ok: true }, ignoreEdgeNoopAfter: true })).toBeNull()
+ // Non-nestable rows split 50/50 into before/after reorder.
+ expect(rowDropMode(112, rect, { canBefore: true, canAfter: true, nest: { ok: false } })).toBe('before')
+ expect(rowDropMode(118, rect, { canBefore: true, canAfter: true, nest: { ok: false } })).toBe('after')
+ // Refused nest in middle band still reports refuse.
+ expect(rowDropMode(115, rect, { canBefore: true, canAfter: true, nest: { ok: false, reason: 'Own sub-chat' } })).toBe('refuse')
+})
+
+it('places top-level, nested, and grouped agents directly into any top-level slot in one drop (#6915)', async () => {
+ const host = document.createElement('div'), root = createRoot(host)
+ const childForkParent = vi.fn(async (_parent: string) => {})
+ const dropAlpha = vi.fn()
+ const dropBeta = vi.fn()
+ const dropGamma = vi.fn()
+ const rect = (el: Element) => {
+  Object.defineProperty(el, 'getBoundingClientRect', { configurable: true, value: () => ({ top: 100, bottom: 130, height: 30, left: 0, right: 200, width: 200 }) })
+ }
+ const drag = (type: string, target: Element, clientY = 115) => {
+  const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientY })
+  Object.defineProperty(event, 'dataTransfer', { value: { setData: () => {}, effectAllowed: '', dropEffect: '' } })
+  target.dispatchEvent(event)
+ }
+ const rowByKey = (key: string) => host.querySelector(`[data-sidebar-agent-row="${key}"]`)!
+ const click = async (label: string) => await act(async () => {
+  const target = [...host.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === label || b.textContent?.trim() === label)
+  expect(target, label).toBeTruthy()
+  target!.click()
+ })
+ try {
+  // 1) Non-grouped top-level rows: bottom edge inserts after, no row tint, no-op seam suppressed, and sub-chat promotes in one drop.
+  f.hidden = new Set(); f.active = 'a'; f.canHide = false; f.groups = {}
+  f.extra = [
+   { tabId: 'alpha', key: 'crew:chat:alpha', name: 'Alpha', sidebarOrder: 4, actions: { orderKey: 'crew:chat:alpha', forkParent: vi.fn(async () => {}), dropHere: dropAlpha } },
+   { tabId: 'sub', key: 'crew:chat:sub', forkedFrom: 'crew:chat:alpha', name: 'Alpha child', sidebarOrder: 5, actions: { orderKey: 'crew:chat:sub', forkParent: childForkParent } },
+   { tabId: 'beta', key: 'crew:chat:beta', name: 'Beta', sidebarOrder: 6, actions: { orderKey: 'crew:chat:beta', forkParent: vi.fn(async () => {}), dropHere: dropBeta } },
+   { tabId: 'gamma', key: 'crew:chat:gamma', name: 'Gamma', sidebarOrder: 7, actions: { orderKey: 'crew:chat:gamma', forkParent: vi.fn(async () => {}), dropHere: dropGamma } },
+  ]
+  localStorage.clear()
+  await act(async () => root.render(<SidebarCrewAgents projectId="crew" onSelect={f.select} />))
+  await click('Show forks of Alpha')
+  const alphaRow = rowByKey('crew:chat:alpha')
+  const subRow = rowByKey('crew:chat:sub')
+  const betaRow = rowByKey('crew:chat:beta')
+  const gammaRow = rowByKey('crew:chat:gamma')
+  rect(alphaRow); rect(subRow); rect(betaRow); rect(gammaRow)
+
+  // Drag Alpha onto bottom 33% of Gamma -> dims Alpha, shows insertion line without row tint, drops 'after' Gamma.
+  await act(async () => drag('dragstart', alphaRow))
+  expect(alphaRow.className).toContain('opacity-40')
+  // Hovering top edge of Beta (right after Alpha) is a no-op and must not show Make sub-chat.
+  await act(async () => drag('dragover', betaRow, 102))
+  expect(betaRow.textContent).not.toContain('Make sub-chat')
+  // Hovering bottom edge of Gamma lights up the end seam without row fill or Make sub-chat.
+  await act(async () => drag('dragover', gammaRow, 127))
+  expect(gammaRow.textContent).not.toContain('Make sub-chat')
+  expect(gammaRow.className).not.toContain('bg-primary/10')
+  expect(host.querySelector('[data-sidebar-drop-line="seam"]')).toBeTruthy()
+  await act(async () => drag('drop', gammaRow, 127))
+  expect(dropGamma).toHaveBeenCalledWith('crew:chat:alpha', 'after')
+
+  // Drag nested Alpha child onto top edge of Alpha -> shows Top level line, unparents AND places before Alpha in one drop.
+  dropAlpha.mockClear(); childForkParent.mockClear()
+  await act(async () => drag('dragstart', subRow))
+  await act(async () => drag('dragover', alphaRow, 102))
+  const topLine = host.querySelector('[data-sidebar-drop-line="seam"]')
+  expect(topLine?.textContent).toContain('Top level')
+  await act(async () => drag('drop', alphaRow, 102))
+  expect(childForkParent).toHaveBeenCalledWith('')
+  expect(dropAlpha).toHaveBeenCalledWith('crew:chat:sub')
+
+  // 2) Mixed mode with groups: dragging a grouped agent onto a top-level row ungroups + places in one drop;
+  //    dragging a top-level agent onto top edge of a group header reorders above the group without entering it.
+  f.edit.mockClear()
+  f.groups = { 'crew:chat:tools': 'CLI agents' }
+  f.extra = [
+   { tabId: 'tools', key: 'crew:chat:tools', name: 'Tools', sidebarOrder: 4, actions: { orderKey: 'crew:chat:tools' } },
+   { tabId: 'lead', key: 'crew:chat:lead', name: 'Lead', sidebarOrder: 5, actions: { orderKey: 'crew:chat:lead' } },
+  ]
+  localStorage.clear()
+  await act(async () => root.render(<SidebarCrewAgents projectId="crew" onSelect={f.select} />))
+  const toolsRow = rowByKey('crew:chat:tools')
+  const leadRow = rowByKey('crew:chat:lead')
+  const groupHeader = host.querySelector<HTMLElement>('[data-sidebar-group-header="CLI agents"]')!
+  rect(toolsRow); rect(leadRow); rect(groupHeader)
+
+  // Drag Lead onto top edge of CLI agents header -> places Lead above CLI agents without moving Lead into the group.
+  await act(async () => drag('dragstart', leadRow))
+  await act(async () => drag('dragover', groupHeader, 102))
+  expect(host.querySelector('[data-sidebar-drop-line="seam"]')).toBeTruthy()
+  expect(groupHeader.textContent).not.toContain('Move here')
+  await act(async () => drag('drop', groupHeader, 102))
+  expect(f.edit).not.toHaveBeenCalled()
+  expect(host.textContent!.indexOf('Lead')).toBeLessThan(host.textContent!.indexOf('CLI agents'))
+
+  // Drag Tools (inside CLI agents) onto top edge of Lead -> shows Top level line, ungroups AND places Tools before Lead.
+  await act(async () => drag('dragstart', toolsRow))
+  await act(async () => drag('dragover', leadRow, 102))
+  expect(host.querySelector('[data-sidebar-drop-line="seam"]')?.textContent).toContain('Top level')
+  await act(async () => drag('drop', leadRow, 102))
+  expect(f.edit).toHaveBeenCalledWith({ op: 'move', key: 'crew:chat:tools', group: '' })
+  const savedOrder = JSON.parse(localStorage.getItem(Object.keys(localStorage).find(k => k.includes('agent-order'))!) || '[]') as string[]
+  expect(savedOrder.indexOf('agent:crew:chat:tools')).toBeGreaterThanOrEqual(0)
+  expect(savedOrder.indexOf('agent:crew:chat:tools')).toBeLessThan(savedOrder.indexOf('agent:crew:chat:lead'))
+ } finally {
+  f.groups = {}; f.extra = []; f.edit.mockClear(); localStorage.clear()
   await act(async () => root.unmount())
  }
 })

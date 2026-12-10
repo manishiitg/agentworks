@@ -90,8 +90,8 @@ export interface CrewAgentActions {
   rename?: (name: string) => Promise<unknown>
   moveUp?: () => void
   moveDown?: () => void
-  /** Moves the dragged agent (by its order key) to this one's place. */
-  dropHere?: (fromKey: string) => void
+  /** Moves the dragged agent (by its order key) before or after this one (defaults to before). */
+  dropHere?: (fromKey: string, placement?: 'before' | 'after') => void
   setSidebarHidden?: (hidden: boolean) => void
   /** A fork: hang it under that agent's key, or '' to move it out to its own place (#3504). */
   forkParent?: (parentKey: string, makeWorker?: boolean) => Promise<void>
