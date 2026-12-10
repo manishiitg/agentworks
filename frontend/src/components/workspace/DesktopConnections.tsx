@@ -811,7 +811,7 @@ function ExpandableCrew({ projectId, connectionId, selected, initialOpen, childr
     local: here,
     connectionId,
   }
-  return <div ref={selectedRef} className={expanded ? 'mt-2.5 border-t border-border/45 pt-2.5 pb-1 first:mt-0 first:border-t-0 first:pt-0 last:pb-0' : undefined}>
+  return <div ref={selectedRef} className={expanded ? 'mt-2.5 pb-1 first:mt-0 last:pb-0' : undefined}>
     {children(expanded, () => toggle(key, initialOpen), activityLabel, undefined, () => { if (!expanded) toggle(key, initialOpen) })}
     {expanded && <SidebarCrewAgents projectId={projectId} selected={selected} hiddenExpansion={hiddenExpansion} loaded={loaded} />}
     {expanded && <SidebarProjectDashboards projectId={projectId} connection={here ? undefined : connectionId} />}
