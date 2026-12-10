@@ -268,9 +268,8 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
     const owner = tab.metadata?.agentProfileTabOwnerName
     // Other people's agents sit under their name (left menu headings, tab strip groups), so the name alone (owner, 5 Nov).
     // The default agent's name is its own chat's, from the server (Agent until renamed, #4030).
-    // The person's own online agent names its project, so it reads apart from this Mac's agents (#4121).
-    const online = tab.metadata?.agentProfileOnlineProject
-    if (online) return `${sideChatName(tab)} · ${online.name}`
+    // The person's own online or machine agent shows where it runs by its mark (cloud, machine name), not the project's name again (owner, 10 Dec).
+    if (tab.metadata?.agentProfileOnlineProject) return sideChatName(tab)
     const canonicalFallback = tab.name && tab.name !== 'Chat' && tab.name !== 'Builder' ? tab.name : 'Agent'
     return compactOwnerChatName(tab.tabId === canonicalTabId ? listedFor(tab)?.name || canonicalFallback : sideChatName(tab), owner)
   }

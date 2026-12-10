@@ -38,7 +38,7 @@ export function applyWorkChatModels(profileId: string, projectId: string, models
     if (!model) continue
     if (model.error) {
       // Drop the earlier guess so the chat box shows the server's "Model unavailable", not a stale model.
-      store.setTabMetadata(tab.tabId, { agentProfileChatModelLabel: model.display_label, agentProfileChatModelOverride: model.own_model, agentProfileCanOpenModels: canOpenModels, agentProfileEngine: undefined, agentProfileModelID: undefined, agentProfileReasoningEffort: undefined, agentProfileConnectionID: undefined })
+      store.setTabMetadata(tab.tabId, { agentProfileChatModelLabel: model.display_label, agentProfileChatModelOverride: model.own_model, agentProfileCanOpenModels: canOpenModels, agentProfileModelUnavailable: true, agentProfileEngine: undefined, agentProfileModelID: undefined, agentProfileReasoningEffort: undefined, agentProfileConnectionID: undefined })
       continue
     }
     const changed = tab.metadata?.agentProfileConnectionID !== model.connection_id || tab.metadata?.agentProfileEngine !== model.engine || tab.metadata?.agentProfileModelID !== model.model_id || tab.metadata?.agentProfileReasoningEffort !== model.reasoning_effort
@@ -46,7 +46,7 @@ export function applyWorkChatModels(profileId: string, projectId: string, models
     store.setTabMetadata(tab.tabId, {
       agentProfileChatModelOverride: model.own_model, agentProfileEngine: model.engine, agentProfileConnectionID: model.connection_id,
       agentProfileModelID: model.model_id, agentProfileReasoningEffort: model.reasoning_effort,
-      agentProfileChatModelLabel: model.display_label,
+      agentProfileChatModelLabel: model.display_label, agentProfileModelUnavailable: undefined,
       agentProfileCanOpenModels: canOpenModels,
       ...(changed ? { agentProfileRuntimeDirty: Boolean(tab.sessionId) } : {}),
     })

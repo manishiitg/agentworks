@@ -464,6 +464,8 @@ export interface ChatTab {
     agentProfileChatModelOverride?: boolean
     // Server-rendered compact agent/model name, never used to select a runtime.
     agentProfileChatModelLabel?: string
+    /** The server says this chat's model can't be used; the message box asks for another. */
+    agentProfileModelUnavailable?: boolean
     agentProfileCanOpenModels?: boolean
     agentProfileEngine?: string
     // A model within that engine's provider (the composer's switcher). Sent as

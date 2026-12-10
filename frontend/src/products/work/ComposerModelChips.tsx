@@ -266,7 +266,9 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
   const effectiveWorkspacePath = sourceConnection || macProject ? '' : workspacePath
   const key = meta?.agentProfileConversationKey
   const conversationKey = key && (key === projectId || key.startsWith(`${projectId}:chat:`)) ? key : meta?.agentProfileIsDefaultAgent ? projectId : ''
-  const enabled = Boolean(meta?.agentProfileCanOpenModels && !meta.isViewOnly && projectId && conversationKey && meta.agentProfileEngine)
+  // The server says this chat's model can't be used (a retired one, for example): the menu still opens, to pick another.
+  const unavailable = Boolean(meta?.agentProfileModelUnavailable && !meta.agentProfileEngine)
+  const enabled = Boolean(meta?.agentProfileCanOpenModels && !meta.isViewOnly && projectId && conversationKey && (meta.agentProfileEngine || unavailable))
   // "Pick another model" (e.g. FreeModelHint after a 429) opens this active chat's model menu directly.
   useEffect(() => {
     if (!enabled) return
@@ -280,7 +282,9 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
     return () => window.removeEventListener(openChatModelPickerEvent, listener)
   }, [enabled, tabId])
   const sources = useWorkModelSources({ profileId, profileVersion: meta?.agentProfileVersion, accountProduct: profileId, workspacePath: effectiveWorkspacePath, connection: sourceConnection, macProject, enabled })
-  const selectedOption = enabled ? sources.options.find(option => option.id === meta?.agentProfileEngine) : undefined
+  const selectedOption = !enabled ? undefined : unavailable
+    ? sources.accounts ? sources.options.find(option => sources.accounts?.some(account => account.provider === option.provider && accountUsable(account) && accountConfigured(account))) ?? sources.options[0] : undefined
+    : sources.options.find(option => option.id === meta?.agentProfileEngine)
   const connectionId = meta?.agentProfileConnectionID || undefined
   // A company account from a connected server counts on that server: its limits come from there.
   const companyServer = sources.accounts?.find(account => account.id === (connectionId || meta?.agentProfileChatConnectionID))?.via_connection
@@ -371,8 +375,8 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
     : undefined
   const keyService = selectedOption?.provider === 'pi-cli' ? byokServiceOf(inUseAccount) : undefined
   const models: Choice[] = accountSelectionDisabled ? [] : selectableModels.map(model => ({ id: model.model_id, label: model.model_name || model.model_id, isFree: Boolean(model.is_free) }))
-  const currentModel = meta?.agentProfileModelID || defaultForOption(selectedOption, connectionId).modelId
-  const levels = levelsForModel(currentModel)
+  const currentModel = unavailable ? '' : meta?.agentProfileModelID || defaultForOption(selectedOption, connectionId).modelId
+  const levels = unavailable ? [] : levelsForModel(currentModel)
   const currentEffort = effortForModel(currentModel, meta?.agentProfileReasoningEffort)
   const effortLabel = levels.find(level => level.id === currentEffort)?.label
   // Antigravity puts the effort in the model id: the chip names the model and Effort picks the id's ending, as for Claude.
@@ -398,7 +402,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
     setSaving(true)
     try {
       await agentApi.setAgentProfileChatModel(profileId, projectId, {
-        conversation_key: conversationKey, engine: option.id, model_id: modelId, reasoning_effort: reasoningEffort, connection_id: targetConnectionId || (current ? connectionId : switchAccountFor(option)),
+        conversation_key: conversationKey, engine: option.id, model_id: modelId, reasoning_effort: reasoningEffort, connection_id: targetConnectionId || (current && !unavailable ? connectionId : switchAccountFor(option)),
       }, sourceConnection)
       await queryClient.invalidateQueries({ queryKey: workChatModelsQueryKey(profileId, projectId) })
     } catch (cause) {
@@ -407,7 +411,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
     } finally { setSaving(false) }
   }
   const switchTo = (option: AgentProfileProviderOption, modelId?: string, targetConnectionId?: string) => {
-    if (option.id === selectedOption.id && (!targetConnectionId || targetConnectionId === currentAccountId)) return void save(option, modelId || currentModel, effortForPick(modelId || currentModel, currentEffort))
+    if (!unavailable && option.id === selectedOption.id && (!targetConnectionId || targetConnectionId === currentAccountId)) return void save(option, modelId || currentModel, effortForPick(modelId || currentModel, currentEffort))
     const defaults = defaultForOption(option, targetConnectionId || switchAccountFor(option))
     const model = modelId || defaults.modelId
     void save(option, model, effortForPick(model, defaults.reasoningEffort, option), targetConnectionId)
