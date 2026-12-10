@@ -324,7 +324,7 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 	if store, err := termLookup.ensureSnapshot(ctx); err == nil {
 		waits = crewTeamMessageWaitStartsWithSnapshot(t.ProjectID, out, store)
 	}
-	logAtMostEvery("crew_team_agents_build|"+t.ProjectID, logOnChangeRepeat, "[CREW_TEAM] project=%s event=agents_build people=%d terminals=%d store_reads=%d claims_reads=%d ms=%d", t.ProjectID, len(out), terminalCount, termLookup.storeReads, termLookup.claimsReads, time.Since(started).Milliseconds())
+	logAtMostEvery("crew_team_agents_build|"+t.ProjectID, logOnChangeRepeat, "[CREW_TEAM] project=%s event=agents_build people=%d terminals=%d snapshot_agents=%d store_reads=%d claims_reads=%d ms=%d", t.ProjectID, len(out), terminalCount, len(termLookup.snapshot.Agents), termLookup.storeReads, termLookup.claimsReads, time.Since(started).Milliseconds())
 	ownerOf := map[string]string{} // chat key -> its person's name, to say who a wait is on
 	for _, person := range out {
 		for _, agent := range person.Agents {

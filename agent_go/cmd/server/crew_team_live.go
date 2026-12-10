@@ -311,9 +311,11 @@ func crewTeamMessageWaitStartsWithSnapshot(project string, people []crewTeamAgen
 	if len(allowed) == 0 {
 		return out
 	}
-	for _, conversation := range store.Conversations {
+	for i := range store.Conversations {
+		conversation := &store.Conversations[i]
 		valid := true
-		for _, endpoint := range conversation.Endpoints {
+		for j := range conversation.Endpoints {
+			endpoint := &conversation.Endpoints[j]
 			if endpoint.Kind != triggerCallerCrew || endpoint.ID != project || endpoint.External || endpoint.NamedAgentID != "" || !allowed[endpoint.ChatKey] {
 				valid = false
 			}
