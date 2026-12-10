@@ -41,7 +41,7 @@ export function AgentRemovalDialog({ projectId }: { projectId: string }) {
     setPreview(null); setChoices({}); setError('')
     dialogRef.current?.focus()
     const meta = mine.tab.metadata!
-    void agentApi.previewAgentRemoval(meta.agentProfileId!, meta.agentProfileConversationKey!).then(result => {
+    void agentApi.previewAgentRemoval(meta.agentProfileId!, meta.agentProfileConversationKey!, mine.tab.sessionId).then(result => {
       if (active && isChatIdentityCurrent(mine.identity)) setPreview(result)
     }).catch(cause => { if (active) setError(cause?.response?.data?.error || 'Could not load linked work. Try again.') })
     return () => { active = false }
