@@ -136,35 +136,56 @@ func (b *desktopRelayBusy) report(ctx context.Context, id string, heartbeat bool
 		if b.told[key] != state {
 			log.Printf("[CREW_RELAY] turn project=%s conversation=%s state=%s", chat.project, chat.conversation, state)
 		}
+		var macActive *bool
+		if state == "waiting" {
+			macActive = boolPtr(desktopUserActiveOnMac(ctx))
+		}
 		if b.send(crewRelayMessage{
 			Type:         "running",
 			Project:      chat.project,
 			Conversation: chat.conversation,
 			State:        state,
 			AgentName:    chat.title,
+			MacActive:    macActive,
 		}) == nil {
 			b.told[key] = state
 		}
 	case state == "" && b.told[key] != "":
 		outcome, reason, turnCount, costUSD := b.finishedTurnDetails(id)
-		lastLine := b.api.desktopCrewConversationLastLine(ctx, chat.local, chat.pair, chat.conversation)
-		log.Printf("[CREW_RELAY] turn project=%s conversation=%s state=idle outcome=%s reason=%q", chat.project, chat.conversation, outcome, reason)
+		lastLine, hasNextSteps := b.api.desktopCrewConversationSummary(ctx, chat.local, chat.pair, chat.conversation)
+		skipNotify := b.shouldSkipFinishedNotify(id)
+		macActive := desktopUserActiveOnMac(ctx)
+		log.Printf("[CREW_RELAY] turn project=%s conversation=%s state=idle outcome=%s next_steps=%t mac_active=%t reason=%q", chat.project, chat.conversation, outcome, hasNextSteps, macActive, reason)
 		_ = b.send(crewRelayMessage{
-			Type:         "running",
-			Project:      chat.project,
-			Conversation: chat.conversation,
-			State:        "idle",
-			AgentName:    chat.title,
-			Outcome:      outcome,
-			LastLine:     lastLine,
-			TurnCount:    turnCount,
-			CostUSD:      costUSD,
+			Type:                 "running",
+			Project:              chat.project,
+			Conversation:         chat.conversation,
+			State:                "idle",
+			AgentName:            chat.title,
+			Outcome:              outcome,
+			LastLine:             lastLine,
+			TurnCount:            turnCount,
+			CostUSD:              costUSD,
+			MacActive:            &macActive,
+			HasNextSteps:         hasNextSteps,
+			AgentMessageOnlyTurn: skipNotify,
 		})
 		delete(b.told, key)
 	}
 	if chat.main {
 		b.reportCrew(ctx, chat, state)
 	}
+}
+
+func (b *desktopRelayBusy) shouldSkipFinishedNotify(id string) bool {
+	active, ok := b.api.getActiveSession(id)
+	if !ok || active == nil {
+		return false
+	}
+	if active.AgentMessageOnlyTurn {
+		return true
+	}
+	return isScheduledSessionIdentity(id, active.TriggeredBy) || strings.HasPrefix(active.TurnProvider, "bot_")
 }
 
 // reportCrew words the main chat's turn for the phone's Crew list, with its last line, when it changes.
