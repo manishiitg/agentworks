@@ -17,6 +17,8 @@ const mocks = vi.hoisted(() => ({
   openGlobalTab: vi.fn(() => true),
   openGlobalActivitySession: vi.fn().mockResolvedValue(undefined),
   sendWorkspacePaneMessageToChat: vi.fn().mockResolvedValue(undefined),
+  teamState: { view: undefined as undefined | { team?: { on?: boolean }; shared_in?: unknown; agents?: Array<{ key: string; mine?: boolean; in_team?: boolean; audience?: 'whole_team' | 'chosen'; chosen_people?: { name: string }[]; chat_share?: string }> } },
+  teamAgentRow: undefined as undefined | { key: string; mine?: boolean; in_team?: boolean; audience?: 'whole_team' | 'chosen'; chosen_people?: { name: string }[]; chat_share?: string },
 }))
 
 vi.mock('../../services/api', () => ({
@@ -80,7 +82,18 @@ vi.mock('../../products/work/YourComputerPanel', () => ({
   refreshCrewPlace: vi.fn(),
   useYourComputerSummary: () => 'online',
 }))
-vi.mock('../../products/work/teamApi', () => ({ teamRequest: vi.fn() }))
+vi.mock('../../products/work/teamApi', () => ({
+  teamRequest: vi.fn(),
+  useTeamTab: () => mocks.teamState,
+  teamAgentForTab: () => mocks.teamAgentRow,
+}))
+vi.mock('../../products/work/ShareCrew', () => ({
+  HeaderAgentSharing: ({ projectId, agentKey, defaultOpen, bare }: { projectId: string; agentKey: string; defaultOpen?: boolean; bare?: boolean }) => (
+    <div data-testid="header-agent-sharing-mock" data-project={projectId} data-agent-key={agentKey} data-open={String(Boolean(defaultOpen))} data-bare={String(Boolean(bare))}>
+      Sharing card for {agentKey}
+    </div>
+  ),
+}))
 vi.mock('./TeamMonitor', () => ({ useTeamCrews: () => ({ sources: [] }) }))
 vi.mock('../ui/MarkdownRenderer', () => ({
   MarkdownRenderer: ({ content }: { content: string }) => <div data-testid="markdown-body">{content}</div>,
@@ -96,6 +109,8 @@ afterEach(() => {
   mocks.tabEvents = {}
   mocks.activeSessionsCache = []
   mocks.crewAgentsState = { projectId: null, agents: [] }
+  mocks.teamState = { view: undefined }
+  mocks.teamAgentRow = undefined
   vi.clearAllMocks()
   window.localStorage.clear()
   window.history.replaceState({}, '', '/')
@@ -472,6 +487,105 @@ describe('MobileCompanion Needs-you cards (#6387)', () => {
         backBtn!.click()
       })
       expect(onBack).toHaveBeenCalledTimes(1)
+    } finally {
+      await act(async () => root.unmount())
+      host.remove()
+    }
+  })
+
+  it('shows Team sharing pill in the phone chat header and opens HeaderAgentSharing in a bottom sheet (#6909)', async () => {
+    window.history.replaceState({}, '', '/projects/proj-1?agent=agent-a&mobile_tab=chat')
+    mocks.chatTabs = {
+      'tab-a': {
+        tabId: 'tab-a',
+        name: 'Mobile Builder',
+        sessionId: 'sess-a',
+        isStreaming: false,
+        metadata: {
+          agentProfileId: 'work',
+          agentProfileProjectId: 'proj-1',
+          agentProfileConversationKey: 'proj-1:chat:agent-a',
+          agentProfileTabCanWrite: true,
+        },
+      } as ChatTab,
+    }
+    mocks.teamState = { view: { team: { on: true } } }
+    mocks.teamAgentRow = { key: 'agent-a', mine: true, in_team: true, audience: 'whole_team', chat_share: 'summaries' }
+
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(
+          <MobileCompanion
+            projectId="proj-1"
+            projectName="Demo Project"
+            activeTabId="tab-a"
+            activeSessionId="sess-a"
+            chatOnly={false}
+            chat={<div data-testid="chat-slot">Chat</div>}
+          />,
+        )
+      })
+
+      const shareBtn = host.querySelector('[data-testid="mobile-header-share-button"]') as HTMLButtonElement | null
+      expect(shareBtn).toBeTruthy()
+      expect(shareBtn!.textContent).toContain('Summaries')
+
+      await act(async () => {
+        shareBtn!.click()
+      })
+      const sheet = host.querySelector('[data-testid="mobile-header-share-sheet"]')
+      expect(sheet).toBeTruthy()
+      const card = sheet!.querySelector('[data-testid="header-agent-sharing-mock"]')
+      expect(card?.getAttribute('data-project')).toBe('proj-1')
+      expect(card?.getAttribute('data-agent-key')).toBe('agent-a')
+      expect(card?.getAttribute('data-open')).toBe('true')
+      expect(card?.getAttribute('data-bare')).toBe('true')
+    } finally {
+      await act(async () => root.unmount())
+      host.remove()
+    }
+  })
+
+  it('hides the phone header Team sharing pill when viewing a read-only teammate chat (#6909)', async () => {
+    window.history.replaceState({}, '', '/projects/proj-1?agent=agent-b&mobile_tab=chat')
+    mocks.chatTabs = {
+      'tab-b': {
+        tabId: 'tab-b',
+        name: 'Teammate Agent',
+        sessionId: 'sess-b',
+        isStreaming: false,
+        metadata: {
+          agentProfileId: 'work',
+          agentProfileProjectId: 'proj-1',
+          agentProfileConversationKey: 'proj-1:chat:agent-b',
+          isViewOnly: true,
+        },
+      } as ChatTab,
+    }
+    mocks.teamState = { view: { team: { on: true } } }
+    mocks.teamAgentRow = { key: 'agent-b', mine: true, in_team: true, audience: 'whole_team' }
+
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(
+          <MobileCompanion
+            projectId="proj-1"
+            projectName="Demo Project"
+            activeTabId="tab-b"
+            activeSessionId="sess-b"
+            chatOnly={false}
+            chat={<div data-testid="chat-slot">Chat</div>}
+          />,
+        )
+      })
+
+      expect(host.querySelector('[data-testid="mobile-header-share-button"]')).toBeNull()
     } finally {
       await act(async () => root.unmount())
       host.remove()

@@ -32,6 +32,7 @@ import {
 } from '../../services/notifications'
 import { useChatStore, type ChatTab } from '../../stores/useChatStore'
 import { useCrewAgentsStore } from '../chat/AgentCard'
+import { AgentShareIcon, agentTeamShareFromRow, describeAgentShare, onlyMeShare, type AgentShareDisplay } from '../chat/AgentInTeamMark'
 import { AgentPlaceMark } from '../chat/AgentIcon'
 import { useProductNavigationToolbarStore } from '../../stores/useProductNavigationToolbarStore'
 import { useLiveRefetch } from '../../hooks/useLiveRefetch'
@@ -43,7 +44,8 @@ import { sendWorkspacePaneMessageToChat } from '../../utils/workspacePaneChat'
 import { isInternalChildSession } from '../../utils/workflowSessionKinds'
 import { NeedCard } from '../../products/work/ActivitySection'
 import { refreshCrewPlace, useYourComputerSummary } from '../../products/work/YourComputerPanel'
-import { teamRequest, type TeamTarget } from '../../products/work/teamApi'
+import { HeaderAgentSharing } from '../../products/work/ShareCrew'
+import { teamAgentForTab, teamRequest, useTeamTab, type TeamTarget } from '../../products/work/teamApi'
 import type { TeamNeedAnswer } from '../../products/work/TeamActivity'
 import { useTeamCrews } from './TeamMonitor'
 import { MarkdownRenderer } from '../ui/MarkdownRenderer'
@@ -123,6 +125,13 @@ function ProjectPill({ name, show }: { name?: string; show: boolean }) {
       {name}
     </span>
   )
+}
+
+function mobileHeaderShareLabel(info: AgentShareDisplay): string {
+  if (info.shortLabel === 'Summaries only') return 'Summaries'
+  if (info.shortLabel === 'Chat together') return 'Together'
+  if (info.shortLabel === 'Private chat') return 'Team'
+  return info.shortLabel
 }
 
 function shouldIgnoreCardOpenClick(target: EventTarget | null, currentTarget: EventTarget): boolean {
@@ -992,6 +1001,30 @@ export function MobileCompanion({
   const currentAgentName = currentTab?.name?.trim() || agentRoster.find(a => a.isCurrent)?.name || 'Chat'
   const currentAgentStatus = agentRoster.find(a => a.isCurrent)?.status || (currentTab?.isStreaming ? 'running' : 'idle')
 
+  // Team sharing control for the phone chat header (#6909): mirrors desktop AgentCard share pill and opens HeaderAgentSharing.
+  const [shareSheetOpen, setShareSheetOpen] = useState(false)
+  useEffect(() => {
+    setShareSheetOpen(false)
+  }, [projectId, activeTabId])
+  const teamState = useTeamTab(projectId)
+  const sharesWithTeam = Boolean(teamState.view?.team?.on || teamState.view?.shared_in)
+  const activeCanControl = currentTab?.metadata?.isViewOnly !== true && currentTab?.metadata?.agentProfileTabCanWrite !== false
+  const activeConvKey = currentTab?.metadata?.agentProfileConversationKey
+  const activeIsDefault = Boolean(
+    currentTab?.metadata?.agentProfileIsDefaultAgent === true
+    || (activeConvKey && activeConvKey === projectId),
+  )
+  const activeTeamRow = activeCanControl
+    ? teamAgentForTab(teamState, activeConvKey, activeIsDefault, true)
+    : undefined
+  const activeTeamShare = sharesWithTeam ? agentTeamShareFromRow(activeTeamRow) : undefined
+  const activeOnlyMe = Boolean(sharesWithTeam && activeTeamRow?.mine && !activeTeamRow.in_team)
+  const headerShareDisplay = activeTeamShare
+    ? describeAgentShare(activeTeamShare)
+    : activeOnlyMe
+      ? onlyMeShare
+      : null
+
   // Open a tab or session in Chat view (routes through openAgentTab so ?agent= updates before activation
   // and WorkSurface never snaps back to the previously opened chat).
   const openAgentInChat = useCallback(
@@ -1206,6 +1239,27 @@ export function MobileCompanion({
             </span>
           </span>
         </div>
+
+        {/* Team sharing control (#6909): mirrors desktop AgentCard share pill and opens the same HeaderAgentSharing card */}
+        {headerShareDisplay && activeTeamRow && (
+          <button
+            type="button"
+            onClick={() => setShareSheetOpen(true)}
+            aria-label={headerShareDisplay.tooltip}
+            aria-expanded={shareSheetOpen}
+            aria-haspopup="dialog"
+            title={headerShareDisplay.tooltip}
+            data-testid="mobile-header-share-button"
+            className={`inline-flex h-8 max-w-[104px] shrink-0 items-center gap-1 rounded-full border px-2 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+              headerShareDisplay.tone === 'only-me'
+                ? 'border-border bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground'
+                : 'border-primary/35 bg-primary/10 text-primary hover:bg-primary/15'
+            }`}
+          >
+            <AgentShareIcon info={headerShareDisplay} className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">{mobileHeaderShareLabel(headerShareDisplay)}</span>
+          </button>
+        )}
 
         {/* Phone alerts bell */}
         <button
@@ -2011,6 +2065,19 @@ export function MobileCompanion({
             </p>
           )}
         </div>
+      </BottomSheet>
+
+      {/* Team Sharing Bottom Sheet (#6909): renders the same server-backed HeaderAgentSharing card as desktop */}
+      <BottomSheet
+        open={shareSheetOpen && Boolean(activeTeamRow)}
+        title={`Sharing · ${currentAgentName}`}
+        onClose={() => setShareSheetOpen(false)}
+      >
+        {activeTeamRow && (
+          <div data-testid="mobile-header-share-sheet" className="text-sm">
+            <HeaderAgentSharing projectId={projectId} agentKey={activeTeamRow.key} defaultOpen bare />
+          </div>
+        )}
       </BottomSheet>
 
       {/* Mac-only Settings Refusal Sheet */}

@@ -3497,7 +3497,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                     <TooltipTrigger asChild>
                       <div
                         data-testid="chat-input-statusline"
-                        className="flex h-7 max-w-[220px] items-center rounded-md border border-lime-400/20 bg-lime-400/5 px-1.5 font-mono text-[10px] text-lime-200/90"
+                        className="flex h-7 max-w-[220px] items-center rounded-md border border-lime-400/20 bg-lime-400/5 px-1.5 font-mono text-[10px] text-lime-200/90 max-md:hidden"
                         role="status"
                         aria-label={`Provider status: ${chatInputStatusLine}`}
                       >
@@ -3849,6 +3849,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                   return activeTab.metadata.agentProfileCanOpenModels
                     ? <Suspense fallback={label}><ComposerModelChips tabId={activeTabId} workspacePath={agentProfileWorkspace || ''} label={crewModelLabel} fallback={label}
                       busy={isTurnInFlight}
+                      onAttachPhoto={openImagePicker}
                       actions={{ uploading: isUploadingFiles, onAttach: openAttachmentPicker,
                         commands: commandPreview,
                         // New chat in the Context section starts over; no second Clear chat here.
@@ -3874,21 +3875,22 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                   onReviewWith={agentProfileId === 'work' && activeTabId && tabSessionId && !isViewOnly && activeTab?.metadata?.agentProfileTabCanWrite !== false && activeTab?.metadata?.agentProfileConversationKey && !activeTab.metadata.isScheduledRun && !activeTab.metadata.isBotRun
                     ? () => openReviewPicker(activeTabId, { target: 'reply' })
                     : undefined} />}
-                {agentProfileId === 'work' && tabSessionId && <ContextRing sessionId={tabSessionId} busy={isTurnInFlight} />}
-                {agentProfileId === 'work' && <CodeChatConnectionStatus sessionId={activeTab?.sessionId || ''} />}
-                {/* A Code/Crew tab names its account: global:<provider> (or empty: the selected provider's server account) is a shared account with its own limit; anything else is the person's own. */}
-                <SharedTokenUsageChip accountProvider={sharedAccountProvider(activeTab?.metadata?.agentProfileConnectionID
-                  || (activeTab?.metadata?.agentProfileChatProvider === currentOption?.provider ? activeTab?.metadata?.agentProfileChatConnectionID : undefined), currentOption?.provider)} sessionId={activeTab?.metadata?.agentProfileCanOpenModels ? tabSessionId || undefined : undefined} />
+                {/* On phones, ContextRing, laptop status, and shared usage move inside the + Chat controls sheet (#6909). */}
+                <span className="max-md:hidden contents">
+                  {agentProfileId === 'work' && tabSessionId && <ContextRing sessionId={tabSessionId} busy={isTurnInFlight} />}
+                  {agentProfileId === 'work' && <CodeChatConnectionStatus sessionId={activeTab?.sessionId || ''} />}
+                  {/* A Code/Crew tab names its account: global:<provider> (or empty: the selected provider's server account) is a shared account with its own limit; anything else is the person's own. */}
+                  <SharedTokenUsageChip accountProvider={sharedAccountProvider(activeTab?.metadata?.agentProfileConnectionID
+                    || (activeTab?.metadata?.agentProfileChatProvider === currentOption?.provider ? activeTab?.metadata?.agentProfileChatConnectionID : undefined), currentOption?.provider)} sessionId={activeTab?.metadata?.agentProfileCanOpenModels ? tabSessionId || undefined : undefined} />
+                </span>
               </div>
               <div className="ml-auto flex shrink-0 max-md:flex-nowrap md:min-w-0 md:max-w-full md:flex-wrap items-center justify-end gap-1">
                 {agentProfileId === 'work' && agentProfileProjectId && !isViewOnly && activeTab?.metadata?.agentProfileTabCanWrite !== false && !activeTab?.metadata?.isScheduledRun && !activeTab?.metadata?.isBotRun && (
-                  <span className="max-md:hidden">
-                    <ComposerPairButton
-                      projectId={agentProfileProjectId}
-                      conversationKey={activeTab?.metadata?.agentProfileConversationKey}
-                      isDefault={activeTab?.metadata?.agentProfileIsDefaultAgent === true || activeTab?.metadata?.agentProfileConversationKey === agentProfileProjectId}
-                    />
-                  </span>
+                  <ComposerPairButton
+                    projectId={agentProfileProjectId}
+                    conversationKey={activeTab?.metadata?.agentProfileConversationKey}
+                    isDefault={activeTab?.metadata?.agentProfileIsDefaultAgent === true || activeTab?.metadata?.agentProfileConversationKey === agentProfileProjectId}
+                  />
                 )}
                 <div className="flex items-center gap-1">
                     <div data-tour="chat-send-controls" data-testid="tour-chat-send-controls" className="flex items-center gap-1">
