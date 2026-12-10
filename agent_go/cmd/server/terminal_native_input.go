@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/claudecode"
+	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/musecli"
 	"log"
 	"os"
 	"strings"
@@ -78,6 +79,9 @@ func (o *nativeTerminalObserver) run() {
 			delete(o.api.nativeObservers, o.snapshot.SessionID)
 		}
 		o.api.nativeObserversMu.Unlock()
+		if o.provider == "muse-cli" && o.path != "" {
+			musecli.ReleaseNativeTranscriptCursor(o.path)
+		}
 		tmuxinput.Default.ClearInteractiveDraft(o.snapshot.TmuxSession)
 	}()
 	var checkedAt time.Time
@@ -250,9 +254,21 @@ func nativeTerminalFileStamp(path string) string {
 }
 
 func (o *nativeTerminalObserver) poll(prime bool) {
-	if _, warm := mcpagent.LookupSession(o.snapshot.SessionID); !warm && o.nativeRecords != nil && !tmuxinput.Default.HasInteractiveSubmissions(o.snapshot.TmuxSession) {
-		o.pollNativeCodingRecords()
-		return
+	hasTerminalInput := tmuxinput.Default.HasInteractiveSubmissions(o.snapshot.TmuxSession)
+	if !prime && !hasTerminalInput && !o.hasNativeInputs() {
+		// #6831: when no interactive terminal submission has occurred, chat-initiated
+		// turns already stream through the live path and consume() ignores transcript rows.
+		// Skip the 400ms ReadNativeTranscript poll once primed (and for cold record-backed
+		// sessions) while keeping structured coding-record polling active.
+		if o.primed {
+			logOnChange("native_obs_skip:"+o.snapshot.SessionID, "[NATIVE_TERMINAL] event=transcript_poll_skipped session=%s provider=%s reason=no_terminal_input", o.snapshot.SessionID, o.provider)
+			o.pollNativeCodingRecords()
+			return
+		}
+		if _, warm := mcpagent.LookupSession(o.snapshot.SessionID); !warm && o.nativeRecords != nil {
+			o.pollNativeCodingRecords()
+			return
+		}
 	}
 	messages, path, ok := o.read()
 	o.pollNativeCodingRecords()

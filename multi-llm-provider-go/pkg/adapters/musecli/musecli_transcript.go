@@ -339,19 +339,93 @@ type museTranscriptReaderState struct {
 }
 
 const (
-	museTranscriptCacheMaxEntries = 256
+	museTranscriptCacheMaxEntries = 16
+	museTranscriptCacheIdleTTL    = 10 * time.Minute
 	museTranscriptTailSigBytes    = 64
 	museTranscriptIncLogInterval  = 60 * time.Second
 )
 
 var (
-	museTranscriptCacheMu sync.Mutex
-	museTranscriptCache   = map[museTranscriptCacheKey]*museTranscriptReaderState{}
+	museTranscriptCacheMu           sync.Mutex
+	museTranscriptCache             = map[museTranscriptCacheKey]*museTranscriptReaderState{}
+	museTranscriptLastLoggedEntries = -1
+	museTranscriptLastLoggedBucket  = -1
 
 	museMarkerCommandIntake = []byte(`"runtime.command_intake.received"`)
 	museMarkerUserIntent    = []byte(`"runtime.user_intent.accepted"`)
 	museMarkerAssistantMsg  = []byte(`"assistant_message_committed"`)
 )
+
+func museApproxMessageBytes(msgs []llmtypes.MessageContent) int {
+	total := len(msgs) * 64
+	for _, m := range msgs {
+		for _, p := range m.Parts {
+			switch c := p.(type) {
+			case llmtypes.TextContent:
+				total += len(c.Text)
+			case *llmtypes.TextContent:
+				if c != nil {
+					total += len(c.Text)
+				}
+			case llmtypes.ToolCall:
+				if c.FunctionCall != nil {
+					total += len(c.FunctionCall.Name) + len(c.FunctionCall.Arguments)
+				}
+			case llmtypes.ToolCallResponse:
+				total += len(c.Content)
+			}
+		}
+	}
+	return total
+}
+
+func museLogCursorStateLocked() {
+	entries := len(museTranscriptCache)
+	approxBytes := 0
+	for k, st := range museTranscriptCache {
+		approxBytes += len(k.logPath) + len(st.tailSig) + museApproxMessageBytes(st.messages) + (len(st.seen)+len(st.ended)+len(st.starts))*64
+	}
+	bucket := approxBytes / (64 * 1024)
+	if entries != museTranscriptLastLoggedEntries || bucket != museTranscriptLastLoggedBucket {
+		museTranscriptLastLoggedEntries = entries
+		museTranscriptLastLoggedBucket = bucket
+		log.Printf("[MUSE_TRANSCRIPT] event=cursor_state entries=%d approx_bytes=%d", entries, approxBytes)
+	}
+}
+
+func museSweepIdleTranscriptStatesLocked(now time.Time) {
+	evicted := false
+	for k, st := range museTranscriptCache {
+		if now.Sub(st.lastUsed) >= museTranscriptCacheIdleTTL {
+			delete(museTranscriptCache, k)
+			evicted = true
+		}
+	}
+	if evicted {
+		museLogCursorStateLocked()
+	}
+}
+
+// ReleaseNativeTranscriptCursor drops any incremental cursor state held for
+// logPath once its observer or turn finishes so memory does not grow with history (#6831).
+func ReleaseNativeTranscriptCursor(logPath string) {
+	logPath = strings.TrimSpace(logPath)
+	if logPath == "" {
+		return
+	}
+	museTranscriptCacheMu.Lock()
+	defer museTranscriptCacheMu.Unlock()
+	removed := false
+	for k := range museTranscriptCache {
+		if k.logPath == logPath {
+			delete(museTranscriptCache, k)
+			removed = true
+		}
+	}
+	if removed {
+		museLogCursorStateLocked()
+	}
+}
 
 func museLineNeedsMessageParse(line []byte, includeTools bool) bool {
 	if includeTools {
@@ -535,6 +609,7 @@ func readMuseTranscriptMessagesWithStats(logPath, runID string, withTools bool) 
 	key := museTranscriptCacheKey{logPath: logPath, runID: runID, includeTools: withTools}
 
 	museTranscriptCacheMu.Lock()
+	museSweepIdleTranscriptStatesLocked(started)
 	prev := museTranscriptCache[key]
 	var (
 		startOffset int64
@@ -671,6 +746,7 @@ func readMuseTranscriptMessagesWithStats(logPath, runID string, withTools bool) 
 	}
 
 	museTranscriptCacheMu.Lock()
+	museSweepIdleTranscriptStatesLocked(now)
 	if _, exists := museTranscriptCache[key]; !exists {
 		museEvictOldestTranscriptStateLocked()
 	}
@@ -695,6 +771,7 @@ func readMuseTranscriptMessagesWithStats(logPath, runID string, withTools bool) 
 		lastIncLog:     nextIncLog,
 		loggedIncFirst: nextLogged,
 	}
+	museLogCursorStateLocked()
 	museTranscriptCacheMu.Unlock()
 
 	return out, true, stats

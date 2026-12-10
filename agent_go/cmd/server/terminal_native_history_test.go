@@ -76,6 +76,38 @@ func TestNativeTerminalObserverReadsPrivateClaudeHome(t *testing.T) {
 	}
 }
 
+// #6831: once primed, nativeTerminalObserver.poll(false) skips reading the native
+// transcript while no interactive terminal submission has occurred (chat-initiated
+// turns already stream live), and resumes immediately once terminal input arrives.
+func TestNativeTerminalObserverSkipsTranscriptPollWithoutTerminalInput(t *testing.T) {
+	workingDir, path := privateClaudeHistoryFixture(t)
+	writeClaudeChatTurns(t, path, "initial", "initial reply")
+	o := nativeInputObserverFixture(t)
+	o.provider, o.nativeID, o.workingDir, o.home = "claude-code", "native-private", workingDir, t.TempDir()
+
+	o.poll(true)
+	if !o.primed || o.path != path {
+		t.Fatalf("expected primed observer on %q, got primed=%v path=%q", path, o.primed, o.path)
+	}
+	stampBefore := o.fileStamp
+
+	// Grow the transcript as a live chat turn would, without any tmux interactive input.
+	writeClaudeChatTurns(t, path, "initial", "initial reply", "chat prompt", "streaming reply")
+	o.poll(false)
+	if o.fileStamp != stampBefore || len(o.previous) != 2 {
+		t.Fatalf("poll(false) without terminal input should skip transcript read: prev=%d stampChanged=%v", len(o.previous), o.fileStamp != stampBefore)
+	}
+
+	// Once interactive terminal input occurs, poll(false) reads and accepts the terminal turn.
+	tmuxinput.Default.NoteInteractiveInput(o.snapshot.TmuxSession, []byte("from terminal\r"))
+	writeClaudeChatTurns(t, path, "initial", "initial reply", "from terminal", "terminal reply")
+	o.poll(false)
+	counts := nativeTerminalEventUserCounts(o.api.eventStore, o.snapshot.SessionID)
+	if counts["from terminal"] != 1 {
+		t.Fatalf("expected terminal input to be accepted once submitted, got counts=%v", counts)
+	}
+}
+
 // PLAT-525: a chat read restores the platform journal, never historical CLI
 // rows. Live terminal input is captured by the separate native observer above.
 func TestChatPageKeepsSavedHistoryWithoutNativeTranscriptCatchup(t *testing.T) {
