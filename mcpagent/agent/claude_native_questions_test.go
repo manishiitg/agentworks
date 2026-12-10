@@ -74,9 +74,11 @@ func TestClaudeNativeQuestionsEmittedOptions(t *testing.T) {
 						t.Fatalf("ExitPlanMode tools=%s allowed=%s, want offered=%v", tools, allowed, want && sdk)
 					}
 					// #6873: an attended SDK turn in Full CLI runs in Claude's normal mode, so actions Claude always asks a
-					// person about (an Artifact delete) reach the card instead of being refused; others skip approvals.
-					if mode == codingAgentToolsFull && (metadata[claudecode.MetadataKeyDangerouslySkipPermissions] == true) == (want && sdk) {
-						t.Fatalf("skip approvals=%v, want %v", metadata[claudecode.MetadataKeyDangerouslySkipPermissions], !(want && sdk))
+					// person about (an Artifact delete) reach the card instead of being refused; unattended turns (worker,
+					// agent-message, schedule) keep skipping approvals because nobody can answer a card.
+					wantNormalMode := want && sdk && a.userAnswersNativeQuestions
+					if mode == codingAgentToolsFull && (metadata[claudecode.MetadataKeyDangerouslySkipPermissions] == true) == wantNormalMode {
+						t.Fatalf("skip approvals=%v, want %v", metadata[claudecode.MetadataKeyDangerouslySkipPermissions], !wantNormalMode)
 					}
 					// #6851: Claude may start planning itself only where ExitPlanMode can bring it back out.
 					if slices.Contains(strings.Split(tools, ","), "EnterPlanMode") != (want && sdk && mode == codingAgentToolsFull) {
