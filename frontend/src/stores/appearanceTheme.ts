@@ -48,7 +48,7 @@ export interface AppearanceTheme {
   background_video?: { url?: string; asset_id?: string; dim: number; playback_rate: number } | null
   /** How see-through each surface is; decoration lives only in personal CSS. */
   materials?: Record<string, { opacity?: number; blur?: number }>
-  loader?: { style?: 'ring' | 'dots' | 'pulse' | 'orbit' | 'bar'; duration_ms?: number } | null
+  loader?: { style?: 'sparkle' | 'ring' | 'dots' | 'pulse' | 'orbit' | 'bar'; duration_ms?: number } | null
   icons?: { style?: 'round' | 'square'; stroke_width?: number; scale?: number } | null
   borders?: Partial<Record<AppearanceBorderSurface, AppearanceBorder>>
 }

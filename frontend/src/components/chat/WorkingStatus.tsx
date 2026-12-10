@@ -62,7 +62,7 @@ export function WorkingStatus({ realStatus, startedAt, lastOutputAt, phase, clas
       <span aria-hidden="true" className="truncate" title={durationTitle}>
         <span className="text-[hsl(var(--working-accent))]">
           <LoadingIndicator className="h-[1em] w-[1em]" data-testid="working-glyph" />{' '}
-          <span data-testid="working-word">{text}</span>
+          <span data-testid="working-word" className="aw-working-shimmer">{text}</span>
         </span>
         {elapsed ? <span className="text-muted-foreground">{elapsed}</span> : null}
       </span>

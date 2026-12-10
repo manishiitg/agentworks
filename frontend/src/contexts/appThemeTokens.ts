@@ -62,7 +62,7 @@ export function appearanceTokens(theme: AppearanceTheme, profile: AppearanceProf
 /** The provider owns these inline tokens and optional control sheet, including cleanup. */
 export function applyAppearanceTokens(root: HTMLElement, theme: AppearanceTheme, profile: AppearanceProfile): () => void {
   const tokens = appearanceTokens(theme, profile)
-  root.dataset.appearanceLoader = theme.loader?.style || 'ring'
+  root.dataset.appearanceLoader = theme.loader?.style || 'sparkle'
   for (const [name, value] of Object.entries(tokens)) root.style.setProperty(name, value)
   const css = appearanceControlCSS(theme, profile)
   const sheet = css ? new CSSStyleSheet() : null
