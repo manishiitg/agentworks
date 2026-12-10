@@ -283,7 +283,7 @@ it('renders inside a full-width bottom sheet dialog on phone viewports', async (
   }
 })
 
-it('composerKeyHint shows hints only when project placeholder is empty and falls back to Message… (#6985)', () => {
+it('composerKeyHint leads with Enter to send/steer and queue hints when project placeholder is empty (#6985, #6989)', () => {
   const originalMatchMedia = window.matchMedia
   try {
     window.matchMedia = vi.fn().mockImplementation((query: string) => ({
@@ -297,10 +297,10 @@ it('composerKeyHint shows hints only when project placeholder is empty and falls
       dispatchEvent: vi.fn(),
     }))
     const noneLimit = { usd: 0, steps: 0, steps_only: false }
-    expect(composerKeyHint('', false, noneLimit)).toBe(`${messageLimitKey} to send with a limit`)
-    expect(composerKeyHint('', true, noneLimit)).toMatch(/to queue {3}· {3}.*to send with a limit$/)
-    expect(composerKeyHint('', false, { usd: 5, steps: 0, steps_only: false })).toBe(`limit $5.00 each message   ·   ${messageLimitKey} to send with a limit`)
-    expect(composerKeyHint('', false)).toBe('Message…')
+    expect(composerKeyHint('', false, noneLimit)).toBe(`↵ to send   ·   ${messageLimitKey} to send with a limit`)
+    expect(composerKeyHint('', true, noneLimit)).toMatch(/^↵ to steer {3}· {3}.*to queue {3}· {3}.*to send with a limit$/)
+    expect(composerKeyHint('', false, { usd: 5, steps: 0, steps_only: false })).toBe(`↵ to send   ·   limit $5.00 each message   ·   ${messageLimitKey} to send with a limit`)
+    expect(composerKeyHint('', false)).toBe('↵ to send')
     expect(composerKeyHint('Describe what to plan…', false, noneLimit)).toBe(`Describe what to plan…   ·   ${messageLimitKey} to send with a limit`)
 
     window.matchMedia = vi.fn().mockImplementation((query: string) => ({

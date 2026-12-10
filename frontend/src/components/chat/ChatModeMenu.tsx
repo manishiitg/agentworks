@@ -89,21 +89,20 @@ const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigat
 /** ⌥↵ (Alt+↵): send this message with a limit for it alone (owner, 30 Nov). */
 export const messageLimitKey = isMac ? '⌥↵' : 'Alt+↵'
 
-/** The empty chat box's placeholder with its keys: ⌘↵ queues while work is running; in project chats ⌥↵ sends with a
- * limit, and the chat's own limit for every message is named. When placeholder is empty (project chats, owner 10 Dec),
- * desktop shows only the active key/limit hints and falls back to "Message…" when no hints apply or on phones. */
+/** The empty chat box's placeholder with its keys: ↵ sends (or steers while busy), ⌘↵ queues while work is running,
+ * and in project chats ⌥↵ sends with a limit (plus the chat's own limit for every message). On phones where key hints
+ * are hidden, an empty placeholder falls back to "Message…". */
 export function composerKeyHint(placeholder: string, busy: boolean, limit?: ChatMessageLimitView): string {
   const isTouchPhone = typeof window !== 'undefined' && Boolean(window.matchMedia?.('(max-width: 767px)').matches)
   if (isTouchPhone) return placeholder || 'Message…'
-  const parts: string[] = []
-  if (placeholder) parts.push(placeholder)
+  const parts: string[] = [placeholder || (busy ? '↵ to steer' : '↵ to send')]
   if (busy) parts.push(`${isMac ? '⌘↵' : 'Ctrl+↵'} to queue`)
   if (limit) {
     const text = messageLimitText(limit)
     if (text !== 'None') parts.push(`limit ${text} each message`)
     parts.push(`${messageLimitKey} to send with a limit`)
   }
-  return parts.length > 0 ? parts.join('   ·   ') : 'Message…'
+  return parts.join('   ·   ')
 }
 
 /**
