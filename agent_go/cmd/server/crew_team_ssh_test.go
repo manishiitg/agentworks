@@ -191,7 +191,7 @@ func TestSSHTeamWhereMoveNoticeAndPreviousPairRevoked(t *testing.T) {
 	}
 
 	// Second join from Linux SSH machine devbox: replaces pair and emits plain move notice.
-	second := callWhere(map[string]any{"where": "mac", "machine_name": "devbox", "machine_kind": "linux"})
+	second := callWhere(map[string]any{"where": "mac", "machine_name": "devbox", "machine_kind": "linux", "join_id": "5f0c2f5e-0f6a-4a59-9f0a-6f2c0f0d9b11"})
 	pair2, _ := second["pair"].(string)
 	if pair2 == "" || pair2 == pair1 {
 		t.Fatalf("expected new pair on machine move: pair1=%q pair2=%q", pair1, pair2)
