@@ -58,9 +58,9 @@ describe('closeWorkspaceChatTab silentIfEmpty', () => {
 
     await closeWorkspaceChatTab(tab.tabId, 'canonical', { silentIfEmpty: true })
 
-    expect(preview).toHaveBeenCalledWith('work', 'proj-1:chat:empty')
+    expect(preview).toHaveBeenCalledWith('work', 'proj-1:chat:empty', tab.sessionId)
     expect(prompt).not.toHaveBeenCalled()
-    expect(closeSide).toHaveBeenCalledWith('work', 'proj-1:chat:empty', 'tok-123', {})
+    expect(closeSide).toHaveBeenCalledWith('work', 'proj-1:chat:empty', 'tok-123', {}, tab.sessionId)
     expect(closeTab).toHaveBeenCalledWith(tab.tabId, false)
   })
 

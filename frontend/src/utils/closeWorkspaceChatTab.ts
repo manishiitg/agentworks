@@ -73,7 +73,7 @@ export async function closeWorkspaceChatTab(
     try {
       let decision: { confirmation: string; choices: Record<string, string> } | null = null
       if (options?.silentIfEmpty && isEmptyPlaceholder()) {
-        const preview = await agentApi.previewAgentRemoval(meta.agentProfileId, meta.agentProfileConversationKey)
+        const preview = await agentApi.previewAgentRemoval(meta.agentProfileId, meta.agentProfileConversationKey, tab.sessionId)
         if (!stillCurrent()) return
         if (preview.dependencies.length === 0 && isEmptyPlaceholder()) {
           decision = { confirmation: preview.confirmation, choices: {} }
@@ -81,7 +81,7 @@ export async function closeWorkspaceChatTab(
       }
       if (!decision) decision = await requestAgentRemoval(tab)
       if (!decision || !stillCurrent()) return
-      await agentApi.closeAgentProfileSideChat(meta.agentProfileId, meta.agentProfileConversationKey, decision.confirmation, decision.choices)
+      await agentApi.closeAgentProfileSideChat(meta.agentProfileId, meta.agentProfileConversationKey, decision.confirmation, decision.choices, tab.sessionId)
     } catch (cause) {
       if (stillCurrent()) {
         const data = (cause as { response?: { data?: unknown } })?.response?.data

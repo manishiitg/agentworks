@@ -1405,12 +1405,14 @@ export const agentApi = {
   },
 
   /** Server-owned removal preview; nothing is deleted until its effects are confirmed. */
-  previewAgentRemoval: async (profileId: string, conversationKey: string) => {
-    const response = await api.post<{ confirmation: string; dependencies: { id: string; kind: string; name: string; can_reassign: boolean; when_removed?: string[] }[]; destinations: { key: string; name: string }[]; effects: string[] }>(`/api/agent-profiles/${encodeURIComponent(profileId)}/conversation/close`, { conversation_key: conversationKey, preview_removal: true })
+  // Both follow the removed chat's own session, not the open chat's: choosing a machine for a new agent sent the
+  // close of this Mac's empty chat to that machine (#6849).
+  previewAgentRemoval: async (profileId: string, conversationKey: string, sessionId?: string | null) => {
+    const response = await api.post<{ confirmation: string; dependencies: { id: string; kind: string; name: string; can_reassign: boolean; when_removed?: string[] }[]; destinations: { key: string; name: string }[]; effects: string[] }>(`/api/agent-profiles/${encodeURIComponent(profileId)}/conversation/close`, { conversation_key: conversationKey, preview_removal: true }, sessionId ? { headers: { 'X-Session-ID': sessionId } } : undefined)
     return response.data
   },
-  closeAgentProfileSideChat: async (profileId: string, conversationKey: string, confirmation: string, choices: Record<string, string>): Promise<void> => {
-    await api.post(`/api/agent-profiles/${encodeURIComponent(profileId)}/conversation/close`, { conversation_key: conversationKey, removal_confirmation: confirmation, removal_choices: choices })
+  closeAgentProfileSideChat: async (profileId: string, conversationKey: string, confirmation: string, choices: Record<string, string>, sessionId?: string | null): Promise<void> => {
+    await api.post(`/api/agent-profiles/${encodeURIComponent(profileId)}/conversation/close`, { conversation_key: conversationKey, removal_confirmation: confirmation, removal_choices: choices }, sessionId ? { headers: { 'X-Session-ID': sessionId } } : undefined)
   },
 
   startNewAgentProfileConversation: async (

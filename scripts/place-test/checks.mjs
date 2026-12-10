@@ -60,6 +60,8 @@ async function newChat(context, place) {
     await picker.getByRole('button', { name: 'Use this folder' }).click()
     place.folderChosen = true
   }
+  // The first online chat also makes the online project, which takes one more click.
+  if (await card.getAttribute('data-id') === 'online:new') await seen(page, 'agent-places').getByRole('button', { name: 'Start online' }).click()
   await newChatOpened(page, local)
   await until('The empty chat on this computer stayed', async () => await page.locator(`[data-testid="sidebar-agent"][data-id="${localRow}"]`).count() === 0)
   assert.equal(await page.getByRole('dialog').filter({ visible: true }).count(), 0, 'Choosing a place asks something')
