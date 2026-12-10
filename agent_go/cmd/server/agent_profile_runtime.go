@@ -1065,6 +1065,14 @@ func (api *StreamingAPI) resolveAgentProfileForQuery(ctx context.Context, req *Q
 			// so block 0 of the system prompt stays cached across callers without growing history.
 			req.Query = appendTurnContextNote(req.Query, skippedNote)
 		}
+		if profile.ID == workproduct.ProfileID && othersAsking == "" && chatPersonAppTurn(ctx, req, sessionID) {
+			chatKey := strings.TrimSpace(req.AgentProfileConversationKey)
+			projectID := crewResourceProjectID(chatKey)
+			if note, inboxes := openNeedsYouReminderForChat(ctx, tabOwner, projectID, chatKey, sessionID); note != "" {
+				req.Query = appendTurnContextNote(req.Query, note)
+				log.Printf("[NEEDS_YOU] event=reply_reminder session=%s project=%s user=%s cards=%d inboxes=%s", sessionID, projectID, tabOwner, len(inboxes), strings.Join(inboxes, ","))
+			}
+		}
 	}
 	knowledgeKey := knowledgeRuntimeConfigKey(workspacePath)
 	if publication != nil {

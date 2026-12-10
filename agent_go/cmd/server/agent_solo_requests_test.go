@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/gorilla/mux"
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/livefeed"
@@ -258,5 +260,227 @@ func TestSoloNeedsPublishesNeedsYouLiveFeedOnCreateAnswerAndWithdraw(t *testing.
 	}
 	if !hasNeedsYouFor("owner") {
 		t.Fatalf("expected livefeed.NeedsYou notice on solo need withdraw")
+	}
+}
+
+func TestPersonNeedTTLAndAutoDismiss(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+
+	for raw, want := range map[string]time.Duration{
+		"":    24 * time.Hour,
+		"30m": 30 * time.Minute,
+		"2h":  2 * time.Hour,
+		"3d":  72 * time.Hour,
+		"7d":  7 * 24 * time.Hour,
+	} {
+		got, err := parsePersonNeedTTL(raw)
+		if err != nil || got != want {
+			t.Fatalf("parsePersonNeedTTL(%q) = %v, %v; want %v", raw, got, err, want)
+		}
+	}
+	for _, bad := range []string{"5m", "10d", "0d", "-2h", "later"} {
+		if _, err := parsePersonNeedTTL(bad); err == nil {
+			t.Fatalf("parsePersonNeedTTL(%q) succeeded, want error", bad)
+		}
+	}
+
+	f, _ := newExternalCrewCommandFixture(t)
+	ctx := context.WithValue(t.Context(), UserContextKey, &UserClaims{UserID: "owner", Username: "owner"})
+	asker := triggerLinkCaller{
+		Stamp: triggerCaller{Type: triggerCallerCrew, ID: "solo-expiry"},
+		Label: "Planner",
+		Chat:  &codeChat{Key: "solo-expiry:chat:planner", SessionID: "session-expiry", Name: "Planner"},
+	}
+
+	created, handled, err := f.api.agentTeamToolSend(ctx, "owner", asker, map[string]any{
+		"target":     "person:owner",
+		"title":      "Deploy fix now?",
+		"message":    "Production error spike; deploy hotfix?",
+		"buttons":    []any{"Deploy", "Hold"},
+		"expires_in": "2h",
+	})
+	if err != nil || !handled {
+		t.Fatalf("create with expires_in failed: handled=%v err=%v", handled, err)
+	}
+	next, _ := created["next"].(string)
+	if !strings.Contains(next, "auto-dismisses after 2h") || !strings.Contains(next, "status=done") {
+		t.Fatalf("unexpected receipt next=%q", next)
+	}
+	expiresStr, _ := created["expires_at"].(string)
+	exp, err := time.Parse(time.RFC3339, expiresStr)
+	if err != nil {
+		t.Fatalf("invalid expires_at=%q: %v", expiresStr, err)
+	}
+	if delta := time.Until(exp); delta < 115*time.Minute || delta > 125*time.Minute {
+		t.Fatalf("expected ~2h expiry, got %v", delta)
+	}
+
+	// Expire the stored card and verify it drops out of Needs you and refuses answers as expired.
+	msgID, _ := created["message_id"].(string)
+	agentMessageMu.Lock()
+	s, err := readAgentMessageStore(ctx)
+	if err != nil {
+		agentMessageMu.Unlock()
+		t.Fatalf("read store: %v", err)
+	}
+	for i := range s.Conversations {
+		if len(s.Conversations[i].Messages) > 0 && s.Conversations[i].Messages[0].ID == msgID {
+			s.Conversations[i].Messages[0].ExpiresAt = time.Now().UTC().Add(-time.Minute)
+		}
+	}
+	if err := saveAgentMessageStore(ctx, s); err != nil {
+		agentMessageMu.Unlock()
+		t.Fatalf("save store: %v", err)
+	}
+	agentMessageMu.Unlock()
+
+	if got := soloNeedsForUser(ctx, "owner"); len(got) != 0 {
+		t.Fatalf("expected expired card hidden from soloNeedsForUser, got %#v", got)
+	}
+	if _, err := f.api.answerAgentSoloRequest(ctx, "owner", msgID, "Deploy", ""); err == nil || !strings.Contains(err.Error(), "expired") {
+		t.Fatalf("expected expired refusal, got %v", err)
+	}
+
+	// Pre-upgrade cards without ExpiresAt auto-dismiss after the 24h default.
+	now := time.Now().UTC()
+	legacy := agentMessageStore{
+		Conversations: []agentConversation{{
+			ID: "inbox-legacy",
+			Endpoints: [2]agentMessageEndpoint{
+				{UserID: "owner", Kind: triggerCallerCrew, ID: "proj-1", Session: "sess-1", ChatKey: "proj-1:chat:a"},
+				{UserID: "owner", Kind: agentSoloPersonKind, ID: "proj-1", Label: "Owner"},
+			},
+			Messages: []agentMessage{{
+				ID:          "msg-legacy",
+				Sequence:    1,
+				From:        0,
+				SentAt:      now.Add(-25 * time.Hour),
+				MessageType: "request",
+				Delivery:    "delivered",
+				TeamRequest: true,
+				Title:       "Old check",
+				Buttons:     []string{"Approve"},
+			}},
+			Next: 1,
+		}},
+	}
+	if got := soloNeedsFromSnapshot("owner", legacy); len(got) != 0 {
+		t.Fatalf("expected 25h-old legacy card auto-dismissed, got %#v", got)
+	}
+}
+
+func TestOpenNeedsYouReminderForChat(t *testing.T) {
+	now := time.Now().UTC()
+	mkCard := func(inbox string, asker agentMessageEndpoint, destUser, project, title string, sentAt, expiresAt time.Time, replies ...agentMessage) agentConversation {
+		msgs := []agentMessage{{
+			ID:          "msg-" + inbox,
+			Sequence:    1,
+			From:        0,
+			SentAt:      sentAt,
+			ExpiresAt:   expiresAt,
+			MessageType: "request",
+			Delivery:    "delivered",
+			TeamRequest: true,
+			Title:       title,
+			Buttons:     []string{"Approve", "Hold"},
+		}}
+		msgs = append(msgs, replies...)
+		return agentConversation{
+			ID: inbox,
+			Endpoints: [2]agentMessageEndpoint{
+				asker,
+				{UserID: destUser, Kind: agentSoloPersonKind, ID: project, Label: "Owner"},
+			},
+			Messages: msgs,
+			Next:     len(msgs),
+		}
+	}
+
+	hostedAsker := agentMessageEndpoint{
+		UserID:       "owner",
+		Kind:         triggerCallerUser,
+		ID:           "owner",
+		External:     true,
+		NamedAgentID: "named-1",
+		Session:      "old-session",
+		ChatKey:      "proj-1:chat:tab-a",
+		Hosted:       &hostedBridgeBinding{Profile: crewProfileID, Project: "proj-1", Chat: "proj-1:chat:tab-a"},
+	}
+	otherChatAsker := agentMessageEndpoint{
+		UserID:  "owner",
+		Kind:    triggerCallerCrew,
+		ID:      "proj-1",
+		Session: "session-other",
+		ChatKey: "proj-1:chat:tab-b",
+	}
+	otherProjHosted := agentMessageEndpoint{
+		UserID:       "owner",
+		Kind:         triggerCallerUser,
+		ID:           "owner",
+		External:     true,
+		NamedAgentID: "named-2",
+		Session:      "other-proj-sess",
+		ChatKey:      "proj-2:chat:tab-a",
+		Hosted:       &hostedBridgeBinding{Profile: crewProfileID, Project: "proj-2", Chat: "proj-2:chat:tab-a"},
+	}
+	directAsker := agentMessageEndpoint{
+		UserID:  "owner",
+		Kind:    triggerCallerCrew,
+		ID:      "proj-1",
+		Session: "session-direct",
+		ChatKey: "proj-1:chat:direct",
+	}
+
+	store := agentMessageStore{
+		Conversations: []agentConversation{
+			mkCard("inbox-open-hosted", hostedAsker, "owner", "proj-1", "Approve deploy?", now.Add(-time.Hour), now.Add(23*time.Hour)),
+			mkCard("inbox-expired", hostedAsker, "owner", "proj-1", "Stale question", now.Add(-26*time.Hour), now.Add(-2*time.Hour)),
+			mkCard("inbox-closed", hostedAsker, "owner", "proj-1", "Already withdrawn", now.Add(-2*time.Hour), now.Add(22*time.Hour), agentMessage{
+				ID: "reply-1", Sequence: 2, From: 0, SentAt: now.Add(-time.Minute), MessageType: "notification", ReplyStatus: "done", TaskReplyTo: "msg-inbox-closed", Delivery: "delivered",
+			}),
+			mkCard("inbox-other-user", hostedAsker, "teammate", "proj-1", "For teammate", now.Add(-30*time.Minute), now.Add(23*time.Hour)),
+			mkCard("inbox-other-chat", otherChatAsker, "owner", "proj-1", "Other chat card", now.Add(-30*time.Minute), now.Add(23*time.Hour)),
+			mkCard("inbox-other-proj", otherProjHosted, "owner", "proj-2", "Other project card", now.Add(-30*time.Minute), now.Add(23*time.Hour)),
+			mkCard("inbox-direct", directAsker, "owner", "proj-1", "Direct chat ask", now.Add(-20*time.Minute), now.Add(23*time.Hour)),
+		},
+	}
+
+	// Hosted chat matches across session rotation by (projectID, chatKey), ignoring expired/closed/other-user/other-chat/other-project cards.
+	note, inboxes := openNeedsYouReminderFromSnapshot("owner", "proj-1", "proj-1:chat:tab-a", "rotated-session", store, now)
+	if len(inboxes) != 1 || inboxes[0] != "inbox-open-hosted" {
+		t.Fatalf("expected only inbox-open-hosted, got %v (note=%q)", inboxes, note)
+	}
+	if !strings.Contains(note, `inbox_id="inbox-open-hosted"`) || !strings.Contains(note, `status="done"`) || !strings.Contains(note, "Approve deploy?") {
+		t.Fatalf("unexpected reminder note: %q", note)
+	}
+
+	// Non-external / non-team direct chat matches exact session, not a rotated session.
+	if _, got := openNeedsYouReminderFromSnapshot("owner", "proj-1", "proj-1:chat:direct", "session-direct", store, now); len(got) != 1 || got[0] != "inbox-direct" {
+		t.Fatalf("expected exact session match for direct chat, got %v", got)
+	}
+	if note, got := openNeedsYouReminderFromSnapshot("owner", "proj-1", "proj-1:chat:direct", "different-session", store, now); note != "" || len(got) != 0 {
+		t.Fatalf("expected no match for direct chat on different session, got %v %q", got, note)
+	}
+
+	// Multiple open cards sort newest-first and cap displayed items at 3 with (+1 more).
+	multi := agentMessageStore{}
+	for i := 1; i <= 4; i++ {
+		multi.Conversations = append(multi.Conversations, mkCard(
+			"inbox-"+string(rune('0'+i)),
+			directAsker,
+			"owner",
+			"proj-1",
+			"Card "+string(rune('0'+i)),
+			now.Add(-time.Duration(5-i)*time.Minute),
+			now.Add(23*time.Hour),
+		))
+	}
+	multiNote, multiInboxes := openNeedsYouReminderFromSnapshot("owner", "proj-1", "proj-1:chat:direct", "session-direct", multi, now)
+	if len(multiInboxes) != 4 || multiInboxes[0] != "inbox-4" {
+		t.Fatalf("expected 4 cards newest-first, got %v", multiInboxes)
+	}
+	if !strings.Contains(multiNote, "(+1 more)") || !strings.Contains(multiNote, "inbox-4") || strings.Contains(multiNote, "inbox-1") {
+		t.Fatalf("expected capped reminder note with (+1 more), got %q", multiNote)
 	}
 }

@@ -142,6 +142,9 @@ func agentTaskState(c agentConversation, task agentMessage, now time.Time) (stri
 			return "done", time.Time{}
 		}
 	}
+	if personNeedExpired(c, task, now) {
+		return "done", time.Time{}
+	}
 	if task.TaskProgress.NoProgress >= 2 {
 		return "stalled", time.Time{}
 	}
@@ -216,7 +219,7 @@ func agentMessageDeliveryInstructions(inbox string, m agentMessage) string {
 }
 
 func agentReplyStatusSchema() map[string]interface{} {
-	return map[string]interface{}{"type": "string", "enum": []string{"done", "in_progress", "blocked", "needs_you"}, "description": "Reply in the original thread: done (default), in_progress (you took it; pauses reminders about 2 minutes), blocked or needs_you (waiting on a person; stops reminders)."}
+	return map[string]interface{}{"type": "string", "enum": []string{"done", "in_progress", "blocked", "needs_you"}, "description": "Reply in the original thread: done (default; also withdraws your own open Needs-you card when sent to its inbox_id), in_progress (you took it; pauses reminders about 2 minutes), blocked or needs_you (waiting on a person; stops reminders)."}
 }
 
 func agentMessageLabeledBody(m agentMessage) string {

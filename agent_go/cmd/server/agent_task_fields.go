@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,6 +18,12 @@ const (
 	agentTaskRefMax   = 200
 	agentTaskFilesMax = 10
 	agentTaskFileMax  = 500
+
+	// Top-header Needs-you cards (target=person:owner / person:<name>) are for critical,
+	// time-sensitive decisions only and auto-dismiss if unanswered (#6999).
+	defaultPersonNeedTTL = 24 * time.Hour
+	minPersonNeedTTL     = 15 * time.Minute
+	maxPersonNeedTTL     = 7 * 24 * time.Hour
 )
 
 type agentTaskFields struct {
@@ -28,7 +35,7 @@ type agentTaskFields struct {
 // agentTaskArgs copies only the task-field arguments, for forwarding to another server.
 func agentTaskArgs(args map[string]interface{}) map[string]any {
 	out := map[string]any{}
-	for _, k := range []string{"title", "ref", "files", "buttons"} {
+	for _, k := range []string{"title", "ref", "files", "buttons", "expires_in"} {
 		if v, ok := args[k]; ok {
 			out[k] = v
 		}
@@ -45,7 +52,66 @@ func withAgentTaskSchema(props map[string]interface{}) map[string]interface{} {
 	props["ref"] = str("What the task belongs to: a GitHub issue such as #2965, a ticket or PR link, or the message_id of the task this is a sub-task of. Defaults to the first #number in the message.")
 	props["files"] = map[string]interface{}{"type": "array", "maxItems": agentTaskFilesMax, "items": map[string]interface{}{"type": "string"}, "description": "Optional web links the task is about, such as a ticket, PR or doc (up to 10); they show on the task. A local path is not shown to others: attach the file itself (one per message); everyone on this Team task sees it, so attach nothing private."}
 	props["buttons"] = map[string]interface{}{"type": "array", "maxItems": 3, "items": map[string]interface{}{"type": "string", "maxLength": 24}, "description": "With target person:owner (any project) or person:<name> (in a Team): one to three short buttons the person clicks in Needs you, e.g. Approve, Not now."}
+	props["expires_in"] = str("With target person:owner or person:<name>: auto-dismiss timeline for the Needs-you card if unanswered (e.g. \"2h\", \"12h\", \"24h\", \"3d\", \"7d\"; min 15m, max 7d, default 24h). Top-header Needs-you cards are for critical decisions only.")
 	return props
+}
+
+// parsePersonNeedTTL parses expires_in for a person Needs-you card (default 24h, min 15m, max 7d).
+func parsePersonNeedTTL(raw string) (time.Duration, error) {
+	trimmed := strings.TrimSpace(strings.ToLower(raw))
+	if trimmed == "" {
+		return defaultPersonNeedTTL, nil
+	}
+	var d time.Duration
+	if strings.HasSuffix(trimmed, "d") && !strings.ContainsAny(trimmed[:len(trimmed)-1], "hms.") {
+		days, err := strconv.Atoi(trimmed[:len(trimmed)-1])
+		if err != nil || days <= 0 {
+			return 0, fmt.Errorf("expires_in must be a duration between 15m and 7d (e.g. \"2h\", \"24h\", \"3d\", \"7d\")")
+		}
+		d = time.Duration(days) * 24 * time.Hour
+	} else {
+		parsed, err := time.ParseDuration(trimmed)
+		if err != nil {
+			return 0, fmt.Errorf("expires_in must be a duration between 15m and 7d (e.g. \"2h\", \"24h\", \"3d\", \"7d\")")
+		}
+		d = parsed
+	}
+	if d < minPersonNeedTTL || d > maxPersonNeedTTL {
+		return 0, fmt.Errorf("expires_in must be between 15m and 7d (e.g. \"2h\", \"24h\", \"3d\", \"7d\")")
+	}
+	return d, nil
+}
+
+func formatPersonNeedTTL(d time.Duration) string {
+	if d%(24*time.Hour) == 0 {
+		days := int(d / (24 * time.Hour))
+		if days == 1 {
+			return "24h"
+		}
+		return fmt.Sprintf("%dd", days)
+	}
+	if d%time.Hour == 0 {
+		return fmt.Sprintf("%dh", int(d/time.Hour))
+	}
+	return d.Truncate(time.Minute).String()
+}
+
+func personNeedExpiresAt(c agentConversation, m agentMessage) time.Time {
+	if !agentTeamEndpoint(c.Endpoints[1]) || m.MessageType != "request" {
+		return time.Time{}
+	}
+	if !m.ExpiresAt.IsZero() {
+		return m.ExpiresAt
+	}
+	if !m.SentAt.IsZero() {
+		return m.SentAt.Add(defaultPersonNeedTTL)
+	}
+	return time.Time{}
+}
+
+func personNeedExpired(c agentConversation, m agentMessage, now time.Time) bool {
+	exp := personNeedExpiresAt(c, m)
+	return !exp.IsZero() && !now.Before(exp)
 }
 
 func agentTaskOneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
