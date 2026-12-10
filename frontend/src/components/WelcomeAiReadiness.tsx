@@ -6,6 +6,7 @@ import { useAuthStore } from '../stores/useAuthStore'
 import { useWorkspaceConnectionStore } from '../stores/useWorkspaceConnectionStore'
 import { PRODUCT_SURFACE_LABELS, type ProductSurface } from '../products/productSurfaceConfig'
 import { Button } from './ui/Button'
+import { AiPlaceToolAction, useAiPlace } from './providers/UseMineButton'
 
 type Inventory = { providers: ProviderManifestEntry[]; accounts: { product: ProductSurface; connections: ProviderConnection[] }[] }
 type Check = { scope: string; status: 'loading' | 'loaded' | 'error'; inventory?: Inventory }
@@ -55,6 +56,8 @@ export default function WelcomeAiReadiness({ products, onSetup, crewReadyView }:
     }
   }, [refresh])
 
+  const { place, refresh: refreshPlace } = useAiPlace('server')
+  const usable = place?.reachable ? place.tools.filter(tool => tool.method && (tool.state === 'missing' || tool.state === 'expired')) : []
   const state = check.scope === scope ? check : { scope, status: 'loading' as const }
   const inventory = state.inventory
   const eligible = (account: ProviderConnection) => account.usable !== false && account.relation !== 'admin_view'
@@ -106,6 +109,9 @@ export default function WelcomeAiReadiness({ products, onSetup, crewReadyView }:
           {state.status === 'error' && <button type="button" onClick={refresh} className="rounded-md text-xs text-muted-foreground underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Retry</button>}
           <Button type="button" variant={ready ? 'outline' : 'default'} onClick={onSetup}>{ready ? 'Manage AI accounts' : unknown || !personalAllowed ? 'Review AI setup' : 'Set up my AI'}<ArrowRight className="ml-2 h-4 w-4" aria-hidden="true" /></Button>
         </div>
+      </div>}
+      {place && state.status === 'loaded' && !ready && usable.length > 0 && <div className="mt-4 flex flex-wrap items-start gap-2">
+        {usable.map(tool => <AiPlaceToolAction key={tool.provider} place={place.id} tool={tool} onDone={() => { refresh(); void refreshPlace() }} />)}
       </div>}
       {state.status === 'loaded' && !ready && !unknown && <ol aria-label="AI setup steps" className="mt-4 grid grid-cols-3 gap-2 border-t border-primary/15 pt-3 text-xs text-muted-foreground">
         {[{ icon: Terminal, label: 'Choose a CLI' }, { icon: LogIn, label: 'Sign in or add a key' }, { icon: CheckCircle2, label: 'Start your work' }].map((step, index) => <li key={step.label} className="flex items-center gap-2"><step.icon className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" /><span><span className="sr-only">{index + 1}. </span>{step.label}</span></li>)}

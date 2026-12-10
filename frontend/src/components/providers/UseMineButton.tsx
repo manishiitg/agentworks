@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Loader2, X } from 'lucide-react'
 import axios from 'axios'
 import GuidedProviderTerminal from './GuidedProviderTerminal'
@@ -136,6 +136,8 @@ export interface UseMineButtonProps {
   variant?: 'primary' | 'link'
   disabled?: boolean
   className?: string
+  /** Press it once on its own, right after an install the person asked for with the same button. */
+  autoStart?: boolean
   onDone?: (accountId?: string) => void
 }
 
@@ -146,6 +148,7 @@ export function UseMineButton({
   variant = 'primary',
   disabled = false,
   className = '',
+  autoStart = false,
   onDone,
 }: UseMineButtonProps) {
   const [busy, setBusy] = useState(false)
@@ -170,6 +173,14 @@ export function UseMineButton({
       setBusy(false)
     }
   }
+
+  const started = useRef(false)
+  useEffect(() => {
+    if (!autoStart || started.current) return
+    started.current = true
+    void handleClick()
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when it is first asked to start by itself
+  }, [autoStart])
 
   const finishSignIn = () => {
     const accountId = signIn?.account_id
@@ -203,7 +214,8 @@ export function UseMineButton({
 
       {signIn && (
         <ModalPortal>
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Sign in">
+          {/* Above first-time setup and Add a machine, which are full-screen themselves; keys and clicks here must not close them. */}
+          <div className="fixed inset-0 z-[110] flex items-center justify-center bg-background/80 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Sign in" onKeyDown={event => event.stopPropagation()} onMouseDown={event => event.stopPropagation()}>
             <div className="w-full max-w-2xl overflow-hidden rounded-xl border border-border bg-card shadow-xl">
               <div className="flex items-center justify-between border-b border-border px-4 py-2.5">
                 <span className="text-sm font-medium">Sign in</span>
@@ -230,6 +242,14 @@ export function UseMineButton({
       )}
     </>
   )
+}
+
+/** What a person can do about one tool at one place, as the server decided; nothing when it already works or can't be set up. */
+export function AiPlaceToolAction({ place, tool, autoStart, onDone }: { place: string; tool?: AiPlaceTool; autoStart?: boolean; onDone?: (accountId?: string) => void }) {
+  if (!tool?.method) return null
+  if (tool.state === 'company') return <UseMineButton place={place} provider={tool.provider} variant="link" label="Use mine instead" onDone={onDone} />
+  if (tool.state !== 'missing' && tool.state !== 'expired') return null
+  return <UseMineButton place={place} provider={tool.provider} autoStart={autoStart} label={tool.state === 'expired' ? 'Sign in again' : `Use my ${tool.label} here`} onDone={onDone} />
 }
 
 export default UseMineButton
