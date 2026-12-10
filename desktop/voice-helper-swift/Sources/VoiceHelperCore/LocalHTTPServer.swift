@@ -462,7 +462,7 @@ public final class LocalHTTPServer: @unchecked Sendable {
         buffer.removeSubrange(0..<(offset + payloadLen))
 
         if masked && payloadLen > 0 {
-            payload.withUnsafeMutableBytes { raw in
+            payload.withUnsafeMutableBytes { (raw: UnsafeMutableRawBufferPointer) in
                 for i in 0..<payloadLen {
                     raw[i] ^= maskKey[i & 3]
                 }
