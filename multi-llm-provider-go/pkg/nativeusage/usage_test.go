@@ -36,7 +36,7 @@ func TestNativeUsageConservation(t *testing.T) {
 {"sequence":2,"payload":{"kind":"run","run_id":"child1","event":{"kind":"model_completed","model":"model-b","usage":{"input_tokens":3,"output_tokens":2}}}}
 `, 2, 16, 10, 4},
 		{"pi-cli", `{"type":"session","id":"native"}
-{"type":"message","id":"msg1","message":{"role":"assistant","model":"model-a","usage":{"input":13,"output":8,"cacheRead":4}}}
+{"type":"message","id":"msg1","message":{"role":"assistant","model":"model-a","usage":{"input":13,"output":8,"cacheRead":4,"cost":{"total":0.0125}}}}
 `, "", 1, 13, 8, 4},
 		{"cursor-cli", ``, "", 0, 0, 0, 0},
 		{"agy-cli", ``, "", 0, 0, 0, 0},
@@ -86,6 +86,19 @@ func TestNativeUsageConservation(t *testing.T) {
 			}
 			if input != tc.input || output != tc.output || cache != tc.cache {
 				t.Fatalf("usage=%d/%d/%d want=%d/%d/%d", input, output, cache, tc.input, tc.output, tc.cache)
+			}
+			switch tc.provider {
+			case "muse-cli":
+				if s.Private.ContextUsed != 13 {
+					t.Fatalf("muse ContextUsed = %d, want 13 (main root, not helper)", s.Private.ContextUsed)
+				}
+			case "pi-cli":
+				if s.Private.ContextUsed != 17 {
+					t.Fatalf("pi ContextUsed = %d, want 17 (input + cacheRead)", s.Private.ContextUsed)
+				}
+				if s.Records[0].EstimatedUSD == nil || *s.Records[0].EstimatedUSD != 0.0125 {
+					t.Fatalf("pi EstimatedUSD = %v, want 0.0125", s.Records[0].EstimatedUSD)
+				}
 			}
 			// A second reader (foreground vs runtime) must produce the same keys.
 			again, err := Read(context.Background(), tc.provider, "native", path)

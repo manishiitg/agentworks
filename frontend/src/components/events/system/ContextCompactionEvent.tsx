@@ -5,8 +5,8 @@ import { contextCompactionInfo, contextCompactionText } from '../../../../shared
 
 const CompactionSummaryPanel = lazy(() => import('../CompactionSummaryPanel').then(module => ({ default: module.CompactionSummaryPanel })))
 
-// The coding programs that save what they kept when compacting (#3236).
-const SUMMARY_PROVIDERS = new Set(['claude-code', 'codex-cli'])
+// The coding programs that save what they kept when compacting (#3236, #6855).
+const SUMMARY_PROVIDERS = new Set(['claude-code', 'codex-cli', 'pi-cli'])
 
 // One quiet line per compaction (PLAT-553). The transcript collapses a start
 // and its end into the same row position, so this only ever swaps its text.

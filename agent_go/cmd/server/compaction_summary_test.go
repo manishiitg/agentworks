@@ -61,6 +61,26 @@ func TestCompactionSummariesFromSessionFiles(t *testing.T) {
 	if strings.Join(kept[0].Messages, "|") != "Clean up last month's invoices.|Match by number." {
 		t.Fatalf("codex kept messages = %q", kept[0].Messages)
 	}
+
+	piFile := filepath.Join(dir, "pi.jsonl")
+	piLines := []string{
+		`{"type":"session","id":"pi-1","timestamp":"2026-01-02T09:00:00Z"}`,
+		`{"type":"compaction","id":"c1","timestamp":"2026-01-02T13:00:00Z","tokensBefore":185400,"tokensAfter":42100,"summary":"Kept the API gateway refactor context."}`,
+		`{"type":"compaction","id":"c2","timestamp":1767362400000,"tokensBefore":210000,"estimatedTokensAfter":35000,"summary":"Second compaction summary."}`,
+	}
+	if err := os.WriteFile(piFile, []byte(strings.Join(piLines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	piGot, err := compactionSummariesFromFile(piFile, "pi-cli")
+	if err != nil || len(piGot) != 2 {
+		t.Fatalf("pi summaries = %+v, %v", piGot, err)
+	}
+	if piGot[0].Kind != "summary" || piGot[0].Text != "Kept the API gateway refactor context." || piGot[0].TokensBefore != 185400 || piGot[0].TokensAfter != 42100 {
+		t.Fatalf("first pi summary = %+v", piGot[0])
+	}
+	if piGot[1].Text != "Second compaction summary." || piGot[1].TokensAfter != 35000 || piGot[1].At.IsZero() {
+		t.Fatalf("second pi summary = %+v", piGot[1])
+	}
 }
 
 func jsonString(s string) string {
