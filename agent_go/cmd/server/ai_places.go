@@ -676,6 +676,7 @@ func readPiAuthExpiryFromHome(home string) *time.Time {
 		return nil
 	}
 	var entries map[string]struct {
+		Refresh   string `json:"refresh"`
 		Expires   int64  `json:"expires"`
 		ExpiresAt string `json:"expires_at"`
 	}
@@ -684,6 +685,12 @@ func readPiAuthExpiryFromHome(home string) *time.Time {
 	}
 	var earliest *time.Time
 	for _, entry := range entries {
+		// Pi's `expires` is the short-lived (~1h) access token expiry; when a
+		// refresh token is present, Pi refreshes it automatically and a real
+		// refresh refusal is tracked via account_health (`sign_in_needed`).
+		if strings.TrimSpace(entry.Refresh) != "" {
+			continue
+		}
 		var t time.Time
 		switch {
 		case entry.Expires > 1e12:
