@@ -333,3 +333,32 @@ func TestManifestModelsAreLimitedToTheAccountsAllowedModels(t *testing.T) {
 		t.Fatal("the shared metadata slice was edited")
 	}
 }
+
+// A Pi Google AI Ultra CLI-login account defaults to the google-ai-ultra/* plan
+// models and remaps a matching google/* selection (for example google/gemini-4-carbon)
+// to google-ai-ultra/gemini-4-carbon instead of failing on missing google API keys (#6871).
+func TestPiGoogleAIUltraAccountDefaultsAndRemapsModel(t *testing.T) {
+	env := newProviderAccountsEnv(t, "")
+	account := env.addAccount(t, "owner", map[string]interface{}{
+		"provider":            "pi-cli",
+		"display_name":        "Google AI Ultra (Pi)",
+		"auth_method":         "cli_login",
+		"underlying_provider": "google-ai-ultra",
+	})
+
+	resolved, changed, err := resolveAccountModel(context.Background(), "pi-cli", account.ID, "google/gemini-4-carbon")
+	if err != nil {
+		t.Fatalf("resolveAccountModel: %v", err)
+	}
+	if !changed || resolved != "google-ai-ultra/gemini-4-carbon" {
+		t.Fatalf("resolveAccountModel(google/gemini-4-carbon) = (%q, %v), want (google-ai-ultra/gemini-4-carbon, true)", resolved, changed)
+	}
+
+	resolvedEmpty, changedEmpty, err := resolveAccountModel(context.Background(), "pi-cli", account.ID, "")
+	if err != nil {
+		t.Fatalf("resolveAccountModel(empty): %v", err)
+	}
+	if !changedEmpty || resolvedEmpty != "google-ai-ultra/gemini-4-neon" {
+		t.Fatalf("resolveAccountModel('') = (%q, %v), want (google-ai-ultra/gemini-4-neon, true)", resolvedEmpty, changedEmpty)
+	}
+}
