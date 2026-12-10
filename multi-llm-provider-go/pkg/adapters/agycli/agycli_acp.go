@@ -104,6 +104,7 @@ func (a *AgyCLIAdapter) generateContentACP(ctx context.Context, messages []llmty
 		MetadataKeyResumeSessionID:      acpcli.MetadataKeyResumeSessionID,
 		MetadataKeyMCPConfig:            acpcli.MetadataKeyMCPConfig,
 		MetadataKeyNativeToolsMode:      acpcli.MetadataKeyNativeToolsMode,
+		MetadataKeyAttendedTurn:         acpcli.MetadataKeyAttendedTurn,
 	} {
 		metadata.Custom[to] = agyStringMetadata(opts, from)
 	}

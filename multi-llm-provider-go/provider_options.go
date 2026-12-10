@@ -433,6 +433,12 @@ func WithAgyNativeToolsMode(mode string) llmtypes.CallOption {
 	return agycli.WithNativeToolsMode(mode)
 }
 
+// WithAgyAttendedTurn records whether a person is attending this AGY turn and
+// can answer approval cards (#6883).
+func WithAgyAttendedTurn(attended bool) llmtypes.CallOption {
+	return agycli.WithAttendedTurn(attended)
+}
+
 // WithMuseMCPConfig mounts the document's mcpServers in a per-launch private
 // configuration directory, leaving shared Muse settings untouched.
 func WithMuseMCPConfig(config string) llmtypes.CallOption {
@@ -562,3 +568,4 @@ func WithACPMCPConfig(configJSON string) llmtypes.CallOption { return acpcli.Wit
 
 // WithACPNativeToolsMode applies the coding-agent tool setting (mcp_only or full).
 func WithACPNativeToolsMode(mode string) llmtypes.CallOption { return acpcli.WithNativeToolsMode(mode) }
+func WithACPAttendedTurn(attended bool) llmtypes.CallOption  { return acpcli.WithAttendedTurn(attended) }

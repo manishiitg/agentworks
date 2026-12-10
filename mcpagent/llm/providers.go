@@ -264,6 +264,12 @@ func WithAgyNativeToolsMode(mode string) llmtypes.CallOption {
 	return llmproviders.WithAgyNativeToolsMode(mode)
 }
 
+// WithAgyAttendedTurn records whether a person is attending this AGY turn and
+// can answer approval cards (#6883).
+func WithAgyAttendedTurn(attended bool) llmtypes.CallOption {
+	return llmproviders.WithAgyAttendedTurn(attended)
+}
+
 // WithMuseToolAllowlist installs best-effort restrictions on unlisted native
 // calls reaching PreToolUse. Internal session controls may bypass that hook.
 // Separately mounted MCP tools remain available.

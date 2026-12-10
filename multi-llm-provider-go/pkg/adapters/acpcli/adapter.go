@@ -229,6 +229,16 @@ func generate(ctx context.Context, agent Agent, model string, messages []llmtype
 		}
 	}
 	recordAnswers := !llmtypes.CodingProviderIdleCompactFromOptions(opts)
+	attended := boolMetadata(opts, MetadataKeyAttendedTurn)
+	s.mu.Lock()
+	prevAttended := s.turnAttended
+	s.turnAttended = attended
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.turnAttended = prevAttended
+		s.mu.Unlock()
+	}()
 	response, err := s.turn(ctx, prompt, rawPrompt, recordAnswers, planTurn, emit, turnImages{owner: owner, messages: messages})
 	if err == nil && deliveredInstructions != nil {
 		deliveredInstructions()

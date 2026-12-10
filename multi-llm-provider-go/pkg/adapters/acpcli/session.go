@@ -110,6 +110,9 @@ type session struct {
 	steersWithPrompt bool
 	// planning: this turn runs in plan mode, so the agent's changing tools are refused until the plan is approved.
 	planning bool
+	// turnAttended: a person is attending the active turn and can answer approval cards (#6883).
+	// Updated per turn under mu so warm sessions do not restart between attended and unattended turns.
+	turnAttended bool
 
 	turnMu        sync.Mutex
 	mu            sync.Mutex

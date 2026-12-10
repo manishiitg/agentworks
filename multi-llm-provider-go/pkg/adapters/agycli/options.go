@@ -12,6 +12,7 @@ const (
 	MetadataKeyResumeSessionID       = "agy_resume_session_id"
 	MetadataKeyMCPConfig             = "agy_mcp_config"
 	MetadataKeyNativeToolsMode       = "agy_native_tools_mode"
+	MetadataKeyAttendedTurn          = "agy_attended_turn"
 )
 
 func ensureMetadata(opts *llmtypes.CallOptions) {
@@ -82,5 +83,19 @@ func WithNativeToolsMode(mode string) llmtypes.CallOption {
 	return func(opts *llmtypes.CallOptions) {
 		ensureMetadata(opts)
 		opts.Metadata.Custom[MetadataKeyNativeToolsMode] = mode
+	}
+}
+
+// WithAttendedTurn records whether a person is attending this turn and can
+// answer approval cards (#6883). Evaluated per turn on ACP without restarting
+// the warm session.
+func WithAttendedTurn(attended bool) llmtypes.CallOption {
+	return func(opts *llmtypes.CallOptions) {
+		ensureMetadata(opts)
+		if attended {
+			opts.Metadata.Custom[MetadataKeyAttendedTurn] = "true"
+		} else {
+			opts.Metadata.Custom[MetadataKeyAttendedTurn] = "false"
+		}
 	}
 }
