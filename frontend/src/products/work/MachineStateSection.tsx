@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { ChevronRight, Server } from 'lucide-react'
 import { getSSHMachineHealth, restartSSHMachine, type SSHMachineHealth } from '../../services/desktopConnections'
 import { SSHMachineHealthMetrics, SSHMachineLogsDrawer } from './SSHMachineHealthSection'
+import { MachineAIAccountsModal } from './MachineAITools'
 
 const REFRESH_MS = 15_000
 const button = 'rounded-md border border-border px-2 py-1 text-xs hover:bg-muted disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
@@ -18,6 +19,7 @@ export function MachineStateSection({ connectionId, machineName, enabled }: { co
   const [error, setError] = useState('')
   const [open, setOpen] = useState(false)
   const [logs, setLogs] = useState(false)
+  const [accountsOpen, setAccountsOpen] = useState(false)
   const [restart, setRestart] = useState<'ask' | 'working'>()
 
   const load = useCallback(async () => {
@@ -54,11 +56,18 @@ export function MachineStateSection({ connectionId, machineName, enabled }: { co
           <p className="text-[11px] text-muted-foreground">Restart AgentWorks on {machineName}? {health && health.active_chats > 0 ? 'Its chats pause briefly and reconnect.' : 'Takes a few seconds.'}</p>
           <div className="flex gap-1.5"><button type="button" className={button} onClick={() => void doRestart()}>Restart</button><button type="button" className={button} onClick={() => setRestart(undefined)}>Cancel</button></div>
         </div>
-        : <div className="mt-2 flex gap-1.5">
+        : <div className="mt-2 flex flex-wrap gap-1.5">
+          <button type="button" className={button} onClick={() => setAccountsOpen(true)}>AI accounts</button>
           <button type="button" className={button} aria-expanded={logs} onClick={() => setLogs(value => !value)}>{logs ? 'Hide logs' : 'Logs'}</button>
           <button type="button" className={button} disabled={restart === 'working'} onClick={() => setRestart('ask')}>{restart === 'working' ? 'Restarting…' : 'Restart'}</button>
         </div>}
       {logs && <SSHMachineLogsDrawer connectionId={connectionId} machineName={machineName} />}
+      {accountsOpen && (
+        <MachineAIAccountsModal
+          server={{ id: connectionId, name: machineName, server: '', kind: 'ssh' }}
+          onClose={() => setAccountsOpen(false)}
+        />
+      )}
     </div>}
   </details>
 }

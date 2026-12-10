@@ -41,6 +41,7 @@ vi.mock('../../products/work/useWorkModelChoices', () => ({
 afterEach(() => {
   closeLimitsPanel('tab-limits')
   closeLimitsPanel('tab-limits-ssh')
+  closeLimitsPanel('tab-limits-ssh-thread')
   modelSourcesMock.calls = []
   modelSourcesMock.accounts = [
     { id: 'acc-work', provider: 'claude-code', display_name: 'Claude Work', usable: true, configured: true },
@@ -221,6 +222,83 @@ it('queries SSH machine and nested company server limits on an SSH project chat'
     }), sshId)
   } finally {
     unregisterRemoteProject(remoteProjectId)
+    await act(async () => root.unmount())
+  }
+})
+
+// Single SSH machine chat thread inside an existing Mac project (#6730, #6805):
+// agentProfileOnlineProject has kind='ssh' while agentProfileProjectId stays the Mac project.
+it('recognizes a single SSH machine chat thread inside a Mac project', async () => {
+  const sshId = '55556666777788885555666677778888'
+  useConnectedWorkStore.setState({
+    connections: [{ id: sshId, name: 'workbox', server: '', kind: 'ssh' }],
+  })
+  modelSourcesMock.accounts = [
+    { id: 'global:codex-cli', provider: 'codex-cli', display_name: 'Admin-managed account', usable: true, configured: true },
+    { id: 'via-company-claude', provider: 'claude-code', display_name: 'Company · Claude Code (company)', via_connection: 'srv-company-1', usable: true, configured: true },
+  ]
+  const getLimits = vi.spyOn(llmConfigService, 'getAccountLimits').mockImplementation(async (connection?: string, nested?: string) => {
+    if (connection === sshId && nested === 'srv-company-1') {
+      return [{
+        account_id: 'global:claude-code', provider: 'claude-code', name: 'Admin-managed account', owner: 'Shared server account', shared_server: true,
+        status: 'Ready',
+        snapshot: { checked_at: '2026-12-10T03:00:00Z', source: 'probe', windows: [{ label: 'five_hour', used_percent: 22 }] },
+      }]
+    }
+    if (connection === sshId && !nested) {
+      return [{
+        account_id: 'global:codex-cli', provider: 'codex-cli', name: 'Admin-managed account', owner: 'Shared server account', shared_server: true,
+        status: 'Ready',
+        snapshot: { checked_at: '2026-12-10T03:00:00Z', source: 'probe', windows: [{ label: 'five_hour', used_percent: 10 }] },
+      }]
+    }
+    return []
+  })
+
+  useChatStore.setState(state => ({
+    chatTabs: {
+      ...state.chatTabs,
+      'tab-limits-ssh-thread': {
+        tabId: 'tab-limits-ssh-thread',
+        sessionId: 'sess-limits-ssh-thread',
+        metadata: {
+          agentProfileId: 'work',
+          agentProfileProjectId: 'mac-proj-1',
+          agentProfileOnlineProject: {
+            id: 'ssh-proj-1',
+            name: 'repo on workbox',
+            connection: sshId,
+            kind: 'ssh',
+            machineName: 'workbox',
+            folder: '/home/dev/repo',
+          },
+          agentProfileConversationKey: 'ssh-proj-1:chat:abc12345',
+          agentProfileEngine: 'codex-cli',
+          agentProfileModelID: 'gpt-6-astra',
+          agentProfileConnectionID: 'global:codex-cli',
+          agentProfileCanOpenModels: true,
+        },
+      } as never,
+    },
+  }))
+
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  try {
+    openLimitsPanel('tab-limits-ssh-thread')
+    await act(async () => {
+      root.render(<QueryClientProvider client={qc}><LimitsPanel tabId="tab-limits-ssh-thread" /></QueryClientProvider>)
+      for (let i = 0; i < 6; i++) await Promise.resolve()
+    })
+
+    expect(getLimits).toHaveBeenCalledWith(sshId)
+    expect(getLimits).toHaveBeenCalledWith(sshId, 'srv-company-1')
+    expect(host.textContent).toContain('Codex · workbox')
+    expect(host.textContent).toContain('Company · Claude Code (company)')
+    expect(host.textContent).toContain('5h 22%')
+    expect(host.textContent).toContain('AI accounts on workbox')
+  } finally {
     await act(async () => root.unmount())
   }
 })

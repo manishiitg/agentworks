@@ -59,8 +59,12 @@ export function WorkModelsPanel({
   const effectiveProfileVersion = profileVersion ?? product.profileVersion
   const effectiveAccountProduct = accountProduct ?? effectiveProfileId
   const tab = useChatStore(state => state.chatTabs[tabId])
-  const projectId = projectIdProp || tab?.metadata?.agentProfileProjectId
-  const sshConnectionId = projectId ? remoteProjectConnection(projectId) : undefined
+  const onlineProject = tab?.metadata?.agentProfileOnlineProject
+  const isOnlineSSH = onlineProject?.kind === 'ssh'
+  const projectId = projectIdProp || onlineProject?.id || tab?.metadata?.agentProfileProjectId
+  const sshConnectionId = isOnlineSSH
+    ? onlineProject.connection
+    : (projectId ? remoteProjectConnection(projectId) : undefined)
   const sshMachine = useConnectedWorkStore(state => sshConnectionId ? state.connections.find(entry => entry.id === sshConnectionId && entry.kind === 'ssh') : undefined)
   const [machineAccountsOpen, setMachineAccountsOpen] = useState(false)
   const initialModelTarget = tab?.metadata?.agentProfileConversationKey
