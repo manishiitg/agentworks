@@ -250,3 +250,21 @@ func TestCrewTeamSendOnlyRecoversAfterSavedError(t *testing.T) {
 		t.Fatalf("missed file not downloaded during recovery: got=%q err=%v", got, err)
 	}
 }
+
+// #6911: an empty shared folder missing on the owner's computer was never made again after Team was turned on, so
+// Team files opened "Folder does not exist". One that held files was removed by the owner and stays removed.
+func TestCrewTeamOwnerCopyMakesMissingEmptySharedFolder(t *testing.T) {
+	var c desktopConnection
+	c.User.ID = "owner"
+	team := crewTeam{OwnerID: "owner", Folder: crewTeamFolder{Folders: []string{"team", "docs"}, Paths: []crewTeamSharedPath{{ID: "p1", Path: "team"}, {ID: "p2", Path: "docs"}}}}
+	b := &crewTeamLocal{Root: t.TempDir(), Files: map[string]crewTeamLocalFile{"docs/a.md": {}}}
+	if err := b.reconcileOwnedPaths(context.Background(), "owner", c, &team); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(filepath.Join(b.Root, "team")); err != nil || !info.IsDir() {
+		t.Fatalf("empty shared folder not made: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(b.Root, "docs")); !os.IsNotExist(err) {
+		t.Fatalf("a folder the owner removed came back: %v", err)
+	}
+}
