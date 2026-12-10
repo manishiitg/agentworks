@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
-import { Bell, Blocks, Cpu, Globe, KeyRound, Plug, Sparkles, Users, Terminal, Info, RotateCcw, DollarSign, Server, Palette, Smartphone } from 'lucide-react'
+import { Bell, Blocks, Cpu, Globe, KeyRound, Mic, Plug, Sparkles, Users, Terminal, Info, RotateCcw, DollarSign, Server, Palette, Smartphone } from 'lucide-react'
 import { WorkspacePageHeader } from './workspace/WorkspacePageHeader'
 import { AccountWhatsAppPanel, AccountGitHubPanel, AccountComputerUsePanel } from './integrations/AccountConnectionPanels'
 import { AccountSlackOverview } from './integrations/AccountSlackOverview'
@@ -11,6 +11,7 @@ import { isLocalDeployment } from '../products/productSurfaceConfig'
 import { openLocalSetup } from '../utils/localSetupNavigation'
 import AppearanceSettings from './workspace/AppearanceSettings'
 import ProfileSettings from './workspace/ProfileSettings'
+import VoiceSettings from './workspace/VoiceSettings'
 import { Button } from './ui/Button'
 import { useCanReviewCode } from '../hooks/useCanReviewCode'
 import { useAuthStore } from '../stores/useAuthStore'
@@ -38,6 +39,7 @@ const categories = [
   { id: 'costs', label: 'Costs', icon: DollarSign },
   { id: 'connect', label: 'Connect AI tools', icon: Terminal },
   { id: 'notifications', label: 'Notifications', icon: Bell },
+  { id: 'voice', label: 'Voice', icon: Mic },
   { id: 'appearance', label: 'Appearance', icon: Palette },
   { id: 'about', label: 'About', icon: Info },
 ] as const
@@ -69,7 +71,7 @@ function ConnectionsToolsContent({ initialSection }: { initialSection?: Category
   )
   const readSection = (): Category => {
     const section = new URLSearchParams(window.location.search).get('section')
-    if (section === 'appearance' || section === 'notifications' || section === 'remote') return section
+    if (section === 'appearance' || section === 'notifications' || section === 'remote' || section === 'voice') return section
     return initialSection ?? 'apps'
   }
   const [category, setCategory] = useState<Category>(readSection)
@@ -106,6 +108,7 @@ function ConnectionsToolsContent({ initialSection }: { initialSection?: Category
             {current.id === 'connect' && user && <ConnectContent />}
             {current.id === 'profile' && <ProfileSettings />}
             {current.id === 'notifications' && <NotificationsContent />}
+            {current.id === 'voice' && <VoiceSettings />}
             {current.id === 'appearance' && <AppearanceSettings />}
             {current.id === 'about' && <div className="space-y-4"><div><h3 className="text-sm font-medium">AgentWorks</h3><p className="text-sm text-muted-foreground">Version {APP_VERSION}</p></div>{window.electronAPI?.getDesktopConnection?.() === 'local' && <Button variant="outline" size="sm" onClick={openLocalSetup}><RotateCcw className="h-4 w-4" />Run setup again</Button>}</div>}
           </Suspense>

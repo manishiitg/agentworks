@@ -128,10 +128,18 @@ func (api *StreamingAPI) voiceUpgraderFor() *websocket.Upgrader {
 func (api *StreamingAPI) handleVoiceStream(w http.ResponseWriter, r *http.Request) {
 	currentUserID := GetUserIDFromContext(r.Context())
 	profileID := r.URL.Query().Get("profile_id")
+	lang := strings.TrimSpace(r.URL.Query().Get("language"))
+	if lang == "" {
+		lang = "auto"
+	}
+	mode := strings.TrimSpace(r.URL.Query().Get("mode"))
+	if mode == "" {
+		mode = "default"
+	}
 	svc := currentVoiceService()
 	st := svc.Status()
-	log.Printf("[VOICE] stream requested: user=%s profile=%q origin=%q host=%s engine(available=%v installed=%v ready=%v downloading=%v)",
-		currentUserID, profileID, r.Header.Get("Origin"), r.Host, st.Available, st.Installed, st.Ready, st.Downloading)
+	log.Printf("[VOICE] stream requested: user=%s profile=%q lang=%s mode=%s origin=%q host=%s engine(id=%s available=%v installed=%v ready=%v downloading=%v)",
+		currentUserID, profileID, lang, mode, r.Header.Get("Origin"), r.Host, st.Engine, st.Available, st.Installed, st.Ready, st.Downloading)
 	if !api.voicePermitted(profileID, currentUserID) {
 		log.Printf("[VOICE] stream refused: profile %q has not declared the voice capability (or the profile could not be resolved for user %s)", profileID, currentUserID)
 		http.Error(w, `{"error":"voice capability not enabled for this profile"}`, http.StatusForbidden)

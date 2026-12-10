@@ -1,3 +1,4 @@
+import FluidAudio
 import Foundation
 
 /// Runs one live WebSocket dictation session against `CohereModelManager` using
@@ -11,6 +12,8 @@ public actor RollingStreamSession: VoiceStreamHandler {
     private static let maxUtteranceSamples: Int = 30 * AudioPCM.sampleRate
 
     private let manager: CohereModelManager
+    private let language: CohereAsrConfig.Language?
+    private let transcriptMode: CohereAsrConfig.TranscriptMode
     private let openedAt = ContinuousClock.now
 
     private var openSamples: [Float] = []
@@ -24,8 +27,14 @@ public actor RollingStreamSession: VoiceStreamHandler {
 
     private var inFlightPartial: Task<Void, Never>?
 
-    public init(manager: CohereModelManager) {
+    public init(
+        manager: CohereModelManager,
+        language: CohereAsrConfig.Language? = nil,
+        transcriptMode: CohereAsrConfig.TranscriptMode = .clean
+    ) {
         self.manager = manager
+        self.language = language
+        self.transcriptMode = transcriptMode
     }
 
     public func accept(pcm16: Data, emit: @escaping @Sendable (StreamMessage) -> Void) async {
@@ -108,7 +117,11 @@ public actor RollingStreamSession: VoiceStreamHandler {
 
         do {
             let started = ContinuousClock.now
-            let text = try await manager.transcribeWindow(samples: audio)
+            let text = try await manager.transcribeWindow(
+                samples: audio,
+                language: .some(language),
+                transcriptMode: transcriptMode
+            )
             let elapsed = started.duration(to: .now)
             let ms = Int(elapsed.components.seconds * 1000)
                 + Int(elapsed.components.attoseconds / 1_000_000_000_000_000)
@@ -136,7 +149,11 @@ public actor RollingStreamSession: VoiceStreamHandler {
         defer { inFlightPartial = nil }
         if closed || Task.isCancelled { return }
         do {
-            let text = try await manager.transcribeWindow(samples: snapshot)
+            let text = try await manager.transcribeWindow(
+                samples: snapshot,
+                language: .some(language),
+                transcriptMode: transcriptMode
+            )
             if closed || Task.isCancelled { return }
             if !text.isEmpty && text != lastPartialText {
                 lastPartialText = text
@@ -173,7 +190,11 @@ public actor RollingStreamSession: VoiceStreamHandler {
 
         guard !head.isEmpty else { return }
         do {
-            let text = try await manager.transcribeWindow(samples: head)
+            let text = try await manager.transcribeWindow(
+                samples: head,
+                language: .some(language),
+                transcriptMode: transcriptMode
+            )
             if !text.isEmpty {
                 emit(StreamMessage(type: "final", text: text, endOfUtterance: true))
             }

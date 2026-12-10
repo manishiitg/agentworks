@@ -6,6 +6,7 @@ import { useVoiceDictation } from '../../shared/voice/useVoiceDictation'
 import { getApiBaseUrl, getAuthToken } from '../services/api'
 import type { VoiceEngineStatus } from '../services/api-types'
 import { useCapabilitiesStore } from '../stores/useCapabilitiesStore'
+import { buildVoiceStreamUrl } from './voiceStreamUrl'
 
 /** Shared dictation states for chat composers. */
 export type MicState = 'idle' | 'preparing' | 'recording' | 'transcribing'
@@ -91,17 +92,7 @@ export const MicButton = forwardRef(function MicButton({
   // /api/voice/stream on this agent server. Auth rides in the query because
   // a browser cannot set a custom header on a WebSocket upgrade; profile_id
   // (when set) is what the server gates the product's capability on.
-  const streamUrl = useCallback(() => {
-    const params = new URLSearchParams()
-    if (profileId) params.set('profile_id', profileId)
-    const token = getAuthToken()
-    if (token) params.set('token', token)
-    // Same-origin deployments (the EC2 gateway) leave the API base empty; a
-    // WebSocket needs an absolute URL, so fall back to the page origin like
-    // getTerminalStreamUrl does. http(s) -> ws(s).
-    const httpBase = getApiBaseUrl() || (typeof window !== 'undefined' ? window.location.origin : '')
-    return `${httpBase.replace(/^http/i, 'ws')}/api/voice/stream?${params.toString()}`
-  }, [profileId])
+  const streamUrl = useCallback(() => buildVoiceStreamUrl({ profileId }), [profileId])
   const { state, error, level, transcript, start, stop, clearError } = useVoiceDictation({ streamUrl })
 
   const micState: MicState =

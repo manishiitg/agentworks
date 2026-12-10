@@ -204,7 +204,8 @@ public final class LocalHTTPServer: @unchecked Sendable {
                 writeJSON(fd: fd, status: 400, reason: "Bad Request", payload: ["error": "websocket upgrade required"])
                 return
             }
-            await handleWebSocketStream(fd: fd, clientKey: wsKey, initialBytes: head.leftover, service: service)
+            let streamOptions = parseStreamOptions(from: head.path)
+            await handleWebSocketStream(fd: fd, clientKey: wsKey, initialBytes: head.leftover, options: streamOptions, service: service)
 
         default:
             writeJSON(fd: fd, status: 404, reason: "Not Found", payload: ["error": "not found"])
@@ -475,10 +476,32 @@ public final class LocalHTTPServer: @unchecked Sendable {
         let action: String?
     }
 
+    public static func parseStreamOptions(from rawPath: String) -> StreamOptions {
+        guard let components = URLComponents(string: "http://127.0.0.1" + rawPath),
+              let items = components.queryItems
+        else {
+            return StreamOptions()
+        }
+        var language: String?
+        var mode: String?
+        for item in items {
+            switch item.name {
+            case "language":
+                language = item.value
+            case "mode":
+                mode = item.value
+            default:
+                break
+            }
+        }
+        return StreamOptions(language: language, mode: mode)
+    }
+
     private static func handleWebSocketStream(
         fd: Int32,
         clientKey: String,
         initialBytes: Data,
+        options: StreamOptions,
         service: any VoiceHelperService
     ) async {
         let acceptKey = webSocketAcceptKey(for: clientKey)
@@ -487,7 +510,7 @@ public final class LocalHTTPServer: @unchecked Sendable {
             return
         }
 
-        let session = await service.beginStreamSession()
+        let session = await service.beginStreamSession(options: options)
         let writer = WebSocketWriter(fd: fd)
         let emit: @Sendable (StreamMessage) -> Void = { msg in
             writer.sendJSON(msg)

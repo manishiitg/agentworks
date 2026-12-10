@@ -20,6 +20,7 @@ private actor MockStreamHandler: VoiceStreamHandler {
 private actor MockVoiceService: VoiceHelperService {
     var warmed = false
     var ready = true
+    var lastStreamOptions: StreamOptions?
 
     func status() async -> VoiceStatus {
         VoiceStatus(
@@ -32,7 +33,11 @@ private actor MockVoiceService: VoiceHelperService {
             ready: ready,
             activeStreams: 0,
             modelDir: "/tmp/test-models",
-            sizeMB: 505
+            sizeMB: 505,
+            engine: CohereModelManager.engineID,
+            modelName: CohereModelManager.modelDisplayName,
+            languages: CohereModelManager.supportedLanguageCodes,
+            supportsTranscriptMode: true
         )
     }
 
@@ -49,8 +54,9 @@ private actor MockVoiceService: VoiceHelperService {
         "samples=\(samples.count)"
     }
 
-    func beginStreamSession() async -> any VoiceStreamHandler {
-        MockStreamHandler()
+    func beginStreamSession(options: StreamOptions) async -> any VoiceStreamHandler {
+        lastStreamOptions = options
+        return MockStreamHandler()
     }
 }
 
@@ -137,6 +143,10 @@ final class VoiceHelperTests: XCTestCase {
         XCTAssertTrue(st.available)
         XCTAssertTrue(st.installed)
         XCTAssertEqual(st.sizeMB, 505)
+        XCTAssertEqual(st.engine, CohereModelManager.engineID)
+        XCTAssertEqual(st.modelName, CohereModelManager.modelDisplayName)
+        XCTAssertEqual(st.languages?.count, 14)
+        XCTAssertEqual(st.supportsTranscriptMode, true)
 
         // 3. Authorized /transcribe decodes float32 LE PCM.
         var f32 = Data()
@@ -153,8 +163,8 @@ final class VoiceHelperTests: XCTestCase {
         let txOut = try JSONDecoder().decode(HelperTranscribeResponse.self, from: txData)
         XCTAssertEqual(txOut.text, "samples=8")
 
-        // 4. Authorized WebSocket /stream delivers partial and final on finish.
-        var wsReq = URLRequest(url: URL(string: "ws://127.0.0.1:\(server.port)/stream")!)
+        // 4. Authorized WebSocket /stream forwards language/mode query options and delivers partial + final.
+        var wsReq = URLRequest(url: URL(string: "ws://127.0.0.1:\(server.port)/stream?language=fr&mode=verbatim")!)
         wsReq.setValue(token, forHTTPHeaderField: "X-Voice-Token")
         let wsTask = URLSession.shared.webSocketTask(with: wsReq)
         wsTask.resume()
@@ -167,6 +177,8 @@ final class VoiceHelperTests: XCTestCase {
         } else {
             XCTFail("expected text partial frame")
         }
+        let receivedOptions = await service.lastStreamOptions
+        XCTAssertEqual(receivedOptions, StreamOptions(language: "fr", mode: "verbatim"))
         try await wsTask.send(.string(#"{"action":"finish"}"#))
         let msg2 = try await wsTask.receive()
         if case .string(let s2) = msg2 {

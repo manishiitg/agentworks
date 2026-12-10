@@ -1,12 +1,37 @@
 import { create } from 'zustand'
 
 const KEY = 'agentworks-show-thinking'
+const VOICE_LANG_KEY = 'agentworks-voice-language'
+const VOICE_MODE_KEY = 'agentworks-voice-transcript-mode'
 const initial = () => { try { return localStorage.getItem(KEY) === 'true' } catch { return false } }
+
+export type VoiceTranscriptMode = 'clean' | 'verbatim'
+
+const initialVoiceLanguage = (): string => {
+  try {
+    const raw = localStorage.getItem(VOICE_LANG_KEY)?.trim().toLowerCase()
+    return raw || 'auto'
+  } catch {
+    return 'auto'
+  }
+}
+
+const initialVoiceTranscriptMode = (): VoiceTranscriptMode => {
+  try {
+    return localStorage.getItem(VOICE_MODE_KEY) === 'verbatim' ? 'verbatim' : 'clean'
+  } catch {
+    return 'clean'
+  }
+}
 
 /** Device display preference only; never changes model effort or provider output. */
 export const useChatDisplayStore = create<{
   showMicrophone: boolean
   setShowMicrophone: (show: boolean) => void
+  voiceLanguage: string
+  setVoiceLanguage: (language: string) => void
+  voiceTranscriptMode: VoiceTranscriptMode
+  setVoiceTranscriptMode: (mode: VoiceTranscriptMode) => void
   showTools: boolean
   setShowTools: (show: boolean) => void
   showThinking: boolean
@@ -20,6 +45,18 @@ export const useChatDisplayStore = create<{
     try { localStorage.setItem('agentworks-show-microphone', String(showMicrophone)) } catch { /* Device display preference only. */ }
     set({ showMicrophone })
   },
+  voiceLanguage: initialVoiceLanguage(),
+  setVoiceLanguage: voiceLanguage => {
+    const normalized = voiceLanguage.trim().toLowerCase() || 'auto'
+    try { localStorage.setItem(VOICE_LANG_KEY, normalized) } catch { /* Device preference only. */ }
+    set({ voiceLanguage: normalized })
+  },
+  voiceTranscriptMode: initialVoiceTranscriptMode(),
+  setVoiceTranscriptMode: voiceTranscriptMode => {
+    const normalized: VoiceTranscriptMode = voiceTranscriptMode === 'verbatim' ? 'verbatim' : 'clean'
+    try { localStorage.setItem(VOICE_MODE_KEY, normalized) } catch { /* Device preference only. */ }
+    set({ voiceTranscriptMode: normalized })
+  },
   showTools: (() => { try { return localStorage.getItem('agentworks-show-tools') === 'true' } catch { return false } })(),
   setShowTools: showTools => {
     try { localStorage.setItem('agentworks-show-tools', String(showTools)) } catch { /* Device preference only. */ }
@@ -31,7 +68,7 @@ export const useChatDisplayStore = create<{
   },
   showTurnRail: (() => { try { return localStorage.getItem('agentworks-show-turn-rail') !== 'false' } catch { return true } })(),
   setShowTurnRail: showTurnRail => {
-    try { localStorage.setItem('agentworks-show-turn-rail', String(showTurnRail)) } catch { /* Device display preference only. */ }
+    try { localStorage.setItem('agentworks-show-turn-rail', String(showTurnRail)) } catch { /* Device preference only. */ }
     set({ showTurnRail })
   },
 }))

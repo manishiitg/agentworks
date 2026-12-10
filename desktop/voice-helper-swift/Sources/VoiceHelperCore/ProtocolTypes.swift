@@ -13,6 +13,10 @@ public struct VoiceStatus: Codable, Sendable, Equatable {
     public var error: String?
     public var modelDir: String
     public var sizeMB: Int
+    public var engine: String?
+    public var modelName: String?
+    public var languages: [String]?
+    public var supportsTranscriptMode: Bool?
 
     enum CodingKeys: String, CodingKey {
         case available
@@ -26,6 +30,10 @@ public struct VoiceStatus: Codable, Sendable, Equatable {
         case error
         case modelDir = "model_dir"
         case sizeMB = "size_mb"
+        case engine
+        case modelName = "model_name"
+        case languages
+        case supportsTranscriptMode = "supports_transcript_mode"
     }
 
     public init(
@@ -39,7 +47,11 @@ public struct VoiceStatus: Codable, Sendable, Equatable {
         activeStreams: Int,
         error: String? = nil,
         modelDir: String,
-        sizeMB: Int
+        sizeMB: Int,
+        engine: String? = nil,
+        modelName: String? = nil,
+        languages: [String]? = nil,
+        supportsTranscriptMode: Bool? = nil
     ) {
         self.available = available
         self.installed = installed
@@ -52,6 +64,10 @@ public struct VoiceStatus: Codable, Sendable, Equatable {
         self.error = (error?.isEmpty == true) ? nil : error
         self.modelDir = modelDir
         self.sizeMB = sizeMB
+        self.engine = engine
+        self.modelName = modelName
+        self.languages = languages
+        self.supportsTranscriptMode = supportsTranscriptMode
     }
 }
 
@@ -105,13 +121,32 @@ public struct StreamMessage: Codable, Sendable, Equatable {
     }
 }
 
+/// Per-stream dictation preferences forwarded via `/stream?language=...&mode=...`.
+public struct StreamOptions: Sendable, Equatable {
+    public let language: String?
+    public let mode: String?
+
+    public init(language: String? = nil, mode: String? = nil) {
+        let trimmedLang = language?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        self.language = (trimmedLang?.isEmpty == false) ? trimmedLang : nil
+        let trimmedMode = mode?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        self.mode = (trimmedMode?.isEmpty == false) ? trimmedMode : nil
+    }
+}
+
 /// Abstract service interface implemented by `CohereModelManager` and unit-test mocks.
 public protocol VoiceHelperService: Sendable {
     func status() async -> VoiceStatus
     func warm() async
     func unload() async -> HelperUnloadResponse
     func transcribe(samples: [Float]) async throws -> String
-    func beginStreamSession() async -> any VoiceStreamHandler
+    func beginStreamSession(options: StreamOptions) async -> any VoiceStreamHandler
+}
+
+public extension VoiceHelperService {
+    func beginStreamSession() async -> any VoiceStreamHandler {
+        await beginStreamSession(options: StreamOptions())
+    }
 }
 
 /// One live dictation session behind `/stream`.

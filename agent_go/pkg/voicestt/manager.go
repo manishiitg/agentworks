@@ -35,6 +35,13 @@ type Status struct {
 	// ModelDir is where the files live, for diagnostics.
 	ModelDir string `json:"model_dir"`
 	SizeMB   int    `json:"size_mb"`
+	// Engine, ModelName, Languages, and SupportsTranscriptMode describe the
+	// active local speech backend so Settings → Voice shows accurate model
+	// details and enables only the preferences this engine supports.
+	Engine                 string   `json:"engine,omitempty"`
+	ModelName              string   `json:"model_name,omitempty"`
+	Languages              []string `json:"languages,omitempty"`
+	SupportsTranscriptMode bool     `json:"supports_transcript_mode,omitempty"`
 }
 
 // Manager owns the one process-wide Engine and its model files: download
@@ -84,6 +91,12 @@ func (m *Manager) Status() Status {
 		ActiveStreams: int(m.active.Load()),
 		ModelDir:      m.modelDir,
 		SizeMB:        ModelSizeMB,
+	}
+	if Available {
+		st.Engine = EngineNemotronSherpa
+		st.ModelName = NemotronModelName
+		st.Languages = append([]string(nil), NemotronLanguages...)
+		st.SupportsTranscriptMode = false
 	}
 	if !Available {
 		st.Error = os.Getenv("AGENTWORKS_VOICE_UNAVAILABLE_REASON")
