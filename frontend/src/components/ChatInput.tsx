@@ -3144,8 +3144,8 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     if (planReady) return 'Describe changes to the plan, or click Approve & start…'
     if (planOn) return 'Describe what to plan… (nothing changes until you approve)'
     if (goalOn) return 'Describe the goal: when is the work done?'
-    if (placeholderOverride) return placeholderOverride
-    if (isProductSurface || activeTab?.metadata?.agentProfileId === 'work') return 'Ask anything…'
+    if (placeholderOverride !== undefined) return placeholderOverride
+    if (isProductSurface || activeTab?.metadata?.agentProfileId === 'work') return ''
     if (isWorkflowPhaseChat) {
       return 'Chat with the automation builder…'
     }

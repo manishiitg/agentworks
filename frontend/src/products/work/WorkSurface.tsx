@@ -40,7 +40,6 @@ import { ChatFilePaths, createChatFileLookup, resolveChatFilePaths } from '../..
 import { useThemePanelDefault } from '../../hooks/useThemePanelDefault'
 import { useAppearanceStore } from '../../stores/useAppearanceStore'
 import { useChatTabsWithoutDrafts } from '../../hooks/useChatTabsWithoutDrafts'
-import { useCrewAgentsStore } from '../../components/chat/AgentCard'
 import { liveFeed } from '../../services/liveFeed'
 import { ProjectsEntry } from '../../components/workspace/ProjectsEntry'
 import { MobileCompanion, MobileWorkspaceHeader } from '../../components/workspace/MobileCompanion'
@@ -1624,12 +1623,6 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
     window.addEventListener('agentworks:move-tool-tab-to-right', onMoveRight)
     return () => window.removeEventListener('agentworks:move-tool-tab-to-right', onMoveRight)
   }, [selected?.id])
-  const openAgentName = useCrewAgentsStore(state => (tabId ? state.agents.find(agent => agent.tabId === tabId)?.name : undefined))
-  // A worker: what you type goes to it directly (it then asks you, not its parent), so the box says whom it works for (owner, 4 Dec).
-  const openAgentWorksFor = useCrewAgentsStore(state => {
-    const open = tabId ? state.agents.find(agent => agent.tabId === tabId) : undefined
-    return open?.worker ? state.agents.find(agent => agent.key && agent.key === open.forkedFrom)?.name || 'its parent chat' : undefined
-  })
   const legacyViewEvents = usePresentationEvents(activeSessionId ?? undefined, LEGACY_WORKFLOW_VIEW_KINDS as unknown as string[])
   const handleAppsSaved = useCallback(() => {
     void refresh().catch(() => useChatStore.getState().addToast('Apps saved. Refresh the project to update its chat tools.', 'error'))
@@ -2468,7 +2461,6 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                       tabId={tabId}
                       compact
                       landingContent={<ChatEmptyState tabId={tabId} projectName={selected.title} canImportChat={importAvailability?.projectId === selected.id && (importAvailability.chats || !!importAvailability.otherChats)} />}
-                      composerPlaceholder={openAgentName && openAgentWorksFor ? `Message ${openAgentName} directly (it works for ${openAgentWorksFor})` : openAgentName ? `Ask ${openAgentName}…` : 'Ask this project to help with your work…'}
                       showProductSteerAction
                       // Code only, and only its owner: New chat replaces this project's conversation in the same
                       // tab (the server rotates the project's session), never a second, parallel chat.
