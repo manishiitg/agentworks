@@ -2,7 +2,7 @@
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
-import { ChatModeMenu, openChatModeMenuEvent, openCrewMacFoldersEvent, openMessageLimitEvent } from './ChatModeMenu'
+import { ChatModeMenu, composerKeyHint, messageLimitKey, openChatModeMenuEvent, openCrewMacFoldersEvent, openMessageLimitEvent } from './ChatModeMenu'
 import { changeChatContext } from '../../products/work/ChatContextItems'
 import { workFolderApi } from '../../services/api'
 import type { ChatContextView } from '../../services/api-types'
@@ -278,6 +278,43 @@ it('renders inside a full-width bottom sheet dialog on phone viewports', async (
     const closeBtn = dialog?.querySelector('button[aria-label="Close"]') as HTMLButtonElement
     await act(async () => { closeBtn.click() })
     expect(document.querySelector('[data-testid="chat-mode-menu"]')).toBeNull()
+  } finally {
+    window.matchMedia = originalMatchMedia
+  }
+})
+
+it('composerKeyHint shows hints only when project placeholder is empty and falls back to Message… (#6985)', () => {
+  const originalMatchMedia = window.matchMedia
+  try {
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }))
+    const noneLimit = { usd: 0, steps: 0, steps_only: false }
+    expect(composerKeyHint('', false, noneLimit)).toBe(`${messageLimitKey} to send with a limit`)
+    expect(composerKeyHint('', true, noneLimit)).toMatch(/to queue {3}· {3}.*to send with a limit$/)
+    expect(composerKeyHint('', false, { usd: 5, steps: 0, steps_only: false })).toBe(`limit $5.00 each message   ·   ${messageLimitKey} to send with a limit`)
+    expect(composerKeyHint('', false)).toBe('Message…')
+    expect(composerKeyHint('Describe what to plan…', false, noneLimit)).toBe(`Describe what to plan…   ·   ${messageLimitKey} to send with a limit`)
+
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query === '(max-width: 767px)',
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }))
+    expect(composerKeyHint('', true, noneLimit)).toBe('Message…')
+    expect(composerKeyHint('Describe what to plan…', true, noneLimit)).toBe('Describe what to plan…')
   } finally {
     window.matchMedia = originalMatchMedia
   }
