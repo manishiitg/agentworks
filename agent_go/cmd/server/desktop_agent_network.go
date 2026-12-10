@@ -168,7 +168,10 @@ func fetchDesktopAgentNetworkRowsForConnection(ctx context.Context, owner string
 	}
 	start := time.Now()
 	read, done := context.WithTimeout(ctx, desktopAgentNetworkTimeout)
-	err := crewTeamRemoteJSON(read, owner, connection, http.MethodGet, "/api/agent-directory?view=message", nil, &directory)
+	// #6845: scope=local prevents an SSH machine from fanning back out to its own
+	// remote connections (double-hop); network_rows=1 omits crew/function rows this
+	// caller discards anyway. Older servers safely ignore network_rows=1.
+	err := crewTeamRemoteJSON(read, owner, connection, http.MethodGet, "/api/agent-directory?view=message&scope=local&network_rows=1", nil, &directory)
 	done()
 	elapsedMS := time.Since(start).Milliseconds()
 	if err != nil {
