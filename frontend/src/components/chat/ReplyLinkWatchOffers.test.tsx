@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
-import { createRoot } from 'react-dom/client'
+import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { ConditionTrigger } from '../../api/conditionTriggers'
 import type { PollingEvent } from '../../services/api-types'
+import { useChatStore } from '../../stores/useChatStore'
 import { linkWatchOffersByReply, parseWatchableLinkUrl } from '../../utils/slackWaits'
 import { ReplyLinkWatchOffers } from './ReplyLinkWatchOffers'
 
@@ -20,19 +21,6 @@ vi.mock('../../api/conditionTriggers', () => ({
   },
 }))
 
-vi.mock('../../stores/useChatStore', () => ({
-  useChatStore: (select: (s: unknown) => unknown) =>
-    select({
-      chatTabs: {
-        tab1: {
-          tabId: 'tab1',
-          sessionId: 'chat-1',
-          metadata: { agentProfileId: 'work', agentProfileProjectId: 'proj-1' },
-        },
-      },
-    }),
-}))
-
 vi.mock('../../utils/workspacePaneChat', () => ({
   sendWorkspacePaneMessageToChat: (...args: unknown[]) => mockState.sendWorkspacePaneMessageToChat(...args),
 }))
@@ -40,14 +28,18 @@ vi.mock('../../utils/workspacePaneChat', () => ({
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
 let host: HTMLDivElement | null = null
+let root: Root | null = null
 
 beforeEach(() => {
   window.localStorage.clear()
 })
 
-afterEach(() => {
+afterEach(async () => {
+  await act(async () => root?.unmount())
+  root = null
   host?.remove()
   host = null
+  useChatStore.setState({ chatTabs: {} })
   vi.clearAllMocks()
 })
 
@@ -140,24 +132,31 @@ it('linkWatchOffersByReply extracts links from user/agent turns, skips already-w
   expect(map.has('r3')).toBe(false)
 })
 
-it('ReplyLinkWatchOffers starts native Slack/PR watchers directly and sends chat setup message for Google Doc/Linear/Notion', async () => {
+it('mounts Watch offers with the real chat store and starts a Watcher from the reply', async () => {
   const onStarted = vi.fn()
   const prOffer = parseWatchableLinkUrl('https://github.com/acme/web-app/pull/418')!
   const docOffer = parseWatchableLinkUrl('https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQr/edit')!
+  const tabId = await useChatStore.getState().createChatTab(
+    'Project chat',
+    { agentProfileId: 'work', agentProfileProjectId: 'proj-1' },
+    'chat-1',
+    { activate: false },
+  )
 
   host = document.createElement('div')
   document.body.appendChild(host)
-  const root = createRoot(host)
+  const chatRoot = createRoot(host)
+  root = chatRoot
 
   // Suppressed while streaming
   await act(async () => {
-    root.render(<ReplyLinkWatchOffers sessionId="chat-1" offers={[prOffer]} streaming onStarted={onStarted} />)
+    chatRoot.render(<ReplyLinkWatchOffers sessionId="chat-1" offers={[prOffer]} streaming onStarted={onStarted} />)
   })
   expect(host.querySelector('[data-testid="link-watch-offer-row"]')).toBeNull()
 
   // Native GitHub PR "Checks only" (secondary)
   await act(async () => {
-    root.render(<ReplyLinkWatchOffers sessionId="chat-1" offers={[prOffer]} onStarted={onStarted} />)
+    chatRoot.render(<ReplyLinkWatchOffers sessionId="chat-1" offers={[prOffer]} onStarted={onStarted} />)
   })
   await act(async () => {
     ;(host!.querySelector('[data-testid="link-watch-offer-secondary"]') as HTMLButtonElement).click()
@@ -167,14 +166,14 @@ it('ReplyLinkWatchOffers starts native Slack/PR watchers directly and sends chat
 
   // Google Doc sends setup prompt to chat agent
   await act(async () => {
-    root.render(<ReplyLinkWatchOffers sessionId="chat-1" offers={[docOffer]} onStarted={onStarted} />)
+    chatRoot.render(<ReplyLinkWatchOffers sessionId="chat-1" offers={[docOffer]} onStarted={onStarted} />)
   })
   await act(async () => {
     ;(host!.querySelector('[data-testid="link-watch-offer-primary"]') as HTMLButtonElement).click()
   })
   expect(mockState.sendWorkspacePaneMessageToChat).toHaveBeenCalledWith(
     expect.objectContaining({
-      tabId: 'tab1',
+      tabId,
       message: expect.stringContaining('docs.google.com/document/d/1AbCdEfGhIjKlMnOpQr'),
     }),
   )
@@ -182,7 +181,7 @@ it('ReplyLinkWatchOffers starts native Slack/PR watchers directly and sends chat
   // Dismiss + Undo persistence
   const linearOffer = parseWatchableLinkUrl('https://linear.app/acme/issue/ENG-412/fix')!
   await act(async () => {
-    root.render(<ReplyLinkWatchOffers sessionId="chat-1" offers={[linearOffer]} />)
+    chatRoot.render(<ReplyLinkWatchOffers sessionId="chat-1" offers={[linearOffer]} />)
   })
   await act(async () => {
     ;(host!.querySelector('[data-testid="link-watch-offer-dismiss"]') as HTMLButtonElement).click()
