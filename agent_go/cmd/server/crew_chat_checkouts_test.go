@@ -1,6 +1,10 @@
 package server
 
 import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"testing"
 )
@@ -61,6 +65,91 @@ func TestHiddenPathKeepsAgentWorktreeFiles(t *testing.T) {
 	} {
 		if got := sharedProjectHiddenPath(path); got != hidden {
 			t.Errorf("sharedProjectHiddenPath(%q) = %t, want %t", path, got, hidden)
+		}
+	}
+}
+
+// #6836: chat_checkouts skips git completely when touched roots are empty,
+// scopes git status strictly to touched/made checkouts, and reuses the watcher cache.
+func TestWorkspaceGitStatusForRootsEarlyExitAndScopedReuse(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git unavailable")
+	}
+	base := t.TempDir()
+	realBase, err := filepath.EvalSymlinks(base)
+	if err != nil {
+		realBase = base
+	}
+	initRepo := func(name string) string {
+		dir := filepath.Join(realBase, name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, args := range [][]string{
+			{"init", "-b", "main"},
+			{"config", "user.email", "test@example.com"},
+			{"config", "user.name", "Test"},
+		} {
+			cmd := exec.Command("git", args...)
+			cmd.Dir = dir
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("git %v: %v (%s)", args, err, out)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("hello\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	touchedDir := initRepo("touched-repo")
+	untouchedDir := initRepo("untouched-repo")
+
+	stubs := []workspaceGitRepo{
+		{Root: "touched-repo", Repository: "touched-repo"},
+		{Root: "untouched-repo", Repository: "untouched-repo"},
+	}
+	dirsByRoot := map[string]string{
+		"touched-repo":   touchedDir,
+		"untouched-repo": untouchedDir,
+	}
+
+	// 1. chatCheckoutsTouchedRoots returns empty when a chat touched no repos and made no worktrees.
+	emptyRoots := chatCheckoutsTouchedRoots(nil, []otherCheckout{{Root: "untouched-repo", ThisChat: false}})
+	if len(emptyRoots) != 0 {
+		t.Fatalf("emptyRoots = %v, want empty", emptyRoots)
+	}
+	repos, readCnt, reusedCnt, err := workspaceGitStatusForRoots(context.Background(), realBase, stubs, dirsByRoot, emptyRoots)
+	if err != nil || len(repos) != 0 || readCnt != 0 || reusedCnt != 0 {
+		t.Fatalf("empty wantRoots: repos=%d read=%d reused=%d err=%v, want all 0", len(repos), readCnt, reusedCnt, err)
+	}
+
+	// 2. Scoped read runs git only on touched-repo (never untouched-repo).
+	want := chatCheckoutsTouchedRoots(
+		[]chatCheckout{{Root: "touched-repo"}},
+		[]otherCheckout{{Root: "untouched-repo", ThisChat: false}},
+	)
+	if len(want) != 1 || !want["touched-repo"] {
+		t.Fatalf("want = %v, want {touched-repo}", want)
+	}
+	repos, readCnt, reusedCnt, err = workspaceGitStatusForRoots(context.Background(), realBase, stubs, dirsByRoot, want)
+	if err != nil {
+		t.Fatalf("scoped status: %v", err)
+	}
+	if len(repos) != 1 || repos[0].Root != "touched-repo" {
+		t.Fatalf("scoped repos = %+v, want only touched-repo", repos)
+	}
+	if readCnt != 1 || reusedCnt != 0 {
+		t.Fatalf("first scoped read: read=%d reused=%d, want 1/0", readCnt, reusedCnt)
+	}
+
+	// 3. When the workspace git watcher is active, a second read reuses the cached repo (read=0, reused=1).
+	if workspaceGitWatchFor(realBase) != nil {
+		repos, readCnt, reusedCnt, err = workspaceGitStatusForRoots(context.Background(), realBase, stubs, dirsByRoot, want)
+		if err != nil {
+			t.Fatalf("second scoped status: %v", err)
+		}
+		if len(repos) != 1 || readCnt != 0 || reusedCnt != 1 {
+			t.Fatalf("warm watcher read: repos=%d read=%d reused=%d, want 1/0/1", len(repos), readCnt, reusedCnt)
 		}
 	}
 }
