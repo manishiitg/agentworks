@@ -32,7 +32,7 @@ import {
 } from '../../services/notifications'
 import { useChatStore, type ChatTab } from '../../stores/useChatStore'
 import { PhoneAgentSlack, useCrewAgentsStore } from '../chat/AgentCard'
-import { AgentShareIcon, agentTeamShareFromRow, describeAgentShare, onlyMeShare, type AgentShareDisplay } from '../chat/AgentInTeamMark'
+import { AgentShareIcon, agentTeamShareFromRow, describeAgentShare, onlyMeShare } from '../chat/AgentInTeamMark'
 import { AgentPlaceMark } from '../chat/AgentIcon'
 import { useProductNavigationToolbarStore } from '../../stores/useProductNavigationToolbarStore'
 import { useLiveRefetch } from '../../hooks/useLiveRefetch'
@@ -125,13 +125,6 @@ function ProjectPill({ name, show }: { name?: string; show: boolean }) {
       {name}
     </span>
   )
-}
-
-function mobileHeaderShareLabel(info: AgentShareDisplay): string {
-  if (info.shortLabel === 'Summaries only') return 'Summaries'
-  if (info.shortLabel === 'Chat together') return 'Together'
-  if (info.shortLabel === 'Private chat') return 'Team'
-  return info.shortLabel
 }
 
 function shouldIgnoreCardOpenClick(target: EventTarget | null, currentTarget: EventTarget): boolean {
@@ -1240,10 +1233,9 @@ export function MobileCompanion({
           </span>
         </div>
 
-        {/* Team sharing control (#6909): mirrors desktop AgentCard share pill and opens the same HeaderAgentSharing card.
-            While the agent watches Slack, its Slack button sits beside it and the pill is its icon, so the name keeps room. */}
-        {tab === 'chat' && <PhoneAgentSlack tabId={activeTabId}>{watching => <>
-        {headerShareDisplay && activeTeamRow && (
+        {/* Team sharing control (#6909): an icon only, so the name keeps room (owner, 10 Dec); opens the same
+            HeaderAgentSharing card as the computer. The agent's Slack button sits beside it while it watches Slack. */}
+        {tab === 'chat' && headerShareDisplay && activeTeamRow && (
           <button
             type="button"
             onClick={() => setShareSheetOpen(true)}
@@ -1252,17 +1244,14 @@ export function MobileCompanion({
             aria-haspopup="dialog"
             title={headerShareDisplay.tooltip}
             data-testid="mobile-header-share-button"
-            className={`inline-flex shrink-0 items-center justify-center gap-1 rounded-full border text-[11px] ${watching ? 'h-9 w-9' : 'h-8 max-w-[104px] px-2'} font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-              headerShareDisplay.tone === 'only-me'
-                ? 'border-border bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground'
-                : 'border-primary/35 bg-primary/10 text-primary hover:bg-primary/15'
+            className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+              headerShareDisplay.tone === 'only-me' ? 'text-muted-foreground hover:text-foreground' : 'text-primary'
             }`}
           >
-            <AgentShareIcon info={headerShareDisplay} className="h-3.5 w-3.5 shrink-0" />
-            {!watching && <span className="truncate">{mobileHeaderShareLabel(headerShareDisplay)}</span>}
+            <AgentShareIcon info={headerShareDisplay} className="h-4 w-4 shrink-0" />
           </button>
         )}
-        </>}</PhoneAgentSlack>}
+        {tab === 'chat' && <PhoneAgentSlack tabId={activeTabId} />}
 
         {/* Phone alerts bell */}
         <button

@@ -59,7 +59,7 @@ vi.mock('../../stores/useChatStore', () => {
   return { useChatStore }
 })
 vi.mock('../chat/AgentCard', () => ({
-  PhoneAgentSlack: ({ children }: { children: (watching: boolean) => unknown }) => children(false),
+  PhoneAgentSlack: () => null,
   useCrewAgentsStore: () => mocks.crewAgentsState,
 }))
 vi.mock('../../stores/useProductNavigationToolbarStore', () => ({
@@ -532,7 +532,7 @@ describe('MobileCompanion Needs-you cards (#6387)', () => {
 
       const shareBtn = host.querySelector('[data-testid="mobile-header-share-button"]') as HTMLButtonElement | null
       expect(shareBtn).toBeTruthy()
-      expect(shareBtn!.textContent).toContain('Summaries')
+      expect(shareBtn!.textContent).toBe('')
 
       await act(async () => {
         shareBtn!.click()
