@@ -68,7 +68,7 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
   const [companySetupServerId, setCompanySetupServerId] = useState('')
   const [updateSession, setUpdateSession] = useState<{ providerName: string; verb: 'Installing' | 'Updating'; session: ProviderSetupSession } | null>(null)
   const [actionError, setActionError] = useState('')
-  const [extraCreditsKind, setExtraCreditsKind] = useState<ExtraCreditsKind | null>(null)
+  const [extraCreditsTarget, setExtraCreditsTarget] = useState<{ recordId: string; kind: ExtraCreditsKind } | null>(null)
   const [dismissedExtra, setDismissedExtra] = useState<Record<string, boolean>>(() => readDismissedExtraCredits())
 
   const connections = useConnectedWorkStore(state => state.connections)
@@ -429,15 +429,6 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
         </div>
       )}
 
-      {extraCreditsKind && (
-        <ExtraCreditsCard
-          kind={extraCreditsKind}
-          existingAccounts={accounts}
-          onClose={() => setExtraCreditsKind(null)}
-          onSaved={() => void refresh()}
-        />
-      )}
-
       {/* Filter pills + compact grouped list (or Places table when Places tab is selected) */}
       {!loading && saved.length > 0 && (
         <>
@@ -527,58 +518,78 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
                               : null
                         : null
 
+                    const isExtraOpen = Boolean(extraOffer && extraCreditsTarget?.recordId === record.id)
+
                     return (
                       <li
                         key={record.id}
                         data-testid={TID.AI_ACCOUNT_ROW}
                         data-id={record.id}
                         data-status={accountStatus}
-                        className={`grid grid-cols-[36px_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3 transition-colors hover:bg-muted/30 sm:grid-cols-[36px_minmax(0,1fr)_175px_100px_auto] ${record.paused ? 'opacity-60' : ''}`}
+                        className={record.paused ? 'opacity-60' : ''}
                       >
-                        {providerIcon(record.provider, record.accent_color)}
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="truncate text-sm font-semibold">{name}</span>
-                            {record.provider === 'pi-cli' && record.auth_method === 'cli_login' && (
-                              <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">
-                                Plan
-                              </span>
-                            )}
-                            {cliOutdated && (
-                              <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
-                                Update CLI
-                              </span>
-                            )}
+                        <div className="grid grid-cols-[36px_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3 transition-colors hover:bg-muted/30 sm:grid-cols-[36px_minmax(0,1fr)_175px_100px_auto]">
+                          {providerIcon(record.provider, record.accent_color)}
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="truncate text-sm font-semibold">{name}</span>
+                              {record.provider === 'pi-cli' && record.auth_method === 'cli_login' && (
+                                <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">
+                                  Plan
+                                </span>
+                              )}
+                              {cliOutdated && (
+                                <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                                  Update CLI
+                                </span>
+                              )}
+                            </div>
+                            <p className="truncate text-xs text-muted-foreground">{subtitleParts.join(' · ')}</p>
                           </div>
-                          <p className="truncate text-xs text-muted-foreground">{subtitleParts.join(' · ')}</p>
+                          <div className="col-start-2 sm:col-start-auto">{renderStatusCell(record, view, provider)}</div>
+                          <div className="col-start-2 text-xs text-muted-foreground sm:col-start-auto">{accountWhoLabel(record, onThisMac)}</div>
+                          <div className="col-start-3 row-start-1 flex items-center justify-end gap-1.5 sm:col-start-auto sm:row-start-auto">
+                            {extraOffer && (
+                              <span className="inline-flex items-center gap-0.5">
+                                <button
+                                  type="button"
+                                  aria-expanded={isExtraOpen}
+                                  onClick={() => setExtraCreditsTarget(current =>
+                                    current?.recordId === record.id ? null : { recordId: record.id, kind: extraOffer.kind },
+                                  )}
+                                  className={`whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${isExtraOpen ? 'bg-primary text-primary-foreground' : 'bg-primary/10 text-primary hover:bg-primary/20'}`}
+                                >
+                                  {extraOffer.label}
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label={`Dismiss ${extraOffer.label}`}
+                                  title="Dismiss"
+                                  onClick={() => {
+                                    setDismissedExtra(dismissExtraCredits(extraOffer.kind))
+                                    setExtraCreditsTarget(current => (current?.recordId === record.id ? null : current))
+                                  }}
+                                  className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                                >
+                                  <X className="h-3.5 w-3.5" />
+                                </button>
+                              </span>
+                            )}
+                            <Button size="sm" variant="outline" onClick={() => setDrawer({ id: record.id, tab: 'overview' })}>
+                              {canManage ? 'Manage' : 'View'}
+                            </Button>
+                          </div>
                         </div>
-                        <div className="col-start-2 sm:col-start-auto">{renderStatusCell(record, view, provider)}</div>
-                        <div className="col-start-2 text-xs text-muted-foreground sm:col-start-auto">{accountWhoLabel(record, onThisMac)}</div>
-                        <div className="col-start-3 row-start-1 flex items-center justify-end gap-1.5 sm:col-start-auto sm:row-start-auto">
-                          {extraOffer && (
-                            <span className="inline-flex items-center gap-0.5">
-                              <button
-                                type="button"
-                                onClick={() => setExtraCreditsKind(extraOffer.kind)}
-                                className="whitespace-nowrap rounded-md bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary transition-colors hover:bg-primary/20"
-                              >
-                                {extraOffer.label}
-                              </button>
-                              <button
-                                type="button"
-                                aria-label={`Dismiss ${extraOffer.label}`}
-                                title="Dismiss"
-                                onClick={() => setDismissedExtra(dismissExtraCredits(extraOffer.kind))}
-                                className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-                              >
-                                <X className="h-3.5 w-3.5" />
-                              </button>
-                            </span>
-                          )}
-                          <Button size="sm" variant="outline" onClick={() => setDrawer({ id: record.id, tab: 'overview' })}>
-                            {canManage ? 'Manage' : 'View'}
-                          </Button>
-                        </div>
+                        {isExtraOpen && extraCreditsTarget && (
+                          <div className="border-t border-border/60 bg-muted/20 px-4 py-3">
+                            <ExtraCreditsCard
+                              kind={extraCreditsTarget.kind}
+                              existingAccounts={accounts}
+                              onClose={() => setExtraCreditsTarget(null)}
+                              onSaved={() => void refresh()}
+                            />
+                          </div>
+                        )}
                       </li>
                     )
                   })}
