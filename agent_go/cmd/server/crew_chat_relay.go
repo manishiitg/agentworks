@@ -62,6 +62,19 @@ type crewChatCall struct {
 	// Tab: one of the Mac Crew's own side tabs (the <id> of "<project>:chat:<id>"); empty is the default agent. Name names a new one.
 	Tab  string `json:"tab,omitempty"`
 	Name string `json:"name,omitempty"`
+	// TeamTabPolicy: server-owned per-tab Team visibility policy sent alongside
+	// Operation=="tabs" (team_preview=1) so the Mac does not boomerang a
+	// GET /api/crew-teams/{project} back to the server on every 15 s poll (#6917).
+	TeamTabPolicy *crewTeamTabPolicy `json:"team_tab_policy,omitempty"`
+}
+
+// crewTeamTabPolicy carries the server-owned visibility gate for the relay
+// owner's own tabs on one Team project (in-team membership and chat-readability).
+type crewTeamTabPolicy struct {
+	On           bool     `json:"on"`
+	Member       bool     `json:"member"`
+	InTeamTabs   []string `json:"in_team_tabs,omitempty"`
+	ReadableTabs []string `json:"readable_tabs,omitempty"`
 }
 
 // One rule on both sides for a tab id carried over the relay: the ids the app makes (8 characters of a UUID, or

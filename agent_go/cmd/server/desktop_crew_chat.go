@@ -223,7 +223,7 @@ func (api *StreamingAPI) runLocalCrewChat(ctx context.Context, claims *UserClaim
 		workContexts := map[string]*crewTeamWorkContext{}
 		workFiles := map[string][]crewTeamWorkFileSet{}
 		if metadata {
-			previews, workContexts, workFiles = api.desktopCrewTeamTabMetadata(ctx, claims.UserID, project, peer, connection, tabs)
+			previews, workContexts, workFiles = api.desktopCrewTeamTabMetadataWithPolicy(ctx, claims.UserID, project, peer, connection, tabs, call.TeamTabPolicy)
 		}
 		var usage map[string][2]int64
 		if metadata {

@@ -39,6 +39,14 @@ type crewTeamLedger struct {
 }
 
 func openCrewTeamLedger(project string, writerLocked bool) (*crewTeamLedger, error) {
+	return openCrewTeamLedgerWithMode(project, writerLocked, false)
+}
+
+func openCrewTeamLedgerReadOnly(project string, writerLocked bool) (*crewTeamLedger, error) {
+	return openCrewTeamLedgerWithMode(project, writerLocked, true)
+}
+
+func openCrewTeamLedgerWithMode(project string, writerLocked, readOnly bool) (*crewTeamLedger, error) {
 	content, err := crewTeamContentDir(project) // live folder selection, never cached
 	if err != nil {
 		return nil, err
@@ -47,31 +55,39 @@ func openCrewTeamLedger(project string, writerLocked bool) (*crewTeamLedger, err
 	if err != nil {
 		return nil, err
 	}
-	if err = agentworksclient.EnsurePrivateDirectory(dir); err != nil {
-		return nil, err
-	}
-	// Unlike a Crew workspace, this service directory must never accept slot
-	// group access, even if it was accidentally given a shared-folder mode.
-	if err = os.Chmod(dir, 0700); err != nil {
-		return nil, err
+	dirInfo, dirErr := os.Lstat(dir)
+	if !readOnly || dirErr != nil || !dirInfo.IsDir() || dirInfo.Mode()&os.ModeSymlink != 0 || dirInfo.Mode().Perm() != 0700 {
+		if err = agentworksclient.EnsurePrivateDirectory(dir); err != nil {
+			return nil, err
+		}
+		// Unlike a Crew workspace, this service directory must never accept slot
+		// group access, even if it was accidentally given a shared-folder mode.
+		if err = os.Chmod(dir, 0700); err != nil {
+			return nil, err
+		}
 	}
 	name := filepath.Join(dir, "team.sqlite")
-	if info, e := os.Lstat(name); e == nil && (!info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0) {
-		return nil, errors.New("Team ledger must be an ordinary private file")
-	} else if e != nil && !os.IsNotExist(e) {
-		return nil, e
+	fileInfo, fileErr := os.Lstat(name)
+	if fileErr == nil {
+		if !fileInfo.Mode().IsRegular() || fileInfo.Mode()&os.ModeSymlink != 0 {
+			return nil, errors.New("Team ledger must be an ordinary private file")
+		}
+	} else if !os.IsNotExist(fileErr) {
+		return nil, fileErr
 	}
-	f, err := os.OpenFile(name, os.O_CREATE|os.O_RDWR, 0600)
-	if err != nil {
-		return nil, err
-	}
-	err = f.Chmod(0600)
-	closeErr := f.Close()
-	if err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return nil, err
+	if !readOnly || fileErr != nil || fileInfo.Mode().Perm() != 0600 {
+		f, err := os.OpenFile(name, os.O_CREATE|os.O_RDWR, 0600)
+		if err != nil {
+			return nil, err
+		}
+		err = f.Chmod(0600)
+		closeErr := f.Close()
+		if err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
 	db, err := sql.Open("sqlite", sqliteopen.DSN(name))
 	if err != nil {
@@ -175,7 +191,7 @@ func readCrewTeamFileStateLocked(project string) (crewTeamFileState, error) {
 	return loadCrewTeamFileState(project, true)
 }
 func loadCrewTeamFileState(project string, writerLocked bool) (crewTeamFileState, error) {
-	l, err := openCrewTeamLedger(project, writerLocked)
+	l, err := openCrewTeamLedgerReadOnly(project, writerLocked)
 	if err != nil {
 		return crewTeamFileState{}, err
 	}
@@ -225,7 +241,7 @@ func (l *crewTeamLedger) load() (crewTeamFileState, error) { return l.loadState(
 
 // Current file readers need neither history, clashes nor retry receipts.
 func readCrewTeamCurrentState(project string) (crewTeamFileState, error) {
-	l, err := openCrewTeamLedger(project, false)
+	l, err := openCrewTeamLedgerReadOnly(project, false)
 	if err != nil {
 		return crewTeamFileState{}, err
 	}
