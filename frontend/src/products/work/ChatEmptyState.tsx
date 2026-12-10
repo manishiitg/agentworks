@@ -10,6 +10,7 @@ import { useProjectSetupImport } from './FolderSetup'
 import { AGENT_START_OPTION_EVENT, type AgentStartOption } from './agentStartOption'
 import { useYourComputerSummary } from './YourComputerPanel'
 import { TID } from '../../testids'
+import { AgentPlaces } from './AgentPlaces'
 
 /** Puts a starter's request in this chat's message box, ready to finish and send. */
 export function startInChat(tabId: string, text: string): boolean {
@@ -49,7 +50,7 @@ function usePlaceChatImport(projectId?: string) {
  * line saying the Team sees it (from the Team tab's server reading, the same words in the Mac app and on the website).
  * Your own new agent also lists the other ways to start (owner, 7 Dec, #6198: they left the header's New agent arrow):
  * give it a name, fork an agent, import a chat, bring in the folder's setup. The first message replaces it all. */
-export function ChatEmptyState({ tabId, canImportChat = false }: { tabId?: string | null; canImportChat?: boolean }) {
+export function ChatEmptyState({ tabId, canImportChat = false, projectName = '' }: { tabId?: string | null; canImportChat?: boolean; projectName?: string }) {
   const tab = useChatStore(state => (tabId ? state.chatTabs[tabId] : undefined))
   const isDefault = tab?.metadata?.agentProfileIsDefaultAgent === true
   const own = tab?.metadata?.agentProfileTabCanWrite !== false
@@ -71,8 +72,11 @@ export function ChatEmptyState({ tabId, canImportChat = false }: { tabId?: strin
     {tab?.name && <p className="font-medium text-foreground/80">{tab.name}</p>}
     <p>Your Mac is offline. Earlier messages will appear when it reconnects.</p>
   </div>
+  // Where it runs, changed here until the first message (#6841); its folder and name come from this Mac's project.
+  const places = starting && projectId && tabId ? <AgentPlaces key={tabId} tabId={tabId} projectId={projectId} projectName={projectName} current={place} /> : null
   if (welcome && tabId) return <div className="flex flex-1 flex-col overflow-y-auto">
     <ProjectWelcome page={welcome} onStart={text => startInChat(tabId, text)} />
+    {places && <div className="mx-auto w-full max-w-xl px-6 pb-4">{places}</div>}
     {shared && <p className="pb-4 text-center text-xs text-muted-foreground">Shared with team · people in this project's Team can watch this agent</p>}
   </div>
   const ask = (option: AgentStartOption['option']) => {
@@ -93,6 +97,7 @@ export function ChatEmptyState({ tabId, canImportChat = false }: { tabId?: strin
   return <div data-theme-surface="empty" className="flex flex-1 flex-col items-center justify-center gap-3 overflow-y-auto p-6 text-sm">
     {setup.sheet}
     <h2 className="text-center text-xl font-medium text-foreground">What should this agent do?</h2>
+    {places}
     <div className="w-full max-w-sm rounded-xl border border-border bg-background p-1.5 text-left shadow-sm" aria-label="Other ways to start">
       {options.map(entry => <button key={entry.key} type="button" data-testid={entry.testId} onClick={entry.run} className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <entry.icon className="h-4 w-4 shrink-0 text-muted-foreground" /><span className="min-w-0">{entry.label}<span className="block text-xs text-muted-foreground">{entry.line}</span></span></button>)}

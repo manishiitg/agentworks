@@ -82,6 +82,8 @@ export const TID = {
   BREADCRUMB_AGENT: 'breadcrumb-agent',
   AGENT_NEW: 'agent-new',
   ADD_AGENT_DIALOG: 'add-agent-dialog',
+  AGENT_PLACES: 'agent-places',
+  AGENT_PLACE: 'agent-place',
   AGENT_START_NAME: 'agent-start-name',
   AGENT_START_FORK: 'agent-start-fork',
   AGENT_START_IMPORT: 'agent-start-import',

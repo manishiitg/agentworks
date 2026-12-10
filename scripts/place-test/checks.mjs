@@ -31,7 +31,7 @@ export async function openChat(context, place) {
   await seen(context.page, 'breadcrumb-agent').filter({ hasText: place.chat }).waitFor()
 }
 
-/** A new chat in this place, chosen in New agent. The machine's folder is picked the first time, then remembered. */
+/** A new chat in this place: New agent opens one on this computer, and its empty chat offers the other places. The machine's folder is picked the first time, then remembered. */
 async function newChat(context, place) {
   const { page, places } = context
   // Only a chat on this computer has New agent in its header.
@@ -41,13 +41,18 @@ async function newChat(context, place) {
   }
   const before = await seen(page, 'breadcrumb-agent').getAttribute('data-id')
   await seen(page, 'agent-new').click()
-  const dialog = page.locator('[data-testid="add-agent-dialog"]')
-  await dialog.waitFor()
-  const where = place.ssh ? `="ssh:${place.connection}"` : place.id === 'online' ? '^="online:"' : '="mac"'
-  await dialog.locator(`input[name="new-agent-place"][value${where}]`).check()
+  await newChatOpened(page, before)
+  if (place === places[0]) return
+  const card = seen(page, 'agent-places').locator(`[data-testid="agent-place"][data-id${place.ssh ? `="ssh:${place.connection}"` : '^="online:"'}]`)
+  await card.waitFor()
+  const local = await seen(page, 'breadcrumb-agent').getAttribute('data-id')
+  const localRow = await page.locator('[data-testid="sidebar-agent"][data-selected="true"]').first().getAttribute('data-id')
+  await seen(page, 'chat-input-textarea').fill(`Typed before choosing ${place.id}`)
+  await card.click()
   if (place.ssh && !place.folderChosen) {
-    await dialog.getByTestId('new-project-folder').click()
-    await dialog.getByRole('menuitem', { name: /Choose a folder/ }).click()
+    const spot = seen(page, 'agent-places')
+    await spot.getByTestId('new-project-folder').click()
+    await spot.getByRole('menuitem', { name: /Choose a folder/ }).click()
     const picker = page.getByRole('dialog', { name: /Choose a folder on/ })
     await picker.getByLabel('Remote folder path').fill(place.folder)
     await picker.getByRole('button', { name: 'Go' }).click()
@@ -55,8 +60,14 @@ async function newChat(context, place) {
     await picker.getByRole('button', { name: 'Use this folder' }).click()
     place.folderChosen = true
   }
-  await dialog.getByTestId('add-agent-create').click()
-  await dialog.waitFor({ state: 'detached', timeout: 60_000 })
+  await newChatOpened(page, local)
+  await until('The empty chat on this computer stayed', async () => await page.locator(`[data-testid="sidebar-agent"][data-id="${localRow}"]`).count() === 0)
+  assert.equal(await page.getByRole('dialog').filter({ visible: true }).count(), 0, 'Choosing a place asks something')
+  assert.equal(await seen(page, 'chat-input-textarea').inputValue(), `Typed before choosing ${place.id}`, 'What was typed did not move along')
+  await seen(page, 'chat-input-textarea').fill('')
+}
+
+async function newChatOpened(page, before) {
   await until('The new chat did not open', async () => {
     const id = await seen(page, 'breadcrumb-agent').getAttribute('data-id', { timeout: 1000 }).catch(() => null)
     return id && id !== before
