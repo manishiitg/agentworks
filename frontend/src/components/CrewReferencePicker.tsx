@@ -12,7 +12,7 @@ import { isPlainPickerKey } from '../utils/composerReferences'
 import { normalizeWorkspacePath } from '../utils/workspacePathUtils'
 import { LINKED_PROJECTS_CHANGED_EVENT } from '../products/work/WorkLinkedProjectsPanel'
 
-type ReferenceSectionKey = 'this_project' | 'team' | 'linked' | 'projects'
+type ReferenceSectionKey = 'this_project' | 'team' | 'cli' | 'linked' | 'projects'
 
 export interface CrewReference {
   presetId: string
@@ -34,6 +34,8 @@ export interface CrewReference {
   section: ReferenceSectionKey
   icon?: string
   secondaryLabel?: string
+  /** Short differentiator pill when multiple live agents share the same cleaned display label. */
+  disambiguator?: string
   badge?: string
   shared?: boolean
   linked?: boolean
@@ -46,6 +48,7 @@ export interface CrewReference {
 
 export interface DirectoryAgentRow {
   id?: string
+  agent_id?: string
   target?: string
   kind?: string
   name?: string
@@ -62,6 +65,8 @@ export interface DirectoryAgentRow {
   group?: string
   parent?: string
   provider?: string
+  network?: string
+  connection_id?: string
   online?: boolean
   hidden?: boolean
   yours?: boolean
@@ -70,6 +75,7 @@ export interface DirectoryAgentRow {
 const SECTION_ORDER: Array<{ key: ReferenceSectionKey; title: string }> = [
   { key: 'this_project', title: 'This project' },
   { key: 'team', title: 'Team' },
+  { key: 'cli', title: 'Connected CLIs' },
   { key: 'linked', title: 'Project agents' },
   { key: 'projects', title: 'Projects' },
 ]
@@ -134,6 +140,66 @@ function collectDirectoryProjectNames(rows: DirectoryAgentRow[]): Map<string, st
   return names
 }
 
+function cleanNetworkLabel(network?: string): string | undefined {
+  const raw = (network || '').trim()
+  if (!raw) return undefined
+  return raw.replace(/^https?:\/\//i, '').replace(/\/.*$/, '').trim() || undefined
+}
+
+function extractShortAgentTag(row: DirectoryAgentRow): string | undefined {
+  const candidates = [row.name, row.agent_name, row.label, row.target, row.agent_id]
+  for (const raw of candidates) {
+    const trimmed = (raw || '').trim()
+    if (!trimmed) continue
+    const uuidMatch = trimmed.match(/([0-9a-f]{4})[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)
+    if (uuidMatch) return uuidMatch[1].toLowerCase()
+    const hexMatch = trimmed.match(/[-_]([0-9a-f]{4})[0-9a-f]{4,}$/i)
+    if (hexMatch) return hexMatch[1].toLowerCase()
+  }
+  const fallback = (row.agent_id || row.target || '').replace(/[^a-zA-Z0-9]/g, '')
+  return fallback.length >= 4 ? fallback.slice(-4).toLowerCase() : undefined
+}
+
+function directoryRowPriority(row: DirectoryAgentRow): number {
+  let score = 0
+  if (!isRemoteDirectoryRow(row)) score += 4
+  if (row.online === true) score += 2
+  if ((row.purpose || row.description || '').trim()) score += 1
+  return score
+}
+
+/** Collapse duplicate projections of the same registered agent_id (e.g. local + remote mirror), keeping the strongest row. */
+function dedupeDirectoryRows(rows: DirectoryAgentRow[]): DirectoryAgentRow[] {
+  const bestByAgentId = new Map<string, { index: number; score: number }>()
+  const out: Array<DirectoryAgentRow | null> = []
+
+  for (const row of rows) {
+    const rowKind = (row.kind || '').trim()
+    if (rowKind === 'crew' || rowKind === 'goal' || rowKind === 'crew_agent') {
+      out.push(row)
+      continue
+    }
+    const agentId = (row.agent_id || '').trim().toLowerCase()
+    if (!agentId) {
+      out.push(row)
+      continue
+    }
+    const score = directoryRowPriority(row)
+    const existing = bestByAgentId.get(agentId)
+    if (!existing) {
+      const idx = out.length
+      out.push(row)
+      bestByAgentId.set(agentId, { index: idx, score })
+    } else if (score > existing.score) {
+      out[existing.index] = null
+      const idx = out.length
+      out.push(row)
+      bestByAgentId.set(agentId, { index: idx, score })
+    }
+  }
+  return out.filter((row): row is DirectoryAgentRow => row !== null)
+}
+
 function buildDirectoryItems(
   rows: DirectoryAgentRow[],
   thisCrewId: string,
@@ -141,9 +207,10 @@ function buildDirectoryItems(
 ): { agents: CrewReference[]; linkedCrewIds: Set<string> } {
   const linkedCrewIds = new Set<string>()
   const agents: CrewReference[] = []
+  const rowByPresetId = new Map<string, DirectoryAgentRow>()
   const seenTargets = new Set<string>()
 
-  for (const row of rows) {
+  for (const row of dedupeDirectoryRows(rows)) {
     const rowKind = (row.kind || '').trim()
     if (rowKind === 'crew') {
       if (row.crew_id && row.crew_id !== thisCrewId) linkedCrewIds.add(row.crew_id)
@@ -159,6 +226,7 @@ function buildDirectoryItems(
     seenTargets.add(targetKey)
 
     const providerName = formatProviderLabel(row.provider)
+    const networkName = cleanNetworkLabel(row.network)
     const label = cleanAgentDisplayLabel(row, providerName)
     const rowCrewId = (row.crew_id || '').trim()
     let section: ReferenceSectionKey = 'linked'
@@ -166,6 +234,8 @@ function buildDirectoryItems(
       section = 'team'
     } else if (thisCrewId && rowCrewId === thisCrewId) {
       section = 'this_project'
+    } else if (!rowCrewId) {
+      section = 'cli'
     }
 
     const purpose = (row.purpose || row.description || '').trim()
@@ -175,18 +245,23 @@ function buildDirectoryItems(
     const rawCrewName = (row.crew_name || '').trim()
     const crewName = (!isPlaceholderProjectTitle(projMeta?.label) ? (projMeta?.label ?? '') : (rawCrewName || projMeta?.label || '')).trim()
 
+    const cliBadge = [providerName, networkName].filter(Boolean).join(' · ') || (!row.yours ? owner : '') || undefined
     const badge =
       section === 'team'
         ? owner || undefined
-        : section === 'linked'
-          ? crewName || providerName || undefined
-          : undefined
+        : section === 'cli'
+          ? cliBadge
+          : section === 'linked'
+            ? crewName || providerName || undefined
+            : undefined
 
     let secondaryLabel: string | undefined
     if (section === 'this_project') {
       secondaryLabel = purpose || (row.group ? `Group: ${row.group}` : undefined)
     } else if (section === 'team') {
       secondaryLabel = purpose || (teamName ? `${teamName} team` : undefined)
+    } else if (section === 'cli') {
+      secondaryLabel = purpose || cliBadge || undefined
     } else {
       secondaryLabel = purpose || crewName || providerName || undefined
     }
@@ -194,14 +269,20 @@ function buildDirectoryItems(
     if (section === 'team') {
       if (owner && !row.yours) matchAliases.push(owner)
       if (teamName) matchAliases.push(teamName)
+    } else if (section === 'cli') {
+      if (providerName) matchAliases.push(providerName)
+      if (networkName) matchAliases.push(networkName)
+      if (owner && !row.yours) matchAliases.push(owner)
     } else if (section === 'linked') {
       if (crewName) matchAliases.push(crewName)
       if (rawCrewName && rawCrewName !== crewName) matchAliases.push(rawCrewName)
     }
 
     const isOtherProjectAgent = section === 'linked' && Boolean(rowCrewId) && rowCrewId !== thisCrewId
+    const presetId = `agent:${target}`
+    rowByPresetId.set(presetId, row)
     agents.push({
-      presetId: `agent:${target}`,
+      presetId,
       label,
       workspacePath: isOtherProjectAgent ? (projMeta?.workspacePath || '') : '',
       target,
@@ -223,17 +304,42 @@ function buildDirectoryItems(
     })
   }
 
+  // When multiple distinct agents in the same section share a cleaned display label
+  // (e.g. two live Claude Code sessions in the same folder), attach a short tag so rows aren't identical.
+  const bySectionAndLabel = new Map<string, CrewReference[]>()
+  for (const agent of agents) {
+    const key = `${agent.section}\0${agent.label.toLowerCase()}`
+    const bucket = bySectionAndLabel.get(key)
+    if (bucket) {
+      bucket.push(agent)
+    } else {
+      bySectionAndLabel.set(key, [agent])
+    }
+  }
+  for (const bucket of bySectionAndLabel.values()) {
+    if (bucket.length <= 1) continue
+    for (const agent of bucket) {
+      const sourceRow = rowByPresetId.get(agent.presetId)
+      if (!sourceRow) continue
+      const tag = extractShortAgentTag(sourceRow)
+      if (tag) agent.disambiguator = tag
+    }
+  }
+
   // Within each agent section: online first, then alphabetical.
   const sectionRank: Record<ReferenceSectionKey, number> = {
     this_project: 0,
     team: 1,
-    linked: 2,
-    projects: 3,
+    cli: 2,
+    linked: 3,
+    projects: 4,
   }
   agents.sort((a, b) => {
     if (a.section !== b.section) return sectionRank[a.section] - sectionRank[b.section]
     if (Boolean(a.online) !== Boolean(b.online)) return a.online ? -1 : 1
-    return a.label.localeCompare(b.label)
+    const byLabel = a.label.localeCompare(b.label)
+    if (byLabel !== 0) return byLabel
+    return (a.disambiguator || '').localeCompare(b.disambiguator || '')
   })
 
   return { agents, linkedCrewIds }
@@ -764,7 +870,7 @@ function buildDrilledProjectAgents(
   const matchIds = new Set<string>([targetProjectId, ...(projectIds || [])].map(id => (id || '').trim()).filter(Boolean))
   const out: CrewReference[] = []
   const seenTargets = new Set<string>()
-  for (const row of rows) {
+  for (const row of dedupeDirectoryRows(rows)) {
     const rowKind = (row.kind || '').trim()
     if (rowKind === 'crew' || rowKind === 'goal' || rowKind === 'crew_agent') continue
     if (row.hidden === true) continue
@@ -1056,6 +1162,9 @@ export function CrewReferencePicker({
 
     for (let orderIndex = 0; orderIndex < SECTION_ORDER.length; orderIndex++) {
       const section = SECTION_ORDER[orderIndex]
+      // Keep the empty `#` list compact: other projects' agents are reachable via `Projects -> agents ›`
+      // or by typing any search query (which searches across all projects and agents).
+      if (!query && section.key === 'linked' && allProjects.length > 0) continue
       const candidates =
         section.key === 'projects'
           ? allProjects
@@ -1297,6 +1406,14 @@ export function CrewReferencePicker({
                     )}
                     <div className="flex min-w-0 flex-1 items-center gap-2">
                       <span className="truncate font-medium">{item.label}</span>
+                      {item.disambiguator && (
+                        <span
+                          className="shrink-0 rounded-full border border-border/70 bg-background/70 px-1.5 py-0 text-[10px] font-normal text-muted-foreground"
+                          data-reference-disambiguator
+                        >
+                          {item.disambiguator}
+                        </span>
+                      )}
                       {rightMeta && (
                         <span className="ml-auto max-w-[120px] shrink-0 truncate text-[11.5px] text-muted-foreground/80">
                           {rightMeta}
