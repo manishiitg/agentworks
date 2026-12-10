@@ -620,6 +620,11 @@ func (c *conditionService) projectTasksAction(ctx context.Context, actor, profil
 	if err != nil {
 		return nil, err
 	}
+	return c.projectTasksActionOnBase(ctx, actor, base, action, args)
+}
+
+func (c *conditionService) projectTasksActionOnBase(ctx context.Context, actor string, base productScheduleJob, action string, args map[string]interface{}) (interface{}, error) {
+	project := base.ProjectID
 	tasks := conditionFeedTaskIndex(ctx, actor)
 	if action == "tasks" {
 		list, err := c.readProjectTasks(ctx, base)
@@ -665,6 +670,17 @@ func (c *conditionService) projectTasksAction(ctx context.Context, actor, profil
 	}
 	note := feedText(args["note"], 300)
 	now := time.Now().Unix()
+
+	var orphanedDraftID string
+	defer func() {
+		if orphanedDraftID != "" && c != nil && c.s != nil && c.s.api != nil {
+			draftWorkspace := base.WorkspacePath
+			if base.WatcherSource != nil && strings.TrimSpace(base.WatcherSource.Path) != "" {
+				draftWorkspace = base.WatcherSource.Path
+			}
+			c.s.api.dismissHeldDraftByID(ctx, firstNonEmptyTrimmed(base.CrewOwner, base.UserID), base.ProjectID, draftWorkspace, orphanedDraftID, "task_dismissed")
+		}
+	}()
 
 	projectTasksLock.Lock()
 	defer projectTasksLock.Unlock()
@@ -922,8 +938,12 @@ func (c *conditionService) projectTasksAction(ctx context.Context, actor, profil
 	} else if placed {
 		changed = true
 	}
+	clearedDraftID := ""
 	if v, ok := args["dismissed"].(bool); ok && v {
 		// Not needed any more: close it, and stop chasing or asking about it.
+		if t.DraftTarget != nil && t.DraftTarget.DraftID != "" {
+			clearedDraftID = t.DraftTarget.DraftID
+		}
 		t.Dismissed = true
 		steps := list.steps()
 		step = steps[len(steps)-1]
@@ -937,6 +957,11 @@ func (c *conditionService) projectTasksAction(ctx context.Context, actor, profil
 	}
 	if !list.done(*t) {
 		t.Dismissed = false
+	} else if t.DraftTarget != nil && t.DraftTarget.DraftID != "" {
+		// Moving a draft task to Done also settles its held draft so chat never keeps an orphaned Send button (#6961).
+		clearedDraftID = t.DraftTarget.DraftID
+		t.Waiting, t.Choices, t.Draft, t.DraftTarget = "", nil, "", nil
+		changed = true
 	}
 	if step != "" && step != before {
 		// Board drags and agent moves land here; one line per step change (owner, 9 Dec: drag and drop).
@@ -970,6 +995,7 @@ func (c *conditionService) projectTasksAction(ctx context.Context, actor, profil
 	if err := c.writeProjectTasks(ctx, base, list); err != nil {
 		return nil, err
 	}
+	orphanedDraftID = clearedDraftID
 	log.Printf("[PROJECT_TASKS] update task=%s step=%q yours=%t", saved.ID, list.stepOf(saved), saved.Assignee == projectTaskYou)
 	view := projectTaskView(list, saved, tasks)
 	out := map[string]interface{}{"steps": list.steps(), "task": view}

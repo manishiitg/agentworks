@@ -348,3 +348,79 @@ func TestApproveAndDismissDraftSecurityAndIdempotency(t *testing.T) {
 		t.Fatalf("dismissed = %+v err=%v", dismissed, err)
 	}
 }
+
+func TestProjectTaskDismissClearsLinkedHeldDraft(t *testing.T) {
+	api, _, _ := newTestReplyGateEnv(t, true)
+	c := api.projectActions.conditionService()
+
+	saved, err := api.saveHeldReplyDraft(context.Background(), "owner-1", "Crew/test-proj", apicontract.HeldReplyDraft{
+		ID:        "draft-orphan-1",
+		ProjectID: "proj-1",
+		SessionID: "sess-1",
+		Source:    apicontract.ReplyWaitSourceSlack,
+		Server:    "slack_c1",
+		Tool:      "slack_send_message",
+		TargetID:  "C0CHAN0001",
+		Label:     "#dev-qa",
+		Text:      "Should be dismissed when task is dismissed",
+		Status:    apicontract.HeldReplyDraftStatusPending,
+		CreatedAt: time.Now().Unix(),
+	})
+	if err != nil {
+		t.Fatalf("saveHeldReplyDraft: %v", err)
+	}
+	if saved.TaskID == "" {
+		t.Fatalf("expected mirrored Autopilot task id, got %+v", saved)
+	}
+
+	base := productScheduleJob{
+		UserID:        "owner-1",
+		CrewOwner:     "owner-1",
+		ProjectID:     "proj-1",
+		WorkspacePath: "Crew/test-proj",
+	}
+	if _, err := c.projectTasksActionOnBase(context.Background(), "owner-1", base, "task_update", map[string]interface{}{
+		"task_id":   saved.TaskID,
+		"dismissed": true,
+	}); err != nil {
+		t.Fatalf("task_update dismissed: %v", err)
+	}
+
+	// Also verify moving a draft task directly to Done settles its held draft.
+	saved2, err := api.saveHeldReplyDraft(context.Background(), "owner-1", "Crew/test-proj", apicontract.HeldReplyDraft{
+		ID:        "draft-orphan-2",
+		ProjectID: "proj-1",
+		SessionID: "sess-1",
+		Source:    apicontract.ReplyWaitSourceSlack,
+		Server:    "slack_c1",
+		Tool:      "slack_send_message",
+		TargetID:  "C0CHAN0001",
+		Label:     "#dev-qa",
+		Text:      "Should be dismissed when task moves to Done",
+		Status:    apicontract.HeldReplyDraftStatusPending,
+		CreatedAt: time.Now().Unix(),
+	})
+	if err != nil || saved2.TaskID == "" {
+		t.Fatalf("saveHeldReplyDraft 2: %+v err=%v", saved2, err)
+	}
+	if _, err := c.projectTasksActionOnBase(context.Background(), "owner-1", base, "task_update", map[string]interface{}{
+		"task_id": saved2.TaskID,
+		"step":    "Done",
+	}); err != nil {
+		t.Fatalf("task_update step Done: %v", err)
+	}
+
+	listOut, err := c.replyDraftsActionOnWorkspace(context.Background(), "owner-1", "owner-1", "proj-1", "Crew/test-proj", "list_drafts", map[string]interface{}{})
+	if err != nil {
+		t.Fatalf("list_drafts: %v", err)
+	}
+	drafts := listOut.(apicontract.HeldReplyDraftListResponse).Drafts
+	if len(drafts) != 2 {
+		t.Fatalf("expected 2 drafts, got %+v", drafts)
+	}
+	for _, d := range drafts {
+		if d.Status != apicontract.HeldReplyDraftStatusDismissed {
+			t.Fatalf("expected linked held draft %s to be dismissed, got %+v", d.ID, d)
+		}
+	}
+}
