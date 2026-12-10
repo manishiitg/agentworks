@@ -7,7 +7,7 @@ import { SettingsMenuContext } from './productNavigationContexts'
 export { useProductSettingsMenu, useProductSetupTiles } from './productNavigationContexts'
 
 /** Existing actions remain mounted and enforce their own permissions. */
-export function ProductSettingsMenu({ children, activity, accountTrigger, attention, attentionTone = 'destructive' }: { children: ReactNode; activity?: ReactNode; accountTrigger?: ReactNode; attention?: string; attentionTone?: 'destructive' | 'primary' }) {
+export function ProductSettingsMenu({ children, activity, accountTrigger, beforeTrigger, attention, attentionTone = 'destructive' }: { children: ReactNode; activity?: ReactNode; accountTrigger?: ReactNode; beforeTrigger?: ReactNode; attention?: string; attentionTone?: 'destructive' | 'primary' }) {
   const target = useProductNavigationToolbarStore(state => state.settingsTarget)
   const sidebarTarget = useProductNavigationToolbarStore(state => state.sidebarSettingsTarget)
   const compactTarget = useProductNavigationToolbarStore(state => state.compactSettingsTarget)
@@ -56,6 +56,7 @@ export function ProductSettingsMenu({ children, activity, accountTrigger, attent
       </div>
     </SettingsMenuContext.Provider>, target)
   const menu = <div ref={root} data-product-settings className={accountMenu && !sidebarTarget && !compactTarget ? 'hidden' : 'relative'}>
+    {sidebarTarget && beforeTrigger}
     <button ref={trigger} data-product-settings-trigger type="button" aria-label={attention ? `${menuLabel} — ${attention}` : menuLabel} aria-haspopup="menu" aria-expanded={open} aria-controls={id}
       onClick={() => { window.dispatchEvent(new Event('close-workspace-picker')); setOpen(value => !value) }}
       onKeyDown={event => { if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); setOpen(true); focusFirst() } }}

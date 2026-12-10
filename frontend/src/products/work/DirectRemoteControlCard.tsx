@@ -9,6 +9,7 @@ import {
 import { Button } from '../../components/ui/Button'
 import { Switch } from '../../components/ui/Switch'
 import { desktopLabels } from '../../utils/desktopPlatform'
+import { openWorkspaceSettings } from '../../utils/workspaceSettingsNavigation'
 import { AskButton, teamCard } from './TeamTab'
 import {
   DirectAllowedProjectsSection,
@@ -144,7 +145,7 @@ export function DirectRemoteControlCard({
     const directActive =
       remote?.status === 'starting' ||
       remote?.status === 'installing' ||
-      (remote?.status === 'on' && (!Array.isArray(remote?.allowed_projects) || remote.allowed_projects.includes(projectId)))
+      (remote?.status === 'on' && (remote?.scope === 'all' || !Array.isArray(remote?.allowed_projects) || remote.allowed_projects.includes(projectId)))
     // A project's own server binding takes priority over the machine-wide direct tunnel
     // so server-connected projects never default to another project's direct link (#6424).
     if (isServerOn) {
@@ -352,9 +353,10 @@ export function DirectRemoteControlCard({
   const isDirectOn = directStatus === 'on'
   const isDirectStarting = directStatus === 'starting' || directStatus === 'installing'
   const isDirectRefused = directStatus === 'refused'
+  const isFullMacScope = remote?.scope === 'all'
   const allowedProjects = remote?.allowed_projects ?? []
-  const isProjectAllowed = isDirectOn && (!hasAllowedProjectsField || allowedProjects.includes(projectId))
-  const otherAllowedCount = hasAllowedProjectsField ? allowedProjects.filter(id => id !== projectId).length : 0
+  const isProjectAllowed = isDirectOn && (isFullMacScope || !hasAllowedProjectsField || allowedProjects.includes(projectId))
+  const otherAllowedCount = hasAllowedProjectsField && !isFullMacScope ? allowedProjects.filter(id => id !== projectId).length : 0
   const currentProjectTitle = localProjects.find(p => p.id === projectId)?.title || 'this project'
   const activeDirectMethod: DirectRemoteMethod = isDirectOn && remote ? remote.method : selectedMethod
   const devices = remote?.devices || []
@@ -447,7 +449,7 @@ export function DirectRemoteControlCard({
   const handleSwitchToggle = (checked: boolean) => {
     if (!checked) {
       if (isProjectAllowed || isDirectStarting) {
-        if (hasAllowedProjectsField && !isDirectStarting) {
+        if (hasAllowedProjectsField && !isFullMacScope && !isDirectStarting) {
           void updateProjectAllowance(projectId, false)
         } else {
           void stopDirect()
@@ -537,7 +539,21 @@ export function DirectRemoteControlCard({
               onToggleOptions={() => setShowOptions(v => !v)}
             />
           )}
-          {!isStarting && hasAllowedProjectsField && (isDirectOn || allowedProjects.length > 0) && !isDirectRefused && (
+          {!isStarting && isFullMacScope && isDirectOn && !isDirectRefused && !isSSHMachine && (
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/25 px-2.5 py-1.5 text-xs">
+              <span className="min-w-0 flex-1 truncate text-muted-foreground">
+                On phone: <span className="font-medium text-foreground">{labels.platform === 'darwin' ? 'Full Mac app' : 'Full desktop app'} (all projects)</span>
+              </span>
+              <button
+                type="button"
+                className="shrink-0 font-medium text-primary hover:underline"
+                onClick={() => openWorkspaceSettings('connections', 'remote')}
+              >
+                Settings
+              </button>
+            </div>
+          )}
+          {!isStarting && !isFullMacScope && hasAllowedProjectsField && (isDirectOn || allowedProjects.length > 0) && !isDirectRefused && (
             <DirectAllowedProjectsSection
               currentProjectId={projectId}
               allowedIds={allowedProjects}

@@ -30,6 +30,9 @@ const (
 	directRemoteMethodTailscale = "tailscale"
 	directRemoteMethodDomain    = "domain"
 
+	directRemoteScopeSelected = "selected"
+	directRemoteScopeAll      = "all"
+
 	directRemoteStatusOff         = "off"
 	directRemoteStatusInstalling  = "installing"
 	directRemoteStatusStarting    = "starting"
@@ -77,6 +80,7 @@ type directRemoteStatusResponse struct {
 	RefusalReason      string               `json:"refusal_reason,omitempty"`
 	Devices            []directRemoteDevice `json:"devices"`
 	AllowedProjects    []string             `json:"allowed_projects"`
+	Scope              string               `json:"scope"`
 }
 
 type directRemoteStartRequest struct {
@@ -85,6 +89,7 @@ type directRemoteStartRequest struct {
 	DomainToken string `json:"domain_token,omitempty"`
 	AutoInstall *bool  `json:"auto_install,omitempty"`
 	ProjectID   string `json:"project_id,omitempty"`
+	Scope       string `json:"scope,omitempty"`
 }
 
 type directRemoteStopRequest struct {
@@ -95,6 +100,7 @@ type directRemoteProjectsRequest struct {
 	AllowedProjects *[]string `json:"allowed_projects,omitempty"`
 	AddProjectID    string    `json:"add_project_id,omitempty"`
 	RemoveProjectID string    `json:"remove_project_id,omitempty"`
+	Scope           string    `json:"scope,omitempty"`
 }
 
 type directRemotePersistedConfig struct {
@@ -104,6 +110,7 @@ type directRemotePersistedConfig struct {
 	DomainTokenEnc  string               `json:"domain_token_enc,omitempty"`
 	Devices         []directRemoteDevice `json:"devices,omitempty"`
 	AllowedProjects []string             `json:"allowed_projects,omitempty"`
+	Scope           string               `json:"scope,omitempty"`
 }
 
 type directRemoteManager struct {
@@ -134,8 +141,9 @@ type directRemoteManager struct {
 
 	devices         map[string]*directRemoteDevice
 	deviceLastSaved map[string]time.Time
-	// Projects explicitly enabled for Direct Remote Control (default-deny when empty).
+	// Projects explicitly enabled for Direct Remote Control (default-deny when scope == "selected").
 	allowedProjects map[string]struct{}
+	scope           string
 	// Pending QR code IDs minted for direct remote so Stop() revokes them.
 	pendingCodeIDs map[string]string // codeID -> userID
 
@@ -164,8 +172,20 @@ func newDirectRemoteManager() *directRemoteManager {
 		devices:         map[string]*directRemoteDevice{},
 		deviceLastSaved: map[string]time.Time{},
 		allowedProjects: map[string]struct{}{},
+		scope:           directRemoteScopeSelected,
 		pendingCodeIDs:  map[string]string{},
 	}
+}
+
+func validDirectRemoteScope(scope string) bool {
+	return scope == directRemoteScopeSelected || scope == directRemoteScopeAll
+}
+
+func (m *directRemoteManager) effectiveScopeLocked() string {
+	if m.scope == directRemoteScopeAll {
+		return directRemoteScopeAll
+	}
+	return directRemoteScopeSelected
 }
 
 func (m *directRemoteManager) setHandler(h http.Handler) {
@@ -212,16 +232,19 @@ func (m *directRemoteManager) AllowedProjects() []string {
 	return m.allowedProjectsListLocked()
 }
 
-// AllowsProject reports whether projectID is explicitly enabled on Direct Remote Control.
-// Default-deny: an empty allowlist allows zero projects.
+// AllowsProject reports whether projectID is enabled on Direct Remote Control.
+// Default-deny when scope == "selected"; allows all valid local projects when scope == "all".
 func (m *directRemoteManager) AllowsProject(projectID string) bool {
 	id := strings.TrimSpace(projectID)
-	if id == "" {
+	if !validDirectRemoteProjectID(id) {
 		return false
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.loadConfigLocked()
+	if m.effectiveScopeLocked() == directRemoteScopeAll {
+		return true
+	}
 	_, ok := m.allowedProjects[id]
 	return ok
 }
@@ -273,6 +296,13 @@ func directTunnelProjectIDForWorkspacePath(wsPath string) (projectID string, isP
 
 // AllowsWorkspacePath reports whether a workspace path belongs to an enabled Direct Remote project.
 func (m *directRemoteManager) AllowsWorkspacePath(wsPath string) bool {
+	m.mu.Lock()
+	m.loadConfigLocked()
+	all := m.effectiveScopeLocked() == directRemoteScopeAll
+	m.mu.Unlock()
+	if all {
+		return strings.TrimSpace(wsPath) != ""
+	}
 	pid, isScoped := directTunnelProjectIDForWorkspacePath(wsPath)
 	if !isScoped || pid == "" {
 		return false
@@ -283,6 +313,13 @@ func (m *directRemoteManager) AllowsWorkspacePath(wsPath string) bool {
 // WorkspaceProxyRefusal checks a cleaned /api/wp path for Direct Remote Control requests.
 // Returns "" when allowed, or a user-facing refusal reason when blocked.
 func (m *directRemoteManager) WorkspaceProxyRefusal(clean string) string {
+	m.mu.Lock()
+	m.loadConfigLocked()
+	all := m.effectiveScopeLocked() == directRemoteScopeAll
+	m.mu.Unlock()
+	if all {
+		return ""
+	}
 	pid, isScoped := directTunnelProjectIDForWorkspacePath(clean)
 	if !isScoped {
 		return ""
@@ -296,24 +333,44 @@ func (m *directRemoteManager) WorkspaceProxyRefusal(clean string) string {
 	return ""
 }
 
-// SetAllowedProjects updates the Direct Remote Control project allowlist.
-// Removing the last project automatically stops the running tunnel.
+// SetAllowedProjects updates the Direct Remote Control project allowlist and/or scope.
+// Removing the last project in "selected" scope automatically stops the running tunnel.
 func (m *directRemoteManager) SetAllowedProjects(req directRemoteProjectsRequest) (directRemoteStatusResponse, int) {
 	m.mu.Lock()
 	m.loadConfigLocked()
+
+	if scopeReq := strings.TrimSpace(req.Scope); scopeReq != "" {
+		if !validDirectRemoteScope(scopeReq) {
+			allowed := m.allowedProjectsListLocked()
+			scope := m.effectiveScopeLocked()
+			m.mu.Unlock()
+			return directRemoteStatusResponse{
+				Status:          directRemoteStatusError,
+				Method:          m.method,
+				Error:           "Invalid Remote Control scope.",
+				Devices:         []directRemoteDevice{},
+				AllowedProjects: allowed,
+				Scope:           scope,
+			}, http.StatusBadRequest
+		}
+		m.scope = scopeReq
+	}
 
 	next := make(map[string]struct{}, len(m.allowedProjects))
 	if req.AllowedProjects != nil {
 		for _, raw := range *req.AllowedProjects {
 			id := strings.TrimSpace(raw)
 			if !validDirectRemoteProjectID(id) {
+				allowed := m.allowedProjectsListLocked()
+				scope := m.effectiveScopeLocked()
 				m.mu.Unlock()
 				return directRemoteStatusResponse{
 					Status:          directRemoteStatusError,
 					Method:          m.method,
 					Error:           "Invalid project ID.",
 					Devices:         []directRemoteDevice{},
-					AllowedProjects: m.AllowedProjects(),
+					AllowedProjects: allowed,
+					Scope:           scope,
 				}, http.StatusBadRequest
 			}
 			next[id] = struct{}{}
@@ -326,13 +383,16 @@ func (m *directRemoteManager) SetAllowedProjects(req directRemoteProjectsRequest
 
 	if addID := strings.TrimSpace(req.AddProjectID); addID != "" {
 		if !validDirectRemoteProjectID(addID) {
+			allowed := m.allowedProjectsListLocked()
+			scope := m.effectiveScopeLocked()
 			m.mu.Unlock()
 			return directRemoteStatusResponse{
 				Status:          directRemoteStatusError,
 				Method:          m.method,
 				Error:           "Invalid project ID.",
 				Devices:         []directRemoteDevice{},
-				AllowedProjects: m.AllowedProjects(),
+				AllowedProjects: allowed,
+				Scope:           scope,
 			}, http.StatusBadRequest
 		}
 		next[addID] = struct{}{}
@@ -344,7 +404,8 @@ func (m *directRemoteManager) SetAllowedProjects(req directRemoteProjectsRequest
 
 	m.allowedProjects = next
 	autoStopped := false
-	if len(m.allowedProjects) == 0 && (m.status != directRemoteStatusOff || m.autoStart) {
+	explicitProjectChange := req.AllowedProjects != nil || strings.TrimSpace(req.RemoveProjectID) != ""
+	if m.effectiveScopeLocked() != directRemoteScopeAll && explicitProjectChange && len(m.allowedProjects) == 0 && (m.status != directRemoteStatusOff || m.autoStart) {
 		m.autoStart = false
 		m.stopResourcesLocked()
 		autoStopped = true
@@ -353,10 +414,11 @@ func (m *directRemoteManager) SetAllowedProjects(req directRemoteProjectsRequest
 		log.Printf("[DIRECT_TUNNEL] event=config_save_warning err=%v", err)
 	}
 	count := len(m.allowedProjects)
+	scope := m.effectiveScopeLocked()
 	snap := m.snapshotLocked()
 	m.mu.Unlock()
 
-	log.Printf("[DIRECT_TUNNEL] event=projects_updated count=%d auto_stopped=%t", count, autoStopped)
+	log.Printf("[DIRECT_TUNNEL] event=projects_updated scope=%s count=%d auto_stopped=%t", scope, count, autoStopped)
 	notifyDirectRemoteStateChanged()
 	return snap, http.StatusOK
 }
@@ -483,6 +545,9 @@ func (m *directRemoteManager) loadConfigLocked() {
 			m.allowedProjects[id] = struct{}{}
 		}
 	}
+	if validDirectRemoteScope(cfg.Scope) {
+		m.scope = cfg.Scope
+	}
 }
 
 func (m *directRemoteManager) saveConfigLocked() error {
@@ -518,6 +583,7 @@ func (m *directRemoteManager) saveConfigLocked() error {
 		DomainTokenEnc:  enc,
 		Devices:         devices,
 		AllowedProjects: m.allowedProjectsListLocked(),
+		Scope:           m.effectiveScopeLocked(),
 	}, "", "  ")
 	if err != nil {
 		return err
@@ -644,6 +710,7 @@ func (m *directRemoteManager) snapshotLocked() directRemoteStatusResponse {
 		RefusalReason:      refusal,
 		Devices:            devices,
 		AllowedProjects:    m.allowedProjectsListLocked(),
+		Scope:              m.effectiveScopeLocked(),
 	}
 }
 
@@ -839,15 +906,29 @@ func (m *directRemoteManager) Start(ctx context.Context, req directRemoteStartRe
 		return directRemoteStatusResponse{Status: directRemoteStatusError, Method: m.method, Error: "Choose Instant link, Tailscale, or Your own domain.", Devices: []directRemoteDevice{}, AllowedProjects: allowed}, http.StatusBadRequest
 	}
 
+	if scopeReq := strings.TrimSpace(req.Scope); scopeReq != "" {
+		if !validDirectRemoteScope(scopeReq) {
+			allowed := m.allowedProjectsListLocked()
+			scope := m.effectiveScopeLocked()
+			m.mu.Unlock()
+			return directRemoteStatusResponse{Status: directRemoteStatusError, Method: m.method, Error: "Invalid Remote Control scope.", Devices: []directRemoteDevice{}, AllowedProjects: allowed, Scope: scope}, http.StatusBadRequest
+		}
+		m.scope = scopeReq
+	}
+
 	if pid := strings.TrimSpace(req.ProjectID); pid != "" {
 		if !validDirectRemoteProjectID(pid) {
 			allowed := m.allowedProjectsListLocked()
+			scope := m.effectiveScopeLocked()
 			m.mu.Unlock()
-			return directRemoteStatusResponse{Status: directRemoteStatusError, Method: m.method, Error: "Invalid project ID.", Devices: []directRemoteDevice{}, AllowedProjects: allowed}, http.StatusBadRequest
+			return directRemoteStatusResponse{Status: directRemoteStatusError, Method: m.method, Error: "Invalid project ID.", Devices: []directRemoteDevice{}, AllowedProjects: allowed, Scope: scope}, http.StatusBadRequest
 		}
 		m.allowedProjects[pid] = struct{}{}
+	}
+
+	if strings.TrimSpace(req.ProjectID) != "" || strings.TrimSpace(req.Scope) != "" {
 		// If the tunnel is already running with the same method and no domain change,
-		// admit this project in place without tearing down the live link.
+		// admit this project or update scope in place without tearing down the live link.
 		sameDomain := method != directRemoteMethodDomain ||
 			((strings.TrimSpace(req.DomainURL) == "" || strings.TrimRight(strings.TrimSpace(req.DomainURL), "/") == m.domainURL) &&
 				strings.TrimSpace(req.DomainToken) == "")
@@ -856,9 +937,10 @@ func (m *directRemoteManager) Start(ctx context.Context, req directRemoteStartRe
 				log.Printf("[DIRECT_TUNNEL] event=config_save_warning err=%v", err)
 			}
 			count := len(m.allowedProjects)
+			scope := m.effectiveScopeLocked()
 			snap := m.snapshotLocked()
 			m.mu.Unlock()
-			log.Printf("[DIRECT_TUNNEL] event=project_allowed project=%s count=%d", pid, count)
+			log.Printf("[DIRECT_TUNNEL] event=project_allowed project=%q scope=%s count=%d", strings.TrimSpace(req.ProjectID), scope, count)
 			notifyDirectRemoteStateChanged()
 			return snap, http.StatusOK
 		}

@@ -72,6 +72,8 @@ export interface RemoteControlPhoneQrProps {
   directRemote?: boolean
   /** When set, route Direct Remote Control QR APIs to this connected SSH machine. */
   directRemoteConnectionId?: string
+  /** Optional override for the post-sign-in destination (for example "/" for full Mac app Remote Control). */
+  returnToOverride?: string
   /** Optional callback fired when a phone redeems the one-time QR code. */
   onRedeemed?: () => void
 }
@@ -82,6 +84,7 @@ export function RemoteControlPhoneQr({
   desktopConnectionId,
   directRemote = false,
   directRemoteConnectionId,
+  returnToOverride,
   onRedeemed,
 }: RemoteControlPhoneQrProps) {
   const [loading, setLoading] = useState(false)
@@ -116,7 +119,7 @@ export function RemoteControlPhoneQr({
     setError('')
     setCodeStatus('pending')
 
-    const returnTo = phoneReturnDestination(targetProjectId)
+    const returnTo = returnToOverride || phoneReturnDestination(targetProjectId)
     try {
       const response = directRemote
         ? await directRemoteApi.createQRCode(returnTo, directRemoteConnectionId)

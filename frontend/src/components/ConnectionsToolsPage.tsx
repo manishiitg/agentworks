@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
-import { Bell, Blocks, Cpu, Globe, KeyRound, Plug, Sparkles, Users, Terminal, Info, RotateCcw, DollarSign, Server, Palette } from 'lucide-react'
+import { Bell, Blocks, Cpu, Globe, KeyRound, Plug, Sparkles, Users, Terminal, Info, RotateCcw, DollarSign, Server, Palette, Smartphone } from 'lucide-react'
 import { WorkspacePageHeader } from './workspace/WorkspacePageHeader'
 import { AccountWhatsAppPanel, AccountGitHubPanel, AccountComputerUsePanel } from './integrations/AccountConnectionPanels'
 import { AccountSlackOverview } from './integrations/AccountSlackOverview'
@@ -23,6 +23,7 @@ const SettingsAiAccounts = lazy(() => import('./providers/SettingsAiAccounts'))
 const CostsOverview = lazy(() => import('./providers/CostsOverview'))
 const VaultSecrets = lazy(() => import('./secrets/SecretSelectionSection'))
 const AccountMcpPanel = lazy(() => import('./integrations/AccountMcpPanel'))
+const MacRemoteControlSettings = lazy(() => import('./workspace/MacRemoteControlSettings'))
 const categories = [
   { id: 'profile', label: 'Profile', icon: Users },
   { id: 'apps', label: 'Apps', icon: Plug },
@@ -33,6 +34,7 @@ const categories = [
   { id: 'secrets', label: 'Secrets', icon: KeyRound },
   { id: 'users', label: 'Users & access', icon: Users },
   { id: 'servers', label: 'Connected servers', icon: Server },
+  { id: 'remote', label: 'Remote Control', icon: Smartphone },
   { id: 'costs', label: 'Costs', icon: DollarSign },
   { id: 'connect', label: 'Connect AI tools', icon: Terminal },
   { id: 'notifications', label: 'Notifications', icon: Bell },
@@ -54,10 +56,20 @@ function ConnectionsToolsContent({ initialSection }: { initialSection?: Category
   const multiUser = useAuthStore(state => state.isMultiUserMode)
   const canReview = useCanReviewCode()
   const localMac = window.electronAPI?.getDesktopConnection?.() === 'local'
-  const availableCategories = categories.filter(item => item.id === 'users' ? multiUser && user?.is_admin === true : item.id === 'servers' ? localMac : item.id === 'costs' ? canReview : item.id !== 'connect' || Boolean(user))
+  const availableCategories = categories.filter(item =>
+    item.id === 'users'
+      ? multiUser && user?.is_admin === true
+      : item.id === 'servers'
+        ? localMac
+        : item.id === 'remote'
+          ? isLocalDeployment()
+          : item.id === 'costs'
+            ? canReview
+            : item.id !== 'connect' || Boolean(user),
+  )
   const readSection = (): Category => {
     const section = new URLSearchParams(window.location.search).get('section')
-    if (section === 'appearance' || section === 'notifications') return section
+    if (section === 'appearance' || section === 'notifications' || section === 'remote') return section
     return initialSection ?? 'apps'
   }
   const [category, setCategory] = useState<Category>(readSection)
@@ -84,6 +96,7 @@ function ConnectionsToolsContent({ initialSection }: { initialSection?: Category
             </div>}
             {current.id === 'ai' && <SettingsAiAccounts onCosts={canReview ? () => choose('costs') : undefined} />}
             {current.id === 'servers' && localMac && <SettingsAiAccounts serversOnly />}
+            {current.id === 'remote' && isLocalDeployment() && <MacRemoteControlSettings />}
             {current.id === 'costs' && canReview && <CostsOverview />}
             {current.id === 'browser' && <BrowserConnectionsPanel open onClose={() => {}} inline startSetup />}
             {current.id === 'mcp' && <AccountMcpPanel />}
