@@ -15,7 +15,6 @@ import { openTeammateAgent } from './openTeammateAgent'
 import { Saving, TeamTab, teamSettlingServer, type TeamGoOnline } from './TeamTab'
 import { crewSharePage, teamChanged, teamFailure, teamRequest, useTeamTab, type CrewShareAgent, type CrewSharePage, type TeamTarget } from './teamApi'
 import { TID } from '../../testids'
-import { PairControls } from './PairButton'
 import { captureChatIdentity, isChatIdentityCurrent, onChatIdentityInvalidate } from '../../utils/chatIdentity'
 
 /** Opens the viewer's own agent they used last with the words in its chat box, not sent; nothing is saved by this page. */
@@ -195,13 +194,17 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
     try { await save(); return true } catch (e) { setError(teamFailure(e).message); return false } finally { setPending('') }
   }
   const updated = teamChanged
-  // Sharing is Private or Team (owner, 10 Dec, #6870).
+  // Two settings (owner, 1 Dec; layout #5126, Summaries only #5143): who can ask it (Private / Team; Private is Only me, 10 Dec #6898) and, under Team,
+  // what teammates see of the chat (Whole chat / Summaries only = agent-rule chat_level).
   const share = (value: string) => run('ask', async () => { await teamRequest(where, '/agent-rule', 'POST', { agent_key: key, share: value }); updated() })
+  const setChatLevel = (value: 'whole' | 'summaries' | 'private') => run('level', async () => { await teamRequest(where, '/agent-rule', 'POST', { agent_key: key, chat_level: value }); updated() })
   const rule = (field: string, change: { audience?: 'whole_team' | 'chosen'; chosen_people?: string[] }) => run(field, async () => { await teamRequest(where, '/agent-rule', 'POST', { agent_key: key, ...change }); updated() })
   const ask = agent.ask
   // The rule editor (When others ask) stays one click away, on the viewer's own agent.
   const row = agent.row || view?.agents.find(item => item.key === agent.key && item.mine)
   const busy = Boolean(pending)
+  // One small card per agent (owner, 15 Nov mock): name and place with the switch on top, two compact choices, one hint
+  // line that follows them. Off greys the choices and says who can still reach it.
   const choice = ask?.share_options.find(option => option.value === ask.share)
   // Who may ask: the whole Team or chosen people (the server's audience). The picker lists current members, not you;
   // chosen_people is always the complete list, and Chosen with nobody means nobody else.
@@ -222,17 +225,21 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
     else void share(value)
   }
   const setupOption = ask?.share_options.find(item => item.value === setupFor && item.setup_ask)
+  const segment = (on: boolean) => `max-w-full whitespace-normal px-2.5 py-1.5 text-xs ${on ? 'bg-primary font-medium text-primary-foreground' : 'text-muted-foreground hover:bg-muted'}`
   // Team page (owner, 18 Nov mock, #3084): one line per agent with its switch; the settings open from the row, one line
   // each. The header keeps the summary visible and groups the controls under Sharing.
   const audienceLine = row?.audience === 'chosen' ? 'chosen people' : 'everyone'
   const rowLine = [agent.line, ask ? (ask.on ? audienceLine : '') : ''].filter(Boolean).join(' · ')
-  const whoCanAsk = row?.audience && <div className="space-y-1.5 pl-[30px]">
-    <label className="flex items-center gap-2 text-xs text-muted-foreground">Who:
-      <select name="agent-sharing-audience" aria-label="Who" value={row.audience} disabled={busy} className="min-w-0 rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground"
-        onChange={event => void rule('who', event.target.value === 'chosen' ? { audience: 'chosen', chosen_people: picked } : { audience: 'whole_team' })}>
-        <option value="whole_team">Everyone on the team</option>
-        <option value="chosen">People I pick…</option>
-      </select><Saving on={pending === 'who'}>{null}</Saving></label>
+  // Share card (owner-approved mockup, 1 Dec, #5143): Only me / Team first; Team opens who can ask it and what
+  // teammates see of the chat (Whole chat / Summaries only / Private), then the For teammates rows. Every line is the server's.
+  const chatChoice = ask?.chat_level || (ask?.chat_share === 'summaries' ? 'summaries' : ask?.chat_private ? 'private' : 'whole')
+  const whoCanAsk = row?.audience && <section aria-label="Who can ask it" className="space-y-1.5">
+    <div className="flex items-center gap-2 text-xs text-muted-foreground">Who can ask it<Saving on={pending === 'who'}>{null}</Saving></div>
+    <span role="radiogroup" aria-label="Who can ask" className="flex w-full overflow-hidden rounded-lg border border-border">
+      {([['whole_team', 'Everyone on the team'], ['chosen', 'People I pick']] as const).map(([value, label]) => <button key={value} type="button" role="radio" aria-checked={row.audience === value} disabled={busy}
+        onClick={() => { if (row.audience !== value) void rule('who', value === 'chosen' ? { audience: 'chosen', chosen_people: picked } : { audience: 'whole_team' }) }}
+        className={`flex-1 border-r border-border last:border-r-0 ${segment(row.audience === value)}`}>{label}</button>)}
+    </span>
     {row.audience === 'chosen' && <span role="group" aria-label="Chosen people" className="flex flex-wrap items-center gap-1.5">
       {(row.chosen_people || []).map(person => <span key={person.user_id} className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/60 px-2 py-0.5 text-xs">{person.name}
         <button type="button" aria-label={`Remove ${person.name}`} disabled={busy} onClick={() => togglePerson(person.user_id)} className="text-muted-foreground hover:text-foreground">✕</button></span>)}
@@ -244,19 +251,28 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
           </select>
         : members.length === 0 && <span className="text-xs text-muted-foreground">Nobody else is on the Team yet.</span>}
     </span>}
-  </div>
+  </section>
+  const chatLevelBars: Record<string, number> = { summaries: 1, whole: 2 }
+  const chatOptions = ask?.chat_options?.length ? <div role="radiogroup" aria-label="What they see of your chat" className="space-y-1">
+    <div className="flex items-center gap-2 text-xs text-muted-foreground">What they see of your chat<Saving on={pending === 'level'}>{null}</Saving></div>
+    {ask.chat_options.map(option => <button key={option.value} type="button" role="radio" data-testid={TID.AGENT_SHARING_OPTION} data-id={option.value} data-selected={chatChoice === option.value ? 'true' : undefined} aria-checked={chatChoice === option.value} disabled={!ask.can_change || busy}
+      onClick={() => { if (chatChoice !== option.value) void setChatLevel(option.value) }}
+      className={`flex w-full items-start gap-2 rounded-lg border px-2.5 py-2 text-left ${chatChoice === option.value ? 'border-primary bg-primary/5' : 'border-border hover:bg-muted/50'} disabled:cursor-not-allowed disabled:opacity-60`}>
+      <span aria-hidden className={`mt-0.5 h-3 w-3 shrink-0 rounded-full border ${chatChoice === option.value ? 'border-[3.5px] border-primary' : 'border-muted-foreground/50'}`} />
+      <span className="min-w-0 flex-1"><span className="block text-xs font-medium text-foreground">{option.label}</span><span className="block text-[11px] leading-snug text-muted-foreground">{option.line}</span></span>
+      {/* How much of the chat teammates get, as level bars (owner, 7 Dec, #6086). */}
+      {chatLevelBars[option.value] && <span aria-hidden className="mt-0.5 flex shrink-0 gap-0.5">{[1, 2].map(bar => <span key={bar} className={`h-3 w-1.5 rounded-sm ${bar <= chatLevelBars[option.value] ? 'bg-primary' : 'bg-muted'}`} />)}</span>}
+    </button>)}
+    {ask.copy_line && <p className="text-[11px] text-muted-foreground">{ask.copy_line}</p>}
+  </div> : null
   const shareChoice = ask && <div className="w-full space-y-1.5">
-    <div className="flex items-center gap-2 text-xs font-medium text-foreground">{ask.title}<Saving on={pending === 'ask'}>{null}</Saving></div>
-    <div role="radiogroup" data-testid={TID.AGENT_SHARING_SELECT} aria-label={ask.title} title={ask.fixed || undefined} className="space-y-1">
+    <div className="flex items-center gap-2 text-xs text-muted-foreground">{ask.title}<Saving on={pending === 'ask'}>{null}</Saving></div>
+    <div role="radiogroup" data-testid={TID.AGENT_SHARING_SELECT} aria-label={ask.title} title={ask.fixed || undefined} className="flex w-full overflow-hidden rounded-lg border border-border">
       {ask.share_options.map(option => <button key={option.value} type="button" role="radio" data-testid={TID.AGENT_SHARING_OPTION} data-id={option.value} data-selected={ask.share === option.value ? 'true' : undefined} aria-checked={ask.share === option.value} disabled={!ask.can_change || busy}
         onClick={() => choose(option.value)}
-        className={`flex w-full items-start gap-2 rounded-lg border px-2.5 py-2 text-left ${ask.share === option.value ? 'border-primary bg-primary/5' : 'border-border hover:bg-muted/50'} disabled:cursor-not-allowed disabled:opacity-60`}>
-        <span aria-hidden className={`mt-0.5 h-3 w-3 shrink-0 rounded-full border ${ask.share === option.value ? 'border-[3.5px] border-primary' : 'border-muted-foreground/50'}`} />
-        <span className="min-w-0 flex-1"><span className="block text-xs font-medium text-foreground">{option.label}</span><span className="block text-[11px] leading-snug text-muted-foreground">{option.line}</span></span>
-      </button>)}
+        className={`flex-1 border-r border-border last:border-r-0 disabled:cursor-not-allowed disabled:opacity-60 ${segment(ask.share === option.value)}`}>{option.label}</button>)}
     </div>
-    {ask.on && ask.can_edit && whoCanAsk}
-    {ask.on && ask.copy_line && <p className="pl-[30px] text-[11px] text-muted-foreground">{ask.copy_line}</p>}
+    {choice?.line && <p className="text-[11px] leading-snug text-muted-foreground">{choice.line}</p>}
     {setupOption && <div role="group" aria-label="Set up before sharing" className="rounded-lg border border-primary/40 bg-primary/5 p-2.5">
       <p className="text-xs font-medium text-foreground">First, tell teammates what it's for</p>
       <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">{agent.name} needs a purpose and limits before it's shared. It will suggest them in its own chat; you just pick.</p>
@@ -265,7 +281,9 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
         <Button size="sm" variant="ghost" onClick={() => setSetupFor('')}>Cancel</Button>
       </div>
     </div>}
+    {ask.on && ask.can_edit && <div className="ml-1 space-y-3 border-l-2 border-border pl-3 pt-1">{whoCanAsk}{chatOptions}</div>}
   </div>
+  const summary = ask?.summary && <p role="note" className={`${compact ? "mb-2 px-1" : "my-2"} text-xs leading-relaxed text-muted-foreground`}>{ask.summary}</p>
   const settings = <>
     {ask && (ask.note || (!ask.can_change && ask.fixed)) && <p className="mt-1.5 text-xs text-amber-600 dark:text-amber-400">{ask.note || ask.fixed}</p>}
     {ask?.can_edit && ask.on && <section aria-label="For teammates" className="mt-3 min-w-0">
@@ -282,12 +300,13 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
   const failure = error && <p role="alert" className="mt-1.5 text-xs text-destructive">{error}</p>
   if (compact && bare) return <div id={`header-agent-card-${agent.team ? `${agent.team}-` : ''}${agent.key}`} className="border-t border-border pt-2 text-xs">
     {agent.team_name && <p className="mb-1.5 font-medium text-foreground">{agent.team_name}</p>}
-    {shareChoice}
+    {summary}
+    <div className="mt-2">{shareChoice}</div>
     {settings}
     {failure}
   </div>
   if (compact) return <div id={`header-agent-card-${agent.team ? `${agent.team}-` : ''}${agent.key}`} className="text-xs">
-    <AgentDetailSection title={agent.team_name ? `Sharing · ${agent.team_name}` : 'Sharing'} value={ask?.on && ask.needs_setup ? `${choice?.label} · Needs setup` : choice?.label} defaultOpen={defaultOpen}>
+    <AgentDetailSection title={agent.team_name ? `Sharing · ${agent.team_name}` : 'Sharing'} value={ask?.on && ask.needs_setup ? `${choice?.label} · Needs setup` : choice?.label} summary={summary} defaultOpen={defaultOpen}>
       {shareChoice}
       {settings}
     </AgentDetailSection>
@@ -305,7 +324,7 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
       {ask?.on && ask.needs_setup && <span title="Shared without a purpose or limits: set them up in its own chat" className="shrink-0 rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-400">Needs setup</span>}
       {choice && <span className="shrink-0 rounded-full bg-muted/70 px-2 py-0.5 text-[11px] font-medium text-muted-foreground">{choice.label}</span>}
     </div>
-    {open && <div className="mt-1 min-w-0 pl-5 text-xs">{shareChoice}{settings}</div>}
+    {open && <div className="mt-1 min-w-0 pl-5 text-xs">{summary}{shareChoice}{settings}</div>}
     {failure}
   </div>
 }
@@ -317,7 +336,7 @@ onChatIdentityInvalidate(() => { lastSharePages.clear() })
 
 /** Header and right panel render the very same server-backed agent card. */
 export function HeaderAgentSharing({ projectId, agentKey, status, defaultOpen = false, bare = false }: { projectId: string; agentKey: string; status?: ReactNode; defaultOpen?: boolean; bare?: boolean }) {
-  const { target, view } = useTeamTab(projectId)
+  const { target } = useTeamTab(projectId)
   const identity = captureChatIdentity()
   const scope = JSON.stringify([identity, projectId, agentKey, target?.project, target?.connection])
   const pageKey = JSON.stringify([identity, projectId, target?.project, target?.connection])
@@ -343,7 +362,5 @@ export function HeaderAgentSharing({ projectId, agentKey, status, defaultOpen = 
   }, [identity, pageKey, scope, projectId, agentKey, target?.project, target?.connection])
   // An online project's agent has one card per Team that uses the project, all under the agent's own key.
   const agents = shown ? shown.value.agents.filter(item => item.key === agentKey) : []
-  // Pairing is in the same menu, Private or Team; a Claude Code or Codex chat in a terminal has none.
-  const own = bare ? view?.agents.find(item => item.key === agentKey && item.mine && item.kind !== 'terminal') : undefined
-  return <>{target && agents.map((agent, i) => <ShareAgentCard key={`${agent.team || ''}:${agent.key}`} agent={agent} target={target} projectId={projectId} compact defaultOpen={defaultOpen} bare={bare} status={i === agents.length - 1 ? status : undefined} />)}{!agents.length && status}{target && !shown && !error && <p role="status" className="border-t border-border px-1 py-2 text-xs text-muted-foreground">Loading sharing…</p>}{error && <p role="alert" className="text-xs text-destructive">{error}</p>}{target && own && <PairControls target={target} agent={own} people={view?.people || []} requests={view?.pair_requests} />}</>
+  return <>{target && agents.map((agent, i) => <ShareAgentCard key={`${agent.team || ''}:${agent.key}`} agent={agent} target={target} projectId={projectId} compact defaultOpen={defaultOpen} bare={bare} status={i === agents.length - 1 ? status : undefined} />)}{!agents.length && status}{target && !shown && !error && <p role="status" className="border-t border-border px-1 py-2 text-xs text-muted-foreground">Loading sharing…</p>}{error && <p role="alert" className="text-xs text-destructive">{error}</p>}</>
 }

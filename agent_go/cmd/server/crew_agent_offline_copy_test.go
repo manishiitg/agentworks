@@ -180,11 +180,12 @@ func checkCrewOfflineCopyHTTP(t *testing.T, base, token, wrong string, a agentwo
 			t.Error(e)
 		}
 	}()
-	// A Private agent keeps no copy on the server (#6870), so its own computer cannot add to one.
-	for _, op := range []string{"commit", "status"} {
-		if code, _ = request(token, "POST", route+op, manifest); code != 403 {
-			t.Fatal("a Private agent's chat was still copied", op, code)
-		}
+	// Capture is automatic even after Only me; it is not transcript reach.
+	if code, _ = request(token, "POST", route+"commit", manifest); code != 200 {
+		t.Fatal("private native source lost its own retry", code)
+	}
+	if code, _ = request(token, "POST", route+"status", manifest); code != 200 {
+		t.Fatal("private native source lost its own cursor", code)
 	}
 	delete(changed.Agents, row.ID)
 	if err = writeCrewTeamAgentFixture(changed); err != nil {

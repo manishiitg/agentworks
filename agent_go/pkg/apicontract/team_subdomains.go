@@ -92,7 +92,7 @@ type TeamCatchUpReadAgent struct {
 	OwnerID     string `json:"owner_id"`
 	OwnerName   string `json:"owner_name"`
 	You         bool   `json:"you,omitempty"`
-	Mode        string `json:"mode"`             // "chat" | "status" | "skipped"
+	Mode        string `json:"mode"`             // "whole_chat" | "private_status" | "skipped"
 	Source      string `json:"source,omitempty"` // "live" | "server_copy" | "status_only"
 	Online      bool   `json:"online,omitempty"`
 	TurnsRead   int    `json:"turns_read,omitempty"`
@@ -177,28 +177,30 @@ type TeamCatchUpPostRequest struct {
 }
 
 type TeamAskTeamRun struct {
-	ID              string   `json:"id"`
-	Status          string   `json:"status"` // "writing" | "done" | "refused" | "failed" | "cancelled"
-	Question        string   `json:"question"`
-	StartedAt       string   `json:"started_at"`
-	CompletedAt     string   `json:"completed_at,omitempty"`
-	DurationMs      int64    `json:"duration_ms,omitempty"`
-	WriterID        string   `json:"writer_id,omitempty"`
-	WriterName      string   `json:"writer_name,omitempty"`
-	WriterAddress   string   `json:"writer_address,omitempty"`
-	WriterTab       string   `json:"writer_tab,omitempty"`
-	WriterReason    string   `json:"writer_reason,omitempty"`
-	WriterBusy      bool     `json:"writer_busy,omitempty"`
-	WriterOnline    bool     `json:"writer_online,omitempty"`
-	InboxID         string   `json:"inbox_id,omitempty"`
-	MessageID       string   `json:"message_id,omitempty"`
-	DigestsIncluded int      `json:"digests_included"`
-	DigestDates     []string `json:"digest_dates,omitempty"`
-	SharedAgents    int      `json:"shared_agents"`
-	Answer          string   `json:"answer,omitempty"`
-	Error           string   `json:"error,omitempty"`
-	RefusalReason   string   `json:"refusal_reason,omitempty"`
-	Prompt          string   `json:"prompt,omitempty"`
+	ID                 string   `json:"id"`
+	Status             string   `json:"status"` // "writing" | "done" | "refused" | "failed" | "cancelled"
+	Question           string   `json:"question"`
+	StartedAt          string   `json:"started_at"`
+	CompletedAt        string   `json:"completed_at,omitempty"`
+	DurationMs         int64    `json:"duration_ms,omitempty"`
+	WriterID           string   `json:"writer_id,omitempty"`
+	WriterName         string   `json:"writer_name,omitempty"`
+	WriterAddress      string   `json:"writer_address,omitempty"`
+	WriterTab          string   `json:"writer_tab,omitempty"`
+	WriterReason       string   `json:"writer_reason,omitempty"`
+	WriterBusy         bool     `json:"writer_busy,omitempty"`
+	WriterOnline       bool     `json:"writer_online,omitempty"`
+	InboxID            string   `json:"inbox_id,omitempty"`
+	MessageID          string   `json:"message_id,omitempty"`
+	DigestsIncluded    int      `json:"digests_included"`
+	DigestDates        []string `json:"digest_dates,omitempty"`
+	WholeChatAgents    int      `json:"whole_chat_agents"`
+	SummariesOnlyCount int      `json:"summaries_only_count"`
+	PrivateCount       int      `json:"private_count"`
+	Answer             string   `json:"answer,omitempty"`
+	Error              string   `json:"error,omitempty"`
+	RefusalReason      string   `json:"refusal_reason,omitempty"`
+	Prompt             string   `json:"prompt,omitempty"`
 }
 
 type TeamAskTeamView struct {
@@ -261,7 +263,9 @@ type TeamDigestPlacement struct {
 }
 
 type TeamDigestCounts struct {
-	Shared int `json:"shared"`
+	WholeChat     int `json:"whole_chat"`
+	SummariesOnly int `json:"summaries_only"`
+	Private       int `json:"private"`
 }
 
 type TeamDigestEntry struct {
@@ -490,6 +494,7 @@ type TeamSearchLiveAgent struct {
 	Address      string `json:"address,omitempty"`
 	Activity     string `json:"activity,omitempty"`
 	Online       bool   `json:"online"`
+	ChatShare    string `json:"chat_share" jsonschema:"enum=own,enum=whole_chat,enum=summaries_only,enum=private"`
 	Doing        string `json:"doing,omitempty"`
 	Branch       string `json:"branch,omitempty"`
 	PRNumber     int    `json:"pr_number,omitempty"`
@@ -508,6 +513,7 @@ type TeamSearchDocHit struct {
 type TeamSearchChatHit struct {
 	Person        string `json:"person"`
 	AgentName     string `json:"agent_name"`
+	ChatShare     string `json:"chat_share" jsonschema:"enum=own,enum=whole_chat,enum=summaries_only"`
 	Address       string `json:"address,omitempty"`
 	Turn          int    `json:"turn,omitempty"`
 	At            string `json:"at,omitempty"`
@@ -520,9 +526,12 @@ type TeamSearchChatHit struct {
 }
 
 type TeamSearchVisibility struct {
-	SharedAgents   int `json:"shared_agents"`
-	UnsyncedAgents int `json:"unsynced_agents,omitempty"`
-	WarmingAgents  int `json:"warming_agents,omitempty"`
+	WholeChatAgents     int      `json:"whole_chat_agents"`
+	SummariesOnlyAgents int      `json:"summaries_only_agents"`
+	PrivateAgents       int      `json:"private_agents"`
+	PrivateAgentNames   []string `json:"private_agent_names,omitempty"`
+	UnsyncedAgents      int      `json:"unsynced_agents,omitempty"`
+	WarmingAgents       int      `json:"warming_agents,omitempty"`
 }
 
 type TeamSearchReply struct {
@@ -539,6 +548,7 @@ type TeamSearchReply struct {
 	Digests       []TeamSearchDocHit    `json:"digests,omitempty"`
 	Chats         []TeamSearchChatHit   `json:"chats,omitempty"`
 	Visibility    TeamSearchVisibility  `json:"visibility"`
+	PrivacyNotice string                `json:"privacy_notice,omitempty"`
 	Truncated     bool                  `json:"truncated,omitempty"`
 	TotalMatches  int                   `json:"total_matches,omitempty"`
 	Note          string                `json:"note,omitempty"`
@@ -557,19 +567,20 @@ type TeamSearchAllTeam struct {
 }
 
 type TeamSearchAllReply struct {
-	ProjectID    string              `json:"project_id"`
-	GeneratedAt  string              `json:"generated_at"`
-	Mode         string              `json:"mode" jsonschema:"enum=browse,enum=search"`
-	Person       string              `json:"person,omitempty"`
-	Query        string              `json:"query,omitempty"`
-	Since        string              `json:"since"`
-	Until        string              `json:"until,omitempty"`
-	TeamsChecked int                 `json:"teams_checked"`
-	ActiveTeams  []TeamSearchAllTeam `json:"active_teams,omitempty"`
-	QuietTeams   []string            `json:"quiet_teams,omitempty"`
-	Truncated    bool                `json:"truncated,omitempty"`
-	TotalMatches int                 `json:"total_matches,omitempty"`
-	Note         string              `json:"note,omitempty"`
+	ProjectID     string              `json:"project_id"`
+	GeneratedAt   string              `json:"generated_at"`
+	Mode          string              `json:"mode" jsonschema:"enum=browse,enum=search"`
+	Person        string              `json:"person,omitempty"`
+	Query         string              `json:"query,omitempty"`
+	Since         string              `json:"since"`
+	Until         string              `json:"until,omitempty"`
+	TeamsChecked  int                 `json:"teams_checked"`
+	ActiveTeams   []TeamSearchAllTeam `json:"active_teams,omitempty"`
+	QuietTeams    []string            `json:"quiet_teams,omitempty"`
+	PrivacyNotice string              `json:"privacy_notice,omitempty"`
+	Truncated     bool                `json:"truncated,omitempty"`
+	TotalMatches  int                 `json:"total_matches,omitempty"`
+	Note          string              `json:"note,omitempty"`
 }
 
 // TeamOnlineSchedule is one schedule belonging to an online project linked to a Team (#6041).

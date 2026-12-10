@@ -347,7 +347,7 @@ type crewTeamJoinChoice struct {
 func crewTeamLinkedNotice(project, team string, agents int, backup string) string {
 	line := fmt.Sprintf("%s is now in the Team %s. The Team's shared folders sync into it; your other files stay on %s.", project, team, machineDisplayLabel(currentMachineKind(), desktopMacDisplayName()))
 	if agents > 0 {
-		line += fmt.Sprintf(" Your %d existing agents stay Private until you share them.", agents)
+		line += fmt.Sprintf(" Your %d existing agents stay Only me until you share them.", agents)
 	}
 	if backup != "" {
 		line += fmt.Sprintf(" The Team's chat instructions replace this project's; yours are saved in %q.", backup)

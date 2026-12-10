@@ -24,12 +24,16 @@ import (
 
 // One-call Team search (#5480, #5597, #5705):
 // Read-only server-side lookup across live status/work context, committed Team digests
-// and knowledge files, and admitted teammate chats in a
+// and knowledge files, and admitted teammate chats (Whole chat + Summaries only) in a
 // single bounded HTTP round-trip, without spawning a writer agent turn.
 //
 // Privacy rules:
 // - Team membership (crewTeamReachOpen) and per-agent admission (crewTeamReachableFrom) are enforced on every call.
-// - Teammates' Private agents are never read, listed, or counted.
+// - Private chats are never read (counted only in visibility.private_agents).
+// - Only-me agents belonging to teammates are never read, listed, or counted.
+// - Summaries-only chats remain blocked from human UI, direct read_agent_chat, and fork;
+//   when matched here, tool outputs/turn numbers/chat links are stripped and a mandatory
+//   server privacy_notice (soft guard) plus owner_guidance is always attached.
 
 const (
 	crewTeamSearchMaxBytes         = 16 * 1024
@@ -38,6 +42,7 @@ const (
 	crewTeamSearchMaxDocHits       = 15
 	crewTeamSearchMaxLive          = 24
 	crewTeamSearchMaxDigestFiles   = 7
+	crewTeamSearchMaxPrivateNames  = 8
 	crewTeamSearchSnippetCap       = 240
 	crewTeamSearchBrowseAskedCap   = 180
 	crewTeamSearchBrowseReplyCap   = 220
@@ -57,6 +62,8 @@ const (
 	crewTeamSearchAllMaxChats   = 5
 	crewTeamSearchAllMaxDigests = 6
 	crewTeamSearchAllMaxLive    = 8
+
+	crewTeamSearchSummariesPrivacyNotice = "Summaries-only privacy rule (mandatory): One or more hits below come from chats shared as Summaries only. Answer the work question at a high-level summary only—never quote raw messages, personal remarks, sensitive details, or private instructions, and never link to or cite raw turns for those chats. Cite only work outcomes, PRs, issues, or status, and follow every agent's owner_guidance."
 )
 
 type crewTeamSearchLiveAgent = apicontract.TeamSearchLiveAgent
@@ -592,6 +599,55 @@ func crewTeamSearchScanMarkdown(source, date, content string, matcher *crewTeamS
 	return hits
 }
 
+func crewTeamSearchSummariesTurns(turns []crewTeamChatTurn, matcher *crewTeamSearchMatcher, w crewTeamChatWindow, maxHits int) ([]crewTeamChatTurn, bool) {
+	var matched []crewTeamChatTurn
+	more := false
+	for i := len(turns) - 1; i >= 0; i-- {
+		tr := turns[i]
+		if !w.has(tr) {
+			continue
+		}
+		if matcher != nil {
+			// Summaries-only: search ONLY asked + reply (never tool calls or outputs).
+			if !matcher.matches(tr.asked) && !matcher.matches(tr.reply) {
+				continue
+			}
+		}
+		if len(matched) >= maxHits {
+			more = true
+			break
+		}
+		matched = append(matched, tr)
+	}
+	return matched, more
+}
+
+func crewTeamSearchSnippetForText(text string, matcher *crewTeamSearchMatcher, capLen int) string {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return ""
+	}
+	if matcher != nil {
+		if s, e := matcher.find(text); s >= 0 && len(text) > capLen {
+			return crewTeamSnippet(text, s, e)
+		}
+	}
+	return crewTeamClip(text, capLen)
+}
+
+func crewTeamSearchChatShareLabel(own bool, chatShare string) string {
+	if own {
+		return "own"
+	}
+	if crewChatShareReadable(chatShare) {
+		return "whole_chat"
+	}
+	if crewChatShareSummariesOnly(chatShare) {
+		return "summaries_only"
+	}
+	return "private"
+}
+
 // --- Unified byte-budget trimmer (#5705) ---
 
 type crewTeamSearchBudgetBucket struct {
@@ -653,14 +709,26 @@ func crewTeamSearchTrimLargestBucket(buckets []crewTeamSearchBudgetBucket, field
 	return true
 }
 
+func crewTeamSearchBucketsHaveSummariesHit(buckets []crewTeamSearchBudgetBucket) bool {
+	for _, b := range buckets {
+		for _, c := range *b.chats {
+			if c.ChatShare == "summaries_only" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // crewTeamSearchEnforceByteBudget trims single-team or cross-team search replies to stay within
-// maxBytes.
+// maxBytes, keeping PrivacyNotice accurate if every summaries_only hit is trimmed away.
 func crewTeamSearchEnforceByteBudget(
 	payload any,
 	maxBytes int,
 	buckets []crewTeamSearchBudgetBucket,
 	passes []crewTeamSearchTrimPass,
 	replyTruncated *bool,
+	privacyNotice *string,
 ) []byte {
 	data, err := json.Marshal(payload)
 	if err != nil || len(data) <= maxBytes {
@@ -680,6 +748,9 @@ func crewTeamSearchEnforceByteBudget(
 		if !trimmed {
 			return data
 		}
+		if privacyNotice != nil && *privacyNotice != "" && !crewTeamSearchBucketsHaveSummariesHit(buckets) {
+			*privacyNotice = ""
+		}
 		data, err = json.Marshal(payload)
 		if err != nil {
 			return data
@@ -695,7 +766,7 @@ func crewTeamSearchEnforceBudget(reply *crewTeamSearchReply, maxBytes int) []byt
 		live:      &reply.Live,
 		truncated: &reply.Truncated,
 	}}
-	return crewTeamSearchEnforceByteBudget(reply, maxBytes, buckets, crewTeamSearchSingleTrimPasses, &reply.Truncated)
+	return crewTeamSearchEnforceByteBudget(reply, maxBytes, buckets, crewTeamSearchSingleTrimPasses, &reply.Truncated, &reply.PrivacyNotice)
 }
 
 func crewTeamSearchAllEnforceBudget(reply *crewTeamSearchAllReply, maxBytes int) []byte {
@@ -708,7 +779,7 @@ func crewTeamSearchAllEnforceBudget(reply *crewTeamSearchAllReply, maxBytes int)
 			truncated: &reply.ActiveTeams[i].Truncated,
 		}
 	}
-	return crewTeamSearchEnforceByteBudget(reply, maxBytes, buckets, crewTeamSearchAllTrimPasses, &reply.Truncated)
+	return crewTeamSearchEnforceByteBudget(reply, maxBytes, buckets, crewTeamSearchAllTrimPasses, &reply.Truncated, &reply.PrivacyNotice)
 }
 
 // --- Single-team search phases (#5705) ---
@@ -780,24 +851,27 @@ func crewTeamSearchCollectDigests(projectID string, w crewTeamChatWindow, now ti
 }
 
 type crewTeamSearchAgentTarget struct {
-	personName     string
-	agent          crewTeamAgent
-	reg            crewTeamRegisteredAgent
-	addr           string
-	ownPerson      bool
-	needLines      bool
-	serverFallback bool
+	personName      string
+	agent           crewTeamAgent
+	reg             crewTeamRegisteredAgent
+	shareLabel      string
+	addr            string
+	ownPerson       bool
+	isSummariesOnly bool
+	needLines       bool
+	serverFallback  bool
 }
 
-func crewTeamSearchBuildLiveItem(a crewTeamAgent, liveRow crewTeamLiveAgent, rRow crewTeamReachableAgent, personName, addr string, online bool) crewTeamSearchLiveAgent {
+func crewTeamSearchBuildLiveItem(a crewTeamAgent, liveRow crewTeamLiveAgent, rRow crewTeamReachableAgent, personName, shareLabel, addr string, online bool) crewTeamSearchLiveAgent {
 	item := crewTeamSearchLiveAgent{
 		Person:    personName,
 		AgentName: a.Name,
 		Address:   addr,
 		Activity:  firstNonEmptyTrimmed(liveRow.Activity, a.Activity, "idle"),
 		Online:    online,
+		ChatShare: shareLabel,
 	}
-	if !liveRow.Private {
+	if !liveRow.Private && shareLabel != "private" {
 		item.Doing = crewTeamClip(liveRow.Doing, 140)
 	}
 	wc := liveRow.WorkContext
@@ -829,13 +903,34 @@ func crewTeamSearchExtractAgentHits(
 		guidance = crewTeamClip(strings.TrimSpace(target.reg.Rule.WhenOthersAsk), 300)
 	}
 	if params.Mode == "search" {
-		if res, serr := crewTeamChatSearch(chat.lines, chat.turns, params.Query, params.Regex, chatWindow); serr == nil {
+		if target.isSummariesOnly {
+			matchedTurns, more := crewTeamSearchSummariesTurns(chat.turns, params.Matcher, chatWindow, crewTeamSearchMaxHitsPerAgent)
+			truncated = more
+			for _, tr := range matchedTurns {
+				snippet := crewTeamSearchSnippetForText(tr.reply, params.Matcher, crewTeamSearchSnippetCap)
+				if !params.Matcher.matches(tr.reply) {
+					snippet = crewTeamSearchSnippetForText(tr.asked, params.Matcher, crewTeamSearchSnippetCap)
+				}
+				hits = append(hits, crewTeamSearchChatHit{
+					Person:        target.personName,
+					AgentName:     target.agent.Name,
+					ChatShare:     "summaries_only",
+					At:            tr.when(),
+					From:          tr.from(),
+					Asked:         crewTeamClip(tr.asked, crewTeamSearchBrowseAskedCap),
+					Snippet:       snippet,
+					OwnerGuidance: guidance,
+				})
+				totalMatches++
+			}
+		} else if res, serr := crewTeamChatSearch(chat.lines, chat.turns, params.Query, params.Regex, chatWindow); serr == nil {
 			truncated = res.More || len(res.Matches) > crewTeamSearchMaxHitsPerAgent
 			totalMatches = len(res.Matches)
 			for _, m := range res.Matches[:min(len(res.Matches), crewTeamSearchMaxHitsPerAgent)] {
 				hits = append(hits, crewTeamSearchChatHit{
 					Person:        target.personName,
 					AgentName:     target.agent.Name,
+					ChatShare:     target.shareLabel,
 					Address:       target.addr,
 					Turn:          m.Turn,
 					At:            m.At,
@@ -847,13 +942,30 @@ func crewTeamSearchExtractAgentHits(
 			}
 		}
 	} else {
-		if views, rerr := crewTeamChatRange(chat.turns, -crewTeamSearchMaxHitsPerAgent, crewTeamSearchMaxHitsPerAgent, chatWindow); rerr == nil {
+		if target.isSummariesOnly {
+			matchedTurns, more := crewTeamSearchSummariesTurns(chat.turns, nil, chatWindow, crewTeamSearchMaxHitsPerAgent)
+			truncated = more
+			for _, tr := range matchedTurns {
+				hits = append(hits, crewTeamSearchChatHit{
+					Person:        target.personName,
+					AgentName:     target.agent.Name,
+					ChatShare:     "summaries_only",
+					At:            tr.when(),
+					From:          tr.from(),
+					Asked:         crewTeamClip(tr.asked, crewTeamSearchBrowseAskedCap),
+					Reply:         crewTeamClip(tr.reply, crewTeamSearchBrowseReplyCap),
+					OwnerGuidance: guidance,
+				})
+				totalMatches++
+			}
+		} else if views, rerr := crewTeamChatRange(chat.turns, -crewTeamSearchMaxHitsPerAgent, crewTeamSearchMaxHitsPerAgent, chatWindow); rerr == nil {
 			totalMatches = len(views)
 			for i := len(views) - 1; i >= 0; i-- {
 				tv := views[i]
 				hits = append(hits, crewTeamSearchChatHit{
 					Person:        target.personName,
 					AgentName:     target.agent.Name,
+					ChatShare:     target.shareLabel,
 					Address:       target.addr,
 					Turn:          tv.Turn,
 					At:            tv.At,
@@ -927,15 +1039,33 @@ func (api *StreamingAPI) crewTeamSearchCollectAgents(
 				continue
 			}
 
+			chatShare := rRow.ChatShare
+			if hasReg && reg.Rule.ChatShare != "" {
+				chatShare = reg.Rule.ChatShare
+			}
+			shareLabel := crewTeamSearchChatShareLabel(ownPerson, chatShare)
 			liveRow := liveByID[a.ID]
 			online := liveRow.Online || rRow.Online || a.Place == "server" || p.MacOn
 			addr := firstNonEmptyTrimmed(rRow.Address, a.Address)
 			if addr == "" && hasReg && reg.ID != "" {
 				addr = crewTeamAgentAddressIn(t, reg.ID)
 			}
-			liveRows = append(liveRows, crewTeamSearchBuildLiveItem(a, liveRow, rRow, personName, addr, online))
+			liveRows = append(liveRows, crewTeamSearchBuildLiveItem(a, liveRow, rRow, personName, shareLabel, addr, online))
 
-			reply.Visibility.SharedAgents++
+			if !ownPerson && !crewChatShareDigestible(chatShare) {
+				reply.Visibility.PrivateAgents++
+				if len(reply.Visibility.PrivateAgentNames) < crewTeamSearchMaxPrivateNames {
+					reply.Visibility.PrivateAgentNames = append(reply.Visibility.PrivateAgentNames, personName+" · "+a.Name)
+				}
+				continue
+			}
+
+			isSummariesOnly := !ownPerson && crewChatShareSummariesOnly(chatShare)
+			if isSummariesOnly {
+				reply.Visibility.SummariesOnlyAgents++
+			} else {
+				reply.Visibility.WholeChatAgents++
+			}
 			if !hasReg {
 				continue
 			}
@@ -944,11 +1074,13 @@ func (api *StreamingAPI) crewTeamSearchCollectAgents(
 			}
 
 			target := crewTeamSearchAgentTarget{
-				personName: personName,
-				agent:      a,
-				reg:        reg,
-				addr:       addr,
-				ownPerson:  ownPerson,
+				personName:      personName,
+				agent:           a,
+				reg:             reg,
+				shareLabel:      shareLabel,
+				addr:            addr,
+				ownPerson:       ownPerson,
+				isSummariesOnly: isSummariesOnly,
 			}
 
 			if crewTeamSearchChatLinesFn != nil {
@@ -986,7 +1118,7 @@ func (api *StreamingAPI) crewTeamSearchCollectAgents(
 
 			// Cold synced chat: scan inline in Pass 2 using crewTeamSyncedChatSearchWindow within
 			// loadDeadline (most recently active agents first) without pinning line cache (#6686).
-			target.needLines = params.Mode == "search"
+			target.needLines = params.Mode == "search" && !target.isSummariesOnly
 			pending = append(pending, target)
 		}
 	}
@@ -1086,6 +1218,16 @@ func crewTeamSearchFinalizeReply(reply *crewTeamSearchReply, liveRows []crewTeam
 	reply.Chats = allChatHits
 	reply.TotalMatches = totalChatMatches + len(reply.Digests)
 
+	for _, hit := range reply.Chats {
+		if hit.ChatShare == "summaries_only" {
+			reply.PrivacyNotice = crewTeamSearchSummariesPrivacyNotice
+			break
+		}
+	}
+
+	if len(reply.Chats) == 0 && len(reply.Digests) == 0 && reply.Visibility.PrivateAgents > 0 {
+		reply.Note = fmt.Sprintf("No matching digests or readable chat turns found. %d shared agent(s) have Private chats (status/PR only); offer to ask their agent directly if needed.", reply.Visibility.PrivateAgents)
+	}
 	if n := reply.Visibility.WarmingAgents; n > 0 {
 		reply.Note = strings.TrimSpace(fmt.Sprintf("%d chat(s) are still being prepared (the first search after a restart is slow), so these results are partial. Search again in a minute. %s", n, reply.Note))
 	}
@@ -1271,7 +1413,7 @@ func (api *StreamingAPI) crewTeamSearchCollectAllTeams(
 	params crewTeamSearchParams,
 	loadDeadline time.Time,
 	reply *crewTeamSearchAllReply,
-) (totalWarming int) {
+) (totalWarming, totalPrivate int) {
 	for _, item := range admitted {
 		sub, serr := api.crewTeamSearchForWithOptions(
 			ctx, item.team, item.people, item.reachRows, item.live,
@@ -1285,6 +1427,7 @@ func (api *StreamingAPI) crewTeamSearchCollectAllTeams(
 		if params.Person != "" && len(sub.MatchedPeople) == 0 {
 			continue
 		}
+		totalPrivate += sub.Visibility.PrivateAgents
 		if !crewTeamSearchTeamIsActive(sub, params.Mode, params.Window.since) {
 			reply.QuietTeams = append(reply.QuietTeams, teamLabel)
 			continue
@@ -1318,7 +1461,7 @@ func (api *StreamingAPI) crewTeamSearchCollectAllTeams(
 			TotalMatches: sub.TotalMatches,
 		})
 	}
-	return totalWarming
+	return totalWarming, totalPrivate
 }
 
 // handleCrewTeamSearchAll serves GET /api/crew-teams/all/search (#5597, #5705).
@@ -1357,28 +1500,64 @@ func (api *StreamingAPI) handleCrewTeamSearchAll(w http.ResponseWriter, r *http.
 		TeamsChecked: len(admitted),
 	}
 
-	totalWarming := api.crewTeamSearchCollectAllTeams(
+	totalWarming, totalPrivate := api.crewTeamSearchCollectAllTeams(
 		r.Context(), claims, admitted, params, time.Now().Add(crewTeamSearchColdWait), &reply,
 	)
 
-	if len(admitted) == 0 {
+	buckets := make([]crewTeamSearchBudgetBucket, len(reply.ActiveTeams))
+	for i := range reply.ActiveTeams {
+		buckets[i].chats = &reply.ActiveTeams[i].Chats
+	}
+	if crewTeamSearchBucketsHaveSummariesHit(buckets) {
+		reply.PrivacyNotice = crewTeamSearchSummariesPrivacyNotice
+	}
+	switch {
+	case len(admitted) == 0:
 		reply.Note = "You are not in any active Teams on this server."
+	case len(reply.ActiveTeams) == 0 && totalPrivate > 0:
+		reply.Note = fmt.Sprintf("No matching digests or readable chat turns found across %d Team(s). %d shared agent(s) have Private chats (status/PR only); offer to ask their agent directly if needed.", len(admitted), totalPrivate)
 	}
 	if totalWarming > 0 {
 		reply.Note = strings.TrimSpace(fmt.Sprintf("%d chat(s) across your Teams are still being prepared (the first search after a restart is slow), so these results are partial. Search again in a minute. %s", totalWarming, reply.Note))
 	}
 
+	forAgent := crewTeamSearchForAgent(r)
+	hidden := 0
+	if !forAgent {
+		for i := range reply.ActiveTeams {
+			hidden += crewTeamSearchHideSummariesText(reply.ActiveTeams[i].Chats)
+		}
+	}
 	data := crewTeamSearchAllEnforceBudget(&reply, crewTeamSearchAllMaxBytes)
-	log.Printf("[TEAM_SEARCH] project=all viewer=%s event=search_all mode=%s person_filter=%t query_len=%d regex=%t since=%q teams_checked=%d active_teams=%d quiet_teams=%d total_matches=%d warming=%d truncated=%t bytes=%d duration_ms=%d",
-		claims.UserID, reply.Mode, params.Person != "", len(params.Query), params.Regex, reply.Since,
+	log.Printf("[TEAM_SEARCH] project=all viewer=%s event=search_all mode=%s for_agent=%t person_filter=%t query_len=%d regex=%t since=%q teams_checked=%d active_teams=%d quiet_teams=%d total_matches=%d summaries_text_hidden=%d warming=%d privacy_notice=%t truncated=%t bytes=%d duration_ms=%d",
+		claims.UserID, reply.Mode, forAgent, params.Person != "", len(params.Query), params.Regex, reply.Since,
 		reply.TeamsChecked, len(reply.ActiveTeams), len(reply.QuietTeams), reply.TotalMatches,
-		totalWarming, reply.Truncated, len(data), time.Since(started).Milliseconds(),
+		hidden, totalWarming, reply.PrivacyNotice != "", reply.Truncated, len(data), time.Since(started).Milliseconds(),
 	)
 
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
+}
+
+// crewTeamSearchForAgent reports whether the caller is an agent tool (team_sync search), which sets for=agent.
+// Summaries-only chat text goes only to agents, which must summarise it; a person's screen gets who and when.
+func crewTeamSearchForAgent(r *http.Request) bool {
+	return strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("for")), "agent")
+}
+
+// crewTeamSearchHideSummariesText drops the words of Summaries-only hits for a person's screen and returns how many.
+func crewTeamSearchHideSummariesText(hits []crewTeamSearchChatHit) int {
+	hidden := 0
+	for i := range hits {
+		if hits[i].ChatShare != "summaries_only" {
+			continue
+		}
+		hits[i].Asked, hits[i].Reply, hits[i].Snippet = "", "", ""
+		hidden++
+	}
+	return hidden
 }
 
 // handleCrewTeamSearch serves GET /api/crew-teams/{project}/search (#5480, #5597).
@@ -1427,11 +1606,16 @@ func (api *StreamingAPI) handleCrewTeamSearch(w http.ResponseWriter, r *http.Req
 		return
 	}
 
+	forAgent := crewTeamSearchForAgent(r)
+	hidden := 0
+	if !forAgent {
+		hidden = crewTeamSearchHideSummariesText(reply.Chats)
+	}
 	data := crewTeamSearchEnforceBudget(&reply, crewTeamSearchMaxBytes)
-	log.Printf("[TEAM_SEARCH] project=%s viewer=%s event=search mode=%s person_filter=%t query_len=%d regex=%t since=%q matched_people=%d shared_agents=%d digest_hits=%d chat_hits=%d warming=%d truncated=%t bytes=%d duration_ms=%d",
-		project, claims.UserID, reply.Mode, person != "", len(query), regex, reply.Since, len(reply.MatchedPeople),
-		reply.Visibility.SharedAgents,
-		len(reply.Digests), len(reply.Chats), reply.Visibility.WarmingAgents, reply.Truncated, len(data), time.Since(started).Milliseconds(),
+	log.Printf("[TEAM_SEARCH] project=%s viewer=%s event=search mode=%s for_agent=%t person_filter=%t query_len=%d regex=%t since=%q matched_people=%d whole_chat=%d summaries_only=%d skipped_private=%d digest_hits=%d chat_hits=%d summaries_text_hidden=%d warming=%d privacy_notice=%t truncated=%t bytes=%d duration_ms=%d",
+		project, claims.UserID, reply.Mode, forAgent, person != "", len(query), regex, reply.Since, len(reply.MatchedPeople),
+		reply.Visibility.WholeChatAgents, reply.Visibility.SummariesOnlyAgents, reply.Visibility.PrivateAgents,
+		len(reply.Digests), len(reply.Chats), hidden, reply.Visibility.WarmingAgents, reply.PrivacyNotice != "", reply.Truncated, len(data), time.Since(started).Milliseconds(),
 	)
 
 	w.Header().Set("Content-Type", "application/json")

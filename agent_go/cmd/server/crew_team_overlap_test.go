@@ -144,12 +144,12 @@ func TestOverlapDetectionPrivacyAndRules(t *testing.T) {
 		OwnerID:   "owner",
 		People:    []crewTeamPerson{{UserID: "teammate"}},
 		Agents: map[string]crewTeamRegisteredAgent{
-			"own-auth":     {ID: "own-auth", OwnerID: "owner", ChatKey: "proj-overlap:side:auth", InTeam: true},
-			"own-billing":  {ID: "own-billing", OwnerID: "owner", ChatKey: "proj-overlap:side:billing", InTeam: true},
-			"maya-nav":     {ID: "maya-nav", OwnerID: "teammate", ChatKey: "proj-overlap:side:nav", InTeam: true},
-			"maya-private": {ID: "maya-private", OwnerID: "teammate", ChatKey: "proj-overlap:side:priv", InTeam: false},
-			"maya-merged":  {ID: "maya-merged", OwnerID: "teammate", ChatKey: "proj-overlap:side:merged", InTeam: true},
-			"maya-other":   {ID: "maya-other", OwnerID: "teammate", ChatKey: "proj-overlap:side:other", InTeam: true},
+			"own-auth":     {ID: "own-auth", OwnerID: "owner", ChatKey: "proj-overlap:side:auth", InTeam: true, Rule: crewTeamAgentRule{ChatShare: crewChatShareLive}},
+			"own-billing":  {ID: "own-billing", OwnerID: "owner", ChatKey: "proj-overlap:side:billing", InTeam: true, Rule: crewTeamAgentRule{ChatShare: crewChatShareLive}},
+			"maya-nav":     {ID: "maya-nav", OwnerID: "teammate", ChatKey: "proj-overlap:side:nav", InTeam: true, Rule: crewTeamAgentRule{ChatShare: crewChatShareLive}},
+			"maya-private": {ID: "maya-private", OwnerID: "teammate", ChatKey: "proj-overlap:side:priv", InTeam: false, Rule: crewTeamAgentRule{ChatShare: crewChatShareAgent}},
+			"maya-merged":  {ID: "maya-merged", OwnerID: "teammate", ChatKey: "proj-overlap:side:merged", InTeam: true, Rule: crewTeamAgentRule{ChatShare: crewChatShareLive}},
+			"maya-other":   {ID: "maya-other", OwnerID: "teammate", ChatKey: "proj-overlap:side:other", InTeam: true, Rule: crewTeamAgentRule{ChatShare: crewChatShareAgent}},
 		},
 	}
 

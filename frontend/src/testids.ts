@@ -140,8 +140,6 @@ export const TID = {
   TEAM_ASK_INPUT: 'team-ask-input',
   TEAM_ASK_SEND: 'team-ask-send',
   TEAM_ASK_ANSWER: 'team-ask-answer',
-  AGENT_SHARE_PILL: 'agent-share-pill',
-  CHAT_PAIR_BUTTON: 'chat-pair-button',
   AGENT_SHARING_SELECT: 'agent-sharing-select',
   AGENT_SHARING_OPTION: 'agent-sharing-option',
   TEAM_FORK_TO_MAC: 'team-fork-to-mac',

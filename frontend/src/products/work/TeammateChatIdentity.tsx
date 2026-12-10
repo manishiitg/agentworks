@@ -24,8 +24,9 @@ export function useTeammateChatIdentity(tabId?:string|null) {
  const reach=team.view?.reachable?.find(row=>row.agent_id===agent?.id)
  if(!watching)return null
  const person=teamAgentPerson(agent?.owner_name,agent?.online_project)||ownerShortName(tab?.metadata?.agentProfileTabOwnerName||'another person')
- return {runtime:{cli:reach?.cli||agent?.cli,engine:reach?.engine||agent?.engine,model_id:reach?.model_id||agent?.model_id,reasoning_effort:reach?.reasoning_effort||agent?.reasoning_effort},avatar:{avatar_url:agent?.avatar_url,avatar_icon:agent?.avatar_icon,avatar_color:agent?.avatar_color} as AvatarFields,connection:team.target?.connection,fork:agent?.can_fork&&agent.id&&team.target?{target:team.target,agent:agent.id}:undefined,name:agent?.name||tab?.name||'Agent',projectName:team.view?.team?.name||team.view?.shared_in||undefined,purpose:agent?.purpose,person,place:agent?.place==='mac'?`${person}'s Mac`:agent?.place==='server'?'the server':'another computer',online:reach?.online??agent?.online,working:agent?.activity==='running',hidden:!agent?.can_pair_write&&!!agent?.chat_private_line,
+ return {runtime:{cli:reach?.cli||agent?.cli,engine:reach?.engine||agent?.engine,model_id:reach?.model_id||agent?.model_id,reasoning_effort:reach?.reasoning_effort||agent?.reasoning_effort},avatar:{avatar_url:agent?.avatar_url,avatar_icon:agent?.avatar_icon,avatar_color:agent?.avatar_color} as AvatarFields,connection:team.target?.connection,fork:agent?.can_fork&&agent.id&&team.target?{target:team.target,agent:agent.id}:undefined,name:agent?.name||tab?.name||'Agent',projectName:team.view?.team?.name||team.view?.shared_in||undefined,purpose:agent?.purpose,person,place:agent?.place==='mac'?`${person}'s Mac`:agent?.place==='server'?'the server':'another computer',online:reach?.online??agent?.online,working:agent?.activity==='running',hidden:!agent?.can_pair_write&&(agent?.chat_share==='agent'||!!agent?.chat_private_line),
   inTeam:Boolean(agent?.in_team),
+  chatShare:agent?.chat_share,
   terminal:agent?.kind==='terminal',
   canPairWrite:Boolean(agent?.can_pair_write),
   pair:agent?.pair,
@@ -84,7 +85,7 @@ export function TeammateChatIdentity({tabId}:{tabId?:string|null}) {
  if(!identity)return null
  return <div className="flex min-w-0 flex-1 items-center gap-1.5">
   {project&&<button type="button" aria-label={back?`Back to ${back.name}`:'Back'} title={back?`Back to ${back.name}`:'Back'} onClick={()=>back?openAgentTab(back.tabId):openAppProduct({surface:'work',id:project})} className="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"><ArrowLeft className="h-4 w-4"/></button>}
-  <TeammateAgentIdentity identity={identity} mode={teammateChatMode({canPairWrite:identity.canPairWrite&&identity.online!==false,privateLine:identity.hidden})}/>
+  <TeammateAgentIdentity identity={identity} mode={teammateChatMode({canPairWrite:identity.canPairWrite&&identity.online!==false,chatShare:identity.chatShare,privateLine:identity.hidden})}/>
   {!!identity.overlaps?.length&&<OverlapChip overlaps={identity.overlaps} interactive target={identity.ask.target} team={identity.teamState} projectId={identity.project} myBranch={identity.workContext?.branch}/>}
  </div>
 }

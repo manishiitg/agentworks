@@ -137,9 +137,15 @@ func TestWorkContextTeamAdmissionAndExpiry(t *testing.T) {
 		Agents: map[string]crewTeamRegisteredAgent{
 			"a-only-me": {
 				ID: "a-only-me", OwnerID: "owner", ChatKey: "proj-1:side:only", InTeam: false,
+				Rule: crewTeamAgentRule{ChatShare: crewChatShareAgent},
+			},
+			"a-agent-only": {
+				ID: "a-agent-only", OwnerID: "owner", ChatKey: "proj-1:side:agent", InTeam: true,
+				Rule: crewTeamAgentRule{ChatShare: crewChatShareAgent},
 			},
 			"a-full": {
 				ID: "a-full", OwnerID: "owner", ChatKey: "proj-1:side:full", InTeam: true,
+				Rule: crewTeamAgentRule{ChatShare: crewChatShareLive},
 			},
 		},
 	}
@@ -159,6 +165,9 @@ func TestWorkContextTeamAdmissionAndExpiry(t *testing.T) {
 	forTeammate := crewTeamAgentWorkContexts(context.Background(), team, "teammate")
 	if got := forTeammate("owner", crewTeamAgent{ID: "a-only-me", ChatKey: "proj-1:side:only", Place: "mac", WorkContext: activeWC}); got != nil {
 		t.Fatalf("only_me agent work_context leaked to teammate: %+v", got)
+	}
+	if got := forTeammate("owner", crewTeamAgent{ID: "a-agent-only", ChatKey: "proj-1:side:agent", Place: "mac", WorkContext: activeWC}); got == nil || got.PRNumber != 482 || got.IssueRef != "ENG-142" {
+		t.Fatalf("agent_only In-team agent should expose metadata work_context to teammate, got %+v", got)
 	}
 	if got := forTeammate("owner", crewTeamAgent{ID: "a-full", ChatKey: "proj-1:side:full", Place: "mac", WorkContext: activeWC}); got == nil || got.CIState != "pass" {
 		t.Fatalf("full_chat In-team agent should expose work_context to teammate, got %+v", got)

@@ -200,6 +200,7 @@ func (api *StreamingAPI) sideChatsTimed(r *http.Request, userID string, slot pro
 	// Every person's default chat in a Crew is their default agent (owner, 5 Nov), named and described on its own chat like any
 	// agent (owner, 25 Nov, #4046: a project has no description). The left menu's person headings tell two people's
 	// Mains apart.
+	joinDefault := crewTeamJoinAgentDefaults(userID, projectID, slot.binding.WorkspacePath)
 	for _, tab := range owned {
 		record := tab.Record
 		// /btw and /review copies are not tabs of the strip.
@@ -210,7 +211,7 @@ func (api *StreamingAPI) sideChatsTimed(r *http.Request, userID string, slot pro
 		ownMain := tab.OwnerID == userID && defaultChat
 		if ownMain && main == nil && r.URL.Query().Get("with_default") == "1" {
 			main = &AgentProfileSideChat{ConversationKey: record.ConversationKey, ConversationID: record.ConversationID, SessionID: record.SessionID, Name: defaultAgentName(tab.Identity.Name, tab.Identity.GeneratedName), Purpose: tab.Identity.Purpose, Examples: tab.Identity.Examples, TabOwnerID: tab.OwnerID, CanWrite: true, Pinned: !tab.Identity.Unpinned, Position: tab.Identity.Position, IsDefaultAgent: true, HasInstructions: tab.OwnerID == userID && strings.TrimSpace(tab.Identity.Instructions) != ""}
-			main.TeamNewInTeam = record.NewForTeam
+			main.TeamNewInTeam = joinDefault(record)
 			if runtime, err := effectiveProfileChatModel(slot.profile, slot.binding, record, tab.Identity); err == nil {
 				main.Provider, main.ModelID = runtime.Provider, runtime.ModelID
 			}
@@ -231,7 +232,7 @@ func (api *StreamingAPI) sideChatsTimed(r *http.Request, userID string, slot pro
 		}
 		row := AgentProfileSideChat{ConversationKey: record.ConversationKey, ConversationID: record.ConversationID, SessionID: record.SessionID, Name: name, Position: tab.Identity.Position, Pinned: !tab.Identity.Unpinned, TabOwnerID: tab.OwnerID, TabOwnerName: crewOwnerDisplayName(tab.OwnerID), CanWrite: tab.OwnerID == userID, Purpose: tab.Identity.Purpose, ForkedFrom: tab.Identity.ForkedFrom, Worker: tab.Identity.workerOn(), HasInstructions: tab.OwnerID == userID && strings.TrimSpace(tab.Identity.Instructions) != ""}
 		if tab.OwnerID == userID {
-			row.TeamNewInTeam = record.NewForTeam
+			row.TeamNewInTeam = joinDefault(record)
 		}
 		if row.ForkedFrom != "" {
 			logOnChange("worker_mark|"+record.ConversationKey, "[WORKER] event=menu_mark chat=%s parent=%s worker=%t", record.ConversationKey, row.ForkedFrom, row.Worker)

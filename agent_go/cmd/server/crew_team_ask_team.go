@@ -20,8 +20,8 @@ import (
 // Ask the team (#5143, #6033):
 // On-demand specific question across the Team, answered by the viewer's own shared agent
 // (viewer's model, viewer's cost). Reads team/digests/*.md first,
-// and only opens shared teammate turns when needed.
-// Strictly NEVER exposes or reads Private chats.
+// and only opens admitted Whole-chat teammate turns when needed.
+// Strictly NEVER exposes or reads Summaries-only, Private, or Only-me raw chats.
 
 const (
 	crewTeamAskMaxQuestionRunes = 1000
@@ -43,7 +43,7 @@ type crewTeamAskTeamView struct {
 
 type crewTeamAskTeamRequest = apicontract.TeamAskTeamPostRequest
 
-type crewTeamAskSharedAgent struct {
+type crewTeamAskWholeChatAgent struct {
 	OwnerName string
 	AgentName string
 	Address   string
@@ -223,12 +223,12 @@ func (api *StreamingAPI) cancelCrewTeamAskTeam(ctx context.Context, claims *User
 	}
 }
 
-func collectAskTeamSharedAgents(
+func collectAskTeamWholeChatAgents(
 	ctx context.Context,
 	t crewTeam,
 	people []crewTeamAgentsPerson,
 	viewer string,
-) (whole []crewTeamAskSharedAgent, skippedPrivate int) {
+) (whole []crewTeamAskWholeChatAgent, summariesOnlyCount, privateCount, skippedOnlyMe int) {
 	reachRows := crewTeamReachableFrom(ctx, t, viewer, people)
 	live := crewTeamLiveFrom(ctx, t, people, viewer, reachRows)
 	reachByID := map[string]crewTeamReachableAgent{}
@@ -258,12 +258,16 @@ func collectAskTeamSharedAgents(
 		for _, a := range p.Agents {
 			rRow, inReach := reachByID[a.ID]
 			if !a.InTeam || !inReach {
-				skippedPrivate++
+				skippedOnlyMe++
 				continue
 			}
+			chatShare := rRow.ChatShare
 			address := rRow.Address
 			guidance := ""
 			if reg, ok := t.Agents[a.ID]; ok {
+				if chatShare == "" {
+					chatShare = reg.Rule.ChatShare
+				}
 				if address == "" {
 					address = crewTeamAgentAddressIn(t, reg.ID)
 				}
@@ -272,12 +276,21 @@ func collectAskTeamSharedAgents(
 			if address == "" {
 				address = a.Address
 			}
+			// Strictly exclude Summaries-only and Private agents from the Whole-chat lookup list.
+			if !rRow.ChatReadable && !crewChatShareReadable(chatShare) {
+				if crewChatShareSummariesOnly(chatShare) {
+					summariesOnlyCount++
+				} else {
+					privateCount++
+				}
+				continue
+			}
 			liveRow := liveByID[a.ID]
 			wc := liveRow.WorkContext
 			if wc == nil {
 				wc = a.WorkContext
 			}
-			item := crewTeamAskSharedAgent{
+			item := crewTeamAskWholeChatAgent{
 				OwnerName: ownerName,
 				AgentName: a.Name,
 				Address:   address,
@@ -292,25 +305,25 @@ func collectAskTeamSharedAgents(
 			whole = append(whole, item)
 		}
 	}
-	return whole, skippedPrivate
+	return whole, summariesOnlyCount, privateCount, skippedOnlyMe
 }
 
 func buildAskTeamPrompt(
 	t crewTeam,
 	question string,
 	digests []committedTeamDigestItem,
-	sharedAgents []crewTeamAskSharedAgent,
+	wholeAgents []crewTeamAskWholeChatAgent,
 ) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Answer this question for Team %q:\n> %s\n\n", firstNonEmptyTrimmed(t.Name, "Team"), question)
 	b.WriteString("Strict rules:\n")
 	b.WriteString("- Read the Daily team digests below FIRST.\n")
 	b.WriteString("- If those answer the question, reply immediately without reading any agent chat.\n")
-	b.WriteString("- ONLY if you need more detail, you may read turns from the shared agents listed below using `messages` (`action=\"history\"`, bounded `from`/`limit`).\n")
-	b.WriteString("- NEVER read or try to open Private chats.\n")
+	b.WriteString("- ONLY if you need more detail, you may read turns from the admitted Whole-chat agents listed below using `messages` (`action=\"history\"`, bounded `from`/`limit`).\n")
+	b.WriteString("- NEVER read or try to open Summaries-only, Private, or Only-me chats; use only their summary lines from the digests.\n")
 	b.WriteString("- Follow any agent's owner_guidance strictly.\n")
 	b.WriteString("- Keep the answer short, direct, and grounded in concrete facts (cite PRs, issues, or dates).\n")
-	b.WriteString("- End with ONE short italic source line describing what you read, e.g.: `_Read 3 digests and 4 turns from Dev's QA agent._`\n")
+	b.WriteString("- End with ONE short italic source line describing what you read, e.g.: `_Read 3 digests and 4 turns from Dev's QA agent (Whole chat)._`\n")
 
 	if inst := readCrewTeamDigestInstructions(t.ProjectID); inst.Exists {
 		b.WriteString("\n")
@@ -333,9 +346,9 @@ func buildAskTeamPrompt(
 		}
 	}
 
-	if len(sharedAgents) > 0 {
-		b.WriteString("\n### Shared agents (open ONLY if the digests above aren't enough)\n")
-		for _, a := range sharedAgents {
+	if len(wholeAgents) > 0 {
+		b.WriteString("\n### Admitted Whole-chat agents (open ONLY if the digests above aren't enough)\n")
+		for _, a := range wholeAgents {
 			status := "Mac off / server copy"
 			if a.Online {
 				status = "online"
@@ -382,9 +395,9 @@ func (api *StreamingAPI) startCrewTeamAskTeamRun(
 	for _, d := range digests {
 		digestDates = append(digestDates, d.Date)
 	}
-	sharedAgents, skippedPrivate := collectAskTeamSharedAgents(ctx, t, people, viewer)
+	wholeAgents, summariesOnlyCount, privateCount, skippedOnlyMe := collectAskTeamWholeChatAgents(ctx, t, people, viewer)
 
-	prompt := buildAskTeamPrompt(t, question, digests, sharedAgents)
+	prompt := buildAskTeamPrompt(t, question, digests, wholeAgents)
 
 	ownAgents := crewTeamCatchUpOwnAgentsOf(t, people, viewer)
 	curState := readCrewTeamCatchUpViewer(t.ProjectID, viewer)
@@ -394,14 +407,16 @@ func (api *StreamingAPI) startCrewTeamAskTeamRun(
 	closeReady := sync.OnceFunc(func() { close(ready) })
 
 	baseAsk := &crewTeamAskTeamRun{
-		ID:              askID,
-		Status:          "writing",
-		Question:        question,
-		StartedAt:       now.Format(time.RFC3339),
-		DigestsIncluded: len(digests),
-		DigestDates:     digestDates,
-		SharedAgents:    len(sharedAgents),
-		Prompt:          prompt,
+		ID:                 askID,
+		Status:             "writing",
+		Question:           question,
+		StartedAt:          now.Format(time.RFC3339),
+		DigestsIncluded:    len(digests),
+		DigestDates:        digestDates,
+		WholeChatAgents:    len(wholeAgents),
+		SummariesOnlyCount: summariesOnlyCount,
+		PrivateCount:       privateCount,
+		Prompt:             prompt,
 	}
 
 	if writer == nil {
@@ -412,8 +427,8 @@ func (api *StreamingAPI) startCrewTeamAskTeamRun(
 			st.Ask = baseAsk
 			return true
 		})
-		log.Printf("[TEAM_CATCH_UP] project=%s viewer=%s ask=%s event=ask_team_refused reason=no_own_agent digests=%d shared=%d skipped_private=%d",
-			t.ProjectID, viewer, askID, len(digests), len(sharedAgents), skippedPrivate)
+		log.Printf("[TEAM_CATCH_UP] project=%s viewer=%s ask=%s event=ask_team_refused reason=no_own_agent digests=%d whole_chat=%d summaries_only=%d private=%d skipped_only_me=%d",
+			t.ProjectID, viewer, askID, len(digests), len(wholeAgents), summariesOnlyCount, privateCount, skippedOnlyMe)
 		closeReady()
 		return ready
 	}
@@ -434,8 +449,8 @@ func (api *StreamingAPI) startCrewTeamAskTeamRun(
 		return true
 	})
 
-	log.Printf("[TEAM_CATCH_UP] project=%s viewer=%s ask=%s event=ask_team_start writer=%s reason=%s digests=%d shared=%d skipped_private=%d",
-		t.ProjectID, viewer, askID, writer.ID, writerReason, len(digests), len(sharedAgents), skippedPrivate)
+	log.Printf("[TEAM_CATCH_UP] project=%s viewer=%s ask=%s event=ask_team_start writer=%s reason=%s digests=%d whole_chat=%d summaries_only=%d private=%d skipped_only_me=%d",
+		t.ProjectID, viewer, askID, writer.ID, writerReason, len(digests), len(wholeAgents), summariesOnlyCount, privateCount, skippedOnlyMe)
 
 	viewerClaims := crewTeamCatchUpViewerClaims(claims)
 	runCtx, cancel := context.WithTimeout(context.WithValue(context.WithoutCancel(ctx), UserContextKey, viewerClaims), crewTeamAskRunTimeout)

@@ -69,7 +69,7 @@ export function TeamWizard({ target, onNo, offset = 0 }: { target: TeamTarget; o
           onClick={() => setPicked(current => current.includes(person.user_id) ? current.filter(id => id !== person.user_id) : [...current, person.user_id])} />)}
       </div>}
       {step === 2 && <div className="space-y-2">
-        <p className="text-xs text-muted-foreground">Terminal agents already joined to this project keep the choice you saved for them.</p>
+        <p className="text-xs text-muted-foreground">Terminal agents already joined to this project are shared when the Team turns on, unless you made them Private. Their saved choices stay the same.</p>
         {options.agents.map(agent => <Option key={agent.key} kind="check" on={agents.includes(agent.key)} title={agent.name}
           line="Untick to keep it to yourself."
           onClick={() => setAgents(current => current.includes(agent.key) ? current.filter(key => key !== agent.key) : [...current, agent.key])}

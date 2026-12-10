@@ -29,6 +29,7 @@ import (
 type crewShareOption = apicontract.CrewShareOption
 type crewShareAsk = apicontract.CrewShareAsk
 type crewShareChatOption = apicontract.CrewShareChatOption
+type crewShareChatLevelOption = apicontract.CrewShareChatLevelOption
 type crewShareAgent = apicontract.CrewShareAgent
 type crewSharePage = apicontract.CrewSharePage
 type crewShareSlack = apicontract.CrewShareSlack
@@ -130,7 +131,7 @@ type crewShareSharedPerson = apicontract.CrewShareShared
 type crewShareSharedEntry = apicontract.CrewShareSharedEntry
 
 // crewShareSharedWithYou lists the agents other people share with the viewer, from the Team tab's own rows. The viewer's rights come from the same rules the
-// rows already carry (audience); this adds no access. Each agent carries one status line, worded
+// rows already carry (audience, chat_share); this adds no access. Each agent carries one status line, worded
 // here: working shows its Doing post, waiting shows who it waits on, idle shows its last activity time.
 func crewShareSharedWithYou(t crewTeam, viewer string, rows []crewTeamTabAgent, live crewTeamLiveView) []crewShareSharedPerson {
 	out := []crewShareSharedPerson{}
@@ -179,7 +180,7 @@ func crewShareSharedWithYou(t crewTeam, viewer string, rows []crewTeamTabAgent, 
 		case a.Place != "mac" && p.Where == "":
 			p.Where = "agents on the server"
 		}
-		entry := crewShareSharedEntry{Name: a.Name, Line: line, Purpose: strings.TrimSpace(a.Purpose), Working: a.Activity == "running", Watch: true, Address: a.Address, Key: firstNonEmptyTrimmed(a.WatchKey, a.Key), OwnerID: a.OwnerID, WorkContext: a.WorkContext, Overlaps: a.Overlaps}
+		entry := crewShareSharedEntry{Name: a.Name, Line: line, Purpose: strings.TrimSpace(a.Purpose), Working: a.Activity == "running", Watch: crewChatShareReadable(a.ChatShare), Address: a.Address, Key: firstNonEmptyTrimmed(a.WatchKey, a.Key), OwnerID: a.OwnerID, WorkContext: a.WorkContext, Overlaps: a.Overlaps}
 		if registered, ok := t.Agents[a.Key]; ok {
 			if crewAgentSelfForkAdmit(t, viewer, registered) == nil {
 				entry.AgentID = registered.ID
@@ -227,13 +228,30 @@ func crewShareTeammateStatusLine(row crewTeamTabAgent, live crewTeamLiveAgent, o
 }
 
 func crewShareModeOptions(onMac bool) []crewShareChatOption {
-	team := "Teammates can read this chat and ask this agent."
+	team := "Teammates and their agents can ask it questions and hand it work."
 	if onMac {
 		team += " It answers while your Mac is on."
 	}
 	return []crewShareChatOption{
-		{Value: crewShareOnlyMe, Label: "Private", Line: "Only you."},
+		{Value: crewShareOnlyMe, Label: "Private", Line: "Only you can ask it or see its chat. Nothing is copied to the server."},
 		{Value: crewShareTeam, Label: "Team", Line: team},
+	}
+}
+
+// crewShareChatOptions are what teammates see of a shared agent's chat (#5143):
+// Whole chat or Summaries only (server copy for the daily digest only). Private is the choice above: only you.
+func crewShareChatOptions(onMac, hasOnlineProject bool) []crewShareChatLevelOption {
+	whole := "Your exact chat. They can read it, catch up on it and fork it. It goes into the team digest."
+	summaries := "They can ask it, but can't open or fork your chat. It's kept on the server only for the team digest, decisions and Catch me up."
+	if !hasOnlineProject {
+		summaries += " Without an online project, the Team owner's agent reads it for the digest."
+	}
+	if onMac {
+		whole = "Your exact chat. They can read it, catch up on it and fork it, even while your Mac is off. It goes into the team digest."
+	}
+	return []crewShareChatLevelOption{
+		{Value: "whole", Label: "Whole chat", Line: whole},
+		{Value: "summaries", Label: "Summaries only", Line: summaries},
 	}
 }
 
@@ -369,13 +387,21 @@ func crewShareAgentSummary(teamOn bool, a crewTeamTabAgent) string {
 	} else {
 		line += "It helps them as it helps you, using your files, tools and signed-in apps, personal ones included. "
 	}
-	return line + "They can also read your chat."
+	if crewChatShareReadable(a.ChatShare) {
+		line += "They can also read your chat."
+	} else {
+		line += "Your chat is private."
+	}
+	return line
 }
 
 // crewOfflineCopyLine says where an agent's chat copy on this server stands (owner, 29 Nov: "status of sync and size"),
 // for its owner and teammates: it is what Fork and the chat while the agent is off read. "" when the agent isn't shared.
 func crewOfflineCopyLine(t crewTeam, a crewTeamRegisteredAgent, viewer string, now time.Time) string {
 	if wanted, err := crewOfflineAppWanted(t, a); err != nil || !wanted {
+		if t.On && a.InTeam && a.Rule.ChatShare == crewChatShareAgent {
+			return "Chat not copied to the server (private)"
+		}
 		return ""
 	}
 	whose := crewPersonShortName(a.OwnerID) + "'s"
@@ -403,6 +429,9 @@ func crewOfflineCopyLine(t crewTeam, a crewTeamRegisteredAgent, viewer string, n
 	if h.Offset < h.SourceSize {
 		return fmt.Sprintf("Copying chat to the server · %d%% of %s", h.Offset*100/h.SourceSize, crewCopySize(h.SourceSize))
 	}
+	if crewChatShareSummariesOnly(a.Rule.ChatShare) {
+		return "Kept on the server for the digest · synced " + crewTeamAgo(now.Sub(info.ModTime()))
+	}
 	return "Chat on the server · " + crewCopySize(h.SourceSize) + " · updated " + crewTeamAgo(now.Sub(info.ModTime()))
 }
 
@@ -420,8 +449,9 @@ func crewCopySize(n int64) string {
 // crewShareAgentCard is one of the viewer's own agents on the Share page and in its header menu, with its Team settings.
 func crewShareAgentCard(t crewTeam, a crewTeamTabAgent, onMac bool) crewShareAgent {
 	ask := &crewShareAsk{On: a.InTeam, CanChange: a.CanChange && !onMac, CanEdit: a.CanEditRule && !onMac,
-		Title: "Who can see and use this agent", Line: "Private: only you and your agents can reach it.",
-		Share: crewShareMode(a.InTeam), ShareOptions: crewShareModeOptions(a.Place == "mac" || a.Kind == "terminal"),
+		Title: "Share with the team", Line: "Not shared: only you and your agents can reach it.",
+		ChatShare: a.ChatShare, Share: crewShareMode(a.InTeam, a.ChatShare), ShareOptions: crewShareModeOptions(a.Place == "mac" || a.Kind == "terminal"),
+		ChatLevel: crewChatShareLevel(a.ChatShare), ChatPrivate: crewChatSharePrivate(a.ChatShare), ChatOptions: crewShareChatOptions(a.Place == "mac" || a.Kind == "terminal", len(t.Projects) > 0),
 		RulesLabel: "Permissions…"}
 	ask.Purpose, ask.Limits = strings.TrimSpace(a.Purpose), strings.TrimSpace(a.WhenOthersAsk)
 	if registered, ok := t.Agents[a.Key]; ok {
@@ -438,7 +468,7 @@ func crewShareAgentCard(t crewTeam, a crewTeamTabAgent, onMac bool) crewShareAge
 		ask.SetupAsk = "Explain your current Team sharing settings in plain words: who can ask you, whether you may act as me, and what they see of our chat. Offer changes that would help, but do not change anything unless I ask. "
 	}
 	if a.InTeam {
-		ask.Line = "Teammates can read this chat and ask " + a.Name + "."
+		ask.Line = "Teammates can ask " + a.Name + " for anything, as you would."
 	}
 	serverSharing := !IsLocalMode() && crewLivesOnServer(t.ProjectID)
 	switch {

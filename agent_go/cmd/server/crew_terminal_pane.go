@@ -260,7 +260,8 @@ func (api *StreamingAPI) teamPaneAppAgentChat(ctx context.Context, t crewTeam, v
 		}
 		for _, r := range api.reachableAgentRuntimeInfo(ctx, viewer) {
 			if r.Reach.ID == id && r.Reach.Team == t.ProjectID {
-				live := current.agentReadableFor(ctx, viewer, registered.OwnerID, registered.ID)
+				live := crewChatShareReadable(r.Reach.ChatShare) && crewChatShareReadable(registered.Rule.ChatShare) &&
+					crewChatShareReadable(current.agentChatShareFor(ctx, viewer, registered.OwnerID, registered.Tab))
 				if post, ok := crewTeamActivityPostsFor(current, viewer).Doing[id]; ok {
 					out.Doing = crewTeamMessageLine(post.Line)
 				}
@@ -272,7 +273,7 @@ func (api *StreamingAPI) teamPaneAppAgentChat(ctx context.Context, t crewTeam, v
 	r, registered, live := admitted()
 	if !live {
 		if registered.ID != "" {
-			out.Note = "not_live" // its owner made it Private during the read
+			out.Note = "not_live" // its owner keeps the chat Hidden; the Team sees only its status
 		}
 		return
 	}

@@ -42,6 +42,8 @@ func (api *StreamingAPI) externalTerminalStatus(w http.ResponseWriter, r *http.R
 	}
 	out["crew_name"] = firstNonEmptyTrimmed(manifest.Title, manifest.Label, t.Name, "Crew")
 	out["team_on"], out["in_team"] = t.On, row.InTeam
+	// What teammates see of this chat (whole, summaries or private): the Codex card's status line and its Change (#6242).
+	out["chat_level"] = crewChatShareLevel(row.Rule.ChatShare)
 	pane := externalArg(args, "action") == "team_pane"
 	if t.On && row.InTeam {
 		online := 0

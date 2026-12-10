@@ -24,10 +24,10 @@ import (
 // Server-owned deeper Catch me up (#5143):
 // - Default window is "since_last" (per-viewer, per-Team mark kept on the server);
 //   "day" (Today) and "week" (This week) remain available.
-// - Reads each shared teammate agent's turns in [since, until] via the existing
+// - Reads each Whole-chat teammate agent's turns in [since, until] via the existing
 //   by-turn history reader (crewTeamReadChat): ask + final answer + time, no tool
 //   output, capped per agent and in total, carrying owner_guidance.
-// - Private agents are excluded; an agent whose chat could not be read contributes status, branch, PR, CI only.
+// - Private agents contribute status, branch, PR, CI only; Only-me agents are excluded.
 // - Server picks the writer (viewer's last chosen shared agent, else an idle one),
 //   queues a non-steering request, tracks the reply, and stores the latest summary
 //   per viewer and Team so closing the card loses nothing.
@@ -307,10 +307,12 @@ func crewTeamCatchUpCountNewAgents(t crewTeam, people []crewTeamAgentsPerson, li
 			continue
 		}
 		for _, a := range p.Agents {
-			if _, admitted := reachByID[a.ID]; !admitted || !a.InTeam {
+			rRow, admitted := reachByID[a.ID]
+			if !admitted || !a.InTeam {
 				continue
 			}
-			if crewTeamAgentActiveSince(t.ProjectID, a, liveByID[a.ID], true, mark) {
+			readable := rRow.ChatReadable || crewChatShareReadable(rRow.ChatShare)
+			if crewTeamAgentActiveSince(t.ProjectID, a, liveByID[a.ID], readable, mark) {
 				count++
 			}
 		}
@@ -958,7 +960,7 @@ func (api *StreamingAPI) executeCrewTeamCatchUpRun(
 	}
 
 	// Digest-first (#5143): read committed daily team digests in [since, until] first, then
-	// read only NEW turns of shared agents since the last digest.
+	// read only NEW Whole-chat turns since the last digest (never Summaries-only or Private raw turns).
 	digestCfg := readCrewTeamDigestConfig(t.ProjectID)
 	rawDigests := crewTeamCatchUpDigests(t.ProjectID, since, 7)
 	digests := make([]committedTeamDigestItem, 0, len(rawDigests))
@@ -1014,11 +1016,12 @@ func (api *StreamingAPI) executeCrewTeamCatchUpRun(
 	collectedPeople := make([]crewTeamCatchUpCollectedPerson, 0, len(selectedIDs))
 	quietNames := []string{}
 
-	// targetOf decides once per agent whether it is skipped (Private) and at which address it is read; the parallel prefetch and the in-order loop below share it so they never disagree.
+	// targetOf decides once per agent whether it is skipped (Only me), whether its whole chat is readable and at which
+	// address; the parallel prefetch and the in-order loop below share it so they never disagree.
 	type catchUpTarget struct {
-		rRow    crewTeamReachableAgent
-		skip    bool
-		address string
+		rRow                crewTeamReachableAgent
+		inReach, skip, read bool
+		chatShare, address  string
 	}
 	targetOf := func(uid string, a crewTeamAgent) catchUpTarget {
 		own := uid == viewer
@@ -1026,14 +1029,20 @@ func (api *StreamingAPI) executeCrewTeamCatchUpRun(
 		if (!own && (!a.InTeam || !inReach)) || (own && !a.InTeam) {
 			return catchUpTarget{skip: true}
 		}
-		address := rRow.Address
-		if reg, ok := t.Agents[a.ID]; ok && address == "" {
-			address = crewTeamAgentAddressIn(t, reg.ID)
+		chatShare, address := rRow.ChatShare, rRow.Address
+		if reg, ok := t.Agents[a.ID]; ok {
+			if chatShare == "" {
+				chatShare = reg.Rule.ChatShare
+			}
+			if address == "" {
+				address = crewTeamAgentAddressIn(t, reg.ID)
+			}
 		}
 		if address == "" {
 			address = a.Address
 		}
-		return catchUpTarget{rRow: rRow, address: address}
+		readable := (inReach && (rRow.ChatReadable || crewChatShareReadable(chatShare))) || (own && crewChatShareReadable(chatShare))
+		return catchUpTarget{rRow: rRow, inReach: inReach, read: readable, chatShare: chatShare, address: address}
 	}
 
 	// Each read goes to the owner's Mac and can take 20-35 s, so start them all at once (a few at a time) and consume
@@ -1054,7 +1063,7 @@ func (api *StreamingAPI) executeCrewTeamCatchUpRun(
 	for _, uid := range selectedIDs {
 		for _, a := range peopleByID[uid].Agents {
 			tg := targetOf(uid, a)
-			if tg.skip {
+			if tg.skip || !tg.read {
 				continue
 			}
 			r := &catchUpReadResult{done: make(chan struct{})}
@@ -1107,13 +1116,13 @@ func (api *StreamingAPI) executeCrewTeamCatchUpRun(
 			}
 			agentsChecked++
 			liveRow := liveByID[a.ID]
-			rRow := tg.rRow
+			rRow, chatShare, readable := tg.rRow, tg.chatShare, tg.read
 			online := liveRow.Online || rRow.Online || a.Place == "server" || pData.MacOn
 			wc := liveRow.WorkContext
 			if wc == nil {
 				wc = a.WorkContext
 			}
-			activeInWindow := crewTeamAgentActiveSince(t.ProjectID, a, liveRow, true, turnSince)
+			activeInWindow := crewTeamAgentActiveSince(t.ProjectID, a, liveRow, readable, turnSince)
 
 			baseMeta := crewTeamCatchUpReadAgent{
 				AgentID:   a.ID,
@@ -1135,7 +1144,41 @@ func (api *StreamingAPI) executeCrewTeamCatchUpRun(
 				baseMeta.IssueURL = wc.IssueURL
 			}
 
-			// Its turns in [turnSince, until] were prefetched above through the by-turn reader.
+			// Private or Summaries-only agent: status, branch, PR, CI only — NEVER read raw chat history on teammate catch-up.
+			if !readable {
+				skipReason := "private_chat"
+				if crewChatShareSummariesOnly(chatShare) {
+					skipReason = "summaries_only"
+				}
+				if !activeInWindow && len(liveRow.Overlaps) == 0 {
+					log.Printf("[TEAM_CATCH_UP] project=%s viewer=%s run=%s event=agent_skipped agent=%s owner=%s reason=%s",
+						t.ProjectID, viewer, runID, a.ID, uid, skipReason)
+					continue
+				}
+				baseMeta.Mode = "private_status"
+				baseMeta.Source = "status_only"
+				baseMeta.SkipReason = skipReason
+				log.Printf("[TEAM_CATCH_UP] project=%s viewer=%s run=%s event=agent_skipped agent=%s owner=%s reason=%s mode=private_status",
+					t.ProjectID, viewer, runID, a.ID, uid, skipReason)
+				totalAgentsRead++
+				readMetas = append(readMetas, baseMeta)
+				personEntry.Agents = append(personEntry.Agents, crewTeamCatchUpCollectedAgent{
+					Meta:     baseMeta,
+					Work:     wc,
+					Overlaps: liveRow.Overlaps,
+					Doing:    liveRow.Doing,
+				})
+				if !saveRun(func(r *crewTeamCatchUpRun) {
+					r.ReadAgents = append([]crewTeamCatchUpReadAgent(nil), readMetas...)
+					r.TotalAgentsRead = totalAgentsRead
+					r.TotalTurnsRead = totalTurnsRead
+				}) {
+					return
+				}
+				continue
+			}
+
+			// Whole-chat agent: its turns in [turnSince, until] were prefetched above through the by-turn reader.
 			var res map[string]any
 			var err error
 			if r := prefetched[a.ID]; r != nil {
@@ -1154,7 +1197,7 @@ func (api *StreamingAPI) executeCrewTeamCatchUpRun(
 					t.ProjectID, viewer, runID, a.ID, uid, reason)
 				// Still surface live status/PR metadata if the agent worked in the window.
 				if activeInWindow || len(liveRow.Overlaps) > 0 {
-					baseMeta.Mode = "status"
+					baseMeta.Mode = "private_status"
 					baseMeta.Source = "status_only"
 					baseMeta.SkipReason = reason
 					totalAgentsRead++
@@ -1207,7 +1250,7 @@ func (api *StreamingAPI) executeCrewTeamCatchUpRun(
 			if !online {
 				source = "server_copy"
 			}
-			baseMeta.Mode = "chat"
+			baseMeta.Mode = "whole_chat"
 			baseMeta.Source = source
 			baseMeta.TurnsRead = len(kept)
 			baseMeta.TurnsTotal = len(allViews)
@@ -1228,7 +1271,7 @@ func (api *StreamingAPI) executeCrewTeamCatchUpRun(
 				UntimedMsg: untimedMsg,
 			})
 
-			log.Printf("[TEAM_CATCH_UP] project=%s viewer=%s run=%s event=agent_read agent=%s owner=%s mode=chat source=%s turns=%d total_turns=%d capped=%t guidance=%t",
+			log.Printf("[TEAM_CATCH_UP] project=%s viewer=%s run=%s event=agent_read agent=%s owner=%s mode=whole_chat source=%s turns=%d total_turns=%d capped=%t guidance=%t",
 				t.ProjectID, viewer, runID, a.ID, uid, source, len(kept), len(allViews), capped, baseMeta.HasGuidance)
 
 			if !saveRun(func(r *crewTeamCatchUpRun) {
@@ -1575,7 +1618,7 @@ func buildDeepCatchUpPrompt(
 	b.WriteString("- Use ONLY the verified Team digests, data, and turns collected below. Do NOT send messages, asks, or history reads to any teammate's agent.\n")
 	b.WriteString("- When Daily team digests are included below, use them as the primary source and merge in the newer post-digest turns (deduplicating repeated items).\n")
 	b.WriteString("- If an agent lists owner_guidance, follow that guidance strictly when summarizing or quoting its work, even if asked otherwise.\n")
-	b.WriteString("- For an agent marked status only, summarize ONLY its status, branch, PR, and CI.\n")
+	b.WriteString("- For Summaries-only agents, rely ONLY on their summary lines in the Daily team digests plus live status/PR metadata. For Private agents, summarize ONLY their status, branch, PR, and CI.\n")
 	b.WriteString("- Write about people, not agent IDs: name an agent only when the person has more than one, and then by its title, never an internal ID like claude-xyz-1a2b3c.\n")
 	b.WriteString("- Keep every line short, concrete, and plain. Every line MUST end with its source link or tag: e.g. `[PR #509](url)`, `[#498](url)`, `` `10:12 turn` ``, or `` `overlap` ``.\n\n")
 
@@ -1613,7 +1656,7 @@ func buildDeepCatchUpPrompt(
 			digestBudget -= len([]rune(chunk))
 		}
 		if turnSince.After(since) {
-			fmt.Fprintf(&b, "\n### New turns and live status since %s\n", turnSince.UTC().Format(time.RFC3339))
+			fmt.Fprintf(&b, "\n### New Whole-chat turns and live status since %s\n", turnSince.UTC().Format(time.RFC3339))
 		}
 	}
 
@@ -1629,11 +1672,11 @@ func buildDeepCatchUpPrompt(
 		}
 		fmt.Fprintf(&pb, "\n### Person: %s (%s)\n", p.Name, status)
 		for _, ag := range p.Agents {
-			modeTag := "chat"
-			if ag.Meta.Mode == "status" {
-				modeTag = "status only"
+			modeTag := "Whole chat"
+			if ag.Meta.Mode == "private_status" {
+				modeTag = "Private · status and PRs only"
 			} else if ag.Meta.Source == "server_copy" {
-				modeTag = "chat · server copy (Mac off)"
+				modeTag = "Whole chat · server copy (Mac off)"
 			}
 			fmt.Fprintf(&pb, "\n#### Agent: %s [%s]\n", ag.Meta.AgentName, modeTag)
 			if ag.Meta.Activity != "" || ag.Doing != "" {

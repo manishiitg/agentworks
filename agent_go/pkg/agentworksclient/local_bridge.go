@@ -1808,7 +1808,7 @@ func (b *localBridge) handle(serverCtx, callCtx context.Context, in LocalBridgeR
 		// Never forward caller identity, arbitrary tools, file paths or credentials.
 		args := map[string]any{"action": in.Action, "agent_name": s.Attachment.AgentName, "attachment_id": s.Attachment.ID, "project": in.Arguments["project"], "team_action": in.Arguments["team_action"]}
 		// The agent rule fields apply only to this session's own Team row; the server picks the row (#6242).
-		for _, key := range []string{"query", "need", "button", "helper", "agent_key", "in_team", "share", "audience", "chosen_people", "when_others_ask", "purpose"} {
+		for _, key := range []string{"query", "need", "button", "helper", "agent_key", "in_team", "share", "chat_level", "keep_chat_private", "audience", "chosen_people", "when_others_ask", "purpose"} {
 			if value, ok := in.Arguments[key]; ok {
 				args[key] = value
 			}

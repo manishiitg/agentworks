@@ -14,6 +14,7 @@ export type SidebarActionRow = {
   address?: string
   in_team?: boolean
   terminal?: boolean
+  chat_share?: string
   can_pair_write?: boolean
   pair_joined?: boolean
   in_chat?: boolean
@@ -33,7 +34,7 @@ export function TeamSidebarRowActions({
 }) {
   const person = teamAgentPerson(row.person, row.online_project)
   const showAsk = Boolean(row.address)
-  const showCatchUp = Boolean(row.address)
+  const showCatchUp = Boolean(row.address && row.chat_share !== 'agent')
   const showPair = Boolean(row.in_team && !row.terminal)
   const showFork = Boolean(row.can_fork)
   if (!showAsk && !showCatchUp && !showPair && !showFork) return null

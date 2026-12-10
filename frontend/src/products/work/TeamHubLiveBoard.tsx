@@ -47,6 +47,7 @@ export function TeamHubLiveBoard({
         person: row.person || 'Team',
         cli: row.cli || match?.cli,
         engine: row.engine || match?.engine,
+        chat_share: row.chat_share || match?.chat_share,
         can_pair_write: Boolean(match?.can_pair_write),
         in_chat: inChat,
         work_context: row.work_context || match?.work_context,
@@ -73,7 +74,7 @@ export function TeamHubLiveBoard({
 
 
   // One behaviour for every mode (owner, 7 Dec): a teammate's agent opens its chat view, whose header, strip and
-  // button say whether you're pairing or asking. A terminal session opens the terminal view.
+  // button say whether you're pairing, asking or it's private. A terminal session opens the terminal view.
   const openLiveAgent = (row: (typeof liveRows)[number]) => {
     onRefusalNote('')
     if (row.match?.kind === 'terminal' && row.id) {
@@ -132,7 +133,7 @@ export function TeamHubLiveBoard({
               )}
               <div className="min-w-0 flex-1 space-y-1">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="truncate text-xs font-semibold text-foreground" title={MODE_WORD[teammateChatMode({ canPairWrite: row.can_pair_write, privateLine: Boolean(row.match?.chat_private_line) })]}>{row.person} · {row.name}</span>
+                  <span className="truncate text-xs font-semibold text-foreground" title={MODE_WORD[teammateChatMode({ canPairWrite: row.can_pair_write, chatShare: row.chat_share, privateLine: Boolean(row.match?.chat_private_line) })]}>{row.person} · {row.name}</span>
                   <CodingCliIcon provider={row.cli || row.engine || 'terminal'} className="inline-flex h-3.5 w-3.5 shrink-0 opacity-80" />
                   <AgentPlaceMark place={row.place === 'server' ? 'server' : 'mac'} />
                 </div>
@@ -188,7 +189,7 @@ export function TeamHubLiveBoard({
                   <Avatar {...row} name={row.person} connection={target.connection} className="h-5 w-5 shrink-0 text-[9px]" />
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="truncate font-medium text-foreground" title={MODE_WORD[teammateChatMode({ canPairWrite: row.can_pair_write, privateLine: Boolean(row.match?.chat_private_line) })]}>{row.person} · {row.name}</span>
+                      <span className="truncate font-medium text-foreground" title={MODE_WORD[teammateChatMode({ canPairWrite: row.can_pair_write, chatShare: row.chat_share, privateLine: Boolean(row.match?.chat_private_line) })]}>{row.person} · {row.name}</span>
                       {row.last_message_at && (
                         <span className="text-[10.5px] text-muted-foreground">{formatRelativeIso(row.last_message_at)}</span>
                       )}

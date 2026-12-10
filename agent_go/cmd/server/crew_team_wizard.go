@@ -41,7 +41,7 @@ func crewWizardAgents(ctx context.Context, t crewTeam) []crewWizardAgent {
 	defaultKey := crewOwnerDefaultAgentKey(t.ProjectID)
 	out := []crewWizardAgent{}
 	for _, a := range crewTeamSoloAgents(ctx, t, crewTabSetupSource{}, defaultKey) {
-		inTeam := false // agents from before the Team stay Private until their owner picks them (#6870)
+		inTeam := crewTeamDefaultInTeam(nil)
 		if saved, ok := t.registeredAgent(t.OwnerID, a.WatchKey); ok {
 			inTeam = saved.InTeam
 		}

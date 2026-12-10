@@ -47,40 +47,18 @@ func crewTeamRecordMutex(dir string) *sync.Mutex {
 // crewTeamNoChatLogged holds the agents already logged as having no chat yet.
 var crewTeamNoChatLogged sync.Map
 
-// UnmarshalJSON moves rows saved before sharing became Private or Team (#6870): a chat shared as Summaries only or
-// Private was never readable, so its agent becomes Private; no chat becomes readable by itself. The old field is gone
-// on the row's next save. Remove this once every server and Mac has saved its Teams.
-func (a *crewTeamRegisteredAgent) UnmarshalJSON(raw []byte) error {
-	type saved crewTeamRegisteredAgent
-	if err := json.Unmarshal(raw, (*saved)(a)); err != nil {
-		return err
+// A saved or explicit choice wins. Only a never-chosen agent gets the shared default.
+func crewTeamDefaultInTeam(choice *bool) bool {
+	if choice != nil {
+		return *choice
 	}
-	var old struct {
-		Rule struct {
-			ChatShare string `json:"chat_share"`
-		} `json:"rule"`
-	}
-	if json.Unmarshal(raw, &old) == nil && (old.Rule.ChatShare == "summaries" || old.Rule.ChatShare == "agent") && a.InTeam {
-		a.InTeam = false
-		logOnChange("team_sharing_moved|"+a.ID, "[TEAM_AGENT_DEFAULT] actor=%s agent=%s outcome=moved in_team=false reason=chat_was_%s", a.OwnerID, a.ID, old.Rule.ChatShare)
-	}
-	return nil
+	return true // a new agent is shared with the Team (owner, 1 Dec; replaces 26 Nov Only me)
 }
 
-// crewNewAgentStartsTeam says whether a new agent made now in this project starts as Team (owner, 10 Dec, #6870;
-// replaces 1 Dec Summaries only): its Team is on, or it is a server project shared with co-owners or other Teams.
-// The answer is kept on the new chat (ProductConversationRecord.NewForTeam), so a chat that existed before the Team
-// stays Private when the Team is turned on or joined.
-func crewNewAgentStartsTeam(project string) bool {
-	if project == "" {
-		return false
-	}
-	if IsLocalMode() {
-		state := readCrewTeamState(project)
-		return state.TeamOn || state.MemberOf != ""
-	}
-	t, err := readCrewTeam(project)
-	return err == nil && t.On || crewServerProjectSharedInLabel(project) != ""
+// A new agent's chat is Summaries only: teammates can ask it but not open, read or fork its chat, and the server
+// copy feeds only the daily team digest (owner, 1 Dec; replaces 26 Nov Whole chat). Saved agents keep their choice.
+func crewTeamDefaultRule() crewTeamAgentRule {
+	return crewTeamAgentRule{ChatShare: crewChatShareSummaries}
 }
 
 func assignCrewTeamAgentIDs(t crewTeam, people []crewTeamAgentsPerson) error {
@@ -115,7 +93,7 @@ func assignCrewTeamAgentIDsWithDefault(t crewTeam, people []crewTeamAgentsPerson
 		return err
 	}
 	// An online project's agents belong to their maker (project:<id>/<maker>, owner 26 Nov); rows saved under the bare
-	// project identity before that are dropped, so those agents start again.
+	// project identity before that are dropped, so those agents start again as Only me.
 	for id, a := range current.Agents {
 		if _, isProject := crewTeamMemberProjectID(a.OwnerID); isProject && crewTeamProjectMaker(a.OwnerID) == "" {
 			delete(current.Agents, id)
@@ -185,8 +163,8 @@ func assignCrewTeamAgentIDsWithDefault(t crewTeam, people []crewTeamAgentsPerson
 			record, ok := current.Agents[id]
 			if !ok {
 				id = crewTeamAgentIDPrefix + uuid.NewString()
-				inTeam := a.newForTeam && !crewMachineTab(tab) && crewTeamNewAgentDefault(current, people[i].UserID) != crewShareOnlyMe
-				record = crewTeamRegisteredAgent{ID: id, OwnerID: people[i].UserID, Tab: tab, InTeam: inTeam}
+				inTeam := !crewMachineTab(tab) && crewTeamDefaultInTeam(a.initialInTeam) && crewTeamNewAgentDefault(current, people[i].UserID) != crewShareOnlyMe
+				record = crewTeamRegisteredAgent{ID: id, OwnerID: people[i].UserID, Tab: tab, InTeam: inTeam, Rule: crewTeamDefaultRule()}
 				created = append(created, record)
 				bySource[source] = id
 			}
@@ -224,11 +202,11 @@ func assignCrewTeamAgentIDsWithDefault(t crewTeam, people []crewTeamAgentsPerson
 		return err
 	}
 	for _, a := range created {
-		reason := "new_agent"
+		reason := "new_agent_team_default"
 		if !a.InTeam {
-			reason = "existing_chat_or_private_default"
+			reason = "only_me_choice"
 		}
-		log.Printf("[TEAM_AGENT_DEFAULT] project=%s actor=%s agent=%s outcome=saved in_team=%t reason=%s", current.ProjectID, a.OwnerID, a.ID, a.InTeam, reason)
+		log.Printf("[TEAM_AGENT_DEFAULT] project=%s actor=%s agent=%s outcome=saved in_team=%t rule=%s reason=%s", current.ProjectID, a.OwnerID, a.ID, a.InTeam, a.Rule.ChatShare, reason)
 	}
 
 	return nil

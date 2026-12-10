@@ -197,7 +197,8 @@ export function TeamDigestScheduleEditor({
           <div className="flex flex-wrap items-baseline justify-between gap-2 py-1.5">
             <dt className="text-muted-foreground">Reads</dt>
             <dd className="text-right text-foreground">
-              New turns from <strong>{counts.shared}</strong> {counts.shared === 1 ? 'Team agent' : 'Team agents'}. Private agents aren't read.
+              New turns from <strong>{counts.whole_chat}</strong> Whole-chat and <strong>{counts.summaries_only}</strong> Summaries-only agents
+              {counts.private > 0 ? <span className="text-muted-foreground"> ({counts.private} private not read)</span> : null}
             </dd>
           </div>
         )}

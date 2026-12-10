@@ -156,8 +156,8 @@ it('renders grouped working rows (people + online projects) and opens an online 
  const openProject=vi.fn(),select=vi.fn()
  const online=[{id:'project:proj-online',project_id:'proj-online',name:'design-ops online',line:'Online 24/7 on the server'}]
  const rows:TeamPanelAgent[]=[
-  {...agents[1],id:'agent-only',name:'perf-monitor',purpose:'Monitors build and server speed',last_message:''},
-  {...agents[1],id:'agent-2',name:'release-bot',purpose:'Tracks releases',last_message:'Checking release build'},
+  {...agents[1],id:'agent-only',name:'perf-monitor',chat_share:'agent',purpose:'Monitors build and server speed',last_message:''},
+  {...agents[1],id:'agent-2',name:'release-bot',chat_share:'full',purpose:'Tracks releases',last_message:'Checking release build'},
   {id:'online-idle',name:'docs-helper',person:'Project: design-ops online',person_id:'project:proj-online/maker',online_project:'proj-online',mine:false,online:true,place:'server',purpose:'Maintains docs',cli:'Claude Code'},
   {id:'online-run',name:'sync-worker',person:'Project: design-ops online',person_id:'project:proj-online/maker',online_project:'proj-online',mine:false,online:true,place:'server',activity:'running',last_message:'Running check',cli:'Claude Code'},
   {id:'online-own-shared',name:'my-online-bot',person:'Project: design-ops online',person_id:'project:proj-online/me',online_project:'proj-online',mine:true,in_team:true,online:true,place:'server',purpose:'Shared online helper',cli:'Claude Code'},
@@ -186,7 +186,10 @@ it('renders grouped working rows (people + online projects) and opens an online 
  expect(workingBtns[0].textContent).toContain('perf-monitor')
  // The purpose stays in the tooltip, not on the row (too much space).
  expect(workingBtns[0].textContent).not.toContain('Monitors build and server speed')
+ // A teammate's Private chat says so on hover only: no dot, no pill (owner, 7 Dec).
  expect(workingBtns[0].querySelector('[role="img"][data-mode]')).toBeNull()
+ expect(workingBtns[0].getAttribute('title')).toContain('Private')
+ expect(workingBtns[0].textContent).not.toContain('Private')
  expect(workingBtns[1].textContent).not.toContain('Checking release build')
  expect(workingBtns[1].textContent).not.toContain('Tracks releases')
  expect(workingBtns[2].textContent).toContain('sync-worker')
@@ -224,8 +227,8 @@ it('renders grouped working rows (people + online projects) and opens an online 
 })
 
 it('omits the redundant right-panel Pairing card since paired chats live in the left sidebar (#6025)',async()=>{
- const pairLive:TeamPanelAgent={...agents[1],id:'pair-live',name:'Checkout refactor',person:'Alex',online:true,activity:'running',can_pair_write:true,presence_count:2}
- const pairOff:TeamPanelAgent={...agents[1],id:'pair-off',name:'Legacy audit',person:'Priya',online:false,activity:'',can_pair_write:true}
+ const pairLive:TeamPanelAgent={...agents[1],id:'pair-live',name:'Checkout refactor',person:'Alex',online:true,activity:'running',can_pair_write:true,chat_share:'',presence_count:2}
+ const pairOff:TeamPanelAgent={...agents[1],id:'pair-off',name:'Legacy audit',person:'Priya',online:false,activity:'',can_pair_write:true,chat_share:''}
  await render('live',[pairOff,pairLive],'pair-live-test')
  expect(host.querySelector('[aria-label="Pairing sessions"]')).toBeNull()
  expect(host.querySelector('[aria-label="Working now"]')).toBeNull()
@@ -234,7 +237,7 @@ it('omits the redundant right-panel Pairing card since paired chats live in the 
 // #5930: teammate sidebar rows expose quick Ask, Pair and Fork actions based on backend admission flags.
 it('renders compact Ask, Pair and Fork actions on teammate rows when target is set (#5930)',async()=>{
  const sharedRow:TeamPanelAgent={...agents[1],id:'shared-1',name:'Tunnel POC',person:'Colleague',address:'agent:peer/shared-1',in_team:true,can_fork:true}
- const privateRow:TeamPanelAgent={...agents[1],id:'priv-1',name:'Perf audit',person:'Colleague',address:'agent:peer/priv-1',in_team:true,can_fork:false}
+ const privateRow:TeamPanelAgent={...agents[1],id:'priv-1',name:'Perf audit',person:'Colleague',address:'agent:peer/priv-1',in_team:true,chat_share:'agent',can_fork:false}
  const pairedRow:TeamPanelAgent={...agents[1],id:'paired-1',name:'Live debug',person:'Colleague',address:'agent:peer/paired-1',in_team:true,can_pair_write:true,in_chat:true,can_fork:true}
  await act(async()=>root.render(
   <WorkspaceContextCard>
@@ -246,8 +249,10 @@ it('renders compact Ask, Pair and Fork actions on teammate rows when target is s
  expect(sharedActions.querySelector('button[aria-label="Ask Colleague to pair"]')).toBeTruthy()
  expect(sharedActions.querySelector('button[aria-label="Fork Tunnel POC to my Mac"]')).toBeTruthy()
 
- // Fork shows only when the server allows it.
- expect(host.querySelector('[aria-label="Actions for Perf audit"] button[aria-label="Fork Perf audit to my Mac"]')).toBeNull()
+ const privateActions=host.querySelector('[aria-label="Actions for Perf audit"]')!
+ expect(privateActions.querySelector('button[aria-label="Ask Perf audit"]')).toBeTruthy()
+ expect(privateActions.querySelector('button[aria-label="Ask Colleague to pair"]')).toBeTruthy()
+ expect(privateActions.querySelector('button[aria-label="Fork Perf audit to my Mac"]')).toBeNull()
 
  // #5962 / #5987: active Pair chats never duplicate in Working now, and hide from the right-sidebar Pairing card while you are already in that chat.
  expect(host.querySelector('[aria-label="Working now"]')?.textContent).not.toContain('Live debug')

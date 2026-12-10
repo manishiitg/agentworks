@@ -358,13 +358,14 @@ func TestCrewAgentSelfForkSourceAndHiddenBoundary(t *testing.T) {
 	hidden := saved
 	hidden.Agents = maps.Clone(saved.Agents)
 	hiddenAgent := hidden.Agents[source.ID]
-	hiddenAgent.InTeam = false
+	hiddenAgent.Rule.ChatShare = crewChatShareAgent
 	hidden.Agents[source.ID] = hiddenAgent
 	if err = fsutil.WriteJSONAtomic(filepath.Join(teamDir, "team.json"), hidden, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := crewTeamReadChat(otherCtx, "other", address, map[string]any{"query": "source-only"}); err == nil {
-		t.Fatal("a Private chat was read")
+	// Refused by the Hidden (Agent only) rule itself: the same line the Team tab shows in place of the chat.
+	if _, err := crewTeamReadChat(otherCtx, "other", address, map[string]any{"query": "source-only"}); err == nil || err.Error() != crewChatPrivateLine("owner") {
+		t.Fatal("a Hidden chat was read", err)
 	}
 	if err = fsutil.WriteJSONAtomic(filepath.Join(teamDir, "team.json"), saved, 0600); err != nil {
 		t.Fatal(err)
@@ -381,13 +382,15 @@ func TestCrewAgentSelfForkSourceAndHiddenBoundary(t *testing.T) {
 	if offer.Sender != "owner" || offer.Recipient != "other" || offer.CopyAgentID == source.ID || team.Agents[source.ID].OwnerID != "owner" {
 		t.Fatal("self fork transferred source ownership")
 	}
-	for _, change := range []string{"private", "chosen_other", "removed"} {
+	for _, change := range []string{"hidden", "only_me", "chosen_other", "removed"} {
 		t.Run(change, func(t *testing.T) {
 			current := team
 			current.Agents = map[string]crewTeamRegisteredAgent{source.ID: source}
 			a := source
 			switch change {
-			case "private":
+			case "hidden":
+				a.Rule.ChatShare = crewChatShareAgent
+			case "only_me":
 				a.InTeam = false
 			case "chosen_other":
 				a.Rule.Audience = crewTeamAudienceChosen
@@ -404,6 +407,11 @@ func TestCrewAgentSelfForkSourceAndHiddenBoundary(t *testing.T) {
 			}
 			if err := completeCrewAgentFork(current, offer, "other", time.Now()); err == nil {
 				t.Fatal("completion bypassed new source rule")
+			}
+			if change == "hidden" {
+				if err := crewAgentSelfForkAdmit(current, "other", a); err == nil || !strings.Contains(err.Error(), "chat is private") {
+					t.Fatal("Hidden did not explain why copying is refused")
+				}
 			}
 		})
 	}

@@ -69,17 +69,17 @@ func TestCrewOfflineAppHTTPRequiresOwnPairAndOnlineIntent(t *testing.T) {
 	if code, _ := request(ownerToken, "old-pair", "POST", statusRoute, statusBody); code != 403 {
 		t.Fatal("stale app pair admitted", code)
 	}
-	// Owner, 28 Nov: a Private chat is never copied to the server, even for its own paired Mac.
+	// Owner, 28 Nov: a Hidden chat is never copied to the server, even for its own paired Mac.
 	hidden := team
 	hidden.Agents = map[string]crewTeamRegisteredAgent{agent: row}
 	hiddenRow := row
-	hiddenRow.InTeam = false
+	hiddenRow.Rule.ChatShare = crewChatShareAgent
 	hidden.Agents[agent] = hiddenRow
 	if err := writeCrewTeamAgentFixture(hidden); err != nil {
 		t.Fatal(err)
 	}
 	if code, raw := request(ownerToken, "current-pair", "POST", statusRoute, statusBody); code != 200 || !strings.Contains(string(raw), `"wanted":false`) {
-		t.Fatalf("a Private chat was asked for a server copy: %d %s", code, raw)
+		t.Fatalf("a Hidden chat was asked for a server copy: %d %s", code, raw)
 	}
 	if err := writeCrewTeamAgentFixture(team); err != nil {
 		t.Fatal(err)

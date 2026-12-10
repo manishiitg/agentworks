@@ -24,18 +24,18 @@ async function refused(what, request, reason) {
   assert.match(String(answer.error.message), reason, `${what} was refused for another reason`)
 }
 
-const sharePill = page => page.locator('[data-agent-header] [data-testid="agent-share-pill"]').filter({ visible: true }).first()
+const shareIcon = page => page.locator('[data-agent-header] button[title$="click to edit"]').filter({ visible: true }).first()
 const choice = (menu, option) => menu.locator(`[data-testid="agent-sharing-option"][data-id="${option}"]`)
 
 async function openMenu(context, place) {
   await openChat(context, place)
-  await sharePill(context.page).click()
+  await shareIcon(context.page).click()
   const menu = context.page.getByRole('dialog', { name: /^Sharing for/ })
   await menu.waitFor()
   return menu
 }
 
-/** Anna chooses how the chat is shared, in the menu of the pill next to its name. */
+/** Anna chooses how the chat is shared, in the menu of the icon next to its name. */
 async function share(context, place, ...options) {
   const { page } = context
   const menu = await openMenu(context, place)
@@ -99,6 +99,15 @@ async function allRefused(context, place) {
   await refused('Asking it', () => ask(context, place, 'Are you there?'), /: 40[0-9] /)
 }
 
+/** Anna's Pair menu, at the message box of the chat. */
+async function openPairMenu(context, place) {
+  await openChat(context, place)
+  await context.page.getByTestId('chat-pair-button').filter({ visible: true }).first().click()
+  const menu = context.page.getByRole('dialog', { name: 'Pair in this chat' })
+  await menu.waitFor()
+  return menu
+}
+
 /** Ben, pairing, writes in the chat itself: it answers on his screen, and Anna sees his message in hers. */
 async function writeAsBen(context, place, message) {
   const { page } = context.ben
@@ -115,10 +124,9 @@ async function writeAsBen(context, place, message) {
 }
 
 async function stopPairing(context, place) {
-  const menu = await openMenu(context, place)
+  const menu = await openPairMenu(context, place)
   await menu.getByRole('button', { name: 'Stop pairing' }).click()
-  await menu.getByRole('button', { name: 'Start pairing' }).waitFor()
-  await context.page.keyboard.press('Escape')
+  await menu.waitFor({ state: 'detached' })
   await refused('Writing in it', () => context.ben.api('POST', `/api/crew-teams/${place.team}/pair-send`, { agent_id: place.agentId, message: 'Still here?' }), /pair_ended/)
 }
 
@@ -126,20 +134,20 @@ const needsAddress = place => { if (!place.address) throw new Skip('Ben never go
 
 export const sharing = [
   {
-    name: 'The share pill is next to its name',
+    name: 'The share icon is next to its name',
     async run(context, place) {
       await openChat(context, place)
-      await sharePill(context.page).waitFor()
+      await shareIcon(context.page).waitFor()
     },
   },
   {
-    name: 'Team: a teammate sees it and can read it',
+    name: 'Whole chat: a teammate sees it and can read it',
     async run(context, place) {
       // An agent says what it is for before it is shared; its own chat does that for a person.
       const mine = await until('Anna\'s Team page does not list this agent', async () => (await team(context.anna, place)).agents.find(row => row.mine && row.name.startsWith(place.chat)), 60_000)
       await context.anna.api('POST', `/api/crew-teams/${place.team}/agent-rule`, { agent_key: mine.key, purpose: 'Helps with the test project.', when_others_ask: 'Anything it can do.' })
       place.agentId = mine.id
-      await share(context, place, 'team')
+      await share(context, place, 'team', 'whole')
       const row = await until('Ben does not see the shared agent', () => bensRow(context, place), 60_000)
       place.address = row.address
       await openAsBen(context, place)
@@ -147,7 +155,7 @@ export const sharing = [
     },
   },
   {
-    name: 'Team: a teammate\'s agent can read it',
+    name: 'Whole chat: a teammate\'s agent can read it',
     async run(context, place) {
       needsAddress(place)
       let last
@@ -201,13 +209,20 @@ export const sharing = [
       await openAsBen(context, place)
       await page.getByRole('button', { name: /^Ask anna to pair/i }).filter({ visible: true }).first().click()
       await page.getByRole('button', { name: 'Send request' }).click()
-      const menu = await openMenu(context, place)
+      const menu = await openPairMenu(context, place)
       await menu.getByRole('button', { name: /^Pair with ben/i }).click({ timeout: 60_000 })
-      await menu.getByRole('button', { name: 'Stop pairing' }).waitFor()
-      await context.page.keyboard.press('Escape')
       await writeAsBen(context, place, `Hello, pairing in ${place.id}`)
       await stopPairing(context, place)
       await page.getByText(/stopped pairing/).filter({ visible: true }).first().waitFor({ timeout: 60_000 })
+    },
+  },
+  {
+    name: 'Summaries only: a teammate sees it, but cannot read it',
+    async run(context, place) {
+      needsAddress(place)
+      await share(context, place, 'summaries')
+      assert.ok(await bensRow(context, place), 'Ben does not see the agent')
+      for (const [what, request] of ways(context, place)) await refused(what, request, /summaries only|summaries_only/)
     },
   },
   {
@@ -215,14 +230,14 @@ export const sharing = [
     async run(context, place) {
       needsAddress(place)
       const { page } = context
-      await share(context, place, 'team')
+      await share(context, place, 'whole')
       const menu = await openMenu(context, place)
       const saved = async act => {
         const reply = page.waitForResponse(response => response.url().endsWith('/agent-rule'))
         await act()
         assert.ok((await reply).ok(), 'The choice was not saved')
       }
-      await saved(() => menu.getByLabel('Who', { exact: true }).selectOption('chosen'))
+      await saved(() => menu.getByRole('radio', { name: 'People I pick' }).click())
       await until('Ben, who was not picked, still sees the agent', async () => !await bensRow(context, place))
       await allRefused(context, place)
       const add = menu.getByLabel('Add person')
@@ -230,7 +245,7 @@ export const sharing = [
       await saved(() => add.selectOption(ben))
       await until('Ben, who was picked, does not see the agent', () => bensRow(context, place))
       await until('Ben, who was picked, cannot read the chat', async () => JSON.stringify(await read(context, place).catch(() => '')).includes(inChat(place)))
-      await saved(() => menu.getByLabel('Who', { exact: true }).selectOption('whole_team'))
+      await saved(() => menu.getByRole('radio', { name: 'Everyone on the team' }).click())
       await page.keyboard.press('Escape')
     },
   },
@@ -247,15 +262,10 @@ export const sharing = [
     name: 'Private: Anna can still pair with a teammate in it',
     async run(context, place) {
       needsAddress(place)
-      // From the message box this time; the sharing menu has the same controls.
-      await openChat(context, place)
-      await context.page.getByTestId('chat-pair-button').filter({ visible: true }).first().click()
-      const menu = context.page.getByRole('dialog', { name: 'Pair in this chat' })
+      const menu = await openPairMenu(context, place)
       await menu.getByRole('checkbox', { name: /ben/i }).click()
-      await context.shot(`pair-in-the-message-box-${place.id}`)
-      await menu.getByRole('button', { name: /^Start pairing with ben/i }).click()
+      await menu.getByRole('button', { name: /^Start pairing with/ }).click()
       await menu.waitFor({ state: 'detached' })
-      await sharePill(context.page).filter({ hasText: /Pairing with ben/i }).waitFor()
       await joinAsBen(context, place)
       await writeAsBen(context, place, `Hello, pairing in private in ${place.id}`)
       await stopPairing(context, place)
@@ -269,7 +279,6 @@ export const sharing = [
       needsAddress(place)
       const menu = await openMenu(context, place)
       await choice(menu, 'only_me').and(context.page.locator('[data-selected="true"]')).waitFor()
-      await context.shot(`sharing-menu-${place.id}`)
       await context.page.keyboard.press('Escape')
     },
   },

@@ -35,7 +35,7 @@ import type { ChatTabPillProps } from './ChatTabPill'
 import { AgentHeaderLine, useCrewAgentsStore, useOpenAgentStore, type CrewAgentActions, type CrewAgentRow, type CrewClosedAgent } from './AgentCard'
 import { WATCH_SLACK_CHAT_PROMPT } from './SlackWatchPicker'
 import { agentMessagePrompt } from './AgentMessageFrom'
-import { agentTeamShareFromRow, pairingLabel } from './AgentInTeamMark'
+import { agentTeamShareFromRow } from './AgentInTeamMark'
 import { useMobileViewport } from '../../hooks/useMobileViewport'
 import { setUpAgentInstructions, setUpAgentPurpose, sendToTab } from '../../utils/agentPurposeDraft'
 import { AGENT_STATE_WORD, useAgentMenuState } from './agentMenuState'
@@ -351,9 +351,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
         sharedWith: share?.line,
         sharedChosen: share?.chosen,
         teamShare: sharesWithTeam ? agentTeamShareFromRow(teamRow) : undefined,
-        isPrivate: Boolean(sharesWithTeam && teamRow?.mine && !teamRow.in_team),
-        pairing: pairingLabel(teamRow?.pair),
-        pairRequests: teamState.view?.pair_requests?.filter(request => request.agent_id === teamRow?.id && request.status === 'pending').length,
+        onlyMe: Boolean(sharesWithTeam && teamRow?.mine && !teamRow.in_team),
         lastAsked: ask && placeProject ? { who: ask.sender, when: ago || '', active: ask.active, open: () => { void openCrewAskThread(placeProject, ask) } } : undefined,
         // Your own agents message it with this line, Team on or not (owner, 28 Nov: the menu must say how agents message it).
         // Only a project on this Mac: an online project has no such row (owner, 28 Nov: "this should not show online").
@@ -435,6 +433,8 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
       place: tab.metadata?.agentProfileOnlineProject?.kind === 'ssh' || chat?.machine_name ? 'ssh' : tab.metadata?.agentProfileOnlineProject ? 'server' : chat?.chat_location === 'mac' ? 'mac' : undefined,
       placeLabel: tab.metadata?.agentProfileOnlineProject?.kind === 'ssh' ? tab.metadata.agentProfileOnlineProject.machineName : chat?.machine_name,
       ownerId: mine ? undefined : tabOwnerId(tab), owner: mine ? undefined : personName(tabOwnerId(tab)),
+      // A teammate's agent with a private chat can be asked, not added to your groups (owner, 28 Nov).
+      messageOnly: !mine && teamAgentForTab(teamState, tab.metadata?.agentProfileConversationKey, false, false)?.chat_share === 'agent' || undefined,
       // Hiding only affects the sidebar, never the tab, keyboard order or agent's work.
       sidebarHidden: mine && chat?.can_write !== false && chat?.pinned === false,
       sidebarOrder: chat ? sidebarOrder.get(chat.conversation_key) : undefined,
@@ -775,9 +775,9 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
         {surface === 'work' && !nativeHeader && !watchingOther && openTab && (() => {
           const ownTeamRow = teamAgentForTab(teamState, openTab.metadata?.agentProfileConversationKey, openTab.tabId === canonicalTabId, true)
           if (!ownTeamRow) return null
-          // During active Pairing, the left menu and the header's sharing pill already show live status/controls;
+          // During active Pairing, the left menu pill + composer Pairing button already show live status/controls;
           // keep header presence pills for non-paired shared chats only (#5980).
-          const showPresence = Boolean(teamState.target && !ownTeamRow.can_pair_write && ownTeamRow.in_team)
+          const showPresence = Boolean(teamState.target && !ownTeamRow.can_pair_write && ownTeamRow.in_team && ownTeamRow.chat_share !== 'agent')
           const showOverlap = Boolean(teamState.target && ownTeamRow.overlaps?.length)
           if (!showPresence && !showOverlap) return null
           return <>
