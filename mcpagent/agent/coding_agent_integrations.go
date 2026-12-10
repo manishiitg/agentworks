@@ -79,8 +79,24 @@ const (
 // reads, search, skills, subagents, todos, web, and its own shell and file
 // edits. Agent subagents inherit this --tools list. TaskCreate/Get/Update/List
 // are the current todo tools; TodoWrite is the legacy name, ignored where
-// unknown.
-const claudeFullCLINativeTools = "WebSearch,WebFetch,Read,Grep,Glob,Skill,Agent,TaskCreate,TaskGet,TaskUpdate,TaskList,TodoWrite,Bash,Write,Edit,MultiEdit,NotebookEdit"
+// unknown. For parity with Claude Code (#6851) it also has Monitor and
+// TaskStop (watch or stop its own background work), ToolSearch (loads deferred
+// tools on demand), LSP, the MCP resource readers, EnterWorktree/ExitWorktree,
+// and Artifact (Claude's own artifacts; the CLI offers it only when the server
+// sets CLAUDE_CODE_ARTIFACT for a chat on the person's own Claude login).
+// Claude's schedules (Cron*, ScheduleWakeup), messaging and Remote Control
+// tools and SetGoal stay off: AgentWorks Schedules, messages and goals own
+// those jobs.
+const claudeFullCLINativeTools = "WebSearch,WebFetch,Read,Grep,Glob,Skill,Agent,TaskCreate,TaskGet,TaskUpdate,TaskList,TodoWrite,Bash,Write,Edit,MultiEdit,NotebookEdit,Monitor,TaskStop,ToolSearch,LSP,ListMcpResourcesTool,ReadMcpResourceTool,ReadMcpResourceDirTool,EnterWorktree,ExitWorktree,Artifact,ArtifactComments,ArtifactData"
+
+// claudeFullCLINativeToolsFor adds PowerShell where Claude Code has it: only
+// Windows; macOS and Linux never advertise it.
+func claudeFullCLINativeToolsFor(goos string) string {
+	if goos == "windows" {
+		return claudeFullCLINativeTools + ",PowerShell"
+	}
+	return claudeFullCLINativeTools
+}
 
 // fullCLIEnabled reports Full CLI: the mode asks for it AND the CLI starts
 // confined, or trusted app code explicitly admits personal Windows execution.
@@ -126,7 +142,7 @@ func (a *Agent) appendClaudeCodeIntegrationOptions(opts []llmtypes.CallOption, m
 	// caller had registered.
 	nativeTools := "WebSearch"
 	if a.nativeCodingToolsEnabled() {
-		nativeTools = claudeFullCLINativeTools
+		nativeTools = claudeFullCLINativeToolsFor(runtime.GOOS)
 	}
 	bridgeConfig, err := a.buildBridgeMCPConfig()
 	if err != nil {
@@ -157,8 +173,13 @@ func (a *Agent) appendClaudeCodeIntegrationOptions(opts []llmtypes.CallOption, m
 	// Plan mode (#3711): Claude hands its plan over with ExitPlanMode, which the SDK turns into the
 	// Approve / Reject card. Without it in the tool list Claude reported "No such tool available" and
 	// could never ask for approval. It stays off the allowed list so every call still reaches the card.
+	// EnterPlanMode (#6851) lets Claude start planning by itself, as in Claude Code. It comes only with
+	// ExitPlanMode: without the approval card Claude could never leave plan mode.
 	if sdk && nativeQuestions {
 		nativeTools += ",ExitPlanMode"
+		if a.nativeCodingToolsEnabled() {
+			nativeTools += ",EnterPlanMode"
+		}
 	}
 
 	if a.nativeCodingToolsEnabled() {

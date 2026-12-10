@@ -974,6 +974,39 @@ func (api *StreamingAPI) applyCompactEarlyToClaude(cfg *agent.LLMAgentConfig, se
 	log.Printf("[IDLE_COMPACT] session=%s owner=%s action=claude_auto_compact_window window=%d", sessionID, owner, compactEarlyClaudeWindow)
 }
 
+// claudeArtifactEnv turns on Claude Code's own Artifact tool (#6851). An artifact is published to the Claude account
+// the chat runs on, so only a chat on the person's own login gets it: a personal account they own, or the Mac app,
+// where Claude runs on their own sign-in. A company or shared account never does.
+const claudeArtifactEnv = "CLAUDE_CODE_ARTIFACT"
+
+func applyClaudeArtifacts(cfg *agent.LLMAgentConfig, sessionID, personUser string, account *storedProviderConnection) {
+	if cfg == nil || !strings.EqualFold(strings.TrimSpace(string(cfg.Provider)), "claude-code") {
+		return
+	}
+	own, reason := claudeChatOnOwnLogin(personUser, account, IsLocalMode() && !IsMultiUserMode())
+	log.Printf("[CLAUDE_ARTIFACT] event=decided session=%s person=%s enabled=%t reason=%s", sessionID, personUser, own, reason)
+	if !own {
+		return
+	}
+	if cfg.CodingAgentSecretEnvironment == nil {
+		cfg.CodingAgentSecretEnvironment = map[string]string{}
+	}
+	cfg.CodingAgentSecretEnvironment[claudeArtifactEnv] = "1"
+}
+
+func claudeChatOnOwnLogin(personUser string, account *storedProviderConnection, personalMac bool) (bool, string) {
+	switch {
+	case account != nil && account.Scope == "user" && account.OwnerUserID != "" && account.OwnerUserID == personUser:
+		return true, "own_account"
+	case account != nil && account.Scope == "user":
+		return false, "someone_elses_account"
+	case personalMac:
+		return true, "personal_mac"
+	default:
+		return false, "company_account"
+	}
+}
+
 // compactBeforeQueuedAttempts remembers when a chat last compacted between queued messages, so a failed or skipped
 // compaction is not retried before every message.
 var compactBeforeQueuedAttempts sync.Map

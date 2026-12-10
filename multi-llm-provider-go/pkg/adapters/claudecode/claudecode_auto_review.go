@@ -11,6 +11,9 @@ var claudeAutoReviewUnreviewed = map[string]bool{
 	"Read": true, "Grep": true, "Glob": true, "WebSearch": true, "Skill": true,
 	"TaskCreate": true, "TaskGet": true, "TaskUpdate": true, "TaskList": true, "TodoWrite": true,
 	"AskUserQuestion": true,
+	// #6851: load deferred tools, code intelligence, MCP resource reads, stop Claude's own background work.
+	"ToolSearch": true, "LSP": true, "TaskStop": true,
+	"ListMcpResourcesTool": true, "ReadMcpResourceTool": true, "ReadMcpResourceDirTool": true,
 }
 
 func claudeAutoReviewAllowedTools(allowed string) string {

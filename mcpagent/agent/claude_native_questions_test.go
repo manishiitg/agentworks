@@ -73,6 +73,10 @@ func TestClaudeNativeQuestionsEmittedOptions(t *testing.T) {
 					if slices.Contains(strings.Split(tools, ","), "ExitPlanMode") != (want && sdk) || slices.Contains(strings.Split(allowed, ","), "ExitPlanMode") {
 						t.Fatalf("ExitPlanMode tools=%s allowed=%s, want offered=%v", tools, allowed, want && sdk)
 					}
+					// #6851: Claude may start planning itself only where ExitPlanMode can bring it back out.
+					if slices.Contains(strings.Split(tools, ","), "EnterPlanMode") != (want && sdk && mode == codingAgentToolsFull) {
+						t.Fatalf("EnterPlanMode tools=%s, want offered=%v", tools, want && sdk && mode == codingAgentToolsFull)
+					}
 					settings, _ := metadata[claudecode.MetadataKeySettings].(string)
 					if strings.Contains(settings, `"matcher":"AskUserQuestion"`) != (want && !sdk) {
 						t.Fatalf("question hook settings enabled=%v: %s", want, settings)
