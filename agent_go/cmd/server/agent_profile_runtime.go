@@ -30,6 +30,7 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workspaceref"
 	unifiedevents "github.com/manishiitg/mcpagent/events"
 	"github.com/manishiitg/mcpagent/llm"
+	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 )
 
 type resolvedAgentProfile struct {
@@ -362,7 +363,7 @@ func resolveProfileRuntimeModel(runtime agentprofiles.RuntimePolicy, requestedPr
 		}
 	}
 	requestedProvider = strings.TrimSpace(requestedProvider)
-	requestedModelID = strings.TrimSpace(requestedModelID)
+	requestedModelID = llmtypes.CurrentModelID(requestedProvider, requestedModelID)
 	for _, option := range runtime.ProviderOptions {
 		if !strings.EqualFold(requestedProvider, strings.TrimSpace(option.Provider)) {
 			continue

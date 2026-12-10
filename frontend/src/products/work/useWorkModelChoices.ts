@@ -8,8 +8,18 @@ import { allowedModelOrFirst, filterAllowedModels } from '../../utils/allowedMod
 import { desktopLabels } from '../../utils/desktopPlatform'
 import { useMacProjectModelSourcesStore } from './useWorkChatModels'
 
-/** Programs whose models come from the selected account itself (`cursor-agent --list-models`, `agy models`). */
+/** Fallback set of programs whose models come from the selected account itself; servers also advertise `account_models` in `providerManifest[].capabilities` (#6808). */
 export const ACCOUNT_LISTED_PROVIDERS = new Set(['cursor-cli', 'agy-cli'])
+
+/** Reports whether a provider lists runnable models directly from the selected account/CLI. */
+export function isAccountListedProvider(
+  provider: string | undefined,
+  providerManifest?: ProviderManifestEntry[],
+): boolean {
+  if (!provider) return false
+  if (ACCOUNT_LISTED_PROVIDERS.has(provider)) return true
+  return Boolean(providerManifest?.some(entry => entry.id === provider && entry.capabilities?.includes('account_models')))
+}
 
 /** Read the server's plain-text or JSON error reason from an axios failure. */
 export function accountModelLoadError(cause: unknown): string {
@@ -178,28 +188,46 @@ export function useWorkModelChoices({ options, accounts, providerManifest }: Ret
   fetchModels?: boolean
 }) {
   const [accountModels, setAccountModels] = useState<DynamicModelEntry[]>([])
-  const accountListedProvider = ACCOUNT_LISTED_PROVIDERS.has(selectedOption?.provider || '') ? selectedOption?.provider : undefined
+  const accountListedProvider = isAccountListedProvider(selectedOption?.provider, providerManifest) ? selectedOption?.provider : undefined
   const readyProviders = useMemo(() => accounts === null ? [] : readyCodingProviders(providerManifest, accounts), [providerManifest, accounts])
   const modelCatalog = useMemo(() => {
-    // The selected account's own list is authoritative for Cursor and Antigravity: the static catalog must not
-    // reintroduce models the account cannot run, nor hide ones it can (PLAT-872 / PLAT-387).
+    // The selected account's own list is authoritative for account-listed providers: the static catalog must not
+    // reintroduce models the account cannot run, nor hide ones it can (PLAT-872 / PLAT-387 / #6808).
     const liveProvider = accountModels.length ? accountListedProvider : undefined
+    const staticById = new Map(
+      (liveProvider ? readyProviders.filter(provider => provider.id === liveProvider).flatMap(provider => provider.models || []) : [])
+        .map(model => [model.model_id.toLowerCase(), model]),
+    )
+    const defaultReasoningSupported = Boolean(
+      liveProvider && liveProvider !== 'agy-cli' && liveProvider !== 'cursor-cli' && selectedOption?.reasoning_efforts?.length,
+    )
     const models = readyProviders.flatMap(provider => provider.id === 'cursor-cli' || provider.id === liveProvider ? [] : provider.models || [])
     for (const model of liveProvider ? accountModels : []) {
-      models.push(toModelMetadata({
-        provider: liveProvider!, model_id: model.model_id, model_name: model.model_name,
-        context_window: model.context_window || 0, input_cost_per_1m: model.cost_input || 0, output_cost_per_1m: model.cost_output || 0,
-      }))
+      const staticMeta = staticById.get(model.model_id.toLowerCase())
+      models.push({
+        ...toModelMetadata({
+          provider: liveProvider!,
+          model_id: model.model_id,
+          model_name: model.model_name || staticMeta?.model_name || model.model_id,
+          context_window: model.context_window || staticMeta?.context_window || 0,
+          input_cost_per_1m: model.cost_input || staticMeta?.input_cost_per_1m || 0,
+          output_cost_per_1m: model.cost_output || staticMeta?.output_cost_per_1m || 0,
+        }),
+        cached_input_cost_per_1m: staticMeta?.cached_input_cost_per_1m || 0,
+        supports_tool_calls: Boolean(model.supports_tools || staticMeta?.supports_tool_calls),
+        supports_reasoning_effort: staticMeta ? staticMeta.supports_reasoning_effort : defaultReasoningSupported,
+        reasoning_effort_levels: staticMeta?.reasoning_effort_levels ?? [],
+      })
     }
     return models
-  }, [readyProviders, accountModels, accountListedProvider])
+  }, [readyProviders, accountModels, accountListedProvider, selectedOption?.reasoning_efforts])
   const engineGroups = useMemo(
-    // Use the platform catalog; Cursor's and Antigravity's come from this account.
+    // Use the platform catalog; account-listed providers come from this account.
     // Do not reinsert a profile default that the account did not offer.
     () => buildAgentProfileEngineGroups(options
       .filter(option => readyProviders.some(provider => provider.id === option.provider))
-      .map(option => ({ ...option, models: undefined, model_id: ACCOUNT_LISTED_PROVIDERS.has(option.provider || '') ? '' : option.model_id })), modelCatalog),
-    [readyProviders, modelCatalog, options],
+      .map(option => ({ ...option, models: undefined, model_id: isAccountListedProvider(option.provider, providerManifest) ? '' : option.model_id })), modelCatalog),
+    [readyProviders, modelCatalog, options, providerManifest],
   )
   // Only providers this person may run here: one with a usable account (the server's, if it is available to them,
   // or one of their own or shared with them). Offering Codex to someone it is closed to saved a model every turn then
@@ -320,7 +348,7 @@ export function useWorkModelChoices({ options, accounts, providerManifest }: Ret
   // Cursor, Antigravity and key accounts list their models per account; switching to them starts on their default model.
   const modelsForOption = (option: AgentProfileProviderOption) => {
     if (option.id === selectedOption?.id) return selectableModels
-    if (ACCOUNT_LISTED_PROVIDERS.has(option.provider || '') || option.provider === 'pi-cli') return []
+    if (isAccountListedProvider(option.provider, providerManifest) || option.provider === 'pi-cli') return []
     const group = engineGroups.find(candidate => candidate.option.id === option.id)
     return filterAllowedModels((group?.models || []).map(({ id, label }) => toModelMetadata({
       model_id: id, model_name: label, provider: option.provider || '', context_window: 0, input_cost_per_1m: 0, output_cost_per_1m: 0,

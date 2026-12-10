@@ -63,6 +63,7 @@ vi.mock('../../stores/useChatStore', () => {
 
 vi.mock('../../products/work/useWorkModelChoices', () => ({
   ACCOUNT_LISTED_PROVIDERS: new Set(['cursor-cli', 'agy-cli']),
+  isAccountListedProvider: (provider: string | undefined) => Boolean(provider && new Set(['cursor-cli', 'agy-cli']).has(provider)),
   useWorkModelSources: () => mockSources,
 }))
 

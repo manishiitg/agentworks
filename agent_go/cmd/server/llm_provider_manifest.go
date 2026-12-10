@@ -400,6 +400,9 @@ func (api *StreamingAPI) handleGetProviderManifest(w http.ResponseWriter, r *htt
 		if caps == nil {
 			caps = []string{}
 		}
+		if hasAccountModelLister(provider) && !stringSliceContains(caps, "account_models") {
+			caps = append(append([]string(nil), caps...), "account_models")
+		}
 
 		entry := providerManifestEntry{
 			ID:                    provider,
@@ -495,18 +498,41 @@ func (api *StreamingAPI) handleGetProviderModels(w http.ResponseWriter, r *http.
 		return
 	}
 
-	// Fixed tier / API — return from metadata registry plus coding-agent model metadata.
+	// Fixed tier / API — merge any cached live CLI models (from the shared
+	// server account) with the code catalog so admin pickers (Allowed models)
+	// see newly released CLI models without a deploy, while retired IDs stay hidden.
 	allMetadata := allProviderModelMetadata()
 	models := make([]dynamicModelEntry, 0)
+	seen := map[string]bool{}
+	source := "metadata_registry"
+	if hasAccountModelLister(provider) {
+		if live := cachedAccountModelsForProvider(provider); len(live) > 0 {
+			for _, m := range live {
+				key := strings.ToLower(strings.TrimSpace(m.ModelID))
+				if key == "" || seen[key] || llmtypes.IsRetiredModelID(provider, m.ModelID) {
+					continue
+				}
+				seen[key] = true
+				models = append(models, m)
+			}
+			source = "cli_account_cached+metadata_registry"
+		}
+	}
 	defaultModel := llm.GetDefaultModel(llm.Provider(provider))
 	for _, m := range allMetadata {
 		if m == nil || m.Provider != provider {
 			continue
 		}
+		id := strings.TrimSpace(m.ModelID)
+		key := strings.ToLower(id)
+		if key == "" || seen[key] || llmtypes.IsRetiredModelID(provider, id) {
+			continue
+		}
+		seen[key] = true
 		models = append(models, dynamicModelEntry{
-			ModelID:       m.ModelID,
+			ModelID:       id,
 			ModelName:     m.ModelName,
-			IsDefault:     m.ModelID == defaultModel,
+			IsDefault:     id == defaultModel,
 			ContextWindow: m.ContextWindow,
 			CostInput:     m.InputCostPer1MTokens,
 			CostOutput:    m.OutputCostPer1MTokens,
@@ -525,7 +551,7 @@ func (api *StreamingAPI) handleGetProviderModels(w http.ResponseWriter, r *http.
 		Provider:           provider,
 		ModelSelectionMode: mode,
 		Models:             models,
-		Source:             "metadata_registry",
+		Source:             source,
 	}
 	resp = limitProviderModelsToAccount(r, provider, r.URL.Query().Get("full") == "true", resp)
 

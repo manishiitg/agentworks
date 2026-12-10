@@ -1,9 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { llmConfigService, type DynamicModelEntry } from '../../services/llm-config-api'
+import { useLLMStore } from '../../stores/useLLMStore'
+import { isAccountListedProvider } from '../../products/work/useWorkModelChoices'
 import { filterAllowedModels, hasModelLimit } from '../../utils/allowedModels'
 
-/** Programs that list the models of the signed-in account itself (its plan decides); the rest use the app's catalog. */
-const ACCOUNT_LISTED = new Set(['cursor-cli', 'agy-cli'])
 const PSEUDO_MODELS = new Set(['high', 'medium', 'low', 'default', 'auto'])
 
 /** One model per row: "Gemini 4 Neon (High)" and "Gemini 4 Neon (Low)" are one model with two levels. */
@@ -20,10 +20,11 @@ export function AccountModelsLine({ provider, accountId, allowed, action }: {
   allowed?: string[] | null
   action?: ReactNode
 }) {
+  const providerManifest = useLLMStore(state => state.providerManifest)
   const [models, setModels] = useState<DynamicModelEntry[] | null>(null)
   const [failed, setFailed] = useState(false)
   const [open, setOpen] = useState(false)
-  const live = ACCOUNT_LISTED.has(provider)
+  const live = isAccountListedProvider(provider, providerManifest)
   useEffect(() => {
     let cancelled = false
     setModels(null); setFailed(false)

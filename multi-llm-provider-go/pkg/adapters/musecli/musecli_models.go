@@ -25,20 +25,10 @@ func museConcreteModel(modelID string) string {
 	return modelID
 }
 
-// retiredMuseModels maps a model AgentWorks no longer offers to the one that
-// replaced it, so saved chats, workflows and allowed lists keep working.
-var retiredMuseModels = map[string]string{
-	"muse-ember-1.0": "muse-ember-1.1", // owner, 2026-12-10: offer only Ember 1.1
-}
-
-// CurrentMuseModelID returns the replacement for a retired Muse model id, or
-// the trimmed id unchanged.
+// CurrentMuseModelID returns the replacement for a retired Muse model id from
+// the shared retired-model table, or the trimmed id unchanged.
 func CurrentMuseModelID(modelID string) string {
-	modelID = strings.TrimSpace(modelID)
-	if next, ok := retiredMuseModels[strings.ToLower(modelID)]; ok {
-		return next
-	}
-	return modelID
+	return llmtypes.CurrentModelID("muse-cli", modelID)
 }
 
 // resolvedModel returns the concrete model id for this turn (call option

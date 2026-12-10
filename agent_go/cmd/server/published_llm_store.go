@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentprofiles"
-	llm "github.com/manishiitg/multi-llm-provider-go"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/codexcli"
 )
@@ -257,12 +256,59 @@ func autoPublishedCodingAgentLLMsForProvider(provider string) []StoredPublishedL
 	return entries
 }
 
+// museStaticFallbackExcluded lists Muse catalog rows skipped during static
+// fallback auto-publishing (when no live CLI model list has been cached yet);
+// subscriber/full-tier models stay available for manual Library publishing,
+// while any newly added or live-listed Muse model auto-publishes automatically.
+var museStaticFallbackExcluded = map[string]bool{
+	"muse-wonder-full-1.0": true,
+	"muse-spark-1.3":       true,
+}
+
 func autoPublishedCodingAgentModelMetadata(provider string) []*llmtypes.ModelMetadata {
 	provider = strings.ToLower(strings.TrimSpace(provider))
-	models := providerModelMetadata(provider)
-	if provider == "codex-cli" {
-		models = append(models, autoPublishedCodexCLIModels()...)
+	catalog := providerModelMetadata(provider)
+	catalogByID := map[string]*llmtypes.ModelMetadata{}
+	for _, m := range catalog {
+		if m != nil && strings.TrimSpace(m.ModelID) != "" {
+			catalogByID[strings.ToLower(strings.TrimSpace(m.ModelID))] = m
+		}
 	}
+
+	var models []*llmtypes.ModelMetadata
+	fromLive := false
+	if cached := cachedAccountModelsForProvider(provider); len(cached) > 0 {
+		fromLive = true
+		for _, entry := range cached {
+			id := strings.TrimSpace(entry.ModelID)
+			if id == "" {
+				continue
+			}
+			if meta := catalogByID[strings.ToLower(id)]; meta != nil {
+				models = append(models, meta)
+				continue
+			}
+			name := strings.TrimSpace(entry.ModelName)
+			if name == "" {
+				name = id
+			}
+			models = append(models, &llmtypes.ModelMetadata{
+				Provider:              provider,
+				ModelID:               id,
+				ModelName:             name,
+				ContextWindow:         entry.ContextWindow,
+				InputCostPer1MTokens:  entry.CostInput,
+				OutputCostPer1MTokens: entry.CostOutput,
+				SupportsToolCalls:     entry.SupportsTools,
+			})
+		}
+	} else {
+		models = catalog
+		if provider == "codex-cli" {
+			models = append(models, autoPublishedCodexCLIModels()...)
+		}
+	}
+
 	filtered := make([]*llmtypes.ModelMetadata, 0, len(models))
 	seen := map[string]bool{}
 	for _, model := range models {
@@ -270,15 +316,13 @@ func autoPublishedCodingAgentModelMetadata(provider string) []*llmtypes.ModelMet
 			continue
 		}
 		modelID := strings.TrimSpace(model.ModelID)
-		if modelID == "" || seen[modelID] || isCodingAgentAliasModel(provider, modelID) {
+		if modelID == "" || seen[strings.ToLower(modelID)] || isCodingAgentAliasModel(provider, modelID) || llmtypes.IsRetiredModelID(provider, modelID) {
 			continue
 		}
-		if provider == "muse-cli" && modelID != llm.DefaultMuseCLIModel && modelID != "muse-wonder-1.0" && modelID != "muse-ember-1.1" && modelID != "muse-spark-1.3-contributor" {
-			// Auto-publish only the current Muse picks; the rest of the
-			// catalog stays available for manual Library publishing.
+		if !fromLive && provider == "muse-cli" && museStaticFallbackExcluded[strings.ToLower(modelID)] {
 			continue
 		}
-		seen[modelID] = true
+		seen[strings.ToLower(modelID)] = true
 		filtered = append(filtered, model)
 	}
 	sort.SliceStable(filtered, func(i, j int) bool {
