@@ -197,11 +197,11 @@ func (a *Agent) appendClaudeCodeIntegrationOptions(opts []llmtypes.CallOption, m
 		// approvals skipped Claude refused an Artifact delete outright (#6873).
 		// A turn nobody attends keeps skipping them: no card could be answered.
 		opts = append(opts, llm.WithClaudeCodeTools(nativeTools))
-		attended := sdk && nativeQuestions
+		attended := sdk && nativeQuestions && a.userAnswersNativeQuestions
 		if !attended {
 			opts = append(opts, llmproviders.WithDangerouslySkipPermissions())
 		}
-		a.logger.Info("[CLAUDE_PERMISSIONS] event=mode", loggerv2.String("session", a.sessionID), loggerv2.String("mode", map[bool]string{true: "default_preapproved", false: "skip_approvals"}[attended]), loggerv2.Any("sdk", sdk), loggerv2.Any("attended", nativeQuestions))
+		a.logger.Info("[CLAUDE_PERMISSIONS] event=mode", loggerv2.String("session", a.sessionID), loggerv2.String("mode", map[bool]string{true: "default_preapproved", false: "skip_approvals"}[attended]), loggerv2.Any("sdk", sdk), loggerv2.Any("attended", attended))
 	} else {
 		// Force Claude to use our custom tools by disabling its own internal ones.
 		opts = append(opts, llm.WithClaudeCodeTools(nativeTools))
