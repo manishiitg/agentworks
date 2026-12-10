@@ -13,6 +13,7 @@ import (
 	"log"
 	"net/http"
 	"os/exec"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -102,6 +103,19 @@ func NewHelperClient(binPath, modelDir string, extraArgs ...string) *HelperClien
 // compatible helper binary is present.
 func (*HelperClient) Available() bool { return true }
 
+func helperDiskModelState(modelDir string) (installed bool, sizeMB int) {
+	if CohereCoreMLModelInstalled(modelDir) {
+		return true, CohereCoreMLModelSizeMB
+	}
+	if ModelInstalled(modelDir) {
+		return true, ModelSizeMB
+	}
+	if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
+		return false, CohereCoreMLModelSizeMB
+	}
+	return false, ModelSizeMB
+}
+
 // Status returns a non-blocking snapshot of the voice engine state. When the
 // helper has not been spawned yet, it answers locally from disk without
 // starting a subprocess.
@@ -112,7 +126,7 @@ func (c *HelperClient) Status() Status {
 	lastErr := c.lastErr
 	c.mu.Unlock()
 
-	installed := ModelInstalled(c.modelDir)
+	installed, sizeMB := helperDiskModelState(c.modelDir)
 	fallback := Status{
 		Available:     true,
 		Installed:     installed,
@@ -121,7 +135,7 @@ func (c *HelperClient) Status() Status {
 		Ready:         false,
 		ActiveStreams: int(c.active.Load()),
 		ModelDir:      c.modelDir,
-		SizeMB:        ModelSizeMB,
+		SizeMB:        sizeMB,
 	}
 	if lastErr != nil {
 		fallback.Error = lastErr.Error()

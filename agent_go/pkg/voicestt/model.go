@@ -79,6 +79,32 @@ func VADModelInstalled(dir string) bool {
 // ModelLanguages is the human label for what the pinned model understands.
 const ModelLanguages = "English"
 
+// CohereCoreMLModelSubdir and CohereCoreMLModelSizeMB describe the Apple Silicon
+// Core ML Cohere Transcribe 2.0 Nano bundle managed by desktop/voice-helper-swift.
+const (
+	CohereCoreMLModelSubdir = "cohere-transcribe-2.0-nano-coreml/q8"
+	CohereCoreMLModelSizeMB = 505
+)
+
+var cohereCoreMLMarkerFiles = []string{
+	"vocab.json",
+	"cohere_encoder_v3.mlmodelc/weights/weight.bin",
+	"cohere_decoder_cache_external_v4.mlmodelc/weights/weight.bin",
+}
+
+// CohereCoreMLModelInstalled reports whether the Core ML Cohere Transcribe 2.0 Nano
+// model files are present and non-empty under dir.
+func CohereCoreMLModelInstalled(dir string) bool {
+	base := filepath.Join(dir, CohereCoreMLModelSubdir)
+	for _, rel := range cohereCoreMLMarkerFiles {
+		info, err := os.Stat(filepath.Join(base, rel))
+		if err != nil || info.Size() == 0 {
+			return false
+		}
+	}
+	return true
+}
+
 // ModelInstalled reports whether every model file is present and non-empty in
 // dir — the "installed on disk" half of readiness, independent of whether a
 // recognizer has been loaded into memory.
