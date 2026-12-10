@@ -145,7 +145,7 @@ export function DirectRemoteControlCard({
     const directActive =
       remote?.status === 'starting' ||
       remote?.status === 'installing' ||
-      (remote?.status === 'on' && (remote?.scope === 'all' || !Array.isArray(remote?.allowed_projects) || remote.allowed_projects.includes(projectId)))
+      (remote?.status === 'on' && (remote?.scope !== 'selected' || !Array.isArray(remote?.allowed_projects) || remote.allowed_projects.includes(projectId)))
     // A project's own server binding takes priority over the machine-wide direct tunnel
     // so server-connected projects never default to another project's direct link (#6424).
     if (isServerOn) {
@@ -353,7 +353,7 @@ export function DirectRemoteControlCard({
   const isDirectOn = directStatus === 'on'
   const isDirectStarting = directStatus === 'starting' || directStatus === 'installing'
   const isDirectRefused = directStatus === 'refused'
-  const isFullMacScope = remote?.scope === 'all'
+  const isFullMacScope = remote?.scope !== 'selected'
   const allowedProjects = remote?.allowed_projects ?? []
   const isProjectAllowed = isDirectOn && (isFullMacScope || !hasAllowedProjectsField || allowedProjects.includes(projectId))
   const otherAllowedCount = hasAllowedProjectsField && !isFullMacScope ? allowedProjects.filter(id => id !== projectId).length : 0

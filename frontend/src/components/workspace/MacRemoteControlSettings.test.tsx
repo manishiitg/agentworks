@@ -53,21 +53,21 @@ describe('Full Mac app Remote Control (#6929)', () => {
     document.body.innerHTML = ''
   })
 
-  it('switches between Selected projects only and Full Mac app in Settings and shows root "/" QR', async () => {
+  it('defaults to Full Mac app (all projects) and switches to Selected projects only in Settings', async () => {
     vi.spyOn(directRemoteApi, 'getStatus').mockResolvedValue({
       ...baseStatus,
       status: 'on',
       url: 'https://amber-cedar.trycloudflare.com',
       host: 'amber-cedar.trycloudflare.com',
-      scope: 'selected',
-      allowed_projects: ['proj-1'],
+      scope: undefined,
+      allowed_projects: [],
     })
     const setProjectsSpy = vi.spyOn(directRemoteApi, 'setProjects').mockResolvedValue({
       ...baseStatus,
       status: 'on',
       url: 'https://amber-cedar.trycloudflare.com',
       host: 'amber-cedar.trycloudflare.com',
-      scope: 'all',
+      scope: 'selected',
       allowed_projects: ['proj-1'],
     })
 
@@ -78,30 +78,30 @@ describe('Full Mac app Remote Control (#6929)', () => {
       await act(async () => root.render(<MacRemoteControlSettings />))
 
       expect(host.textContent).toContain('Online · MacBook Pro')
-      expect(host.textContent).toContain('Projects reachable on phone')
+      expect(host.textContent).not.toContain('Projects reachable on phone')
       const qr = host.querySelector('[data-testid="mock-full-mac-qr"]')
       expect(qr?.getAttribute('data-return-to')).toBe('/')
       expect(qr?.getAttribute('data-direct')).toBe('true')
 
-      const fullRadio = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="radio"]'))
-        .find(el => el.textContent?.includes('All 2 projects'))!
-      expect(fullRadio).toBeDefined()
-      await act(async () => { fullRadio.click() })
+      const selectedRadio = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="radio"]'))
+        .find(el => el.textContent?.includes('Selected projects only'))!
+      expect(selectedRadio).toBeDefined()
+      await act(async () => { selectedRadio.click() })
 
-      expect(setProjectsSpy).toHaveBeenCalledWith({ scope: 'all' })
-      expect(host.textContent).not.toContain('Projects reachable on phone')
+      expect(setProjectsSpy).toHaveBeenCalledWith({ scope: 'selected' })
+      expect(host.textContent).toContain('Projects reachable on phone')
     } finally {
       await act(async () => root.unmount())
     }
   })
 
-  it('shows the bottom-left Remote Control button, opens the quick QR popover, and links to Settings', async () => {
+  it('renders a compact inline QR icon button with status dot, opens the quick QR popover, and links to Settings', async () => {
     vi.spyOn(directRemoteApi, 'getStatus').mockResolvedValue({
       ...baseStatus,
       status: 'on',
       url: 'https://amber-cedar.trycloudflare.com',
       host: 'amber-cedar.trycloudflare.com',
-      scope: 'all',
+      scope: undefined,
       devices: [
         { id: 'd1', name: 'iPhone · Safari', method: 'instant', signed_in_at: new Date().toISOString(), seen_at: new Date().toISOString() },
       ],
@@ -115,8 +115,9 @@ describe('Full Mac app Remote Control (#6929)', () => {
 
       const btn = host.querySelector<HTMLButtonElement>('[data-testid="sidebar-remote-control-button"]')
       expect(btn).not.toBeNull()
-      expect(btn?.textContent).toContain('Remote Control')
-      expect(btn?.textContent).toContain('On · Full')
+      expect(btn?.getAttribute('aria-label')).toContain('Remote Control · On')
+      expect(btn?.getAttribute('aria-label')).toContain('Full')
+      expect(btn?.querySelector('[data-remote-status="on"]')).not.toBeNull()
 
       await act(async () => { btn!.click() })
       const popover = host.querySelector('[data-testid="sidebar-remote-control-popover"]')

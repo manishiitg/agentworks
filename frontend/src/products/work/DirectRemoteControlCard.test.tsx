@@ -367,6 +367,7 @@ describe('DirectRemoteControlCard (unified simplified Remote Control)', () => {
       status: 'on',
       url: 'https://amber-cedar-4821.trycloudflare.com',
       host: 'amber-cedar-4821.trycloudflare.com',
+      scope: 'selected',
       allowed_projects: ['proj-2'],
     })
     const setProjectsSpy = vi.spyOn(directRemoteApi, 'setProjects').mockImplementation(async input => {
@@ -376,6 +377,7 @@ describe('DirectRemoteControlCard (unified simplified Remote Control)', () => {
           status: 'on',
           url: 'https://amber-cedar-4821.trycloudflare.com',
           host: 'amber-cedar-4821.trycloudflare.com',
+          scope: 'selected',
           allowed_projects: ['proj-1', 'proj-2'],
         }
       }
@@ -384,6 +386,7 @@ describe('DirectRemoteControlCard (unified simplified Remote Control)', () => {
         status: 'on',
         url: 'https://amber-cedar-4821.trycloudflare.com',
         host: 'amber-cedar-4821.trycloudflare.com',
+        scope: 'selected',
         allowed_projects: ['proj-2'],
       }
     })

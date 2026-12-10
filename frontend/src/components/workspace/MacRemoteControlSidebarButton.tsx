@@ -10,10 +10,9 @@ import { Button } from '../ui/Button'
 import { desktopLabels } from '../../utils/desktopPlatform'
 
 /**
- * Compact Remote Control entry anchored at the bottom of the desktop left menu
- * (above the account button) in the local Mac app (#6929). Auto-hides on server
- * deployments, phone screens, or remote tunnel sessions where /api/direct-remote/status
- * is forbidden.
+ * Compact inline QR icon button placed on the same footer row as the account
+ * trigger in the local Mac app (#6929, #6938). Auto-hides on server deployments,
+ * phone screens, or remote tunnel sessions where /api/direct-remote/status is forbidden.
  */
 export function MacRemoteControlSidebarButton() {
   const local = isLocalDeployment()
@@ -69,18 +68,19 @@ export function MacRemoteControlSidebarButton() {
   const isOn = remote.status === 'on'
   const isStarting = remote.status === 'starting' || remote.status === 'installing' || busy
   const isRefused = remote.status === 'refused'
-  const isAll = remote.scope === 'all'
+  // Default scope is all projects ("all") unless the user explicitly narrowed to "selected" (#6938).
+  const isAll = remote.scope !== 'selected'
   const allowedCount = remote.allowed_projects?.length ?? 0
   const devicesCount = remote.devices?.length ?? 0
 
   const appScopeLabel = labels.platform === 'darwin' ? 'Full Mac app' : 'Full desktop app'
-  const subtitle = isRefused
-    ? 'Disabled by policy'
+  const statusLabel = isRefused
+    ? 'Remote Control · Disabled by policy'
     : isOn
-      ? (isAll ? `On · ${appScopeLabel}` : `On · ${allowedCount} ${allowedCount === 1 ? 'project' : 'projects'}`)
+      ? (isAll ? `Remote Control · On (${appScopeLabel})` : `Remote Control · On (${allowedCount} ${allowedCount === 1 ? 'project' : 'projects'})`)
       : isStarting
-        ? 'Connecting…'
-        : 'Off · Pair phone'
+        ? 'Remote Control · Connecting…'
+        : 'Remote Control · Off (click for phone QR)'
 
   const toggleRemote = async (nextOn: boolean) => {
     setBusy(true)
@@ -90,7 +90,7 @@ export function MacRemoteControlSidebarButton() {
         ? await directRemoteApi.start({
             method: remote.method || 'instant',
             auto_install: true,
-            scope: remote.scope === 'selected' && allowedCount > 0 ? 'selected' : 'all',
+            scope: remote.scope === 'selected' ? 'selected' : 'all',
           })
         : await directRemoteApi.stop()
       setRemote(res)
@@ -106,32 +106,33 @@ export function MacRemoteControlSidebarButton() {
   }
 
   return (
-    <div ref={rootRef} className="relative mb-1.5">
+    <div ref={rootRef} className="shrink-0">
       <button
         type="button"
         data-testid="sidebar-remote-control-button"
+        aria-label={statusLabel}
+        title={statusLabel}
         aria-expanded={open}
         onClick={() => {
           setOpen(v => !v)
           if (!open) void refreshStatus()
         }}
-        className={`flex w-full items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+        className={`relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
           open
-            ? 'border-primary bg-muted/60 text-foreground'
-            : 'border-border bg-card/70 text-foreground hover:bg-muted/60'
+            ? 'bg-muted text-foreground'
+            : 'text-muted-foreground hover:bg-muted hover:text-foreground'
         }`}
       >
-        <span
-          aria-hidden="true"
-          className={`h-2 w-2 shrink-0 rounded-full ${
-            isOn ? 'bg-emerald-500 ring-2 ring-emerald-500/20' : isStarting ? 'bg-amber-500 animate-pulse' : 'bg-muted-foreground/60'
-          }`}
-        />
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-xs font-semibold leading-tight">Remote Control</span>
-          <span className="block truncate text-[10.5px] text-muted-foreground">{subtitle}</span>
-        </span>
-        <QrCode className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
+        <QrCode className="h-4 w-4" aria-hidden="true" />
+        {(isOn || isStarting) && (
+          <span
+            aria-hidden="true"
+            data-remote-status={isOn ? 'on' : 'starting'}
+            className={`absolute right-1.5 top-1.5 h-2 w-2 rounded-full ring-2 ring-background ${
+              isOn ? 'bg-emerald-500' : 'bg-amber-500 animate-pulse'
+            }`}
+          />
+        )}
       </button>
 
       {open && (

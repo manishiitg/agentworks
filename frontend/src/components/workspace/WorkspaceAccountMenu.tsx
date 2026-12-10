@@ -185,7 +185,7 @@ export function WorkspaceAccountMenu() {
     </button>
   )
 
-  return <ProductSettingsMenu accountTrigger={trigger} beforeTrigger={isLocalDeployment() ? <MacRemoteControlSidebarButton /> : undefined} attention={attention} attentionTone={attentionTone}>
+  return <ProductSettingsMenu accountTrigger={trigger} trailingTrigger={isLocalDeployment() ? <MacRemoteControlSidebarButton /> : undefined} attention={attention} attentionTone={attentionTone}>
     <AccountControl menuOnly accountLabel={label} hideVersion>
       {updateMenuRow}
       {signInNeeded > 0 && <button type="button" role="menuitem" data-product-navigation-action onClick={openSubscriptionLimits} className="rounded-lg border border-destructive/30 bg-destructive/5 font-medium text-destructive hover:bg-destructive/10"><AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" /><span className="min-w-0 flex-1 truncate">{signInLabel}</span></button>}

@@ -172,7 +172,7 @@ func newDirectRemoteManager() *directRemoteManager {
 		devices:         map[string]*directRemoteDevice{},
 		deviceLastSaved: map[string]time.Time{},
 		allowedProjects: map[string]struct{}{},
-		scope:           directRemoteScopeSelected,
+		scope:           directRemoteScopeAll,
 		pendingCodeIDs:  map[string]string{},
 	}
 }
@@ -182,10 +182,10 @@ func validDirectRemoteScope(scope string) bool {
 }
 
 func (m *directRemoteManager) effectiveScopeLocked() string {
-	if m.scope == directRemoteScopeAll {
-		return directRemoteScopeAll
+	if m.scope == directRemoteScopeSelected {
+		return directRemoteScopeSelected
 	}
-	return directRemoteScopeSelected
+	return directRemoteScopeAll
 }
 
 func (m *directRemoteManager) setHandler(h http.Handler) {
