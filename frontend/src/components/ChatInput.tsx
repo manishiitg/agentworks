@@ -161,6 +161,7 @@ import { proxyCrewFileClient, sharedCrewFileClient } from '../products/work/shar
 import { changeChatContext, chatSendMessageEvent } from '../products/work/ChatContextItems'
 import { ChatModeMenu, composerKeyHint, SendWithLimitMenu } from './chat/ChatModeMenu'
 import { SlackWatchComposerChip } from './chat/SlackWatchPicker'
+import { ChatWatcherNudgeBar } from './chat/ChatWatcherNudgeBar'
 import { PlanModeBanner, PlanReadyBar } from './chat/PlanModeControls'
 import { NewCompanySkillBanner } from './chat/NewCompanySkillBanner'
 import { TodoBar } from './chat/TodoBar'
@@ -3370,19 +3371,30 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
             />
           )}
           {agentProfileId === 'work' && agentProfileProjectId && tabSessionId && activeTabId && !isViewOnly && activeTab?.metadata?.agentProfileTabCanWrite !== false && !activeTab?.metadata?.isScheduledRun && !activeTab?.metadata?.isBotRun && (
-            <SlackWatchComposerChip
-              projectId={agentProfileProjectId}
-              sessionId={tabSessionId}
-              draft={inputText}
-              onStarted={(clearedUrl, label) => {
-                if (inputText.trim() === clearedUrl.trim()) {
-                  latestInputTextRef.current = ''
-                  setLocalInputText('')
-                  setTabConfig(activeTabId, { inputText: '' })
-                }
-                addToast(`Watching ${label} in this chat.`, 'info')
-              }}
-            />
+            <>
+              <SlackWatchComposerChip
+                projectId={agentProfileProjectId}
+                sessionId={tabSessionId}
+                draft={inputText}
+                onStarted={(clearedUrl, label) => {
+                  if (inputText.trim() === clearedUrl.trim()) {
+                    latestInputTextRef.current = ''
+                    setLocalInputText('')
+                    setTabConfig(activeTabId, { inputText: '' })
+                  }
+                  addToast(`Watching ${label} in this chat.`, 'info')
+                }}
+              />
+              <ChatWatcherNudgeBar
+                projectId={agentProfileProjectId}
+                workspacePath={agentProfileWorkspace || ''}
+                sessionId={tabSessionId}
+                draft={inputText}
+                streaming={isTurnInFlight}
+                onSendPrompt={msg => routeSubmit(msg, 'queue')}
+                onToast={msg => addToast(msg, 'info')}
+              />
+            </>
           )}
           {activeTabId && <BtwPanel tabId={activeTabId} onAddToChat={text => routeSubmit(text, 'queue')} />}
           {activeTabId && <LimitsPanel tabId={activeTabId} busy={isTurnInFlight} />}

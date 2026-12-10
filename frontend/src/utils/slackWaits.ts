@@ -1,4 +1,5 @@
 import type { ConditionTrigger, ReplyWaitConfig, ReplyWaitMode, ReplyWaitSource } from '../api/conditionTriggers'
+import type { CrewPanel } from '../generated/crew-panel'
 import type { PollingEvent } from '../services/api-types'
 import { normalizeTranscriptChunkEvents } from './transcriptChunkUpdates'
 
@@ -182,7 +183,29 @@ function slackReadToolBase(name: string): string {
   return idx >= 0 ? name.slice(idx + 2) : name
 }
 
-function parseSlackReadFromToolEvent(event: PollingEvent): ReplySlackReadOffer | null {
+const SLACK_READ_TOOL_NAMES = new Set([
+  'slack_read_channel',
+  'slack_read_thread',
+  'slack_read_messages',
+  'slack_get_channel_history',
+  'slack_get_thread_replies',
+])
+
+const SLACK_THREAD_READ_TOOL_NAMES = new Set([
+  'slack_read_thread',
+  'slack_get_thread_replies',
+])
+
+const EMAIL_SEND_TOOL_NAMES = new Set([
+  'send_email',
+  'gmail_send',
+  'gmail_send_message',
+  'gmail_reply',
+  'reply_email',
+  'send_gmail',
+])
+
+function extractToolStartCall(event: PollingEvent): { base: string; argsObj: Record<string, unknown> } | null {
   if (event.type !== 'tool_call_start') return null
   const inner = (event.data?.data ?? event.data) as Record<string, unknown> | undefined
   if (!inner) return null
@@ -206,24 +229,36 @@ function parseSlackReadFromToolEvent(event: PollingEvent): ReplySlackReadOffer |
       argsObj = argsObj.arguments as Record<string, unknown>
     }
   }
-  const base = slackReadToolBase(toolName)
-  if (base !== 'slack_read_channel' && base !== 'slack_read_thread') return null
   if (!argsObj) return null
-  const channelId = typeof argsObj.channel_id === 'string' ? argsObj.channel_id.trim() : ''
+  return { base: slackReadToolBase(toolName), argsObj }
+}
+
+function parseSlackReadFromToolEvent(event: PollingEvent): ReplySlackReadOffer | null {
+  const call = extractToolStartCall(event)
+  if (!call || !SLACK_READ_TOOL_NAMES.has(call.base)) return null
+  const { base, argsObj } = call
+  const channelId = typeof argsObj.channel_id === 'string'
+    ? argsObj.channel_id.trim()
+    : typeof argsObj.channel === 'string'
+      ? argsObj.channel.trim()
+      : ''
   if (!SLACK_CHANNEL_RE.test(channelId)) return null
   const rawTs = typeof argsObj.message_ts === 'string'
     ? argsObj.message_ts.trim()
     : typeof argsObj.thread_ts === 'string'
       ? argsObj.thread_ts.trim()
       : ''
-  const threadTs = base === 'slack_read_thread' && SLACK_TS_RE.test(rawTs) ? rawTs : undefined
-  const label = channelId.startsWith('D')
-    ? 'Slack DM'
-    : channelId.startsWith('G')
-      ? 'Slack group DM'
-      : threadTs
-        ? 'Slack thread'
-        : 'Slack channel'
+  const threadTs = SLACK_THREAD_READ_TOOL_NAMES.has(base) && SLACK_TS_RE.test(rawTs) ? rawTs : undefined
+  const rawChannelName = typeof argsObj.channel_name === 'string' ? argsObj.channel_name.trim().replace(/^#/, '') : ''
+  const label = rawChannelName
+    ? `#${rawChannelName}`
+    : channelId.startsWith('D')
+      ? 'Slack DM'
+      : channelId.startsWith('G')
+        ? 'Slack group DM'
+        : threadTs
+          ? 'Slack thread'
+          : 'Slack channel'
   return {
     key: `${channelId}:${threadTs || ''}`,
     channelId,
@@ -232,10 +267,55 @@ function parseSlackReadFromToolEvent(event: PollingEvent): ReplySlackReadOffer |
   }
 }
 
+export interface ReplyEmailSendOffer {
+  key: string
+  recipient: string
+  subject?: string
+  threadId?: string
+  label: string
+}
+
+function firstEmailRecipient(raw: unknown): string {
+  if (typeof raw === 'string') {
+    const first = raw.split(',')[0]?.trim() || ''
+    return first.slice(0, 120)
+  }
+  if (Array.isArray(raw)) {
+    for (const entry of raw) {
+      if (typeof entry === 'string' && entry.trim()) return entry.trim().slice(0, 120)
+    }
+  }
+  return ''
+}
+
+function parseEmailSendFromToolEvent(event: PollingEvent): ReplyEmailSendOffer | null {
+  const call = extractToolStartCall(event)
+  if (!call) return null
+  const { base, argsObj } = call
+  if (!EMAIL_SEND_TOOL_NAMES.has(base)) return null
+  const recipient = firstEmailRecipient(argsObj.to ?? argsObj.recipient ?? argsObj.recipients)
+  const subject = typeof argsObj.subject === 'string' ? argsObj.subject.trim().slice(0, 120) : ''
+  const threadId = typeof argsObj.thread_id === 'string'
+    ? argsObj.thread_id.trim()
+    : typeof argsObj.threadId === 'string'
+      ? argsObj.threadId.trim()
+      : ''
+  if (!recipient && !subject && !threadId) return null
+  const key = `email:${(threadId || `${recipient.toLowerCase()}|${subject.toLowerCase()}`).slice(0, 160)}`
+  const label = recipient || subject || 'this email thread'
+  return {
+    key,
+    recipient,
+    ...(subject ? { subject } : {}),
+    ...(threadId ? { threadId } : {}),
+    label,
+  }
+}
+
 /**
- * Find Slack DMs/threads the agent read during each reply turn so the chat can offer
- * a 1-click "Watch for new replies" button under that reply (#5963). Skips targets
- * already watched by this session.
+ * Find Slack DMs/threads/channels the agent read during each reply turn so the chat can offer
+ * a 1-click Watch chip under that reply (#5963, #6984). Skips targets already watched by
+ * this session or by an active project-wide Slack Watcher.
  */
 export function slackReadTargetsByReply(
   events: PollingEvent[],
@@ -248,7 +328,9 @@ export function slackReadTargetsByReply(
   const watchedKeys = new Set<string>()
   for (const w of existingWaits) {
     if (w.reply_wait?.source !== 'slack') continue
-    if (sessionId && replyWaitSessionId(w) !== sessionId) continue
+    const sameSession = !sessionId || replyWaitSessionId(w) === sessionId
+    const activeProjectWatch = Boolean(w.enabled && !w.completed_at)
+    if (!sameSession && !activeProjectWatch) continue
     watchedKeys.add(`${w.reply_wait.target_id}:${w.reply_wait.thread_id || ''}`)
     if (!w.reply_wait.thread_id) watchedKeys.add(`${w.reply_wait.target_id}:`)
   }
@@ -266,11 +348,146 @@ export function slackReadTargetsByReply(
       continue
     }
     if (event.id && replyIds.has(event.id) && pending.size > 0) {
-      result.set(event.id, [...pending.values()].slice(0, 3))
+      result.set(event.id, [...pending.values()].slice(0, 1))
       pending = new Map()
     }
   }
   return result
+}
+
+/**
+ * Find emails sent during each reply turn so the chat can offer a 1-click
+ * "Watch for a reply" chip under that reply (#6984). Suppressed when an active
+ * personal Gmail / inbox Watcher already runs in the project.
+ */
+export function emailSendTargetsByReply(
+  events: PollingEvent[],
+  replyIds: ReadonlySet<string>,
+  projectTriggers: ConditionTrigger[],
+  sessionId: string,
+): Map<string, ReplyEmailSendOffer[]> {
+  const result = new Map<string, ReplyEmailSendOffer[]>()
+  if (!events.length || !replyIds.size) return result
+  const hasActiveGmailWatcher = projectTriggers.some(
+    t => t.enabled && !t.completed_at && (t.check_mode === 'inbox' || t.email_source === 'personal_gmail'),
+  )
+  if (hasActiveGmailWatcher) return result
+  const normalized = normalizeTranscriptChunkEvents(events)
+  let pending = new Map<string, ReplyEmailSendOffer>()
+  for (const event of normalized) {
+    if (sessionId && event.session_id && event.session_id !== sessionId) continue
+    if (event.type === 'user_message') {
+      pending = new Map()
+      continue
+    }
+    const sent = parseEmailSendFromToolEvent(event)
+    if (sent) {
+      pending.set(sent.key, sent)
+      continue
+    }
+    if (event.id && replyIds.has(event.id) && pending.size > 0) {
+      result.set(event.id, [...pending.values()].slice(0, 1))
+      pending = new Map()
+    }
+  }
+  return result
+}
+
+const WATCHER_NUDGE_DISMISS_PREFIX = 'agentworks.watcher-nudges-dismissed:'
+const MAX_DISMISSED_NUDGES = 100
+
+function readDismissedNudgeSet(projectId: string): string[] {
+  if (!projectId || typeof window === 'undefined') return []
+  try {
+    const raw = window.localStorage.getItem(`${WATCHER_NUDGE_DISMISS_PREFIX}${projectId}`)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+export function isWatcherNudgeDismissed(projectId: string, key: string): boolean {
+  if (!projectId || !key) return false
+  return readDismissedNudgeSet(projectId).includes(key)
+}
+
+export function dismissWatcherNudge(projectId: string, key: string): void {
+  if (!projectId || !key || typeof window === 'undefined') return
+  try {
+    const existing = readDismissedNudgeSet(projectId).filter(item => item !== key)
+    existing.push(key)
+    const trimmed = existing.length > MAX_DISMISSED_NUDGES ? existing.slice(existing.length - MAX_DISMISSED_NUDGES) : existing
+    window.localStorage.setItem(`${WATCHER_NUDGE_DISMISS_PREFIX}${projectId}`, JSON.stringify(trimmed))
+  } catch {
+    // Storage unavailable; keep session-only dismissal.
+  }
+}
+
+export function restoreWatcherNudge(projectId: string, key: string): void {
+  if (!projectId || !key || typeof window === 'undefined') return
+  try {
+    const remaining = readDismissedNudgeSet(projectId).filter(item => item !== key)
+    window.localStorage.setItem(`${WATCHER_NUDGE_DISMISS_PREFIX}${projectId}`, JSON.stringify(remaining))
+  } catch {
+    // Storage unavailable.
+  }
+}
+
+export type ConnectedWatchSourceKind = 'slack' | 'github' | 'gmail'
+
+export interface ProjectWatcherNudgeSummary {
+  panelLoaded: boolean
+  connectedSources: ConnectedWatchSourceKind[]
+  activeWatcherCount: number
+  ongoingWatcherCount: number
+  autopilotExists: boolean
+  autopilotOn: boolean
+}
+
+/**
+ * Derive project-level Watcher nudge eligibility from cached CrewPanel + triggers (#6984):
+ * - First connect: 0 active Watchers + >=1 connected source (Slack / GitHub / Gmail).
+ * - Optional Autopilot bridge: >=2 ongoing Watchers + Autopilot off.
+ */
+export function summarizeProjectWatcherNudgeState(
+  triggers: ConditionTrigger[],
+  panel?: CrewPanel,
+): ProjectWatcherNudgeSummary {
+  const connected = new Set<ConnectedWatchSourceKind>()
+  if (panel) {
+    const githubRow = panel.sections.find(s => s.id === 'github')?.rows[0]
+    if (githubRow?.connected === true) connected.add('github')
+    for (const sec of panel.sections) {
+      for (const row of sec.rows) {
+        if (!row.connected) continue
+        const dest = (row.destination || '').toLowerCase()
+        const id = (row.id || '').toLowerCase()
+        const label = (row.label || '').toLowerCase()
+        if (dest === 'mcp:slack' || dest === 'mcp:slack-bot' || id.includes('slack') || label.includes('slack')) {
+          connected.add('slack')
+        } else if (dest === 'mcp:github' || id.includes('github') || label.includes('github')) {
+          connected.add('github')
+        } else if (dest === 'mcp:google' || dest === 'mcp:gmail' || id.includes('gmail') || label.includes('gmail') || label.includes('google')) {
+          connected.add('gmail')
+        }
+      }
+    }
+  }
+  const active = triggers.filter(t => t.enabled && !t.completed_at)
+  const ongoing = active.filter(t => !t.github_pr && (!t.reply_wait || Boolean(t.reply_wait.ongoing)))
+  const autopilotRow = panel?.sections.find(s => s.id === 'activity')?.rows.find(r => r.group === 'project-tasks')
+  const autopilotExists = Boolean(autopilotRow)
+  const autopilotOn = Boolean(autopilotRow && (autopilotRow.tasks_mode || 'auto') !== 'off')
+  return {
+    panelLoaded: Boolean(panel),
+    connectedSources: (['slack', 'github', 'gmail'] as ConnectedWatchSourceKind[]).filter(k => connected.has(k)),
+    activeWatcherCount: active.length,
+    ongoingWatcherCount: ongoing.length,
+    autopilotExists,
+    autopilotOn,
+  }
 }
 
 type ReplyRow = { id: string; timestamp?: string; session_id?: string }
