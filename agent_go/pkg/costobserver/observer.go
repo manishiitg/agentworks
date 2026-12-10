@@ -429,8 +429,13 @@ func (o *Observer) recordLLMGeneration(event *unifiedevents.AgentEvent, generati
 		}
 	}
 	if totalCostUSD <= 0 {
-		billingBasis = "unpriced"
-		pricingSource = ""
+		if isPlanIncludedPiModel(provider, effectiveModel) || isPlanIncludedPiModel(provider, modelID) {
+			billingBasis = "subscription_shadow"
+			pricingSource = "plan_included"
+		} else {
+			billingBasis = "unpriced"
+			pricingSource = ""
+		}
 	} else if IsSubscriptionCodingProvider(provider) {
 		// CLI dollar telemetry is API-equivalent usage even when supplied by
 		// the provider; it is not a charge on a subscription login.
@@ -537,8 +542,13 @@ func (o *Observer) recordLegacyTokenUsage(event *unifiedevents.AgentEvent, tu *u
 		}
 	}
 	if totalCostUSD <= 0 {
-		billingBasis = "unpriced"
-		pricingSource = ""
+		if isPlanIncludedPiModel(provider, effectiveModel) || isPlanIncludedPiModel(provider, modelID) {
+			billingBasis = "subscription_shadow"
+			pricingSource = "plan_included"
+		} else {
+			billingBasis = "unpriced"
+			pricingSource = ""
+		}
 	} else if IsSubscriptionCodingProvider(provider) {
 		billingBasis = "subscription_shadow"
 	}
@@ -628,7 +638,7 @@ func SetPerUseAccount(f func(provider, accountID string) bool) {
 }
 
 func billedPerUse(entry costledger.Entry) costledger.Entry {
-	if entry.BillingBasis != "subscription_shadow" {
+	if entry.BillingBasis != "subscription_shadow" || entry.PricingSource == "plan_included" {
 		return entry
 	}
 	perUseAccount.RLock()

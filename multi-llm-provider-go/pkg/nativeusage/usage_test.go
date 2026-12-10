@@ -244,3 +244,23 @@ func TestNativeUsageReaderIncrementalSkipAppendTruncateRotateAndPartialLine(t *t
 		t.Fatalf("rotate reset failed: stats=%+v records=%d", st7, len(s7.Records))
 	}
 }
+
+func TestPiNativeUsagePreservesMessageProviderPrefix(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pi.jsonl")
+	rows := `{"type":"session","id":"native"}
+{"type":"message","id":"msg1","message":{"role":"assistant","provider":"google-ai-ultra","model":"gemini-4-neon","usage":{"input":100,"output":25,"cacheRead":50,"cost":{"total":0}}}}
+`
+	if err := os.WriteFile(path, []byte(rows), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Read(context.Background(), "pi-cli", "native", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Records) != 1 {
+		t.Fatalf("records = %d, want 1", len(s.Records))
+	}
+	if got := s.Records[0].Model; got != "google-ai-ultra/gemini-4-neon" {
+		t.Fatalf("Model = %q, want %q", got, "google-ai-ultra/gemini-4-neon")
+	}
+}
