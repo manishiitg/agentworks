@@ -128,7 +128,28 @@ func NativeEntry(base costledger.Entry, provider string, r nativeusage.Record) c
 			e.BillingBasis = "provider_actual"
 		}
 	}
+	if e.TotalCostUSD == 0 && e.BillingBasis == "unpriced" && (isPlanIncludedPiModel(provider, model) || isPlanIncludedPiModel(provider, base.ModelID)) {
+		e.BillingBasis = "subscription_shadow"
+		e.PricingSource = "plan_included"
+		if e.EffectiveModelID == "" || !strings.Contains(e.EffectiveModelID, "/") {
+			if isPlanIncludedPiModel(provider, base.ModelID) {
+				e.EffectiveModelID = base.ModelID
+			}
+		}
+	}
 	return e
+}
+
+// isPlanIncludedPiModel reports Pi subscription-plan models (such as Google AI
+// Ultra's monthly allowance) whose per-token bill is intentionally $0 rather
+// than a missing model price rate.
+func isPlanIncludedPiModel(provider, model string) bool {
+	p := strings.ToLower(strings.TrimSpace(provider))
+	if p != "pi-cli" && p != "pi_cli" {
+		return false
+	}
+	m := strings.ToLower(strings.TrimSpace(model))
+	return strings.HasPrefix(m, "google-ai-ultra/")
 }
 
 func unidentifiedAgyModel(provider, model string) bool {

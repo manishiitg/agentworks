@@ -528,6 +528,9 @@ func (r *Reader) readFileIncremental(ctx context.Context, provider, session, roo
 			u := obj(m["usage"])
 			rec.ID = str(row, "id")
 			rec.Model = str(m, "model")
+			if prov := strings.TrimSpace(str(m, "provider")); prov != "" && rec.Model != "" && !strings.Contains(rec.Model, "/") {
+				rec.Model = prov + "/" + rec.Model
+			}
 			rec.Input = num(u, "input")
 			rec.Output = num(u, "output")
 			rec.CacheRead = num(u, "cacheRead")
