@@ -27,8 +27,8 @@ type desktopRelayBusy struct {
 }
 
 type desktopRelayChat struct {
-	project, local, pair, conversation, title string
-	main                                      bool
+	project, local, pair, conversation, tabID, title string
+	main                                             bool
 }
 
 func newDesktopRelayBusy(api *StreamingAPI, send func(crewRelayMessage) error) *desktopRelayBusy {
@@ -50,12 +50,23 @@ func (b *desktopRelayBusy) refresh(ctx context.Context, pairs map[string]string,
 		}
 		crews++
 		for session, tab := range tabs {
+			tabID := ""
+			if tab.IsDefault {
+				tabID = macDefaultTab
+			} else if _, side, ok := strings.Cut(tab.Record.ConversationKey, local+codeChatSideMarker); ok && crewMacTabID(side) {
+				tabID = side
+			}
+			title := firstNonEmptyTrimmed(tab.IdentityName, tab.Record.Title)
+			if title == "" && tab.IsDefault {
+				title = "Main"
+			}
 			sessions[session] = desktopRelayChat{
 				project:      project,
 				local:        local,
 				pair:         pair,
 				conversation: tab.Record.ConversationID,
-				title:        strings.TrimSpace(tab.Record.Title),
+				tabID:        tabID,
+				title:        title,
 				main:         tab.IsDefault,
 			}
 		}
@@ -137,22 +148,28 @@ func (b *desktopRelayBusy) report(ctx context.Context, id string, heartbeat bool
 			log.Printf("[CREW_RELAY] turn project=%s conversation=%s state=%s", chat.project, chat.conversation, state)
 		}
 		var macActive *bool
+		var prompt string
 		if state == "waiting" {
 			macActive = boolPtr(desktopUserActiveOnMac(ctx))
+			if waiting, _, _, waitMsg := b.api.deriveSessionUserInputState(id); waiting && waitMsg != "" {
+				prompt = cleanNotificationSnippet(waitMsg, notifySnippetMaxRunes)
+			}
 		}
 		if b.send(crewRelayMessage{
 			Type:         "running",
 			Project:      chat.project,
 			Conversation: chat.conversation,
+			TabID:        chat.tabID,
 			State:        state,
 			AgentName:    chat.title,
+			Prompt:       prompt,
 			MacActive:    macActive,
 		}) == nil {
 			b.told[key] = state
 		}
 	case state == "" && b.told[key] != "":
 		outcome, reason, turnCount, costUSD := b.finishedTurnDetails(id)
-		lastLine, hasNextSteps := b.api.desktopCrewConversationSummary(ctx, chat.local, chat.pair, chat.conversation)
+		lastLine, nextPrompt, hasNextSteps := b.api.desktopCrewConversationSummary(ctx, chat.local, chat.pair, chat.conversation)
 		skipNotify := b.shouldSkipFinishedNotify(id)
 		macActive := desktopUserActiveOnMac(ctx)
 		log.Printf("[CREW_RELAY] turn project=%s conversation=%s state=idle outcome=%s next_steps=%t mac_active=%t reason=%q", chat.project, chat.conversation, outcome, hasNextSteps, macActive, reason)
@@ -160,10 +177,12 @@ func (b *desktopRelayBusy) report(ctx context.Context, id string, heartbeat bool
 			Type:                 "running",
 			Project:              chat.project,
 			Conversation:         chat.conversation,
+			TabID:                chat.tabID,
 			State:                "idle",
 			AgentName:            chat.title,
 			Outcome:              outcome,
 			LastLine:             lastLine,
+			Prompt:               cleanNotificationSnippet(nextPrompt, notifySnippetMaxRunes),
 			TurnCount:            turnCount,
 			CostUSD:              costUSD,
 			MacActive:            &macActive,

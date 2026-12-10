@@ -24,9 +24,12 @@ import (
 // What the server notifies about, decided here and only here (notifications.go).
 
 type notifyJob struct {
-	event   string // finished | failed | needs_you | team_clash
-	session string
-	owner   string // who started the turn, when the caller knows
+	event        string // finished | failed | needs_you | team_clash
+	session      string
+	owner        string // who started the turn, when the caller knows
+	snippet      string // cleaned 1-line preview of the reply, next-step question, or approval prompt (#6892)
+	hasNextSteps bool
+	turnCount    int
 	// direct: a message for named people, not about a chat (a Team clash): each gets their own text on their devices.
 	direct []notifyDirect
 }
@@ -56,7 +59,53 @@ func (api *StreamingAPI) notifyTurnEnded(sessionID, previous, status string, inf
 	if status == "error" {
 		event = notifyEventFailed
 	}
-	notifyEnqueue(notifyJob{event: event, session: sessionID, owner: info.UserID})
+	snippet, hasNextSteps := api.sessionNotifyPreview(sessionID)
+	notifyEnqueue(notifyJob{
+		event:        event,
+		session:      sessionID,
+		owner:        info.UserID,
+		snippet:      snippet,
+		hasNextSteps: hasNextSteps,
+		turnCount:    info.TurnCount,
+	})
+}
+
+func (api *StreamingAPI) sessionNotifyPreview(sessionID string) (string, bool) {
+	if api == nil || api.eventStore == nil || sessionID == "" {
+		return "", false
+	}
+	var replyText string
+	api.eventStore.VisitLastEventsNoHydrate(sessionID, 30, func(event events.Event) bool {
+		switch event.Type {
+		case "unified_completion", "conversation_end", "agent_end", "llm_generation_end", "assistant_message":
+			if event.Data == nil || event.Data.Data == nil {
+				return true
+			}
+			raw, err := json.Marshal(event.Data.Data)
+			if err != nil {
+				return true
+			}
+			var decoded any
+			if json.Unmarshal(raw, &decoded) != nil {
+				return true
+			}
+			if text := crewEventText(decoded, 0); text != "" {
+				replyText = text
+				return false
+			}
+		}
+		return true
+	})
+	if replyText == "" {
+		return "", false
+	}
+	question, summary, hasNext := extractNextFenceCard(replyText)
+	if hasNext {
+		if prompt := cleanNotificationSnippet(firstNonEmptyTrimmed(question, summary), notifySnippetMaxRunes); prompt != "" {
+			return prompt, true
+		}
+	}
+	return cleanNotificationSnippet(replyText, notifySnippetMaxRunes), hasNext
 }
 
 // notifyNeedsYou: an agent asked the person something (a question, a choice, an approval). Once per request; a
@@ -73,6 +122,17 @@ func (api *StreamingAPI) notifyNeedsYou(sessionID string, event events.Event) {
 	if workerForwardedEvent(event) {
 		return // a worker's question went to its parent chat, not to the person (worker_chats.go)
 	}
+	var snippet string
+	if event.Type == "coding_agent_question" {
+		if q, ok := museQuestionEvent(event); ok {
+			if q.Kind == "settled" {
+				return
+			}
+			snippet = cleanNotificationSnippet(museQuestionText(q), notifySnippetMaxRunes)
+		}
+	} else {
+		snippet = cleanNotificationSnippet(summarizeWaitingEvent(event), notifySnippetMaxRunes)
+	}
 	if _, seen := notifyAsked.LoadOrStore(event.ID, time.Now()); seen {
 		return
 	}
@@ -80,7 +140,7 @@ func (api *StreamingAPI) notifyNeedsYou(sessionID string, event events.Event) {
 	if active, ok := api.getActiveSession(sessionID); ok {
 		owner = active.UserID
 	}
-	notifyEnqueue(notifyJob{event: notifyEventNeedsYou, session: sessionID, owner: owner})
+	notifyEnqueue(notifyJob{event: notifyEventNeedsYou, session: sessionID, owner: owner, snippet: snippet})
 }
 
 func notifyEnqueue(job notifyJob) {
@@ -139,7 +199,7 @@ func (api *StreamingAPI) notifyChatFor(ctx context.Context, job notifyJob) notif
 	}
 	chat.project = crewResourceProjectID(key)
 	chat.agent = "Default agent"
-	chat.route = notifyChatRoute(chat.project, key)
+	chat.route = notifyChatRouteForEvent(chat.project, key, job.event)
 	if isSideChatConversationKey(key) {
 		chat.agent = firstNonEmptyTrimmed(tab.Identity.Name, "An agent")
 	}
@@ -176,19 +236,56 @@ func (api *StreamingAPI) notifyCanSee(ctx context.Context, user string, chat not
 	return slices.ContainsFunc(crewTeamMacMemberTabs(ctx, chat.project, user), func(tab AgentProfileSideChat) bool { return tab.SessionID == session })
 }
 
-func notifyText(event string, chat notifyChat) (string, string) {
-	what, body := " finished", "Tap to open the chat."
+func notifyPluralTurn(n int) string {
+	if n == 1 {
+		return "turn"
+	}
+	return "turns"
+}
+
+func notifyCompactTitle(agent, project string) string {
+	agent = strings.TrimSpace(agent)
+	project = strings.TrimSpace(project)
+	if agent == "" {
+		return firstNonEmptyTrimmed(project, "AgentWorks")
+	}
+	if project != "" && !strings.EqualFold(project, agent) {
+		return agent + " · " + project
+	}
+	return agent
+}
+
+func notifyText(event string, chat notifyChat, snippet string, hasNextSteps bool, turnCount int) (string, string) {
+	snippet = cleanNotificationSnippet(snippet, notifySnippetMaxRunes)
 	switch event {
 	case notifyEventFailed:
-		what, body = " couldn't finish", "Tap to see what happened."
+		title := chat.agent + " couldn't finish"
+		if chat.crew != "" && !strings.EqualFold(chat.crew, chat.agent) {
+			title += " · " + chat.crew
+		}
+		return title, firstNonEmptyTrimmed(snippet, "Tap to see what happened.")
 	case notifyEventNeedsYou:
-		what, body = " needs you", "It's asking you something."
+		title := chat.agent + " needs you"
+		if chat.crew != "" && !strings.EqualFold(chat.crew, chat.agent) {
+			title += " · " + chat.crew
+		}
+		return title, firstNonEmptyTrimmed(snippet, "It's asking you something.")
+	default:
+		if snippet != "" {
+			return notifyCompactTitle(chat.agent, chat.crew), snippet
+		}
+		what, body := " finished", "Tap to open the chat."
+		if hasNextSteps {
+			what, body = " has next steps", "Tap to pick a next step."
+		} else if turnCount > 0 {
+			body = fmt.Sprintf("Finished in %d %s. Tap to open chat.", turnCount, notifyPluralTurn(turnCount))
+		}
+		title := chat.agent + what
+		if chat.crew != "" && !strings.EqualFold(chat.crew, chat.agent) {
+			title += " · " + chat.crew
+		}
+		return title, body
 	}
-	title := chat.agent + what
-	if chat.crew != "" && chat.crew != chat.agent {
-		title += " · " + chat.crew
-	}
-	return title, body
 }
 
 func (api *StreamingAPI) notifySend(ctx context.Context, job notifyJob) {
@@ -220,7 +317,7 @@ func (api *StreamingAPI) notifySend(ctx context.Context, job notifyJob) {
 		return
 	}
 	chat := api.notifyChatFor(ctx, job)
-	title, body := notifyText(job.event, chat)
+	title, body := notifyText(job.event, chat, job.snippet, job.hasNextSteps, job.turnCount)
 	// Emit in-app sound alert to the chat owner's live stream regardless of whether OS/Web Push devices are registered.
 	if chat.owner != "" {
 		ownerRec, err := readNotifyRecord(chat.owner)
@@ -245,6 +342,10 @@ func (api *StreamingAPI) notifySend(ctx context.Context, job notifyJob) {
 		}
 		if user != chat.owner {
 			livefeed.Default.PublishSoundAlert(user, job.session, chat.project, job.event)
+		}
+		if job.event == notifyEventFinished && notifyShouldSkipFinishedBurst(user, job.session, title, body) {
+			log.Printf("[NOTIFY] user=%s event=%s session=%s result=skipped reason=recent_duplicate", logUsernameForUserID(user), job.event, job.session)
+			continue
 		}
 		for _, device := range rec.Devices {
 			api.notifyDeliver(ctx, user, device, job, notifyMessage{Title: title, Body: body, Route: chat.route, Session: job.session, Event: job.event, Sound: device.Sound})
@@ -460,6 +561,112 @@ func notifyChatRoute(project, key string) string {
 	return "/projects/" + url.PathEscape(project) + "?agent=" + url.QueryEscape(agent)
 }
 
+func notifyChatRouteForEvent(project, key, event string) string {
+	base := notifyChatRoute(project, key)
+	if event == notifyEventNeedsYou {
+		return base + "&mobile_tab=needs"
+	}
+	return base + "&mobile_tab=chat"
+}
+
+const (
+	notifyFinishedBurstWindow     = 15 * time.Second
+	notifyFinishedSameBodyWindow  = 2 * time.Minute
+	notifyRecentFinishedMaxEntries = 512
+)
+
+type notifyRecentFinishedEntry struct {
+	at    time.Time
+	title string
+	body  string
+}
+
+var (
+	notifyRecentFinishedMu sync.Mutex
+	notifyRecentFinished   = map[string]notifyRecentFinishedEntry{}
+)
+
+func resetNotifyRecentFinished() {
+	notifyRecentFinishedMu.Lock()
+	notifyRecentFinished = map[string]notifyRecentFinishedEntry{}
+	notifyRecentFinishedMu.Unlock()
+}
+
+// notifyShouldSkipFinishedBurst suppresses rapid duplicate finished pushes for the same (user, session)
+// (e.g., back-to-back running->idle flickers within 15s or identical replay within 2m) without touching
+// needs_you or failed alerts (#6892).
+func notifyShouldSkipFinishedBurst(user, session, title, body string) bool {
+	if user == "" || session == "" {
+		return false
+	}
+	now := time.Now()
+	key := user + "|" + session
+	notifyRecentFinishedMu.Lock()
+	defer notifyRecentFinishedMu.Unlock()
+	if prev, ok := notifyRecentFinished[key]; ok {
+		age := now.Sub(prev.at)
+		if age < notifyFinishedBurstWindow {
+			return true
+		}
+		if age < notifyFinishedSameBodyWindow && prev.title == title && prev.body == body {
+			return true
+		}
+	}
+	if len(notifyRecentFinished) >= notifyRecentFinishedMaxEntries {
+		for k, v := range notifyRecentFinished {
+			if now.Sub(v.at) >= notifyFinishedSameBodyWindow {
+				delete(notifyRecentFinished, k)
+			}
+		}
+	}
+	notifyRecentFinished[key] = notifyRecentFinishedEntry{at: now, title: title, body: body}
+	return false
+}
+
+func notifyMacRelayAgentParam(owner, project, tabID string) string {
+	tabID = strings.TrimSpace(tabID)
+	if tabID == "" || (tabID != macDefaultTab && !crewMacTabID(tabID)) {
+		return ""
+	}
+	if crewRelayTwin(project) && owner == ownerOfCrewProjectID(project) {
+		return tabID
+	}
+	row := crewMacTabRow(project, crewMacTeamTab{Person: owner, Tab: tabID})
+	_, agentParam, _ := strings.Cut(row.ConversationKey, codeChatSideMarker)
+	return agentParam
+}
+
+func notifyMacRelayRoute(owner, project, tabID, event string) string {
+	base := "/projects/" + url.PathEscape(project)
+	agentParam := notifyMacRelayAgentParam(owner, project, tabID)
+	if event == notifyEventNeedsYou {
+		if agentParam != "" {
+			return base + "?agent=" + url.QueryEscape(agentParam) + "&mobile_tab=needs"
+		}
+		return base + "?mobile_tab=needs"
+	}
+	if agentParam != "" {
+		return base + "?agent=" + url.QueryEscape(agentParam) + "&mobile_tab=chat"
+	}
+	return base + "?mobile_tab=needs"
+}
+
+func notifyMacRelayFallbackAgentName(owner, project, tabID string) string {
+	if owner == "" || project == "" || tabID == "" {
+		return ""
+	}
+	t, err := readCrewTeam(project)
+	if err != nil {
+		return ""
+	}
+	for _, a := range t.Agents {
+		if a.OwnerID == owner && a.Tab == tabID && strings.TrimSpace(a.Name) != "" {
+			return strings.TrimSpace(a.Name)
+		}
+	}
+	return ""
+}
+
 func crewProjectDisplayName(ctx context.Context, project string) string {
 	if project == "" {
 		return ""
@@ -489,9 +696,9 @@ func notifyMacRelayTitle(agentName, projectName, verb string) string {
 }
 
 // notifyMacRelayTurn notifies the owner's web/phone devices about Mac agent approvals,
-// failures, and finished/next-step turns when the user is away from their Mac (#6881).
+// failures, and finished/next-step turns when the user is away from their Mac (#6881, #6892).
 // Suppressed whenever the user is actively working on their Mac (mac_active=true).
-// Payloads carry only agent/project names and fixed status copy, never chat or code text;
+// Includes the agent name, a cleaned 1-line snippet, and a direct route to that agent's chat;
 // Mac devices are skipped to avoid duplicate local alerts.
 func notifyMacRelayTurn(owner, project, conversation, prevState, nextState string, meta crewRelayTurnMeta) {
 	if IsLocalMode() || owner == "" || project == "" || conversation == "" {
@@ -502,12 +709,17 @@ func notifyMacRelayTurn(owner, project, conversation, prevState, nextState strin
 	if meta.macActive != nil {
 		activeOnMac = *meta.macActive
 	}
-	var event, verb, body string
+	agentName := strings.TrimSpace(meta.agentName)
+	if agentName == "" && meta.tabID != "" {
+		agentName = notifyMacRelayFallbackAgentName(owner, project, meta.tabID)
+	}
+	projectName := firstNonEmptyTrimmed(crewProjectDisplayName(context.Background(), project), "Your Mac")
+	var event, title, body string
 	switch {
 	case nextState == "waiting" && prevState != "waiting":
 		event = notifyEventNeedsYou
-		verb = "needs you"
-		body = "Waiting for your approval on your Mac."
+		title = notifyMacRelayTitle(agentName, projectName, "needs you")
+		body = firstNonEmptyTrimmed(cleanNotificationSnippet(meta.prompt, notifySnippetMaxRunes), "Waiting for your approval on your Mac.")
 	case nextState == "idle" && (prevState == "running" || prevState == "waiting"):
 		outcome := normalizeCrewRelayOutcome(meta.outcome)
 		if outcome == "stopped" {
@@ -520,16 +732,32 @@ func notifyMacRelayTurn(owner, project, conversation, prevState, nextState strin
 		}
 		if outcome == "failed" {
 			event = notifyEventFailed
-			verb = "couldn't finish"
-			body = "Tap to see what happened."
+			title = notifyMacRelayTitle(agentName, projectName, "couldn't finish")
+			body = firstNonEmptyTrimmed(cleanNotificationSnippet(meta.lastLine, notifySnippetMaxRunes), "Tap to see what happened.")
 		} else if meta.hasNextSteps {
 			event = notifyEventFinished
-			verb = "has next steps"
-			body = "Tap to pick a next step."
+			snippet := firstNonEmptyTrimmed(cleanNotificationSnippet(meta.prompt, notifySnippetMaxRunes), cleanNotificationSnippet(meta.lastLine, notifySnippetMaxRunes))
+			if snippet != "" {
+				title = notifyCompactTitle(firstNonEmptyTrimmed(agentName, projectName), projectName)
+				body = snippet
+			} else {
+				title = notifyMacRelayTitle(agentName, projectName, "has next steps")
+				body = "Tap to pick a next step."
+			}
 		} else {
 			event = notifyEventFinished
-			verb = "finished"
-			body = "Tap to open the chat."
+			snippet := cleanNotificationSnippet(meta.lastLine, notifySnippetMaxRunes)
+			if snippet != "" {
+				title = notifyCompactTitle(firstNonEmptyTrimmed(agentName, projectName), projectName)
+				body = snippet
+			} else {
+				title = notifyMacRelayTitle(agentName, projectName, "finished")
+				if meta.turnCount > 0 {
+					body = fmt.Sprintf("Finished in %d %s. Tap to open chat.", meta.turnCount, notifyPluralTurn(meta.turnCount))
+				} else {
+					body = "Tap to open the chat."
+				}
+			}
 		}
 	default:
 		return
@@ -538,9 +766,11 @@ func notifyMacRelayTurn(owner, project, conversation, prevState, nextState strin
 		log.Printf("[NOTIFY] user=%s project=%s session=%s event=%s result=skipped reason=mac_active", logUsernameForUserID(owner), project, session, event)
 		return
 	}
-	projectName := firstNonEmptyTrimmed(crewProjectDisplayName(context.Background(), project), "Your Mac")
-	title := notifyMacRelayTitle(meta.agentName, projectName, verb)
-	route := "/projects/" + url.PathEscape(project) + "?mobile_tab=needs"
+	if event == notifyEventFinished && notifyShouldSkipFinishedBurst(owner, session, title, body) {
+		log.Printf("[NOTIFY] user=%s project=%s session=%s event=%s result=skipped reason=recent_duplicate", logUsernameForUserID(owner), project, session, event)
+		return
+	}
+	route := notifyMacRelayRoute(owner, project, meta.tabID, event)
 	notifyEnqueue(notifyJob{
 		event:   event,
 		session: session,

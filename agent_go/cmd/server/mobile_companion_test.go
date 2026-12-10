@@ -11,6 +11,7 @@ import (
 )
 
 func drainNotifyQueue() {
+	resetNotifyRecentFinished()
 	for {
 		select {
 		case <-notifyQueue:
@@ -94,7 +95,7 @@ func TestNotifyMacRelayTurnTransitionsAndWebOnly(t *testing.T) {
 	}
 
 	// Away from Mac: running -> idle with next steps enqueues a next-steps finished push.
-	notifyMacRelayTurn("owner-1", "proj-alpha", "conv-1", "running", "idle", crewRelayTurnMeta{
+	notifyMacRelayTurn("owner-1", "proj-alpha", "conv-2", "running", "idle", crewRelayTurnMeta{
 		agentName:    "claude fixes",
 		outcome:      "completed",
 		hasNextSteps: true,
@@ -462,12 +463,147 @@ func TestCrewEventsLastLineStripsNextBlockAndCodeFences(t *testing.T) {
 		t.Fatalf("expected fallback to earlier readable assistant_message when trailing event is fence-only, got %q", got)
 	}
 
-	preview, hasNext := crewEventsSummary([]byte(withNext))
-	if preview != "Merged PR #123 and verified routes." || !hasNext {
-		t.Fatalf("crewEventsSummary(withNext) = (%q, %t), want (preview, true)", preview, hasNext)
+	preview, nextPrompt, hasNext := crewEventsSummary([]byte(withNext))
+	if preview != "Merged PR #123 and verified routes." || nextPrompt != "Deploy now?" || !hasNext {
+		t.Fatalf("crewEventsSummary(withNext) = (%q, %q, %t), want (preview, 'Deploy now?', true)", preview, nextPrompt, hasNext)
 	}
-	if _, hasNext := crewEventsSummary([]byte(withCodeFence)); hasNext {
+	if _, _, hasNext := crewEventsSummary([]byte(withCodeFence)); hasNext {
 		t.Fatal("ordinary code fence must not trigger hasNextSteps")
+	}
+}
+
+func TestRichMobilePushSnippetsRoutesAndBurstDedup(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	t.Setenv("MULTI_USER_MODE", "true")
+	drainNotifyQueue()
+	t.Cleanup(drainNotifyQueue)
+
+	// 1. Markdown/link/next-block stripping and truncation.
+	rawReply := "## Update\n- Shipped **PR #6892** in [notes.md](file:///Users/demo/notes.md) with `renotify: true`.\n\n```next\n{\"summary\":\"All set\",\"question\":\"Restart Mac backend now?\",\"options\":[\"Yes\",\"Later\"]}\n```"
+	if got := cleanNotificationSnippet(rawReply, 140); got != "Update Shipped PR #6892 in notes.md with renotify: true." {
+		t.Fatalf("cleanNotificationSnippet = %q", got)
+	}
+	q, summary, ok := extractNextFenceCard(rawReply)
+	if !ok || q != "Restart Mac backend now?" || summary != "All set" {
+		t.Fatalf("extractNextFenceCard = (%q, %q, %t)", q, summary, ok)
+	}
+
+	// 2. Waiting approval includes cleaned prompt and opens needs tab with agent pre-selected.
+	notifyMacRelayTurn("member-1", "proj-team", "conv-a", "running", "waiting", crewRelayTurnMeta{
+		tabID:     "tab-mobile",
+		agentName: "Mobile & Remote Control",
+		prompt:    "Allow command: `./deploy.sh verify`",
+		macActive: boolPtr(false),
+	})
+	select {
+	case job := <-notifyQueue:
+		msg := job.direct[0].msg
+		if !strings.HasPrefix(msg.Title, "Mobile & Remote Control needs you") {
+			t.Fatalf("waiting title = %q", msg.Title)
+		}
+		if msg.Body != "Allow command: ./deploy.sh verify" {
+			t.Fatalf("waiting body = %q", msg.Body)
+		}
+		if msg.Route != "/projects/proj-team?agent=mac-member-1-tab-mobile&mobile_tab=needs" {
+			t.Fatalf("waiting route = %q", msg.Route)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("expected waiting push")
+	}
+
+	// 3. Finished reply with snippet uses compact title, cleaned snippet body, and direct chat route.
+	notifyMacRelayTurn("member-1", "proj-team", "conv-a", "running", "idle", crewRelayTurnMeta{
+		tabID:     "tab-mobile",
+		agentName: "Mobile & Remote Control",
+		outcome:   "completed",
+		lastLine:  "Merged **PR #6892** and updated [notes.md](file:///demo/notes.md).",
+		macActive: boolPtr(false),
+	})
+	select {
+	case job := <-notifyQueue:
+		msg := job.direct[0].msg
+		if !strings.HasPrefix(msg.Title, "Mobile & Remote Control") || strings.Contains(msg.Title, "finished") {
+			t.Fatalf("expected compact snippet title, got %q", msg.Title)
+		}
+		if msg.Body != "Merged PR #6892 and updated notes.md." {
+			t.Fatalf("finished body = %q", msg.Body)
+		}
+		if msg.Route != "/projects/proj-team?agent=mac-member-1-tab-mobile&mobile_tab=chat" {
+			t.Fatalf("finished route = %q", msg.Route)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("expected finished push")
+	}
+
+	// 4. Rapid duplicate finished push on the same (owner, session) within 15s is suppressed.
+	notifyMacRelayTurn("member-1", "proj-team", "conv-a", "running", "idle", crewRelayTurnMeta{
+		tabID:     "tab-mobile",
+		agentName: "Mobile & Remote Control",
+		outcome:   "completed",
+		lastLine:  "Second flicker right after.",
+		macActive: boolPtr(false),
+	})
+	select {
+	case extra := <-notifyQueue:
+		t.Fatalf("expected rapid duplicate finished push to be suppressed, got %+v", extra)
+	default:
+	}
+
+	// 5. Next-step turn on a different chat sends the ```next question in the body and opens that chat.
+	notifyMacRelayTurn("member-1", "proj-team", "conv-b", "running", "idle", crewRelayTurnMeta{
+		tabID:        "main",
+		agentName:    "Main",
+		outcome:      "completed",
+		hasNextSteps: true,
+		prompt:       "Which rollout option should I run?",
+		lastLine:     "Prepared both options.",
+		macActive:    boolPtr(false),
+	})
+	select {
+	case job := <-notifyQueue:
+		msg := job.direct[0].msg
+		if msg.Body != "Which rollout option should I run?" {
+			t.Fatalf("next-steps body = %q", msg.Body)
+		}
+		if msg.Route != "/projects/proj-team?agent=mac-member-1-mac-main&mobile_tab=chat" {
+			t.Fatalf("next-steps main route = %q", msg.Route)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("expected next-steps push on conv-b")
+	}
+
+	// 6. Failed turn on conv-a is never suppressed by the finished burst window.
+	notifyMacRelayTurn("member-1", "proj-team", "conv-a", "running", "idle", crewRelayTurnMeta{
+		tabID:     "tab-mobile",
+		agentName: "Mobile & Remote Control",
+		outcome:   "failed",
+		lastLine:  "Build failed on go vet.",
+		macActive: boolPtr(false),
+	})
+	select {
+	case job := <-notifyQueue:
+		msg := job.direct[0].msg
+		if job.event != notifyEventFailed || msg.Body != "Build failed on go vet." {
+			t.Fatalf("failed push = %+v", msg)
+		}
+		if msg.Route != "/projects/proj-team?agent=mac-member-1-tab-mobile&mobile_tab=chat" {
+			t.Fatalf("failed route = %q", msg.Route)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("expected failed push not to be suppressed by finished burst window")
+	}
+
+	// 7. Server-side notifyText and notifyChatRouteForEvent helpers.
+	title, body := notifyText(notifyEventFinished, notifyChat{agent: "Release Helper", crew: "Demo"}, "Deployed **v2** successfully.", false, 2)
+	if title != "Release Helper · Demo" || body != "Deployed v2 successfully." {
+		t.Fatalf("notifyText finished = (%q, %q)", title, body)
+	}
+	if got := notifyChatRouteForEvent("crew-1", "crew-1:chat:helper", notifyEventFinished); got != "/projects/crew-1?agent=helper&mobile_tab=chat" {
+		t.Fatalf("notifyChatRouteForEvent finished = %q", got)
+	}
+	if got := notifyChatRouteForEvent("crew-1", "crew-1:chat:helper", notifyEventNeedsYou); got != "/projects/crew-1?agent=helper&mobile_tab=needs" {
+		t.Fatalf("notifyChatRouteForEvent needs_you = %q", got)
 	}
 }
 
