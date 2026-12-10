@@ -185,7 +185,10 @@ export const sharing = [
       await dialog.getByRole('button', { name: 'Done' }).click()
       await page.locator('[data-testid="sidebar-agent"]').filter({ hasText: place.chat }).first().click()
       await page.getByTestId('chat-input-textarea').filter({ visible: true }).first().waitFor() // it is his own chat now
-      await page.getByTestId('chat-messages').filter({ visible: true }).first().getByText(inChat(place)).first().waitFor()
+      const copied = page.getByTestId('chat-messages').filter({ visible: true }).first()
+      await copied.getByText(inChat(place)).first().waitFor()
+      // "Hello there" and the file each got a reply, with the same words.
+      await until('The copy lacks a reply', async () => await copied.getByText(REPLY).count() >= 2)
       await page.screenshot({ path: context.file(`bens-app-fork-${place.id}.png`) })
     },
   },

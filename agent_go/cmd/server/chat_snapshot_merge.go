@@ -45,12 +45,56 @@ type chatAlignPick struct {
 	nextIdx int // >= 0 when fromOld matched next[nextIdx], else -1
 }
 
+type chatRowKind int
+
+const (
+	chatRowOther   chatRowKind = iota // a tool call or its result: its ID makes it unique
+	chatRowMessage                    // a person's message
+	chatRowReply                      // text only
+)
+
+func chatTypedRowKind(m llmtypes.MessageContent) chatRowKind {
+	switch m.Role {
+	case llmtypes.ChatMessageTypeHuman:
+		return chatRowMessage
+	case llmtypes.ChatMessageTypeAI:
+		for _, part := range m.Parts {
+			switch part.(type) {
+			case llmtypes.ToolCall, *llmtypes.ToolCall:
+				return chatRowOther
+			}
+		}
+		return chatRowReply
+	}
+	return chatRowOther
+}
+
+func chatRawRowKind(raw json.RawMessage) chatRowKind {
+	var row struct {
+		Role  llmtypes.ChatMessageType
+		Parts []map[string]json.RawMessage
+	}
+	if json.Unmarshal(raw, &row) != nil {
+		return chatRowOther
+	}
+	m := llmtypes.MessageContent{Role: row.Role}
+	for _, part := range row.Parts {
+		if _, ok := part["FunctionCall"]; ok {
+			m.Parts = append(m.Parts, llmtypes.ToolCall{})
+		}
+	}
+	return chatTypedRowKind(m)
+}
+
 // alignChatKeyIndices computes the index-level alignment plan between oldKeys
 // and nextKeys with identical semantics to alignChatHistories: next is walked
 // in order, matching each row to the next equal old row at or after cursor;
 // old-only gap rows stay in place and unmatched next rows are inserted at their
 // place in the walk.
-func alignChatKeyIndices(oldKeys, nextKeys [][32]byte) []chatAlignPick {
+//
+// A message old does not have starts a new turn, so a reply after it is new too, even when an earlier reply says the
+// same ("Done."): matching it would move the earlier reply to the end and leave its turn without one (#6803).
+func alignChatKeyIndices(oldKeys, nextKeys [][32]byte, kind func(next int) chatRowKind) []chatAlignPick {
 	positions := make(map[[32]byte][]int, len(oldKeys))
 	for i, key := range oldKeys {
 		positions[key] = append(positions[key], i)
@@ -58,13 +102,16 @@ func alignChatKeyIndices(oldKeys, nextKeys [][32]byte) []chatAlignPick {
 	picks := make([]chatAlignPick, 0, len(oldKeys)+len(nextKeys))
 	var pending []int
 	cursor := 0
+	newTurn := false
 	for j, key := range nextKeys {
 		candidates := positions[key]
 		pos := sort.SearchInts(candidates, cursor)
-		if pos == len(candidates) {
+		if rowKind := kind(j); pos == len(candidates) || newTurn && rowKind == chatRowReply {
+			newTurn = newTurn || rowKind == chatRowMessage
 			pending = append(pending, j)
 			continue
 		}
+		newTurn = false
 		match := candidates[pos]
 		for g := cursor; g < match; g++ {
 			picks = append(picks, chatAlignPick{fromOld: true, idx: g, nextIdx: -1})
@@ -111,7 +158,7 @@ func alignChatHistories(old, next []json.RawMessage) ([]json.RawMessage, error) 
 		}
 		nextKeys[j] = key
 	}
-	picks := alignChatKeyIndices(oldKeys, nextKeys)
+	picks := alignChatKeyIndices(oldKeys, nextKeys, func(j int) chatRowKind { return chatRawRowKind(next[j]) })
 	extra := 0
 	if system != nil {
 		extra = 1
@@ -160,7 +207,7 @@ func alignTypedChatHistories(old, next []llmtypes.MessageContent) ([]llmtypes.Me
 		}
 		nextKeys[j] = key
 	}
-	picks := alignChatKeyIndices(oldKeys, nextKeys)
+	picks := alignChatKeyIndices(oldKeys, nextKeys, func(j int) chatRowKind { return chatTypedRowKind(next[j]) })
 	extra := 0
 	if system != nil {
 		extra = 1
@@ -219,7 +266,7 @@ func alignRawAndTypedChatHistories(oldRaw []json.RawMessage, next []llmtypes.Mes
 		}
 		nextKeys[j] = key
 	}
-	picks := alignChatKeyIndices(oldKeys, nextKeys)
+	picks := alignChatKeyIndices(oldKeys, nextKeys, func(j int) chatRowKind { return chatTypedRowKind(next[j]) })
 	extra := 0
 	if systemTyped != nil {
 		extra = 1

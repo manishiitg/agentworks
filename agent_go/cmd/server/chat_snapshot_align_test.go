@@ -121,6 +121,47 @@ func TestAlignTypedChatHistoriesPreservesPointersAndOrder(t *testing.T) {
 	}
 }
 
+// #6803: a reply with the same words as an earlier one replaced it, so the earlier turn had no reply.
+func TestAlignChatHistoriesKeepsRepeatedReplies(t *testing.T) {
+	msg := func(role llmtypes.ChatMessageType, text string) llmtypes.MessageContent {
+		return llmtypes.MessageContent{Role: role, Parts: []llmtypes.ContentPart{llmtypes.TextContent{Text: text}}}
+	}
+	human, ai := llmtypes.ChatMessageTypeHuman, llmtypes.ChatMessageTypeAI
+	saved := []llmtypes.MessageContent{msg(human, "q1"), msg(ai, "Done.")}
+	turn := []llmtypes.MessageContent{msg(human, "q2"), msg(ai, "Done.")}
+	want := "q1 Done. q2 Done. "
+	texts := func(rows []llmtypes.MessageContent) (out string) {
+		for _, row := range rows {
+			out += row.Parts[0].(llmtypes.TextContent).Text + " "
+		}
+		return out
+	}
+	typed := mergeRestoredChatHistoryBody(saved, turn)
+	if got := texts(typed); got != want {
+		t.Fatalf("the new turn's rows: got %q, want %q", got, want)
+	}
+	// Saving the same turn again, alone or with the whole chat, adds nothing.
+	for _, again := range [][]llmtypes.MessageContent{turn, typed} {
+		if got := texts(mergeRestoredChatHistoryBody(typed, again)); got != want {
+			t.Fatalf("saved again: got %q, want %q", got, want)
+		}
+	}
+	savedRaw, err := chatHistoryToRaw(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	turnRaw, err := chatHistoryToRaw(turn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := alignChatHistories(savedRaw, turnRaw); err != nil || len(raw) != 4 {
+		t.Fatalf("raw rows: %d, %v", len(raw), err)
+	}
+	if raw, _, _, err := alignRawAndTypedChatHistories(savedRaw, turn); err != nil || len(raw) != 4 {
+		t.Fatalf("saved rows: %d, %v", len(raw), err)
+	}
+}
+
 func TestAlignRawAndTypedChatHistoriesOnlyRedecodesGapRows(t *testing.T) {
 	msg := func(role llmtypes.ChatMessageType, text string) llmtypes.MessageContent {
 		return llmtypes.MessageContent{Role: role, Parts: []llmtypes.ContentPart{llmtypes.TextContent{Text: text}}}
