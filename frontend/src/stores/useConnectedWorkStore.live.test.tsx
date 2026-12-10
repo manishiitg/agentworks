@@ -5,17 +5,18 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 // Owner, 20 Nov (#3383): an agent starting or stopping on another network shows at once, from that network's own
 // live stream, instead of after the next 10 s poll.
-const { feeds, feed } = vi.hoisted(() => {
+const { feeds, feed, machine } = vi.hoisted(() => {
+  const machine = { ssh_state: 'online' }
   const feeds = new Map<string, { status: string; changed?: () => void }>()
   const feed = (base: string) => {
     if (!feeds.has(base)) feeds.set(base, { status: 'live' })
     const entry = feeds.get(base)!
     return { getStatus: () => entry.status, subscribe: (_kinds: unknown, _scope: unknown, changed: () => void) => { entry.changed = changed; return () => { entry.changed = undefined } } }
   }
-  return { feeds, feed }
+  return { feeds, feed, machine }
 })
 vi.mock('../services/liveFeed', () => ({ liveFeed: feed('active'), connectionLiveFeed: (base: string) => feed(base) }))
-vi.mock('../services/desktopConnections', () => ({ desktopRequest: (path = '') => Promise.resolve(path ? { status: 'connected', projects: [] } : { connections: [{ id: 'abc', name: 'Server', server: 'https://example.com' }] }) }))
+vi.mock('../services/desktopConnections', () => ({ desktopRequest: (path = '') => Promise.resolve(path ? { status: 'connected', projects: [] } : { connections: [{ id: 'abc', name: 'Server', server: 'https://example.com' }, { id: 'box', name: 'Box', server: '', kind: 'ssh', ...machine }] }) }))
 vi.mock('../services/api', () => ({
   agentApi: { getHeaderSummary: () => Promise.resolve({ active_sessions: [] }) },
   getAuthToken: () => 'token', connectionApiBase: (id: string) => id === 'local' ? 'http://mac' : `http://mac/api/connections/${id}`,
@@ -53,4 +54,17 @@ it('reads another network\'s activity as soon as its live stream says agents cha
   expect(reads).toEqual([])
   await act(async () => { root.unmount() })
   expect(remote?.changed).toBeUndefined()
+})
+
+// #6817: the list is first read while the machine's tunnel is still connecting; New agent said so for a minute.
+it('shows a machine as online soon after it connects', async () => {
+  machine.ssh_state = 'connecting'
+  const state = () => useConnectedWorkStore.getState().connections.find(item => item.id === 'box')?.ssh_state
+  const root = createRoot(document.createElement('div'))
+  await act(async () => { await useConnectedWorkStore.getState().refresh(true); root.render(<Menu />) })
+  expect(state()).toBe('connecting')
+  machine.ssh_state = 'online'
+  await act(async () => { await vi.advanceTimersByTimeAsync(2_100) })
+  expect(state()).toBe('online')
+  await act(async () => { root.unmount() })
 })
