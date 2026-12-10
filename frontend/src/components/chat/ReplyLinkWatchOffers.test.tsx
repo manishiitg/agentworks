@@ -1,0 +1,196 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import type { ConditionTrigger } from '../../api/conditionTriggers'
+import type { PollingEvent } from '../../services/api-types'
+import { linkWatchOffersByReply, parseWatchableLinkUrl } from '../../utils/slackWaits'
+import { ReplyLinkWatchOffers } from './ReplyLinkWatchOffers'
+
+const mockState = vi.hoisted(() => ({
+  watchSlack: vi.fn().mockResolvedValue({ id: 'cond-slack' }),
+  watchPR: vi.fn().mockResolvedValue({ id: 'cond-pr' }),
+  sendWorkspacePaneMessageToChat: vi.fn().mockResolvedValue({}),
+}))
+
+vi.mock('../../api/conditionTriggers', () => ({
+  conditionTriggersApi: {
+    watchSlack: (...args: unknown[]) => mockState.watchSlack(...args),
+    watchPR: (...args: unknown[]) => mockState.watchPR(...args),
+  },
+}))
+
+vi.mock('../../stores/useChatStore', () => ({
+  useChatStore: (select: (s: unknown) => unknown) =>
+    select({
+      chatTabs: {
+        tab1: {
+          tabId: 'tab1',
+          sessionId: 'chat-1',
+          metadata: { agentProfileId: 'work', agentProfileProjectId: 'proj-1' },
+        },
+      },
+    }),
+}))
+
+vi.mock('../../utils/workspacePaneChat', () => ({
+  sendWorkspacePaneMessageToChat: (...args: unknown[]) => mockState.sendWorkspacePaneMessageToChat(...args),
+}))
+
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+
+let host: HTMLDivElement | null = null
+
+beforeEach(() => {
+  window.localStorage.clear()
+})
+
+afterEach(() => {
+  host?.remove()
+  host = null
+  vi.clearAllMocks()
+})
+
+it('parses Slack, GitHub PR/Issue, Google Docs/Sheets, Linear, and Notion links and ignores unrelated URLs', () => {
+  expect(parseWatchableLinkUrl('https://acme.slack.com/archives/C0REL00001/p1796284443679519')).toMatchObject({
+    kind: 'slack',
+    native: true,
+    slackChannelId: 'C0REL00001',
+    slackThreadTs: '1796284443.679519',
+  })
+  expect(parseWatchableLinkUrl('https://github.com/acme/web-app/pull/418')).toMatchObject({
+    kind: 'github_pr',
+    native: true,
+    githubRepo: 'acme/web-app',
+    githubNumber: 418,
+  })
+  expect(parseWatchableLinkUrl('https://github.com/acme/web-app/issues/912')).toMatchObject({
+    kind: 'github_issue',
+    native: false,
+    title: 'acme/web-app#912',
+  })
+  expect(parseWatchableLinkUrl('https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQr/edit')).toMatchObject({
+    kind: 'google_doc',
+    badge: 'Google Doc',
+    native: false,
+  })
+  expect(parseWatchableLinkUrl('https://docs.google.com/spreadsheets/d/1ZyXwVuTsRqPoNmLkJi/edit')).toMatchObject({
+    kind: 'google_doc',
+    badge: 'Google Sheet',
+  })
+  expect(parseWatchableLinkUrl('https://linear.app/acme/issue/ENG-412/fix-retry-header')).toMatchObject({
+    kind: 'linear',
+    title: 'Linear ENG-412',
+  })
+  expect(parseWatchableLinkUrl('https://www.notion.so/acme/Q4-Launch-Spec-1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d')).toMatchObject({
+    kind: 'notion',
+    title: '"Q4 Launch Spec"',
+  })
+  expect(parseWatchableLinkUrl('https://example.com/blog/post')).toBeNull()
+})
+
+it('linkWatchOffersByReply extracts links from user/agent turns, skips already-watched links, and suppresses setup prompts', () => {
+  const events: PollingEvent[] = [
+    {
+      id: 'u1',
+      session_id: 'chat-1',
+      type: 'user_message',
+      timestamp: '2026-12-10T10:00:00Z',
+      data: { data: { content: 'Check https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQr/edit please' } },
+    } as unknown as PollingEvent,
+    { id: 'r1', session_id: 'chat-1', type: 'agent_message', timestamp: '2026-12-10T10:00:05Z', data: { data: { content: 'Done!' } } } as unknown as PollingEvent,
+    // Watcher setup prompt should NOT recursively offer another Watch chip
+    {
+      id: 'u2',
+      session_id: 'chat-1',
+      type: 'user_message',
+      timestamp: '2026-12-10T10:01:00Z',
+      data: { data: { content: 'Set up a scheduled Watcher attached to this chat for https://linear.app/acme/issue/ENG-412/fix' } },
+    } as unknown as PollingEvent,
+    { id: 'r2', session_id: 'chat-1', type: 'agent_message', timestamp: '2026-12-10T10:01:05Z', data: { data: { content: 'Watcher created.' } } } as unknown as PollingEvent,
+    // Already watched PR should be skipped
+    {
+      id: 'u3',
+      session_id: 'chat-1',
+      type: 'user_message',
+      timestamp: '2026-12-10T10:02:00Z',
+      data: { data: { content: 'Review https://github.com/acme/web-app/pull/418' } },
+    } as unknown as PollingEvent,
+    { id: 'r3', session_id: 'chat-1', type: 'agent_message', timestamp: '2026-12-10T10:02:05Z', data: { data: { content: 'Looks good.' } } } as unknown as PollingEvent,
+  ]
+
+  const existing: ConditionTrigger[] = [
+    {
+      id: 'cond-pr-418',
+      name: 'Watch PR #418',
+      enabled: true,
+      cron_expression: '* * * * *',
+      timezone: '',
+      script: '',
+      sha256: '',
+      revision: 'rev-1',
+      target: { kind: 'agent', chat_id: 'c1' },
+      github_pr: { repository: 'acme/web-app', number: 418, mode: 'ready' },
+    },
+  ]
+
+  const map = linkWatchOffersByReply(events, new Set(['r1', 'r2', 'r3']), existing, 'chat-1')
+  expect(map.get('r1')?.[0].kind).toBe('google_doc')
+  expect(map.has('r2')).toBe(false)
+  expect(map.has('r3')).toBe(false)
+})
+
+it('ReplyLinkWatchOffers starts native Slack/PR watchers directly and sends chat setup message for Google Doc/Linear/Notion', async () => {
+  const onStarted = vi.fn()
+  const prOffer = parseWatchableLinkUrl('https://github.com/acme/web-app/pull/418')!
+  const docOffer = parseWatchableLinkUrl('https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQr/edit')!
+
+  host = document.createElement('div')
+  document.body.appendChild(host)
+  const root = createRoot(host)
+
+  // Suppressed while streaming
+  await act(async () => {
+    root.render(<ReplyLinkWatchOffers sessionId="chat-1" offers={[prOffer]} streaming onStarted={onStarted} />)
+  })
+  expect(host.querySelector('[data-testid="link-watch-offer-row"]')).toBeNull()
+
+  // Native GitHub PR "Checks only" (secondary)
+  await act(async () => {
+    root.render(<ReplyLinkWatchOffers sessionId="chat-1" offers={[prOffer]} onStarted={onStarted} />)
+  })
+  await act(async () => {
+    ;(host!.querySelector('[data-testid="link-watch-offer-secondary"]') as HTMLButtonElement).click()
+  })
+  expect(mockState.watchPR).toHaveBeenCalledWith('proj-1', 'chat-1', { repository: 'acme/web-app', number: 418 }, 'checks')
+  expect(onStarted).toHaveBeenCalledTimes(1)
+
+  // Google Doc sends setup prompt to chat agent
+  await act(async () => {
+    root.render(<ReplyLinkWatchOffers sessionId="chat-1" offers={[docOffer]} onStarted={onStarted} />)
+  })
+  await act(async () => {
+    ;(host!.querySelector('[data-testid="link-watch-offer-primary"]') as HTMLButtonElement).click()
+  })
+  expect(mockState.sendWorkspacePaneMessageToChat).toHaveBeenCalledWith(
+    expect.objectContaining({
+      tabId: 'tab1',
+      message: expect.stringContaining('docs.google.com/document/d/1AbCdEfGhIjKlMnOpQr'),
+    }),
+  )
+
+  // Dismiss + Undo persistence
+  const linearOffer = parseWatchableLinkUrl('https://linear.app/acme/issue/ENG-412/fix')!
+  await act(async () => {
+    root.render(<ReplyLinkWatchOffers sessionId="chat-1" offers={[linearOffer]} />)
+  })
+  await act(async () => {
+    ;(host!.querySelector('[data-testid="link-watch-offer-dismiss"]') as HTMLButtonElement).click()
+  })
+  expect(host.querySelector('[data-testid="link-watch-offer-row"]')).toBeNull()
+  expect(host.querySelector('[data-testid="link-watch-offer-dismissed"]')).not.toBeNull()
+  await act(async () => {
+    ;(host!.querySelector('[data-testid="link-watch-offer-undo"]') as HTMLButtonElement).click()
+  })
+  expect(host.querySelector('[data-testid="link-watch-offer-row"]')).not.toBeNull()
+})

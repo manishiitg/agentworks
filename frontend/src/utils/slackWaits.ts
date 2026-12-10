@@ -492,6 +492,263 @@ export function summarizeProjectWatcherNudgeState(
   }
 }
 
+export type WatchableLinkKind = 'slack' | 'github_pr' | 'github_issue' | 'google_doc' | 'linear' | 'notion'
+
+export interface ReplyLinkWatchOffer {
+  kind: WatchableLinkKind
+  key: string
+  url: string
+  badge: string
+  title: string
+  native: boolean
+  // Structured fields for native 1-click Watchers
+  slackChannelId?: string
+  slackThreadTs?: string
+  slackIsDirect?: boolean
+  githubRepo?: string
+  githubNumber?: number
+  // Action labels
+  primaryLabel: string
+  secondaryLabel?: string
+}
+
+const GENERIC_HTTPS_URL_RE = /https:\/\/[^\s<>)\]"']+/gi
+
+/**
+ * Parse one Slack, GitHub PR/Issue, Google Doc/Sheet/Slides, Linear ticket, or Notion page URL (#6993).
+ * Pure client-side parse — zero network calls.
+ */
+export function parseWatchableLinkUrl(rawInput: string): ReplyLinkWatchOffer | null {
+  const raw = rawInput.trim().replace(/[.,!?;:]+$/, '')
+  if (!raw.startsWith('https://')) return null
+
+  const slack = parseSlackArchiveUrl(raw)
+  if (slack) {
+    const isThread = Boolean(slack.threadTs)
+    const title = slack.isDirect ? 'Slack DM' : isThread ? 'Slack thread' : 'Slack channel'
+    return {
+      kind: 'slack',
+      key: `link:slack:${slack.channelId}:${slack.threadTs || 'all'}`,
+      url: slack.url,
+      badge: 'Slack',
+      title,
+      native: true,
+      slackChannelId: slack.channelId,
+      slackThreadTs: slack.threadTs,
+      slackIsDirect: slack.isDirect,
+      primaryLabel: isThread ? 'Watch (3h)' : 'Keep watching',
+      secondaryLabel: isThread ? 'Keep watching' : 'Watch (3h)',
+    }
+  }
+
+  let u: URL
+  try {
+    u = new URL(raw)
+  } catch {
+    return null
+  }
+  const host = u.hostname.toLowerCase()
+  const parts = u.pathname.replace(/^\/+|\/+$/g, '').split('/').filter(Boolean)
+
+  // GitHub PR or Issue
+  if (host === 'github.com' && parts.length >= 4 && (parts[2] === 'pull' || parts[2] === 'issues') && /^[0-9]+$/.test(parts[3])) {
+    const repo = `${parts[0]}/${parts[1]}`
+    const num = Number(parts[3])
+    const isPR = parts[2] === 'pull'
+    const canonical = `https://github.com/${repo}/${isPR ? 'pull' : 'issues'}/${num}`
+    return {
+      kind: isPR ? 'github_pr' : 'github_issue',
+      key: `link:github:${repo}#${num}`,
+      url: canonical,
+      badge: isPR ? 'GitHub PR' : 'GitHub Issue',
+      title: `${repo}#${num}`,
+      native: isPR,
+      githubRepo: repo,
+      githubNumber: num,
+      primaryLabel: isPR ? 'Watch & fix' : 'Watch replies',
+      secondaryLabel: isPR ? 'Checks only' : undefined,
+    }
+  }
+
+  // Google Docs / Sheets / Slides
+  if (
+    host === 'docs.google.com' &&
+    (parts[0] === 'document' || parts[0] === 'spreadsheets' || parts[0] === 'presentation') &&
+    parts[1] === 'd' &&
+    parts[2] &&
+    /^[A-Za-z0-9_-]{10,}$/.test(parts[2])
+  ) {
+    const docType = parts[0] === 'spreadsheets' ? 'Google Sheet' : parts[0] === 'presentation' ? 'Google Slides' : 'Google Doc'
+    return {
+      kind: 'google_doc',
+      key: `link:gdoc:${parts[2]}`,
+      url: raw,
+      badge: docType,
+      title: docType,
+      native: false,
+      primaryLabel: 'Watch comments & edits',
+      secondaryLabel: 'Comments only',
+    }
+  }
+
+  // Linear ticket
+  if (host === 'linear.app' && parts.length >= 3 && parts[1] === 'issue' && /^[A-Za-z]+-[0-9]+$/.test(parts[2])) {
+    const ticket = parts[2].toUpperCase()
+    return {
+      kind: 'linear',
+      key: `link:linear:${ticket}`,
+      url: raw,
+      badge: 'Linear',
+      title: `Linear ${ticket}`,
+      native: false,
+      primaryLabel: 'Watch status & comments',
+      secondaryLabel: 'Comments only',
+    }
+  }
+
+  // Notion page / database item
+  if ((host === 'notion.so' || host === 'www.notion.so' || host.endsWith('.notion.site')) && parts.length >= 1) {
+    const slug = parts[parts.length - 1]
+    const hex = slug.match(/[0-9a-f]{32}$/i)
+    if (hex) {
+      const readable = slug.replace(/-?[0-9a-f]{32}$/i, '').replace(/-/g, ' ').trim()
+      const name = readable ? `"${readable.slice(0, 60)}"` : 'Notion page'
+      return {
+        kind: 'notion',
+        key: `link:notion:${hex[0].toLowerCase()}`,
+        url: raw,
+        badge: 'Notion',
+        title: name,
+        native: false,
+        primaryLabel: 'Watch comments & edits',
+        secondaryLabel: 'Edits only',
+      }
+    }
+  }
+
+  return null
+}
+
+/** Extract unique watchable links from a text block in order of appearance. */
+export function extractWatchableLinks(text: string): ReplyLinkWatchOffer[] {
+  if (!text || !text.includes('https://')) return []
+  GENERIC_HTTPS_URL_RE.lastIndex = 0
+  const seen = new Set<string>()
+  const out: ReplyLinkWatchOffer[] = []
+  let match: RegExpExecArray | null
+  while ((match = GENERIC_HTTPS_URL_RE.exec(text)) !== null) {
+    const parsed = parseWatchableLinkUrl(match[0])
+    if (parsed && !seen.has(parsed.key)) {
+      seen.add(parsed.key)
+      out.push(parsed)
+    }
+  }
+  return out
+}
+
+function extractMessageEventText(event: PollingEvent): string {
+  const outer = event.data as Record<string, unknown> | undefined
+  const payload = outer?.data && typeof outer.data === 'object' ? (outer.data as Record<string, unknown>) : outer || {}
+  const metadata = payload.metadata as Record<string, unknown> | undefined
+  if (typeof metadata?.display_content === 'string') return metadata.display_content
+  return ['content', 'final_result', 'result', 'message', 'text']
+    .map(key => (typeof payload[key] === 'string' ? payload[key] : ''))
+    .filter(Boolean)
+    .join('\n')
+}
+
+function isWatcherSetupOrDeliveryText(text: string): boolean {
+  const trimmed = text.trim()
+  if (!trimmed) return false
+  return (
+    trimmed.startsWith('Set up a ') ||
+    trimmed.startsWith('Help me set up ') ||
+    trimmed.includes('manage_condition_triggers') ||
+    trimmed.includes('[Condition event ')
+  )
+}
+
+function isLinkAlreadyWatched(offer: ReplyLinkWatchOffer, triggers: ConditionTrigger[]): boolean {
+  for (const t of triggers) {
+    if (!t.enabled || t.completed_at) continue
+    if (offer.kind === 'slack' && t.reply_wait?.source === 'slack' && offer.slackChannelId) {
+      if (t.reply_wait.target_id === offer.slackChannelId && (!t.reply_wait.thread_id || t.reply_wait.thread_id === offer.slackThreadTs)) {
+        return true
+      }
+    }
+    if (offer.kind === 'github_pr' && t.github_pr && offer.githubRepo && offer.githubNumber) {
+      if (t.github_pr.repository.toLowerCase() === offer.githubRepo.toLowerCase() && t.github_pr.number === offer.githubNumber) {
+        return true
+      }
+    }
+    if (offer.kind === 'github_issue' && t.reply_wait?.source === 'github_issue' && offer.githubRepo && offer.githubNumber) {
+      if (
+        t.reply_wait.target_id.toLowerCase() === offer.githubRepo.toLowerCase() &&
+        String(t.reply_wait.thread_id || '') === String(offer.githubNumber)
+      ) {
+        return true
+      }
+    }
+    // Check name/message/target URL match for scripted MCP/Google Watchers
+    const hay = `${t.name || ''} ${t.target?.message || ''}`.toLowerCase()
+    if (offer.kind === 'linear' && hay.includes(offer.title.toLowerCase())) return true
+    if (offer.kind === 'google_doc' && hay.includes(offer.key.replace(/^link:gdoc:/, '').toLowerCase())) return true
+    if (offer.kind === 'notion' && hay.includes(offer.key.replace(/^link:notion:/, '').toLowerCase())) return true
+  }
+  return false
+}
+
+/**
+ * Find watchable URLs (Slack, GitHub PR/Issue, Google Docs/Sheets, Linear, Notion) mentioned
+ * in each turn's user message or assistant reply so ChatArea can show one quiet inline Watch
+ * chip right below that reply (#6993).
+ *
+ * Anti-noise rules:
+ * - Skips watcher-setup prompts and incoming watcher deliveries (no recursive nudges).
+ * - Skips links already covered by an active project Watcher.
+ * - Caps at 1 offer per reply turn.
+ */
+export function linkWatchOffersByReply(
+  events: PollingEvent[],
+  replyIds: ReadonlySet<string>,
+  projectTriggers: ConditionTrigger[],
+  sessionId: string,
+): Map<string, ReplyLinkWatchOffer[]> {
+  const result = new Map<string, ReplyLinkWatchOffer[]>()
+  if (!events.length || !replyIds.size) return result
+  const normalized = normalizeTranscriptChunkEvents(events)
+  let pending = new Map<string, ReplyLinkWatchOffer>()
+  let skipTurn = false
+
+  const collect = (text: string) => {
+    for (const offer of extractWatchableLinks(text)) {
+      if (!isLinkAlreadyWatched(offer, projectTriggers)) {
+        pending.set(offer.key, offer)
+      }
+    }
+  }
+
+  for (const event of normalized) {
+    if (sessionId && event.session_id && event.session_id !== sessionId) continue
+    if (event.type === 'user_message') {
+      pending = new Map()
+      const text = extractMessageEventText(event)
+      skipTurn = isWatcherSetupOrDeliveryText(text)
+      if (!skipTurn) collect(text)
+      continue
+    }
+    if (skipTurn) continue
+    if (event.id && replyIds.has(event.id)) {
+      collect(extractMessageEventText(event))
+      if (pending.size > 0) {
+        result.set(event.id, [...pending.values()].slice(0, 1))
+        pending = new Map()
+      }
+    }
+  }
+  return result
+}
+
 type ReplyRow = { id: string; timestamp?: string; session_id?: string }
 
 /** Each reply wait (Slack or GitHub issue) goes under the first reply of this chat at or after it was sent. */
