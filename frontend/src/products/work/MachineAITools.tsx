@@ -9,6 +9,7 @@ import { SharedAccountUsageLine } from '../../components/providers/SharedTokenUs
 import { accountRelation, accountStatusText } from '../../components/providers/ProviderAccounts'
 import { allowedModelsText } from '../../utils/allowedModels'
 import { Segmented } from '../../components/providers/ChoiceChips'
+import { AiPlaceToolAction, fetchAiPlaces, type AiPlaceTool } from '../../components/providers/UseMineButton'
 import { ServerSignIn } from '../../components/providers/ServerAccounts'
 import ModalPortal from '../../components/ui/ModalPortal'
 import llmConfigService, {
@@ -126,6 +127,10 @@ export function MachineAITools({
 }) {
   const [tools, setTools] = useState<MachineTool[] | null>(null)
   const [accounts, setAccounts] = useState<ProviderConnection[]>([])
+  // Add a machine: what the server says about each tool here, for "Use my <tool> here" (#6842).
+  const [placeTools, setPlaceTools] = useState<AiPlaceTool[]>([])
+  // The tool just installed with that button: bringing the person's account follows by itself.
+  const [bringing, setBringing] = useState('')
   const [statuses, setStatuses] = useState<Record<string, ProviderAccountStatus>>({})
   const [loadError, setLoadError] = useState('')
   const [actionError, setActionError] = useState('')
@@ -168,7 +173,11 @@ export function MachineAITools({
 
   const reload = useCallback(async (notifyChanged = false) => {
     try {
+      const asked = compact ? fetchAiPlaces(server.id).catch(() => []) : undefined
       const nextTools = await loadMachineTools(server.id)
+      const places = asked ? await asked : []
+      const nextPlaceTools = places.find(place => place.id === server.id && place.reachable)?.tools ?? []
+      setPlaceTools(nextPlaceTools)
       setTools(nextTools)
       setLoadError('')
       const shouldLoadAccounts = !compact || nextTools.some(tool => tool.installed && (tool.id !== 'pi-cli' || tool.signedIn))
@@ -176,13 +185,13 @@ export function MachineAITools({
         setAccounts([])
         onReadyChangeRef.current?.(machineReady(nextTools, []))
         if (notifyChanged) onChangedRef.current?.()
-        return { tools: nextTools, accounts: [] as ProviderConnection[] }
+        return { tools: nextTools, accounts: [] as ProviderConnection[], placeTools: nextPlaceTools }
       }
       const nextAccounts = await api.listAll().catch(() => [] as ProviderConnection[])
       setAccounts(nextAccounts)
       onReadyChangeRef.current?.(machineReady(nextTools, nextAccounts))
       if (notifyChanged) onChangedRef.current?.()
-      return { tools: nextTools, accounts: nextAccounts }
+      return { tools: nextTools, accounts: nextAccounts, placeTools: nextPlaceTools }
     } catch {
       setLoadError(`Couldn't check the AI tools on ${server.name}.`)
       return null
@@ -272,7 +281,9 @@ export function MachineAITools({
       setInstallError({ provider, text: `${label(provider)} didn't install on ${server.name}. The window above shows why; often the machine can't reach the internet. Install it on the machine yourself, then press Check again.` })
       return
     }
-    if (!tool.signedIn) setSigningIn({ provider, accountId: '' })
+    if (tool.signedIn) return
+    if (result?.placeTools.some(item => item.provider === provider && item.state === 'missing' && item.method)) setBringing(provider)
+    else setSigningIn({ provider, accountId: '' })
   }
 
   const saveNewAccount = async () => {
@@ -585,6 +596,7 @@ export function MachineAITools({
             const ownAccounts = accounts.filter(record => record.provider === tool.id && accountRelation(record) === 'own' && !record.via_connection)
             const companyAccounts = accounts.filter(record => record.provider === tool.id && Boolean(record.via_connection))
             const defaultId = defaultRecord?.id || `global:${tool.id}`
+            const placeTool = placeTools.find(item => item.provider === tool.id)
             const canAddForTool = !compact && defaultRecord?.personal_accounts_allowed !== false && tool.id !== 'pi-cli'
             const isSigningDefault = signingIn?.provider === tool.id && signingIn.accountId === ''
             const confirmingDefault = confirming?.record.id === defaultId
@@ -625,9 +637,12 @@ export function MachineAITools({
                           <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">Machine login</span>
                         </div>
                         <div className="mt-0.5">{renderStatus(defaultId, tool.signedIn, false)}</div>
+                        {placeTool?.state === 'missing' && placeTool.note && <p className="mt-0.5 text-xs text-muted-foreground">{placeTool.note}</p>}
+                        {placeTool?.state === 'not_allowed' && <p className="mt-0.5 text-xs text-muted-foreground">{placeTool.reason}</p>}
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5">
-                        {!tool.signedIn && tool.canSignIn && !isSigningDefault && (
+                        <AiPlaceToolAction place={server.id} tool={placeTool} autoStart={bringing === tool.id} onDone={() => { setBringing(''); void reload(true) }} />
+                        {!tool.signedIn && tool.canSignIn && !isSigningDefault && !placeTool?.method && placeTool?.state !== 'not_allowed' && !(compact && ownAccounts.length > 0) && (
                           <button type="button" onClick={() => { setConfirming(null); setSigningIn({ provider: tool.id, accountId: '' }) }} className={subtleButtonClass}>
                             <LogIn className="h-3 w-3" aria-hidden="true" />Sign in
                           </button>
@@ -781,10 +796,10 @@ export function MachineAITools({
 
       {shown.length === 0 && !installing && !installError && (
         <div className="rounded-lg border border-border bg-muted/40 px-3 py-2.5">
-          <div className="text-sm font-medium">Install Claude Code</div>
-          <p className="mt-0.5 text-xs text-muted-foreground">For your account on this machine only. No admin rights needed. Then sign in from {machine.thisComputer}.</p>
+          <div className="text-sm font-medium">{compact ? `Your AI isn’t on ${server.name} yet` : 'Install Claude Code'}</div>
+          <p className="mt-0.5 text-xs text-muted-foreground">{compact ? `Installs it for your account on ${server.name} only, with no admin rights, then brings your account.` : `For your account on this machine only. No admin rights needed. Then sign in from ${machine.thisComputer}.`}</p>
           <div className="mt-2 flex flex-wrap gap-1.5">
-            <button type="button" onClick={() => void install('claude-code')} className="rounded-lg bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground">Install Claude Code</button>
+            <button type="button" onClick={() => void install('claude-code')} className="rounded-lg bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground">{compact ? 'Use my Claude Code here' : 'Install Claude Code'}</button>
             <button type="button" onClick={() => void install('codex-cli')} className="rounded-lg border border-border px-2.5 py-1 text-xs hover:bg-muted">Codex instead</button>
             {extraInstallable.map(tool => (
               <button key={tool.id} type="button" onClick={() => void install(tool.id)} className="rounded-lg border border-border px-2.5 py-1 text-xs hover:bg-muted">{tool.label}</button>

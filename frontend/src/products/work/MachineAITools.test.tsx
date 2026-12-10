@@ -66,6 +66,8 @@ vi.mock('../../components/providers/ServerAccounts', () => ({
   },
 }))
 
+vi.mock('../../components/providers/UseMineButton', () => ({ AiPlaceToolAction: () => null, fetchAiPlaces: async () => [] }))
+
 vi.mock('../../components/providers/GuidedProviderTerminal', () => ({
   default: () => <div data-testid="mock-terminal" />,
 }))

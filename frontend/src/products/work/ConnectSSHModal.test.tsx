@@ -31,6 +31,7 @@ vi.mock('../../stores/useConnectedWorkStore', () => {
   store.getState = () => ({ refresh: vi.fn() })
   return { useConnectedWorkStore: store }
 })
+vi.mock('../../components/providers/UseMineButton', () => ({ AiPlaceToolAction: () => null, fetchAiPlaces: async () => [] }))
 vi.mock('../../components/ui/ModalPortal', () => ({ default: ({ children }: { children: unknown }) => children }))
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
@@ -110,7 +111,7 @@ describe('Connect SSH machine (#6304)', () => {
       await act(async () => { await new Promise(resolve => setTimeout(resolve, 1500)) })
       expect(manifest).toHaveBeenCalledWith('conn-1')
       expect(host.textContent).toContain('AI on this machine')
-      button(host, 'Install Claude Code')
+      button(host, 'Use my Claude Code here')
       expect(button(host, 'Start a chat').disabled).toBe(true)
       await act(async () => { button(host, 'Skip for now').click() })
       expect(onConnected).toHaveBeenCalledWith(connection)
@@ -140,9 +141,9 @@ describe('Connect SSH machine (#6304)', () => {
       await act(async () => { button(host, 'Check machine').click() })
       await act(async () => { button(host, 'Set up').click() })
       await act(async () => { await new Promise(resolve => setTimeout(resolve, 1500)) })
-      // Unconfigured Pi (npx fallback) stays hidden; Install Claude Code / Codex / other CLIs stay offered.
+      // Unconfigured Pi (npx fallback) stays hidden; Claude Code / Codex / other CLIs stay offered.
       expect(host.textContent).not.toContain('Installed, not signed in')
-      button(host, 'Install Claude Code')
+      button(host, 'Use my Claude Code here')
       button(host, 'Codex instead')
       button(host, 'Cursor')
       button(host, 'Antigravity')

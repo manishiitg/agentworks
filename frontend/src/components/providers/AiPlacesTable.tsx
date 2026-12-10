@@ -106,8 +106,15 @@ function PlaceToolCell({ place, tool }: { place: AiPlace; tool?: AiPlaceTool }) 
   )
 }
 
-export function AiPlacesTable({ onOpenProvider }: { onOpenProvider?: (provider: string) => void }) {
-  const { places, loading, error, refresh } = useAiPlace()
+export function AiPlacesTable({ onOpenProvider, embedded = false, kinds }: {
+  onOpenProvider?: (provider: string) => void
+  /** Inside first-time setup: no heading of its own. */
+  embedded?: boolean
+  /** Only these kinds of places. */
+  kinds?: AiPlace['kind'][]
+}) {
+  const { places: allPlaces, loading, error, refresh } = useAiPlace()
+  const places = kinds ? allPlaces.filter(place => kinds.includes(place.kind)) : allPlaces
 
   const columns: Array<{ provider: string; label: string }> = []
   const seen = new Set<string>()
@@ -122,7 +129,7 @@ export function AiPlacesTable({ onOpenProvider }: { onOpenProvider?: (provider: 
 
   return (
     <div className="mx-auto max-w-6xl">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+      {!embedded && <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-xl font-semibold text-foreground">Where your AI works</h2>
           <p className="mt-1 text-sm text-muted-foreground">
@@ -138,7 +145,7 @@ export function AiPlacesTable({ onOpenProvider }: { onOpenProvider?: (provider: 
           <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
           <span>Refresh</span>
         </button>
-      </div>
+      </div>}
 
       {error && (
         <div className="mb-4 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive" role="alert">
