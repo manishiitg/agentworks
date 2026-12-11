@@ -230,7 +230,7 @@ workflow_id or other project selector exactly as returned; do not infer a new ro
    Live dashboards supply index.tsx and optional relative source/assets; a quick shareable page may supply index.html. JSON dashboards are not supported.
    Images/fonts use matching base64 data URLs. Optional scripts go under scripts/.
    Maximum:100 files and8 MiB per bundle.
-4. `dashboard action=update` takes changed files/title, optional remove paths and
+4. `dashboard action=update` takes changed files/title, `edits` (find/replace for a small change), optional remove paths and
    expected_revision. Omitted files remain. Stale revisions are refused.
    There is no draft and no publish step: create and update are live at once for
    everyone who can open the dashboard, and their reply's `check` lists problems

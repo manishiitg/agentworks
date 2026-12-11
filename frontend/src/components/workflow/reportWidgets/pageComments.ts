@@ -15,16 +15,23 @@ export type CommentPlace = {
 }
 export type PageComments = {
   picking: boolean
-  /** number 0 is the comment being written: marked, without a pin. */
-  marks: { id: string; number: number; place: CommentPlace; done: boolean; active: boolean }[]
+  /** Comments can be spoken here. */
+  voice: boolean
+  /** pin is the letter on the mark; the comment being written has none. */
+  marks: { id: string; pin?: string; place: CommentPlace; state: 'new' | 'sent' | 'answered'; active: boolean }[]
   reveal?: { id: string; token: number }
 }
 export type PageCommentEvent =
-  | { type: 'picked'; place?: CommentPlace; quote: string }
+  | { type: 'picked'; place?: CommentPlace; quote: string; speak?: boolean }
   | { type: 'open'; id: string }
   | { type: 'cancel' }
   | { type: 'missing'; ids: string[] }
   | { type: 'at'; top: number }
+  /** Where the active mark is in the page's window, for the box beside it; absent when none is. */
+  | { type: 'anchor'; at?: PageCommentAnchor }
+  /** A click on the page itself. */
+  | { type: 'away' }
+export type PageCommentAnchor = { left: number; top: number; bottom: number }
 
 const MAX_WORDS = 300, MAX_START = 60, MAX_NEAR = 30
 const HIDDEN = 'script, style, template, noscript'
@@ -123,17 +130,46 @@ export function wordsCommentPlace(doc: Document, range: Range): CommentPlace | n
   return { ...placeOf(doc, element), text, words: { before: bare(before.toString()).slice(-MAX_NEAR) } }
 }
 
+// Its own colours: a page may define the app's colour names its own way.
 const STYLE = `
+:host{--pen:42 94% 54%;--pop:0 0% 100%;--ink:220 10% 14%}
+:host(.dark){--pop:225 9% 16%;--ink:220 14% 94%}
 .box,.hover{position:absolute;border-radius:3px;pointer-events:none}
-.box{background:hsl(var(--primary,16 52% 50%)/.18)}
-.box.active,.hover{outline:2px solid hsl(var(--primary,16 52% 50%));outline-offset:2px}
-button{all:unset;position:absolute;box-sizing:border-box;pointer-events:auto;cursor:pointer;background:hsl(var(--primary,16 52% 50%));color:hsl(var(--primary-foreground,45 30% 98%));font:700 11px/18px system-ui,sans-serif;text-align:center}
-button:focus-visible{outline:2px solid hsl(var(--foreground,40 8% 12%));outline-offset:2px}
-.pin{min-width:22px;height:22px;padding:0 6px;border-radius:11px 11px 11px 3px;border:2px solid hsl(var(--background,48 33% 97%))}
-.pin.done{background:hsl(var(--muted-foreground,40 6% 38%));color:hsl(var(--background,48 33% 97%))}
+.box{background:hsl(var(--pen)/.17);border-bottom:2px solid hsl(var(--pen)/.75);border-radius:3px 3px 0 0}
+.box.part{background:hsl(var(--pen)/.09);border:0;border-radius:5px;box-shadow:0 0 0 1.5px hsl(var(--pen)/.6)}
+.box.active{background:hsl(var(--pen)/.26);border-color:hsl(var(--pen))}
+.box.part.active{background:hsl(var(--pen)/.14);box-shadow:0 0 0 2px hsl(var(--pen))}
+.hover{outline:2px solid hsl(var(--pen));outline-offset:2px}
+button{all:unset;box-sizing:border-box;pointer-events:auto;cursor:pointer;font:600 13px/1 system-ui,-apple-system,sans-serif}
+button:focus-visible{outline:2px solid hsl(var(--pen));outline-offset:2px}
+svg{flex:none}
+.pin{position:absolute;display:grid;place-items:center;width:26px;height:26px;border-radius:13px 13px 13px 4px;background:hsl(var(--pen));color:hsl(40 80% 10%);font-size:12px;font-weight:700;box-shadow:0 0 0 2px hsl(var(--pop)),0 3px 10px rgb(0 0 0/.28);transition:transform .16s cubic-bezier(.2,.9,.3,1.15)}
+.pin:hover,.pin.active{transform:translateY(-2px) scale(1.08)}
+.pin.answered{background:hsl(150 50% 38%);color:#fff}
+.pin.sent::after{content:"";position:absolute;inset:-4px;border:2px solid hsl(var(--pen));border-radius:inherit;animation:ring 1.4s ease-out infinite}
 .pin.still{pointer-events:none}
-.float{height:32px;padding:0 12px;border-radius:6px;font:500 13px/32px system-ui,sans-serif;box-shadow:0 4px 14px rgb(0 0 0/.2)}
+.bar{position:absolute;display:flex;align-items:center;padding:4px;border-radius:12px;background:hsl(var(--pop));color:hsl(var(--ink));pointer-events:auto;box-shadow:0 0 0 1px hsl(var(--ink)/.14),0 2px 6px rgb(0 0 0/.14),0 14px 40px rgb(0 0 0/.28);transform-origin:50% 120%;animation:pop .18s cubic-bezier(.2,.9,.3,1.15)}
+.bar[hidden],.bar [hidden]{display:none}
+.bar button{display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 11px 0 9px;border-radius:8px;font-weight:500;white-space:nowrap}
+.bar button:hover{background:hsl(var(--ink)/.1)}
+.bar svg{color:hsl(var(--pen))}
+.bar i{width:1px;height:18px;margin:0 3px;background:hsl(var(--ink)/.14)}
+@keyframes pop{from{opacity:0;transform:translateY(6px) scale(.95)}}
+@keyframes ring{to{inset:-11px;opacity:0}}
+@media(prefers-reduced-motion:reduce){*,*::after{animation:none!important;transition:none!important}}
 `
+const icon = (paths: string, size: number) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`
+const BAR = `<button type="button">${icon('<path d="M21 12a8 8 0 0 1-8 8H4l2.2-3A8 8 0 1 1 21 12Z"/><path d="M13 9v6M10 12h6"/>', 16)}Comment</button><i></i><button type="button">${icon('<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4"/>', 16)}Speak</button>`
+const CHECK = icon('<path d="m5 12.5 4.5 4.5L19 7.5"/>', 15)
+
+/** The page's own background is dark, whatever the app's theme is. */
+function darkPage(doc: Document, win: Window): boolean {
+  for (const element of [doc.body, doc.documentElement]) {
+    const [red, green, blue, alpha = 1] = win.getComputedStyle(element).backgroundColor.match(/[\d.]+/g)?.map(Number) ?? []
+    if (blue !== undefined && alpha > 0.5) return 0.3 * red + 0.59 * green + 0.11 * blue < 128
+  }
+  return doc.documentElement.classList.contains('dark')
+}
 
 export function installPageComments(doc: Document, notify: (event: PageCommentEvent) => void): (next: PageComments | undefined) => void {
   const win = doc.defaultView as Window & typeof globalThis
@@ -142,6 +178,7 @@ export function installPageComments(doc: Document, notify: (event: PageCommentEv
   let hovered: Element | null = null
   let missing = ''
   let revealed: number | undefined
+  let anchored = ''
   let frame = 0, stale = false
   // Fixed to the window, so the marks never change the page's size.
   const host = doc.createElement('div')
@@ -151,12 +188,13 @@ export function installPageComments(doc: Document, notify: (event: PageCommentEv
   const style = doc.createElement('style')
   style.textContent = STYLE
   const layer = doc.createElement('div')
-  const float = doc.createElement('button')
-  float.className = 'float'
-  float.type = 'button'
-  float.textContent = 'Comment'
-  float.hidden = true
-  root.append(style, layer, float)
+  // What the selected words offer, above them.
+  const bar = doc.createElement('div')
+  bar.className = 'bar'
+  bar.hidden = true
+  bar.innerHTML = BAR
+  const [comment, line, speak] = Array.from(bar.children) as HTMLElement[]
+  root.append(style, layer, bar)
   const cursor = doc.createElement('style')
   cursor.textContent = '*{cursor:crosshair!important}'
 
@@ -174,28 +212,34 @@ export function installPageComments(doc: Document, notify: (event: PageCommentEv
   }
   const draw = () => {
     layer.replaceChildren()
+    host.classList.toggle('dark', darkPage(doc, win))
+    let anchor: PageCommentAnchor | undefined
     const used = new Map<string, number>()
     for (const mark of state?.marks ?? []) {
       const at = found.get(mark.id)
       if (!at) continue
       const rects = (at instanceof win.Range ? Array.from(at.getClientRects()) : [at.getBoundingClientRect()]).filter(rect => rect.width > 0 && rect.height > 0)
       if (!rects.length) continue
-      for (const rect of rects.slice(0, 40)) box(rect, mark.active ? 'box active' : 'box')
-      if (!mark.number) continue
+      for (const rect of rects.slice(0, 40)) box(rect, `box${at instanceof win.Range ? '' : ' part'}${mark.active ? ' active' : ''}`)
+      if (mark.active) anchor = { left: rects[0].left, top: rects[0].top, bottom: rects[rects.length - 1].bottom }
+      if (!mark.pin) continue
       const last = rects[0], key = `${Math.round(last.right)},${Math.round(last.top)}`
       const beside = used.get(key) ?? 0
       used.set(key, beside + 1)
       const pin = doc.createElement('button')
       pin.type = 'button'
-      pin.className = `pin${mark.done ? ' done' : ''}${state?.picking ? ' still' : ''}`
-      pin.textContent = String(mark.number)
-      pin.setAttribute('aria-label', `Comment ${mark.number}`)
-      pin.style.left = `${Math.max(0, Math.min(last.right - 2 + beside * 24, doc.documentElement.clientWidth - 26))}px`
-      pin.style.top = `${Math.max(0, last.top - 16)}px`
+      pin.className = `pin ${mark.state}${mark.active ? ' active' : ''}${state?.picking ? ' still' : ''}`
+      if (mark.state === 'answered') pin.innerHTML = CHECK
+      else pin.textContent = mark.pin
+      pin.setAttribute('aria-label', mark.state === 'answered' ? 'Comment, answered' : 'Comment')
+      pin.style.left = `${Math.max(2, Math.min(last.right + beside * 30, doc.documentElement.clientWidth - 32))}px`
+      pin.style.top = `${Math.max(2, last.top - 18)}px`
       pin.addEventListener('click', () => notify({ type: 'open', id: mark.id }))
       layer.append(pin)
     }
     if (hovered && state?.picking) box(hovered.getBoundingClientRect(), 'hover')
+    const now = JSON.stringify(anchor ?? null)
+    if (now !== anchored) { anchored = now; notify({ type: 'anchor', at: anchor }) }
   }
   const redraw = (changed = false) => {
     if (!state) return
@@ -212,27 +256,30 @@ export function installPageComments(doc: Document, notify: (event: PageCommentEv
     const range = selection.getRangeAt(0)
     return bare(range.toString()) && doc.body.contains(range.commonAncestorContainer) ? range : null
   }
-  const showFloat = () => {
-    const rects = Array.from(selected()?.getClientRects() ?? [])
-    const last = rects[rects.length - 1]
-    float.hidden = !last
-    float.style.display = last ? '' : 'none'
-    if (!last) return
-    float.style.left = `${Math.max(8, Math.min(last.left, doc.documentElement.clientWidth - 100))}px`
-    float.style.top = `${Math.min(last.bottom + 8, win.innerHeight - 40)}px`
+  const showBar = () => {
+    const rects = Array.from(selected()?.getClientRects() ?? []).filter(rect => rect.width > 1 && rect.height > 1)
+    bar.hidden = !rects.length
+    if (!rects.length) return
+    line.hidden = speak.hidden = !state?.voice
+    const first = rects.reduce((top, rect) => rect.top < top.top ? rect : top), above = first.top - bar.offsetHeight - 10
+    bar.style.left = `${Math.max(8, Math.min(first.left + first.width / 2 - bar.offsetWidth / 2, doc.documentElement.clientWidth - bar.offsetWidth - 8))}px`
+    bar.style.top = `${above >= 4 ? above : Math.min(Math.max(...rects.map(rect => rect.bottom)) + 10, win.innerHeight - bar.offsetHeight - 8)}px`
   }
-  showFloat()
-  float.addEventListener('pointerdown', event => event.preventDefault())
-  float.addEventListener('mousedown', event => event.preventDefault())
-  float.addEventListener('click', () => {
+  showBar()
+  // The words stay selected while the bar is pressed.
+  bar.addEventListener('pointerdown', event => event.preventDefault())
+  bar.addEventListener('mousedown', event => event.preventDefault())
+  const pick = (aloud: boolean) => {
     const range = selected()
     const place = range && wordsCommentPlace(doc, range)
     if (!range || !place) return
     const quote = tidy(doc.getSelection()?.toString() ?? '')
     doc.getSelection()?.removeAllRanges()
-    notify({ type: 'picked', place, quote: quote.slice(0, MAX_WORDS) })
-  })
-  doc.addEventListener('selectionchange', () => showFloat())
+    notify({ type: 'picked', place, quote: quote.slice(0, MAX_WORDS), ...(aloud ? { speak: true } : {}) })
+  }
+  comment.addEventListener('click', () => pick(false))
+  speak.addEventListener('click', () => pick(true))
+  doc.addEventListener('selectionchange', () => showBar())
 
   const part = (event: Event) => {
     const element = event.target
@@ -253,8 +300,11 @@ export function installPageComments(doc: Document, notify: (event: PageCommentEv
     const words = element instanceof win.HTMLElement ? element.innerText : element.textContent
     notify({ type: 'picked', place: elementCommentPlace(doc, element), quote: tidy(words || element.getAttribute('alt') || element.getAttribute('aria-label') || '').slice(0, 200) })
   }, true)
+  win.addEventListener('click', event => {
+    if (state && !state.picking && event.target !== host && !selected() && state.marks.some(mark => mark.active)) notify({ type: 'away' })
+  })
   win.addEventListener('keydown', event => { if (state?.picking && event.key === 'Escape') { event.preventDefault(); notify({ type: 'cancel' }) } }, true)
-  win.addEventListener('scroll', () => { redraw(); showFloat() }, { capture: true, passive: true })
+  win.addEventListener('scroll', () => { redraw(); showBar() }, { capture: true, passive: true })
   win.addEventListener('resize', () => redraw())
   doc.addEventListener('load', () => redraw(), true)
   doc.addEventListener('transitionend', () => redraw(), true)
@@ -275,7 +325,7 @@ export function installPageComments(doc: Document, notify: (event: PageCommentEv
     }
     if (state.picking) doc.head.append(cursor)
     else { cursor.remove(); hovered = null }
-    showFloat()
+    showBar()
     locate()
     draw()
     if (state.reveal && state.reveal.token !== revealed) {

@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -258,8 +259,12 @@ func noteArtifactAgent(ctx context.Context, claims *UserClaims, target dashboard
 		log.Printf("[ARTIFACT_COMMENTS] event=agent_not_noted project=%s dashboard=%s session=%s reason=not_a_project_chat", target.ID, id, session)
 		return
 	}
-	if _, err := store.db.ExecContext(ctx, `INSERT INTO artifact_agents(root,dashboard,owner,chat_key) VALUES(?,?,?,?) ON CONFLICT(root,dashboard) DO UPDATE SET owner=excluded.owner,chat_key=excluded.chat_key`, target.Root, id, claims.UserID, key); err != nil {
-		log.Printf("[ARTIFACT_COMMENTS] event=agent_not_noted project=%s dashboard=%s session=%s reason=%q", target.ID, id, session, err)
+	saveArtifactAgent(ctx, store, target, id, claims.UserID, key)
+}
+
+func saveArtifactAgent(ctx context.Context, store *mcpOAuthStore, target dashboardTarget, id, owner, chatKey string) {
+	if _, err := store.db.ExecContext(ctx, `INSERT INTO artifact_agents(root,dashboard,owner,chat_key) VALUES(?,?,?,?) ON CONFLICT(root,dashboard) DO UPDATE SET owner=excluded.owner,chat_key=excluded.chat_key`, target.Root, id, owner, chatKey); err != nil {
+		log.Printf("[ARTIFACT_COMMENTS] event=agent_not_noted project=%s dashboard=%s chat=%s reason=%q", target.ID, id, chatKey, err)
 	}
 }
 
@@ -305,24 +310,45 @@ func artifactCommentAgentName(chat crewOwnerChat) string {
 	return firstNonEmptyTrimmed(chat.Identity.Name, chat.Record.Title, "The agent")
 }
 
-// artifactCommentMessage is what the agent reads: the new comments with the marked words, and how to answer.
+// agentOnlyMarker starts the part of a message the chat does not show people (frontend chatMessageContent.ts).
+const agentOnlyMarker = "\n\n⚙️ For the agent:"
+
+// artifactCommentMessage is what the agent reads. People see it up to the marker, as a card in the chat
+// (frontend artifactCommentsMessage.ts): a title line, then each comment after a blank line, its marked words first.
 func artifactCommentMessage(id, title, sender string, comments []artifactComment) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "%s sent you %d comment(s) on the Artifact %q (dashboard_id %s):\n", sender, len(comments), title, id)
-	for _, c := range comments {
-		on := "the whole page"
+	var b, agent strings.Builder
+	noun := "Comment"
+	if len(comments) > 1 {
+		noun = fmt.Sprintf("%d comments", len(comments))
+	}
+	fmt.Fprintf(&b, "%s on “%s”", noun, strings.Join(strings.Fields(title), " "))
+	for i, c := range comments {
+		b.WriteString("\n\n")
 		if c.Quote != "" {
-			on = fmt.Sprintf("%q", c.Quote)
-		} else if len(c.Where) > 0 {
-			on = "a part of the page: " + string(c.Where)
+			fmt.Fprintf(&b, "> %s\n", strings.Join(strings.Fields(c.Quote), " "))
 		}
-		fmt.Fprintf(&b, "\n%s · on %s\n%s: %s\n", c.ID, on, c.ByName, c.Text)
+		if c.ByName != sender {
+			fmt.Fprintf(&b, "%s: ", c.ByName)
+		}
+		b.WriteString(noBlankLines(c.Text))
 		for _, reply := range c.Replies {
-			fmt.Fprintf(&b, "%s replied: %s\n", reply.ByName, reply.Text)
+			fmt.Fprintf(&b, "\n%s: %s", reply.ByName, noBlankLines(reply.Text))
+		}
+		fmt.Fprintf(&agent, "\n%d. comment_id %s", i+1, c.ID)
+		if c.Quote == "" && len(c.Where) > 0 {
+			agent.WriteString(" is about a part of the page: " + string(c.Where))
+		} else if c.Quote == "" {
+			agent.WriteString(" is about the whole page")
 		}
 	}
-	b.WriteString("\nChange the page with dashboard action=get, then action=update. Then answer each comment with dashboard action=answer_comment (dashboard_id, comment_id, text): one short line on what you changed, or your question if it is unclear. People see the answers on the page and resolve the comments themselves.")
+	fmt.Fprintf(&b, "%s these are comments %s left on the Artifact with dashboard_id %s:%s\nChange the page once for all of them: dashboard action=get, then action=update with edits for a small change (or files). Then answer each with dashboard action=answer_comment (dashboard_id, comment_id, text): one short line on what you changed, or your question if it is unclear. People see the answers on the page and resolve the comments themselves.", agentOnlyMarker, sender, id, agent.String())
 	return b.String()
+}
+
+var blankLines = regexp.MustCompile(`\n\s*\n`)
+
+func noBlankLines(text string) string {
+	return blankLines.ReplaceAllString(strings.TrimSpace(text), "\n")
 }
 
 // sendToProjectChat puts a message into a project chat as its next turn, behind a running one. It returns once the
@@ -440,6 +466,13 @@ func (api *StreamingAPI) sendArtifactComments(ctx context.Context, claims *UserC
 		takeBack()
 		log.Printf("[ARTIFACT_COMMENTS] event=send_failed project=%s dashboard=%s user=%s chat=%s reason=%q", target.ID, document.ID, claims.UserID, chat.Record.ConversationKey, err)
 		return 0, dashboardFailure(409, "The comments were not sent because "+name+" is not running. Open its chat, then send again.")
+	}
+	// An older page has no agent noted: the one that got its comments keeps it, so the page goes on naming that agent.
+	if source != "made_it" {
+		if store, err := openArtifactCommentStore(); err == nil {
+			saveArtifactAgent(ctx, store, target, document.ID, chat.OwnerID, chat.Record.ConversationKey)
+			store.Close()
+		}
 	}
 	log.Printf("[ARTIFACT_COMMENTS] event=sent project=%s dashboard=%s user=%s chat=%s agent=%s comments=%d from_team=%d", target.ID, document.ID, claims.UserID, chat.Record.ConversationKey, source, len(comments), len(theirs))
 	return len(comments), nil

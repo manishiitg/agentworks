@@ -1,14 +1,15 @@
 import { useCapabilitiesStore } from '../../stores/useCapabilitiesStore'
 import { useWorkspaceConnectionStore } from '../../stores/useWorkspaceConnectionStore'
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { ArrowLeft, FileText, Film, LayoutDashboard, Link2, MoreHorizontal, Search, Trash2, Users, type LucideIcon } from 'lucide-react'
-import { TeamArtifactCopy } from '../../components/TeamArtifactCopy'
 import { Button } from '../../components/ui/Button'
 import { selectReportDocument } from '../../components/workflow/reportDocuments'
 import { teamCard } from './TeamTab'
 import { fillLastAgentDraft } from '../../utils/agentPurposeDraft'
 import { useChatStore } from '../../stores/useChatStore'
 import { crewDashboardsTab, teamArtifactPage, teamDashboardAction, teamFailure, teamShareArtifact, useTeamTab, type CrewDashboardsTab as DashboardsTab, type TeamTarget } from './teamApi'
+
+const TeamArtifactCopy = lazy(() => import('../../components/TeamArtifactCopy').then(module => ({ default: module.TeamArtifactCopy })))
 
 const kindIcon: Record<string, LucideIcon> = { dashboard: LayoutDashboard, artifact: FileText, motion: Film }
 type Item = DashboardsTab['items'][number]
@@ -108,11 +109,11 @@ export function CrewDashboardsTab({ projectId }: { projectId: string }) {
   const chosen = filters.find(filter => filter.key === kind)
   let group = ''
   if (viewing) return <section aria-label={viewing.title} className={`${teamCard} flex h-full min-h-[70vh] flex-col`}>
-    <TeamArtifactCopy code={viewing.code} html={viewing.html} header={buttons => <div className="flex items-center gap-2">
+    <Suspense fallback={<p role="status" className="text-sm text-muted-foreground">Opening…</p>}><TeamArtifactCopy code={viewing.code} html={viewing.html} header={buttons => <div className="flex items-center gap-2">
       <button type="button" aria-label="Back to Artifacts" onClick={() => setViewing(undefined)} className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"><ArrowLeft className="h-4 w-4" /></button>
       <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{viewing.title}</h2>
       {buttons}
-    </div>} />
+    </div>} /></Suspense>
   </section>
   return <div className="space-y-3">
     <section aria-label="Artifacts" className={teamCard}>

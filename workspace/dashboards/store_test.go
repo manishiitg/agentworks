@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -113,6 +114,21 @@ func TestDashboardSaveIsLiveAndGuards(t *testing.T) {
 	}
 	if _, err := Execute(context.Background(), docs, Request{Root: root, Action: "update", ID: "overview", ExpectedRevision: rev1, Edit: true}); wf.StatusCode(err) != 409 {
 		t.Fatalf("stale edit accepted: %v", err)
+	}
+	// A small edit changes one place, or saves nothing.
+	for find, want := range map[string]int{"second": 0, "nowhere": 400, "Overview</": 0, "<": 400} {
+		live := call(Request{Action: "get", ID: "overview"})
+		out, err := Execute(context.Background(), docs, Request{Root: root, Action: "update", ID: "overview", ExpectedRevision: live.Dashboard.Revision, Edit: true, Edits: []Edit{{Find: find, Replace: "[" + find + "]"}}})
+		if want != 0 {
+			if wf.StatusCode(err) != want {
+				t.Fatalf("edit of %q: %v", find, err)
+			}
+			continue
+		}
+		if err != nil || out.Snapshot.Files["index.html"] != strings.Replace(live.Snapshot.Files["index.html"], find, "["+find+"]", 1) {
+			t.Fatalf("edit of %q: %v", find, err)
+		}
+		call(Request{Action: "update", ID: "overview", ExpectedRevision: out.Dashboard.Revision, Edit: true, Files: second.Snapshot.Files})
 	}
 	for _, p := range []string{"../db.sqlite", "db.sqlite", "scripts/.env", "scripts/../../workflow.json"} {
 		_, err := Execute(context.Background(), docs, Request{Root: root, Action: "update", ID: "overview", ExpectedRevision: rev2, Edit: true, Files: map[string]string{p: "bad"}})

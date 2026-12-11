@@ -13,6 +13,8 @@ import { buildVoiceStreamUrl } from './voiceStreamUrl'
 export type MicState = 'idle' | 'preparing' | 'recording' | 'transcribing'
 
 export type MicButtonHandle = {
+  /** Starts listening, as a press does. No-op while already listening. */
+  startDictation: () => void
   /** No-op unless currently recording: stops, waits for the committed
    *  transcript, and places it in the composer — what Enter does mid-dictation. */
   stopDictation: () => void
@@ -324,7 +326,10 @@ export const MicButton = forwardRef(function MicButton({
     if (micStateRef.current !== 'recording') return
     void finish()
   }, [finish])
-  useImperativeHandle(ref, () => ({ stopDictation }), [stopDictation])
+  const startDictation = useCallback(() => {
+    if (micStateRef.current === 'idle') void beginRef.current('click')
+  }, [])
+  useImperativeHandle(ref, () => ({ startDictation, stopDictation }), [startDictation, stopDictation])
 
   // Esc cancels an active dictation without inserting partial text and before
   // any chat-level Escape handler (such as stopping a running agent turn).

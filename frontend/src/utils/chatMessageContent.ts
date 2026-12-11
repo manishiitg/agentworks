@@ -5,6 +5,8 @@ const TRANSPORT_CONTEXT_MARKERS = [
   '⚙️ Chat settings:',
   // Per-turn runtime context (turn_context_note.go: local time, one-time notices): for the agent, not the person.
   '⚙️ Turn context:',
+  // What only the agent needs from a message the app wrote, such as comments on an Artifact (dashboard_comments.go).
+  '⚙️ For the agent:',
 ]
 
 

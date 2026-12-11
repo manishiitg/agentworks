@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { OpaqueReportFrame } from '../workflow/reportWidgets/opaqueReportFrame'
 import type { PageCommentEvent, PageComments } from '../workflow/reportWidgets/pageComments'
 
-interface HtmlRendererProps { content: string; onLinkClick?: (href: string) => boolean; autoHeight?: boolean; initialHeight?: number; comments?: PageComments; onComment?: (event: PageCommentEvent) => void }
+interface HtmlRendererProps { content: string; onLinkClick?: (href: string) => boolean; autoHeight?: boolean; initialHeight?: number; comments?: PageComments; onComment?: (event: PageCommentEvent, frame: HTMLIFrameElement | null) => void }
 
 export function HtmlRenderer({ content, onLinkClick, autoHeight = false, initialHeight = 600, comments, onComment }: HtmlRendererProps) {
   const frame = useRef<HTMLIFrameElement>(null)
@@ -17,7 +17,7 @@ export function HtmlRenderer({ content, onLinkClick, autoHeight = false, initial
       title: 'HTML Viewer', kind: 'html', dataApi: null, theme: window.document.documentElement.classList.contains('dark') ? 'dark' : 'light',
       onLink: latest.current.onLinkClick,
       comments: latest.current.comments,
-      onComment: event => latest.current.onComment?.(event),
+      onComment: event => latest.current.onComment?.(event, frame.current),
       onState: state => { if (latest.current.autoHeight && Number.isFinite(state.height) && state.height > 0) setHeight(state.height) },
     }))
     shown.current = document

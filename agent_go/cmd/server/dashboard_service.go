@@ -452,6 +452,7 @@ func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request
 		Title                 string            `json:"title"`
 		Artifact              *bool             `json:"artifact"`
 		Files                 map[string]string `json:"files"`
+		Edits                 []dashboards.Edit `json:"edits"`
 		Remove                []string          `json:"remove"`
 		Expected              string            `json:"expected_revision"`
 		Revision              string            `json:"revision"`
@@ -582,7 +583,7 @@ func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request
 			args.Revision = parts[1]
 		}
 	}
-	req := dashboards.Request{Root: target.Root, Action: args.Action, ID: args.ID, Title: args.Title, Artifact: args.Artifact, Files: args.Files, Remove: args.Remove, ExpectedRevision: args.Expected, Revision: args.Revision, DocumentPath: args.Document, Edit: canEdit}
+	req := dashboards.Request{Root: target.Root, Action: args.Action, ID: args.ID, Title: args.Title, Artifact: args.Artifact, Files: args.Files, Edits: args.Edits, Remove: args.Remove, ExpectedRevision: args.Expected, Revision: args.Revision, DocumentPath: args.Document, Edit: canEdit}
 	if claims.AccessToken != nil {
 		req.Guard = claims.AccessToken.FileGuard
 	}
@@ -657,6 +658,7 @@ func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request
 			valid = json.Unmarshal(check, &checked) == nil && checked.Valid
 		}
 		log.Printf("[DASHBOARD] event=saved action=%s kind=%s project_id=%q dashboard_id=%q revision=%s check_valid=%t", args.Action, target.Kind, target.ID, result.Dashboard.ID, result.Dashboard.Revision, valid)
+		result.Snapshot = nil // the agent has just sent these files; get returns them
 		externalJSON(w, struct {
 			dashboards.Result
 			Check json.RawMessage `json:"check,omitempty"`
