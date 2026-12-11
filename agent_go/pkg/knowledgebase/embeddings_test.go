@@ -2,7 +2,10 @@ package knowledgebase
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -214,5 +217,60 @@ func TestBrainHybridModeFallsBackWhenUnconfigured(t *testing.T) {
 	}
 	if len(res["matches"].([]any)) != 1 {
 		t.Fatalf("expected 1 FTS match, got %+v", res["matches"])
+	}
+}
+
+func TestBrainAutoEmbedderCustomLocalBaseURL(t *testing.T) {
+	var gotAuth, gotModel, gotPath string
+	var gotHasDims bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		gotAuth = r.Header.Get("Authorization")
+		var req map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		gotModel, _ = req["model"].(string)
+		_, gotHasDims = req["dimensions"]
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[{"index":0,"embedding":[0.6,0.8]}]}`))
+	}))
+	defer srv.Close()
+
+	// Custom local endpoint takes priority over OPENAI_API_KEY, sends no Auth header when key is empty, defaults to nomic-embed-text.
+	t.Setenv("AGENTWORKS_BRAIN_EMBEDDING_DISABLED", "")
+	t.Setenv("AGENTWORKS_BRAIN_EMBEDDING_BASE_URL", srv.URL+"/v1")
+	t.Setenv("AGENTWORKS_BRAIN_EMBEDDING_API_KEY", "")
+	t.Setenv("AGENTWORKS_BRAIN_EMBEDDING_MODEL", "")
+	t.Setenv("OPENAI_API_KEY", "sk-should-not-win")
+
+	emb := AutoEmbedderFromEnv()
+	if emb == nil {
+		t.Fatal("expected custom embedder, got nil")
+	}
+	if emb.Model() != "custom:nomic-embed-text" {
+		t.Fatalf("unexpected model id: %q", emb.Model())
+	}
+	vecs, err := emb.Embed(context.Background(), []string{"hello local brain"})
+	if err != nil {
+		t.Fatalf("Embed failed: %v", err)
+	}
+	if len(vecs) != 1 || len(vecs[0]) != 2 {
+		t.Fatalf("unexpected vecs: %+v", vecs)
+	}
+	if gotPath != "/v1/embeddings" || gotAuth != "" || gotModel != "nomic-embed-text" || gotHasDims {
+		t.Fatalf("unexpected request: path=%q auth=%q model=%q hasDims=%v", gotPath, gotAuth, gotModel, gotHasDims)
+	}
+
+	// Optional API key + explicit model override.
+	t.Setenv("AGENTWORKS_BRAIN_EMBEDDING_API_KEY", "local-token")
+	t.Setenv("AGENTWORKS_BRAIN_EMBEDDING_MODEL", "bge-m3")
+	emb2 := AutoEmbedderFromEnv()
+	if emb2 == nil || emb2.Model() != "custom:bge-m3" {
+		t.Fatalf("unexpected override embedder: %v", emb2)
+	}
+	if _, err := emb2.Embed(context.Background(), []string{"hello"}); err != nil {
+		t.Fatalf("Embed with token failed: %v", err)
+	}
+	if gotAuth != "Bearer local-token" || gotModel != "bge-m3" {
+		t.Fatalf("expected Bearer local-token and bge-m3, got auth=%q model=%q", gotAuth, gotModel)
 	}
 }
