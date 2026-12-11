@@ -1,9 +1,11 @@
 package agentworksclient
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -137,5 +139,72 @@ func TestConfigTokenProviderRecoversSavedLoginAfterRefreshRefusal(t *testing.T) 
 				t.Fatal("overwrote the saved login after refusal")
 			}
 		})
+	}
+}
+
+func TestConfigTokenProviderStopsRetryingRejectedRefreshUntilRelogin(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	var calls atomic.Int32
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		_ = r.ParseForm()
+		if r.Form.Get("refresh_token") == "aw_cli_refresh_fresh" {
+			_, _ = w.Write([]byte(`{"access_token":"aw_cli_new_access","refresh_token":"aw_cli_refresh_fresh","expires_in":3600}`))
+			return
+		}
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":"invalid_grant"}`))
+	}))
+	defer s.Close()
+	t.Cleanup(func() { clearRejectedRefreshToken(s.URL, path) })
+
+	if err := SaveConfig(path, Config{Server: s.URL, Token: "aw_cli_expired", RefreshToken: "aw_cli_refresh_expired", ExpiresAt: time.Now().Add(-time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+
+	var logBuf bytes.Buffer
+	origOut := log.Writer()
+	log.SetOutput(&logBuf)
+	t.Cleanup(func() { log.SetOutput(origOut) })
+
+	// First attempt hits the server once and records the rejected refresh token.
+	p1 := ConfigTokenProvider(s.URL, path)
+	if _, err := p1(context.Background()); err == nil {
+		t.Fatal("expected invalid_grant error on expired refresh token")
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("calls after first refusal = %d, want 1", calls.Load())
+	}
+	if !strings.Contains(logBuf.String(), "[CLI_OAUTH] event=refresh_stopped") {
+		t.Fatalf("expected refresh_stopped log line, got %q", logBuf.String())
+	}
+
+	// Repeated calls on both the same provider and fresh providers (local_bridge
+	// 30s housekeeping) must return invalid_grant without dialing the server again.
+	for i := 0; i < 4; i++ {
+		provider := p1
+		if i%2 == 1 {
+			provider = ConfigTokenProvider(s.URL, path)
+		}
+		_, err := provider(context.Background())
+		var apiErr *APIError
+		if !errors.As(err, &apiErr) || apiErr.Code != "invalid_grant" {
+			t.Fatalf("attempt %d: expected invalid_grant, got %v", i, err)
+		}
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("calls after 4 retries = %d, want 1 (zero extra network hits)", calls.Load())
+	}
+
+	// Re-signing in with a new refresh token clears the block immediately.
+	if err := SaveConfig(path, Config{Server: s.URL, Token: "aw_cli_expired2", RefreshToken: "aw_cli_refresh_fresh", ExpiresAt: time.Now().Add(-time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	tok, err := ConfigTokenProvider(s.URL, path)(context.Background())
+	if err != nil || tok != "aw_cli_new_access" {
+		t.Fatalf("after re-login: tok=%q err=%v, want aw_cli_new_access", tok, err)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("calls after re-login = %d, want 2", calls.Load())
 	}
 }
