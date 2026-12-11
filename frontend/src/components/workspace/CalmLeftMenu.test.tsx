@@ -201,4 +201,50 @@ describe('Calm left menu (#4797)', () => {
     expect(mocks.crewDashboardsTab.mock.calls.length).toBe(tabCallsBeforeCollapse)
     expect(mocks.apiGet.mock.calls.length).toBe(apiCallsBeforeCollapse)
   })
+
+  it('SidebarProjectDashboards uses one kind=sidebar request on updated servers and renders both live and motion rows', async () => {
+    mocks.crewDashboardsTab.mockResolvedValue({
+      filter: 'sidebar',
+      workspace: 'Crew/demo',
+      items: [
+        { kind: 'dashboard', path: 'db/reports/sales.html', title: 'Sales', workspace: 'Crew/demo', from_team: false },
+        { kind: 'motion', path: 'db/reports/promo.html', title: 'Promo Reel', workspace: 'Crew/demo', from_team: false },
+      ],
+    })
+    mocks.apiGet.mockResolvedValue({ data: { dashboards: [] } })
+
+    await act(async () => root.render(<SidebarProjectDashboards projectId="demo" />))
+    expect(mocks.crewDashboardsTab).toHaveBeenCalledTimes(1)
+    expect(mocks.crewDashboardsTab).toHaveBeenCalledWith({ project: 'demo', connection: undefined }, 'sidebar')
+
+    const toggle = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Dashboards · 2'))!
+    expect(toggle).toBeTruthy()
+    await act(async () => toggle.click())
+    expect(host.textContent).toContain('Sales')
+    expect(host.textContent).toContain('Promo Reel')
+  })
+
+  it('SidebarProjectDashboards falls back to dashboard+motion when an older server ignores kind=sidebar', async () => {
+    mocks.crewDashboardsTab.mockImplementation((_target: unknown, kind: string) => {
+      if (kind === 'sidebar') return Promise.resolve({ filter: 'all', workspace: 'Crew/demo', items: [] })
+      if (kind === 'dashboard') {
+        return Promise.resolve({
+          filter: 'dashboard',
+          workspace: 'Crew/demo',
+          items: [{ kind: 'dashboard', path: 'db/reports/sales.html', title: 'Sales', workspace: 'Crew/demo', from_team: false }],
+        })
+      }
+      return Promise.resolve({
+        filter: 'motion',
+        workspace: 'Crew/demo',
+        items: [{ kind: 'motion', path: 'db/reports/promo.html', title: 'Promo Reel', workspace: 'Crew/demo', from_team: false }],
+      })
+    })
+    mocks.apiGet.mockResolvedValue({ data: { dashboards: [] } })
+
+    await act(async () => root.render(<SidebarProjectDashboards projectId="demo" />))
+    expect(mocks.crewDashboardsTab.mock.calls.map(c => c[1])).toEqual(['sidebar', 'dashboard', 'motion'])
+    const toggle = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Dashboards · 2'))!
+    expect(toggle).toBeTruthy()
+  })
 })

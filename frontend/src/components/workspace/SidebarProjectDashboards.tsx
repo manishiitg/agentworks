@@ -10,6 +10,14 @@ type Row = { key: string; title: string; workspace: string; path?: string; conne
 
 const INLINE_DASHBOARD_LIMIT = 5
 
+async function loadSidebarDashboardsTab(target: Parameters<typeof crewDashboardsTab>[0]) {
+  const combined = await crewDashboardsTab(target, 'sidebar')
+  if (combined.filter === 'sidebar') return [combined]
+  // Backwards-compatible fallback for older servers that map unknown kind=sidebar to "all" (artifacts).
+  const legacy = await Promise.allSettled([crewDashboardsTab(target, 'dashboard'), crewDashboardsTab(target, 'motion')])
+  return legacy.flatMap(res => res.status === 'fulfilled' ? [res.value] : [])
+}
+
 /** A project's dashboards in the left menu (owner, 29 Nov): a quiet footer disclosure matching Archived/Offline,
  * capped to 5 inline rows with an "All N dashboards…" toggle so large lists never flood the sidebar. Live and motion
  * dashboards both count. A project on another connection (an online project seen from the Mac, owner 4 Dec: "online
@@ -30,24 +38,25 @@ export function SidebarProjectDashboards({ projectId, connection }: { projectId:
     // server, so they are read there, through the Mac's binding, and open through it.
     const teamProjects = connection ? Promise.resolve<Row[]>([]) : crewTerminalTarget(projectId).then(async team => {
       if (!team.connection || !team.localProject) return []
-      const lists = await Promise.allSettled([crewDashboardsTab(team, 'dashboard'), crewDashboardsTab(team, 'motion')])
+      const lists = await loadSidebarDashboardsTab(team)
       const out: Row[] = []
-      for (const list of lists) if (list.status === 'fulfilled') for (const item of list.value.items) if (item.workspace && (item.kind === 'dashboard' || item.kind === 'motion')) out.push({ key: `${item.workspace}|${item.path}`, title: item.title, workspace: item.workspace, path: item.path, connection: team.connection, motion: item.kind === 'motion' })
+      for (const list of lists) for (const item of list.items) if (item.workspace && (item.kind === 'dashboard' || item.kind === 'motion')) out.push({ key: `${item.workspace}|${item.path}`, title: item.title, workspace: item.workspace, path: item.path, connection: team.connection, motion: item.kind === 'motion' })
       return out
     }).catch(() => [] as Row[])
     void Promise.allSettled([
-      crewDashboardsTab(target, 'dashboard'),
-      crewDashboardsTab(target, 'motion'),
+      loadSidebarDashboardsTab(target),
       // A workflow's dashboards are read from this window's server only.
       connection ? Promise.reject(new Error('another connection')) : api.get<{ dashboards: { workspace_path: string; name: string }[] }>('/api/crew-dashboards', { params: { crew_id: projectId } }),
       teamProjects,
-    ]).then(([own, motion, workflows, team]) => {
+    ]).then(([ownLists, workflows, team]) => {
       if (!active) return
       const next: Row[] = []
-      for (const list of [own, motion]) if (list.status === 'fulfilled') for (const item of list.value.items) if ((item.kind === 'dashboard' || item.kind === 'motion') && !item.from_team) {
-        // A dashboard of an online project in this Team carries that project's workspace (owner, 4 Dec).
-        const workspace = item.workspace || list.value.workspace
-        next.push({ key: `${workspace}|${item.path}`, title: item.title, workspace, path: item.path, motion: item.kind === 'motion' })
+      if (ownLists.status === 'fulfilled') {
+        for (const list of ownLists.value) for (const item of list.items) if ((item.kind === 'dashboard' || item.kind === 'motion') && !item.from_team) {
+          // A dashboard of an online project in this Team carries that project's workspace (owner, 4 Dec).
+          const workspace = item.workspace || list.workspace
+          next.push({ key: `${workspace}|${item.path}`, title: item.title, workspace, path: item.path, motion: item.kind === 'motion' })
+        }
       }
       if (workflows.status === 'fulfilled') for (const item of workflows.value.data.dashboards || []) next.push({ key: `${item.workspace_path}|`, title: item.name, workspace: item.workspace_path })
       if (team.status === 'fulfilled') for (const row of team.value) if (!next.some(own => own.key === row.key)) next.push(row)

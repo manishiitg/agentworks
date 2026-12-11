@@ -148,8 +148,9 @@ func crewTeamForDashboards(w http.ResponseWriter, r *http.Request) (crewTeam, *U
 }
 
 // crewDashboardsTabFor builds the tab for the owner, a co-owner, a Team member or a server project's User; the filter
-// is "", all, dashboard, artifact or motion.
+// is "", all, dashboard, artifact, motion or sidebar (dashboard + motion together for the left menu).
 func (api *StreamingAPI) crewDashboardsTabFor(w http.ResponseWriter, r *http.Request, filter string) (crewDashboardsTab, bool) {
+	started := time.Now()
 	t, claims, ok := crewTeamForDashboards(w, r)
 	if !ok {
 		return crewDashboardsTab{}, false
@@ -158,15 +159,19 @@ func (api *StreamingAPI) crewDashboardsTabFor(w http.ResponseWriter, r *http.Req
 	owner := t.OwnerID == claims.UserID
 	onMac := dashboardPublicMacCrewBlocked(t.ProjectID)
 	switch filter {
-	case "dashboard", "artifact", "motion":
+	case "dashboard", "artifact", "motion", "sidebar":
 	default:
 		filter = "all"
 	}
-	shown := func(key string) bool { return filter == key || filter == "all" && key == "artifact" }
+	shown := func(key string) bool {
+		if filter == "sidebar" {
+			return key == "dashboard" || key == "motion"
+		}
+		return filter == key || filter == "all" && key == "artifact"
+	}
 	// Run independent dashboard list, share-status, and Team artifacts reads
-	// concurrently. When the sidebar asks for kind=dashboard only, skip the
-	// share-status and Team shared artifacts scans because those only apply to
-	// artifacts and the Artifacts page.
+	// concurrently. Only the Artifacts page (all/artifact) uses share-status
+	// and Team shared artifacts; dashboard, motion, and sidebar skip them (#7072).
 	var (
 		rows        []crewTeamDashboard
 		rowsStatus  int
@@ -177,7 +182,7 @@ func (api *StreamingAPI) crewDashboardsTabFor(w http.ResponseWriter, r *http.Req
 		hasTeamDir  bool
 		// artifactProject is whose own pages these are, to tell their Team copies from a teammate's of the same name.
 		artifactProject string
-		readShared      = filter != "dashboard"
+		readShared      = filter == "all" || filter == "artifact"
 	)
 	var wg sync.WaitGroup
 	wg.Add(1)
@@ -229,7 +234,7 @@ func (api *StreamingAPI) crewDashboardsTabFor(w http.ResponseWriter, r *http.Req
 		tab.Items = append(tab.Items, item)
 	}
 	sort.SliceStable(tab.Items, func(i, j int) bool { return tab.Items[i].updated.After(tab.Items[j].updated) })
-	if filter == "dashboard" || filter == "motion" {
+	if filter == "dashboard" || filter == "motion" || filter == "sidebar" {
 		tab.Items = append(tab.Items, api.crewTeamProjectDashboards(r, t, filter)...)
 	}
 	// Pages in the Team's shared artifacts/ folder: this project's own copies mark their row; the rest are listed
@@ -291,6 +296,7 @@ func (api *StreamingAPI) crewDashboardsTabFor(w http.ResponseWriter, r *http.Req
 				Ask: "Make an artifact for this project from its results."}
 		}
 	}
+	logAtMostEvery("dashboards_tab_read|"+t.ProjectID+"|"+filter, 10*time.Second, "[CREW_DASHBOARDS] project=%s event=tab_read kind=%s read_shared=%t rows=%d items=%d ms=%d", t.ProjectID, filter, readShared, len(rows), len(tab.Items), time.Since(started).Milliseconds())
 	return tab, true
 }
 
@@ -307,7 +313,7 @@ func crewDashboardsGroup(updated, now time.Time) string {
 	return "Older"
 }
 
-// handleCrewTeamDashboardsTab is GET /crew-teams/{project}/dashboards-tab?kind=all|dashboard|artifact|motion.
+// handleCrewTeamDashboardsTab is GET /crew-teams/{project}/dashboards-tab?kind=all|dashboard|artifact|motion|sidebar.
 func (api *StreamingAPI) handleCrewTeamDashboardsTab(w http.ResponseWriter, r *http.Request) {
 	tab, ok := api.crewDashboardsTabFor(w, r, r.URL.Query().Get("kind"))
 	if !ok {
@@ -352,7 +358,11 @@ func (api *StreamingAPI) crewTeamProjectDashboards(r *http.Request, t crewTeam, 
 		name := crewTeamProjectName(p.ProjectID)
 		for _, row := range rows {
 			key, label := crewDashboardKind(row)
-			if key != filter {
+			if filter == "sidebar" {
+				if key != "dashboard" && key != "motion" {
+					continue
+				}
+			} else if key != filter {
 				continue
 			}
 			var updated time.Time
