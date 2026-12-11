@@ -93,6 +93,7 @@ export async function createWorkSession(title: string, description: string, prod
 
 export async function deleteWorkSession(session: WorkSession): Promise<void> {
   if (isWorkSessionRun(session)) throw new Error('Shared projects can only be deleted by their owner.')
+  invalidateRemoteWorkSession(session.id)
   try {
     await agentApi.deleteAgentProfileProject(session.product, session.id)
   } catch (cause) {
@@ -170,15 +171,94 @@ export async function loadWorkSessionsIncludingShared(product: ProjectProductCon
   return [...owned, ...shared.filter(session => !ownedIds.has(session.id))]
 }
 
-/** A project on another of this Mac's connections, opened in this window without a reload (#3383): read from its
- * own server, tagged with that connection, and its folders registered so its file reads go there too. */
-export async function loadRemoteWorkSession(product: ProjectProductConfig, projectId: string | null | undefined): Promise<WorkSession | undefined> {
+const REMOTE_WORK_SESSION_TTL_MS = 60_000
+const MAX_REMOTE_WORK_SESSIONS = 64
+const remoteWorkSessionCache = new Map<string, { session: WorkSession; at: number }>()
+const inFlightRemoteWorkSessions = new Map<string, Promise<WorkSession | undefined>>()
+
+function remoteWorkSessionKey(connection: string, projectId: string): string {
+  return `${connection}:${projectId}`
+}
+
+/** Synchronous cache lookup for a remote project loaded by resolveProductRoute or a recent switch (#7089). */
+export function cachedRemoteWorkSession(projectId: string | null | undefined): WorkSession | undefined {
   const connection = remoteProjectConnection(projectId)
   if (!projectId || !connection) return undefined
-  const session = (await loadWorkSessionsIncludingShared(product, connection)).find(item => item.id === projectId)
-  if (!session) return undefined
-  registerRemoteProject(session.id, connection, session.workspacePath, session.filesPath)
-  return { ...session, connectionId: connection }
+  const entry = remoteWorkSessionCache.get(remoteWorkSessionKey(connection, projectId))
+  if (!entry) return undefined
+  if (Date.now() - entry.at > REMOTE_WORK_SESSION_TTL_MS) {
+    remoteWorkSessionCache.delete(remoteWorkSessionKey(connection, projectId))
+    return undefined
+  }
+  return entry.session
+}
+
+export function invalidateRemoteWorkSession(projectId?: string | null) {
+  if (!projectId) {
+    remoteWorkSessionCache.clear()
+    return
+  }
+  for (const key of Array.from(remoteWorkSessionCache.keys())) {
+    if (key.endsWith(`:${projectId}`)) remoteWorkSessionCache.delete(key)
+  }
+}
+
+/** A project on another of this Mac's connections, opened in this window without a reload (#3383, #7089):
+ * fetches only the single target project (never all projects on that server), caches it for instant repeat
+ * switches, and deduplicates concurrent in-flight loads between resolveProductRoute and WorkSurface. */
+export async function loadRemoteWorkSession(
+  product: ProjectProductConfig,
+  projectId: string | null | undefined,
+  options?: { force?: boolean },
+): Promise<WorkSession | undefined> {
+  const connection = remoteProjectConnection(projectId)
+  if (!projectId || !connection) return undefined
+  const key = remoteWorkSessionKey(connection, projectId)
+  if (!options?.force) {
+    const cached = cachedRemoteWorkSession(projectId)
+    if (cached) {
+      registerRemoteProject(cached.id, connection, cached.workspacePath, cached.filesPath)
+      return cached
+    }
+    const pending = inFlightRemoteWorkSessions.get(key)
+    if (pending) return pending
+  }
+  const startedAt = Date.now()
+  const load = (async (): Promise<WorkSession | undefined> => {
+    const owned = await loadProductProjects(product.projectsRoot, product.profileId, {
+      runtimeManifestName: 'workflow.json',
+      includeOwnSharedProjects: product.listsSharedProjects,
+      connection,
+      projectId,
+    })
+    let session: WorkSession | undefined = owned.find(item => item.id === projectId)
+    if (!session && product.listsSharedProjects) {
+      const shared = await loadSharedWorkSessions(product, connection).catch(() => [] as WorkSession[])
+      session = shared.find(item => item.id === projectId)
+    }
+    if (!session) return undefined
+    const tagged: WorkSession = { ...session, connectionId: connection }
+    registerRemoteProject(tagged.id, connection, tagged.workspacePath, tagged.filesPath)
+    if (remoteWorkSessionCache.size >= MAX_REMOTE_WORK_SESSIONS && !remoteWorkSessionCache.has(key)) {
+      const oldest = remoteWorkSessionCache.keys().next().value
+      if (oldest) remoteWorkSessionCache.delete(oldest)
+    }
+    remoteWorkSessionCache.set(key, { session: tagged, at: Date.now() })
+    console.info('[CREW_PLACE]', {
+      event: 'remote_session_load',
+      project: projectId,
+      connection,
+      cached: false,
+      ms: Date.now() - startedAt,
+    })
+    return tagged
+  })()
+  inFlightRemoteWorkSessions.set(key, load)
+  try {
+    return await load
+  } finally {
+    if (inFlightRemoteWorkSessions.get(key) === load) inFlightRemoteWorkSessions.delete(key)
+  }
 }
 
 /** The window's own projects plus the open server project, if any; the server project replaces a same-ID row. */
@@ -194,7 +274,9 @@ export async function loadWorkSessionsWithOpenRemote(product: ProjectProductConf
 
 export async function updateWorkSessionIdentity(session: WorkSession, patch: ProductIdentityPatch): Promise<WorkSession> {
   if (isWorkSessionRun(session)) throw new Error('Only the project owner can change this.')
-  return updateProductProjectIdentity(session, patch, `Update ${projectProductConfig(session.product).noun} project identity ${session.title}`)
+  const updated = await updateProductProjectIdentity(session, patch, `Update ${projectProductConfig(session.product).noun} project identity ${session.title}`)
+  invalidateRemoteWorkSession(session.id)
+  return updated
 }
 
 export function isWorkSessionRun(session: WorkSession | null | undefined): boolean {
