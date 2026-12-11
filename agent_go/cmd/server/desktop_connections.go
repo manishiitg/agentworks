@@ -766,6 +766,11 @@ func desktopProxySlowNotDown(connID string, err error) bool {
 	if err == nil || connID == "" || !strings.Contains(err.Error(), "timeout awaiting response headers") {
 		return false
 	}
+	// If this is an SSH connection whose tunnel already went offline/reconnecting,
+	// never suppress cooldown with a stale pre-drop reply timestamp (#7112).
+	if sshTunnels.HasEntry(connID) && sshTunnels.ActiveSocket(connID) == "" {
+		return false
+	}
 	desktopProxyCooldownMu.Lock()
 	last := desktopProxyLastOK[connID]
 	desktopProxyCooldownMu.Unlock()
@@ -773,13 +778,33 @@ func desktopProxySlowNotDown(connID string, err error) bool {
 }
 
 // markDesktopProxyFailed records a failed proxied read: a slow reply from a server that is still answering is logged
-// and left alone; anything else starts the unreachable cooldown.
+// and left alone; anything else starts the unreachable cooldown. For SSH connections, also send a rate-limited
+// failure nudge so a half-open tunnel is probed and recycled immediately instead of waiting for ServerAlive (#7112).
 func markDesktopProxyFailed(connID, path string, err error) {
+	if sshTunnels.NotifyProxyFailure(connID, "proxy_failure") {
+		log.Printf("[SSH_TUNNEL] event=proxy_failure_nudge connection=%s path=%q", connID, path)
+	}
 	if desktopProxySlowNotDown(connID, err) {
 		logOnChange("proxy_slow|"+connID+"|"+path, "[CREW_CONNECTION] event=proxy_slow connection=%s path=%q reason=slow_reply_server_alive cooldown=false", connID, path)
 		return
 	}
 	markDesktopProxyUnreachable(connID)
+}
+
+// closeIdleDesktopProxyConns evicts pooled keep-alive sockets (including Unix
+// sockets bound to an exited/recycled SSH tunnel) so subsequent requests dial
+// the fresh socket instead of stalling on a dead fd (#7112).
+func closeIdleDesktopProxyConns() {
+	desktopProxyTransportMu.Lock()
+	normal := desktopProxyTransport
+	stream := desktopProxyStreamTrans
+	desktopProxyTransportMu.Unlock()
+	if normal != nil {
+		normal.CloseIdleConnections()
+	}
+	if stream != nil {
+		stream.CloseIdleConnections()
+	}
 }
 
 func desktopProxyTransports() (normal, stream *http.Transport) {
