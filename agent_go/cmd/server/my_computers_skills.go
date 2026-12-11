@@ -93,6 +93,7 @@ func mySkillErrorCode(err error) string {
 // saveMySkill stores one skill. base is the version the change was made from: a different saved one is not replaced
 // unless replace says so.
 func saveMySkill(person, slug string, files []companyskills.SkillFileInput, base string, replace bool) (*companyskills.SkillSummary, error) {
+	person = mySkillHolder(person, slug)
 	st, err := mySkillsStore(person, true)
 	if err != nil {
 		return nil, err
@@ -202,15 +203,50 @@ func (api *StreamingAPI) handleMySkillRemove(w http.ResponseWriter, r *http.Requ
 	externalJSON(w, map[string]any{"slug": slug})
 }
 
+// mySkillsHere are the skills of the person and of their linked accounts; on a name clash the person's own one.
 func mySkillsHere(person string) ([]companyskills.SkillSummary, error) {
-	st, err := mySkillsStore(person, false)
-	if err != nil || st == nil {
-		return []companyskills.SkillSummary{}, err
+	out := []companyskills.SkillSummary{}
+	have := map[string]bool{}
+	for _, account := range ownAccounts(person) {
+		st, err := mySkillsStore(account, false)
+		if err != nil {
+			return nil, err
+		}
+		if st == nil {
+			continue
+		}
+		list, err := st.ListFor(mySkillOwner(account), "")
+		if err != nil {
+			return nil, err
+		}
+		for _, s := range list {
+			if !have[s.Slug] {
+				have[s.Slug] = true
+				out = append(out, s)
+			}
+		}
 	}
-	return st.ListFor(mySkillOwner(person), "")
+	return out, nil
+}
+
+// mySkillHolder is which of the person's accounts has the skill; the person when none does.
+func mySkillHolder(person, slug string) string {
+	accounts := ownAccounts(person)
+	if len(accounts) == 1 {
+		return person
+	}
+	for _, account := range accounts {
+		if st, err := mySkillsStore(account, false); err == nil && st != nil {
+			if _, err := st.GetFor(mySkillOwner(account), slug); err == nil {
+				return account
+			}
+		}
+	}
+	return person
 }
 
 func mySkillHere(person, slug string) (*companyskills.SkillPackage, error) {
+	person = mySkillHolder(person, slug)
 	st, err := mySkillsStore(person, false)
 	if err != nil {
 		return nil, err
@@ -222,6 +258,7 @@ func mySkillHere(person, slug string) (*companyskills.SkillPackage, error) {
 }
 
 func removeMySkillHere(person, slug string) error {
+	person = mySkillHolder(person, slug)
 	st, err := mySkillsStore(person, false)
 	if err != nil || st == nil {
 		return err

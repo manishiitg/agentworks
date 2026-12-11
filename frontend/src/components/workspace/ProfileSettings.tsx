@@ -4,6 +4,7 @@ import { useAuthStore } from '../../stores/useAuthStore'
 import { connectedLocations, useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import { useWorkspaceConnectionStore } from '../../stores/useWorkspaceConnectionStore'
 import { Avatar, type AvatarFields } from '../ui/Avatar'
+import LinkedAccounts from './LinkedAccounts'
 
 /** The caller's own picture on this app's server, or, with `connection`, on the server that hosts a Team (its
  * account is the one teammates see). Same route either way, through the saved-connection proxy. */
@@ -103,7 +104,7 @@ export default function ProfileSettings({ connection }: { connection?: string } 
       if (live.current) setError(typeof (cause as { response?: { data?: unknown } }).response?.data === 'string' ? String((cause as { response: { data: string } }).response.data) : 'Your picture could not be saved. Try again.')
     } finally { if (live.current) setBusy(false) }
   }
-  return <section aria-label="Profile picture" className="max-w-xl space-y-5">
+  return <div className="space-y-8"><section aria-label="Profile picture" className="max-w-xl space-y-5">
     <p className="text-sm text-muted-foreground">Your picture appears beside your name in Team, people lists, invites and agent messages. Set it once: the Mac app copies it to every server you are signed in to.</p>
     <div className="flex items-center gap-3"><Avatar name={displayName} {...saved} connection={avatarConnection} className="h-14 w-14 text-xl" /><span className="font-medium">{displayName}</span></div>
     <fieldset disabled={busy || !loaded} className="space-y-4">
@@ -116,5 +117,5 @@ export default function ProfileSettings({ connection }: { connection?: string } 
     </fieldset>
     {notice && <p role="status" className="text-sm">{notice}</p>}{error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     <p className="text-xs text-muted-foreground">You can also ask your own agent: “Use the rocket icon for my profile picture”, or “Set my profile picture to this attached image”.</p>
-  </section>
+  </section><LinkedAccounts /></div>
 }

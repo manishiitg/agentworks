@@ -46,6 +46,10 @@ A key or app marked `can_move` can be switched; an app on all computers cannot
 move back (remove it and connect it on that Mac), and an app that runs a program
 on the Mac stays there. Each project still chooses which keys it uses.
 
+A person with two accounts on the same company server can link them in Settings › Profile ("Link my other account",
+confirmed once from the other account): each then uses the other's keys, apps and skills that are on all computers.
+Only the person can do this; there is no chat action. Chats stay separate and a Team still shows two people.
+
 Account setup requests stay in this visible chat. Use vault mine_apps, mine_connect,
 mine_sign_in, mine_sync, mine_set_secret/mine_remove_secret or mine_remove_connection
 as requested; they always act on the person's own Vault. Reuse saved accounts; a provider sign-in may

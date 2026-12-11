@@ -110,8 +110,18 @@ func (api *StreamingAPI) handleVaultMeKeys(w http.ResponseWriter, r *http.Reques
 	for name := range keys {
 		names = append(names, name)
 	}
-	names = shortSecretNames(names)
 	since := vaultHomeSince(person)
+	for _, account := range linkedAccounts(person) {
+		if _, theirs, err := ownVaultItems(r.Context(), account); err == nil {
+			for name := range theirs {
+				names = append(names, name)
+			}
+		}
+		if at := vaultHomeSince(account); at != 0 && (since == 0 || at < since) {
+			since = at
+		}
+	}
+	names = shortSecretNames(names)
 	logOnChange("vault_me_keys|"+person, "[VAULT_ME] user=%s keys result=ok keys=%d home=%t", person, len(names), since != 0)
 	writeUsersJSON(w, http.StatusOK, map[string]any{"keys": names, "home_since": since})
 }
@@ -136,6 +146,11 @@ func vaultMeKeyChange(w http.ResponseWriter, r *http.Request) (person, vaultID, 
 	if !vaultSecretUserName.MatchString(name) {
 		writeUsersError(w, http.StatusBadRequest, "Give a key name, for example GITHUB_TOKEN.")
 		return
+	}
+	// A key of the person's linked account is changed where it is.
+	if holder := ownKeyHolder(r.Context(), person, name); holder != person {
+		log.Printf("[ACCOUNT_LINK] event=key_change user=%s from=%s secret=%s", person, holder, name)
+		person = holder
 	}
 	var err error
 	if vaultID, err = ensurePersonalVault(r.Context(), person); err == nil {
@@ -209,6 +224,10 @@ func (api *StreamingAPI) handleVaultMeAppRemove(w http.ResponseWriter, r *http.R
 	if r.Header.Get("Origin") != "" || r.Header.Get("Sec-Fetch-Site") != "" {
 		refuse(http.StatusForbidden, "web_page", "Apps are removed here from your Mac.")
 		return
+	}
+	if holder := linkedAppHolder(r.Context(), person, id); holder != "" {
+		log.Printf("[ACCOUNT_LINK] event=app_change user=%s from=%s conn=%s", person, holder, id)
+		person = holder
 	}
 	apps, _, err := ownVaultItems(r.Context(), person)
 	if err != nil {
