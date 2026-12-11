@@ -2,7 +2,6 @@ package server
 
 // PLAT-856-509: a Team is a folder grant, never another person's Crew Builder.
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -240,10 +239,19 @@ const crewTeamHeaderAllBits = crewTeamHeaderBitRegistryVersion |
 	crewTeamHeaderBitPeople |
 	crewTeamHeaderBitProjects
 
-// crewTeamHeaderBufPool reuses 4 KB scratch bufio.Readers (never caches Team
-// data; Reset clears all references before returning to the pool).
-var crewTeamHeaderBufPool = sync.Pool{
-	New: func() any { return bufio.NewReaderSize(nil, 4096) },
+// crewTeamHeaderScratchPool reuses scratch byte slices for live team.json
+// header reads (never caches Team data; length is reset to 0 before returning,
+// and buffers >256 KB are dropped so spikes are never retained).
+const (
+	crewTeamHeaderPrefixBytes  = 4096
+	crewTeamHeaderMaxPoolBytes = 256 << 10
+)
+
+var crewTeamHeaderScratchPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, 0, crewTeamHeaderPrefixBytes)
+		return &b
+	},
 }
 
 type crewTeamHeaderByteCounter struct {
@@ -257,99 +265,200 @@ func (c *crewTeamHeaderByteCounter) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// decodeCrewTeamHeaderStream decodes the membership/header fields of team.json
-// from a buffered stream. It stops early ONLY after every header field it
-// returns (registry_version, project_id, name, owner_id, on, people, projects,
-// folder) has been seen before any body map (agents/pairs/etc.). Old-order
-// files or files with header fields after agents read on through the closing
-// brace. Malformed headers always fail closed (#7141).
-func decodeCrewTeamHeaderStream(r io.Reader, project string) (crewTeam, bool, error) {
-	dec := json.NewDecoder(r)
+var crewTeamHeaderRequiredPrefixKeys = [][]byte{
+	[]byte(`"registry_version"`),
+	[]byte(`"project_id"`),
+	[]byte(`"name"`),
+	[]byte(`"owner_id"`),
+	[]byte(`"on"`),
+	[]byte(`"folder"`),
+	[]byte(`"people"`),
+	[]byte(`"projects"`),
+}
+
+// prefixLooksHeaderFirst is a zero-alloc pre-check that avoids allocating a
+// json.NewDecoder when an old-order file places "agents" before the header
+// fields (or omits a header field from the 4 KB prefix). Correctness never
+// relies on this heuristic: a true result is always verified by full JSON
+// decoding in tryDecodeCrewTeamHeaderPrefix, and a false result falls back to
+// full json.Unmarshal (#7141).
+func prefixLooksHeaderFirst(prefix []byte) bool {
+	scan := prefix
+	if agIdx := bytes.Index(prefix, []byte(`"agents"`)); agIdx >= 0 {
+		scan = prefix[:agIdx]
+	}
+	for _, key := range crewTeamHeaderRequiredPrefixKeys {
+		if !bytes.Contains(scan, key) {
+			return false
+		}
+	}
+	return true
+}
+
+// tryDecodeCrewTeamHeaderPrefix decodes only the 8 header fields from a 4 KB
+// prefix of a >4 KB team.json. It succeeds ONLY when every returned header
+// field appears before any body map (agents/pairs/etc.) inside the prefix;
+// otherwise it bails immediately without allocating or scanning body maps (#7141).
+func tryDecodeCrewTeamHeaderPrefix(prefix []byte, project string) (crewTeam, bool) {
+	if !prefixLooksHeaderFirst(prefix) {
+		return crewTeam{}, false
+	}
+	dec := json.NewDecoder(bytes.NewReader(prefix))
 	tok, err := dec.Token()
 	if err != nil {
-		return crewTeam{}, false, err
+		return crewTeam{}, false
 	}
 	if d, ok := tok.(json.Delim); !ok || d != '{' {
-		return crewTeam{}, false, fmt.Errorf("team record is unavailable")
+		return crewTeam{}, false
 	}
 	var (
-		h                   crewTeamHeader
-		seen                uint16
-		sawBodyBeforeHeader bool
-		earlyStop           bool
+		h    crewTeamHeader
+		seen uint16
 	)
 	for dec.More() {
 		keyTok, err := dec.Token()
 		if err != nil {
-			return crewTeam{}, false, err
+			return crewTeam{}, false
 		}
 		key, ok := keyTok.(string)
 		if !ok {
-			return crewTeam{}, false, fmt.Errorf("team record is unavailable")
+			return crewTeam{}, false
 		}
 		switch key {
 		case "registry_version":
 			if err := dec.Decode(&h.RegistryVersion); err != nil {
-				return crewTeam{}, false, err
+				return crewTeam{}, false
 			}
 			seen |= crewTeamHeaderBitRegistryVersion
 		case "project_id":
 			if err := dec.Decode(&h.ProjectID); err != nil {
-				return crewTeam{}, false, err
+				return crewTeam{}, false
 			}
 			seen |= crewTeamHeaderBitProjectID
 		case "name":
 			if err := dec.Decode(&h.Name); err != nil {
-				return crewTeam{}, false, err
+				return crewTeam{}, false
 			}
 			seen |= crewTeamHeaderBitName
 		case "owner_id":
 			if err := dec.Decode(&h.OwnerID); err != nil {
-				return crewTeam{}, false, err
+				return crewTeam{}, false
 			}
 			seen |= crewTeamHeaderBitOwnerID
 		case "on":
 			if err := dec.Decode(&h.On); err != nil {
-				return crewTeam{}, false, err
+				return crewTeam{}, false
 			}
 			seen |= crewTeamHeaderBitOn
 		case "folder":
 			if err := dec.Decode(&h.Folder); err != nil {
-				return crewTeam{}, false, err
+				return crewTeam{}, false
 			}
 			seen |= crewTeamHeaderBitFolder
 		case "people":
 			if err := dec.Decode(&h.People); err != nil {
-				return crewTeam{}, false, err
+				return crewTeam{}, false
 			}
 			seen |= crewTeamHeaderBitPeople
 		case "projects":
 			if err := dec.Decode(&h.Projects); err != nil {
-				return crewTeam{}, false, err
+				return crewTeam{}, false
 			}
 			seen |= crewTeamHeaderBitProjects
 		default:
-			if key == "agents" || key == "pairs" || key == "pair_requests" || key == "agent_defaults" {
-				sawBodyBeforeHeader = true
-			}
-			var discard json.RawMessage
-			if err := dec.Decode(&discard); err != nil {
-				return crewTeam{}, false, err
-			}
+			// Old-order file or unknown field before all header fields: bail
+			// immediately so the caller finishes reading into the pooled
+			// scratch buffer and runs zero-copy json.Unmarshal.
+			return crewTeam{}, false
 		}
-		if !sawBodyBeforeHeader && seen == crewTeamHeaderAllBits {
-			earlyStop = true
-			break
+		if seen == crewTeamHeaderAllBits {
+			if h.RegistryVersion != 1 || h.ProjectID != project || h.OwnerID == "" {
+				return crewTeam{}, false
+			}
+			return crewTeam{
+				RegistryVersion: h.RegistryVersion,
+				ProjectID:       h.ProjectID,
+				Name:            h.Name,
+				OwnerID:         h.OwnerID,
+				On:              h.On,
+				Folder:          h.Folder,
+				People:          h.People,
+				Projects:        h.Projects,
+			}, true
 		}
 	}
-	if !earlyStop {
-		endTok, err := dec.Token()
+	return crewTeam{}, false
+}
+
+// decodeCrewTeamHeaderStream decodes the membership/header fields of team.json
+// using a pooled scratch buffer:
+//   - Files <=4 KB finish on the first read and decode directly via json.Unmarshal.
+//   - Files >4 KB try tryDecodeCrewTeamHeaderPrefix on the 4 KB prefix and stop
+//     early (without reading the rest of the file) when all 8 header fields
+//     appear before any body map.
+//   - Old-order files or headers >4 KB finish reading into the pooled scratch
+//     buffer and decode via json.Unmarshal without buffering json.RawMessage
+//     or allocating per-token strings inside agents.
+//
+// Malformed or truncated files always fail closed (#7141).
+func decodeCrewTeamHeaderStream(r io.Reader, project string) (crewTeam, bool, error) {
+	bp := crewTeamHeaderScratchPool.Get().(*[]byte)
+	buf := (*bp)[:0]
+	defer func() {
+		if cap(buf) <= crewTeamHeaderMaxPoolBytes {
+			*bp = buf[:0]
+			crewTeamHeaderScratchPool.Put(bp)
+		}
+	}()
+	if cap(buf) < crewTeamHeaderPrefixBytes {
+		buf = make([]byte, 0, crewTeamHeaderPrefixBytes)
+	}
+	buf = buf[:crewTeamHeaderPrefixBytes]
+	n := 0
+	eof := false
+	for n < crewTeamHeaderPrefixBytes {
+		rn, err := r.Read(buf[n:crewTeamHeaderPrefixBytes])
+		n += rn
+		if err == io.EOF {
+			eof = true
+			break
+		}
 		if err != nil {
 			return crewTeam{}, false, err
 		}
-		if d, ok := endTok.(json.Delim); !ok || d != '}' {
-			return crewTeam{}, false, fmt.Errorf("team record is unavailable")
+	}
+	buf = buf[:n]
+	if !eof {
+		if hdr, ok := tryDecodeCrewTeamHeaderPrefix(buf, project); ok {
+			return hdr, true, nil
 		}
+		for {
+			if len(buf) == cap(buf) {
+				nextCap := cap(buf) * 2
+				if nextCap < crewTeamHeaderPrefixBytes {
+					nextCap = crewTeamHeaderPrefixBytes
+				}
+				next := make([]byte, len(buf), nextCap)
+				copy(next, buf)
+				buf = next
+			}
+			rn, err := r.Read(buf[len(buf):cap(buf)])
+			buf = buf[:len(buf)+rn]
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				return crewTeam{}, false, err
+			}
+		}
+	}
+	trimmed := bytes.TrimSpace(buf)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return crewTeam{}, false, fmt.Errorf("team record is unavailable")
+	}
+	var h crewTeamHeader
+	if err := json.Unmarshal(trimmed, &h); err != nil {
+		return crewTeam{}, false, err
 	}
 	if h.RegistryVersion != 1 || h.ProjectID != project || h.OwnerID == "" {
 		return crewTeam{}, false, fmt.Errorf("team record is unavailable")
@@ -363,7 +472,7 @@ func decodeCrewTeamHeaderStream(r io.Reader, project string) (crewTeam, bool, er
 		Folder:          h.Folder,
 		People:          h.People,
 		Projects:        h.Projects,
-	}, earlyStop, nil
+	}, false, nil
 }
 
 // crewTeamReqStats counts live team.json decodes and registry writes performed
@@ -403,11 +512,7 @@ func readCrewTeamHeaderStats(project string) (crewTeam, string, bool, int64, err
 		return crewTeam{}, "", false, 0, err
 	}
 	cr := crewTeamHeaderByteCounter{r: f}
-	br := crewTeamHeaderBufPool.Get().(*bufio.Reader)
-	br.Reset(&cr)
-	hdr, earlyStop, decErr := decodeCrewTeamHeaderStream(br, project)
-	br.Reset(nil)
-	crewTeamHeaderBufPool.Put(br)
+	hdr, earlyStop, decErr := decodeCrewTeamHeaderStream(&cr, project)
 	_ = f.Close()
 	if decErr != nil {
 		return crewTeam{}, "", false, cr.n, decErr
