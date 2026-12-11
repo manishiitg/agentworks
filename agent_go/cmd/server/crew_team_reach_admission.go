@@ -381,11 +381,15 @@ func crewTeamAdmitTerminalEndpoint(ctx context.Context, viewer string, e agentMe
 		scope.mu.Unlock()
 	}
 	t, row, found, lookupReason, lookupScans, err := terminalCrewForNamedWithHint(ctx, e.NamedAgentID, e.TeamProjectID)
-	logOnChange(
-		"team_reach|terminal_lookup|"+viewer+"|"+e.NamedAgentID,
-		"[TEAM_TERMINAL_ADMIT] event=lookup named=%s team=%s scans=%d reason=%s",
-		e.NamedAgentID, t.ProjectID, lookupScans, lookupReason,
-	)
+	// Skip scope-deduped scans=0 repeats of non-hit lookups so logOnChange
+	// doesn't flap scans=1/scans=0 on every poll (#7140).
+	if lookupScans > 0 || lookupReason == "hint_hit" || err != nil {
+		logOnChange(
+			"team_reach|terminal_lookup|"+viewer+"|"+e.NamedAgentID,
+			"[TEAM_TERMINAL_ADMIT] event=lookup named=%s team=%s scans=%d reason=%s",
+			e.NamedAgentID, t.ProjectID, lookupScans, lookupReason,
+		)
+	}
 	if err != nil {
 		if errors.Is(err, errTerminalDuplicateMembership) {
 			reason = "duplicate_membership"
@@ -412,7 +416,16 @@ func crewTeamAdmitTerminalEndpoint(ctx context.Context, viewer string, e agentMe
 }
 
 func crewTeamConversationAdmission(ctx context.Context, c agentConversation) (bool, error) {
-	if err := terminalCrewConversationFence(ctx, c); err != nil {
+	return crewTeamConversationAdmissionResolve(ctx, &c, false)
+}
+
+// crewTeamConversationAdmissionResolve runs live Team admission for c and,
+// when stampHints is true (called on send/reply under agentMessageMu right
+// before persisting c), refreshes each admitted terminal endpoint's
+// TeamProjectID locator hint so legacy and moved conversations converge to
+// hint_hit without altering admission decisions (#7140).
+func crewTeamConversationAdmissionResolve(ctx context.Context, c *agentConversation, stampHints bool) (bool, error) {
+	if err := terminalCrewConversationFence(ctx, *c); err != nil {
 		log.Printf("[TEAM_AGENT_REACH] inbox=%s event=send outcome=refused reason=crew_joined", c.ID)
 		return true, err
 	}
@@ -425,9 +438,13 @@ func crewTeamConversationAdmission(ctx context.Context, c agentConversation) (bo
 			continue
 		}
 		handled = true
-		if err := crewTeamAdmitEndpoint(ctx, crewTeamAskerOf(c.Endpoints[1-i]), e); err != nil {
+		t, err := crewTeamAdmittedTeam(ctx, crewTeamAskerOf(c.Endpoints[1-i]), e)
+		if err != nil {
 			logOnChange("team_reach|send|"+c.ID+"|"+e.TeamAgentID, "[TEAM_AGENT_REACH] caller=%s agent=%s inbox=%s event=send outcome=refused reason=%s", crewTeamAskerOf(c.Endpoints[1-i]), e.TeamAgentID, c.ID, crewTeamReachReason(err))
 			return true, err
+		}
+		if stampHints && e.NamedAgentID != "" && e.Hosted == nil && t.ProjectID != "" {
+			c.Endpoints[i].TeamProjectID = t.ProjectID
 		}
 	}
 	return handled, nil

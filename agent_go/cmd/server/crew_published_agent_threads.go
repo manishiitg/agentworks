@@ -50,16 +50,24 @@ func recheckAgentConversationContact(ctx context.Context, c agentConversation) e
 	return recheckAgentConversationContactLive(ctx, c)
 }
 
+func recheckAgentConversationContactForWrite(ctx context.Context, c *agentConversation) error {
+	return recheckAgentConversationContactLiveResolve(ctx, c, true)
+}
+
 func recheckAgentConversationContactLive(ctx context.Context, c agentConversation) error {
-	if handled, err := crewTeamConversationAdmission(ctx, c); handled {
+	return recheckAgentConversationContactLiveResolve(ctx, &c, false)
+}
+
+func recheckAgentConversationContactLiveResolve(ctx context.Context, c *agentConversation, stampHints bool) error {
+	if handled, err := crewTeamConversationAdmissionResolve(ctx, c, stampHints); handled {
 		if err != nil {
 			return err
 		}
-		if !publishedConversation(c) {
+		if !publishedConversation(*c) {
 			return nil
 		}
 	}
-	if !publishedConversation(c) {
+	if !publishedConversation(*c) {
 		return recheckSharedCrewAgentContact(ctx, c.Endpoints[0], c.Endpoints[1])
 	}
 	for i, agent := range c.Endpoints {
