@@ -21,8 +21,8 @@ async function render(view:TeamPanelView='live',rows=agents,scope='server:person
 const click=async(text:string)=>{const button=[...host.querySelectorAll('button')].find(row=>row.textContent?.trim()===text||row.getAttribute('aria-label')?.includes(text)||row.textContent?.trim().startsWith(text));expect(button).toBeTruthy();await act(async()=>button!.click())}
 afterEach(async()=>{await act(async()=>root.render(null));vi.clearAllMocks()})
 
-// Owner, 11 Dec: the Team panel lists people with what they're on; their agents are one click in, helpers never.
-it('lists people with what they are on, and their agents one click in without helpers',async()=>{
+// Owner, 11 Dec: the Team panel lists people with their agents under each name, helpers never.
+it('lists people with their agents under each name, without helpers',async()=>{
  const select=vi.fn()
  const people=[
   {user_id:'me',name:'My own face',you:true,active:true,can_remove:false},
@@ -34,10 +34,10 @@ it('lists people with what they are on, and their agents one click in without he
  const draw=(selected?:string)=>act(async()=>root.render(<TeamPanel scope="person" agents={rows} people={people} selectedPerson={selected} onPersonSelect={select} onNavigate={navigate} onAsk={ask}/>))
  await draw()
  const list=host.querySelector('[aria-label="Team people"]')!
- expect([...list.querySelectorAll('button')].map(row=>row.getAttribute('aria-label'))).toEqual(["Show Colleague's agents","Show Alex's agents"])
+ expect([...list.querySelectorAll('button')].map(row=>row.getAttribute('aria-label'))).toEqual(["Show Colleague's agents","Open Colleague's Review","Open Colleague's Measurements","Show Alex's agents"])
  expect(list.textContent).toContain('Part refunds');expect(list.textContent).toContain('Offline')
  expect(list.querySelectorAll('[aria-label="Mac online"]')).toHaveLength(1)
- expect(host.textContent).not.toContain('Measurements')
+ expect(list.textContent).toContain('No agents shared yet');expect(host.textContent).not.toContain('Small helper')
  await act(async()=>list.querySelector('button')!.click());expect(select).toHaveBeenCalledWith('person-1')
  await draw('person-1')
  const view=host.querySelector('[aria-label="Colleague\'s agents"]')!
@@ -129,7 +129,9 @@ it('lists an online project and opens an online project view like a teammate',as
   {id:'online-own-private',name:'my-private-bot',person:'Project: design-ops online',person_id:'project:proj-online/me',online_project:'proj-online',mine:true,in_team:false,online:true,place:'server',purpose:'Private draft',cli:'Claude Code'},
  ]
  await act(async()=>root.render(<TeamPanel scope="calm" agents={rows} onlineProjects={online} onOpenProject={openProject} onPersonSelect={select} onAsk={ask} onNavigate={navigate}/>))
- expect(host.textContent).not.toContain('docs-helper');expect(host.textContent).not.toContain('sync-worker')
+ // Not a person: a plain heading with its agents, working first.
+ expect(host.querySelector('[aria-label="Team people"]')).toBeNull()
+ expect(host.querySelector('[aria-label="Always-on agents in design-ops online"] button[aria-label^="Open"]')?.textContent).toContain('sync-worker')
  await click('Show always-on agents in design-ops online');expect(select).toHaveBeenCalledWith('project:proj-online')
 
  // Selecting the online project from the header globe shows Working first, then Idle, plus Open ↗ and back.

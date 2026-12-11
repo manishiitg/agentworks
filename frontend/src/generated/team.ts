@@ -237,7 +237,6 @@ export interface TeamTabPerson {
   avatar_url?: string;
   can_remove: boolean;
   doing?: string;
-  doing_at?: string;
   name: string;
   note?: TeamTabPersonNote;
   presence?: TeamTabPresence;
