@@ -1196,6 +1196,7 @@ export default function AccountManageDrawer({
                           <ByokModelBrowser
                             request={{ connection_id: effectiveRecord.id }}
                             service={effectiveRecord.underlying_provider}
+                            connection={isViaServer ? record.via_connection : undefined}
                             value={byokPicks}
                             onChange={setByokPicks}
                             manualIds={effectiveRecord.underlying_provider === 'openai-compatible'}

@@ -11,10 +11,12 @@ const PAGE = 60
  * picks (the account's models in chat; the first is the default) and can run
  * Try it, a one-request tool-call check, on any model.
  */
-export default function ByokModelBrowser({ request, service, value, onChange, canTry = true, manualIds = false, onLoaded }: {
+export default function ByokModelBrowser({ request, service, connection, value, onChange, canTry = true, manualIds = false, onLoaded }: {
   request: ByokRequest
   /** The Pi provider id model ids start with. */
   service?: string
+  /** Connected server id when managing a key kept on a remote server from the desktop app. */
+  connection?: string
   value: string[]
   onChange: (picks: string[]) => void
   /** Try it needs the key: the account's owner or the person setting it up. */
@@ -33,11 +35,11 @@ export default function ByokModelBrowser({ request, service, value, onChange, ca
   const [trying, setTrying] = useState<string | null>(null)
   const [results, setResults] = useState<Record<string, ByokCheck>>({})
   const [manual, setManual] = useState('')
-  const requestKey = JSON.stringify(request)
+  const requestKey = `${connection || ''}:${JSON.stringify(request)}`
   useEffect(() => {
     let cancelled = false
     setLoading(true); setError(null)
-    llmConfigService.byokModels(request).then(result => {
+    llmConfigService.byokModels(request, connection).then(result => {
       if (cancelled) return
       const list = result.models ?? []
       setModels(list)
@@ -67,8 +69,12 @@ export default function ByokModelBrowser({ request, service, value, onChange, ca
   const tryModel = async (id: string) => {
     setTrying(id)
     try {
-      const result = await llmConfigService.byokTryModel({ ...request, model: id })
+      const result = await llmConfigService.byokTryModel({ ...request, model: id }, connection)
       setResults(current => ({ ...current, [id]: result }))
+      // Auto-star a model that passes Try it so users who test a model and click Save keep it.
+      if (result.state === 'ok' && !value.includes(id)) {
+        onChange([...value, id])
+      }
     } catch (tryError) {
       setResults(current => ({ ...current, [id]: { state: 'error', detail: providerApiErrorText(tryError, 'The check failed.') } }))
     } finally { setTrying(null) }

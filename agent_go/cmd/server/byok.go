@@ -55,7 +55,7 @@ var byokServices = map[string]byokService{
 	"openrouter": {ID: "openrouter", Label: "OpenRouter", ChatURL: "https://openrouter.ai/api/v1/chat/completions", ModelsURL: "https://openrouter.ai/api/v1/models", Public: true,
 		Recommended: []string{"nvidia/nemotron-3.5-super-vl:free", "nvidia/nemotron-3-ultra-550b-a55b:free", "google/gemma-4-31b-it:free", "baidu/ernie-5.5-flash-preview:free", "openrouter/free"}},
 	"nvidia": {ID: "nvidia", Label: "NVIDIA NIM", ChatURL: "https://integrate.api.nvidia.com/v1/chat/completions", ModelsURL: "https://integrate.api.nvidia.com/v1/models", Public: true,
-		Recommended: []string{"z-ai/glm-5.3-flash", "nvidia/nemotron-3.5-lightning-30b-a3b", "nvidia/nemotron-3-super-120b-a12b", "nvidia/nemotron-3-ultra-550b-a55b", "moonshotai/kimi-k3"}},
+		Recommended: []string{"z-ai/glm-5.3-flash", "nvidia/nemotron-3.5-lightning-30b-a3b", "nvidia/nemotron-3.5-super-vl-120b-a12b", "nvidia/nemotron-3-ultra-550b-a55b", "moonshotai/kimi-k3.1-pro"}},
 	"groq": {ID: "groq", Label: "Groq", ChatURL: "https://api.groq.com/openai/v1/chat/completions", ModelsURL: "https://api.groq.com/openai/v1/models",
 		Recommended: []string{"openai/gpt-oss-120b", "moonshotai/kimi-k2-instruct-0905", "qwen/qwen3-32b", "llama-3.3-70b-versatile"}},
 	"google": {ID: "google", Label: "Google AI Studio", ChatURL: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", ModelsURL: "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000",

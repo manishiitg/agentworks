@@ -27,7 +27,24 @@ describe('byok helpers', () => {
     ])
   })
 
-  it('keeps single default pick for non-OpenRouter services', () => {
+  it('pre-stars up to 4 live free recommended NVIDIA NIM models', () => {
+    const picks = initialByokPicks('nvidia', [
+      { model_id: 'nvidia/z-ai/glm-5.3-flash', model_name: 'z-ai/glm-5.3-flash', is_free: true, recommended: true },
+      { model_id: 'nvidia/nvidia/nemotron-3.5-lightning-30b-a3b', model_name: 'nvidia/nemotron-3.5-lightning-30b-a3b', is_free: true, recommended: true },
+      { model_id: 'nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b', model_name: 'nvidia/nemotron-3.5-super-vl-120b-a12b', is_free: true, recommended: true },
+      { model_id: 'nvidia/nvidia/nemotron-3-ultra-550b-a55b', model_name: 'nvidia/nemotron-3-ultra-550b-a55b', is_free: true, recommended: true },
+      { model_id: 'nvidia/moonshotai/kimi-k3.1-pro', model_name: 'moonshotai/kimi-k3.1-pro', is_free: true, recommended: true },
+    ], 'nvidia/z-ai/glm-5.3-flash')
+
+    expect(picks).toEqual([
+      'nvidia/z-ai/glm-5.3-flash',
+      'nvidia/nvidia/nemotron-3.5-lightning-30b-a3b',
+      'nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b',
+      'nvidia/nvidia/nemotron-3-ultra-550b-a55b',
+    ])
+  })
+
+  it('keeps single default pick for non-free-catalog services', () => {
     expect(initialByokPicks('groq', [
       { model_id: 'groq/openai/gpt-oss-120b', model_name: 'GPT-OSS 120B', is_free: false, recommended: true },
       { model_id: 'groq/qwen/qwen3-32b', model_name: 'Qwen 3 32B', is_free: false, recommended: true },
