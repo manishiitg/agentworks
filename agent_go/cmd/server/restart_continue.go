@@ -603,23 +603,27 @@ func (api *StreamingAPI) planRestartResume(sessionID string, record restartConti
 const restartOpenTaskMessage = "[App restarted] The app restarted while you still had an open request. Continue it now, and reply in its thread when it is done, blocked or needs your owner."
 
 // openAgentTasks counts the chat's open AgentBridge requests (the same open and in-progress states the turn-end wake uses).
-// A saved-network request's checkpoint copy only learns it was closed when the server is asked, so each network thread
-// that still looks open is refreshed once from the server first; if that fails the request still counts as open.
+// A saved-network request's checkpoint copy only learns it was closed when the server is asked: when the chat replies,
+// and here for each network thread that still looks open. If that fails the request still counts as open.
 func (api *StreamingAPI) openAgentTasks(userID, session string) []openAgentTask {
-	open, stale := api.countOpenAgentTasks(userID, session)
-	if len(stale) == 0 {
-		return open
-	}
-	for thread, task := range stale {
-		if task.TaskProgress.LocalRecord == nil || task.TaskProgress.LocalOwner == "" {
+	api.refreshStaleAgentTasks(userID, session, "", "restart_resume")
+	open, _ := api.countOpenAgentTasks(userID, session)
+	return open
+}
+
+// refreshStaleAgentTasks asks the server for the state of the chat's network requests that still look open: those of
+// one thread, or of all when thread is empty. It runs when the chat replies (#7086): waiting for the restart's check
+// left an answered request open whenever the machine it came from was still connecting then.
+func (api *StreamingAPI) refreshStaleAgentTasks(userID, session, thread, reason string) {
+	_, stale := api.countOpenAgentTasks(userID, session)
+	for id, task := range stale {
+		if thread != "" && id != thread || task.TaskProgress.LocalRecord == nil || task.TaskProgress.LocalOwner == "" {
 			continue
 		}
-		if err := api.refreshDesktopThreadStates(task.TaskProgress.LocalOwner, *task.TaskProgress.LocalRecord, session, thread); err != nil {
-			log.Printf("[AGENT_CONTINUE] reason=restart_resume session=%s thread=%s event=task_state_refresh_failed error=%q", session, thread, err.Error())
+		if err := api.refreshDesktopThreadStates(task.TaskProgress.LocalOwner, *task.TaskProgress.LocalRecord, session, id); err != nil {
+			log.Printf("[AGENT_CONTINUE] reason=%s session=%s thread=%s event=task_state_refresh_failed error=%q", reason, session, id, err.Error())
 		}
 	}
-	open, _ = api.countOpenAgentTasks(userID, session)
-	return open
 }
 
 // openAgentTask names one open request for the restart wake prompt and its log line (#6283), with the endpoint that

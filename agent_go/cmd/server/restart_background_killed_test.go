@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -338,7 +339,7 @@ func TestRestartContinuesIdleChatWithOpenPlan(t *testing.T) {
 // An idle chat with an open AgentBridge request when the app restarts (the turn-end wake cannot run for it, and its
 // caller memory is gone) gets one restart continuation; no request, or a Stop, gets none.
 func TestRestartContinuesIdleChatWithOpenRequest(t *testing.T) {
-	for _, scenario := range []string{"open_request", "network_checkpoint", "network_checkpoint_closed", "chain_at_limit", "no_request", "stopped_by_person"} {
+	for _, scenario := range []string{"open_request", "network_checkpoint", "network_checkpoint_closed", "network_checkpoint_answered", "chain_at_limit", "no_request", "stopped_by_person"} {
 		t.Run(scenario, func(t *testing.T) {
 			const sid = "restart-task-chat"
 			newTriggerLinkEnv(t)
@@ -365,7 +366,7 @@ func TestRestartContinuesIdleChatWithOpenRequest(t *testing.T) {
 					t.Fatal(err)
 				}
 				task := agentMessage{ID: "task", From: 0, Sequence: 1, MessageType: "request", Delivery: "delivered", TaskProgress: agentTaskProgress{Session: sid}}
-				if scenario == "network_checkpoint_closed" {
+				if scenario == "network_checkpoint_closed" || scenario == "network_checkpoint_answered" {
 					// Every restart woke chats whose requests were long done: the checkpoint copy still said open
 					// because nobody asked the server. The scan now asks once per thread before counting.
 					task.TaskProgress.LocalOwner, task.TaskProgress.LocalRecord = restartBGUser, &ProductConversationRecord{SessionID: sid}
@@ -392,6 +393,13 @@ func TestRestartContinuesIdleChatWithOpenRequest(t *testing.T) {
 			agentMessageMu.Unlock()
 			if err != nil {
 				t.Fatal(err)
+			}
+			if scenario == "network_checkpoint_answered" {
+				// The chat replied, then the app restarted while that machine was still connecting (#7086).
+				api.refreshStaleAgentTasks(restartBGUser, sid, "network:conn:inbox-1", "reply_sent")
+				api.desktopThreadStates = func(string, ProductConversationRecord, string) (map[string]desktopTaskRemoteState, error) {
+					return nil, errors.New("SSH machine is connecting; retrying")
+				}
 			}
 			if scenario == "stopped_by_person" {
 				api.stoppedSessions = map[string]bool{sid: true}
