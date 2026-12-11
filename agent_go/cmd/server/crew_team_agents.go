@@ -135,7 +135,7 @@ func defaultAgentName(name string, generated bool) string {
 // teamAgentsByPerson lists the team's in-team agents, the owner first: the owner's from this Crew's Mac, each member's
 // from their own tabs in the server copy (they run on the server; Only me ones are left out for everyone else).
 func teamAgentsByPerson(ctx context.Context, t crewTeam, caller string) []crewTeamAgentsPerson {
-	return teamAgentsByPersonWithDefault(ctx, t, caller, crewOwnerDefaultAgentKey(t.ProjectID))
+	return teamAgentsByPersonWithDefault(ctx, t, caller, crewOwnerDefaultAgentKeyCtx(ctx, t.ProjectID))
 }
 
 func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defaultKey string) []crewTeamAgentsPerson {
@@ -398,7 +398,7 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 
 // memberTeamAgents are one person's own tabs in this Crew's server copy that the caller may see.
 func memberTeamAgents(ctx context.Context, t crewTeam, member, caller string) []crewTeamAgent {
-	return memberTeamAgentsWithDefault(ctx, t, member, caller, crewOwnerDefaultAgentKey(t.ProjectID))
+	return memberTeamAgentsWithDefault(ctx, t, member, caller, crewOwnerDefaultAgentKeyCtx(ctx, t.ProjectID))
 }
 
 func memberTeamAgentsWithDefault(ctx context.Context, t crewTeam, member, caller, ownerDefaultKey string) []crewTeamAgent {
@@ -406,12 +406,7 @@ func memberTeamAgentsWithDefault(ctx context.Context, t crewTeam, member, caller
 	out := []crewTeamAgent{}
 	// A single registry snapshot supplies both chat bindings and display identities.
 	// The default agent was already validated by the request; no per-chat manifest/action loads.
-	store := defaultProductConversationRegistryStore()
-	path := productConversationRegistryPath(member)
-	mu := productConversationRegistryMutex(path)
-	mu.RLock()
-	doc, err := store.directoryReadDocument(ctx, path)
-	mu.RUnlock()
+	doc, err := readCrewConversationRegistryDocScoped(ctx, member)
 	if err != nil {
 		return out
 	}

@@ -96,7 +96,7 @@ func crewTeamPanelRuntimeForTeam(ctx context.Context, team crewTeam, viewer stri
 	for _, row := range out.Reachable {
 		admitted = append(admitted, row.TeamReachableAgent)
 	}
-	api.annotateAgentRuntimeInfoFromReachWithTeam(ctx, viewer, rows, admitted, knownTeam)
+	api.annotateAgentRuntimeInfoFromReachWithTeamLabelsOnly(ctx, viewer, rows, admitted, knownTeam)
 	// Own terminal rows are not in the other-members reach set. Match only the
 	// already-admitted own registry row through the canonical current terminal binding (including a same-session reattach).
 	if hasTeam {

@@ -30,6 +30,25 @@ func (api *StreamingAPI) annotateAgentRuntimeInfoFromReach(ctx context.Context, 
 }
 
 func (api *StreamingAPI) annotateAgentRuntimeInfoFromReachWithTeam(ctx context.Context, caller string, rows []map[string]interface{}, reaches []crewTeamReachableAgent, knownTeam *crewTeam) {
+	api.annotateAgentRuntimeInfoFromReachWithTeamOptions(ctx, caller, rows, reaches, knownTeam, nil, true)
+}
+
+// annotateAgentRuntimeInfoFromReachWithTeamLabelsOnly skips teamTask
+// (crewTeamActivityPostsFor) for callers like crewTeamPanelRuntimeForTeam that
+// only read static runtime labels (CLI/Engine/ModelID/ReasoningEffort) and
+// discard current_task, and reuses the request-scoped directory source when
+// present (#7142).
+func (api *StreamingAPI) annotateAgentRuntimeInfoFromReachWithTeamLabelsOnly(ctx context.Context, caller string, rows []map[string]interface{}, reaches []crewTeamReachableAgent, knownTeam *crewTeam) {
+	var preloaded *agentInfoDirectorySource
+	if scope := crewTeamRequestScopeFrom(ctx, caller); scope != nil {
+		if doc, err := scope.registryDoc(ctx, caller); err == nil {
+			preloaded = &agentInfoDirectorySource{Document: doc}
+		}
+	}
+	api.annotateAgentRuntimeInfoFromReachWithTeamOptions(ctx, caller, rows, reaches, knownTeam, preloaded, false)
+}
+
+func (api *StreamingAPI) annotateAgentRuntimeInfoFromReachWithTeamOptions(ctx context.Context, caller string, rows []map[string]interface{}, reaches []crewTeamReachableAgent, knownTeam *crewTeam, preloaded *agentInfoDirectorySource, includeTeamTask bool) {
 	var loadTeam func(string) (crewTeam, error)
 	if knownTeam != nil && knownTeam.ProjectID != "" {
 		loadTeam = func(project string) (crewTeam, error) {
@@ -39,18 +58,22 @@ func (api *StreamingAPI) annotateAgentRuntimeInfoFromReachWithTeam(ctx context.C
 			return readCrewTeamCtx(ctx, project)
 		}
 	}
-	api.annotateAgentRuntimeInfoWithSource(ctx, caller, rows, nil, func() map[string]reachableAgentRuntime {
+	api.annotateAgentRuntimeInfoWithOptions(ctx, caller, rows, preloaded, func() map[string]reachableAgentRuntime {
 		return api.runtimeInfoForAdmittedReachWithTeam(ctx, reaches, knownTeam)
-	}, loadTeam)
+	}, loadTeam, includeTeamTask)
 }
 
 func (api *StreamingAPI) annotateAgentRuntimeInfoFrom(ctx context.Context, caller string, rows []map[string]interface{}, reach func() map[string]reachableAgentRuntime) {
-	api.annotateAgentRuntimeInfoWithSource(ctx, caller, rows, nil, reach, nil)
+	api.annotateAgentRuntimeInfoWithOptions(ctx, caller, rows, nil, reach, nil, true)
 }
 
 // annotateAgentRuntimeInfoWithSource reuses an already-loaded agentDirectorySource and
 // request-scoped loadTeam helper when listAgentDirectory already fetched them (#6901).
 func (api *StreamingAPI) annotateAgentRuntimeInfoWithSource(ctx context.Context, caller string, rows []map[string]interface{}, preloaded *agentInfoDirectorySource, reach func() map[string]reachableAgentRuntime, loadTeam func(string) (crewTeam, error)) {
+	api.annotateAgentRuntimeInfoWithOptions(ctx, caller, rows, preloaded, reach, loadTeam, true)
+}
+
+func (api *StreamingAPI) annotateAgentRuntimeInfoWithOptions(ctx context.Context, caller string, rows []map[string]interface{}, preloaded *agentInfoDirectorySource, reach func() map[string]reachableAgentRuntime, loadTeam func(string) (crewTeam, error), includeTeamTask bool) {
 	// Metadata is optional: an unavailable model catalog must not hide the
 	// already-authorized directory or prevent people messaging an agent.
 	if api.agentProfiles == nil && api.projectActions == nil {
@@ -88,7 +111,7 @@ func (api *StreamingAPI) annotateAgentRuntimeInfoWithSource(ctx context.Context,
 		if !ok {
 			posts = map[string]crewTeamActivityPost{}
 			if team, err := loadTeam(project); err == nil {
-				posts = crewTeamActivityPostsFor(team, caller).Doing
+				posts = crewTeamActivityPostsForCtx(ctx, team, caller).Doing
 			}
 			doing[project] = posts
 		}
@@ -161,8 +184,10 @@ func (api *StreamingAPI) annotateAgentRuntimeInfoWithSource(ctx context.Context,
 				}
 				projectAgentActivity(row, activity, admitted.Info.LastActiveAt)
 				row["crew_name"] = admitted.Reach.TeamName
-				if task := teamTask(admitted.Reach.Team, admitted.Reach.ID); task != "" {
-					row["current_task"] = task
+				if includeTeamTask {
+					if task := teamTask(admitted.Reach.Team, admitted.Reach.ID); task != "" {
+						row["current_task"] = task
+					}
 				}
 				count++
 			}
@@ -262,7 +287,7 @@ func (api *StreamingAPI) runtimeInfoForRecord(ctx context.Context, owner string,
 	info := api.activityForRecord(record)
 	info.TeamProject = record.ResourceID
 	info.TeamTab = crewAgentKeyTab(record.ConversationKey)
-	if record.ConversationKey == crewOwnerDefaultChatKey(record.ResourceID, owner) || record.ConversationKey == crewOwnerDefaultAgentKey(record.ResourceID) {
+	if record.ConversationKey == crewOwnerDefaultChatKey(record.ResourceID, owner) || record.ConversationKey == crewOwnerDefaultAgentKeyCtx(ctx, record.ResourceID) {
 		info.TeamTab = macDefaultTab
 	}
 	if record.Provider != "" {

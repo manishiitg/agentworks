@@ -322,17 +322,12 @@ func crewTeamProjectAgents(ctx context.Context, t crewTeam, project, maker strin
 	if owner == "" || maker == "" {
 		return out
 	}
-	store := defaultProductConversationRegistryStore()
-	path := productConversationRegistryPath(maker)
-	mu := productConversationRegistryMutex(path)
-	mu.RLock()
-	doc, err := store.directoryReadDocument(ctx, path)
-	mu.RUnlock()
+	doc, err := readCrewConversationRegistryDocScoped(ctx, maker)
 	if err != nil {
 		return out
 	}
 	member := crewTeamProjectMakerID(project, maker)
-	defaultKey := crewOwnerDefaultAgentKey(project)
+	defaultKey := crewOwnerDefaultAgentKeyCtx(ctx, project)
 	pending := map[string]time.Time{}
 	for _, request := range virtualtools.GetHumanFeedbackStore().ListPending(time.Now()) {
 		if previous, ok := pending[request.SessionID]; !ok || request.CreatedAt.Before(previous) {

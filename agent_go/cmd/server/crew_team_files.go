@@ -112,6 +112,14 @@ func crewTeamFilesRoot(project string) (string, error) {
 	return filepath.Join(d, "files"), nil
 }
 
+func crewTeamFilesRootFor(t crewTeam) (string, error) {
+	d, e := crewTeamContentDirFor(t)
+	if e != nil {
+		return "", e
+	}
+	return filepath.Join(d, "files"), nil
+}
+
 func (s crewTeamFileState) manifest() crewsync.Manifest {
 	m := crewsync.Manifest{}
 	for rel, v := range s.Versions {

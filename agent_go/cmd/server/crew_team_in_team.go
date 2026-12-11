@@ -17,10 +17,14 @@ import (
 // The default agent is an optional role on the owner's saved physical agent. A bare
 // project address or a deterministic member name must not fabricate that role.
 func crewTeamDefaultAgent(t crewTeam, person, key string) bool {
+	return crewTeamDefaultAgentCtx(context.Background(), t, person, key)
+}
+
+func crewTeamDefaultAgentCtx(ctx context.Context, t crewTeam, person, key string) bool {
 	if person != t.OwnerID {
 		return false
 	}
-	return crewTeamDefaultAgentWithKey(t, person, key, crewOwnerDefaultAgentKey(t.ProjectID))
+	return crewTeamDefaultAgentWithKey(t, person, key, crewOwnerDefaultAgentKeyCtx(ctx, t.ProjectID))
 }
 
 // The request resolves the default agent once; comparisons inside row loops perform no reads.
@@ -85,7 +89,7 @@ func crewTeamAgentOnMac(t crewTeam, person string) bool {
 
 // crewTeamOwnerDefaultKey is the chat key the website uses for the Crew owner's default agent.
 func crewTeamOwnerDefaultKey(ctx context.Context, t crewTeam) string {
-	return crewOwnerDefaultAgentKey(t.ProjectID)
+	return crewOwnerDefaultAgentKeyCtx(ctx, t.ProjectID)
 }
 
 // crewTeamAgentKey resolves an internal native binding to its registry ID.
@@ -238,7 +242,7 @@ func crewTeamOwnAgent(ctx context.Context, project, person, key string) (crewTea
 		return t, "", errCrewTeamAgentNotYours
 	}
 	rows := crewTeamOwnRows(ctx, t, person)
-	main := crewTeamDefaultAgent(t, person, key)
+	main := crewTeamDefaultAgentCtx(ctx, t, person, key)
 	for _, row := range rows {
 		if !crewTeamSourceRowAdmits(t, person, t.Agents[row.ID]) {
 			continue

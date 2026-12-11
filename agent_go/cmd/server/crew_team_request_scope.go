@@ -33,6 +33,23 @@ type crewTeamRequestScope struct {
 	terminalPreloads atomic.Int64
 	snapshotReads    atomic.Int64
 	activityReads    atomic.Int64
+	defaultKeyReads  atomic.Int64
+	registryDocReads atomic.Int64
+
+	mu               sync.Mutex
+	registryDocs     map[string]*crewTeamScopedRegistryDoc
+	ownerDefaultKeys map[string]*crewTeamScopedString
+}
+
+type crewTeamScopedRegistryDoc struct {
+	once sync.Once
+	doc  productConversationRegistryDocument
+	err  error
+}
+
+type crewTeamScopedString struct {
+	once sync.Once
+	val  string
 }
 
 func newCrewTeamRequestScope(viewer string) *crewTeamRequestScope {
@@ -280,4 +297,63 @@ func (s *crewTeamRequestScope) requestStateFor(ctx context.Context, row crewTeam
 		s.reqStateIdx = buildCrewAgentRequestStateIndex(store, time.Now())
 	})
 	return s.reqStateIdx.stateFor(row)
+}
+
+// registryDoc reads one user's product conversation registry at most once
+// within this single request (#7142). The returned document is read-only and
+// never retained after the request finishes.
+func (s *crewTeamRequestScope) registryDoc(ctx context.Context, userID string) (productConversationRegistryDocument, error) {
+	s.mu.Lock()
+	if s.registryDocs == nil {
+		s.registryDocs = map[string]*crewTeamScopedRegistryDoc{}
+	}
+	cell, ok := s.registryDocs[userID]
+	if !ok {
+		cell = &crewTeamScopedRegistryDoc{}
+		s.registryDocs[userID] = cell
+	}
+	s.mu.Unlock()
+	cell.once.Do(func() {
+		s.registryDocReads.Add(1)
+		path := productConversationRegistryPath(userID)
+		mu := productConversationRegistryMutex(path)
+		mu.RLock()
+		cell.doc, cell.err = defaultProductConversationRegistryStore().sharedDocument(ctx, path)
+		mu.RUnlock()
+	})
+	return cell.doc, cell.err
+}
+
+// readCrewConversationRegistryDocScoped returns the request-scoped registry
+// document for userID when inside a crewTeamRequestScope, or reads directly.
+func readCrewConversationRegistryDocScoped(ctx context.Context, userID string) (productConversationRegistryDocument, error) {
+	if scope := crewTeamRequestScopeFrom(ctx, ""); scope != nil {
+		return scope.registryDoc(ctx, userID)
+	}
+	path := productConversationRegistryPath(userID)
+	mu := productConversationRegistryMutex(path)
+	mu.RLock()
+	doc, err := defaultProductConversationRegistryStore().directoryReadDocument(ctx, path)
+	mu.RUnlock()
+	return doc, err
+}
+
+// ownerDefaultKey resolves a project's verified default agent key at most once
+// within this single request (#7142).
+func (s *crewTeamRequestScope) ownerDefaultKey(ctx context.Context, project string) string {
+	s.mu.Lock()
+	if s.ownerDefaultKeys == nil {
+		s.ownerDefaultKeys = map[string]*crewTeamScopedString{}
+	}
+	cell, ok := s.ownerDefaultKeys[project]
+	if !ok {
+		cell = &crewTeamScopedString{}
+		s.ownerDefaultKeys[project] = cell
+	}
+	s.mu.Unlock()
+	cell.once.Do(func() {
+		s.defaultKeyReads.Add(1)
+		cell.val = resolveCrewOwnerDefaultAgentKey(ctx, project)
+	})
+	return cell.val
 }

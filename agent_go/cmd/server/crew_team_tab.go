@@ -234,7 +234,7 @@ func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabR
 		}
 	}()
 	labels := crewTeamPersonLabels(t)
-	defaultKey := crewOwnerDefaultAgentKey(t.ProjectID)
+	defaultKey := crewOwnerDefaultAgentKeyCtx(ctx, t.ProjectID)
 	view := t.view(viewer)
 	twin := crewRelayTwin(t.ProjectID)
 	out := crewTeamTabReply{
