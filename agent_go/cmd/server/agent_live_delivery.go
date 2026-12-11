@@ -188,6 +188,30 @@ func agentWakeStreamRoute(route string) bool {
 	return route == "claude_session" || route == "codex_desktop"
 }
 
+const nativeWakeAgentDiscoverableWindow = 24 * time.Hour
+
+// nativeWakeAgentStale reports whether a wake-stream native CLI chat (Claude Code / Codex)
+// has had no reported activity for more than 24 hours (#7020). A connected laptop helper keeps
+// all historical attachments wakeable, so without this cutoff old CLI sessions stay listed forever.
+// Chats with an active direct socket stream stay discoverable, and direct sends by exact name still work.
+func nativeWakeAgentStale(a namedMessageAgent, now time.Time) bool {
+	if a.Hosted != nil || a.Attachment == nil || !agentWakeStreamRoute(a.Attachment.DeliveryRoute) {
+		return false
+	}
+	agentLiveEvents.Lock()
+	stream := agentLiveEvents.online[a.ID]
+	directOnline := a.Attachment.DeliveryContract == 2 && stream != nil && stream.attachmentID == a.Attachment.ID
+	agentLiveEvents.Unlock()
+	if directOnline {
+		return false
+	}
+	last := a.Attachment.ActivityAt
+	if last.IsZero() {
+		last = a.CreatedAt
+	}
+	return !last.IsZero() && last.Before(now.Add(-nativeWakeAgentDiscoverableWindow))
+}
+
 // Discovery expires; the address, publication and stored messages do not.
 // Hosted chats use the same named identity; their current binding is rechecked at delivery.
 func namedAgentDiscoverable(a namedMessageAgent, now time.Time) bool {
@@ -195,6 +219,9 @@ func namedAgentDiscoverable(a namedMessageAgent, now time.Time) bool {
 	// and socket freshness do not remove the person's existing chat.
 	if appAgentChatOpen(a) {
 		return true
+	}
+	if nativeWakeAgentStale(a, now) {
+		return false
 	}
 	if namedAgentOnline(a) {
 		return true

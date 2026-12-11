@@ -68,3 +68,66 @@ func TestAgentRegistrationExpiryAndHostedBindingIdentity(t *testing.T) {
 		t.Fatal("idle current tab must list offline without a connected stream")
 	}
 }
+
+// #7020: a connected laptop wake stream keeps historical Claude/Codex attachments wakeable,
+// but native CLI sessions idle for more than 24h must drop out of list_agents discovery unless
+// they hold an active direct socket stream.
+func TestNativeWakeAgentStaleDiscoveryCutoff(t *testing.T) {
+	now := time.Now().UTC()
+	stale := namedMessageAgent{
+		ID:           "native-stale-7020",
+		UserID:       "owner",
+		Name:         "claude-workspace-deadbeef",
+		CreatedAt:    now.Add(-10 * 24 * time.Hour),
+		LastOnlineAt: now, // bumped by wake stream
+		Attachment: &namedAgentAttachment{
+			ID:               "att-stale-7020",
+			Provider:         "claude",
+			SessionID:        "sess-stale-7020",
+			DeliveryContract: 2,
+			DeliveryRoute:    "claude_session",
+			Activity:         "working",
+			ActivityAt:       now.Add(-48 * time.Hour),
+		},
+	}
+	recent := stale
+	recent.ID = "native-recent-7020"
+	recent.Attachment = &namedAgentAttachment{
+		ID:               "att-recent-7020",
+		Provider:         "codex",
+		SessionID:        "sess-recent-7020",
+		DeliveryContract: 2,
+		DeliveryRoute:    "codex_desktop",
+		ActivityAt:       now.Add(-2 * time.Hour),
+	}
+
+	agentLiveEvents.Lock()
+	agentLiveEvents.wakeable[stale.ID] = &agentLiveStream{attachmentID: stale.Attachment.ID}
+	agentLiveEvents.wakeable[recent.ID] = &agentLiveStream{attachmentID: recent.Attachment.ID}
+	agentLiveEvents.Unlock()
+	t.Cleanup(func() {
+		agentLiveEvents.Lock()
+		delete(agentLiveEvents.wakeable, stale.ID)
+		delete(agentLiveEvents.wakeable, recent.ID)
+		delete(agentLiveEvents.online, stale.ID)
+		agentLiveEvents.Unlock()
+	})
+
+	if namedAgentDiscoverable(stale, now) {
+		t.Fatal("wakeable native CLI session idle >24h must not be discoverable")
+	}
+	if !namedAgentOnline(stale) {
+		t.Fatal("stale wakeable native CLI session must remain directly deliverable by exact name")
+	}
+	if !namedAgentDiscoverable(recent, now) {
+		t.Fatal("wakeable native CLI session active within 24h must stay discoverable")
+	}
+
+	// An active direct socket stream overrides the 24h idle cutoff.
+	agentLiveEvents.Lock()
+	agentLiveEvents.online[stale.ID] = &agentLiveStream{attachmentID: stale.Attachment.ID}
+	agentLiveEvents.Unlock()
+	if !namedAgentDiscoverable(stale, now) {
+		t.Fatal("native CLI session with an active direct socket stream must stay discoverable")
+	}
+}
