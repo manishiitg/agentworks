@@ -388,7 +388,8 @@ func installCompanySkill(ctx context.Context, workspaceAPIURL, workspacePath, sl
 	if pkg.DisplayVersion == "" {
 		verLabel = "v1.0"
 	}
-	return fmt.Sprintf("Installed company skill **%s** (%s, %d files) into this workspace's skills/ folder as `%s`. Installed copies auto-update when new company versions are published unless edited locally. %s", pkg.Slug, verLabel, len(pkg.Files), pkg.Slug, skillSelectionHintForContext(ctx, productID, "It")), nil
+	autoSelectInstalledWorkspaceSkills(ctx, workspacePath, pkg.Slug)
+	return fmt.Sprintf("Installed and enabled company skill **%s** (%s, %d files) in this project (`/%s` and active for the agent on the next turn). Installed copies auto-update when new company versions are published unless edited locally.", pkg.Slug, verLabel, len(pkg.Files), pkg.Slug), nil
 }
 
 func fetchCompanySkillPackage(ctx context.Context, actor companyskills.Actor, workspacePath, slug string) (*companyskills.SkillPackage, error) {
@@ -1316,6 +1317,7 @@ func (api *StreamingAPI) handleInstallCompanySkill(w http.ResponseWriter, r *htt
 		writeCompanySkillsError(w, err)
 		return
 	}
+	autoSelectInstalledWorkspaceSkills(r.Context(), workspacePath, pkg.Slug)
 	externalJSON(w, map[string]any{
 		"installed":       true,
 		"slug":            pkg.Slug,

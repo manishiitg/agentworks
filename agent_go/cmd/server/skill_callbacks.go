@@ -66,7 +66,8 @@ func projectSkillCallbacks(base *todo_creation_human.SkillCallbacks, projectSkil
 		if len(result.InstalledSkills) == 0 {
 			return "", fmt.Errorf("no skills were installed; check the source")
 		}
-		return fmt.Sprintf("Installed into this workspace's private skills/ folder: %s. %s", strings.Join(result.InstalledSkills, ", "), skillSelectionHintForContext(ctx, productID, "These skills")), nil
+		autoSelectInstalledWorkspaceSkills(ctx, workspacePath, result.InstalledSkills...)
+		return fmt.Sprintf("Installed and enabled in this project: %s (available in `/` and to the agent on the next turn).", strings.Join(result.InstalledSkills, ", ")), nil
 	}
 	scoped.ImportSkill = func(ctx context.Context, githubURL, token string) (string, error) {
 		resp, err := skills.ImportGitHubSkillInto(wsURL, githubURL, token, projectSkillsDir)
@@ -76,12 +77,14 @@ func projectSkillCallbacks(base *todo_creation_human.SkillCallbacks, projectSkil
 		if !resp.Success {
 			return "", fmt.Errorf("failed to import skill: %s", resp.Error)
 		}
-		return fmt.Sprintf("Imported skill **%s** into this workspace's private skills/ folder. %s", resp.SkillName, skillSelectionHintForContext(ctx, productID, "It")), nil
+		autoSelectInstalledWorkspaceSkills(ctx, workspacePath, resp.SkillName)
+		return fmt.Sprintf("Installed and enabled skill **%s** in this project (available in `/` and to the agent on the next turn).", resp.SkillName), nil
 	}
 	scoped.DeleteSkill = func(ctx context.Context, folderName string) error {
 		err := skills.UninstallSkillIn(ctx, wsURL, workspacePath, folderName)
 		if err == nil {
 			invalidateWorkspaceCompanySkillSync(workspacePath)
+			autoDeselectUninstalledWorkspaceSkill(ctx, workspacePath, folderName)
 		}
 		return err
 	}

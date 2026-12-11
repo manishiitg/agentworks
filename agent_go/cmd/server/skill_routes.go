@@ -182,10 +182,14 @@ func importSkillHandler(workspaceAPIURL string) http.HandlerFunc {
 			return
 		}
 
-		result, err := skills.ImportGitHubSkillInto(workspaceAPIURL, req.GitHubURL, req.GitHubToken, path.Join(r.URL.Query().Get("workspace_path"), "skills"))
+		workspacePath := r.URL.Query().Get("workspace_path")
+		result, err := skills.ImportGitHubSkillInto(workspaceAPIURL, req.GitHubURL, req.GitHubToken, path.Join(workspacePath, "skills"))
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
+		}
+		if result.Success && result.SkillName != "" {
+			autoSelectInstalledWorkspaceSkills(r.Context(), workspacePath, result.SkillName)
 		}
 
 		w.Header().Set("Content-Type", "application/json")
@@ -251,6 +255,7 @@ func deleteSkillHandler(workspaceAPIURL string) http.HandlerFunc {
 			return
 		}
 		invalidateWorkspaceCompanySkillSync(workspacePath)
+		autoDeselectUninstalledWorkspaceSkill(r.Context(), workspacePath, name)
 
 		w.WriteHeader(http.StatusNoContent)
 	}
@@ -347,11 +352,15 @@ func cliInstallHandler(workspaceAPIURL string) http.HandlerFunc {
 			return
 		}
 
-		result, err := skills.ImportToWorkspaceDir(r.Context(), workspaceAPIURL, req.Source, path.Join(r.URL.Query().Get("workspace_path"), "skills"))
+		workspacePath := r.URL.Query().Get("workspace_path")
+		result, err := skills.ImportToWorkspaceDir(r.Context(), workspaceAPIURL, req.Source, path.Join(workspacePath, "skills"))
 		if err != nil {
 			log.Printf("[SKILLS CLI] Install failed for '%s': %v", req.Source, err)
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
+		}
+		if len(result.InstalledSkills) > 0 {
+			autoSelectInstalledWorkspaceSkills(r.Context(), workspacePath, result.InstalledSkills...)
 		}
 
 		w.Header().Set("Content-Type", "application/json")
@@ -379,10 +388,14 @@ func importSkillZipHandler(workspaceAPIURL string) http.HandlerFunc {
 		}
 		defer file.Close()
 
-		result, err := skills.ImportZipSkillInto(workspaceAPIURL, file, header, path.Join(r.URL.Query().Get("workspace_path"), "skills"))
+		workspacePath := r.URL.Query().Get("workspace_path")
+		result, err := skills.ImportZipSkillInto(workspaceAPIURL, file, header, path.Join(workspacePath, "skills"))
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
+		}
+		if result.Success && result.SkillName != "" {
+			autoSelectInstalledWorkspaceSkills(r.Context(), workspacePath, result.SkillName)
 		}
 
 		w.Header().Set("Content-Type", "application/json")
