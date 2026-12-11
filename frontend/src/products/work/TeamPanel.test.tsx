@@ -22,7 +22,7 @@ const click=async(text:string)=>{const button=[...host.querySelectorAll('button'
 afterEach(async()=>{await act(async()=>root.render(null));vi.clearAllMocks()})
 
 // Owner, 11 Dec: the Team panel lists people with their agents under each name, helpers never.
-it('lists people with their agents under each name, without helpers',async()=>{
+it('lists people with their agents under each name, by what each can be asked, without helpers or agents with no line',async()=>{
  const select=vi.fn()
  const people=[
   {user_id:'me',name:'My own face',you:true,active:true,can_remove:false},
@@ -34,7 +34,8 @@ it('lists people with their agents under each name, without helpers',async()=>{
  const draw=(selected?:string)=>act(async()=>root.render(<TeamPanel scope="person" agents={rows} people={people} selectedPerson={selected} onPersonSelect={select} onNavigate={navigate} onAsk={ask}/>))
  await draw()
  const list=host.querySelector('[aria-label="Team people"]')!
- expect([...list.querySelectorAll('button')].map(row=>row.getAttribute('aria-label'))).toEqual(["Show Colleague's agents","Open Colleague's Review","Open Colleague's Measurements","Show Alex's agents"])
+ expect([...list.querySelectorAll('button')].map(row=>row.getAttribute('aria-label'))).toEqual(["Show Colleague's agents","Open Colleague's Review","Show all of Colleague's agents","Show Alex's agents"])
+ expect(list.textContent).toContain('Review shared changes');expect(list.textContent).toContain('+1 more')
  expect(list.textContent).toContain('Part refunds');expect(list.textContent).toContain('Offline')
  expect(list.querySelectorAll('[aria-label="Mac online"]')).toHaveLength(1)
  expect(list.textContent).toContain('No agents shared yet');expect(host.textContent).not.toContain('Small helper')
@@ -124,14 +125,14 @@ it('lists an online project and opens an online project view like a teammate',as
   {...agents[1],id:'agent-only',name:'perf-monitor',chat_share:'agent',purpose:'Monitors build and server speed',last_message:''},
   {...agents[1],id:'agent-2',name:'release-bot',chat_share:'full',purpose:'Tracks releases',last_message:'Checking release build'},
   {id:'online-idle',name:'docs-helper',person:'Project: design-ops online',person_id:'project:proj-online/maker',online_project:'proj-online',mine:false,online:true,place:'server',purpose:'Maintains docs',cli:'Claude Code'},
-  {id:'online-run',name:'sync-worker',person:'Project: design-ops online',person_id:'project:proj-online/maker',online_project:'proj-online',mine:false,online:true,place:'server',activity:'running',last_message:'Running check',cli:'Claude Code'},
+  {id:'online-run',name:'sync-worker',person:'Project: design-ops online',person_id:'project:proj-online/maker',online_project:'proj-online',mine:false,online:true,place:'server',purpose:'Keeps sync running',activity:'running',last_message:'Running check',cli:'Claude Code'},
   {id:'online-own-shared',name:'my-online-bot',person:'Project: design-ops online',person_id:'project:proj-online/me',online_project:'proj-online',mine:true,in_team:true,online:true,place:'server',purpose:'Shared online helper',cli:'Claude Code'},
   {id:'online-own-private',name:'my-private-bot',person:'Project: design-ops online',person_id:'project:proj-online/me',online_project:'proj-online',mine:true,in_team:false,online:true,place:'server',purpose:'Private draft',cli:'Claude Code'},
  ]
  await act(async()=>root.render(<TeamPanel scope="calm" agents={rows} onlineProjects={online} onOpenProject={openProject} onPersonSelect={select} onAsk={ask} onNavigate={navigate}/>))
  // Not a person: a plain heading with its agents, working first.
  expect(host.querySelector('[aria-label="Team people"]')).toBeNull()
- expect(host.querySelector('[aria-label="Always-on agents in design-ops online"] button[aria-label^="Open"]')?.textContent).toContain('sync-worker')
+ expect(host.querySelector('[aria-label="Always-on agents in design-ops online"] button[aria-label^="Open"]')?.textContent).toContain('Keeps sync running')
  await click('Show always-on agents in design-ops online');expect(select).toHaveBeenCalledWith('project:proj-online')
 
  // Selecting the online project from the header globe shows Working first, then Idle, plus Open ↗ and back.

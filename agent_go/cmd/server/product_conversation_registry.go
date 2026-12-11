@@ -210,6 +210,11 @@ type ProductAgentIdentity struct {
 const (
 	productAgentNameMaxRunes    = 120
 	productAgentPurposeMaxRunes = 300
+	// agentLineMaxRunes: a purpose is the line teammates see in the Team panel instead of the agent's name (owner, 11
+	// Dec). A longer one still saves; the agent is asked to shorten it.
+	agentLineMaxRunes = 80
+	// agentLineGuide tells every tool that sets a purpose how to write it.
+	agentLineGuide = "the short line people see instead of the agent's name: what they can ask it about, in plain words, about eight words and at most 80 characters (for example \"Website bugs and releases\"); an agent without one is not listed in the Team panel"
 	// productAgentInstructionsMaxRunes keeps one agent's own instructions short next to the Crew's and Team's rules.
 	productAgentInstructionsMaxRunes = 4000
 )

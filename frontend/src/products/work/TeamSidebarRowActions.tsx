@@ -27,10 +27,13 @@ export function TeamSidebarRowActions({
   target,
   row,
   onAsk,
+  icons = false,
 }: {
   target: TeamTarget
   row: SidebarActionRow
   onAsk: () => void
+  /** Icons only, over the row's right end while it is pointed at or focused (the people list). */
+  icons?: boolean
 }) {
   const person = teamAgentPerson(row.person, row.online_project)
   const showAsk = Boolean(row.address)
@@ -56,7 +59,9 @@ export function TeamSidebarRowActions({
 
   return (
     <div
-      className="flex flex-wrap items-center gap-0.5 pl-3 pt-0.5"
+      className={icons
+        ? 'absolute right-1 top-1/2 flex -translate-y-1/2 items-center rounded-md border border-border/60 bg-surface-panel opacity-0 shadow-sm pointer-events-none group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100 [&_button>span]:hidden'
+        : 'flex flex-wrap items-center gap-0.5 pl-3 pt-0.5'}
       aria-label={`Actions for ${row.name}`}
     >
       {showAsk && (
