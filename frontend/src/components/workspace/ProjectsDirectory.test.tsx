@@ -21,6 +21,7 @@ const f = vi.hoisted(() => ({
   user: { id: 'owner', allowed_products: ['work'] },
 }))
 vi.mock('../../hooks/useLiveRefetch', () => ({ useLiveRefetch: () => {} }))
+vi.mock('../../hooks/useElsewhereChats', () => ({ useElsewhereChats: () => {} }))
 vi.mock('../../stores/useConnectedWorkStore', async () => {
   const { captureChatIdentity } = await import('../../utils/chatIdentity')
   const connections = [{ id: 'local', name: 'Local' }, { id: 'remote', name: 'Team space' }]

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useChatStore, type ChatTab } from '../../stores/useChatStore'
+import { chatSessionInfo } from '../../utils/chatSessionInfo'
 import { chatRuntimeActivity } from '../../utils/chatRuntimeActivity'
 import { runtimeNeedsUserInput, runtimeTurnFailedUnseen } from '../../utils/runtimeActivity'
 import { recordTabMarkTelemetry } from '../../utils/chatDeliveryTelemetry'
@@ -19,19 +20,19 @@ export function useAgentMenuState(tabId: string, workspaceActivity?: 'running' |
   // The same signal as the activity monitor and the chat's own footer.
   const needsInput = useChatStore(state => {
     const sessionId = (state.chatTabs[tabId] ?? given)?.sessionId
-    return !!sessionId && runtimeNeedsUserInput(state.activeSessionsCache.find(session => session.session_id === sessionId))
+    return !!sessionId && runtimeNeedsUserInput(chatSessionInfo(state, sessionId))
   })
   // Red only until the person opens the chat (the same last-opened time that clears the reply dot).
   const failed = useChatStore(state => {
     const tab = state.chatTabs[tabId] ?? given
-    return !isActive && !!tab?.sessionId && runtimeTurnFailedUnseen(state.activeSessionsCache.find(session => session.session_id === tab.sessionId), tab.lastAccessedAt)
+    return !isActive && !!tab?.sessionId && runtimeTurnFailedUnseen(chatSessionInfo(state, tab.sessionId), tab.lastAccessedAt)
   })
   // The same server-status projection as the chat header and Stop button.
   // Transcript/generation events do not decide whether this mark stays on.
   const runningReason = useChatStore(state => {
     const stored = state.chatTabs[tabId] ?? given
     if (!stored) return null
-    const session = stored.sessionId ? state.activeSessionsCache.find(item => item.session_id === stored.sessionId) : undefined
+    const session = chatSessionInfo(state, stored.sessionId)
     const activity = chatRuntimeActivity({
       isStreaming: stored.isStreaming,
       hasRunningBgAgents: stored.hasRunningBgAgents,
@@ -55,7 +56,7 @@ export function useAgentMenuState(tabId: string, workspaceActivity?: 'running' |
   // A worker chat whose question went to its parent chat waits on that chat, not the person (server: awaiting_from).
   const awaiting = useChatStore(state => {
     const sessionId = (state.chatTabs[tabId] ?? given)?.sessionId
-    return !!sessionId && !!state.activeSessionsCache.find(session => session.session_id === sessionId)?.runtime_state?.awaiting_from
+    return !!sessionId && !!chatSessionInfo(state, sessionId)?.runtime_state?.awaiting_from
   })
   const waiting = workspaceActivity === undefined ? needsInput : needsInput || workspaceActivity === 'waiting'
   const working = workspaceActivity === undefined ? running : workspaceActivity === 'running'
