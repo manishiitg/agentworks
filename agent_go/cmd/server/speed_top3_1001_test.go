@@ -89,17 +89,18 @@ func TestDesktopConnectionProxyBoundsTimeoutAndCooldown(t *testing.T) {
 	}
 
 	// A slow change waits for its answer: importing MCP servers onto an SSH machine was cut off at the read timeout
-	// and reported "Cannot reach this server" (owner, 8 Dec).
-	desktopProxyCooldownMu.Lock()
-	desktopProxyUnreach = map[string]time.Time{}
-	desktopProxyFailures = map[string]int{}
-	desktopProxyCooldownMu.Unlock()
+	// and reported "Cannot reach this server" (owner, 8 Dec). It is sent even during the cooldown a background read
+	// started: "Send ask" was refused unsent (502 in 1 ms) after one slow poll. Its answer ends the cooldown.
+	markDesktopProxyUnreachable("conn-1")
 	post := desktopTestRequest(http.MethodPost, "/api/connections/conn-1/api/vault/local-mcp", "{}", "owner")
 	post = mux.SetURLVars(post, map[string]string{"connection": "conn-1", "path": "api/vault/local-mcp"})
 	w4 := httptest.NewRecorder()
 	api.handleDesktopConnectionProxy(w4, post)
 	if w4.Code != http.StatusOK {
 		t.Fatalf("slow write status = %d, want 200", w4.Code)
+	}
+	if desktopProxyInCooldown("conn-1") {
+		t.Fatal("an answered change should end the cooldown")
 	}
 }
 
