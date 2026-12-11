@@ -43,7 +43,28 @@ func (api *StreamingAPI) handleAppAgentRegistration(w http.ResponseWriter, r *ht
 		return
 	}
 	switch externalArg(args, "action") {
-	case "registrations", "remove":
+	case "registrations":
+		// Read-only reconciliation uses the shared immutable snapshot without
+		// cloning Conversations or Messages (#7050).
+		device := externalArg(args, "device_id")
+		if device == "" {
+			externalError(w, 400, "invalid_arguments", "Give this app's device identity.")
+			return
+		}
+		store, err := readAgentMessageSnapshot(r.Context())
+		if err != nil {
+			externalCommunicationError(w, 503, "registration_unavailable", err)
+			return
+		}
+		rows := []map[string]string{}
+		for _, a := range store.Agents {
+			if a.UserID != claims.UserID || a.Attachment == nil || a.Attachment.DeliveryRoute != appAgentDeliveryRoute || a.Attachment.DeviceID != device {
+				continue
+			}
+			rows = append(rows, map[string]string{"agent_id": a.ID, "agent_name": a.Name, "conversation_id": a.Attachment.SessionID})
+		}
+		externalJSON(w, map[string]any{"agents": rows, "removed": false})
+	case "remove":
 		// Reconciliation of this device's registrations uses the same store,
 		// not a second directory. No chat history or filesystem path is sent.
 		device := externalArg(args, "device_id")
@@ -58,35 +79,28 @@ func (api *StreamingAPI) handleAppAgentRegistration(w http.ResponseWriter, r *ht
 			externalCommunicationError(w, 503, "registration_unavailable", err)
 			return
 		}
-		rows := []map[string]string{}
-		remove := externalArg(args, "action") == "remove"
 		found := false
 		for i, a := range store.Agents {
 			if a.UserID != claims.UserID || a.Attachment == nil || a.Attachment.DeliveryRoute != appAgentDeliveryRoute || a.Attachment.DeviceID != device {
 				continue
 			}
-			if remove {
-				if a.ID != externalArg(args, "agent_id") || a.Attachment.SessionID != externalArg(args, "conversation_id") {
-					continue
-				}
-				store.Agents = slices.Delete(store.Agents, i, i+1)
-				store.revokeServerShares(a.ID, claims.UserID, time.Now().UTC())
-				found = true
-				break
+			if a.ID != externalArg(args, "agent_id") || a.Attachment.SessionID != externalArg(args, "conversation_id") {
+				continue
 			}
-			rows = append(rows, map[string]string{"agent_id": a.ID, "agent_name": a.Name, "conversation_id": a.Attachment.SessionID})
+			store.Agents = slices.Delete(store.Agents, i, i+1)
+			store.revokeServerShares(a.ID, claims.UserID, time.Now().UTC())
+			found = true
+			break
 		}
-		if remove {
-			if !found {
-				externalError(w, 404, "registration_unavailable", "The exact app chat is no longer registered.")
-				return
-			}
-			if err := saveAgentMessageStore(r.Context(), store); err != nil {
-				externalCommunicationError(w, 503, "registration_unavailable", err)
-				return
-			}
+		if !found {
+			externalError(w, 404, "registration_unavailable", "The exact app chat is no longer registered.")
+			return
 		}
-		externalJSON(w, map[string]any{"agents": rows, "removed": found})
+		if err := saveAgentMessageStore(r.Context(), store); err != nil {
+			externalCommunicationError(w, 503, "registration_unavailable", err)
+			return
+		}
+		externalJSON(w, map[string]any{"agents": []map[string]string{}, "removed": true})
 	case "register":
 		a, err := registerAppMessageAgent(r.Context(), claims, args)
 		if err != nil {
@@ -229,50 +243,61 @@ func registerAppMessageAgent(ctx context.Context, claims *UserClaims, args map[s
 
 	agentMessageMu.Lock()
 	defer agentMessageMu.Unlock()
-	store, err := readAgentMessageStore(ctx)
+	// Compare against the immutable snapshot first so no-op re-registrations
+	// never clone Conversations/Messages or write to SQLite (#7050).
+	snap, err := readAgentMessageSnapshot(ctx)
 	if err != nil {
 		return empty, err
 	}
 	index := -1
-	for i, a := range store.Agents {
+	for i, a := range snap.Agents {
 		if a.UserID == claims.UserID && a.Name == name {
 			index = i
 			break
 		}
 	}
+	cleanLabel := cleanAgentLabel(externalArg(args, "label"))
+	cleanPurpose := cleanAgentPurpose(purpose)
+	var updated namedMessageAgent
+	oldAttachment := ""
 	if index < 0 {
-		store.Agents = append(store.Agents, namedMessageAgent{ID: "agent-" + uuid.NewString(), UserID: claims.UserID, Name: name, CreatedAt: time.Now().UTC()})
-		index = len(store.Agents) - 1
+		updated = namedMessageAgent{ID: "agent-" + uuid.NewString(), UserID: claims.UserID, Name: name, CreatedAt: time.Now().UTC()}
 	} else {
-		old := store.Agents[index].Attachment
+		existing := snap.Agents[index]
+		old := existing.Attachment
 		// Reconnecting the same app chat may renew a login, but must never claim a
 		// CLI name or a name currently belonging to another app chat/device.
 		if old == nil || old.DeliveryRoute != appAgentDeliveryRoute || old.DeviceID != device || old.SessionID != session {
 			return empty, fmt.Errorf("this agent name already belongs to another chat; choose a different name")
 		}
+		if old.ConnectionID != connection {
+			oldAttachment = old.ID
+		}
+		changed := !existing.EverAttached ||
+			(examplesPresent && !slices.Equal(existing.Examples, examples)) ||
+			old.ConnectionID != connection ||
+			existing.Label != cleanLabel ||
+			existing.Purpose != cleanPurpose ||
+			!reflect.DeepEqual(old.RuntimeInfo, info)
+		if !changed {
+			logAtMostEvery("app_reg_noop|"+existing.ID, logOnChangeRepeat, "[AGENT_REG] event=app_register agent=%s changed=false", existing.ID)
+			return cloneNamedAgent(existing), nil
+		}
+		updated = cloneNamedAgent(existing)
 	}
-	a := &store.Agents[index]
 	// The authenticated account is the security boundary. A fresh sign-in of
 	// that same person may supersede their exact chat; device IDs are routing
 	// identity, not an independent device-possession credential.
-	oldAttachment := ""
-	if a.Attachment != nil && a.Attachment.ConnectionID != connection {
-		oldAttachment = a.Attachment.ID
+	if updated.Attachment == nil || updated.Attachment.ConnectionID != connection {
+		updated.Attachment = &namedAgentAttachment{ID: "attach-" + uuid.NewString(), DeliveryContract: 2, DeliveryRoute: appAgentDeliveryRoute, Provider: "agentworks", DeviceID: device, SessionID: session, ConnectionID: connection}
 	}
-	changed := examplesPresent && !slices.Equal(a.Examples, examples) || a.Attachment == nil || a.Attachment.ConnectionID != connection || a.Label != cleanAgentLabel(externalArg(args, "label")) || a.Purpose != cleanAgentPurpose(purpose) || (a.Attachment != nil && !reflect.DeepEqual(a.Attachment.RuntimeInfo, info))
-	if a.Attachment == nil || a.Attachment.ConnectionID != connection {
-		a.Attachment = &namedAgentAttachment{ID: "attach-" + uuid.NewString(), DeliveryContract: 2, DeliveryRoute: appAgentDeliveryRoute, Provider: "agentworks", DeviceID: device, SessionID: session, ConnectionID: connection}
-	}
-	a.Attachment.RuntimeInfo = info
-	a.Label, a.Purpose = cleanAgentLabel(externalArg(args, "label")), cleanAgentPurpose(purpose)
+	updated.Attachment.RuntimeInfo = info
+	updated.Label, updated.Purpose = cleanLabel, cleanPurpose
 	if examplesPresent {
-		a.Examples = examples
+		updated.Examples = examples
 	}
-	a.EverAttached = true
-	if !changed {
-		return *a, nil
-	}
-	if err := saveAgentMessageStore(ctx, store); err != nil {
+	updated.EverAttached = true
+	if err := saveAgentRegistration(ctx, updated); err != nil {
 		return empty, err
 	}
 	// Activity and last-active time change on most registrations, so the line is written when what it shows changes
@@ -281,11 +306,11 @@ func registerAppMessageAgent(ctx context.Context, claims *UserClaims, args map[s
 	if info != nil {
 		activity, chatOpen = info.Activity, info.ChatOpen
 	}
-	logOnChange("agent_info|"+a.ID, "[AGENT_INFO] agent=%s action=stored source=app_backend present=%t activity=%s chat_open=%t", a.ID, info != nil, firstNonEmptyTrimmed(activity, "-"), chatOpen)
+	logOnChange("agent_info|"+updated.ID, "[AGENT_INFO] agent=%s action=stored source=app_backend present=%t activity=%s chat_open=%t", updated.ID, info != nil, firstNonEmptyTrimmed(activity, "-"), chatOpen)
 	if oldAttachment != "" {
-		log.Printf("[AGENT_REG] superseded agent=%s old_attachment=%s new_attachment=%s", a.ID, oldAttachment, a.Attachment.ID)
+		log.Printf("[AGENT_REG] superseded agent=%s old_attachment=%s new_attachment=%s", updated.ID, oldAttachment, updated.Attachment.ID)
 	}
-	return *a, nil
+	return updated, nil
 }
 
 // Own named agents need no publication. Other accounts use the existing public
