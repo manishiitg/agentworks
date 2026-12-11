@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { Pin } from 'lucide-react'
+import { Cog, Pin } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import type { AgentProfileSideChat } from '../../services/api-types'
 import { listProjectSideChats } from '../../products/work/sideChatListCache'
@@ -287,9 +287,13 @@ export function SidebarThreadsView({
               ? <span className="flex min-w-0 flex-1 items-center gap-[3px] overflow-hidden">
                 <span className="min-w-0 max-w-[52%] shrink truncate">{item.projectName}</span>
                 <span aria-hidden="true" className="shrink-0 opacity-70">·</span>
-                <span data-thread-relation={item.relation.kind} className={`shrink-0 font-medium ${item.relation.kind === 'worker' ? 'text-foreground/80' : 'text-muted-foreground'}`}>{item.relation.label}</span>
+                {item.relation.kind === 'worker'
+                  ? <span data-thread-relation="worker" aria-label="Worker" className="inline-flex shrink-0 items-center text-foreground/80">
+                    <Cog aria-hidden="true" className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                  </span>
+                  : <span data-thread-relation="child" className="shrink-0 font-medium text-muted-foreground">{item.relation.label}</span>}
                 {item.relation.parentName && <>
-                  <span aria-hidden="true" className="shrink-0 opacity-70">·</span>
+                  {item.relation.kind === 'child' && <span aria-hidden="true" className="shrink-0 opacity-70">·</span>}
                   <span className="min-w-0 shrink truncate">{item.relation.parentName}</span>
                 </>}
                 {item.status === 'waiting' && <>
