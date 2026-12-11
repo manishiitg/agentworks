@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -36,6 +37,8 @@ type savedLinkedMachineProject struct {
 	Folder       string   `json:"folder,omitempty"` // where its files are on the SSH machine
 	Agents       []string `json:"agents,omitempty"`
 	LinkedBack   bool     `json:"linked_back,omitempty"`
+	// Team is the linked Mac project's Team, on a machine's side of the link (crew_machine_team.go).
+	Team *linkedMachineTeam `json:"team,omitempty"`
 }
 
 type linkedMachineSaveMeta struct {
@@ -44,6 +47,7 @@ type linkedMachineSaveMeta struct {
 	RemoteWorkspacePath string
 	Folder              string
 	SkipLinkBack        bool
+	Team                *linkedMachineTeam // nil: not said, keep what is saved
 }
 
 type sshRemoteCrewProject struct {
@@ -445,6 +449,7 @@ func saveLinkedMachineProject(ctx context.Context, userID, sourceProjectID, sour
 			ProjectName: projectName,
 			Workspace:   strings.TrimSpace(meta.RemoteWorkspacePath),
 			LinkedBack:  true,
+			Team:        meta.Team,
 		}
 		targetItem = crewLinkedProjectItem{
 			ID:                  targetProjectID,
@@ -489,11 +494,15 @@ func saveLinkedMachineProject(ctx context.Context, userID, sourceProjectID, sour
 				entry.LinkedBack = existing[idx].LinkedBack
 				entry.Folder = firstNonEmptyTrimmed(entry.Folder, existing[idx].Folder)
 			}
+			if entry.Team == nil {
+				entry.Team = existing[idx].Team
+			}
 			if existing[idx].MachineName == entry.MachineName &&
 				existing[idx].ProjectName == entry.ProjectName &&
 				existing[idx].Workspace == entry.Workspace &&
 				existing[idx].Folder == entry.Folder &&
 				existing[idx].LinkedBack == entry.LinkedBack &&
+				reflect.DeepEqual(existing[idx].Team, entry.Team) &&
 				sameStringSet(existing[idx].Agents, entry.Agents) {
 				return false, nil
 			}
@@ -519,20 +528,8 @@ func saveLinkedMachineProject(ctx context.Context, userID, sourceProjectID, sour
 	if side == linkedMachineSideSSH {
 		invalidateDesktopAgentNetworkCache(userID, conn.ID)
 		if !meta.SkipLinkBack {
-			deviceID := desktopMachineID()
-			if deviceID != "" && strings.TrimSpace(sourceProjectID) != "" {
-				sourceName := readProjectDisplayName(ctx, sourceWorkspace, sourceProjectID)
-				revPayload := map[string]any{
-					"workspace_path":        formatLinkedMachineTarget(linkedMachineSideDevice, deviceID, sourceProjectID),
-					"machine_name":          desktopMachineDisplayName(),
-					"project_name":          sourceName,
-					"remote_workspace_path": canonicalCrewWorkspaceRoot(sourceWorkspace),
-					"merge_agents":          true,
-					"skip_link_back":        true,
-				}
-				bounded, cancel := context.WithTimeout(ctx, 8*time.Second)
-				revErr := crewTeamRemoteJSON(bounded, userID, conn, http.MethodPost, "/api/crews/"+url.PathEscape(targetProjectID)+"/linked-projects", revPayload, nil)
-				cancel()
+			if desktopMachineID() != "" && strings.TrimSpace(sourceProjectID) != "" {
+				revErr := linkMachineBack(ctx, userID, conn, sourceProjectID, sourceWorkspace, targetProjectID)
 				linkedBack := revErr == nil
 				if revErr != nil {
 					log.Printf("[CREW_LINK] event=link_machine_back_failed conn=%s target_project=%s source_project=%s err=%q", conn.ID, targetProjectID, sourceProjectID, revErr.Error())

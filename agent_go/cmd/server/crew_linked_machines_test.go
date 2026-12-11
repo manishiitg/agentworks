@@ -442,6 +442,25 @@ func TestCrewLinkedMachinesDeviceReachOnSSHHost(t *testing.T) {
 	if !reach.allowsTarget(ctx, owner, triggerTarget{NamedAgentID: agent1.ID}, "") || !reach.allowsTarget(ctx, owner, triggerTarget{NamedAgentID: agent2.ID}, "") {
 		t.Fatal("all-agents device link should admit both Mac workers")
 	}
+
+	// #7028: the machine's agents couldn't see the Team of the Mac project they belong to: it named itself as the Team,
+	// and its teammates' agents were left out. The Mac's link now says which Team that is, and saying nothing keeps it.
+	teammate := map[string]any{"kind": "connected_agent", "team_project_id": "team-1", "yours": false, "target": "agent:teammate/chat-1"}
+	if reach.keepsRow(teammate, namedMap, nil, nil) {
+		t.Fatal("a teammate's agent should need the link's Team")
+	}
+	team := &linkedMachineTeam{ID: "team-1", Server: "https://company.example.com"}
+	for _, sent := range []*linkedMachineTeam{team, nil} {
+		if _, _, err := saveLinkedMachineProject(ctx, owner, "ssh-demo", sshProjPath, targetRef, linkedMachineSaveMeta{MachineName: "My Mac", ProjectName: "Mac Project", Team: sent}, nil, true); err != nil {
+			t.Fatal(err)
+		}
+		if reach, err = crewReachFrom(ctx, sshProjPath); err != nil || !reach.keepsRow(teammate, namedMap, nil, nil) {
+			t.Fatalf("the Team's agents should be listed: %v", err)
+		}
+	}
+	if _, _, err := machineProjectTeam(ctx, owner, "ssh-demo", sshProjPath); err == nil || !strings.Contains(err.Error(), "company.example.com") {
+		t.Fatalf("a machine not signed in to the Team's server should say which one: %v", err)
+	}
 }
 
 func TestDesktopAgentBridgeSessionSSHEventStream(t *testing.T) {

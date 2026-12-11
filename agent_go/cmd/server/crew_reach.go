@@ -99,6 +99,10 @@ func crewReachFrom(ctx context.Context, here string) (*crewReach, error) {
 		key := saved.reachKey()
 		if len(saved.Agents) == 0 {
 			r.machineProjects[key] = true
+			// The linked Mac project's Team is this machine project's Team too (#7028).
+			if saved.Side == linkedMachineSideDevice && saved.Team != nil && saved.Team.ID != "" {
+				r.projects[saved.Team.ID] = true
+			}
 			continue
 		}
 		allowSet := make(map[string]bool, len(saved.Agents))

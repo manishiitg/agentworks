@@ -870,14 +870,15 @@ func (api *StreamingAPI) handleCrewLinkedProjects(w http.ResponseWriter, r *http
 		var machineMeta linkedMachineSaveMeta
 		if r.Body != nil {
 			var body struct {
-				WorkspacePath       string   `json:"workspace_path"`
-				Agents              []string `json:"agents"`
-				MergeAgents         bool     `json:"merge_agents"`
-				MachineName         string   `json:"machine_name"`
-				ProjectName         string   `json:"project_name"`
-				RemoteWorkspacePath string   `json:"remote_workspace_path"`
-				Folder              string   `json:"folder"`
-				SkipLinkBack        bool     `json:"skip_link_back"`
+				WorkspacePath       string             `json:"workspace_path"`
+				Agents              []string           `json:"agents"`
+				MergeAgents         bool               `json:"merge_agents"`
+				MachineName         string             `json:"machine_name"`
+				ProjectName         string             `json:"project_name"`
+				RemoteWorkspacePath string             `json:"remote_workspace_path"`
+				Folder              string             `json:"folder"`
+				SkipLinkBack        bool               `json:"skip_link_back"`
+				Team                *linkedMachineTeam `json:"team"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&body); err == nil {
 				if targetPath == "" {
@@ -891,6 +892,7 @@ func (api *StreamingAPI) handleCrewLinkedProjects(w http.ResponseWriter, r *http
 					RemoteWorkspacePath: body.RemoteWorkspacePath,
 					Folder:              body.Folder,
 					SkipLinkBack:        skipLinkBack || body.SkipLinkBack,
+					Team:                body.Team,
 				}
 			}
 		} else {
