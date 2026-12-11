@@ -4,7 +4,7 @@ import api from '../services/api'
 import { useMobileViewport } from '../hooks/useMobileViewport'
 import { openAppPage } from '../utils/appNavigation'
 import { ReportPage } from '../pages/ReportPage'
-import { HtmlRenderer } from './ui/HtmlRenderer'
+import { TeamArtifactCopy } from './TeamArtifactCopy'
 
 type Resolved = { root: string; document_path: string; mac_project?: string }
 type TeamCopy = { team_copy: true; title: string; shared_by?: string; html: string }
@@ -67,13 +67,12 @@ export function DashboardShortLink({ code }: { code: string }) {
           </button>
         </nav>
       )}
-      {copy && <>
+      {copy && <TeamArtifactCopy code={code} html={copy.html} header={buttons =>
         <div className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-2 text-sm">
           <h1 className="min-w-0 truncate font-semibold">{copy.title}</h1>
           <span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground"><Users aria-hidden="true" className="h-3.5 w-3.5" />{copy.shared_by ? `Shared with the Team by ${copy.shared_by}` : 'Shared with the Team'}</span>
-        </div>
-        <div className="flex min-h-0 flex-1"><HtmlRenderer content={copy.html} /></div>
-      </>}
+          {buttons && <span className="ml-auto flex shrink-0 items-center gap-2">{buttons}</span>}
+        </div>} />}
       {copy ? null : failed
         ? <div role="alert" className="grid flex-1 place-items-center p-6 text-center text-sm">{removed ? 'This dashboard was removed. Ask the person who shared it.' : owner ? `This artifact isn't shared with the Team. Ask ${owner} to press Share with Team next to its link.` : 'This link does not open a dashboard you can use. It may have been removed, or you may need access.'}</div>
         : <div role="status" className="grid flex-1 place-items-center text-sm">Opening dashboard…</div>}

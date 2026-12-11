@@ -334,7 +334,7 @@ function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, 
     : dashboardTitle
   const shellClass = focusTier === 'mobile' ? 'mx-auto w-full max-w-[480px] p-1.5' : 'w-full max-w-full'
   const runtime = useMemo(() => ({ data: dataApi }), [dataApi])
-  const comments = useArtifactComments(report?.published?.artifact ? report.published.resourceId : undefined, report?.refresh)
+  const comments = useArtifactComments(report?.published?.artifact ? `/api/dashboards/${encodeURIComponent(report.published.resourceId)}/comments` : undefined, report?.refresh)
 
   return (
     <ReportEmbedProvider value={runtime}>

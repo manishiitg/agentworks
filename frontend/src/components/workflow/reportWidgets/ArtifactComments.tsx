@@ -46,9 +46,9 @@ function Composer({ label, placeholder, action, busy, onCancel, onSubmit }: {
   </form>
 }
 
-/** Comments on an Artifact (#7168): people mark a part of the page, the project's people send the comments to the agent
+/** Comments on an Artifact (#7168) or on its Team copy (#7175), read and changed at url: people mark a part of the page, the project's people send the comments to the agent
  * that made it, and its answers come back here. The server says what each person may do. */
-export function useArtifactComments(resourceId: string | undefined, refresh: number | undefined) {
+export function useArtifactComments(url: string | undefined, refresh: number | undefined) {
   const [view, setView] = useState<View | null>(null)
   const [failed, setFailed] = useState(false)
   const [error, setError] = useState('')
@@ -64,7 +64,6 @@ export function useArtifactComments(resourceId: string | undefined, refresh: num
   const [container, setContainer] = useState<HTMLElement | null>(null)
   const chosen = useRef(false)
   const token = useRef(0)
-  const url = resourceId && `/api/dashboards/${encodeURIComponent(resourceId)}/comments`
   const current = useRef(url)
   current.current = url
 
@@ -135,7 +134,7 @@ export function useArtifactComments(resourceId: string | undefined, refresh: num
     ],
   } : undefined, [view, live, numbers, picking, reveal, active, draft])
 
-  if (!resourceId || (!view && !failed)) return { container: setContainer, buttons: null, panel: null, frame: {} }
+  if (!url || (!view && !failed)) return { container: setContainer, buttons: null, panel: null, frame: {} }
 
   const name = (by: string | undefined, byName: string) => by && by === view?.me ? 'You' : byName
   const ready = live.filter(comment => comment.status === 'new')

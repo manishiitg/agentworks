@@ -105,7 +105,9 @@ func (api *StreamingAPI) handleCrewTeamDashboardAction(w http.ResponseWriter, r 
 			dashboardError(w, err)
 			return
 		}
-		externalJSON(w, map[string]any{"html": string(page)})
+		var mark crewTeamArtifact
+		mark.readStamp(page[:min(len(page), 8<<10)])
+		externalJSON(w, map[string]any{"html": string(page), "code": mark.Code})
 		return
 	default:
 		externalError(w, 400, "invalid_arguments", "unknown dashboard action")
