@@ -36,7 +36,7 @@ func (api *StreamingAPI) annotateAgentRuntimeInfoFromReachWithTeam(ctx context.C
 			if project == knownTeam.ProjectID {
 				return *knownTeam, nil
 			}
-			return readCrewTeam(project)
+			return readCrewTeamCtx(ctx, project)
 		}
 	}
 	api.annotateAgentRuntimeInfoWithSource(ctx, caller, rows, nil, func() map[string]reachableAgentRuntime {

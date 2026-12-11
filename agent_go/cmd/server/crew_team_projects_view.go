@@ -68,6 +68,32 @@ func crewProjectTeamAgents(t crewTeam, project, viewer string) []crewProjectTeam
 	return out
 }
 
+// crewTeamsOnHeaders lists the Teams on this server that are turned on,
+// decoding only live header fields (skipping the large Agents map, #7125).
+func crewTeamsOnHeaders() []crewTeam {
+	if IsLocalMode() {
+		return nil
+	}
+	root, err := crewroot.StateRoot()
+	if err != nil {
+		return nil
+	}
+	entries, _ := os.ReadDir(filepath.Join(root, "team-folders"))
+	out := []crewTeam{}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		if hdr, _, _, err := readCrewTeamHeaderRaw(entry.Name()); err == nil {
+			crewTeamRecordHeaderOnly.Add(1)
+			if hdr.On {
+				out = append(out, hdr)
+			}
+		}
+	}
+	return out
+}
+
 // crewTeamsOn are the Teams on this server that are turned on.
 func crewTeamsOn() []crewTeam {
 	if IsLocalMode() {
@@ -83,7 +109,15 @@ func crewTeamsOn() []crewTeam {
 		if !entry.IsDir() {
 			continue
 		}
-		if t, err := readCrewTeam(entry.Name()); err == nil && t.On {
+		hdr, raw, path, err := readCrewTeamHeaderRaw(entry.Name())
+		if err != nil {
+			continue
+		}
+		if !hdr.On {
+			crewTeamRecordHeaderOnly.Add(1)
+			continue
+		}
+		if t, err := decodeCrewTeamFull(entry.Name(), path, raw); err == nil {
 			out = append(out, t)
 		}
 	}
@@ -111,25 +145,45 @@ func crewProjectInTeams(project, viewer string) []crewProjectInTeam {
 	if IsLocalMode() || project == "" || !crewLivesOnServer(project) {
 		return nil
 	}
+	root, err := crewroot.StateRoot()
+	if err != nil {
+		return nil
+	}
+	entries, _ := os.ReadDir(filepath.Join(root, "team-folders"))
 	memberRoot := crewProjectRootByID(project)
 	out := []crewProjectInTeam{}
-	for _, t := range crewTeamsOn() {
-		if t.hasProject(project) {
-			row := crewProjectTeamRow(t, viewer, project, memberRoot)
-			row.Agents = crewProjectTeamAgents(t, project, viewer)
-			if crewTeamProjectMakerAllowed(t, project, viewer) {
-				row.ProjectID, row.NewAgents = project, crewTeamAudienceWholeTeam
-				if crewTeamNewAgentDefault(t, crewTeamProjectMakerID(project, viewer)) == crewShareOnlyMe {
-					row.NewAgents = crewShareOnlyMe
-				}
-			}
-			for _, id := range append([]string{t.OwnerID}, crewTeamJoinedPeople(t)...) {
-				if id != viewer {
-					row.Members = append(row.Members, crewProjectTeamPerson{ID: id, Name: crewPersonShortName(id)})
-				}
-			}
-			out = append(out, row)
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
 		}
+		// Header-first live filter: decode full Agents only for Teams that are on
+		// and actually include this project (#7125).
+		hdr, raw, path, err := readCrewTeamHeaderRaw(entry.Name())
+		if err != nil {
+			continue
+		}
+		if !hdr.On || !hdr.hasProject(project) {
+			crewTeamRecordHeaderOnly.Add(1)
+			continue
+		}
+		t, err := decodeCrewTeamFull(entry.Name(), path, raw)
+		if err != nil {
+			continue
+		}
+		row := crewProjectTeamRow(t, viewer, project, memberRoot)
+		row.Agents = crewProjectTeamAgents(t, project, viewer)
+		if crewTeamProjectMakerAllowed(t, project, viewer) {
+			row.ProjectID, row.NewAgents = project, crewTeamAudienceWholeTeam
+			if crewTeamNewAgentDefault(t, crewTeamProjectMakerID(project, viewer)) == crewShareOnlyMe {
+				row.NewAgents = crewShareOnlyMe
+			}
+		}
+		for _, id := range append([]string{t.OwnerID}, crewTeamJoinedPeople(t)...) {
+			if id != viewer {
+				row.Members = append(row.Members, crewProjectTeamPerson{ID: id, Name: crewPersonShortName(id)})
+			}
+		}
+		out = append(out, row)
 	}
 	sortCrewProjectTeams(out)
 	return out
@@ -146,7 +200,7 @@ func crewProjectTeamChoices(project, viewer string) []crewProjectInTeam {
 	if memberRoot == "" {
 		return out
 	}
-	for _, t := range crewTeamsOn() {
+	for _, t := range crewTeamsOnHeaders() {
 		if !t.hasProject(project) && crewTeamProjectChangeRefusal(t, viewer, project, memberRoot, "add") == "" {
 			out = append(out, crewProjectTeamRow(t, viewer, "", memberRoot))
 		}

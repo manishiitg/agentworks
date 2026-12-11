@@ -187,8 +187,8 @@ var crewTeamAskPrompts = map[string]string{
 
 func (api *StreamingAPI) handleCrewTeamTab(w http.ResponseWriter, r *http.Request) {
 	started := time.Now()
-	decodesBefore := crewTeamRecordFullDecodes.Load()
-	writesBefore := crewTeamAgentRegistryWrites.Load()
+	reqCtx, reqStats := withCrewTeamReqStats(r.Context())
+	r = r.WithContext(reqCtx)
 	t, claims, ok := crewTeamForTab(w, r, false)
 	if !ok {
 		return
@@ -216,7 +216,7 @@ func (api *StreamingAPI) handleCrewTeamTab(w http.ResponseWriter, r *http.Reques
 	}
 	logTeamAgentsRead("tab", t.ProjectID, claims.UserID, own, member, offline, people)
 	elapsed := time.Since(started)
-	logAtMostEvery("crew_team_tab_reads|"+t.ProjectID, logOnChangeSteady, "[CREW_TEAM_TAB] project=%s event=reads team_decodes=%d registry_writes=%d ms=%d", t.ProjectID, crewTeamRecordFullDecodes.Load()-decodesBefore, crewTeamAgentRegistryWrites.Load()-writesBefore, elapsed.Milliseconds())
+	logAtMostEvery("crew_team_tab_reads|"+t.ProjectID, logOnChangeSteady, "[CREW_TEAM_TAB] project=%s event=reads team_decodes=%d registry_writes=%d ms=%d", t.ProjectID, reqStats.teamDecodes.Load(), reqStats.registryWrites.Load(), elapsed.Milliseconds())
 	// Keep routine fast replies quiet; rollout timing proof is recorded in PLAT-746-901.
 	if elapsed >= 200*time.Millisecond {
 		log.Printf("[CREW_TEAM_TAB] project=%s viewer=%s team_on=%v agents=%d elapsed_ms=%d", t.ProjectID, claims.UserID, t.On, len(reply.Agents), elapsed.Milliseconds())

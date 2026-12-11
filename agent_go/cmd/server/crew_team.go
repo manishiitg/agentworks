@@ -203,6 +203,7 @@ var (
 type crewTeamHeader struct {
 	RegistryVersion int               `json:"registry_version,omitempty"`
 	ProjectID       string            `json:"project_id"`
+	Name            string            `json:"name"`
 	OwnerID         string            `json:"owner_id"`
 	On              bool              `json:"on"`
 	Folder          crewTeamFolder    `json:"folder"`
@@ -210,10 +211,33 @@ type crewTeamHeader struct {
 	Projects        []crewTeamProject `json:"projects,omitempty"`
 }
 
+// crewTeamReqStats counts live team.json decodes and registry writes performed
+// within a single HTTP request so [CREW_TEAM_TAB] event=reads is isolated from
+// concurrent goroutines (#7125).
+type crewTeamReqStats struct {
+	teamDecodes    atomic.Int64
+	registryWrites atomic.Int64
+}
+
+type crewTeamReqStatsKey struct{}
+
+func withCrewTeamReqStats(ctx context.Context) (context.Context, *crewTeamReqStats) {
+	st := &crewTeamReqStats{}
+	return context.WithValue(ctx, crewTeamReqStatsKey{}, st), st
+}
+
+func crewTeamReqStatsFrom(ctx context.Context) *crewTeamReqStats {
+	if ctx == nil {
+		return nil
+	}
+	st, _ := ctx.Value(crewTeamReqStatsKey{}).(*crewTeamReqStats)
+	return st
+}
+
 // readCrewTeamHeaderRaw reads team.json live from disk (never cached) and
 // decodes only membership/header fields (skipping the large Agents map).
 // Callers that admit the Team pass raw to decodeCrewTeamFull without a second
-// os.ReadFile (#7004).
+// os.ReadFile (#7004, #7125).
 func readCrewTeamHeaderRaw(project string) (crewTeam, []byte, string, error) {
 	dir, err := crewTeamDir(project)
 	if err != nil {
@@ -234,6 +258,7 @@ func readCrewTeamHeaderRaw(project string) (crewTeam, []byte, string, error) {
 	return crewTeam{
 		RegistryVersion: h.RegistryVersion,
 		ProjectID:       h.ProjectID,
+		Name:            h.Name,
 		OwnerID:         h.OwnerID,
 		On:              h.On,
 		Folder:          h.Folder,
@@ -281,7 +306,11 @@ func writeCrewTeamFileAtomic(dir string, t crewTeam) error {
 // readCrewTeam is the Team record with each online project's agent row as the project's own record has it
 // (crew_team_project_record.go). Writers that save the whole record back may keep that copy; it is never read.
 func readCrewTeam(project string) (crewTeam, error) {
-	t, err := readCrewTeamRecord(project)
+	return readCrewTeamCtx(nil, project)
+}
+
+func readCrewTeamCtx(ctx context.Context, project string) (crewTeam, error) {
+	t, err := readCrewTeamRecordCtx(ctx, project)
 	if err == nil {
 		t = t.withProjectRecords()
 	}
@@ -290,6 +319,10 @@ func readCrewTeam(project string) (crewTeam, error) {
 
 // readCrewTeamRecord is team.json as saved, for the project-record reads that must not apply other records.
 func readCrewTeamRecord(project string) (crewTeam, error) {
+	return readCrewTeamRecordCtx(nil, project)
+}
+
+func readCrewTeamRecordCtx(ctx context.Context, project string) (crewTeam, error) {
 	dir, err := crewTeamDir(project)
 	if err != nil {
 		return crewTeam{}, err
@@ -307,6 +340,9 @@ func readCrewTeamRecord(project string) (crewTeam, error) {
 		return crewTeam{}, readErr
 	}
 	crewTeamRecordFullDecodes.Add(1)
+	if st := crewTeamReqStatsFrom(ctx); st != nil {
+		st.teamDecodes.Add(1)
+	}
 	t, err := decodeCrewTeamRecord(path, b)
 	if err == nil && (t.RegistryVersion != 1 || t.ProjectID != project || t.OwnerID == "") {
 		err = fmt.Errorf("team record is unavailable")
@@ -501,7 +537,11 @@ func (t crewTeam) invited(user string) bool {
 // Every route that lets the owner act on a new Team (the Team tab, settings, people, the directory) reads it here, so
 // the card, the settings and a person change agree on who can manage.
 func readCrewTeamOrNew(project, caller string) (crewTeam, error) {
-	t, err := readCrewTeam(project)
+	return readCrewTeamOrNewCtx(nil, project, caller)
+}
+
+func readCrewTeamOrNewCtx(ctx context.Context, project, caller string) (crewTeam, error) {
+	t, err := readCrewTeamCtx(ctx, project)
 	if os.IsNotExist(err) && crewProjectOwnedByCallerStrict(caller, crewProjectRootByID(project)) {
 		return crewTeam{ProjectID: project, OwnerID: ownerOfCrewProjectID(project), People: []crewTeamPerson{}}, nil
 	}
@@ -613,10 +653,13 @@ func crewTeamAuthorize(claims *UserClaims, project, rel string, write, folder bo
 	if !crewTeamClaims(claims, project, write) {
 		return crewTeam{}, fmt.Errorf("use your own account to open this team's shared folder")
 	}
-	t, err := readCrewTeam(project)
+	// Live uncached header read: file-sync/folder/history/clash auth only inspects
+	// membership and Folder fields, never the large Agents map (#7125).
+	t, _, _, err := readCrewTeamHeaderRaw(project)
 	if err != nil || !t.member(claims.UserID) || ownerOfCrewProjectID(project) != t.OwnerID || !crewTeamAccountActive(t.OwnerID) {
 		return crewTeam{}, fmt.Errorf("this team is not shared with you; ask its owner to add you")
 	}
+	crewTeamRecordHeaderOnly.Add(1)
 	if folder && !t.edits(claims.UserID) {
 		return crewTeam{}, fmt.Errorf("this team has no shared folder yet; ask its owner to choose one")
 	}
@@ -658,7 +701,18 @@ func liveCrewTeamReadOnly(project string) (crewTeam, error) {
 	return readCrewTeamReadOnly(project)
 }
 func crewTeamPeople(project string) []string {
-	t, err := liveCrewTeam(project)
+	var (
+		t   crewTeam
+		err error
+	)
+	if IsLocalMode() {
+		t, err = liveCrewTeam(project)
+	} else {
+		t, _, _, err = readCrewTeamHeaderRaw(project)
+		if err == nil {
+			crewTeamRecordHeaderOnly.Add(1)
+		}
+	}
 	if err != nil {
 		return nil
 	}
@@ -985,6 +1039,7 @@ func (api *StreamingAPI) answerCrewTeamInvite(w http.ResponseWriter, r *http.Req
 }
 
 func (api *StreamingAPI) listCrewTeams(w http.ResponseWriter, r *http.Request) {
+	started := time.Now()
 	claims := GetUserFromContext(r.Context())
 	if !crewTeamClaims(claims, "", false) {
 		externalError(w, 403, "team_forbidden", "Sign in with your own account to see your teams.")
@@ -1002,25 +1057,47 @@ func (api *StreamingAPI) listCrewTeams(w http.ResponseWriter, r *http.Request) {
 	}
 	out := []crewTeam{}
 	invites := []crewTeamInvite{}
+	fullDecodes, headerSkipped := 0, 0
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
 		}
-		t, e := readCrewTeam(entry.Name())
-		if e != nil || ownerOfCrewProjectID(t.ProjectID) != t.OwnerID || !crewTeamAccountActive(t.OwnerID) || !crewTeamClaims(claims, t.ProjectID, false) {
+		// Header-first live read: skip decoding the large Agents map for Teams
+		// where caller is neither a member nor invited (#7125).
+		hdr, raw, path, e := readCrewTeamHeaderRaw(entry.Name())
+		if e != nil || ownerOfCrewProjectID(hdr.ProjectID) != hdr.OwnerID || !crewTeamAccountActive(hdr.OwnerID) || !crewTeamClaims(claims, hdr.ProjectID, false) {
+			if e == nil {
+				crewTeamRecordHeaderOnly.Add(1)
+				headerSkipped++
+			}
 			continue
 		}
 		// Registry reads can create a Main-only record before Team setup. That
 		// is not a Team to list; a configured but paused Team still is.
-		if !t.On && strings.TrimSpace(t.Name) == "" && !t.Folder.shared() && len(t.People) == 0 {
+		if !hdr.On && strings.TrimSpace(hdr.Name) == "" && !hdr.Folder.shared() && len(hdr.People) == 0 {
+			crewTeamRecordHeaderOnly.Add(1)
+			headerSkipped++
 			continue
 		}
-		if t.member(claims.UserID) {
+		isMember := hdr.member(claims.UserID)
+		isInvited := !isMember && hdr.invited(claims.UserID)
+		if !isMember && !isInvited {
+			crewTeamRecordHeaderOnly.Add(1)
+			headerSkipped++
+			continue
+		}
+		t, e := decodeCrewTeamFull(entry.Name(), path, raw)
+		if e != nil {
+			continue
+		}
+		fullDecodes++
+		if isMember {
 			out = append(out, t.view(claims.UserID))
-		} else if t.invited(claims.UserID) {
+		} else {
 			invites = append(invites, crewTeamInvite{userAvatarFields: avatarFieldsFor(t.OwnerID, t.ProjectID), ProjectID: t.ProjectID, Name: t.Name, OwnerName: shareOwnerLabel(t.OwnerID), CanAddToMac: t.Folder.shared(), Folder: t.Folder, Notice: crewTeamInvitePresentation(t)})
 		}
 	}
+	logAtMostEvery("crew_team_list|"+claims.UserID, logOnChangeRepeat, "[CREW_TEAM_LIST] actor=%s total_dirs=%d full_decodes=%d header_skipped=%d ms=%d", logUsernameForUserID(claims.UserID), len(entries), fullDecodes, headerSkipped, time.Since(started).Milliseconds())
 	logOnChange("invites|"+claims.UserID, "[CREW_TEAM] event=invites_listed actor=%s teams=%d invites=%d", logUsernameForUserID(claims.UserID), len(out), len(invites))
 	externalJSON(w, map[string]any{"teams": out, "invites": invites})
 }

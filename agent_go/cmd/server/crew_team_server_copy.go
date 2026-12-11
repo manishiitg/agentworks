@@ -319,6 +319,8 @@ func crewTeamCopyCreateLock(member, project string) *sync.Mutex {
 	return lock.(*sync.Mutex)
 }
 
+// crewTeamsOnServer returns Teams on this server with an active shared folder.
+// Callers inspect only header/folder/people/projects fields, never Agents (#7125).
 func crewTeamsOnServer() []crewTeam {
 	root, err := crewroot.StateRoot()
 	if err != nil {
@@ -327,8 +329,14 @@ func crewTeamsOnServer() []crewTeam {
 	entries, _ := os.ReadDir(filepath.Join(root, "team-folders"))
 	out := []crewTeam{}
 	for _, entry := range entries {
-		if t, err := readCrewTeam(entry.Name()); err == nil && entry.IsDir() && t.On && t.Folder.ID != "" {
-			out = append(out, t)
+		if !entry.IsDir() {
+			continue
+		}
+		if hdr, _, _, err := readCrewTeamHeaderRaw(entry.Name()); err == nil {
+			crewTeamRecordHeaderOnly.Add(1)
+			if hdr.On && hdr.Folder.ID != "" {
+				out = append(out, hdr)
+			}
 		}
 	}
 	return out
