@@ -22,7 +22,7 @@ import { moveSidebarRow, sidebarAgentId, sidebarGroupId, sidebarRowsInOrder, use
 
 import { sidebarAgentDisclosureClass, sidebarAgentListClass, sidebarContainsActiveRowClass, sidebarGroupHeaderClass, sidebarSelectedRowClass } from './sidebarAgentLayout'
 import { AgentRowLine, agentRowThemeProps } from './SidebarAgentRowLine'
-import { useProjectActiveWatches } from './SidebarWatchMarks'
+import { useProjectActiveWatches, useProjectPendingDrafts, type SessionPendingDrafts } from './SidebarWatchMarks'
 import type { SessionActiveWatches } from '../../utils/slackWaits'
 
 // The phone drawer closes once something is opened from it.
@@ -138,12 +138,13 @@ function useSidebarAgentState(projectId: string, agent: CrewAgentRow): AgentMenu
 }
 
 /** One dot for a folded group or tree when anything inside works, waits or has a new reply (each member's own mark). */
-function MemberMark({ projectId, agent }: { projectId: string; agent: CrewAgentRow }) {
+function MemberMark({ projectId, agent, hasPendingDraft = false }: { projectId: string; agent: CrewAgentRow; hasPendingDraft?: boolean }) {
   const state = useSidebarAgentState(projectId, agent)
-  return state ? <AgentMark state={state} dot /> : null
+  const effective: AgentMenuState = hasPendingDraft ? 'waiting' : state
+  return effective ? <AgentMark state={effective} dot /> : null
 }
-function FoldedMarks({ projectId, agents }: { projectId: string; agents: CrewAgentRow[] }) {
-  return <span className="flex shrink-0 [&>*+*]:hidden">{agents.map(agent => <MemberMark key={agent.tabId} projectId={projectId} agent={agent} />)}</span>
+function FoldedMarks({ projectId, agents, pendingDraftsFor }: { projectId: string; agents: CrewAgentRow[]; pendingDraftsFor?: (agent: CrewAgentRow) => SessionPendingDrafts | undefined }) {
+  return <span className="flex shrink-0 [&>*+*]:hidden">{agents.map(agent => <MemberMark key={agent.tabId} projectId={projectId} agent={agent} hasPendingDraft={(pendingDraftsFor?.(agent)?.count ?? 0) > 0} />)}</span>
 }
 
 // Fold arrows sit at the right end of the row, like the project heading's, so rows keep the usual left edge and
@@ -227,8 +228,9 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
   // The Team tab's one server reading: each agent's availability and every person, by account, with their name.
   const teamState = useTeamTab(projectId, connectionId)
   const team = teamState?.view
-  // Active Slack/Gmail/Google/GitHub watches per chat tab (#5723): one project-level read.
+  // Active Slack/Gmail/Google/GitHub watches & pending held reply drafts per chat tab (#5723, #7102): one project-level read each.
   const activeWatches = useProjectActiveWatches(local ? projectId : '')
+  const pendingDraftsBySession = useProjectPendingDrafts(local ? projectId : '')
   // Select only teammate conversation keys so composer draft edits on chatTabs never re-render the sidebar.
   const tabSessions = useChatStore(useShallow(state => {
     const sessions: Record<string, string | undefined> = {}
@@ -575,6 +577,11 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
       void dropOut(from, callReorder)
     } } }
   }
+  const pendingDraftsFor = (agent: CrewAgentRow): SessionPendingDrafts | undefined => {
+    if (agent.ownerId || !local) return undefined
+    const sid = tabSessions[agent.tabId] || agent.sessionId
+    return sid ? pendingDraftsBySession.get(sid) : undefined
+  }
   const watchesFor = (agent: CrewAgentRow): SessionActiveWatches | undefined => {
     if (agent.ownerId || !local) return undefined
     const sid = tabSessions[agent.tabId] || agent.sessionId
@@ -636,7 +643,7 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
         }
       }
     }
-    return <AgentRow key={agent.tabId} projectId={projectId} editable={editable} agent={editable ? dropTarget(agent, inGroupName) : agent} workerFor={workerFor(agent)} status={status(agent)} pairJoin={pairJoinFor(agent)} teamProvider={teamProviderFor(agent)} watches={watchesFor(agent)} active={isAgentActive(agent)} containsActive={containsActive} nested={nested} trailing={trailing}
+    return <AgentRow key={agent.tabId} projectId={projectId} editable={editable} agent={editable ? dropTarget(agent, inGroupName) : agent} workerFor={workerFor(agent)} status={status(agent)} pairJoin={pairJoinFor(agent)} teamProvider={teamProviderFor(agent)} watches={watchesFor(agent)} pendingDrafts={pendingDraftsFor(agent)} active={isAgentActive(agent)} containsActive={containsActive} nested={nested} trailing={trailing}
       dragging={editable ? dragging : null} onDrag={key => { setDragging(key); setDropOn(''); setTopDrop(null) }}
       draggingGroup={editable ? draggingGroup : null} onDragGroupEnd={clearDrag}
       topDropSlot={topDropSlot}
@@ -666,7 +673,7 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
     const folded = isAgentFolded(foldKey, hasActiveDescendant)
     const hasExpandedChildren = !folded && children.length > 0
     const forkControl = children.length > 0 ? <span className="flex shrink-0 items-center gap-0.5 pr-0.5">
-      {folded && <span title={`${below(agent).length} fork${below(agent).length > 1 ? 's' : ''}`} className="flex shrink-0 items-center gap-1 pl-1 text-[11px] tabular-nums text-muted-foreground">{below(agent).length}<FoldedMarks projectId={projectId} agents={below(agent)} /></span>}
+      {folded && <span title={`${below(agent).length} fork${below(agent).length > 1 ? 's' : ''}`} className="flex shrink-0 items-center gap-1 pl-1 text-[11px] tabular-nums text-muted-foreground">{below(agent).length}<FoldedMarks projectId={projectId} agents={below(agent)} pendingDraftsFor={pendingDraftsFor} /></span>}
       <button type="button" aria-label={`${folded ? 'Show' : 'Hide'} forks of ${agent.name}`} aria-expanded={!folded} onClick={() => toggleAgentFold(foldKey, folded)} className={depth > 0 ? nestedChevronCell : chevronCell}>{foldArrow(!folded)}</button>
     </span> : undefined
     return <div key={agent.tabId} role="group" aria-label={children.length ? `${agent.name} and its forks` : undefined}>
@@ -790,7 +797,7 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
             <span className="min-w-0 truncate">{name}</span>
             <span className="shrink-0 font-normal tracking-normal">{count}</span>
             <span className="flex-1" />
-            {folded && <FoldedMarks projectId={projectId} agents={inside} />}
+            {folded && <FoldedMarks projectId={projectId} agents={inside} pendingDraftsFor={pendingDraftsFor} />}
             {foldArrow(!folded)}
           </button>
           {dropOn === foldKey && <span className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 rounded-full bg-primary px-1.5 py-0.5 text-[10px] font-semibold leading-none text-primary-foreground">Move here</span>}
@@ -831,7 +838,7 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
           <span className="min-w-0 truncate">{name}</span>
           <span className="shrink-0 font-normal tracking-normal">{count}</span>
           <span className="flex-1" />
-          {folded && <FoldedMarks projectId={projectId} agents={inside} />}
+          {folded && <FoldedMarks projectId={projectId} agents={inside} pendingDraftsFor={pendingDraftsFor} />}
           {foldArrow(!folded)}
         </button>}
       {!folded && <div role="list" aria-label={name} className="pl-2.5">
@@ -1052,8 +1059,9 @@ function DropInsertionLine({ edge, indented = false, label }: { edge: 'seam' | '
   )
 }
 
-function AgentRow({ projectId, editable, agent, workerFor, status, pairJoin, teamProvider, watches, active, containsActive, nested, trailing, dragging, onDrag, draggingGroup, onDragGroupEnd, topDropSlot, localReorder, onTopDropChange, onDropAtTop, popup, reordering, onSelect, person, groupMenu, canNest, onNest, canNestGroup, onNestGroup, nestTargets, onNestUnder, onWatchSlack }: { projectId: string; editable: boolean; popup: boolean; reordering: boolean; onSelect: (tabId: string) => void; agent: CrewAgentRow; workerFor?: string; status: string; pairJoin?: 'live' | 'joined' | 'offline' | 'hosting'; teamProvider?: string; watches?: SessionActiveWatches; active: boolean; containsActive?: boolean; nested?: boolean; trailing?: ReactNode; dragging: string | null; onDrag: (key: string | null) => void; draggingGroup: string | null; onDragGroupEnd: () => void; topDropSlot?: TopDropSlot; localReorder?: LocalReorderSlot; onTopDropChange?: (next: { before: string | null } | null) => void; onDropAtTop?: (beforeId: string | null) => void; person?: string; groupMenu?: (done: () => void) => ReactNode; canNest?: (fromKey: string) => NestCheck; onNest?: (fromKey: string) => void; canNestGroup?: (groupName: string) => NestCheck; onNestGroup?: (groupName: string) => void; nestTargets?: CrewAgentRow[]; onNestUnder?: (target: CrewAgentRow) => void; onWatchSlack?: () => void }) {
-  const state = useSidebarAgentState(projectId, agent)
+function AgentRow({ projectId, editable, agent, workerFor, status, pairJoin, teamProvider, watches, pendingDrafts, active, containsActive, nested, trailing, dragging, onDrag, draggingGroup, onDragGroupEnd, topDropSlot, localReorder, onTopDropChange, onDropAtTop, popup, reordering, onSelect, person, groupMenu, canNest, onNest, canNestGroup, onNestGroup, nestTargets, onNestUnder, onWatchSlack }: { projectId: string; editable: boolean; popup: boolean; reordering: boolean; onSelect: (tabId: string) => void; agent: CrewAgentRow; workerFor?: string; status: string; pairJoin?: 'live' | 'joined' | 'offline' | 'hosting'; teamProvider?: string; watches?: SessionActiveWatches; pendingDrafts?: SessionPendingDrafts; active: boolean; containsActive?: boolean; nested?: boolean; trailing?: ReactNode; dragging: string | null; onDrag: (key: string | null) => void; draggingGroup: string | null; onDragGroupEnd: () => void; topDropSlot?: TopDropSlot; localReorder?: LocalReorderSlot; onTopDropChange?: (next: { before: string | null } | null) => void; onDropAtTop?: (beforeId: string | null) => void; person?: string; groupMenu?: (done: () => void) => ReactNode; canNest?: (fromKey: string) => NestCheck; onNest?: (fromKey: string) => void; canNestGroup?: (groupName: string) => NestCheck; onNestGroup?: (groupName: string) => void; nestTargets?: CrewAgentRow[]; onNestUnder?: (target: CrewAgentRow) => void; onWatchSlack?: () => void }) {
+  const baseState = useSidebarAgentState(projectId, agent)
+  const state: AgentMenuState = pendingDrafts && pendingDrafts.count > 0 ? 'waiting' : baseState
   // An idle row shows when it was last active, from the active-session list the app already holds (nothing new is read).
   const tabLastActivity = useChatStore(store => {
     const sessionId = store.chatTabs[agent.tabId]?.sessionId
@@ -1175,7 +1183,7 @@ function AgentRow({ projectId, editable, agent, workerFor, status, pairJoin, tea
     )}
     <div className="flex min-w-0 items-center">
       <div className="relative min-w-0 flex-1">
-        <AgentRowLine agentId={agent.key || agent.sessionId || agent.tabId} projectId={projectId} name={agent.name} workerFor={workerFor} forwardAt={forwardAt} nextPick={nextPick} person={person} inTeam={agent.ownerId ? undefined : { on: agent.inTeam, share: agent.teamShare }} setup={agent.info?.setup && { ...agent.info.setup, reach: '' }}
+        <AgentRowLine agentId={agent.key || agent.sessionId || agent.tabId} projectId={projectId} name={agent.name} workerFor={workerFor} forwardAt={forwardAt} pendingDraftCount={pendingDrafts?.count} pendingDraftLabel={pendingDrafts?.label} nextPick={nextPick} person={person} inTeam={agent.ownerId ? undefined : { on: agent.inTeam, share: agent.teamShare }} setup={agent.info?.setup && { ...agent.info.setup, reach: '' }}
           place={agent.place} placeLabel={agent.placeLabel} status={shownStatus} pairJoin={pairJoin} watches={watches} lastAt={lastAt} provider={provider} state={state} asking={agent.asking} active={active} containsActive={containsActive} embedded nested={nested} grip={reordering && !!dragKey} onClick={() => { closeTerminalConversation(); closeSidebarToolTab(); onSelect(agent.tabId) }} />
         {activeDrag && (dropState.mode === 'nest' || dropState.mode === 'refuse') && <span
           className={`pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${dropState.mode === 'nest' ? 'bg-primary text-primary-foreground' : 'bg-destructive text-destructive-foreground'}`}>

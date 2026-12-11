@@ -2,9 +2,10 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it } from 'vitest'
-import type { ConditionTrigger } from '../../api/conditionTriggers'
+import type { ConditionTrigger, HeldReplyDraft } from '../../api/conditionTriggers'
 import { indexActiveWatches } from '../../utils/slackWaits'
 import { AgentRowLine } from './SidebarAgentRowLine'
+import { indexPendingDrafts } from './SidebarWatchMarks'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 let host: HTMLDivElement | null = null
@@ -55,5 +56,28 @@ describe('Left-menu active watch icons (#5723, #5798, #5802)', () => {
     expect(marks.className).not.toContain('border')
     expect(marks.innerHTML).not.toContain('text-pink-')
     expect(marks.querySelectorAll('[data-watch-icon]')).toHaveLength(2)
+  })
+
+  it('indexes pending held reply drafts by session and renders Draft + Needs-you mark on left-menu rows (#7102)', async () => {
+    const drafts: HeldReplyDraft[] = [
+      { id: 'd1', project_id: 'p1', session_id: 's1', source: 'slack', server: 'slack', tool: 'slack_send_message', target_id: 'U01', label: 'Alex Rivera', text: 'On it', status: 'pending', created_at: 1 },
+      { id: 'd2', project_id: 'p1', session_id: 's1', source: 'slack', server: 'slack', tool: 'slack_send_message', target_id: 'C02', label: '#ops', text: 'Done', status: 'pending', created_at: 2 },
+      { id: 'd3', project_id: 'p1', session_id: 's2', source: 'slack', server: 'slack', tool: 'slack_send_message', target_id: 'U03', label: 'Sam', text: 'Sent', status: 'sent', created_at: 3 },
+    ]
+    const indexed = indexPendingDrafts(drafts)
+    expect(indexed.get('s1')).toEqual({ count: 2, label: 'Alex Rivera' })
+    expect(indexed.get('s2')).toBeUndefined()
+
+    host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    await act(async () => root.render(
+      <AgentRowLine name="Slack triage" pendingDraftCount={2} pendingDraftLabel="Alex Rivera" nextPick state="waiting" onClick={() => {}} />,
+    ))
+    const badge = host.querySelector('[data-testid="sidebar-pending-draft"]')
+    expect(badge?.textContent).toBe('2 drafts')
+    expect(badge?.getAttribute('title')).toContain('Alex Rivera')
+    expect(host.querySelector('[data-testid="sidebar-next-pick"]')).toBeNull()
+    expect(host.querySelector('[data-theme-agent-state="waiting"]')).not.toBeNull()
   })
 })

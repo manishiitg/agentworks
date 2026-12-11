@@ -1,7 +1,64 @@
 import { GitPullRequest, Hash } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { conditionTriggersApi, CONDITION_TRIGGERS_CHANGED_EVENT } from '../../api/conditionTriggers'
+import { conditionTriggersApi, CONDITION_TRIGGERS_CHANGED_EVENT, type HeldReplyDraft } from '../../api/conditionTriggers'
+import { liveFeedForProject } from '../../services/liveFeed'
 import { activeWatchSourceLabel, indexActiveWatches, type ActiveWatchSource, type SessionActiveWatches } from '../../utils/slackWaits'
+
+export interface SessionPendingDrafts {
+  count: number
+  label: string
+}
+
+/** Group pending held reply drafts by session_id for left-menu Needs-you indicators (#7102). */
+export function indexPendingDrafts(drafts: HeldReplyDraft[]): Map<string, SessionPendingDrafts> {
+  const bySession = new Map<string, SessionPendingDrafts>()
+  for (const draft of drafts) {
+    if (draft.status !== 'pending' || !draft.session_id) continue
+    const label = draft.label?.trim() || draft.target_id?.trim() || (draft.source === 'slack' ? 'Slack' : 'GitHub')
+    const current = bySession.get(draft.session_id)
+    if (current) {
+      current.count += 1
+      if (!current.label && label) current.label = label
+    } else {
+      bySession.set(draft.session_id, { count: 1, label })
+    }
+  }
+  return bySession
+}
+
+const EMPTY_PENDING_DRAFTS = new Map<string, SessionPendingDrafts>()
+
+/** One lightweight project-level read of pending held reply drafts for the left menu (#7102). */
+export function useProjectPendingDrafts(projectId: string): Map<string, SessionPendingDrafts> {
+  const [bySession, setBySession] = useState<Map<string, SessionPendingDrafts>>(EMPTY_PENDING_DRAFTS)
+  useEffect(() => {
+    setBySession(EMPTY_PENDING_DRAFTS)
+    if (!projectId || typeof conditionTriggersApi.listDrafts !== 'function') return
+    let live = true
+    const load = () => {
+      void conditionTriggersApi.listDrafts(projectId, '', 'pending')
+        .then(res => { if (live) setBySession(indexPendingDrafts(res?.drafts || [])) })
+        .catch(() => undefined)
+    }
+    load()
+    const timer = window.setInterval(() => { if (document.visibilityState !== 'hidden') load() }, 60_000)
+    const onChanged = (event: Event) => {
+      const detail = (event as CustomEvent<{ projectId?: string }>).detail
+      if (!detail?.projectId || detail.projectId === projectId) load()
+    }
+    const unsubscribeFeed = liveFeedForProject(projectId).subscribe(['needs_you'], null, load, projectId)
+    window.addEventListener('focus', load)
+    window.addEventListener(CONDITION_TRIGGERS_CHANGED_EVENT, onChanged)
+    return () => {
+      live = false
+      window.clearInterval(timer)
+      unsubscribeFeed()
+      window.removeEventListener('focus', load)
+      window.removeEventListener(CONDITION_TRIGGERS_CHANGED_EVENT, onChanged)
+    }
+  }, [projectId])
+  return bySession
+}
 
 const MAX_VISIBLE_ICONS = 3
 

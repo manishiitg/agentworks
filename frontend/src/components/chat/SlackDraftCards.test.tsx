@@ -16,6 +16,9 @@ vi.mock('../../api/conditionTriggers', () => ({
   conditionTriggersApi: api,
   CONDITION_TRIGGERS_CHANGED_EVENT: 'agentworks:condition-triggers-changed',
 }))
+vi.mock('../../services/liveFeed', () => ({
+  liveFeedForProject: () => ({ subscribe: () => () => {} }),
+}))
 vi.mock('../../stores/useChatStore', () => ({
   useChatStore: (select: (s: unknown) => unknown) =>
     select({ chatTabs: { chat: { sessionId: 'chat-1', metadata: { agentProfileId: 'work', agentProfileProjectId: 'project-1' } } } }),
@@ -107,4 +110,30 @@ it('skips draft via dismissDraft and supports 1-click upgrade to Auto (safe) (#6
   await act(async () => skipBtn.click())
   expect(api.dismissDraft).toHaveBeenCalledWith('project-1', 'draft-1')
   expect(host.querySelector('[data-testid="slack-draft-card"]')).toBeNull()
+})
+
+it('prefers resolved person name over raw Slack user IDs in draft header and button (#7102)', async () => {
+  const dmDraft: HeldReplyDraft = {
+    ...sampleDraft,
+    id: 'draft-dm-1',
+    target_id: 'U0PERSON01',
+    label: 'U0PERSON01',
+    text: 'Will share the update shortly.',
+  }
+  const dmWatch: ConditionTrigger = {
+    ...linkedWatch,
+    reply_wait: { source: 'slack', session_id: 'chat-1', target_id: 'U0PERSON01', label: 'Alex Rivera', ongoing: true, reply_mode: 'draft' },
+  }
+  api.listDrafts.mockResolvedValue({ drafts: [dmDraft] })
+
+  host = document.createElement('div')
+  document.body.appendChild(host)
+  const root = createRoot(host)
+  await act(async () => {
+    root.render(<SlackDraftCards sessionId="chat-1" waits={[dmWatch]} />)
+  })
+
+  expect(host.textContent).toContain('Draft reply for Alex Rivera')
+  expect(host.textContent).toContain('Send to Alex Rivera')
+  expect(host.textContent).not.toContain('U0PERSON01')
 })

@@ -62,6 +62,10 @@ func slackWaitFakeSlack(t *testing.T) slackWaitReader {
 		case "conversations.open":
 			fmt.Fprint(w, `{"ok":true,"channel":{"id":"D0DIRECT01","is_im":true}}`)
 		case "conversations.info":
+			if r.FormValue("channel") == "D0DIRECT01" {
+				fmt.Fprint(w, `{"ok":true,"channel":{"id":"D0DIRECT01","is_im":true,"user":"U0PERSON01"}}`)
+				return
+			}
 			fmt.Fprintf(w, `{"ok":true,"channel":{"id":%q,"name":"bug-reports","is_channel":true}}`, r.FormValue("channel"))
 		default:
 			fmt.Fprint(w, `{"ok":false,"error":"unknown_method"}`)
@@ -119,6 +123,21 @@ func TestSlackWaitReadsSlackJSON(t *testing.T) {
 	}
 	if name, err := reader.ChannelName(ctx, "C0CHAN0001"); err != nil || name != "bug-reports" {
 		t.Fatalf("channel name = %q %v", name, err)
+	}
+	if name, err := reader.TargetName(ctx, "U0PERSON01"); err != nil || name != "Teammate Two" {
+		t.Fatalf("user target name = %q %v", name, err)
+	}
+	if name, err := reader.TargetName(ctx, "D0DIRECT01"); err != nil || name != "Teammate Two" {
+		t.Fatalf("DM target name = %q %v", name, err)
+	}
+	if got := slackWaitLabel("U0PERSON01", "Teammate Two"); got != "Teammate Two" {
+		t.Fatalf("user DM label = %q, want Teammate Two", got)
+	}
+	if got := slackWaitLabel("D0DIRECT01", "Teammate Two"); got != "Teammate Two" {
+		t.Fatalf("DM channel label = %q, want Teammate Two", got)
+	}
+	if !isRawSlackID("U0PERSON01") || !isRawSlackID("D0DIRECT01") || !isRawSlackID("<@U0PERSON01>") || isRawSlackID("Teammate Two") || isRawSlackID("#bug-reports") {
+		t.Fatal("isRawSlackID classification mismatch")
 	}
 	if _, err := reader.Replies(ctx, "C0NOPE0001", "1796284443.679519", ""); err == nil || slackWaitAPIError(err) != "channel_not_found" {
 		t.Fatalf("a refused read must fail with Slack's reason, got %v", err)
