@@ -2751,6 +2751,9 @@
         "can_remove": {
           "type": "boolean"
         },
+        "doing": {
+          "type": "string"
+        },
         "name": {
           "type": "string"
         },
