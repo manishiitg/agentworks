@@ -8,8 +8,6 @@ import { MCPOAuthConsent } from "../pages/MCPOAuthConsent";
 import { CLIOAuthConsent } from "../pages/CLIOAuthConsent";
 import { SharedFile } from "../pages/SharedFile";
 import { SharedFolder } from "../pages/SharedFolder";
-import { ReportPage } from "../pages/ReportPage";
-import { DashboardShortLink } from "./DashboardShortLink";
 import { WorkspaceLoading } from './workspace/WorkspaceLoading';
 import { DesktopConnectConsent } from "../pages/DesktopConnectConsent";
 import { DesktopAppOnlyGate } from "./DesktopAppOnlyGate";
@@ -22,6 +20,9 @@ const appShellModule = import('./workspace/AppShell').then(module => ({ default:
 const AppShell = lazy(() => appShellModule);
 const DesktopConnections = lazy(() => import("./workspace/DesktopConnections").then(module => ({ default: module.DesktopConnections })));
 const ProductRouteBoundary = lazy(() => import("./ProductRouteBoundary").then(module => ({ default: module.ProductRouteBoundary })));
+const ReportPage = lazy(() => import('../pages/ReportPage').then(module => ({ default: module.ReportPage })));
+const DashboardShortLink = lazy(() => import('./DashboardShortLink').then(module => ({ default: module.DashboardShortLink })));
+const openingPage = <div role="status" className="grid min-h-screen place-items-center text-sm">Opening dashboard…</div>;
 const AgentBridgeApp = lazy(() => import('../products/bullpen/AgentBridgeApp'));
 const MCPAccountSignIn = lazy(() => import('../pages/MCPAccountSignIn'));
 const AppearancePreviewPage = lazy(() => import('./appearance/AppearancePreviewPage'));
@@ -277,14 +278,14 @@ export function AuthWrapper({ children }: AuthWrapperProps) {
     if (isDesktopAppOnlyMode() && !window.electronAPI) {
       return <DesktopAppOnlyGate />;
     }
-    if (dashboardCode) return <DashboardShortLink code={dashboardCode} />;
+    if (dashboardCode) return <Suspense fallback={openingPage}><DashboardShortLink code={dashboardCode} /></Suspense>;
     if (reportWorkspacePath) {
       return (
-        <ReportPage
+        <Suspense fallback={openingPage}><ReportPage
           encodedPath={reportWorkspacePath}
           ownerUid={sharedUid || undefined}
           currentUserId={user?.id}
-        />
+        /></Suspense>
       );
     }
     return <DashboardsPageContext.Provider value={dashboardList}><Suspense fallback={<WorkspaceLoading />}><AppShell key={`${activeWorkspaceId || 'local'}:${user?.id || 'local'}`}><Suspense fallback={<div role="status" className="grid h-full place-items-center">Opening page…</div>}><ProductRouteBoundary account={user?.id} allowedProducts={user?.allowed_products}>{children}</ProductRouteBoundary></Suspense></AppShell></Suspense></DashboardsPageContext.Provider>;
@@ -306,15 +307,15 @@ export function AuthWrapper({ children }: AuthWrapperProps) {
     return <DesktopAppOnlyGate />;
   }
 
-  if (dashboardCode) return <DashboardShortLink code={dashboardCode} />;
+  if (dashboardCode) return <Suspense fallback={openingPage}><DashboardShortLink code={dashboardCode} /></Suspense>;
 
   if (reportWorkspacePath) {
     return (
-      <ReportPage
+      <Suspense fallback={openingPage}><ReportPage
         encodedPath={reportWorkspacePath}
         ownerUid={sharedUid || undefined}
         currentUserId={user?.id}
-      />
+      /></Suspense>
     );
   }
 

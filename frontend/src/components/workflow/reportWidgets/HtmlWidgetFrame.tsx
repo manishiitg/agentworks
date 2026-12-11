@@ -19,7 +19,7 @@ function HtmlReportFrameComponent({ html, title, className, autoHeight = false, 
   restore?: Pick<ReportDocumentSnapshot, 'selection' | 'scroll'>
   /** An Artifact's comments, and what people do with them on the page (#7168). */
   comments?: PageComments
-  onComment?: (event: PageCommentEvent) => void
+  onComment?: (event: PageCommentEvent, frame: HTMLIFrameElement | null) => void
   onFrame?: (frame: OpaqueReportFrame | null) => void
   /** The page drew its data, or failed to. */
   onSettled?: () => void
@@ -57,7 +57,7 @@ function HtmlReportFrameComponent({ html, title, className, autoHeight = false, 
     tokenSource: frame.current, widgets: () => binding.current?.context() ?? {},
     focus: latest.current.focusTarget, selection: savedSelection.current, scroll: latest.current.restore?.scroll, comments: latest.current.comments,
     onComment: event => {
-      if (event.type !== 'at') { latest.current.onComment?.(event); return }
+      if (event.type !== 'at') { latest.current.onComment?.(event, frame.current); return }
       // The page is as tall as its content, so the pane around it does the scrolling.
       const pane = frame.current?.closest('[data-report-viewport]'), view = pane?.getBoundingClientRect()
       if (pane && view && frame.current) pane.scrollBy({ top: frame.current.getBoundingClientRect().top + event.top - view.top - view.height / 3, behavior: 'smooth' })

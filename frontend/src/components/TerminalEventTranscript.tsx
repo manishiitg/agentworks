@@ -105,6 +105,8 @@ import { UsageLimitRecoveryNotice } from './chat/UsageLimitRecoveryNotice'
 import { CapacityHandoffNotice } from './chat/CapacityHandoffNotice'
 import { QueuedProviderLabel } from './chat/ProviderChangeNotice'
 import { askAIDisplayText, hasAskAIMessage } from '../utils/askAIMessage'
+import { artifactCommentsMessage } from '../utils/artifactCommentsMessage'
+import { ArtifactCommentsCard } from './ArtifactCommentsCard'
 import { isChatDeliveryTelemetryEvent, paintedTelemetryTransport, recordChatDeliveryTelemetry } from '../utils/chatDeliveryTelemetry'
 import { ShowFullContentButton, chatArtifactRef, useChatArtifactText } from './ChatArtifactExpander'
 import { WebSearchToolCallDisplay } from './events/tools/ToolCallSpecialRender/WebSearchToolCallDisplay'
@@ -566,11 +568,12 @@ const UserTranscriptMessage: React.FC<{ content: string; timestamp: string; even
   const pairSender = isTeamPair && typeof metadata?.sender_label === 'string' && metadata.sender_label.trim() ? metadata.sender_label.trim() : ''
   const effectiveRaw = isTeamPair && typeof metadata?.display_content === 'string' ? metadata.display_content : rawContent
   const content = getDisplaySafeUserMessageContent(effectiveRaw)
+  const artifactComments = artifactCommentsMessage(effectiveRaw)
   const messageEdit = useContext(MessageEditContext)
   const turnActions = useContext(UserMessageTurnActionsContext)
   const openContextMenu = useContext(MessageContextMenuContext)
   // Edit and resend (#3134): only a saved row of the person's own message (never a teammate's Chat together message, #4863).
-  const canEdit = Boolean(messageEdit && !isTeamPair && editEventId && typeof editSequence === 'number' && editSequence > 0 && content.trim())
+  const canEdit = Boolean(messageEdit && !isTeamPair && !artifactComments && editEventId && typeof editSequence === 'number' && editSequence > 0 && content.trim())
   const canRewind = Boolean(canEdit && messageEdit?.rewind)
   const canFork = Boolean(!isTeamPair && metadata?.provisional !== true && editEventId && typeof editSequence === 'number' && editSequence > 0 && turnActions?.forkFromMessage)
   const savedKey = stableUserMessageSavedKey(editEventId, metadata, itemKey)
@@ -732,7 +735,7 @@ const UserTranscriptMessage: React.FC<{ content: string; timestamp: string; even
   // Ask AI blocks collapse to their plain-words request; the builder-only
   // instructions stay one click away behind the usual expansion toggle.
   const askAI = hasAskAIMessage(content)
-  const collapsible = askAI || shouldCollapseTranscriptUserMessage(content)
+  const collapsible = !artifactComments && (askAI || shouldCollapseTranscriptUserMessage(content))
   const [expanded, setExpanded] = useState(false)
   const shown = expanded
     ? content
@@ -761,7 +764,7 @@ const UserTranscriptMessage: React.FC<{ content: string; timestamp: string; even
       <div data-testid={TID.CHAT_MESSAGE} data-role="user" data-theme-message-role="user" onContextMenu={handleContextMenu} className={`group/user-msg ml-auto mt-2 flex max-w-[90%] flex-col items-end text-right md:max-w-[75%] ${compactBottom ? 'mb-1' : 'mb-2'}`}>
         {pairSender && <div className="mb-0.5 px-1 text-[11px] font-medium text-muted-foreground">{pairSender}</div>}
         {attachments.length > 0 && <UserAttachments paths={attachments} />}
-        {editor ? <div className="w-full rounded-2xl bg-muted px-4 py-3">{editor}</div> : shown !== '' && <div data-theme-message-body="" data-testid="transcript-user-bubble" className="max-w-full whitespace-pre-wrap break-words rounded-2xl bg-muted px-4 py-3 text-left text-[length:calc(14px*var(--chat-scale,1))] leading-[calc(20px*var(--chat-scale,1))] text-foreground"><ChatFilePathText text={shown} /></div>}
+        {editor ? <div className="w-full rounded-2xl bg-muted px-4 py-3">{editor}</div> : artifactComments ? <ArtifactCommentsCard message={artifactComments} /> : shown !== '' && <div data-theme-message-body="" data-testid="transcript-user-bubble" className="max-w-full whitespace-pre-wrap break-words rounded-2xl bg-muted px-4 py-3 text-left text-[length:calc(14px*var(--chat-scale,1))] leading-[calc(20px*var(--chat-scale,1))] text-foreground"><ChatFilePathText text={shown} /></div>}
         {showReceipt && (
           <div className="mt-0.5 flex flex-wrap items-center justify-end gap-x-2 text-[10px] leading-4 text-muted-foreground">
             {!stranded.active && <DeliveryFailedResend metadata={metadata} text={content} onResend={onResend} sessionId={sessionId} />}

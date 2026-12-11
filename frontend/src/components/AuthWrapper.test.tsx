@@ -22,6 +22,7 @@ vi.mock("../pages/ReportPage", () => ({
     </div>
   ),
 }));
+vi.mock("./TeamArtifactCopy", () => ({ TeamArtifactCopy: () => null }));
 vi.mock("./workspace/DesktopConnections", () => ({ DesktopConnections: () => null }));
 vi.mock("./DesktopAppOnlyGate", () => ({ DesktopAppOnlyGate: () => null }));
 const apiGet = vi.hoisted(() => vi.fn());
@@ -112,6 +113,7 @@ describe("Shared asset sign in", () => {
     const root = createRoot(host);
     try {
       await act(async () => root.render(<AuthWrapper>Generic workflow with hints</AuthWrapper>));
+      await act(async () => { await vi.dynamicImportSettled(); });
       expect(host.textContent).toContain(`Report ${encodedWorkspace}`);
       expect(host.textContent).not.toContain("Shared asset");
       expect(host.textContent).not.toContain("Generic workflow with hints");
@@ -141,6 +143,7 @@ describe("Shared asset sign in", () => {
     const root = createRoot(host);
     try {
       await act(async () => root.render(<AuthWrapper>Home</AuthWrapper>));
+      await act(async () => { await vi.dynamicImportSettled(); });
       expect(host.textContent).toContain("Report Q2hhdHMvV29yay9wcm9qZWN0cy9kZW1v owner work-user viewer work-user");
     } finally {
       await act(async () => root.unmount());
@@ -169,6 +172,7 @@ describe("Shared asset sign in", () => {
     const root = createRoot(host);
     try {
       await act(async () => root.render(<AuthWrapper>Home</AuthWrapper>));
+      await act(async () => { await vi.dynamicImportSettled(); });
       expect(apiGet).toHaveBeenCalledWith("/api/dashboards/by-code/23456789ab", undefined);
       expect(host.textContent).toContain("Dashboard Workflow/invoices page db/reports/managed/overview/index.html");
       expect(window.location.pathname + window.location.search).toBe("/d/23456789ab");

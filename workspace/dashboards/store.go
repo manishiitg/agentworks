@@ -32,6 +32,13 @@ const ScriptsPrefix = "dashboards/"
 var identifier = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 var revisionID = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
+// Edit changes words in one of a dashboard's files; Find must be there exactly once.
+type Edit struct {
+	File    string `json:"file,omitempty"` // index.html when empty
+	Find    string `json:"find"`
+	Replace string `json:"replace"`
+}
+
 type Request struct {
 	Root             string            `json:"root"`
 	Action           string            `json:"action"`
@@ -39,6 +46,7 @@ type Request struct {
 	Title            string            `json:"title,omitempty"`
 	Artifact         *bool             `json:"artifact,omitempty"`
 	Files            map[string]string `json:"files,omitempty"`
+	Edits            []Edit            `json:"edits,omitempty"`
 	Remove           []string          `json:"remove,omitempty"`
 	ExpectedRevision string            `json:"expected_revision,omitempty"`
 	Revision         string            `json:"revision,omitempty"`
@@ -577,6 +585,23 @@ func executeLocked(ctx context.Context, docs string, req Request) (Result, error
 			return out, fail(400, "files must be UTF-8 HTML/assets or scripts under scripts/")
 		}
 		snap.Files[p] = content
+	}
+	for _, edit := range req.Edits {
+		p := edit.File
+		if p == "" {
+			p = "index.html"
+		}
+		content, ok := snap.Files[p]
+		if !ok {
+			return out, fail(400, "edits: this dashboard has no file "+p)
+		}
+		if found := strings.Count(content, edit.Find); edit.Find == "" || found != 1 {
+			return out, fail(400, fmt.Sprintf("edits: find must match %s exactly once, but it matches %d times; nothing was saved. Copy the text from action=get, with enough around it to be the only match: %.80q", p, found, edit.Find))
+		}
+		if !utf8.ValidString(edit.Replace) {
+			return out, fail(400, "files must be UTF-8 HTML/assets or scripts under scripts/")
+		}
+		snap.Files[p] = strings.Replace(content, edit.Find, edit.Replace, 1)
 	}
 	for _, p := range req.Remove {
 		if !safeFile(p) {

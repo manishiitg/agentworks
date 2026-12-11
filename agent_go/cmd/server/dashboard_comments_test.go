@@ -205,7 +205,8 @@ func TestArtifactCommentsGoToTheAgentThatMadeThePage(t *testing.T) {
 	if n, err := f.api.sendArtifactComments(ctx, owner, resolved.Target, resolved.Document, nil); err != nil || n != 1 {
 		t.Fatalf("send: %d %v", n, err)
 	}
-	if sentTo != "sess-plan" || !strings.Contains(message, added.ID) || !strings.Contains(message, "7 October") || list().Status != artifactCommentSent || listed.Agent != "Launch agent" {
+	shown, forAgent, _ := strings.Cut(message, agentOnlyMarker)
+	if sentTo != "sess-plan" || strings.Contains(shown, added.ID) || !strings.Contains(forAgent, added.ID) || !strings.Contains(message, "7 October") || list().Status != artifactCommentSent || listed.Agent != "Launch agent" {
 		t.Fatalf("sent to %q: %s %+v", sentTo, message, listed)
 	}
 }

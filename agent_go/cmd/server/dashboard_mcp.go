@@ -54,6 +54,12 @@ func dashboardToolDefinitions(add func(string, string, bool, bool, map[string]an
 				required = append(required, "title", "files")
 			} else {
 				props["remove"] = map[string]any{"type": "array", "maxItems": 100, "items": externalString("File to remove.")}
+				props["edits"] = map[string]any{"type": "array", "maxItems": 100, "description": "Small changes to a page already saved, instead of sending the whole file in files: each replaces find, which must be in the file exactly once, with replace.", "items": map[string]any{
+					"type": "object", "additionalProperties": false, "required": []any{"find", "replace"}, "properties": map[string]any{
+						"file":    externalString("File to change; index.html when left out."),
+						"find":    externalString("Exact text in the file now, with enough around it to be the only match."),
+						"replace": externalString("Text to put in its place."),
+					}}}
 			}
 		}
 		if dashboardMutation(action) && action != "create" && action != "delete" && action != "undelete" {
@@ -77,7 +83,7 @@ func dashboardToolDefinitions(add func(string, string, bool, bool, map[string]an
 			"list":     "Discover accessible dashboards, with project identities, document paths and authenticated live URLs. Only managed definitions are listed.",
 			"get":      "Read a dashboard bundle and revision, or an earlier revision from its history.",
 			"create":   "Create a managed React TSX dashboard from index.tsx (dashboard action=catalog). It is live at once: there is no draft or publish step. The server compiles and hosts it in Dashboards; no separate npm app/server. TSX is for live dashboards with data, buttons and functions; HTML (index.html) is for a quick shareable page. JSON dashboards are not supported. The reply's check lists problems to fix with update. Does not select new data sources. Uses existing workflow/Flow/project authoring consent and current project edit access.",
-			"update":   "Update supplied files/title and optionally remove files, preserving omitted files. Creates an immutable revision that everyone who opens the dashboard sees at once; the reply's check lists problems to fix.",
+			"update":   "Update supplied files/title and optionally remove files, preserving omitted files; edits changes a few words without resending a file. Creates an immutable revision that everyone who opens the dashboard sees at once; the reply's check lists problems to fix.",
 			"validate": "Validate the exact dashboard revision with the same HTML, SQL schema and referenced-file checks as the app Builder.",
 			"preview":  "Render the exact dashboard revision with the app's real browser runtime; returns state, data/script errors and screenshots. Requires project edit rights, dashboards:read and runs:execute (live scripts may use your allowed selected sources).",
 			"restore":  "Go back to an earlier revision from the dashboard's history (validated first), using the current revision as a concurrency check.",
