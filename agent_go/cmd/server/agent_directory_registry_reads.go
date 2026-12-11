@@ -248,5 +248,11 @@ func cloneProductConversationRegistry(document productConversationRegistryDocume
 			out.AgentGroups[project] = maps.Clone(members)
 		}
 	}
+	if document.SidebarOrder != nil {
+		out.SidebarOrder = make(map[string][]string, len(document.SidebarOrder))
+		for project, order := range document.SidebarOrder {
+			out.SidebarOrder[project] = slices.Clone(order)
+		}
+	}
 	return out
 }
