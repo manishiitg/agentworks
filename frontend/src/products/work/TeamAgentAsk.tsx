@@ -40,16 +40,18 @@ export class TeamAgentMailError extends Error {
   readonly refusal:MailRefusal
   constructor(refusal:MailRefusal) { super(refusal.message||'Could not reach this agent.'); this.refusal=refusal }
 }
+/** The Mac answers an unreachable server with a plain string, not the server's refusal object: keep its words. */
+const mailRefusal=(error:unknown):MailRefusal=>typeof error==='string'?{message:error}:error&&typeof error==='object'?error as MailRefusal:{}
 /** The same AgentBridge calls as an external person, never a turn in the watched native session. */
 export async function teamAgentMail(target: TeamTarget, args: Record<string,unknown>): Promise<Mail> {
   const body={name:'messages',arguments:args}
   if (!target.connection) {
     try { return (await api.post<Mail>('/api/external/v1/call',body,{skipSessionContext:true})).data }
-    catch(cause){ const refusal=axios.isAxiosError(cause)?cause.response?.data?.error:undefined; if(refusal)throw new TeamAgentMailError(refusal); throw cause }
+    catch(cause){ const refusal=axios.isAxiosError(cause)?cause.response?.data?.error:undefined; if(refusal)throw new TeamAgentMailError(mailRefusal(refusal)); throw cause }
   }
   const response=await fetch(`${getDesktopApiBaseUrl()}/api/connections/${encodeURIComponent(target.connection)}/api/external/v1/call`,{method:'POST',headers:{Authorization:`Bearer ${getAuthToken()||''}`,'Content-Type':'application/json'},body:JSON.stringify(body)})
-  const data=await response.json()
-  if(!response.ok) throw new TeamAgentMailError(data?.error||{})
+  const data=await response.json().catch(()=>null)
+  if(!response.ok||!data) throw new TeamAgentMailError(mailRefusal(data?.error))
   return data as Mail
 }
 
