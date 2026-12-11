@@ -3,6 +3,7 @@ package cursorcli
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -805,5 +806,78 @@ process.on('exit', () => process.stderr.write('SENDS=' + sends + '\n'));`
 				t.Fatalf("the refused run was not retried: %s", got)
 			}
 		})
+	}
+}
+
+func TestCursorSDKUsageCacheWriteReasoningAndCostMath(t *testing.T) {
+	// Decode the exact @cursor/sdk 1.5.7 TokenUsage JSON shape (cacheWriteTokens + optional reasoningTokens).
+	var ev cursorSDKEvent
+	raw := `{"type":"result","status":"finished","usage":{"inputTokens":100000,"outputTokens":10000,"cacheReadTokens":60000,"cacheWriteTokens":20000,"totalTokens":110000,"reasoningTokens":4000}}`
+	if err := json.Unmarshal([]byte(raw), &ev); err != nil {
+		t.Fatalf("unmarshal cursorSDKEvent: %v", err)
+	}
+	if ev.Usage == nil || ev.Usage.CacheWriteTokens != 20000 || ev.Usage.ReasoningTokens == nil || *ev.Usage.ReasoningTokens != 4000 {
+		t.Fatalf("unexpected decoded usage: %+v", ev.Usage)
+	}
+
+	session := &cursorSDKSession{agentID: "agent-usage-1", cwd: "/work", model: "claude-4-sonnet"}
+	resp := cursorSDKResponse(session, "done", ev.Usage)
+	if resp.Usage == nil {
+		t.Fatal("expected non-nil Usage")
+	}
+	if resp.Usage.InputTokens != 100000 || resp.Usage.OutputTokens != 10000 || resp.Usage.TotalTokens != 110000 {
+		t.Fatalf("tokens must not add reasoning to output/total: %+v", resp.Usage)
+	}
+	if resp.Usage.CacheTokens == nil || *resp.Usage.CacheTokens != 60000 {
+		t.Fatalf("CacheTokens = %v, want 60000", resp.Usage.CacheTokens)
+	}
+	if resp.Usage.ThoughtsTokens == nil || *resp.Usage.ThoughtsTokens != 4000 {
+		t.Fatalf("ThoughtsTokens = %v, want 4000", resp.Usage.ThoughtsTokens)
+	}
+	gi := resp.Choices[0].GenerationInfo
+	if incl, _ := gi.Additional["prompt_tokens_include_cache"].(bool); !incl {
+		t.Fatalf("prompt_tokens_include_cache = %v, want true", gi.Additional["prompt_tokens_include_cache"])
+	}
+	if read, _ := gi.Additional["cache_read_input_tokens"].(int); read != 60000 {
+		t.Fatalf("cache_read_input_tokens = %v, want 60000", gi.Additional["cache_read_input_tokens"])
+	}
+	if write, _ := gi.Additional["cache_creation_input_tokens"].(int); write != 20000 {
+		t.Fatalf("cache_creation_input_tokens = %v, want 20000", gi.Additional["cache_creation_input_tokens"])
+	}
+
+	// Pin ComputeUSDCostFromMetadata: inputTokens (100k) includes cacheRead (60k) + cacheWrite (20k),
+	// leaving 20k fresh input; reasoningTokens (4k) is a subset of outputTokens (10k) and must not be double-counted.
+	meta := &llmtypes.ModelMetadata{
+		ModelID:                         "claude-4-sonnet",
+		InputCostPer1MTokens:            3.0,
+		OutputCostPer1MTokens:           15.0,
+		CachedInputCostPer1MTokens:      0.30,
+		CachedInputCostWritePer1MTokens: 3.75,
+	}
+	in, out, cached := resp.Usage.InputTokens, resp.Usage.OutputTokens, *resp.Usage.CacheTokens
+	costGI := &llmtypes.GenerationInfo{
+		PromptTokens:        &in,
+		CompletionTokens:    &out,
+		CachedContentTokens: &cached,
+		Additional:          gi.Additional,
+	}
+	gotCost := llmtypes.ComputeUSDCostFromMetadata(meta, costGI)
+	// 20k*3/1M (0.06) + 60k*0.30/1M (0.018) + 20k*3.75/1M (0.075) + 10k*15/1M (0.15) = 0.303
+	wantCost := 0.303
+	if diff := gotCost - wantCost; diff < -1e-9 || diff > 1e-9 {
+		t.Fatalf("ComputeUSDCostFromMetadata = %.6f, want %.6f", gotCost, wantCost)
+	}
+
+	// When reasoningTokens and cacheWriteTokens are absent/zero, ThoughtsTokens and cache_creation_input_tokens are omitted.
+	var noReasoning cursorSDKEvent
+	if err := json.Unmarshal([]byte(`{"type":"summarize_result","status":"finished","usage":{"inputTokens":5000,"outputTokens":400,"cacheReadTokens":3000,"cacheWriteTokens":0,"totalTokens":5400}}`), &noReasoning); err != nil {
+		t.Fatal(err)
+	}
+	resp2 := cursorSDKResponse(session, "", noReasoning.Usage)
+	if resp2.Usage.ThoughtsTokens != nil {
+		t.Fatalf("expected nil ThoughtsTokens when reasoningTokens omitted, got %v", *resp2.Usage.ThoughtsTokens)
+	}
+	if _, hasWrite := resp2.Choices[0].GenerationInfo.Additional["cache_creation_input_tokens"]; hasWrite {
+		t.Fatalf("expected cache_creation_input_tokens omitted when 0, got %v", resp2.Choices[0].GenerationInfo.Additional["cache_creation_input_tokens"])
 	}
 }
