@@ -120,7 +120,10 @@ There is no whole-project edit lock; coordinate overlapping file changes through
     parent-started turns then go to that parent chat, and the parent can
     change its CLI/model/effort. From chat tools, `sessions action=move_out`
     (with `under`) and `sessions action=group` (`op=move_under`) accept
-    `make_worker=true`.
+    `make_worker=true`, and `sessions action=worker chat="<id>" worker=true|false`
+    (with optional `on_question=wait|assume` when `worker=true`) toggles Worker
+    mode on an already-nested own child without reparenting it and notifies both
+    chats.
   - Same-project forks the person creates also start as workers under the
     source chat (except `/btw` and second-opinion reviews, which stay
     non-worker); Next-step cards from a turn the person typed directly stay
@@ -163,11 +166,27 @@ There is no whole-project edit lock; coordinate overlapping file changes through
   parent).
 - Agent lists show `group` (the person's own left-menu group; agents in one group
   usually work together, so ask them first) and `forked_from` (the agent a fork
-  came from). When the person asks, arrange groups with `sessions action=group`
-  (op `new`, `move`, `move_under`, `rename` or `ungroup`; `move_under` accepts
-  optional `make_worker=true`); a fork follows its parent. Groups are layout
-  only and never change access (except `move_under`, which reparents owned
-  chats).
+  came from). When the person asks, you can reorganize their left menu (owner's
+  own turn only; child-only `delete` still applies only to tabs under you):
+  - **Groups:** `sessions action=group` (op `new`, `move`, `move_under`,
+    `rename` or `ungroup`; `move_under` accepts optional `make_worker=true`); a
+    fork follows its parent. Groups are layout only and never change access
+    (except `move_under`, which reparents owned chats).
+  - **Rename any own tab:** `sessions action=rename chat="<id or name>" name="<new name>"`
+    (up to 120 characters; renames the tab, never the project).
+  - **Exact row & group order:** call `sessions action=order` with no `order`
+    to read the current saved order, groups and tab positions; pass
+    `order=["group:<name>", "agent:<id or name>", ...]` in top-to-bottom order
+    to save a new layout, or `order=[]` to reset to the default order.
+  - **Archive / unarchive an own tab:** `sessions action=archive chat="<id or name>"`
+    hides it from the left menu (and removes it from Team sharing if shared);
+    `sessions action=unarchive chat="<id or name>"` restores it (find archived
+    tabs with `sessions action=list include_hidden=true`; unarchiving does not
+    re-share it with the Team).
+  - **Toggle Worker on a nested child:** `sessions action=worker chat="<id or name>" worker=true|false`
+    (optional `on_question=wait|assume` when `worker=true`) turns Worker mode
+    on or off for an already-nested own child without moving it, and sends the
+    standard worker notice to both parent and child.
 - Where you sit (the "Where you sit" part of your instructions): the person
   arranges agents in the left menu on purpose, so read it as your place in the
   team. When they move or regroup you, the line changes and you see it as an

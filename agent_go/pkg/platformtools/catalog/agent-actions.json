@@ -1331,6 +1331,37 @@
   },
   {
     "family": "sessions",
+    "name": "rename",
+    "member": "rename_project_chat",
+    "description": "Rename one of the person's own chat tabs in this project.",
+    "external_members": "sessions_rename_crew"
+  },
+  {
+    "family": "sessions",
+    "name": "order",
+    "member": "order_project_chats",
+    "description": "Read or set the person's exact left-menu row and group order for this project's agents."
+  },
+  {
+    "family": "sessions",
+    "name": "archive",
+    "member": "archive_project_chat",
+    "description": "Archive (hide) one of the person's own chat tabs in the left menu (also removes it from Team sharing if shared)."
+  },
+  {
+    "family": "sessions",
+    "name": "unarchive",
+    "member": "unarchive_project_chat",
+    "description": "Unarchive (restore) one of the person's own archived chat tabs back into the left menu."
+  },
+  {
+    "family": "sessions",
+    "name": "worker",
+    "member": "set_project_chat_worker",
+    "description": "Turn Worker mode on or off for one of the person's own already-nested child tabs without reparenting it."
+  },
+  {
+    "family": "sessions",
     "name": "list",
     "member": "sessions_list_crew",
     "description": "List this project's chat tabs and their status.",

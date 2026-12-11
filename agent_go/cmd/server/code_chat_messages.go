@@ -58,6 +58,7 @@ type codeChatProject struct {
 	Workspace string
 	Binding   productConversationBinding
 	Chats     []codeChat
+	OwnChats  []codeChat
 	Self      codeChat
 }
 
@@ -126,6 +127,9 @@ func (api *StreamingAPI) codeChatsFor(ctx context.Context, userID, sessionID, wo
 			continue
 		}
 		project.Chats = append(project.Chats, chat)
+		if tab.OwnerID == userID {
+			project.OwnChats = append(project.OwnChats, chat)
+		}
 	}
 	if !found {
 		return denied, unavailable
@@ -163,6 +167,9 @@ func (api *StreamingAPI) codeChatsFor(ctx context.Context, userID, sessionID, wo
 	// The person's groups and each fork's parent, by name (#3288).
 	groups, _ := defaultProductConversationRegistryStore().agentGroups(ctx, userID, manifest.Product, manifest.ID)
 	names := map[string]string{}
+	for _, chat := range project.OwnChats {
+		names[chat.Key] = chat.Name
+	}
 	for _, chat := range project.Chats {
 		names[chat.Key] = chat.Name
 	}
@@ -172,10 +179,47 @@ func (api *StreamingAPI) codeChatsFor(ctx context.Context, userID, sessionID, wo
 			project.Chats[i].ForkedFrom = firstNonEmptyTrimmed(names[parent], "an agent that is no longer listed")
 		}
 	}
+	for i := range project.OwnChats {
+		project.OwnChats[i].Group = groups[project.OwnChats[i].Key]
+		if parent := project.OwnChats[i].forkedFromKey; parent != "" {
+			project.OwnChats[i].ForkedFrom = firstNonEmptyTrimmed(names[parent], "an agent that is no longer listed")
+		}
+	}
 	sort.SliceStable(project.Chats, func(i, j int) bool {
 		return project.Chats[i].UpdatedAt > project.Chats[j].UpdatedAt
 	})
+	sort.SliceStable(project.OwnChats, func(i, j int) bool {
+		return project.OwnChats[i].UpdatedAt > project.OwnChats[j].UpdatedAt
+	})
 	return project, nil
+}
+
+// findOwn returns one of the project owner's own tabs by id, key or exact name (including hidden/private tabs).
+// If raw matches only another owner's or teammate's tab, it returns a clear ownership refusal.
+func (p codeChatProject) findOwn(raw string) (codeChat, error) {
+	want := strings.ToLower(strings.TrimSpace(raw))
+	if want == "" {
+		return codeChat{}, fmt.Errorf("chat is required: pass an id or name from sessions action=list")
+	}
+	var matches []codeChat
+	for _, chat := range p.OwnChats {
+		if strings.ToLower(chat.ID) == want || strings.ToLower(chat.Key) == want || strings.ToLower(chat.Name) == want {
+			matches = append(matches, chat)
+		}
+	}
+	switch len(matches) {
+	case 1:
+		return matches[0], nil
+	case 0:
+		for _, chat := range p.Chats {
+			if (strings.ToLower(chat.ID) == want || strings.ToLower(chat.Key) == want || strings.ToLower(chat.Name) == want) && (chat.OwnerID != p.OwnerID || chat.Teammate) {
+				return codeChat{}, fmt.Errorf("only %s's owner can change it", chat.Name)
+			}
+		}
+		return codeChat{}, fmt.Errorf("no chat %q in this project; call sessions action=list (with include_hidden=true for archived tabs)", raw)
+	default:
+		return codeChat{}, fmt.Errorf("%q matches more than one chat; pass its id from sessions action=list", raw)
+	}
 }
 
 // find returns the chat named by its id or exact name; "main" is no alias (#4046), only a name an agent may have.
@@ -780,6 +824,48 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 					return "", err
 				}
 				return jsonOut(map[string]interface{}{"groups": formatGroups(groups), "next": "The person's left menu shows the change on its next refresh."})
+			}},
+		{"rename_project_chat", "Rename any of the person's own chat tabs in this project (never renames the project itself; only set_work_identity does). Owner's own turn only.", map[string]interface{}{
+			"type": "object", "required": []string{"chat", "name"}, "properties": map[string]interface{}{
+				"chat": map[string]interface{}{"type": "string", "description": "The tab's id or name from sessions action=list (use include_hidden=true for archived tabs)."},
+				"name": map[string]interface{}{"type": "string", "maxLength": productAgentNameMaxRunes, "description": "The tab's new short name (up to 120 characters)."},
+			}},
+			func(ctx context.Context, args map[string]interface{}) (string, error) {
+				return api.renameProjectChatTool(trusted(ctx), userID, sessionID, workspacePath, args)
+			}},
+		{"order_project_chats", "Read or set the exact left-menu row and group order for this project's agents. Omit order to read the current saved order, groups and tab positions. Pass order as a top-to-bottom list of group:<name> and agent:<id or name> (or bare id/name from sessions action=list) to save a new order; pass an empty list [] to reset to default order. Owner's own turn only for writes.", map[string]interface{}{
+			"type": "object", "properties": map[string]interface{}{
+				"order": map[string]interface{}{
+					"type":        "array",
+					"items":       map[string]interface{}{"type": "string"},
+					"description": "Optional: omit to read current order; pass top-to-bottom entries (group:<name> or agent:<id or name>) to set order, or [] to reset.",
+				},
+			}},
+			func(ctx context.Context, args map[string]interface{}) (string, error) {
+				return api.orderProjectChatsTool(trusted(ctx), userID, sessionID, workspacePath, args)
+			}},
+		{"archive_project_chat", "Archive (hide) one of the person's own tabs in the left menu. Archived tabs stay reachable by id/name, leave the default sessions action=list (shown with include_hidden=true), and are removed from Team sharing if shared. Owner's own turn only.", map[string]interface{}{
+			"type": "object", "required": []string{"chat"}, "properties": map[string]interface{}{
+				"chat": map[string]interface{}{"type": "string", "description": "The own tab's id or name from sessions action=list."},
+			}},
+			func(ctx context.Context, args map[string]interface{}) (string, error) {
+				return api.archiveProjectChatTool(trusted(ctx), userID, sessionID, workspacePath, args, false)
+			}},
+		{"unarchive_project_chat", "Unarchive (restore) one of the person's own archived tabs back into the left menu. Unarchiving does not re-share it with the Team. Owner's own turn only.", map[string]interface{}{
+			"type": "object", "required": []string{"chat"}, "properties": map[string]interface{}{
+				"chat": map[string]interface{}{"type": "string", "description": "The archived own tab's id or name (from sessions action=list include_hidden=true)."},
+			}},
+			func(ctx context.Context, args map[string]interface{}) (string, error) {
+				return api.archiveProjectChatTool(trusted(ctx), userID, sessionID, workspacePath, args, true)
+			}},
+		{"set_project_chat_worker", "Turn Worker mode on or off for one of the person's own already-nested child tabs without reparenting it. When Worker mode changes, both the parent and the child receive the standard worker notice. Refused if the tab is not currently nested under another agent (nest it first with sessions action=move_out under=... or sessions action=group op=move_under). Owner's own turn only.", map[string]interface{}{
+			"type": "object", "required": []string{"chat", "worker"}, "properties": map[string]interface{}{
+				"chat":        map[string]interface{}{"type": "string", "description": "The nested child tab's id or name from sessions action=list."},
+				"worker":      map[string]interface{}{"type": "boolean", "description": "true turns Worker mode on under its current parent; false turns Worker mode off while keeping it nested."},
+				"on_question": map[string]interface{}{"type": "string", "enum": []string{"wait", "assume"}, "description": "Optional, when worker=true: wait stops until parent answers; assume carries on with the most likely answer and reports what it assumed."},
+			}},
+			func(ctx context.Context, args map[string]interface{}) (string, error) {
+				return api.setProjectChatWorkerTool(trusted(ctx), userID, sessionID, workspacePath, args)
 			}},
 		{"open_project_chat", "Open a new named tab (a new agent) in this project, as the + in the app does, to give it part of the work. name is required and unique in this project (an existing tab with that name is reused, not duplicated); with task it starts on it at once as your AgentBridge ask and answers you (a fresh agent: it gets only the task, not this conversation; use fork_project_chat when it needs this chat's context). Open several with tasks to work in parallel, e.g. one per area or a tester or critic of your work. engine, model_id, reasoning_effort and connection_id optionally start the new tab on that model in the same call (do not open it and then set the model); purpose and instructions set the agent up in the same call when the person asks for an agent with its own rules (they also update an existing tab with that name). This project's owner only.", map[string]interface{}{
 			"type": "object", "required": []string{"name"}, "properties": map[string]interface{}{
