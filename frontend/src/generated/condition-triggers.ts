@@ -11,8 +11,8 @@ export type ConditionEmailSource = "crew_inbox" | "personal_gmail";
 export type ConditionEventAuthMode = "bearer" | "github";
 export type ConditionGitHubPRMode = "checks" | "deployment" | "autofix" | "ready";
 export type ReplyWaitSource = "slack" | "github_issue";
-export type ReplyWaitMode = "observe" | "draft" | "safe" | "full";
 export type HeldReplyDraftStatus = "pending" | "sending" | "sent" | "dismissed" | "failed";
+export type ReplyWaitMode = "observe" | "draft" | "safe" | "full";
 
 export interface ConditionTriggersSchema {
   caller: WatcherCaller;
@@ -102,6 +102,32 @@ export interface ConditionGitHubPR {
   session_id?: string;
   worktree?: string;
 }
+export interface HeldReplyDraftListResponse {
+  drafts: HeldReplyDraft[];
+}
+export interface HeldReplyDraft {
+  arguments?: {
+    [k: string]: unknown;
+  };
+  connection_id?: string;
+  created_at: number;
+  error?: string;
+  id: string;
+  label?: string;
+  project_id: string;
+  reason?: string;
+  sent_at?: number;
+  server: string;
+  session_id?: string;
+  source: ReplyWaitSource;
+  status: HeldReplyDraftStatus;
+  target_id: string;
+  task_id?: string;
+  text: string;
+  thread_id?: string;
+  tool: string;
+  watch_id?: string;
+}
 export interface ConditionHistory {
   checks: ConditionHistoryCheck[];
   events: ConditionHistoryEvent[];
@@ -173,32 +199,6 @@ export interface ConditionTrigger {
   sha256: string;
   target: ConditionTarget;
   timezone: string;
-}
-export interface HeldReplyDraftListResponse {
-  drafts: HeldReplyDraft[];
-}
-export interface HeldReplyDraft {
-  arguments?: {
-    [k: string]: unknown;
-  };
-  connection_id?: string;
-  created_at: number;
-  error?: string;
-  id: string;
-  label?: string;
-  project_id: string;
-  reason?: string;
-  sent_at?: number;
-  server: string;
-  session_id?: string;
-  source: ReplyWaitSource;
-  status: HeldReplyDraftStatus;
-  target_id: string;
-  task_id?: string;
-  text: string;
-  thread_id?: string;
-  tool: string;
-  watch_id?: string;
 }
 export interface ReplyWaitConfig {
   auto_reply?: boolean;

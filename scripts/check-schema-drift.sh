@@ -33,37 +33,21 @@ fi
 
 echo -e "${BLUE}🔁 Checking schema drift (staged schema sources detected)…${NC}"
 
-# Generated artifacts the check verifies.
-GENERATED_FILES=(
-    "agent_go/schemas/polling-event.schema.json"
-    "agent_go/schemas/unified-events-complete.schema.json"
-    "agent_go/schemas/chat-queue.schema.json"
-    "agent_go/schemas/chat-submit.schema.json"
-    "agent_go/schemas/crew-panel.schema.json"
-    "agent_go/schemas/livefeed.schema.json"
-    "agent_go/schemas/needs-you.schema.json"
-    "agent_go/schemas/notifications.schema.json"
-    "agent_go/schemas/provider-accounts.schema.json"
-    "agent_go/schemas/sessions.schema.json"
-    "agent_go/schemas/sidebar.schema.json"
-    "agent_go/schemas/team.schema.json"
-    "agent_go/schemas/team-subdomains.schema.json"
-    "agent_go/schemas/workspace-git.schema.json"
-    "frontend/src/generated/events.ts"
-    "frontend/src/generated/events-bridge.ts"
-    "frontend/src/generated/chat-queue.ts"
-    "frontend/src/generated/chat-submit.ts"
-    "frontend/src/generated/crew-panel.ts"
-    "frontend/src/generated/livefeed.ts"
-    "frontend/src/generated/needs-you.ts"
-    "frontend/src/generated/notifications.ts"
-    "frontend/src/generated/provider-accounts.ts"
-    "frontend/src/generated/sessions.ts"
-    "frontend/src/generated/sidebar.ts"
-    "frontend/src/generated/team.ts"
-    "frontend/src/generated/team-subdomains.ts"
-    "frontend/src/generated/workspace-git.ts"
-)
+# Generated artifacts the check verifies: every schema in the generator's own list and the TypeScript made from it, so a
+# new one is never left out (#7097).
+JOBS_FILE="$REPO_ROOT/frontend/scripts/schema-jobs.json"
+GENERATED_FILES=()
+while IFS= read -r f; do
+    GENERATED_FILES+=("$f")
+done < <(node -e '
+    const path = require("path")
+    for (const job of JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")))
+        for (const f of [job.schemaPath, job.outputPath]) console.log(path.posix.normalize("frontend/" + f))
+' "$JOBS_FILE")
+if [ ${#GENERATED_FILES[@]} -eq 0 ]; then
+    echo -e "${RED}❌ Could not read the generated files from ${JOBS_FILE}.${NC}"
+    exit 1
+fi
 
 # Snapshot current generated content to a temp dir so we can compare after
 # regeneration.

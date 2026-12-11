@@ -1982,6 +1982,9 @@ func (api *StreamingAPI) registerAgentMessagingTools(registrar definitionToolReg
 				if e != nil {
 					return "", e
 				}
+				if caller.Chat != nil && id == networkAddress {
+					go api.refreshStaleAgentTasks(userID, caller.Chat.SessionID, id, "reply_sent")
+				}
 				raw, e := json.Marshal(out)
 				return string(raw), e
 			}
