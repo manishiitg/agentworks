@@ -168,10 +168,12 @@ type SidebarMessagePreview struct {
 
 // SidebarWorkContext is one compact live work item (repo, branch, issue, PR, CI) for an active agent.
 type SidebarWorkContext struct {
-	Repo      string `json:"repo,omitempty"`
-	Branch    string `json:"branch,omitempty"`
-	IssueRef  string `json:"issue_ref,omitempty"`
-	IssueURL  string `json:"issue_url,omitempty"`
+	Repo     string `json:"repo,omitempty"`
+	Branch   string `json:"branch,omitempty"`
+	IssueRef string `json:"issue_ref,omitempty"`
+	IssueURL string `json:"issue_url,omitempty"`
+	// TeamIssue: the issue is in the tracker this Team agreed on. Only then do screens show its number.
+	TeamIssue bool   `json:"team_issue,omitempty"`
 	PRNumber  int    `json:"pr_number,omitempty"`
 	PRTitle   string `json:"pr_title,omitempty"`
 	PRState   string `json:"pr_state,omitempty"`

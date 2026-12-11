@@ -131,7 +131,7 @@ export function TeammateAgentIdentity({identity,mode}:{identity:{name:string;pro
     <span className="min-w-0 truncate text-xs text-muted-foreground" title={place}>{whereLabel}{state&&<> · <span className={working?'text-emerald-600 dark:text-emerald-400':undefined}>{state}</span></>}</span>
     <ModeChip mode={mode}/><ModeIntro/>
    </span>
-   {(purpose||workContext)&&<span className="flex min-w-0 items-center gap-1.5">
+   {(purpose||workContext?.team_issue)&&<span className="flex min-w-0 items-center gap-1.5">
     {workContext&&<WorkContextChip workContext={workContext} interactive/>}
     {purpose&&<span className="min-w-0 truncate text-[11px] leading-tight text-muted-foreground" title={purpose}>{purpose}</span>}
    </span>}

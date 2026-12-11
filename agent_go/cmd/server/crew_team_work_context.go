@@ -3,9 +3,11 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"log"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -609,6 +611,48 @@ func terminalWorkContext(repo, branch string, activityAt time.Time) *crewTeamWor
 
 // --- Team projection & admission (never exposes Only-me to teammates) ---
 
+// crewTeamTracker is the web address of the issue tracker this Team agreed on: "tracker" in release-process.json in
+// its shared folder (the Ship it page's file). Empty when the Team agreed on none.
+func crewTeamTracker(team crewTeam) string {
+	if !team.On {
+		return ""
+	}
+	root, err := crewTeamFilesRoot(team.ProjectID)
+	if err != nil {
+		return ""
+	}
+	tracker := ""
+	for _, folder := range append([]string{"."}, team.Folder.Folders...) {
+		f, err := openCrewTeamFile(root, path.Join(folder, "release-process.json"))
+		if err != nil {
+			continue
+		}
+		var process struct {
+			Tracker string `json:"tracker"`
+		}
+		err = json.NewDecoder(io.LimitReader(f, 256<<10)).Decode(&process)
+		f.Close()
+		if err == nil {
+			tracker = sanitizeWorkContextURL(process.Tracker)
+			break
+		}
+	}
+	logOnChange("team_tracker:"+team.ProjectID, "[WORK_CONTEXT] event=team_tracker project=%s set=%t", team.ProjectID, tracker != "")
+	return tracker
+}
+
+// issueInTracker: the issue's address is under the tracker's, for example https://linear.app/acme or
+// https://github.com/acme/app/issues.
+func issueInTracker(issue, tracker string) bool {
+	i, err := url.Parse(issue)
+	t, terr := url.Parse(tracker)
+	if err != nil || terr != nil || t.Host == "" || !strings.EqualFold(i.Host, t.Host) {
+		return false
+	}
+	base := strings.ToLower(strings.TrimRight(t.Path, "/")) + "/"
+	return strings.HasPrefix(strings.ToLower(i.Path)+"/", base)
+}
+
 // crewTeamAgentWorkContexts resolves the viewer-admitted work context for each
 // agent in a Team read. Unlike chat previews (which require Full chat / Chat
 // together), work context is metadata-only (repo, branch, issue, PR, CI) and is
@@ -617,6 +661,7 @@ func terminalWorkContext(repo, branch string, activityAt time.Time) *crewTeamWor
 // tab snapshots.
 func crewTeamAgentWorkContexts(ctx context.Context, team crewTeam, viewer string) func(string, crewTeamAgent) *crewTeamWorkContext {
 	now := time.Now()
+	tracker := crewTeamTracker(team)
 	githubToken := ""
 	if rec, _ := projectGitHubConnection(ctx, team.OwnerID, team.ProjectID); rec != nil {
 		githubToken = githubTokenValue(rec)
@@ -659,6 +704,7 @@ func crewTeamAgentWorkContexts(ctx context.Context, team crewTeam, viewer string
 		if workContextExpired(clean, now) {
 			return nil
 		}
+		clean.TeamIssue = issueInTracker(clean.IssueURL, tracker)
 		return clean
 	}
 }

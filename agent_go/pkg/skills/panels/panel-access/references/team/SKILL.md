@@ -50,8 +50,10 @@ and ask before creating one. Do not create it as a side effect of listing.
   "mode": "you|auto|approval", "note", "kind": "request|build|checks|approval|deploy"}],
   "checks": [{"text", "enforced_by", "required": true, "when", "kind":
   "security|tests|review|mockup|link|deploy"}], "servers": [{"id", "name",
-  "deploy": "auto|approval", "deployed_by"}]}`. Add 1 to `version` on each
-  update; plain words. A deploy agent saves `releases/<server id>.json` after
+  "deploy": "auto|approval", "deployed_by"}], "tracker"}`. Add 1 to `version` on
+  each update; plain words. `tracker` is the web address of the issue tracker the
+  Team agreed on (for example `https://linear.app/acme`); set it only when they
+  did. An agent's issue number shows in the Team panel only when it is there. A deploy agent saves `releases/<server id>.json` after
   each deploy: `{"server", "release", "deployed_at" (ISO), "by", "healthy",
   "checks" (plain post-deploy checks)}`; never secret values or addresses.
 - **Asks**: an agent asking another agent (`messages ask`) or a person

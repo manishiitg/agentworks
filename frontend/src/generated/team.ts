@@ -382,6 +382,7 @@ export interface SidebarWorkContext {
   pr_title?: string;
   pr_url?: string;
   repo?: string;
+  team_issue?: boolean;
   updated_at?: string;
 }
 export interface CrewShareOption {

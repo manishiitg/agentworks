@@ -24,7 +24,7 @@ export type ReleaseProcess = { version?: number; stages?: Stage[]; checks?: Chec
 export type ReleaseStatus = { server: string; release?: string; deployed_at?: string; by?: string; healthy?: boolean; checks?: string }
 type SharedFile = { path: string; author?: string; modified_at?: string }
 
-const FORMAT = `{"version": 1, "stages": [{"name": "Request", "owner": "You", "mode": "you|auto|approval", "note": "optional, 2 to 4 words", "kind": "request|build|checks|approval|deploy"}], "checks": [{"text": "plain sentence", "enforced_by": "who or which agent", "required": true, "when": "only when it applies to some changes", "kind": "security|tests|review|mockup|link|deploy"}], "servers": [{"id": "test", "name": "Test server", "deploy": "auto|approval", "deployed_by": "deploy agent name"}]}`
+const FORMAT = `{"version": 1, "tracker": "web address of the issue tracker, only if the Team agreed on one", "stages": [{"name": "Request", "owner": "You", "mode": "you|auto|approval", "note": "optional, 2 to 4 words", "kind": "request|build|checks|approval|deploy"}], "checks": [{"text": "plain sentence", "enforced_by": "who or which agent", "required": true, "when": "only when it applies to some changes", "kind": "security|tests|review|mockup|link|deploy"}], "servers": [{"id": "test", "name": "Test server", "deploy": "auto|approval", "deployed_by": "deploy agent name"}]}`
 const STATUS_FORMAT = `{"server": "<server id>", "release": "<short version>", "deployed_at": "<ISO time>", "by": "<who deployed>", "healthy": true, "checks": "<plain post-deploy checks, e.g. Health 200 · 0 crashes>"}`
 
 function writePrompt(path: string, statusDir: string) {

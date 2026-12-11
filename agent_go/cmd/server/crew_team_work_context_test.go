@@ -193,3 +193,22 @@ func TestWorkContextTeamAdmissionAndExpiry(t *testing.T) {
 		t.Fatalf("merged PR older than 24h should expire")
 	}
 }
+
+// Only an issue in the tracker the Team agreed on shows its number on the Team's screens (owner, 11 Dec).
+func TestOnlyAnIssueInTheTeamsTrackerShows(t *testing.T) {
+	for _, c := range []struct {
+		issue, tracker string
+		want           bool
+	}{
+		{"https://linear.app/acme/issue/ENG-142", "https://linear.app/acme", true},
+		{"https://github.com/acme/app/issues/12", "https://github.com/acme/app/issues", true},
+		{"https://github.com/acme/app-two/issues/12", "https://github.com/acme/app", false},
+		{"https://linear.app/other/issue/ENG-142", "https://linear.app/acme", false},
+		{"https://linear.app/acme/issue/ENG-142", "", false},
+		{"", "https://linear.app/acme", false},
+	} {
+		if got := issueInTracker(c.issue, c.tracker); got != c.want {
+			t.Errorf("issue %q in tracker %q: got %v", c.issue, c.tracker, got)
+		}
+	}
+}
