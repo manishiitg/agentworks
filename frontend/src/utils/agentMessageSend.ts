@@ -68,3 +68,8 @@ export function parseAgentMessageSend(name: string, args: string | undefined, re
   const state = failed ? 'Couldn’t send' : receipt === 'delivered' ? 'Received' : accepted ? 'Sent' : status === 'running' ? 'Sending…' : 'Delivery unconfirmed'
   return { inboxID: str(answer?.inbox_id) || str(answer?.conversation_id) || str(input.inbox_id), messageID: str(answer?.message_id), target, targetLabel, message, accepted, failed, state, error: failed ? (formatted?.text ?? '').trim() : '' }
 }
+
+/** The recipient's name from the server's receipt, for when its current name can't be looked up; '' for a routing ID. */
+export function sentMessageFallbackName(view: Pick<AgentMessageSendView, 'targetLabel'>): string {
+  return /^(network:|agent:|inbox-|(app|agent|team-agent|chat)-[0-9a-f-]{12,})/i.test(view.targetLabel) ? '' : view.targetLabel
+}

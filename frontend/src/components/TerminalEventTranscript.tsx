@@ -109,7 +109,7 @@ import { isChatDeliveryTelemetryEvent, paintedTelemetryTransport, recordChatDeli
 import { ShowFullContentButton, chatArtifactRef, useChatArtifactText } from './ChatArtifactExpander'
 import { WebSearchToolCallDisplay } from './events/tools/ToolCallSpecialRender/WebSearchToolCallDisplay'
 import { isWebSearchToolCall } from '../utils/webSearchToolCall'
-import { isAgentMessageSendToolCall, parseAgentMessageSend } from '../utils/agentMessageSend'
+import { isAgentMessageSendToolCall, parseAgentMessageSend, sentMessageFallbackName } from '../utils/agentMessageSend'
 import { AgentMessageIdentity } from './AgentMessageIdentity'
 import { AgentInboxMessage, agentInboxMessage } from './AgentInboxMessage'
 import { NextStepsSlotHost } from './chat/NextStepsCard'
@@ -1577,7 +1577,7 @@ const MessageSentCard: React.FC<{ pair: PairedToolCall }> = ({ pair }) => {
         aria-expanded={open}
         className="flex w-full items-center gap-2 text-left text-[11px] text-muted-foreground transition-colors hover:text-foreground"
       >
-        <span className="flex min-w-0 items-center font-medium text-foreground/85"><AgentMessageIdentity inboxID={view.inboxID} messageID={view.messageID} sent /></span>
+        <span className="flex min-w-0 items-center font-medium text-foreground/85"><AgentMessageIdentity inboxID={view.inboxID} messageID={view.messageID} sent fallback={sentMessageFallbackName(view)} /></span>
         <span className={`shrink-0 ${view.failed ? 'text-red-400' : ''}`}>{state}</span>
         {open ? <ChevronDown className="ml-auto h-3.5 w-3.5 shrink-0" /> : <ChevronRight className="ml-auto h-3.5 w-3.5 shrink-0" />}
       </button>

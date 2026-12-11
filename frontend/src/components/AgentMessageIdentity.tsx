@@ -2,7 +2,7 @@ import { Avatar, type AvatarFields } from './ui/Avatar'
 import { useEffect, useState } from 'react'
 import api from '../services/api'
 
-type AgentIdentityData = AvatarFields & { label: string; address?: string }
+type AgentIdentityData = AvatarFields & { label: string; address?: string; avatar_connection?: string; connection?: string }
 
 const IDENTITY_CACHE_TTL_MS = 60_000
 const IDENTITY_CACHE_MAX_ENTRIES = 500
@@ -79,7 +79,9 @@ function fetchAgentMessageIdentity(inboxID: string, messageID: string, sent: boo
   const req = api.get<AgentIdentityData>('/api/agent-message-identity', {
     params: { inbox_id: inboxID, message_id: messageID, direction: sent ? 'sent' : 'incoming' },
     ...(sessionID ? { headers: { 'X-Session-ID': sessionID } } : {}),
-  }).then(({ data }) => {
+  }).then(({ data: answer, config }) => {
+    // A photo is read from the server that answered, like the name.
+    const data = { ...answer, connection: config?.connection || answer.avatar_connection }
     if (resolvedIdentityCache.size >= IDENTITY_CACHE_MAX_ENTRIES) {
       const oldest = resolvedIdentityCache.keys().next().value
       if (oldest !== undefined) resolvedIdentityCache.delete(oldest)
