@@ -240,6 +240,18 @@ func stagePiAgentTemplate(agentDir string, custom *PiCustomProvider) error {
 	if err != nil {
 		return err
 	}
+	var templateSettings []byte
+	if tmpl != nil {
+		templateSettings = tmpl.SettingsJSON
+	}
+	// Every session gets AgentWorks' cache-warming mode (see piCacheWarmingMode), merged over the deployment's thinking keys.
+	settings, err := mergePiCacheWarmingSettings(templateSettings)
+	if err != nil {
+		return err
+	}
+	if err := writePiPrivateFileAtomically(filepath.Join(agentDir, "settings.json"), settings); err != nil {
+		return fmt.Errorf("failed to stage Pi settings.json: %w", err)
+	}
 	if tmpl == nil && custom == nil {
 		return nil
 	}
@@ -253,11 +265,6 @@ func stagePiAgentTemplate(agentDir string, custom *PiCustomProvider) error {
 	}
 	if err := writePiPrivateFileAtomically(filepath.Join(agentDir, "models.json"), models); err != nil {
 		return fmt.Errorf("failed to stage Pi models.json: %w", err)
-	}
-	if tmpl != nil && tmpl.SettingsJSON != nil {
-		if err := writePiPrivateFileAtomically(filepath.Join(agentDir, "settings.json"), tmpl.SettingsJSON); err != nil {
-			return fmt.Errorf("failed to stage Pi settings.json: %w", err)
-		}
 	}
 	return nil
 }
