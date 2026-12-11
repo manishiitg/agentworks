@@ -101,6 +101,7 @@ func TestArtifactCommentsFollowWhoMayOpenAndChangeThePage(t *testing.T) {
 // Sent comments go to the chat that last saved the page, as one message, and stay new if that chat refuses them.
 func TestArtifactCommentsGoToTheAgentThatMadeThePage(t *testing.T) {
 	f, _ := newExternalCrewCommandFixture(t)
+	t.Setenv("AUTH_SECRET", "artifact-comments-test-secret")
 	owner := &UserClaims{UserID: "owner", Username: "owner"}
 	ctx := context.WithValue(context.Background(), UserContextKey, owner)
 	entries := map[string]ProductConversationRecord{}
@@ -108,7 +109,7 @@ func TestArtifactCommentsGoToTheAgentThatMadeThePage(t *testing.T) {
 		key := "team" + codeChatSideMarker + session
 		entries[productConversationRegistryEntryKey(crewProfileID, key)] = ProductConversationRecord{ProfileID: crewProfileID, ConversationKey: key, ResourceID: "team", SessionID: session, Title: title, WorkspacePath: externalCommandCrewRoot}
 	}
-	if err := defaultProductConversationRegistryStore().writeDocument(ctx, productConversationRegistryPath("owner"), productConversationRegistryDocument{Entries: entries}); err != nil {
+	if err := defaultProductConversationRegistryStore().writeDocument(ctx, productConversationRegistryPath("owner"), productConversationRegistryDocument{Version: productConversationRegistryVersion, Entries: entries}); err != nil {
 		t.Fatal(err)
 	}
 	dashboard := func(body map[string]any) *httptest.ResponseRecorder {
