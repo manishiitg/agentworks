@@ -357,6 +357,9 @@ func (api *StreamingAPI) dropDeletedCrewTeam(ctx context.Context, owner, connect
 	if project == "" || readCrewTeamState(local).MemberOf != project {
 		return
 	}
+	if crewTeamRefusedRecently(project) {
+		return
+	}
 	c, err := desktopConnectionFor(owner, connection)
 	if err != nil {
 		return
@@ -366,8 +369,10 @@ func (api *StreamingAPI) dropDeletedCrewTeam(ctx context.Context, owner, connect
 	var refused *crewRemoteHTTPError
 	err = crewTeamRemoteJSON(check, owner, c, http.MethodGet, "/api/crew-teams/"+url.PathEscape(project), nil, nil)
 	if !errors.As(err, &refused) || refused.Status != http.StatusNotFound || refused.Code != crewTeamProjectDeleted {
+		noteCrewTeamRead(project, err)
 		return
 	}
+	clearCrewTeamRefusal(project)
 	if err = writeCrewTeamState(local, func(s *crewTeamLocalState) { *s = crewTeamLocalState{} }); err != nil {
 		log.Printf("[CREW_TEAM_LOCAL] project=%s event=deleted_team_kept online_project=%s reason=%q", local, project, err)
 		return
