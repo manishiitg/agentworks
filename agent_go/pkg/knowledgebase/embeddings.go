@@ -35,14 +35,29 @@ const (
 	embedQueryTimeout       = 4 * time.Second
 )
 
-// AutoEmbedderFromEnv returns an OpenAI or Gemini embedder when an API key is
-// present in the process environment, or nil to stay in pure FTS5 mode.
-// Set AGENTWORKS_BRAIN_EMBEDDING_DISABLED=true to explicitly disable embeddings.
+// AutoEmbedderFromEnv returns an Embedder configured from environment variables,
+// or nil to stay in pure FTS5 mode.
+// Priority:
+//  1. AGENTWORKS_BRAIN_EMBEDDING_DISABLED=true -> nil
+//  2. AGENTWORKS_BRAIN_EMBEDDING_BASE_URL (e.g. Ollama http://127.0.0.1:11434/v1,
+//     llama-server, vLLM, or HuggingFace TEI) with optional
+//     AGENTWORKS_BRAIN_EMBEDDING_API_KEY and AGENTWORKS_BRAIN_EMBEDDING_MODEL
+//     (defaults to "nomic-embed-text")
+//  3. OPENAI_API_KEY (with optional OPENAI_BASE_URL)
+//  4. GEMINI_API_KEY / GOOGLE_API_KEY
 func AutoEmbedderFromEnv() Embedder {
 	if strings.EqualFold(strings.TrimSpace(os.Getenv("AGENTWORKS_BRAIN_EMBEDDING_DISABLED")), "true") {
 		return nil
 	}
 	overrideModel := strings.TrimSpace(os.Getenv("AGENTWORKS_BRAIN_EMBEDDING_MODEL"))
+	if customBase := strings.TrimSpace(os.Getenv("AGENTWORKS_BRAIN_EMBEDDING_BASE_URL")); customBase != "" {
+		apiKey := strings.TrimSpace(os.Getenv("AGENTWORKS_BRAIN_EMBEDDING_API_KEY"))
+		model := overrideModel
+		if model == "" {
+			model = "nomic-embed-text"
+		}
+		return newOpenAICompatEmbedder("custom", apiKey, customBase, model)
+	}
 	if key := strings.TrimSpace(os.Getenv("OPENAI_API_KEY")); key != "" {
 		baseURL := strings.TrimSpace(os.Getenv("OPENAI_BASE_URL"))
 		return NewOpenAIEmbedder(key, baseURL, overrideModel)
@@ -57,15 +72,20 @@ func AutoEmbedderFromEnv() Embedder {
 }
 
 type openAIEmbedder struct {
-	apiKey  string
-	baseURL string
-	model   string
-	dims    int
-	client  *http.Client
+	provider string
+	apiKey   string
+	baseURL  string
+	model    string
+	dims     int
+	client   *http.Client
 }
 
 // NewOpenAIEmbedder creates an Embedder backed by an OpenAI-compatible /embeddings endpoint.
 func NewOpenAIEmbedder(apiKey, baseURL, model string) Embedder {
+	return newOpenAICompatEmbedder("openai", apiKey, baseURL, model)
+}
+
+func newOpenAICompatEmbedder(provider, apiKey, baseURL, model string) Embedder {
 	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	if baseURL == "" {
 		baseURL = "https://api.openai.com/v1"
@@ -74,16 +94,20 @@ func NewOpenAIEmbedder(apiKey, baseURL, model string) Embedder {
 	if model == "" {
 		model = "text-embedding-3-small"
 	}
+	if provider == "" {
+		provider = "openai"
+	}
 	return &openAIEmbedder{
-		apiKey:  apiKey,
-		baseURL: baseURL,
-		model:   model,
-		dims:    defaultEmbeddingDims,
-		client:  &http.Client{Timeout: 10 * time.Second},
+		provider: provider,
+		apiKey:   strings.TrimSpace(apiKey),
+		baseURL:  baseURL,
+		model:    model,
+		dims:     defaultEmbeddingDims,
+		client:   &http.Client{Timeout: 10 * time.Second},
 	}
 }
 
-func (e *openAIEmbedder) Model() string { return "openai:" + e.model }
+func (e *openAIEmbedder) Model() string { return e.provider + ":" + e.model }
 
 func (e *openAIEmbedder) Embed(ctx context.Context, texts []string) ([][]float32, error) {
 	if len(texts) == 0 {
@@ -105,7 +129,9 @@ func (e *openAIEmbedder) Embed(ctx context.Context, texts []string) ([][]float32
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+e.apiKey)
+	if e.apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+e.apiKey)
+	}
 	resp, err := e.client.Do(req)
 	if err != nil {
 		return nil, err
