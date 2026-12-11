@@ -2,7 +2,7 @@ import { useCapabilitiesStore } from '../../stores/useCapabilitiesStore'
 import { useWorkspaceConnectionStore } from '../../stores/useWorkspaceConnectionStore'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, FileText, Film, LayoutDashboard, Link2, MoreHorizontal, Search, Trash2, Users, type LucideIcon } from 'lucide-react'
-import { HtmlRenderer } from '../../components/ui/HtmlRenderer'
+import { TeamArtifactCopy } from '../../components/TeamArtifactCopy'
 import { Button } from '../../components/ui/Button'
 import { selectReportDocument } from '../../components/workflow/reportDocuments'
 import { teamCard } from './TeamTab'
@@ -30,7 +30,7 @@ export function CrewDashboardsTab({ projectId }: { projectId: string }) {
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
   const [undo, setUndo] = useState<{ id: string; title: string }>()
-  const [viewing, setViewing] = useState<{ title: string; html: string }>()
+  const [viewing, setViewing] = useState<{ title: string; html: string; code?: string }>()
   const undoTimer = useRef<number | undefined>(undefined)
   const reload = useRef<() => void>(() => undefined)
   useEffect(() => {
@@ -87,8 +87,8 @@ export function CrewDashboardsTab({ projectId }: { projectId: string }) {
     if (!item.from_team) { selectReportDocument(item.workspace || tab!.workspace, item.path, true); return }
     if (!where) return
     try {
-      const { html } = await teamArtifactPage(where, item.id)
-      setViewing({ title: item.title, html })
+      const { html, code } = await teamArtifactPage(where, item.id)
+      setViewing({ title: item.title, html, code })
     } catch (e) { fail(e) }
   }
   async function bringBack() {
@@ -108,11 +108,11 @@ export function CrewDashboardsTab({ projectId }: { projectId: string }) {
   const chosen = filters.find(filter => filter.key === kind)
   let group = ''
   if (viewing) return <section aria-label={viewing.title} className={`${teamCard} flex h-full min-h-[70vh] flex-col`}>
-    <div className="flex items-center gap-2">
+    <TeamArtifactCopy code={viewing.code} html={viewing.html} header={buttons => <div className="flex items-center gap-2">
       <button type="button" aria-label="Back to Artifacts" onClick={() => setViewing(undefined)} className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"><ArrowLeft className="h-4 w-4" /></button>
       <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{viewing.title}</h2>
-    </div>
-    <div className="flex min-h-0 flex-1"><HtmlRenderer content={viewing.html} /></div>
+      {buttons}
+    </div>} />
   </section>
   return <div className="space-y-3">
     <section aria-label="Artifacts" className={teamCard}>

@@ -727,9 +727,9 @@ export function teamDashboardAction(target: TeamTarget, id: string, action: 'lin
 export function teamShareArtifact(target: TeamTarget, id: string, on: boolean): Promise<{ team_shared: boolean; note?: string }> {
   return teamRequest<{ team_shared: boolean; note?: string }>(teamBaseTarget(target), '/dashboards/action', 'POST', { dashboard_id: id, action: 'team_share', mode: on ? 'on' : 'off' })
 }
-/** A Team copy's page, to show in the Artifacts pane. */
-export function teamArtifactPage(target: TeamTarget, id: string): Promise<{ html: string }> {
-  return teamRequest<{ html: string }>(teamBaseTarget(target), '/dashboards/action', 'POST', { dashboard_id: id, action: 'team_open' })
+/** A Team copy's page, to show in the Artifacts pane, and its link's code, which its comments go by. */
+export function teamArtifactPage(target: TeamTarget, id: string): Promise<{ html: string; code?: string }> {
+  return teamRequest<{ html: string; code?: string }>(teamBaseTarget(target), '/dashboards/action', 'POST', { dashboard_id: id, action: 'team_open' })
 }
 export function teamFolders(target: TeamTarget, query: string): Promise<TeamFolderListing> {
   return teamRequest<TeamFolderListing>(teamBaseTarget(target), `/folders?${query}`)
