@@ -11,31 +11,42 @@ import (
 // "doing" lines and no decisions.
 func crewTeamRequestPosts(ctx context.Context, t crewTeam, viewer string) (map[string]crewTeamActivityPost, []crewTeamActivityPost, []crewTeamActivityPost) {
 	doing, decisions, work := map[string]crewTeamActivityPost{}, []crewTeamActivityPost{}, []crewTeamActivityPost{}
-	store, err := readAgentMessageSnapshot(ctx)
+	store, err := readAgentMessageSnapshotScoped(ctx)
 	if err != nil || !t.On || !t.member(viewer) {
 		return doing, decisions, work
 	}
 	visible := crewWorkVisible(t, viewer)
 	labels := crewTeamPersonLabels(t)
 	now := time.Now().UTC()
-	for _, c := range store.Conversations {
+	visit := func(c agentConversation) {
 		if len(c.Messages) == 0 || !c.Messages[0].TeamRequest {
-			continue
+			return
 		}
 		request, dest := c.Messages[0], c.Endpoints[1]
 		if dest.Kind != agentTeamPersonKind || dest.ID != t.ProjectID {
-			continue
+			return
 		}
 		asker, ok := agentTeamAskerRow(t, c.Endpoints[0])
 		if !ok || !visible(!asker.InTeam, asker.ID, asker.OwnerID) {
-			continue
+			return
 		}
 		state, _ := agentTaskState(c, request, now)
 		latest, replied := agentTaskLatestReply(c, request)
 		if state == "open" || !replied {
-			continue // still waiting: it is the person's pinned Needs-you card, not a feed line
+			return // still waiting: it is the person's pinned Needs-you card, not a feed line
 		}
 		work = append(work, crewTeamActivityPost{ID: "request:" + request.ID, Kind: "task", ChatKey: crewWorkPersonPrefix + dest.UserID, OwnerID: dest.UserID, Person: labels[dest.UserID], Line: request.Title + ": " + firstLineClip(latest.Text, 120), Event: "answered", At: latest.SentAt})
+	}
+	if scope := crewTeamRequestScopeFrom(ctx, ""); scope != nil {
+		if indices, ok := scope.teamRequestConversationIndices(ctx, t.ProjectID); ok {
+			for _, ci := range indices {
+				visit(store.Conversations[ci])
+			}
+			return doing, decisions, work
+		}
+	}
+	for _, c := range store.Conversations {
+		visit(c)
 	}
 	return doing, decisions, work
 }

@@ -95,6 +95,10 @@ func crewTeamActivityBridgeRows(ctx context.Context, t crewTeam, caller string, 
 	if stamp == nil || stamp.Project != t.ProjectID || !crewTeamReachOpen(t, caller) || m.From < 0 || m.From > 1 || m.Kind != "" || m.SenderNonOwnerTurn || m.SenderWebsiteSession != "" {
 		return rows, false
 	}
+	var termLookup *crewTeamTerminalLookup
+	if scope := crewTeamRequestScopeFrom(ctx, caller); scope != nil {
+		termLookup = scope.termLookup
+	}
 	for i, e := range c.Endpoints {
 		row, ok := crewTeamActivityEndpoint(t, e)
 		if !ok || row.ID != stamp.Agents[i] || crewTeamActivityBinding(row) != stamp.Bindings[i] || !crewTeamSourceRowAdmits(t, caller, row) {
@@ -103,7 +107,7 @@ func crewTeamActivityBridgeRows(ctx context.Context, t crewTeam, caller string, 
 		if row.Kind == "terminal" {
 			valid, known := transport[row.ID]
 			if !known {
-				_, err := currentCrewTeamTerminal(ctx, t, row)
+				_, err := currentCrewTeamTerminalWithLookup(ctx, t, row, func() (string, bool) { return crewMacPairForTeam(row.OwnerID, t) }, termLookup)
 				valid = err == nil
 				transport[row.ID] = valid
 			}
@@ -118,17 +122,64 @@ func crewTeamActivityBridgeRows(ctx context.Context, t crewTeam, caller string, 
 
 func crewTeamBridgeActivity(ctx context.Context, t crewTeam, caller string, store agentMessageStore) []crewTeamFeedItem {
 	out := []crewTeamFeedItem{}
+	// Team-level reach gate (reads only t and caller): check once per Team.
+	if !crewTeamReachOpen(t, caller) {
+		return out
+	}
 	labels := crewTeamPersonLabels(t)
 	transport := map[string]bool{}
-	for _, c := range store.Conversations {
+	var termLookup *crewTeamTerminalLookup
+	scope := crewTeamRequestScopeFrom(ctx, caller)
+	if scope != nil {
+		termLookup = scope.termLookup
+	}
+	visitConversation := func(c agentConversation) {
+		// Conversation-level endpoint resolution and admission (reads only t,
+		// caller, and c.Endpoints; nothing from any message or stamp).
+		var rows [2]crewTeamRegisteredAgent
+		var bindings [2]string
+		for i, e := range c.Endpoints {
+			row, ok := crewTeamActivityEndpoint(t, e)
+			if !ok || !crewTeamSourceRowAdmits(t, caller, row) {
+				return
+			}
+			rows[i] = row
+			bindings[i] = crewTeamActivityBinding(row)
+		}
+		if rows[0].ID == rows[1].ID {
+			return
+		}
+		transportChecked := false
 		for _, m := range c.Messages {
-			// FYI notices stay in the agents' inboxes, not in activity (owner, 16 Nov).
+			// Per-message and per-stamp checks stay per message (FYI notices,
+			// stamp.Project, sender flags, and stamped agent IDs/bindings at send time).
 			if m.MessageType == "notification" {
 				continue
 			}
-			rows, ok := crewTeamActivityBridgeRows(ctx, t, caller, c, m, transport)
-			if !ok {
+			stamp := m.TeamActivity
+			if stamp == nil || stamp.Project != t.ProjectID || m.From < 0 || m.From > 1 || m.Kind != "" || m.SenderNonOwnerTurn || m.SenderWebsiteSession != "" {
 				continue
+			}
+			if rows[0].ID != stamp.Agents[0] || bindings[0] != stamp.Bindings[0] || rows[1].ID != stamp.Agents[1] || bindings[1] != stamp.Bindings[1] {
+				continue
+			}
+			if !transportChecked {
+				for i := range rows {
+					row := rows[i]
+					if row.Kind != "terminal" {
+						continue
+					}
+					valid, known := transport[row.ID]
+					if !known {
+						_, err := currentCrewTeamTerminalWithLookup(ctx, t, row, func() (string, bool) { return crewMacPairForTeam(row.OwnerID, t) }, termLookup)
+						valid = err == nil
+						transport[row.ID] = valid
+					}
+					if !valid {
+						return
+					}
+				}
+				transportChecked = true
 			}
 			from, to := rows[m.From], rows[1-m.From]
 			line := []rune(strings.Join(strings.Fields(m.Text), " "))
@@ -137,6 +188,17 @@ func crewTeamBridgeActivity(ctx context.Context, t crewTeam, caller string, stor
 			}
 			out = append(out, crewTeamFeedItem{ActorID: from.OwnerID, ID: "message:" + m.ID, Kind: "message", At: m.SentAt, Person: labels[from.OwnerID], Title: firstNonEmptyTrimmed(from.Name, from.Tab) + " → " + firstNonEmptyTrimmed(to.Name, to.Tab), Line: string(line), Bridge: &crewTeamBridgeEvent{ThreadID: c.ID, CanOpen: caller == from.OwnerID || caller == to.OwnerID}})
 		}
+	}
+	if scope != nil && scope.matchesStore(store) {
+		if indices, ok := scope.bridgeConversationIndices(ctx, t.ProjectID); ok {
+			for _, ci := range indices {
+				visitConversation(store.Conversations[ci])
+			}
+			return out
+		}
+	}
+	for _, c := range store.Conversations {
+		visitConversation(c)
 	}
 	return out
 }

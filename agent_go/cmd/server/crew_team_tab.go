@@ -283,6 +283,11 @@ func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabR
 		}
 		return out
 	}
+	if crewTeamRequestScopeFrom(ctx, viewer) == nil {
+		scope := newCrewTeamRequestScope(viewer)
+		ctx = withCrewTeamRequestScope(ctx, scope)
+		scope.preloadTerminals(ctx, []crewTeam{t})
+	}
 	byPerson := teamAgentsByPersonWithDefault(ctx, t, viewer, defaultKey)
 	lap("agents")
 	// One reach answer per request for the header and the panel (#2965 speed).
@@ -294,7 +299,7 @@ func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabR
 	var liveDetail crewTeamLiveDetail
 	out.Live, liveDetail = crewTeamLiveDetailedFrom(ctx, t, byPerson, viewer, reachRows)
 	lap("live")
-	out.Reachable = crewTeamPanelReachFrom(ctx, t, viewer, byPerson, reachRows)
+	out.Reachable = crewTeamPanelReachFromWithDetail(ctx, t, viewer, byPerson, reachRows, liveDetail)
 	lap("reach")
 	listed := map[string]bool{}
 	for _, p := range byPerson {
@@ -446,7 +451,7 @@ func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabR
 	lap("rows")
 	ownPreview := liveDetail.preview
 	if ownPreview == nil {
-		ownPreview = crewTeamAgentMessagePreviews(ctx, t, crewTeamActivityPostsFor(t, viewer))
+		ownPreview = crewTeamAgentMessagePreviews(ctx, t, crewTeamActivityPostsForCtx(ctx, t, viewer))
 	}
 	ownWorkContext := liveDetail.workContext
 	if ownWorkContext == nil {

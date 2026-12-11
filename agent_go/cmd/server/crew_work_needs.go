@@ -39,7 +39,11 @@ type crewWorkNeed = apicontract.TeamNeed
 
 // crewWorkNeedsView is the Team panel's pinned cards: the requests still waiting on the viewer, newest first.
 func crewWorkNeedsView(team crewTeam, viewer string) []*crewWorkNeed {
-	return crewWorkNeedsFromRequests(agentTeamRequests(context.Background(), team, viewer), viewer)
+	return crewWorkNeedsViewCtx(context.Background(), team, viewer)
+}
+
+func crewWorkNeedsViewCtx(ctx context.Context, team crewTeam, viewer string) []*crewWorkNeed {
+	return crewWorkNeedsFromRequests(agentTeamRequests(ctx, team, viewer), viewer)
 }
 
 // crewWorkNeedsFromRequests keeps only the requests to the viewer: a card is for the person asked, not

@@ -326,30 +326,42 @@ type agentTeamRequest struct {
 // agentTeamRequests lists the Team's open requests to its people whose asker is still one of its agents.
 func agentTeamRequests(ctx context.Context, t crewTeam, viewer string) []agentTeamRequest {
 	// Read-only: the shared committed snapshot, with no mailbox lock and no copy (#2965 speed).
-	s, err := readAgentMessageSnapshot(ctx)
+	s, err := readAgentMessageSnapshotScoped(ctx)
 	out := []agentTeamRequest{}
 	if err != nil || !t.member(viewer) {
 		return out
 	}
 	labels := crewTeamPersonLabels(t)
 	now := time.Now().UTC()
-	for _, c := range s.Conversations {
+	visit := func(c agentConversation) {
 		dest := c.Endpoints[1]
 		if !agentTeamEndpoint(dest) || dest.ID != t.ProjectID || len(c.Messages) == 0 {
-			continue
+			return
 		}
 		asker, ok := agentTeamAskerRow(t, c.Endpoints[0])
 		if !ok {
-			continue
+			return
 		}
 		m := c.Messages[0]
 		state, _ := agentTaskState(c, m, now)
 		if state != "open" {
-			continue
+			return
 		}
 		r := agentTeamRequest{InboxID: c.ID, MessageID: m.ID, Title: m.Title, Ref: m.Ref, Files: m.Files, Text: m.Text, Buttons: m.Buttons, For: labels[dest.UserID], ForMe: dest.UserID == viewer, Agent: firstNonEmptyTrimmed(asker.Name, asker.Tab), Person: labels[asker.OwnerID], State: state, At: m.SentAt, agentID: asker.ID, forID: dest.UserID, personID: asker.OwnerID}
 		r.links, r.files = agentTaskLinksAndFiles(c, m)
 		out = append(out, r)
+	}
+	if scope := crewTeamRequestScopeFrom(ctx, ""); scope != nil {
+		if indices, ok := scope.teamRequestConversationIndices(ctx, t.ProjectID); ok {
+			for _, ci := range indices {
+				visit(s.Conversations[ci])
+			}
+			slices.SortFunc(out, func(a, b agentTeamRequest) int { return b.At.Compare(a.At) })
+			return out
+		}
+	}
+	for _, c := range s.Conversations {
+		visit(c)
 	}
 	slices.SortFunc(out, func(a, b agentTeamRequest) int { return b.At.Compare(a.At) })
 	return out
