@@ -1,9 +1,11 @@
 package server
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // #7141: Streaming prefix header reader + header-first field order in team.json.
@@ -247,6 +250,8 @@ func TestCrewTeamHeaderStreamParityAndEarlyStop(t *testing.T) {
 		{"corrupt_syntax", `{corrupt`},
 		{"empty_file", ``},
 		{"non_object", `[]`},
+		{"null_literal", `null`},
+		{"trailing_garbage", `{"registry_version":1,"project_id":"team-bad","name":"T","owner_id":"o","on":true,"people":[],"projects":[],"folder":{}} trailing`},
 		{"truncated_mid_header", `{"registry_version":1,"project_id":"team-bad","name":"T","owner_id":"o"`},
 		{"wrong_type_on", `{"registry_version":1,"project_id":"team-bad","name":"T","owner_id":"o","on":"yes","people":[],"projects":[],"folder":{}}`},
 		{"wrong_type_people", `{"registry_version":1,"project_id":"team-bad","name":"T","owner_id":"o","on":true,"people":"bad","projects":[],"folder":{}}`},
@@ -254,12 +259,45 @@ func TestCrewTeamHeaderStreamParityAndEarlyStop(t *testing.T) {
 		{"mismatched_project_id", `{"registry_version":1,"project_id":"other-id","name":"T","owner_id":"o","on":true,"people":[],"projects":[],"folder":{}}`},
 		{"empty_owner_id", `{"registry_version":1,"project_id":"team-bad","name":"T","owner_id":"","on":true,"people":[],"projects":[],"folder":{}}`},
 		{"old_order_corrupt_agents_before_header", `{"registry_version":1,"project_id":"team-bad","name":"T","owner_id":"o","on":true,"agents":{bad},"people":[],"projects":[],"folder":{}}`},
+		{"truncated_mid_old_order_agents", `{"registry_version":1,"project_id":"team-bad","name":"T","owner_id":"o","on":true,"agents":{"a":{"id":"1"`},
+		{"truncated_mid_old_order_array", `{"registry_version":1,"project_id":"team-bad","name":"T","owner_id":"o","on":true,"unknown":[1,{"x":2`},
+		{"mismatched_delim_in_skipped_body", `{"registry_version":1,"project_id":"team-bad","name":"T","owner_id":"o","on":true,"agents":{]},"people":[],"projects":[],"folder":{}}`},
+		{"truncated_after_body_before_close", `{"registry_version":1,"project_id":"team-bad","name":"T","owner_id":"o","on":true,"agents":{"a":{"id":"1"}},"people":[],"projects":[],"folder":{}`},
 	}
 	for _, tc := range malformedCases {
 		writeRaw("team-bad", []byte(tc.raw))
 		if _, _, _, _, err := readCrewTeamHeaderStats("team-bad"); err == nil {
 			t.Fatalf("malformed case %s unexpectedly succeeded", tc.name)
 		}
+	}
+
+	// 5b. Explicit old-order vs new-order identical-header check on the exact same Team.
+	oldSameTeam := fmt.Sprintf(`{
+  "registry_version": 1,
+  "project_id": "team-new-order",
+  "name": "New Order Team",
+  "owner_id": "owner-1",
+  "on": true,
+  "agents": %s,
+  "pairs": %s,
+  "people": %s,
+  "projects": %s,
+  "folder": %s,
+  "revision": 7
+}`, agentsJSON, pairsJSON, peopleJSON, projectsJSON, folderJSON)
+	newHdr, _, newEarly, _, err := readCrewTeamHeaderStats("team-new-order")
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldHdr, oldEarly, err := decodeCrewTeamHeaderStream(strings.NewReader(oldSameTeam), "team-new-order")
+	if err != nil {
+		t.Fatalf("old-order decodeCrewTeamHeaderStream failed: %v", err)
+	}
+	if !newEarly || oldEarly {
+		t.Fatalf("expected newEarly=true oldEarly=false, got newEarly=%t oldEarly=%t", newEarly, oldEarly)
+	}
+	if !reflect.DeepEqual(oldHdr, newHdr) {
+		t.Fatalf("old-order vs new-order header mismatch:\nold: %+v\nnew: %+v", oldHdr, newHdr)
 	}
 
 	// 6. Allocation & bytes check: compare streaming prefix header read against both
@@ -312,6 +350,159 @@ func TestCrewTeamHeaderStreamParityAndEarlyStop(t *testing.T) {
 	}
 	if streamAllocs >= uncachedFullAllocs/3 {
 		t.Fatalf("expected streaming header allocs (%.0f) < 1/3 of uncached full decode (%.0f)", streamAllocs, uncachedFullAllocs)
+	}
+
+	// 7. Old-order token-skipper vs prior json.RawMessage discard vs new-order early-stop
+	//    on both the ~40 KB active-Team fixture and a ~2.2 KB typical-Team fixture (#7141).
+	decodeWithRawMessage := func(r io.Reader, project string) (crewTeam, error) {
+		dec := json.NewDecoder(r)
+		if _, err := dec.Token(); err != nil {
+			return crewTeam{}, err
+		}
+		var h crewTeamHeader
+		for dec.More() {
+			kTok, err := dec.Token()
+			if err != nil {
+				return crewTeam{}, err
+			}
+			switch kTok.(string) {
+			case "registry_version":
+				err = dec.Decode(&h.RegistryVersion)
+			case "project_id":
+				err = dec.Decode(&h.ProjectID)
+			case "name":
+				err = dec.Decode(&h.Name)
+			case "owner_id":
+				err = dec.Decode(&h.OwnerID)
+			case "on":
+				err = dec.Decode(&h.On)
+			case "folder":
+				err = dec.Decode(&h.Folder)
+			case "people":
+				err = dec.Decode(&h.People)
+			case "projects":
+				err = dec.Decode(&h.Projects)
+			default:
+				var discard json.RawMessage
+				err = dec.Decode(&discard)
+			}
+			if err != nil {
+				return crewTeam{}, err
+			}
+		}
+		_, err := dec.Token()
+		return crewTeam{RegistryVersion: h.RegistryVersion, ProjectID: h.ProjectID, Name: h.Name, OwnerID: h.OwnerID, On: h.On, Folder: h.Folder, People: h.People, Projects: h.Projects}, err
+	}
+	benchMode := func(iters int, fn func()) (uint64, float64, int64) {
+		fn() // warm
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		start := time.Now()
+		for i := 0; i < iters; i++ {
+			fn()
+		}
+		nsPerOp := time.Since(start).Nanoseconds() / int64(iters)
+		runtime.ReadMemStats(&after)
+		bytesPerOp := (after.TotalAlloc - before.TotalAlloc) / uint64(iters)
+		allocsPerOp := testing.AllocsPerRun(iters, fn)
+		return bytesPerOp, allocsPerOp, nsPerOp
+	}
+
+	oldPath := filepath.Join(filepath.Dir(newPath), "..", "team-old-with-proj", "team.json")
+	oldBytesSkip, oldAllocsSkip, oldNsSkip := benchMode(50, func() {
+		if _, _, _, _, err := readCrewTeamHeaderStats("team-old-with-proj"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	oldBytesRaw, oldAllocsRaw, oldNsRaw := benchMode(50, func() {
+		f, err := os.Open(oldPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, decErr := decodeWithRawMessage(bufio.NewReaderSize(f, 4096), "team-old-with-proj")
+		_ = f.Close()
+		if decErr != nil {
+			t.Fatal(decErr)
+		}
+	})
+	newBytesStream, newAllocsStream, newNsStream := benchMode(50, func() {
+		if _, _, _, _, err := readCrewTeamHeaderStats("team-new-order"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	oldBytesUnmarshal, oldAllocsUnmarshal, oldNsUnmarshal := benchMode(50, func() {
+		raw, err := os.ReadFile(oldPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var h crewTeamHeader
+		if err := json.Unmarshal(raw, &h); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Logf("[#7141 LARGE %d B] new_order_stream: %d B/op %.0f allocs/op %d ns/op | old_order_hybrid: %d B/op %.0f allocs/op %d ns/op | old_order_raw_message: %d B/op %.0f allocs/op %d ns/op | old_order_readfile_unmarshal: %d B/op %.0f allocs/op %d ns/op",
+		fileSize, newBytesStream, newAllocsStream, newNsStream, oldBytesSkip, oldAllocsSkip, oldNsSkip, oldBytesRaw, oldAllocsRaw, oldNsRaw, oldBytesUnmarshal, oldAllocsUnmarshal, oldNsUnmarshal)
+	// Under -race, sync.Pool intentionally drops pooled scratch slices frequently,
+	// so assert against json.RawMessage (which allocated ~203 KB/op vs ~25-38 KB/op
+	// even under -race, and ~1-3 KB/op in non-race production) and fewer allocs.
+	if oldBytesSkip >= oldBytesRaw/4 {
+		t.Fatalf("expected old-order hybrid bytes/op (%d) < 1/4 of prior json.RawMessage (%d)", oldBytesSkip, oldBytesRaw)
+	}
+	if oldAllocsSkip >= oldAllocsRaw/2 {
+		t.Fatalf("expected old-order hybrid allocs/op (%.0f) < 1/2 of prior json.RawMessage (%.0f)", oldAllocsSkip, oldAllocsRaw)
+	}
+
+	// Typical ~2.2 KB Team fixture (matches 97 files / 217 KB mean).
+	smallAgents := map[string]crewTeamRegisteredAgent{}
+	for i := 0; i < 4; i++ {
+		id := fmt.Sprintf("%s00000000-0000-4000-8000-%012d", crewTeamAgentIDPrefix, i+1)
+		smallAgents[id] = crewTeamRegisteredAgent{
+			ID: id, OwnerID: "owner-1", Tab: fmt.Sprintf("tab-%d", i), ChatKey: fmt.Sprintf("chat-%d", i), Name: fmt.Sprintf("Agent %d", i), Place: "mac", InTeam: true,
+		}
+	}
+	smallAgentsJSON, _ := json.MarshalIndent(smallAgents, "  ", "  ")
+	smallNewDir, _ := crewTeamDir("team-small-new")
+	_ = os.MkdirAll(smallNewDir, 0o700)
+	_ = writeCrewTeamFileAtomic(smallNewDir, crewTeam{
+		RegistryVersion: 1, ProjectID: "team-small-new", Name: "Small", OwnerID: "owner-1", On: true, People: people, Projects: projects, Folder: folder, Agents: smallAgents,
+	})
+	smallOldRaw := []byte(fmt.Sprintf(`{"registry_version":1,"project_id":"team-small-old","name":"Small","owner_id":"owner-1","on":true,"agents":%s,"people":%s,"projects":%s,"folder":%s}`, smallAgentsJSON, peopleJSON, projectsJSON, folderJSON))
+	smallOldPath := writeRaw("team-small-old", smallOldRaw)
+	sNewB, sNewA, sNewNs := benchMode(100, func() {
+		if _, _, _, _, err := readCrewTeamHeaderStats("team-small-new"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	sSkipB, sSkipA, sSkipNs := benchMode(100, func() {
+		if _, _, _, _, err := readCrewTeamHeaderStats("team-small-old"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	sRawB, sRawA, sRawNs := benchMode(100, func() {
+		f, err := os.Open(smallOldPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, decErr := decodeWithRawMessage(bufio.NewReaderSize(f, 4096), "team-small-old")
+		_ = f.Close()
+		if decErr != nil {
+			t.Fatal(decErr)
+		}
+	})
+	sUnmB, sUnmA, sUnmNs := benchMode(100, func() {
+		raw, err := os.ReadFile(smallOldPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var h crewTeamHeader
+		if err := json.Unmarshal(raw, &h); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Logf("[#7141 TYPICAL %d B] new_order_hybrid: %d B/op %.0f allocs/op %d ns/op | old_order_hybrid: %d B/op %.0f allocs/op %d ns/op | old_order_raw_message: %d B/op %.0f allocs/op %d ns/op | old_order_readfile_unmarshal: %d B/op %.0f allocs/op %d ns/op",
+		len(smallOldRaw), sNewB, sNewA, sNewNs, sSkipB, sSkipA, sSkipNs, sRawB, sRawA, sRawNs, sUnmB, sUnmA, sUnmNs)
+	if sSkipB >= sRawB/2 {
+		t.Fatalf("expected typical old-order hybrid bytes/op (%d) < 1/2 of prior json.RawMessage (%d)", sSkipB, sRawB)
 	}
 }
 
