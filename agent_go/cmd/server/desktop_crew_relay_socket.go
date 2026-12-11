@@ -179,6 +179,8 @@ func desktopRelayCrews(connection string) []desktopRelayCrew {
 			reason = "editing on " + firstNonEmptyTrimmed(b.Editing, "unknown")
 		case b.ConnectionID == "":
 			reason = "no connection"
+		case b.PeerProjectID != "" && readCrewTeamState(id).MemberOf == b.PeerProjectID && crewTeamRefusedForbidden(b.PeerProjectID):
+			reason = "team access refused (403)"
 		}
 		if reason != "" {
 			logDesktopRelayLeftOut(id, b.PeerProjectID, reason)
@@ -440,6 +442,7 @@ func (api *StreamingAPI) desktopCrewRelaySession(ctx context.Context, connection
 			// Someone's change to a Team's shared files or record landed on the server: hard-evict Team proxy reads
 			// (preserving avatars) so pair_start/pair_stop/agent-forks never serve a stale SWR frame (#5974),
 			// drop cached monitor snapshots (#5962), and wake both the Team tab and top-bar Team monitor at once.
+			clearCrewTeamRefusal(msg.Project)
 			invalidateDesktopProxyCacheScoped(owner, connectionID, true, "/api/crew-teams/", "/api/crews/", "/api/crew-dashboards", "/api/header-summary")
 			invalidateDesktopAgentNetworkCache(owner, connectionID)
 			invalidateCrewTeamMonitorCache(owner, connectionID)

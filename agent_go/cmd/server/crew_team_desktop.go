@@ -134,7 +134,7 @@ func cachedDesktopTeamStatus(ctx context.Context, owner string, c desktopConnect
 	desktopTeamStatusCache.Lock()
 	if entry, ok := desktopTeamStatusCache.entries[key]; ok && now.Before(entry.staleUntil) {
 		cached := cloneDesktopTeamStatusRemote(entry.data)
-		needsRefresh := !now.Before(entry.expires) && !desktopTeamStatusCache.refreshing[key]
+		needsRefresh := !now.Before(entry.expires) && !desktopTeamStatusCache.refreshing[key] && !crewTeamRefusedRecently(project)
 		if needsRefresh {
 			desktopTeamStatusCache.refreshing[key] = true
 		}
@@ -148,9 +148,11 @@ func cachedDesktopTeamStatus(ctx context.Context, owner string, c desktopConnect
 				}()
 				fresh, err := fetchDesktopTeamStatusRemote(context.Background(), owner, c, project)
 				if err == nil {
+					noteCrewTeamRead(project, nil)
 					storeDesktopTeamStatusCache(key, fresh, time.Now())
 					return
 				}
+				noteCrewTeamRead(project, err)
 				var httpErr *crewRemoteHTTPError
 				if errors.As(err, &httpErr) && (httpErr.Status == http.StatusForbidden || httpErr.Status == http.StatusNotFound || httpErr.Status == http.StatusUnauthorized) {
 					invalidateDesktopTeamStatusCache(owner, c.ID, project)
@@ -161,11 +163,17 @@ func cachedDesktopTeamStatus(ctx context.Context, owner string, c desktopConnect
 	}
 	desktopTeamStatusCache.Unlock()
 
+	if crewTeamRefusedRecently(project) {
+		return desktopTeamStatusRemote{}, false, &crewRemoteHTTPError{Status: http.StatusForbidden, Code: "team_forbidden", Message: "This team is no longer accessible."}
+	}
+
 	value, err, _ := desktopTeamStatusCache.group.Do(key, func() (any, error) {
 		fresh, err := fetchDesktopTeamStatusRemote(ctx, owner, c, project)
 		if err != nil {
+			noteCrewTeamRead(project, err)
 			return desktopTeamStatusRemote{}, err
 		}
+		noteCrewTeamRead(project, nil)
 		storeDesktopTeamStatusCache(key, fresh, time.Now())
 		return fresh, nil
 	})
