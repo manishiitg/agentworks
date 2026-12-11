@@ -734,6 +734,9 @@
         "repo": {
           "type": "string"
         },
+        "team_issue": {
+          "type": "boolean"
+        },
         "updated_at": {
           "type": "string"
         }

@@ -137,7 +137,7 @@ export function TeamHubLiveBoard({
                   <CodingCliIcon provider={row.cli || row.engine || 'terminal'} className="inline-flex h-3.5 w-3.5 shrink-0 opacity-80" />
                   <AgentPlaceMark place={row.place === 'server' ? 'server' : 'mac'} />
                 </div>
-                {(row.work_context || !!row.overlaps?.length) && (
+                {(row.work_context?.team_issue || !!row.overlaps?.length) && (
                   <div className="flex flex-wrap items-center gap-1">
                     {row.work_context && <WorkContextChip workContext={row.work_context} interactive />}
                     {!!row.overlaps?.length && (
@@ -194,7 +194,7 @@ export function TeamHubLiveBoard({
                         <span className="text-[10.5px] text-muted-foreground">{formatRelativeIso(row.last_message_at)}</span>
                       )}
                     </div>
-                    {row.work_context && <div className="mt-0.5"><WorkContextChip workContext={row.work_context} compact /></div>}
+                    {row.work_context?.team_issue && <div className="mt-0.5"><WorkContextChip workContext={row.work_context} compact /></div>}
                   </div>
                   <button
                     type="button"
