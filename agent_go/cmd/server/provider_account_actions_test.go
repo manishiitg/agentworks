@@ -151,3 +151,115 @@ func TestProviderAccountActionsMuseStatusReadsOnlyTheEmail(t *testing.T) {
 		t.Fatalf("muse status: %s", data)
 	}
 }
+
+func TestProviderAccountActionsAgyStatusAndLogout(t *testing.T) {
+	if got := providerStatusCommands["agy-cli"]; got.command != "agy" || strings.Join(got.args, " ") != "login --status" {
+		t.Fatalf("default agy status command = %+v, want agy login --status", got)
+	}
+	if got := providerLogoutCommands["agy-cli"]; got.command != "agy" || strings.Join(got.args, " ") != "logout" {
+		t.Fatalf("default agy logout command = %+v, want agy logout", got)
+	}
+	if got := parseAgyLoginStatusIdentity("Signed in as alice@example.com (Google OAuth).\n"); got != "alice@example.com" {
+		t.Fatalf("parseAgyLoginStatusIdentity with method = %q", got)
+	}
+	if got := parseAgyLoginStatusIdentity("Signed in as bob@example.com."); got != "bob@example.com" {
+		t.Fatalf("parseAgyLoginStatusIdentity without method = %q", got)
+	}
+	if got := parseAgyLoginStatusIdentity("Error: not signed in; run 'agy login' to sign in"); got != "" {
+		t.Fatalf("parseAgyLoginStatusIdentity signed out = %q", got)
+	}
+
+	env := newProviderAccountsEnv(t, "")
+	t.Setenv("SUPPORTED_LLM_PROVIDERS", "claude-code,codex-cli,cursor-cli,muse-cli,agy-cli")
+	t.Setenv("GEMINI_API_KEY", "")
+	t.Setenv("GOOGLE_API_KEY", "")
+	account := env.addAccount(t, "alice", map[string]interface{}{"provider": "agy-cli", "display_name": "Alice Antigravity", "auth_method": "cli_login"})
+	keyAccount := env.addAccount(t, "alice", map[string]interface{}{"provider": "agy-cli", "display_name": "Alice Gemini key", "credential": "AIza-fake-test-key"})
+	vars := func(id string) map[string]string { return map[string]string{"connectionID": id} }
+
+	tmp := t.TempDir()
+	signedInMarker := filepath.Join(tmp, "signed_in")
+	logoutEnvMarker := filepath.Join(tmp, "logout_env")
+	modelsCalledMarker := filepath.Join(tmp, "models_called")
+	if err := os.WriteFile(signedInMarker, []byte("1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	origStatus, origLogout, origModels := providerStatusCommands, providerLogoutCommands, agyModelsCommand
+	t.Cleanup(func() {
+		providerStatusCommands, providerLogoutCommands, agyModelsCommand = origStatus, origLogout, origModels
+	})
+	providerStatusCommands = map[string]providerSetupCommand{
+		"agy-cli": fakeProviderCLI(`if [ -f ` + signedInMarker + ` ]; then printf 'Signed in as alice@example.com (Google OAuth).\n'; exit 0; else printf "Error: not signed in; run 'agy login' to sign in\n"; exit 1; fi`),
+	}
+	providerLogoutCommands = map[string]providerSetupCommand{
+		"agy-cli": fakeProviderCLI(`printf '%s|%s' "$HOME" "$AGY_ACP_FORCE_FILE_STORAGE" > ` + logoutEnvMarker + `; rm -f ` + signedInMarker + `; printf 'Signed out.\n'`),
+	}
+	agyModelsCommand = fakeProviderCLI(`printf 'called' > ` + modelsCalledMarker + `; printf 'gemini-4-neon-high\tGemini 4 Neon (High)\n'`)
+
+	// 1) Normal status uses `agy login --status`, extracts the email, and does not call `agy models`.
+	w := env.do(t, env.api.handleProviderAccountStatus, http.MethodGet, "/status", "alice", nil, vars(account.ID))
+	var parsed providerAccountStatus
+	_ = json.Unmarshal(w.Body.Bytes(), &parsed)
+	if w.Code != http.StatusOK || parsed.State != "signed_in" || parsed.Identity != "alice@example.com" || parsed.Verified {
+		t.Fatalf("agy status: %d %s", w.Code, w.Body.String())
+	}
+	if _, err := os.Stat(modelsCalledMarker); !os.IsNotExist(err) {
+		t.Fatal("non-verify agy status should not call agy models when agy login --status succeeds")
+	}
+
+	// 2) verify=1 runs `agy models` to prove the OAuth login still works.
+	w = env.do(t, env.api.handleProviderAccountStatus, http.MethodGet, "/status?verify=1", "alice", nil, vars(account.ID))
+	parsed = providerAccountStatus{}
+	_ = json.Unmarshal(w.Body.Bytes(), &parsed)
+	if w.Code != http.StatusOK || parsed.State != "signed_in" || parsed.Identity != "alice@example.com" || !parsed.Verified {
+		t.Fatalf("agy verified status: %d %s", w.Code, w.Body.String())
+	}
+	if _, err := os.Stat(modelsCalledMarker); err != nil {
+		t.Fatal("verify=1 should call agy models")
+	}
+
+	// 3) verify=1 marks key_rejected when `agy models` fails.
+	agyModelsCommand = fakeProviderCLI(`printf 'Error: token revoked (401)\n'; exit 1`)
+	w = env.do(t, env.api.handleProviderAccountStatus, http.MethodGet, "/status?verify=1", "alice", nil, vars(account.ID))
+	parsed = providerAccountStatus{}
+	_ = json.Unmarshal(w.Body.Bytes(), &parsed)
+	if w.Code != http.StatusOK || parsed.State != "key_rejected" || !parsed.Verified || !strings.Contains(parsed.Detail, "401") {
+		t.Fatalf("agy revoked verify status: %d %s", w.Code, w.Body.String())
+	}
+
+	// 4) Sign-out runs `agy logout` in the account's isolated HOME with file storage, then reports signed_out.
+	w = env.do(t, env.api.handleProviderAccountSignOut, http.MethodPost, "/sign-out", "alice", nil, vars(account.ID))
+	var out struct {
+		SignedOut bool                   `json:"signed_out"`
+		Status    *providerAccountStatus `json:"status"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &out)
+	if w.Code != http.StatusOK || !out.SignedOut || out.Status == nil || out.Status.State != "signed_out" {
+		t.Fatalf("agy sign-out: %d %s", w.Code, w.Body.String())
+	}
+	accountHome, _ := providerConnectionHome(account.ID)
+	gotLogoutEnv, _ := os.ReadFile(logoutEnvMarker)
+	if string(gotLogoutEnv) != accountHome+"|1" {
+		t.Fatalf("agy logout env = %q, want %q", string(gotLogoutEnv), accountHome+"|1")
+	}
+
+	// 5) Older agy (< 1.5.28) without `login --status` falls back cleanly to `agy models`.
+	providerStatusCommands["agy-cli"] = fakeProviderCLI(`printf 'unrecognized command: login\n'; exit 1`)
+	agyModelsCommand = fakeProviderCLI(`printf 'gemini-4-neon-high\tGemini 4 Neon (High)\n'`)
+	w = env.do(t, env.api.handleProviderAccountStatus, http.MethodGet, "/status", "alice", nil, vars(account.ID))
+	parsed = providerAccountStatus{}
+	_ = json.Unmarshal(w.Body.Bytes(), &parsed)
+	if w.Code != http.StatusOK || parsed.State != "signed_in" || parsed.Identity != "Google sign-in" {
+		t.Fatalf("older agy fallback status: %d %s", w.Code, w.Body.String())
+	}
+
+	// 6) GEMINI_API_KEY accounts skip `agy login --status` (which checks OAuth only) and verify via `agy models`.
+	providerStatusCommands["agy-cli"] = fakeProviderCLI(`printf "Error: not signed in; run 'agy login' to sign in\n"; exit 1`)
+	w = env.do(t, env.api.handleProviderAccountStatus, http.MethodGet, "/status", "alice", nil, vars(keyAccount.ID))
+	parsed = providerAccountStatus{}
+	_ = json.Unmarshal(w.Body.Bytes(), &parsed)
+	if w.Code != http.StatusOK || parsed.State != "signed_in" || parsed.Identity != "Gemini key" {
+		t.Fatalf("agy GEMINI_API_KEY status: %d %s", w.Code, w.Body.String())
+	}
+}

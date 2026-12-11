@@ -26,12 +26,13 @@ import (
 // that account's environment (its own HOME for a user account, the service
 // HOME for the server account). No credential value is ever returned.
 
-// providerStatusCommands are each CLI's own non-interactive status command,
-// verified with --help on 2026-09-28:
+// providerStatusCommands are each CLI's own non-interactive status command:
 //   - claude auth status --json   (loggedIn, email, orgName; it reports
 //     loggedIn for ANY non-empty token, so a real check follows on verify)
 //   - codex login status          (exit 0 and "Logged in using ...")
 //   - cursor-agent status --format json (isAuthenticated, userInfo.email)
+//   - agy login --status          (agy 1.5.28+: exit 0 and "Signed in as <email> (<method>).";
+//     falls back to `agy models` on older agy or when GEMINI_API_KEY is set)
 //
 // Muse has no status command; its login is read from auth.json (see
 // museAccountStatus).
@@ -39,21 +40,28 @@ var providerStatusCommands = map[string]providerSetupCommand{
 	"claude-code": {command: "claude", args: []string{"auth", "status", "--json"}},
 	"codex-cli":   {command: "codex", args: []string{"login", "status"}},
 	"cursor-cli":  {command: "cursor-agent", args: []string{"status", "--format", "json"}},
+	"agy-cli":     {command: "agy", args: []string{"login", "--status"}},
 }
 
 // claudeVerifyCommand is the one real round trip that proves a Claude login
 // works (the cheapest model, one turn, no MCP servers).
 var claudeVerifyCommand = providerSetupCommand{command: "claude", args: []string{"-p", "hi", "--model", "claude-haiku-5-5", "--max-turns", "1", "--strict-mcp-config", "--permission-mode", "dontAsk"}}
 
-// providerLogoutCommands are each CLI's own logout, verified with --help on
-// 2026-09-28: `claude auth logout`, `codex logout`, `cursor-agent logout`,
-// `muse logout`. Every supported browser-login CLI has one, so no login
-// files are removed by hand.
+// agyModelsCommand lists Antigravity models without starting a model turn:
+// verifies an OAuth login on verify=1, checks GEMINI_API_KEY accounts, and
+// serves as fallback on older agy releases without `agy login --status`.
+var agyModelsCommand = providerSetupCommand{command: "agy", args: []string{"models"}}
+
+// providerLogoutCommands are each CLI's own logout, verified with --help:
+// `claude auth logout`, `codex logout`, `cursor-agent logout`, `muse logout`,
+// `agy logout` (agy 1.5.28+). Every supported browser-login CLI has one, so no
+// login files are removed by hand.
 var providerLogoutCommands = map[string]providerSetupCommand{
 	"claude-code": {command: "claude", args: []string{"auth", "logout"}},
 	"codex-cli":   {command: "codex", args: []string{"logout"}},
 	"cursor-cli":  {command: "cursor-agent", args: []string{"logout"}},
 	"muse-cli":    {command: "muse", args: []string{"logout"}},
+	"agy-cli":     {command: "agy", args: []string{"logout"}},
 }
 
 var (
@@ -339,20 +347,7 @@ func checkProviderAccountStatus(ctx context.Context, target providerAccountTarge
 			status.Detail = "Sign in again to use Cursor."
 		}
 	case "agy-cli":
-		// agy has no status command; listing models needs a working login and starts no model turn.
-		output, err := runProviderAccountCommand(ctx, target, providerSetupCommand{command: "agy", args: []string{"models"}}, providerStatusTimeout)
-		lower := strings.ToLower(output)
-		switch {
-		case len(parseAgyModelList(output)) > 0:
-			status.State, status.Identity = "signed_in", "Google sign-in"
-			if envValue(target.Env, "GEMINI_API_KEY") != "" {
-				status.Identity = "Gemini key"
-			}
-		case strings.Contains(lower, "not logged") || strings.Contains(lower, "sign in") || strings.Contains(lower, "log in"):
-			status.State, status.Detail = "signed_out", "Sign in again to use Antigravity."
-		default:
-			status.Detail = statusError(err, output)
-		}
+		return agyAccountStatus(ctx, target, verify, status)
 	case "muse-cli":
 		status.State, status.Identity = museAccountStatus(target)
 	case "pi-cli":
@@ -476,6 +471,86 @@ func museAccountStatus(target providerAccountTarget) (state, identity string) {
 		return "signed_out", ""
 	}
 	return "signed_in", safeIdentity(meta.UserEmail)
+}
+
+func agyAccountStatus(ctx context.Context, target providerAccountTarget, verify bool, status providerAccountStatus) providerAccountStatus {
+	// `agy login --status` inspects stored OAuth credentials only and exits 1
+	// when a host or account authenticates with GEMINI_API_KEY / GOOGLE_API_KEY.
+	if envValue(target.Env, "GEMINI_API_KEY") != "" || envValue(target.Env, "GOOGLE_API_KEY") != "" {
+		return agyModelsAccountStatus(ctx, target, verify, status)
+	}
+	output, err := runProviderAccountCommand(ctx, target, providerStatusCommands["agy-cli"], providerStatusTimeout)
+	if err == nil {
+		status.State = "signed_in"
+		status.Identity = firstNonEmptyTrimmed(parseAgyLoginStatusIdentity(output), "Google sign-in")
+		if verify {
+			status.Verified = true
+			verifyOutput, verifyErr := runProviderAccountCommand(ctx, target, agyModelsCommand, providerStatusTimeout)
+			if len(parseAgyModelList(verifyOutput)) == 0 {
+				status.State = "key_rejected"
+				status.Detail = firstNonEmptyTrimmed(safeProviderText(verifyOutput), statusError(verifyErr, verifyOutput))
+			}
+		}
+		return status
+	}
+	lower := strings.ToLower(output)
+	if isAgyLoginStatusUnsupported(lower) {
+		log.Printf("[PROVIDER_ACCOUNT] event=agy_status_fallback account=%s reason=login_status_unsupported", target.ID)
+		return agyModelsAccountStatus(ctx, target, verify, status)
+	}
+	if strings.Contains(lower, "not signed in") || strings.Contains(lower, "not logged") || strings.Contains(lower, "sign in") || strings.Contains(lower, "log in") {
+		status.State, status.Detail = "signed_out", "Sign in again to use Antigravity."
+		return status
+	}
+	status.Detail = statusError(err, output)
+	return status
+}
+
+func agyModelsAccountStatus(ctx context.Context, target providerAccountTarget, verify bool, status providerAccountStatus) providerAccountStatus {
+	output, err := runProviderAccountCommand(ctx, target, agyModelsCommand, providerStatusTimeout)
+	lower := strings.ToLower(output)
+	switch {
+	case len(parseAgyModelList(output)) > 0:
+		status.State, status.Identity = "signed_in", "Google sign-in"
+		if envValue(target.Env, "GEMINI_API_KEY") != "" || envValue(target.Env, "GOOGLE_API_KEY") != "" {
+			status.Identity = "Gemini key"
+		}
+		if verify {
+			status.Verified = true
+		}
+	case strings.Contains(lower, "not signed in") || strings.Contains(lower, "not logged") || strings.Contains(lower, "sign in") || strings.Contains(lower, "log in"):
+		status.State, status.Detail = "signed_out", "Sign in again to use Antigravity."
+	default:
+		status.Detail = statusError(err, output)
+	}
+	return status
+}
+
+// parseAgyLoginStatusIdentity extracts the account email or label from
+// `agy login --status` ("Signed in as user@example.com (Google OAuth).").
+func parseAgyLoginStatusIdentity(output string) string {
+	const prefix = "signed in as "
+	for _, raw := range strings.Split(output, "\n") {
+		line := strings.TrimSpace(raw)
+		if !strings.HasPrefix(strings.ToLower(line), prefix) {
+			continue
+		}
+		rest := strings.TrimSpace(line[len(prefix):])
+		rest = strings.TrimSuffix(rest, ".")
+		if before, _, ok := strings.Cut(rest, " ("); ok && strings.TrimSpace(before) != "" {
+			rest = strings.TrimSpace(before)
+		}
+		return safeIdentity(rest)
+	}
+	return ""
+}
+
+func isAgyLoginStatusUnsupported(lower string) bool {
+	return strings.Contains(lower, "unrecognized command") ||
+		strings.Contains(lower, "unknown command") ||
+		strings.Contains(lower, "unknown login subcommand") ||
+		strings.Contains(lower, "flag provided but not defined") ||
+		strings.Contains(lower, "unknown flag")
 }
 
 // codexLoginEmail reads the email of a ChatGPT login from Codex's own login record ($CODEX_HOME/auth.json, else
