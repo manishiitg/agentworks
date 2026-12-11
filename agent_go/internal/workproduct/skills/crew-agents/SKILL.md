@@ -243,8 +243,8 @@ There is no whole-project edit lock; coordinate overlapping file changes through
 - The person sees your chat answer to an incoming message. When it needs
   nothing from them, answer in one short line; do not restate the message.
 - Set your own name and purpose with `sessions action=identity` (name: a few
-  words; purpose: what people can ask you about, in about eight plain words, at
-  most 80 characters; teammates see it instead of your name, and an agent
+  words; purpose: what people can ask you about, in three to five plain words,
+  at most 40 characters; teammates see it under your name, and an agent
   without one isn't listed in the Team panel) when asked, including the "Set purpose"
   button's message. If the person wrote a name or purpose, save exactly that.
   If they wrote nothing after it, suggest a name and purpose from the work in
