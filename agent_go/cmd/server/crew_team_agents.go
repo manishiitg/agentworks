@@ -276,6 +276,7 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 	}{}
 	termLookup := &crewTeamTerminalLookup{}
 	terminalCount := 0
+	deletedOnline := pruneDeletedCrewProjectAgents(ctx, t)
 	// The registry owns identity and admission. A cold/offline Mac discovery
 	// read may omit runtime metadata, but must not remove a registered teammate.
 	for i := range out {
@@ -286,7 +287,7 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 		missing := []crewTeamRegisteredAgent{}
 		pairNow := time.Now().UTC()
 		for _, a := range t.Agents {
-			if a.OwnerID == out[i].UserID && !seen[a.ID] && (a.InTeam || a.OwnerID == caller || t.pairAllows(a.ID, caller, pairNow)) && !crewFunctionTabKey(a.ChatKey) {
+			if a.OwnerID == out[i].UserID && !seen[a.ID] && (a.InTeam || a.OwnerID == caller || t.pairAllows(a.ID, caller, pairNow)) && !crewFunctionTabKey(a.ChatKey) && !deletedOnline[a.ID] {
 				missing = append(missing, a)
 			}
 		}
