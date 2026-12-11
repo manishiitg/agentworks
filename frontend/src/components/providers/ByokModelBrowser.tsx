@@ -11,7 +11,7 @@ const PAGE = 60
  * picks (the account's models in chat; the first is the default) and can run
  * Try it, a one-request tool-call check, on any model.
  */
-export default function ByokModelBrowser({ request, service, connection, value, onChange, canTry = true, manualIds = false, onLoaded }: {
+export default function ByokModelBrowser({ request, service, connection, value, onChange, canTry = true, manualIds = false, initialSearch = '', currentModel, onUse, usingModel, onLoaded }: {
   request: ByokRequest
   /** The Pi provider id model ids start with. */
   service?: string
@@ -23,12 +23,20 @@ export default function ByokModelBrowser({ request, service, connection, value, 
   canTry?: boolean
   /** Let the person add model ids by hand (an endpoint without a model list). */
   manualIds?: boolean
+  /** Pre-fill the search box (e.g. when expanding from the composer inline search). */
+  initialSearch?: string
+  /** Currently active chat model id when opened from the chat composer. */
+  currentModel?: string
+  /** Optional 1-click "Use" handler: pins (if needed), saves, and switches chat immediately. */
+  onUse?: (modelId: string) => void | Promise<void>
+  /** Model id currently being saved/switched via onUse. */
+  usingModel?: string | null
   onLoaded?: (models: ByokModel[], defaultModel?: string) => void
 }) {
   const [models, setModels] = useState<ByokModel[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [search, setSearch] = useState('')
+  const [search, setSearch] = useState(initialSearch)
   const [freeOnly, setFreeOnly] = useState(false)
   const [agentsOnly, setAgentsOnly] = useState(false)
   const [shown, setShown] = useState(PAGE)
@@ -100,7 +108,11 @@ export default function ByokModelBrowser({ request, service, connection, value, 
         {models.some(model => model.is_free) && <button type="button" aria-pressed={freeOnly} className={chip(freeOnly)} onClick={() => setFreeOnly(on => !on)}>Free</button>}
         {models.some(model => model.recommended) && <button type="button" aria-pressed={agentsOnly} className={chip(agentsOnly)} onClick={() => setAgentsOnly(on => !on)}>Recommended for agents</button>}
       </div>
-      <p className="text-[11px] text-gray-500 dark:text-gray-400">Star the models you want in chat; the first is the default. <strong>Try it</strong> sends one short request with a tool to check the model can work as an agent.</p>
+      <p className="text-[11px] text-gray-500 dark:text-gray-400">
+        {onUse
+          ? <>Click <strong>Use</strong> to switch this chat right away (auto-pins to your quick list), or star favorites for later. <strong>Try it</strong> checks tool calling.</>
+          : <>Star the models you want in chat; the first is the default. <strong>Try it</strong> sends one short request with a tool to check the model can work as an agent.</>}
+      </p>
       {error && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700 dark:bg-red-500/10 dark:text-red-300">{error}</p>}
       {loading && <p className="flex items-center gap-2 py-3 text-xs text-gray-500"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading the live catalog…</p>}
       {!loading && (
@@ -133,10 +145,31 @@ export default function ByokModelBrowser({ request, service, connection, value, 
                     {result.state === 'ok' ? <CheckCircle2 className="h-3 w-3" /> : <CircleAlert className="h-3 w-3" />}{result.detail || (result.state === 'ok' ? 'Works' : 'Failed')}
                   </p>}
                 </div>
-                {canTry && <button type="button" disabled={trying !== null} onClick={() => void tryModel(model.model_id)}
-                  className="inline-flex items-center gap-1 rounded-md border border-gray-300 px-2 py-1 text-[11px] font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-800">
-                  {trying === model.model_id && <Loader2 className="h-3 w-3 animate-spin" />}Try it
-                </button>}
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {canTry && <button type="button" disabled={trying !== null || Boolean(usingModel)} onClick={() => void tryModel(model.model_id)}
+                    className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-[11px] font-medium text-foreground hover:bg-muted disabled:opacity-50">
+                    {trying === model.model_id && <Loader2 className="h-3 w-3 animate-spin" />}Try it
+                  </button>}
+                  {onUse && (() => {
+                    const isCurrent = currentModel === model.model_id
+                    const isBusy = usingModel === model.model_id
+                    return (
+                      <button
+                        type="button"
+                        disabled={Boolean(usingModel)}
+                        onClick={() => void onUse(model.model_id)}
+                        className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors disabled:opacity-50 ${
+                          isCurrent
+                            ? 'border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                            : 'bg-primary text-primary-foreground hover:opacity-90'
+                        }`}
+                      >
+                        {isBusy && <Loader2 className="h-3 w-3 animate-spin" />}
+                        {isCurrent ? 'In use' : 'Use'}
+                      </button>
+                    )
+                  })()}
+                </div>
               </li>
             )
           })}
