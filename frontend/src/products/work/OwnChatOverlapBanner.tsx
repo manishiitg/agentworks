@@ -5,10 +5,23 @@ import { OverlapCoordinateForm } from './OverlapCoordinateForm'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { rankOwnAskAgents } from './TeammateChatIdentity'
 
-function overlapSignature(overlaps: TeamOverlap[]): string {
-  return overlaps
-    .map(o => `${o.kind}:${o.repo}:${o.peer_id}:${o.peer_branch || ''}:${(o.files || []).join(',')}`)
-    .join('|')
+/** One teammate's agent in one repository: what closing the notice silences in this chat. */
+const overlapPeer = (o: TeamOverlap) => `${o.repo}:${o.peer_id}`
+
+// Closed notices stay closed: kept per chat in this browser, so switching chats or reloading doesn't bring them back.
+// The header's overlap chip still lists every overlap.
+function readClosed(key: string): string[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(key) || '[]')
+    return Array.isArray(saved) ? saved.filter((v): v is string => typeof v === 'string') : []
+  } catch {
+    return []
+  }
+}
+function saveClosed(key: string, peers: string[]) {
+  try {
+    localStorage.setItem(key, JSON.stringify(peers))
+  } catch { /* closed until the next reload */ }
 }
 
 function fileBasename(p: string): string {
@@ -34,15 +47,15 @@ export function OwnChatOverlapBanner({
   const team = useTeamTab(projectId)
   const agent = teamAgentForTab(team, chatKey, Boolean(isDefault), true)
   // Banner is strictly for teammate collisions (#5729); own parallel tabs stay in the quiet header chip.
-  const overlaps = (agent?.overlaps || []).filter(o => !o.peer_mine)
-  const sig = overlapSignature(overlaps)
+  const closedKey = `overlap-closed:${projectId}:${chatKey || ''}`
+  const [closed, setClosed] = useState(() => readClosed(closedKey))
+  const overlaps = (agent?.overlaps || []).filter(o => !o.peer_mine && !closed.includes(overlapPeer(o)))
 
-  const [dismissedSig, setDismissedSig] = useState('')
   const [coordOpen, setCoordOpen] = useState(false)
-  const [sentSig, setSentSig] = useState('')
+  const [sentPeer, setSentPeer] = useState('')
   const viewer = useAuthStore(state => state.user?.id)
 
-  if (overlaps.length === 0 || dismissedSig === sig) return null
+  if (overlaps.length === 0) return null
 
   const primary = overlaps[0]
   const morePeers = overlaps.length - 1
@@ -53,7 +66,8 @@ export function OwnChatOverlapBanner({
   const target = team.target
   const own = rankOwnAskAgents(team.view?.agents, viewer)[0]
   const canCoordinate = Boolean(target && primary.peer_address && own)
-  const sent = sentSig === sig
+  const peer = overlapPeer(primary)
+  const sent = sentPeer === peer
 
   return (
     <div
@@ -104,8 +118,13 @@ export function OwnChatOverlapBanner({
         <button
           type="button"
           aria-label="Dismiss overlap notice"
-          title="Dismiss until files change"
-          onClick={() => { setDismissedSig(sig); setCoordOpen(false) }}
+          title="Don't show this again in this chat"
+          onClick={() => {
+            const next = [...new Set([...closed, ...overlaps.map(overlapPeer)])]
+            saveClosed(closedKey, next)
+            setClosed(next)
+            setCoordOpen(false)
+          }}
           className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-amber-800/70 hover:bg-amber-500/15 hover:text-amber-950 dark:text-amber-300/70 dark:hover:text-amber-100"
         >
           <X aria-hidden="true" className="h-3.5 w-3.5" />
@@ -114,14 +133,19 @@ export function OwnChatOverlapBanner({
 
       {coordOpen && (
         <OverlapCoordinateForm
-          key={sig}
+          key={peer}
           compact
           overlap={primary}
           target={target}
           myBranch={agent?.work_context?.branch}
           own={own}
           onCancel={() => setCoordOpen(false)}
-          onSent={() => { setSentSig(sig); setCoordOpen(false) }}
+          onSent={() => {
+            // Asked: "Asked" shows until you leave the chat, then the notice stays away.
+            saveClosed(closedKey, [...new Set([...closed, peer])])
+            setSentPeer(peer)
+            setCoordOpen(false)
+          }}
         />
       )}
     </div>
