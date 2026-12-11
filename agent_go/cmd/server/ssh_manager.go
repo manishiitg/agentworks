@@ -200,9 +200,11 @@ type sshTunnelEntry struct {
 	sessionToken string // In-memory only; never persisted on disk.
 	state        string // "connecting", "online", "reconnecting", "offline"
 	lastErr      string
-	readyCh      chan struct{}
-	readyClose   sync.Once
-	cmd          *exec.Cmd
+	readyCh        chan struct{}
+	readyClose     sync.Once
+	cmd            *exec.Cmd
+	nudgeReason    string
+	lastProxyNudge time.Time
 }
 
 func (e *sshTunnelEntry) markReady(localSock, token string) {
@@ -309,6 +311,50 @@ func (m *sshTunnelManager) ActiveSocket(connID string) string {
 		return ""
 	}
 	return entry.activeSocket()
+}
+
+func (m *sshTunnelManager) HasEntry(connID string) bool {
+	m.mu.Lock()
+	_, ok := m.entries[connID]
+	m.mu.Unlock()
+	return ok
+}
+
+// NotifyProxyFailure nudges a running SSH tunnel after a proxied request times
+// out or fails, rate-limited per connection so concurrent timeouts trigger one
+// short health probe instead of a storm. If the probe fails, supervise recycles
+// the half-open tunnel immediately instead of waiting for ServerAlive (#7112).
+func (m *sshTunnelManager) NotifyProxyFailure(connID, reason string) bool {
+	if connID == "" {
+		return false
+	}
+	m.mu.Lock()
+	entry := m.entries[connID]
+	m.mu.Unlock()
+	if entry == nil {
+		return false
+	}
+	now := time.Now()
+	entry.mu.Lock()
+	if entry.state != "online" || entry.localSock == "" {
+		entry.mu.Unlock()
+		return false
+	}
+	if !entry.lastProxyNudge.IsZero() && now.Sub(entry.lastProxyNudge) < sshProxyNudgeCooldown {
+		entry.mu.Unlock()
+		return false
+	}
+	entry.lastProxyNudge = now
+	if reason == "" {
+		reason = "proxy_failure"
+	}
+	entry.nudgeReason = reason
+	entry.mu.Unlock()
+	select {
+	case entry.nudgeCh <- struct{}{}:
+	default:
+	}
+	return true
 }
 
 func (m *sshTunnelManager) SessionToken(connID string) string {
@@ -472,6 +518,9 @@ func (m *sshTunnelManager) ReconnectAll(owner string) int {
 	m.mu.Unlock()
 	for _, e := range entries {
 		clearDesktopProxyUnreachable(e.id)
+		e.mu.Lock()
+		e.nudgeReason = "wake"
+		e.mu.Unlock()
 		select {
 		case e.nudgeCh <- struct{}{}:
 		default:
@@ -498,12 +547,17 @@ func terminateSSHProcess(cmd *exec.Cmd) {
 	}
 }
 
-// Readiness probe and login deadlines (vars so tests can tighten them).
+// Readiness probe, wake detection, and login deadlines (vars so tests can tighten them).
 var (
-	sshHealthProbeTimeout  = 2 * time.Second
-	sshHealthWaitBudget    = 6 * time.Second
-	sshHealthRetryInterval = 150 * time.Millisecond
-	sshLoginAttemptTimeout = 4 * time.Second
+	sshHealthProbeTimeout    = 2 * time.Second
+	sshHealthProbeMaxTimeout = 4 * time.Second
+	sshHealthWaitBudget      = 10 * time.Second
+	sshHealthRetryInterval   = 150 * time.Millisecond
+	sshLoginAttemptTimeout   = 4 * time.Second
+	sshWakeTickInterval      = 5 * time.Second
+	sshWakeJumpThreshold     = 15 * time.Second
+	sshProxyNudgeCooldown    = 10 * time.Second
+	sshWallNow               = func() time.Time { return time.Now().Round(0) }
 )
 
 func waitForUnixSocket(ctx context.Context, sockPath string, procDone <-chan error) error {
@@ -551,18 +605,27 @@ func probeSSHUnixHealthOnce(ctx context.Context, sockPath string, timeout time.D
 	return nil
 }
 
-// waitForSSHUnixHealth retries short-timeout /api/health reads over sockPath until the
-// forwarded channel passes bytes or ctx/procDone terminates.
+// waitForSSHUnixHealth retries progressive-timeout /api/health reads over sockPath
+// (starting at sshHealthProbeTimeout and stepping up to sshHealthProbeMaxTimeout) so
+// brief WAN RTT spikes do not repeatedly kill freshly connected tunnels while dead
+// sockets still fail within sshHealthWaitBudget (#7112).
 func waitForSSHUnixHealth(ctx context.Context, sockPath string, procDone <-chan error) (int, error) {
 	attempts := 0
 	var lastErr error
 	for {
 		attempts++
+		attemptTimeout := sshHealthProbeTimeout * time.Duration(attempts)
+		if sshHealthProbeMaxTimeout > 0 && attemptTimeout > sshHealthProbeMaxTimeout {
+			attemptTimeout = sshHealthProbeMaxTimeout
+		}
+		if attemptTimeout <= 0 {
+			attemptTimeout = sshHealthProbeTimeout
+		}
 		probeErrCh := make(chan error, 1)
 		probeCtx, probeCancel := context.WithCancel(ctx)
-		go func() {
-			probeErrCh <- probeSSHUnixHealthOnce(probeCtx, sockPath, sshHealthProbeTimeout)
-		}()
+		go func(timeout time.Duration) {
+			probeErrCh <- probeSSHUnixHealthOnce(probeCtx, sockPath, timeout)
+		}(attemptTimeout)
 		select {
 		case err := <-probeErrCh:
 			probeCancel()
@@ -745,44 +808,82 @@ func (m *sshTunnelManager) supervise(ctx context.Context, entry *sshTunnelEntry)
 					go syncSSHMachineIDIfMissing(entry.owner, entry.id, localSock, token)
 				}
 
-				// Stay in the inner wait loop across healthy wake probes so we never leak
-				// or respawn an already-healthy ssh child process.
+				// Stay in the inner wait loop across healthy wake/proxy probes so we never leak
+				// or respawn an already-healthy ssh child process. Also watch wall-clock vs
+				// monotonic time to detect macOS sleep/wake immediately instead of waiting 20s
+				// for OpenSSH ServerAlive (#7112).
 				connected := true
+				wakeTicker := time.NewTicker(sshWakeTickInterval)
+				lastWall := sshWallNow()
+				lastMono := time.Now()
+				recycleIfUnhealthy := func(trigger string) bool {
+					probeStart := time.Now()
+					herr := probeSSHUnixHealthOnce(ctx, localSock, sshHealthProbeTimeout)
+					probeMs := time.Since(probeStart).Milliseconds()
+					if herr == nil {
+						log.Printf("[SSH_TUNNEL] event=wake_probe_ok connection=%s trigger=%s ms=%d", entry.id, trigger, probeMs)
+						return false
+					}
+					terminateSSHProcess(cmd)
+					select {
+					case <-procDone:
+					case <-time.After(1 * time.Second):
+					}
+					_ = os.Remove(localSock)
+					if ctrl != "" {
+						_ = os.Remove(ctrl)
+					}
+					closeIdleDesktopProxyConns()
+					entry.setState("reconnecting", "Reconnecting after "+trigger, "")
+					log.Printf("[SSH_TUNNEL] event=tunnel_recycled connection=%s ms=%d reason=%s_probe_failed", entry.id, probeMs, trigger)
+					skipBackoff = true
+					return true
+				}
 				for connected {
 					select {
 					case <-ctx.Done():
+						wakeTicker.Stop()
 						terminateSSHProcess(cmd)
 						_ = os.Remove(localSock)
 						return
 					case exitErr := <-procDone:
 						_ = os.Remove(localSock)
+						if ctrl != "" {
+							_ = os.Remove(ctrl)
+						}
+						closeIdleDesktopProxyConns()
 						msg := summarizeSSHStderr(stderrBuf.String(), exitErr)
 						entry.setState("reconnecting", msg, "")
 						log.Printf("[SSH_TUNNEL] event=tunnel_exited connection=%s backoff=%s reason=%q", entry.id, backoff, msg)
 						connected = false
+					case <-wakeTicker.C:
+						nowWall := sshWallNow()
+						nowMono := time.Now()
+						wallElapsed := nowWall.Sub(lastWall)
+						monoElapsed := nowMono.Sub(lastMono)
+						lastWall = nowWall
+						lastMono = nowMono
+						sleepGap := wallElapsed - monoElapsed
+						if sleepGap >= sshWakeJumpThreshold {
+							log.Printf("[SSH_TUNNEL] event=sleep_wake_detected connection=%s sleep_s=%d", entry.id, int(sleepGap.Seconds()))
+							if recycleIfUnhealthy("sleep_wake") {
+								connected = false
+							}
+						}
 					case <-entry.nudgeCh:
-						probeStart := time.Now()
-						herr := probeSSHUnixHealthOnce(ctx, localSock, sshHealthProbeTimeout)
-						probeMs := time.Since(probeStart).Milliseconds()
-						if herr == nil {
-							log.Printf("[SSH_TUNNEL] event=wake_probe_ok connection=%s ms=%d", entry.id, probeMs)
-							continue
+						entry.mu.Lock()
+						trigger := entry.nudgeReason
+						entry.nudgeReason = ""
+						entry.mu.Unlock()
+						if trigger == "" {
+							trigger = "wake"
 						}
-						terminateSSHProcess(cmd)
-						select {
-						case <-procDone:
-						case <-time.After(1 * time.Second):
+						if recycleIfUnhealthy(trigger) {
+							connected = false
 						}
-						_ = os.Remove(localSock)
-						if ctrl != "" {
-							_ = os.Remove(ctrl)
-						}
-						entry.setState("reconnecting", "Reconnecting after wake", "")
-						log.Printf("[SSH_TUNNEL] event=tunnel_recycled connection=%s ms=%d reason=wake_probe_failed", entry.id, probeMs)
-						connected = false
-						skipBackoff = true
 					}
 				}
+				wakeTicker.Stop()
 			} else {
 				terminateSSHProcess(cmd)
 				select {

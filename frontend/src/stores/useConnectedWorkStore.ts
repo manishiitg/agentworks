@@ -211,14 +211,16 @@ export function useConnectedWorkPolling(enabled = true) {
       const notLive = (id: string) => feedFor(id).getStatus() !== 'live'
       const activity = () => { if (!document.hidden) void store().refreshActivity(notLive) }
       const directory = () => { if (!document.hidden) { void store().refresh(); void store().refreshActivity() } }
-      const nudgeSSHIfNeeded = () => {
+      const nudgeSSHIfNeeded = (forceAll = false) => {
         const snapshot = store()
-        const hasOfflineSSH = snapshot.connections.some(c => c.kind === 'ssh' && snapshot.inventory[c.id]?.status !== 'connected')
-        if (hasOfflineSSH) void desktopRequest('/ssh/reconnect', 'POST').catch(() => {})
+        const shouldNudge = forceAll
+          ? snapshot.connections.some(c => c.kind === 'ssh')
+          : snapshot.connections.some(c => c.kind === 'ssh' && snapshot.inventory[c.id]?.status !== 'connected')
+        if (shouldNudge) void desktopRequest('/ssh/reconnect', 'POST').catch(() => {})
       }
       const machines = () => { if (!document.hidden) void readSettlingMachines() }
-      const focus = () => { nudgeSSHIfNeeded(); void store().refresh(); void store().refreshActivity() }
-      const online = () => { nudgeSSHIfNeeded(); void store().refresh(true); void store().refreshActivity() }
+      const focus = () => { nudgeSSHIfNeeded(false); void store().refresh(); void store().refreshActivity() }
+      const online = () => { nudgeSSHIfNeeded(true); void store().refresh(true); void store().refreshActivity() }
       void store().refresh().then(() => store().refreshActivity())
       const stopStreams = watchConnectionStreams()
       const timers = [window.setInterval(activity, ACTIVITY_POLL_MS), window.setInterval(directory, DIRECTORY_POLL_MS), window.setInterval(machines, SETTLING_POLL_MS)]
