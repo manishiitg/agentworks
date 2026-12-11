@@ -21,6 +21,7 @@ import { projectMenuHistoryScope } from '../../stores/useProjectMenuHistoryStore
 import { crewProjectMenuItems, type CrewMenuItem } from './crewProjectMenu'
 import { findAdmittedCrewMenuItem, isSameRightPanelScope, navigateCrewMenuItem } from './crewMenuNavigation'
 import type { ProductPanel } from '../productPanels'
+import { isLocalDeployment } from '../productSurfaceConfig'
 import type { WorkWorkspaceView } from './WorkWorkspacePane'
 import type { TeamPanelView } from './TeamPanel'
 import { openCrewWorkflow } from './workflowRunNavigation'
@@ -120,6 +121,8 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
   const browser = { connected: browserRow?.connected === true, name: browserRow?.label === 'Browser' ? undefined : browserRow?.label, label: browserRow?.detail || (section('browser')?.error ? 'Unable to check' : 'Checking…') }
   const remoteConnId = projectId ? remoteProjectConnection(projectId) : undefined
   const sshMachine = useConnectedWorkStore(state => remoteConnId ? state.connections?.find(entry => entry.id === remoteConnId && entry.kind === 'ssh') : undefined)
+  // Which browser an agent uses is only worth saying when it isn't this computer's (owner, 11 Dec, #7105).
+  const onThisMac = isLocalDeployment() && !remoteConnId
   const menuOptions = { panels, enabledPanels, projectId, mainProjectId, isSSHProject: Boolean(sshMachine), hideMacOnly }
   const inventory = crewProjectMenuItems({ ...menuOptions, allowedProducts: user?.allowed_products })
   const byId = new Map(inventory.map(item => [item.id, item]))
@@ -393,7 +396,7 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
     </> : undefined}
     toolsContent={<>
       {sshMachine ? <WorkContextBrowser detail="None on this machine" note="This agent has no browser. Your computer’s browser is not used." />
-        : !macElsewhere && browserRow && <WorkContextBrowser detail={browser.label} note={section('browser')?.detail} hint={browser.name} onClick={byId.has('browser') ? () => openID('browser') : undefined} />}
+        : !onThisMac && !macElsewhere && browserRow && <WorkContextBrowser detail={browser.label} note={section('browser')?.detail} hint={browser.name} onClick={byId.has('browser') ? () => openID('browser') : undefined} />}
       <WorkContextToolsStrip items={toolStripItems} attentionNote={toolStripAttention} />
     </>}
     footerContent={showAccessFooter && <WorkContextAccessFooter
