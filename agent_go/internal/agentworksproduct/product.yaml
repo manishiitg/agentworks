@@ -194,6 +194,8 @@ chat:
       - preview_dashboard
       - export_dashboard_motion
       - list_dashboard_videos
+      - list_artifact_comments
+      - answer_artifact_comment
       - export_dashboard_static
       - delete_dashboard
       - undelete_dashboard
@@ -345,6 +347,8 @@ chat:
       - preview_dashboard
       - export_dashboard_motion
       - list_dashboard_videos
+      - list_artifact_comments
+      - answer_artifact_comment
       - export_dashboard_static
       - delete_dashboard
       - undelete_dashboard

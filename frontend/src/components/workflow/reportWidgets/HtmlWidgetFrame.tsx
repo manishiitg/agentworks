@@ -2,6 +2,7 @@ import { memo, useEffect, useLayoutEffect, useRef } from 'react'
 import { useReportDataApi, useReportWidgetFactory } from './reportEmbedContext'
 import { OpaqueReportFrame, type ReportDocumentSnapshot, type ReportFrameOptions } from './opaqueReportFrame'
 import type { ReportTabSelection } from './reportTabSelection'
+import type { PageCommentEvent, PageComments } from './pageComments'
 
 const APP_SHORTCUTS = new Set(['1', '2', '3', '6', '7', 'k', 'n'])
 function forwardShortcut(key: KeyboardEvent) {
@@ -11,11 +12,14 @@ function forwardShortcut(key: KeyboardEvent) {
 }
 
 /** Authored HTML owns its rendering in an opaque document. Only report values and named controls cross. */
-function HtmlReportFrameComponent({ html, title, className, autoHeight = false, refreshToken = 0, focusTarget, restore, onFrame, onSettled }: {
+function HtmlReportFrameComponent({ html, title, className, autoHeight = false, refreshToken = 0, focusTarget, restore, comments, onComment, onFrame, onSettled }: {
   html: string; title: string; className: string; autoHeight?: boolean; refreshToken?: number
   focusTarget?: { value: string; token: number }
   /** Where the person was in the version this one replaces (LiveReportFrame). */
   restore?: Pick<ReportDocumentSnapshot, 'selection' | 'scroll'>
+  /** An Artifact's comments, and what people do with them on the page (#7168). */
+  comments?: PageComments
+  onComment?: (event: PageCommentEvent) => void
   onFrame?: (frame: OpaqueReportFrame | null) => void
   /** The page drew its data, or failed to. */
   onSettled?: () => void
@@ -27,8 +31,8 @@ function HtmlReportFrameComponent({ html, title, className, autoHeight = false, 
   const binding = useRef<ReturnType<NonNullable<typeof factory>> | null>(null)
   const savedSelection = useRef<ReportTabSelection | undefined>(restore?.selection)
   const applied = useRef({ dataApi, factory, refreshToken, focusTarget })
-  const latest = useRef({ dataApi, factory, title, autoHeight, refreshToken, focusTarget, restore, onFrame, onSettled })
-  latest.current = { dataApi, factory, title, autoHeight, refreshToken, focusTarget, restore, onFrame, onSettled }
+  const latest = useRef({ dataApi, factory, title, autoHeight, refreshToken, focusTarget, restore, comments, onComment, onFrame, onSettled })
+  latest.current = { dataApi, factory, title, autoHeight, refreshToken, focusTarget, restore, comments, onComment, onFrame, onSettled }
 
   const fitLogged = useRef<string | undefined>(undefined)
   const resize = (state: ReportDocumentSnapshot) => {
@@ -51,7 +55,13 @@ function HtmlReportFrameComponent({ html, title, className, autoHeight = false, 
     title: latest.current.title, dataApi: latest.current.dataApi,
     theme: window.document.documentElement.classList.contains('dark') || window.document.documentElement.classList.contains('dark-plus') ? 'dark' : 'light',
     tokenSource: frame.current, widgets: () => binding.current?.context() ?? {},
-    focus: latest.current.focusTarget, selection: savedSelection.current, scroll: latest.current.restore?.scroll,
+    focus: latest.current.focusTarget, selection: savedSelection.current, scroll: latest.current.restore?.scroll, comments: latest.current.comments,
+    onComment: event => {
+      if (event.type !== 'at') { latest.current.onComment?.(event); return }
+      // The page is as tall as its content, so the pane around it does the scrolling.
+      const pane = frame.current?.closest('[data-report-viewport]'), view = pane?.getBoundingClientRect()
+      if (pane && view && frame.current) pane.scrollBy({ top: frame.current.getBoundingClientRect().top + event.top - view.top - view.height / 3, behavior: 'smooth' })
+    },
     onState: state => { resize(state); if (state.state === 'ready' || state.state === 'error') latest.current.onSettled?.() }, onShortcut: forwardShortcut,
   })
 
@@ -82,6 +92,8 @@ function HtmlReportFrameComponent({ html, title, className, autoHeight = false, 
     if (refresh || previous.factory !== factory || previous.focusTarget?.token !== focusTarget?.token) next.update(refresh)
     applied.current = { dataApi, factory, refreshToken, focusTarget }
   }, [dataApi, factory, refreshToken, focusTarget?.token])
+
+  useEffect(() => { document.current?.bridge.notify('comments', [comments]) }, [comments])
 
   useEffect(() => {
     const changed = () => { const current = document.current; if (current) { resize(current.state); current.update(false) } }

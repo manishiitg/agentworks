@@ -1,0 +1,547 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/common"
+	"github.com/manishiitg/coding-agent-loop/workspace/dashboards"
+)
+
+// Comments on an Artifact (owner, 11 Dec, #7168): anyone who can open it comments on a part of the page and replies;
+// people who build the project send comments to the agent that made the page, which updates the page and answers
+// under each one. People resolve a comment, the agent never does. Dashboards and motion pages have none.
+//
+//	new       written or replied to by a person, not sent yet
+//	sent      sent to the agent
+//	answered  the agent answered it
+//	resolved  a person is done with it
+const (
+	artifactCommentNew      = "new"
+	artifactCommentSent     = "sent"
+	artifactCommentAnswered = "answered"
+	artifactCommentResolved = "resolved"
+
+	artifactCommentMaxText    = 4000
+	artifactCommentMaxAnchor  = 4000
+	artifactCommentMaxReplies = 100
+	artifactCommentMaxPerPage = 500
+)
+
+// One writer at a time, so two changes to one comment cannot lose a reply.
+var artifactCommentWriteMu sync.Mutex
+
+type artifactCommentReply struct {
+	By     string `json:"by,omitempty"`
+	ByName string `json:"by_name"`
+	Agent  bool   `json:"agent,omitempty"`
+	Text   string `json:"text"`
+	At     int64  `json:"at"`
+}
+
+type artifactComment struct {
+	ID     string `json:"comment_id"`
+	Status string `json:"status"`
+	By     string `json:"by"`
+	ByName string `json:"by_name"`
+	// Where is the marked part as the page found it; empty is a comment on the whole page.
+	Where      json.RawMessage        `json:"where,omitempty"`
+	Quote      string                 `json:"quote,omitempty"`
+	Text       string                 `json:"text"`
+	Replies    []artifactCommentReply `json:"replies"`
+	CreatedAt  int64                  `json:"created_at"`
+	CanResolve bool                   `json:"can_resolve"`
+}
+
+func openArtifactCommentStore() (*mcpOAuthStore, error) {
+	s, err := openMCPOAuthStore()
+	if err != nil {
+		return nil, err
+	}
+	for _, statement := range []string{
+		`CREATE TABLE IF NOT EXISTS artifact_comments (
+id TEXT PRIMARY KEY, root TEXT NOT NULL, dashboard TEXT NOT NULL, status TEXT NOT NULL, user_id TEXT NOT NULL,
+place TEXT NOT NULL DEFAULT '', quote TEXT NOT NULL DEFAULT '', body TEXT NOT NULL, replies TEXT NOT NULL DEFAULT '[]',
+created_at INTEGER NOT NULL)`,
+		`CREATE INDEX IF NOT EXISTS artifact_comments_page ON artifact_comments(root,dashboard)`,
+		`CREATE TABLE IF NOT EXISTS artifact_agents (
+root TEXT NOT NULL, dashboard TEXT NOT NULL, owner TEXT NOT NULL, chat_key TEXT NOT NULL, PRIMARY KEY(root,dashboard))`,
+	} {
+		if _, err = s.db.Exec(statement); err != nil {
+			s.Close()
+			return nil, err
+		}
+	}
+	return s, nil
+}
+
+const artifactCommentColumns = `id,status,user_id,place,quote,body,replies,created_at`
+
+func scanArtifactComment(row interface{ Scan(...any) error }) (artifactComment, error) {
+	var c artifactComment
+	var place, replies string
+	if err := row.Scan(&c.ID, &c.Status, &c.By, &place, &c.Quote, &c.Text, &replies, &c.CreatedAt); err != nil {
+		return c, err
+	}
+	if place != "" {
+		c.Where = json.RawMessage(place)
+	}
+	c.ByName = crewPersonShortName(c.By)
+	c.Replies = []artifactCommentReply{}
+	_ = json.Unmarshal([]byte(replies), &c.Replies)
+	for i, reply := range c.Replies {
+		if !reply.Agent {
+			c.Replies[i].ByName = crewPersonShortName(reply.By)
+		}
+	}
+	return c, nil
+}
+
+func listArtifactComments(ctx context.Context, root, id string) ([]artifactComment, error) {
+	store, err := openArtifactCommentStore()
+	if err != nil {
+		return nil, err
+	}
+	defer store.Close()
+	rows, err := store.db.QueryContext(ctx, `SELECT `+artifactCommentColumns+` FROM artifact_comments WHERE root=? AND dashboard=? ORDER BY created_at,id`, root, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []artifactComment{}
+	for rows.Next() {
+		c, err := scanArtifactComment(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+func addArtifactComment(ctx context.Context, root, id, user, text, quote string, where json.RawMessage) (artifactComment, error) {
+	var c artifactComment
+	text, quote = strings.TrimSpace(text), strings.TrimSpace(quote)
+	if text == "" || utf8.RuneCountInString(text) > artifactCommentMaxText {
+		return c, dashboardFailure(400, fmt.Sprintf("Write a comment of 1 to %d characters.", artifactCommentMaxText))
+	}
+	if len(where) > artifactCommentMaxAnchor {
+		return c, dashboardFailure(400, "That part of the page could not be marked. Choose a smaller part.")
+	}
+	if bytes.Equal(bytes.TrimSpace(where), []byte("null")) {
+		where = nil
+	}
+	if runes := []rune(quote); len(runes) > 300 {
+		quote = string(runes[:300]) + "…"
+	}
+	artifactCommentWriteMu.Lock()
+	defer artifactCommentWriteMu.Unlock()
+	store, err := openArtifactCommentStore()
+	if err != nil {
+		return c, err
+	}
+	defer store.Close()
+	count := 0
+	if err := store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM artifact_comments WHERE root=? AND dashboard=?`, root, id).Scan(&count); err != nil {
+		return c, err
+	}
+	if count >= artifactCommentMaxPerPage {
+		return c, dashboardFailure(409, "This page has too many comments to add another.")
+	}
+	c = artifactComment{ID: "c-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12], Status: artifactCommentNew, By: user, ByName: crewPersonShortName(user), Where: where, Quote: quote, Text: text, Replies: []artifactCommentReply{}, CreatedAt: time.Now().UnixMilli()}
+	_, err = store.db.ExecContext(ctx, `INSERT INTO artifact_comments(id,root,dashboard,status,user_id,place,quote,body,replies,created_at) VALUES(?,?,?,?,?,?,?,?,'[]',?)`, c.ID, root, id, c.Status, user, string(where), quote, text, c.CreatedAt)
+	return c, err
+}
+
+// changeArtifactComment applies one change to a comment of this page.
+func changeArtifactComment(ctx context.Context, root, id, commentID string, change func(*artifactComment) error) (artifactComment, error) {
+	artifactCommentWriteMu.Lock()
+	defer artifactCommentWriteMu.Unlock()
+	store, err := openArtifactCommentStore()
+	if err != nil {
+		return artifactComment{}, err
+	}
+	defer store.Close()
+	c, err := scanArtifactComment(store.db.QueryRowContext(ctx, `SELECT `+artifactCommentColumns+` FROM artifact_comments WHERE id=? AND root=? AND dashboard=?`, commentID, root, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return c, dashboardFailure(404, "This comment is not on this page.")
+	}
+	if err != nil {
+		return c, err
+	}
+	if err := change(&c); err != nil {
+		return c, err
+	}
+	replies, err := json.Marshal(c.Replies)
+	if err != nil {
+		return c, err
+	}
+	_, err = store.db.ExecContext(ctx, `UPDATE artifact_comments SET status=?,replies=? WHERE id=?`, c.Status, string(replies), c.ID)
+	return c, err
+}
+
+// replyToArtifactComment adds a reply. A person's reply makes the comment new again; an agent's answers it.
+func replyToArtifactComment(c *artifactComment, reply artifactCommentReply) error {
+	reply.Text = strings.TrimSpace(reply.Text)
+	if reply.Text == "" || utf8.RuneCountInString(reply.Text) > artifactCommentMaxText {
+		return dashboardFailure(400, fmt.Sprintf("Write a reply of 1 to %d characters.", artifactCommentMaxText))
+	}
+	if len(c.Replies) >= artifactCommentMaxReplies {
+		return dashboardFailure(409, "This comment has too many replies. Add a new comment instead.")
+	}
+	reply.At = time.Now().UnixMilli()
+	c.Replies = append(c.Replies, reply)
+	switch {
+	case !reply.Agent:
+		c.Status = artifactCommentNew
+	case c.Status != artifactCommentResolved:
+		c.Status = artifactCommentAnswered
+	}
+	return nil
+}
+
+// noteArtifactAgent remembers the chat that last saved a page, which is the agent its comments go to. A page made anew
+// under an old name starts without the old page's comments.
+func noteArtifactAgent(ctx context.Context, claims *UserClaims, target dashboardTarget, action, id string) {
+	if target.Kind != "crew" || claims == nil || id == "" || action != "create" && action != "update" {
+		return
+	}
+	store, err := openArtifactCommentStore()
+	if err != nil {
+		log.Printf("[ARTIFACT_COMMENTS] event=agent_not_noted project=%s dashboard=%s reason=%q", target.ID, id, err)
+		return
+	}
+	defer store.Close()
+	if action == "create" {
+		if _, err := store.db.ExecContext(ctx, `DELETE FROM artifact_comments WHERE root=? AND dashboard=?`, target.Root, id); err != nil {
+			log.Printf("[ARTIFACT_COMMENTS] event=old_comments_kept project=%s dashboard=%s reason=%q", target.ID, id, err)
+		}
+	}
+	session, _ := ctx.Value(common.ChatSessionIDKey).(string)
+	if session == "" {
+		return
+	}
+	key, _, err := crewOwnChatForSession(ctx, claims, target.ID, session)
+	if err != nil {
+		log.Printf("[ARTIFACT_COMMENTS] event=agent_not_noted project=%s dashboard=%s session=%s reason=not_a_project_chat", target.ID, id, session)
+		return
+	}
+	if _, err := store.db.ExecContext(ctx, `INSERT INTO artifact_agents(root,dashboard,owner,chat_key) VALUES(?,?,?,?) ON CONFLICT(root,dashboard) DO UPDATE SET owner=excluded.owner,chat_key=excluded.chat_key`, target.Root, id, claims.UserID, key); err != nil {
+		log.Printf("[ARTIFACT_COMMENTS] event=agent_not_noted project=%s dashboard=%s session=%s reason=%q", target.ID, id, session, err)
+	}
+}
+
+// artifactCommentAgent is the chat a page's comments go to: the one that last saved it while it exists, else the
+// project's main agent. ok is false where no agent of this server can change the page.
+func artifactCommentAgent(ctx context.Context, target dashboardTarget, id string) (chat crewOwnerChat, source string, ok bool) {
+	if target.Kind != "crew" {
+		return chat, "not_a_project", false
+	}
+	if published, err := readPublishedProject(ctx, target.Root); err != nil || published != nil {
+		return chat, "published_source", false
+	}
+	projectOwner, found := crewProjectOwnerID(target.Root)
+	if !found {
+		return chat, "no_owner", false
+	}
+	if store, err := openArtifactCommentStore(); err == nil {
+		var owner, key string
+		err := store.db.QueryRowContext(ctx, `SELECT owner,chat_key FROM artifact_agents WHERE root=? AND dashboard=?`, target.Root, id).Scan(&owner, &key)
+		store.Close()
+		if err == nil {
+			chats, _ := crewOwnerChatRecords(ctx, owner, crewProfileID, target.ID, target.Root)
+			for _, c := range chats {
+				if c.OwnerID == owner && c.Record.ConversationKey == key {
+					return c, "made_it", true
+				}
+			}
+		}
+	}
+	chats, err := crewOwnerChatRecords(ctx, projectOwner, crewProfileID, target.ID, target.Root)
+	if err != nil || len(chats) == 0 {
+		return chat, "no_chat", false
+	}
+	main := crewOwnerDefaultAgentKey(target.ID)
+	for _, c := range chats {
+		if c.OwnerID == projectOwner && main != "" && c.Record.ConversationKey == main {
+			return c, "main_agent", true
+		}
+	}
+	return chats[0], "first_agent", true
+}
+
+func artifactCommentAgentName(chat crewOwnerChat) string {
+	return firstNonEmptyTrimmed(chat.Identity.Name, chat.Record.Title, "The agent")
+}
+
+// artifactCommentMessage is what the agent reads: the new comments with the marked words, and how to answer.
+func artifactCommentMessage(id, title, sender string, comments []artifactComment) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s sent you %d comment(s) on the Artifact %q (dashboard_id %s):\n", sender, len(comments), title, id)
+	for _, c := range comments {
+		on := "the whole page"
+		if c.Quote != "" {
+			on = fmt.Sprintf("%q", c.Quote)
+		} else if len(c.Where) > 0 {
+			on = "a part of the page: " + string(c.Where)
+		}
+		fmt.Fprintf(&b, "\n%s · on %s\n%s: %s\n", c.ID, on, c.ByName, c.Text)
+		for _, reply := range c.Replies {
+			fmt.Fprintf(&b, "%s replied: %s\n", reply.ByName, reply.Text)
+		}
+	}
+	b.WriteString("\nChange the page with dashboard action=get, then action=update. Then answer each comment with dashboard action=answer_comment (dashboard_id, comment_id, text): one short line on what you changed, or your question if it is unclear. People see the answers on the page and resolve the comments themselves.")
+	return b.String()
+}
+
+// sendToProjectChat puts a message into a project chat as its next turn, behind a running one. It returns once the
+// chat accepted it. Tests replace it.
+var sendToProjectChat = func(api *StreamingAPI, chat crewOwnerChat, message, label, askedBy string) error {
+	ctx := internalBotRequestContext(context.Background(), chat.OwnerID)
+	if api.agentProfiles == nil {
+		return fmt.Errorf("project runtime unavailable")
+	}
+	profile, err := api.agentProfiles.Resolve(crewProfileID, 0, chat.OwnerID)
+	if err != nil {
+		return err
+	}
+	binding, _, err := resolveConversationBindingForUser(ctx, chat.OwnerID, profile, chat.Record.ConversationKey)
+	if err != nil {
+		return err
+	}
+	conversation, err := defaultProductConversationRegistryStore().resolveOrCreate(ctx, chat.OwnerID, profile, binding, "")
+	if err != nil {
+		return err
+	}
+	query, err := prepareProductConversationTurn(ctx, chat.OwnerID, profile, AgentProfileChatRequest{Message: message}, conversation)
+	if err != nil {
+		return err
+	}
+	request, err := queryRequestToMap(query)
+	if err != nil {
+		return err
+	}
+	request["triggered_by"] = "manual"
+	request["triggered_by_label"] = label
+	request["delivery_mode"] = "queue"
+	if askedBy != chat.OwnerID {
+		request["asked_by"] = askedBy
+	}
+	body, err := json.Marshal(request)
+	if err != nil {
+		return err
+	}
+	if query.resolvedResumeTarget != nil {
+		ctx = context.WithValue(ctx, resolvedResumeTargetContextKey{}, query.resolvedResumeTarget)
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, "/api/query", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("X-Session-ID", conversation.SessionID)
+	httpReq.Header.Set("X-User-ID", chat.OwnerID)
+	httpReq.Header.Set("Idempotency-Key", "artifact-comments-"+uuid.NewString())
+	recorder := httptest.NewRecorder()
+	api.handleQuery(recorder, httpReq)
+	if recorder.Code >= 400 {
+		return fmt.Errorf("chat refused the message (%d): %s", recorder.Code, strings.TrimSpace(recorder.Body.String()))
+	}
+	return nil
+}
+
+// sendArtifactComments sends the page's new comments (or just the named ones) to its agent.
+func (api *StreamingAPI) sendArtifactComments(ctx context.Context, claims *UserClaims, target dashboardTarget, document dashboards.Dashboard, ids []string) (int, error) {
+	refuse := func(status int, reason, message string) (int, error) {
+		log.Printf("[ARTIFACT_COMMENTS] event=send_refused project=%s dashboard=%s user=%s reason=%s", target.ID, document.ID, claims.UserID, reason)
+		return 0, dashboardFailure(status, message)
+	}
+	if !dashboardAuthoringAllowed(claims, &target) {
+		return refuse(403, "not_a_builder", "The people who made this page choose what the agent changes.")
+	}
+	comments, err := listArtifactComments(ctx, target.Root, document.ID)
+	if err != nil {
+		return 0, err
+	}
+	comments = slices.DeleteFunc(comments, func(c artifactComment) bool {
+		return c.Status != artifactCommentNew || len(ids) > 0 && !slices.Contains(ids, c.ID)
+	})
+	if len(comments) == 0 {
+		return refuse(409, "nothing_new", "There are no new comments to send.")
+	}
+	chat, source, ok := artifactCommentAgent(ctx, target, document.ID)
+	if !ok {
+		return refuse(409, source, "No agent here can change this page. Ask the person who made it.")
+	}
+	name := artifactCommentAgentName(chat)
+	// Marked before the turn starts, so an answer that comes straight back is not overwritten.
+	for _, c := range comments {
+		if _, err := changeArtifactComment(ctx, target.Root, document.ID, c.ID, func(c *artifactComment) error { c.Status = artifactCommentSent; return nil }); err != nil {
+			return 0, err
+		}
+	}
+	if err := sendToProjectChat(api, chat, artifactCommentMessage(document.ID, document.Title, crewPersonShortName(claims.UserID), comments), "Comments on "+document.Title, claims.UserID); err != nil {
+		for _, c := range comments {
+			_, _ = changeArtifactComment(ctx, target.Root, document.ID, c.ID, func(c *artifactComment) error {
+				if c.Status == artifactCommentSent {
+					c.Status = artifactCommentNew
+				}
+				return nil
+			})
+		}
+		log.Printf("[ARTIFACT_COMMENTS] event=send_failed project=%s dashboard=%s user=%s chat=%s reason=%q", target.ID, document.ID, claims.UserID, chat.Record.ConversationKey, err)
+		return 0, dashboardFailure(409, "The comments were not sent because "+name+" is not running. Open its chat, then send again.")
+	}
+	log.Printf("[ARTIFACT_COMMENTS] event=sent project=%s dashboard=%s user=%s chat=%s agent=%s comments=%d", target.ID, document.ID, claims.UserID, chat.Record.ConversationKey, source, len(comments))
+	return len(comments), nil
+}
+
+// artifactCommentsView is the comments as this person sees them.
+func artifactCommentsView(ctx context.Context, claims *UserClaims, target dashboardTarget, id string) (map[string]any, error) {
+	comments, err := listArtifactComments(ctx, target.Root, id)
+	if err != nil {
+		return nil, err
+	}
+	builder := dashboardAuthoringAllowed(claims, &target)
+	for i := range comments {
+		comments[i].CanResolve = builder || comments[i].By == claims.UserID
+	}
+	chat, source, ok := artifactCommentAgent(ctx, target, id)
+	view := map[string]any{"comments": comments, "me": claims.UserID, "builder": builder, "can_send": builder && ok}
+	if ok {
+		view["agent"] = artifactCommentAgentName(chat)
+	}
+	logOnChange("artifact_comments|"+target.Root+"|"+id+"|"+claims.UserID, "[ARTIFACT_COMMENTS] event=listed project=%s dashboard=%s user=%s comments=%d builder=%t agent=%s chat=%s", target.ID, id, claims.UserID, len(comments), builder, source, chat.Record.ConversationKey)
+	return view, nil
+}
+
+const artifactCommentsOnlyArtifacts = "Only Artifacts take comments."
+
+// handleDashboardComments is the page's comments: GET lists them, POST adds, replies, resolves, reopens or sends.
+func (api *StreamingAPI) handleDashboardComments(w http.ResponseWriter, r *http.Request) {
+	resolved, ok := api.dashboardQuestionRequest(w, r, "")
+	if !ok {
+		return
+	}
+	claims, target, id := GetUserFromContext(r.Context()), resolved.Target, resolved.Resource.Dashboard
+	if !resolved.Snapshot.Artifact || resolved.Snapshot.Motion {
+		externalError(w, 404, "not_an_artifact", artifactCommentsOnlyArtifacts)
+		return
+	}
+	if r.Method == http.MethodPost {
+		var args struct {
+			Action  string          `json:"action"`
+			Comment string          `json:"comment_id"`
+			Text    string          `json:"text"`
+			Quote   string          `json:"quote"`
+			Where   json.RawMessage `json:"where"`
+			IDs     []string        `json:"comment_ids"`
+		}
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(&args) != nil {
+			externalError(w, 400, "invalid_arguments", "invalid comment")
+			return
+		}
+		comment := args.Comment
+		var err error
+		switch args.Action {
+		case "add":
+			var added artifactComment
+			added, err = addArtifactComment(r.Context(), target.Root, id, claims.UserID, args.Text, args.Quote, args.Where)
+			comment = added.ID
+		case "reply":
+			_, err = changeArtifactComment(r.Context(), target.Root, id, args.Comment, func(c *artifactComment) error {
+				return replyToArtifactComment(c, artifactCommentReply{By: claims.UserID, Text: args.Text})
+			})
+		case "resolve", "reopen":
+			_, err = changeArtifactComment(r.Context(), target.Root, id, args.Comment, func(c *artifactComment) error {
+				if c.By != claims.UserID && !dashboardAuthoringAllowed(claims, &target) {
+					return dashboardFailure(403, "The person who wrote this comment or the people who made the page can resolve it.")
+				}
+				c.Status = map[string]string{"resolve": artifactCommentResolved, "reopen": artifactCommentNew}[args.Action]
+				return nil
+			})
+		case "send":
+			_, err = api.sendArtifactComments(r.Context(), claims, target, resolved.Document, args.IDs)
+		default:
+			err = dashboardFailure(400, "unknown comment action")
+		}
+		if err != nil {
+			log.Printf("[ARTIFACT_COMMENTS] event=refused action=%s project=%s dashboard=%s user=%s comment=%s reason=%q", args.Action, target.ID, id, claims.UserID, comment, err)
+			dashboardError(w, err)
+			return
+		}
+		log.Printf("[ARTIFACT_COMMENTS] event=changed action=%s project=%s dashboard=%s user=%s comment=%s", args.Action, target.ID, id, claims.UserID, comment)
+		publishReportChanged(target.Root)
+	}
+	view, err := artifactCommentsView(r.Context(), claims, target, id)
+	if err != nil {
+		dashboardError(w, err)
+		return
+	}
+	externalJSON(w, view)
+}
+
+// handleDashboardCommentTool is the agents' side: read a page's comments, and answer one.
+func (api *StreamingAPI) handleDashboardCommentTool(w http.ResponseWriter, r *http.Request, claims *UserClaims, target dashboardTarget, action, id, commentID, text string) {
+	page, err := dashboardWorkspaceRequest(r.Context(), dashboards.Request{Root: target.Root, Action: "get", ID: id, Guard: dashboardFileGuard(claims)})
+	if err != nil {
+		dashboardError(w, err)
+		return
+	}
+	if page.Dashboard == nil || page.Snapshot == nil || !page.Snapshot.Artifact || page.Snapshot.Motion {
+		externalError(w, 404, "not_an_artifact", artifactCommentsOnlyArtifacts)
+		return
+	}
+	id = page.Dashboard.ID
+	if action == "answer_comment" {
+		if !dashboardAuthoringAllowed(claims, &target) {
+			log.Printf("[ARTIFACT_COMMENTS] event=refused action=answer project=%s dashboard=%s user=%s comment=%s reason=not_a_builder", target.ID, id, claims.UserID, commentID)
+			externalError(w, 403, "forbidden", "Only an agent of the people who made this page can answer its comments.")
+			return
+		}
+		name := ""
+		if session, _ := r.Context().Value(common.ChatSessionIDKey).(string); session != "" && target.Kind == "crew" {
+			if _, title, err := crewOwnChatForSession(r.Context(), claims, target.ID, session); err == nil {
+				name = title
+			}
+		}
+		if name == "" {
+			if chat, _, ok := artifactCommentAgent(r.Context(), target, id); ok {
+				name = artifactCommentAgentName(chat)
+			}
+		}
+		comment, err := changeArtifactComment(r.Context(), target.Root, id, commentID, func(c *artifactComment) error {
+			return replyToArtifactComment(c, artifactCommentReply{ByName: firstNonEmptyTrimmed(name, "The agent"), Agent: true, Text: text})
+		})
+		if err != nil {
+			log.Printf("[ARTIFACT_COMMENTS] event=refused action=answer project=%s dashboard=%s user=%s comment=%s reason=%q", target.ID, id, claims.UserID, commentID, err)
+			dashboardError(w, err)
+			return
+		}
+		log.Printf("[ARTIFACT_COMMENTS] event=answered project=%s dashboard=%s user=%s comment=%s status=%s", target.ID, id, claims.UserID, commentID, comment.Status)
+		publishReportChanged(target.Root)
+		externalJSON(w, map[string]any{"comment_id": comment.ID, "status": comment.Status})
+		return
+	}
+	view, err := artifactCommentsView(r.Context(), claims, target, id)
+	if err != nil {
+		dashboardError(w, err)
+		return
+	}
+	externalJSON(w, view)
+}

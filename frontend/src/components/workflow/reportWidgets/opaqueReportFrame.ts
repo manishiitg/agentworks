@@ -4,6 +4,7 @@ import { REPORT_THEME_VARS, withReportBootstrap, type ReportHostState, type Repo
 import type { ReportDataApi } from './reportEmbedContext'
 import type { ReportTabSelection } from './reportTabSelection'
 import type { ReportScroll } from './reportPlace'
+import type { PageCommentEvent, PageComments } from './pageComments'
 import { selectReportDocument } from '../reportDocuments'
 
 export type ReportDocumentContext = {
@@ -11,6 +12,8 @@ export type ReportDocumentContext = {
   theme: ReportHostTheme; tokens: Record<string, string>; viewportHeight: number
   functionsAvailable: boolean; blockedFunctions: string[]
   focus?: { value: string; token: number }; selection?: ReportTabSelection; scroll?: ReportScroll
+  /** An Artifact's comments (#7168); absent where the page takes none. */
+  comments?: PageComments
 }
 /** scroll, inUse and refreshes come only with an 'inspect' answer. */
 export type ReportDocumentSnapshot = ReportHostState & { fitViewport?: boolean; fitReason?: 'authored' | 'viewport_root'; renderer?: string; selection?: ReportTabSelection; scroll?: ReportScroll; inUse?: boolean; refreshes?: boolean }
@@ -19,6 +22,8 @@ export type ReportFrameOptions = {
   theme: ReportHostTheme; tokenSource?: HTMLElement | null
   widgets?: () => Partial<Pick<ReportDocumentContext, 'functionsAvailable' | 'blockedFunctions'>>
   focus?: { value: string; token: number }; selection?: ReportTabSelection; scroll?: ReportScroll
+  comments?: PageComments
+  onComment?: (event: PageCommentEvent) => void
   onState?: (state: ReportDocumentSnapshot) => void
   onLink?: (href: string) => boolean
   onShortcut?: (event: KeyboardEvent) => boolean
@@ -77,6 +82,7 @@ export class OpaqueReportFrame {
         selectReportDocument(options.dataApi.workspacePath, path.startsWith('db/reports/') ? path : 'db/reports/' + path)
       }
     })
+    this.bridge.handle('comment', value => { if (value && typeof value === 'object') this.options().onComment?.(value as PageCommentEvent) })
     this.bridge.handle('shortcut', value => {
       if (!value || typeof value !== 'object') return
       const key = value as KeyboardEvent
@@ -93,7 +99,7 @@ export class OpaqueReportFrame {
     return { title: options.title, kind: options.kind ?? 'report', dataAvailable: Boolean(options.dataApi), dataMethods: methods.filter(name => typeof options.dataApi?.[name] === 'function'), workspacePath: options.dataApi?.workspacePath ?? '', theme: options.theme, tokens,
       viewportHeight: Math.max(0, Math.min(window.innerHeight, viewport?.bottom ?? window.innerHeight) - Math.max(this.frame.getBoundingClientRect().top, viewport?.top ?? 0)),
       functionsAvailable: false, blockedFunctions: [], ...options.widgets?.(),
-      focus: options.focus, selection: options.selection, scroll: options.scroll,
+      focus: options.focus, selection: options.selection, scroll: options.scroll, comments: options.comments,
       ...(this.tooLarge ? { kind: 'html' as const, dataAvailable: false, dataMethods: [], functionsAvailable: false, blockedFunctions: [] } : {}) }
   }
 

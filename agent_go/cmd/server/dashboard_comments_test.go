@@ -1,0 +1,171 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/common"
+)
+
+// Comments on an Artifact (#7168): anyone who can open it comments; only its project's people send to the agent or
+// resolve someone else's comment; a stranger gets nothing; a live dashboard takes none.
+func TestArtifactCommentsFollowWhoMayOpenAndChangeThePage(t *testing.T) {
+	f := newExternalToolsFixture(t)
+	withProjectOwnerRegistry(t)
+	t.Setenv("AUTH_SECRET", "artifact-comments-test-secret")
+	t.Setenv("PUBLIC_URL", "https://example.com")
+	router := mux.NewRouter()
+	routes := router.PathPrefix("/api").Subrouter()
+	routes.HandleFunc("/dashboards", f.api.handleDashboards).Methods(http.MethodPost)
+	f.api.registerDashboardQuestionRoutes(routes)
+	server := httptest.NewServer(AuthMiddleware(router))
+	t.Cleanup(server.Close)
+	do := func(user, method, path string, status int, body any) map[string]any {
+		t.Helper()
+		token, err := GenerateJWT(user, user, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := json.Marshal(body)
+		req, err := http.NewRequest(method, server.URL+path, bytes.NewReader(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+token)
+		response, err := server.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		data, _ := io.ReadAll(response.Body)
+		if response.StatusCode != status {
+			t.Fatalf("%s %s %v as %s: %d %s, want %d", method, path, body, user, response.StatusCode, data, status)
+		}
+		out := map[string]any{}
+		_ = json.Unmarshal(data, &out)
+		return out
+	}
+	page := func(id string, artifact bool) string {
+		t.Helper()
+		call := map[string]any{"action": "create", "workspace": "Workflow/invoices", "dashboard_id": id, "title": "Plan", "artifact": artifact, "files": map[string]string{"index.html": "<p>Launch on 7 October</p>"}}
+		do("owner", http.MethodPost, "/api/dashboards", 200, call)
+		got := do("owner", http.MethodPost, "/api/dashboards", 200, map[string]any{"action": "get", "workspace": "Workflow/invoices", "dashboard_id": id})
+		return "/api/dashboards/" + got["resource_id"].(string) + "/comments"
+	}
+	live, plan := page("sales", false), page("plan", true)
+	do("owner", http.MethodGet, live, 404, nil)
+	do("outsider", http.MethodGet, plan, 404, nil)
+	do("outsider", http.MethodPost, plan, 404, map[string]any{"action": "add", "text": "Hello"})
+
+	last := func(view map[string]any) map[string]any {
+		t.Helper()
+		comments := view["comments"].([]any)
+		return comments[len(comments)-1].(map[string]any)
+	}
+	mine := last(do("reader", http.MethodPost, plan, 200, map[string]any{"action": "add", "text": "Use the 14th", "quote": "7 October", "where": map[string]any{"path": []int{1, 0}, "tag": "p"}}))
+	theirs := last(do("owner", http.MethodPost, plan, 200, map[string]any{"action": "add", "text": "Add a sign-off column"}))
+	if mine["status"] != artifactCommentNew || mine["can_resolve"] != true || theirs["where"] != nil {
+		t.Fatalf("saved comments: %v %v", mine, theirs)
+	}
+	do("reader", http.MethodPost, plan, 400, map[string]any{"action": "add", "text": " "})
+	do("reader", http.MethodPost, plan, 403, map[string]any{"action": "send"})
+	do("reader", http.MethodPost, plan, 403, map[string]any{"action": "resolve", "comment_id": theirs["comment_id"]})
+
+	// The agent answers with its tool; a reply makes the comment new again; only people resolve it.
+	answer := map[string]any{"action": "answer_comment", "workspace": "Workflow/invoices", "dashboard_id": "plan", "comment_id": mine["comment_id"], "text": "Moved to 14 October."}
+	do("reader", http.MethodPost, "/api/dashboards", 403, answer)
+	if got := do("owner", http.MethodPost, "/api/dashboards", 200, answer); got["status"] != artifactCommentAnswered {
+		t.Fatalf("answer: %v", got)
+	}
+	view := do("reader", http.MethodPost, plan, 200, map[string]any{"action": "reply", "comment_id": mine["comment_id"], "text": "The 15th, sorry"})
+	if first := view["comments"].([]any)[0].(map[string]any); first["status"] != artifactCommentNew || len(first["replies"].([]any)) != 2 || view["can_send"] != false {
+		t.Fatalf("reply: %v", view)
+	}
+	view = do("reader", http.MethodPost, plan, 200, map[string]any{"action": "resolve", "comment_id": mine["comment_id"]})
+	if first := view["comments"].([]any)[0].(map[string]any); first["status"] != artifactCommentResolved {
+		t.Fatalf("resolve: %v", view)
+	}
+	if got := do("owner", http.MethodPost, "/api/dashboards", 200, answer); got["status"] != artifactCommentResolved {
+		t.Fatalf("an agent's answer reopened a resolved comment: %v", got)
+	}
+}
+
+// Sent comments go to the chat that last saved the page, as one message, and stay new if that chat refuses them.
+func TestArtifactCommentsGoToTheAgentThatMadeThePage(t *testing.T) {
+	f, _ := newExternalCrewCommandFixture(t)
+	owner := &UserClaims{UserID: "owner", Username: "owner"}
+	ctx := context.WithValue(context.Background(), UserContextKey, owner)
+	entries := map[string]ProductConversationRecord{}
+	for session, title := range map[string]string{"sess-main": "Main agent", "sess-plan": "Launch agent"} {
+		key := "team" + codeChatSideMarker + session
+		entries[productConversationRegistryEntryKey(crewProfileID, key)] = ProductConversationRecord{ProfileID: crewProfileID, ConversationKey: key, ResourceID: "team", SessionID: session, Title: title, WorkspacePath: externalCommandCrewRoot}
+	}
+	if err := defaultProductConversationRegistryStore().writeDocument(ctx, productConversationRegistryPath("owner"), productConversationRegistryDocument{Entries: entries}); err != nil {
+		t.Fatal(err)
+	}
+	dashboard := func(body map[string]any) *httptest.ResponseRecorder {
+		t.Helper()
+		body["workspace"], body["dashboard_id"] = externalCommandCrewRoot, "plan"
+		raw, _ := json.Marshal(body)
+		r := adminRequest(http.MethodPost, "/api/dashboards", string(raw), owner, nil)
+		w := httptest.NewRecorder()
+		f.api.handleDashboards(w, r.WithContext(context.WithValue(r.Context(), common.ChatSessionIDKey, "sess-plan")))
+		if w.Code != http.StatusOK {
+			t.Fatalf("%v: %d %s", body["action"], w.Code, w.Body.String())
+		}
+		return w
+	}
+	dashboard(map[string]any{"action": "create", "title": "Plan", "artifact": true, "files": map[string]string{"index.html": "<p>Launch on 7 October</p>"}})
+	target, err := f.api.dashboardTarget(ctx, owner, externalCommandCrewRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	added, err := addArtifactComment(ctx, target.Root, "plan", "owner", "Use the 14th", "7 October", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sentTo, message string
+	var refused error
+	previous := sendToProjectChat
+	sendToProjectChat = func(_ *StreamingAPI, chat crewOwnerChat, text, _, _ string) error {
+		sentTo, message = chat.Record.SessionID, text
+		return refused
+	}
+	t.Cleanup(func() { sendToProjectChat = previous })
+	var listed struct {
+		Comments []artifactComment `json:"comments"`
+		Agent    string            `json:"agent"`
+	}
+	list := func() artifactComment {
+		t.Helper()
+		if err := json.Unmarshal(dashboard(map[string]any{"action": "comments"}).Body.Bytes(), &listed); err != nil || len(listed.Comments) != 1 {
+			t.Fatalf("comments: %v %+v", err, listed)
+		}
+		return listed.Comments[0]
+	}
+	page := map[string]any{}
+	_ = json.Unmarshal(dashboard(map[string]any{"action": "get"}).Body.Bytes(), &page)
+	resolved, err := f.api.resolveDashboardQuestion(ctx, owner, page["resource_id"].(string), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused = io.ErrUnexpectedEOF
+	if _, err := f.api.sendArtifactComments(ctx, owner, resolved.Target, resolved.Document, nil); err == nil || !strings.Contains(err.Error(), "Launch agent is not running") || list().Status != artifactCommentNew {
+		t.Fatalf("a refused send: %v %+v", err, listed)
+	}
+	refused = nil
+	if n, err := f.api.sendArtifactComments(ctx, owner, resolved.Target, resolved.Document, nil); err != nil || n != 1 {
+		t.Fatalf("send: %d %v", n, err)
+	}
+	if sentTo != "sess-plan" || !strings.Contains(message, added.ID) || !strings.Contains(message, "7 October") || list().Status != artifactCommentSent || listed.Agent != "Launch agent" {
+		t.Fatalf("sent to %q: %s %+v", sentTo, message, listed)
+	}
+}

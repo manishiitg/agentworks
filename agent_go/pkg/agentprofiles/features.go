@@ -198,7 +198,7 @@ var featureCatalog = map[string]featureDefinition{
 	},
 	"dashboard": {
 		Dependencies:    []string{"database", "files"},
-		Tools:           []string{"upload_dashboard_asset", "validate_report_html", "preview_report", "get_dashboard_catalog", "list_dashboards", "get_dashboard", "create_dashboard", "update_dashboard", "validate_dashboard", "preview_dashboard", "export_dashboard_motion", "list_dashboard_videos", "delete_dashboard", "undelete_dashboard", "share_dashboard_with_team", "restore_dashboard", "get_dashboard_link", "get_dashboard_share", "share_dashboard"},
+		Tools:           []string{"upload_dashboard_asset", "validate_report_html", "preview_report", "get_dashboard_catalog", "list_dashboards", "get_dashboard", "create_dashboard", "update_dashboard", "validate_dashboard", "preview_dashboard", "export_dashboard_motion", "list_dashboard_videos", "list_artifact_comments", "answer_artifact_comment", "delete_dashboard", "undelete_dashboard", "share_dashboard_with_team", "restore_dashboard", "get_dashboard_link", "get_dashboard_share", "share_dashboard"},
 		Skills:          []string{"panel-dashboard"},
 		UIPanels:        []string{"dashboard"},
 		PromptExtension: "A visual Dashboard is enabled. Read the attached panel-dashboard skill before editing. Use hosted React TSX with shared shadcn/Recharts: dashboard action=catalog, then create or update (each save is live at once; fix what its check reports) and preview. Use TSX for live dashboards and HTML for a quick shareable page; JSON dashboards are not supported. Use current project data, Ask, functions and sharing. Do not create a separate app/dev server unless requested.",
