@@ -10,7 +10,8 @@ import { ArrowRight, BarChart3, Check, ChevronDown, ChevronLeft, ChevronRight, L
 import { useMobileViewport } from '../../hooks/useMobileViewport'
 import { useQueryClient } from '@tanstack/react-query'
 import { agentApi } from '../../services/api'
-import { type ProviderConnection } from '../../services/llm-config-api'
+import { llmConfigService, providerApiErrorText, type ProviderConnection } from '../../services/llm-config-api'
+import { serverAccounts } from '../../services/serverAccounts'
 import { useChatStore } from '../../stores/useChatStore'
 import { workChatModelsQueryKey } from './useWorkChatModels'
 import { useCommandDialogStore } from '../../stores/useCommandDialogStore'
@@ -28,6 +29,7 @@ import { openChatContextPanelEvent } from '../../components/workspace/ChatContex
 import { desktopLabels } from '../../utils/desktopPlatform'
 import { useChatMachinePlace } from './chatMachinePlace'
 import { MachineAIAccountsModal } from './MachineAITools'
+import { ComposerByokInlinePicker, ComposerByokModal } from './ComposerByokPicker'
 import { TID } from '../../testids'
 
 const chipClass = 'inline-flex max-w-40 items-center gap-0.5 rounded px-1 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 data-[state=open]:bg-muted'
@@ -261,6 +263,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
   const profileId = meta?.agentProfileId || ''
   const { projectId, serverConnection, sshMachine, sourceConnection } = useChatMachinePlace(meta)
   const [machineAccountsModal, setMachineAccountsModal] = useState<{ addProvider?: string } | null>(null)
+  const [byokBrowseModal, setByokBrowseModal] = useState<{ initialSearch: string } | null>(null)
   const macProject = meta?.agentProfileChatLocation === 'mac' && !sourceConnection && projectId ? projectId : undefined
   const effectiveWorkspacePath = sourceConnection || macProject ? '' : workspacePath
   const key = meta?.agentProfileConversationKey
@@ -373,6 +376,42 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
     ? inUseAccount.via_connection ? (inUseAccount.display_name.split(' · ')[0]?.trim() || 'Server') : machine.shortName
     : undefined
   const keyService = selectedOption?.provider === 'pi-cli' ? byokServiceOf(inUseAccount) : undefined
+  const canManageByok = Boolean(keyService && inUseAccount && !inUseAccount.via_connection && (inUseAccount.can_manage === true || accountRelation(inUseAccount) === 'own'))
+  const saveByokPicks = async (nextModels: string[]) => {
+    if (!inUseAccount || nextModels.length === 0) return
+    if (sourceConnection) {
+      await serverAccounts(sourceConnection).updateAccount(inUseAccount.id, { allowed_models: nextModels })
+    } else {
+      await llmConfigService.setAccountAllowedModels(inUseAccount.id, nextModels)
+    }
+    window.dispatchEvent(new Event('provider-connections-changed'))
+    void sources.refresh()
+  }
+  const toggleByokPin = async (modelId: string) => {
+    if (!inUseAccount) return
+    const current = inUseAccount.allowed_models ?? []
+    const exists = current.includes(modelId)
+    if (exists && current.length <= 1) return
+    const next = exists ? current.filter(id => id !== modelId) : [...current, modelId]
+    try {
+      await saveByokPicks(next)
+    } catch (cause) {
+      useChatStore.getState().addToast(providerApiErrorText(cause, 'Could not update pinned models.'), 'error')
+    }
+  }
+  const useByokModel = async (modelId: string) => {
+    if (!inUseAccount) return
+    const current = inUseAccount.allowed_models ?? []
+    const newlyPinned = !current.includes(modelId)
+    if (newlyPinned) {
+      await saveByokPicks([...current, modelId])
+    }
+    if (!pickModel(selectedOption, modelId)) setMenuOpen(false)
+    if (newlyPinned) {
+      const shortName = modelId.includes('/') ? modelId.slice(modelId.indexOf('/') + 1) : modelId
+      useChatStore.getState().addToast(`Switched to ${shortName} · pinned to your quick list`, 'success')
+    }
+  }
   const models: Choice[] = accountSelectionDisabled ? [] : selectableModels.map(model => ({ id: model.model_id, label: model.model_name || model.model_id, isFree: Boolean(model.is_free) }))
   const currentModel = unavailable ? '' : meta?.agentProfileModelID || defaultForOption(selectedOption, connectionId).modelId
   const levels = unavailable ? [] : levelsForModel(currentModel)
@@ -467,7 +506,20 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
   const accountChoices = isAccountListedProvider(selectedOption.provider, sources.providerManifest) && !accountSelectionDisabled
     ? accountModels.filter(model => models.some(choice => choice.id === model.model_id)) : []
   const separator = <Menu.Separator className="my-1 h-px bg-border" />
-  const subContentClass = accountChoices.length > 1 ? `${contentClass} w-[min(340px,calc(100vw-24px))]` : contentClass
+  const subContentClass = (accountChoices.length > 1 || canManageByok) ? `${contentClass} w-[min(340px,calc(100vw-24px))]` : contentClass
+  const byokModal = byokBrowseModal && canManageByok && inUseAccount && keyService ? (
+    <ComposerByokModal
+      account={inUseAccount}
+      service={keyService}
+      currentModel={currentModel}
+      workspacePath={effectiveWorkspacePath || undefined}
+      connection={sourceConnection}
+      initialSearch={byokBrowseModal.initialSearch}
+      onSavePicks={saveByokPicks}
+      onUseModel={useByokModel}
+      onClose={() => setByokBrowseModal(null)}
+    />
+  ) : null
   // This chat's account, one row in the menu: which account it uses and where that login works (PLAT-856-441).
   const currentAccounts = cliGroups.find(group => group.option.id === selectedOption.id)?.accounts || []
   const inUseAccountChoice = currentAccounts.find(account => account.id === currentAccountId)
@@ -483,7 +535,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
     <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
   </Menu.SubTrigger>
 
-  if (workProviderIds.length < 2 && groups.length < 2 && models.length < 2 && levels.length < 2 && !sessionId) return <>{fallbackMenu}</>
+  if (workProviderIds.length < 2 && groups.length < 2 && models.length < 2 && levels.length < 2 && !sessionId && !canManageByok) return <>{fallbackMenu}</>
   // The chip names the model; effort is its own dropdown beside it, so changing it is one click (owner, 25 Nov).
   // On an SSH machine without this chat's tool the chat can't run (the machine refuses the turn): say so on the chip.
   const missingOnMachine = Boolean(sshMachine && isProviderMissing(selectedOption.provider))
@@ -658,7 +710,21 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
               </div>
             ) : mobileSheetView === 'model' ? (
               <div className="space-y-1 p-2">
-                {accountChoices.length > 1 ? (
+                {canManageByok && inUseAccount && keyService ? (
+                  <ComposerByokInlinePicker
+                    account={inUseAccount}
+                    service={keyService}
+                    pinnedModels={models}
+                    currentModel={currentModel}
+                    workspacePath={effectiveWorkspacePath || undefined}
+                    connection={sourceConnection}
+                    disabled={saving}
+                    onSelectPinned={modelId => { if (!pickModel(selectedOption, modelId)) onMenuOpen(false) }}
+                    onUseCatalogModel={modelId => useByokModel(modelId)}
+                    onTogglePin={toggleByokPin}
+                    onOpenBrowse={initialSearch => { onMenuOpen(false); setByokBrowseModal({ initialSearch }) }}
+                  />
+                ) : accountChoices.length > 1 ? (
                   <AccountModelPicker models={accountChoices} selectedModelId={currentModel} loading={accountModelsLoading} onSelect={modelId => { if (!pickModel(selectedOption, modelId)) onMenuOpen(false) }} />
                 ) : models.length > 0 ? (
                   models.map(model => (
@@ -754,6 +820,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
         </div>,
         document.body,
       )}
+      {byokModal}
       {machineAccountsModal && sshMachine && (
         <MachineAIAccountsModal server={sshMachine} initialAddProvider={machineAccountsModal.addProvider} onClose={closeMachineAccounts} onChanged={refreshMachineSources} />
       )}
@@ -842,7 +909,21 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
         {groups.map((group, index) => <Fragment key={group.option.id}>
           {index > 0 && separator}
           <Menu.Label className={labelClass}>{group.option.label || group.option.provider || group.option.id}</Menu.Label>
-          {group.current && accountChoices.length > 1
+          {group.current && canManageByok && inUseAccount && keyService
+            ? <ComposerByokInlinePicker
+                account={inUseAccount}
+                service={keyService}
+                pinnedModels={group.models}
+                currentModel={currentModel}
+                workspacePath={effectiveWorkspacePath || undefined}
+                connection={sourceConnection}
+                disabled={saving}
+                onSelectPinned={modelId => { if (!pickModel(group.option, modelId)) setMenuOpen(false) }}
+                onUseCatalogModel={modelId => useByokModel(modelId)}
+                onTogglePin={toggleByokPin}
+                onOpenBrowse={initialSearch => { afterClose.current = () => setByokBrowseModal({ initialSearch }); setMenuOpen(false) }}
+              />
+            : group.current && accountChoices.length > 1
             // The menu's type-to-jump would take the search box's keys.
             ? <div onKeyDown={event => event.stopPropagation()}>
               <AccountModelPicker models={accountChoices} selectedModelId={currentModel} loading={accountModelsLoading} onSelect={modelId => { if (!pickModel(selectedOption, modelId)) setMenuOpen(false) }} />
@@ -865,7 +946,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
               <span className="min-w-0 flex-1 truncate">{sshMachine ? `AI accounts on ${sshMachine.name}` : 'Open Settings → AI accounts'}</span>
             </Menu.Item>
           </>}
-          {group.current && keyService && <>
+          {group.current && keyService && !canManageByok && <>
             {separator}
             <Menu.Item className={rowClass} onSelect={openModels}>
               <Settings2 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
@@ -957,6 +1038,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
     <span className="truncate">{queuedSwitch.stage === 'compacting' ? `Summarizing → ${queuedSwitch.label}` : `→ ${queuedSwitch.label} after this reply`}</span>
     {queuedSwitch.stage === 'waiting' && <button type="button" className="rounded px-1 hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => void changeChatContext(sessionId, { action: 'cancel_switch' })}>Cancel</button>}
   </span>}
+  {byokModal}
   {machineAccountsModal && sshMachine && (
     <MachineAIAccountsModal
       server={sshMachine}
