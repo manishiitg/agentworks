@@ -1197,6 +1197,7 @@ func queryAgentMailboxConversations(ctx context.Context, where string, args ...a
 	if err != nil {
 		return nil, err
 	}
+	scanCtx, _ := withTerminalCrewScanScope(ctx)
 	var out []agentConversation
 	for rows.Next() {
 		var c agentConversation
@@ -1209,7 +1210,7 @@ func queryAgentMailboxConversations(ctx context.Context, where string, args ...a
 			rows.Close()
 			return nil, err
 		}
-		if publishedConversation(c) && recheckAgentConversationContact(ctx, c) != nil {
+		if publishedConversation(c) && recheckAgentConversationContact(scanCtx, c) != nil {
 			continue
 		}
 		out = append(out, c)

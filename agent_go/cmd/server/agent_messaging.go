@@ -93,6 +93,10 @@ type agentMessageEndpoint struct {
 	PublishedAsker string `json:"published_asker,omitempty"`
 	ReplyInbox     string `json:"reply_inbox,omitempty"`
 	TeamAgentID    string `json:"team_agent_id,omitempty"`
+	// TeamProjectID is a locator hint for terminal Team endpoints only, never an
+	// authority grant: admission always re-reads that Team's team.json live and
+	// verifies the terminal row, falling back to a full scan on miss/stale (#7140).
+	TeamProjectID  string `json:"team_project_id,omitempty"`
 	ConditionJob   string `json:"condition_job,omitempty"`
 	NamedAgentID   string `json:"named_agent_id,omitempty"`
 	UserID         string `json:"user_id"`
@@ -358,7 +362,7 @@ func targetMessageEndpoint(userID string, t triggerTarget) agentMessageEndpoint 
 func targetMessageEndpointForTarget(userID string, t triggerTarget) agentMessageEndpoint {
 	if t.NamedAgentID != "" {
 		if t.TeamAgentID != "" && t.ShareOwnerUserID != "" {
-			return agentMessageEndpoint{TeamAgentID: t.TeamAgentID, UserID: t.ShareOwnerUserID, Kind: triggerCallerUser, ID: t.ShareOwnerUserID, Label: t.Label, External: true, NamedAgentID: t.NamedAgentID}
+			return agentMessageEndpoint{TeamAgentID: t.TeamAgentID, TeamProjectID: t.TeamProjectID, UserID: t.ShareOwnerUserID, Kind: triggerCallerUser, ID: t.ShareOwnerUserID, Label: t.Label, External: true, NamedAgentID: t.NamedAgentID}
 		}
 		if t.ShareID != "" {
 			return agentMessageEndpoint{UserID: t.ShareOwnerUserID, Kind: triggerCallerUser, ID: t.ShareOwnerUserID, Label: t.Label, External: true, NamedAgentID: t.NamedAgentID, ShareID: t.ShareID, ShareVersion: t.ShareVersion}
@@ -2204,6 +2208,8 @@ func sameAgentMessageEndpoint(a, b agentMessageEndpoint) bool {
 		return false
 	}
 	a.Hosted, b.Hosted = nil, nil
+	// TeamProjectID is a locator hint, not part of endpoint identity (#7140).
+	a.TeamProjectID, b.TeamProjectID = "", ""
 	return a == b
 }
 

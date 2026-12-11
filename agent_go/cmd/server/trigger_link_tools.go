@@ -32,9 +32,10 @@ const (
 var triggerTargetPollInterval = 10 * time.Second
 
 type triggerTarget struct {
-	Hosted       *hostedBridgeBinding // Backend-owned named app destination.
-	TeamAgentID  string               // Server-issued Team identity; native chat keys are transport details.
-	NamedAgentID string               // Message-only address; never used for structured functions.
+	Hosted        *hostedBridgeBinding // Backend-owned named app destination.
+	TeamAgentID   string               // Server-issued Team identity; native chat keys are transport details.
+	TeamProjectID string               // Locator hint for terminal Team endpoints only; never an authority grant (#7140).
+	NamedAgentID  string               // Message-only address; never used for structured functions.
 	// A named agent shared by another account: the grant that allows sending to it.
 	ShareOwnerUserID string
 	ShareID          string

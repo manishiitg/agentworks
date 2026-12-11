@@ -33,6 +33,24 @@ func publishedConversation(c agentConversation) bool {
 // This server-issued endpoint grants exactly one inbox, never the asker's files,
 // native key or project tools. The ordinary publication audience remains live.
 func recheckAgentConversationContact(ctx context.Context, c agentConversation) error {
+	if scope := terminalCrewScanScopeFrom(ctx); scope != nil && c.ID != "" {
+		scope.mu.Lock()
+		if err, ok := scope.contactChecked[c.ID]; ok {
+			scope.contactDeduped++
+			scope.mu.Unlock()
+			return err
+		}
+		scope.mu.Unlock()
+		err := recheckAgentConversationContactLive(ctx, c)
+		scope.mu.Lock()
+		scope.contactChecked[c.ID] = err
+		scope.mu.Unlock()
+		return err
+	}
+	return recheckAgentConversationContactLive(ctx, c)
+}
+
+func recheckAgentConversationContactLive(ctx context.Context, c agentConversation) error {
 	if handled, err := crewTeamConversationAdmission(ctx, c); handled {
 		if err != nil {
 			return err
