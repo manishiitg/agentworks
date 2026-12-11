@@ -387,7 +387,11 @@ func crewTeamAdmitTerminalEndpoint(ctx context.Context, viewer string, e agentMe
 		e.NamedAgentID, t.ProjectID, lookupScans, lookupReason,
 	)
 	if err != nil {
-		reason = "terminal_registry"
+		if errors.Is(err, errTerminalDuplicateMembership) {
+			reason = "duplicate_membership"
+		} else {
+			reason = "terminal_registry"
+		}
 		return crewTeam{}, crewTeamRegisteredAgent{}, err
 	}
 	if !found || row.Kind != "terminal" || row.ID != e.TeamAgentID || row.OwnerID != e.UserID || row.Terminal == nil || row.Terminal.NamedAgentID != e.NamedAgentID {

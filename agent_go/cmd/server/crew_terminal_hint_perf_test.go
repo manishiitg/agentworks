@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -190,17 +191,25 @@ func TestCrewTeamTerminalHintAdmissionAndWakeDedup(t *testing.T) {
 		t.Fatal("sameAgentMessageEndpoint must ignore TeamProjectID locator hint")
 	}
 
-	// 1. Hinted admission: 0 full directory scans for both crewTeamAdmittedTeam and crewTeamMessageInstructions.
-	before := terminalCrewFullScans.Load()
+	// 1. Hinted admission: after the one-time post-write duplicate check, steady-state
+	//    crewTeamAdmittedTeam and crewTeamMessageInstructions run 0 full directory scans.
 	gotTeam, err := crewTeamAdmittedTeam(ctx, "member", hintedEP)
 	if err != nil {
-		t.Fatalf("crewTeamAdmittedTeam(hinted): %v", err)
+		t.Fatalf("crewTeamAdmittedTeam(hinted warm): %v", err)
+	}
+	if gotTeam.ProjectID != "team-a" {
+		t.Fatalf("got project %q, want team-a", gotTeam.ProjectID)
+	}
+	before := terminalCrewFullScans.Load()
+	gotTeam, err = crewTeamAdmittedTeam(ctx, "member", hintedEP)
+	if err != nil {
+		t.Fatalf("crewTeamAdmittedTeam(hinted steady): %v", err)
 	}
 	if gotTeam.ProjectID != "team-a" {
 		t.Fatalf("got project %q, want team-a", gotTeam.ProjectID)
 	}
 	if delta := terminalCrewFullScans.Load() - before; delta != 0 {
-		t.Fatalf("hinted crewTeamAdmittedTeam ran %d full scans, want 0", delta)
+		t.Fatalf("steady hinted crewTeamAdmittedTeam ran %d full scans, want 0", delta)
 	}
 	if !strings.Contains(logs.String(), "[TEAM_TERMINAL_ADMIT] event=lookup named=na-term-1 team=team-a scans=0 reason=hint_hit") {
 		t.Fatalf("expected hint_hit log line, got:\n%s", logs.String())
@@ -321,6 +330,58 @@ func TestCrewTeamTerminalHintAdmissionAndWakeDedup(t *testing.T) {
 	}
 	if wrongDir, err := crewTeamDir("team-wrong-row"); err == nil {
 		_ = os.RemoveAll(wrongDir)
+	}
+
+	//    (f) duplicate membership parity: same named terminal in TWO Teams, with a hint pointing at one,
+	//        must return the exact same refusal as the full scan and log reason=duplicate_membership.
+	dupTeamAgentID := crewTeamAgentIDPrefix + "88888888-2222-4333-8444-555555555555"
+	writeTeam("team-dup", crewTeam{
+		RegistryVersion: 1,
+		ProjectID:       "team-dup",
+		Name:            "Team Dup",
+		OwnerID:         "owner",
+		On:              true,
+		People:          []crewTeamPerson{{UserID: "owner"}, {UserID: "member"}},
+		Agents: map[string]crewTeamRegisteredAgent{
+			dupTeamAgentID: {
+				ID:      dupTeamAgentID,
+				OwnerID: "owner",
+				Tab:     "terminal-dup",
+				ChatKey: "sess-1",
+				Name:    "Term Dup",
+				Place:   "mac",
+				Kind:    "terminal",
+				InTeam:  true,
+				Terminal: &crewTeamTerminal{
+					NamedAgentID: "na-term-1",
+					AttachmentID: "att-1",
+					Provider:     "claude",
+				},
+			},
+		},
+	})
+	logOffset = len(logs.String())
+	_, hintedDupErr := crewTeamAdmittedTeam(ctx, "member", hintedEP)
+	_, scanDupErr := crewTeamAdmittedTeam(ctx, "member", legacyEP)
+	if !errors.Is(hintedDupErr, errTerminalDuplicateMembership) {
+		t.Fatalf("hinted duplicate membership err = %v, want errTerminalDuplicateMembership", hintedDupErr)
+	}
+	if !errors.Is(scanDupErr, errTerminalDuplicateMembership) {
+		t.Fatalf("scan duplicate membership err = %v, want errTerminalDuplicateMembership", scanDupErr)
+	}
+	if hintedDupErr.Error() != scanDupErr.Error() {
+		t.Fatalf("hinted err %q != scan err %q", hintedDupErr.Error(), scanDupErr.Error())
+	}
+	if !strings.Contains(logs.String()[logOffset:], "reason=duplicate_membership") {
+		t.Fatalf("expected reason=duplicate_membership in logs, got:\n%s", logs.String()[logOffset:])
+	}
+	// Clean up team-dup and confirm steady-state hinted admission recovers cleanly with 0 scans.
+	if dupDir, err := crewTeamDir("team-dup"); err == nil {
+		_ = os.RemoveAll(dupDir)
+		evictCrewTeamParsed(filepath.Join(dupDir, "team.json"))
+	}
+	if _, err := crewTeamAdmittedTeam(ctx, "member", hintedEP); err != nil {
+		t.Fatalf("crewTeamAdmittedTeam after removing duplicate: %v", err)
 	}
 
 	// 4. Wake-pass scan scope deduplicates conversation contact checks and caps legacy full scans at 1.

@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync"
@@ -20,6 +20,81 @@ var crewTerminalJoinMu sync.Mutex
 // terminalCrewFullScans counts full team-folders directory scans performed by
 // terminalCrewMemberships (used for observability and tests, #7140).
 var terminalCrewFullScans atomic.Int64
+
+// errTerminalDuplicateMembership is returned whenever a named terminal agent
+// is listed in more than one Team's team.json. Both full-scan and hinted lookup
+// paths must return this identical refusal (#7140).
+var errTerminalDuplicateMembership = errors.New("This native agent is listed in more than one project; leave the extra project first.")
+
+// terminalCrewDupWatch tracks ONLY which named terminal IDs appear in more than
+// one team.json for the current (stateRoot, crewTeamWriteGen, team-folders dir
+// stat) snapshot. It is deny-only (never grants access, never returns a Team,
+// and never skips live team.json verification): it only ensures a hinted lookup
+// falls back to the full scan whenever any duplicate membership exists (#7140).
+var terminalCrewDupWatch struct {
+	mu         sync.Mutex
+	ready      bool
+	stateRoot  string
+	writeGen   uint64
+	dirExists  bool
+	dirModNano int64
+	dirSize    int64
+	duplicates map[string]bool
+}
+
+func terminalCrewHasDuplicate(ctx context.Context, named string) (bool, map[string]string, int, error) {
+	root, err := crewroot.StateRoot()
+	if err != nil {
+		return false, nil, 0, err
+	}
+	gen := crewTeamWriteGen.Load()
+	var dirExists bool
+	var dirModNano, dirSize int64
+	if info, statErr := os.Stat(filepath.Join(root, "team-folders")); statErr == nil {
+		dirExists = true
+		dirModNano = info.ModTime().UnixNano()
+		dirSize = info.Size()
+	} else if !os.IsNotExist(statErr) {
+		return false, nil, 0, statErr
+	}
+
+	terminalCrewDupWatch.mu.Lock()
+	if terminalCrewDupWatch.ready &&
+		terminalCrewDupWatch.stateRoot == root &&
+		terminalCrewDupWatch.writeGen == gen &&
+		terminalCrewDupWatch.dirExists == dirExists &&
+		terminalCrewDupWatch.dirModNano == dirModNano &&
+		terminalCrewDupWatch.dirSize == dirSize {
+		dup := terminalCrewDupWatch.duplicates[named]
+		terminalCrewDupWatch.mu.Unlock()
+		return dup, nil, 0, nil
+	}
+	terminalCrewDupWatch.mu.Unlock()
+
+	joined, scans, err := terminalCrewMembershipsCtxWithCount(ctx)
+	if err != nil {
+		return false, nil, scans, err
+	}
+	dups := map[string]bool{}
+	for id, project := range joined {
+		if project == "" {
+			dups[id] = true
+		}
+	}
+	terminalCrewDupWatch.mu.Lock()
+	// Record only if no newer write raced with our scan.
+	if crewTeamWriteGen.Load() == gen {
+		terminalCrewDupWatch.ready = true
+		terminalCrewDupWatch.stateRoot = root
+		terminalCrewDupWatch.writeGen = gen
+		terminalCrewDupWatch.dirExists = dirExists
+		terminalCrewDupWatch.dirModNano = dirModNano
+		terminalCrewDupWatch.dirSize = dirSize
+		terminalCrewDupWatch.duplicates = dups
+	}
+	terminalCrewDupWatch.mu.Unlock()
+	return dups[named], joined, scans, nil
+}
 
 // terminalCrewScanScope is strictly scoped to a single wake scan or mailbox
 // query (never persisted or shared across scans/requests). It avoids repeating
@@ -167,56 +242,76 @@ func terminalCrewForNamed(named string) (crewTeam, crewTeamRegisteredAgent, bool
 func terminalCrewForNamedWithHint(ctx context.Context, named, hintProject string) (crewTeam, crewTeamRegisteredAgent, bool, string, int, error) {
 	scope := terminalCrewScanScopeFrom(ctx)
 	fallbackReason := "hint_miss"
+	dupScans := 0
+	var freshJoined map[string]string
 	if hintProject != "" {
-		fallbackReason = "hint_stale"
-		if _, dirErr := crewTeamDir(hintProject); dirErr == nil {
-			t, err := readCrewTeamCtx(ctx, hintProject)
-			if err == nil {
-				for _, row := range t.Agents {
-					if row.Kind == "terminal" && row.Terminal != nil && row.Terminal.NamedAgentID == named {
-						if scope != nil {
-							scope.mu.Lock()
-							scope.hintHits++
-							scope.mu.Unlock()
+		hasDup, scanned, scans, dupErr := terminalCrewHasDuplicate(ctx, named)
+		freshJoined = scanned
+		dupScans = scans
+		if dupErr != nil {
+			return crewTeam{}, crewTeamRegisteredAgent{}, false, "hint_error", scans, dupErr
+		}
+		if hasDup {
+			fallbackReason = "duplicate_membership"
+		} else {
+			fallbackReason = "hint_stale"
+			if _, dirErr := crewTeamDir(hintProject); dirErr == nil {
+				t, err := readCrewTeamCtx(ctx, hintProject)
+				if err == nil {
+					for _, row := range t.Agents {
+						if row.Kind == "terminal" && row.Terminal != nil && row.Terminal.NamedAgentID == named {
+							if scope != nil {
+								scope.mu.Lock()
+								scope.hintHits++
+								scope.mu.Unlock()
+							}
+							return t, row, true, "hint_hit", dupScans, nil
 						}
-						return t, row, true, "hint_hit", 0, nil
 					}
+				} else if !os.IsNotExist(err) {
+					return crewTeam{}, crewTeamRegisteredAgent{}, false, "hint_error", dupScans, err
 				}
-			} else if !os.IsNotExist(err) {
-				return crewTeam{}, crewTeamRegisteredAgent{}, false, "hint_error", 0, err
 			}
 		}
 	}
 	if scope != nil {
 		scope.mu.Lock()
-		if fallbackReason == "hint_stale" {
+		switch fallbackReason {
+		case "hint_stale":
 			scope.hintStale++
-		} else {
+		case "hint_miss":
 			scope.hintMisses++
 		}
 		scope.mu.Unlock()
 	}
-	joined, scans, err := terminalCrewMembershipsCtxWithCount(ctx)
-	if err != nil {
-		return crewTeam{}, crewTeamRegisteredAgent{}, false, fallbackReason, scans, err
+	joined := freshJoined
+	totalScans := dupScans
+	if joined == nil {
+		var scans int
+		var err error
+		joined, scans, err = terminalCrewMembershipsCtxWithCount(ctx)
+		totalScans += scans
+		if err != nil {
+			return crewTeam{}, crewTeamRegisteredAgent{}, false, fallbackReason, totalScans, err
+		}
 	}
 	project, found := joined[named]
 	if !found {
-		return crewTeam{}, crewTeamRegisteredAgent{}, false, fallbackReason, scans, nil
+		return crewTeam{}, crewTeamRegisteredAgent{}, false, fallbackReason, totalScans, nil
 	}
 	if project == "" {
-		return crewTeam{}, crewTeamRegisteredAgent{}, false, fallbackReason, scans, fmt.Errorf("This native agent is listed in more than one project; leave the extra project first.")
+		return crewTeam{}, crewTeamRegisteredAgent{}, false, "duplicate_membership", totalScans, errTerminalDuplicateMembership
 	}
 	t, err := readCrewTeamCtx(ctx, project)
 	if err != nil {
-		return crewTeam{}, crewTeamRegisteredAgent{}, false, fallbackReason, scans, err
+		return crewTeam{}, crewTeamRegisteredAgent{}, false, fallbackReason, totalScans, err
 	}
 	for _, row := range t.Agents {
 		if row.Kind == "terminal" && row.Terminal != nil && row.Terminal.NamedAgentID == named {
-			return t, row, true, fallbackReason, scans, nil
+			return t, row, true, fallbackReason, totalScans, nil
 		}
 	}
-	return crewTeam{}, crewTeamRegisteredAgent{}, false, fallbackReason, scans, nil
+	return crewTeam{}, crewTeamRegisteredAgent{}, false, fallbackReason, totalScans, nil
 }
 
 // A joined terminal's old public-share inbox cannot retain that audience.
