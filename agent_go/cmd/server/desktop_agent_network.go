@@ -66,20 +66,63 @@ func registerDesktopAppAgent(ctx context.Context, owner string, connection deskt
 }
 
 const (
-	desktopAgentNetworkFreshTTL    = 15 * time.Second
-	desktopAgentNetworkStaleTTL    = 60 * time.Second
-	desktopAgentNetworkStaleErrTTL = 3 * time.Minute
-	desktopAgentNetworkFailBackoff = 30 * time.Second
-	desktopAgentNetworkTimeout     = 4 * time.Second
-	desktopAgentNetworkSlowLogMS   = 200
+	desktopAgentNetworkFreshTTL       = 15 * time.Second
+	desktopAgentNetworkStaleTTL       = 60 * time.Second
+	desktopAgentNetworkStaleErrTTL    = 3 * time.Minute
+	desktopAgentNetworkFailBackoff    = 30 * time.Second
+	desktopAgentNetworkMaxFailBackoff = 5 * time.Minute
+	desktopAgentNetworkTimeout        = 4 * time.Second
+	desktopAgentNetworkSlowLogMS      = 200
 )
 
-func desktopAgentNetworkFetchReason(err error) string {
+func desktopAgentNetworkBackoffForFailures(failures int) time.Duration {
+	if failures <= 1 {
+		return desktopAgentNetworkFailBackoff
+	}
+	d := desktopAgentNetworkFailBackoff
+	for i := 1; i < failures && d < desktopAgentNetworkMaxFailBackoff; i++ {
+		d *= 2
+	}
+	if d > desktopAgentNetworkMaxFailBackoff {
+		return desktopAgentNetworkMaxFailBackoff
+	}
+	return d
+}
+
+// desktopAgentNetworkConnSkipReason returns a non-empty reason when a remote
+// agent-directory fetch must return immediately without dialing: unready SSH
+// tunnel (not online / no active socket without an online relay), relay server
+// cooldown, or connection unreachable cooldown (#7049).
+func desktopAgentNetworkConnSkipReason(owner string, connection desktopConnection) (reason, state string) {
+	if connection.Kind == desktopConnectionKindSSH {
+		if srvConn, _, useRelay := resolveRemoteMachineRelay(owner, connection); useRelay {
+			if desktopProxyInCooldown(srvConn.ID) {
+				return "relay_cooldown", "relay"
+			}
+		} else {
+			st, _ := sshTunnels.Status(connection.ID)
+			if st == "" {
+				st = "offline"
+			}
+			if sshTunnels.ActiveSocket(connection.ID) == "" || st != "online" {
+				return "tunnel_not_ready", st
+			}
+		}
+	}
+	if desktopProxyInCooldown(connection.ID) {
+		return "cooldown", ""
+	}
+	return "", ""
+}
+
+func desktopAgentNetworkFetchReason(ctxErr, err error) string {
 	switch {
-	case errors.Is(err, context.DeadlineExceeded):
+	case errors.Is(ctxErr, context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded):
 		return "timeout"
-	case errors.Is(err, context.Canceled):
+	case errors.Is(ctxErr, context.Canceled) || errors.Is(err, context.Canceled):
 		return "canceled"
+	case errors.Is(err, errSSHConnectionNotReady):
+		return "tunnel_not_ready"
 	default:
 		return "request_failed"
 	}
@@ -106,12 +149,14 @@ var desktopAgentNetworkCache = struct {
 	sync.Mutex
 	entries    map[string]desktopAgentNetworkCacheEntry
 	failUntil  map[string]time.Time
+	failCount  map[string]int
 	gen        map[string]uint64
 	refreshing map[string]bool
 	flight     singleflight.Group
 }{
 	entries:    map[string]desktopAgentNetworkCacheEntry{},
 	failUntil:  map[string]time.Time{},
+	failCount:  map[string]int{},
 	gen:        map[string]uint64{},
 	refreshing: map[string]bool{},
 }
@@ -122,6 +167,23 @@ func invalidateDesktopAgentNetworkCache(owner, connID string) {
 	for k, e := range desktopAgentNetworkCache.entries {
 		if (owner == "" || e.owner == owner) && (connID == "" || e.connID == connID) {
 			delete(desktopAgentNetworkCache.entries, k)
+		}
+	}
+	matchKey := func(k string) bool {
+		parts := strings.SplitN(k, "\x00", 3)
+		if len(parts) < 2 {
+			return owner == "" && connID == ""
+		}
+		return (owner == "" || parts[0] == owner) && (connID == "" || parts[1] == connID)
+	}
+	for k := range desktopAgentNetworkCache.failUntil {
+		if matchKey(k) {
+			delete(desktopAgentNetworkCache.failUntil, k)
+		}
+	}
+	for k := range desktopAgentNetworkCache.failCount {
+		if matchKey(k) {
+			delete(desktopAgentNetworkCache.failCount, k)
 		}
 	}
 	if owner != "" && connID != "" {
@@ -142,6 +204,7 @@ func resetDesktopAgentNetworkCacheForTest() {
 	desktopAgentNetworkCache.Lock()
 	desktopAgentNetworkCache.entries = map[string]desktopAgentNetworkCacheEntry{}
 	desktopAgentNetworkCache.failUntil = map[string]time.Time{}
+	desktopAgentNetworkCache.failCount = map[string]int{}
 	desktopAgentNetworkCache.gen = map[string]uint64{}
 	desktopAgentNetworkCache.refreshing = map[string]bool{}
 	desktopAgentNetworkCache.Unlock()
@@ -163,6 +226,10 @@ func cloneNetworkAgentRows(rows []map[string]interface{}) []map[string]interface
 }
 
 func fetchDesktopAgentNetworkRowsForConnection(ctx context.Context, owner string, connection desktopConnection) ([]map[string]interface{}, error) {
+	if skipReason, skipState := desktopAgentNetworkConnSkipReason(owner, connection); skipReason != "" {
+		logOnChange("agent_dir_remote_cd|"+connection.ID, "[AGENT_DIRECTORY] event=remote_fetch_skipped conn=%s reason=%s state=%s failures=0 has_fallback=false", connection.ID, skipReason, skipState)
+		return nil, errSSHConnectionNotReady
+	}
 	var directory struct {
 		Agents []map[string]interface{} `json:"agents"`
 	}
@@ -172,10 +239,11 @@ func fetchDesktopAgentNetworkRowsForConnection(ctx context.Context, owner string
 	// remote connections (double-hop); network_rows=1 omits crew/function rows this
 	// caller discards anyway. Older servers safely ignore network_rows=1.
 	err := crewTeamRemoteJSON(read, owner, connection, http.MethodGet, "/api/agent-directory?view=message&scope=local&network_rows=1", nil, &directory)
+	readErr := read.Err()
 	done()
 	elapsedMS := time.Since(start).Milliseconds()
 	if err != nil {
-		log.Printf("[AGENT_DIRECTORY] event=remote_fetch conn=%s ms=%d rows=0 reason=%s", connection.ID, elapsedMS, desktopAgentNetworkFetchReason(err))
+		log.Printf("[AGENT_DIRECTORY] event=remote_fetch conn=%s ms=%d rows=0 reason=%s", connection.ID, elapsedMS, desktopAgentNetworkFetchReason(readErr, err))
 		return nil, err
 	}
 	rows := make([]map[string]interface{}, 0, len(directory.Agents))
@@ -223,16 +291,36 @@ func desktopAgentNetworkRowsForConnection(ctx context.Context, owner string, con
 		desktopAgentNetworkCache.Unlock()
 		return rows, true
 	}
+	desktopAgentNetworkCache.Unlock()
+
+	// Check tunnel readiness and unreachable proxy cooldown outside the cache lock (#7049).
+	connSkipReason, connSkipState := desktopAgentNetworkConnSkipReason(owner, connection)
+
+	desktopAgentNetworkCache.Lock()
+	entry, found = desktopAgentNetworkCache.entries[cacheKey]
+	if found && now.Before(entry.freshUntil) {
+		rows := cloneNetworkAgentRows(entry.rows)
+		desktopAgentNetworkCache.Unlock()
+		return rows, true
+	}
+	inFailBackoff := now.Before(desktopAgentNetworkCache.failUntil[cacheKey])
+	failures := desktopAgentNetworkCache.failCount[cacheKey]
 	if found && now.Before(entry.staleUntil) {
 		rows := cloneNetworkAgentRows(entry.rows)
-		inCooldown := desktopProxyInCooldown(connection.ID) || now.Before(desktopAgentNetworkCache.failUntil[cacheKey])
-		shouldRefresh := !desktopAgentNetworkCache.refreshing[cacheKey] && !inCooldown
+		shouldRefresh := !desktopAgentNetworkCache.refreshing[cacheKey] && connSkipReason == "" && !inFailBackoff
 		if shouldRefresh {
 			desktopAgentNetworkCache.refreshing[cacheKey] = true
 		}
 		startGen := desktopAgentNetworkCache.gen[scopeKey]
 		wildGen := desktopAgentNetworkCache.gen[wildKey]
 		desktopAgentNetworkCache.Unlock()
+		if !shouldRefresh && (connSkipReason != "" || inFailBackoff) {
+			skipReason := connSkipReason
+			if skipReason == "" {
+				skipReason = "backoff"
+			}
+			logOnChange("agent_dir_remote_cd|"+connection.ID, "[AGENT_DIRECTORY] event=remote_fetch_skipped conn=%s reason=%s state=%s failures=%d has_fallback=true", connection.ID, skipReason, connSkipState, failures)
+		}
 		if shouldRefresh {
 			go func() {
 				defer func() {
@@ -245,7 +333,9 @@ func desktopAgentNetworkRowsForConnection(ctx context.Context, owner string, con
 				desktopAgentNetworkCache.Lock()
 				if desktopAgentNetworkCache.gen[scopeKey] == startGen && desktopAgentNetworkCache.gen[wildKey] == wildGen {
 					if err != nil {
-						desktopAgentNetworkCache.failUntil[cacheKey] = storeNow.Add(desktopAgentNetworkFailBackoff)
+						nextFailures := desktopAgentNetworkCache.failCount[cacheKey] + 1
+						desktopAgentNetworkCache.failCount[cacheKey] = nextFailures
+						desktopAgentNetworkCache.failUntil[cacheKey] = storeNow.Add(desktopAgentNetworkBackoffForFailures(nextFailures))
 					} else {
 						desktopAgentNetworkCache.entries[cacheKey] = desktopAgentNetworkCacheEntry{
 							owner:      owner,
@@ -256,6 +346,7 @@ func desktopAgentNetworkRowsForConnection(ctx context.Context, owner string, con
 							errUntil:   storeNow.Add(desktopAgentNetworkStaleErrTTL),
 						}
 						delete(desktopAgentNetworkCache.failUntil, cacheKey)
+						delete(desktopAgentNetworkCache.failCount, cacheKey)
 					}
 				}
 				desktopAgentNetworkCache.Unlock()
@@ -268,11 +359,14 @@ func desktopAgentNetworkRowsForConnection(ctx context.Context, owner string, con
 	if hasErrFallback {
 		fallbackRows = cloneNetworkAgentRows(entry.rows)
 	}
-	inFailBackoff := now.Before(desktopAgentNetworkCache.failUntil[cacheKey])
 	desktopAgentNetworkCache.Unlock()
 
-	if desktopProxyInCooldown(connection.ID) || inFailBackoff {
-		logOnChange("agent_dir_remote_cd|"+connection.ID, "[AGENT_DIRECTORY] event=remote_fetch_skipped conn=%s reason=cooldown has_fallback=%t", connection.ID, hasErrFallback)
+	skipReason := connSkipReason
+	if skipReason == "" && inFailBackoff {
+		skipReason = "backoff"
+	}
+	if skipReason != "" {
+		logOnChange("agent_dir_remote_cd|"+connection.ID, "[AGENT_DIRECTORY] event=remote_fetch_skipped conn=%s reason=%s state=%s failures=%d has_fallback=%t", connection.ID, skipReason, connSkipState, failures, hasErrFallback)
 		if hasErrFallback {
 			return fallbackRows, true
 		}
@@ -302,8 +396,11 @@ func desktopAgentNetworkRowsForConnection(ctx context.Context, owner string, con
 					errUntil:   storeNow.Add(desktopAgentNetworkStaleErrTTL),
 				}
 				delete(desktopAgentNetworkCache.failUntil, cacheKey)
+				delete(desktopAgentNetworkCache.failCount, cacheKey)
 			} else {
-				desktopAgentNetworkCache.failUntil[cacheKey] = storeNow.Add(desktopAgentNetworkFailBackoff)
+				nextFailures := desktopAgentNetworkCache.failCount[cacheKey] + 1
+				desktopAgentNetworkCache.failCount[cacheKey] = nextFailures
+				desktopAgentNetworkCache.failUntil[cacheKey] = storeNow.Add(desktopAgentNetworkBackoffForFailures(nextFailures))
 			}
 		}
 		desktopAgentNetworkCache.Unlock()
