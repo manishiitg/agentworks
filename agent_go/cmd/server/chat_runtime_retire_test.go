@@ -3,9 +3,11 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,25 +16,45 @@ import (
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 )
 
-// #7108: deleting a chat removes the CLI runtime folders its coding agents ran in, and nothing else: not a folder
-// handed over from another chat, not a project folder, not a runtime outside this server's state roots.
+// #7108: deleting a chat removes the CLI runtime folders its coding agents ran in, at once on a server too (owner,
+// 11 Dec), and nothing else: not a folder handed over from another chat, not a project folder, not a runtime outside
+// this server's state roots, not a chat whose turn is still running. A slot's folder is removed as that slot first.
 func TestDeletedChatRetiresItsRuntimeFolders(t *testing.T) {
 	state := t.TempDir()
 	t.Setenv("AGENTWORKS_STATE_ROOT", state)
-	t.Setenv(slots.EnvConfig, filepath.Join(t.TempDir(), "missing.json"))
-	previousAPI := runningServerAPI
+	slotRoot := filepath.Join(t.TempDir(), "slots", "state")
+	config := filepath.Join(t.TempDir(), "slotctl.json")
+	if err := os.WriteFile(config, []byte(fmt.Sprintf(`{"slot_prefix":"slot","slot_state_root":%q}`, slotRoot)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(slots.EnvConfig, config)
+	previousAPI, previousOS, previousSlotRemove := runningServerAPI, cliHostOS, removeChatRuntimeAsSlot
+	t.Cleanup(func() {
+		runningServerAPI, cliHostOS, removeChatRuntimeAsSlot = previousAPI, previousOS, previousSlotRemove
+	})
 	runningServerAPI = nil
-	t.Cleanup(func() { runningServerAPI = previousAPI })
+	cliHostOS = "linux"
 
-	v1 := filepath.Join(state, "cli-runtimes", "v1")
-	runtime := func(c string) string {
-		dir := filepath.Join(v1, strings.Repeat(c, 64))
+	var slotCalls sync.Map // tomb -> slot
+	slotPassFails := false
+	removeChatRuntimeAsSlot = func(_ context.Context, slot, tomb string) error {
+		slotCalls.Store(tomb, slot)
+		if slotPassFails {
+			return fmt.Errorf("slot pass failed")
+		}
+		return os.RemoveAll(tomb)
+	}
+
+	runtimeIn := func(stateRoot, c string) string {
+		dir := filepath.Join(stateRoot, "cli-runtimes", "v1", strings.Repeat(c, 64))
 		if err := os.MkdirAll(filepath.Join(dir, ".sandbox-cache", "cli-home", "claude-code", ".claude"), 0o700); err != nil {
 			t.Fatal(err)
 		}
 		return dir
 	}
+	runtime := func(c string) string { return runtimeIn(state, c) }
 	claude, codex, handedOver := runtime("a"), runtime("b"), runtime("c")
+	slotRuntime := runtimeIn(filepath.Join(slotRoot, "slot01"), "e")
 	project := t.TempDir()
 	outside := filepath.Join(t.TempDir(), "cli-runtimes", "v1", strings.Repeat("d", 64))
 	if err := os.MkdirAll(outside, 0o700); err != nil {
@@ -47,6 +69,7 @@ func TestDeletedChatRetiresItsRuntimeFolders(t *testing.T) {
 			"codex-cli":  {Provider: "codex-cli", AgentSessionHandle: handle(codex)},
 			"cursor-cli": {Provider: "cursor-cli", NativeHandoff: true, AgentSessionHandle: handle(handedOver)},
 			"pi-cli":     {Provider: "pi-cli", AgentSessionHandle: handle(outside)},
+			"muse-cli":   {Provider: "muse-cli", AgentSessionHandle: handle(slotRuntime)},
 		},
 	}}
 	write := func() string {
@@ -57,21 +80,39 @@ func TestDeletedChatRetiresItsRuntimeFolders(t *testing.T) {
 		}
 		return path
 	}
+	waitGone := func(dir string) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			_, errLive := os.Stat(dir)
+			tombs := retiredRuntimes(filepath.Dir(dir), dir)
+			if os.IsNotExist(errLive) && len(tombs) == 0 {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("runtime %s not removed: live=%v tombs=%v", dir, errLive, tombs)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
 
-	// Linux: renamed out of the way; the nightly job (root) removes it.
-	previousOS := cliHostOS
-	t.Cleanup(func() { cliHostOS = previousOS })
-	cliHostOS = "linux"
+	// A server (Linux): app-state folders by the server, the slot's folder as that slot; all gone at once.
 	if err := removeChatHistoryConversationAndResume(write()); err != nil {
 		t.Fatal(err)
 	}
-	for _, dir := range []string{claude, codex} {
-		if _, err := os.Stat(dir); !os.IsNotExist(err) {
-			t.Fatalf("runtime %s still in place: %v", dir, err)
+	for _, dir := range []string{claude, codex, slotRuntime} {
+		waitGone(dir)
+	}
+	calls := 0
+	slotCalls.Range(func(tomb, slot any) bool {
+		calls++
+		if slot != "slot01" || filepath.Dir(tomb.(string)) != filepath.Dir(slotRuntime) {
+			t.Fatalf("slot pass ran as %v on %v", slot, tomb)
 		}
-		if tombs := retiredRuntimes(v1, dir); len(tombs) != 1 {
-			t.Fatalf("runtime %s not renamed for the nightly job: %v", dir, tombs)
-		}
+		return true
+	})
+	if calls != 1 {
+		t.Fatalf("slot pass calls = %d, want 1", calls)
 	}
 	for _, dir := range []string{handedOver, project, outside} {
 		if _, err := os.Stat(dir); err != nil {
@@ -79,24 +120,21 @@ func TestDeletedChatRetiresItsRuntimeFolders(t *testing.T) {
 		}
 	}
 
-	// A Mac app (one account): the server removes it itself. The same folder made again (an earlier one is still
-	// waiting for the nightly job) gets its own name.
+	// The slot pass fails but the server can remove what is left: still gone.
+	slotPassFails = true
+	slotRuntime = runtimeIn(filepath.Join(slotRoot, "slot01"), "e")
+	if err := removeChatHistoryConversationFile(write()); err != nil {
+		t.Fatal(err)
+	}
+	waitGone(slotRuntime)
+
+	// A Mac app (one account): the server removes it itself.
 	cliHostOS = "darwin"
 	claude = runtime("a")
 	if err := removeChatHistoryConversationFile(write()); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		_, errLive := os.Stat(claude)
-		if os.IsNotExist(errLive) && len(retiredRuntimes(v1, claude)) == 1 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("runtime not removed on darwin: live=%v tombs=%v", errLive, retiredRuntimes(v1, claude))
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	waitGone(claude)
 
 	// A chat whose turn is still running keeps its runtime.
 	runningServerAPI = &StreamingAPI{agentCancelFuncs: map[string]context.CancelFunc{"s1": func() {}}}

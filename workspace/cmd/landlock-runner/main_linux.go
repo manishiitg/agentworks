@@ -65,6 +65,25 @@ func main() {
 		}
 		return
 	}
+	// `landlock-runner remove-chat-runtime`: remove the deleted chat's runtime folder this was started in
+	// (<state>/cli-runtimes/v1/.deleted-<digest>-<time>; any other folder is refused). The platform runs it as the
+	// slot that owns the folder when the chat is deleted (#7108).
+	if len(os.Args) == 2 && os.Args[1] == security.RemoveChatRuntimeArg {
+		if os.Getuid() == 0 {
+			fmt.Fprintln(os.Stderr, "refused: not run as root")
+			os.Exit(2)
+		}
+		cwd, err := os.Getwd()
+		if err == nil {
+			err = security.RemoveOwnChatRuntime(cwd)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println("removed=true")
+		return
+	}
 	configPath := flag.String("config", "", "path to a Landlock policy")
 	flag.Parse()
 	if *configPath == "" || flag.NArg() < 1 {

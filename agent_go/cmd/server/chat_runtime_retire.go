@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -10,15 +11,16 @@ import (
 	"strings"
 	"time"
 
+	"github.com/manishiitg/coding-agent-loop/workspace/security"
 	"github.com/manishiitg/coding-agent-loop/workspace/slots"
 )
 
 // A deleted chat's private CLI runtime folders (<state>/cli-runtimes/v1/<digest>) go with it (GitHub #7108): they
 // hold its native CLI session, caches and settings, which nothing can use once the chat is gone. The folder is
-// renamed to .deleted-<digest>-<time> at once, so it is out of the way, and then removed. On Linux the nightly disk
-// maintenance job (root) removes it, because a slot account's CLI wrote files the server account cannot delete
-// and only root sees whether a slot process still runs there; elsewhere (a Mac app, one account) the server
-// removes it itself.
+// renamed to .deleted-<digest>-<time> at once, so it is out of the way, and then removed right away, on servers too
+// (owner, 11 Dec). A slot's folder holds files its CLI wrote, which the server account cannot delete, so that slot
+// removes it first, through slotctl and its Landlock launcher; then the server removes what is its own. Whatever is
+// still left stays under its .deleted- name for the nightly disk job, where a host runs one.
 
 var chatRuntimeDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
@@ -65,25 +67,54 @@ func chatRuntimeDirsForConversation(conversationPath string) []string {
 }
 
 // chatRuntimeStateKind reports where a runtime folder lives: "app" (the server's own state root) or "slot" (a slot
-// account's state folder), or "" when it is not a chat runtime folder this server made.
-func chatRuntimeStateKind(dir string) string {
+// account's state folder, with that slot's name), or "" when it is not a chat runtime folder this server made.
+func chatRuntimeStateKind(dir string) (kind, slot string) {
 	if !chatRuntimeDigest.MatchString(filepath.Base(dir)) {
-		return ""
+		return "", ""
 	}
 	v1 := filepath.Dir(dir)
 	if filepath.Base(v1) != "v1" || filepath.Base(filepath.Dir(v1)) != "cli-runtimes" {
-		return ""
+		return "", ""
 	}
 	state := filepath.Dir(filepath.Dir(v1))
 	if root, err := workflowCLIStateRoot(); err == nil && sameResolvedPath(root, state) {
-		return "app"
+		return "app", ""
 	}
 	if cfg, err := slots.LoadExecConfig(slots.ConfigPath()); err == nil && cfg.SlotStateRoot != "" {
 		if slot := slots.SlotOfDir(cfg.SlotStateRoot, state); slot != "" && sameResolvedPath(filepath.Join(cfg.SlotStateRoot, slot), state) {
-			return "slot"
+			return "slot", slot
 		}
 	}
-	return ""
+	return "", ""
+}
+
+// removeChatRuntimeAsSlot removes a deleted chat's runtime folder as the slot that owns it; a variable so tests run
+// without slot accounts.
+var removeChatRuntimeAsSlot = security.RemoveSlotChatRuntime
+
+// removeRetiredChatRuntime removes a renamed runtime folder: a slot's folder as that slot first (its CLI's files),
+// then as the server (the platform's own files), and as the slot once more for anything the server's pass opened up.
+// It reports whether the folder is gone.
+func removeRetiredChatRuntime(tomb, kind, slot string) (gone bool, err error) {
+	if kind == "slot" {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		err = removeChatRuntimeAsSlot(ctx, slot, tomb)
+		if _, statErr := os.Lstat(tomb); os.IsNotExist(statErr) {
+			return true, nil
+		}
+		_ = os.RemoveAll(tomb)
+		if _, statErr := os.Lstat(tomb); os.IsNotExist(statErr) {
+			return true, nil
+		}
+		if again := removeChatRuntimeAsSlot(ctx, slot, tomb); again != nil {
+			err = again
+		}
+	} else {
+		err = os.RemoveAll(tomb)
+	}
+	_, statErr := os.Lstat(tomb)
+	return os.IsNotExist(statErr), err
 }
 
 func sameResolvedPath(a, b string) bool {
@@ -104,7 +135,7 @@ func retireChatRuntimes(sessionID string, dirs []string) {
 	}
 	closed := false
 	for _, dir := range dirs {
-		kind := chatRuntimeStateKind(dir)
+		kind, slot := chatRuntimeStateKind(dir)
 		if kind == "" {
 			continue // a project folder or another program's folder: never this cleanup's
 		}
@@ -123,17 +154,18 @@ func retireChatRuntimes(sessionID string, dirs []string) {
 			log.Printf("[CHAT_RUNTIME] event=retire_failed session=%s runtime=%s state=%s reason=rename_failed err=%q", sessionID, digest[:12], kind, err.Error())
 			continue
 		}
-		if cliHostOS == "linux" {
-			log.Printf("[CHAT_RUNTIME] event=retired session=%s runtime=%s state=%s removed=nightly", sessionID, digest[:12], kind)
-			continue
-		}
-		go func(session, short, kind, tomb string) {
+		go func(session, short, kind, slot, tomb string) {
 			started := time.Now()
-			if err := os.RemoveAll(tomb); err != nil {
-				log.Printf("[CHAT_RUNTIME] event=retire_failed session=%s runtime=%s state=%s reason=remove_failed err=%q", session, short, kind, err.Error())
+			gone, err := removeRetiredChatRuntime(tomb, kind, slot)
+			if !gone {
+				reason := "remove_failed"
+				if err == nil {
+					err = fmt.Errorf("folder still present")
+				}
+				log.Printf("[CHAT_RUNTIME] event=retire_failed session=%s runtime=%s state=%s slot=%s reason=%s left=nightly err=%q", session, short, kind, slot, reason, err.Error())
 				return
 			}
-			log.Printf("[CHAT_RUNTIME] event=retired session=%s runtime=%s state=%s removed=now ms=%d", session, short, kind, time.Since(started).Milliseconds())
-		}(sessionID, digest[:12], kind, tomb)
+			log.Printf("[CHAT_RUNTIME] event=retired session=%s runtime=%s state=%s slot=%s removed=now ms=%d", session, short, kind, slot, time.Since(started).Milliseconds())
+		}(sessionID, digest[:12], kind, slot, tomb)
 	}
 }
