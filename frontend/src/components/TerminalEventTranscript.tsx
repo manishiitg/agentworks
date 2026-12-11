@@ -2401,11 +2401,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
           const slackWaitsHere = item.kind === 'event' && item.event.id ? slackWaitRows.get(item.event.id) : undefined
           const slackReadOffersHere = item.kind === 'event' ? origins.map(id => slackReadOfferRows.get(id)).find(Boolean) : undefined
           const emailSendOffersHere = item.kind === 'event' ? origins.map(id => emailSendOfferRows.get(id)).find(Boolean) : undefined
-          const rawLinkWatchOffersHere = item.kind === 'event' ? origins.map(id => linkWatchOfferRows.get(id)).find(Boolean) : undefined
-          const linkWatchOffersHere = rawLinkWatchOffersHere?.filter(offer => {
-            if (offer.kind !== 'github_pr' || !linkedPRs?.length) return true
-            return !linkedPRs.some(pr => pr.repository.toLowerCase() === (offer.githubRepo || '').toLowerCase() && pr.number === offer.githubNumber)
-          })
+          const linkWatchOffersHere = item.kind === 'event' ? origins.map(id => linkWatchOfferRows.get(id)).find(Boolean) : undefined
           const turnStreamingNow = Boolean(workingNow && index === turnSlots.length - 1)
           const replySessionId = item.kind === 'event' ? item.event.session_id || terminal?.session_id || '' : ''
           const displayedBody = (
