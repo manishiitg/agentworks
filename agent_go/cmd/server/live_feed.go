@@ -167,7 +167,7 @@ func (api *StreamingAPI) handleLiveFeed(w http.ResponseWriter, r *http.Request) 
 				if !api.crewPanelNoticeAllowed(ctx, claims, n) {
 					continue
 				}
-				if n.Workflow != "" && !access.visible(ctx, n.Workflow) {
+				if n.Workflow != "" && !access.visible(ctx, n.Workflow, n.Kind) {
 					continue
 				}
 				allowed = append(allowed, n)
@@ -231,7 +231,7 @@ func newLiveFeedAccess(claims *UserClaims) *liveFeedAccess {
 	return &liveFeedAccess{claims: claims, seen: map[string]bool{}}
 }
 
-func (a *liveFeedAccess) visible(ctx context.Context, workflow string) bool {
+func (a *liveFeedAccess) visible(ctx context.Context, workflow string, kind livefeed.Kind) bool {
 	workflow = strings.Trim(strings.TrimSpace(workflow), "/")
 	callerID := ""
 	if a.claims != nil {
@@ -241,6 +241,10 @@ func (a *liveFeedAccess) visible(ctx context.Context, workflow string) bool {
 	// revocation does not bump manifestMutationGeneration (PLAT-442).
 	if strings.HasPrefix(workflow, "Crew/") {
 		ref, isCrew := resolveCrewPath(ctx, callerID, workflow)
+		if isCrew && kind == livefeed.Report {
+			// Someone with only the dashboard hears that its pages changed, nothing else about the project (#7153).
+			return crewPageAccess(a.claims, ref)
+		}
 		return isCrew && crewAccessFor(a.claims, ref) != crewAccessNone
 	}
 	a.mu.Lock()

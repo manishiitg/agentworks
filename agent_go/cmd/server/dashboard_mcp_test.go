@@ -6,11 +6,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/internal/livefeed"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/accesstokens"
 	wf "github.com/manishiitg/coding-agent-loop/workspace/workflowfiles"
 )
@@ -158,9 +160,15 @@ const target = document.createElement('div'); target.id = ['dynamic', 'target'].
 document.getElementById('dynamic-target').textContent = 'Ready';
 if (typeof FutureBrowserAPI !== 'undefined') new FutureBrowserAPI();
 </script></body></html>`
+	// A save tells open pages to show the new version (#7153).
+	feed := livefeed.Default.Subscribe()
+	defer livefeed.Default.Unsubscribe(feed)
 	browserSave := call("dashboard", map[string]any{"action": "update", "workspace": "Workflow/invoices", "dashboard_id": "overview", "expected_revision": rev1, "files": map[string]any{"index.html": browserPage}})
 	if check, _ := browserSave["check"].(map[string]any); check == nil || check["valid"] != true {
 		t.Fatalf("a runtime-built page failed the save check: %v", browserSave["check"])
+	}
+	if notices, _ := feed.Drain(); !slices.Contains(notices, livefeed.Notice{Kind: livefeed.Report, Workflow: "Workflow/invoices"}) {
+		t.Fatalf("the save did not notify open pages: %v", notices)
 	}
 	browserRevision := browserSave["dashboard"].(map[string]any)["revision"]
 	// A save is live at once, so its reply carries the check for the agent to fix.

@@ -47,6 +47,10 @@ func TestCrewAccessFor(t *testing.T) {
 	if got := crewAccessFor(bob, ref); got != crewAccessNone || !crewPageAccess(bob, ref) {
 		t.Fatalf("dashboard audience: project access %v, page access %v; want none and the pages", got, crewPageAccess(bob, ref))
 	}
+	// The pages they have open hear of a new version (#7153); they hear nothing else about the project.
+	if feed := newLiveFeedAccess(bob); !feed.visible(t.Context(), ref.Root, livefeed.Report) || feed.visible(t.Context(), ref.Root, livefeed.Plan) {
+		t.Fatal("dashboard audience: want dashboard notices only")
+	}
 	shareCrewBotForTest(t, "Crew/sde", "bob", "carol")
 	for user, want := range map[string]crewAccessLevel{"alice": crewAccessOwner, "bob": crewAccessReader, "carol": crewAccessNone} {
 		if got := crewAccessFor(&UserClaims{UserID: user, Username: user}, ref); got != want {

@@ -1,10 +1,11 @@
 import { ReportDocumentBridge } from './reportDocumentBridge'
-import { applyReportDocumentTheme, installReportDocumentHost, readReportDocumentState, reportFillsViewport, REPORT_THEME_VARS } from './reportHostRuntime'
+import { applyReportDocumentTheme, installReportDocumentHost, readReportDocumentState, reportFillsViewport, reportRefreshes, REPORT_THEME_VARS } from './reportHostRuntime'
 import { renderReportMarkdown } from './reportMarkdown'
 import { readReportTheme } from './reportTheme'
 import { installDashboardActionButtons } from './reportActionButtons'
 import { readReportTabSelection, restoreReportTabSelection } from './reportTabSelection'
 import { reportMotionCapture } from './reportMotion'
+import { readReportScroll, reportScrollRestorer, trackReportUse } from './reportPlace'
 import { inspectReportUI } from '../../../report-preview/uiChecks'
 import type { ReportDataApi } from './reportEmbedContext'
 import type { ReportDocumentContext } from './opaqueReportFrame'
@@ -19,7 +20,10 @@ export function startReportFrameDocument(initial: ReportDocumentContext & { chan
   let focusToken: number | undefined
   let selectionRestored = false
   let animation = 0
-  const call = (name: string, args: unknown[]) => bridge.request('data.' + name, args)
+  const inUse = trackReportUse(document, () => reportMotionCapture(document).some(motion => motion.playing))
+  const restoreScroll = reportScrollRestorer(document, initial.scroll ?? [])
+  let readsData = false
+  const call = (name: string, args: unknown[]) => { readsData = true; return bridge.request('data.' + name, args) }
   const api: ReportDataApi = {
     workspacePath: initial.workspacePath,
     query: (sql, params) => call('query', [sql, params]) as ReturnType<ReportDataApi['query']>,
@@ -55,6 +59,7 @@ export function startReportFrameDocument(initial: ReportDocumentContext & { chan
       publishTheme()
       if (document.documentElement.getAttribute('data-report-state') === 'ready') {
         if (!selectionRestored && context.selection) selectionRestored = restoreReportTabSelection(document, context.selection)
+        restoreScroll()
         if (context.focus && context.focus.token !== focusToken) {
           focusToken = context.focus.token
           const report = (window as unknown as { report?: { focus?: string } }).report
@@ -92,7 +97,7 @@ export function startReportFrameDocument(initial: ReportDocumentContext & { chan
     if (next && typeof next === 'object') apply(next as ReportDocumentContext, refresh === true)
   })
   bridge.handle('actions.blocked', names => { if (Array.isArray(names)) actions?.setBlocked(names.filter(name => typeof name === 'string')) })
-  bridge.handle('inspect', snapshot)
+  bridge.handle('inspect', () => ({ ...snapshot(), scroll: readReportScroll(document), inUse: inUse(), refreshes: !readsData || reportRefreshes(document) }))
   bridge.handle('ui.checks', () => inspectReportUI(document, window.innerWidth))
   bridge.handle('motion', seconds => reportMotionCapture(document, typeof seconds === 'number' ? seconds : undefined))
   bridge.handle('fonts', async () => { await document.fonts.ready; return true })

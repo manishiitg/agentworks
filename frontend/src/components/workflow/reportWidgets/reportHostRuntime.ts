@@ -102,6 +102,14 @@ export const REPORT_BOOTSTRAP = `<script>(function(){
     root.setAttribute('data-theme', theme);
     root.setAttribute('${REPORT_STATE_ATTR}', 'loading');
   } catch (e) {}
+  // A page that never listens for fresh data is loaded again instead (reportRefreshes, #7153).
+  try {
+    var listen = window.addEventListener;
+    window.addEventListener = function(type){
+      if (type === 'report:data') window.__reportListensForData = true;
+      return listen.apply(window, arguments);
+    };
+  } catch (e) {}
   window.__reportQueuedCallbacks = queued;
   window.__reportPendingCalls = pending;
   window.__reportHostErrors = [];
@@ -601,6 +609,12 @@ export interface ReportHostState {
    * instead of rendered. Excerpts, truncated. */
   markdownTexts: string[]
   height: number
+}
+
+/** Whether a page that reads data redraws itself when that changes: it uses report.ready() or listens for report:data. */
+export function reportRefreshes(doc: Document): boolean {
+  const win = doc.defaultView as AnyWindow
+  return Boolean(win?.__reportListensForData || win?.__reportQueuedCallbacks?.length)
 }
 
 const VIEWPORT_HEIGHT = /^\s*\d+(\.\d+)?(vh|dvh|svh|lvh)\s*$/

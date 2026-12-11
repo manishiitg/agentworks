@@ -239,12 +239,12 @@ func TestLiveFeedAccessDoesNotCacheCrewRevocation(t *testing.T) {
 	other := &UserClaims{UserID: "other", Username: "other"}
 	access := newLiveFeedAccess(other)
 
-	if !access.visible(t.Context(), externalCommandCrewRoot) {
+	if !access.visible(t.Context(), externalCommandCrewRoot, livefeed.Plan) {
 		t.Fatal("expected shared Crew to be visible before revocation")
 	}
 	// Revoke sharing without touching workflow.json / manifestMutationGeneration.
 	stopCrewBotForTest(t, externalCommandCrewRoot)
-	if access.visible(t.Context(), externalCommandCrewRoot) {
+	if access.visible(t.Context(), externalCommandCrewRoot, livefeed.Plan) {
 		t.Fatal("revoked Crew remained visible in liveFeedAccess cache")
 	}
 }

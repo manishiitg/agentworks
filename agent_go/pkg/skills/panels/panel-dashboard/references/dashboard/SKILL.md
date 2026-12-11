@@ -8,7 +8,7 @@ Dashboard work stays in the project's dashboard list. “Move this dashboard to 
 
 Before authoring a dashboard, Read [the detailed procedure](references/authoring.md).
 
-To inspect an earlier version, open the exact revision from get's history; dashboard action=restore goes back to it. Preview must finish with visible content: a loading result, missing screenshot or remaining visible Loading text is not a successful check.
+To inspect an earlier version, open the exact revision from get's history; dashboard action=restore goes back to it. A save reaches pages people already have open by itself within seconds, so don't ask anyone to refresh (a public link's frozen copy and a teammate's Team copy are the exceptions). Preview must finish with visible content: a loading result, missing screenshot or remaining visible Loading text is not a successful check.
 
 Dashboards and Artifacts have no chat: no Ask button, chat panel or "ask about this" menu, and a page cannot send messages into a chat. People ask in the project's own chat (or the owner shares an agent as a bot). For an action started from the page, use a function button.
 
