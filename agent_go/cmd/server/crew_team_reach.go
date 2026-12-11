@@ -131,19 +131,24 @@ func crewTeamReachableFrom(ctx context.Context, t crewTeam, viewer string, peopl
 	if people == nil {
 		people = teamAgentsByPersonWithDefault(ctx, t, viewer, crewOwnerDefaultAgentKey(t.ProjectID))
 	}
-	var reachTerminals []crewTeamRegisteredAgent
-	for _, p := range people {
-		if p.UserID == viewer || !crewTeamMemberCurrent(t, p.UserID) {
-			continue
-		}
-		for _, a := range p.Agents {
-			if registered, ok := t.Agents[a.ID]; a.ID != "" && ok && registered.OwnerID == p.UserID && registered.Kind == "terminal" && crewTeamReachRow(t, viewer, registered) {
-				reachTerminals = append(reachTerminals, registered)
+	var termLookup *crewTeamTerminalLookup
+	if scope := crewTeamRequestScopeFrom(ctx, viewer); scope != nil && scope.termLookup != nil {
+		termLookup = scope.termLookup
+	} else {
+		var reachTerminals []crewTeamRegisteredAgent
+		for _, p := range people {
+			if p.UserID == viewer || !crewTeamMemberCurrent(t, p.UserID) {
+				continue
+			}
+			for _, a := range p.Agents {
+				if registered, ok := t.Agents[a.ID]; a.ID != "" && ok && registered.OwnerID == p.UserID && registered.Kind == "terminal" && crewTeamReachRow(t, viewer, registered) {
+					reachTerminals = append(reachTerminals, registered)
+				}
 			}
 		}
+		termLookup = &crewTeamTerminalLookup{}
+		termLookup.preloadForTerminals(ctx, reachTerminals)
 	}
-	termLookup := &crewTeamTerminalLookup{}
-	termLookup.preloadForTerminals(ctx, reachTerminals)
 	for _, p := range people {
 		if p.UserID == viewer || !crewTeamMemberCurrent(t, p.UserID) {
 			continue
@@ -383,13 +388,26 @@ type crewTeamPanelReach = apicontract.TeamPanelReachableAgent
 
 // crewTeamPanelReachFrom projects reach rows already resolved in this request; nil resolves them.
 func crewTeamPanelReachFrom(ctx context.Context, t crewTeam, viewer string, people []crewTeamAgentsPerson, reachRows []crewTeamReachableAgent) []crewTeamPanelReach {
+	return crewTeamPanelReachFromWithDetail(ctx, t, viewer, people, reachRows, crewTeamLiveDetail{})
+}
+
+func crewTeamPanelReachFromWithDetail(ctx context.Context, t crewTeam, viewer string, people []crewTeamAgentsPerson, reachRows []crewTeamReachableAgent, detail crewTeamLiveDetail) []crewTeamPanelReach {
 	out := []crewTeamPanelReach{}
 	if !crewTeamReachOpen(t, viewer) {
 		return out
 	}
-	preview := crewTeamAgentMessagePreviews(ctx, t, crewTeamActivityPostsFor(t, viewer))
-	workContext := crewTeamAgentWorkContexts(ctx, t, viewer)
-	overlaps := crewTeamComputeOverlaps(ctx, t, people, viewer, workContext)
+	preview := detail.preview
+	if preview == nil {
+		preview = crewTeamAgentMessagePreviews(ctx, t, crewTeamActivityPostsForCtx(ctx, t, viewer))
+	}
+	workContext := detail.workContext
+	if workContext == nil {
+		workContext = crewTeamAgentWorkContexts(ctx, t, viewer)
+	}
+	overlaps := detail.overlaps
+	if overlaps == nil {
+		overlaps = crewTeamComputeOverlaps(ctx, t, people, viewer, workContext)
+	}
 	byID := map[string]crewTeamAgent{}
 	for _, person := range people {
 		for _, agent := range person.Agents {

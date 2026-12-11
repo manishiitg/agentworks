@@ -8,6 +8,9 @@ import (
 // Only aggregate state leaves this function, after the caller admitted the
 // source Team row. No asker, task excerpt, private chat or thread ID is exposed.
 func crewAgentRequestState(ctx context.Context, row crewTeamRegisteredAgent) string {
+	if scope := crewTeamRequestScopeFrom(ctx, ""); scope != nil {
+		return scope.requestStateFor(ctx, row)
+	}
 	store, err := readAgentMessageSnapshot(ctx)
 	if err != nil {
 		return ""

@@ -108,8 +108,13 @@ func crewTeamPanelRuntimeForTeam(ctx context.Context, team crewTeam, viewer stri
 			}
 		}
 		if len(ownTerminals) > 0 {
-			termLookup := &crewTeamTerminalLookup{}
-			termLookup.preloadForTerminals(ctx, ownTerminals)
+			var termLookup *crewTeamTerminalLookup
+			if scope := crewTeamRequestScopeFrom(ctx, viewer); scope != nil && scope.termLookup != nil {
+				termLookup = scope.termLookup
+			} else {
+				termLookup = &crewTeamTerminalLookup{}
+				termLookup.preloadForTerminals(ctx, ownTerminals)
+			}
 			for _, row := range rows {
 				id, _ := row["team_agent_id"].(string)
 				registered, ok := team.Agents[id]

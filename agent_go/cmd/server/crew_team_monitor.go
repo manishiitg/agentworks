@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -44,6 +45,7 @@ type crewTeamMonitorReply struct {
 
 // Team membership, not the own-project sidebar, is the monitor's inventory.
 func crewTeamMonitorFor(ctx context.Context, viewer, period string) ([]crewTeamLiveView, error) {
+	started := time.Now()
 	ctx = crewroot.EnsureReadResolver(ctx, fsutil.WorkspaceDocsRoot())
 	out := []crewTeamLiveView{}
 	root, err := crewroot.StateRoot()
@@ -82,6 +84,12 @@ func crewTeamMonitorFor(ctx context.Context, viewer, period string) ([]crewTeamL
 		teams = append(teams, team)
 	}
 	logAtMostEvery("crew_team_monitor_scan|"+viewer, logOnChangeRepeat, "[CREW_TEAM_READ] caller=monitor viewer=%s total_dirs=%d full_decodes=%d header_skipped=%d", viewer, len(entries), len(teams), headerSkipped)
+	// Share one request-scoped live snapshot, batched terminal claims lookup,
+	// and single-pass conversation indexes across this request's admitted Teams
+	// (#7142). Nothing is kept after this request returns or shared across viewers.
+	scope := newCrewTeamRequestScope(viewer)
+	ctx = withCrewTeamRequestScope(ctx, scope)
+	scope.preloadTerminals(ctx, teams)
 	// Independent admitted Teams do not wait in series behind one slow Mac.
 	out = make([]crewTeamLiveView, len(teams))
 	var wg sync.WaitGroup
@@ -101,6 +109,12 @@ func crewTeamMonitorFor(ctx context.Context, viewer, period string) ([]crewTeamL
 		}(i, team)
 	}
 	wg.Wait()
+	elapsed := time.Since(started)
+	if elapsed >= 200*time.Millisecond {
+		log.Printf("[CREW_TEAM_MONITOR] event=request viewer=%s teams=%d terminal_preloads=%d snapshot_reads=%d activity_reads=%d ms=%d slow=true", viewer, len(teams), scope.terminalPreloads.Load(), scope.snapshotReads.Load(), scope.activityReads.Load(), elapsed.Milliseconds())
+	} else {
+		logAtMostEvery("crew_team_monitor_req|"+viewer, logOnChangeRepeat, "[CREW_TEAM_MONITOR] event=request viewer=%s teams=%d terminal_preloads=%d snapshot_reads=%d activity_reads=%d ms=%d", viewer, len(teams), scope.terminalPreloads.Load(), scope.snapshotReads.Load(), scope.activityReads.Load(), elapsed.Milliseconds())
+	}
 	return out, nil
 }
 

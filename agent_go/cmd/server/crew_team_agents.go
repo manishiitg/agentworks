@@ -274,7 +274,14 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 		named namedMessageAgent
 		err   error
 	}{}
-	termLookup := &crewTeamTerminalLookup{}
+	var termLookup *crewTeamTerminalLookup
+	useSharedLookup := false
+	if scope := crewTeamRequestScopeFrom(ctx, caller); scope != nil && scope.termLookup != nil {
+		termLookup = scope.termLookup
+		useSharedLookup = true
+	} else {
+		termLookup = &crewTeamTerminalLookup{}
+	}
 	terminalCount := 0
 	deletedOnline := pruneDeletedCrewProjectAgents(ctx, t)
 	// The registry owns identity and admission. A cold/offline Mac discovery
@@ -291,7 +298,7 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 		for _, a := range t.Agents {
 			if a.OwnerID == out[i].UserID && !seen[a.ID] && (a.InTeam || a.OwnerID == caller || t.pairAllows(a.ID, caller, pairNow)) && !crewFunctionTabKey(a.ChatKey) && !deletedOnline[a.ID] {
 				missing = append(missing, a)
-				if a.Kind == "terminal" {
+				if !useSharedLookup && a.Kind == "terminal" {
 					preloadTerminals = append(preloadTerminals, a)
 				}
 			}
@@ -299,7 +306,9 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 		slices.SortFunc(missing, func(a, b crewTeamRegisteredAgent) int { return strings.Compare(a.ID, b.ID) })
 		missingByPerson[i] = missing
 	}
-	termLookup.preloadForTerminals(ctx, preloadTerminals)
+	if !useSharedLookup {
+		termLookup.preloadForTerminals(ctx, preloadTerminals)
+	}
 	for i := range out {
 		for _, a := range missingByPerson[i] {
 			row := crewTeamAgent{ID: a.ID, Tab: a.Tab, ChatKey: a.ChatKey, Name: a.Name, Purpose: a.Purpose, Examples: a.Examples, Place: a.Place, InTeam: a.InTeam}
@@ -332,9 +341,10 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 	now := time.Now()
 	waits := map[string]crewTeamWait{}
 	if store, err := termLookup.ensureSnapshot(ctx); err == nil {
-		waits = crewTeamMessageWaitStartsWithSnapshot(t.ProjectID, out, store)
+		waits = crewTeamMessageWaitStartsWithSnapshotCtx(ctx, t.ProjectID, out, store)
 	}
-	logAtMostEvery("crew_team_agents_build|"+t.ProjectID, logOnChangeSteady, "[CREW_TEAM] project=%s event=agents_build people=%d terminals=%d snapshot_agents=%d store_reads=%d claims_reads=%d oauth_batches=%d pat_batches=%d ms=%d", t.ProjectID, len(out), terminalCount, len(termLookup.snapshot.Agents), termLookup.storeReads, termLookup.claimsReads, termLookup.oauthBatches, termLookup.patBatches, time.Since(started).Milliseconds())
+	snapAgents, storeReads, claimsReads, oauthBatches, patBatches := termLookup.stats()
+	logAtMostEvery("crew_team_agents_build|"+t.ProjectID, logOnChangeSteady, "[CREW_TEAM] project=%s event=agents_build people=%d terminals=%d snapshot_agents=%d store_reads=%d claims_reads=%d oauth_batches=%d pat_batches=%d ms=%d", t.ProjectID, len(out), terminalCount, snapAgents, storeReads, claimsReads, oauthBatches, patBatches, time.Since(started).Milliseconds())
 	ownerOf := map[string]string{} // chat key -> its person's name, to say who a wait is on
 	for _, person := range out {
 		for _, agent := range person.Agents {

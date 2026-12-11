@@ -30,12 +30,26 @@ type crewTeamActivityView struct {
 
 // crewTeamActivityFor is the newest item and waiting cards for the Team header and workspace list.
 func crewTeamActivityFor(ctx context.Context, t crewTeam, caller string) crewTeamActivityView {
-	return crewTeamActivityPage(ctx, t, caller, "")
+	return crewTeamActivityPageWithPosts(ctx, t, caller, "", nil)
 }
+
+func crewTeamActivityForWithPosts(ctx context.Context, t crewTeam, caller string, posts *crewTeamActivityPosts) crewTeamActivityView {
+	return crewTeamActivityPageWithPosts(ctx, t, caller, "", posts)
+}
+
 func crewTeamActivityPage(ctx context.Context, t crewTeam, caller, before string) crewTeamActivityView {
-	posts := crewTeamActivityPostsFor(t, caller)
-	out := crewTeamActivityView{Decisions: posts.Decisions, Findings: posts.Findings, Work: posts.Work, Needs: crewWorkNeedsView(t, caller)}
-	if store, err := readAgentMessageSnapshot(ctx); err == nil {
+	return crewTeamActivityPageWithPosts(ctx, t, caller, before, nil)
+}
+
+func crewTeamActivityPageWithPosts(ctx context.Context, t crewTeam, caller, before string, preloaded *crewTeamActivityPosts) crewTeamActivityView {
+	var posts crewTeamActivityPosts
+	if preloaded != nil {
+		posts = *preloaded
+	} else {
+		posts = crewTeamActivityPostsForCtx(ctx, t, caller)
+	}
+	out := crewTeamActivityView{Decisions: posts.Decisions, Findings: posts.Findings, Work: posts.Work, Needs: crewWorkNeedsViewCtx(ctx, t, caller)}
+	if store, err := readAgentMessageSnapshotScoped(ctx); err == nil {
 		out.BridgeMessages = crewTeamBridgeActivity(ctx, t, caller, store)
 	}
 	rows := crewTeamActivityFeed(out, caller)
@@ -164,7 +178,7 @@ func (api *StreamingAPI) handleCrewTeamActivity(w http.ResponseWriter, r *http.R
 			externalError(w, 403, "team_forbidden", "This Team is unavailable.")
 			return
 		}
-		posts := crewTeamActivityPostsFor(t, claims.UserID)
+		posts := crewTeamActivityPostsForCtx(r.Context(), t, claims.UserID)
 		view := crewTeamActivityView{Decisions: posts.Decisions, Findings: posts.Findings, Work: posts.Work}
 		if snapshot, e := readAgentMessageSnapshot(r.Context()); e == nil {
 			view.BridgeMessages = crewTeamBridgeActivity(r.Context(), t, claims.UserID, snapshot)

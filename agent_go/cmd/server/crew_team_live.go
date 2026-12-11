@@ -101,6 +101,7 @@ func crewTeamLiveFor(ctx context.Context, t crewTeam, people []crewTeamAgentsPer
 type crewTeamLiveDetail struct {
 	preview     func(string, crewTeamAgent) crewTeamMessagePreview
 	workContext func(string, crewTeamAgent) *crewTeamWorkContext
+	overlaps    map[string][]crewTeamOverlap
 	labels      map[string]crewTeamPanelRuntime
 }
 
@@ -117,12 +118,12 @@ func crewTeamLiveDetailedFrom(ctx context.Context, t crewTeam, people []crewTeam
 	if !crewTeamReachOpen(t, viewer) {
 		return out, crewTeamLiveDetail{}
 	}
-	activity := crewTeamActivityFor(ctx, t, viewer)
+	posts := crewTeamActivityPostsForCtx(ctx, t, viewer)
+	activity := crewTeamActivityForWithPosts(ctx, t, viewer, &posts)
 	out.Recent = activity.CollapsedItem
 	out.Needs = activity.Needs
 	pairNow := time.Now().UTC()
 	out.PairRequests = t.pendingPairRequestsForOwner(viewer, pairNow)
-	posts := crewTeamActivityPostsFor(t, viewer)
 	doing := posts.Doing
 	preview := crewTeamAgentMessagePreviews(ctx, t, posts)
 	workContext := crewTeamAgentWorkContexts(ctx, t, viewer)
@@ -268,6 +269,7 @@ func crewTeamLiveDetailedFrom(ctx context.Context, t crewTeam, people []crewTeam
 	return out, crewTeamLiveDetail{
 		preview:     preview,
 		workContext: workContext,
+		overlaps:    overlaps,
 		labels:      labels,
 	}
 }
@@ -309,14 +311,18 @@ type crewTeamWait struct {
 }
 
 func crewTeamMessageWaitStarts(ctx context.Context, project string, people []crewTeamAgentsPerson) map[string]crewTeamWait {
-	store, err := readAgentMessageSnapshot(ctx)
+	store, err := readAgentMessageSnapshotScoped(ctx)
 	if err != nil {
 		return map[string]crewTeamWait{}
 	}
-	return crewTeamMessageWaitStartsWithSnapshot(project, people, store)
+	return crewTeamMessageWaitStartsWithSnapshotCtx(ctx, project, people, store)
 }
 
 func crewTeamMessageWaitStartsWithSnapshot(project string, people []crewTeamAgentsPerson, store agentMessageStore) map[string]crewTeamWait {
+	return crewTeamMessageWaitStartsWithSnapshotCtx(context.Background(), project, people, store)
+}
+
+func crewTeamMessageWaitStartsWithSnapshotCtx(ctx context.Context, project string, people []crewTeamAgentsPerson, store agentMessageStore) map[string]crewTeamWait {
 	out := map[string]crewTeamWait{}
 	allowed := map[string]bool{}
 	for _, person := range people {
@@ -329,8 +335,7 @@ func crewTeamMessageWaitStartsWithSnapshot(project string, people []crewTeamAgen
 	if len(allowed) == 0 {
 		return out
 	}
-	for i := range store.Conversations {
-		conversation := &store.Conversations[i]
+	visit := func(conversation *agentConversation) {
 		valid := true
 		for j := range conversation.Endpoints {
 			endpoint := &conversation.Endpoints[j]
@@ -339,7 +344,7 @@ func crewTeamMessageWaitStartsWithSnapshot(project string, people []crewTeamAgen
 			}
 		}
 		if !valid {
-			continue
+			return
 		}
 		from := -1
 		var since time.Time
@@ -361,6 +366,17 @@ func crewTeamMessageWaitStartsWithSnapshot(project string, people []crewTeamAgen
 				out[key] = crewTeamWait{Since: since, On: conversation.Endpoints[1-from].ChatKey}
 			}
 		}
+	}
+	if scope := crewTeamRequestScopeFrom(ctx, ""); scope != nil && scope.matchesStore(store) {
+		if indices, ok := scope.crewWaitConversationIndices(ctx, project); ok {
+			for _, ci := range indices {
+				visit(&store.Conversations[ci])
+			}
+			return out
+		}
+	}
+	for i := range store.Conversations {
+		visit(&store.Conversations[i])
 	}
 	return out
 }

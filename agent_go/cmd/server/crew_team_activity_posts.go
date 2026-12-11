@@ -168,13 +168,20 @@ func appendCrewTeamForkPostLocked(project string, post crewTeamActivityPost) err
 // still require current Team membership and In-team admission. Text is
 // explicit Team communication, so chat history visibility is not used as a grant.
 func crewTeamActivityPostsFor(team crewTeam, viewer string) crewTeamActivityPosts {
+	return crewTeamActivityPostsForCtx(context.Background(), team, viewer)
+}
+
+func crewTeamActivityPostsForCtx(ctx context.Context, team crewTeam, viewer string) crewTeamActivityPosts {
+	if scope := crewTeamRequestScopeFrom(ctx, viewer); scope != nil {
+		scope.activityReads.Add(1)
+	}
 	posts, err := readCrewTeamActivityPosts(team.ProjectID)
 	if err != nil {
 		log.Printf("[CREW_TEAM_ACTIVITY] project=%s event=read_failed", team.ProjectID)
 		return crewTeamActivityPosts{Doing: map[string]crewTeamActivityPost{}, Decisions: []crewTeamActivityPost{}, Findings: []crewTeamActivityPost{}}
 	}
 	// #2965: the live "doing" lines, decisions and task events all come from request threads.
-	posts.Doing, posts.Decisions, posts.Work = crewTeamRequestPosts(context.Background(), team, viewer)
+	posts.Doing, posts.Decisions, posts.Work = crewTeamRequestPosts(ctx, team, viewer)
 	allowed := crewWorkVisible(team, viewer)
 	visible := func(post crewTeamActivityPost) bool { return allowed(post.Private, post.AgentID, post.OwnerID) }
 	posts.Findings = slices.DeleteFunc(posts.Findings, func(post crewTeamActivityPost) bool { return !visible(post) })
@@ -208,7 +215,7 @@ func (api *StreamingAPI) handleCrewTeamActivityPosts(w http.ResponseWriter, r *h
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	if r.Method == http.MethodGet {
-		externalJSON(w, crewTeamActivityPostsFor(team, claims.UserID))
+		externalJSON(w, crewTeamActivityPostsForCtx(r.Context(), team, claims.UserID))
 		return
 	}
 	var body struct {
