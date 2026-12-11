@@ -26,9 +26,22 @@ func (api *StreamingAPI) annotateAgentRuntimeInfo(ctx context.Context, caller st
 // answer for labels instead of expanding every Team again. The output still
 // only decorates supplied rows; it never adds an agent or changes admission.
 func (api *StreamingAPI) annotateAgentRuntimeInfoFromReach(ctx context.Context, caller string, rows []map[string]interface{}, reaches []crewTeamReachableAgent) {
-	api.annotateAgentRuntimeInfoFrom(ctx, caller, rows, func() map[string]reachableAgentRuntime {
-		return api.runtimeInfoForAdmittedReach(ctx, reaches)
-	})
+	api.annotateAgentRuntimeInfoFromReachWithTeam(ctx, caller, rows, reaches, nil)
+}
+
+func (api *StreamingAPI) annotateAgentRuntimeInfoFromReachWithTeam(ctx context.Context, caller string, rows []map[string]interface{}, reaches []crewTeamReachableAgent, knownTeam *crewTeam) {
+	var loadTeam func(string) (crewTeam, error)
+	if knownTeam != nil && knownTeam.ProjectID != "" {
+		loadTeam = func(project string) (crewTeam, error) {
+			if project == knownTeam.ProjectID {
+				return *knownTeam, nil
+			}
+			return readCrewTeam(project)
+		}
+	}
+	api.annotateAgentRuntimeInfoWithSource(ctx, caller, rows, nil, func() map[string]reachableAgentRuntime {
+		return api.runtimeInfoForAdmittedReachWithTeam(ctx, reaches, knownTeam)
+	}, loadTeam)
 }
 
 func (api *StreamingAPI) annotateAgentRuntimeInfoFrom(ctx context.Context, caller string, rows []map[string]interface{}, reach func() map[string]reachableAgentRuntime) {

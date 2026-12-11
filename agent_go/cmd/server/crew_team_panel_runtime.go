@@ -27,6 +27,13 @@ var crewTeamPanelRuntimeCache = struct {
 }{entries: map[crewTeamPanelRuntimeKey]crewTeamPanelRuntimeEntry{}}
 
 func crewTeamPanelRuntimeFor(ctx context.Context, viewer string, out *crewTeamTabReply) {
+	crewTeamPanelRuntimeForTeam(ctx, out.Team, viewer, out)
+}
+
+// crewTeamPanelRuntimeForTeam uses the caller's already-loaded live crewTeam
+// record instead of re-decoding team.json on cache misses (#7004) and batches
+// own terminal claims via crewTeamTerminalLookup (#7065).
+func crewTeamPanelRuntimeForTeam(ctx context.Context, team crewTeam, viewer string, out *crewTeamTabReply) {
 	api := runningServerAPI
 	if api == nil {
 		return
@@ -78,25 +85,40 @@ func crewTeamPanelRuntimeFor(ctx context.Context, viewer string, out *crewTeamTa
 	if len(rows) == 0 {
 		return
 	}
+	var knownTeam *crewTeam
+	hasTeam := team.ProjectID != ""
+	if hasTeam {
+		knownTeam = &team
+	}
 	// The shared helper may read manifests/providers per row. Streaming /tab
 	// refreshes reuse labels for 30 seconds, never repeating that work per chunk.
 	admitted := make([]crewTeamReachableAgent, 0, len(out.Reachable))
 	for _, row := range out.Reachable {
 		admitted = append(admitted, row.TeamReachableAgent)
 	}
-	api.annotateAgentRuntimeInfoFromReach(ctx, viewer, rows, admitted)
+	api.annotateAgentRuntimeInfoFromReachWithTeam(ctx, viewer, rows, admitted, knownTeam)
 	// Own terminal rows are not in the other-members reach set. Match only the
 	// already-admitted own registry row through the canonical current terminal binding (including a same-session reattach).
-	team, teamErr := readCrewTeam(out.Team.ProjectID)
-	if teamErr == nil {
+	if hasTeam {
+		var ownTerminals []crewTeamRegisteredAgent
 		for _, row := range rows {
 			id, _ := row["team_agent_id"].(string)
-			registered, ok := team.Agents[id]
-			if !ok || registered.OwnerID != viewer || registered.Terminal == nil {
-				continue
+			if registered, ok := team.Agents[id]; ok && registered.OwnerID == viewer && registered.Terminal != nil {
+				ownTerminals = append(ownTerminals, registered)
 			}
-			if named, err := currentCrewTeamTerminal(ctx, team, registered); err == nil {
-				projectAgentHelper(row, named)
+		}
+		if len(ownTerminals) > 0 {
+			termLookup := &crewTeamTerminalLookup{}
+			termLookup.preloadForTerminals(ctx, ownTerminals)
+			for _, row := range rows {
+				id, _ := row["team_agent_id"].(string)
+				registered, ok := team.Agents[id]
+				if !ok || registered.OwnerID != viewer || registered.Terminal == nil {
+					continue
+				}
+				if named, err := currentCrewTeamTerminalWithLookup(ctx, team, registered, func() (string, bool) { return crewMacPairForTeam(registered.OwnerID, team) }, termLookup); err == nil {
+					projectAgentHelper(row, named)
+				}
 			}
 		}
 	}
@@ -114,7 +136,7 @@ func crewTeamPanelRuntimeFor(ctx context.Context, viewer string, out *crewTeamTa
 		labels.ReasoningEffort, _ = row["reasoning_effort"].(string)
 		// A teammate's terminal chat has no directory runtime row for this viewer;
 		// its Team record still names the program (Claude Code or Codex), only that.
-		if labels.CLI == "" && labels.Engine == "" && teamErr == nil {
+		if labels.CLI == "" && labels.Engine == "" && hasTeam {
 			if registered, ok := team.Agents[agentIDs[i]]; ok && registered.Terminal != nil {
 				labels.CLI = providerAccountProductName(registered.Terminal.Provider)
 			}
