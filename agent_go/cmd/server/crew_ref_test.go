@@ -104,10 +104,10 @@ func TestLiveFeedSharedCrewRoot(t *testing.T) {
 	}
 	withMemoryUserDirectory(t, `{"users":[{"id":"alice","username":"alice","products":["work"]},{"id":"carol","username":"carol","products":["agentworks"]}]}`)
 	stubCrewLookups(t, map[string]string{"Crew/sde": "alice"}, nil)
-	if !newLiveFeedAccess(&UserClaims{UserID: "alice", Username: "alice"}).visible(context.Background(), "Crew/sde") {
+	if !newLiveFeedAccess(&UserClaims{UserID: "alice", Username: "alice"}).visible(context.Background(), "Crew/sde", livefeed.Plan) {
 		t.Fatal("owner cannot see their crew's notices")
 	}
-	if newLiveFeedAccess(&UserClaims{UserID: "carol", Username: "carol"}).visible(context.Background(), "Crew/sde") {
+	if newLiveFeedAccess(&UserClaims{UserID: "carol", Username: "carol"}).visible(context.Background(), "Crew/sde", livefeed.Plan) {
 		t.Fatal("user without the Crew product sees crew notices")
 	}
 }

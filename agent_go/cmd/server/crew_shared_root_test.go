@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/internal/livefeed"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentprofiles"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workspaceref"
 )
@@ -162,14 +163,14 @@ func TestCrewRunReaderComesFromABotNotTheDashboardShare(t *testing.T) {
 	if !crewPageAccess(f.Claims(fixtureUserB), ref) {
 		t.Fatal("a dashboard open to the company did not open its pages")
 	}
-	if crewAccessFor(f.Claims(fixtureUserB), ref) != crewAccessNone || newLiveFeedAccess(f.Claims(fixtureUserB)).visible(f.Ctx(fixtureUserB), ref.Root) {
+	if crewAccessFor(f.Claims(fixtureUserB), ref) != crewAccessNone || newLiveFeedAccess(f.Claims(fixtureUserB)).visible(f.Ctx(fixtureUserB), ref.Root, livefeed.Plan) {
 		t.Fatal("the dashboard's audience got the project")
 	}
 	if got, err := resolveCrewProjectBinding(f.Ctx(fixtureUserB), fixtureUserB, f.Crew, fixtureCrewID, ref.Root); err == nil {
 		t.Fatalf("the dashboard's audience opened the project: %+v", got)
 	}
 	shareCrewBotForTest(t, root, fixtureUserB)
-	if crewAccessFor(f.Claims(fixtureUserB), ref) != crewAccessReader || !newLiveFeedAccess(f.Claims(fixtureUserB)).visible(f.Ctx(fixtureUserB), ref.Root) {
+	if crewAccessFor(f.Claims(fixtureUserB), ref) != crewAccessReader || !newLiveFeedAccess(f.Claims(fixtureUserB)).visible(f.Ctx(fixtureUserB), ref.Root, livefeed.Plan) {
 		t.Fatal("a person the bot is shared with is not a reader")
 	}
 	// The shared-root scan checks the registry owner of every folder before reading manifests; the reader binding must
@@ -181,11 +182,11 @@ func TestCrewRunReaderComesFromABotNotTheDashboardShare(t *testing.T) {
 		t.Fatalf("reader binding through the shared root = %+v err=%v, want owner %q", got, err, fixtureUserA)
 	}
 	stopCrewBotForTest(t, root)
-	if crewAccessFor(f.Claims(fixtureUserB), ref) != crewAccessNone || newLiveFeedAccess(f.Claims(fixtureUserB)).visible(f.Ctx(fixtureUserB), ref.Root) {
+	if crewAccessFor(f.Claims(fixtureUserB), ref) != crewAccessNone || newLiveFeedAccess(f.Claims(fixtureUserB)).visible(f.Ctx(fixtureUserB), ref.Root, livefeed.Plan) {
 		t.Fatal("another user kept the project after its bot stopped")
 	}
 	f.WithSharing(false)
-	if crewAccessFor(f.Claims(fixtureUserA), ref) != crewAccessOwner || !newLiveFeedAccess(f.Claims(fixtureUserA)).visible(f.Ctx(fixtureUserA), ref.Root) {
+	if crewAccessFor(f.Claims(fixtureUserA), ref) != crewAccessOwner || !newLiveFeedAccess(f.Claims(fixtureUserA)).visible(f.Ctx(fixtureUserA), ref.Root, livefeed.Plan) {
 		t.Fatal("the owner lost access when sharing is off")
 	}
 }
