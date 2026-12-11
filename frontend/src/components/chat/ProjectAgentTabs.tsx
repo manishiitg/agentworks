@@ -33,7 +33,7 @@ import { agentSetupForTab, teamAgentForTab, useTeamTab } from '../../products/wo
 import { replaceEmptyChat as replaceEmptyChatTab } from '../../products/work/AgentPlaces'
 import type { ChatTabPillProps } from './ChatTabPill'
 import { AgentHeaderLine, useCrewAgentsStore, useOpenAgentStore, type CrewAgentActions, type CrewAgentRow, type CrewClosedAgent } from './AgentCard'
-import { WATCH_SLACK_CHAT_PROMPT } from './SlackWatchPicker'
+import { WATCH_SLACK_CHAT_PROMPT, WATCH_UPDATES_CHAT_PROMPT } from './SlackWatchPicker'
 import { agentMessagePrompt } from './AgentMessageFrom'
 import { agentTeamShareFromRow } from './AgentInTeamMark'
 import { useMobileViewport } from '../../hooks/useMobileViewport'
@@ -368,9 +368,12 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
         // Bots live on the server (#4545); the server checks the agent is yours.
         bot: !isLocalDeployment() && !elsewhere && canControl(tab) && tab.metadata?.agentProfileWorkspace && tab.metadata?.agentProfileConversationKey
           ? { workspace: tab.metadata.agentProfileWorkspace, agentKey: tab.metadata.agentProfileConversationKey, ask: (message: string) => { sendToTab(tab.tabId, message) } } : undefined,
-        // Chat-first Watch Slack handoff (#5985); active pill still reflects live watches (#5963).
+        // Chat-first Watch updates / Slack handoff (#5985, #7010); active pill still reflects live watches (#5963).
         onWatchSlack: surface === 'work' && placeProject && canControl(tab)
           ? () => { sendToTab(tab.tabId, WATCH_SLACK_CHAT_PROMPT) }
+          : undefined,
+        onWatchUpdates: surface === 'work' && placeProject && canControl(tab)
+          ? () => { sendToTab(tab.tabId, WATCH_UPDATES_CHAT_PROMPT) }
           : undefined,
         slackWatchSession: surface === 'work' && placeProject && canControl(tab)
           ? { projectId: elsewhere?.id ?? placeProject, sessionId: tab.sessionId || listedFor(tab)?.session_id || undefined }
@@ -409,7 +412,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
       forkParent: key && !elsewhere && ownedSideChat && onForkParent ? (parentKey, makeWorker) => onForkParent(key, parentKey, makeWorker) : undefined,
       setWorker: key && ownedSideChat && onSetWorker && listedFor(tab)?.forked_from && listedFor(tab)?.session_id ? on => onSetWorker(key, listedFor(tab)!.session_id, on) : undefined,
       setSidebarHidden: surface === 'work' && key && ownedSideChat && onSetSidebarHidden ? hidden => { void saveSidebarHidden(key, hidden) } : undefined,
-      watchSlack: surface === 'work' && placeProject && isAgentTab(tab) && canControl(tab) ? () => { sendToTab(tab.tabId, WATCH_SLACK_CHAT_PROMPT) } : undefined,
+      watchSlack: surface === 'work' && placeProject && isAgentTab(tab) && canControl(tab) ? () => { sendToTab(tab.tabId, WATCH_UPDATES_CHAT_PROMPT) } : undefined,
     }
   }
   // The left menu and shortcuts keep the saved order regardless of selection. Cmd/Ctrl+1..5 and the arrows

@@ -7,6 +7,7 @@ import { setWorkspaceViewTarget } from '../../hooks/useWorkspaceViewTarget'
 import {
   effectiveReplyMode,
   extractFirstSlackArchiveUrl,
+  isManageableSlackWait,
   replyModeDescription,
   replyModeLabel,
   replyWaitDeliveredCount,
@@ -19,6 +20,9 @@ import {
 
 export const WATCH_SLACK_CHAT_PROMPT =
   'Watch one or more Slack channels, group DMs, DMs, or threads for me. Ask me which conversations or links to watch, what reply mode to use (Observe only, Draft & ask me, Auto-safe, or Auto-full), any wake filters (only @mentions, skip bots/me), and any custom rule — then create the Slack watches using the automations tool (reply_wait source=slack with reply_mode, skip_bots, skip_self, mentions_only, custom_rule, and my instructions in target.message).'
+
+export const WATCH_UPDATES_CHAT_PROMPT =
+  'Watch for updates from a connected app (Slack channels/DMs/threads, Gmail/email, GitHub PRs or issues, Google Docs, Linear, Notion, or another source). Ask me what to watch, what reply mode to use (Observe only, Draft & ask me, Auto-safe, or Auto-full), any wake filters, and any custom rule — then create the Watcher using the automations tool.'
 
 export const SLACK_WATCH_DURATIONS = [
   { id: '3h', label: '3h', seconds: 3 * 3600, ongoing: false },
@@ -102,10 +106,12 @@ export function ActiveSlackWatchList({
   onClose?: () => void
 }) {
   const slackWaits = useMemo(
-    () => activeWaits.filter(w => w.reply_wait?.source === 'slack' && w.enabled && !w.completed_at),
+    () => activeWaits.filter(w => isManageableSlackWait(w)),
     [activeWaits],
   )
   const groups = useMemo(() => groupSlackWatches(slackWaits), [slackWaits])
+  const activeCount = useMemo(() => slackWaits.filter(w => w.enabled).length, [slackWaits])
+  const pausedCount = slackWaits.length - activeCount
   const [busyKey, setBusyKey] = useState('')
   const [actionError, setActionError] = useState('')
   const [editingTarget, setEditingTarget] = useState('')
@@ -132,15 +138,45 @@ export function ActiveSlackWatchList({
       }
     })
 
+  const setGroupEnabled = (group: SlackChannelGroup, enabled: boolean) =>
+    runBusy(group.targetId, async () => {
+      for (const wait of group.waits) {
+        if (wait.enabled !== enabled) {
+          await conditionTriggersApi.manage(projectId, 'update', wait.id, { enabled }, wait.revision, 'work')
+        }
+      }
+    })
+
+  const stopGroup = (group: SlackChannelGroup) =>
+    runBusy(group.targetId, async () => {
+      for (const wait of group.waits) {
+        await conditionTriggersApi.manage(projectId, 'delete', wait.id, undefined, wait.revision, 'work')
+      }
+    })
+
+  const setOneEnabled = (wait: ConditionTrigger, enabled: boolean) =>
+    runBusy(wait.id, async () => {
+      await conditionTriggersApi.manage(projectId, 'update', wait.id, { enabled }, wait.revision, 'work')
+    })
+
   const stopOne = (wait: ConditionTrigger) =>
     runBusy(wait.id, async () => {
-      await conditionTriggersApi.manage(projectId, 'update', wait.id, { enabled: false }, wait.revision, 'work')
+      await conditionTriggersApi.manage(projectId, 'delete', wait.id, undefined, wait.revision, 'work')
+    })
+
+  const setAllEnabled = (enabled: boolean) =>
+    runBusy('__all__', async () => {
+      for (const wait of slackWaits) {
+        if (wait.enabled !== enabled) {
+          await conditionTriggersApi.manage(projectId, 'update', wait.id, { enabled }, wait.revision, 'work')
+        }
+      }
     })
 
   const stopAll = () =>
     runBusy('__all__', async () => {
       for (const wait of slackWaits) {
-        await conditionTriggersApi.manage(projectId, 'update', wait.id, { enabled: false }, wait.revision, 'work')
+        await conditionTriggersApi.manage(projectId, 'delete', wait.id, undefined, wait.revision, 'work')
       }
     })
 
@@ -209,7 +245,7 @@ export function ActiveSlackWatchList({
       })
       for (const wait of group.waits) {
         if (wait.reply_wait?.thread_id) {
-          await conditionTriggersApi.manage(projectId, 'update', wait.id, { enabled: false }, wait.revision, 'work')
+          await conditionTriggersApi.manage(projectId, 'delete', wait.id, undefined, wait.revision, 'work')
         }
       }
     })
@@ -219,16 +255,45 @@ export function ActiveSlackWatchList({
     <div className="space-y-2 text-xs" data-testid="active-slack-watch-list">
       {slackWaits.length > 1 && (
         <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-          <span>{groups.length} {groups.length === 1 ? 'conversation' : 'conversations'} ({slackWaits.length} watches)</span>
-          <button
-            type="button"
-            data-testid="slack-watch-stop-all"
-            disabled={busyKey !== ''}
-            onClick={() => void stopAll()}
-            className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
-          >
-            Stop all
-          </button>
+          <span>
+            {pausedCount === 0
+              ? `${groups.length} ${groups.length === 1 ? 'conversation' : 'conversations'} (${slackWaits.length} watches)`
+              : activeCount === 0
+                ? `${groups.length} ${groups.length === 1 ? 'conversation' : 'conversations'} (all paused)`
+                : `${activeCount} active · ${pausedCount} paused`}
+          </span>
+          <div className="flex items-center gap-1">
+            {activeCount > 0 ? (
+              <button
+                type="button"
+                data-testid="slack-watch-pause-all"
+                disabled={busyKey !== ''}
+                onClick={() => void setAllEnabled(false)}
+                className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+              >
+                Pause all
+              </button>
+            ) : (
+              <button
+                type="button"
+                data-testid="slack-watch-resume-all"
+                disabled={busyKey !== ''}
+                onClick={() => void setAllEnabled(true)}
+                className="rounded px-1.5 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/10 disabled:opacity-50"
+              >
+                Resume all
+              </button>
+            )}
+            <button
+              type="button"
+              data-testid="slack-watch-stop-all"
+              disabled={busyKey !== ''}
+              onClick={() => void stopAll()}
+              className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+            >
+              Stop all
+            </button>
+          </div>
         </div>
       )}
 
@@ -239,7 +304,11 @@ export function ActiveSlackWatchList({
           {groups.map(group => {
             const primary = group.primary
             const rw = primary.reply_wait!
-            const status = group.waits.some(w => slackWaitStatus(w) === 'error') ? 'error' : slackWaitStatus(primary)
+            const groupEnabledCount = group.waits.filter(w => w.enabled).length
+            const groupActive = groupEnabledCount > 0
+            const groupPaused = !groupActive
+            const groupMixedPaused = groupActive && groupEnabledCount < group.waits.length
+            const status = groupActive && group.waits.some(w => w.enabled && slackWaitStatus(w) === 'error') ? 'error' : slackWaitStatus(primary)
             const totalReplies = group.waits.reduce((sum, w) => sum + replyWaitDeliveredCount(w), 0)
             const isOngoing = Boolean(rw.ongoing)
             const mode = effectiveReplyMode(rw)
@@ -251,16 +320,22 @@ export function ActiveSlackWatchList({
             const skipBotsSelf = Boolean(rw.skip_bots || rw.skip_self)
             const reactionsOn = rw.reactions_allowed ?? (mode === 'safe' || mode === 'full')
             const ruleValue = ruleDrafts[group.targetId] ?? (rw.custom_rule || '')
+            const detailSummary = group.waits.length > 1
+              ? `${group.waits.length} threads`
+              : isOngoing
+                ? (totalReplies > 0 ? `Keep watching · ${totalReplies}` : 'Keep watching')
+                : (totalReplies > 0 ? `${totalReplies} so far` : `Up to ${slackWaitRemaining(rw.expires_at)}`)
 
             return (
               <div
                 key={group.targetId}
                 data-testid="slack-active-watch-card"
-                className="rounded-lg border border-border bg-background p-2 space-y-1.5"
+                data-paused={groupPaused ? 'true' : 'false'}
+                className={`rounded-lg border border-border p-2 space-y-1.5 ${groupPaused ? 'bg-muted/40' : 'bg-background'}`}
               >
                 <div className="flex items-center gap-1.5 min-w-0">
                   <span
-                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${status === 'error' ? 'bg-destructive' : isOngoing ? 'bg-emerald-500' : 'bg-primary animate-pulse'}`}
+                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${groupPaused ? 'bg-muted-foreground/50' : status === 'error' ? 'bg-destructive' : isOngoing ? 'bg-emerald-500' : 'bg-primary animate-pulse'}`}
                     aria-hidden="true"
                   />
                   {rw.link && group.waits.length === 1 ? (
@@ -268,16 +343,16 @@ export function ActiveSlackWatchList({
                       href={rw.link}
                       target="_blank"
                       rel="noreferrer"
-                      className="min-w-0 flex-1 truncate font-medium text-foreground hover:underline inline-flex items-center gap-1"
+                      className={`min-w-0 flex-1 truncate font-medium hover:underline inline-flex items-center gap-1 ${groupPaused ? 'text-muted-foreground' : 'text-foreground'}`}
                       title={group.label}
                     >
                       <span className="truncate">{group.label}</span>
                       <ExternalLink aria-hidden="true" className="h-3 w-3 shrink-0 opacity-60" />
                     </a>
                   ) : (
-                    <span className="min-w-0 flex-1 truncate font-medium text-foreground" title={group.label}>{group.label}</span>
+                    <span className={`min-w-0 flex-1 truncate font-medium ${groupPaused ? 'text-muted-foreground' : 'text-foreground'}`} title={group.label}>{group.label}</span>
                   )}
-                  <span data-testid="slack-watch-mode-badge" className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10.5px] font-medium ${modeBadgeClass(mode)}`}>
+                  <span data-testid="slack-watch-mode-badge" className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10.5px] font-medium ${modeBadgeClass(mode)} ${groupPaused ? 'opacity-70' : ''}`}>
                     {replyModeLabel(mode)}
                   </span>
                   <button
@@ -290,10 +365,32 @@ export function ActiveSlackWatchList({
                     <SlidersHorizontal aria-hidden="true" className="h-3 w-3" />
                     {isEditing ? 'Done' : 'Rules'}
                   </button>
+                  {groupPaused ? (
+                    <button
+                      type="button"
+                      data-testid="slack-watch-resume"
+                      disabled={busy}
+                      onClick={() => void setGroupEnabled(group, true)}
+                      className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/10 disabled:opacity-50"
+                    >
+                      Resume
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      data-testid="slack-watch-pause"
+                      disabled={busy}
+                      onClick={() => void setGroupEnabled(group, false)}
+                      className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+                    >
+                      Pause
+                    </button>
+                  )}
                   <button
                     type="button"
+                    data-testid="slack-watch-stop"
                     disabled={busy}
-                    onClick={() => void updateGroup(group, () => ({ enabled: false }))}
+                    onClick={() => void stopGroup(group)}
                     className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
                   >
                     Stop
@@ -302,13 +399,13 @@ export function ActiveSlackWatchList({
 
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
                   <span>
-                    {status === 'error'
-                      ? 'Paused'
-                      : group.waits.length > 1
-                        ? `${group.waits.length} threads`
-                        : isOngoing
-                          ? (totalReplies > 0 ? `Keep watching · ${totalReplies}` : 'Keep watching')
-                          : (totalReplies > 0 ? `${totalReplies} so far` : `Up to ${slackWaitRemaining(rw.expires_at)}`)}
+                    {groupPaused
+                      ? `Paused · ${detailSummary}`
+                      : status === 'error'
+                        ? 'Can’t read Slack'
+                        : groupMixedPaused
+                          ? `${groupEnabledCount} active · ${group.waits.length - groupEnabledCount} paused`
+                          : detailSummary}
                   </span>
                   {(rw.mentions_only || skipBotsSelf) && (
                     <span>· {[rw.mentions_only ? '@mentions' : '', skipBotsSelf ? 'skip bots/me' : ''].filter(Boolean).join(', ')}</span>
@@ -349,16 +446,39 @@ export function ActiveSlackWatchList({
                   <div className="space-y-1 border-t border-border pt-1.5" data-testid="slack-watch-thread-list">
                     {group.waits.map(item => {
                       const itemRw = item.reply_wait!
+                      const itemPaused = !item.enabled
                       return (
                         <div key={item.id} className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
                           <span className="min-w-0 flex-1 truncate" title={itemRw.preview || itemRw.thread_id}>
                             {itemRw.preview || (itemRw.thread_id ? `Thread ${itemRw.thread_id}` : 'Channel watch')}
                           </span>
                           <span className="shrink-0 text-[10.5px]">
-                            {itemRw.ongoing ? 'Ongoing' : `Up to ${slackWaitRemaining(itemRw.expires_at)}`}
+                            {itemPaused ? 'Paused' : itemRw.ongoing ? 'Ongoing' : `Up to ${slackWaitRemaining(itemRw.expires_at)}`}
                           </span>
+                          {itemPaused ? (
+                            <button
+                              type="button"
+                              data-testid="slack-watch-thread-resume"
+                              disabled={busy}
+                              onClick={() => void setOneEnabled(item, true)}
+                              className="shrink-0 rounded px-1 py-0.5 text-[10.5px] font-medium text-primary hover:bg-primary/10 disabled:opacity-50"
+                            >
+                              Resume
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              data-testid="slack-watch-thread-pause"
+                              disabled={busy}
+                              onClick={() => void setOneEnabled(item, false)}
+                              className="shrink-0 rounded px-1 py-0.5 text-[10.5px] hover:bg-muted hover:text-foreground disabled:opacity-50"
+                            >
+                              Pause
+                            </button>
+                          )}
                           <button
                             type="button"
+                            data-testid="slack-watch-thread-stop"
                             disabled={busy}
                             onClick={() => void stopOne(item)}
                             className="shrink-0 rounded px-1 py-0.5 text-[10.5px] hover:bg-muted hover:text-foreground disabled:opacity-50"

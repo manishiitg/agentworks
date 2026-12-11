@@ -63,6 +63,14 @@ export function isReplyWaitTrigger(wait: ConditionTrigger): boolean {
   return Boolean(wait.reply_wait)
 }
 
+/** True for active or resumable (paused, non-expired, non-completed) Slack watches (#7010). */
+export function isManageableSlackWait(wait: ConditionTrigger, now = Date.now()): boolean {
+  const rw = wait.reply_wait
+  if (rw?.source !== 'slack' || wait.completed_at) return false
+  if (wait.enabled) return true
+  return Boolean(rw.ongoing) || !rw.expires_at || rw.expires_at * 1000 > now
+}
+
 export function replyWaitSessionId(wait: ConditionTrigger): string {
   return wait.reply_wait?.session_id || wait.github_pr?.session_id || ''
 }
