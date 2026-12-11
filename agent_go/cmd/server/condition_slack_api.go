@@ -133,11 +133,12 @@ type slackWaitReader struct {
 	conn   string // the connection ID, for the caches
 }
 
-// slackNames caches user id -> display name and connection -> the account's own user id across checks.
+// slackNames caches user id -> display name, DM channel id -> peer display name, and connection -> own user id.
 var (
 	slackNames     sync.Map
 	slackSelfUIDs  sync.Map
 	slackChanNames sync.Map
+	slackDMNames   sync.Map
 )
 
 const (
@@ -290,6 +291,48 @@ func (r slackWaitReader) ChannelName(ctx context.Context, channel string) (strin
 	}
 	slackChanNames.Store(channel, ch.Name)
 	return ch.Name, nil
+}
+
+// TargetName resolves a Slack target ID to a human-readable display name: a person's
+// display name for user IDs (U/W…) and 1:1 DM channels (D…), or the channel name for C/G… (#7102).
+func (r slackWaitReader) TargetName(ctx context.Context, targetID string) (string, error) {
+	targetID = strings.TrimSpace(targetID)
+	if targetID == "" {
+		return "", nil
+	}
+	if slackUserChannel(targetID) {
+		name, _ := r.userName(ctx, targetID)
+		if name != "" && name != targetID {
+			return name, nil
+		}
+		return "", nil
+	}
+	if strings.HasPrefix(targetID, "D") {
+		cacheKey := r.conn + "|" + targetID
+		if r.conn != "" {
+			if name, ok := slackDMNames.Load(cacheKey); ok {
+				return name.(string), nil
+			}
+		}
+		ch, err := r.client.GetConversationInfoContext(ctx, &slack.GetConversationInfoInput{ChannelID: targetID})
+		if err != nil {
+			return "", err
+		}
+		if ch != nil && ch.IsIM && strings.TrimSpace(ch.User) != "" {
+			name, _ := r.userName(ctx, ch.User)
+			if name != "" && name != ch.User {
+				if r.conn != "" {
+					slackDMNames.Store(cacheKey, name)
+				}
+				return name, nil
+			}
+		}
+		return "", nil
+	}
+	if strings.HasPrefix(targetID, "C") || strings.HasPrefix(targetID, "G") {
+		return r.ChannelName(ctx, targetID)
+	}
+	return "", nil
 }
 
 // userName is a person's display name from users.info, cached; their id when Slack does not answer.

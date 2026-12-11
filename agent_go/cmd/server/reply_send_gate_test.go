@@ -424,3 +424,55 @@ func TestProjectTaskDismissClearsLinkedHeldDraft(t *testing.T) {
 		}
 	}
 }
+
+func TestHeldReplyDraftSignalsSessionNeedsUserInput(t *testing.T) {
+	api, _, _ := newTestReplyGateEnv(t, false)
+	c := api.projectActions.conditionService()
+	sessionID := "session-draft-waiting-indicator"
+	t.Cleanup(func() {
+		syncPendingReplyDraftsFromDoc(replyDraftStoreDoc{}, sessionID)
+	})
+
+	if waiting, _, _, _ := api.deriveSessionUserInputState(sessionID); waiting {
+		t.Fatal("session without pending drafts should not wait for user")
+	}
+
+	d1, err := api.saveHeldReplyDraft(context.Background(), "owner-1", "Crew/test-proj", apicontract.HeldReplyDraft{
+		ID:        "draft-wait-1",
+		ProjectID: "proj-1",
+		SessionID: sessionID,
+		Source:    apicontract.ReplyWaitSourceSlack,
+		Server:    "slack_c1",
+		Tool:      "slack_send_message",
+		TargetID:  "U0PERSON01",
+		Label:     "Teammate Two",
+		Text:      "Checking now",
+		Status:    apicontract.HeldReplyDraftStatusPending,
+		CreatedAt: time.Now().Unix(),
+	})
+	if err != nil {
+		t.Fatalf("saveHeldReplyDraft: %v", err)
+	}
+
+	waiting, source, _, msg := api.deriveSessionUserInputState(sessionID)
+	if !waiting || source != "held_reply_draft" || !strings.Contains(msg, "Teammate Two") {
+		t.Fatalf("expected waiting=true source=held_reply_draft for Teammate Two, got waiting=%t source=%q msg=%q", waiting, source, msg)
+	}
+
+	// Dismissing the draft clears waiting_for_user immediately.
+	humanCtx := withReplyDraftDirectHTTP(context.Background())
+	if _, err := c.replyDraftsActionOnWorkspace(humanCtx, "owner-1", "owner-1", "proj-1", "Crew/test-proj", "dismiss_draft", map[string]interface{}{"draft_id": d1.ID}); err != nil {
+		t.Fatalf("dismiss_draft: %v", err)
+	}
+	if waiting, _, _, _ := api.deriveSessionUserInputState(sessionID); waiting {
+		t.Fatal("session should stop waiting after draft is dismissed")
+	}
+
+	// Raw Slack user IDs fall back to human wording instead of leaking raw IDs when lookup is unavailable.
+	if got := api.resolveSlackDraftLabel(context.Background(), "owner-1", sessionID, "", "U0PERSON01", "U0PERSON01"); got != "a direct message" {
+		t.Fatalf("resolveSlackDraftLabel raw ID fallback = %q, want a direct message", got)
+	}
+	if got := api.resolveSlackDraftLabel(context.Background(), "owner-1", sessionID, "", "U0PERSON01", "Teammate Two"); got != "Teammate Two" {
+		t.Fatalf("resolveSlackDraftLabel resolved name = %q, want Teammate Two", got)
+	}
+}

@@ -62,10 +62,110 @@ type sessionReplyGate struct {
 	UpdatedAt        time.Time
 }
 
+type pendingReplyDraftInfo struct {
+	Count       int
+	LatestLabel string
+	OldestAt    time.Time
+}
+
 var (
-	sessionReplyGates sync.Map // sessionID -> sessionReplyGate
-	replyDraftsMu     sync.Mutex
+	sessionReplyGates           sync.Map // sessionID -> sessionReplyGate
+	replyDraftsMu               sync.Mutex
+	pendingReplyDraftsMu        sync.RWMutex
+	pendingReplyDraftsBySession = map[string]pendingReplyDraftInfo{}
 )
+
+// syncPendingReplyDraftsFromDoc updates the lightweight per-session pending draft index so
+// deriveSessionUserInputState can report waiting_for_user with zero file I/O (#7102).
+func syncPendingReplyDraftsFromDoc(doc replyDraftStoreDoc, touchedSessions ...string) bool {
+	seen := make(map[string]struct{}, len(touchedSessions)+4)
+	for _, s := range touchedSessions {
+		if s = strings.TrimSpace(s); s != "" {
+			seen[s] = struct{}{}
+		}
+	}
+	next := map[string]pendingReplyDraftInfo{}
+	for _, d := range doc.Drafts {
+		sid := strings.TrimSpace(d.SessionID)
+		if sid == "" {
+			continue
+		}
+		seen[sid] = struct{}{}
+		if d.Status != apicontract.HeldReplyDraftStatusPending {
+			continue
+		}
+		info := next[sid]
+		info.Count++
+		if lbl := strings.TrimSpace(d.Label); lbl != "" {
+			info.LatestLabel = lbl
+		}
+		created := time.Unix(d.CreatedAt, 0).UTC()
+		if d.CreatedAt <= 0 {
+			created = time.Now().UTC()
+		}
+		if info.OldestAt.IsZero() || created.Before(info.OldestAt) {
+			info.OldestAt = created
+		}
+		next[sid] = info
+	}
+	changed := false
+	pendingReplyDraftsMu.Lock()
+	for sid := range seen {
+		info, hasPending := next[sid]
+		prev, hadPrev := pendingReplyDraftsBySession[sid]
+		if hasPending {
+			if !hadPrev || prev.Count != info.Count || prev.LatestLabel != info.LatestLabel {
+				changed = true
+			}
+			pendingReplyDraftsBySession[sid] = info
+		} else if hadPrev {
+			delete(pendingReplyDraftsBySession, sid)
+			changed = true
+		}
+	}
+	pendingReplyDraftsMu.Unlock()
+	return changed
+}
+
+// pendingReplyDraftForSession reports whether a session has at least one pending held reply draft.
+func pendingReplyDraftForSession(sessionID string) (count int, label string, since time.Time, waiting bool) {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return 0, "", time.Time{}, false
+	}
+	pendingReplyDraftsMu.RLock()
+	info, ok := pendingReplyDraftsBySession[sessionID]
+	pendingReplyDraftsMu.RUnlock()
+	if !ok || info.Count <= 0 {
+		return 0, "", time.Time{}, false
+	}
+	return info.Count, info.LatestLabel, info.OldestAt, true
+}
+
+// resolveSlackDraftLabel ensures Slack held-draft labels use a person's display name (for DMs/user IDs)
+// or #channel name instead of raw Slack IDs like U0… or D0… (#7102).
+func (api *StreamingAPI) resolveSlackDraftLabel(ctx context.Context, userID, sessionID, server, targetID, existingLabel string) string {
+	existing := strings.TrimSpace(existingLabel)
+	if existing != "" && !isRawSlackID(existing) && !isGenericSlackLabel(existing) {
+		return existing
+	}
+	targetID = strings.TrimSpace(targetID)
+	if api != nil && targetID != "" && strings.TrimSpace(server) != "" {
+		if name := api.slackChannelLabelName(ctx, userID, sessionID, server, targetID); name != "" {
+			return slackWaitLabel(targetID, name)
+		}
+	}
+	if existing != "" && !isRawSlackID(existing) {
+		return existing
+	}
+	if targetID != "" {
+		if fallback := slackWaitLabel(targetID, ""); fallback != "" {
+			return fallback
+		}
+		return targetID
+	}
+	return existing
+}
 
 func setSessionReplyGate(sessionID string, gate sessionReplyGate) {
 	if strings.TrimSpace(sessionID) == "" {
@@ -319,6 +419,14 @@ func (api *StreamingAPI) holdOutboundCallAsDraft(w http.ResponseWriter, ctx cont
 		_ = json.Unmarshal(body, &args)
 	}
 	targetID, threadID, text := extractOutboundDraftFields(spec, args, gate)
+	existingLabel := ""
+	if gate.TargetID == "" || targetID == "" || gate.TargetID == targetID {
+		existingLabel = gate.Label
+	}
+	label := firstNonEmptyTrimmed(existingLabel, targetID)
+	if spec.source == apicontract.ReplyWaitSourceSlack {
+		label = api.resolveSlackDraftLabel(ctx, gate.UserID, gate.SessionID, firstNonEmptyTrimmed(gate.ConnectionID, server), targetID, existingLabel)
+	}
 	draft := apicontract.HeldReplyDraft{
 		ID:           newHeldDraftID(),
 		ProjectID:    gate.ProjectID,
@@ -330,7 +438,7 @@ func (api *StreamingAPI) holdOutboundCallAsDraft(w http.ResponseWriter, ctx cont
 		Tool:         tool,
 		TargetID:     targetID,
 		ThreadID:     threadID,
-		Label:        firstNonEmptyTrimmed(gate.Label, targetID),
+		Label:        label,
 		Text:         text,
 		Arguments:    args,
 		Reason:       reason,
@@ -380,8 +488,11 @@ func (api *StreamingAPI) saveHeldReplyDraft(ctx context.Context, userID, workspa
 	if len(doc.Drafts) > replyDraftsMaxKept {
 		doc.Drafts = trimReplyDrafts(doc.Drafts)
 	}
-	if err := api.writeReplyDraftsLocked(saveCtx, workspace, draft.ProjectID, doc); err != nil {
+	if err := api.writeReplyDraftsLocked(saveCtx, workspace, draft.ProjectID, doc, draft.SessionID); err != nil {
 		return draft, err
+	}
+	if userID != "" && draft.SessionID != "" {
+		livefeed.Default.PublishSoundAlert(userID, draft.SessionID, draft.ProjectID, "needs_you")
 	}
 	return draft, nil
 }
@@ -422,7 +533,7 @@ func (api *StreamingAPI) readReplyDraftsLocked(ctx context.Context, workspace st
 	return doc, nil
 }
 
-func (api *StreamingAPI) writeReplyDraftsLocked(ctx context.Context, workspace, projectID string, doc replyDraftStoreDoc) error {
+func (api *StreamingAPI) writeReplyDraftsLocked(ctx context.Context, workspace, projectID string, doc replyDraftStoreDoc, touchedSessions ...string) error {
 	b, err := json.Marshal(doc)
 	if err != nil {
 		return err
@@ -430,8 +541,10 @@ func (api *StreamingAPI) writeReplyDraftsLocked(ctx context.Context, workspace, 
 	if err := api.projectActions.writeFile(ctx, replyDraftsPath(workspace), string(b)); err != nil {
 		return err
 	}
+	syncPendingReplyDraftsFromDoc(doc, touchedSessions...)
 	if pid := strings.TrimSpace(projectID); pid != "" {
 		livefeed.Default.PublishProject(livefeed.NeedsYou, pid)
+		livefeed.Default.Publish(livefeed.Sessions, "")
 		publishCrewPanelChanged(pid)
 	}
 	return nil
@@ -558,16 +671,18 @@ func (api *StreamingAPI) dismissHeldDraftByID(ctx context.Context, userID, proje
 	}
 	changed := false
 	targetID := ""
+	sessionID := ""
 	for i := range doc.Drafts {
 		if doc.Drafts[i].ID == draftID && doc.Drafts[i].Status == apicontract.HeldReplyDraftStatusPending {
 			doc.Drafts[i].Status = apicontract.HeldReplyDraftStatusDismissed
 			targetID = doc.Drafts[i].TargetID
+			sessionID = doc.Drafts[i].SessionID
 			changed = true
 			break
 		}
 	}
 	if changed {
-		_ = api.writeReplyDraftsLocked(storeCtx, workspace, projectID, doc)
+		_ = api.writeReplyDraftsLocked(storeCtx, workspace, projectID, doc, sessionID)
 	}
 	replyDraftsMu.Unlock()
 	if changed {
@@ -615,6 +730,11 @@ func (c *conditionService) replyDraftsActionOnWorkspace(ctx context.Context, act
 		}
 		out := make([]apicontract.HeldReplyDraft, 0, len(doc.Drafts))
 		for i := len(doc.Drafts) - 1; i >= 0; i-- {
+			if doc.Drafts[i].Status == apicontract.HeldReplyDraftStatusPending && doc.Drafts[i].Source == apicontract.ReplyWaitSourceSlack && (doc.Drafts[i].Label == "" || isRawSlackID(doc.Drafts[i].Label) || isGenericSlackLabel(doc.Drafts[i].Label)) {
+				if resolved := c.s.api.resolveSlackDraftLabel(storeCtx, owner, doc.Drafts[i].SessionID, firstNonEmptyTrimmed(doc.Drafts[i].ConnectionID, doc.Drafts[i].Server), doc.Drafts[i].TargetID, doc.Drafts[i].Label); resolved != "" {
+					doc.Drafts[i].Label = resolved
+				}
+			}
 			d := doc.Drafts[i]
 			if sessionFilter != "" && d.SessionID != sessionFilter {
 				continue
@@ -624,6 +744,7 @@ func (c *conditionService) replyDraftsActionOnWorkspace(ctx context.Context, act
 			}
 			out = append(out, d)
 		}
+		syncPendingReplyDraftsFromDoc(doc)
 		return apicontract.HeldReplyDraftListResponse{Drafts: out}, nil
 
 	case "create_draft":
@@ -664,6 +785,14 @@ func (c *conditionService) replyDraftsActionOnWorkspace(ctx context.Context, act
 		if server == "" {
 			return nil, errors.New("no Slack connection found for this project")
 		}
+		existingLabel := ""
+		if gate.TargetID == "" || targetID == "" || gate.TargetID == targetID {
+			existingLabel = gate.Label
+		}
+		label := firstNonEmptyTrimmed(existingLabel, targetID)
+		if source == apicontract.ReplyWaitSourceSlack {
+			label = c.s.api.resolveSlackDraftLabel(storeCtx, owner, sessionID, server, targetID, existingLabel)
+		}
 		draft := apicontract.HeldReplyDraft{
 			ID:           newHeldDraftID(),
 			ProjectID:    base.ProjectID,
@@ -675,7 +804,7 @@ func (c *conditionService) replyDraftsActionOnWorkspace(ctx context.Context, act
 			Tool:         tool,
 			TargetID:     targetID,
 			ThreadID:     threadID,
-			Label:        firstNonEmptyTrimmed(gate.Label, targetID),
+			Label:        label,
 			Text:         text,
 			Arguments:    callArgs,
 			Reason:       reason,

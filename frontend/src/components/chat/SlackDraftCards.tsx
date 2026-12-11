@@ -7,9 +7,29 @@ import {
   type ConditionTrigger,
   type HeldReplyDraft,
 } from '../../api/conditionTriggers'
+import { liveFeedForProject } from '../../services/liveFeed'
 import { useChatStore } from '../../stores/useChatStore'
 import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
 import { effectiveReplyMode } from '../../utils/slackWaits'
+
+const RAW_SLACK_ID_RE = /^(?:<@)?[#@]?[UWCDG][A-Z0-9]{6,20}>?$/
+
+function isRawSlackId(value?: string): boolean {
+  return Boolean(value && RAW_SLACK_ID_RE.test(value.trim()))
+}
+
+function draftDisplayTarget(draft: HeldReplyDraft, linkedWatch?: ConditionTrigger): string {
+  const draftLabel = draft.label?.trim() || ''
+  if (draftLabel && !isRawSlackId(draftLabel)) return draftLabel
+  const watchLabel = linkedWatch?.reply_wait?.label?.trim() || ''
+  if (watchLabel && !isRawSlackId(watchLabel)) return watchLabel
+  if (draft.source === 'slack') {
+    const tid = draft.target_id?.trim() || ''
+    if (tid.startsWith('U') || tid.startsWith('W') || tid.startsWith('D')) return 'direct message'
+    if (tid.startsWith('G')) return 'group message'
+  }
+  return draftLabel || draft.target_id || (draft.source === 'slack' ? 'Slack' : 'GitHub')
+}
 
 function useChatProjectId(sessionId: string): string {
   return useChatStore(state => {
@@ -81,11 +101,13 @@ export function useSessionReplyDrafts(sessionId: string, refreshSignal = 0) {
       const detail = (event as CustomEvent<{ projectId?: string }>).detail
       if (!detail?.projectId || detail.projectId === projectId) tick()
     }
+    const unsubscribeFeed = liveFeedForProject(projectId).subscribe(['needs_you'], null, tick, projectId)
     window.addEventListener('focus', tick)
     window.addEventListener(CONDITION_TRIGGERS_CHANGED_EVENT, onChanged)
     return () => {
       live = false
       window.clearInterval(timer)
+      unsubscribeFeed()
       window.removeEventListener('focus', tick)
       window.removeEventListener(CONDITION_TRIGGERS_CHANGED_EVENT, onChanged)
     }
@@ -176,12 +198,12 @@ export function SlackDraftCards({
   return (
     <div className="mx-3 my-2 shrink-0 max-h-72 space-y-2 overflow-y-auto" data-testid="slack-draft-cards" aria-label="Held reply drafts">
       {drafts.map(draft => {
-        const where = draft.label || draft.target_id || (draft.source === 'slack' ? 'Slack' : 'GitHub')
+        const linkedWatch = waits?.find(w => w.id === draft.watch_id && w.reply_wait)
+        const where = draftDisplayTarget(draft, linkedWatch)
         const value = edits[draft.id] ?? draft.text
         const busy = busyId === draft.id
         const sent = Boolean(sentIds[draft.id])
         const err = errorById[draft.id] || draft.error
-        const linkedWatch = waits?.find(w => w.id === draft.watch_id && w.reply_wait)
         const canUpgradeSafe = Boolean(linkedWatch && draft.source === 'slack' && effectiveReplyMode(linkedWatch.reply_wait) === 'draft')
 
         return (

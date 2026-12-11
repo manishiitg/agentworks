@@ -949,6 +949,14 @@ func (api *StreamingAPI) deriveSessionUserInputState(sessionID string) (bool, st
 	if askedAt, question, waiting := api.pendingCodingAgentQuestion(sessionID); waiting {
 		return true, "coding_agent_question", &askedAt, question
 	}
+	if count, label, since, waiting := pendingReplyDraftForSession(sessionID); waiting {
+		target := firstNonEmptyTrimmed(label, "Slack")
+		msg := fmt.Sprintf("Approve reply draft for %s", target)
+		if count > 1 {
+			msg = fmt.Sprintf("Approve %d reply drafts (%s)", count, target)
+		}
+		return true, "held_reply_draft", &since, msg
+	}
 	if api == nil || api.eventStore == nil || sessionID == "" {
 		return false, "", nil, ""
 	}

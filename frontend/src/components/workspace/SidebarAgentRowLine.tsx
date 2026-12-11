@@ -42,7 +42,7 @@ export const agentRowThemeProps = (state: AgentMenuState, active: boolean) =>
 
 /** One agent row for every project in the left menu, open or not, so a row looks and behaves the same
  * after switching projects. Each list passes what it knows; a mark it does not know is simply left out. */
-export function AgentRowLine({ agentId, projectId, name, title, workerFor, forwardAt, nextPick = false, person, inTeam, setup, place, placeLabel, status, pairJoin, watches, lastAt, provider, state, asking, active = false, containsActive = false, embedded = false, nested = false, grip = false, onClick }: {
+export function AgentRowLine({ agentId, projectId, name, title, workerFor, forwardAt, pendingDraftCount = 0, pendingDraftLabel, nextPick = false, person, inTeam, setup, place, placeLabel, status, pairJoin, watches, lastAt, provider, state, asking, active = false, containsActive = false, embedded = false, nested = false, grip = false, onClick }: {
   agentId?: string
   projectId?: string
   name: string
@@ -51,6 +51,9 @@ export function AgentRowLine({ agentId, projectId, name, title, workerFor, forwa
   workerFor?: string
   /** When this worker's question waiting on the person goes to its parent (server: runtime_state.forward_at). */
   forwardAt?: string
+  /** Held outbound reply drafts waiting for the person to approve (#7102). */
+  pendingDraftCount?: number
+  pendingDraftLabel?: string
   /** The last reply ends with a next card nobody picked yet. */
   nextPick?: boolean
   person?: string
@@ -87,8 +90,12 @@ export function AgentRowLine({ agentId, projectId, name, title, workerFor, forwa
   const pairLine = person ? (pairJoin === 'offline' ? `${person}’s paired chat (offline)` : pairJoin ? `Paired with ${person}` : `${person}’s chat`) : pairJoin === 'hosting' ? 'Pairing live with teammates' : ''
   const automations = enabledAgentAutomations(setup)
   const program = codingCliName(provider)
+  const draftLine = pendingDraftCount > 0
+    ? `${pendingDraftCount > 1 ? `${pendingDraftCount} draft replies` : 'Draft reply'} waiting for your approval${pendingDraftLabel ? ` · ${pendingDraftLabel}` : ''}`
+    : ''
   const rowTitle = [
     title ? `${name} · ${title}` : name,
+    draftLine,
     [workerFor ? `Worker for ${workerFor}` : '', share?.tooltip, pairLine].filter(Boolean).join(' · '),
     automations.length ? `${automations.length} ${automations.length === 1 ? 'schedule' : 'schedules'} · ${automations.map(item => `${item.name} ${item.line}`).join(', ')}` : '',
     [program, ago ? (ago === 'now' ? 'active now' : `last active ${ago} ago`) : ''].filter(Boolean).join(' · '),
@@ -121,7 +128,8 @@ export function AgentRowLine({ agentId, projectId, name, title, workerFor, forwa
     {pairJoin === 'live' && !active && <span title="Pairing: click to join and message directly" className="shrink-0 rounded-full border border-border/80 bg-muted/50 px-1.5 py-0.5 text-[10px] font-medium leading-none text-foreground/80 group-hover:bg-muted">Join</span>}
     {pairJoin === 'offline' && <span title="Pairing: owner offline" className="shrink-0 text-[10px] text-muted-foreground/70">Offline</span>}
     {forwardAt && state !== 'running' && <ForwardCountdown at={forwardAt} parent={workerFor} />}
-    {nextPick && !forwardAt && !active && state !== 'running' && <span data-testid="sidebar-next-pick" title="Waiting for you to pick a next step" aria-label="Waiting for you to pick a next step" className="shrink-0 rounded-full border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium leading-none text-foreground/80">Pick</span>}
+    {pendingDraftCount > 0 && <span data-testid="sidebar-pending-draft" title={draftLine} aria-label={draftLine} className="shrink-0 rounded-full border border-warning/40 bg-warning/10 px-1.5 py-0.5 text-[10px] font-medium leading-none text-foreground/85">{pendingDraftCount > 1 ? `${pendingDraftCount} drafts` : 'Draft'}</span>}
+    {nextPick && pendingDraftCount === 0 && !forwardAt && !active && state !== 'running' && <span data-testid="sidebar-next-pick" title="Waiting for you to pick a next step" aria-label="Waiting for you to pick a next step" className="shrink-0 rounded-full border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium leading-none text-foreground/80">Pick</span>}
     {/* Team sharing mark (skipped while Pairing shows its people icon), schedule clock, coding program and last-active age reveal inline on hover/focus (owner, 8–9 Dec). */}
     {inTeam && !person && pairJoin !== 'hosting' && <AgentInTeamMark on={inTeam.on} share={inTeam.share} className="hidden group-hover:inline-flex group-focus-within:inline-flex" />}
     <AgentSetupMark setup={setup ? { ...setup, reach: '' } : undefined} className="hidden group-hover:inline-flex group-focus-within:inline-flex" />
