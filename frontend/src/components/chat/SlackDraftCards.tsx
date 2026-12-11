@@ -78,22 +78,26 @@ export function useSessionReplyDrafts(sessionId: string, refreshSignal = 0) {
     return res?.drafts ?? []
   }, [projectId, sessionId])
 
+  const applyDrafts = useCallback((items: HeldReplyDraft[]) => {
+    setDrafts(prev => (prev.length === 0 && items.length === 0 ? prev : items))
+  }, [])
+
   const refresh = useCallback(() => {
     const targetSession = sessionId
     const identity = captureChatIdentity()
     void load().then(items => {
       if (sessionRef.current === targetSession && isChatIdentityCurrent(identity)) {
-        setDrafts(items)
+        applyDrafts(items)
       }
     }).catch(() => undefined)
-  }, [load, sessionId])
+  }, [applyDrafts, load, sessionId])
 
   useEffect(() => {
     setDrafts([])
     if (!projectId || !sessionId) return
     let live = true
     const tick = () => {
-      void load().then(items => { if (live) setDrafts(items) }).catch(() => undefined)
+      void load().then(items => { if (live) applyDrafts(items) }).catch(() => undefined)
     }
     tick()
     const timer = window.setInterval(() => { if (document.visibilityState !== 'hidden') tick() }, 30_000)
@@ -111,7 +115,14 @@ export function useSessionReplyDrafts(sessionId: string, refreshSignal = 0) {
       window.removeEventListener('focus', tick)
       window.removeEventListener(CONDITION_TRIGGERS_CHANGED_EVENT, onChanged)
     }
-  }, [load, projectId, sessionId, refreshSignal])
+  }, [applyDrafts, load, projectId, sessionId])
+
+  const lastRefreshSignalRef = useRef(refreshSignal)
+  useEffect(() => {
+    if (lastRefreshSignalRef.current === refreshSignal) return
+    lastRefreshSignalRef.current = refreshSignal
+    if (projectId && sessionId) refresh()
+  }, [projectId, refresh, refreshSignal, sessionId])
 
   return { projectId, drafts, setDrafts, refresh }
 }
