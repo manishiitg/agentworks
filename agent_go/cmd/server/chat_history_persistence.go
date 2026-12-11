@@ -4349,11 +4349,27 @@ func ownedWorkProjectWorkspacePath(userID, workspacePath string) (string, bool) 
 
 // PLAT-746: deleting saved chat history also removes its resume projection.
 // Remove the projection first so a failed unlink leaves the source discoverable.
+// The chat's CLI runtime folders go too (#7108).
 func removeChatHistoryConversationAndResume(conversationPath string) error {
+	runtimes := chatRuntimeDirsForConversation(conversationPath)
 	if err := os.Remove(chatHistoryResumeSnapshotPath(conversationPath)); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	return os.Remove(conversationPath)
+	if err := os.Remove(conversationPath); err != nil {
+		return err
+	}
+	retireChatRuntimes(chatHistorySessionIDFromFileName(filepath.Base(conversationPath)), runtimes)
+	return nil
+}
+
+// removeChatHistoryConversationFile removes one transcript a bulk cleanup picked, and its CLI runtime folders (#7108).
+func removeChatHistoryConversationFile(conversationPath string) error {
+	runtimes := chatRuntimeDirsForConversation(conversationPath)
+	if err := os.Remove(conversationPath); err != nil {
+		return err
+	}
+	retireChatRuntimes(chatHistorySessionIDFromFileName(filepath.Base(conversationPath)), runtimes)
+	return nil
 }
 
 func deleteWorkspaceChatHistorySession(result ChatHistoryCleanupResult, userID, sessionID, workspacePath string) (ChatHistoryCleanupResult, error) {
@@ -4448,9 +4464,11 @@ func deleteUserChatHistorySession(result ChatHistoryCleanupResult, userID, sessi
 			}
 			parentDir := filepath.Dir(convPath)
 			if filepath.Base(convPath) == "conversation.json" && filepath.Base(parentDir) == sessionID {
+				runtimes := chatRuntimeDirsForConversation(convPath)
 				if err := os.RemoveAll(parentDir); err != nil {
 					return result, err
 				}
+				retireChatRuntimes(sessionID, runtimes)
 				result.DeletedCount++
 				result.DeletedPaths = append(result.DeletedPaths, pathpkg.Join(root, sessionID))
 				continue
@@ -4547,7 +4565,7 @@ func DeleteChatHistoryOlderThan(userID string, olderThanDays int, workspacePath 
 			if err := deleteConversationBackgroundTranscripts(userID, chatHistorySessionIDFromFileName(filepath.Base(convPath)), convPath); err != nil {
 				return result, err
 			}
-			if err := os.Remove(convPath); err != nil {
+			if err := removeChatHistoryConversationFile(convPath); err != nil {
 				return result, err
 			}
 			result.DeletedCount++
@@ -4611,7 +4629,7 @@ func deleteOldWorkflowBuilderConversations(result *ChatHistoryCleanupResult, wor
 		if err := deleteBackgroundTranscriptHistory("", workspacePath, chatHistorySessionIDFromFileName(filepath.Base(convPath))); err != nil {
 			return err
 		}
-		if err := os.Remove(convPath); err != nil {
+		if err := removeChatHistoryConversationFile(convPath); err != nil {
 			return err
 		}
 		result.DeletedCount++
