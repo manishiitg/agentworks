@@ -338,3 +338,24 @@ it('supports WhatsApp-style touch hold-to-talk, slide-left to cancel, and Lock t
   expect(bannerHost.querySelector('[data-testid="voice-cancel-button"]')).not.toBeNull()
   expect(bannerHost.querySelector('[data-testid="voice-finish-button"]')).not.toBeNull()
 })
+
+// #7179: holding the key while a comment box is open also started dictation into the chat beside it.
+it('gives the voice keys to an open comment box instead of the chat', async () => {
+  useCapabilitiesStore.setState({ capabilities: { voice: readyStatus } as never })
+  const chat = vi.fn(), comment = vi.fn()
+  const show = (commenting: boolean) => act(async () => root.render(<>
+    <MicButton profileId="work" onText={chat} bannerHost={bannerHost} />
+    {commenting && <MicButton profileId="" onText={comment} bannerHost={bannerHost} takesShortcuts />}
+  </>))
+  const press = (type: string) => act(async () => { window.dispatchEvent(new KeyboardEvent(type, { key: 'Alt', bubbles: true })) })
+  fixture.dictationState = 'listening'
+  await show(true)
+  await press('keydown')
+  await press('keyup')
+  expect(comment).toHaveBeenCalledTimes(1)
+  expect(chat).not.toHaveBeenCalled()
+  await show(false)
+  await press('keydown')
+  await press('keyup')
+  expect(chat).toHaveBeenCalledTimes(1)
+})
