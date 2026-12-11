@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -281,6 +282,67 @@ func updateProductSelectedSkills(ctx context.Context, profileID, workspacePath s
 		capabilities["selected_skills"] = canonical
 		return true, nil
 	})
+}
+
+func workspaceSkillSelectionProfileID(workspacePath string) string {
+	clean := strings.TrimPrefix(strings.TrimSpace(filepath.ToSlash(workspacePath)), "/")
+	switch {
+	case strings.HasPrefix(clean, "Crew/"):
+		return crewProfileID
+	case strings.HasPrefix(clean, "Workflow/"):
+		return "workflow"
+	default:
+		return ""
+	}
+}
+
+// autoSelectInstalledWorkspaceSkills enables newly installed skills in the project's
+// selected_skills so install = active (no separate select step needed for the CLI to
+// project and see the skill natively). Best-effort; skips non-project paths.
+func autoSelectInstalledWorkspaceSkills(ctx context.Context, workspacePath string, skillNames ...string) {
+	profileID := workspaceSkillSelectionProfileID(workspacePath)
+	if profileID == "" {
+		return
+	}
+	toAdd := make([]string, 0, len(skillNames))
+	for _, n := range skillNames {
+		if trimmed := strings.TrimSpace(n); trimmed != "" {
+			toAdd = appendUniqueStrings(toAdd, trimmed)
+		}
+	}
+	if len(toAdd) == 0 {
+		return
+	}
+	if err := updateProductSelectedSkills(ctx, profileID, workspacePath, func(current []string) []string {
+		return appendUniqueStrings(current, toAdd...)
+	}); err != nil {
+		log.Printf("[SKILLS] event=auto_select_failed workspace=%s skills=%v err=%v", workspacePath, toAdd, err)
+		return
+	}
+	log.Printf("[SKILLS] event=auto_selected workspace=%s skills=%v", workspacePath, toAdd)
+}
+
+// autoDeselectUninstalledWorkspaceSkill removes an uninstalled skill from the project's
+// selected_skills so deleted skills do not linger in the manifest.
+func autoDeselectUninstalledWorkspaceSkill(ctx context.Context, workspacePath, skillName string) {
+	profileID := workspaceSkillSelectionProfileID(workspacePath)
+	trimmed := strings.TrimSpace(skillName)
+	if profileID == "" || trimmed == "" {
+		return
+	}
+	if err := updateProductSelectedSkills(ctx, profileID, workspacePath, func(current []string) []string {
+		out := make([]string, 0, len(current))
+		for _, item := range current {
+			if item != trimmed {
+				out = append(out, item)
+			}
+		}
+		return out
+	}); err != nil {
+		log.Printf("[SKILLS] event=auto_deselect_failed workspace=%s skill=%s err=%v", workspacePath, trimmed, err)
+		return
+	}
+	log.Printf("[SKILLS] event=auto_deselected workspace=%s skill=%s", workspacePath, trimmed)
 }
 
 // productSelectedServers is a Crew's app selection as the agent runtime takes it (runtimeAppSelection); initialized
