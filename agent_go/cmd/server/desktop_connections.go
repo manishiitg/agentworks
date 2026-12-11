@@ -957,11 +957,18 @@ func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *
 		serveDesktopProxyCachedGET(w, r, owner, c, path, isAvatar, normalTransport)
 		return
 	}
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+	isRead := r.Method == http.MethodGet || r.Method == http.MethodHead
+	if !isRead {
 		invalidateDesktopProxyCache(owner, c.ID)
 		defer invalidateDesktopProxyCache(owner, c.ID)
 	}
-	if !isStream {
+	// The cooldown only spares the background reads of a screen. A change is something a person just did: one slow
+	// poll must not refuse it unsent, so it tries the server (bounded by the dial timeout), and an answer ends the
+	// cooldown for everyone.
+	if !isStream && !isRead && desktopProxyInCooldown(c.ID) {
+		log.Printf("[CREW_CONNECTION] event=proxy_cooldown_bypassed connection=%s method=%s path=%q reason=change_tries_server", c.ID, r.Method, path)
+	}
+	if !isStream && isRead {
 		allowed, releaseProbe := desktopProxyTryAcquire(c.ID)
 		if !allowed {
 			logOnChange("proxy_cooldown|"+c.ID, "[CREW_CONNECTION] event=proxy_cooldown connection=%s reason=unreachable_cooldown", c.ID)
@@ -976,7 +983,7 @@ func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *
 	// A change (saving MCP servers, creating a project) may take longer than the read check's header timeout; cutting
 	// it off midway left half-done work and a false "Cannot reach this server" (owner, 8 Dec). Reads keep the timeout,
 	// which is what spots a server that went away; a dead server still fails at the dial timeout.
-	if isStream || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
+	if isStream || !isRead {
 		transport = streamTransport
 	}
 	relaySrv, relayMachineID, useRelay := resolveRemoteMachineRelay(owner, c)
