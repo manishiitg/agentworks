@@ -46,6 +46,12 @@ import { useShallow } from 'zustand/react/shallow'
 import { isSharedProject, useMenuFilter } from './ProjectFilter'
 import { SidebarThreadsView, readSidebarViewMode, writeSidebarViewMode, type SidebarViewMode } from './SidebarThreadsView'
 import { collectSidebarMenuProjects, isOpenSidebarProject } from './sidebarMenuProjects'
+import { CREW_PRODUCT } from '../../products/work/projectProduct'
+import { warmRemoteWorkSession } from '../../products/work/workSessions'
+import { prefetchRemoteChatHistory } from '../../products/work/remoteWarmup'
+
+const MAX_PINNED_REMOTE_WARMUP = 6
+const PINNED_REMOTE_WARMUP_DELAY_MS = 400
 
 
 /** Wire DesktopProject plus navigation/Mac-relay fields and client-only selected state. */
@@ -198,6 +204,32 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
     .filter(sec => !captureMode || sec.projects.length > 0)
   const { pinnedRows, recentRows } = sidebarProjectShortcuts(rows, keyFor, pinned ?? [], recent ?? [], isOpenProject, sectionedKeys)
   const pinnedKeys = new Set(pinned ?? [])
+  // Warm pinned remote projects sequentially after startup so switching to them renders on frame 1 (#7114).
+  const pinnedRemoteTargets = !directory && desktop
+    ? pinnedRows
+      .filter(project => project.kind === 'crew' && project.connection.id !== active && !unreachable(project.connection))
+      .slice(0, MAX_PINNED_REMOTE_WARMUP)
+    : []
+  const pinnedRemoteWarmKey = pinnedRemoteTargets.map(project => `${project.connection.id}:${project.id}`).join(',')
+  useEffect(() => {
+    if (!pinnedRemoteWarmKey) return
+    const ids = pinnedRemoteWarmKey.split(',').map(entry => entry.slice(entry.indexOf(':') + 1)).filter(Boolean)
+    if (ids.length === 0) return
+    let cancelled = false
+    const identity = captureChatIdentity()
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        for (const id of ids) {
+          if (cancelled || !isChatIdentityCurrent(identity)) return
+          await warmRemoteWorkSession(CREW_PRODUCT, id, 'pinned')
+        }
+      })()
+    }, PINNED_REMOTE_WARMUP_DELAY_MS)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [pinnedRemoteWarmKey])
   const renderProject = (project: typeof rows[number], pinnedShortcut: boolean) => {
     const { location: where, mac, state: crewState, connection, ...rest } = project
     const key = keyFor(project)
@@ -227,9 +259,10 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
         window.dispatchEvent(new CustomEvent('crew-agent-import', { detail: { projectId: project.id, kind } }))
       }
     }
-    const row = (agentsExpanded?: boolean, onToggleAgents?: () => void, activityLabel?: string, activityTitle?: string, expand?: () => void) => <SidebarProjectRow {...rest} agentsExpanded={agentsExpanded} onToggleAgents={onToggleAgents} activityLabel={agentsExpanded === false || activityTitle ? activityLabel : undefined} activityTitle={activityTitle}
+    const row = (agentsExpanded?: boolean, onToggleAgents?: () => void, activityLabel?: string, activityTitle?: string, expand?: () => void, onPrefetchDefault?: () => void) => <SidebarProjectRow {...rest} agentsExpanded={agentsExpanded} onToggleAgents={onToggleAgents} activityLabel={agentsExpanded === false || activityTitle ? activityLabel : undefined} activityTitle={activityTitle}
       onMoveUp={pinnedShortcut && canPin && pinnedIndex > 0 ? () => move(-1) : undefined} onMoveDown={pinnedShortcut && canPin && pinnedIndex >= 0 && pinnedIndex < pinnedRows.length - 1 ? () => move(1) : undefined}
       selected={isOpenProject(project)}
+      onPrefetch={crew && connection.id !== active && !unreachable(connection) ? (onPrefetchDefault ?? (() => { void warmRemoteWorkSession(CREW_PRODUCT, project.id, 'hover') })) : undefined}
       location={desktop && connection.id !== 'local' ? connection.name : undefined} remote={desktop && connection.id !== 'local'} remoteKind={connection.kind} showLocation={desktop} serverLine={desktop && connection.id !== 'local' ? serverLineFor(project, connection) : undefined}
       pinned={pinnedKeys.has(key)} onTogglePin={canPin && crew ? () => setPinned(key, !pinnedKeys.has(key)) : undefined}
       sections={canPin && crew ? sectionMenuOptions : undefined}
@@ -658,7 +691,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
 const ELSEWHERE_FRESH_MS = 30_000
 
 /** Each expanded Crew loads its own admitted chats, including on other connections. */
-function ExpandableCrew({ projectId, connectionId, selected, initialOpen, children }: { projectId: string; connectionId: string; selected: boolean; initialOpen: boolean; children: (expanded: boolean, onToggle: () => void, activityLabel?: string, activityTitle?: string, expand?: () => void) => ReactNode }) {
+function ExpandableCrew({ projectId, connectionId, selected, initialOpen, children }: { projectId: string; connectionId: string; selected: boolean; initialOpen: boolean; children: (expanded: boolean, onToggle: () => void, activityLabel?: string, activityTitle?: string, expand?: () => void, onPrefetchDefault?: () => void) => ReactNode }) {
   const key = sidebarExpansionKey(connectedWorkHistoryScope(), 'crew', connectionId, projectId)
   const saved = useSidebarExpansionStore(state => state.expanded[key])
   const toggle = useSidebarExpansionStore(state => state.toggle)
@@ -809,6 +842,11 @@ function ExpandableCrew({ projectId, connectionId, selected, initialOpen, childr
     provider: chat.provider,
     remote: !here,
     onOpen: () => open(chat),
+    onPrefetch: !here ? () => {
+      void warmRemoteWorkSession(CREW_PRODUCT, projectId, 'hover').then(session => {
+        if (chat.session_id) void prefetchRemoteChatHistory(chat.session_id, connectionId, session?.workspacePath)
+      })
+    } : undefined,
   })
   const loaded: SidebarLoadedAgents | undefined = live ? undefined : {
     agents: [
@@ -829,8 +867,14 @@ function ExpandableCrew({ projectId, connectionId, selected, initialOpen, childr
     local: here,
     connectionId,
   }
+  const prefetchDefault = !here ? () => {
+    const defaultSessionId = own.find(chat => chat.is_default_agent)?.session_id
+    void warmRemoteWorkSession(CREW_PRODUCT, projectId, 'hover').then(session => {
+      if (defaultSessionId) void prefetchRemoteChatHistory(defaultSessionId, connectionId, session?.workspacePath)
+    })
+  } : undefined
   return <div ref={selectedRef} className={expanded ? 'mt-2.5 pb-1 first:mt-0 last:pb-0' : undefined}>
-    {children(expanded, () => toggle(key, initialOpen), activityLabel, undefined, () => { if (!expanded) toggle(key, initialOpen) })}
+    {children(expanded, () => toggle(key, initialOpen), activityLabel, undefined, () => { if (!expanded) toggle(key, initialOpen) }, prefetchDefault)}
     {expanded && <SidebarCrewAgents projectId={projectId} selected={selected} hiddenExpansion={hiddenExpansion} loaded={loaded} />}
     {expanded && <SidebarProjectDashboards projectId={projectId} connection={here ? undefined : connectionId} />}
   </div>
