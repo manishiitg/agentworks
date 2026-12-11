@@ -43,7 +43,7 @@ const status = (row:TeamPanelAgent) => row.task_state==='needs_you' ? 'needs you
 const runtime = (row:TeamPanelAgent, includeHelper=false) => [person(row),row.place==='mac'?'Mac':'Server',row.cli||row.engine,includeHelper&&row.client_build&&`AgentWorks ${row.client_build}${row.update_needed?' · Update needed':''}`,row.model_id,row.reasoning_effort].filter(Boolean).join(' · ')
 
 /** Shared Mac/web live panel; detail views replace the right panel, not inline disclosures. */
-export function TeamPanel({scope,connection,target,agents,onAsk,people=[],selectedPerson,onPersonSelect,onNavigate,view='live',shared=[],onShared,summary,files,onlineProjects=[],onOpenProject,onCatchUp}: {
+export function TeamPanel({scope,connection,target,agents,onAsk,people=[],selectedPerson,onPersonSelect,onNavigate,view='live',shared=[],onShared,files,onlineProjects=[],onOpenProject,onCatchUp}: {
  connection?:string
  target?:TeamTarget
  people?:TeamTabPerson[]; selectedPerson?:string; onPersonSelect?:(id?:string)=>void
@@ -55,8 +55,6 @@ export function TeamPanel({scope,connection,target,agents,onAsk,people=[],select
  onCatchUp?:(userIds?:string[])=>void
  scope:string; agents:TeamPanelAgent[]; onAsk:(row:TeamPanelAgent)=>void
  view?:TeamPanelView; onNavigate:(view:TeamPanelView)=>void; shared?:TeamPanelShared[]; onShared?:(row:TeamPanelShared)=>void
- /** Today's team summary card (TeamDigestSummary), at the top of the live view (#5143). */
- summary?:ReactNode
  /** The shared folder's sync row (TeamFilesRow), under the working agents in the live view. */
  files?:ReactNode
 }) {
@@ -141,7 +139,6 @@ export function TeamPanel({scope,connection,target,agents,onAsk,people=[],select
     {personalIdle.map(row=>compactAgent(row))}
     {!personal.length&&<p className="px-1.5 py-2 text-xs text-muted-foreground">{selectedProject?'No always-on agents here yet.':`${selectedUser!.name} hasn't added an agent to this Team yet.`}</p>}
    </section>:<>
-    {summary}
     {workingGroups.length>0?<section aria-label="Working now" className="space-y-2">
      {workingGroups.map(group=><div key={group.key} className="space-y-0.5">
       <div className="group/person flex items-center gap-1.5 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground" title={group.onlineProject?`${group.onlineProject.name} · ${group.onlineProject.line}`:group.person}>

@@ -3,7 +3,7 @@ import type { TeamDigestCadence, TeamDigestConfig } from './teamApi'
 import { whenLine } from './scheduleWhen'
 
 // Team summary's schedule is the first row under Team › Always-on agents (owner, 10 Dec, approved `online-schedules`
-// mockup). The gear in the Team panel and the time under Catch up open that row.
+// mockup). The time under Catch up opens that row.
 const OPEN_EVENT = 'agentworks:open-team-summary-schedule'
 let wanted = ''
 
