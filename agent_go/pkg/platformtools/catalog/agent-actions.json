@@ -81,6 +81,13 @@
   },
   {
     "family": "skills",
+    "name": "set_place",
+    "member": "set_skill_place",
+    "description": "Move one of the person's own skills to all their computers or back to this Mac only, or add one of those to this project.",
+    "external_members": "set_skill_place|crew_skills__set_place"
+  },
+  {
+    "family": "skills",
     "name": "select",
     "member": "update_project_skill_selection__select",
     "description": "Select an installed skill for this project's later turns.",

@@ -23,6 +23,10 @@ export interface Skill {
   brain_source?: string;
   brain_edited?: boolean;
   validation_error?: string;
+  /** The person's own skill, on all their computers (#7107). */
+  everywhere?: boolean;
+  /** The person can change where the skill is. */
+  can_move?: boolean;
 }
 
 export interface ImportSkillRequest {
@@ -53,6 +57,8 @@ export interface ListSkillsResponse {
   skills: Skill[];
   total: number;
   usage?: Record<string, string[]>;
+  /** The person's skills on all their computers that this project does not have. */
+  my_skills?: { slug: string; name: string; description: string }[];
 }
 
 export interface RuntimeSkill extends Skill {

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Check, ChevronRight, ExternalLink, FileText, MessageCircle, Plus, Trash2, Wrench } from 'lucide-react'
 import type { Skill } from '../../types/skills'
 import { READ_ONLY_TITLE } from '../../hooks/useCanWriteWorkflow'
@@ -29,9 +29,19 @@ interface SkillRowProps {
   defaultDefinitions?: { mode: string; skill: Skill }[]
   /** Installed-skill inventory: management happens through chat. */
   inventoryOnly?: boolean
+  /** Whether the skill is on this Mac or on all the person's computers. */
+  place?: ReactNode
 }
 
-export default function SkillRow({ skill, onDelete, selected, onToggleSelect, onRequestAdd, readOnly = false, selectionScopeLabel = 'main chat', readable = false, onOpenFile, inclusionLabels = [], platformStatus, onRead, reader = false, defaultDefinitions = [], inventoryOnly = false }: SkillRowProps) {
+/** Where an installed skill came from, as its record says. */
+function skillSource(skill: Skill) {
+  let record: { mine?: string; slug?: string } = {}
+  try { record = JSON.parse(skill.brain_source || '{}') } catch { /* not a record this version knows */ }
+  if (record.mine) return 'Your own skill'
+  return record.slug ? `Company skill: ${record.slug}` : 'Company skill'
+}
+
+export default function SkillRow({ skill, onDelete, selected, onToggleSelect, onRequestAdd, readOnly = false, selectionScopeLabel = 'main chat', readable = false, onOpenFile, inclusionLabels = [], platformStatus, onRead, reader = false, defaultDefinitions = [], inventoryOnly = false, place }: SkillRowProps) {
   const { frontmatter, folder_name, source_url } = skill
   const actionVerb = selected ? 'Remove' : onRequestAdd ? 'Ask chat to add' : 'Add'
   const actionLabel = readable ? `${selected ? 'Stop using' : onRequestAdd ? 'Ask chat to use' : 'Use'} ${frontmatter.name} in this ${selectionScopeLabel}` : `${actionVerb} ${frontmatter.name} for this ${selectionScopeLabel}`
@@ -57,6 +67,7 @@ export default function SkillRow({ skill, onDelete, selected, onToggleSelect, on
           </span>
           {!reader && <ChevronRight className="h-3.5 w-3.5 shrink-0 text-gray-400" />}
         </button>
+        {place}
         {!inventoryOnly && onToggleSelect && !inclusionLabels.length && (
           <button
             type="button"
@@ -77,7 +88,7 @@ export default function SkillRow({ skill, onDelete, selected, onToggleSelect, on
       </div>
 
       <div className="flex flex-wrap gap-x-2 gap-y-1 px-3 pb-2 text-xs text-muted-foreground">
-        {inventoryOnly && !reader && <span>{skill.brain_source ? `From Brain: ${skill.brain_source}` : skill.source ? `From ${skill.source}` : 'Source not recorded'}</span>}
+        {inventoryOnly && !reader && <span>{skill.brain_source ? skillSource(skill) : skill.source ? `From ${skill.source}` : 'Source not recorded'}</span>}
         {inclusionLabels.map(label => <span key={label}>{label}</span>)}
         {platformStatus && <span>{platformStatus}</span>}
         {!inventoryOnly && !inclusionLabels.length && !skill.used_by?.length && <span>Available · Not selected</span>}
@@ -92,7 +103,7 @@ export default function SkillRow({ skill, onDelete, selected, onToggleSelect, on
           {readable && <p className="break-all font-mono text-[11px] text-muted-foreground">{skill.file_path}</p>}
           {!skill.file_path && <p className="text-xs text-muted-foreground">Declared by the product; no project file is installed.</p>}
           {skill.validation_error && <p className="text-xs text-destructive">{skill.validation_error}</p>}
-          <p className="break-words text-xs text-muted-foreground">{skill.brain_source ? `From Brain: ${skill.brain_source}${skill.brain_edited ? ' · Edited locally' : ''}` : skill.source ? `Recorded source: ${skill.source}${skill.source_type ? ` (${skill.source_type})` : ''}` : skill.file_managed ? 'Source: platform-managed file' : skill.builtin && skill.file_path === 'Platform' ? 'Source: platform registry' : inclusionLabels.length && !skill.file_path ? 'Source: product declaration' : 'Original file source not recorded'}</p>
+          <p className="break-words text-xs text-muted-foreground">{skill.brain_source ? `${skillSource(skill)}${skill.brain_edited ? ' · Edited locally' : ''}` : skill.source ? `Recorded source: ${skill.source}${skill.source_type ? ` (${skill.source_type})` : ''}` : skill.file_managed ? 'Source: platform-managed file' : skill.builtin && skill.file_path === 'Platform' ? 'Source: platform registry' : inclusionLabels.length && !skill.file_path ? 'Source: product declaration' : 'Original file source not recorded'}</p>
           {skill.builtin && skill.file_path !== 'Platform' && <p className="text-xs text-muted-foreground">AgentWorks supplies the runtime instructions for this name. This project also has the saved file shown here.</p>}
           {(skill.content || defaultDefinitions.length > 0) && <SkillInstructions skill={skill} definitions={defaultDefinitions} />}
           {onOpenFile && <button type="button" onClick={onOpenFile} className="inline-flex min-h-8 items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-xs hover:bg-muted"><FileText className="h-3.5 w-3.5" />Open in Files</button>}

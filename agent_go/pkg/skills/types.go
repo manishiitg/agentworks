@@ -33,6 +33,9 @@ type Skill struct {
 	// have changed since.
 	BrainSource string `json:"brain_source,omitempty"`
 	BrainEdited bool   `json:"brain_edited,omitempty"`
+	// Everywhere: the person's own skill, on all their computers (#7107). CanMove: they can change that here.
+	Everywhere bool `json:"everywhere,omitempty"`
+	CanMove    bool `json:"can_move,omitempty"`
 }
 
 // ImportSkillRequest represents a request to import a skill from GitHub
@@ -73,6 +76,15 @@ type ListSkillsResponse struct {
 	Skills []Skill             `json:"skills"`
 	Total  int                 `json:"total"`
 	Usage  map[string][]string `json:"usage,omitempty"`
+	// MySkills are the person's skills on all their computers that this project does not have.
+	MySkills []MySkill `json:"my_skills,omitempty"`
+}
+
+// MySkill is one of the person's skills on all their computers.
+type MySkill struct {
+	Slug        string `json:"slug"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
 }
 
 // GitHubFileInfo represents a file in a GitHub repository

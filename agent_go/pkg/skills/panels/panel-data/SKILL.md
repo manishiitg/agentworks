@@ -18,6 +18,7 @@ metadata:
     - import_skill
     - install_skill
     - uninstall_skill
+    - set_skill_place
     - update_project_skill_selection
     - settings
     agentworks:
@@ -34,6 +35,7 @@ metadata:
     - import_skill
     - install_skill
     - uninstall_skill
+    - set_skill_place
     - settings
   external-tools:
   - files

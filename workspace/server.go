@@ -241,6 +241,7 @@ func registerAPIRoutes(r *gin.Engine) {
 		api.POST("/skills/workspace/delete", requireWorkspaceAPIToken(), handleWorkspaceSkillDelete)
 		api.POST("/skills/workspace/import", requireWorkspaceAPIToken(), handleWorkspaceSkillImport)
 		api.POST("/skills/workspace/files", requireWorkspaceAPIToken(), handleWorkspaceSkillFiles)
+		api.POST("/skills/workspace/source", requireWorkspaceAPIToken(), handleWorkspaceSkillSource)
 		// Append-only Code admin audit log (agent server only; the proxy refuses it).
 		api.POST("/audit/crew-admin/append", handlers.AppendCodeAdminAudit)
 		api.GET("/skills/cli/search", handleSkillSearch)

@@ -299,6 +299,7 @@ func syncWorkspaceCompanySkillsIfNeeded(ctx context.Context, actor companyskills
 	if strings.TrimSpace(workspacePath) == "" {
 		return
 	}
+	syncMySkillsSoon(actor.UserID, workspaceAPIURL, workspacePath)
 	var (
 		gen           uint64
 		remoteSkills  []companyskills.SkillSummary
@@ -608,9 +609,15 @@ type companySkillRecord struct {
 	Slug    string `json:"slug"`
 	Folder  string `json:"folder"`
 	Version string `json:"version"`
+	// Mine marks a copy of the person's own skill (my_computers_skills.go), which is not a Company skill.
+	Mine string `json:"mine,omitempty"`
 }
 
+// resolvedSlug is the Company skill the copy came from; "" when it is not one.
 func (r companySkillRecord) resolvedSlug() string {
+	if r.Mine != "" {
+		return ""
+	}
 	if r.Slug != "" {
 		return r.Slug
 	}

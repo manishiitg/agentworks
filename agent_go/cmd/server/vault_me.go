@@ -24,6 +24,10 @@ func (api *StreamingAPI) registerVaultMeRoutes(r *mux.Router) {
 	r.HandleFunc("/vault/me/secret/{name}", api.handleVaultMeSecretSave).Methods("PUT")
 	r.HandleFunc("/vault/me/secret/{name}", api.handleVaultMeSecretRemove).Methods("DELETE")
 	r.HandleFunc("/vault/me/keys", api.handleVaultMeKeys).Methods("GET")
+	r.HandleFunc("/my-skills", api.handleMySkills).Methods("GET")
+	r.HandleFunc("/my-skills/{slug}", api.handleMySkillGet).Methods("GET")
+	r.HandleFunc("/my-skills/{slug}", api.handleMySkillSave).Methods("PUT")
+	r.HandleFunc("/my-skills/{slug}", api.handleMySkillRemove).Methods("DELETE")
 	r.HandleFunc("/vault/me/company-keys", api.handleVaultMeCompanyKeys).Methods("GET")
 	r.HandleFunc("/vault/me/connections/{id}", api.handleVaultMeAppRemove).Methods("DELETE")
 	// Vault step 5B (vault_move.go): the server takes a moved sign-in; the Mac app's route moves one there.
