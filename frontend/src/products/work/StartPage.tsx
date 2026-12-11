@@ -9,7 +9,7 @@ import { TID } from '../../testids'
 import { desktopLabels } from '../../utils/desktopPlatform'
 import { FolderSetupSheet, FolderSetupSummary, useFolderSetupScan, useProjectSetupImport, type FolderSetupResult } from './FolderSetup'
 import { ConnectSSHModal } from './ConnectSSHModal'
-import { PlaceCards, type PlaceCard } from './PlaceCards'
+import { PLACE_BROWSER, PlaceCards, type PlaceCard } from './PlaceCards'
 import { desktopRequest, setSSHConnectionKey } from '../../services/desktopConnections'
 import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 
@@ -153,7 +153,7 @@ export function StartPage({ mode, place, projectId, projectFolder, canChooseFold
   const placeServers = liveServer && !servers.some(entry => entry.id === liveServer.id) ? [liveServer, ...servers] : servers
   const awayLine = `Keeps going with ${machine.yourComputer} closed`
   const placeCards: PlaceCard[] = [
-    { id: 'mac', kind: 'mac', name: displayPlace, line: place === 'This Mac' ? `While ${machine.yourComputer} is on` : 'Runs on the server' },
+    { id: 'mac', kind: 'mac', name: displayPlace, line: place === 'This Mac' ? `While ${machine.yourComputer} is on` : 'Runs on the server', browser: place === 'This Mac' ? undefined : PLACE_BROWSER.online },
     ...[...placeServers].sort((a, b) => Number(b.id === server?.id) - Number(a.id === server?.id) || Number(b.online) - Number(a.online)).slice(0, 3)
       .sort((a, b) => placeServers.indexOf(a) - placeServers.indexOf(b))
       .map(entry => ({ id: entry.id, kind: entry.kind === 'ssh' ? 'ssh' as const : 'online' as const, name: entry.name, line: entry.online ? awayLine : 'Can’t be reached right now', unavailable: !entry.online })),

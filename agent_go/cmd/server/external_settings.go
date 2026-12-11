@@ -122,7 +122,7 @@ func (api *StreamingAPI) externalSettingsView(ctx context.Context, userID string
 		"skills": nonNilStrings(s.Skills),
 		"secrets": map[string]any{"selected": shared, "available": available,
 			"note": "Values are never returned. Scripts see each secret under the name after its Vault prefix ($SECRET_NAME). Only owners may set values."},
-		"browser_mode": s.BrowserMode, "browser_cdp_port": s.BrowserCDPPort, "allowed_browser_modes": browser.VisibleModes(),
+		"browser_mode": s.BrowserMode, "browser_cdp_port": s.BrowserCDPPort, "allowed_browser_modes": workspaceBrowserModes(t.path),
 	}
 	if notifications != nil {
 		view["notifications"] = notifications
@@ -389,6 +389,10 @@ func (api *StreamingAPI) applyExternalSettings(ctx context.Context, userID strin
 		if err := enforceDeploymentBrowserCapability(&WorkflowCapabilities{BrowserMode: mode}); err != nil {
 			return nil, nil, settingsInvalid("browser_mode: %v", err)
 		}
+		if mode == "extension" && serverBrowserOnly(t.path) {
+			log.Printf("[BROWSER_MODE] event=refused action=update_settings workspace=%q user=%s reason=server_browser_only", t.path, userID)
+			return nil, nil, settingsInvalid("browser_mode: %s", serverBrowserOnlyMessage)
+		}
 		s.BrowserMode = mode
 		changed = append(changed, "browser_mode")
 	}
@@ -589,6 +593,9 @@ func (api *StreamingAPI) externalCrewSettingsCall(w http.ResponseWriter, r *http
 		_ = json.Unmarshal(encoded, &state)
 	}
 	state.ChatInstructions = project.ChatInstructions
+	if state.BrowserMode != "" && state.BrowserMode != "none" && serverBrowserOnly(root) {
+		state.BrowserMode = "headless"
+	}
 	access := "member"
 	if crew.OwnedByCaller {
 		access = "owner"

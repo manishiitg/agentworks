@@ -17,6 +17,8 @@ import (
 )
 
 func TestChromeExtensionProjectSelectsSavedAccountBrowser(t *testing.T) {
+	// A project on the server never uses a person's Chrome (#7022); on their own computer it can.
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
 	f := newMultiUserFixture(t, sharedIdentityLayout())
 	// Real creation also makes the Crew's private-record folder; saving the project's browser choice needs it.
 	private, _ := crewroot.PrivateRoot(f.Docs, fixtureCrewID)
@@ -143,6 +145,31 @@ func TestChromeExtensionProjectSelectsSavedAccountBrowser(t *testing.T) {
 	}
 	if !shouldSkipAuth(browserExtensionConnectPath) || shouldSkipAuth("/api/browser/extension") || shouldSkipAuth(browserExtensionConnectPath+"/other") {
 		t.Fatal("extension auth exemption is not exact")
+	}
+}
+
+// #7022: agents in an online project use the server's browser. A saved Chrome choice is read as the server's browser,
+// and nobody can connect a Chrome to the project again. Off stays off, and workflows outside a project keep the choice.
+func TestOnlineProjectNeverUsesAPersonsChrome(t *testing.T) {
+	f := newMultiUserFixture(t, sharedIdentityLayout())
+	workspace := f.Layout.CrewPhysical(fixtureUserA, fixtureCrewFolder)
+	for _, saved := range []struct{ mode, also, want string }{{"extension", `["headless"]`, "headless"}, {"headless", `["extension"]`, "headless"}, {"none", `["extension"]`, "none"}} {
+		f.put(workspace+"/workflow.json", `{"schema_version":1,"id":"`+fixtureCrewID+`","label":"Alpha","capabilities":{"browser_mode":"`+saved.mode+`","browser_also_modes":`+saved.also+`}}`)
+		settings, err := readWorkspaceBrowserSettings(f.Ctx(fixtureUserA), workspace)
+		if err != nil || settings.Mode != saved.want || settings.allowsMode("extension") {
+			t.Fatalf("saved %s read as %+v (%v)", saved.mode, settings, err)
+		}
+	}
+	for _, action := range []string{"connect", "also"} {
+		r := httptest.NewRequest(http.MethodPost, "/?workspace_path="+workspace+"&profile_id=work", strings.NewReader(`{"action":"`+action+`","browser_id":"one"}`)).WithContext(f.Ctx(fixtureUserA))
+		w := httptest.NewRecorder()
+		f.API.handleBrowserExtension(w, r)
+		if w.Code != 400 || !strings.Contains(w.Body.String(), serverBrowserOnlyMessage) {
+			t.Fatalf("%s: %d %s", action, w.Code, w.Body.String())
+		}
+	}
+	if serverBrowserOnly("Workflow/report") {
+		t.Fatal("a workflow outside a project lost its browser choice")
 	}
 }
 

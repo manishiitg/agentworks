@@ -8,6 +8,7 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/browser"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workspaceref"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path"
@@ -118,6 +119,9 @@ func saveWorkspaceBrowserSettings(ctx context.Context, workspace string, setting
 	alsoModes, err := browser.ValidateAlsoModes(settings.Mode, settings.AlsoModes)
 	if err != nil {
 		return err
+	}
+	if serverBrowserOnly(workspace) && (settings.Mode == "extension" || len(alsoModes) > 0) {
+		return fmt.Errorf("%s", serverBrowserOnlyMessage)
 	}
 	manifest, found, err := ReadWorkflowManifest(ctx, workspace)
 	if err != nil {
@@ -247,6 +251,11 @@ func (api *StreamingAPI) handleWorkspaceBrowser(w http.ResponseWriter, r *http.R
 		if req.Action == "save" {
 			if err := browser.ValidateMode(req.Mode); err != nil {
 				http.Error(w, err.Error(), 400)
+				return
+			}
+			if req.Mode == "extension" && serverBrowserOnly(workspace) {
+				log.Printf("[BROWSER_MODE] event=refused action=save workspace=%q reason=server_browser_only", workspace)
+				http.Error(w, serverBrowserOnlyMessage, 400)
 				return
 			}
 			if req.Port < 1 || req.Port > 65535 {

@@ -119,6 +119,7 @@ export const TID = {
   CONTEXT_PANEL: 'context-panel',
   CONTEXT_BACKUP: 'context-backup',
   CONTEXT_ACTIVITY: 'context-activity',
+  CONTEXT_BROWSER: 'context-browser',
   CONTEXT_CONNECTIONS: 'context-connections',
   CONTEXT_AUTOMATIONS: 'context-automations',
   CONTEXT_TEAM: 'context-team',

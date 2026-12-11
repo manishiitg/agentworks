@@ -8,6 +8,7 @@ import { ChatChangesRow } from '../../components/workspace/ChatChangesRow'
 import { ProjectActionsRow } from '../../components/workspace/ProjectActionsRow'
 import { ChatContextSection } from '../../components/workspace/ChatContextSection'
 import { MachineStateSection } from './MachineStateSection'
+import { WorkContextBrowser } from './WorkContextBrowser'
 import { WorkspaceContextCard, WorkspaceContextRow as Row } from '../../components/workspace/WorkspaceContextCard'
 import { WorkspaceDashboardMenu } from '../../components/workspace/WorkspaceDashboardMenu'
 import { WorkspaceCompactGroup } from '../../components/workspace/WorkspaceCompactGroup'
@@ -220,7 +221,6 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
       view={menu.view}
       scope={scope}
       workspacePath={workspacePath}
-      profileId={profileId}
       inventory={inventory}
       integrations={macElsewhere ? [] : integrations}
       apps={apps}
@@ -391,7 +391,11 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
       {!macElsewhere && reviewSessionId && <ChatContextSection key={`${scope}:context:${reviewSessionId}`} sessionId={reviewSessionId} enabled={panelVisible} />}
       {sshMachine && <MachineStateSection key={sshMachine.id} connectionId={sshMachine.id} machineName={sshMachine.name} enabled={panelVisible} />}
     </> : undefined}
-    toolsContent={<WorkContextToolsStrip items={toolStripItems} attentionNote={toolStripAttention} />}
+    toolsContent={<>
+      {sshMachine ? <WorkContextBrowser detail="None on this machine" note="This agent has no browser. Your computer’s browser is not used." />
+        : !macElsewhere && browserRow && <WorkContextBrowser detail={browser.label} note={section('browser')?.detail} hint={browser.name} onClick={byId.has('browser') ? () => openID('browser') : undefined} />}
+      <WorkContextToolsStrip items={toolStripItems} attentionNote={toolStripAttention} />
+    </>}
     footerContent={showAccessFooter && <WorkContextAccessFooter
       projectId={mainProjectId}
       scope={teamScope}
