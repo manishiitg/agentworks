@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 	"github.com/manishiitg/mcpagent/oauth"
 	oauth2 "golang.org/x/oauth2"
@@ -59,6 +60,9 @@ func vaultMoveRefusedLine(app string) string {
 // differs), so the person signs in on the server instead.
 var errVaultMoveRefused = errors.New("sign-in not movable")
 
+// errVaultAppAlreadyHere means the person already has this app, which needs no key, on the server.
+var errVaultAppAlreadyHere = errors.New("app already here")
+
 // POST /api/vault/me/connections/import (the company server, the person's own sign-in from their Mac)
 // -> 200 {"id", "label", "synced"} | 409 {"error": "<App> wouldn't move this sign-in. ...", "open_vault": true}
 func (api *StreamingAPI) handleVaultMeImport(w http.ResponseWriter, r *http.Request) {
@@ -94,6 +98,9 @@ func (api *StreamingAPI) handleVaultMeImport(w http.ResponseWriter, r *http.Requ
 		id, label, synced, err = api.importVaultConnection(r.Context(), person, in)
 	}
 	switch {
+	case errors.Is(err, errVaultAppAlreadyHere):
+		log.Printf("[VAULT_MOVE] user=%s provider=%s result=refused reason=already_here", person, in.Provider)
+		writeUsersJSON(w, http.StatusConflict, map[string]any{"error": "You already have " + app + " on all your computers. Remove this Mac's copy if you don't need both."})
 	case err != nil && in.OAuthServer == "":
 		log.Printf("[VAULT_MOVE] user=%s provider=%s result=error kind=key err_type=%T", person, in.Provider, err)
 		writeUsersJSON(w, http.StatusBadGateway, map[string]any{"error": app + " doesn't work from your company's server, so it stays on your Mac."})
@@ -119,9 +126,18 @@ func importVaultKeyApp(ctx context.Context, person string, in vaultMoveRequest) 
 	}
 	label := firstNonEmptyTrimmed(in.Label, in.Provider)
 	connectors := "/api/vaults/" + url.PathEscape(vaultID) + "/connectors"
-	data, err := vaultPersonRequest(ctx, person, http.MethodPost, connectors, vaultPromoteJSON(map[string]any{
+	payload := map[string]any{
 		"Name": in.Provider, "Label": label, "URL": in.UpstreamURL, "Credential": in.Credential, "AuthScheme": in.AuthScheme, "Transport": in.Transport,
-	}))
+	}
+	data, err := vaultPersonRequest(ctx, person, http.MethodPost, connectors, vaultPromoteJSON(payload))
+	if err != nil && strings.Contains(err.Error(), "already exists") {
+		// They already have this app here. Without a key it is the same app; with one it can be another account.
+		if in.Credential == "" {
+			return "", "", errVaultAppAlreadyHere
+		}
+		payload["Slug"] = "t" + strings.ReplaceAll(uuid.NewString(), "-", "")[:8]
+		data, err = vaultPersonRequest(ctx, person, http.MethodPost, connectors, vaultPromoteJSON(payload))
+	}
 	if err != nil {
 		return "", "", err
 	}
@@ -333,7 +349,7 @@ func (api *StreamingAPI) moveVaultAppToServer(ctx context.Context, owner string,
 		result, status, line := "error", http.StatusBadGateway, strings.TrimSpace(answer.Error)
 		switch {
 		case resp.StatusCode == http.StatusConflict:
-			result, status = "refresh_failed", http.StatusConflict
+			result, status = "conflict", http.StatusConflict
 		case resp.StatusCode == http.StatusUnauthorized:
 			status, line = http.StatusUnauthorized, "Sign in to "+firstNonEmptyTrimmed(c.Name, "your company's server")+" again from Settings, then try again."
 		case resp.StatusCode == http.StatusNotFound:

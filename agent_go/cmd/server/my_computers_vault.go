@@ -599,6 +599,13 @@ type vaultPlaceOutcome struct {
 // setVaultItemPlace moves one of the person's own keys or apps between this Mac and all their computers.
 func (api *StreamingAPI) setVaultItemPlace(ctx context.Context, person, kind, id, place string, replace bool) (vaultPlaceOutcome, error) {
 	name := vaultSecretShortName(id)
+	if kind == "" {
+		// A chat may leave it out: an app is named by its connection ID, a key by its name.
+		kind = "shared_secret"
+		if app := strings.TrimPrefix(id, "vault_"); strings.HasPrefix(app, serverVaultPrefix) || vaultConnectionID.MatchString(app) {
+			kind = "mcp"
+		}
+	}
 	refuse := func(reason, line string) (vaultPlaceOutcome, error) {
 		log.Printf("[VAULT_PLACE] event=move_refused user=%s kind=%s item=%s place=%s reason=%s", person, kind, name, place, reason)
 		return vaultPlaceOutcome{}, errors.New(line)
