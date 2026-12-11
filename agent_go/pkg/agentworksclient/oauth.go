@@ -2,10 +2,12 @@ package agentworksclient
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -145,6 +147,64 @@ func (c *Client) RevokeOAuth(ctx context.Context, refresh string) error {
 	return err
 }
 
+type rejectedRefreshKey struct {
+	server string
+	path   string
+}
+
+type rejectedRefreshEntry struct {
+	digest [32]byte
+	err    *APIError
+}
+
+// rejectedRefreshTokens stops long-lived CLI helpers (e.g. local_bridge
+// housekeeping every 30s) from replaying an expired or revoked refresh token
+// until a new sign-in replaces the refresh token on disk (#7116).
+var rejectedRefreshTokens = struct {
+	sync.Mutex
+	entries map[rejectedRefreshKey]rejectedRefreshEntry
+}{entries: map[rejectedRefreshKey]rejectedRefreshEntry{}}
+
+func lookupRejectedRefreshToken(server, path, refresh string) *APIError {
+	if refresh == "" {
+		return nil
+	}
+	key := rejectedRefreshKey{server: server, path: path}
+	digest := sha256.Sum256([]byte(refresh))
+	rejectedRefreshTokens.Lock()
+	defer rejectedRefreshTokens.Unlock()
+	entry, ok := rejectedRefreshTokens.entries[key]
+	if !ok {
+		return nil
+	}
+	if entry.digest != digest {
+		delete(rejectedRefreshTokens.entries, key)
+		return nil
+	}
+	return entry.err
+}
+
+func recordRejectedRefreshToken(server, path, refresh string, apiErr *APIError) {
+	if refresh == "" || apiErr == nil {
+		return
+	}
+	key := rejectedRefreshKey{server: server, path: path}
+	digest := sha256.Sum256([]byte(refresh))
+	rejectedRefreshTokens.Lock()
+	prev, had := rejectedRefreshTokens.entries[key]
+	rejectedRefreshTokens.entries[key] = rejectedRefreshEntry{digest: digest, err: apiErr}
+	rejectedRefreshTokens.Unlock()
+	if !had || prev.digest != digest {
+		log.Printf("[CLI_OAUTH] event=refresh_stopped server=%s reason=refresh_expired code=%s", server, apiErr.Code)
+	}
+}
+
+func clearRejectedRefreshToken(server, path string) {
+	rejectedRefreshTokens.Lock()
+	delete(rejectedRefreshTokens.entries, rejectedRefreshKey{server: server, path: path})
+	rejectedRefreshTokens.Unlock()
+}
+
 // ConfigTokenProvider serializes rotation across CLI and stdio MCP processes.
 func ConfigTokenProvider(server, path string) func(context.Context) (string, error) {
 	var mu sync.Mutex
@@ -166,6 +226,9 @@ func ConfigTokenProvider(server, path string) func(context.Context) (string, err
 		}
 		if cfg.Token != "" && time.Until(cfg.ExpiresAt) > 2*time.Minute {
 			return cfg.Token, nil
+		}
+		if prevErr := lookupRejectedRefreshToken(server, path, cfg.RefreshToken); prevErr != nil {
+			return "", fmt.Errorf("refresh browser login: %w (run agentworks login again)", prevErr)
 		}
 		lockPath := path + ".lock"
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
@@ -194,6 +257,9 @@ func ConfigTokenProvider(server, path string) func(context.Context) (string, err
 		if cfg.Token != "" && time.Until(cfg.ExpiresAt) > 2*time.Minute {
 			return cfg.Token, nil
 		}
+		if prevErr := lookupRejectedRefreshToken(server, path, cfg.RefreshToken); prevErr != nil {
+			return "", fmt.Errorf("refresh browser login: %w (run agentworks login again)", prevErr)
+		}
 		client, err := New(server, "")
 		if err != nil {
 			return "", err
@@ -201,6 +267,7 @@ func ConfigTokenProvider(server, path string) func(context.Context) (string, err
 		tokens, err := client.RefreshOAuth(ctx, cfg.RefreshToken)
 		var apiErr *APIError
 		if errors.As(err, &apiErr) && apiErr.Code == "invalid_grant" {
+			rejected := cfg.RefreshToken
 			// A browser sign-in can replace this file while refresh is in flight.
 			// Recover only from that saved login, never replay the rejected token.
 			latest, loadErr := LoadConfig(path)
@@ -209,15 +276,23 @@ func ConfigTokenProvider(server, path string) func(context.Context) (string, err
 			}
 			if latest.Server == server && latest.RefreshToken != "" && latest.RefreshToken != cfg.RefreshToken {
 				if latest.Token != "" && time.Until(latest.ExpiresAt) > 2*time.Minute {
+					clearRejectedRefreshToken(server, path)
 					return latest.Token, nil
 				}
 				cfg = latest
 				tokens, err = client.RefreshOAuth(ctx, cfg.RefreshToken)
+				var retryAPIErr *APIError
+				if errors.As(err, &retryAPIErr) && retryAPIErr.Code == "invalid_grant" {
+					recordRejectedRefreshToken(server, path, cfg.RefreshToken, retryAPIErr)
+				}
+			} else if latest.Server == server && latest.RefreshToken == rejected {
+				recordRejectedRefreshToken(server, path, rejected, apiErr)
 			}
 		}
 		if err != nil {
 			return "", fmt.Errorf("refresh browser login: %w (run agentworks login again)", err)
 		}
+		clearRejectedRefreshToken(server, path)
 		cfg.Token = tokens.AccessToken
 		cfg.RefreshToken = tokens.RefreshToken
 		cfg.ExpiresAt = time.Now().Add(time.Duration(tokens.ExpiresIn) * time.Second)

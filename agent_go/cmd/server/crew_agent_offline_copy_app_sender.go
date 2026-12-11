@@ -353,7 +353,7 @@ func sendCrewOfflineMacCopy(ctx context.Context, user string, source crewOffline
 	}
 	skipKey := "offline_copy_app_skip|" + project + "|" + session
 	if !status.Wanted {
-		logOnChange(skipKey, "[AGENT_OFFLINE_COPY] project=%s session=%s event=skipped reason=app_not_shared", project, session)
+		logOnChangeEvery(skipKey, logOnChangeSteady, "[AGENT_OFFLINE_COPY] project=%s session=%s event=skipped reason=app_not_shared", project, session)
 		return nil
 	}
 	logOnChangeLast.Delete(skipKey)

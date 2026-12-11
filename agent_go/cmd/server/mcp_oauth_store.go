@@ -769,6 +769,11 @@ func (s *mcpOAuthStore) Refresh(ctx context.Context, raw, clientID, resource str
 // Only server-owned connection identifiers and fixed reasons belong here.
 // Never log token values, token hashes, form bodies, or response payloads.
 func mcpOAuthAudit(grant mcpOAuthGrant, event, reason string) {
+	if event == "refresh_refused" {
+		logOnChangeEvery("mcp_oauth_refresh_refused|"+grant.FamilyID+"|"+grant.ClientID+"|"+reason, logOnChangeSteady,
+			"[MCP_OAUTH] event=%q family=%q client=%q reason=%q", event, grant.FamilyID, grant.ClientID, reason)
+		return
+	}
 	log.Printf("[MCP_OAUTH] event=%q family=%q client=%q reason=%q", event, grant.FamilyID, grant.ClientID, reason)
 }
 
