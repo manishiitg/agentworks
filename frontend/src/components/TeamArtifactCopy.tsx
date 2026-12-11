@@ -1,4 +1,5 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
+import { useLiveRefetch } from '../hooks/useLiveRefetch'
 import { HtmlRenderer } from './ui/HtmlRenderer'
 import { useArtifactComments } from './workflow/reportWidgets/ArtifactComments'
 
@@ -6,11 +7,7 @@ import { useArtifactComments } from './workflow/reportWidgets/ArtifactComments'
  * made before links had one takes no comments. */
 export function TeamArtifactCopy({ code, html, header }: { code?: string; html: string; header: (buttons: ReactNode) => ReactNode }) {
   const [refresh, setRefresh] = useState(0)
-  useEffect(() => {
-    const changed = () => setRefresh(value => value + 1)
-    window.addEventListener('agentworks:team-updated', changed)
-    return () => window.removeEventListener('agentworks:team-updated', changed)
-  }, [])
+  useLiveRefetch(() => setRefresh(value => value + 1), { kinds: ['crew_panel'], fallbackMs: 30_000, safetyMs: 60_000, minIntervalMs: 5_000, enabled: Boolean(code) })
   const comments = useArtifactComments(code && `/api/dashboards/by-code/${encodeURIComponent(code)}/comments`, refresh)
   return <>
     {header(comments.buttons)}

@@ -522,6 +522,7 @@ func crewTeamTabNotForWholeTeam(team crewTeam, person, tab string) string {
 type crewTeamArtifactSource struct {
 	project string
 	place   crewTeamArtifactsPlace
+	team    *crewTeamLocal // on a Mac, the synced copy
 }
 
 // crewTeamArtifactSources are the Team folders this person reads: on a Mac its synced copies, which are there with
@@ -530,7 +531,7 @@ func crewTeamArtifactSources(claims *UserClaims) []crewTeamArtifactSource {
 	out := []crewTeamArtifactSource{}
 	if IsLocalMode() {
 		for _, b := range crewTeamCopiesHere() {
-			out = append(out, crewTeamArtifactSource{crewTeamLocalCrew(b), crewTeamArtifactsPlace{Files: b.Root, Dirs: b.artifactDirs()}})
+			out = append(out, crewTeamArtifactSource{crewTeamLocalCrew(b), crewTeamArtifactsPlace{Files: b.Root, Dirs: b.artifactDirs()}, &b})
 		}
 		return out
 	}
@@ -548,7 +549,7 @@ func crewTeamArtifactSources(claims *UserClaims) []crewTeamArtifactSource {
 			continue
 		}
 		if files, err := crewTeamFilesRoot(t.ProjectID); err == nil {
-			out = append(out, crewTeamArtifactSource{t.ProjectID, crewTeamArtifactsPlace{Files: files, Dirs: crewTeamArtifactDirs(t.Folder.Folders), ReadOnly: true}})
+			out = append(out, crewTeamArtifactSource{t.ProjectID, crewTeamArtifactsPlace{Files: files, Dirs: crewTeamArtifactDirs(t.Folder.Folders), ReadOnly: true}, nil})
 		}
 	}
 	return out

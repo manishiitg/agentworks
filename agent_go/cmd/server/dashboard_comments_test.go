@@ -158,6 +158,45 @@ func TestArtifactCommentsGoToTheAgentThatMadeThePage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A teammate's comment on the Team's copy goes with them, marked on the Team's server (#7175).
+	theirs := artifactComment{ID: "t-1", Status: artifactCommentNew, By: "teammate", ByName: "teammate", Text: "Add a budget", Replies: []artifactCommentReply{}}
+	var told []artifactCommentChange
+	teamServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/crew-teams/online/artifact-comments/plan" || r.URL.Query().Get("folder_id") != "f1" {
+			t.Errorf("Team server asked for %s", r.URL)
+		}
+		if r.Method == http.MethodPost {
+			var change artifactCommentChange
+			_ = json.NewDecoder(r.Body).Decode(&change)
+			told = append(told, change)
+			switch change.Action {
+			case "sent":
+				theirs.Status = artifactCommentSent
+			case "unsent":
+				theirs.Status = artifactCommentNew
+			case "answer":
+				theirs.Status = artifactCommentAnswered
+			}
+		}
+		externalJSON(w, artifactCommentsPage{Comments: []artifactComment{theirs}, Me: "remote-owner", Builder: true})
+	}))
+	t.Cleanup(teamServer.Close)
+	if err := writeDesktopConnections(GetDefaultUserID(), []desktopConnection{{ID: "saved", Server: teamServer.URL, Token: "test-session", User: UserInfo{ID: "remote-owner"}}}); err != nil {
+		t.Fatal(err)
+	}
+	realPage := artifactTeamPageOf
+	artifactTeamPageOf = func(*UserClaims, dashboardTarget, string) (artifactTeamPage, bool) {
+		return artifactTeamPage{crewTeamLocal{Connection: "saved", Project: "online", FolderID: "f1"}, "plan"}, true
+	}
+	t.Cleanup(func() { artifactTeamPageOf = realPage })
+	if n, err := f.api.sendArtifactComments(ctx, owner, resolved.Target, resolved.Document, []string{"t-1"}); err != nil || n != 1 || theirs.Status != artifactCommentSent || !strings.Contains(message, "teammate: Add a budget") || strings.Contains(message, added.ID) {
+		t.Fatalf("a teammate's comment: %d %v %+v %s", n, err, told, message)
+	}
+	dashboard(map[string]any{"action": "answer_comment", "comment_id": "t-1", "text": "Added one."})
+	if last := told[len(told)-1]; last.Action != "answer" || last.Text != "Added one." || last.Agent != "Launch agent" {
+		t.Fatalf("the agent's answer to a teammate: %+v", told)
+	}
+	artifactTeamPageOf = realPage
 	refused = io.ErrUnexpectedEOF
 	if _, err := f.api.sendArtifactComments(ctx, owner, resolved.Target, resolved.Document, nil); err == nil || !strings.Contains(err.Error(), "Launch agent is not running") || list().Status != artifactCommentNew {
 		t.Fatalf("a refused send: %v %+v", err, listed)

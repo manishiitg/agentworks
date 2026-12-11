@@ -76,7 +76,13 @@ export function useArtifactComments(url: string | undefined, refresh: number | u
     try {
       const { data } = await api.get<View>(url)
       if (current.current === url) { setView(data); setFailed(false) }
-    } catch { if (current.current === url) setFailed(true) }
+    } catch (reason) {
+      if (current.current !== url) return
+      // The Team's server keeps no comments on this copy: the page shows none, rather than an error.
+      const none = (reason as { response?: { data?: { error?: { code?: string } } } })?.response?.data?.error?.code === 'comments_unavailable'
+      if (none) setView(null)
+      setFailed(!none)
+    }
   }, [url])
   useEffect(() => { void load() }, [load, refresh])
   useEffect(() => {
