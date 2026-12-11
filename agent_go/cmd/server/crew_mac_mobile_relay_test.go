@@ -304,6 +304,9 @@ func TestCrewMacMobileRelayTeamMemberOwnMacAndChatContext(t *testing.T) {
 			case <-ctx.Done():
 				t.Fatalf("timed out waiting for member Mac op %q", expectedOp)
 			}
+			if cmd.Call == nil {
+				continue // a notice to the Mac (its Teams, a changed record), sent beside the calls
+			}
 			if cmd.Call != nil && cmd.Call.Operation == "tabs" && expectedOp != "tabs" {
 				// Ignore background Team tab preview refreshes triggered by crewRelayRegister.
 				f.api.crewRelayHandle(t.Context(), sock, crewRelayMessage{

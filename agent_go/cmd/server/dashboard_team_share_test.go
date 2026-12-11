@@ -65,7 +65,7 @@ func TestDashboardTeamShareCopiesArtifactIntoTeamFolder(t *testing.T) {
 	}
 
 	// What a teammate's sync brings in: another project's page in the same shared folder.
-	if err := os.WriteFile(filepath.Join(roots.Files, "team", "artifacts", "roadmap.html"), []byte(dashboardTeamStamp("<html><head><title>Roadmap</title></head><body>Q1</body></html>", "roadmap", "Roadmap", "teammate")), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(roots.Files, "team", "artifacts", "roadmap.html"), []byte(dashboardTeamStamp("<html><head><title>Roadmap</title></head><body>Q1</body></html>", dashboardTeamMark{ID: "roadmap", Title: "Roadmap", By: "teammate", Code: "23456789ab", Project: "elsewhere"})), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	tabW := httptest.NewRecorder()
@@ -90,11 +90,112 @@ func TestDashboardTeamShareCopiesArtifactIntoTeamFolder(t *testing.T) {
 		t.Fatalf("open Team copy: %d %s", w.Code, w.Body.String())
 	}
 
+	// Every later save refreshes the copy; Stop sharing stays off through the next save; deleting the page takes the
+	// copy with it and Undo brings both back (owner, 11 Dec, #7062).
+	dashboard := func(body map[string]any) {
+		t.Helper()
+		body["workspace"], body["dashboard_id"] = externalCommandCrewRoot, "plan"
+		if body["action"] == "update" {
+			got, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: externalCommandCrewRoot, Action: "get", ID: "plan"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			body["expected_revision"] = got.Dashboard.Revision
+		}
+		raw, _ := json.Marshal(body)
+		w := httptest.NewRecorder()
+		f.api.handleDashboards(w, adminRequest(http.MethodPost, "/api/dashboards", string(raw), owner, nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("%v: %d %s", body["action"], w.Code, w.Body.String())
+		}
+	}
+	save := func(text string) {
+		t.Helper()
+		dashboard(map[string]any{"action": "update", "title": "Page plan", "files": map[string]string{"index.html": "<html><head></head><body>" + text + "</body></html>"}})
+	}
+	copyHas := func(text string) {
+		t.Helper()
+		if raw, err := os.ReadFile(copyPath); err != nil || !strings.Contains(string(raw), text) {
+			t.Fatalf("Team copy does not have %q: %v %s", text, err, raw)
+		}
+	}
+	noCopy := func() {
+		t.Helper()
+		if _, err := os.Stat(copyPath); !os.IsNotExist(err) {
+			t.Fatalf("Team copy still there: %v", err)
+		}
+	}
+	save("Second version")
+	copyHas("Second version")
+	dashboard(map[string]any{"action": "delete"})
+	noCopy()
+	dashboard(map[string]any{"action": "undelete"})
+	copyHas("Second version")
 	if w := action("owner", "plan", dashboardTeamAction, "off"); w.Code != http.StatusOK {
 		t.Fatalf("remove: %d %s", w.Code, w.Body.String())
 	}
-	if _, err := os.Stat(copyPath); !os.IsNotExist(err) {
-		t.Fatalf("Team copy still there: %v", err)
+	noCopy()
+	save("Third version")
+	noCopy()
+	if w := action("owner", "plan", dashboardTeamAction, "on"); w.Code != http.StatusOK {
+		t.Fatalf("share again: %d %s", w.Code, w.Body.String())
+	}
+	copyHas("Third version")
+}
+
+// Only a chat the whole Team reads copies its Artifacts by itself (owner, 11 Dec, #7062).
+func TestDashboardTeamCopiesOnlyFromWholeTeamChats(t *testing.T) {
+	team := crewTeam{On: true, OwnerID: "ann", People: []crewTeamPerson{{UserID: "ann"}}, Agents: map[string]crewTeamRegisteredAgent{
+		"1": {OwnerID: "ann", Tab: "whole", InTeam: true},
+		"2": {OwnerID: "ann", Tab: "only-me"},
+		"3": {OwnerID: "ann", Tab: "private", InTeam: true, Rule: crewTeamAgentRule{ChatShare: crewChatShareAgent}},
+		"4": {OwnerID: "ann", Tab: "summaries", InTeam: true, Rule: crewTeamAgentRule{ChatShare: crewChatShareSummaries}},
+		"5": {OwnerID: "ann", Tab: "picked", InTeam: true, Rule: crewTeamAgentRule{Audience: crewTeamAudienceChosen, People: []string{"bob"}}},
+		"6": {OwnerID: "bob", Tab: "theirs", InTeam: true},
+	}}
+	for tab, want := range map[string]string{"whole": "", "only-me": "only_me", "private": "chat_not_whole", "summaries": "chat_not_whole", "picked": "chosen_people", "theirs": "agent_not_in_team", "": "agent_not_in_team"} {
+		if got := crewTeamTabNotForWholeTeam(team, "ann", tab); got != want {
+			t.Errorf("%q: %q, want %q", tab, got, want)
+		}
+	}
+	team.On = false
+	if got := crewTeamTabNotForWholeTeam(team, "ann", "whole"); got != "team_off" {
+		t.Errorf("Team off: %q", got)
+	}
+}
+
+// A teammate opens /d/<code> from the Team folder their own Mac synced, so the maker's Mac can be off (#7062). The
+// shared folder may have another name on this Mac.
+func TestDashboardLinkOpensFromSyncedTeamCopy(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+	t.Setenv("MULTI_USER_MODE", "false")
+	root := t.TempDir()
+	folder := filepath.Join(root, "team (team 2)", "artifacts")
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	page := dashboardTeamStamp("<html><head></head><body>Q2 plan</body></html>", dashboardTeamMark{ID: "plan", Title: "Plan", By: "ann", Code: "23456789ab", Project: "anns"})
+	if err := os.WriteFile(filepath.Join(folder, "plan.html"), []byte(page), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := crewTeamLocalDir(GetDefaultUserID(), desktopConnection{Server: "https://example.com", User: UserInfo{ID: "bob"}}, "online", "f1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = saveCrewTeamLocal(dir, crewTeamLocal{FolderID: "f1", Connection: "saved", Project: "online", RemoteUser: "bob", Root: root, Downloaded: true, Mounted: true, Mounts: map[string]crewTeamMount{"m": {Remote: "team", Local: "team (team 2)"}}}); err != nil {
+		t.Fatal(err)
+	}
+	api, me := &StreamingAPI{}, &UserClaims{UserID: GetDefaultUserID(), Username: "user"}
+	open := func(code string) (*httptest.ResponseRecorder, bool) {
+		w := httptest.NewRecorder()
+		return w, api.answerTeamArtifactByCode(w, adminRequest(http.MethodGet, "/api/dashboards/by-code/"+code, "", me, nil), me, code)
+	}
+	if w, ok := open("23456789ab"); !ok || !strings.Contains(w.Body.String(), "Q2 plan") || !strings.Contains(w.Body.String(), `"shared_by":"ann"`) {
+		t.Fatalf("synced Team copy: %t %s", ok, w.Body.String())
+	}
+	if _, ok := open("bcdefghjkm"); ok {
+		t.Fatal("a code no Team copy carries opened something")
 	}
 }
 

@@ -169,7 +169,7 @@ describe("Shared asset sign in", () => {
     const root = createRoot(host);
     try {
       await act(async () => root.render(<AuthWrapper>Home</AuthWrapper>));
-      expect(apiGet).toHaveBeenCalledWith("/api/dashboards/by-code/23456789ab");
+      expect(apiGet).toHaveBeenCalledWith("/api/dashboards/by-code/23456789ab", undefined);
       expect(host.textContent).toContain("Dashboard Workflow/invoices page db/reports/managed/overview/index.html");
       expect(window.location.pathname + window.location.search).toBe("/d/23456789ab");
     } finally {

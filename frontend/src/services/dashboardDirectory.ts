@@ -93,3 +93,16 @@ export function macRelayedDashboardLink(href: string, macProjectId?: string): { 
     return null
   } catch { return null }
 }
+
+/** A teammate's Artifact link: the maker's own address (often their Mac's localhost) becomes this app's /d/<code>,
+ * which opens the Team copy. owner names whom to ask when there is none. */
+export function teammateArtifactLink(href: string, owner?: string): string | null {
+  try {
+    const url = new URL(href, window.location.href)
+    const here = url.origin === window.location.origin
+    const theirMac = MAC_LOCAL_HOSTS.has(url.hostname) && !MAC_LOCAL_HOSTS.has(window.location.hostname)
+    if (!(here && owner) && !theirMac) return null
+    if (!/^\/d\/[2-9a-hj-km-np-z]{10}$/.test(url.pathname)) return null
+    return `${window.location.origin}${url.pathname}${owner ? `?owner=${encodeURIComponent(owner)}` : ''}`
+  } catch { return null }
+}

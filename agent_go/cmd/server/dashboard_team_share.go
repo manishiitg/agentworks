@@ -2,21 +2,16 @@ package server
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"html"
-	"io"
 	"log"
 	"net/http"
 	"os"
 	"path"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
-
-	"github.com/manishiitg/coding-agent-loop/workspace/dashboards"
 )
 
 // Sharing an Artifact with the Team (owner, 25 Nov): an Artifact is one static page, so its Team copy is a plain
@@ -30,21 +25,14 @@ const dashboardTeamMaxBytes = crewSharedFileMaxBytes
 
 var (
 	dashboardTeamName  = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,79}\.html$`)
-	dashboardTeamMeta  = regexp.MustCompile(`(?i)<meta\s+name="agentworks-(artifact|shared-by)"\s+content="([^"]*)"`)
+	dashboardTeamMeta  = regexp.MustCompile(`(?i)<meta\s+name="agentworks-(artifact|shared-by|code|project)"\s+content="([^"]*)"`)
 	dashboardTeamTitle = regexp.MustCompile(`(?is)<title>(.*?)</title>`)
 )
 
-// crewTeamArtifactsDir is artifacts/ inside the folder this project's Team shares (team/ when it is one of them).
-func crewTeamArtifactsDir(project string) (string, error) {
-	t, err := readCrewTeam(project)
-	if err != nil || !t.On || len(t.Folder.Folders) == 0 {
-		return "", dashboardFailure(409, "This project has no Team with a shared folder. Turn on its Team first (Team › Share), then share the page.")
-	}
-	folder := t.Folder.Folders[0]
-	if slices.Contains(t.Folder.Folders, "team") {
-		folder = "team"
-	}
-	return path.Join(folder, "artifacts"), nil
+var errDashboardTeamNotArtifact = dashboardFailure(409, "Only Artifacts can be shared with the Team: a dashboard shows live project data that a copy can't carry. Share the project, or make the page an Artifact.")
+
+func errDashboardTeamTooLarge(size int) error {
+	return dashboardFailure(413, fmt.Sprintf("With its images this page is %d MiB; a Team copy may be at most %d MiB. Use smaller images and share again.", size>>20, dashboardTeamMaxBytes>>20))
 }
 
 func (api *StreamingAPI) handleDashboardTeamShare(w http.ResponseWriter, r *http.Request, claims *UserClaims, target dashboardTarget, mode, id string) {
@@ -65,65 +53,70 @@ func (api *StreamingAPI) handleDashboardTeamShare(w http.ResponseWriter, r *http
 		externalError(w, 409, "project_unavailable", "This project's files can't be reached right now.")
 		return
 	}
-	dir, err := crewTeamArtifactsDir(roots.ID)
-	if err != nil {
+	refused := func(err error) {
+		log.Printf("[DASHBOARD_TEAM] event=refused mode=%s actor=%s project=%s dashboard=%s reason=%q", mode, sanitizeUserIDForPath(claims.UserID), target.ID, id, err)
 		dashboardError(w, err)
-		return
 	}
-	rel := path.Join(dir, id+".html")
-	if !dashboardTeamName.MatchString(path.Base(rel)) {
-		externalError(w, 400, "invalid_arguments", "That is not a page of this project.")
-		return
-	}
-	files, err := os.OpenRoot(roots.Files)
-	if err != nil {
-		dashboardError(w, err)
-		return
-	}
-	defer files.Close()
 	if mode == "off" {
-		if err = files.Remove(rel); err != nil && !errors.Is(err, os.ErrNotExist) {
-			dashboardError(w, err)
+		place, err := crewTeamArtifactsPlaceFor(roots.ID, roots.Files)
+		if err == nil && place.ReadOnly {
+			err = dashboardFailure(409, "This project is on its owner's computer. Stop sharing the page from there.")
+		}
+		if err != nil {
+			refused(err)
 			return
 		}
-		log.Printf("[DASHBOARD_TEAM] action=off actor=%s project=%s dashboard=%s", sanitizeUserIDForPath(claims.UserID), target.ID, id)
+		// This project's own page, else the copy someone else shared that the owner takes out of the Team.
+		copied, own := place.own(roots.ID, id)
+		for _, a := range place.list() {
+			if !own && a.ID == id {
+				copied = a
+			}
+		}
+		if copied.Path != "" {
+			err = place.remove(copied.Path)
+		}
+		if err == nil && (own || copied.Path == "") {
+			err = setDashboardTeamChoice(roots.ID, id, dashboardTeamStopped)
+		}
+		if err != nil {
+			refused(err)
+			return
+		}
+		log.Printf("[DASHBOARD_TEAM] event=stopped actor=%s project=%s dashboard=%s had_copy=%t", sanitizeUserIDForPath(claims.UserID), target.ID, id, copied.Path != "")
 		externalJSON(w, map[string]any{"dashboard_id": id, "team_shared": false})
 		return
 	}
-	got, err := dashboardWorkspaceRequest(r.Context(), dashboards.Request{Root: target.Root, Action: "get", ID: id})
+	place, by, err := dashboardTeamDestination(r.Context(), claims, roots.ID, roots.Files)
 	if err != nil {
-		dashboardError(w, err)
+		refused(err)
 		return
 	}
-	if got.Snapshot == nil || !got.Snapshot.Artifact {
-		externalError(w, 409, "not_artifact", "Only Artifacts can be shared with the Team: a dashboard shows live project data that a copy can't carry. Share the project, or make the page an Artifact.")
-		return
-	}
-	page, err := dashboards.SelfContained(got.Snapshot.Files)
-	if err != nil {
-		dashboardError(w, err)
-		return
-	}
-	page = dashboardTeamStamp(page, id, got.Snapshot.Title, firstNonEmptyTrimmed(claims.Username, claims.Email, claims.UserID))
-	if len(page) > dashboardTeamMaxBytes {
-		externalError(w, 413, "too_large", fmt.Sprintf("With its images this page is %d MiB; a Team copy may be at most %d MiB. Use smaller images and share again.", len(page)>>20, dashboardTeamMaxBytes>>20))
-		return
-	}
-	if err = files.MkdirAll(dir, 0o755); err == nil {
-		err = files.WriteFile(rel, []byte(page), 0o644)
+	rel, size, err := writeDashboardTeamCopy(r.Context(), target, roots.ID, id, by, place)
+	if err == nil {
+		err = setDashboardTeamChoice(roots.ID, id, "")
 	}
 	if err != nil {
-		dashboardError(w, err)
+		refused(err)
 		return
 	}
-	log.Printf("[DASHBOARD_TEAM] action=on actor=%s project=%s dashboard=%s bytes=%d", sanitizeUserIDForPath(claims.UserID), target.ID, id, len(page))
-	externalJSON(w, map[string]any{"dashboard_id": id, "team_shared": true, "path": rel, "note": "A copy is in the Team's shared folder; teammates see it under From the Team once it syncs. Share again after changing the page."})
+	log.Printf("[DASHBOARD_TEAM] event=shared actor=%s project=%s dashboard=%s bytes=%d", sanitizeUserIDForPath(claims.UserID), target.ID, id, size)
+	externalJSON(w, map[string]any{"dashboard_id": id, "team_shared": true, "path": rel, "note": "A copy is in the Team's shared folder; teammates see it under From the Team, and its link opens for them, once it syncs. Later saves refresh the copy by themselves."})
 }
 
-// dashboardTeamStamp names the page, its title and who shared it inside the copy, so the copy explains itself.
-func dashboardTeamStamp(page, id, title, by string) string {
-	stamp := `<meta name="agentworks-artifact" content="` + html.EscapeString(id) + `">` +
-		`<meta name="agentworks-shared-by" content="` + html.EscapeString(by) + `">`
+// dashboardTeamMark is what a Team copy says about itself.
+type dashboardTeamMark struct{ ID, Title, By, Code, Project string }
+
+// dashboardTeamStamp names the page, its title, its link's code and who shared it inside the copy, so the copy
+// explains itself and /d/<code> finds it.
+func dashboardTeamStamp(page string, mark dashboardTeamMark) string {
+	stamp := ""
+	for _, field := range [][2]string{{"artifact", mark.ID}, {"shared-by", mark.By}, {"code", mark.Code}, {"project", mark.Project}} {
+		if field[1] != "" {
+			stamp += `<meta name="agentworks-` + field[0] + `" content="` + html.EscapeString(field[1]) + `">`
+		}
+	}
+	title := mark.Title
 	if !dashboardTeamTitle.MatchString(page) && title != "" {
 		stamp += "<title>" + html.EscapeString(title) + "</title>"
 	}
@@ -133,77 +126,50 @@ func dashboardTeamStamp(page, id, title, by string) string {
 	return stamp + page
 }
 
-// crewTeamArtifact is one page in the Team's shared artifacts/ folder.
+// crewTeamArtifact is one page in the Team's shared artifacts/ folder: ID is its file's name, Artifact and Project
+// the page it is a copy of.
 type crewTeamArtifact struct {
-	ID, Title, By, Path string
-	Updated             time.Time
+	ID, Title, By, Path, Artifact, Code, Project string
+	Updated                                      time.Time
 }
 
-func crewTeamArtifacts(roots dashboardTeamRoots) []crewTeamArtifact {
-	dir, err := crewTeamArtifactsDir(roots.ID)
-	if err != nil {
-		return nil
-	}
-	files, err := os.OpenRoot(roots.Files)
-	if err != nil {
-		return nil
-	}
-	defer files.Close()
-	folder, err := files.Open(dir)
-	if err != nil {
-		return nil
-	}
-	entries, _ := folder.ReadDir(-1)
-	folder.Close()
-	out := []crewTeamArtifact{}
-	for _, entry := range entries {
-		if entry.IsDir() || !dashboardTeamName.MatchString(entry.Name()) {
-			continue
+// readStamp reads the copy's own mark; the first of each wins, which is the one the share wrote at the top.
+func (a *crewTeamArtifact) readStamp(head []byte) {
+	fields := map[string]*string{"artifact": &a.Artifact, "shared-by": &a.By, "code": &a.Code, "project": &a.Project}
+	for _, m := range dashboardTeamMeta.FindAllSubmatch(head, -1) {
+		if field := fields[strings.ToLower(string(m[1]))]; field != nil && *field == "" {
+			*field = html.UnescapeString(string(m[2]))
 		}
-		rel := path.Join(dir, entry.Name())
-		a := crewTeamArtifact{ID: strings.TrimSuffix(entry.Name(), ".html"), Path: rel}
-		if info, err := entry.Info(); err == nil {
-			a.Updated = info.ModTime()
-		}
-		if f, err := files.Open(rel); err == nil {
-			head, _ := io.ReadAll(io.LimitReader(f, 8<<10))
-			f.Close()
-			for _, m := range dashboardTeamMeta.FindAllSubmatch(head, -1) {
-				if strings.EqualFold(string(m[1]), "shared-by") {
-					a.By = html.UnescapeString(string(m[2]))
-				}
-			}
-			if m := dashboardTeamTitle.FindSubmatch(head); m != nil {
-				a.Title = strings.TrimSpace(html.UnescapeString(string(bytes.TrimSpace(m[1]))))
-			}
-		}
-		if a.Title == "" {
-			a.Title = a.ID
-		}
-		out = append(out, a)
 	}
-	return out
+	if m := dashboardTeamTitle.FindSubmatch(head); m != nil {
+		a.Title = strings.TrimSpace(html.UnescapeString(string(bytes.TrimSpace(m[1]))))
+	}
 }
 
 type dashboardTeamRoots struct{ ID, Files string }
 
+func crewTeamArtifacts(roots dashboardTeamRoots) []crewTeamArtifact {
+	place, err := crewTeamArtifactsPlaceFor(roots.ID, roots.Files)
+	if err != nil {
+		return nil
+	}
+	return place.list()
+}
+
 // crewTeamArtifactPage reads one Team copy for the Artifacts page to show.
-func crewTeamArtifactPage(_ context.Context, roots dashboardTeamRoots, name string) ([]byte, error) {
+func crewTeamArtifactPage(roots dashboardTeamRoots, name string) ([]byte, error) {
 	if !dashboardTeamName.MatchString(name) {
 		return nil, dashboardFailure(400, "That is not a Team page.")
 	}
-	dir, err := crewTeamArtifactsDir(roots.ID)
+	place, err := crewTeamArtifactsPlaceFor(roots.ID, roots.Files)
 	if err != nil {
 		return nil, err
 	}
-	files, err := os.OpenRoot(roots.Files)
-	if err != nil {
-		return nil, err
+	for _, dir := range place.Dirs {
+		page, err := place.read(path.Join(dir, name))
+		if err == nil || !errors.Is(err, os.ErrNotExist) {
+			return page, err
+		}
 	}
-	defer files.Close()
-	page, err := files.ReadFile(path.Join(dir, name))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, dashboardFailure(404, "This page is no longer shared with the Team.")
-	}
-	return page, err
+	return nil, dashboardFailure(404, "This page is no longer shared with the Team.")
 }

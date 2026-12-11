@@ -15,6 +15,7 @@ import (
 // the address bar (no redirect): that address is the share link.
 func (api *StreamingAPI) registerDashboardShortLinkRoutes(router *mux.Router) {
 	router.HandleFunc("/dashboards/by-code/{code}", api.handleDashboardByCode).Methods(http.MethodGet)
+	router.HandleFunc("/dashboards/by-code/{code}/team", api.handleDashboardByCodeTeam).Methods(http.MethodGet, http.MethodPost)
 }
 
 func validDashboardShortCode(code string) bool {
@@ -63,6 +64,9 @@ func (api *StreamingAPI) handleDashboardByCode(w http.ResponseWriter, r *http.Re
 		}
 		resolved, err := api.resolveDashboardQuestionResource(r.Context(), claims, resource, "")
 		if err != nil || !resolved.Capability.CanView {
+			if api.answerTeamArtifactByCode(w, r, claims, code) {
+				return
+			}
 			log.Printf("[DASHBOARD_LINK] event=refused code=%s user=%s resource=%s reason=no_access err=%v", code, claims.UserID, resource.ID, err)
 			externalError(w, 404, "not_found", "dashboard unavailable")
 			return
@@ -82,6 +86,10 @@ func (api *StreamingAPI) handleDashboardByCode(w http.ResponseWriter, r *http.Re
 		if api.routeCrewMacDashboardByCode(w, r, code, macProject) {
 			return
 		}
+	}
+	// A teammate's page: its copy in a Team this person is in, so it opens with the maker's computer off.
+	if api.answerTeamArtifactByCode(w, r, claims, code) {
+		return
 	}
 	log.Printf("[DASHBOARD_LINK] event=refused code=%s user=%s reason=unknown_code", code, claims.UserID)
 	externalError(w, 404, "not_found", "dashboard unavailable")

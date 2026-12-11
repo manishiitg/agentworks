@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest'
-import { macRelayedDashboardLink } from './dashboardDirectory'
+import { macRelayedDashboardLink, teammateArtifactLink } from './dashboardDirectory'
 
 describe('macRelayedDashboardLink', () => {
   it('rewrites Mac localhost short links and report URLs with mac_project', () => {
@@ -19,5 +19,16 @@ describe('macRelayedDashboardLink', () => {
     expect(macRelayedDashboardLink('https://example.com/d/23456789ab', 'proj-1')).toBeNull()
     expect(macRelayedDashboardLink('http://127.0.0.1:18743/settings', 'proj-1')).toBeNull()
     expect(macRelayedDashboardLink('http://127.0.0.1:18743/d/23456789ab', '')).toBeNull()
+  })
+})
+
+// A teammate's link points at their own Mac (#7062): here it must open the Team copy instead.
+describe('teammateArtifactLink', () => {
+  it('opens this app, naming whom to ask, only in a teammate chat or for a Mac address seen on the website', () => {
+    const here = window.location.origin
+    expect(teammateArtifactLink(`${here}/d/23456789ab`, 'Ann B')).toBe(`${here}/d/23456789ab?owner=Ann%20B`)
+    expect(teammateArtifactLink(`${here}/d/23456789ab`)).toBeNull()
+    expect(teammateArtifactLink('https://example.com/d/23456789ab', 'Ann')).toBeNull()
+    expect(teammateArtifactLink(`${here}/settings`, 'Ann')).toBeNull()
   })
 })

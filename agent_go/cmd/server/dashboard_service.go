@@ -625,6 +625,13 @@ func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request
 		dashboardError(w, err)
 		return
 	}
+	if dashboardMutation(args.Action) {
+		page := req.ID
+		if result.Dashboard != nil {
+			page = result.Dashboard.ID
+		}
+		api.dashboardTeamCopyAfter(r.Context(), claims, target, args.Action, page)
+	}
 	if (args.Action == "create" || args.Action == "update") && result.Dashboard != nil {
 		// A save is live at once (no drafts, owner 9 Dec 2026), so its reply carries the page check: the agent fixes
 		// what it reports with another update.

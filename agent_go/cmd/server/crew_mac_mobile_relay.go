@@ -370,7 +370,8 @@ func (api *StreamingAPI) routeCrewMacProviderModels(w http.ResponseWriter, r *ht
 	return true
 }
 
-// routeCrewMacDashboardByCode relays GET /api/dashboards/by-code/{code}?mac_project=... for the caller's Mac project (#6517, #6543).
+// routeCrewMacDashboardByCode relays GET /api/dashboards/by-code/{code}?mac_project=... for the caller's own Mac project (#6517,
+// #6543). False when the Mac has no answer: a Team copy may still open.
 func (api *StreamingAPI) routeCrewMacDashboardByCode(w http.ResponseWriter, r *http.Request, code, macProject string) bool {
 	macProject = strings.TrimSpace(macProject)
 	if macProject == "" {
@@ -378,8 +379,7 @@ func (api *StreamingAPI) routeCrewMacDashboardByCode(w http.ResponseWriter, r *h
 	}
 	if _, ok := api.crewMacSelfRelay(r, macProject); !ok {
 		log.Printf("[CREW_MAC_REPORT] event=by_code_refused project=%s code=%s reason=not_allowed", macProject, code)
-		externalError(w, http.StatusNotFound, "not_found", "dashboard unavailable")
-		return true
+		return false
 	}
 	args, _ := json.Marshal(map[string]string{"code": code})
 	result := api.callCrewMac(r, macProject, crewChatCall{Operation: "dashboard_by_code", Args: args})
@@ -389,8 +389,7 @@ func (api *StreamingAPI) routeCrewMacDashboardByCode(w http.ResponseWriter, r *h
 			externalError(w, http.StatusGone, "dashboard_removed", dashboardRemovedMessage)
 			return true
 		}
-		externalError(w, http.StatusNotFound, "not_found", "dashboard unavailable")
-		return true
+		return false
 	}
 	var resolved map[string]any
 	if err := json.Unmarshal(result.Body, &resolved); err != nil {
