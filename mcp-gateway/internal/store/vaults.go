@@ -2,6 +2,8 @@ package store
 
 import (
 	"errors"
+	"net"
+	"net/url"
 	"sort"
 	"strings"
 )
@@ -37,6 +39,22 @@ type VaultConnection struct {
 	Status   string `json:"status"`
 	// SignIn marks a connection that needs each person's own sign-in (so it can never be shared as a key).
 	SignIn bool `json:"sign_in,omitempty"`
+	// Local marks a connection that only works on this Vault's own computer: a program it starts, or a server on it.
+	Local bool `json:"local,omitempty"`
+}
+
+// localOnly reports whether a connection works only on the computer this Vault runs on.
+func (c Connector) localOnly() bool {
+	if c.Transport == "stdio" {
+		return true
+	}
+	u, err := url.Parse(c.UpstreamURL)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	ip := net.ParseIP(host)
+	return host == "localhost" || strings.HasSuffix(host, ".localhost") || ip != nil && ip.IsLoopback()
 }
 
 // VaultSummary is a vault as one person sees it.
@@ -94,7 +112,7 @@ func (s *MemoryStore) VaultsFor(workspace, userID string) []VaultSummary {
 		for _, c := range s.connectors {
 			if c.VaultID == g.ID {
 				view.ConnectorIDs = append(view.ConnectorIDs, c.ID)
-				view.Connections = append(view.Connections, VaultConnection{ID: c.ID, Label: c.Label, Provider: c.Provider, Status: c.Status, SignIn: c.OAuthServer != "" || c.OAuthCredentialID != ""})
+				view.Connections = append(view.Connections, VaultConnection{ID: c.ID, Label: c.Label, Provider: c.Provider, Status: c.Status, SignIn: c.OAuthServer != "" || c.OAuthCredentialID != "", Local: c.localOnly()})
 			}
 		}
 		for name, secret := range s.secretResources {

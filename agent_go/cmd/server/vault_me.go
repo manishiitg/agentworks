@@ -4,6 +4,7 @@ import (
 	"log"
 	"net/http"
 	"regexp"
+	"slices"
 
 	"github.com/gorilla/mux"
 )
@@ -19,7 +20,12 @@ func (api *StreamingAPI) registerVaultMeRoutes(r *mux.Router) {
 	r.HandleFunc("/vault/me/tools", api.handleVaultMeTools).Methods("GET")
 	r.HandleFunc("/vault/me/mcp/{conn}", api.handleVaultMeMCP).Methods("GET", "POST", "DELETE")
 	r.HandleFunc("/vault/me/secret/{name}", api.handleVaultMeSecret).Methods("GET")
+	// "All my computers" (my_computers_vault.go): the person's own keys here, saved and removed from their Mac.
+	r.HandleFunc("/vault/me/secret/{name}", api.handleVaultMeSecretSave).Methods("PUT")
+	r.HandleFunc("/vault/me/secret/{name}", api.handleVaultMeSecretRemove).Methods("DELETE")
+	r.HandleFunc("/vault/me/keys", api.handleVaultMeKeys).Methods("GET")
 	r.HandleFunc("/vault/me/company-keys", api.handleVaultMeCompanyKeys).Methods("GET")
+	r.HandleFunc("/vault/me/connections/{id}", api.handleVaultMeAppRemove).Methods("DELETE")
 	// Vault step 5B (vault_move.go): the server takes a moved sign-in; the Mac app's route moves one there.
 	r.HandleFunc("/vault/me/connections/import", api.handleVaultMeImport).Methods("POST")
 	r.HandleFunc("/desktop-connections/{connection}/vault-apps/{id}/move", api.handleDesktopVaultMove).Methods("POST")
@@ -52,11 +58,15 @@ func (api *StreamingAPI) handleVaultMeTools(w http.ResponseWriter, r *http.Reque
 		writeUsersError(w, http.StatusServiceUnavailable, "Your Vault on this server can't be read right now; try again.")
 		return
 	}
-	if rows == nil {
-		rows = []vaultRuntimeServer{}
+	// The rows are marked with which apps are the person's own, so a Mac can use those in all its projects.
+	out := append([]vaultRuntimeServer{}, rows...)
+	if own, _, err := ownVaultItems(r.Context(), person); err == nil {
+		for i := range out {
+			out[i].Own = own[out[i].ID]
+		}
 	}
-	logOnChange("vault_me_list|"+person, "[VAULT_ME] user=%s list result=ok apps=%d", person, len(rows))
-	writeUsersJSON(w, http.StatusOK, map[string]any{"servers": rows})
+	logOnChange("vault_me_list|"+person, "[VAULT_ME] user=%s list result=ok apps=%d", person, len(out))
+	writeUsersJSON(w, http.StatusOK, map[string]any{"servers": out})
 }
 
 // handleVaultMeMCP forwards one MCP request for one of the person's Vault apps to the gateway as that person, after
@@ -121,7 +131,29 @@ func (api *StreamingAPI) handleVaultMeSecret(w http.ResponseWriter, r *http.Requ
 		writeUsersError(w, http.StatusServiceUnavailable, "Your Vault on this server can't be read right now; try again.")
 		return
 	}
-	// The exact name first; otherwise the one secret whose plain name matches (a Vault secret reaches scripts by it).
+	// own=1 asks for the person's own key only (a project not linked to this server).
+	ownOnly := r.URL.Query().Get("own") == "1"
+	var own map[string]bool
+	ownKeys := func() map[string]bool {
+		if own == nil {
+			if _, own, err = ownVaultItems(r.Context(), person); own == nil {
+				own = map[string]bool{}
+			}
+		}
+		return own
+	}
+	if ownOnly {
+		ownKeys()
+		if err != nil {
+			log.Printf("[VAULT_ME] user=%s secret=%s own=true result=unavailable", person, name)
+			writeUsersError(w, http.StatusServiceUnavailable, "Your Vault on this server can't be read right now; try again.")
+			return
+		}
+		rows = slices.DeleteFunc(slices.Clone(rows), func(row globalSecretEntry) bool { return !own[row.Name] })
+	}
+	// The exact name first; otherwise the one secret whose plain name matches (a Vault secret reaches scripts by it, and
+	// a Mac may ask by the name the key has in that Mac's own Vault). With several, the person's own one.
+	short := vaultSecretShortName(name)
 	var match *globalSecretEntry
 	for i := range rows {
 		if rows[i].Name == name {
@@ -130,14 +162,18 @@ func (api *StreamingAPI) handleVaultMeSecret(w http.ResponseWriter, r *http.Requ
 		}
 	}
 	if match == nil {
+		found := []*globalSecretEntry{}
 		for i := range rows {
-			if vaultSecretShortName(rows[i].Name) == name {
-				if match != nil {
-					match = nil
-					break
-				}
-				match = &rows[i]
+			if vaultSecretShortName(rows[i].Name) == short {
+				found = append(found, &rows[i])
 			}
+		}
+		if len(found) > 1 {
+			mine := ownKeys()
+			found = slices.DeleteFunc(found, func(row *globalSecretEntry) bool { return !mine[row.Name] })
+		}
+		if len(found) == 1 {
+			match = found[0]
 		}
 	}
 	if match == nil || match.Value == "" {
@@ -145,6 +181,6 @@ func (api *StreamingAPI) handleVaultMeSecret(w http.ResponseWriter, r *http.Requ
 		writeUsersError(w, http.StatusNotFound, name+" isn't in your Vault on this server, or you can't use it.")
 		return
 	}
-	log.Printf("[VAULT_ME] user=%s secret=%s result=ok", person, name)
+	log.Printf("[VAULT_ME] user=%s secret=%s own=%t result=ok", person, name, ownOnly)
 	writeUsersJSON(w, http.StatusOK, map[string]string{"name": match.Name, "value": match.Value})
 }

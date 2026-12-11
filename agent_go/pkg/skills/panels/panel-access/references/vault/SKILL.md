@@ -38,6 +38,14 @@ terminal selects or removes its computer. mcp_servers.replace is an
 exact selection; `use_all_vault_apps` false uses only the Vault apps listed there,
 true uses every permitted Vault app. It never disconnects or deletes an account.
 
+On a Mac, each of the person's own keys and apps is on "This Mac only" or "All
+my computers". Change it on its row, or with vault action=mine_set_place (kind,
+item_id, place=all or mac). It is moved, not copied: "All my computers" keeps it
+in their own Vault on their company's server, so using it there needs internet.
+A key or app marked `can_move` can be switched; an app on all computers cannot
+move back (remove it and connect it on that Mac), and an app that runs a program
+on the Mac stays there. Each project still chooses which keys it uses.
+
 Account setup requests stay in this visible chat. Use vault mine_apps, mine_connect,
 mine_sign_in, mine_sync, mine_set_secret/mine_remove_secret or mine_remove_connection
 as requested; they always act on the person's own Vault. Reuse saved accounts; a provider sign-in may

@@ -872,7 +872,8 @@ func (s *ProjectActionDispatcher) validateCrewCreationGlobalSecrets(ctx context.
 	}
 	globals := s.probeCrewCreationGlobalSecrets(ctx, userID)
 	for _, name := range checked {
-		if !globals[name] {
+		// On a Mac, also the person's own key that lives on their server (my_computers_vault.go).
+		if !globals[name] && !macServerKeyAnywhere(ctx, userID, name) {
 			return nil, fmt.Errorf("global secret %q does not exist; use list_secrets to discover available globals or drop it", name)
 		}
 	}

@@ -134,6 +134,8 @@ type ProjectVaultItem struct {
 	CanCopyToProject    bool              `json:"can_copy_to_project,omitempty"`
 	OverriddenByProject bool              `json:"overridden_by_project,omitempty"`
 	UsedIn              []string          `json:"used_in,omitempty"`
+	Everywhere          bool              `json:"everywhere,omitempty"`
+	CanMove             bool              `json:"can_move,omitempty"`
 }
 
 // ProjectVaultGroup is a section of items in ProjectVaultInventory.

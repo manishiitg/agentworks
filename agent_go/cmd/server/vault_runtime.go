@@ -43,6 +43,8 @@ type vaultRuntimeServer struct {
 	Provider string                 `json:"provider"`
 	Tools    []vaultRuntimeTool     `json:"tools"`
 	Skills   []mcpclient.SkillEntry `json:"skills,omitempty"`
+	// Own marks, in a company server's answer to the person's Mac, an app in the person's own Vault there.
+	Own bool `json:"own,omitempty"`
 }
 
 func vaultServerName(id string) string { return "vault_" + id }

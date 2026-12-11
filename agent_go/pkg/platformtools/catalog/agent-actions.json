@@ -652,6 +652,15 @@
   },
   {
     "family": "vault",
+    "name": "mine_set_place",
+    "member": "manage_my_vaults__set_place",
+    "description": "On a Mac: move one of your own keys or apps to all your computers, or a key back to this Mac only.",
+    "source": "manage_my_vaults",
+    "source_action": "set_place",
+    "source_key": "operation"
+  },
+  {
+    "family": "vault",
     "name": "mine_laptops",
     "member": "manage_my_vaults__laptops",
     "description": "List your connected computers and the one-time steps to set one up.",

@@ -43,6 +43,10 @@ type projectVaultItem struct {
 	OverriddenByProject bool `json:"overridden_by_project,omitempty"`
 	// UsedIn names the person's own projects that use this item (only for Yours), so they know what removing it affects.
 	UsedIn []string `json:"used_in,omitempty"`
+	// Everywhere marks the person's own item that all their computers use; CanMove, one they may switch between this
+	// Mac only and all their computers (#7107, my_computers_vault.go).
+	Everywhere bool `json:"everywhere,omitempty"`
+	CanMove    bool `json:"can_move,omitempty"`
 }
 
 // One checkbox edits one existing setting through the same native services as
@@ -385,11 +389,14 @@ func (api *StreamingAPI) projectVaultInventory(ctx context.Context, person, work
 				ID, Label, Provider, Status string
 				SignInError                 string `json:"sign_in_error"`
 				SignIn                      bool   `json:"sign_in"`
+				Local                       bool   `json:"local"`
 			} `json:"connections"`
 			SecretNames []string `json:"secret_names"`
 		} `json:"vaults"`
 	}
 	groups := map[string]*projectVaultGroup{}
+	// The person's own keys and apps on this Mac that can move to all their computers (my_computers_vault.go).
+	movable, localVaultID := map[string]bool{}, ""
 	// Every item lands under one of three headings (PLAT-856-400): Yours, Company, This project only.
 	category := map[string]string{}
 	if vaultsErr == nil && json.Unmarshal(withVaultSignInErrors(vaultsData), &list) == nil {
@@ -405,14 +412,20 @@ func (api *StreamingAPI) projectVaultInventory(ctx context.Context, person, work
 			default:
 				category[group.ID] = "company"
 			}
+			own := IsLocalMode() && lender == person && slices.Contains(row.Group.Owners, person) && row.Group.Name == personalVaultName
+			if own {
+				localVaultID = row.Group.ID
+			}
 			for _, c := range row.Connections {
 				status := "needs_attention"
 				if c.Status == "active" && c.SignInError == "" {
 					status = "connected"
 				}
+				movable["mcp:"+c.ID] = own && !c.Local && status == "connected"
 				group.Items = append(group.Items, projectVaultItem{ID: c.ID, Name: c.Label, Provider: c.Provider, Kind: "mcp", SignIn: c.SignIn, Status: status, Selected: serverUsed(c.ID), CanSelect: available[c.ID] || lender == person || slices.Contains(out.Servers, vaultServerName(c.ID))})
 			}
 			for _, name := range row.SecretNames {
+				movable["shared_secret:"+name] = own && !slices.ContainsFunc(gitHubConnections(person), func(rec githubAccountRecord) bool { return rec.SecretName == name })
 				group.Items = append(group.Items, projectVaultItem{ID: name, Name: vaultSecretShortName(name), Kind: "shared_secret", Status: "stored", Selected: secretUsed(name), CanSelect: true})
 			}
 			groups[group.ID] = group
@@ -622,30 +635,9 @@ func (api *StreamingAPI) projectVaultInventory(ctx context.Context, person, work
 			}
 		}
 	}
-	// On a Mac paired with a company server, surface the person's server Vault apps (read-only) and company keys
-	// with explicit "On the server" location labels beside local "On this Mac" items (#3596).
+	// On a Mac, the person's items on their servers stand beside the ones on this Mac (#3596, #7107).
 	if IsLocalMode() {
-		if p, paired, pairErr := pairedServerCrewFor(lender, root); pairErr == nil && paired {
-			if rows, srvErr := cachedServerVaultTools(ctx, lender, p.conn); srvErr == nil {
-				for _, row := range rows {
-					srvName := serverVaultName(p.conn.ID, row.ID)
-					if slices.ContainsFunc(headings[0].Items, func(i projectVaultItem) bool { return i.Kind == "mcp" && i.ID == srvName }) {
-						continue
-					}
-					headings[0].Items = append(headings[0].Items, projectVaultItem{
-						ID:        srvName,
-						Name:      row.Label,
-						Provider:  row.Provider,
-						Kind:      "mcp",
-						Source:    "you",
-						Location:  "server",
-						Status:    "connected",
-						Selected:  !chosenOnly || slices.Contains(out.Servers, srvName),
-						CanSelect: false,
-					})
-				}
-			}
-		}
+		headings[0].Items = api.addServerVaultItems(ctx, lender, root, headings[0].Items, movable, localVaultID, chosenOnly, out.Servers, secretUsed)
 		for _, name := range api.macCompanyKeyNames(ctx, person, root) {
 			if !slices.ContainsFunc(headings[1].Items, func(i projectVaultItem) bool { return i.Kind == "shared_secret" && i.ID == name }) {
 				headings[1].Items = append(headings[1].Items, projectVaultItem{

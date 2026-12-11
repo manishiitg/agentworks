@@ -43,6 +43,15 @@ func (api *StreamingAPI) registerWorkGlobalSecretSelectionTool(registrar definit
 				break
 			}
 		}
+		// A key that lives on all the person's computers is chosen under the name its Mac Vault would give it.
+		if canonical == "" && action == "select" && macServerKey(ctx, userID, workspacePath, requested) {
+			canonical = vaultSecretShortName(requested)
+			if vaultID, err := ensurePersonalVault(ctx, userID); err == nil {
+				if full, err := vaultSecretName(vaultID, canonical); err == nil {
+					canonical = full
+				}
+			}
+		}
 		selected, readErr := productSelectedGlobalSecrets(ctx, "work", workspacePath)
 		if readErr != nil {
 			return "", fmt.Errorf("read project global secret selection: %w", readErr)

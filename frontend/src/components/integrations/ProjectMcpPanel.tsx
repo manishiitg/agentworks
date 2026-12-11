@@ -8,6 +8,7 @@ import { AddToTeamControl, useAddToTeam } from '../../products/work/TeamWay'
 import { loadProjectVault, selectProjectVaultItem, vaultLocationLabel, type ProjectVaultInventory } from '../../api/projectVault'
 import { LocalMcpImport, useLocalMcpServers } from '../../products/work/LocalMcpImport'
 import { ProjectVaultPanel } from './ProjectVaultPanel'
+import { VaultPlaceMenu } from './VaultPlaceMenu'
 
 export type ProjectMcpVaultMode = { projectVaultMode: boolean; canEditProjectVault: boolean; crewId?: string }
 
@@ -48,10 +49,12 @@ export function ProjectMcpPanel({view='connected',workspacePath,tabId,canEdit,on
   return <ProjectVaultPanel workspacePath={workspacePath} tabId={tabId} title="MCPs" initialTab="apps" onAsk={ask} onSelectionSaved={inv => onSelectionSaved?.(inv.selected_servers)} />
  }
  const picked=activeInventory?activeInventory.vaults.flatMap(v=>v.items):[]
+ // On a Mac, the person's apps on their company's server are used here too; they run there (#7107).
+ const serverApps=picked.filter(item=>item.kind==='mcp'&&item.id.startsWith('srv_')).map(item=>({id:item.id,name:item.name,provider:item.provider,source:'Saved account',status:'Connected'}))
  const crewVaultTarget = activeInventory?.project_vault_mode && activeInventory.crew_id ? `this project's Project vault (crew_id: ${activeInventory.crew_id})` : 'this project'
- return <McpConnectionsPanel view={view} catalog={catalog.map(app=>({id:app.name,name:app.name,description:app.oauth?'Sign in with your account':'Connect an account',connect:canEdit?{label:'Connect in chat',run:()=>ask(`Connect ${app.name} to ${crewVaultTarget}. Use this exact catalog provider, guide credential or OAuth setup here, return the real sign-in URL and verify discovery. Preserve existing accounts and permissions.`)}:undefined}))} servers={vault.servers.map(server=>{const matched=picked.find(item=>item.kind==='mcp'&&`vault_${item.id}`===server.id);const own=matched?.source==='you'?matched:undefined;const loc=vaultLocationLabel(matched?.location);return({...server,
+ return <McpConnectionsPanel view={view} catalog={catalog.map(app=>({id:app.name,name:app.name,description:app.oauth?'Sign in with your account':'Connect an account',connect:canEdit?{label:'Connect in chat',run:()=>ask(`Connect ${app.name} to ${crewVaultTarget}. Use this exact catalog provider, guide credential or OAuth setup here, return the real sign-in URL and verify discovery. Preserve existing accounts and permissions.`)}:undefined}))} servers={[...vault.servers,...serverApps].map(server=>{const matched=picked.find(item=>item.kind==='mcp'&&(`vault_${item.id}`===server.id||item.id===server.id));const own=matched?.source==='you'?matched:undefined;const placed=matched&&(matched.can_move||matched.everywhere)?matched:undefined;const loc=placed?null:vaultLocationLabel(matched?.location);return({...server,
   source:loc?[server.source,loc].filter(Boolean).join(' · '):server.source,
-  controls:team&&own?<AddToTeamControl team={team} kind="app" id={own.id} provider={own.provider} signIn={own.sign_in} />:undefined,
+  controls:placed||team&&own?<>{placed&&<VaultPlaceMenu item={placed} disabled={!canEdit} onError={setError} onMoved={()=>{void vault.refresh();return refreshSelection()}} />}{team&&own&&!own.id.startsWith('srv_')&&<AddToTeamControl team={team} kind="app" id={own.id} provider={own.provider} signIn={own.sign_in} />}</>:undefined,
   selection:{label:`Use ${server.name}`,checked:matched?.selected??false,disabled:!canEdit||!(matched?.can_select),change:async()=>{
    if(!matched)return
    try{const inventory=await selectProjectVaultItem(workspacePath,matched);setSelection({root:workspacePath,inventory});onSelectionSaved?.(inventory.selected_servers);setError('')}catch(cause){setError(cause instanceof Error?cause.message:'Could not save this app selection.')}

@@ -276,6 +276,9 @@ func (api *StreamingAPI) selectVaultServer(ctx context.Context, person, workspac
 		return errors.New("only a current Builder can change project connections")
 	}
 	name := vaultServerName(connectionID)
+	if strings.HasPrefix(connectionID, serverVaultPrefix) {
+		name = connectionID // one of the person's apps on their server, used from this Mac
+	}
 	current, chosenOnly, err := projectAppSelection(ctx, workspace)
 	if err != nil {
 		return err
@@ -294,6 +297,25 @@ func (api *StreamingAPI) selectVaultServer(ctx context.Context, person, workspac
 			allowed = true
 		}
 	}
+	if IsLocalMode() {
+		sources, _ := macVaultSources(ctx, owner, workspace)
+		for _, src := range sources {
+			remote, err := cachedServerVaultTools(ctx, owner, src.conn)
+			if err != nil {
+				if !chosenOnly && err.Error() == "unreachable" {
+					return errors.New("Your company's server can't be reached right now, so its apps would be switched off here too. Try again when this Mac is online.")
+				}
+				continue
+			}
+			for _, row := range remote {
+				if src.ownOnly && !row.Own {
+					continue
+				}
+				available = append(available, row.Name)
+				allowed = allowed || row.Name == name
+			}
+		}
+	}
 	if on && !allowed { // Pending accounts can be selected by their owner before sign-in.
 		c, e := vaultSavedConnection(ctx, connectionID)
 		if e != nil || !vaultOwnerOf(ctx, person, c.VaultID) {
@@ -303,7 +325,7 @@ func (api *StreamingAPI) selectVaultServer(ctx context.Context, person, workspac
 	picked := []string{}
 	others := []string{}
 	for _, n := range current {
-		if strings.HasPrefix(n, "vault_") {
+		if governedVaultName(n) {
 			picked = append(picked, n)
 		} else {
 			others = append(others, n)

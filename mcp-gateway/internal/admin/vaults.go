@@ -325,6 +325,25 @@ func (a *Admin) vaultRoutes(mux *http.ServeMux) {
 		writeJSON(w, 201, c)
 	})
 	route("/api/vaults/{id}/connectors/{cid}/credentials", func(w http.ResponseWriter, r *http.Request, actor string) {
+		// The host moves the person's own key-based connection to their Vault on another computer (#7107): it reads the
+		// saved key once, here. A personal sign-in is never read this way, nor anything in a Crew's vault.
+		if r.Method == http.MethodGet {
+			vault, cid := r.PathValue("id"), r.PathValue("cid")
+			if !a.Store.VaultConnectorOwnedBy(actor, vault, cid) || a.Store.IsCrewVault(vault) {
+				writeErr(w, 403, errors.New("only its owner can move this connection"))
+				return
+			}
+			c, ok := a.Store.GetConnector(cid)
+			if !ok || c.OAuthServer != "" || c.OAuthCredentialID != "" || c.Transport == upstream.CommandTransport {
+				writeErr(w, 400, errors.New("this connection cannot be moved with a key"))
+				return
+			}
+			a.Store.AppendPolicyEvent(a.WorkspaceID, store.PolicyEvent{At: time.Now().UTC(), Actor: actor, Action: "read_credential_to_move", GroupID: vault, ConnectorID: cid})
+			log.Printf("[VAULT_ADMIN] action=read_credential_to_move vault=%s connection=%s actor=%s", vault, cid, actor)
+			w.Header().Set("Cache-Control", "no-store")
+			writeJSON(w, 200, map[string]string{"Credential": a.Store.ConnectorBearer(cid), "AuthScheme": c.AuthScheme, "Transport": c.Transport})
+			return
+		}
 		if r.Method != http.MethodPut {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return

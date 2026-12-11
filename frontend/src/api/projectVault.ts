@@ -41,6 +41,11 @@ export async function selectProjectVaultItem(workspacePath: string, item: Projec
     kind: item.kind, item_id: item.id, selected: !item.selected })) as ProjectVaultInventory
 }
 
+/** Moves one of the person's own keys or apps between this Mac and all their computers. `needs_replace` means a different value already has that name there: ask, then call again with replace. */
+export async function setVaultItemPlace(item: ProjectVaultItem, place: 'mac' | 'all', replace = false): Promise<{ moved: boolean; needs_replace?: boolean; message: string }> {
+  return JSON.parse(await agentApi.myVaultsOp({ operation: 'set_place', kind: item.kind, item_id: item.id, place, replace })) as { moved: boolean; needs_replace?: boolean; message: string }
+}
+
 /** Copies a personal server secret into this online project's Project vault server-to-server (owner/co-owners only). */
 export async function copyPersonalSecretToProjectVault(workspacePath: string, name: string): Promise<ProjectVaultInventory> {
   return JSON.parse(await agentApi.myVaultsOp({ operation: 'project_copy_secret', workspace_path: workspacePath, name })) as ProjectVaultInventory

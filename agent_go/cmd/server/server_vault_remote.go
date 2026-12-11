@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -134,9 +135,12 @@ func serverVaultGet(ctx context.Context, owner string, c desktopConnection, rout
 
 type serverVaultInventoryKey struct{}
 type serverVaultInventory struct {
-	person, connID string
-	servers        []vaultRuntimeServer
+	person  string
+	servers map[string][]vaultRuntimeServer // by saved connection ID
 }
+
+// serverVaultLabelSuffix tells a server's app from the same app on this Mac, where an agent or a list shows both.
+const serverVaultLabelSuffix = " (on the server)"
 
 // fetchServerVaultTools lists the person's Vault apps on the server, named and labelled for this Mac.
 func fetchServerVaultTools(ctx context.Context, owner string, c desktopConnection) ([]vaultRuntimeServer, error) {
@@ -160,7 +164,7 @@ func fetchServerVaultTools(ctx context.Context, owner string, c desktopConnectio
 			continue
 		}
 		row.Name = serverVaultName(c.ID, row.ID)
-		row.Label = strings.TrimSpace(firstNonEmptyTrimmed(row.Label, row.Provider, row.ID)) + " (on the server)"
+		row.Label = strings.TrimSpace(firstNonEmptyTrimmed(row.Label, row.Provider, row.ID)) + serverVaultLabelSuffix
 		rows = append(rows, row)
 	}
 	return rows, nil
@@ -269,40 +273,61 @@ func (api *StreamingAPI) withServerVaultInventory(ctx context.Context, lender, s
 	if root == "" {
 		return ctx, nil
 	}
-	p, paired, err := pairedServerCrewFor(lender, root)
+	endSpeedSpan := events.TurnSpeedSpan(sessionID, "vault_list")
+	defer endSpeedSpan()
+	sources, err := macVaultSources(ctx, lender, root)
 	if err != nil {
 		logOnChange("vault_remote|"+lender+"||tool|list", "[VAULT_REMOTE] user=%s conn= tool=list result=sign_in", lender)
-		return ctx, nil
 	}
-	if !paired {
-		return ctx, nil
-	}
-	endSpeedSpan := events.TurnSpeedSpan(sessionID, "vault_list")
-	var rows []vaultRuntimeServer
-	if serverVaultAllowsStale(ctx) {
-		rows, err = cachedServerVaultTools(ctx, lender, p.conn)
-	} else {
-		early := takeServerVaultPrefetch(serverVaultPrefetchKey(lender, sessionID, p.conn.ID))
-		log.Printf("[VAULT_REMOTE] user=%s conn=%s tool=list early=%t session=%s", lender, serverVaultConnShort(p.conn.ID), early != nil, sessionID)
-		if early != nil {
-			select {
-			case <-early.done:
-				rows, err = early.rows, early.err
-			case <-ctx.Done():
-				return ctx, nil
+	servers := map[string][]vaultRuntimeServer{}
+	all := []vaultRuntimeServer{}
+	for _, src := range sources {
+		var rows []vaultRuntimeServer
+		var err error
+		if src.ownOnly {
+			// Their home server's own apps are background knowledge: never a round trip on every turn.
+			if rows, err = cachedServerVaultTools(ctx, lender, src.conn); err == nil {
+				rows = slices.DeleteFunc(rows, func(row vaultRuntimeServer) bool { return !row.Own })
 			}
 		} else {
-			rows, err = fetchServerVaultTools(ctx, lender, p.conn)
+			rows, err = turnServerVaultTools(ctx, lender, sessionID, src.conn)
 		}
-		if err == nil {
-			storeServerVaultToolsCache(lender, p.conn.ID, rows)
+		if err != nil {
+			continue
 		}
+		servers[src.conn.ID] = rows
+		all = append(all, rows...)
 	}
-	endSpeedSpan()
-	if err != nil {
+	if len(servers) == 0 {
 		return ctx, nil
 	}
-	return context.WithValue(ctx, serverVaultInventoryKey{}, serverVaultInventory{person: lender, connID: p.conn.ID, servers: rows}), rows
+	return context.WithValue(ctx, serverVaultInventoryKey{}, serverVaultInventory{person: lender, servers: servers}), all
+}
+
+// turnServerVaultTools is a turn's list from the project's linked server: the one asked for when the message arrived,
+// else fetched now.
+func turnServerVaultTools(ctx context.Context, lender, sessionID string, conn desktopConnection) ([]vaultRuntimeServer, error) {
+	if serverVaultAllowsStale(ctx) {
+		return cachedServerVaultTools(ctx, lender, conn)
+	}
+	var rows []vaultRuntimeServer
+	var err error
+	early := takeServerVaultPrefetch(serverVaultPrefetchKey(lender, sessionID, conn.ID))
+	log.Printf("[VAULT_REMOTE] user=%s conn=%s tool=list early=%t session=%s", lender, serverVaultConnShort(conn.ID), early != nil, sessionID)
+	if early != nil {
+		select {
+		case <-early.done:
+			rows, err = early.rows, early.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	} else {
+		rows, err = fetchServerVaultTools(ctx, lender, conn)
+	}
+	if err == nil {
+		storeServerVaultToolsCache(lender, conn.ID, rows)
+	}
+	return rows, err
 }
 
 // A message's company-server Vault list is asked for as soon as the message arrives, so the round trip runs while the
@@ -347,6 +372,12 @@ func (api *StreamingAPI) prefetchServerVaultInventory(sessionID, currentUserID, 
 		return
 	}
 	lender := api.turnSecretsOwner(sessionID, person, root)
+	// Their home server's list is only refreshed here, so the turn finds it ready.
+	go func() {
+		if home, ok := homeVaultServer(context.Background(), lender); ok {
+			_, _ = cachedServerVaultTools(context.Background(), lender, home)
+		}
+	}()
 	p, paired, err := pairedServerCrewFor(lender, root)
 	if err != nil || !paired {
 		return
@@ -387,7 +418,7 @@ type serverVaultSecretRound struct {
 	answers map[string]serverVaultSecretAnswer
 }
 type serverVaultSecretAnswer struct {
-	body   []byte
+	value  string
 	result string
 }
 
@@ -395,22 +426,22 @@ func withServerVaultSecretRound(ctx context.Context) context.Context {
 	return context.WithValue(ctx, serverVaultSecretRoundKey{}, &serverVaultSecretRound{answers: map[string]serverVaultSecretAnswer{}})
 }
 
-func (r *serverVaultSecretRound) get(key string, fetch func() ([]byte, string)) ([]byte, string) {
+func (r *serverVaultSecretRound) get(key string, fetch func() (string, string)) (string, string) {
 	if r == nil {
 		return fetch()
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if answer, ok := r.answers[key]; ok {
-		return answer.body, answer.result
+		return answer.value, answer.result
 	}
-	body, result := fetch()
+	value, result := fetch()
 	// A found or refused secret is the server's answer for this message; an unreachable server or an expired sign-in
 	// may recover, so the next lookup asks again.
 	if result == "ok" || result == "refused" {
-		r.answers[key] = serverVaultSecretAnswer{body: body, result: result}
+		r.answers[key] = serverVaultSecretAnswer{value: value, result: result}
 	}
-	return body, result
+	return value, result
 }
 
 // serverVaultConnection is the person's own saved server sign-in whose id starts with conn8.
@@ -449,8 +480,10 @@ func serverVaultRows(ctx context.Context, person, name string) (desktopConnectio
 	if err != nil {
 		return c, nil, err
 	}
-	if cached, ok := ctx.Value(serverVaultInventoryKey{}).(serverVaultInventory); ok && cached.person == person && cached.connID == c.ID {
-		return c, cached.servers, nil
+	if cached, ok := ctx.Value(serverVaultInventoryKey{}).(serverVaultInventory); ok && cached.person == person {
+		if rows, ok := cached.servers[c.ID]; ok {
+			return c, rows, nil
+		}
 	}
 	rows, err := fetchServerVaultTools(ctx, person, c)
 	return c, rows, err
@@ -723,7 +756,7 @@ func (api *StreamingAPI) addServerVaultSelected(ctx context.Context, userID, fol
 		return have
 	}
 	owner := api.projectSecretsOwner(userID, folder)
-	p, paired, err := pairedServerCrewFor(owner, folder)
+	sources, err := macVaultSources(ctx, owner, folder)
 	misses, _ := ctx.Value(serverVaultSecretMissKey{}).(serverVaultSecretMisses)
 	if err != nil {
 		for _, name := range missing {
@@ -732,89 +765,90 @@ func (api *StreamingAPI) addServerVaultSelected(ctx context.Context, userID, fol
 				misses[vaultSecretShortName(name)] = name + " may be in your Vault on your company's server. Sign in to it again from Settings, then try again."
 			}
 		}
-		return have
 	}
-	if !paired {
+	if len(sources) == 0 {
 		return have
 	}
 	round, cancel := context.WithTimeout(ctx, serverVaultRequestTimeout)
 	defer cancel()
-	answers, _ := ctx.Value(serverVaultSecretRoundKey{}).(*serverVaultSecretRound)
 	for _, name := range missing {
-		cacheKey := owner + "|" + p.conn.ID + "|" + name
 		short := vaultSecretShortName(name)
-		if cached, ok := serverVaultSecretCache.Load(cacheKey); ok {
-			entry := cached.(serverVaultSecretCached)
-			age := time.Since(entry.at)
-			if entry.result == "ok" && age < serverVaultSecretFresh {
-				if !got[short] {
-					got[short] = true
-					have = append(have, resolvedSecret{Name: short, Value: entry.value})
-				}
-				continue
+		for _, src := range sources {
+			if got[short] {
+				break
 			}
-			if entry.result == "refused" && age < serverVaultRefusedStaleMax {
-				// Refusals carry no secret value; serve stale-while-revalidate so
-				// message send does not block on repeated remote 403/404 round-trips.
-				if age >= serverVaultRefusedFresh {
-					if _, already := serverVaultSecretRefreshing.LoadOrStore(cacheKey, struct{}{}); !already {
-						go func(owner, cacheKey, name string, conn desktopConnection) {
-							defer serverVaultSecretRefreshing.Delete(cacheKey)
-							bgRound, bgCancel := context.WithTimeout(context.Background(), serverVaultRequestTimeout)
-							started := time.Now()
-							body, result := serverVaultGet(bgRound, owner, conn, "/api/vault/me/secret/"+url.PathEscape(name))
-							bgCancel()
-							logServerVault(owner, conn, "secret", name, result, started)
-							var out struct {
-								Value string `json:"value"`
-							}
-							if result == "ok" && (json.Unmarshal(body, &out) != nil || out.Value == "") {
-								result = "refused"
-							}
-							switch result {
-							case "ok":
-								serverVaultSecretCache.Store(cacheKey, serverVaultSecretCached{at: time.Now(), result: "ok", value: out.Value})
-							case "refused":
-								serverVaultSecretCache.Store(cacheKey, serverVaultSecretCached{at: time.Now(), result: "refused"})
-							}
-						}(owner, cacheKey, name, p.conn)
-					}
+			if src.ownOnly {
+				// Their home server lists the person's own keys; it is asked only for one it has.
+				if own, ok := macOwnVaultFor(round, owner, src.conn); !ok || !slices.Contains(own.Keys, short) {
+					continue
 				}
-				continue
 			}
-			serverVaultSecretCache.Delete(cacheKey)
+			value, result := serverVaultSecretFrom(round, owner, src, name)
+			switch result {
+			case "ok":
+				got[short] = true
+				have = append(have, resolvedSecret{Name: short, Value: value})
+				delete(misses, short)
+			case "unreachable":
+				if misses != nil {
+					misses[short] = name + " comes from your company's server, which can't be reached right now. Try again when this Mac is online."
+				}
+			case "sign_in":
+				if misses != nil {
+					server := firstNonEmptyTrimmed(src.conn.Name, "your company's server")
+					misses[short] = name + " may be in your Vault on " + server + ". Sign in to " + server + " again from Settings, then try again."
+				}
+			}
 		}
-		body, result := answers.get(cacheKey, func() ([]byte, string) {
-			started := time.Now()
-			body, result := serverVaultGet(round, owner, p.conn, "/api/vault/me/secret/"+url.PathEscape(name))
-			logServerVault(owner, p.conn, "secret", name, result, started)
-			return body, result
-		})
+	}
+	return have
+}
+
+// serverVaultSecretFrom is one key's value from one server: remembered briefly, else asked now. result is ok, refused
+// (it is not there), unreachable or sign_in.
+func serverVaultSecretFrom(round context.Context, owner string, src macVaultSource, name string) (string, string) {
+	route, cacheKey := "/api/vault/me/secret/"+url.PathEscape(name), owner+"|"+src.conn.ID+"|"+name
+	if src.ownOnly {
+		route, cacheKey = route+"?own=1", cacheKey+"|own"
+	}
+	ask := func(ctx context.Context) (string, string) {
+		started := time.Now()
+		body, result := serverVaultGet(ctx, owner, src.conn, route)
+		logServerVault(owner, src.conn, "secret", name, result, started)
 		var out struct {
 			Value string `json:"value"`
 		}
 		if result == "ok" && (json.Unmarshal(body, &out) != nil || out.Value == "") {
 			result = "refused"
 		}
-		switch result {
-		case "ok":
-			serverVaultSecretCache.Store(cacheKey, serverVaultSecretCached{at: time.Now(), result: "ok", value: out.Value})
-			if !got[short] {
-				got[short] = true
-				have = append(have, resolvedSecret{Name: short, Value: out.Value})
-			}
-		case "refused":
-			serverVaultSecretCache.Store(cacheKey, serverVaultSecretCached{at: time.Now(), result: "refused"})
-		case "unreachable":
-			if misses != nil {
-				misses[short] = name + " comes from your company's server, which can't be reached right now. Try again when this Mac is online."
-			}
-		case "sign_in":
-			if misses != nil {
-				server := firstNonEmptyTrimmed(p.conn.Name, "your company's server")
-				misses[short] = name + " may be in your Vault on " + server + ". Sign in to " + server + " again from Settings, then try again."
-			}
+		if result == "ok" || result == "refused" {
+			serverVaultSecretCache.Store(cacheKey, serverVaultSecretCached{at: time.Now(), result: result, value: out.Value})
 		}
+		return out.Value, result
 	}
-	return have
+	if cached, ok := serverVaultSecretCache.Load(cacheKey); ok {
+		entry := cached.(serverVaultSecretCached)
+		age := time.Since(entry.at)
+		if entry.result == "ok" && age < serverVaultSecretFresh {
+			return entry.value, "ok"
+		}
+		if entry.result == "refused" && age < serverVaultRefusedStaleMax {
+			// Refusals carry no secret value; serve stale-while-revalidate so message send does not block on repeated
+			// remote 403/404 round-trips.
+			if age >= serverVaultRefusedFresh {
+				if _, already := serverVaultSecretRefreshing.LoadOrStore(cacheKey, struct{}{}); !already {
+					go func() {
+						defer serverVaultSecretRefreshing.Delete(cacheKey)
+						bg, cancel := context.WithTimeout(context.Background(), serverVaultRequestTimeout)
+						defer cancel()
+						ask(bg)
+					}()
+				}
+			}
+			return "", "refused"
+		}
+		serverVaultSecretCache.Delete(cacheKey)
+	}
+	answers, _ := round.Value(serverVaultSecretRoundKey{}).(*serverVaultSecretRound)
+	return answers.get(cacheKey, func() (string, string) { return ask(round) })
 }

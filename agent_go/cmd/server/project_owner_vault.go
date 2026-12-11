@@ -93,7 +93,11 @@ func (api *StreamingAPI) saveProjectSecret(ctx context.Context, actor, root, nam
 	default:
 		return "", "", secretPlaceRefusal(where)
 	}
-	if err := api.setVaultSecret(ctx, actor, vaultID, name, value, true); err != nil {
+	save := api.setVaultSecret
+	if where == secretPlacePersonal {
+		save = api.saveOwnKey
+	}
+	if err := save(ctx, actor, vaultID, name, value, true); err != nil {
 		return "", "", err
 	}
 	full, err := vaultSecretName(vaultID, name)

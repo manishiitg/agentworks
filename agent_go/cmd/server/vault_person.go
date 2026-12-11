@@ -74,7 +74,7 @@ func (api *StreamingAPI) vaultActorCanManage(ctx context.Context, person, connec
 }
 
 const manageMyVaultsDescription = "Your own Vault items: your sign-ins (MCP apps), secrets and computers, used only by you and the projects you build. Sharing with colleagues goes through Company groups an administrator manages. " +
-	"Operations: project_select {workspace_path, kind, item_id, selected} (tick one app, secret or computer for the project); project {workspace_path} (the project's Vault panel: accessible apps, secret names and computers with actual project selections; no values); laptops (your connected computers and one-time setup steps; choose where to use them with manage_laptop_access); apps (the apps Vault can connect, by catalog name); " +
+	"Operations: project_select {workspace_path, kind, item_id, selected} (tick one app, secret or computer for the project); project {workspace_path} (the project's Vault panel: accessible apps, secret names and computers with actual project selections; no values); set_place {kind: mcp or shared_secret, item_id, place: all or mac, replace} (on a Mac: move one of the person's own apps or keys to all their computers, or a key back to this Mac only; if it answers needs_replace, ask the person, then repeat with replace=true); laptops (your connected computers and one-time setup steps; choose where to use them with manage_laptop_access); apps (the apps Vault can connect, by catalog name); " +
 	"connect {provider, label} for a server in the Vault catalog (returns the sign-in link for you to open); " +
 	"sign_in {connection_id, client_id?, client_secret?} to finish or renew sign-in in chat; " +
 	"set_secret {name, value, replace} stores a value the person gave you (replace=true to overwrite an existing name); the answer names the secret and never repeats the value, and you must not either; remove_secret {name}; " +
@@ -91,10 +91,11 @@ func manageMyVaultsParameters() map[string]interface{} {
 		"type": "object", "additionalProperties": false,
 		"required": []string{"operation"},
 		"properties": map[string]interface{}{
-			"operation":      map[string]interface{}{"type": "string", "enum": []string{"project", "project_select", "laptops", "github_status", "github_connect", "github_disconnect", "apps", "crew", "connect", "sign_in", "set_secret", "remove_secret", "sync", "remove_connection"}},
+			"operation":      map[string]interface{}{"type": "string", "enum": []string{"project", "project_select", "set_place", "laptops", "github_status", "github_connect", "github_disconnect", "apps", "crew", "connect", "sign_in", "set_secret", "remove_secret", "sync", "remove_connection"}},
 			"crew_id":        str("A project made on the server: crew shows its project vault; with connect, set_secret or remove_secret the change goes to that project vault instead of your own (its owner and co-owners only)."),
+			"place":          map[string]interface{}{"type": "string", "enum": []string{"all", "mac"}, "description": "set_place: all (all the person's computers) or mac (this Mac only)."},
 			"kind":           str("project_select: mcp, shared_secret, google, slack or computer; all_vault_apps with selected true/false turns 'Use all my apps automatically' on or off."),
-			"item_id":        str("project_select: exact item ID from project inventory."),
+			"item_id":        str("project_select, set_place: exact item ID from project inventory; for set_place a key's name also works."),
 			"selected":       map[string]interface{}{"type": "boolean", "description": "project_select: whether this project uses the item."},
 			"workspace_path": str("project / project_select: the project or Goal folder; defaults to this chat's project. Access is rechecked."),
 			"name":           str("set_secret / remove_secret: the secret's name. connect with url: the custom server's name."),
@@ -109,7 +110,7 @@ func manageMyVaultsParameters() map[string]interface{} {
 			"api_key":        str("User-provided connection key; encrypted in Vault, never repeat."),
 			"api_key_header": str("Provider's documented API-key header."), "api_key_format": str("Header format, such as Bearer {}."),
 			"client_id": str("OAuth app client ID when required."), "client_secret": str("OAuth app secret when required; encrypted, never repeat."),
-			"replace": map[string]interface{}{"type": "boolean", "description": "set_secret: replace an existing secret with this name."},
+			"replace": map[string]interface{}{"type": "boolean", "description": "set_secret, set_place: replace an existing secret with this name."},
 		},
 	}
 }
@@ -163,6 +164,17 @@ func (api *StreamingAPI) myVaultsOperation(ctx context.Context, person string, a
 		}
 		raw, err := json.Marshal(data)
 		return string(raw), err
+	}
+	if argString(args, "operation") == "set_place" {
+		out, err := api.setVaultItemPlace(ctx, person, argString(args, "kind"), argString(args, "item_id"), argString(args, "place"), args["replace"] == true)
+		if err != nil {
+			return "", err
+		}
+		raw, err := json.Marshal(out)
+		return string(raw), err
+	}
+	if argString(args, "operation") == "remove_connection" && strings.HasPrefix(argString(args, "connection_id"), serverVaultPrefix) {
+		return api.removeAppOnServer(ctx, person, argString(args, "connection_id"))
 	}
 	if argString(args, "operation") == "project" {
 		data, err := api.projectVaultInventory(ctx, person, argString(args, "workspace_path"))
@@ -289,7 +301,11 @@ func (api *StreamingAPI) myVaultsOperation(ctx context.Context, person string, a
 		name := argString(args, "name")
 		replace := args["replace"] == true
 		rawValue, _ := args["value"].(string)
-		if err := api.setVaultSecret(ctx, person, vaultID, name, rawValue, replace); err != nil {
+		save := api.setVaultSecret
+		if argString(args, "crew_id") == "" {
+			save = api.saveOwnKey
+		}
+		if err := save(ctx, person, vaultID, name, rawValue, replace); err != nil {
 			return "", err
 		}
 		if replace {
@@ -297,6 +313,11 @@ func (api *StreamingAPI) myVaultsOperation(ctx context.Context, person string, a
 		}
 		return "Stored " + name + " in the vault. The value is not shown again.", nil
 	case "remove_secret":
+		if argString(args, "crew_id") == "" {
+			if removed, err := api.removeKeyOnServer(ctx, person, vaultID, argString(args, "name")); removed || err != nil {
+				return "Removed the key from all your computers; its value is deleted.", err
+			}
+		}
 		if err := api.removeVaultSecret(ctx, person, vaultID, argString(args, "name")); err != nil {
 			return "", err
 		}
