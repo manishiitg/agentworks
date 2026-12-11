@@ -106,7 +106,9 @@ it('renders GitHub issue reply_wait with reconnect hint and Wait again (#5723, #
   })
   let view = await render([issueWait()])
   expect(view.textContent).toContain('acme/app #42')
-  expect(view.querySelector('[data-testid="slack-wait-reply-mode"]')).toBeNull()
+  const ghModeChip = view.querySelector('[data-testid="slack-wait-reply-mode"]') as HTMLButtonElement
+  expect(ghModeChip).not.toBeNull()
+  expect(ghModeChip.textContent).toBe('Draft & ask')
   host?.remove()
   view = await render([issueWait({ last_status: 'error', last_error: 'token expired' })])
   expect(view.textContent).toContain("Paused · can't read GitHub")

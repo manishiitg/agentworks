@@ -1,13 +1,15 @@
 import axios from 'axios'
-import { ChevronDown, ChevronRight, ExternalLink, Loader2, MessageSquare, Plus, SlidersHorizontal } from 'lucide-react'
+import { ChevronDown, ChevronRight, CircleDot, ExternalLink, GitPullRequest, Loader2, MessageSquare, Plus, SlidersHorizontal } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { conditionTriggersApi, type ConditionTrigger, type ReplyWaitMode } from '../../api/conditionTriggers'
+import { conditionTriggersApi, type ConditionGitHubPRMode, type ConditionTrigger, type ReplyWaitMode } from '../../api/conditionTriggers'
 import { useProductSurfaceStore } from '../../stores/useProductSurfaceStore'
 import { setWorkspaceViewTarget } from '../../hooks/useWorkspaceViewTarget'
 import {
   effectiveReplyMode,
   extractFirstSlackArchiveUrl,
-  isManageableSlackWait,
+  githubPRModeDescription,
+  githubPRModeLabel,
+  isManageableSessionWatch,
   replyModeDescription,
   replyModeLabel,
   replyWaitDeliveredCount,
@@ -32,6 +34,7 @@ export const SLACK_WATCH_DURATIONS = [
 ] as const
 
 const REPLY_MODES: ReplyWaitMode[] = ['observe', 'draft', 'safe', 'full']
+const PR_MODES: ConditionGitHubPRMode[] = ['checks', 'deployment', 'autofix', 'ready']
 
 type DurationId = (typeof SLACK_WATCH_DURATIONS)[number]['id']
 
@@ -51,12 +54,30 @@ function openSlackConnections() {
   useProductSurfaceStore.getState().setPendingWorkView('mcp')
 }
 
+function openGitHubConnections() {
+  setWorkspaceViewTarget('mcp', 'github')
+  useProductSurfaceStore.getState().setPendingWorkView('mcp')
+}
+
 function modeBadgeClass(mode: ReplyWaitMode): string {
   switch (mode) {
     case 'observe': return 'bg-muted text-muted-foreground'
     case 'draft': return 'bg-primary/10 text-primary'
     case 'safe': return 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
     case 'full': return 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+  }
+}
+
+function githubPRModeBadgeClass(mode?: ConditionGitHubPRMode | string): string {
+  switch (mode) {
+    case 'checks':
+    case 'deployment':
+      return 'bg-muted text-muted-foreground'
+    case 'autofix':
+      return 'bg-primary/10 text-primary'
+    case 'ready':
+    default:
+      return 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
   }
 }
 
@@ -96,6 +117,7 @@ export function ActiveSlackWatchList({
   activeWaits,
   onChanged,
   onAskWatchSlack,
+  onAskWatchUpdates,
   onClose,
 }: {
   projectId: string
@@ -103,15 +125,30 @@ export function ActiveSlackWatchList({
   activeWaits: ConditionTrigger[]
   onChanged?: () => void
   onAskWatchSlack?: () => void
+  onAskWatchUpdates?: () => void
   onClose?: () => void
 }) {
-  const slackWaits = useMemo(
-    () => activeWaits.filter(w => isManageableSlackWait(w)),
+  const managedWatches = useMemo(
+    () => activeWaits.filter(w => isManageableSessionWatch(w)),
     [activeWaits],
   )
+  const slackWaits = useMemo(
+    () => managedWatches.filter(w => w.reply_wait?.source === 'slack'),
+    [managedWatches],
+  )
+  const githubPRWatches = useMemo(
+    () => managedWatches.filter(w => Boolean(w.github_pr)),
+    [managedWatches],
+  )
+  const githubIssueWatches = useMemo(
+    () => managedWatches.filter(w => w.reply_wait?.source === 'github_issue'),
+    [managedWatches],
+  )
   const groups = useMemo(() => groupSlackWatches(slackWaits), [slackWaits])
-  const activeCount = useMemo(() => slackWaits.filter(w => w.enabled).length, [slackWaits])
-  const pausedCount = slackWaits.length - activeCount
+  const hasGitHub = githubPRWatches.length > 0 || githubIssueWatches.length > 0
+  const hasSlack = groups.length > 0
+  const activeCount = useMemo(() => managedWatches.filter(w => w.enabled).length, [managedWatches])
+  const pausedCount = managedWatches.length - activeCount
   const [busyKey, setBusyKey] = useState('')
   const [actionError, setActionError] = useState('')
   const [editingTarget, setEditingTarget] = useState('')
@@ -125,7 +162,7 @@ export function ActiveSlackWatchList({
       await fn()
       onChanged?.()
     } catch (err) {
-      setActionError(formatError(err, 'Could not update Slack watch.'))
+      setActionError(formatError(err, 'Could not update watch.'))
     } finally {
       setBusyKey('')
     }
@@ -136,6 +173,11 @@ export function ActiveSlackWatchList({
       for (const wait of group.waits) {
         await conditionTriggersApi.manage(projectId, 'update', wait.id, buildPatch(wait), wait.revision, 'work')
       }
+    })
+
+  const updateOne = (wait: ConditionTrigger, patch: Record<string, unknown>) =>
+    runBusy(wait.id, async () => {
+      await conditionTriggersApi.manage(projectId, 'update', wait.id, patch, wait.revision, 'work')
     })
 
   const setGroupEnabled = (group: SlackChannelGroup, enabled: boolean) =>
@@ -166,7 +208,7 @@ export function ActiveSlackWatchList({
 
   const setAllEnabled = (enabled: boolean) =>
     runBusy('__all__', async () => {
-      for (const wait of slackWaits) {
+      for (const wait of managedWatches) {
         if (wait.enabled !== enabled) {
           await conditionTriggersApi.manage(projectId, 'update', wait.id, { enabled }, wait.revision, 'work')
         }
@@ -175,10 +217,59 @@ export function ActiveSlackWatchList({
 
   const stopAll = () =>
     runBusy('__all__', async () => {
-      for (const wait of slackWaits) {
+      for (const wait of managedWatches) {
         await conditionTriggersApi.manage(projectId, 'delete', wait.id, undefined, wait.revision, 'work')
       }
     })
+
+  const changePRMode = (wait: ConditionTrigger, nextMode: ConditionGitHubPRMode) => {
+    const pr = wait.github_pr
+    if (!pr || (pr.mode || 'ready') === nextMode) return
+    const effSession = sessionId || pr.session_id || ''
+    return runBusy(wait.id, async () => {
+      if (!effSession) throw new Error('Open the originating chat to change this PR watch mode.')
+      await conditionTriggersApi.watchPR(
+        projectId,
+        effSession,
+        { repository: pr.repository, number: pr.number, worktree: pr.worktree || undefined },
+        nextMode,
+      )
+      await conditionTriggersApi.manage(projectId, 'delete', wait.id, undefined, wait.revision, 'work')
+      setEditingTarget('')
+    })
+  }
+
+  const changeIssueDuration = (wait: ConditionTrigger, nextId: DurationId) => {
+    const preset = SLACK_WATCH_DURATIONS.find(d => d.id === nextId) ?? SLACK_WATCH_DURATIONS[0]
+    const expiresAt = preset.ongoing ? 0 : Math.floor(Date.now() / 1000) + preset.seconds
+    return updateOne(wait, {
+      reply_wait: { ...wait.reply_wait!, ongoing: preset.ongoing, expires_at: expiresAt },
+    })
+  }
+
+  const changeIssueMode = (wait: ConditionTrigger, mode: ReplyWaitMode) =>
+    updateOne(wait, {
+      reply_wait: {
+        ...wait.reply_wait!,
+        reply_mode: mode,
+        auto_reply: mode === 'safe' || mode === 'full',
+      },
+    })
+
+  const toggleIssueFilter = (wait: ConditionTrigger, field: 'mentions_only' | 'skip_bots_self') => {
+    const rw = wait.reply_wait!
+    if (field === 'mentions_only') {
+      return updateOne(wait, { reply_wait: { ...rw, mentions_only: !rw.mentions_only } })
+    }
+    const next = !(rw.skip_bots || rw.skip_self)
+    return updateOne(wait, { reply_wait: { ...rw, skip_bots: next, skip_self: next } })
+  }
+
+  const saveIssueCustomRule = (wait: ConditionTrigger, value: string) => {
+    const trimmed = value.trim()
+    if (trimmed === (wait.reply_wait?.custom_rule || '')) return
+    return updateOne(wait, { reply_wait: { ...wait.reply_wait!, custom_rule: trimmed } })
+  }
 
   const changeGroupDuration = (group: SlackChannelGroup, nextId: DurationId) => {
     const preset = SLACK_WATCH_DURATIONS.find(d => d.id === nextId) ?? SLACK_WATCH_DURATIONS[0]
@@ -251,15 +342,21 @@ export function ActiveSlackWatchList({
     })
   }
 
+  const addHandler = hasGitHub ? (onAskWatchUpdates ?? onAskWatchSlack) : (onAskWatchSlack ?? onAskWatchUpdates)
+
   return (
     <div className="space-y-2 text-xs" data-testid="active-slack-watch-list">
-      {slackWaits.length > 1 && (
+      {managedWatches.length > 1 && (
         <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
           <span>
             {pausedCount === 0
-              ? `${groups.length} ${groups.length === 1 ? 'conversation' : 'conversations'} (${slackWaits.length} watches)`
+              ? !hasGitHub
+                ? `${groups.length} ${groups.length === 1 ? 'conversation' : 'conversations'} (${managedWatches.length} watches)`
+                : `${managedWatches.length} watches`
               : activeCount === 0
-                ? `${groups.length} ${groups.length === 1 ? 'conversation' : 'conversations'} (all paused)`
+                ? !hasGitHub
+                  ? `${groups.length} ${groups.length === 1 ? 'conversation' : 'conversations'} (all paused)`
+                  : `${managedWatches.length} watches (all paused)`
                 : `${activeCount} active · ${pausedCount} paused`}
           </span>
           <div className="flex items-center gap-1">
@@ -297,10 +394,10 @@ export function ActiveSlackWatchList({
         </div>
       )}
 
-      {groups.length === 0 ? (
-        <p className="text-muted-foreground">Not watching any Slack conversations right now.</p>
+      {managedWatches.length === 0 ? (
+        <p className="text-muted-foreground">Not watching any conversations or GitHub updates right now.</p>
       ) : (
-        <div className="space-y-1.5" aria-label="Active Slack watches">
+        <div className="space-y-1.5" aria-label={hasGitHub ? 'Active watches' : 'Active Slack watches'}>
           {groups.map(group => {
             const primary = group.primary
             const rw = primary.reply_wait!
@@ -590,18 +687,331 @@ export function ActiveSlackWatchList({
               </div>
             )
           })}
+          {githubPRWatches.map(item => {
+            const pr = item.github_pr!
+            const paused = !item.enabled
+            const hasError = item.enabled && item.last_status === 'error'
+            const prMode = (pr.mode || 'ready') as ConditionGitHubPRMode
+            const prKey = `pr:${item.id}`
+            const isEditing = editingTarget === prKey
+            const busy = busyKey !== '' && (busyKey === item.id || busyKey === '__all__')
+            const prUrl = `https://github.com/${pr.repository}/pull/${pr.number}`
+            const prLabel = `${pr.repository} #${pr.number}`
+            const detailSummary = prMode === 'ready'
+              ? 'Until merge-ready'
+              : prMode === 'autofix'
+                ? 'Auto-fix'
+                : prMode === 'deployment'
+                  ? 'Deployment checks'
+                  : 'CI checks'
+
+            return (
+              <div
+                key={item.id}
+                data-testid="github-pr-watch-card"
+                data-paused={paused ? 'true' : 'false'}
+                className={`rounded-lg border border-border p-2 space-y-1.5 ${paused ? 'bg-muted/40' : 'bg-background'}`}
+              >
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span
+                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${paused ? 'bg-muted-foreground/50' : hasError ? 'bg-destructive' : 'bg-emerald-500'}`}
+                    aria-hidden="true"
+                  />
+                  <GitPullRequest aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                  <a
+                    href={prUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className={`min-w-0 flex-1 truncate font-medium hover:underline inline-flex items-center gap-1 ${paused ? 'text-muted-foreground' : 'text-foreground'}`}
+                    title={prLabel}
+                  >
+                    <span className="truncate">{prLabel}</span>
+                    <ExternalLink aria-hidden="true" className="h-3 w-3 shrink-0 opacity-60" />
+                  </a>
+                  <span data-testid="github-pr-mode-badge" className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10.5px] font-medium ${githubPRModeBadgeClass(prMode)} ${paused ? 'opacity-70' : ''}`}>
+                    {githubPRModeLabel(prMode)}
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="github-pr-mode-toggle"
+                    disabled={busy}
+                    onClick={() => setEditingTarget(cur => (cur === prKey ? '' : prKey))}
+                    className={`inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] hover:bg-muted disabled:opacity-50 ${isEditing ? 'bg-muted text-foreground font-medium' : 'text-muted-foreground hover:text-foreground'}`}
+                  >
+                    <SlidersHorizontal aria-hidden="true" className="h-3 w-3" />
+                    {isEditing ? 'Done' : 'Mode'}
+                  </button>
+                  {paused ? (
+                    <button
+                      type="button"
+                      data-testid="github-pr-resume"
+                      disabled={busy}
+                      onClick={() => void setOneEnabled(item, true)}
+                      className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/10 disabled:opacity-50"
+                    >
+                      Resume
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      data-testid="github-pr-pause"
+                      disabled={busy}
+                      onClick={() => void setOneEnabled(item, false)}
+                      className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+                    >
+                      Pause
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    data-testid="github-pr-remove"
+                    disabled={busy}
+                    onClick={() => void stopOne(item)}
+                    className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-destructive disabled:opacity-50"
+                  >
+                    Remove
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
+                  <span>
+                    {paused ? `Paused · ${detailSummary}` : hasError ? 'Can’t read GitHub' : `Watching · ${detailSummary}`}
+                  </span>
+                  {pr.worktree && <span className="truncate">· {pr.worktree}</span>}
+                </div>
+
+                {hasError ? (
+                  <p className="text-[11px] text-destructive">
+                    Can’t read GitHub right now.{' '}
+                    <button type="button" className="underline" onClick={() => { openGitHubConnections(); onClose?.() }}>Reconnect in Connections</button>
+                  </p>
+                ) : isEditing && (
+                  <div className="space-y-1.5 border-t border-border pt-2" data-testid="github-pr-mode-drawer">
+                    <p className="text-[11px] font-medium text-foreground">PR watch mode</p>
+                    <div className="grid grid-cols-4 gap-1" role="group" aria-label="PR watch mode">
+                      {PR_MODES.map(m => {
+                        const active = prMode === m
+                        return (
+                          <button
+                            key={m}
+                            type="button"
+                            data-testid={`github-pr-mode-${m}`}
+                            disabled={busy}
+                            onClick={() => void changePRMode(item, m)}
+                            className={`rounded border px-1 py-1 text-[10.5px] transition-colors disabled:opacity-50 ${active ? 'border-primary bg-primary/10 text-primary font-medium' : 'border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground'}`}
+                          >
+                            {githubPRModeLabel(m)}
+                          </button>
+                        )
+                      })}
+                    </div>
+                    <p className="text-[10.5px] text-muted-foreground">{githubPRModeDescription(prMode)}</p>
+                  </div>
+                )}
+              </div>
+            )
+          })}
+
+          {githubIssueWatches.map(item => {
+            const rw = item.reply_wait!
+            const paused = !item.enabled
+            const hasError = item.enabled && item.last_status === 'error'
+            const isOngoing = Boolean(rw.ongoing)
+            const mode = effectiveReplyMode(rw)
+            const totalReplies = replyWaitDeliveredCount(item)
+            const issueKey = `issue:${item.id}`
+            const isEditing = editingTarget === issueKey
+            const busy = busyKey !== '' && (busyKey === item.id || busyKey === '__all__')
+            const skipBotsSelf = Boolean(rw.skip_bots || rw.skip_self)
+            const ruleValue = ruleDrafts[issueKey] ?? (rw.custom_rule || '')
+            const label = rw.label || rw.target_id
+            const detailSummary = isOngoing
+              ? (totalReplies > 0 ? `Keep watching · ${totalReplies}` : 'Keep watching')
+              : (totalReplies > 0 ? `${totalReplies} so far` : `Up to ${slackWaitRemaining(rw.expires_at)}`)
+
+            return (
+              <div
+                key={item.id}
+                data-testid="github-issue-watch-card"
+                data-paused={paused ? 'true' : 'false'}
+                className={`rounded-lg border border-border p-2 space-y-1.5 ${paused ? 'bg-muted/40' : 'bg-background'}`}
+              >
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span
+                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${paused ? 'bg-muted-foreground/50' : hasError ? 'bg-destructive' : isOngoing ? 'bg-emerald-500' : 'bg-primary animate-pulse'}`}
+                    aria-hidden="true"
+                  />
+                  <CircleDot aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                  {rw.link ? (
+                    <a
+                      href={rw.link}
+                      target="_blank"
+                      rel="noreferrer"
+                      className={`min-w-0 flex-1 truncate font-medium hover:underline inline-flex items-center gap-1 ${paused ? 'text-muted-foreground' : 'text-foreground'}`}
+                      title={label}
+                    >
+                      <span className="truncate">{label}</span>
+                      <ExternalLink aria-hidden="true" className="h-3 w-3 shrink-0 opacity-60" />
+                    </a>
+                  ) : (
+                    <span className={`min-w-0 flex-1 truncate font-medium ${paused ? 'text-muted-foreground' : 'text-foreground'}`} title={label}>{label}</span>
+                  )}
+                  <span data-testid="github-issue-mode-badge" className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10.5px] font-medium ${modeBadgeClass(mode)} ${paused ? 'opacity-70' : ''}`}>
+                    {replyModeLabel(mode)}
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="github-issue-rules-toggle"
+                    disabled={busy}
+                    onClick={() => setEditingTarget(cur => (cur === issueKey ? '' : issueKey))}
+                    className={`inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] hover:bg-muted disabled:opacity-50 ${isEditing ? 'bg-muted text-foreground font-medium' : 'text-muted-foreground hover:text-foreground'}`}
+                  >
+                    <SlidersHorizontal aria-hidden="true" className="h-3 w-3" />
+                    {isEditing ? 'Done' : 'Rules'}
+                  </button>
+                  {paused ? (
+                    <button
+                      type="button"
+                      data-testid="github-issue-resume"
+                      disabled={busy}
+                      onClick={() => void setOneEnabled(item, true)}
+                      className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/10 disabled:opacity-50"
+                    >
+                      Resume
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      data-testid="github-issue-pause"
+                      disabled={busy}
+                      onClick={() => void setOneEnabled(item, false)}
+                      className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+                    >
+                      Pause
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    data-testid="github-issue-remove"
+                    disabled={busy}
+                    onClick={() => void stopOne(item)}
+                    className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-destructive disabled:opacity-50"
+                  >
+                    Remove
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
+                  <span>{paused ? `Paused · ${detailSummary}` : hasError ? 'Can’t read GitHub' : detailSummary}</span>
+                  {(rw.mentions_only || skipBotsSelf) && (
+                    <span>· {[rw.mentions_only ? '@mentions' : '', skipBotsSelf ? 'skip bots/me' : ''].filter(Boolean).join(', ')}</span>
+                  )}
+                </div>
+
+                {hasError ? (
+                  <p className="text-[11px] text-destructive">
+                    Can’t read GitHub right now.{' '}
+                    <button type="button" className="underline" onClick={() => { openGitHubConnections(); onClose?.() }}>Reconnect in Connections</button>
+                  </p>
+                ) : isEditing && (
+                  <div className="space-y-2 border-t border-border pt-2" data-testid="github-issue-rules-drawer">
+                    <div className="space-y-1">
+                      <p className="text-[11px] font-medium text-foreground">Reply mode</p>
+                      <div className="grid grid-cols-4 gap-1" role="group" aria-label="Reply mode">
+                        {REPLY_MODES.map(m => {
+                          const active = mode === m
+                          return (
+                            <button
+                              key={m}
+                              type="button"
+                              data-testid={`github-issue-mode-${m}`}
+                              disabled={busy}
+                              onClick={() => void changeIssueMode(item, m)}
+                              className={`rounded border px-1 py-1 text-[10.5px] transition-colors disabled:opacity-50 ${active ? 'border-primary bg-primary/10 text-primary font-medium' : 'border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground'}`}
+                            >
+                              {replyModeLabel(m)}
+                            </button>
+                          )
+                        })}
+                      </div>
+                      <p className="text-[10.5px] text-muted-foreground">{replyModeDescription(mode)}</p>
+                    </div>
+
+                    <div className="space-y-1">
+                      <p className="text-[11px] font-medium text-foreground">Wake filters (checked before waking agent)</p>
+                      <div className="flex flex-wrap gap-1">
+                        <button
+                          type="button"
+                          data-testid="github-issue-filter-mentions"
+                          disabled={busy}
+                          onClick={() => void toggleIssueFilter(item, 'mentions_only')}
+                          className={`rounded-full border px-2 py-0.5 text-[10.5px] transition-colors disabled:opacity-50 ${rw.mentions_only ? 'border-primary/50 bg-primary/10 text-primary font-medium' : 'border-border bg-card text-muted-foreground hover:bg-muted'}`}
+                        >
+                          {rw.mentions_only ? '✓ ' : ''}Only @mentions
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="github-issue-filter-skip-bots"
+                          disabled={busy}
+                          onClick={() => void toggleIssueFilter(item, 'skip_bots_self')}
+                          className={`rounded-full border px-2 py-0.5 text-[10.5px] transition-colors disabled:opacity-50 ${skipBotsSelf ? 'border-primary/50 bg-primary/10 text-primary font-medium' : 'border-border bg-card text-muted-foreground hover:bg-muted'}`}
+                        >
+                          {skipBotsSelf ? '✓ ' : ''}Skip bots &amp; my posts
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <p className="text-[11px] font-medium text-foreground">Custom rule (optional)</p>
+                      <input
+                        type="text"
+                        data-testid="github-issue-custom-rule"
+                        value={ruleValue}
+                        disabled={busy}
+                        maxLength={400}
+                        placeholder="e.g. Triage repro details only; never promise fixes"
+                        onChange={e => setRuleDrafts(prev => ({ ...prev, [issueKey]: e.target.value }))}
+                        onBlur={() => void saveIssueCustomRule(item, ruleValue)}
+                        onKeyDown={e => { if (e.key === 'Enter') { e.currentTarget.blur() } }}
+                        className="w-full rounded-md border border-border bg-card px-2 py-1 text-[11px] text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      />
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1 pt-0.5" role="group" aria-label="Watch duration">
+                      {SLACK_WATCH_DURATIONS.map(preset => {
+                        const active = preset.ongoing ? isOngoing : false
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void changeIssueDuration(item, preset.id)}
+                            className={`rounded border px-1.5 py-0.5 text-[10.5px] transition-colors disabled:opacity-50 ${active ? 'border-primary bg-primary/10 text-primary font-medium' : 'border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground'}`}
+                          >
+                            {preset.label}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )
+          })}
         </div>
       )}
 
-      {onAskWatchSlack && (
+      {addHandler && (
         <button
           type="button"
           data-testid="active-slack-watch-add"
-          onClick={() => { onClose?.(); onAskWatchSlack() }}
+          onClick={() => { onClose?.(); addHandler() }}
           className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-xs font-medium text-primary hover:bg-primary/10"
         >
           <Plus aria-hidden="true" className="h-3.5 w-3.5" />
-          Watch more Slack channels, DMs, or group DMs
+          {hasGitHub || (!hasSlack && onAskWatchUpdates)
+            ? 'Watch more updates (Slack, GitHub, email…)'
+            : 'Watch more Slack channels, DMs, or group DMs'}
         </button>
       )}
 
@@ -609,6 +1019,9 @@ export function ActiveSlackWatchList({
     </div>
   )
 }
+
+/** Alias reflecting unified Slack + GitHub watch management (#7035). */
+export const ActiveSessionWatchList = ActiveSlackWatchList
 
 /**
  * Smart 1-click strip shown above the composer when the person pastes a Slack archive URL (#5963, #5985).

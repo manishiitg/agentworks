@@ -4,13 +4,14 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { ConditionTrigger } from '../../api/conditionTriggers'
 import type { PollingEvent } from '../../services/api-types'
-import { extractFirstSlackArchiveUrl, isManageableSlackWait, parseSlackArchiveUrl, slackReadTargetsByReply } from '../../utils/slackWaits'
+import { extractFirstSlackArchiveUrl, isManageableSessionWatch, isManageableSlackWait, parseSlackArchiveUrl, sessionWatchShortLabel, slackReadTargetsByReply } from '../../utils/slackWaits'
 import { ReplySlackReadOffers } from './ReplySlackWaits'
 import { ActiveSlackWatchList, SlackWatchComposerChip } from './SlackWatchPicker'
 
 const api = vi.hoisted(() => ({
   list: vi.fn().mockResolvedValue({ triggers: [] }),
   watchSlack: vi.fn().mockResolvedValue({ id: 'cond-new' }),
+  watchPR: vi.fn().mockResolvedValue({ id: 'cond-pr-new' }),
   manage: vi.fn().mockResolvedValue({}),
   waitReplies: vi.fn().mockResolvedValue({}),
 }))
@@ -319,4 +320,88 @@ it('ReplySlackReadOffers starts a 1-click watch for a Slack thread read during t
     target: { channel_id: 'C0CHAN0001', thread_ts: '1796284443.679519' },
   }))
   expect(onStarted).toHaveBeenCalledTimes(1)
+})
+
+it('ActiveSlackWatchList unifies Slack, GitHub PR, and GitHub issue watches with Pause/Resume/Remove and mode/rules (#7035)', async () => {
+  const onChanged = vi.fn()
+  const nowSec = Math.floor(Date.now() / 1000)
+  const watches: ConditionTrigger[] = [
+    {
+      id: 'cond-slack', name: 'Watch Slack: #dev', enabled: true, cron_expression: '* * * * *', timezone: '', script: '', sha256: '', revision: 'rev-s',
+      target: { kind: 'agent', chat_id: 'abc' },
+      reply_wait: { source: 'slack', session_id: 'chat-1', target_id: 'C0DEV001', label: '#dev', ongoing: true },
+    },
+    {
+      id: 'cond-pr', name: 'Watch & fix until ready PR #42', enabled: true, cron_expression: '* * * * *', timezone: '', script: '', sha256: '', revision: 'rev-pr',
+      target: { kind: 'agent', chat_id: 'abc' },
+      github_pr: { repository: 'acme/app', number: 42, mode: 'ready', session_id: 'chat-1', worktree: 'wt-42' },
+    },
+    {
+      id: 'cond-issue', name: 'GitHub issue: acme/app #17', enabled: false, cron_expression: '* * * * *', timezone: '', script: '', sha256: '', revision: 'rev-iss',
+      target: { kind: 'agent', chat_id: 'abc' },
+      reply_wait: { source: 'github_issue', session_id: 'chat-1', target_id: 'acme/app#17', label: 'acme/app #17', link: 'https://github.com/acme/app/issues/17', expires_at: nowSec + 3600 },
+    },
+  ]
+
+  expect(isManageableSessionWatch(watches[1], nowSec * 1000)).toBe(true)
+  expect(isManageableSessionWatch(watches[2], nowSec * 1000)).toBe(true)
+  expect(sessionWatchShortLabel(watches[1])).toBe('PR #42')
+  expect(sessionWatchShortLabel(watches[2])).toBe('Issue #17')
+
+  host = document.createElement('div')
+  document.body.appendChild(host)
+  const root = createRoot(host)
+  await act(async () => {
+    root.render(<ActiveSlackWatchList projectId="project-1" sessionId="chat-1" activeWaits={watches} onChanged={onChanged} />)
+  })
+
+  expect(host.querySelectorAll('[data-testid="slack-active-watch-card"]')).toHaveLength(1)
+  expect(host.querySelectorAll('[data-testid="github-pr-watch-card"]')).toHaveLength(1)
+  expect(host.querySelectorAll('[data-testid="github-issue-watch-card"]')).toHaveLength(1)
+  expect(host.textContent).toContain('2 active · 1 paused')
+  expect(host.textContent).toContain('acme/app #42')
+  expect(host.textContent).toContain('acme/app #17')
+
+  // Switch GitHub PR mode from ready -> checks (creates new PR watch and deletes old)
+  const prModeToggle = host.querySelector('[data-testid="github-pr-mode-toggle"]') as HTMLButtonElement
+  await act(async () => prModeToggle.click())
+  const checksBtn = host.querySelector('[data-testid="github-pr-mode-checks"]') as HTMLButtonElement
+  await act(async () => checksBtn.click())
+  expect(api.watchPR).toHaveBeenCalledWith('project-1', 'chat-1', { repository: 'acme/app', number: 42, worktree: 'wt-42' }, 'checks')
+  expect(api.manage).toHaveBeenCalledWith('project-1', 'delete', 'cond-pr', undefined, 'rev-pr', 'work')
+
+  // Pause GitHub PR watch
+  api.manage.mockClear()
+  const prPauseBtn = host.querySelector('[data-testid="github-pr-pause"]') as HTMLButtonElement
+  await act(async () => prPauseBtn.click())
+  expect(api.manage).toHaveBeenCalledWith('project-1', 'update', 'cond-pr', { enabled: false }, 'rev-pr', 'work')
+
+  // Resume paused GitHub issue watch and update its reply mode
+  api.manage.mockClear()
+  const issueResumeBtn = host.querySelector('[data-testid="github-issue-resume"]') as HTMLButtonElement
+  await act(async () => issueResumeBtn.click())
+  expect(api.manage).toHaveBeenCalledWith('project-1', 'update', 'cond-issue', { enabled: true }, 'rev-iss', 'work')
+
+  api.manage.mockClear()
+  const issueRulesToggle = host.querySelector('[data-testid="github-issue-rules-toggle"]') as HTMLButtonElement
+  await act(async () => issueRulesToggle.click())
+  const issueSafeBtn = host.querySelector('[data-testid="github-issue-mode-safe"]') as HTMLButtonElement
+  await act(async () => issueSafeBtn.click())
+  expect(api.manage).toHaveBeenCalledWith('project-1', 'update', 'cond-issue', { reply_wait: expect.objectContaining({ reply_mode: 'safe', auto_reply: true }) }, 'rev-iss', 'work')
+
+  // Unified Pause all pauses only enabled watches across Slack + GitHub
+  api.manage.mockClear()
+  const pauseAllBtn = host.querySelector('[data-testid="slack-watch-pause-all"]') as HTMLButtonElement
+  await act(async () => pauseAllBtn.click())
+  expect(api.manage).toHaveBeenCalledWith('project-1', 'update', 'cond-slack', { enabled: false }, 'rev-s', 'work')
+  expect(api.manage).toHaveBeenCalledWith('project-1', 'update', 'cond-pr', { enabled: false }, 'rev-pr', 'work')
+  expect(api.manage).not.toHaveBeenCalledWith('project-1', 'update', 'cond-issue', expect.anything(), expect.anything(), expect.anything())
+
+  // Unified Remove all deletes all 3 watches
+  api.manage.mockClear()
+  const removeAllBtn = host.querySelector('[data-testid="slack-watch-stop-all"]') as HTMLButtonElement
+  await act(async () => removeAllBtn.click())
+  expect(api.manage).toHaveBeenCalledWith('project-1', 'delete', 'cond-slack', undefined, 'rev-s', 'work')
+  expect(api.manage).toHaveBeenCalledWith('project-1', 'delete', 'cond-pr', undefined, 'rev-pr', 'work')
+  expect(api.manage).toHaveBeenCalledWith('project-1', 'delete', 'cond-issue', undefined, 'rev-iss', 'work')
 })

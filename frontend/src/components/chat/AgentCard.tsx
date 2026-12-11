@@ -3,7 +3,7 @@ import { TID } from '../../testids'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import * as Menu from '@radix-ui/react-dropdown-menu'
-import { Archive, ArchiveRestore, ArrowDown, ArrowUp, ChevronDown, Clock, Cloud, Cog, Eye, FolderInput, GitFork, Loader2, MailOpen, MessageSquare, Pencil, SquareTerminal, Trash2, Webhook, Workflow, X } from 'lucide-react'
+import { Archive, ArchiveRestore, ArrowDown, ArrowUp, ChevronDown, Clock, Cloud, Cog, Eye, FolderInput, GitFork, GitPullRequest, Loader2, MailOpen, MessageSquare, Pencil, SquareTerminal, Trash2, Webhook, Workflow, X } from 'lucide-react'
 import { create } from 'zustand'
 import { useChatStore } from '../../stores/useChatStore'
 import { AGENT_KEY, AgentPlaceMark, enabledAgentAutomations } from './AgentIcon'
@@ -20,7 +20,7 @@ import type { ActiveSessionInfo } from '../../services/api-types'
 import { useMobileViewport } from '../../hooks/useMobileViewport'
 import { useSessionSlackWaits } from './ReplySlackWaits'
 import { ActiveSlackWatchList, groupSlackWatches } from './SlackWatchPicker'
-import { isManageableSlackWait, slackWaitShortLabel } from '../../utils/slackWaits'
+import { isManageableSessionWatch, sessionWatchShortLabel, slackWaitShortLabel } from '../../utils/slackWaits'
 
 // A Crew agent's details (owner, 4 Nov, tab option B): the tab strip shows names only; hovering a name deliberately (1 second, or a
 // long press on touch) opens one card, and the open tab's purpose sits in one line at the top of its chat.
@@ -133,8 +133,8 @@ export const openSlackWatchesEvent = 'agentworks:open-slack-watches'
 export function PhoneAgentSlack({ tabId }: { tabId: string | null }) {
   const agent = useOpenAgentStore()
   const info = agent.tabId === tabId && !agent.info?.owner ? agent.info : null
-  const { waits } = useSessionSlackWaits(info?.slackWatchSession?.sessionId || '')
-  const watching = waits.some(wait => isManageableSlackWait(wait))
+  const { sessionWatches } = useSessionSlackWaits(info?.slackWatchSession?.sessionId || '')
+  const watching = sessionWatches.some(wait => isManageableSessionWatch(wait))
   return watching && info ? <AgentHoverCard info={info} clickToOpen phoneHeader /> : null
 }
 
@@ -151,12 +151,14 @@ export function AgentHoverCard({ info, children, side = 'below', clickToOpen = f
   const trigger = useRef<HTMLButtonElement | null>(null)
   const timer = useRef<number | undefined>(undefined)
   const activeTabId = useChatStore(state => state.activeTabId)
-  // Only poll Slack watches for the active clickable header card, never sidebar hover cards.
+  // Only poll session watches (Slack + GitHub) for the active clickable header card, never sidebar hover cards.
   const slackWatchSessionId = clickToOpen && info?.slackWatchSession && !info.owner ? (info.slackWatchSession.sessionId || '') : ''
-  const { waits: allSlackWaits, refresh: refreshSlackWaits } = useSessionSlackWaits(slackWatchSessionId)
-  const manageableSlackWaits = allSlackWaits.filter(w => isManageableSlackWait(w))
-  const activeSlackWaits = manageableSlackWaits.filter(w => w.enabled)
-  const allSlackPaused = manageableSlackWaits.length > 0 && activeSlackWaits.length === 0
+  const { sessionWatches: allSessionWatches, refresh: refreshSlackWaits } = useSessionSlackWaits(slackWatchSessionId)
+  const manageableWatches = allSessionWatches.filter(w => isManageableSessionWatch(w))
+  const activeWatches = manageableWatches.filter(w => w.enabled)
+  const allWatchesPaused = manageableWatches.length > 0 && activeWatches.length === 0
+  const hasSlackWatch = manageableWatches.some(w => w.reply_wait?.source === 'slack')
+  const hasGitHubWatch = manageableWatches.some(w => Boolean(w.github_pr) || w.reply_wait?.source === 'github_issue')
   const dismiss = useCallback(() => {
     window.clearTimeout(timer.current)
     agentHoverCooldownUntil = Date.now() + 3000
@@ -258,33 +260,47 @@ export function AgentHoverCard({ info, children, side = 'below', clickToOpen = f
         }}>
         <AgentShareIcon info={shareInfo} className="h-3.5 w-3.5 shrink-0" />
       </button>}
-      {(automationShortcut || phoneHeader) && manageableSlackWaits.length > 0 && info.slackWatchSession && (() => {
-        const hasError = activeSlackWaits.some(w => w.last_status === 'error')
-        const hasOngoing = activeSlackWaits.some(w => w.reply_wait?.ongoing)
-        const groupedSlack = groupSlackWatches(manageableSlackWaits)
-        const groupedActive = groupSlackWatches(activeSlackWaits)
-        const pillLabel = allSlackPaused
-          ? (groupedSlack.length === 1 ? `Paused · ${slackWaitShortLabel(groupedSlack[0].primary)}` : `${groupedSlack.length} Slack · paused`)
+      {(automationShortcut || phoneHeader) && manageableWatches.length > 0 && info.slackWatchSession && (() => {
+        const hasError = activeWatches.some(w => w.last_status === 'error')
+        const hasOngoing = activeWatches.some(w => Boolean(w.github_pr) || w.reply_wait?.ongoing)
+        const slackOnly = hasSlackWatch && !hasGitHubWatch
+        const githubOnly = hasGitHubWatch && !hasSlackWatch
+        const groupedAllSlack = groupSlackWatches(manageableWatches.filter(w => w.reply_wait?.source === 'slack'))
+        const groupedActiveSlack = groupSlackWatches(activeWatches.filter(w => w.reply_wait?.source === 'slack'))
+        const ghAll = manageableWatches.filter(w => Boolean(w.github_pr) || w.reply_wait?.source === 'github_issue')
+        const ghActive = activeWatches.filter(w => Boolean(w.github_pr) || w.reply_wait?.source === 'github_issue')
+        const totalUnitsAll = groupedAllSlack.length + ghAll.length
+        const totalUnitsActive = groupedActiveSlack.length + ghActive.length
+        const pillLabel = allWatchesPaused
+          ? slackOnly
+            ? (groupedAllSlack.length === 1 ? `Paused · ${slackWaitShortLabel(groupedAllSlack[0].primary)}` : `${groupedAllSlack.length} Slack · paused`)
+            : githubOnly
+              ? (ghAll.length === 1 ? `Paused · ${sessionWatchShortLabel(ghAll[0])}` : `${ghAll.length} GitHub · paused`)
+              : `${totalUnitsAll} paused`
           : hasError
-            ? 'Slack error'
-            : groupedActive.length === 1
-              ? slackWaitShortLabel(groupedActive[0].primary)
-              : `${groupedActive.length} Slack`
-        const pillTone = allSlackPaused
+            ? (slackOnly ? 'Slack error' : githubOnly ? 'GitHub error' : 'Watch error')
+            : slackOnly
+              ? (groupedActiveSlack.length === 1 ? slackWaitShortLabel(groupedActiveSlack[0].primary) : `${groupedActiveSlack.length} Slack`)
+              : githubOnly
+                ? (ghActive.length === 1 ? sessionWatchShortLabel(ghActive[0]) : `${ghActive.length} GitHub`)
+                : `${totalUnitsActive} watching`
+        const pillTone = allWatchesPaused
           ? 'bg-muted text-muted-foreground hover:bg-muted/80 hover:text-foreground'
           : hasError
             ? 'bg-destructive/10 text-destructive hover:bg-destructive/15'
             : hasOngoing
               ? 'bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/15 dark:text-emerald-300'
               : 'bg-primary/10 text-primary hover:bg-primary/15'
-        return <button type="button" data-testid="agent-header-slack-pill" aria-label={allSlackPaused ? `Slack watches paused: ${pillLabel}` : `Watching Slack: ${pillLabel}`} aria-expanded={at?.view === 'slack'} aria-haspopup="dialog"
-          title={manageableSlackWaits.map(w => `${slackWaitShortLabel(w)}${!w.enabled ? ' · Paused' : w.reply_wait?.ongoing ? ' · Keep watching' : ''}`).join('\n')}
+        const PillIcon = slackOnly ? MessageSquare : githubOnly ? GitPullRequest : Eye
+        const ariaPrefix = allWatchesPaused ? 'Watches paused' : slackOnly ? 'Watching Slack' : githubOnly ? 'Watching GitHub' : 'Watching updates'
+        return <button type="button" data-testid="agent-header-slack-pill" aria-label={`${ariaPrefix}: ${pillLabel}`} aria-expanded={at?.view === 'slack'} aria-haspopup="dialog"
+          title={manageableWatches.map(w => `${sessionWatchShortLabel(w)}${!w.enabled ? ' · Paused' : w.github_pr ? ' · PR watch' : w.reply_wait?.ongoing ? ' · Keep watching' : ''}`).join('\n')}
           className={`inline-flex shrink-0 items-center gap-1 rounded-md text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${phoneHeader ? 'h-9 w-9 justify-center' : 'h-7 max-w-44 px-1.5 max-md:h-10 max-md:px-2'} ${pillTone}`}
           onClick={event => {
             event.stopPropagation()
             trigger.current = event.currentTarget
             if (at?.view === 'slack') dismiss(); else open('slack')
-          }}><MessageSquare aria-hidden="true" className={phoneHeader ? 'h-4 w-4 shrink-0' : 'h-3.5 w-3.5 shrink-0'} />{!phoneHeader && <span className="truncate">{pillLabel}</span>}</button>
+          }}><PillIcon aria-hidden="true" className={phoneHeader ? 'h-4 w-4 shrink-0' : 'h-3.5 w-3.5 shrink-0'} />{!phoneHeader && <span className="truncate">{pillLabel}</span>}</button>
       })()}
       {automationShortcut && enabled.length > 0 && <button type="button" aria-label={`${enabled.length} enabled automation${enabled.length === 1 ? '' : 's'}`} aria-expanded={at?.view === 'automations'} aria-haspopup="dialog"
         title={enabled.map(item => `${item.kind}: ${item.name} · ${item.line}`).join('\n')}
@@ -311,15 +327,22 @@ export function AgentHoverCard({ info, children, side = 'below', clickToOpen = f
         : 'fixed z-[100] max-h-[80vh] w-[min(28rem,calc(100vw-16px))] overflow-y-auto rounded-2xl border border-border bg-popover p-3 text-xs shadow-lg'}>
       {at.view === 'slack' && info.slackWatchSession ? <>
         <div className="mb-2 flex items-center justify-between gap-2">
-          <p className="min-w-0 flex-1 truncate text-sm font-semibold">{allSlackPaused ? 'Slack watches (paused)' : 'Watching Slack'}</p>
-          {close('Close Watch Slack')}
+          <p className="min-w-0 flex-1 truncate text-sm font-semibold">
+            {hasSlackWatch && !hasGitHubWatch
+              ? (allWatchesPaused ? 'Slack watches (paused)' : 'Watching Slack')
+              : hasGitHubWatch && !hasSlackWatch
+                ? (allWatchesPaused ? 'GitHub watches (paused)' : 'Watching GitHub')
+                : (allWatchesPaused ? 'Watches (paused)' : 'Watching updates')}
+          </p>
+          {close('Close watches')}
         </div>
         <ActiveSlackWatchList
           projectId={info.slackWatchSession.projectId}
           sessionId={info.slackWatchSession.sessionId}
-          activeWaits={allSlackWaits}
+          activeWaits={allSessionWatches}
           onChanged={refreshSlackWaits}
           onAskWatchSlack={info.onWatchSlack}
+          onAskWatchUpdates={info.onWatchUpdates}
           onClose={dismiss}
         />
       </> : at.view === 'automations' ? <>

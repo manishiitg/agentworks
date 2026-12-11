@@ -2,7 +2,7 @@ import { Eye, Gauge, Laptop, MessageSquare, SlidersHorizontal } from 'lucide-rea
 import { useChatContextView } from '../../products/work/useChatContextView'
 import { useChatMachinePlace } from '../../products/work/chatMachinePlace'
 import { useChatStore } from '../../stores/useChatStore'
-import { isManageableSlackWait, slackWaitShortLabel } from '../../utils/slackWaits'
+import { isManageableSessionWatch, sessionWatchShortLabel } from '../../utils/slackWaits'
 import { openChatContextPanelEvent } from '../workspace/ChatContextSection'
 import { openSlackWatchesEvent, useOpenAgentStore } from './AgentCard'
 import { chatModeLabel, openChatModeMenuEvent } from './ChatModeMenu'
@@ -24,9 +24,10 @@ export function PhoneComposerOptions({ tabId, sessionId, mode, hasModes, rowClas
   const { sshMachineName } = useChatMachinePlace(meta)
   const agent = useOpenAgentStore()
   const info = agent.tabId === tabId ? agent.info : null
-  const { waits } = useSessionSlackWaits(info?.slackWatchSession?.sessionId || '')
-  const slackWatches = waits.filter(wait => isManageableSlackWait(wait))
-  const activeSlack = slackWatches.filter(wait => wait.enabled)
+  const { sessionWatches } = useSessionSlackWaits(info?.slackWatchSession?.sessionId || '')
+  const watches = sessionWatches.filter(wait => isManageableSessionWatch(wait))
+  const activeWatches = watches.filter(wait => wait.enabled)
+  const hasGitHub = watches.some(wait => Boolean(wait.github_pr) || wait.reply_wait?.source === 'github_issue')
   const watchAction = info?.onWatchUpdates ?? info?.onWatchSlack
   const onMac = meta?.agentProfileChatLocation === 'mac'
   const runsOn = sshMachineName || (meta?.agentProfileOnlineProject ? 'Online' : onMac ? 'Your Mac' : '')
@@ -41,13 +42,13 @@ export function PhoneComposerOptions({ tabId, sessionId, mode, hasModes, rowClas
       <SlidersHorizontal className={icon} aria-hidden="true" /><span className="flex-1">Mode</span>
       <span className={value}>{chatModeLabel(mode ?? view?.access?.mode)}</span>
     </button>}
-    {info?.slackWatchSession && (slackWatches.length > 0 || watchAction) && <button type="button" data-testid="phone-composer-slack" className={rowClass}
-      onClick={() => run(slackWatches.length > 0 ? () => window.dispatchEvent(new Event(openSlackWatchesEvent)) : watchAction!)}>
-      {slackWatches.length > 0
+    {info?.slackWatchSession && (watches.length > 0 || watchAction) && <button type="button" data-testid="phone-composer-slack" className={rowClass}
+      onClick={() => run(watches.length > 0 ? () => window.dispatchEvent(new Event(openSlackWatchesEvent)) : watchAction!)}>
+      {watches.length > 0 && !hasGitHub
         ? <MessageSquare className={icon} aria-hidden="true" />
         : <Eye className={icon} aria-hidden="true" />}
-      <span className="flex-1">{slackWatches.length > 0 ? (activeSlack.length > 0 ? 'Watching Slack' : 'Slack watches') : 'Watch updates…'}</span>
-      {slackWatches.length > 0 && <span className={value}>{activeSlack.length === 0 ? 'Paused' : activeSlack.length === 1 ? slackWaitShortLabel(activeSlack[0]) : `${activeSlack.length} conversations`}</span>}
+      <span className="flex-1">{watches.length > 0 ? (activeWatches.length > 0 ? (hasGitHub ? 'Watching updates' : 'Watching Slack') : 'Watches') : 'Watch updates…'}</span>
+      {watches.length > 0 && <span className={value}>{activeWatches.length === 0 ? 'Paused' : activeWatches.length === 1 ? sessionWatchShortLabel(activeWatches[0]) : `${activeWatches.length} active`}</span>}
     </button>}
     {percent > 0 && (onMac
       ? <div className={rowClass}><Gauge className={icon} aria-hidden="true" /><span className="flex-1">Usage</span><span className={value}>{percent}% full</span></div>
