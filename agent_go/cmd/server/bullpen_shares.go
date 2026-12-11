@@ -411,8 +411,8 @@ func resolveSharedMessageAgent(ctx context.Context, subjectID, senderAgentID, re
 		if a.UserID != owner.ID || a.Name != name {
 			continue
 		}
-		if row, _, teamErr := crewTeamAdmitAddress(ctx, crewTeamViewer(ctx, subjectID), "agent:"+ownerName+"/"+a.Name); teamErr == nil {
-			return triggerTarget{TeamAgentID: row.ID, NamedAgentID: a.ID, Kind: triggerCallerUser, Label: a.Name, ShareOwnerUserID: owner.ID}, nil
+		if row, team, teamErr := crewTeamAdmitAddress(ctx, crewTeamViewer(ctx, subjectID), "agent:"+ownerName+"/"+a.Name); teamErr == nil {
+			return triggerTarget{TeamAgentID: row.ID, TeamProjectID: team.ProjectID, NamedAgentID: a.ID, Kind: triggerCallerUser, Label: a.Name, ShareOwnerUserID: owner.ID}, nil
 		} else if crewTeamReachReason(teamErr) == "binding_changed" {
 			log.Printf("[TEAM_AGENT_REACH] caller=%s agent=%s event=send outcome=refused reason=binding_changed", subjectID, a.ID)
 			return triggerTarget{}, teamErr

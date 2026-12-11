@@ -80,6 +80,7 @@ func (api *StreamingAPI) agentTeamOfCaller(ctx context.Context, userID string, c
 	// In-team identity for sending, so it is set only when In team.
 	if row.InTeam || e.External {
 		e.TeamAgentID = row.ID
+		e.TeamProjectID = t.ProjectID
 	}
 	return t, row, api.agentMessageCallerRole(e), nil
 }

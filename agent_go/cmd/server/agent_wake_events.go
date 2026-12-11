@@ -437,12 +437,16 @@ func (api *StreamingAPI) handleAgentWakeEvents(w http.ResponseWriter, r *http.Re
 				log.Printf("[AGENTBRIDGE] event=presence_ended agent=%s reason=not_wakeable", id)
 			}
 		}
+		scanCtx, scanScope := withTerminalCrewScanScope(r.Context())
 		receivers := map[string]*UserClaims{}
+		peerChecked := map[string]error{}
+		candidateConvs := map[string]struct{}{}
 		latest := map[string]int{}
 		for _, cand := range candidates {
 			a := cand.agent
 			message := cand.message
 			conversation := cand.conversation
+			candidateConvs[conversation.ID] = struct{}{}
 			receiver, checked := receivers[a.ID]
 			if !checked {
 				receiver = agentWakeReceiverIn(r.Context(), live, a, lookups)
@@ -451,10 +455,31 @@ func (api *StreamingAPI) handleAgentWakeEvents(w http.ResponseWriter, r *http.Re
 			if receiver == nil {
 				continue
 			}
-			if !serverAuthoredKind(message.Kind) && (!store.shareSenderAllowed(conversation, message.From, a.UserID, now) || api.recheckAgentMessageAdmission(r.Context(), conversation, message) != nil || api.externalAuthorizeMessagePeer(r.Context(), receivers[a.ID], conversation.Endpoints[message.From], false) != nil) {
-				continue
+			if !serverAuthoredKind(message.Kind) {
+				if !store.shareSenderAllowed(conversation, message.From, a.UserID, now) {
+					continue
+				}
+				if api.recheckAgentMessageAdmission(scanCtx, conversation, message) != nil {
+					continue
+				}
+				peerKey := fmt.Sprintf("%s|%s|%d", a.ID, conversation.ID, message.From)
+				peerErr, seenPeer := peerChecked[peerKey]
+				if !seenPeer {
+					peerErr = api.externalAuthorizeMessagePeer(scanCtx, receiver, conversation.Endpoints[message.From], false)
+					peerChecked[peerKey] = peerErr
+				}
+				if peerErr != nil {
+					continue
+				}
 			}
 			latest[a.ID] = max(latest[a.ID], message.AgentSequence)
+		}
+		if admissions, scans, hintHits, hintMisses, hintStale, contactDeduped := scanScope.stats(); admissions > 0 || scans > 0 {
+			logOnChange(
+				"agent_wake_admit|"+live.UserID,
+				"[AGENT_WAKE] event=admission_scans user=%s messages=%d conversations=%d admissions=%d scans=%d hint_hits=%d hint_misses=%d hint_stale=%d contact_deduped=%d",
+				logUsernameForUserID(live.UserID), len(candidates), len(candidateConvs), admissions, scans, hintHits, hintMisses, hintStale, contactDeduped,
+			)
 		}
 		for id, sequence := range latest {
 			a := agents[id]

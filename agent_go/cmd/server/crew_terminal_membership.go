@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
@@ -16,9 +17,58 @@ import (
 // private native context to different Crews. The existing registry is the store.
 var crewTerminalJoinMu sync.Mutex
 
+// terminalCrewFullScans counts full team-folders directory scans performed by
+// terminalCrewMemberships (used for observability and tests, #7140).
+var terminalCrewFullScans atomic.Int64
+
+// terminalCrewScanScope is strictly scoped to a single wake scan or mailbox
+// query (never persisted or shared across scans/requests). It avoids repeating
+// the same full 97-Team directory scan or identical conversation contact check
+// for every pending message in one pass (#7140).
+type terminalCrewScanScope struct {
+	mu             sync.Mutex
+	joinedLoaded   bool
+	joined         map[string]string
+	joinedErr      error
+	contactChecked map[string]error
+	scans          int
+	hintHits       int
+	hintMisses     int
+	hintStale      int
+	admissions     int
+	contactDeduped int
+}
+
+type terminalCrewScanScopeKey struct{}
+
+func withTerminalCrewScanScope(ctx context.Context) (context.Context, *terminalCrewScanScope) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	scope := &terminalCrewScanScope{
+		contactChecked: map[string]error{},
+	}
+	return context.WithValue(ctx, terminalCrewScanScopeKey{}, scope), scope
+}
+
+func terminalCrewScanScopeFrom(ctx context.Context) *terminalCrewScanScope {
+	if ctx == nil {
+		return nil
+	}
+	scope, _ := ctx.Value(terminalCrewScanScopeKey{}).(*terminalCrewScanScope)
+	return scope
+}
+
+func (s *terminalCrewScanScope) stats() (admissions, scans, hintHits, hintMisses, hintStale, contactDeduped int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.admissions, s.scans, s.hintHits, s.hintMisses, s.hintStale, s.contactDeduped
+}
+
 // A request-local index, not a persisted grant or cross-request cache. One
 // filesystem scan is shared by all shares/participants in that operation.
 func terminalCrewMemberships() (map[string]string, error) {
+	terminalCrewFullScans.Add(1)
 	root, err := crewroot.StateRoot()
 	if err != nil {
 		return nil, err
@@ -75,28 +125,90 @@ func terminalCrewMemberships() (map[string]string, error) {
 	return joined, nil
 }
 
-func terminalCrewForNamed(named string) (crewTeam, crewTeamRegisteredAgent, bool, error) {
+func terminalCrewMembershipsCtxWithCount(ctx context.Context) (map[string]string, int, error) {
+	scope := terminalCrewScanScopeFrom(ctx)
+	if scope == nil {
+		joined, err := terminalCrewMemberships()
+		return joined, 1, err
+	}
+	scope.mu.Lock()
+	defer scope.mu.Unlock()
+	if scope.joinedLoaded {
+		return scope.joined, 0, scope.joinedErr
+	}
 	joined, err := terminalCrewMemberships()
+	scope.joined = joined
+	scope.joinedErr = err
+	scope.joinedLoaded = true
+	scope.scans++
+	return joined, 1, err
+}
+
+func terminalCrewForNamed(named string) (crewTeam, crewTeamRegisteredAgent, bool, error) {
+	t, row, found, _, _, err := terminalCrewForNamedWithHint(nil, named, "")
+	return t, row, found, err
+}
+
+// terminalCrewForNamedWithHint locates named's Team record. hintProject is
+// strictly a locator hint, never authority: we always re-read that Team's
+// team.json live from disk and verify a matching terminal row (Kind ==
+// "terminal" && Terminal != nil && Terminal.NamedAgentID == named). On empty,
+// missing, or mismatched hint it falls back to the full scan with reason
+// "hint_miss" or "hint_stale". A corrupt team.json at hintProject fails closed
+// immediately (#7140).
+func terminalCrewForNamedWithHint(ctx context.Context, named, hintProject string) (crewTeam, crewTeamRegisteredAgent, bool, string, int, error) {
+	scope := terminalCrewScanScopeFrom(ctx)
+	fallbackReason := "hint_miss"
+	if hintProject != "" {
+		fallbackReason = "hint_stale"
+		if _, dirErr := crewTeamDir(hintProject); dirErr == nil {
+			t, err := readCrewTeamCtx(ctx, hintProject)
+			if err == nil {
+				for _, row := range t.Agents {
+					if row.Kind == "terminal" && row.Terminal != nil && row.Terminal.NamedAgentID == named {
+						if scope != nil {
+							scope.mu.Lock()
+							scope.hintHits++
+							scope.mu.Unlock()
+						}
+						return t, row, true, "hint_hit", 0, nil
+					}
+				}
+			} else if !os.IsNotExist(err) {
+				return crewTeam{}, crewTeamRegisteredAgent{}, false, "hint_error", 0, err
+			}
+		}
+	}
+	if scope != nil {
+		scope.mu.Lock()
+		if fallbackReason == "hint_stale" {
+			scope.hintStale++
+		} else {
+			scope.hintMisses++
+		}
+		scope.mu.Unlock()
+	}
+	joined, scans, err := terminalCrewMembershipsCtxWithCount(ctx)
 	if err != nil {
-		return crewTeam{}, crewTeamRegisteredAgent{}, false, err
+		return crewTeam{}, crewTeamRegisteredAgent{}, false, fallbackReason, scans, err
 	}
 	project, found := joined[named]
 	if !found {
-		return crewTeam{}, crewTeamRegisteredAgent{}, false, nil
+		return crewTeam{}, crewTeamRegisteredAgent{}, false, fallbackReason, scans, nil
 	}
 	if project == "" {
-		return crewTeam{}, crewTeamRegisteredAgent{}, false, fmt.Errorf("This native agent is listed in more than one project; leave the extra project first.")
+		return crewTeam{}, crewTeamRegisteredAgent{}, false, fallbackReason, scans, fmt.Errorf("This native agent is listed in more than one project; leave the extra project first.")
 	}
-	t, err := readCrewTeam(project)
+	t, err := readCrewTeamCtx(ctx, project)
 	if err != nil {
-		return crewTeam{}, crewTeamRegisteredAgent{}, false, err
+		return crewTeam{}, crewTeamRegisteredAgent{}, false, fallbackReason, scans, err
 	}
 	for _, row := range t.Agents {
 		if row.Kind == "terminal" && row.Terminal != nil && row.Terminal.NamedAgentID == named {
-			return t, row, true, nil
+			return t, row, true, fallbackReason, scans, nil
 		}
 	}
-	return crewTeam{}, crewTeamRegisteredAgent{}, false, nil
+	return crewTeam{}, crewTeamRegisteredAgent{}, false, fallbackReason, scans, nil
 }
 
 // A joined terminal's old public-share inbox cannot retain that audience.
@@ -129,7 +241,7 @@ func terminalCrewConversationFence(ctx context.Context, c agentConversation) err
 		}
 		if joined == nil {
 			var err error
-			joined, err = terminalCrewMemberships()
+			joined, _, err = terminalCrewMembershipsCtxWithCount(ctx)
 			if err != nil {
 				return admissionRefused("This agent's project membership is unavailable.")
 			}

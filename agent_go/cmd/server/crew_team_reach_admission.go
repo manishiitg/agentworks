@@ -306,10 +306,7 @@ func crewTeamAdmittedTeam(ctx context.Context, viewer string, e agentMessageEndp
 	// A stored native endpoint already pins its one Team and row. Admission
 	// needs no people's tab discovery, Mac RPCs, presence or copy preparation.
 	if e.NamedAgentID != "" && e.Hosted == nil {
-		if err := crewTeamAdmitTerminalEndpoint(ctx, viewer, e); err != nil {
-			return crewTeam{}, err
-		}
-		t, _, _, err := terminalCrewForNamed(e.NamedAgentID)
+		t, _, err := crewTeamAdmitTerminalEndpoint(ctx, viewer, e)
 		return t, err
 	}
 	address, err := crewTeamEndpointAddress(ctx, e)
@@ -348,11 +345,11 @@ func crewTeamAdmittedTeam(ctx context.Context, viewer string, e agentMessageEndp
 
 // The same source-row audience and terminal binding used by discovery, without
 // materializing unrelated app rows. No result survives this operation.
-func crewTeamAdmitTerminalEndpoint(ctx context.Context, viewer string, e agentMessageEndpoint) (retErr error) {
+func crewTeamAdmitTerminalEndpoint(ctx context.Context, viewer string, e agentMessageEndpoint) (retTeam crewTeam, retRow crewTeamRegisteredAgent, retErr error) {
 	start, reason := time.Now(), "allowed"
 	defer func() {
 		if ctx.Err() != nil {
-			retErr = ctx.Err()
+			retTeam, retRow, retErr = crewTeam{}, crewTeamRegisteredAgent{}, ctx.Err()
 			reason = "interrupted"
 		}
 		outcome := "allowed"
@@ -374,16 +371,26 @@ func crewTeamAdmitTerminalEndpoint(ctx context.Context, viewer string, e agentMe
 		}
 		log.Printf("[TEAM_AGENT_REACH] event=terminal_admit caller=%s agent=%s named_agent=%s outcome=%s reason=%s elapsed_ms=%d", viewer, e.TeamAgentID, e.NamedAgentID, outcome, reason, elapsedMs)
 	}()
-	refuse := func(why string) error {
+	refuse := func(why string) (crewTeam, crewTeamRegisteredAgent, error) {
 		reason = why
-		return agentAdmissionRefusal{err: crewTeamReachRefusal{reason: why}}
+		return crewTeam{}, crewTeamRegisteredAgent{}, agentAdmissionRefusal{err: crewTeamReachRefusal{reason: why}}
 	}
-	t, row, found, err := terminalCrewForNamed(e.NamedAgentID)
+	if scope := terminalCrewScanScopeFrom(ctx); scope != nil {
+		scope.mu.Lock()
+		scope.admissions++
+		scope.mu.Unlock()
+	}
+	t, row, found, lookupReason, lookupScans, err := terminalCrewForNamedWithHint(ctx, e.NamedAgentID, e.TeamProjectID)
+	logOnChange(
+		"team_reach|terminal_lookup|"+viewer+"|"+e.NamedAgentID,
+		"[TEAM_TERMINAL_ADMIT] event=lookup named=%s team=%s scans=%d reason=%s",
+		e.NamedAgentID, t.ProjectID, lookupScans, lookupReason,
+	)
 	if err != nil {
 		reason = "terminal_registry"
-		return err
+		return crewTeam{}, crewTeamRegisteredAgent{}, err
 	}
-	if !found || row.ID != e.TeamAgentID || row.OwnerID != e.UserID || row.Terminal == nil || row.Terminal.NamedAgentID != e.NamedAgentID {
+	if !found || row.Kind != "terminal" || row.ID != e.TeamAgentID || row.OwnerID != e.UserID || row.Terminal == nil || row.Terminal.NamedAgentID != e.NamedAgentID {
 		return refuse("binding_changed")
 	}
 	if !crewTeamAskerActive(viewer) || !crewTeamSourceRowAdmits(t, viewer, row) {
@@ -392,12 +399,12 @@ func crewTeamAdmitTerminalEndpoint(ctx context.Context, viewer string, e agentMe
 	named, err := currentCrewTeamTerminal(ctx, t, row)
 	if err != nil {
 		reason = "terminal_binding"
-		return err
+		return crewTeam{}, crewTeamRegisteredAgent{}, err
 	}
 	if named.ID != e.NamedAgentID || named.UserID != e.UserID {
 		return refuse("binding_changed")
 	}
-	return nil
+	return t, row, nil
 }
 
 func crewTeamConversationAdmission(ctx context.Context, c agentConversation) (bool, error) {
@@ -447,11 +454,8 @@ func crewTeamMessageInstructions(ctx context.Context, c agentConversation, m age
 		return ""
 	}
 	if dest.NamedAgentID != "" && dest.Hosted == nil {
-		if err := crewTeamAdmitTerminalEndpoint(ctx, asker, dest); err != nil {
-			return ""
-		}
-		_, row, found, err := terminalCrewForNamed(dest.NamedAgentID)
-		if err != nil || !found || row.ID != dest.TeamAgentID || row.OwnerID != dest.UserID {
+		_, row, err := crewTeamAdmitTerminalEndpoint(ctx, asker, dest)
+		if err != nil {
 			return ""
 		}
 		return whenOthersAskNote(crewTeamAskerShortName(asker), crewPersonShortName(dest.UserID), row.Rule.WhenOthersAsk)
@@ -486,7 +490,7 @@ func crewTeamBridgeTarget(ctx context.Context, viewer, address string) (triggerT
 		if err != nil {
 			return triggerTarget{}, err
 		}
-		return triggerTarget{TeamAgentID: a.ID, NamedAgentID: named.ID, ShareOwnerUserID: a.OwnerID, Kind: triggerCallerUser, Label: a.Name}, nil
+		return triggerTarget{TeamAgentID: a.ID, TeamProjectID: t.ProjectID, NamedAgentID: named.ID, ShareOwnerUserID: a.OwnerID, Kind: triggerCallerUser, Label: a.Name}, nil
 	}
 	// An online project's agent runs in that project, as its main owner (#3664); a person's in the Team's own project.
 	project, runsAs := crewTeamRowProject(t, a.OwnerID), crewTeamRowRunsAs(a.OwnerID)
