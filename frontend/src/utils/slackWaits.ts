@@ -137,6 +137,22 @@ export function sessionWatchShortLabel(wait: ConditionTrigger): string {
   return (wait.name || '').trim() || appWatchBadge(wait).label
 }
 
+/** Build an agentic repair prompt so the LLM can inspect, fix, and resume a failing Watcher (#7061). */
+export function buildFixWatcherPrompt(watch: ConditionTrigger): string {
+  const parts = [
+    `Fix the failing Watcher "${watch.name || watch.id}" (id: ${watch.id}${watch.revision ? `, expected_revision: ${watch.revision}` : ''}${watch.script ? `, script: ${watch.script}` : ''}).`,
+    watch.last_error ? `Last error: ${watch.last_error}` : '',
+    'Inspect its saved config, script (read_script), and recent history using the automations tool (scope=watcher).',
+    'Fix the root cause (for example: cap emitted events to at most 20 per check with cursor pagination, use connected-app MCP/integration reads instead of missing secrets, or update broken filters), run action=check to confirm it succeeds, make sure it is enabled, and tell me in one short line what you fixed.',
+  ].filter(Boolean)
+  return parts.join('\n')
+}
+
+/** Build a prompt to edit/tune a Watcher with the chat agent (#7061). */
+export function buildEditWatcherPrompt(watch: ConditionTrigger): string {
+  return `Edit Watcher "${watch.name || watch.id}" (id: ${watch.id}${watch.revision ? `, expected_revision: ${watch.revision}` : ''}). Inspect its saved config and script (read_script) with the automations tool (scope=watcher), briefly summarize what it watches right now, and ask me what I want to improve or change.`
+}
+
 export function replyWaitSessionId(wait: ConditionTrigger): string {
   return wait.reply_wait?.session_id || wait.github_pr?.session_id || ''
 }

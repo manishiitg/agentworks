@@ -6,7 +6,7 @@ import { Zap } from 'lucide-react'
 import { AutomationIntro, AutomationListBox, AutomationRow, EmptyAutomations, MadeBy, PageRow, relativeTime } from './AutomationKit'
 import { Switch } from '../ui/Switch'
 import { conditionTriggersApi, type ConditionTrigger, type ConditionHistory, type WatcherCaller } from '../../api/conditionTriggers'
-import { activeWatchSourceLabel, activeWatchSourceOf, replyWaitWhere } from '../../utils/slackWaits'
+import { activeWatchSourceLabel, activeWatchSourceOf, buildFixWatcherPrompt, replyWaitWhere } from '../../utils/slackWaits'
 import type { ProductTriggerScope } from '../../api/productWebhooks'
 import { sendWorkspacePaneMessageToChat } from '../../utils/workspacePaneChat'
 import { useChatStore } from '../../stores/useChatStore'
@@ -124,6 +124,7 @@ export default function ConditionTriggersView({ scope, refreshToken = 0, onAsk, 
       {t.last_error && <p className="text-xs text-destructive">{t.last_error}</p>}
       <div className="flex flex-wrap gap-2">
         {canManage && <>
+          {(attention || Boolean(t.last_error)) && <button type="button" data-testid="watcher-fix-with-agent" className="rounded-md bg-primary/10 px-2 py-1 text-xs font-medium text-primary hover:bg-primary/15 disabled:opacity-50" disabled={busy} onClick={() => void ask(buildFixWatcherPrompt(t))}>Fix with agent</button>}
           <button className={buttonClass} disabled={busy || !t.enabled} onClick={() => void manage('check', t.id)}>Check now</button>
           {!t.completed_at && <button className={buttonClass} disabled={busy} onClick={() => void manage('update', t.id, { enabled: !t.enabled })}>{t.enabled ? 'Pause' : 'Enable'}</button>}
           {!nativeWait && <button className={buttonClass} disabled={busy || t.check_mode === 'inbox'} onClick={() => void ask(`Configure event wakeups for watcher ${t.id}. Read its current definition with manage_condition_triggers. Check whether my source can send authenticated webhooks; use check_mode event or both with a backup schedule. Select an existing granted secret by name for event_secret_name and include it in secrets. Do not show secret values. Explain how to connect the returned event_path to the source. Preserve the detector, target and one-time choice unless I ask to change them.`)}>{t.event_path ? 'Edit event connection' : 'Connect events in chat'}</button>}
