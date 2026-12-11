@@ -186,11 +186,13 @@ var crewTeamAskPrompts = map[string]string{
 }
 
 func (api *StreamingAPI) handleCrewTeamTab(w http.ResponseWriter, r *http.Request) {
+	started := time.Now()
+	decodesBefore := crewTeamRecordFullDecodes.Load()
+	writesBefore := crewTeamAgentRegistryWrites.Load()
 	t, claims, ok := crewTeamForTab(w, r, false)
 	if !ok {
 		return
 	}
-	started := time.Now()
 	t.People = slices.DeleteFunc(t.People, func(p crewTeamPerson) bool { return !crewTeamAccountActive(p.UserID) })
 	w.Header().Set("Cache-Control", "no-store")
 	reply := crewTeamTabFor(r.Context(), t, claims.UserID)
@@ -213,8 +215,10 @@ func (api *StreamingAPI) handleCrewTeamTab(w http.ResponseWriter, r *http.Reques
 		}
 	}
 	logTeamAgentsRead("tab", t.ProjectID, claims.UserID, own, member, offline, people)
+	elapsed := time.Since(started)
+	logAtMostEvery("crew_team_tab_reads|"+t.ProjectID, logOnChangeSteady, "[CREW_TEAM_TAB] project=%s event=reads team_decodes=%d registry_writes=%d ms=%d", t.ProjectID, crewTeamRecordFullDecodes.Load()-decodesBefore, crewTeamAgentRegistryWrites.Load()-writesBefore, elapsed.Milliseconds())
 	// Keep routine fast replies quiet; rollout timing proof is recorded in PLAT-746-901.
-	if elapsed := time.Since(started); elapsed >= 200*time.Millisecond {
+	if elapsed >= 200*time.Millisecond {
 		log.Printf("[CREW_TEAM_TAB] project=%s viewer=%s team_on=%v agents=%d elapsed_ms=%d", t.ProjectID, claims.UserID, t.On, len(reply.Agents), elapsed.Milliseconds())
 	}
 	externalJSON(w, reply)
@@ -287,7 +291,8 @@ func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabR
 		reachRows = []crewTeamReachableAgent{}
 	}
 	lap("reach_rows")
-	out.Live = crewTeamLiveFrom(ctx, t, byPerson, viewer, reachRows)
+	var liveDetail crewTeamLiveDetail
+	out.Live, liveDetail = crewTeamLiveDetailedFrom(ctx, t, byPerson, viewer, reachRows)
 	lap("live")
 	out.Reachable = crewTeamPanelReachFrom(ctx, t, viewer, byPerson, reachRows)
 	lap("reach")
@@ -436,11 +441,17 @@ func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabR
 	out.CanAddFolder = view.CanManage
 	out.CanRemoveFolder = view.CanManage && viewer == t.OwnerID && len(t.Folder.Folders) > 1
 
-	// Reuse the Monitor's current-rule projection; own rows are not in its
-	// teammate list, so resolve those once here without exposing any native chat.
+	// Reuse the Monitor's current-rule projection already built by crewTeamLiveDetailedFrom
+	// instead of recomputing activity posts, message previews, work contexts, and runtime labels (#7004).
 	lap("rows")
-	ownPreview := crewTeamAgentMessagePreviews(ctx, t, crewTeamActivityPostsFor(t, viewer))
-	ownWorkContext := crewTeamAgentWorkContexts(ctx, t, viewer)
+	ownPreview := liveDetail.preview
+	if ownPreview == nil {
+		ownPreview = crewTeamAgentMessagePreviews(ctx, t, crewTeamActivityPostsFor(t, viewer))
+	}
+	ownWorkContext := liveDetail.workContext
+	if ownWorkContext == nil {
+		ownWorkContext = crewTeamAgentWorkContexts(ctx, t, viewer)
+	}
 	liveByID := map[string]crewTeamLiveAgent{}
 	for _, rows := range [][]crewTeamLiveAgent{out.Live.Agents, out.Live.Idle} {
 		for _, live := range rows {
@@ -472,7 +483,29 @@ func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabR
 			row.Overlaps = live.Overlaps
 		}
 	}
-	crewTeamPanelRuntimeFor(ctx, viewer, &out)
+	missingRuntime := liveDetail.labels == nil
+	if !missingRuntime {
+		for i := range out.Reachable {
+			if lbl, ok := liveDetail.labels[out.Reachable[i].ID]; ok {
+				out.Reachable[i].TeamPanelRuntime = lbl
+			} else {
+				missingRuntime = true
+			}
+		}
+		for i := range out.Agents {
+			if !out.Agents[i].Mine {
+				continue
+			}
+			if lbl, ok := liveDetail.labels[out.Agents[i].ID]; ok {
+				out.Agents[i].TeamPanelRuntime = lbl
+			} else {
+				missingRuntime = true
+			}
+		}
+	}
+	if missingRuntime {
+		crewTeamPanelRuntimeForTeam(ctx, t, viewer, &out)
+	}
 	lap("runtime")
 	logCrewTeamShownRows(t, viewer, out.Agents)
 	return out

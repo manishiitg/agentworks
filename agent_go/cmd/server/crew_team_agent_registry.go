@@ -1,15 +1,16 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/google/uuid"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentworksclient"
@@ -64,19 +65,104 @@ func assignCrewTeamAgentIDs(t crewTeam, people []crewTeamAgentsPerson) error {
 	return assignCrewTeamAgentIDsWithDefault(t, people, crewOwnerDefaultAgentKey(t.ProjectID))
 }
 
+var (
+	crewTeamAgentRegistryWrites    atomic.Int64
+	crewTeamAgentRegistryDiskReads atomic.Int64
+)
+
+func assignCrewTeamAgentIDsFastReadOnly(t crewTeam, filename string, people []crewTeamAgentsPerson, ownerDefaultKey string) bool {
+	if t.RegistryVersion != 1 || t.sourceMtime == 0 || crewTeamWriteGen.Load() != t.sourceGen {
+		return false
+	}
+	info, err := os.Stat(filename)
+	if err != nil || info.Size() != t.sourceSize || info.ModTime().UnixNano() != t.sourceMtime {
+		return false
+	}
+	bySource := make(map[string]string, len(t.Agents))
+	byChat := make(map[string]string, len(t.Agents))
+	for id, a := range t.Agents {
+		if _, isProject := crewTeamMemberProjectID(a.OwnerID); isProject && crewTeamProjectMaker(a.OwnerID) == "" {
+			return false // bare project identity needs pruning under lock
+		}
+		source := a.OwnerID + "/" + a.Tab
+		chat := a.OwnerID + "/" + a.ChatKey
+		if a.OwnerID == "" || a.Tab == "" || id != a.ID || bySource[source] != "" || a.ChatKey == "" || byChat[chat] != "" {
+			return false
+		}
+		if _, err := uuid.Parse(strings.TrimPrefix(id, crewTeamAgentIDPrefix)); err != nil || !strings.HasPrefix(id, crewTeamAgentIDPrefix) {
+			return false
+		}
+		bySource[source] = id
+		byChat[chat] = id
+	}
+	acceptedByPerson := make([][]crewTeamAgent, len(people))
+	for i := range people {
+		if !t.memberOrProject(people[i].UserID) && !crewServerProjectBuilder(t.ProjectID, people[i].UserID) {
+			continue
+		}
+		accepted := make([]crewTeamAgent, 0, len(people[i].Agents))
+		for _, discovered := range people[i].Agents {
+			if discovered.ChatKey == "" {
+				if _, seen := crewTeamNoChatLogged.LoadOrStore(t.ProjectID+"/"+people[i].UserID+"/"+discovered.Tab, true); !seen {
+					log.Printf("[CREW_TEAM] project=%s event=agent_registry_row_refused person=%s tab=%q reason=%q", t.ProjectID, people[i].UserID, discovered.Tab, "agent has no chat yet")
+				}
+				continue
+			}
+			tab := discovered.Tab
+			if crewTeamDefaultAgentWithKey(t, people[i].UserID, discovered.ChatKey, ownerDefaultKey) || tab == macDefaultTab {
+				tab = macDefaultTab
+			}
+			source := people[i].UserID + "/" + tab
+			chat := people[i].UserID + "/" + discovered.ChatKey
+			id := bySource[source]
+			if existing := byChat[chat]; existing != "" {
+				if id != "" && id != existing {
+					if people[i].UserID == t.OwnerID && tab == macDefaultTab && discovered.ChatKey == ownerDefaultKey {
+						return false // default agent moved onto an existing chat -> write path
+					}
+					log.Printf("[CREW_TEAM] project=%s event=agent_registry_row_refused person=%s tab=%q reason=%q", t.ProjectID, people[i].UserID, tab, "Team chat is already bound to another agent")
+					continue
+				}
+				id = existing
+			}
+			record, ok := t.Agents[id]
+			if !ok {
+				return false // newly discovered agent -> write path
+			}
+			if record.Tab != tab || record.ChatKey != discovered.ChatKey || record.Name != discovered.Name || record.Place != discovered.Place ||
+				(strings.TrimSpace(discovered.Purpose) != "" && record.Purpose != discovered.Purpose) ||
+				!slices.Equal(record.Examples, discovered.Examples) {
+				return false // persisted metadata changed -> write path
+			}
+			shown := t.withProjectRecord(record)
+			discovered.ID, discovered.InTeam, discovered.Purpose, discovered.Address = id, shown.InTeam, shown.Purpose, crewTeamAgentBridgeAddress(record.OwnerID, id)
+			accepted = append(accepted, discovered)
+		}
+		acceptedByPerson[i] = accepted
+	}
+	for i := range people {
+		people[i].Agents = acceptedByPerson[i]
+	}
+	return true
+}
+
 func assignCrewTeamAgentIDsWithDefault(t crewTeam, people []crewTeamAgentsPerson, ownerDefaultKey string) error {
 	dir, err := crewTeamDir(t.ProjectID)
 	if err != nil {
 		return err
 	}
+	filename := filepath.Join(dir, "team.json")
+	if assignCrewTeamAgentIDsFastReadOnly(t, filename, people, ownerDefaultKey) {
+		return nil
+	}
 	mu := crewTeamRecordMutex(dir)
 	mu.Lock()
 	defer mu.Unlock()
-	filename := filepath.Join(dir, "team.json")
 	current := t
 	current.RegistryVersion = 1
 	raw, err := os.ReadFile(filename)
 	if err == nil {
+		crewTeamAgentRegistryDiskReads.Add(1)
 		current = crewTeam{}
 		if err = json.Unmarshal(raw, &current); err != nil || current.RegistryVersion != 1 || current.ProjectID != t.ProjectID || current.OwnerID != t.OwnerID || t.On && !current.On {
 			return fmt.Errorf("Team registry is unavailable")
@@ -87,15 +173,13 @@ func assignCrewTeamAgentIDsWithDefault(t crewTeam, people []crewTeamAgentsPerson
 	if current.Agents == nil {
 		current.Agents = map[string]crewTeamRegisteredAgent{}
 	}
-	before, err := json.Marshal(current.Agents)
-	if err != nil {
-		return err
-	}
+	changed := false
 	// An online project's agents belong to their maker (project:<id>/<maker>, owner 26 Nov); rows saved under the bare
 	// project identity before that are dropped, so those agents start again as Only me.
 	for id, a := range current.Agents {
 		if _, isProject := crewTeamMemberProjectID(a.OwnerID); isProject && crewTeamProjectMaker(a.OwnerID) == "" {
 			delete(current.Agents, id)
+			changed = true
 		}
 	}
 	bySource := map[string]string{}
@@ -147,6 +231,7 @@ func assignCrewTeamAgentIDsWithDefault(t crewTeam, people []crewTeamAgentsPerson
 					if ok && physical != "" && physical != macDefaultTab && bySource[previous.OwnerID+"/"+physical] == "" {
 						previous.Tab = physical
 						current.Agents[id] = previous
+						changed = true
 						delete(bySource, source)
 						bySource[previous.OwnerID+"/"+physical] = id
 						log.Printf("[CREW_TEAM] project=%s event=agent_main_role_changed agent=%s main=false in_team=%v", t.ProjectID, id, previous.InTeam)
@@ -165,21 +250,32 @@ func assignCrewTeamAgentIDsWithDefault(t crewTeam, people []crewTeamAgentsPerson
 				inTeam := !crewMachineTab(tab) && crewTeamDefaultInTeam(a.initialInTeam) && crewTeamNewAgentDefault(current, people[i].UserID) != crewShareOnlyMe
 				record = crewTeamRegisteredAgent{ID: id, OwnerID: people[i].UserID, Tab: tab, InTeam: inTeam, Rule: crewTeamDefaultRule()}
 				created = append(created, record)
+				changed = true
 				bySource[source] = id
 			}
 			if record.Tab != tab && (record.Tab == macDefaultTab || tab == macDefaultTab) {
 				log.Printf("[CREW_TEAM] project=%s event=agent_default_role_changed agent=%s default=%v in_team=%v", t.ProjectID, id, tab == macDefaultTab, record.InTeam)
 			}
 			delete(bySource, record.OwnerID+"/"+record.Tab)
-			record.Tab = tab
+			if record.Tab != tab {
+				record.Tab = tab
+				changed = true
+			}
 			delete(byChat, record.OwnerID+"/"+record.ChatKey)
 			byChat[chat] = id
 			bySource[source] = id
-			record.ChatKey, record.Name, record.Place = a.ChatKey, a.Name, a.Place
-			if strings.TrimSpace(a.Purpose) != "" {
-				record.Purpose = a.Purpose // a purpose saved with a share stays until the agent reports its own (#4715)
+			if record.ChatKey != a.ChatKey || record.Name != a.Name || record.Place != a.Place {
+				record.ChatKey, record.Name, record.Place = a.ChatKey, a.Name, a.Place
+				changed = true
 			}
-			record.Examples = a.Examples
+			if strings.TrimSpace(a.Purpose) != "" && record.Purpose != a.Purpose {
+				record.Purpose = a.Purpose // a purpose saved with a share stays until the agent reports its own (#4715)
+				changed = true
+			}
+			if !slices.Equal(record.Examples, a.Examples) {
+				record.Examples = a.Examples
+				changed = true
+			}
 			current.Agents[id] = record
 			// The row shows the saved purpose: a teammate's Mac often reports none for an agent shared from the Team
 			// tab, and without it the share card asks for setup again however often it is done.
@@ -190,9 +286,8 @@ func assignCrewTeamAgentIDsWithDefault(t crewTeam, people []crewTeamAgentsPerson
 		}
 		people[i].Agents = accepted
 	}
-	after, err := json.Marshal(current.Agents)
-	if err != nil || bytes.Equal(before, after) {
-		return err
+	if !changed {
+		return nil
 	}
 	if err = agentworksclient.EnsurePrivateDirectory(dir); err != nil {
 		return err
@@ -200,6 +295,7 @@ func assignCrewTeamAgentIDsWithDefault(t crewTeam, people []crewTeamAgentsPerson
 	if err = writeCrewTeamFileAtomic(dir, current); err != nil {
 		return err
 	}
+	crewTeamAgentRegistryWrites.Add(1)
 	for _, a := range created {
 		reason := "new_agent_team_default"
 		if !a.InTeam {

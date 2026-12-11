@@ -174,6 +174,12 @@ type crewTeam struct {
 	// ChangeOnMac is the screen's line when the viewer is the owner of a Mac Crew reaching it through the server: all of
 	// Share is read only for them (crew_owner_on_mac.go; never saved).
 	ChangeOnMac string `json:"change_on_mac,omitempty"`
+	// Unexported live-read provenance stamped by readCrewTeamRecord so read-only
+	// callers within the same request (assignCrewTeamAgentIDsWithDefault) can
+	// verify team.json is unchanged on disk without a second decode (#7004).
+	sourceGen   uint64
+	sourceSize  int64
+	sourceMtime int64
 }
 
 func crewTeamDir(project string) (string, error) {
@@ -250,9 +256,14 @@ func decodeCrewTeamFull(project, path string, raw []byte) (crewTeam, error) {
 	return t, err
 }
 
+// crewTeamWriteGen increments on every atomic write, move, or delete of any
+// team.json so read-only fast paths detect same-tick in-process writes (#7004).
+var crewTeamWriteGen atomic.Uint64
+
 // evictCrewTeamParsed removes path from the stat-validated crewTeamParsed
 // table immediately on write so same-tick updates are never stale (#7004).
 func evictCrewTeamParsed(path string) {
+	crewTeamWriteGen.Add(1)
 	crewTeamParsed.Lock()
 	delete(crewTeamParsed.byPath, path)
 	crewTeamParsed.Unlock()
@@ -284,14 +295,26 @@ func readCrewTeamRecord(project string) (crewTeam, error) {
 		return crewTeam{}, err
 	}
 	path := filepath.Join(dir, "team.json")
-	b, err := os.ReadFile(path)
+	genBefore := crewTeamWriteGen.Load()
+	f, err := os.Open(path)
 	if err != nil {
 		return crewTeam{}, err
+	}
+	info, statErr := f.Stat()
+	b, readErr := io.ReadAll(f)
+	_ = f.Close()
+	if readErr != nil {
+		return crewTeam{}, readErr
 	}
 	crewTeamRecordFullDecodes.Add(1)
 	t, err := decodeCrewTeamRecord(path, b)
 	if err == nil && (t.RegistryVersion != 1 || t.ProjectID != project || t.OwnerID == "") {
 		err = fmt.Errorf("team record is unavailable")
+	}
+	if err == nil && statErr == nil && crewTeamWriteGen.Load() == genBefore {
+		t.sourceGen = genBefore
+		t.sourceSize = info.Size()
+		t.sourceMtime = info.ModTime().UnixNano()
 	}
 	return t, err
 }

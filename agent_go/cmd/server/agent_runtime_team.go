@@ -23,14 +23,22 @@ func (api *StreamingAPI) reachableAgentRuntimeInfo(ctx context.Context, viewer s
 // this request. In particular an empty answer must not discover other Teams.
 // It is not an admission entry point and must never receive request arguments.
 func (api *StreamingAPI) runtimeInfoForAdmittedReach(ctx context.Context, reaches []crewTeamReachableAgent) map[string]reachableAgentRuntime {
+	return api.runtimeInfoForAdmittedReachWithTeam(ctx, reaches, nil)
+}
+
+func (api *StreamingAPI) runtimeInfoForAdmittedReachWithTeam(ctx context.Context, reaches []crewTeamReachableAgent, knownTeam *crewTeam) map[string]reachableAgentRuntime {
 	out := map[string]reachableAgentRuntime{}
 	if len(reaches) == 0 {
 		return out
 	}
 	docs := map[string]productConversationRegistryDocument{}
 	teams := map[string]crewTeam{}
+	if knownTeam != nil && knownTeam.ProjectID != "" {
+		teams[knownTeam.ProjectID] = *knownTeam
+	}
 	missingTeams := map[string]bool{}
-	snapshot, _ := readAgentMessageSnapshot(ctx)
+	termLookup := &crewTeamTerminalLookup{}
+	var preloadTerminals []crewTeamRegisteredAgent
 	for _, reach := range reaches {
 		if missingTeams[reach.Team] {
 			continue
@@ -45,6 +53,20 @@ func (api *StreamingAPI) runtimeInfoForAdmittedReach(ctx context.Context, reache
 			}
 			teams[reach.Team] = team
 		}
+		if registered, ok := team.Agents[reach.ID]; ok && registered.Kind == "terminal" && registered.Terminal != nil {
+			preloadTerminals = append(preloadTerminals, registered)
+		}
+	}
+	termLookup.preloadForTerminals(ctx, preloadTerminals)
+	snapshot, _ := termLookup.ensureSnapshot(ctx)
+	for _, reach := range reaches {
+		if missingTeams[reach.Team] {
+			continue
+		}
+		team, loaded := teams[reach.Team]
+		if !loaded {
+			continue
+		}
 		registered, ok := team.Agents[reach.ID]
 		if !ok {
 			continue
@@ -52,7 +74,7 @@ func (api *StreamingAPI) runtimeInfoForAdmittedReach(ctx context.Context, reache
 		row := reachableAgentRuntime{Reach: reach, Info: &agentRuntimeInfo{CrewName: reach.TeamName}}
 		owner := registered.OwnerID
 		if registered.Kind == "terminal" && registered.Terminal != nil {
-			if named, err := currentCrewTeamTerminal(ctx, team, registered); err == nil && named.Attachment != nil {
+			if named, err := currentCrewTeamTerminalWithLookup(ctx, team, registered, func() (string, bool) { return crewMacPairForTeam(registered.OwnerID, team) }, termLookup); err == nil && named.Attachment != nil {
 				row.Helper = map[string]any{}
 				projectAgentHelper(row.Helper, named)
 				row.Info.CLI = providerAccountProductName(named.Attachment.Provider)

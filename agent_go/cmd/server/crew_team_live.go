@@ -95,13 +95,27 @@ func crewTeamLiveFor(ctx context.Context, t crewTeam, people []crewTeamAgentsPer
 	return crewTeamLiveFrom(ctx, t, people, viewer, nil)
 }
 
+// crewTeamLiveDetail carries per-request projections already built during
+// crewTeamLiveDetailedFrom so crewTeamTabFor reuses them without repeating
+// activity-post, message-preview, work-context, or runtime-label reads (#7004).
+type crewTeamLiveDetail struct {
+	preview     func(string, crewTeamAgent) crewTeamMessagePreview
+	workContext func(string, crewTeamAgent) *crewTeamWorkContext
+	labels      map[string]crewTeamPanelRuntime
+}
+
 // crewTeamLiveFrom takes reach rows already resolved for this viewer and request (the Team tab
 // resolves them once for the header and the panel, #2965 speed); nil resolves them here.
 func crewTeamLiveFrom(ctx context.Context, t crewTeam, people []crewTeamAgentsPerson, viewer string, reachRows []crewTeamReachableAgent) crewTeamLiveView {
+	live, _ := crewTeamLiveDetailedFrom(ctx, t, people, viewer, reachRows)
+	return live
+}
+
+func crewTeamLiveDetailedFrom(ctx context.Context, t crewTeam, people []crewTeamAgentsPerson, viewer string, reachRows []crewTeamReachableAgent) (crewTeamLiveView, crewTeamLiveDetail) {
 	project := t.ProjectID
 	out := crewTeamLiveView{ProjectID: t.ProjectID, Name: t.Name, Agents: []crewTeamLiveAgent{}, Idle: []crewTeamLiveAgent{}, People: []crewTeamLivePerson{}}
 	if !crewTeamReachOpen(t, viewer) {
-		return out
+		return out, crewTeamLiveDetail{}
 	}
 	activity := crewTeamActivityFor(ctx, t, viewer)
 	out.Recent = activity.CollapsedItem
@@ -140,7 +154,7 @@ func crewTeamLiveFrom(ctx context.Context, t crewTeam, people []crewTeamAgentsPe
 			}
 		}
 	}
-	crewTeamPanelRuntimeFor(ctx, viewer, &runtime)
+	crewTeamPanelRuntimeForTeam(ctx, t, viewer, &runtime)
 	labels := map[string]crewTeamPanelRuntime{}
 	for _, row := range runtime.Reachable {
 		labels[row.ID] = row.TeamPanelRuntime
@@ -251,7 +265,11 @@ func crewTeamLiveFrom(ctx context.Context, t crewTeam, people []crewTeamAgentsPe
 		out.Summary = fmt.Sprintf("%d working", len(out.Agents))
 	}
 	crewTeamLiveLog(project, viewer, out, reachable, terminals)
-	return out
+	return out, crewTeamLiveDetail{
+		preview:     preview,
+		workContext: workContext,
+		labels:      labels,
+	}
 }
 
 // Telemetry only, never reused as activity data: one count summary per minute
