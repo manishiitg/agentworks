@@ -158,7 +158,7 @@ func (api *StreamingAPI) callCrewMac(r *http.Request, project string, call crewC
 	if sock == nil {
 		return failure(503, crewMacOffMessage)
 	}
-	timeout := 55 * time.Second
+	timeout := crewMacCommandTimeout(call.Operation)
 	started := time.Now()
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
@@ -529,6 +529,22 @@ func (api *StreamingAPI) crewChatRelayMiddleware(next http.Handler) http.Handler
 		}
 		writeCrewChatResult(w, result)
 	})
+}
+
+// crewMacReadTimeout bounds read-only relay polls (events/queue) so a stalled
+// Mac socket does not hold HTTP/2 streams or singleflight waiters for 55 s (#7049).
+var (
+	crewMacWriteTimeout = 55 * time.Second
+	crewMacReadTimeout  = 15 * time.Second
+)
+
+func crewMacCommandTimeout(operation string) time.Duration {
+	switch operation {
+	case "events", "queue":
+		return crewMacReadTimeout
+	default:
+		return crewMacWriteTimeout
+	}
 }
 
 // crewLinkSlowEventsLimit is the page size for a Mac whose link is rated slow or dropping (#6567).
