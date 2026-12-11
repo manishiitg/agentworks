@@ -142,7 +142,8 @@ it('renders Connections, Automations, Remote Control, and Artifacts as a compact
   f.panelData = {
     sections: [
       { id: 'connections', rows: [{ id: 'm1', label: 'Linear', destination: 'mcp:connected', connected: true }] },
-      { id: 'schedules', rows: [{ id: 's1', label: 'Daily' }, { id: 's2', label: 'Weekly' }] },
+      { id: 'schedules', rows: [{ id: 's1', label: 'Daily', detail: 'Next · 12 Dec 09:00 UTC' }, { id: 's2', label: 'Weekly', detail: 'On' }, { id: 's3', label: 'Paused job', detail: 'Paused' }, { id: 's4', label: 'Workflow paused', detail: 'Paused · Demo' }] },
+      { id: 'watchers', rows: [{ id: 'w1', label: 'Watch #dev', detail: 'On' }, { id: 'w2', label: 'Old Slack', detail: 'Paused' }, { id: 'w3', label: 'Done PR', detail: 'Completed' }] },
       { id: 'access', rows: [], access: { place: 'mac', tree: [{ kind: 'dashboard', group: 'online', title: 'Artifacts', count: 7 }] } },
     ],
     details: {},
@@ -158,7 +159,9 @@ it('renders Connections, Automations, Remote Control, and Artifacts as a compact
     const rc = strip.querySelector<HTMLButtonElement>('[data-testid="context-remote"]')!
     const art = strip.querySelector<HTMLButtonElement>('[data-testid="context-artifacts"]')!
     expect(conn.textContent).toBe('1')
-    expect(auto.textContent).toBe('2')
+    // Only active schedules (2) + active watchers (1) are counted; paused & completed rows are excluded (#7017).
+    expect(auto.textContent).toBe('3')
+    expect(auto.getAttribute('aria-label')).toContain('2 active schedules · 1 active watcher')
     expect(art.textContent).toBe('7')
     expect(rc.dataset.status).toBe('on')
     expect(rc.getAttribute('aria-label')).toContain('Remote Control · On')

@@ -144,9 +144,10 @@ it('ActiveSlackWatchList pauses, resumes, deletes on Stop, and hands off adding 
   await act(async () => resumeBtn.click())
   expect(api.manage).toHaveBeenCalledWith('project-1', 'update', 'cond-1', { enabled: true }, 'rev-2', 'work')
 
-  // Stop deletes permanently
+  // Remove deletes permanently
   api.manage.mockClear()
   const stopBtn = host.querySelector('[data-testid="slack-watch-stop"]') as HTMLButtonElement
+  expect(stopBtn.textContent).toBe('Remove')
   await act(async () => stopBtn.click())
   expect(api.manage).toHaveBeenCalledWith('project-1', 'delete', 'cond-1', undefined, 'rev-2', 'work')
 
@@ -206,6 +207,7 @@ it('ActiveSlackWatchList supports Pause all, Resume all, Stop all, and skips exp
 
   api.manage.mockClear()
   const stopAllBtn = host.querySelector('[data-testid="slack-watch-stop-all"]') as HTMLButtonElement
+  expect(stopAllBtn.textContent).toBe('Remove all')
   await act(async () => stopAllBtn.click())
   expect(api.manage).toHaveBeenCalledWith('project-1', 'delete', 'cond-a', undefined, 'rev-a', 'work')
   expect(api.manage).toHaveBeenCalledWith('project-1', 'delete', 'cond-b', undefined, 'rev-b', 'work')
