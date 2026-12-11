@@ -1627,8 +1627,9 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   const [skillsLoading, setSkillsLoading] = useState(false)
 
   // Auto-resize textarea based on content
-  const adjustTextareaHeight = useCallback(() => {
-    if (textareaRef.current) resizeChatComposerTextarea(textareaRef.current, isProductSurface)
+  const lastResizedRef = useRef<{ text: string; product: boolean } | null>(null)
+  const adjustTextareaHeight = useCallback((options?: { allowShrink?: boolean }) => {
+    if (textareaRef.current) resizeChatComposerTextarea(textareaRef.current, isProductSurface, options)
   }, [isProductSurface])
 
   // Preset draft sync belongs only to interactive product composers.
@@ -1660,10 +1661,13 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     }
   }, [tabConfig?.autoRun, inputText, tabSessionId, isStreaming, activeTabId, setTabConfig, onSubmit])
 
-  // Set initial height and auto-resize textarea when inputText changes
-  useEffect(() => {
+  // Set initial height and auto-resize textarea before paint when inputText changes programmatically.
+  // Keystrokes already resize synchronously in handleTextChange; skipping duplicates avoids a
+  // second post-paint reflow on every character (#7023).
+  useLayoutEffect(() => {
+    if (lastResizedRef.current?.text === inputText && lastResizedRef.current.product === isProductSurface) return
+    lastResizedRef.current = { text: inputText, product: isProductSurface }
     if (textareaRef.current) {
-      // Set initial height to 2 lines (40px) if empty
       if (!inputText || inputText.trim() === '') {
         textareaRef.current.style.height = isProductSurface ? '32px' : '36px'
       } else {
@@ -1687,13 +1691,6 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     observer.observe(textarea)
     return () => observer.disconnect()
   }, [adjustTextareaHeight])
-
-  // Set initial height on mount
-  useEffect(() => {
-    if (textareaRef.current) {
-      textareaRef.current.style.height = isProductSurface ? '32px' : '36px'
-    }
-  }, [isProductSurface])
 
   // Fetch Chats/ on demand when @ dialog opens (these may not be in the
   // workspace tree when it's scoped to a workflow folder).
@@ -1998,11 +1995,12 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       if (activeTabId) setTabConfig(activeTabId, { inputText: newValue })
     }
 
-    // Auto-resize textarea
-    adjustTextareaHeight()
+    // Auto-resize textarea without forcing a shrink probe when typing forward
+    lastResizedRef.current = { text: newValue, product: isProductSurface }
+    adjustTextareaHeight({ allowShrink: newValue.length < previousValue.length })
 
     updateComposerPicker(e.target)
-  }, [chatFileContext, activeTabId, setTabConfig, adjustTextareaHeight, inputText, tabConfig, updateComposerPicker, writeComposerText])
+  }, [chatFileContext, activeTabId, setTabConfig, adjustTextareaHeight, inputText, isProductSurface, tabConfig, updateComposerPicker, writeComposerText])
 
   const getEffectiveWorkflowModes = useCallback(() => {
     const workflowState = useWorkflowStore.getState()

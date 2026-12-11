@@ -58,6 +58,7 @@ import { useModeStore } from '../stores/useModeStore'
 import { PreviousChatHistoryPanel } from './PreviousChatHistoryPanel'
 import { isHistoryPending, resolveChatSurface, resolveWorkflowChatSurface } from './resolveChatSurface'
 import type { ChatTab } from '../stores/useChatStore'
+import { sameTabOutsideDraft } from '../utils/chatTabDraftStability'
 
 import { appendTimelineAndApplyConfirmations, hydrateTabEvents, restoreSession } from '../utils/sessionRestore'
 import { hydrateExecutionConversation } from '../utils/executionConversationRestore'
@@ -639,9 +640,17 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
   const activeTabIdFromStore = useChatStore(state => state.activeTabId)
   // null = explicitly inactive (no tab); undefined = use store's active tab
   const targetTabId = isInactive ? null : (tabId || activeTabIdFromStore)
-  const activeTab = useChatStore(state =>
-    targetTabId ? state.chatTabs[targetTabId] : undefined
-  )
+  // Ignore composer draft-only updates (inputText / composerRevision) so typing
+  // in ChatInput never re-renders ChatArea or its virtualized transcript (#7023).
+  const activeTabSnapshotRef = useRef<ChatTab | undefined>(undefined)
+  const activeTab = useChatStore(state => {
+    const next = targetTabId ? state.chatTabs[targetTabId] : undefined
+    if (sameTabOutsideDraft(activeTabSnapshotRef.current, next)) {
+      return activeTabSnapshotRef.current
+    }
+    activeTabSnapshotRef.current = next
+    return next
+  })
   const activeWorkflowPreset = useGlobalPresetStore(state => tabId
     ? state.workflowPresets.find(preset => preset.id === activeTab?.metadata?.presetQueryId) ?? null
     : state.getActivePreset('workflow'))
@@ -3155,6 +3164,11 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
     return liveInputSubmissionCoordinator(`${identity}:${laneKey}`, query, submit).finally(() => builder?.release())
   }, [activeTab, selectedModeCategory, submitQueryImmediately])
 
+  // Keep a ref to submitQueryWithQuery so memo(TerminalEventTranscript) callbacks
+  // stay referentially stable across non-transcript tab updates (#7023).
+  const submitQueryWithQueryRef = useRef(submitQueryWithQuery)
+  submitQueryWithQueryRef.current = submitQueryWithQuery
+
   const visualRepairIdentity = captureChatIdentity()
   const canFixVisual = !hideInput && !observingOwnerTab && !isReadOnlyRunView &&
     !activeTab?.metadata?.isViewOnly && !activeTab?.metadata?.externalTransport &&
@@ -3171,13 +3185,13 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
       JSON.stringify({ visual: source }),
       '```',
     ].join('\n')
-    return (await submitQueryWithQuery(message, undefined, {
+    return (await submitQueryWithQueryRef.current(message, undefined, {
       sourceTabId: current.tabId,
       sourceSessionId: current.sessionId,
       identity: visualRepairIdentity,
       fileContext: [],
     })) === true
-  }, [activeTab?.tabId, activeTab?.sessionId, canFixVisual, submitQueryWithQuery, visualRepairIdentity])
+  }, [activeTab?.tabId, activeTab?.sessionId, canFixVisual, visualRepairIdentity])
 
   const retryLastProductMessage = useCallback(async () => {
     const lastUserMessage = [...displayEvents]
@@ -3187,14 +3201,14 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
       ? getDisplaySafeUserMessageContent(getUserMessageContent(lastUserMessage))
       : ''
     if (!content) return
-    await submitQueryWithQuery(content, undefined, { sourceTabId: activeTab?.tabId })
-  }, [activeTab?.tabId, displayEvents, submitQueryWithQuery])
+    await submitQueryWithQueryRef.current(content, undefined, { sourceTabId: activeTab?.tabId })
+  }, [activeTab?.tabId, displayEvents])
 
   // "Not delivered · Resend" on a user message whose live input failed.
   const resendProductMessage = useCallback((content: string) => {
     if (!content.trim()) return
-    void submitQueryWithQuery(content, undefined, { sourceTabId: activeTab?.tabId })
-  }, [activeTab?.tabId, submitQueryWithQuery])
+    void submitQueryWithQueryRef.current(content, undefined, { sourceTabId: activeTab?.tabId })
+  }, [activeTab?.tabId])
 
   // Edit and resend (#3134): only the person's own writable chat. Reverting
   // later file changes reuses each reply's undo, newest first, before the
@@ -3252,7 +3266,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
       resend: async ({ eventId, sequence, text, revertFiles }) => {
         const stillCurrent = await rewindBeforeEvent({ eventId, sequence, revertFiles })
         if (!stillCurrent) return
-        await submitQueryWithQuery(text, undefined, { sourceTabId: tabId })
+        await submitQueryWithQueryRef.current(text, undefined, { sourceTabId: tabId })
       },
       rewind: async ({ eventId, sequence, revertFiles }) => {
         await rewindBeforeEvent({ eventId, sequence, revertFiles })
@@ -3261,7 +3275,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
         if (tabId) window.dispatchEvent(new CustomEvent<InsertQuoteDetail>(CHAT_INSERT_QUOTE_EVENT, { detail: { tabId, text, plain: true } }))
       },
     }
-  }, [canEditMessages, editConversationKey, editSessionId, editWorkspace, activeTab?.tabId, transcriptEvents, activeTabBusy, submitQueryWithQuery])
+  }, [canEditMessages, editConversationKey, editSessionId, editWorkspace, activeTab?.tabId, transcriptEvents, activeTabBusy])
 
   // Early-cancel take-back (#5145): after Esc / Stop restores a just-sent prompt
   // into the composer before any reply or tool call, rewind that cancelled turn
@@ -3342,9 +3356,6 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
   ])
 
   // Auto-send queued messages when agent is idle (not streaming)
-  const submitQueryWithQueryRef = useRef(submitQueryWithQuery)
-  useEffect(() => { submitQueryWithQueryRef.current = submitQueryWithQuery }, [submitQueryWithQuery])
-
   useEffect(() => {
     if (isInactive) return
     configureChatQueueController(

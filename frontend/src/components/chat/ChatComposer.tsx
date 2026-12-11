@@ -76,14 +76,50 @@ export function ChatComposerControls({ className, ...props }: HTMLAttributes<HTM
   return <div data-theme-composer-controls="" className={cn('flex min-w-0 max-md:flex-nowrap md:flex-wrap justify-between items-center gap-x-1 gap-y-1 [&_button]:min-h-7 [&_button]:min-w-7 [&_button>svg]:!h-3 [&_button>svg]:!w-3', className)} {...props} />
 }
 
-/** Keep the default 36px floor and avoid a layout write on single-line typing. */
-export function resizeChatComposerTextarea(textarea: HTMLTextAreaElement, product = false): void {
+/** Auto-size the composer textarea between its 1-line floor and 100px cap without
+ * triggering a per-keystroke height='auto' flex reflow on the transcript above (#7023). */
+export function resizeChatComposerTextarea(
+  textarea: HTMLTextAreaElement,
+  product = false,
+  options?: { allowShrink?: boolean },
+): void {
   // One line of text plus the textarea's own padding: no spare blank line under an empty box.
   const floor = product ? 32 : 36
-  if (textarea.style.height === `${floor}px` && textarea.scrollHeight <= textarea.clientHeight) return
+  const max = 100
+  const currentPx = Number.parseFloat(textarea.style.height) || 0
+  const overflows = textarea.scrollHeight > textarea.clientHeight
+  // 1. Single-line floor and fits: nothing to do.
+  if (currentPx === floor && !overflows) return
+  // 2. Already capped at max height and still overflowing (e.g. 5+ lines): height cannot change.
+  if (currentPx >= max && overflows) return
+  // 3. Content grew past current height below cap: expand directly without collapsing to 'auto'.
+  if (overflows && currentPx > 0 && currentPx < max) {
+    const next = `${Math.min(Math.max(textarea.scrollHeight, floor), max)}px`
+    if (textarea.style.height !== next) textarea.style.height = next
+    return
+  }
+  // 4. Typing forward on lines 2–4 without wrapping: height cannot shrink, skip re-measure.
+  if (options?.allowShrink === false && currentPx >= floor && !overflows) return
+
+  // Shrink or initial re-measure: lock the immediate wrapper's outer height during the
+  // synchronous 'auto' probe so the flex column above (ChatArea / Virtuoso) never jumps.
+  const parent = textarea.parentElement
+  const lockHeight = parent && currentPx > 0 ? parent.getBoundingClientRect().height : 0
+  const prevParentHeight = parent?.style.height ?? ''
+  const prevParentOverflow = parent?.style.overflow ?? ''
+  const savedScrollTop = textarea.scrollTop
+  if (parent && lockHeight > 0) {
+    parent.style.height = `${lockHeight}px`
+    parent.style.overflow = 'hidden'
+  }
   textarea.style.height = 'auto'
-  const next = `${Math.min(Math.max(textarea.scrollHeight, floor), 100)}px`
-  if (textarea.style.height !== next) textarea.style.height = next
+  const next = `${Math.min(Math.max(textarea.scrollHeight, floor), max)}px`
+  textarea.style.height = next
+  textarea.scrollTop = savedScrollTop
+  if (parent && lockHeight > 0) {
+    parent.style.height = prevParentHeight
+    parent.style.overflow = prevParentOverflow
+  }
 }
 
 /** One form/card/textarea layout shared by the full ChatInput and API adapters. */
