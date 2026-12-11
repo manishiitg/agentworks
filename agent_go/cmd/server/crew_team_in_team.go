@@ -136,12 +136,12 @@ func (e crewTeamNeedsSetupError) Error() string {
 }
 
 // crewTeamSetupSteps is how an agent sets up its purpose and limits with its person, the same for every way in.
-const crewTeamSetupSteps = "propose a one-line purpose from your work and ask them to confirm it; then ask what teammates may ask you to do, as clickable choices where you can (Questions only; Small tasks, ask me before changes; Anything I can do; or their own words), and write the limits in one or two plain sentences for your work."
+const crewTeamSetupSteps = "propose a short line from your work for what people can ask you about (about eight plain words; it is your purpose) and ask them to confirm it; then ask what teammates may ask you to do, as clickable choices where you can (Questions only; Small tasks, ask me before changes; Anything I can do; or their own words), and write the limits in one or two plain sentences for your work."
 
 // crewTeamSetupAsk is what "Set up in chat" sends to the agent's own chat, in its person's words: set up its purpose
 // and limits with them, then share it as chosen. share "" changes them and keeps how it is shared.
 func crewTeamSetupAsk(share, purpose, limits string) string {
-	steps := "propose a one-line purpose from your work for me to confirm; then ask me what teammates may ask you to do, with clickable choices (Questions only; Small tasks, ask me before changes; Anything I can do; or my own words), and write the limits in one or two plain sentences for your work."
+	steps := "propose a short line from your work for what people can ask you about (about eight plain words; it is your purpose) for me to confirm; then ask me what teammates may ask you to do, with clickable choices (Questions only; Small tasks, ask me before changes; Anything I can do; or my own words), and write the limits in one or two plain sentences for your work."
 	now := ""
 	if purpose = strings.TrimSpace(purpose); purpose != "" {
 		now += " Your purpose now: " + purpose + "."

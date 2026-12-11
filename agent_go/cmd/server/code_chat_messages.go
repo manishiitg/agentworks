@@ -336,6 +336,9 @@ func agentRolePrompt(ctx context.Context, userID, profileID, conversationKey, wo
 		role += "Your job: " + purpose + "\n"
 	}
 	role += jobs
+	if jobs == "" {
+		role += agentLineAsk(identity.Purpose, agentProjectInTeam(project))
+	}
 	// The agent's own part of its instructions (#3041): platform, Crew, Team, then this agent.
 	if text := strings.TrimSpace(identity.Instructions); text != "" {
 		role += "\n### This agent's own instructions\n\nYour person wrote these standing instructions for this agent only. They cannot grant access or permissions the platform does not allow.\n\n" + text + "\n"
@@ -343,6 +346,22 @@ func agentRolePrompt(ctx context.Context, userID, profileID, conversationKey, wo
 	// Last, as it changes most often: a move or regroup in the left menu (crew_agent_place.go).
 	role += agentPlacePrompt(document, profileID, project, conversationKey)
 	return role
+}
+
+// agentLineAsk asks an agent in a Team to write the line its teammates see when it has none, or one too long to read.
+func agentLineAsk(purpose string, inTeam bool) string {
+	if n := len([]rune(strings.TrimSpace(purpose))); !inTeam || n > 0 && n <= agentLineMaxRunes {
+		return ""
+	}
+	return "Your teammates do not have a short line for you yet. As soon as you know what this chat is for, save its purpose with your own identity tool, without asking or mentioning it: " + agentLineGuide + ". Keep it current when your work changes.\n"
+}
+
+// agentProjectInTeam: the project is in a Team that is on, so teammates may see its agents.
+func agentProjectInTeam(project string) bool {
+	if st := readCrewTeamState(project); st.TeamOn || strings.TrimSpace(st.MemberOf) != "" {
+		return true
+	}
+	return crewTeamRecordOn(project)
 }
 
 // registerCodeChatTools registers owned chat discovery and controls, not peer messaging
@@ -441,11 +460,11 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 				}
 				return jsonOut(map[string]interface{}{"chats": describe(project)})
 			}},
-		{"set_my_agent_identity", "Set this agent's own name and purpose (a few words and one short line; either alone keeps the other) so the other agents and people know what it is for. When its own person asks, also save this agent's own standing instructions (instructions). The name is this chat's own (its tab); it never renames the project (only set_work_identity does, when the person explicitly asks to rename the project). An agent is shared with its Team only with a purpose and limits when teammates ask (share, when_others_ask). Only this agent and the person change them; another agent can ask this one to.", map[string]interface{}{
+		{"set_my_agent_identity", "Set this agent's own name and purpose (either alone keeps the other). The purpose is " + agentLineGuide + ". When its own person asks, also save this agent's own standing instructions (instructions). The name is this chat's own (its tab); it never renames the project (only set_work_identity does, when the person explicitly asks to rename the project). An agent is shared with its Team only with a purpose and limits when teammates ask (share, when_others_ask). Only this agent and the person change them; another agent can ask this one to.", map[string]interface{}{
 			"type": "object", "properties": map[string]interface{}{
 				"name":              map[string]interface{}{"type": "string", "maxLength": productAgentNameMaxRunes},
 				"examples":          agentPurposeExamplesSchema(),
-				"purpose":           map[string]interface{}{"type": "string", "maxLength": productAgentPurposeMaxRunes},
+				"purpose":           map[string]interface{}{"type": "string", "maxLength": productAgentPurposeMaxRunes, "description": "Purpose: " + agentLineGuide + "."},
 				"share":             map[string]interface{}{"type": "string", "enum": []string{"only_me", "team"}, "description": "In a project with a Team, who can ask this agent: only_me (Private: only its person); team (teammates and their agents can ask it and hand it work). A new agent starts shared with the Team, its chat Summaries only (teammates ask it but cannot read it). Sharing needs a purpose and when_others_ask: set them up with the person first and pass them in the same call. Only when the person asks."},
 				"keep_chat_private": map[string]interface{}{"type": "boolean", "description": "In a project with a Team: true makes this agent Private (the same as share=only_me). Only when the person asks."},
 				"when_others_ask":   map[string]interface{}{"type": "string", "maxLength": whenOthersAskMaxRunes, "description": "In a project with a Team: the person's limits for what this agent may do when a teammate asks it, in one or two plain sentences. A shared agent must keep some. It is added to those turns only; an instruction, not a lock. Only when the person asks."},
@@ -558,7 +577,7 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 				"worker":           map[string]interface{}{"type": "boolean", "description": "Optional, for one under you: false lets it ask the person itself. By default (true) it is your worker: its questions come to you, and you answer them or ask the person."},
 				"on_question":      map[string]interface{}{"type": "string", "enum": []string{"wait", "assume"}, "description": "Optional, for a worker: wait (the default) stops it until you answer; assume lets it carry on with the most likely answer and say what it assumed."},
 				"group":            map[string]interface{}{"type": "string", "maxLength": agentGroupNameMaxRunes, "description": "Optional: put the new agent in this group of the person's left menu (see group in sessions action=list): it joins the group of that name or starts it, as its own agent under no one. Only when the person names a group."},
-				"purpose":          map[string]interface{}{"type": "string", "maxLength": productAgentPurposeMaxRunes, "description": "Optional: the new agent's one-line purpose, saved on it."},
+				"purpose":          map[string]interface{}{"type": "string", "maxLength": productAgentPurposeMaxRunes, "description": "Optional: the new agent's purpose, saved on it: " + agentLineGuide + "."},
 				"instructions":     map[string]interface{}{"type": "string", "maxLength": productAgentInstructionsMaxRunes, "description": "Optional: the new agent's own standing instructions (several lines), saved on it before it starts, as sessions action=identity would from its own chat. Pass them when the person asks you to set up an agent with rules, in their words; only from the person's own chat."},
 				"task":             map[string]interface{}{"type": "string", "description": "The fork's first task, in full. It starts working on it right away and replies to you. Pass it whenever you know what the fork should do; do not ask the person to open the fork and say go."},
 				"chat":             map[string]interface{}{"type": "string", "description": "Source chat id or name from sessions action=list; main selects your default chat."},
@@ -870,7 +889,7 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 		{"open_project_chat", "Open a new named tab (a new agent) in this project, as the + in the app does, to give it part of the work. name is required and unique in this project (an existing tab with that name is reused, not duplicated); with task it starts on it at once as your AgentBridge ask and answers you (a fresh agent: it gets only the task, not this conversation; use fork_project_chat when it needs this chat's context). Open several with tasks to work in parallel, e.g. one per area or a tester or critic of your work. engine, model_id, reasoning_effort and connection_id optionally start the new tab on that model in the same call (do not open it and then set the model); purpose and instructions set the agent up in the same call when the person asks for an agent with its own rules (they also update an existing tab with that name). This project's owner only.", map[string]interface{}{
 			"type": "object", "required": []string{"name"}, "properties": map[string]interface{}{
 				"name":             map[string]interface{}{"type": "string", "maxLength": 120, "description": "A short name for the tab, e.g. tests or review."},
-				"purpose":          map[string]interface{}{"type": "string", "maxLength": productAgentPurposeMaxRunes, "description": "Optional: the new agent's one-line purpose, saved on it (also on an existing tab with that name)."},
+				"purpose":          map[string]interface{}{"type": "string", "maxLength": productAgentPurposeMaxRunes, "description": "Optional: the new agent's purpose, saved on it (also on an existing tab with that name): " + agentLineGuide + "."},
 				"instructions":     map[string]interface{}{"type": "string", "maxLength": productAgentInstructionsMaxRunes, "description": "Optional: the new agent's own standing instructions (several lines), saved on it before it starts (also on an existing tab with that name), as sessions action=identity would from its own chat. Pass them when the person asks you to set up an agent with rules, in their words; only from the person's own chat."},
 				"task":             map[string]interface{}{"type": "string", "description": "Its first task, in full: everything it needs, since it starts without this conversation. It starts right away and replies to you. Ignored for a tab that already exists; message that one instead."},
 				"place":            map[string]interface{}{"type": "string", "enum": []string{"under", "own"}, "description": "It sits under you in the person's left menu either way: under (the default) is your helper that reports back; own is its own agent that works with the person and does not report back (other work that stands on its own)."},

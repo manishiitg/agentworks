@@ -87,27 +87,30 @@ export function TeamPanel({scope,connection,target,agents,onAsk,people=[],select
   </span>
  </button>
  const personRow='flex w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left hover:bg-background/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
- const compactAgent=(row:TeamPanelAgent,actions=true)=>{
+ const compactAgent=(row:TeamPanelAgent,list=false)=>{
+  // What the agent can be asked about is the row's text (owner, 11 Dec); its name is in the tooltip, and on the person's page under it.
+  const line=row.purpose?.trim()
   const state=row.activity==='waiting'?'waiting':working(row)?'running':'idle'
   // The last message and purpose are in the tooltip, not on the row (owner, 1 Dec: not relevant, too much space); the
   // row keeps a line only when the agent waits for someone.
   const waitingLine=row.activity==='waiting'?status(row):''
   const workedLine=recentlyWorked(row)?`worked ${formatRelativeIso(row.last_message_at,{style:'long'})}`:''
-  const rowButton=<button key={row.id} type="button" data-testid={TID.TEAM_AGENT} data-id={row.id} data-sharing={teamAgentSharing(row)} aria-label={`Open ${row.person}'s ${row.name}`} onClick={()=>onAsk(row)} title={agentPurposeTooltip(row,[runtime(row,true),status(row),!row.mine&&MODE_WORD[teammateChatMode({canPairWrite:row.can_pair_write,chatShare:row.chat_share})],row.update_needed&&'Update needed',row.last_message].filter(Boolean).join(' · '))} className={`group flex w-full min-w-0 flex-col gap-0.5 rounded-md px-1.5 py-1 text-left hover:bg-background/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${state==='idle'?'opacity-65':''}`}>
+  const rowButton=<button key={row.id} type="button" data-testid={TID.TEAM_AGENT} data-id={row.id} data-sharing={teamAgentSharing(row)} aria-label={`Open ${row.person}'s ${row.name}`} onClick={()=>onAsk(row)} title={agentPurposeTooltip(row,[name(row),runtime(row,true),status(row),!row.mine&&MODE_WORD[teammateChatMode({canPairWrite:row.can_pair_write,chatShare:row.chat_share})],row.update_needed&&'Update needed',row.last_message].filter(Boolean).join(' · '))} className={`group flex w-full min-w-0 flex-col gap-0.5 rounded-md px-1.5 py-1 text-left hover:bg-background/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${state==='idle'?'opacity-65':''}`}>
    <span className="flex w-full min-w-0 items-center gap-1.5">
-    <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">{name(row)}</span>
+    <span className={`min-w-0 flex-1 text-xs font-medium text-foreground ${line?'line-clamp-2':'truncate'}`}>{line||name(row)}</span>
     {row.mine&&row.online_project&&row.in_team===false&&<span className="shrink-0 text-[10px] text-muted-foreground" title="Not shared with the Team">Only you</span>}
     
     <CodingCliIcon provider={row.cli||row.engine} className="inline-flex h-3.5 w-3.5 shrink-0 items-center opacity-80"/>
     <AgentPlaceMark place={row.place==='server'?'server':'mac'}/>
    </span>
+   {line&&!list&&<span className="block w-full min-w-0 truncate text-[11px] text-muted-foreground">{name(row)}</span>}
    {waitingLine&&<span className="block w-full min-w-0 truncate pl-3 text-[11px] text-amber-600 dark:text-amber-400">{waitingLine}</span>}
    {workedLine&&<span className="block w-full min-w-0 truncate pl-3 text-[11px] text-muted-foreground">{workedLine}</span>}
    {(row.work_context?.team_issue||!!row.overlaps?.length)&&<span className="flex w-full min-w-0 flex-wrap items-center gap-1 pl-3 pt-0.5">{row.work_context&&<WorkContextChip workContext={row.work_context} compact/>}{!!row.overlaps?.length&&<OverlapChip overlaps={row.overlaps} compact/>}</span>}
   </button>
-  // Ask, Summarize, Pair and Fork show on the person's own page, not under every row of the list.
-  if(!target||row.mine||!actions)return rowButton
-  return <div key={row.id} className="group/row">{rowButton}<TeamSidebarRowActions target={target} row={row} onAsk={()=>onAsk(row)}/></div>
+  // Ask, Summarize, Pair and Fork: icons on hover in the list, full buttons on the person's own page.
+  if(!target||row.mine)return rowButton
+  return <div key={row.id} className="group/row relative">{rowButton}<TeamSidebarRowActions target={target} row={row} onAsk={()=>onAsk(row)} icons={list}/></div>
  }
  const selected=selectedUser||selectedProject
  // One row per person, not per agent (owner, 11 Dec): photo, name and what they're on; their agents are one click in.
@@ -116,10 +119,13 @@ export function TeamPanel({scope,connection,target,agents,onAsk,people=[],select
  // chats are in the left menu, helpers under the agent they work for.
  const lastAt=(row:TeamPanelAgent)=>Date.parse(row.last_message_at||'')||0
  const listed=(list:TeamPanelAgent[])=>list.filter(row=>!row.worker&&!row.can_pair_write).sort((a,b)=>Number(working(b))-Number(working(a))||lastAt(b)-lastAt(a))
- const agentList=(list:TeamPanelAgent[],of:string,more:()=>void)=>list.length>0&&<div className="space-y-0.5 pl-6">
-  {list.slice(0,3).map(row=>compactAgent(row,false))}
-  {list.length>3&&<button type="button" aria-label={`Show all of ${of}'s agents`} onClick={more} className="px-1.5 text-[11px] text-muted-foreground hover:text-primary">+{list.length-3} more</button>}
- </div>
+ // Agents without a line are left out of the list (owner, 11 Dec); they count in the link to the person's page.
+ const agentList=(list:TeamPanelAgent[],of:string,more:()=>void)=>{
+  const lined=list.filter(row=>row.purpose?.trim()).slice(0,3),rest=list.length-lined.length
+  return list.length>0&&<div className="space-y-0.5 pl-6">
+  {lined.map(row=>compactAgent(row,true))}
+  {rest>0&&<button type="button" aria-label={`Show all of ${of}'s agents`} onClick={more} className="px-1.5 text-[11px] text-muted-foreground hover:text-primary">{lined.length?`+${rest} more`:`${rest} ${rest===1?'agent':'agents'}`}</button>}
+ </div>}
  const personalWorking=personal.filter(working)
  const personalIdle=personal.filter(row=>!working(row))
  const avatarConnection=connection||personal[0]?.connection||agents[0]?.connection
