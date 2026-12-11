@@ -69,6 +69,7 @@ type workspaceGitCached struct {
 	snapshotChanges     uint64 // filesnapshots reuse token (excludes upstream refs/remotes)
 	snapshotObserved    uint64 // last snapshotChanges value handed to filesnapshots.Token()
 	snapshotObservedSet bool
+	touchedByEvent      bool // true once a real fs event or git action hits this checkout (#7056)
 	at                  time.Time
 	has                 bool
 	ignored             map[string]bool // working-tree rel paths known gitignored and untracked
@@ -353,6 +354,7 @@ func (w *workspaceGitWatch) noteBatch(events []crewTreeEvent) {
 				}
 				if affectsSnap {
 					c.snapshotChanges++
+					c.touchedByEvent = true
 					markedSnap[dir] = true
 				}
 				if markedStatus[dir] && markedSnap[dir] {
@@ -364,6 +366,7 @@ func (w *workspaceGitWatch) noteBatch(events []crewTreeEvent) {
 				c.clearIgnoreCache()
 				c.changes++
 				c.snapshotChanges++
+				c.touchedByEvent = true
 				markedStatus[dir] = true
 				markedSnap[dir] = true
 				delete(probesByRepo, dir)
@@ -373,6 +376,7 @@ func (w *workspaceGitWatch) noteBatch(events []crewTreeEvent) {
 			if c.common == "" || name == dir {
 				c.changes++
 				c.snapshotChanges++
+				c.touchedByEvent = true
 				markedStatus[dir] = true
 				markedSnap[dir] = true
 				delete(probesByRepo, dir)
@@ -383,6 +387,7 @@ func (w *workspaceGitWatch) noteBatch(events []crewTreeEvent) {
 			if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
 				c.changes++
 				c.snapshotChanges++
+				c.touchedByEvent = true
 				markedStatus[dir] = true
 				markedSnap[dir] = true
 				delete(probesByRepo, dir)
@@ -390,14 +395,17 @@ func (w *workspaceGitWatch) noteBatch(events []crewTreeEvent) {
 				continue
 			}
 			rel = filepath.ToSlash(rel)
+			if c.ignored[rel] {
+				continue
+			}
+			// Mark touched on any non-ignored event inside dir even if alreadyDirty()
+			// skips redundant git check-ignore probes (#7056).
+			c.touchedByEvent = true
 			if markedStatus[dir] && markedSnap[dir] {
 				continue
 			}
 			if c.alreadyDirty() {
 				skippedDirty++
-				continue
-			}
-			if c.ignored[rel] {
 				continue
 			}
 			if c.notIgnored[rel] {
@@ -484,6 +492,7 @@ func (w *workspaceGitWatch) noteBatch(events []crewTreeEvent) {
 			// Fatal git error: conservatively invalidate without poisoning ignore caches.
 			c.changes++
 			c.snapshotChanges++
+			c.touchedByEvent = true
 			markedStatus[res.dir] = true
 			markedSnap[res.dir] = true
 			continue
@@ -499,6 +508,7 @@ func (w *workspaceGitWatch) noteBatch(events []crewTreeEvent) {
 		if anyNotIgnored {
 			c.changes++
 			c.snapshotChanges++
+			c.touchedByEvent = true
 			markedStatus[res.dir] = true
 			markedSnap[res.dir] = true
 		}
@@ -653,6 +663,7 @@ func (w *workspaceGitWatch) rescan(name string) {
 			c.clearIgnoreCache()
 			c.changes++
 			c.snapshotChanges++
+			c.touchedByEvent = true
 			marked++
 		}
 	}
@@ -703,6 +714,7 @@ func workspaceGitStatusChanged(dir string) {
 				if other == c || (common != "" && other.common == common) {
 					other.changes++
 					other.snapshotChanges++
+					other.touchedByEvent = true
 					marked++
 				}
 			}
@@ -752,6 +764,23 @@ func (c crewSnapshotWatch) Token(dir string) (uint64, bool) {
 	e.snapshotObserved = e.snapshotChanges
 	e.snapshotObservedSet = true
 	return w.gen<<40 | e.snapshotChanges, true
+}
+
+// Touched reports whether a real fs event or git action has ever hit dir since
+// watch start; returns true (fail-safe) when dir is unwatched (#7056).
+func (c crewSnapshotWatch) Touched(dir string) bool {
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return true
+	}
+	w := c.w
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.closed || !workspaceGitUnder(real, w.root) {
+		return true
+	}
+	e := w.repos[real]
+	return e != nil && e.touchedByEvent
 }
 
 func (c crewSnapshotWatch) Located(dir, gitDir, common string) {

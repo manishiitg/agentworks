@@ -633,7 +633,10 @@ func (h chatFileReview) replyFileDecisions(ctx context.Context, store filesnapsh
 	return out
 }
 
-var replyDecisionFlight singleflight.Group
+var (
+	replyDecisionFlight singleflight.Group
+	turnTimesFlight     singleflight.Group
+)
 
 // decideReplies decides each reply not settled yet, caching the settled ones.
 func decideReplies(ctx context.Context, store filesnapshots.Store, ids []string, own map[string]bool, saved map[string]replyAttribution) map[string]replyAttribution {
@@ -658,7 +661,13 @@ func decideReplies(ctx context.Context, store filesnapshots.Store, ids []string,
 		toCompute = append(toCompute, id)
 	}
 	if len(toCompute) > 0 {
-		times, listErr := store.TurnTimes()
+		timesVal, listErr, _ := turnTimesFlight.Do(store.Root, func() (any, error) {
+			return store.TurnTimes()
+		})
+		var times []filesnapshots.TurnTime
+		if listErr == nil && timesVal != nil {
+			times = timesVal.([]filesnapshots.TurnTime)
+		}
 		type computedResult struct {
 			id     string
 			a      replyAttribution

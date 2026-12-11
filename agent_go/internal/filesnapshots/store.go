@@ -66,6 +66,7 @@ type Record struct {
 	// what the after-capture found about checkouts that appeared or vanished
 	// during the turn (repo_baselines.go).
 	BeforeRepos     []string          `json:"-"`
+	UntouchedRepos  []string          `json:"-"`
 	NewRepos        map[string]string `json:"-"`
 	GoneRepos       []string          `json:"-"`
 	BaselineSkipped []string          `json:"-"`
@@ -96,7 +97,10 @@ type CaptureStats struct {
 	LimitReused bool  `json:"limit_reused,omitempty"`
 	// ReposReused counts checkouts whose last read was reused because the
 	// file watcher saw nothing change in them (repo_watch.go).
-	ReposReused   int   `json:"repos_reused,omitempty"`
+	ReposReused int `json:"repos_reused,omitempty"`
+	// ReposUntouchedSkipped counts deep nested repos skipped because the file
+	// watcher has seen zero events in them (#7056).
+	ReposUntouchedSkipped int `json:"repos_untouched_skipped,omitempty"`
 	IndexMS       int64 `json:"index_ms,omitempty"`
 	ImportMS      int64 `json:"import_ms,omitempty"`
 	ComposeMS     int64 `json:"compose_ms,omitempty"`
@@ -141,6 +145,7 @@ type diskRecord struct {
 	AfterTree          string                   `json:"after_tree"`
 	Omitted            []string                 `json:"omitted,omitempty"`
 	BeforeRepos        []string                 `json:"before_repos"` // [] when none; absent on older records
+	UntouchedRepos     []string                 `json:"untouched_repos,omitempty"`
 	NewRepos           map[string]string        `json:"new_repos,omitempty"`
 	GoneRepos          []string                 `json:"gone_repos,omitempty"`
 	BaselineSkipped    []string                 `json:"baseline_skipped,omitempty"`
@@ -529,6 +534,7 @@ func (s Store) read(id string) (Record, error) {
 	disk.Record.BeforeSkippedState = disk.BeforeSkippedState
 	disk.Record.AfterSkippedState = disk.AfterSkippedState
 	disk.Record.BeforeRepos = disk.BeforeRepos
+	disk.Record.UntouchedRepos = disk.UntouchedRepos
 	disk.Record.NewRepos = disk.NewRepos
 	disk.Record.GoneRepos = disk.GoneRepos
 	disk.Record.BaselineSkipped = disk.BaselineSkipped
@@ -538,7 +544,7 @@ func (s Store) read(id string) (Record, error) {
 }
 func (s Store) save(r Record) error {
 	data, err := json.Marshal(diskRecord{Record: r, GitTurn: r.GitTurn, Reviewed: r.Reviewed, BeforeTree: r.Before, AfterTree: r.After, Omitted: r.Omitted, BeforeSkippedState: r.BeforeSkippedState, AfterSkippedState: r.AfterSkippedState,
-		BeforeRepos: r.BeforeRepos, NewRepos: r.NewRepos, GoneRepos: r.GoneRepos, BaselineSkipped: r.BaselineSkipped, BeforeHeads: r.BeforeHeads, BeforeGit: r.BeforeGit, Review: r.Review})
+		BeforeRepos: r.BeforeRepos, UntouchedRepos: r.UntouchedRepos, NewRepos: r.NewRepos, GoneRepos: r.GoneRepos, BaselineSkipped: r.BaselineSkipped, BeforeHeads: r.BeforeHeads, BeforeGit: r.BeforeGit, Review: r.Review})
 	if err != nil {
 		return err
 	}
