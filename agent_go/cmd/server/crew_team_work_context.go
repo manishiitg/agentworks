@@ -617,7 +617,7 @@ func crewTeamTracker(team crewTeam) string {
 	if !team.On {
 		return ""
 	}
-	root, err := crewTeamFilesRoot(team.ProjectID)
+	root, err := crewTeamFilesRootFor(team)
 	if err != nil {
 		return ""
 	}

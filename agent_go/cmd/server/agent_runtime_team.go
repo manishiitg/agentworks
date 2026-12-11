@@ -37,7 +37,15 @@ func (api *StreamingAPI) runtimeInfoForAdmittedReachWithTeam(ctx context.Context
 		teams[knownTeam.ProjectID] = *knownTeam
 	}
 	missingTeams := map[string]bool{}
-	termLookup := &crewTeamTerminalLookup{}
+	var termLookup *crewTeamTerminalLookup
+	useSharedLookup := false
+	scope := crewTeamRequestScopeFrom(ctx, "")
+	if scope != nil && scope.termLookup != nil {
+		termLookup = scope.termLookup
+		useSharedLookup = true
+	} else {
+		termLookup = &crewTeamTerminalLookup{}
+	}
 	var preloadTerminals []crewTeamRegisteredAgent
 	for _, reach := range reaches {
 		if missingTeams[reach.Team] {
@@ -53,11 +61,15 @@ func (api *StreamingAPI) runtimeInfoForAdmittedReachWithTeam(ctx context.Context
 			}
 			teams[reach.Team] = team
 		}
-		if registered, ok := team.Agents[reach.ID]; ok && registered.Kind == "terminal" && registered.Terminal != nil {
-			preloadTerminals = append(preloadTerminals, registered)
+		if !useSharedLookup {
+			if registered, ok := team.Agents[reach.ID]; ok && registered.Kind == "terminal" && registered.Terminal != nil {
+				preloadTerminals = append(preloadTerminals, registered)
+			}
 		}
 	}
-	termLookup.preloadForTerminals(ctx, preloadTerminals)
+	if !useSharedLookup {
+		termLookup.preloadForTerminals(ctx, preloadTerminals)
+	}
 	snapshot, _ := termLookup.ensureSnapshot(ctx)
 	for _, reach := range reaches {
 		if missingTeams[reach.Team] {
@@ -105,8 +117,12 @@ func (api *StreamingAPI) runtimeInfoForAdmittedReachWithTeam(ctx context.Context
 			if registryOwner != "" {
 				doc, loaded := docs[registryOwner]
 				if !loaded {
-					source, _ := api.agentDirectorySource(ctx, registryOwner)
-					doc = source.Document
+					if scope != nil {
+						doc, _ = scope.registryDoc(ctx, registryOwner)
+					} else {
+						source, _ := api.agentDirectorySource(ctx, registryOwner)
+						doc = source.Document
+					}
 					docs[registryOwner] = doc
 				}
 				key := productConversationRegistryEntryKey(crewProfileID, registered.ChatKey)

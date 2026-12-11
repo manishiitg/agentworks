@@ -289,18 +289,40 @@ func macSharedAgentTab(project, chatID string) string {
 // crewOwnerDefaultAgentKey returns only the manifest's default agent backed by the owner's own registry.
 // A registered side chat or another person's default agent is never enough.
 func crewOwnerDefaultAgentKey(project string) string {
+	return crewOwnerDefaultAgentKeyCtx(context.Background(), project)
+}
+
+// crewOwnerDefaultAgentKeyCtx threads the caller's ctx (including any
+// request-scoped crewroot.ReadResolver and crewTeamRequestScope) so repeated
+// lookups within one monitor/tab request share the single live read without
+// adding any cross-request cache (#7142).
+func crewOwnerDefaultAgentKeyCtx(ctx context.Context, project string) string {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if scope := crewTeamRequestScopeFrom(ctx, ""); scope != nil {
+		return scope.ownerDefaultKey(ctx, project)
+	}
+	return resolveCrewOwnerDefaultAgentKey(ctx, project)
+}
+
+func resolveCrewOwnerDefaultAgentKey(ctx context.Context, project string) string {
 	owner, root := ownerOfCrewProjectID(project), crewProjectRootByID(project)
 	if owner == "" || root == "" {
 		return ""
 	}
-	ctx := context.Background()
 	manifest, err := readCrewProjectMetadata(ctx, crewProfileID, root)
 	if err != nil || manifest.ID != project || manifest.DefaultAgentKey == "" {
 		return ""
 	}
 	key := manifest.DefaultAgentKey
-	record, ok, err := defaultProductConversationRegistryStore().lookupEntry(ctx, owner, crewProfileID, key)
-	if err != nil || !ok || record.ConversationKey != key || !validProjectMainRecord(owner, crewProfileID, project, root, record) {
+	doc, err := readCrewConversationRegistryDocScoped(ctx, owner)
+	if err != nil {
+		return ""
+	}
+	entryKey := productConversationRegistryEntryKey(crewProfileID, strings.TrimSpace(key))
+	record, ok := doc.Entries[entryKey]
+	if !ok || record.ConversationKey != key || !validProjectMainRecord(owner, crewProfileID, project, root, record) {
 		return ""
 	}
 	return key

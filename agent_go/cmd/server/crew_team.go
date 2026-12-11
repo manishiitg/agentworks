@@ -1554,9 +1554,23 @@ func crewTeamAccountActive(user string) bool {
 
 // Each folder selection has its own content/history and transfer identities.
 // Changing a selection keeps previous bytes privately, without mixing folders.
-func crewTeamContentDir(project string) (string, error) {
-	d, err := crewTeamDir(project)
+// crewTeamContentDirFor resolves a Team's shared-folder content directory from
+// an already-loaded live crewTeam record instead of re-reading team.json from
+// disk (#7142). It enforces the exact same dir resolution and Folder checks as
+// crewTeamContentDir.
+func crewTeamContentDirFor(t crewTeam) (string, error) {
+	d, err := crewTeamDir(t.ProjectID)
 	if err != nil {
+		return "", err
+	}
+	if t.Folder.ID == "" || !t.Folder.shared() {
+		return "", fmt.Errorf("choose a shared folder first")
+	}
+	return filepath.Join(d, "folders", crewTransferDigest(t.Folder.ID+"\x00"+crewTeamSyncFormat)), nil
+}
+
+func crewTeamContentDir(project string) (string, error) {
+	if _, err := crewTeamDir(project); err != nil {
 		return "", err
 	}
 	// Live uncached header read: only Folder.ID/Folders are needed here, so
@@ -1565,10 +1579,7 @@ func crewTeamContentDir(project string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if t.Folder.ID == "" || !t.Folder.shared() {
-		return "", fmt.Errorf("choose a shared folder first")
-	}
-	return filepath.Join(d, "folders", crewTransferDigest(t.Folder.ID+"\x00"+crewTeamSyncFormat)), nil
+	return crewTeamContentDirFor(t)
 }
 func crewTeamRequestAuthorize(r *http.Request, claims *UserClaims, project, rel string, write, folder bool) (crewTeam, error) {
 	t, ok := crewTeamProjectAdmitted(r, claims, project)

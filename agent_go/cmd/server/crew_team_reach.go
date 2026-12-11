@@ -129,7 +129,7 @@ func crewTeamReachableFrom(ctx context.Context, t crewTeam, viewer string, peopl
 		return out // every caller gets the gate, not only crewTeamReachableAgents
 	}
 	if people == nil {
-		people = teamAgentsByPersonWithDefault(ctx, t, viewer, crewOwnerDefaultAgentKey(t.ProjectID))
+		people = teamAgentsByPersonWithDefault(ctx, t, viewer, crewOwnerDefaultAgentKeyCtx(ctx, t.ProjectID))
 	}
 	var termLookup *crewTeamTerminalLookup
 	if scope := crewTeamRequestScopeFrom(ctx, viewer); scope != nil && scope.termLookup != nil {
@@ -279,7 +279,7 @@ func crewTeamOwnSourceRows(ctx context.Context, t crewTeam, viewer string) []cre
 	}
 	slices.Sort(ids)
 	listed, macOn := map[string]crewTeamAgent{}, false
-	for _, p := range teamAgentsByPersonWithDefault(ctx, t, viewer, crewOwnerDefaultAgentKey(t.ProjectID)) {
+	for _, p := range teamAgentsByPersonWithDefault(ctx, t, viewer, crewOwnerDefaultAgentKeyCtx(ctx, t.ProjectID)) {
 		if p.UserID == viewer {
 			macOn = p.MacOn
 		}

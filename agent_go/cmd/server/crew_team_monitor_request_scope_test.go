@@ -307,7 +307,7 @@ func TestCrewTeamMonitorRequestScopeParityAndRefusals(t *testing.T) {
 	if !reflect.DeepEqual(gotIDs, []string{"team-a", "team-b"}) {
 		t.Fatalf("member monitor teams = %v, want [team-a team-b]", gotIDs)
 	}
-	wantLog := "[CREW_TEAM_MONITOR] event=request viewer=member teams=2 terminal_preloads=1 snapshot_reads=1 activity_reads=2 ms="
+	wantLog := "[CREW_TEAM_MONITOR] event=request viewer=member teams=2 terminal_preloads=1 snapshot_reads=1 activity_reads=2 default_key_reads=2 registry_doc_reads=3 ms="
 	if !strings.Contains(logs.String(), wantLog) {
 		t.Fatalf("expected monitor telemetry %q, got:\n%s", wantLog, logs.String())
 	}

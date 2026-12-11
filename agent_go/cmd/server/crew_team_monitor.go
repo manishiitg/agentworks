@@ -111,9 +111,9 @@ func crewTeamMonitorFor(ctx context.Context, viewer, period string) ([]crewTeamL
 	wg.Wait()
 	elapsed := time.Since(started)
 	if elapsed >= 200*time.Millisecond {
-		log.Printf("[CREW_TEAM_MONITOR] event=request viewer=%s teams=%d terminal_preloads=%d snapshot_reads=%d activity_reads=%d ms=%d slow=true", viewer, len(teams), scope.terminalPreloads.Load(), scope.snapshotReads.Load(), scope.activityReads.Load(), elapsed.Milliseconds())
+		log.Printf("[CREW_TEAM_MONITOR] event=request viewer=%s teams=%d terminal_preloads=%d snapshot_reads=%d activity_reads=%d default_key_reads=%d registry_doc_reads=%d ms=%d slow=true", viewer, len(teams), scope.terminalPreloads.Load(), scope.snapshotReads.Load(), scope.activityReads.Load(), scope.defaultKeyReads.Load(), scope.registryDocReads.Load(), elapsed.Milliseconds())
 	} else {
-		logAtMostEvery("crew_team_monitor_req|"+viewer, logOnChangeRepeat, "[CREW_TEAM_MONITOR] event=request viewer=%s teams=%d terminal_preloads=%d snapshot_reads=%d activity_reads=%d ms=%d", viewer, len(teams), scope.terminalPreloads.Load(), scope.snapshotReads.Load(), scope.activityReads.Load(), elapsed.Milliseconds())
+		logAtMostEvery("crew_team_monitor_req|"+viewer, logOnChangeRepeat, "[CREW_TEAM_MONITOR] event=request viewer=%s teams=%d terminal_preloads=%d snapshot_reads=%d activity_reads=%d default_key_reads=%d registry_doc_reads=%d ms=%d", viewer, len(teams), scope.terminalPreloads.Load(), scope.snapshotReads.Load(), scope.activityReads.Load(), scope.defaultKeyReads.Load(), scope.registryDocReads.Load(), elapsed.Milliseconds())
 	}
 	return out, nil
 }
