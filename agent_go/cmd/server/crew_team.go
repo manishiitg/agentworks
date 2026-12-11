@@ -2,6 +2,7 @@ package server
 
 // PLAT-856-509: a Team is a folder grant, never another person's Crew Builder.
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -148,19 +149,13 @@ type crewTeam struct {
 	Name            string              `json:"name"`
 	OwnerID         string              `json:"owner_id"`
 	// On is the Team tab's switch (owner, 4 Nov): off, the roster stays saved but only the owner is in the team.
-	On     bool                               `json:"on"`
-	Agents map[string]crewTeamRegisteredAgent `json:"agents,omitempty"`
-	// Pairs and PairRequests store standalone live Pair sessions (#5108), separate from Share.
-	// Never exposed directly in viewLedger; projected per viewer via Agents/Live/PairRequests.
-	Pairs        map[string]crewTeamPairSession `json:"pairs,omitempty"`
-	PairRequests []crewTeamPairRequest          `json:"pair_requests,omitempty"`
-	People       []crewTeamPerson               `json:"people"`
+	On     bool             `json:"on"`
+	People []crewTeamPerson `json:"people"`
 	// Projects are the online projects in this Team (#3664, crew_team_projects.go), changed only by their own route.
-	Projects []crewTeamProject `json:"projects,omitempty"`
-	// AgentDefaults is how a maker's new agents in an online project start, by their row owner
-	// (project:<id>/<maker>): "only_me", or absent for the Team default (owner, 1 Dec; crew_team_online_agents_sharing.go).
-	AgentDefaults map[string]string `json:"agent_defaults,omitempty"`
-	Folder        crewTeamFolder    `json:"folder"`
+	// Always serialized before Agents (normalized to [] on write) so the streaming prefix header decoder can prove
+	// every returned header field has been seen before stopping early (#7141).
+	Projects []crewTeamProject `json:"projects"`
+	Folder   crewTeamFolder    `json:"folder"`
 	// FolderNote is a server/migration-authored setup note, never accepted from a settings caller.
 	FolderNote   string `json:"folder_note,omitempty"`
 	Revision     uint64 `json:"revision"`
@@ -174,6 +169,15 @@ type crewTeam struct {
 	// ChangeOnMac is the screen's line when the viewer is the owner of a Mac Crew reaching it through the server: all of
 	// Share is read only for them (crew_owner_on_mac.go; never saved).
 	ChangeOnMac string `json:"change_on_mac,omitempty"`
+	// Large/variable maps serialize last so streaming prefix header reads stop before reading or lexing them (#7141).
+	Agents map[string]crewTeamRegisteredAgent `json:"agents,omitempty"`
+	// Pairs and PairRequests store standalone live Pair sessions (#5108), separate from Share.
+	// Never exposed directly in viewLedger; projected per viewer via Agents/Live/PairRequests.
+	Pairs        map[string]crewTeamPairSession `json:"pairs,omitempty"`
+	PairRequests []crewTeamPairRequest          `json:"pair_requests,omitempty"`
+	// AgentDefaults is how a maker's new agents in an online project start, by their row owner
+	// (project:<id>/<maker>): "only_me", or absent for the Team default (owner, 1 Dec; crew_team_online_agents_sharing.go).
+	AgentDefaults map[string]string `json:"agent_defaults,omitempty"`
 	// Unexported live-read provenance stamped by readCrewTeamRecord so read-only
 	// callers within the same request (assignCrewTeamAgentIDsWithDefault) can
 	// verify team.json is unchanged on disk without a second decode (#7004).
@@ -195,9 +199,14 @@ func crewTeamDir(project string) (string, error) {
 
 // crewTeamRecordFullDecodes and crewTeamRecordHeaderOnly track live team.json
 // decodes (full Agents-map decodes vs header-only admission skips) (#7004).
+// crewTeamHeaderEarlyStops / crewTeamHeaderOldOrder / crewTeamHeaderBytesRead
+// track streaming prefix header reads (#7141).
 var (
 	crewTeamRecordFullDecodes atomic.Int64
 	crewTeamRecordHeaderOnly  atomic.Int64
+	crewTeamHeaderEarlyStops  atomic.Int64
+	crewTeamHeaderOldOrder    atomic.Int64
+	crewTeamHeaderBytesRead   atomic.Int64
 )
 
 type crewTeamHeader struct {
@@ -209,6 +218,152 @@ type crewTeamHeader struct {
 	Folder          crewTeamFolder    `json:"folder"`
 	People          []crewTeamPerson  `json:"people"`
 	Projects        []crewTeamProject `json:"projects,omitempty"`
+}
+
+const (
+	crewTeamHeaderBitRegistryVersion uint16 = 1 << iota
+	crewTeamHeaderBitProjectID
+	crewTeamHeaderBitName
+	crewTeamHeaderBitOwnerID
+	crewTeamHeaderBitOn
+	crewTeamHeaderBitFolder
+	crewTeamHeaderBitPeople
+	crewTeamHeaderBitProjects
+)
+
+const crewTeamHeaderAllBits = crewTeamHeaderBitRegistryVersion |
+	crewTeamHeaderBitProjectID |
+	crewTeamHeaderBitName |
+	crewTeamHeaderBitOwnerID |
+	crewTeamHeaderBitOn |
+	crewTeamHeaderBitFolder |
+	crewTeamHeaderBitPeople |
+	crewTeamHeaderBitProjects
+
+// crewTeamHeaderBufPool reuses 4 KB scratch bufio.Readers (never caches Team
+// data; Reset clears all references before returning to the pool).
+var crewTeamHeaderBufPool = sync.Pool{
+	New: func() any { return bufio.NewReaderSize(nil, 4096) },
+}
+
+type crewTeamHeaderByteCounter struct {
+	r io.Reader
+	n int64
+}
+
+func (c *crewTeamHeaderByteCounter) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	return n, err
+}
+
+// decodeCrewTeamHeaderStream decodes the membership/header fields of team.json
+// from a buffered stream. It stops early ONLY after every header field it
+// returns (registry_version, project_id, name, owner_id, on, people, projects,
+// folder) has been seen before any body map (agents/pairs/etc.). Old-order
+// files or files with header fields after agents read on through the closing
+// brace. Malformed headers always fail closed (#7141).
+func decodeCrewTeamHeaderStream(r io.Reader, project string) (crewTeam, bool, error) {
+	dec := json.NewDecoder(r)
+	tok, err := dec.Token()
+	if err != nil {
+		return crewTeam{}, false, err
+	}
+	if d, ok := tok.(json.Delim); !ok || d != '{' {
+		return crewTeam{}, false, fmt.Errorf("team record is unavailable")
+	}
+	var (
+		h                   crewTeamHeader
+		seen                uint16
+		sawBodyBeforeHeader bool
+		earlyStop           bool
+	)
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return crewTeam{}, false, err
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			return crewTeam{}, false, fmt.Errorf("team record is unavailable")
+		}
+		switch key {
+		case "registry_version":
+			if err := dec.Decode(&h.RegistryVersion); err != nil {
+				return crewTeam{}, false, err
+			}
+			seen |= crewTeamHeaderBitRegistryVersion
+		case "project_id":
+			if err := dec.Decode(&h.ProjectID); err != nil {
+				return crewTeam{}, false, err
+			}
+			seen |= crewTeamHeaderBitProjectID
+		case "name":
+			if err := dec.Decode(&h.Name); err != nil {
+				return crewTeam{}, false, err
+			}
+			seen |= crewTeamHeaderBitName
+		case "owner_id":
+			if err := dec.Decode(&h.OwnerID); err != nil {
+				return crewTeam{}, false, err
+			}
+			seen |= crewTeamHeaderBitOwnerID
+		case "on":
+			if err := dec.Decode(&h.On); err != nil {
+				return crewTeam{}, false, err
+			}
+			seen |= crewTeamHeaderBitOn
+		case "folder":
+			if err := dec.Decode(&h.Folder); err != nil {
+				return crewTeam{}, false, err
+			}
+			seen |= crewTeamHeaderBitFolder
+		case "people":
+			if err := dec.Decode(&h.People); err != nil {
+				return crewTeam{}, false, err
+			}
+			seen |= crewTeamHeaderBitPeople
+		case "projects":
+			if err := dec.Decode(&h.Projects); err != nil {
+				return crewTeam{}, false, err
+			}
+			seen |= crewTeamHeaderBitProjects
+		default:
+			if key == "agents" || key == "pairs" || key == "pair_requests" || key == "agent_defaults" {
+				sawBodyBeforeHeader = true
+			}
+			var discard json.RawMessage
+			if err := dec.Decode(&discard); err != nil {
+				return crewTeam{}, false, err
+			}
+		}
+		if !sawBodyBeforeHeader && seen == crewTeamHeaderAllBits {
+			earlyStop = true
+			break
+		}
+	}
+	if !earlyStop {
+		endTok, err := dec.Token()
+		if err != nil {
+			return crewTeam{}, false, err
+		}
+		if d, ok := endTok.(json.Delim); !ok || d != '}' {
+			return crewTeam{}, false, fmt.Errorf("team record is unavailable")
+		}
+	}
+	if h.RegistryVersion != 1 || h.ProjectID != project || h.OwnerID == "" {
+		return crewTeam{}, false, fmt.Errorf("team record is unavailable")
+	}
+	return crewTeam{
+		RegistryVersion: h.RegistryVersion,
+		ProjectID:       h.ProjectID,
+		Name:            h.Name,
+		OwnerID:         h.OwnerID,
+		On:              h.On,
+		Folder:          h.Folder,
+		People:          h.People,
+		Projects:        h.Projects,
+	}, earlyStop, nil
 }
 
 // crewTeamReqStats counts live team.json decodes and registry writes performed
@@ -234,42 +389,57 @@ func crewTeamReqStatsFrom(ctx context.Context) *crewTeamReqStats {
 	return st
 }
 
-// readCrewTeamHeaderRaw reads team.json live from disk (never cached) and
-// decodes only membership/header fields (skipping the large Agents map).
-// Callers that admit the Team pass raw to decodeCrewTeamFull without a second
-// os.ReadFile (#7004, #7125).
-func readCrewTeamHeaderRaw(project string) (crewTeam, []byte, string, error) {
+// readCrewTeamHeaderStats reads team.json live from disk (never cached) using
+// a streaming 4 KB prefix decoder that stops once all returned header fields
+// are decoded on new-order files (and reads on for old-order files) (#7141).
+func readCrewTeamHeaderStats(project string) (crewTeam, string, bool, int64, error) {
 	dir, err := crewTeamDir(project)
 	if err != nil {
-		return crewTeam{}, nil, "", err
+		return crewTeam{}, "", false, 0, err
 	}
 	path := filepath.Join(dir, "team.json")
-	b, err := os.ReadFile(path)
+	f, err := os.Open(path)
+	if err != nil {
+		return crewTeam{}, "", false, 0, err
+	}
+	cr := crewTeamHeaderByteCounter{r: f}
+	br := crewTeamHeaderBufPool.Get().(*bufio.Reader)
+	br.Reset(&cr)
+	hdr, earlyStop, decErr := decodeCrewTeamHeaderStream(br, project)
+	br.Reset(nil)
+	crewTeamHeaderBufPool.Put(br)
+	_ = f.Close()
+	if decErr != nil {
+		return crewTeam{}, "", false, cr.n, decErr
+	}
+	crewTeamHeaderBytesRead.Add(cr.n)
+	if earlyStop {
+		crewTeamHeaderEarlyStops.Add(1)
+	} else {
+		crewTeamHeaderOldOrder.Add(1)
+	}
+	return hdr, path, earlyStop, cr.n, nil
+}
+
+// readCrewTeamHeaderRaw reads team.json live from disk (never cached) and
+// streams only membership/header fields (never reading or lexing the trailing
+// Agents map on new-order files). Returns raw=nil so decodeCrewTeamFull loads
+// the full record only for admitted Teams (#7004, #7125, #7141).
+func readCrewTeamHeaderRaw(project string) (crewTeam, []byte, string, error) {
+	hdr, path, _, _, err := readCrewTeamHeaderStats(project)
 	if err != nil {
 		return crewTeam{}, nil, "", err
 	}
-	var h crewTeamHeader
-	if err := json.Unmarshal(b, &h); err != nil {
-		return crewTeam{}, nil, "", err
-	}
-	if h.RegistryVersion != 1 || h.ProjectID != project || h.OwnerID == "" {
-		return crewTeam{}, nil, "", fmt.Errorf("team record is unavailable")
-	}
-	return crewTeam{
-		RegistryVersion: h.RegistryVersion,
-		ProjectID:       h.ProjectID,
-		Name:            h.Name,
-		OwnerID:         h.OwnerID,
-		On:              h.On,
-		Folder:          h.Folder,
-		People:          h.People,
-		Projects:        h.Projects,
-	}, b, path, nil
+	return hdr, nil, path, nil
 }
 
 // decodeCrewTeamFull decodes the full Team record (with online-project agent
-// overrides) from bytes already read by readCrewTeamHeaderRaw.
+// overrides). When raw is nil (from the streaming header reader), it reads the
+// full file live via readCrewTeam (#7141).
 func decodeCrewTeamFull(project, path string, raw []byte) (crewTeam, error) {
+	if raw == nil {
+		return readCrewTeam(project)
+	}
 	crewTeamRecordFullDecodes.Add(1)
 	t, err := decodeCrewTeamRecord(path, raw)
 	if err == nil && (t.RegistryVersion != 1 || t.ProjectID != project || t.OwnerID == "") {
@@ -297,6 +467,9 @@ func evictCrewTeamParsed(path string) {
 // writeCrewTeamFileAtomic persists dir/team.json atomically and evicts any
 // cached parsed copy for that file. Callers hold crewTeamRecordMutex(dir).
 func writeCrewTeamFileAtomic(dir string, t crewTeam) error {
+	if t.Projects == nil {
+		t.Projects = []crewTeamProject{}
+	}
 	path := filepath.Join(dir, "team.json")
 	err := fsutil.WriteJSONAtomic(path, t, 0600)
 	evictCrewTeamParsed(path)
@@ -1057,14 +1230,23 @@ func (api *StreamingAPI) listCrewTeams(w http.ResponseWriter, r *http.Request) {
 	}
 	out := []crewTeam{}
 	invites := []crewTeamInvite{}
-	fullDecodes, headerSkipped := 0, 0
+	fullDecodes, headerSkipped, earlyStops, oldOrder := 0, 0, 0, 0
+	var headerBytes int64
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
 		}
-		// Header-first live read: skip decoding the large Agents map for Teams
-		// where caller is neither a member nor invited (#7125).
-		hdr, raw, path, e := readCrewTeamHeaderRaw(entry.Name())
+		// Header-first live streaming read: skip reading/decoding the trailing Agents
+		// map for Teams where caller is neither a member nor invited (#7125, #7141).
+		hdr, path, earlyStop, bytesRead, e := readCrewTeamHeaderStats(entry.Name())
+		headerBytes += bytesRead
+		if e == nil {
+			if earlyStop {
+				earlyStops++
+			} else {
+				oldOrder++
+			}
+		}
 		if e != nil || ownerOfCrewProjectID(hdr.ProjectID) != hdr.OwnerID || !crewTeamAccountActive(hdr.OwnerID) || !crewTeamClaims(claims, hdr.ProjectID, false) {
 			if e == nil {
 				crewTeamRecordHeaderOnly.Add(1)
@@ -1086,7 +1268,7 @@ func (api *StreamingAPI) listCrewTeams(w http.ResponseWriter, r *http.Request) {
 			headerSkipped++
 			continue
 		}
-		t, e := decodeCrewTeamFull(entry.Name(), path, raw)
+		t, e := decodeCrewTeamFull(entry.Name(), path, nil)
 		if e != nil {
 			continue
 		}
@@ -1097,7 +1279,7 @@ func (api *StreamingAPI) listCrewTeams(w http.ResponseWriter, r *http.Request) {
 			invites = append(invites, crewTeamInvite{userAvatarFields: avatarFieldsFor(t.OwnerID, t.ProjectID), ProjectID: t.ProjectID, Name: t.Name, OwnerName: shareOwnerLabel(t.OwnerID), CanAddToMac: t.Folder.shared(), Folder: t.Folder, Notice: crewTeamInvitePresentation(t)})
 		}
 	}
-	logAtMostEvery("crew_team_list|"+claims.UserID, logOnChangeRepeat, "[CREW_TEAM_LIST] actor=%s total_dirs=%d full_decodes=%d header_skipped=%d ms=%d", logUsernameForUserID(claims.UserID), len(entries), fullDecodes, headerSkipped, time.Since(started).Milliseconds())
+	logAtMostEvery("crew_team_list|"+claims.UserID, logOnChangeRepeat, "[CREW_TEAM_LIST] actor=%s total_dirs=%d full_decodes=%d header_skipped=%d early_stops=%d old_order=%d header_bytes=%d ms=%d", logUsernameForUserID(claims.UserID), len(entries), fullDecodes, headerSkipped, earlyStops, oldOrder, headerBytes, time.Since(started).Milliseconds())
 	logOnChange("invites|"+claims.UserID, "[CREW_TEAM] event=invites_listed actor=%s teams=%d invites=%d", logUsernameForUserID(claims.UserID), len(out), len(invites))
 	externalJSON(w, map[string]any{"teams": out, "invites": invites})
 }
