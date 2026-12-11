@@ -217,6 +217,11 @@ export interface ChatContextResponse {
 }
 export interface ChatContextView {
   access?: ChatAccessView;
+  account_billing?: "api_key" | "subscription";
+  account_label?: string;
+  account_spend?: AccountSpend;
+  auto_compact_at?: number;
+  auto_compact_note?: string;
   can_compact: boolean;
   can_new_chat: boolean;
   compact_early?: ChatContextSwitch;
@@ -237,11 +242,18 @@ export interface ChatContextView {
   window_tokens?: number;
   worker?: ChatWorkerView;
 }
+export interface AccountSpend {
+  own_share: boolean;
+  today_usd: number;
+  week_usd: number;
+}
 export interface ChatContextSwitch {
   on: boolean;
 }
 export interface ChatUsageLimit {
   label: string;
+  pace_label?: string;
+  pace_tone?: "fast" | "hot";
   resets_at?: string;
   used_percent: number;
 }

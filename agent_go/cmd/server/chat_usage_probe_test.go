@@ -243,3 +243,89 @@ func TestSelectChatUsageLimitsModelAwareAndSplitWindows(t *testing.T) {
 		t.Fatalf("merged limits = %+v", merged)
 	}
 }
+
+func TestAnnotateChatUsagePaceAndCompactEarlyApplies(t *testing.T) {
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	limits := []chatUsageLimit{
+		// 5h window: 2h elapsed (40%), 80% used => 2.0x pace => fast (~2.0x)
+		{Label: "5h", UsedPercent: 80, ResetsAt: now.Add(3 * time.Hour).Format(time.RFC3339)},
+		// 7d window: 3.5d elapsed (50%), 44% used => 0.88x => no badge
+		{Label: "7d", UsedPercent: 44, ResetsAt: now.Add(84 * time.Hour).Format(time.RFC3339)},
+		// 7d · Opus: 2.1d elapsed (30%), 75% used => 2.5x => hot
+		{Label: "7d · Opus", UsedPercent: 75, ResetsAt: now.Add(168*time.Hour - 21*24*time.Hour/10).Format(time.RFC3339)},
+		// First 5% of window (10m into 5h): suppressed to avoid reset spikes
+		{Label: "5h", UsedPercent: 20, ResetsAt: now.Add(5*time.Hour - 10*time.Minute).Format(time.RFC3339)},
+		// Already 100% full: bar is full, no pace tag
+		{Label: "month", UsedPercent: 100, ResetsAt: now.Add(15 * 24 * time.Hour).Format(time.RFC3339)},
+	}
+	got := annotateChatUsagePace(limits, now)
+	if got[0].PaceLabel != "~2.0× pace" || got[0].PaceTone != "fast" {
+		t.Fatalf("5h fast pace = %+v", got[0])
+	}
+	if got[1].PaceLabel != "" || got[1].PaceTone != "" {
+		t.Fatalf("7d normal pace should stay quiet, got %+v", got[1])
+	}
+	if got[2].PaceLabel != "~2.5× pace" || got[2].PaceTone != "hot" {
+		t.Fatalf("7d · Opus hot pace = %+v", got[2])
+	}
+	if got[3].PaceLabel != "" {
+		t.Fatalf("early-window spike should stay quiet, got %+v", got[3])
+	}
+	if got[4].PaceLabel != "" {
+		t.Fatalf("full 100%% window should not add pace tag, got %+v", got[4])
+	}
+
+	if compactEarlyApplies(272_000) || compactEarlyApplies(200_000) || compactEarlyApplies(128_000) || compactEarlyApplies(400_000) {
+		t.Fatal("Compact at 400K must be hidden on <=400K context windows")
+	}
+	if !compactEarlyApplies(1_000_000) || !compactEarlyApplies(0) {
+		t.Fatal("Compact at 400K must apply on >400K or unknown context windows")
+	}
+}
+
+func TestChatContextAccountInfoLabelsAndAPIKeySpend(t *testing.T) {
+	env := newProviderAccountsEnv(t, "")
+	t.Setenv("SUPPORTED_LLM_PROVIDERS", "claude-code,codex-cli,cursor-cli,muse-cli,pi-cli,agy-cli")
+	piAccount := env.addAccount(t, "alice", map[string]interface{}{
+		"provider":            "pi-cli",
+		"display_name":        "OpenRouter key",
+		"auth_method":         "api_key",
+		"underlying_provider": "openrouter",
+		"credential":          "example-key",
+	})
+	agyAccount := env.addAccount(t, "alice", map[string]interface{}{
+		"provider":     "agy-cli",
+		"display_name": "Work Google",
+		"auth_method":  "cli_login",
+	})
+
+	label, billing, _ := env.api.chatContextAccountInfo(context.Background(), "alice", chatUsageSubject{
+		owner:      "alice",
+		provider:   "pi-cli",
+		model:      "custom/deepseek-r1",
+		connection: piAccount.ID,
+	})
+	if label != "OpenRouter key" || billing != billingAPIKey {
+		t.Fatalf("pi account info = (%q, %q), want (OpenRouter key, api_key)", label, billing)
+	}
+
+	agyLabel, agyBilling, agySpend := env.api.chatContextAccountInfo(context.Background(), "alice", chatUsageSubject{
+		owner:      "alice",
+		provider:   "agy-cli",
+		model:      "claude-sonnet-4-6",
+		connection: agyAccount.ID,
+	})
+	if agyLabel != "Work Google · Claude & GPT" || agyBilling != billingSubscription || agySpend != nil {
+		t.Fatalf("agy account info = (%q, %q, %+v)", agyLabel, agyBilling, agySpend)
+	}
+
+	// Another user without admission must not see Alice's private account display name.
+	deniedLabel, deniedBilling, _ := env.api.chatContextAccountInfo(context.Background(), "bob", chatUsageSubject{
+		owner:      "bob",
+		provider:   "pi-cli",
+		connection: piAccount.ID,
+	})
+	if deniedLabel != "" || deniedBilling != "" {
+		t.Fatalf("unauthorized user leaked account info: (%q, %q)", deniedLabel, deniedBilling)
+	}
+}
