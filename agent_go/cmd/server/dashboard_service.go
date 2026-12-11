@@ -275,7 +275,12 @@ func dashboardWorkspaceRequest(ctx context.Context, req dashboards.Request) (das
 			invalidateDashboardListCache(apiURL, req.Root)
 			defer invalidateDashboardListCache(apiURL, req.Root)
 		}
-		return dashboardWorkspaceRequestUncached(ctx, req)
+		result, err := dashboardWorkspaceRequestUncached(ctx, req)
+		if isMut && err == nil {
+			// Open pages show the new version by themselves (#7153).
+			publishReportChanged(req.Root)
+		}
+		return result, err
 	}
 	cleanRoot := strings.Trim(path.Clean("/"+strings.TrimSpace(req.Root)), "/")
 	flightKey := apiURL + "\x00" + req.Action + "\x00" + cleanRoot + "\x00" + strconv.FormatBool(req.Edit)

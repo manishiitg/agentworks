@@ -2,7 +2,7 @@
 // db/reports/. The shared toolbar selects the active document; each HTML file
 // tabs, sections, a sidebar, or a single scrolling page.
 
-import { memo, useCallback, useEffect, useMemo, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { LayoutDashboard, Loader2, RefreshCw } from 'lucide-react'
 import { DashboardEmptyState } from './DashboardEmptyState'
 import api, { agentApi, getApiBaseUrl } from '../../services/api'
@@ -10,7 +10,7 @@ import { useReportFilePreviewStore } from '../../stores/useReportFilePreviewStor
 import { useWorkspaceViewTargetStore } from '../../stores/useWorkspaceViewTargetStore'
 import ModalPortal from '../ui/ModalPortal'
 import { FilePreviewModal } from './reportWidgets/FilePreviewModal'
-import { HtmlReportFrame } from './reportWidgets/HtmlWidgetFrame'
+import { LiveReportFrame } from './reportWidgets/LiveReportFrame'
 import { DashboardPageFrame, type DashboardPageCapability } from './reportWidgets/DashboardPageFrame'
 import { ReportEmbedProvider, type ReportDataApi } from './reportWidgets/reportEmbedContext'
 import { createReportQuery } from './reportWidgets/reportQuery'
@@ -33,6 +33,10 @@ type ReportDocument = {
   path: string
   label: string
   html?: string
+  /** The page that was asked for, whichever revision of it is open. */
+  source?: string
+  /** The refresh this came from: the same page read again only refreshes its data. */
+  refresh?: number
   /** A published dashboard's server identity, for its function buttons. */
   published?: { resourceId: string; capability: DashboardPageCapability; product: string }
 }
@@ -242,6 +246,8 @@ function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, 
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [refreshNonce, setRefreshNonce] = useState(0)
+  // What is on screen; empty while nothing is.
+  const loadedFor = useRef('')
   const [catalog, setCatalog] = useState<(ReportDocumentCatalog & { workspacePath: string; activePath: string }) | null>(null)
   // open_workspace_view(view="report", target="<tab>") lands here; the frame
   // hands it to the report HTML, which owns its own tabs.
@@ -253,6 +259,8 @@ function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, 
   const selectedDocumentPath = useSelectedReportDocument(workspacePath, documentPath)
 
   const refresh = useCallback(() => setRefreshNonce(value => value + 1), [])
+  // The Refresh button starts the page again; everything else updates the open page in place (#7153).
+  const reload = useCallback(() => { loadedFor.current = ''; refresh() }, [refresh])
   // Re-run the dashboard when its HTML or its workflow DB is written through
   // the tools, or a run in this workflow finishes (at most every 2s during a
   // burst). No polling: without the live feed, manual refresh remains.
@@ -264,9 +272,14 @@ function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, 
   useEffect(() => {
     debugReportView('report loading', { workspacePath, refreshNonce })
     let cancelled = false
-    setLoading(true)
-    setReport(null)
-    setError(null)
+    const page = JSON.stringify([workspacePath, selectedDocumentPath, publishedView, documentPath, macProject])
+    const open = loadedFor.current === page
+    if (!open) {
+      loadedFor.current = ''
+      setLoading(true)
+      setReport(null)
+      setError(null)
+    }
     const load = async () => {
       // Direct links and restored dashboards do not mount the context card or
       // its document picker. Read the catalog here too so server-provided
@@ -282,13 +295,21 @@ function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, 
       if (cancelled) return null
       setCatalog(documents ? { ...documents, workspacePath, activePath: path } : null)
       const named = documents?.documents.find(document => document.path === path)
-      return next && named?.title && named.title !== 'Dashboard' ? { ...next, label: reportDocumentLabel(named, documents!.documents) } : next
+      return next && { ...next, source: path, refresh: refreshNonce, ...(named?.title && named.title !== 'Dashboard' ? { label: reportDocumentLabel(named, documents!.documents) } : {}) }
     }
     void load().then(next => {
-      if (cancelled) return
+      // A page already open stays when a later read finds nothing to show.
+      if (cancelled || (open && !next)) return
+      loadedFor.current = next ? page : ''
+      setError(null)
       setReport(next)
     }).catch(reason => {
-      if (!cancelled) setError(reason instanceof Error ? reason.message : 'Failed to load report.')
+      if (cancelled) return
+      // Removed, or no longer shared: say so. Anything else is passing trouble, and the open page stays.
+      if (open && ![403, 404, 410].includes((reason as { response?: { status?: number } })?.response?.status ?? 0)) return
+      loadedFor.current = ''
+      setReport(null)
+      setError(reason instanceof Error ? reason.message : 'Failed to load report.')
     }).finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
   }, [refreshNonce, selectedDocumentPath, workspacePath, publishedView, documentPath, macProject])
@@ -321,7 +342,7 @@ function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, 
               shows it only to whoever may change who opens it. */}
           {report && <ShareDashboardButton workspacePath={workspacePath} documentPath={report.path} />}
           {headerActions}
-          <button type="button" onClick={refresh} aria-label="Refresh dashboard" title="Refresh dashboard" className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-background/95 text-muted-foreground shadow-sm backdrop-blur-sm transition-colors hover:bg-muted hover:text-foreground">
+          <button type="button" onClick={reload} aria-label="Refresh dashboard" title="Refresh dashboard" className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-background/95 text-muted-foreground shadow-sm backdrop-blur-sm transition-colors hover:bg-muted hover:text-foreground">
             <RefreshCw className="h-3.5 w-3.5" />
           </button>
           {onClose && <button type="button" onClick={onClose} aria-label="Close dashboard" className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-background/95 text-lg text-muted-foreground shadow-sm backdrop-blur-sm transition-colors hover:bg-muted hover:text-foreground">×</button>}
@@ -337,12 +358,12 @@ function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, 
             {error && <div className="m-3 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">Failed to load report: {error}</div>}
 
             {!loading && !error && !report && (
-              <DashboardEmptyState description={emptyDescription} action={emptyAction} onRefresh={refresh} />
+              <DashboardEmptyState description={emptyDescription} action={emptyAction} onRefresh={reload} />
             )}
             {!loading && report && !report.html && <div className="m-3 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">Could not read {report.label}.</div>}
             {report?.html && (report.published
-              ? <DashboardPageFrame key={report.published.resourceId} {...report.published} html={report.html} title={report.label} autoHeight refreshToken={refreshNonce} focusTarget={reportFocus} className="block w-full border-0" />
-              : <HtmlReportFrame key={report.path} html={report.html} title={report.label} autoHeight refreshToken={refreshNonce} focusTarget={reportFocus} className="block w-full border-0" />)}
+              ? <DashboardPageFrame key={report.published.resourceId} {...report.published} html={report.html} title={report.label} autoHeight refreshToken={report.refresh} focusTarget={reportFocus} className="block w-full border-0" />
+              : <LiveReportFrame key={report.source} html={report.html} title={report.label} autoHeight refreshToken={report.refresh} focusTarget={reportFocus} className="block w-full border-0" />)}
           </div>
         </div>
         <FilePreviewModal />

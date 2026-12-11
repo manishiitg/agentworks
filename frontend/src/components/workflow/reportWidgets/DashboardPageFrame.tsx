@@ -7,10 +7,10 @@ import type { ActionRequest } from './reportActionButtons'
 import { installDashboardWidgetHost } from './dashboardWidgetHost'
 import type { ReportDocumentBridge } from './reportDocumentBridge'
 import { ReportActionDialog } from './ReportActionDialog'
-import { HtmlReportFrame } from './HtmlWidgetFrame'
+import { LiveReportFrame } from './LiveReportFrame'
 
 export type DashboardPageCapability = { can_view: boolean; can_use_functions?: boolean; reason?: string }
-type Props = ComponentProps<typeof HtmlReportFrame> & {
+type Props = ComponentProps<typeof LiveReportFrame> & {
   resourceId: string; capability: DashboardPageCapability; product: string
 }
 
@@ -37,7 +37,7 @@ export function DashboardPageFrame({ resourceId, capability, product, ...frame }
   }, [canUseFunctions, viewer, resourceId])
   const runtime = useMemo(() => data ? { data, widgets } : null, [data, widgets])
   return <ReportEmbedProvider value={runtime}>
-    <HtmlReportFrame key={`${viewer}:${resourceId}`} {...frame} />
+    <LiveReportFrame key={`${viewer}:${resourceId}`} {...frame} />
     {action && canUseFunctions && <ReportActionDialog resourceId={resourceId} request={action} theme={theme} onClose={() => setAction(null)} />}
   </ReportEmbedProvider>
 }

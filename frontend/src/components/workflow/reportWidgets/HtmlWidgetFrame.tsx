@@ -11,19 +11,24 @@ function forwardShortcut(key: KeyboardEvent) {
 }
 
 /** Authored HTML owns its rendering in an opaque document. Only report values and named controls cross. */
-function HtmlReportFrameComponent({ html, title, className, autoHeight = false, refreshToken = 0, focusTarget }: {
+function HtmlReportFrameComponent({ html, title, className, autoHeight = false, refreshToken = 0, focusTarget, restore, onFrame, onSettled }: {
   html: string; title: string; className: string; autoHeight?: boolean; refreshToken?: number
   focusTarget?: { value: string; token: number }
+  /** Where the person was in the version this one replaces (LiveReportFrame). */
+  restore?: Pick<ReportDocumentSnapshot, 'selection' | 'scroll'>
+  onFrame?: (frame: OpaqueReportFrame | null) => void
+  /** The page drew its data, or failed to. */
+  onSettled?: () => void
 }) {
   const dataApi = useReportDataApi()
   const factory = useReportWidgetFactory()
   const frame = useRef<HTMLIFrameElement>(null)
   const document = useRef<OpaqueReportFrame | null>(null)
   const binding = useRef<ReturnType<NonNullable<typeof factory>> | null>(null)
-  const savedSelection = useRef<ReportTabSelection | undefined>(undefined)
+  const savedSelection = useRef<ReportTabSelection | undefined>(restore?.selection)
   const applied = useRef({ dataApi, factory, refreshToken, focusTarget })
-  const latest = useRef({ dataApi, factory, title, autoHeight, refreshToken, focusTarget })
-  latest.current = { dataApi, factory, title, autoHeight, refreshToken, focusTarget }
+  const latest = useRef({ dataApi, factory, title, autoHeight, refreshToken, focusTarget, restore, onFrame, onSettled })
+  latest.current = { dataApi, factory, title, autoHeight, refreshToken, focusTarget, restore, onFrame, onSettled }
 
   const fitLogged = useRef<string | undefined>(undefined)
   const resize = (state: ReportDocumentSnapshot) => {
@@ -46,8 +51,8 @@ function HtmlReportFrameComponent({ html, title, className, autoHeight = false, 
     title: latest.current.title, dataApi: latest.current.dataApi,
     theme: window.document.documentElement.classList.contains('dark') || window.document.documentElement.classList.contains('dark-plus') ? 'dark' : 'light',
     tokenSource: frame.current, widgets: () => binding.current?.context() ?? {},
-    focus: latest.current.focusTarget, selection: savedSelection.current,
-    onState: resize, onShortcut: forwardShortcut,
+    focus: latest.current.focusTarget, selection: savedSelection.current, scroll: latest.current.restore?.scroll,
+    onState: state => { resize(state); if (state.state === 'ready' || state.state === 'error') latest.current.onSettled?.() }, onShortcut: forwardShortcut,
   })
 
   useLayoutEffect(() => {
@@ -58,7 +63,9 @@ function HtmlReportFrameComponent({ html, title, className, autoHeight = false, 
     binding.current = latest.current.factory?.(next.bridge) ?? null
     applied.current = { dataApi: latest.current.dataApi, factory: latest.current.factory, refreshToken: latest.current.refreshToken, focusTarget: latest.current.focusTarget }
     next.load(html)
+    latest.current.onFrame?.(next)
     return () => {
+      latest.current.onFrame?.(null)
       savedSelection.current = next.state.selection
       binding.current?.dispose(); binding.current = null
       next.dispose()

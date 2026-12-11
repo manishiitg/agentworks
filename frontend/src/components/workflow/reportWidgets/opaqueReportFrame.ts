@@ -3,20 +3,22 @@ import { ReportDocumentBridge } from './reportDocumentBridge'
 import { REPORT_THEME_VARS, withReportBootstrap, type ReportHostState, type ReportHostTheme } from './reportHostRuntime'
 import type { ReportDataApi } from './reportEmbedContext'
 import type { ReportTabSelection } from './reportTabSelection'
+import type { ReportScroll } from './reportPlace'
 import { selectReportDocument } from '../reportDocuments'
 
 export type ReportDocumentContext = {
   title: string; kind: 'report' | 'html'; dataAvailable: boolean; dataMethods: string[]; workspacePath: string
   theme: ReportHostTheme; tokens: Record<string, string>; viewportHeight: number
   functionsAvailable: boolean; blockedFunctions: string[]
-  focus?: { value: string; token: number }; selection?: ReportTabSelection
+  focus?: { value: string; token: number }; selection?: ReportTabSelection; scroll?: ReportScroll
 }
-export type ReportDocumentSnapshot = ReportHostState & { fitViewport?: boolean; fitReason?: 'authored' | 'viewport_root'; renderer?: string; selection?: ReportTabSelection }
+/** scroll, inUse and refreshes come only with an 'inspect' answer. */
+export type ReportDocumentSnapshot = ReportHostState & { fitViewport?: boolean; fitReason?: 'authored' | 'viewport_root'; renderer?: string; selection?: ReportTabSelection; scroll?: ReportScroll; inUse?: boolean; refreshes?: boolean }
 export type ReportFrameOptions = {
   runtimeUrl?: string; title: string; kind?: 'report' | 'html'; dataApi: ReportDataApi | null
   theme: ReportHostTheme; tokenSource?: HTMLElement | null
   widgets?: () => Partial<Pick<ReportDocumentContext, 'functionsAvailable' | 'blockedFunctions'>>
-  focus?: { value: string; token: number }; selection?: ReportTabSelection
+  focus?: { value: string; token: number }; selection?: ReportTabSelection; scroll?: ReportScroll
   onState?: (state: ReportDocumentSnapshot) => void
   onLink?: (href: string) => boolean
   onShortcut?: (event: KeyboardEvent) => boolean
@@ -91,7 +93,7 @@ export class OpaqueReportFrame {
     return { title: options.title, kind: options.kind ?? 'report', dataAvailable: Boolean(options.dataApi), dataMethods: methods.filter(name => typeof options.dataApi?.[name] === 'function'), workspacePath: options.dataApi?.workspacePath ?? '', theme: options.theme, tokens,
       viewportHeight: Math.max(0, Math.min(window.innerHeight, viewport?.bottom ?? window.innerHeight) - Math.max(this.frame.getBoundingClientRect().top, viewport?.top ?? 0)),
       functionsAvailable: false, blockedFunctions: [], ...options.widgets?.(),
-      focus: options.focus, selection: options.selection,
+      focus: options.focus, selection: options.selection, scroll: options.scroll,
       ...(this.tooLarge ? { kind: 'html' as const, dataAvailable: false, dataMethods: [], functionsAvailable: false, blockedFunctions: [] } : {}) }
   }
 
