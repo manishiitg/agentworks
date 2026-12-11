@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/skills"
 	mcpagent "github.com/manishiitg/mcpagent/agent"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
@@ -203,5 +204,78 @@ func TestNativeSkillInputSupportedIncludesMuseServe(t *testing.T) {
 	}
 	if nativeSkillInputSupported("muse-cli", "tmux") {
 		t.Fatal("a Muse terminal chat has no skill input")
+	}
+}
+
+func TestProjectSkillsAppearInSlashPickerAndDispatch(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("AGENTWORKS_STATE_ROOT", state)
+	workspace := externalCommandCrewRoot
+	releaseSkillMD := "---\nname: release-check\ndescription: Verify release checklist\n---\nCheck git status and tests."
+	hiddenSkillMD := "---\nname: hidden-helper\ndescription: Internal helper\nuser-invocable: false\n---\nHidden."
+
+	f, _ := newExternalCrewCommandFixture(t, func(router *gin.Engine) {
+		router.POST("/api/skills/workspace/list", func(c *gin.Context) {
+			var body struct {
+				WorkspacePath string `json:"workspace_path"`
+			}
+			_ = c.ShouldBindJSON(&body)
+			docs := []map[string]any{}
+			if strings.TrimSuffix(body.WorkspacePath, "/") == workspace {
+				docs = append(docs,
+					map[string]any{
+						"folder_name": "release-check",
+						"file_path":   workspace + "/skills/release-check/SKILL.md",
+						"document":    releaseSkillMD,
+					},
+					map[string]any{
+						"folder_name": "hidden-helper",
+						"file_path":   workspace + "/skills/hidden-helper/SKILL.md",
+						"document":    hiddenSkillMD,
+					},
+				)
+			}
+			c.JSON(http.StatusOK, map[string]any{"documents": docs, "usage": map[string][]string{}})
+		})
+	})
+
+	raw, _ := json.Marshal(map[string]any{
+		"version": 1,
+		"entries": map[string]any{
+			"work:s1": map[string]any{"profile_id": "work", "session_id": "s1", "workspace_path": workspace, "provider": "claude-code"},
+		},
+	})
+	f.write(t, productConversationRegistryPath("owner"), string(raw))
+
+	makeReq := func(user string) *http.Request {
+		r := httptest.NewRequest("GET", "/api/skills/invocation?workspace_path="+url.QueryEscape(workspace)+"&session_id=s1&provider=claude-code", nil)
+		return r.WithContext(context.WithValue(r.Context(), UserContextKey, &UserClaims{UserID: user, Username: user}))
+	}
+
+	w := httptest.NewRecorder()
+	f.api.ownNativeSkillRoute(false, f.api.nativeSkillCatalogHandler)(w, makeReq("owner"))
+	if w.Code != 200 {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	var catalog nativeSkillCatalog
+	if err := json.Unmarshal(w.Body.Bytes(), &catalog); err != nil {
+		t.Fatalf("decode catalog: %v", err)
+	}
+	if !catalog.Prepared || !catalog.Supported {
+		t.Fatalf("expected Prepared=true Supported=true, got %+v", catalog)
+	}
+	if len(catalog.Skills) != 1 || catalog.Skills[0].ID != "project:release-check" || catalog.Skills[0].Name != "release-check" || catalog.Skills[0].Source != "Project skill" {
+		t.Fatalf("unexpected project skill catalog: %+v", catalog.Skills)
+	}
+
+	req := QueryRequest{Query: "Run checks", SelectedFolder: workspace, RequestedSkillID: "project:release-check"}
+	if _, err := f.api.prepareRequestedSkill(makeReq("owner"), &req, "s1", "claude-code"); err != nil {
+		t.Fatalf("prepareRequestedSkill(project) failed: %v", err)
+	}
+	if req.requestedSkillName != "release-check" {
+		t.Fatalf("expected requestedSkillName=release-check, got %q", req.requestedSkillName)
+	}
+	if !strings.Contains(req.Query, "skills/release-check/SKILL.md") || !strings.Contains(req.Query, "Run checks") {
+		t.Fatalf("unexpected augmented query: %q", req.Query)
 	}
 }

@@ -227,6 +227,66 @@ func appendCompanySkillChoices(r *http.Request, out *nativeSkillCatalog, request
 	}
 }
 
+const projectSkillSourcePrefix = "project:"
+
+func appendProjectSkillChoices(r *http.Request, out *nativeSkillCatalog, requestedProvider string) {
+	if out == nil || r == nil {
+		return
+	}
+	workspacePath := strings.TrimSpace(r.URL.Query().Get("workspace_path"))
+	if workspacePath == "" {
+		return
+	}
+	inv, err := skills.DiscoverSkillsIn(getWorkspaceAPIURL(), workspacePath)
+	if err != nil || inv == nil || len(inv.Skills) == 0 {
+		return
+	}
+	listed := make(map[string]bool, len(out.Skills)*2)
+	for _, existing := range out.Skills {
+		if n := strings.ToLower(strings.TrimSpace(existing.Name)); n != "" {
+			listed[n] = true
+		}
+		if strings.HasPrefix(existing.ID, companySkillSourcePrefix) {
+			listed[strings.ToLower(strings.TrimPrefix(existing.ID, companySkillSourcePrefix))] = true
+		}
+	}
+	provider := firstNonEmptyTrimmed(requestedProvider, out.Provider)
+	added := 0
+	for _, sk := range inv.Skills {
+		if sk.Builtin || sk.Managed || sk.ValidationError != "" {
+			continue
+		}
+		if sk.Frontmatter.UserInvocable != nil && !*sk.Frontmatter.UserInvocable {
+			continue
+		}
+		folder := strings.TrimSpace(sk.FolderName)
+		if folder == "" || strings.ContainsAny(folder, "/\\") || folder == "." || folder == ".." {
+			continue
+		}
+		name := firstNonEmptyTrimmed(sk.Frontmatter.Name, folder)
+		if listed[strings.ToLower(name)] || listed[strings.ToLower(folder)] {
+			continue
+		}
+		listed[strings.ToLower(name)] = true
+		listed[strings.ToLower(folder)] = true
+		out.Skills = append(out.Skills, nativeSkillChoice{
+			ID:          projectSkillSourcePrefix + folder,
+			Name:        name,
+			Description: sk.Frontmatter.Description,
+			Source:      "Project skill",
+			Provider:    provider,
+		})
+		added++
+	}
+	if added > 0 {
+		out.Prepared = true
+		out.Supported = true
+		if out.Message == "" {
+			out.Message = "Choose one skill for this message."
+		}
+	}
+}
+
 func (api *StreamingAPI) nativeSkillCatalogHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	snapshot, status, err := api.loadRuntimeSkillInventory(r)
@@ -237,6 +297,7 @@ func (api *StreamingAPI) nativeSkillCatalogHandler(w http.ResponseWriter, r *htt
 	requestedProvider := r.URL.Query().Get("provider")
 	catalog := currentNativeSkillChoices(snapshot, requestedProvider)
 	appendCompanySkillChoices(r, &catalog, requestedProvider)
+	appendProjectSkillChoices(r, &catalog, requestedProvider)
 	writeUsersJSON(w, 200, catalog)
 }
 
@@ -267,6 +328,7 @@ func (api *StreamingAPI) prepareRequestedSkill(r *http.Request, req *QueryReques
 	}
 	catalog := currentNativeSkillChoices(snapshot, provider)
 	appendCompanySkillChoices(request, &catalog, provider)
+	appendProjectSkillChoices(request, &catalog, provider)
 	if !catalog.Prepared || !catalog.Supported {
 		return r, fmt.Errorf("%s", firstNonEmptyTrimmed(catalog.Message, "Send a message without a skill to prepare this chat's native skills."))
 	}
@@ -288,6 +350,21 @@ func (api *StreamingAPI) prepareRequestedSkill(r *http.Request, req *QueryReques
 			log.Printf("[COMPANY_SKILLS] event=skill_invoked_from_picker session=%s provider=%s slug=%s actor=%s", session, provider, slug, actor.UserID)
 			req.requestedSkillName = skill.Name
 			directive := fmt.Sprintf("[Company skill requested: %s (company:%s) — load and follow its instructions via skills/%s/SKILL.md or company_skills(action=\"get\", slug=%q) before acting.]", skill.Name, slug, slug, slug)
+			if strings.TrimSpace(req.Query) == "" {
+				req.Query = directive
+			} else {
+				req.Query = directive + "\n\n" + req.Query
+			}
+			return r, nil
+		}
+		if strings.HasPrefix(skill.ID, projectSkillSourcePrefix) {
+			folder := strings.TrimPrefix(skill.ID, projectSkillSourcePrefix)
+			if folder == "" || strings.ContainsAny(folder, "/\\") || folder == "." || folder == ".." {
+				return r, fmt.Errorf("Invalid project skill selector.")
+			}
+			log.Printf("[PROJECT_SKILL] event=skill_invoked_from_picker session=%s provider=%s folder=%s", session, provider, folder)
+			req.requestedSkillName = skill.Name
+			directive := fmt.Sprintf("[Project skill requested: %s — load and follow its instructions from skills/%s/SKILL.md before acting.]", skill.Name, folder)
 			if strings.TrimSpace(req.Query) == "" {
 				req.Query = directive
 			} else {
