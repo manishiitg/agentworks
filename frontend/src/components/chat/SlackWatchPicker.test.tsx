@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { ConditionTrigger } from '../../api/conditionTriggers'
 import type { PollingEvent } from '../../services/api-types'
-import { appWatchBadge, extractFirstSlackArchiveUrl, isManageableSessionWatch, isManageableSlackWait, parseSlackArchiveUrl, sessionWatchShortLabel, slackReadTargetsByReply } from '../../utils/slackWaits'
+import { appWatchBadge, buildEditWatcherPrompt, buildFixWatcherPrompt, extractFirstSlackArchiveUrl, isManageableSessionWatch, isManageableSlackWait, parseSlackArchiveUrl, sessionWatchShortLabel, slackReadTargetsByReply } from '../../utils/slackWaits'
 import { ReplySlackReadOffers } from './ReplySlackWaits'
 import { ActiveSlackWatchList, SlackWatchComposerChip, WATCH_GOOGLE_APPS_CHAT_PROMPT, WATCH_LINEAR_CHAT_PROMPT, WATCH_NOTION_CHAT_PROMPT } from './SlackWatchPicker'
 
@@ -474,4 +474,53 @@ it('ActiveSlackWatchList renders Gmail, Linear, and Notion chat watchers and mul
   await act(async () => (host!.querySelector('[data-testid="watch-add-notion"]') as HTMLButtonElement).click())
   expect(onSendWatchPrompt).toHaveBeenLastCalledWith(WATCH_NOTION_CHAT_PROMPT)
   expect(onClose).toHaveBeenCalledTimes(3)
+})
+
+it('ActiveSlackWatchList offers 1-click Fix with agent on failing watchers and Edit on custom watchers (#7061)', async () => {
+  const onSendWatchPrompt = vi.fn()
+  const onClose = vi.fn()
+  const failing: ConditionTrigger[] = [
+    {
+      id: 'cond-slack-tasks',
+      name: 'Slack -> Project tasks',
+      enabled: true,
+      cron_expression: '*/5 * * * *',
+      timezone: '',
+      script: 'watchers/cond-slack-tasks.py',
+      sha256: '',
+      revision: 'rev-err-1',
+      last_status: 'error',
+      last_error: 'events must be an array of at most 20 items',
+      target: { kind: 'agent', chat_id: 'chat-a' },
+    },
+  ]
+
+  host = document.createElement('div')
+  document.body.appendChild(host)
+  const root = createRoot(host)
+  await act(async () => {
+    root.render(
+      <ActiveSlackWatchList
+        projectId="project-1"
+        sessionId="chat-1"
+        activeWaits={failing}
+        onSendWatchPrompt={onSendWatchPrompt}
+        onClose={onClose}
+      />,
+    )
+  })
+
+  expect(host.textContent).toContain('events must be an array of at most 20 items')
+  const fixBtn = host.querySelector('[data-testid="watch-fix-with-agent"]') as HTMLButtonElement
+  expect(fixBtn).not.toBeNull()
+  await act(async () => fixBtn.click())
+  expect(onSendWatchPrompt).toHaveBeenCalledWith(buildFixWatcherPrompt(failing[0]))
+  expect(onSendWatchPrompt.mock.calls[0][0]).toContain('cond-slack-tasks')
+  expect(onSendWatchPrompt.mock.calls[0][0]).toContain('events must be an array of at most 20 items')
+  expect(onClose).toHaveBeenCalledTimes(1)
+
+  const editBtn = host.querySelector('[data-testid="app-watch-edit"]') as HTMLButtonElement
+  await act(async () => editBtn.click())
+  expect(onSendWatchPrompt).toHaveBeenLastCalledWith(buildEditWatcherPrompt(failing[0]))
+  expect(onClose).toHaveBeenCalledTimes(2)
 })

@@ -1,11 +1,13 @@
 import axios from 'axios'
-import { ChevronDown, ChevronRight, CircleDot, ExternalLink, GitPullRequest, Loader2, Mail, MessageSquare, Plus, SlidersHorizontal, Zap } from 'lucide-react'
+import { ChevronDown, ChevronRight, CircleDot, ExternalLink, GitPullRequest, Loader2, Mail, MessageSquare, Plus, SlidersHorizontal, Sparkles, Zap } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { conditionTriggersApi, type ConditionGitHubPRMode, type ConditionTrigger, type ReplyWaitMode } from '../../api/conditionTriggers'
 import { useProductSurfaceStore } from '../../stores/useProductSurfaceStore'
 import { setWorkspaceViewTarget } from '../../hooks/useWorkspaceViewTarget'
 import {
   appWatchBadge,
+  buildEditWatcherPrompt,
+  buildFixWatcherPrompt,
   effectiveReplyMode,
   extractFirstSlackArchiveUrl,
   githubPRModeDescription,
@@ -614,10 +616,23 @@ export function ActiveSlackWatchList({
                 )}
 
                 {status === 'error' ? (
-                  <p className="text-[11px] text-destructive">
-                    Can’t read Slack right now.{' '}
-                    <button type="button" className="underline" onClick={() => { openSlackConnections(); onClose?.() }}>Reconnect in Connections</button>
-                  </p>
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-destructive">
+                    <span>
+                      Can’t read Slack right now.{' '}
+                      <button type="button" className="underline" onClick={() => { openSlackConnections(); onClose?.() }}>Reconnect in Connections</button>
+                    </span>
+                    {canAddWatch && (
+                      <button
+                        type="button"
+                        data-testid="watch-fix-with-agent"
+                        onClick={() => askSource(buildFixWatcherPrompt(group.waits.find(w => w.last_status === 'error') ?? primary))}
+                        className="inline-flex items-center gap-1 rounded-md bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/15"
+                      >
+                        <Sparkles aria-hidden="true" className="h-3 w-3" />
+                        Fix with agent
+                      </button>
+                    )}
+                  </div>
                 ) : isEditing && (
                   <div className="space-y-2 border-t border-border pt-2" data-testid="slack-watch-rules-drawer">
                     <div className="space-y-1">
@@ -806,10 +821,23 @@ export function ActiveSlackWatchList({
                 </div>
 
                 {hasError ? (
-                  <p className="text-[11px] text-destructive">
-                    Can’t read GitHub right now.{' '}
-                    <button type="button" className="underline" onClick={() => { openGitHubConnections(); onClose?.() }}>Reconnect in Connections</button>
-                  </p>
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-destructive">
+                    <span>
+                      Can’t read GitHub right now.{' '}
+                      <button type="button" className="underline" onClick={() => { openGitHubConnections(); onClose?.() }}>Reconnect in Connections</button>
+                    </span>
+                    {canAddWatch && (
+                      <button
+                        type="button"
+                        data-testid="watch-fix-with-agent"
+                        onClick={() => askSource(buildFixWatcherPrompt(item))}
+                        className="inline-flex items-center gap-1 rounded-md bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/15"
+                      >
+                        <Sparkles aria-hidden="true" className="h-3 w-3" />
+                        Fix with agent
+                      </button>
+                    )}
+                  </div>
                 ) : isEditing && (
                   <div className="space-y-1.5 border-t border-border pt-2" data-testid="github-pr-mode-drawer">
                     <p className="text-[11px] font-medium text-foreground">PR watch mode</p>
@@ -934,10 +962,23 @@ export function ActiveSlackWatchList({
                 </div>
 
                 {hasError ? (
-                  <p className="text-[11px] text-destructive">
-                    Can’t read GitHub right now.{' '}
-                    <button type="button" className="underline" onClick={() => { openGitHubConnections(); onClose?.() }}>Reconnect in Connections</button>
-                  </p>
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-destructive">
+                    <span>
+                      Can’t read GitHub right now.{' '}
+                      <button type="button" className="underline" onClick={() => { openGitHubConnections(); onClose?.() }}>Reconnect in Connections</button>
+                    </span>
+                    {canAddWatch && (
+                      <button
+                        type="button"
+                        data-testid="watch-fix-with-agent"
+                        onClick={() => askSource(buildFixWatcherPrompt(item))}
+                        className="inline-flex items-center gap-1 rounded-md bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/15"
+                      >
+                        <Sparkles aria-hidden="true" className="h-3 w-3" />
+                        Fix with agent
+                      </button>
+                    )}
+                  </div>
                 ) : isEditing && (
                   <div className="space-y-2 border-t border-border pt-2" data-testid="github-issue-rules-drawer">
                     <div className="space-y-1">
@@ -1056,6 +1097,17 @@ export function ActiveSlackWatchList({
                   <span className={`shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground ${paused ? 'opacity-70' : ''}`}>
                     {badge.label}
                   </span>
+                  {canAddWatch && (
+                    <button
+                      type="button"
+                      data-testid="app-watch-edit"
+                      disabled={busy}
+                      onClick={() => askSource(buildEditWatcherPrompt(item))}
+                      className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+                    >
+                      Edit
+                    </button>
+                  )}
                   {paused ? (
                     <button
                       type="button"
@@ -1090,8 +1142,23 @@ export function ActiveSlackWatchList({
                 <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-muted-foreground">
                   <span>{paused ? `Paused · ${subtitle}` : hasError ? 'Needs attention' : subtitle}</span>
                 </div>
-                {hasError && item.last_error && (
-                  <p className="truncate text-[11px] text-destructive" title={item.last_error}>{item.last_error}</p>
+                {(hasError || Boolean(item.last_error)) && (
+                  <div className="space-y-1.5">
+                    {item.last_error && (
+                      <p className="line-clamp-3 break-words text-[11px] text-destructive" title={item.last_error}>{item.last_error}</p>
+                    )}
+                    {canAddWatch && (
+                      <button
+                        type="button"
+                        data-testid="watch-fix-with-agent"
+                        onClick={() => askSource(buildFixWatcherPrompt(item))}
+                        className="inline-flex items-center gap-1 rounded-md bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/15"
+                      >
+                        <Sparkles aria-hidden="true" className="h-3 w-3" />
+                        Fix with agent
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
             )
