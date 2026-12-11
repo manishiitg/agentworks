@@ -82,6 +82,18 @@
   },
   {
     "family": "dashboard",
+    "name": "comments",
+    "member": "list_artifact_comments",
+    "description": "Read people's comments on an Artifact."
+  },
+  {
+    "family": "dashboard",
+    "name": "answer_comment",
+    "member": "answer_artifact_comment",
+    "description": "Answer one comment on an Artifact after updating the page."
+  },
+  {
+    "family": "dashboard",
     "name": "delete",
     "member": "delete_dashboard",
     "description": "Delete the dashboard and its public and short links, keeping files, run history and project functions."

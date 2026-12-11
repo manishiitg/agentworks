@@ -6,6 +6,7 @@ import { installDashboardActionButtons } from './reportActionButtons'
 import { readReportTabSelection, restoreReportTabSelection } from './reportTabSelection'
 import { reportMotionCapture } from './reportMotion'
 import { readReportScroll, reportScrollRestorer, trackReportUse } from './reportPlace'
+import { installPageComments, type PageComments } from './pageComments'
 import { inspectReportUI } from '../../../report-preview/uiChecks'
 import type { ReportDataApi } from './reportEmbedContext'
 import type { ReportDocumentContext } from './opaqueReportFrame'
@@ -22,6 +23,12 @@ export function startReportFrameDocument(initial: ReportDocumentContext & { chan
   let animation = 0
   const inUse = trackReportUse(document, () => reportMotionCapture(document).some(motion => motion.playing))
   const restoreScroll = reportScrollRestorer(document, initial.scroll ?? [])
+  let showComments: ReturnType<typeof installPageComments> | undefined
+  const setComments = (next: PageComments | undefined) => {
+    if (!document.body || !showComments && !next) return
+    showComments ??= installPageComments(document, event => bridge.notify('comment', [event]))
+    showComments(next)
+  }
   let readsData = false
   const call = (name: string, args: unknown[]) => { readsData = true; return bridge.request('data.' + name, args) }
   const api: ReportDataApi = {
@@ -91,12 +98,14 @@ export function startReportFrameDocument(initial: ReportDocumentContext & { chan
     if (next.kind === 'html' && document.documentElement.getAttribute('data-report-state') !== 'error') document.documentElement.setAttribute('data-report-state', 'ready')
     applyReportDocumentTheme(document, null, next.theme, themeChanged && !dispatchData)
     window.dispatchEvent(new Event('resize'))
+    setComments(next.comments)
     publishState()
   }
   bridge.handle('context', (next, refresh) => {
     if (next && typeof next === 'object') apply(next as ReportDocumentContext, refresh === true)
   })
   bridge.handle('actions.blocked', names => { if (Array.isArray(names)) actions?.setBlocked(names.filter(name => typeof name === 'string')) })
+  bridge.handle('comments', next => { context = { ...context, comments: next as PageComments | undefined }; setComments(context.comments) })
   bridge.handle('inspect', () => ({ ...snapshot(), scroll: readReportScroll(document), inUse: inUse(), refreshes: !readsData || reportRefreshes(document) }))
   bridge.handle('ui.checks', () => inspectReportUI(document, window.innerWidth))
   bridge.handle('motion', seconds => reportMotionCapture(document, typeof seconds === 'number' ? seconds : undefined))

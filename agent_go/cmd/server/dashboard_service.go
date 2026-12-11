@@ -31,9 +31,9 @@ type dashboardTarget struct {
 	PageOnly bool
 }
 
-// dashboardPageActions are what a page-only caller may do: open, list and link the pages, and see a page's videos.
+// dashboardPageActions are what a page-only caller may do: open, list and link the pages, and see a page's videos and comments.
 func dashboardPageAction(action string) bool {
-	return action == "get" || action == "list" || action == "link" || action == "videos"
+	return action == "get" || action == "list" || action == "link" || action == "videos" || action == "comments"
 }
 
 // dashboardPageTarget is dashboardTarget for reading the pages themselves: it also admits someone the project's
@@ -434,6 +434,8 @@ func dashboardError(w http.ResponseWriter, err error) {
 // The authenticated transport supplies claims; JSON cannot set roles or edit rights.
 func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request) {
 	var args struct {
+		CommentID             string            `json:"comment_id"`
+		Text                  string            `json:"text"`
 		ExportID              string            `json:"export_id"`
 		Submission            string            `json:"submission_id"`
 		Composition           string            `json:"composition_path"`
@@ -527,6 +529,10 @@ func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request
 	}
 	if args.Action == "export_motion" {
 		api.dashboardMotionOperation(w, r, target, args.Composition, args.ExportID, args.Submission, dashboardExportOptions{SourceMode: args.SourceMode, Dashboard: args.ID, Revision: args.Revision, Theme: args.Theme, Width: args.ExportWidth, Height: args.ExportHeight, Duration: args.Duration, FPS: args.FPS})
+		return
+	}
+	if args.Action == "comments" || args.Action == "answer_comment" {
+		api.handleDashboardCommentTool(w, r, claims, target, args.Action, args.ID, args.CommentID, args.Text)
 		return
 	}
 	if args.Action == "videos" {
@@ -635,6 +641,7 @@ func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request
 		if result.Dashboard != nil {
 			page = result.Dashboard.ID
 		}
+		noteArtifactAgent(r.Context(), claims, target, args.Action, page)
 		api.dashboardTeamCopyAfter(r.Context(), claims, target, args.Action, page)
 	}
 	if (args.Action == "create" || args.Action == "update") && result.Dashboard != nil {

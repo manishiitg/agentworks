@@ -12,6 +12,7 @@ import ModalPortal from '../ui/ModalPortal'
 import { FilePreviewModal } from './reportWidgets/FilePreviewModal'
 import { LiveReportFrame } from './reportWidgets/LiveReportFrame'
 import { DashboardPageFrame, type DashboardPageCapability } from './reportWidgets/DashboardPageFrame'
+import { useArtifactComments } from './reportWidgets/ArtifactComments'
 import { ReportEmbedProvider, type ReportDataApi } from './reportWidgets/reportEmbedContext'
 import { createReportQuery } from './reportWidgets/reportQuery'
 import { isStreamableReportMediaPath } from './reportWidgets/reportMedia'
@@ -38,7 +39,7 @@ type ReportDocument = {
   /** The refresh this came from: the same page read again only refreshes its data. */
   refresh?: number
   /** A published dashboard's server identity, for its function buttons. */
-  published?: { resourceId: string; capability: DashboardPageCapability; product: string }
+  published?: { resourceId: string; capability: DashboardPageCapability; product: string; artifact: boolean }
 }
 
 const otherWorkspacePrefix = 'workspace:'
@@ -218,7 +219,7 @@ async function loadReportDocument(workspacePath: string, documentPath = 'db/repo
     const { data: discovery } = await api.post<{ resource_id?: string; dashboard?: { revision?: string } }>('/api/dashboards', { workspace: workspacePath, action: 'get', dashboard_id: slug })
     const currentRevision = discovery.dashboard?.revision
     if (discovery.resource_id && (!explicitRevision || allowedDocumentPath.startsWith(`db/reports/managed/${slug}/${currentRevision}/`))) {
-      const { data: view } = await api.get<{ resource_id: string; product: string; dashboard: { revision: string }; capability: DashboardPageCapability; live_page?: { document_path: string; html: string } }>(`/api/dashboards/${encodeURIComponent(discovery.resource_id)}`)
+      const { data: view } = await api.get<{ resource_id: string; product: string; dashboard: { revision: string; artifact?: boolean; motion?: boolean }; capability: DashboardPageCapability; live_page?: { document_path: string; html: string } }>(`/api/dashboards/${encodeURIComponent(discovery.resource_id)}`)
       // Authored pages keep their saved revision. The server may supply
       // current HTML for its untouched automatic page on the stable URL.
       if (view.live_page && allowedDocumentPath === view.live_page.document_path) {
@@ -227,7 +228,7 @@ async function loadReportDocument(workspacePath: string, documentPath = 'db/repo
       } else if (!explicitRevision) {
         allowedDocumentPath = `db/reports/managed/${slug}/${view.dashboard.revision}/index.html`
       }
-      published = { resourceId: view.resource_id, capability: view.capability, product: view.product }
+      published = { resourceId: view.resource_id, capability: view.capability, product: view.product, artifact: Boolean(view.dashboard.artifact) && !view.dashboard.motion }
     }
   }
   if (!published && allowedDocumentPath.startsWith('db/reports/managed/')) {
@@ -333,13 +334,16 @@ function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, 
     : dashboardTitle
   const shellClass = focusTier === 'mobile' ? 'mx-auto w-full max-w-[480px] p-1.5' : 'w-full max-w-full'
   const runtime = useMemo(() => ({ data: dataApi }), [dataApi])
+  const comments = useArtifactComments(report?.published?.artifact ? report.published.resourceId : undefined, report?.refresh)
 
   return (
     <ReportEmbedProvider value={runtime}>
       <div className="relative flex h-full w-full flex-col overflow-hidden bg-background text-foreground">
+        {hideToolbar && comments.buttons && <WorkspaceViewHeader local icon={LayoutDashboard} title={dashboardTitle} actions={comments.buttons} className="border-b border-border" />}
         {!hideToolbar && <WorkspaceViewHeader icon={LayoutDashboard} title={title} actions={<>
           {/* Share is the main action on a page people pass around (PLAT-750), full width too (owner, 8 Dec); the server
               shows it only to whoever may change who opens it. */}
+          {comments.buttons}
           {report && <ShareDashboardButton workspacePath={workspacePath} documentPath={report.path} />}
           {headerActions}
           <button type="button" onClick={reload} aria-label="Refresh dashboard" title="Refresh dashboard" className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-background/95 text-muted-foreground shadow-sm backdrop-blur-sm transition-colors hover:bg-muted hover:text-foreground">
@@ -347,11 +351,12 @@ function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, 
           </button>
           {onClose && <button type="button" onClick={onClose} aria-label="Close dashboard" className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-background/95 text-lg text-muted-foreground shadow-sm backdrop-blur-sm transition-colors hover:bg-muted hover:text-foreground">×</button>}
         </>} />}
+        <div ref={comments.container} className="relative flex min-h-0 flex-1">
         <div
           tabIndex={0}
           aria-label="Dashboard content"
           data-report-viewport
-          className={`min-h-0 flex-1 overflow-y-auto overscroll-y-contain ${!loading && !error && !report ? 'flex flex-col' : ''}`}
+          className={`min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-y-contain ${!loading && !error && !report ? 'flex flex-col' : ''}`}
         >
           <div className={`${shellClass} ${!loading && !error && !report ? 'flex flex-1 items-center justify-center' : ''}`}>
             {loading && !report && <div className="flex min-h-64 items-center justify-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading dashboard…</div>}
@@ -362,9 +367,11 @@ function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, 
             )}
             {!loading && report && !report.html && <div className="m-3 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">Could not read {report.label}.</div>}
             {report?.html && (report.published
-              ? <DashboardPageFrame key={report.published.resourceId} {...report.published} html={report.html} title={report.label} autoHeight refreshToken={report.refresh} focusTarget={reportFocus} className="block w-full border-0" />
+              ? <DashboardPageFrame key={report.published.resourceId} resourceId={report.published.resourceId} capability={report.published.capability} product={report.published.product} {...comments.frame} html={report.html} title={report.label} autoHeight refreshToken={report.refresh} focusTarget={reportFocus} className="block w-full border-0" />
               : <LiveReportFrame key={report.source} html={report.html} title={report.label} autoHeight refreshToken={report.refresh} focusTarget={reportFocus} className="block w-full border-0" />)}
           </div>
+        </div>
+        {comments.panel}
         </div>
         <FilePreviewModal />
       </div>

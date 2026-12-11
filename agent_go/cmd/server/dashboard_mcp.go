@@ -13,7 +13,7 @@ import (
 	"github.com/manishiitg/coding-agent-loop/workspace/dashboards"
 )
 
-var dashboardActions = map[string]string{"upload_dashboard_asset": "upload", "get_dashboard_catalog": "catalog", "export_dashboard_motion": "export_motion", "list_dashboard_videos": "videos", "export_dashboard_static": "export_static", "share_dashboard_with_team": dashboardTeamAction, "list_dashboards": "list", "get_dashboard": "get", "create_dashboard": "create", "update_dashboard": "update", "validate_dashboard": "validate", "preview_dashboard": "preview", "delete_dashboard": "delete", "undelete_dashboard": "undelete", "restore_dashboard": "restore", "get_dashboard_link": "link", "get_report_link": "link", "get_dashboard_share": "share_status", "share_dashboard": "share"}
+var dashboardActions = map[string]string{"upload_dashboard_asset": "upload", "get_dashboard_catalog": "catalog", "export_dashboard_motion": "export_motion", "list_dashboard_videos": "videos", "list_artifact_comments": "comments", "answer_artifact_comment": "answer_comment", "export_dashboard_static": "export_static", "share_dashboard_with_team": dashboardTeamAction, "list_dashboards": "list", "get_dashboard": "get", "create_dashboard": "create", "update_dashboard": "update", "validate_dashboard": "validate", "preview_dashboard": "preview", "delete_dashboard": "delete", "undelete_dashboard": "undelete", "restore_dashboard": "restore", "get_dashboard_link": "link", "get_report_link": "link", "get_dashboard_share": "share_status", "share_dashboard": "share"}
 
 func isDashboardTool(name string) bool { return dashboardActions[name] != "" }
 func dashboardToolDefinitions(add func(string, string, bool, bool, map[string]any, ...string)) {
@@ -116,6 +116,21 @@ func dashboardToolDefinitions(add func(string, string, bool, bool, map[string]an
 		"workspace":    externalString("Project root, for an owned project."),
 		"dashboard_id": externalString("Dashboard slug from the dashboard list."),
 	}, "dashboard_id")
+	commentProps := map[string]any{
+		"workflow_id":  externalString("Workflow or Flow ID. Pass exactly one of workflow_id, crew_id or workspace."),
+		"crew_id":      externalString("Project ID."),
+		"workspace":    externalString("Project root, for an owned project."),
+		"dashboard_id": externalString("Artifact slug from the dashboard list."),
+	}
+	add("list_artifact_comments", "Read people's comments on an Artifact: each one's marked words (quote), text, replies and status (new, sent, answered, resolved). Use when asked to look at or fix the comments on a page. Only Artifacts have comments.", false, false, commentProps, "dashboard_id")
+	answerProps := map[string]any{
+		"comment_id": externalString("Comment ID from the comments list or the message that brought it."),
+		"text":       externalString("One short line for the person: what you changed, or your question if it is unclear."),
+	}
+	for key, value := range commentProps {
+		answerProps[key] = value
+	}
+	add("answer_artifact_comment", "Answer one comment on an Artifact after changing the page (update first). The answer shows under the comment on the page; people resolve comments, you don't.", true, false, answerProps, "dashboard_id", "comment_id", "text")
 	add("share_dashboard_with_team", "Share one Artifact with this project's Team, or stop sharing it. mode on saves the page as one self-contained HTML file (styles, images and fonts inside) in the Team's shared folder under artifacts/; the folder sync carries it to every teammate, whose Artifacts page lists it under From the Team, and its /d/ link opens for them. Later saves refresh the copy by themselves, and deleting the page removes it. On a Mac, an Artifact saved in a chat the whole Team can read is shared by itself; use mode on for one made in a private or limited chat, when the person asks. mode off removes the Team copy and later saves do not bring it back; the page itself stays. Only Artifacts: a dashboard shows live data a copy can't carry. Needs the project's Team to be on. People who build the project only.", true, false, map[string]any{
 		"crew_id":      externalString("Project ID from workspace action=list or the dashboard list."),
 		"workspace":    externalString("Existing project root."),
