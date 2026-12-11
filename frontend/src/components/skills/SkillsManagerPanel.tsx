@@ -1,10 +1,11 @@
 import { WorkspacePanelActions } from '../workspace/WorkspacePanelHeaderSlots'
 import { useEffect, useCallback, useRef, useState } from 'react'
-import { Loader2, AlertCircle, RefreshCw } from 'lucide-react'
+import { Loader2, AlertCircle, RefreshCw, Trash2 } from 'lucide-react'
 import { WorkspacePanelBack } from '../workspace/WorkspacePanelNavigation'
-import { skillsApi } from '../../api/skills'
-import type { Skill } from '../../types/skills'
+import { skillsApi, type SkillPlace } from '../../api/skills'
+import type { ListSkillsResponse, Skill } from '../../types/skills'
 import SkillRow from './SkillRow'
+import { PlaceMenu } from '../integrations/VaultPlaceMenu'
 import { useCanWriteWorkflow } from '../../hooks/useCanWriteWorkflow'
 import { agentApi } from '../../services/api'
 import { useAuthStore } from '../../stores/useAuthStore'
@@ -48,6 +49,9 @@ export default function SkillsManagerPanel({
 }: SkillsManagerPanelProps) {
   const [skills, setSkills] = useState<Skill[]>([])
   const [usage, setUsage] = useState<Record<string, string[]>>({})
+  const [mySkills, setMySkills] = useState<NonNullable<ListSkillsResponse['my_skills']>>([])
+  const [placeNotice, setPlaceNotice] = useState('')
+  const [placing, setPlacing] = useState('')
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [uninstalling, setUninstalling] = useState(false)
@@ -75,7 +79,7 @@ export default function SkillsManagerPanel({
     setError(null)
     try {
       const [inventoryResult, profileResult] = await Promise.allSettled([
-        skillsApi.listSkills(workspacePath),
+        skillsApi.listSkills(workspacePath, customOnly),
         profileId ? agentApi.getAgentProfile(profileId, profileVersion, true) : Promise.resolve({}),
       ])
       if (version !== generation.current || activeScope.current !== scope) return
@@ -83,6 +87,7 @@ export default function SkillsManagerPanel({
       const response = inventoryResult.value
       setSkills(response.skills || [])
       setUsage(response.usage || {})
+      setMySkills(response.my_skills || [])
       setLoadedScope(scope)
       setDefaults(null)
       if (profileResult.status === 'rejected') throw new Error('Product defaults could not be loaded. Installed files are shown; try again to check their inclusion.')
@@ -93,11 +98,13 @@ export default function SkillsManagerPanel({
     } finally {
       if (version === generation.current && activeScope.current === scope) setIsLoading(false)
     }
-  }, [workspacePath, profileId, profileVersion, scope])
+  }, [workspacePath, profileId, profileVersion, scope, customOnly])
 
   useEffect(() => {
     setSkills([])
     setUsage({})
+    setMySkills([])
+    setPlaceNotice('')
     setDefaults(null)
     setLoadedScope('')
     setViewedSkill(null)
@@ -124,6 +131,23 @@ export default function SkillsManagerPanel({
     } catch (cause) {
       if (activeScope.current === scope) setError(cause instanceof Error ? cause.message : 'Failed to uninstall skill')
     } finally { setUninstalling(false) }
+  }
+
+  const placed = async (message: string) => {
+    setPlaceNotice(message)
+    await loadSkills()
+  }
+  const placeMine = async (slug: string, name: string, place: SkillPlace) => {
+    if (!workspacePath || placing) return
+    if (place === 'remove' && !window.confirm(`Take "${name}" off all your computers? Projects that use it keep their copy.`)) return
+    setPlacing(slug)
+    setError(null)
+    try {
+      await placed((await skillsApi.setPlace(slug, workspacePath, place)).message)
+    } catch (cause) {
+      const data = (cause as { response?: { data?: { error?: string } } })?.response?.data
+      setError(data?.error || `${name} could not be changed. Try again.`)
+    } finally { setPlacing('') }
   }
 
   const allSkills = loadedScope === scope ? [...skills, ...additionalSkills.filter(extra => !skills.some(skill => skill.folder_name === extra.folder_name))] : []
@@ -165,6 +189,8 @@ export default function SkillsManagerPanel({
       defaultDefinitions={Object.entries(defaults?.definitionsByMode || {}).flatMap(([mode, definitions]) => definitions.filter(definition => definition.folder_name === skill.folder_name).map(definition => ({ mode, skill: definition })))}
       onDelete={(!customOnly || allowManage) && installed && !skill.managed && !skill.file_managed && !skill.builtin && !included ? () => { void uninstall(skill.folder_name) } : undefined}
       inventoryOnly={customOnly}
+      place={customOnly && workspacePath && (skill.can_move || skill.everywhere) ? <PlaceMenu name={skill.frontmatter.name} everywhere={Boolean(skill.everywhere)} canMove={Boolean(skill.can_move)} disabled={readOnly || uninstalling}
+        move={(place, replace) => skillsApi.setPlace(skill.folder_name, workspacePath, place, replace)} onMoved={placed} onError={message => setError(message || null)} /> : undefined}
       selected={selectable && onToggleSkill ? selectedSkills.includes(skill.folder_name) : undefined}
       onToggleSelect={selectable && onToggleSkill ? () => { if (!readOnly && defaults && loadedScope === activeScope.current) onToggleSkill(skill.folder_name) } : undefined}
       onRequestAdd={selectable && onToggleSkill && onAddViaChat ? () => { if (!readOnly && defaults && loadedScope === activeScope.current) onAddViaChat(skill) } : undefined}
@@ -186,6 +212,7 @@ export default function SkillsManagerPanel({
         </button>}
       </WorkspacePanelActions>}
       {error && <div role="alert" className="flex items-center gap-2 text-sm text-destructive"><AlertCircle className="h-4 w-4 shrink-0" /><span>{error}</span><button type="button" disabled={isLoading || uninstalling} onClick={() => { void loadSkills() }} className="ml-auto shrink-0 rounded px-2 py-1 text-xs underline disabled:opacity-50">Try again</button></div>}
+      {placeNotice && <p role="status" className="text-xs text-muted-foreground">{placeNotice}</p>}
       <div className={manageOwnScroll ? 'min-h-0 flex-1 overflow-y-auto' : ''}>
         {(isLoading && loadedScope !== scope) ? <div className="flex gap-2 py-4 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading skills...</div>
           : loadedScope === scope && <div className="space-y-6">
@@ -198,6 +225,14 @@ export default function SkillsManagerPanel({
               {group.title && <div className="mb-3"><h3 className="text-sm font-semibold">{group.title} <span className="ml-1 text-xs font-normal text-muted-foreground">{group.skills.length}</span></h3><p className="mt-1 text-xs leading-5 text-muted-foreground">{group.description}</p></div>}
               {group.skills.length ? <div className="overflow-hidden rounded-lg border border-border">{[...group.skills].sort((a, b) => a.frontmatter.name.localeCompare(b.frontmatter.name)).map(skill => row(skill))}</div> : <p className="rounded-lg border border-dashed border-border px-3 py-4 text-xs text-muted-foreground">{group.title === 'Platform skills' ? 'No platform skills available.' : emptySelectionText}</p>}
             </section>)}
+            {customOnly && !!mySkills.length && <section aria-label="On all your computers">
+              <div className="mb-3"><h3 className="text-sm font-semibold">On all your computers <span className="ml-1 text-xs font-normal text-muted-foreground">{mySkills.length}</span></h3><p className="mt-1 text-xs leading-5 text-muted-foreground">Your skills that this {selectionScopeLabel.toLowerCase()} doesn&apos;t have yet.</p></div>
+              <div className="overflow-hidden rounded-lg border border-border">{mySkills.map(skill => <div key={skill.slug} className="flex items-center gap-2 border-b border-border px-3 py-2 last:border-b-0">
+                <div className="min-w-0 flex-1"><p className="text-sm font-medium">{skill.name}</p>{skill.description && <p className="truncate text-xs text-muted-foreground">{skill.description}</p>}</div>
+                <button type="button" disabled={readOnly || Boolean(placing)} onClick={() => { void placeMine(skill.slug, skill.name, 'add') }} className="shrink-0 rounded-md border border-border px-2.5 py-1 text-xs hover:bg-muted disabled:opacity-50">{placing === skill.slug ? 'Working…' : 'Add'}</button>
+                <button type="button" disabled={readOnly || Boolean(placing)} onClick={() => { void placeMine(skill.slug, skill.name, 'remove') }} title="Take off all your computers" aria-label={`Take ${skill.name} off all your computers`} className="shrink-0 rounded-md p-1 text-muted-foreground hover:text-destructive disabled:opacity-50"><Trash2 className="h-3.5 w-3.5" /></button>
+              </div>)}</div>
+            </section>}
             {!customOnly && !!missing.length && <section aria-label="Unavailable skills" className="rounded-lg border border-border">{missing.map(name => <div key={name} className="border-b border-border px-3 py-2 text-sm last:border-b-0">
               <div className="flex items-center justify-between gap-2"><span>{name}</span>
                 <button type="button" disabled={readOnly || uninstalling || !defaults} onClick={() => { void uninstall(name) }} className="text-xs text-primary disabled:opacity-50">Remove attachment</button>

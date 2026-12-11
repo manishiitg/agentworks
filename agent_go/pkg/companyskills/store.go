@@ -1232,6 +1232,23 @@ func computePackageVersion(files map[string][]byte) string {
 	return "v_" + hex.EncodeToString(h.Sum(nil))[:24]
 }
 
+// PackageVersion is the version a skill with these files has once it is saved.
+func PackageVersion(files []SkillFileInput) (string, error) {
+	decoded := make(map[string][]byte, len(files))
+	for _, f := range files {
+		rel, err := cleanSkillRelPath(f.Path)
+		if err != nil {
+			return "", err
+		}
+		data, _, err := decodeSkillFile(f)
+		if err != nil {
+			return "", err
+		}
+		decoded[rel] = data
+	}
+	return computePackageVersion(decoded), nil
+}
+
 func cleanSkillRelPath(raw string) (string, error) {
 	p := strings.TrimSpace(strings.ReplaceAll(raw, "\\", "/"))
 	if p == "" || strings.HasPrefix(p, "/") || strings.Contains(p, "..") {

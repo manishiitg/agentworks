@@ -58,10 +58,15 @@ export const skillsApi = {
     return response.data;
   },
   // List all skills
-  listSkills: async (workspacePath?: string | null): Promise<ListSkillsResponse> => {
+  listSkills: async (workspacePath?: string | null, places = false): Promise<ListSkillsResponse> => {
     if (!workspacePath) return { skills: [], total: 0, usage: {} };
-    const response = await api.get('/api/skills', { params: { workspace_path: workspacePath } });
+    const response = await api.get('/api/skills', { params: { workspace_path: workspacePath, places: places || undefined } });
     return response.data;
+  },
+
+  /** Where the person can use one of their skills (#7107): all their computers, this Mac only, in this project too (add), or none (remove). */
+  setPlace: async (name: string, workspacePath: string, place: SkillPlace, replace = false): Promise<{ moved: boolean; needs_replace?: boolean; message: string }> => {
+    return (await api.post(`/api/skills/${encodeURIComponent(name)}/place`, { place, replace }, { params: { workspace_path: workspacePath } })).data;
   },
 
   // Get a specific skill by name
@@ -107,6 +112,8 @@ export const skillsApi = {
     await api.delete(`/api/skills/${encodeURIComponent(name)}`, { params: { workspace_path: workspacePath } });
   },
 };
+
+export type SkillPlace = 'all' | 'mac' | 'add' | 'remove'
 
 export interface DiscoveredSkill {
   id: string; name: string; description: string; source: string; user_invocable: boolean

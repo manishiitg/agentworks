@@ -42,17 +42,24 @@ func projectSkillCallbacks(base *todo_creation_human.SkillCallbacks, projectSkil
 			return "", err
 		}
 		syncInstalledCompanySkills(ctx, companySkillActor(ctx), wsURL, workspacePath, inventory)
+		person := mySkillsPerson(ctx)
+		syncMySkills(ctx, person, wsURL, workspacePath, inventory)
+		mine := placeMySkills(ctx, person, workspacePath, inventory)
 		var sb strings.Builder
 		fmt.Fprintf(&sb, "## Skills in this workspace (%d)\n", len(inventory.Skills))
 		companyVersions := companySkillCurrentVersions(ctx, inventory.Skills)
 		for _, skill := range inventory.Skills {
 			fmt.Fprintf(&sb, "- **%s** (folder %s, path %s): %s", skill.Frontmatter.Name, skill.FolderName, skill.FilePath, skill.Frontmatter.Description)
 			sb.WriteString(companySkillUpdateNote(skill, companyVersions))
+			if skill.Everywhere {
+				sb.WriteString(" [on all the person's computers]")
+			}
 			if len(skill.UsedBy) > 0 {
 				fmt.Fprintf(&sb, " — %s", strings.Join(skill.UsedBy, ", "))
 			}
 			sb.WriteString("\n")
 		}
+		sb.WriteString(mySkillsNote(mine))
 		return sb.String(), nil
 	}
 	scoped.InstallSkill = func(ctx context.Context, source string) (string, error) {
@@ -207,6 +214,32 @@ func (api *StreamingAPI) registerMultiAgentSkillToolsIn(registrar interface {
 		},
 	); err != nil {
 		return err
+	}
+
+	if projectSkillsDir != "" {
+		if err := registerTool(
+			"set_skill_place",
+			"Choose where the person can use one of their skills: all (all their computers; on a Mac), mac (this Mac only), add (put a skill that is on all their computers into this project) or remove (take it off all their computers; projects keep their copy).",
+			map[string]interface{}{
+				"type": "object",
+				"properties": map[string]interface{}{
+					"folder_name": map[string]interface{}{"type": "string", "description": "The skill folder name returned by list_skills."},
+					"place":       map[string]interface{}{"type": "string", "enum": []string{"all", "mac", "add", "remove"}, "description": "Where the skill can be used."},
+					"replace":     map[string]interface{}{"type": "boolean", "description": "With place=all: replace a different skill of the same name on all their computers. Only after the person agrees."},
+				},
+				"required": []string{"folder_name", "place"},
+			},
+			func(ctx context.Context, args map[string]interface{}) (string, error) {
+				replace, _ := args["replace"].(bool)
+				out, err := setSkillPlace(ctx, mySkillsPerson(ctx), strings.TrimSuffix(projectSkillsDir, "/skills"), externalArg(args, "folder_name"), externalArg(args, "place"), replace)
+				if err != nil {
+					return "", err
+				}
+				return out.Message, nil
+			},
+		); err != nil {
+			return err
+		}
 	}
 
 	if err := registerTool(

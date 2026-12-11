@@ -31,6 +31,7 @@ func RegisterSkillRoutes(router *mux.Router, api *StreamingAPI) {
 	router.HandleFunc("/skills/validate-zip", workspaceSkillRoute(false, validateSkillZipHandler(workspaceAPIURL))).Methods("POST", "OPTIONS")
 	router.HandleFunc("/skills/{name}", workspaceSkillRoute(false, getSkillHandler(workspaceAPIURL))).Methods("GET", "OPTIONS")
 	router.HandleFunc("/skills/{name}", workspaceSkillRoute(true, deleteSkillHandler(workspaceAPIURL))).Methods("DELETE", "OPTIONS")
+	router.HandleFunc("/skills/{name}/place", workspaceSkillRoute(true, skillPlaceHandler)).Methods("POST", "OPTIONS")
 	router.HandleFunc("/skills/cli/install", workspaceSkillRoute(true, cliInstallHandler(workspaceAPIURL))).Methods("POST", "OPTIONS")
 	router.HandleFunc("/skills/cli/available", cliAvailableHandler()).Methods("GET", "OPTIONS")
 	router.HandleFunc("/skills/cli/search", cliSearchHandler()).Methods("GET", "OPTIONS")
@@ -117,10 +118,19 @@ func listSkillsHandler(workspaceAPIURL string) http.HandlerFunc {
 		}
 		syncInstalledCompanySkills(r.Context(), companySkillActor(r.Context(), currentUserIsAdmin(r)), workspaceAPIURL, workspacePath, inventory)
 
+		// Only the Skills panel asks where the person's skills are: that may wait for their server.
+		var mine []skills.MySkill
+		if r.URL.Query().Get("places") == "true" {
+			person := mySkillsPerson(r.Context())
+			syncMySkills(r.Context(), person, workspaceAPIURL, workspacePath, inventory)
+			mine = placeMySkills(r.Context(), person, workspacePath, inventory)
+		}
+
 		response := skills.ListSkillsResponse{
-			Skills: inventory.Skills,
-			Total:  len(inventory.Skills),
-			Usage:  inventory.Usage,
+			MySkills: mine,
+			Skills:   inventory.Skills,
+			Total:    len(inventory.Skills),
+			Usage:    inventory.Usage,
 		}
 
 		w.Header().Set("Content-Type", "application/json")

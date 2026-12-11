@@ -208,7 +208,7 @@ func logCrewSetupLockRefusal(root, userID, op string) {
 // a project's setup, beyond crewSetupLockedTools. crew_execution runs the project's shell without a turn's folder
 // guard, so only its read actions stay open.
 var crewSetupLockedExternalTools = map[string]bool{
-	"install_skill": true, "import_skill": true, "uninstall_skill": true, "import_native_skill": true,
+	"install_skill": true, "import_skill": true, "uninstall_skill": true, "set_skill_place": true, "import_native_skill": true,
 	"attach_work_folder": true, "detach_work_folder": true,
 	"update_crew": true, "share_dashboard": true,
 	"manage_triggers": true, "manage_condition_triggers": true,

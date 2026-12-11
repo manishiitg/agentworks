@@ -27,8 +27,14 @@ func workspaceSkillOperation(ctx context.Context, workspaceAPIURL, operation, wo
 			return err
 		}
 	}
-	request := map[string]string{"workspace_path": workspacePath, "name": name}
-	payload, _ := json.Marshal(request)
+	return workspaceSkillCall(ctx, workspaceAPIURL, operation, map[string]any{"workspace_path": workspacePath, "name": name}, result)
+}
+
+func workspaceSkillCall(ctx context.Context, workspaceAPIURL, operation string, request map[string]any, result interface{}) error {
+	payload, err := json.Marshal(request)
+	if err != nil {
+		return err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(workspaceAPIURL, "/")+"/api/skills/workspace/"+operation, bytes.NewReader(payload))
 	if err != nil {
 		return err
@@ -51,6 +57,35 @@ func workspaceSkillOperation(ctx context.Context, workspaceAPIURL, operation, wo
 		return json.NewDecoder(resp.Body).Decode(result)
 	}
 	return nil
+}
+
+// SkillPackageIn reads all of a workspace skill's files, SKILL.md included.
+func SkillPackageIn(ctx context.Context, workspaceAPIURL, workspacePath, name string) (map[string][]byte, error) {
+	if _, err := ValidateSkillName(name); err != nil {
+		return nil, err
+	}
+	var result struct {
+		Files []struct {
+			RelPath string
+			Content []byte
+		} `json:"files"`
+	}
+	if err := workspaceSkillCall(ctx, workspaceAPIURL, "files", map[string]any{"workspace_path": workspacePath, "name": name, "guide": true}, &result); err != nil {
+		return nil, err
+	}
+	files := make(map[string][]byte, len(result.Files))
+	for _, f := range result.Files {
+		files[f.RelPath] = f.Content
+	}
+	return files, nil
+}
+
+// SetSkillSourceIn records where a workspace skill's files come from, with how they are now; nil forgets it.
+func SetSkillSourceIn(ctx context.Context, workspaceAPIURL, workspacePath, name string, source map[string]any) error {
+	if _, err := ValidateSkillName(name); err != nil {
+		return err
+	}
+	return workspaceSkillCall(ctx, workspaceAPIURL, "source", map[string]any{"workspace_path": workspacePath, "name": name, "source": source}, nil)
 }
 
 type WorkspaceInventory struct {

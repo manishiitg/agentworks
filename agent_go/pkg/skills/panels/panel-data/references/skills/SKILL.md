@@ -4,6 +4,14 @@ Use skills action=list/skills action=search before skills action=install/skills 
 
 For skill sources, installation, memory versus procedures and focused skill authoring, Read [the detailed procedure](references/authoring.md).
 
+## Skills on all the person's computers
+
+On a Mac, one of the person's own skills can be on "This Mac only" or "All my computers": change it on its row in
+Skills, or with skills action=set_place (folder_name, place=all or mac). It is kept on their company's server for them
+(its administrators can see it); every computer they are signed in on can add it to a project (place=add), and an edit
+on a Mac reaches the others. place=remove takes it off all their computers; projects keep their copy. For other people,
+use a Company skill instead.
+
 ## Company Skills (publish, update, assign users/teams from chat)
 
 Company Skills are managed from chat through the `skills` tool (`company_skills_*` actions, separate from Brain):

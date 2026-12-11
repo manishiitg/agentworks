@@ -11,6 +11,8 @@ type CompanySkillSourceMarker = {
   slug?: string
   folder?: string
   version?: string
+  /** A copy of the person's own skill, not a Company skill. */
+  mine?: string
 }
 
 type InstalledSkillNotice =
@@ -56,7 +58,7 @@ function parseSourceMarker(raw?: string): CompanySkillSourceMarker | null {
   if (!raw) return null
   try {
     const parsed = JSON.parse(raw) as CompanySkillSourceMarker
-    return parsed && typeof parsed === 'object' ? parsed : null
+    return parsed && typeof parsed === 'object' && !parsed.mine ? parsed : null
   } catch {
     return null
   }

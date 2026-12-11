@@ -576,14 +576,17 @@ func handleWorkspaceSkillImport(c *gin.Context) {
 }
 
 func handleWorkspaceSkillFiles(c *gin.Context) {
-	var req workspaceSkillRequest
+	var req struct {
+		workspaceSkillRequest
+		Guide bool `json:"guide"` // SKILL.md too
+	}
 	if err := c.ShouldBindJSON(&req); err != nil || !safeSkillName(req.Name) {
 		c.JSON(400, gin.H{"error": "invalid skill request"})
 		return
 	}
 	workspaceSkillsMu.Lock()
 	defer workspaceSkillsMu.Unlock()
-	w, _, _, err := workspaceSkillState(req)
+	w, _, _, err := workspaceSkillState(req.workspaceSkillRequest)
 	if err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
@@ -606,7 +609,7 @@ func handleWorkspaceSkillFiles(c *gin.Context) {
 		}
 		// Only the root guide is attached separately. Nested SKILL.md files
 		// are reference documents and must remain readable in the bundle.
-		if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 || file == filepath.Join(root, "SKILL.md") || entry.Name() == ".agentworks-managed" {
+		if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 || !req.Guide && file == filepath.Join(root, "SKILL.md") || entry.Name() == ".agentworks-managed" {
 			return nil
 		}
 		info, err := entry.Info()
@@ -659,29 +662,79 @@ func brainSkillSource(folder string) (string, bool) {
 	if json.Unmarshal(raw, &marker) != nil {
 		return "", false
 	}
-	edited := false
-	seen := map[string]bool{}
+	now := skillFileSums(folder)
+	edited := len(now) != len(marker.Files)
+	for rel, sum := range now {
+		if marker.Files[rel] != sum {
+			edited = true
+		}
+	}
+	return string(raw), edited
+}
+
+// skillFileSums fingerprints every file of an installed skill except the records kept beside them.
+func skillFileSums(folder string) map[string]string {
+	sums := map[string]string{}
 	_ = filepath.WalkDir(folder, func(file string, entry os.DirEntry, err error) error {
 		if err != nil || entry.IsDir() || entry.Type()&os.ModeSymlink != 0 || entry.Name() == companySkillMarker || entry.Name() == brainSkillMarker || entry.Name() == ".agentworks-managed" {
 			return nil
 		}
 		rel, _ := filepath.Rel(folder, file)
-		rel = filepath.ToSlash(rel)
-		seen[rel] = true
 		data, err := os.ReadFile(file)
 		if err != nil {
 			return nil
 		}
 		sum := sha256.Sum256(data)
-		if marker.Files[rel] != hex.EncodeToString(sum[:]) {
-			edited = true
-		}
+		sums[filepath.ToSlash(rel)] = hex.EncodeToString(sum[:])
 		return nil
 	})
-	for rel := range marker.Files {
-		if !seen[rel] {
-			edited = true
+	return sums
+}
+
+// handleWorkspaceSkillSource records where a workspace skill's files come from, with how they are now, so a later
+// edit shows; no source forgets it. The skill's own files are not touched.
+func handleWorkspaceSkillSource(c *gin.Context) {
+	var req struct {
+		workspaceSkillRequest
+		Source map[string]interface{} `json:"source"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || !safeSkillName(req.Name) {
+		c.JSON(400, gin.H{"error": "invalid skill request"})
+		return
+	}
+	workspaceSkillsMu.Lock()
+	defer workspaceSkillsMu.Unlock()
+	w, _, _, err := workspaceSkillState(req.workspaceSkillRequest)
+	if err != nil {
+		c.JSON(400, gin.H{"error": err.Error()})
+		return
+	}
+	locations := w.locations(req.Name)
+	if len(locations) == 0 {
+		c.JSON(404, gin.H{"error": "skill not found"})
+		return
+	}
+	folder := locations[0].folder
+	if _, err := os.Lstat(filepath.Join(folder, ".agentworks-managed")); err == nil {
+		c.JSON(409, gin.H{"error": "This skill is managed by the platform."})
+		return
+	}
+	for _, name := range []string{companySkillMarker, brainSkillMarker} {
+		if err := os.Remove(filepath.Join(folder, name)); err != nil && !os.IsNotExist(err) {
+			c.JSON(500, gin.H{"error": err.Error()})
+			return
 		}
 	}
-	return string(raw), edited
+	if req.Source != nil {
+		req.Source["files"] = skillFileSums(folder)
+		raw, err := json.Marshal(req.Source)
+		if err == nil {
+			err = os.WriteFile(filepath.Join(folder, companySkillMarker), raw, 0o644)
+		}
+		if err != nil {
+			c.JSON(500, gin.H{"error": err.Error()})
+			return
+		}
+	}
+	c.JSON(200, gin.H{"success": true})
 }
