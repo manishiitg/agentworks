@@ -1,10 +1,11 @@
 import axios from 'axios'
-import { ChevronDown, ChevronRight, CircleDot, ExternalLink, GitPullRequest, Loader2, MessageSquare, Plus, SlidersHorizontal } from 'lucide-react'
+import { ChevronDown, ChevronRight, CircleDot, ExternalLink, GitPullRequest, Loader2, Mail, MessageSquare, Plus, SlidersHorizontal, Zap } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { conditionTriggersApi, type ConditionGitHubPRMode, type ConditionTrigger, type ReplyWaitMode } from '../../api/conditionTriggers'
 import { useProductSurfaceStore } from '../../stores/useProductSurfaceStore'
 import { setWorkspaceViewTarget } from '../../hooks/useWorkspaceViewTarget'
 import {
+  appWatchBadge,
   effectiveReplyMode,
   extractFirstSlackArchiveUrl,
   githubPRModeDescription,
@@ -23,8 +24,20 @@ import {
 export const WATCH_SLACK_CHAT_PROMPT =
   'Watch one or more Slack channels, group DMs, DMs, or threads for me. Ask me which conversations or links to watch, what reply mode to use (Observe only, Draft & ask me, Auto-safe, or Auto-full), any wake filters (only @mentions, skip bots/me), and any custom rule — then create the Slack watches using the automations tool (reply_wait source=slack with reply_mode, skip_bots, skip_self, mentions_only, custom_rule, and my instructions in target.message).'
 
+export const WATCH_GITHUB_CHAT_PROMPT =
+  'Watch a GitHub pull request or issue for me. Ask me for the PR or issue link/number and what mode to use (for PRs: Checks, Deploy, Auto-fix, or Merge-ready; for issues: reply mode and wake filters) — then create the Watcher using the automations tool.'
+
+export const WATCH_GOOGLE_APPS_CHAT_PROMPT =
+  'Watch Google apps (Gmail, Google Docs, Sheets, or Slides) for updates for me. Ask me whether to watch incoming Gmail messages or specific Google Docs/Sheets/Slides links, what to look for, and what to do when something changes — then create the Watcher targeting this chat using the automations tool.'
+
+export const WATCH_LINEAR_CHAT_PROMPT =
+  'Watch Linear tickets, teams, or projects for updates for me. Ask me which Linear issue, team, or filter to watch and what to do when updates arrive — then create the Watcher targeting this chat using the automations tool.'
+
+export const WATCH_NOTION_CHAT_PROMPT =
+  'Watch Notion pages or databases for updates for me. Ask me which Notion page/database link to watch and what changes should wake this chat — then create the Watcher targeting this chat using the automations tool.'
+
 export const WATCH_UPDATES_CHAT_PROMPT =
-  'Watch for updates from a connected app (Slack channels/DMs/threads, Gmail/email, GitHub PRs or issues, Google Docs, Linear, Notion, or another source). Ask me what to watch, what reply mode to use (Observe only, Draft & ask me, Auto-safe, or Auto-full), any wake filters, and any custom rule — then create the Watcher using the automations tool.'
+  'Watch for updates from a connected app (Slack channels/DMs/threads, Gmail/Google Docs/Sheets/Slides, GitHub PRs or issues, Linear, Notion, or another source). Ask me what to watch, what reply mode to use (Observe only, Draft & ask me, Auto-safe, or Auto-full), any wake filters, and any custom rule — then create the Watcher using the automations tool.'
 
 export const SLACK_WATCH_DURATIONS = [
   { id: '3h', label: '3h', seconds: 3 * 3600, ongoing: false },
@@ -118,6 +131,7 @@ export function ActiveSlackWatchList({
   onChanged,
   onAskWatchSlack,
   onAskWatchUpdates,
+  onSendWatchPrompt,
   onClose,
 }: {
   projectId: string
@@ -126,6 +140,7 @@ export function ActiveSlackWatchList({
   onChanged?: () => void
   onAskWatchSlack?: () => void
   onAskWatchUpdates?: () => void
+  onSendWatchPrompt?: (prompt: string) => void
   onClose?: () => void
 }) {
   const managedWatches = useMemo(
@@ -144,9 +159,12 @@ export function ActiveSlackWatchList({
     () => managedWatches.filter(w => w.reply_wait?.source === 'github_issue'),
     [managedWatches],
   )
+  const appWatches = useMemo(
+    () => managedWatches.filter(w => !w.github_pr && w.reply_wait?.source !== 'slack' && w.reply_wait?.source !== 'github_issue'),
+    [managedWatches],
+  )
   const groups = useMemo(() => groupSlackWatches(slackWaits), [slackWaits])
-  const hasGitHub = githubPRWatches.length > 0 || githubIssueWatches.length > 0
-  const hasSlack = groups.length > 0
+  const hasNonSlack = githubPRWatches.length > 0 || githubIssueWatches.length > 0 || appWatches.length > 0
   const activeCount = useMemo(() => managedWatches.filter(w => w.enabled).length, [managedWatches])
   const pausedCount = managedWatches.length - activeCount
   const [busyKey, setBusyKey] = useState('')
@@ -342,7 +360,14 @@ export function ActiveSlackWatchList({
     })
   }
 
-  const addHandler = hasGitHub ? (onAskWatchUpdates ?? onAskWatchSlack) : (onAskWatchSlack ?? onAskWatchUpdates)
+  const canAddWatch = Boolean(onSendWatchPrompt || onAskWatchSlack || onAskWatchUpdates)
+  const askSource = (prompt: string, fallback?: () => void) => {
+    onClose?.()
+    if (onSendWatchPrompt) onSendWatchPrompt(prompt)
+    else if (fallback) fallback()
+    else if (onAskWatchUpdates) onAskWatchUpdates()
+    else onAskWatchSlack?.()
+  }
 
   return (
     <div className="space-y-2 text-xs" data-testid="active-slack-watch-list">
@@ -350,11 +375,11 @@ export function ActiveSlackWatchList({
         <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
           <span>
             {pausedCount === 0
-              ? !hasGitHub
+              ? !hasNonSlack
                 ? `${groups.length} ${groups.length === 1 ? 'conversation' : 'conversations'} (${managedWatches.length} watches)`
                 : `${managedWatches.length} watches`
               : activeCount === 0
-                ? !hasGitHub
+                ? !hasNonSlack
                   ? `${groups.length} ${groups.length === 1 ? 'conversation' : 'conversations'} (all paused)`
                   : `${managedWatches.length} watches (all paused)`
                 : `${activeCount} active · ${pausedCount} paused`}
@@ -395,9 +420,9 @@ export function ActiveSlackWatchList({
       )}
 
       {managedWatches.length === 0 ? (
-        <p className="text-muted-foreground">Not watching any conversations or GitHub updates right now.</p>
+        <p className="text-muted-foreground">Not watching any conversations or app updates right now.</p>
       ) : (
-        <div className="space-y-1.5" aria-label={hasGitHub ? 'Active watches' : 'Active Slack watches'}>
+        <div className="space-y-1.5" aria-label={hasNonSlack ? 'Active watches' : 'Active Slack watches'}>
           {groups.map(group => {
             const primary = group.primary
             const rw = primary.reply_wait!
@@ -998,21 +1023,142 @@ export function ActiveSlackWatchList({
               </div>
             )
           })}
+          {appWatches.map(item => {
+            const paused = !item.enabled
+            const hasError = item.enabled && item.last_status === 'error'
+            const busy = busyKey !== '' && (busyKey === item.id || busyKey === '__all__')
+            const badge = appWatchBadge(item)
+            const isInbox = item.check_mode === 'inbox'
+            const subtitle = isInbox
+              ? (item.email_source === 'personal_gmail' ? 'Your Gmail · new mail' : 'Project Inbox · addressed mail')
+              : item.check_mode === 'event'
+                ? 'On events'
+                : 'Checking periodically'
+
+            return (
+              <div
+                key={item.id}
+                data-testid="app-watch-card"
+                data-paused={paused ? 'true' : 'false'}
+                className={`rounded-lg border border-border p-2 space-y-1 ${paused ? 'bg-muted/40' : 'bg-background'}`}
+              >
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span
+                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${paused ? 'bg-muted-foreground/50' : hasError ? 'bg-destructive' : 'bg-emerald-500'}`}
+                    aria-hidden="true"
+                  />
+                  {isInbox
+                    ? <Mail aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                    : <Zap aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
+                  <span className={`min-w-0 flex-1 truncate font-medium ${paused ? 'text-muted-foreground' : 'text-foreground'}`} title={item.name}>
+                    {item.name}
+                  </span>
+                  <span className={`shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground ${paused ? 'opacity-70' : ''}`}>
+                    {badge.label}
+                  </span>
+                  {paused ? (
+                    <button
+                      type="button"
+                      data-testid="app-watch-resume"
+                      disabled={busy}
+                      onClick={() => void setOneEnabled(item, true)}
+                      className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/10 disabled:opacity-50"
+                    >
+                      Resume
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      data-testid="app-watch-pause"
+                      disabled={busy}
+                      onClick={() => void setOneEnabled(item, false)}
+                      className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+                    >
+                      Pause
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    data-testid="app-watch-remove"
+                    disabled={busy}
+                    onClick={() => void stopOne(item)}
+                    className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-destructive disabled:opacity-50"
+                  >
+                    Remove
+                  </button>
+                </div>
+                <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-muted-foreground">
+                  <span>{paused ? `Paused · ${subtitle}` : hasError ? 'Needs attention' : subtitle}</span>
+                </div>
+                {hasError && item.last_error && (
+                  <p className="truncate text-[11px] text-destructive" title={item.last_error}>{item.last_error}</p>
+                )}
+              </div>
+            )
+          })}
         </div>
       )}
 
-      {addHandler && (
-        <button
-          type="button"
-          data-testid="active-slack-watch-add"
-          onClick={() => { onClose?.(); addHandler() }}
-          className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-xs font-medium text-primary hover:bg-primary/10"
-        >
-          <Plus aria-hidden="true" className="h-3.5 w-3.5" />
-          {hasGitHub || (!hasSlack && onAskWatchUpdates)
-            ? 'Watch more updates (Slack, GitHub, email…)'
-            : 'Watch more Slack channels, DMs, or group DMs'}
-        </button>
+      {canAddWatch && (
+        <div className="space-y-1.5 border-t border-border pt-2" data-testid="watch-more-sources">
+          <p className="text-[11px] font-medium text-muted-foreground">Watch more</p>
+          <div className="flex flex-wrap gap-1">
+            <button
+              type="button"
+              data-testid="active-slack-watch-add"
+              onClick={() => askSource(WATCH_SLACK_CHAT_PROMPT, onAskWatchSlack)}
+              className="inline-flex items-center gap-1 rounded-full border border-border bg-card px-2 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:border-primary/50 hover:bg-primary/5 hover:text-primary"
+            >
+              <Plus aria-hidden="true" className="h-3 w-3" />
+              Slack
+            </button>
+            <button
+              type="button"
+              data-testid="watch-add-github"
+              onClick={() => askSource(WATCH_GITHUB_CHAT_PROMPT)}
+              className="inline-flex items-center gap-1 rounded-full border border-border bg-card px-2 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:border-primary/50 hover:bg-primary/5 hover:text-primary"
+            >
+              <Plus aria-hidden="true" className="h-3 w-3" />
+              GitHub
+            </button>
+            <button
+              type="button"
+              data-testid="watch-add-google"
+              onClick={() => askSource(WATCH_GOOGLE_APPS_CHAT_PROMPT)}
+              className="inline-flex items-center gap-1 rounded-full border border-border bg-card px-2 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:border-primary/50 hover:bg-primary/5 hover:text-primary"
+            >
+              <Plus aria-hidden="true" className="h-3 w-3" />
+              Google apps
+            </button>
+            <button
+              type="button"
+              data-testid="watch-add-linear"
+              onClick={() => askSource(WATCH_LINEAR_CHAT_PROMPT)}
+              className="inline-flex items-center gap-1 rounded-full border border-border bg-card px-2 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:border-primary/50 hover:bg-primary/5 hover:text-primary"
+            >
+              <Plus aria-hidden="true" className="h-3 w-3" />
+              Linear
+            </button>
+            <button
+              type="button"
+              data-testid="watch-add-notion"
+              onClick={() => askSource(WATCH_NOTION_CHAT_PROMPT)}
+              className="inline-flex items-center gap-1 rounded-full border border-border bg-card px-2 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:border-primary/50 hover:bg-primary/5 hover:text-primary"
+            >
+              <Plus aria-hidden="true" className="h-3 w-3" />
+              Notion
+            </button>
+            <button
+              type="button"
+              data-testid="watch-add-other"
+              onClick={() => askSource(WATCH_UPDATES_CHAT_PROMPT, onAskWatchUpdates)}
+              className="inline-flex items-center gap-1 rounded-full border border-border bg-card px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-primary/50 hover:bg-primary/5 hover:text-foreground"
+            >
+              <Plus aria-hidden="true" className="h-3 w-3" />
+              Other…
+            </button>
+          </div>
+        </div>
       )}
 
       {actionError && <p role="alert" className="text-[11.5px] text-destructive">{actionError}</p>}

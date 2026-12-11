@@ -78,11 +78,26 @@ function useChatTabId(sessionId: string) {
   })
 }
 
+function useChatAgentId(sessionId: string): string {
+  return useChatStore(state => {
+    if (!sessionId) return ''
+    for (const item of Object.values(state.chatTabs)) {
+      if (item.sessionId === sessionId) {
+        const key = item.metadata?.agentProfileConversationKey
+        if (key && key.includes(':chat:')) return key.slice(key.lastIndexOf(':chat:') + 6)
+        return ''
+      }
+    }
+    return ''
+  })
+}
+
 const REPLY_MODE_OPTIONS: ReplyWaitMode[] = ['observe', 'draft', 'safe', 'full']
 
-/** Reply waits and GitHub PR watches this chat started, plus all project triggers (same cached read), refreshed every minute while visible. */
+/** Reply waits, GitHub PR watches, and agent-targeted Watchers bound to this chat, plus all project triggers (same cached read), refreshed every minute while visible. */
 export function useSessionSlackWaits(sessionId: string) {
   const projectId = useChatProject(sessionId)
+  const chatAgentId = useChatAgentId(sessionId)
   const [waits, setWaits] = useState<ConditionTrigger[]>([])
   const [sessionWatches, setSessionWatches] = useState<ConditionTrigger[]>([])
   const [projectTriggers, setProjectTriggers] = useState<ConditionTrigger[]>([])
@@ -98,13 +113,17 @@ export function useSessionSlackWaits(sessionId: string) {
     }
     const result = await conditionTriggersApi.list(projectId, 'work', true)
     const all = result.triggers || []
-    const watches = all.filter(item => (isReplyWaitTrigger(item) || Boolean(item.github_pr)) && replyWaitSessionId(item) === sessionId)
+    const watches = all.filter(item => {
+      if ((isReplyWaitTrigger(item) || Boolean(item.github_pr)) && replyWaitSessionId(item) === sessionId) return true
+      if (chatAgentId && item.target?.kind === 'agent' && item.target.chat_id === chatAgentId) return true
+      return false
+    })
     return {
-      sessionWaits: watches.filter(isReplyWaitTrigger),
+      sessionWaits: watches.filter(item => isReplyWaitTrigger(item) && replyWaitSessionId(item) === sessionId),
       watches,
       all,
     }
-  }, [projectId, sessionId])
+  }, [projectId, sessionId, chatAgentId])
   const refresh = useCallback(() => {
     const targetSession = sessionId
     const identity = captureChatIdentity()

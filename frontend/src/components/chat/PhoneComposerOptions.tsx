@@ -27,7 +27,7 @@ export function PhoneComposerOptions({ tabId, sessionId, mode, hasModes, rowClas
   const { sessionWatches } = useSessionSlackWaits(info?.slackWatchSession?.sessionId || '')
   const watches = sessionWatches.filter(wait => isManageableSessionWatch(wait))
   const activeWatches = watches.filter(wait => wait.enabled)
-  const hasGitHub = watches.some(wait => Boolean(wait.github_pr) || wait.reply_wait?.source === 'github_issue')
+  const hasNonSlack = watches.some(wait => wait.reply_wait?.source !== 'slack')
   const watchAction = info?.onWatchUpdates ?? info?.onWatchSlack
   const onMac = meta?.agentProfileChatLocation === 'mac'
   const runsOn = sshMachineName || (meta?.agentProfileOnlineProject ? 'Online' : onMac ? 'Your Mac' : '')
@@ -44,10 +44,10 @@ export function PhoneComposerOptions({ tabId, sessionId, mode, hasModes, rowClas
     </button>}
     {info?.slackWatchSession && (watches.length > 0 || watchAction) && <button type="button" data-testid="phone-composer-slack" className={rowClass}
       onClick={() => run(watches.length > 0 ? () => window.dispatchEvent(new Event(openSlackWatchesEvent)) : watchAction!)}>
-      {watches.length > 0 && !hasGitHub
+      {watches.length > 0 && !hasNonSlack
         ? <MessageSquare className={icon} aria-hidden="true" />
         : <Eye className={icon} aria-hidden="true" />}
-      <span className="flex-1">{watches.length > 0 ? (activeWatches.length > 0 ? (hasGitHub ? 'Watching updates' : 'Watching Slack') : 'Watches') : 'Watch updates…'}</span>
+      <span className="flex-1">{watches.length > 0 ? (activeWatches.length > 0 ? (hasNonSlack ? 'Watching updates' : 'Watching Slack') : 'Watches') : 'Watch updates…'}</span>
       {watches.length > 0 && <span className={value}>{activeWatches.length === 0 ? 'Paused' : activeWatches.length === 1 ? sessionWatchShortLabel(activeWatches[0]) : `${activeWatches.length} active`}</span>}
     </button>}
     {percent > 0 && (onMac

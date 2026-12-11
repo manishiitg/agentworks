@@ -93,17 +93,37 @@ export function isManageableSlackWait(wait: ConditionTrigger, now = Date.now()):
   return Boolean(rw.ongoing) || !rw.expires_at || rw.expires_at * 1000 > now
 }
 
-/** True for active or resumable (paused, non-expired, non-completed) Slack or GitHub watches bound to a chat (#7035). */
+/** True for active or resumable (paused, non-expired, non-completed) Slack, GitHub, or agent-targeted app watches bound to a chat (#7035, #7046). */
 export function isManageableSessionWatch(wait: ConditionTrigger, now = Date.now()): boolean {
   if (wait.completed_at) return false
   if (wait.github_pr) return true
   const rw = wait.reply_wait
-  if (!rw || (rw.source !== 'slack' && rw.source !== 'github_issue')) return false
-  if (wait.enabled) return true
-  return Boolean(rw.ongoing) || !rw.expires_at || rw.expires_at * 1000 > now
+  if (rw) {
+    if (rw.source !== 'slack' && rw.source !== 'github_issue') return false
+    if (wait.enabled) return true
+    return Boolean(rw.ongoing) || !rw.expires_at || rw.expires_at * 1000 > now
+  }
+  return wait.target?.kind === 'agent' && Boolean(wait.target.chat_id) && wait.target.chat_id !== 'new'
 }
 
-/** Compact pill label for any chat-bound Slack or GitHub watch (#7035). */
+export type AppWatchKind = 'gmail' | 'inbox' | 'google' | 'linear' | 'notion' | 'watcher'
+
+/** Classify non-Slack / non-GitHub Watchers (Gmail, Google apps, Linear, Notion, custom) for icons and badges (#7046). */
+export function appWatchBadge(wait: ConditionTrigger): { kind: AppWatchKind; label: string } {
+  if (wait.check_mode === 'inbox') {
+    if (wait.email_source === 'personal_gmail') return { kind: 'gmail', label: 'Gmail' }
+    return { kind: 'inbox', label: 'Inbox' }
+  }
+  const haystack = `${wait.name || ''} ${wait.target?.message || ''}`.toLowerCase()
+  if (haystack.includes('linear')) return { kind: 'linear', label: 'Linear' }
+  if (haystack.includes('notion')) return { kind: 'notion', label: 'Notion' }
+  if (haystack.includes('gmail') || haystack.includes('google') || haystack.includes('docs') || haystack.includes('sheets') || haystack.includes('slides') || haystack.includes('drive')) {
+    return { kind: 'google', label: 'Google' }
+  }
+  return { kind: 'watcher', label: 'Watcher' }
+}
+
+/** Compact pill label for any chat-bound Slack, GitHub, or app watch (#7035, #7046). */
 export function sessionWatchShortLabel(wait: ConditionTrigger): string {
   if (wait.github_pr) return `PR #${wait.github_pr.number}`
   if (wait.reply_wait?.source === 'github_issue') {
@@ -112,7 +132,9 @@ export function sessionWatchShortLabel(wait: ConditionTrigger): string {
     if (match) return `Issue #${match[1]}`
     return raw || 'GitHub issue'
   }
-  return slackWaitShortLabel(wait)
+  if (wait.reply_wait?.source === 'slack') return slackWaitShortLabel(wait)
+  if (wait.check_mode === 'inbox') return wait.email_source === 'personal_gmail' ? 'Gmail' : 'Inbox'
+  return (wait.name || '').trim() || appWatchBadge(wait).label
 }
 
 export function replyWaitSessionId(wait: ConditionTrigger): string {
