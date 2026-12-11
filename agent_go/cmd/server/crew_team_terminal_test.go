@@ -215,8 +215,10 @@ func TestTerminalTeamJoinUsesAttachedIdentityAndPairedCopy(t *testing.T) {
 					metadataRefreshes.Add(1)
 					// Central reach may refresh Mac tab metadata; that is not a native
 					// journal read and must not affect the privacy-before-I/O counter.
+					// Return a valid JSON array matching []AgentProfileSideChat so
+					// readPersonMacTabsNow does not record a bad-JSON backoff (#6902).
 					sock.mu.Lock()
-					sock.pending[m.Call.ID] <- crewChatResult{ID: m.Call.ID, Status: 200, Body: []byte(`{"tabs":[]}`)}
+					sock.pending[m.Call.ID] <- crewChatResult{ID: m.Call.ID, Status: 200, Body: []byte(`[]`)}
 					sock.mu.Unlock()
 					return nil
 				}
@@ -240,10 +242,16 @@ func TestTerminalTeamJoinUsesAttachedIdentityAndPairedCopy(t *testing.T) {
 				sock.mu.Unlock()
 				return nil
 			}
+			crewMacTabsFailures.Delete(crewMacTabsBackoffKey("owner"))
 			crewMacSockets.Lock()
 			crewMacSockets.byDevice[sock.device] = sock
 			crewMacSockets.Unlock()
-			t.Cleanup(func() { crewMacSockets.Lock(); delete(crewMacSockets.byDevice, sock.device); crewMacSockets.Unlock() })
+			t.Cleanup(func() {
+				crewMacTabsFailures.Delete(crewMacTabsBackoffKey("owner"))
+				crewMacSockets.Lock()
+				delete(crewMacSockets.byDevice, sock.device)
+				crewMacSockets.Unlock()
+			})
 			crewProject := "alpha"
 			var extra map[string]any // more team_sync arguments for the next request
 			request := func(auth string, a agentworksclient.AgentAttachment, actions ...string) (int, map[string]any) {
