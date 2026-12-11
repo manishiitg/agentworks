@@ -154,10 +154,12 @@ func rememberParams(account, id, params string, now time.Time) {
 }
 
 type cursorSDKUsage struct {
-	InputTokens     int `json:"inputTokens"`
-	OutputTokens    int `json:"outputTokens"`
-	CacheReadTokens int `json:"cacheReadTokens"`
-	TotalTokens     int `json:"totalTokens"`
+	InputTokens      int  `json:"inputTokens"`
+	OutputTokens     int  `json:"outputTokens"`
+	CacheReadTokens  int  `json:"cacheReadTokens"`
+	CacheWriteTokens int  `json:"cacheWriteTokens"`
+	TotalTokens      int  `json:"totalTokens"`
+	ReasoningTokens  *int `json:"reasoningTokens,omitempty"`
 }
 
 type cursorSDKProcess struct {
@@ -1149,12 +1151,7 @@ func (c *CursorCLIAdapter) consumeSDKTurn(ctx context.Context, s *cursorSDKSessi
 					}
 					return nil, err
 				}
-				var usage *llmtypes.Usage
-				if u := event.Usage; u != nil {
-					cached := u.CacheReadTokens
-					usage = &llmtypes.Usage{InputTokens: u.InputTokens, OutputTokens: u.OutputTokens, TotalTokens: u.TotalTokens, CacheTokens: &cached}
-				}
-				response := cursorSDKResponse(s, final, usage)
+				response := cursorSDKResponse(s, final, event.Usage)
 				if len(subagents) > 0 {
 					gi := response.Choices[0].GenerationInfo
 					if gi.Additional == nil {
@@ -1235,7 +1232,7 @@ func cursorSDKSessionHandle(s *cursorSDKSession) llmtypes.CodingProviderSessionH
 	return llmtypes.CodingProviderSessionHandle{Provider: "cursor-cli", Transport: "sdk", NativeSessionID: s.agentID, WorkingDir: s.cwd, Model: s.model, Status: llmtypes.CodingProviderSessionStatusIdle}
 }
 
-func cursorSDKResponse(s *cursorSDKSession, text string, usage *llmtypes.Usage) *llmtypes.ContentResponse {
+func cursorSDKResponse(s *cursorSDKSession, text string, sdkUsage *cursorSDKUsage) *llmtypes.ContentResponse {
 	gi := &llmtypes.GenerationInfo{Additional: map[string]any{"cursor_session_id": s.agentID}}
 	s.mu.Lock()
 	if s.contextUsed > 0 {
@@ -1245,12 +1242,28 @@ func cursorSDKResponse(s *cursorSDKSession, text string, usage *llmtypes.Usage) 
 		}
 	}
 	s.mu.Unlock()
-	if usage != nil {
-		// The SDK's inputTokens already contains cached input (its totalTokens is input + output; only the
-		// Cursor CLI subtracts cache). Without this flag the cost ledger added cache reads a second time.
+	var usage *llmtypes.Usage
+	if sdkUsage != nil {
+		cached := sdkUsage.CacheReadTokens
+		usage = &llmtypes.Usage{
+			InputTokens:  sdkUsage.InputTokens,
+			OutputTokens: sdkUsage.OutputTokens,
+			TotalTokens:  sdkUsage.TotalTokens,
+			CacheTokens:  &cached,
+		}
+		// SDK 1.5.7 TokenUsage: reasoningTokens is optional and is a subset of outputTokens,
+		// so map it to ThoughtsTokens without adding it to OutputTokens or TotalTokens.
+		if sdkUsage.ReasoningTokens != nil && *sdkUsage.ReasoningTokens > 0 {
+			reasoning := *sdkUsage.ReasoningTokens
+			usage.ThoughtsTokens = &reasoning
+		}
+		// The SDK's inputTokens already contains cache reads and cache writes (its totalTokens is
+		// input + output; only the Cursor CLI subtracts cache). Without this flag the cost ledger
+		// would count cache reads and writes a second time.
 		gi.Additional["prompt_tokens_include_cache"] = true
-		if usage.CacheTokens != nil {
-			gi.Additional["cache_read_input_tokens"] = *usage.CacheTokens
+		gi.Additional["cache_read_input_tokens"] = sdkUsage.CacheReadTokens
+		if sdkUsage.CacheWriteTokens > 0 {
+			gi.Additional["cache_creation_input_tokens"] = sdkUsage.CacheWriteTokens
 		}
 	}
 	llmtypes.AttachCodingProviderSessionHandle(gi, cursorSDKSessionHandle(s))
@@ -1414,15 +1427,11 @@ func (c *CursorCLIAdapter) compactSDK(ctx context.Context, s *cursorSDKSession, 
 				}
 				emit(llmtypes.ContextCompactionChunk(llmtypes.ContextCompaction{Provider: "cursor-cli", Phase: llmtypes.ContextCompactionPhaseEnd, Trigger: "idle", Outcome: llmtypes.ContextCompactionOutcomeSuccess,
 					TokensBefore: event.BeforeUsed, TokensAfter: event.AfterUsed, StartedAt: started, EndedAt: time.Now(), DurationMs: time.Since(started).Milliseconds()}))
-				var usage *llmtypes.Usage
-				if u := event.Usage; u != nil {
-					cached := u.CacheReadTokens
-					usage = &llmtypes.Usage{InputTokens: u.InputTokens, OutputTokens: u.OutputTokens, TotalTokens: u.TotalTokens, CacheTokens: &cached}
-				}
-				resp := cursorSDKResponse(s, "", usage)
+				resp := cursorSDKResponse(s, "", event.Usage)
 				result := llmtypes.IdleCompactResult{Compacted: true, Reason: llmtypes.IdleCompactReasonCompacted, TokensBefore: event.BeforeUsed, TokensAfter: event.AfterUsed}
-				if usage != nil {
-					result.CacheReadTokens = *usage.CacheTokens
+				if event.Usage != nil {
+					result.CacheReadTokens = event.Usage.CacheReadTokens
+					result.CacheWriteTokens = event.Usage.CacheWriteTokens
 				}
 				llmtypes.AttachIdleCompactResult(resp.Choices[0].GenerationInfo, result)
 				return resp, nil
