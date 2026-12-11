@@ -155,6 +155,8 @@ type ProductProjectStorageOptions = {
   includeOwnSharedProjects?: boolean
   /** Read them from one of this Mac's connections instead of the window's server (#3383). */
   connection?: string
+  /** When set, fetch product.json / workflow.json for only this single project ID (#7089). */
+  projectId?: string
 }
 
 function manifestNativeAgentTools(raw: ProductManifest): boolean {
@@ -201,7 +203,10 @@ function applyRuntimeManifest<P extends string>(project: ProductProject<P>, cont
 export async function loadProductProjects<P extends string>(root: string, product: P, storage: ProductProjectStorageOptions = {}): Promise<ProductProject<P>[]> {
   // The server selects each Crew's current registered location. Folder scans
   // can include retired filesystem links and cannot decide project identity.
-  const directory = storage.includeOwnSharedProjects ? (await agentApi.listOwnSharedProjects(product, storage.connection)).projects : undefined
+  const rawDirectory = storage.includeOwnSharedProjects ? (await agentApi.listOwnSharedProjects(product, storage.connection)).projects : undefined
+  const directory = rawDirectory && storage.projectId
+    ? rawDirectory.filter(project => project.id === storage.projectId)
+    : rawDirectory
   const filesRoots = new Map(directory?.map(project => [project.workspace_path, project.files_path]))
   const manifests = directory
     ? directory.map(project => ({ filepath: `${project.workspace_path}/product.json`, type: 'file', last_modified: undefined }))

@@ -73,7 +73,7 @@ import type { CrewOnboarding } from './crewStarterTypes'
 import { projectMenuHistoryScope } from '../../stores/useProjectMenuHistoryStore'
 import { setProductCommands } from '../../commands/registry'
 import { toProductCommandDefinitions } from './productCommands'
-import { createWorkSession, deleteWorkSession, loadRemoteWorkSession, loadWorkSessionsIncludingShared, loadWorkSessionsWithOpenRemote, isWorkSessionRun, updateWorkSessionIdentity, workLLMConfigFromSelection, workLLMSelectionFromConfig, type WorkSession } from './workSessions'
+import { cachedRemoteWorkSession, createWorkSession, deleteWorkSession, loadRemoteWorkSession, loadWorkSessionsIncludingShared, loadWorkSessionsWithOpenRemote, isWorkSessionRun, updateWorkSessionIdentity, workLLMConfigFromSelection, workLLMSelectionFromConfig, type WorkSession } from './workSessions'
 import { WorkWorkspacePane, WorkWorkspaceToolbar, type WorkWorkspaceView } from './WorkWorkspacePane'
 import { fileSearchShortcut, isTerminalShortcut } from './CodePaneTabs'
 import { requestFileSearch } from '../../utils/fileSearchRequest'
@@ -268,22 +268,38 @@ function useWorkSessions(product: ProjectProductConfig) {
 
   const refresh = useCallback(async () => {
     const revisionAtStart = mutationRevision.current
-    const listed = await loadWorkSessionsWithOpenRemote(product, selectedProjectIdFor(product))
+    const selectedAtStart = selectedProjectIdFor(product)
+    const listed = await loadWorkSessionsWithOpenRemote(product, selectedAtStart)
     if (mutationRevision.current !== revisionAtStart) return listed
     setError(null)
     updateSessions(listed, true)
     const current = selectedProjectIdFor(product)
+    // Never overwrite a newer project switch that happened while this refresh was in flight (#7089).
+    if (current !== selectedAtStart) return listed
     replaceProductSelection(() => setSelectedId(current && listed.some(item => item.product === product.profileId && item.id === current) ? current : (!current || (currentProductRoute()?.surface === product.profileId && !currentProductRoute()?.id) ? null : listed.find(item => item.product === product.profileId)?.id ?? null)))
     return listed
   }, [product, allowedProducts, setSelectedId, updateSessions])
 
-  // A server project opened in place (#3383) is not in this window's own list: read it from its server.
+  // A server project opened in place (#3383, #7089) is not in this window's own list: read only that project from its server.
+  const [remoteLoadingId, setRemoteLoadingId] = useState<string | null>(null)
   useEffect(() => {
-    if (!remoteProjectConnection(selectedId) || sessions.some(item => item.id === selectedId)) return
+    if (!selectedId || !remoteProjectConnection(selectedId) || sessions.some(item => item.id === selectedId)) {
+      setRemoteLoadingId(null)
+      return
+    }
+    const cachedRemote = cachedRemoteWorkSession(selectedId)
+    if (cachedRemote) {
+      updateSessions(current => [...current.filter(item => item.id !== cachedRemote.id), cachedRemote], true)
+      setRemoteLoadingId(null)
+      return
+    }
     let cancelled = false
+    setRemoteLoadingId(selectedId)
     void loadRemoteWorkSession(product, selectedId).then(remote => {
       if (!cancelled && remote) updateSessions(current => [...current.filter(item => item.id !== remote.id), remote], true)
-    }).catch(() => {})
+    }).catch(() => {}).finally(() => {
+      if (!cancelled) setRemoteLoadingId(current => current === selectedId ? null : current)
+    })
     return () => { cancelled = true }
   }, [product, selectedId, sessions, updateSessions])
 
@@ -291,11 +307,13 @@ function useWorkSessions(product: ProjectProductConfig) {
   useEffect(() => {
     let cancelled = false
     const revisionAtStart = mutationRevision.current
-    void loadWorkSessionsWithOpenRemote(product, selectedProjectIdFor(product))
+    const selectedAtStart = selectedProjectIdFor(product)
+    void loadWorkSessionsWithOpenRemote(product, selectedAtStart)
       .then((listed) => {
         if (cancelled || mutationRevision.current !== revisionAtStart) return
         updateSessions(listed, true)
         const current = selectedProjectIdFor(product)
+        if (current !== selectedAtStart) return
         replaceProductSelection(() => setSelectedId(current && listed.some(item => item.product === product.profileId && item.id === current) ? current : (!current || (currentProductRoute()?.surface === product.profileId && !currentProductRoute()?.id) ? null : listed.find(item => item.product === product.profileId)?.id ?? null)))
       })
       .catch((cause) => {
@@ -309,9 +327,9 @@ function useWorkSessions(product: ProjectProductConfig) {
     return () => { cancelled = true }
   }, [product, allowedProducts, setSelectedId, updateSessions])
 
-  // Known projects are already in memory. Only an externally-created selection
-  // needs an extra inventory refresh; clicking between known projects does not.
-  const missingSelectedId = selectedId && !sessions.some(item => item.id === selectedId) ? selectedId : null
+  // Known projects are already in memory. Only an externally-created local selection
+  // needs an extra inventory refresh; remote projects are loaded by the effect above (#7089).
+  const missingSelectedId = selectedId && !remoteProjectConnection(selectedId) && !sessions.some(item => item.id === selectedId) ? selectedId : null
   useEffect(() => {
     if (loading || !missingSelectedId) return
     void refresh().catch(() => {})
@@ -402,9 +420,13 @@ function useWorkSessions(product: ProjectProductConfig) {
     return updated
   }, [product, sessions, updateSessions])
 
+  const selected = sessions.find((session) => session.product === product.profileId && session.id === selectedId)
+    ?? (selectedId ? cachedRemoteWorkSession(selectedId) ?? null : null)
+  const remoteLoading = Boolean(selectedId && !selected && (remoteLoadingId === selectedId || remoteProjectConnection(selectedId)))
+
   return {
     sessions,
-    selected: sessions.find((session) => session.product === product.profileId && session.id === selectedId) ?? null,
+    selected,
     select: setSelectedId,
     create,
     remove,
@@ -414,6 +436,7 @@ function useWorkSessions(product: ProjectProductConfig) {
     updateIdentity,
     refresh,
     loading,
+    remoteLoading,
     error,
   }
 }
@@ -1330,7 +1353,7 @@ function WorkTopBarControl({
 type ProjectStartRequest = { projectId: string; kind: 'start' | 'importChat' | 'importMcp' | 'skills' }
 
 function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
-  const { sessions, selected, select, create, remove, updateNativeAgentTools, updateDeveloperTools, updateSelections, updateIdentity, refresh, loading: sessionsLoading, error: sessionsError } = useWorkSessions(product)
+  const { sessions, selected, select, create, remove, updateNativeAgentTools, updateDeveloperTools, updateSelections, updateIdentity, refresh, loading: sessionsLoading, remoteLoading, error: sessionsError } = useWorkSessions(product)
   const [projectRequest, setProjectRequest] = useState<ProjectStartRequest | null>(null)
   const requestFor = useCallback((kind: ProjectStartRequest['kind']) => { if (selected) setProjectRequest({ projectId: selected.id, kind }) }, [selected])
   const clearProjectRequest = useCallback(() => setProjectRequest(null), [])
@@ -2378,7 +2401,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
               </div>
             </div>
           ) : !selected ? (
-            <>{sessionsLoading ? <div className="grid h-full place-items-center text-sm text-muted-foreground"><Loader2 aria-hidden="true" className="mr-2 h-4 w-4 animate-spin" />Loading your work…</div> : !createOpen && <ProjectsEntry />}</>
+            <>{sessionsLoading || remoteLoading ? <div className="grid h-full place-items-center text-sm text-muted-foreground"><Loader2 aria-hidden="true" className="mr-2 h-4 w-4 animate-spin" />{remoteLoading ? 'Opening project…' : 'Loading your work…'}</div> : !createOpen && <ProjectsEntry />}</>
           ) : error ? (
             <div className="grid h-full place-items-center p-6 text-center text-sm text-destructive">{error}</div>
           ) : (() => {
