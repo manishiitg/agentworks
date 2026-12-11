@@ -87,6 +87,22 @@ func TestInactiveCleanupSparesAHeldInstructionFile(t *testing.T) {
 	}
 }
 
+func TestInactiveCleanupSparesAgyHooksWhenAgyActive(t *testing.T) {
+	dir := t.TempDir()
+	hookPath := filepath.Join(dir, ".agents", "hooks.json")
+	writeFile(t, hookPath, `{"agentworks-native-tool-mode":{"PreToolUse":[{"matcher":"*","hooks":[{"command":"api-bridge"}]}]}}`)
+
+	cleanupInactiveCodingAgentProjectArtifacts(dir, llm.ProviderAgyCLI)
+	if !exists(hookPath) {
+		t.Fatal("active agy-cli turn deleted .agents/hooks.json")
+	}
+
+	cleanupInactiveCodingAgentProjectArtifacts(dir, llm.ProviderClaudeCode)
+	if exists(hookPath) {
+		t.Fatal("stale generated .agents/hooks.json was not cleaned up when switching to another provider")
+	}
+}
+
 func contains(s, sub string) bool {
 	for i := 0; i+len(sub) <= len(s); i++ {
 		if s[i:i+len(sub)] == sub {

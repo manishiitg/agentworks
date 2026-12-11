@@ -127,11 +127,13 @@ func cleanupInactiveCodingAgentProjectArtifacts(workingDir string, activeProvide
 	if active != string(llm.ProviderCodexCLI) {
 		removeManagedFileIfGenerated(filepath.Join(workingDir, ".codex", "config.toml"))
 	}
-	// Antigravity CLI (Agy) is no longer a supported provider; its generated
-	// files under .agents/ are stale and recognised by content or fixed name.
+	// Remove stale generated Antigravity files under .agents/, but never delete
+	// .agents/hooks.json while agy-cli is the active provider.
 	removeManagedFile(filepath.Join(workingDir, ".agents", "rules", "mlp-system.md"))
 	removeManagedFileIfGenerated(filepath.Join(workingDir, ".agents", "mcp_config.json"))
-	removeManagedFileIfGenerated(filepath.Join(workingDir, ".agents", "hooks.json"))
+	if active != string(llm.ProviderAgyCLI) {
+		removeManagedFileIfGenerated(filepath.Join(workingDir, ".agents", "hooks.json"))
+	}
 	removeManagedFile(filepath.Join(workingDir, ".agents", "mlp-bridge-only-hook.sh"))
 	removeManagedFile(filepath.Join(workingDir, ".agents", "mlp-bridge-only-denials.jsonl"))
 	pruneEmptyDirs(
