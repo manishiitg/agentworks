@@ -20,6 +20,8 @@ it('routes only requests that name a server project, its chats or its open folde
     expect(route({ url, headers: { 'X-Session-ID': 'teammate-chat' } })).toBe('srv')
   }
   expect(remoteSessionConnection('teammate-chat')).toBe('srv')
+  // Message cards in a server chat showed "Person · Agent": this Mac, which doesn't hold that message, was asked for the name.
+  expect(route({ url: '/api/agent-message-identity', params: { inbox_id: 'inbox-1' }, headers: { 'X-Session-ID': 'teammate-chat' } })).toBe('srv')
   // #4121: typing into your own online agent's tab sends the agent-profile query to its server.
   expect(route({ url: '/api/agent-profiles/work/query', headers: { 'X-Session-ID': 'teammate-chat' } })).toBe('srv')
 
