@@ -279,20 +279,29 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 	deletedOnline := pruneDeletedCrewProjectAgents(ctx, t)
 	// The registry owns identity and admission. A cold/offline Mac discovery
 	// read may omit runtime metadata, but must not remove a registered teammate.
+	missingByPerson := make([][]crewTeamRegisteredAgent, len(out))
+	var preloadTerminals []crewTeamRegisteredAgent
+	pairNow := time.Now().UTC()
 	for i := range out {
 		seen := map[string]bool{}
 		for _, a := range out[i].Agents {
 			seen[a.ID] = true
 		}
-		missing := []crewTeamRegisteredAgent{}
-		pairNow := time.Now().UTC()
+		var missing []crewTeamRegisteredAgent
 		for _, a := range t.Agents {
 			if a.OwnerID == out[i].UserID && !seen[a.ID] && (a.InTeam || a.OwnerID == caller || t.pairAllows(a.ID, caller, pairNow)) && !crewFunctionTabKey(a.ChatKey) && !deletedOnline[a.ID] {
 				missing = append(missing, a)
+				if a.Kind == "terminal" {
+					preloadTerminals = append(preloadTerminals, a)
+				}
 			}
 		}
 		slices.SortFunc(missing, func(a, b crewTeamRegisteredAgent) int { return strings.Compare(a.ID, b.ID) })
-		for _, a := range missing {
+		missingByPerson[i] = missing
+	}
+	termLookup.preloadForTerminals(ctx, preloadTerminals)
+	for i := range out {
+		for _, a := range missingByPerson[i] {
 			row := crewTeamAgent{ID: a.ID, Tab: a.Tab, ChatKey: a.ChatKey, Name: a.Name, Purpose: a.Purpose, Examples: a.Examples, Place: a.Place, InTeam: a.InTeam}
 			if a.Kind == "terminal" {
 				terminalCount++
@@ -325,7 +334,7 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 	if store, err := termLookup.ensureSnapshot(ctx); err == nil {
 		waits = crewTeamMessageWaitStartsWithSnapshot(t.ProjectID, out, store)
 	}
-	logAtMostEvery("crew_team_agents_build|"+t.ProjectID, logOnChangeSteady, "[CREW_TEAM] project=%s event=agents_build people=%d terminals=%d snapshot_agents=%d store_reads=%d claims_reads=%d ms=%d", t.ProjectID, len(out), terminalCount, len(termLookup.snapshot.Agents), termLookup.storeReads, termLookup.claimsReads, time.Since(started).Milliseconds())
+	logAtMostEvery("crew_team_agents_build|"+t.ProjectID, logOnChangeSteady, "[CREW_TEAM] project=%s event=agents_build people=%d terminals=%d snapshot_agents=%d store_reads=%d claims_reads=%d oauth_batches=%d pat_batches=%d ms=%d", t.ProjectID, len(out), terminalCount, len(termLookup.snapshot.Agents), termLookup.storeReads, termLookup.claimsReads, termLookup.oauthBatches, termLookup.patBatches, time.Since(started).Milliseconds())
 	ownerOf := map[string]string{} // chat key -> its person's name, to say who a wait is on
 	for _, person := range out {
 		for _, agent := range person.Agents {

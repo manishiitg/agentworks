@@ -131,6 +131,19 @@ func crewTeamReachableFrom(ctx context.Context, t crewTeam, viewer string, peopl
 	if people == nil {
 		people = teamAgentsByPersonWithDefault(ctx, t, viewer, crewOwnerDefaultAgentKey(t.ProjectID))
 	}
+	var reachTerminals []crewTeamRegisteredAgent
+	for _, p := range people {
+		if p.UserID == viewer || !crewTeamMemberCurrent(t, p.UserID) {
+			continue
+		}
+		for _, a := range p.Agents {
+			if registered, ok := t.Agents[a.ID]; a.ID != "" && ok && registered.OwnerID == p.UserID && registered.Kind == "terminal" && crewTeamReachRow(t, viewer, registered) {
+				reachTerminals = append(reachTerminals, registered)
+			}
+		}
+	}
+	termLookup := &crewTeamTerminalLookup{}
+	termLookup.preloadForTerminals(ctx, reachTerminals)
 	for _, p := range people {
 		if p.UserID == viewer || !crewTeamMemberCurrent(t, p.UserID) {
 			continue
@@ -150,7 +163,7 @@ func crewTeamReachableFrom(ctx context.Context, t crewTeam, viewer string, peopl
 				since = crewPersonMacOffSince(p.UserID, t.ProjectID)
 			}
 			if registered.Kind == "terminal" {
-				named, err := currentCrewTeamTerminal(ctx, t, registered)
+				named, err := currentCrewTeamTerminalWithLookup(ctx, t, registered, func() (string, bool) { return crewMacPairForTeam(registered.OwnerID, t) }, termLookup)
 				if err != nil {
 					continue
 				} // rebound is refused, never ordinary offline
@@ -272,6 +285,14 @@ func crewTeamOwnSourceRows(ctx context.Context, t crewTeam, viewer string) []cre
 		}
 	}
 	onMac := crewTeamAgentOnMac(t, viewer)
+	var ownTerminals []crewTeamRegisteredAgent
+	for _, id := range ids {
+		if registered := t.Agents[id]; registered.Kind == "terminal" {
+			ownTerminals = append(ownTerminals, registered)
+		}
+	}
+	termLookup := &crewTeamTerminalLookup{}
+	termLookup.preloadForTerminals(ctx, ownTerminals)
 	out := []crewTeamReachableAgent{}
 	var meta []teamReachHierarchyMeta
 	for _, id := range ids {
@@ -284,7 +305,7 @@ func crewTeamOwnSourceRows(ctx context.Context, t crewTeam, viewer string) []cre
 			since = crewPersonMacOffSince(viewer, t.ProjectID)
 		}
 		if registered.Kind == "terminal" {
-			named, err := currentCrewTeamTerminal(ctx, t, registered)
+			named, err := currentCrewTeamTerminalWithLookup(ctx, t, registered, func() (string, bool) { return crewMacPairForTeam(registered.OwnerID, t) }, termLookup)
 			if err != nil {
 				continue
 			}

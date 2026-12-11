@@ -556,10 +556,22 @@ func accessForRecord(rec *UserRecord) UserAccess {
 // is an admin of their own installation; a multi-user identity without a
 // record is Unknown and keeps today's env-driven behavior.
 func userAccessForClaims(claims *UserClaims) UserAccess {
+	return userAccessForClaimsWithDirectory(claims, nil)
+}
+
+func userAccessForClaimsWithDirectory(claims *UserClaims, dir *userDirectory) UserAccess {
 	if claims != nil && claims.Provider == "bot_route" {
 		return UserAccess{Known: true, ProductsRestricted: true, Products: []string{claims.BotRouteProfileID}}
 	}
-	if rec := directoryUserForClaims(claims); rec != nil {
+	var rec *UserRecord
+	if claims != nil {
+		if dir != nil {
+			rec = dir.find(claims.UserID, claims.Username, claims.Email)
+		} else {
+			rec = directoryUserFor(claims.UserID, claims.Username, claims.Email)
+		}
+	}
+	if rec != nil {
 		return accessForRecord(rec)
 	}
 	if !IsMultiUserMode() {

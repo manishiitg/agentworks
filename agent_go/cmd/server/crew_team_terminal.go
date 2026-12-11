@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/accesstokens"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentworksclient"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/projectinstructions"
 )
@@ -366,21 +367,48 @@ func (api *StreamingAPI) desktopTeamTerminalCopy(ctx context.Context, project st
 	return crewChatResult{ID: call.ID, Status: 200, Body: raw}
 }
 
+type crewTeamNamedKey struct {
+	userID string
+	id     string
+}
+
+type crewTeamAgentNameKey struct {
+	userID string
+	name   string
+}
+
 // crewTeamTerminalLookup holds one request-scoped agent-message snapshot and
-// per-connection claims lookup for teamAgentsByPersonWithDefault, avoiding
-// 2x readAgentMessageSnapshot and 2x agentMessageConnectionClaims per terminal
-// agent without copying or map-indexing the full server-wide Agents slice
-// (#6933). Never retained across calls.
+// batched live OAuth/PAT claims lookup for multi-terminal Team views (#6933,
+// #7065), avoiding per-terminal SQLite opens/queries and repeated full-snapshot
+// scans without caching across requests or indexing the full server-wide Agents
+// slice. Revocations and disabled accounts still take effect on the very next
+// request.
 type crewTeamTerminalLookup struct {
 	snapshot    agentMessageStore
 	snapshotErr error
 	loaded      bool
 	storeReads  int
-	claimsByID  map[string]struct {
+
+	// Request-scoped preloaded pointers for ONLY the K candidate terminals in
+	// this call (never an index of the full snapshot, per #6992).
+	preloaded       bool
+	preloadedWanted map[crewTeamNamedKey]struct{}
+	preloadedByID   map[crewTeamNamedKey]*namedMessageAgent
+	dupNameByID     map[crewTeamNamedKey]bool
+
+	// Request-scoped live user directory (loaded once during preload).
+	dirLoaded bool
+	dir       *userDirectory
+
+	claimsByID map[string]struct {
 		claims *UserClaims
 		err    error
 	}
-	claimsReads int
+	preloadedOAuth map[string]map[string]struct{} // ownerID -> live-queried OAuth family IDs
+	preloadedPAT   map[string]bool                // ownerID -> ActiveForUser queried
+	claimsReads    int
+	oauthBatches   int
+	patBatches     int
 }
 
 func (l *crewTeamTerminalLookup) ensureSnapshot(ctx context.Context) (agentMessageStore, error) {
@@ -393,11 +421,217 @@ func (l *crewTeamTerminalLookup) ensureSnapshot(ctx context.Context) (agentMessa
 	return l.snapshot, l.snapshotErr
 }
 
+// preloadForTerminals resolves the K candidate terminal rows in one linear pass
+// over the committed snapshot and batches their live OAuth/PAT claims per owner
+// (2 SQLite queries per owner via LiveFamiliesByIDs instead of 4 per terminal,
+// and 1 openAccessTokens/ActiveForUser per owner when PATs are present).
+func (l *crewTeamTerminalLookup) preloadForTerminals(ctx context.Context, terminals []crewTeamRegisteredAgent) {
+	if len(terminals) == 0 {
+		return
+	}
+	wanted := make(map[crewTeamNamedKey]crewTeamRegisteredAgent, len(terminals))
+	for _, a := range terminals {
+		if a.Kind != "terminal" || a.Terminal == nil || a.Terminal.NamedAgentID == "" {
+			continue
+		}
+		wanted[crewTeamNamedKey{userID: a.OwnerID, id: a.Terminal.NamedAgentID}] = a
+	}
+	if len(wanted) == 0 {
+		return
+	}
+	if _, err := l.ensureSnapshot(ctx); err != nil {
+		return
+	}
+	if l.preloadedWanted == nil {
+		l.preloadedWanted = make(map[crewTeamNamedKey]struct{}, len(wanted))
+	}
+	if l.preloadedByID == nil {
+		l.preloadedByID = make(map[crewTeamNamedKey]*namedMessageAgent, len(wanted))
+	}
+	for k := range wanted {
+		l.preloadedWanted[k] = struct{}{}
+	}
+	type matchedEntry struct {
+		key crewTeamNamedKey
+		idx int
+	}
+	matched := make([]matchedEntry, 0, len(wanted))
+	maxMatchedIdx := -1
+	oauthByOwner := map[string][]string{}
+	oauthSeen := map[string]map[string]struct{}{}
+	patOwners := map[string]struct{}{}
+
+	for i := range l.snapshot.Agents {
+		a := &l.snapshot.Agents[i]
+		key := crewTeamNamedKey{userID: a.UserID, id: a.ID}
+		reg, ok := wanted[key]
+		if !ok {
+			continue
+		}
+		if _, already := l.preloadedByID[key]; already {
+			continue
+		}
+		l.preloadedByID[key] = a
+		matched = append(matched, matchedEntry{key: key, idx: i})
+		if i > maxMatchedIdx {
+			maxMatchedIdx = i
+		}
+		if a.Attachment != nil && a.Attachment.SessionID == reg.ChatKey && a.Attachment.Provider == reg.Terminal.Provider && a.Attachment.ConnectionID != "" {
+			connID := a.Attachment.ConnectionID
+			if strings.HasPrefix(connID, "oauth-") {
+				fam := strings.TrimPrefix(connID, "oauth-")
+				if fam != "" {
+					seen := oauthSeen[reg.OwnerID]
+					if seen == nil {
+						seen = map[string]struct{}{}
+						oauthSeen[reg.OwnerID] = seen
+					}
+					if _, dup := seen[fam]; !dup {
+						seen[fam] = struct{}{}
+						oauthByOwner[reg.OwnerID] = append(oauthByOwner[reg.OwnerID], fam)
+					}
+				}
+			} else {
+				patOwners[reg.OwnerID] = struct{}{}
+			}
+		}
+	}
+
+	if len(matched) > 0 && maxMatchedIdx > 0 {
+		// Check whether any earlier snapshot row shares (UserID, Name) with a
+		// matched terminal so first-match precedence stays 100% identical to
+		// unbatched namedAgentForClaims, without allocating a full-snapshot map.
+		wantedNames := make(map[crewTeamAgentNameKey][]matchedEntry, len(matched))
+		for _, m := range matched {
+			a := l.preloadedByID[m.key]
+			nk := crewTeamAgentNameKey{userID: a.UserID, name: a.Name}
+			wantedNames[nk] = append(wantedNames[nk], m)
+		}
+		for i := 0; i < maxMatchedIdx; i++ {
+			a := &l.snapshot.Agents[i]
+			entries, ok := wantedNames[crewTeamAgentNameKey{userID: a.UserID, name: a.Name}]
+			if !ok {
+				continue
+			}
+			for _, m := range entries {
+				if i < m.idx && a.ID != m.key.id {
+					if l.dupNameByID == nil {
+						l.dupNameByID = map[crewTeamNamedKey]bool{}
+					}
+					l.dupNameByID[m.key] = true
+				}
+			}
+		}
+	}
+	l.preloaded = true
+
+	if len(oauthByOwner) == 0 && len(patOwners) == 0 {
+		return
+	}
+	if IsMultiUserMode() && !l.dirLoaded {
+		dir, err := loadUserDirectory()
+		if err != nil {
+			// Fail closed: leave preloaded maps empty so per-connection fallback
+			// invokes loadUserDirectory() and refuses identically.
+			return
+		}
+		l.dir = dir
+		l.dirLoaded = true
+	}
+	if l.claimsByID == nil {
+		l.claimsByID = map[string]struct {
+			claims *UserClaims
+			err    error
+		}{}
+	}
+	if len(oauthByOwner) > 0 {
+		if store, err := openMCPOAuthStore(); err == nil {
+			defer store.Close()
+			if l.preloadedOAuth == nil {
+				l.preloadedOAuth = map[string]map[string]struct{}{}
+			}
+			for ownerID, families := range oauthByOwner {
+				queried := l.preloadedOAuth[ownerID]
+				toQuery := make([]string, 0, len(families))
+				for _, fam := range families {
+					if queried != nil {
+						if _, ok := queried[fam]; ok {
+							continue
+						}
+					}
+					if _, ok := l.claimsByID["oauth-"+fam]; ok {
+						continue
+					}
+					toQuery = append(toQuery, fam)
+				}
+				if len(toQuery) == 0 {
+					continue
+				}
+				grants, err := store.LiveFamiliesByIDs(ctx, ownerID, toQuery, l.dir)
+				if err != nil {
+					continue
+				}
+				l.oauthBatches++
+				l.claimsReads++
+				if queried == nil {
+					queried = make(map[string]struct{}, len(toQuery))
+					l.preloadedOAuth[ownerID] = queried
+				}
+				for _, fam := range toQuery {
+					queried[fam] = struct{}{}
+				}
+				for fam, grant := range grants {
+					c, cerr := accessTokenClaimsWithDirectory(mcpOAuthTokenForGrant(grant), l.dir)
+					l.claimsByID["oauth-"+fam] = struct {
+						claims *UserClaims
+						err    error
+					}{claims: c, err: cerr}
+				}
+			}
+		}
+	}
+	if len(patOwners) > 0 {
+		if store, err := openAccessTokens(); err == nil {
+			defer store.Close()
+			if l.preloadedPAT == nil {
+				l.preloadedPAT = map[string]bool{}
+			}
+			now := time.Now()
+			for ownerID := range patOwners {
+				if l.preloadedPAT[ownerID] {
+					continue
+				}
+				tokens, err := store.ActiveForUser(ctx, ownerID, now)
+				if err != nil {
+					continue
+				}
+				l.patBatches++
+				l.claimsReads++
+				l.preloadedPAT[ownerID] = true
+				for _, tok := range tokens {
+					c, cerr := accessTokenClaimsWithDirectory(tok, l.dir)
+					l.claimsByID[tok.ID] = struct {
+						claims *UserClaims
+						err    error
+					}{claims: c, err: cerr}
+				}
+			}
+		}
+	}
+}
+
 // namedByIDRef returns a read-only pointer into the immutable committed
 // snapshot without allocating index maps or copying non-matching rows.
 func (l *crewTeamTerminalLookup) namedByIDRef(ctx context.Context, userID, id string) (*namedMessageAgent, error) {
 	if _, err := l.ensureSnapshot(ctx); err != nil {
 		return nil, err
+	}
+	key := crewTeamNamedKey{userID: userID, id: id}
+	if _, ok := l.preloadedWanted[key]; ok {
+		if a := l.preloadedByID[key]; a != nil {
+			return a, nil
+		}
+		return nil, fmt.Errorf("named agent unavailable or access denied")
 	}
 	for i := range l.snapshot.Agents {
 		a := &l.snapshot.Agents[i]
@@ -418,7 +652,7 @@ func (l *crewTeamTerminalLookup) namedForClaims(ctx context.Context, claims *Use
 	}
 	for i := range l.snapshot.Agents {
 		a := &l.snapshot.Agents[i]
-		if a.UserID == claims.UserID && a.Name == norm && namedAgentConnectionAllowed(*a, claims) {
+		if a.UserID == claims.UserID && a.Name == norm && namedAgentConnectionAllowedWithDirectory(*a, claims, l.dir) {
 			return cloneNamedAgent(*a), nil
 		}
 	}
@@ -426,6 +660,10 @@ func (l *crewTeamTerminalLookup) namedForClaims(ctx context.Context, claims *Use
 }
 
 func (l *crewTeamTerminalLookup) connectionClaims(ctx context.Context, connID string) (*UserClaims, error) {
+	return l.connectionClaimsForOwner(ctx, "", connID)
+}
+
+func (l *crewTeamTerminalLookup) connectionClaimsForOwner(ctx context.Context, ownerID, connID string) (*UserClaims, error) {
 	if l.claimsByID == nil {
 		l.claimsByID = map[string]struct {
 			claims *UserClaims
@@ -434,6 +672,17 @@ func (l *crewTeamTerminalLookup) connectionClaims(ctx context.Context, connID st
 	}
 	if cached, ok := l.claimsByID[connID]; ok {
 		return cached.claims, cached.err
+	}
+	if ownerID != "" {
+		if strings.HasPrefix(connID, "oauth-") {
+			if queried := l.preloadedOAuth[ownerID]; queried != nil {
+				if _, ok := queried[strings.TrimPrefix(connID, "oauth-")]; ok {
+					return nil, errAgentLoginUnavailable
+				}
+			}
+		} else if l.preloadedPAT[ownerID] {
+			return nil, accesstokens.ErrInvalid
+		}
 	}
 	l.claimsReads++
 	claims, err := agentMessageConnectionClaims(ctx, connID)
@@ -455,8 +704,8 @@ func (l *crewTeamTerminalLookup) currentAttachment(ctx context.Context, claims *
 	if claims == nil || claims.AccessToken == nil {
 		return namedMessageAgent{}, nil, fmt.Errorf("agent connection required")
 	}
-	live, err := l.connectionClaims(ctx, claims.AccessToken.ID)
-	if err != nil || live.UserID != claims.UserID || !namedAgentOperationAllowed(live, false) {
+	live, err := l.connectionClaimsForOwner(ctx, claims.UserID, claims.AccessToken.ID)
+	if err != nil || live.UserID != claims.UserID || !namedAgentOperationAllowedWithDirectory(live, false, l.dir) {
 		return namedMessageAgent{}, nil, errAgentLoginUnavailable
 	}
 	a, err := l.namedForClaims(ctx, live, name)
@@ -464,6 +713,52 @@ func (l *crewTeamTerminalLookup) currentAttachment(ctx context.Context, claims *
 		return namedMessageAgent{}, nil, fmt.Errorf("attachment changed")
 	}
 	return a, live, nil
+}
+
+// currentAttachmentForNamed validates the already-resolved terminal row directly
+// against live claims without a second O(N_agents) linear scan of snapshot.Agents.
+// Falls back to currentAttachment if an earlier snapshot row shares (UserID, Name).
+func (l *crewTeamTerminalLookup) currentAttachmentForNamed(ctx context.Context, claims *UserClaims, named *namedMessageAgent) (namedMessageAgent, error) {
+	if named == nil || named.Attachment == nil {
+		return namedMessageAgent{}, fmt.Errorf("attachment changed")
+	}
+	key := crewTeamNamedKey{userID: named.UserID, id: named.ID}
+	if !l.preloaded || l.dupNameByID[key] {
+		current, _, err := l.currentAttachment(ctx, claims, named.Name, named.Attachment.ID)
+		return current, err
+	}
+	norm, err := normalizeMessageAgentName(named.Name)
+	if err != nil || named.Name != norm {
+		return namedMessageAgent{}, fmt.Errorf("attachment changed")
+	}
+	if connection, err := appAgentLoginID(claims); err == nil {
+		if !namedAgentConnectionAllowedWithDirectory(*named, claims, l.dir) ||
+			named.Attachment.DeliveryRoute != appAgentDeliveryRoute ||
+			named.Attachment.ConnectionID != connection {
+			return namedMessageAgent{}, fmt.Errorf("attachment changed")
+		}
+		return cloneNamedAgent(*named), nil
+	}
+	if claims == nil || claims.AccessToken == nil {
+		return namedMessageAgent{}, fmt.Errorf("agent connection required")
+	}
+	live := claims
+	if claims.AccessToken.ID != named.Attachment.ConnectionID {
+		var liveErr error
+		live, liveErr = l.connectionClaimsForOwner(ctx, named.UserID, claims.AccessToken.ID)
+		if liveErr != nil || live == nil {
+			return namedMessageAgent{}, errAgentLoginUnavailable
+		}
+	}
+	if live.UserID != claims.UserID || !namedAgentOperationAllowedWithDirectory(live, false, l.dir) {
+		return namedMessageAgent{}, errAgentLoginUnavailable
+	}
+	if !namedAgentConnectionAllowedWithDirectory(*named, live, l.dir) ||
+		named.Attachment.DeliveryContract != 2 ||
+		named.Attachment.ConnectionID != live.AccessToken.ID {
+		return namedMessageAgent{}, fmt.Errorf("attachment changed")
+	}
+	return cloneNamedAgent(*named), nil
 }
 
 // Transport proof only; not an audience grant. The shared Team reach function
@@ -499,7 +794,7 @@ func currentCrewTeamTerminalWithLookup(ctx context.Context, t crewTeam, a crewTe
 	}
 	var claims *UserClaims
 	if lookup != nil {
-		claims, err = lookup.connectionClaims(ctx, named.Attachment.ConnectionID)
+		claims, err = lookup.connectionClaimsForOwner(ctx, a.OwnerID, named.Attachment.ConnectionID)
 	} else {
 		claims, err = agentMessageConnectionClaims(ctx, named.Attachment.ConnectionID)
 	}
@@ -508,7 +803,7 @@ func currentCrewTeamTerminalWithLookup(ctx context.Context, t crewTeam, a crewTe
 	}
 	var current namedMessageAgent
 	if lookup != nil {
-		current, _, err = lookup.currentAttachment(ctx, claims, named.Name, named.Attachment.ID)
+		current, err = lookup.currentAttachmentForNamed(ctx, claims, named)
 	} else {
 		current, _, err = currentAgentAttachment(ctx, claims, named.Name, named.Attachment.ID)
 	}
