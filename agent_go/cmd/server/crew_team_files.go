@@ -342,6 +342,7 @@ func commitCrewTeamChangesAtRevision(ctx context.Context, project, actor, transf
 	// went in is saved as this revision without a receipt, so the retry applies only the rest.
 	applied := 0
 	notices := []crewTeamClashNotice{}
+	removedPages := []string{}
 	partial := func(e error) (crewTeamReceipt, error) {
 		if applied > 0 {
 			state.Revision = receipt.Revision
@@ -421,6 +422,9 @@ func commitCrewTeamChangesAtRevision(ctx context.Context, project, actor, transf
 			if e = removeCrewTeamFile(root, c.Path); e != nil {
 				return partial(e)
 			}
+			if crewTeamArtifactPath(c.Path) {
+				removedPages = append(removedPages, c.Path)
+			}
 		} else {
 			reader, writer := io.Pipe()
 			go func(v chunkedFile) { writer.CloseWithError(assembleChunked(store, v, writer)) }(source)
@@ -444,6 +448,7 @@ func commitCrewTeamChangesAtRevision(ctx context.Context, project, actor, transf
 	if e = saveCrewTeamFileState(project, state); e != nil {
 		return receipt, e
 	}
+	dropArtifactTeamComments(project, removedPages)
 	paths := make([]string, 0, len(state.Versions))
 	for name, v := range state.Versions {
 		if v.File != nil {

@@ -446,11 +446,16 @@ func (api *StreamingAPI) desktopCrewRelaySession(ctx context.Context, connection
 			invalidateDesktopProxyCacheScoped(owner, connectionID, true, "/api/crew-teams/", "/api/crews/", "/api/crew-dashboards", "/api/header-summary")
 			invalidateDesktopAgentNetworkCache(owner, connectionID)
 			invalidateCrewTeamMonitorCache(owner, connectionID)
-			crewTeamWakeFor(msg.Project, true)
+			if msg.State != crewTeamNoteComments {
+				crewTeamWakeFor(msg.Project, true)
+			}
 			livefeed.Default.Publish(livefeed.Sessions, "")
 			if local := crewLocalCopyOf(msg.Project); local != "" {
 				markCrewAccessCacheStale(local, msg.Project)
 				publishCrewPanelChanged(local)
+				if msg.State == crewTeamNoteComments {
+					publishReportChanged(crewProjectRootByID(local)) // the maker's own open page shows them too
+				}
 				if msg.State == "team" {
 					// The Team record changed (an agent switched to Full chat, say): its chat goes to the server now,
 					// not after its next turn, so Fork and the offline copy work at once.

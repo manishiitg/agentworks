@@ -16,6 +16,7 @@ import (
 func (api *StreamingAPI) registerDashboardShortLinkRoutes(router *mux.Router) {
 	router.HandleFunc("/dashboards/by-code/{code}", api.handleDashboardByCode).Methods(http.MethodGet)
 	router.HandleFunc("/dashboards/by-code/{code}/team", api.handleDashboardByCodeTeam).Methods(http.MethodGet, http.MethodPost)
+	router.HandleFunc("/dashboards/by-code/{code}/comments", api.handleDashboardByCodeComments).Methods(http.MethodGet, http.MethodPost)
 }
 
 func validDashboardShortCode(code string) bool {

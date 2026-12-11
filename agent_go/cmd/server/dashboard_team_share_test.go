@@ -170,6 +170,7 @@ func TestDashboardLinkOpensFromSyncedTeamCopy(t *testing.T) {
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
 	t.Setenv("MULTI_USER_MODE", "false")
+	t.Setenv("AUTH_SECRET", "artifact-comments-test-secret")
 	root := t.TempDir()
 	folder := filepath.Join(root, "team (team 2)", "artifacts")
 	if err := os.MkdirAll(folder, 0o755); err != nil {
@@ -196,6 +197,32 @@ func TestDashboardLinkOpensFromSyncedTeamCopy(t *testing.T) {
 	}
 	if _, ok := open("bcdefghjkm"); ok {
 		t.Fatal("a code no Team copy carries opened something")
+	}
+
+	// Its comments come from the Team's server; one too old to keep them shows none instead of an error (#7175).
+	old := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if old {
+			http.NotFound(w, r)
+			return
+		}
+		externalJSON(w, artifactCommentsPage{Comments: []artifactComment{{ID: "t-1", Text: r.URL.Path}}, Me: "bob"})
+	}))
+	t.Cleanup(server.Close)
+	if err := writeDesktopConnections(GetDefaultUserID(), []desktopConnection{{ID: "saved", Server: server.URL, Token: "test-session", User: UserInfo{ID: "bob"}}}); err != nil {
+		t.Fatal(err)
+	}
+	comments := func() string {
+		w := httptest.NewRecorder()
+		api.handleDashboardByCodeComments(w, adminRequest(http.MethodGet, "/api/dashboards/by-code/23456789ab/comments", "", me, map[string]string{"code": "23456789ab"}))
+		return w.Body.String()
+	}
+	if got := comments(); !strings.Contains(got, "/api/crew-teams/online/artifact-comments/plan") || !strings.Contains(got, `"me":"bob"`) {
+		t.Fatalf("Team comments: %s", got)
+	}
+	old = true
+	if got := comments(); !strings.Contains(got, "comments_unavailable") {
+		t.Fatalf("an older Team server: %s", got)
 	}
 }
 

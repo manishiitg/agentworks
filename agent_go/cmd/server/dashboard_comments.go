@@ -161,7 +161,11 @@ func addArtifactComment(ctx context.Context, root, id, user, text, quote string,
 	if count >= artifactCommentMaxPerPage {
 		return c, dashboardFailure(409, "This page has too many comments to add another.")
 	}
-	c = artifactComment{ID: "c-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12], Status: artifactCommentNew, By: user, ByName: crewPersonShortName(user), Where: where, Quote: quote, Text: text, Replies: []artifactCommentReply{}, CreatedAt: time.Now().UnixMilli()}
+	prefix := "c-"
+	if strings.HasPrefix(root, artifactTeamRoot) {
+		prefix = artifactTeamCommentID
+	}
+	c = artifactComment{ID: prefix + strings.ReplaceAll(uuid.NewString(), "-", "")[:12], Status: artifactCommentNew, By: user, ByName: crewPersonShortName(user), Where: where, Quote: quote, Text: text, Replies: []artifactCommentReply{}, CreatedAt: time.Now().UnixMilli()}
 	_, err = store.db.ExecContext(ctx, `INSERT INTO artifact_comments(id,root,dashboard,status,user_id,place,quote,body,replies,created_at) VALUES(?,?,?,?,?,?,?,?,'[]',?)`, c.ID, root, id, c.Status, user, string(where), quote, text, c.CreatedAt)
 	return c, err
 }
@@ -191,6 +195,21 @@ func changeArtifactComment(ctx context.Context, root, id, commentID string, chan
 	}
 	_, err = store.db.ExecContext(ctx, `UPDATE artifact_comments SET status=?,replies=? WHERE id=?`, c.Status, string(replies), c.ID)
 	return c, err
+}
+
+// moveArtifactComments takes these comments from one status to another; those no longer at from stay as they are.
+func moveArtifactComments(ctx context.Context, root, id string, ids []string, from, to string) error {
+	for _, comment := range ids {
+		if _, err := changeArtifactComment(ctx, root, id, comment, func(c *artifactComment) error {
+			if c.Status == from {
+				c.Status = to
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // replyToArtifactComment adds a reply. A person's reply makes the comment new again; an agent's answers it.
@@ -369,11 +388,18 @@ func (api *StreamingAPI) sendArtifactComments(ctx context.Context, claims *UserC
 		return 0, dashboardFailure(status, message)
 	}
 	if !dashboardAuthoringAllowed(claims, &target) {
-		return refuse(403, "not_a_builder", "The people who made this page choose what the agent changes.")
+		return refuse(403, "not_a_builder", artifactCommentsMakerSends)
 	}
 	comments, err := listArtifactComments(ctx, target.Root, document.ID)
 	if err != nil {
 		return 0, err
+	}
+	teamPage, shared := artifactTeamPageOf(claims, target, document.ID)
+	if shared {
+		// What the Team wrote on its copy, unless its server can't be reached: then those wait for the next send.
+		if theirs, err := teamPage.ask(ctx, nil); err == nil && theirs.Builder {
+			comments = append(comments, theirs.Comments...)
+		}
 	}
 	comments = slices.DeleteFunc(comments, func(c artifactComment) bool {
 		return c.Status != artifactCommentNew || len(ids) > 0 && !slices.Contains(ids, c.ID)
@@ -386,48 +412,136 @@ func (api *StreamingAPI) sendArtifactComments(ctx context.Context, claims *UserC
 		return refuse(409, source, "No agent here can change this page. Ask the person who made it.")
 	}
 	name := artifactCommentAgentName(chat)
-	// Marked before the turn starts, so an answer that comes straight back is not overwritten.
+	var mine, theirs []string
 	for _, c := range comments {
-		if _, err := changeArtifactComment(ctx, target.Root, document.ID, c.ID, func(c *artifactComment) error { c.Status = artifactCommentSent; return nil }); err != nil {
+		if strings.HasPrefix(c.ID, artifactTeamCommentID) {
+			theirs = append(theirs, c.ID)
+		} else {
+			mine = append(mine, c.ID)
+		}
+	}
+	takeBack := func() {
+		_ = moveArtifactComments(ctx, target.Root, document.ID, mine, artifactCommentSent, artifactCommentNew)
+		if len(theirs) > 0 {
+			_, _ = teamPage.ask(ctx, &artifactCommentChange{Action: "unsent", IDs: theirs})
+		}
+	}
+	// Marked before the turn starts, so an answer that comes straight back is not overwritten.
+	if err := moveArtifactComments(ctx, target.Root, document.ID, mine, artifactCommentNew, artifactCommentSent); err != nil {
+		return 0, err
+	}
+	if len(theirs) > 0 {
+		if _, err := teamPage.ask(ctx, &artifactCommentChange{Action: "sent", IDs: theirs}); err != nil {
+			takeBack()
 			return 0, err
 		}
 	}
 	if err := sendToProjectChat(api, chat, artifactCommentMessage(document.ID, document.Title, crewPersonShortName(claims.UserID), comments), "Comments on "+document.Title, claims.UserID); err != nil {
-		for _, c := range comments {
-			_, _ = changeArtifactComment(ctx, target.Root, document.ID, c.ID, func(c *artifactComment) error {
-				if c.Status == artifactCommentSent {
-					c.Status = artifactCommentNew
-				}
-				return nil
-			})
-		}
+		takeBack()
 		log.Printf("[ARTIFACT_COMMENTS] event=send_failed project=%s dashboard=%s user=%s chat=%s reason=%q", target.ID, document.ID, claims.UserID, chat.Record.ConversationKey, err)
 		return 0, dashboardFailure(409, "The comments were not sent because "+name+" is not running. Open its chat, then send again.")
 	}
-	log.Printf("[ARTIFACT_COMMENTS] event=sent project=%s dashboard=%s user=%s chat=%s agent=%s comments=%d", target.ID, document.ID, claims.UserID, chat.Record.ConversationKey, source, len(comments))
+	log.Printf("[ARTIFACT_COMMENTS] event=sent project=%s dashboard=%s user=%s chat=%s agent=%s comments=%d from_team=%d", target.ID, document.ID, claims.UserID, chat.Record.ConversationKey, source, len(comments), len(theirs))
 	return len(comments), nil
 }
 
+// artifactCommentsPage is a page's comments as one person sees them.
+type artifactCommentsPage struct {
+	Comments []artifactComment `json:"comments"`
+	Me       string            `json:"me"`
+	Builder  bool              `json:"builder"`
+	CanSend  bool              `json:"can_send"`
+	Agent    string            `json:"agent,omitempty"`
+}
+
 // artifactCommentsView is the comments as this person sees them.
-func artifactCommentsView(ctx context.Context, claims *UserClaims, target dashboardTarget, id string) (map[string]any, error) {
+func artifactCommentsView(ctx context.Context, claims *UserClaims, target dashboardTarget, id string) (artifactCommentsPage, error) {
 	comments, err := listArtifactComments(ctx, target.Root, id)
 	if err != nil {
-		return nil, err
+		return artifactCommentsPage{}, err
 	}
 	builder := dashboardAuthoringAllowed(claims, &target)
 	for i := range comments {
 		comments[i].CanResolve = builder || comments[i].By == claims.UserID
 	}
 	chat, source, ok := artifactCommentAgent(ctx, target, id)
-	view := map[string]any{"comments": comments, "me": claims.UserID, "builder": builder, "can_send": builder && ok}
+	view := artifactCommentsPage{Comments: comments, Me: claims.UserID, Builder: builder, CanSend: builder && ok}
 	if ok {
-		view["agent"] = artifactCommentAgentName(chat)
+		view.Agent = artifactCommentAgentName(chat)
 	}
-	logOnChange("artifact_comments|"+target.Root+"|"+id+"|"+claims.UserID, "[ARTIFACT_COMMENTS] event=listed project=%s dashboard=%s user=%s comments=%d builder=%t agent=%s chat=%s", target.ID, id, claims.UserID, len(comments), builder, source, chat.Record.ConversationKey)
+	teamPage, shared := artifactTeamPageOf(claims, target, id)
+	if shared {
+		if theirs, err := teamPage.ask(ctx, nil); err == nil {
+			view = teamPage.withTeam(view, theirs)
+		}
+	}
+	logOnChange("artifact_comments|"+target.Root+"|"+id+"|"+claims.UserID, "[ARTIFACT_COMMENTS] event=listed project=%s dashboard=%s user=%s comments=%d builder=%t team_copy=%t agent=%s chat=%s", target.ID, id, claims.UserID, len(view.Comments), builder, shared, source, chat.Record.ConversationKey)
 	return view, nil
 }
 
 const artifactCommentsOnlyArtifacts = "Only Artifacts take comments."
+
+const artifactCommentsMakerSends = "The people who made this page choose what the agent changes."
+
+type artifactCommentChange struct {
+	Action  string          `json:"action"`
+	Comment string          `json:"comment_id,omitempty"`
+	Text    string          `json:"text,omitempty"`
+	Quote   string          `json:"quote,omitempty"`
+	Where   json.RawMessage `json:"where,omitempty"`
+	IDs     []string        `json:"comment_ids,omitempty"`
+	Agent   string          `json:"agent,omitempty"` // who answered, from the maker's Mac to the Team's server
+}
+
+func decodeArtifactCommentChange(w http.ResponseWriter, r *http.Request) (artifactCommentChange, bool) {
+	var change artifactCommentChange
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&change) != nil {
+		externalError(w, 400, "invalid_arguments", "invalid comment")
+		return change, false
+	}
+	return change, true
+}
+
+// applyArtifactCommentChange is what a person does to a page's comments; builder: one of those who made the page.
+func applyArtifactCommentChange(ctx context.Context, root, id, user string, builder bool, change artifactCommentChange) (string, error) {
+	switch change.Action {
+	case "add":
+		added, err := addArtifactComment(ctx, root, id, user, change.Text, change.Quote, change.Where)
+		return added.ID, err
+	case "reply":
+		_, err := changeArtifactComment(ctx, root, id, change.Comment, func(c *artifactComment) error {
+			return replyToArtifactComment(c, artifactCommentReply{By: user, Text: change.Text})
+		})
+		return change.Comment, err
+	case "resolve", "reopen":
+		_, err := changeArtifactComment(ctx, root, id, change.Comment, func(c *artifactComment) error {
+			if c.By != user && !builder {
+				return dashboardFailure(403, "The person who wrote this comment or the people who made the page can resolve it.")
+			}
+			c.Status = map[string]string{"resolve": artifactCommentResolved, "reopen": artifactCommentNew}[change.Action]
+			return nil
+		})
+		return change.Comment, err
+	}
+	return change.Comment, dashboardFailure(400, "unknown comment action")
+}
+
+// changeArtifactCommentHere makes a person's change to one of this server's pages. A page shared with the Team takes its
+// new comments on the Team's copy, where the Team sees them.
+func changeArtifactCommentHere(ctx context.Context, claims *UserClaims, target dashboardTarget, id string, change artifactCommentChange) (string, error) {
+	theirs := strings.HasPrefix(change.Comment, artifactTeamCommentID)
+	if theirs || change.Action == "add" {
+		if page, shared := artifactTeamPageOf(claims, target, id); shared {
+			_, err := page.ask(ctx, &change)
+			if theirs || !errors.Is(err, errNoTeamComments) {
+				return change.Comment, err
+			}
+		}
+	}
+	return applyArtifactCommentChange(ctx, target.Root, id, claims.UserID, dashboardAuthoringAllowed(claims, &target), change)
+}
 
 // handleDashboardComments is the page's comments: GET lists them, POST adds, replies, resolves, reopens or sends.
 func (api *StreamingAPI) handleDashboardComments(w http.ResponseWriter, r *http.Request) {
@@ -441,50 +555,23 @@ func (api *StreamingAPI) handleDashboardComments(w http.ResponseWriter, r *http.
 		return
 	}
 	if r.Method == http.MethodPost {
-		var args struct {
-			Action  string          `json:"action"`
-			Comment string          `json:"comment_id"`
-			Text    string          `json:"text"`
-			Quote   string          `json:"quote"`
-			Where   json.RawMessage `json:"where"`
-			IDs     []string        `json:"comment_ids"`
-		}
-		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
-		decoder.DisallowUnknownFields()
-		if decoder.Decode(&args) != nil {
-			externalError(w, 400, "invalid_arguments", "invalid comment")
+		change, ok := decodeArtifactCommentChange(w, r)
+		if !ok {
 			return
 		}
-		comment := args.Comment
+		comment := change.Comment
 		var err error
-		switch args.Action {
-		case "add":
-			var added artifactComment
-			added, err = addArtifactComment(r.Context(), target.Root, id, claims.UserID, args.Text, args.Quote, args.Where)
-			comment = added.ID
-		case "reply":
-			_, err = changeArtifactComment(r.Context(), target.Root, id, args.Comment, func(c *artifactComment) error {
-				return replyToArtifactComment(c, artifactCommentReply{By: claims.UserID, Text: args.Text})
-			})
-		case "resolve", "reopen":
-			_, err = changeArtifactComment(r.Context(), target.Root, id, args.Comment, func(c *artifactComment) error {
-				if c.By != claims.UserID && !dashboardAuthoringAllowed(claims, &target) {
-					return dashboardFailure(403, "The person who wrote this comment or the people who made the page can resolve it.")
-				}
-				c.Status = map[string]string{"resolve": artifactCommentResolved, "reopen": artifactCommentNew}[args.Action]
-				return nil
-			})
-		case "send":
-			_, err = api.sendArtifactComments(r.Context(), claims, target, resolved.Document, args.IDs)
-		default:
-			err = dashboardFailure(400, "unknown comment action")
+		if change.Action == "send" {
+			_, err = api.sendArtifactComments(r.Context(), claims, target, resolved.Document, change.IDs)
+		} else {
+			comment, err = changeArtifactCommentHere(r.Context(), claims, target, id, change)
 		}
 		if err != nil {
-			log.Printf("[ARTIFACT_COMMENTS] event=refused action=%s project=%s dashboard=%s user=%s comment=%s reason=%q", args.Action, target.ID, id, claims.UserID, comment, err)
+			log.Printf("[ARTIFACT_COMMENTS] event=refused action=%s project=%s dashboard=%s user=%s comment=%s reason=%q", change.Action, target.ID, id, claims.UserID, comment, err)
 			dashboardError(w, err)
 			return
 		}
-		log.Printf("[ARTIFACT_COMMENTS] event=changed action=%s project=%s dashboard=%s user=%s comment=%s", args.Action, target.ID, id, claims.UserID, comment)
+		log.Printf("[ARTIFACT_COMMENTS] event=changed action=%s project=%s dashboard=%s user=%s comment=%s", change.Action, target.ID, id, claims.UserID, comment)
 		publishReportChanged(target.Root)
 	}
 	view, err := artifactCommentsView(r.Context(), claims, target, id)
@@ -493,6 +580,23 @@ func (api *StreamingAPI) handleDashboardComments(w http.ResponseWriter, r *http.
 		return
 	}
 	externalJSON(w, view)
+}
+
+func answerArtifactComment(ctx context.Context, claims *UserClaims, target dashboardTarget, id, commentID, agent, text string) (artifactComment, error) {
+	if strings.HasPrefix(commentID, artifactTeamCommentID) {
+		if page, shared := artifactTeamPageOf(claims, target, id); shared {
+			view, err := page.ask(ctx, &artifactCommentChange{Action: "answer", Comment: commentID, Text: text, Agent: agent})
+			for _, c := range view.Comments {
+				if c.ID == commentID {
+					return c, err
+				}
+			}
+			return artifactComment{ID: commentID}, err
+		}
+	}
+	return changeArtifactComment(ctx, target.Root, id, commentID, func(c *artifactComment) error {
+		return replyToArtifactComment(c, artifactCommentReply{ByName: agent, Agent: true, Text: text})
+	})
 }
 
 // handleDashboardCommentTool is the agents' side: read a page's comments, and answer one.
@@ -524,9 +628,7 @@ func (api *StreamingAPI) handleDashboardCommentTool(w http.ResponseWriter, r *ht
 				name = artifactCommentAgentName(chat)
 			}
 		}
-		comment, err := changeArtifactComment(r.Context(), target.Root, id, commentID, func(c *artifactComment) error {
-			return replyToArtifactComment(c, artifactCommentReply{ByName: firstNonEmptyTrimmed(name, "The agent"), Agent: true, Text: text})
-		})
+		comment, err := answerArtifactComment(r.Context(), claims, target, id, commentID, firstNonEmptyTrimmed(name, "The agent"), text)
 		if err != nil {
 			log.Printf("[ARTIFACT_COMMENTS] event=refused action=answer project=%s dashboard=%s user=%s comment=%s reason=%q", target.ID, id, claims.UserID, commentID, err)
 			dashboardError(w, err)

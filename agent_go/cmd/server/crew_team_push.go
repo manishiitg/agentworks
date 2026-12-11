@@ -14,7 +14,7 @@ import (
 
 // A Team changed: tell its people's Macs at once over the relay connection each already keeps open, so they sync now
 // instead of on their next timed check (crew_team_client.go keeps a slow check for a missed note). The note carries no
-// file names or content, only the Crew, a revision and what changed (State: "files" or "team").
+// file names or content, only the Crew, a revision and what changed (State: "files", "team" or "comments").
 
 var crewTeamPushed sync.Map // "files/<project>" or "team/<project>" -> last revision announced
 
@@ -38,6 +38,9 @@ func pushCrewTeamRecordChangedForce(t crewTeam) {
 	pushCrewTeamNote(t.ProjectID, "team", t.Revision, true, true)
 }
 
+// crewTeamNoteComments: someone commented on a page in the Team's folder; no file or record changed, so nothing syncs.
+const crewTeamNoteComments = "comments"
+
 func pushCrewTeamNote(project, kind string, revision uint64, everyone, force bool) {
 	key := kind + "/" + project
 	if !force {
@@ -50,7 +53,9 @@ func pushCrewTeamNote(project, kind string, revision uint64, everyone, force boo
 	}
 	// The website's open Team tab reads again now (teamApi.ts watchTeamTab).
 	publishCrewPanelChanged(project)
-	crewTeamWakeSoon() // server working copies follow the same change notice as Macs
+	if kind != crewTeamNoteComments {
+		crewTeamWakeSoon() // server working copies follow the same change notice as Macs
+	}
 	t, err := readCrewTeam(project)
 	if err != nil || !everyone && !t.On {
 		return

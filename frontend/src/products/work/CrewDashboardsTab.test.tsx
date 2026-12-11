@@ -13,6 +13,7 @@ vi.mock('./teamApi', () => ({
 vi.mock('../../stores/useCapabilitiesStore', () => ({ useCapabilitiesStore: (select: (value: unknown) => unknown) => select({ capabilities: { local_mode: false } }) }))
 vi.mock('../../stores/useWorkspaceConnectionStore', () => ({ useWorkspaceConnectionStore: (select: (value: unknown) => unknown) => select({ activeWorkspaceId: 'server' }) }))
 vi.mock('./TeamTab', () => ({ teamCard: 'card' }))
+vi.mock('../../components/TeamArtifactCopy', () => ({ TeamArtifactCopy: () => null }))
 vi.mock('../../components/workflow/reportDocuments', () => ({ selectReportDocument: vi.fn() }))
 vi.mock('../../utils/agentPurposeDraft', () => ({ fillLastAgentDraft: vi.fn() }))
 vi.mock('../../stores/useChatStore', () => ({ useChatStore: { getState: () => ({ addToast: vi.fn() }) } }))
