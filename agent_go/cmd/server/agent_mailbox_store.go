@@ -602,6 +602,146 @@ func saveAgentMessageStore(ctx context.Context, s agentMessageStore) error {
 	return nil
 }
 
+// saveAgentRegistration persists a single named-agent upsert without cloning or
+// diffing Conversations, Messages, or record tables (#7050). Caller holds
+// agentMessageMu. Falls back to saveAgentMessageStore only when an abandoned
+// registration needs expiry.
+func saveAgentRegistration(ctx context.Context, updated namedMessageAgent) error {
+	start := time.Now()
+	now := time.Now().UTC()
+	mb, err := currentAgentMailbox()
+	if err != nil {
+		return err
+	}
+	if hasAbandonedAgentRegistration(mb.current().store.Agents, now) {
+		store, err := readAgentMessageStore(ctx)
+		if err != nil {
+			return err
+		}
+		replaced := false
+		for i, a := range store.Agents {
+			if a.ID == updated.ID {
+				store.Agents[i] = cloneNamedAgent(updated)
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			store.Agents = append(store.Agents, cloneNamedAgent(updated))
+		}
+		return saveAgentMessageStore(ctx, store)
+	}
+	mb.writeMu.Lock()
+	defer mb.writeMu.Unlock()
+	base := mb.current()
+	idx := -1
+	var prior namedMessageAgent
+	for i, a := range base.store.Agents {
+		if a.ID == updated.ID {
+			idx = i
+			prior = a
+			break
+		}
+	}
+	existed := idx >= 0
+	nextOrd := base.nextOrd
+	ord, hadOrd := base.agentOrds[updated.ID]
+	if !existed || !hadOrd {
+		ord = nextOrd
+		nextOrd++
+	}
+	tx, err := mb.db.BeginTx(context.WithoutCancel(ctx), nil)
+	if err != nil {
+		return err
+	}
+	var w agentMailboxWrite
+	if !existed || !sameNamedAgentRow(prior, updated) || base.agentOrds[updated.ID] != ord {
+		row := updated
+		row.LastOnlineAt = time.Time{}
+		raw, err := json.Marshal(row)
+		if err != nil {
+			tx.Rollback()
+			return err
+		}
+		attachment := ""
+		if updated.Attachment != nil {
+			attachment = updated.Attachment.ID
+		}
+		w.rows++
+		if _, err := tx.Exec(`INSERT INTO agents(agent_id, ord, user_id, name, attachment_id, data) VALUES (?,?,?,?,?,?)
+ON CONFLICT(agent_id) DO UPDATE SET ord=excluded.ord, user_id=excluded.user_id, name=excluded.name, attachment_id=excluded.attachment_id, data=excluded.data`,
+			updated.ID, ord, updated.UserID, updated.Name, attachment, string(raw)); err != nil {
+			tx.Rollback()
+			agentMailboxTiming("write", start, w.rows, time.Since(start), "app_register_failed")
+			return err
+		}
+		w.addUser(updated.UserID)
+		if existed {
+			w.addUser(prior.UserID)
+		}
+	}
+	if !updated.LastOnlineAt.IsZero() && updated.LastOnlineAt.After(prior.LastOnlineAt) {
+		if err := upsertAgentPresence(tx, updated.ID, updated.LastOnlineAt, &w); err != nil {
+			tx.Rollback()
+			return err
+		}
+	}
+	if w.rows == 0 {
+		tx.Rollback()
+		return nil
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	ioTime := time.Since(start)
+	cloned := cloneNamedAgent(updated)
+	agents := make([]namedMessageAgent, len(base.store.Agents), len(base.store.Agents)+1)
+	copy(agents, base.store.Agents)
+	if existed {
+		agents[idx] = cloned
+	} else {
+		agents = append(agents, cloned)
+	}
+	agentOrds := make(map[string]int64, len(base.agentOrds)+1)
+	for k, v := range base.agentOrds {
+		agentOrds[k] = v
+	}
+	agentOrds[updated.ID] = ord
+	nextStore := base.store
+	nextStore.Agents = agents
+	next := &agentMailboxImage{
+		store:       nextStore,
+		convOrds:    base.convOrds,
+		messageOrds: base.messageOrds,
+		agentOrds:   agentOrds,
+		nextOrd:     nextOrd,
+	}
+	mb.mu.Lock()
+	if mb.image != base {
+		last := map[string]time.Time{}
+		for _, a := range mb.image.store.Agents {
+			last[a.ID] = a.LastOnlineAt
+		}
+		for i := range next.store.Agents {
+			if t := last[next.store.Agents[i].ID]; t.After(next.store.Agents[i].LastOnlineAt) {
+				next.store.Agents[i].LastOnlineAt = t
+			}
+		}
+	}
+	mb.image = next
+	mb.mu.Unlock()
+	agentMessageVersion.Add(1)
+	if len(w.affectedUsers) > 0 {
+		users := make([]string, 0, len(w.affectedUsers))
+		for uid := range w.affectedUsers {
+			users = append(users, uid)
+		}
+		notifyAgentLiveChangedForUsers(users...)
+	}
+	agentMailboxTiming("write", start, w.rows, ioTime, "app_register")
+	return nil
+}
+
 type agentMailboxWrite struct {
 	rows          int
 	deletedFiles  []string

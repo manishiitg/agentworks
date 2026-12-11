@@ -47,16 +47,28 @@ func uniqueHostedAgents(agents []namedMessageAgent) []namedMessageAgent {
 // No attachment/session and no hosted binding: abandon registrations after a
 // week without activity. Message histories stay intact. Back up removed rows
 // before the existing transaction actually deletes them; no separate poller.
+func isAbandonedAgentRegistration(a namedMessageAgent, now time.Time) bool {
+	last := a.CreatedAt
+	if a.LastOnlineAt.After(last) {
+		last = a.LastOnlineAt
+	}
+	return a.Hosted == nil && (a.Attachment == nil || a.Attachment.SessionID == "") && !namedAgentOnline(a) && !last.IsZero() && last.Before(now.Add(-7*24*time.Hour))
+}
+
+func hasAbandonedAgentRegistration(agents []namedMessageAgent, now time.Time) bool {
+	for _, a := range agents {
+		if isAbandonedAgentRegistration(a, now) {
+			return true
+		}
+	}
+	return false
+}
+
 func expireAbandonedAgentRegistrations(ctx context.Context, s *agentMessageStore, now time.Time) error {
 	removed := []namedMessageAgent{}
 	kept := make([]namedMessageAgent, 0, len(s.Agents))
 	for _, a := range s.Agents {
-		last := a.CreatedAt
-		if a.LastOnlineAt.After(last) {
-			last = a.LastOnlineAt
-		}
-		abandoned := a.Hosted == nil && (a.Attachment == nil || a.Attachment.SessionID == "") && !namedAgentOnline(a) && !last.IsZero() && last.Before(now.Add(-7*24*time.Hour))
-		if abandoned {
+		if isAbandonedAgentRegistration(a, now) {
 			removed = append(removed, a)
 		} else {
 			kept = append(kept, a)
