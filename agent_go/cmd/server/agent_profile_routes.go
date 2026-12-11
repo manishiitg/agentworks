@@ -1249,13 +1249,30 @@ func prepareProductConversationTurn(ctx context.Context, userID string, profile 
 		}
 		query.resolvedResumeTarget = target
 	}
+	var discoveredSkills *skills.WorkspaceInventory
+	var discoveredSkillsErr error
+	skillSelectionEnabled := profile.Runtime.Capabilities.SkillSelection != "" && profile.Runtime.Capabilities.SkillSelection != agentprofiles.CapabilityDisabled
+	if skillSelectionEnabled && strings.TrimSpace(conversation.WorkspacePath) != "" {
+		discoveredSkills, discoveredSkillsErr = skills.DiscoverSkillsIn(getWorkspaceAPIURL(), conversation.WorkspacePath)
+		if discoveredSkillsErr == nil && discoveredSkills != nil {
+			if active := skills.ActiveProjectSkillNames(discoveredSkills); len(active) > 0 {
+				query.SelectedSkills = appendUniqueStrings(query.SelectedSkills, active...)
+			}
+		}
+	}
 	if strings.TrimSpace(query.Provider) != "" {
 		skillFilesDigest := conversation.SkillFilesDigest
 		if workspaceref.MustParse(conversation.WorkspacePath).IsShared() {
-			if digest, err := skills.WorkspaceSkillDigest(getWorkspaceAPIURL(), conversation.WorkspacePath, query.SelectedSkills); err == nil {
-				skillFilesDigest = digest
-			} else {
-				log.Printf("[SKILLS] workspace=%q could not check changed skill files: %v", conversation.WorkspacePath, err)
+			if discoveredSkillsErr == nil && discoveredSkills != nil {
+				skillFilesDigest = skills.WorkspaceSkillDigestFromInventory(getWorkspaceAPIURL(), conversation.WorkspacePath, discoveredSkills, query.SelectedSkills)
+			} else if !skillSelectionEnabled {
+				if digest, err := skills.WorkspaceSkillDigest(getWorkspaceAPIURL(), conversation.WorkspacePath, query.SelectedSkills); err == nil {
+					skillFilesDigest = digest
+				} else {
+					log.Printf("[SKILLS] workspace=%q could not check changed skill files: %v", conversation.WorkspacePath, err)
+				}
+			} else if discoveredSkillsErr != nil {
+				log.Printf("[SKILLS] workspace=%q could not check changed skill files: %v", conversation.WorkspacePath, discoveredSkillsErr)
 			}
 		}
 		_, restart, modelOnly, err := defaultProductConversationRegistryStore().bindRuntimeConfigurationChange(ctx, userID, profile, conversation.ConversationKey, query.Provider, query.ModelID, query.ReasoningEffort, query.EnabledServers, query.SelectedSkills, query.WorkflowContextPaths, productConversationAccount{ConnectionID: query.ConnectionID, FillsUnrecorded: fillsUnrecorded, SkillFilesDigest: skillFilesDigest})

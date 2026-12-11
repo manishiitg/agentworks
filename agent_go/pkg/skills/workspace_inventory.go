@@ -185,6 +185,30 @@ func InstallSkillFilesIn(workspaceAPIURL, workspacePath, name string, files map[
 // WorkspaceSkillDigest tracks selected project files, including references and
 // scripts, so a retained coding chat picks up edits on its next turn. Built-in
 // platform procedures do not become project-owned through a same-name file.
+// ActiveProjectSkillNames returns the sorted folder names of every valid,
+// non-builtin, non-managed skill present in the workspace's skills/ folder.
+// Installed/present in skills/ = active (no separate manual select step required).
+func ActiveProjectSkillNames(inventory *WorkspaceInventory) []string {
+	if inventory == nil || len(inventory.Skills) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(inventory.Skills))
+	out := make([]string, 0, len(inventory.Skills))
+	for _, sk := range inventory.Skills {
+		if sk.Builtin || sk.Managed || sk.ValidationError != "" {
+			continue
+		}
+		name := strings.TrimSpace(sk.FolderName)
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
 func WorkspaceSkillDigest(workspaceAPIURL, workspacePath string, names []string) (string, error) {
 	started := time.Now()
 	defer func() {
@@ -194,6 +218,12 @@ func WorkspaceSkillDigest(workspaceAPIURL, workspacePath string, names []string)
 	if err != nil {
 		return "", err
 	}
+	return WorkspaceSkillDigestFromInventory(workspaceAPIURL, workspacePath, inventory, names), nil
+}
+
+// WorkspaceSkillDigestFromInventory computes the skill files digest using an already-fetched
+// WorkspaceInventory so callers do not repeat DiscoverSkillsIn on the same turn.
+func WorkspaceSkillDigestFromInventory(workspaceAPIURL, workspacePath string, inventory *WorkspaceInventory, names []string) string {
 	selected := append([]string(nil), names...)
 	sort.Strings(selected)
 	h := sha256.New()
@@ -208,10 +238,12 @@ func WorkspaceSkillDigest(workspaceAPIURL, workspacePath string, names []string)
 			Content     string
 		}
 		document.Name = name
-		for _, item := range inventory.Skills {
-			if item.FolderName == name {
-				document.Content, document.Frontmatter = item.Content, item.Frontmatter
-				break
+		if inventory != nil {
+			for _, item := range inventory.Skills {
+				if item.FolderName == name {
+					document.Content, document.Frontmatter = item.Content, item.Frontmatter
+					break
+				}
 			}
 		}
 		_ = encoder.Encode(document)
@@ -221,5 +253,5 @@ func WorkspaceSkillDigest(workspaceAPIURL, workspacePath string, names []string)
 			_ = encoder.Encode(file)
 		}
 	}
-	return fmt.Sprintf("%x", h.Sum(nil)), nil
+	return fmt.Sprintf("%x", h.Sum(nil))
 }
