@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { Check, Copy, QrCode, Smartphone } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Check, Cloud, Copy, Laptop, QrCode, Smartphone } from 'lucide-react'
 import {
   directRemoteApi,
   type DirectRemoteMethod,
@@ -12,9 +12,11 @@ import {
   DirectLocalStatusAlerts,
   DirectMethodPicker,
 } from '../../products/work/DirectRemoteLocalSection'
+import { RemoteServerRouteRow } from '../../products/work/DirectRemoteServerSection'
 import { DirectRemotePwaTip, hasDirectRemotePwaDevice } from '../../products/work/DirectRemotePwaTip'
 import { RemoteControlPhoneQr } from '../../products/work/RemoteControlPhoneQr'
 import { DIRECT_REMOTE_CHANGED_EVENT, notifyDirectRemoteChanged } from '../../products/work/useCrewPanel'
+import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import { Switch } from '../ui/Switch'
 import { Button } from '../ui/Button'
 import { desktopLabels } from '../../utils/desktopPlatform'
@@ -46,8 +48,18 @@ function extractErrorMessage(cause: unknown, fallback: string): string {
 export function MacRemoteControlSidebarButton() {
   const local = isLocalDeployment()
   const labels = desktopLabels()
+  const allConnections = useConnectedWorkStore(state => state.connections)
+  const serverConnections = useMemo(
+    () => allConnections.filter(item => item.id !== 'local' && item.kind !== 'ssh' && Boolean(item.server)),
+    [allConnections],
+  )
+  const hasServers = serverConnections.length > 0
+
   const [remote, setRemote] = useState<DirectRemoteStatusResponse | null>(null)
   const [open, setOpen] = useState(false)
+  const [mode, setMode] = useState<'server' | 'local'>(() => (hasServers ? 'server' : 'local'))
+  const [userPickedMode, setUserPickedMode] = useState(false)
+  const [selectedServerId, setSelectedServerId] = useState('')
   const [selectedMethod, setSelectedMethod] = useState<DirectRemoteMethod>('instant')
   const [domainUrl, setDomainUrl] = useState('')
   const [domainToken, setDomainToken] = useState('')
@@ -58,6 +70,19 @@ export function MacRemoteControlSidebarButton() {
   const [error, setError] = useState('')
   const rootRef = useRef<HTMLDivElement>(null)
   const ignoreOwnBroadcastRef = useRef(false)
+
+  useEffect(() => {
+    if (!hasServers) {
+      setMode('local')
+      return
+    }
+    if (!userPickedMode) {
+      setMode('server')
+    }
+    if (!selectedServerId || !serverConnections.some(c => c.id === selectedServerId)) {
+      setSelectedServerId(serverConnections[0]?.id || '')
+    }
+  }, [hasServers, selectedServerId, serverConnections, userPickedMode])
 
   const broadcastChange = useCallback(() => {
     ignoreOwnBroadcastRef.current = true
@@ -106,46 +131,59 @@ export function MacRemoteControlSidebarButton() {
     }
   }, [open])
 
-  if (!local || !remote) return null
+  if (!local || (!remote && !hasServers)) return null
 
-  const directStatus = remote.status
-  const isOn = directStatus === 'on'
+  const activeServer = hasServers
+    ? (serverConnections.find(c => c.id === selectedServerId) || serverConnections[0])
+    : undefined
+  const isServerMode = hasServers && mode === 'server' && Boolean(activeServer)
+  const activeServerUrl = activeServer?.server ? activeServer.server.replace(/\/+$/, '') : ''
+  const activeServerHost = hostOf(activeServerUrl) || activeServer?.name || ''
+
+  const directStatus = remote?.status || 'off'
+  const isDirectOn = directStatus === 'on'
   const isDirectStarting = directStatus === 'starting' || directStatus === 'installing'
   const isStarting = isDirectStarting || busy
   const isRefused = directStatus === 'refused'
   // Default scope is all projects ("all") unless the user explicitly narrowed to "selected" (#6938).
-  const isAll = remote.scope !== 'selected'
-  const allowedCount = remote.allowed_projects?.length ?? 0
-  const devicesCount = remote.devices?.length ?? 0
-  const activeMethod: DirectRemoteMethod = isOn ? remote.method : selectedMethod
-  const reachLink = isOn && remote.url ? remote.url : ''
-  const reachHost = remote.host || hostOf(remote.url)
+  const isAll = remote?.scope !== 'selected'
+  const allowedCount = remote?.allowed_projects?.length ?? 0
+  const devicesCount = remote?.devices?.length ?? 0
+  const activeMethod: DirectRemoteMethod = isDirectOn && remote ? remote.method : selectedMethod
+  const reachLink = isServerMode ? activeServerUrl : (isDirectOn && remote?.url ? remote.url : '')
+  const reachHost = isServerMode ? activeServerHost : (remote?.host || hostOf(remote?.url))
+  const isOnline = isServerMode ? true : isDirectOn
+  const anyOnline = hasServers || isDirectOn
 
   const appScopeLabel = labels.platform === 'darwin' ? 'Full Mac app' : 'Full desktop app'
-  const statusLabel = isRefused
-    ? 'Remote Control · Disabled by policy'
-    : isOn
-      ? (isAll ? `Remote Control · On (${appScopeLabel})` : `Remote Control · On (${allowedCount} ${allowedCount === 1 ? 'project' : 'projects'})`)
-      : isStarting
-        ? 'Remote Control · Connecting…'
-        : 'Remote Control · Off (click for phone QR)'
-
-  const popoverTitle = isRefused
-    ? 'Remote Control disabled'
-    : isOn
-      ? 'Remote Control · Online'
-      : directStatus === 'installing'
-        ? 'Remote Control · Installing…'
+  const statusLabel = isServerMode
+    ? `Remote Control · Online via ${activeServerHost}`
+    : isRefused
+      ? 'Remote Control · Disabled by policy'
+      : isDirectOn
+        ? (isAll ? `Remote Control · On (${appScopeLabel})` : `Remote Control · On (${allowedCount} ${allowedCount === 1 ? 'project' : 'projects'})`)
         : isStarting
           ? 'Remote Control · Connecting…'
-          : 'Remote Control'
+          : 'Remote Control · Off (click for phone QR)'
+
+  const popoverTitle = isServerMode
+    ? 'Remote Control · Online'
+    : isRefused
+      ? 'Remote Control disabled'
+      : isDirectOn
+        ? 'Remote Control · Online'
+        : directStatus === 'installing'
+          ? 'Remote Control · Installing…'
+          : isStarting
+            ? 'Remote Control · Connecting…'
+            : 'Remote Control'
 
   const startDirect = async (
     methodOverride?: DirectRemoteMethod,
     opts?: { domainUrl?: string; domainToken?: string },
   ) => {
     const method = methodOverride || selectedMethod
-    if (method === 'domain' && !remote.has_domain_token && !(opts?.domainToken ?? domainToken).trim()) {
+    if (method === 'domain' && !remote?.has_domain_token && !(opts?.domainToken ?? domainToken).trim()) {
       setShowOptions(true)
       return
     }
@@ -158,7 +196,7 @@ export function MacRemoteControlSidebarButton() {
         domain_url: method === 'domain' ? (opts?.domainUrl ?? domainUrl).trim() : undefined,
         domain_token: method === 'domain' && (opts?.domainToken ?? domainToken).trim() ? (opts?.domainToken ?? domainToken).trim() : undefined,
         auto_install: true,
-        scope: remote.scope === 'selected' ? 'selected' : 'all',
+        scope: remote?.scope === 'selected' ? 'selected' : 'all',
       })
       setRemote(res)
       setSelectedMethod(res.method || method)
@@ -216,12 +254,12 @@ export function MacRemoteControlSidebarButton() {
         }`}
       >
         <QrCode className="h-4 w-4" aria-hidden="true" />
-        {(isOn || isStarting) && (
+        {(anyOnline || isStarting) && (
           <span
             aria-hidden="true"
-            data-remote-status={isOn ? 'on' : 'starting'}
+            data-remote-status={anyOnline ? 'on' : 'starting'}
             className={`absolute right-1.5 top-1.5 h-2 w-2 rounded-full ring-2 ring-background ${
-              isOn ? 'bg-emerald-500' : 'bg-amber-500 animate-pulse'
+              anyOnline ? 'bg-emerald-500' : 'bg-amber-500 animate-pulse'
             }`}
           />
         )}
@@ -238,97 +276,171 @@ export function MacRemoteControlSidebarButton() {
             <span
               aria-hidden="true"
               className={`h-2 w-2 shrink-0 rounded-full ${
-                isOn ? 'bg-emerald-500 ring-2 ring-emerald-500/20' : isStarting ? 'bg-amber-500 animate-pulse' : 'bg-muted-foreground/60'
+                isOnline ? 'bg-emerald-500 ring-2 ring-emerald-500/20' : isStarting ? 'bg-amber-500 animate-pulse' : 'bg-muted-foreground/60'
               }`}
             />
             <span className="min-w-0 flex-1 truncate text-sm font-semibold">{popoverTitle}</span>
-            <Switch
-              aria-label="Remote Control"
-              checked={isOn || isDirectStarting}
-              disabled={isStarting || isRefused}
-              onCheckedChange={checked => {
-                if (checked) void startDirect(selectedMethod)
-                else void stopDirect()
-              }}
-            />
+            {!isServerMode && (
+              <Switch
+                aria-label="Remote Control"
+                checked={isDirectOn || isDirectStarting}
+                disabled={isStarting || isRefused}
+                onCheckedChange={checked => {
+                  if (checked) void startDirect(selectedMethod)
+                  else void stopDirect()
+                }}
+              />
+            )}
           </div>
 
           <p className="text-xs text-muted-foreground">
-            {isRefused
-              ? (remote.refusal_reason || 'Direct links are disabled by workspace policy.')
-              : isOn
-                ? (isAll
-                    ? `${appScopeLabel} — all local projects are reachable on your phone.`
-                    : `${allowedCount} selected ${allowedCount === 1 ? 'project is' : 'projects are'} reachable on your phone.`)
-                : `No server needed. Opens a QR-only link while ${labels.thisComputer} is awake.`}
+            {isServerMode
+              ? `Permanent link via ${activeServerHost} — scan once to sign in to your phone Home Screen app.`
+              : isRefused
+                ? (remote?.refusal_reason || 'Direct links are disabled by workspace policy.')
+                : isDirectOn
+                  ? (isAll
+                      ? `${appScopeLabel} — all local projects are reachable on your phone.`
+                      : `${allowedCount} selected ${allowedCount === 1 ? 'project is' : 'projects are'} reachable on your phone.`)
+                  : `No server needed. Opens a QR-only link while ${labels.thisComputer} is awake.`}
           </p>
 
-          {!isStarting && directStatus !== 'needs_helper' && !isRefused && (
-            <DirectLinkRouteRow
-              isDirectOn={isOn}
-              reachHost={reachHost}
-              activeMethod={activeMethod}
-              domainHost={hostOf(domainUrl)}
-              showOptions={showOptions}
-              onToggleOptions={() => setShowOptions(v => !v)}
-            />
+          {hasServers && (
+            <div role="group" aria-label="Connection mode" className="grid grid-cols-2 gap-1 rounded-lg border border-border bg-muted/40 p-0.5 text-xs">
+              <button
+                type="button"
+                aria-pressed={isServerMode}
+                disabled={isStarting}
+                onClick={() => { setMode('server'); setUserPickedMode(true); setShowOptions(false); setError('') }}
+                className={`flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 font-medium transition-colors ${
+                  isServerMode ? 'bg-background text-foreground shadow-sm ring-1 ring-border' : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                <Cloud aria-hidden="true" className="h-3.5 w-3.5" />
+                <span>Via server</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={!isServerMode}
+                disabled={isStarting}
+                onClick={() => { setMode('local'); setUserPickedMode(true); setShowOptions(false); setError('') }}
+                className={`flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 font-medium transition-colors ${
+                  !isServerMode ? 'bg-background text-foreground shadow-sm ring-1 ring-border' : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                <Laptop aria-hidden="true" className="h-3.5 w-3.5" />
+                <span>Just {labels.thisComputer}</span>
+              </button>
+            </div>
           )}
 
-          {showOptions && !isRefused && (
-            <DirectMethodPicker
-              selectedMethod={selectedMethod}
-              onSelectMethod={setSelectedMethod}
-              domainUrl={domainUrl}
-              onDomainUrlChange={setDomainUrl}
-              domainToken={domainToken}
-              onDomainTokenChange={setDomainToken}
-              hasDomainToken={Boolean(remote.has_domain_token)}
-              isDirectOn={isOn}
-              isStarting={isStarting}
-              onClose={() => setShowOptions(false)}
-              onStartDirect={(method, opts) => { void startDirect(method, opts) }}
-            />
+          {isServerMode && activeServer ? (
+            <>
+              <RemoteServerRouteRow
+                activeServerLabel={activeServerHost}
+                canSwitchServer={serverConnections.length > 1}
+                showOptions={showOptions}
+                onToggleOptions={() => setShowOptions(v => !v)}
+              />
+              {showOptions && serverConnections.length > 1 && (
+                <div role="radiogroup" aria-label="Choose server" className="space-y-1.5">
+                  {serverConnections.map(item => {
+                    const host = hostOf(item.server) || item.name || item.id
+                    const selected = activeServer.id === item.id
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        onClick={() => {
+                          setSelectedServerId(item.id)
+                          setShowOptions(false)
+                        }}
+                        className={`flex w-full items-center gap-2.5 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors ${
+                          selected ? 'border-primary bg-primary/5 font-semibold text-foreground' : 'border-border bg-card text-foreground hover:bg-muted/50'
+                        }`}
+                      >
+                        <span className={`grid h-3.5 w-3.5 shrink-0 place-items-center rounded-full border ${selected ? 'border-primary' : 'border-input'}`}>
+                          {selected && <span className="h-1.5 w-1.5 rounded-full bg-primary" />}
+                        </span>
+                        <span className="truncate">{host}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              {!isStarting && directStatus !== 'needs_helper' && !isRefused && (
+                <DirectLinkRouteRow
+                  isDirectOn={isDirectOn}
+                  reachHost={reachHost}
+                  activeMethod={activeMethod}
+                  domainHost={hostOf(domainUrl)}
+                  showOptions={showOptions}
+                  onToggleOptions={() => setShowOptions(v => !v)}
+                />
+              )}
+
+              {showOptions && !isRefused && (
+                <DirectMethodPicker
+                  selectedMethod={selectedMethod}
+                  onSelectMethod={setSelectedMethod}
+                  domainUrl={domainUrl}
+                  onDomainUrlChange={setDomainUrl}
+                  domainToken={domainToken}
+                  onDomainTokenChange={setDomainToken}
+                  hasDomainToken={Boolean(remote?.has_domain_token)}
+                  isDirectOn={isDirectOn}
+                  isStarting={isStarting}
+                  onClose={() => setShowOptions(false)}
+                  onStartDirect={(method, opts) => { void startDirect(method, opts) }}
+                />
+              )}
+
+              <DirectLocalStatusAlerts
+                directStatus={directStatus}
+                remote={remote}
+                selectedMethod={selectedMethod}
+                isStarting={isStarting}
+                busy={busy}
+                hasServers={hasServers}
+                onStartDirect={method => { void startDirect(method) }}
+                onStopDirect={() => { void stopDirect() }}
+                onSelectTailscale={() => { setSelectedMethod('tailscale'); void startDirect('tailscale') }}
+                onSwitchToServerMode={() => {
+                  setMode('server')
+                  setUserPickedMode(true)
+                }}
+              />
+
+              <DirectRemotePwaTip
+                isOn={isDirectOn}
+                method={activeMethod}
+                devices={remote?.devices ?? []}
+                tailscaleAvailable={Boolean(remote?.tailscale_available)}
+                busy={busy}
+                onUseTailscale={() => { setSelectedMethod('tailscale'); void startDirect('tailscale') }}
+                onChangeLink={() => setShowOptions(true)}
+              />
+
+              {!isRefused && !isDirectOn && !isStarting && !showOptions && directStatus !== 'needs_helper' && directStatus !== 'error' && (
+                <Button
+                  type="button"
+                  size="sm"
+                  className="h-8 w-full rounded-lg text-xs"
+                  onClick={() => { void startDirect(selectedMethod) }}
+                >
+                  <Smartphone className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+                  Turn on Remote Control
+                </Button>
+              )}
+            </>
           )}
 
-          <DirectLocalStatusAlerts
-            directStatus={directStatus}
-            remote={remote}
-            selectedMethod={selectedMethod}
-            isStarting={isStarting}
-            busy={busy}
-            hasServers={false}
-            onStartDirect={method => { void startDirect(method) }}
-            onStopDirect={() => { void stopDirect() }}
-            onSelectTailscale={() => { setSelectedMethod('tailscale'); void startDirect('tailscale') }}
-            onSwitchToServerMode={() => {
-              setOpen(false)
-              openWorkspaceSettings('connections', 'remote')
-            }}
-          />
-
-          <DirectRemotePwaTip
-            isOn={isOn}
-            method={activeMethod}
-            devices={remote.devices ?? []}
-            tailscaleAvailable={remote.tailscale_available}
-            busy={busy}
-            onUseTailscale={() => { setSelectedMethod('tailscale'); void startDirect('tailscale') }}
-            onChangeLink={() => setShowOptions(true)}
-          />
-
-          {!isRefused && !isOn && !isStarting && !showOptions && directStatus !== 'needs_helper' && directStatus !== 'error' && (
-            <Button
-              type="button"
-              size="sm"
-              className="h-8 w-full rounded-lg text-xs"
-              onClick={() => { void startDirect(selectedMethod) }}
-            >
-              <Smartphone className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
-              Turn on Remote Control
-            </Button>
-          )}
-
-          {isOn && reachLink && (
+          {isOnline && reachLink && (
             <div className="space-y-2 border-t border-border pt-2.5">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs">
                 <div className="min-w-0 flex-1">
@@ -370,13 +482,24 @@ export function MacRemoteControlSidebarButton() {
               </div>
 
               {showQr && (
-                <RemoteControlPhoneQr
-                  reachLink={reachLink}
-                  targetProjectId=""
-                  returnToOverride="/"
-                  directRemote
-                  onRedeemed={() => { void refreshStatus() }}
-                />
+                isServerMode && activeServer ? (
+                  <RemoteControlPhoneQr
+                    key={`server:${activeServer.id}`}
+                    reachLink={reachLink}
+                    targetProjectId=""
+                    desktopConnectionId={activeServer.id}
+                    returnToOverride="/"
+                  />
+                ) : (
+                  <RemoteControlPhoneQr
+                    key={`direct:${reachLink}`}
+                    reachLink={reachLink}
+                    targetProjectId=""
+                    returnToOverride="/"
+                    directRemote
+                    onRedeemed={() => { void refreshStatus() }}
+                  />
+                )
               )}
             </div>
           )}
@@ -385,11 +508,17 @@ export function MacRemoteControlSidebarButton() {
 
           <div className="flex items-center justify-between gap-2 border-t border-border pt-2 text-[11.5px]">
             <span className="text-muted-foreground">
-              {devicesCount} signed-in {devicesCount === 1 ? 'device' : 'devices'}
-              {hasDirectRemotePwaDevice(remote.devices) && (
+              {isServerMode ? (
+                isDirectOn ? 'Permanent server · Direct tunnel also on' : 'Permanent server link'
+              ) : (
                 <>
-                  {' · '}
-                  <span className="font-medium text-emerald-600 dark:text-emerald-400">Home Screen app</span>
+                  {devicesCount} signed-in {devicesCount === 1 ? 'device' : 'devices'}
+                  {hasDirectRemotePwaDevice(remote?.devices) && (
+                    <>
+                      {' · '}
+                      <span className="font-medium text-emerald-600 dark:text-emerald-400">Home Screen app</span>
+                    </>
+                  )}
                 </>
               )}
             </span>
@@ -401,7 +530,7 @@ export function MacRemoteControlSidebarButton() {
               }}
               className="font-medium text-primary hover:underline"
             >
-              Change scope or devices →
+              {isServerMode ? 'Settings →' : 'Change scope or devices →'}
             </button>
           </div>
         </div>

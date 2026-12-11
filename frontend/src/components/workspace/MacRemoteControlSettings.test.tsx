@@ -15,9 +15,32 @@ vi.mock('../../products/productSurfaceConfig', () => ({
   isLocalDeployment: () => true,
 }))
 
+const mockConnectionsState: { connections: Array<{ id: string; name: string; server: string; kind?: string }> } = {
+  connections: [],
+}
+
+vi.mock('../../stores/useConnectedWorkStore', () => ({
+  useConnectedWorkStore: <T,>(selector: (state: typeof mockConnectionsState) => T) => selector(mockConnectionsState),
+}))
+
 vi.mock('../../products/work/RemoteControlPhoneQr', () => ({
-  RemoteControlPhoneQr: ({ reachLink, returnToOverride, directRemote }: { reachLink: string; returnToOverride?: string; directRemote?: boolean }) => (
-    <div data-testid="mock-full-mac-qr" data-return-to={returnToOverride} data-direct={String(Boolean(directRemote))}>
+  RemoteControlPhoneQr: ({
+    reachLink,
+    returnToOverride,
+    directRemote,
+    desktopConnectionId,
+  }: {
+    reachLink: string
+    returnToOverride?: string
+    directRemote?: boolean
+    desktopConnectionId?: string
+  }) => (
+    <div
+      data-testid="mock-full-mac-qr"
+      data-return-to={returnToOverride}
+      data-direct={String(Boolean(directRemote))}
+      data-connection-id={desktopConnectionId || ''}
+    >
       {reachLink}
     </div>
   ),
@@ -41,6 +64,7 @@ describe('Full Mac app Remote Control (#6929)', () => {
   beforeEach(() => {
     vi.restoreAllMocks()
     window.localStorage.clear()
+    mockConnectionsState.connections = []
     vi.mocked(openWorkspaceSettings).mockClear()
     vi.spyOn(agentApi, 'listOwnSharedProjects').mockResolvedValue({
       projects: [
@@ -235,6 +259,64 @@ describe('Full Mac app Remote Control (#6929)', () => {
       expect(popover?.textContent).toContain('Home Screen app')
     } finally {
       await act(async () => root3.unmount())
+    }
+  })
+
+  it('defaults to Via server when signed into a server network and lets users switch servers or to Just this Mac (#7024)', async () => {
+    mockConnectionsState.connections = [
+      { id: 'conn-1', name: 'Primary', server: 'https://primary.example.com', kind: 'server' },
+      { id: 'conn-2', name: 'Secondary', server: 'https://secondary.example.com', kind: 'server' },
+      { id: 'ssh-1', name: 'Build Box', server: '', kind: 'ssh' },
+    ]
+    vi.spyOn(directRemoteApi, 'getStatus').mockResolvedValue({
+      ...baseStatus,
+      status: 'on',
+      method: 'instant',
+      url: 'https://amber-cedar.trycloudflare.com',
+      host: 'amber-cedar.trycloudflare.com',
+      scope: 'all',
+    })
+
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => root.render(<><MacRemoteControlSidebarButton /><MacRemoteControlSettings /></>))
+
+      // Popover defaults to Via server (primary.example.com), not the Cloudflare quick tunnel.
+      const btn = host.querySelector<HTMLButtonElement>('[data-testid="sidebar-remote-control-button"]')!
+      expect(btn.getAttribute('aria-label')).toContain('primary.example.com')
+      await act(async () => { btn.click() })
+      const popover = host.querySelector('[data-testid="sidebar-remote-control-popover"]')!
+      expect(popover.textContent).toContain('primary.example.com')
+      expect(popover.querySelector('[data-testid="direct-remote-pwa-tip"]')).toBeNull()
+      const popQr = popover.querySelector('[data-testid="mock-full-mac-qr"]')
+      expect(popQr?.getAttribute('data-direct')).toBe('false')
+      expect(popQr?.getAttribute('data-connection-id')).toBe('conn-1')
+      expect(popQr?.getAttribute('data-return-to')).toBe('/')
+
+      // Switch to second server inside the popover.
+      const changeBtn = Array.from(popover.querySelectorAll<HTMLButtonElement>('button'))
+        .find(el => el.textContent?.trim() === 'Change')!
+      await act(async () => { changeBtn.click() })
+      const secondOpt = Array.from(popover.querySelectorAll<HTMLButtonElement>('[role="radio"]'))
+        .find(el => el.textContent?.includes('secondary.example.com'))!
+      await act(async () => { secondOpt.click() })
+      expect(popover.querySelector('[data-testid="mock-full-mac-qr"]')?.getAttribute('data-connection-id')).toBe('conn-2')
+
+      // Switch to Just this Mac to access the direct tunnel.
+      const localBtn = Array.from(popover.querySelectorAll<HTMLButtonElement>('button'))
+        .find(el => el.textContent?.includes('Just'))!
+      await act(async () => { localBtn.click() })
+      expect(popover.querySelector('[data-testid="mock-full-mac-qr"]')?.getAttribute('data-direct')).toBe('true')
+      expect(popover.textContent).toContain('amber-cedar.trycloudflare.com')
+
+      // Settings page also defaulted to Via server (primary.example.com).
+      const settings = host.querySelector('[data-testid="mac-remote-control-settings"]')!
+      expect(settings.textContent).toContain('Online · primary.example.com')
+      expect(settings.querySelector('[data-testid="mock-full-mac-qr"]')?.getAttribute('data-connection-id')).toBe('conn-1')
+    } finally {
+      await act(async () => root.unmount())
     }
   })
 })
