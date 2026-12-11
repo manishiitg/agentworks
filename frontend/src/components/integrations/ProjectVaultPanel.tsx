@@ -663,28 +663,30 @@ export function ProjectVaultPanel({
       <div key={`${item.kind}:${item.id}`} data-item-kind={item.kind} data-item-id={item.id} className="flex min-h-12 flex-wrap items-center gap-3 px-3 py-2">
         <Checkbox aria-label={`Use ${item.name || item.provider} from ${groupName}`} checked={item.selected} disabled={disabled || busy || !item.can_select} onCheckedChange={() => { void toggle(item) }} />
         <Icon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-        <button type="button" disabled={disabled} onClick={() => { void openDraft(vaultItemDraft(item, groupName)) }} className={`min-w-0 flex-1 truncate text-left hover:underline ${secret ? 'font-mono text-xs' : ''}`} title={item.name || item.provider}>{item.name || item.provider}</button>
-        {item.can_move || item.everywhere
-          ? <VaultPlaceMenu item={item} disabled={disabled} onError={setError} onMoved={async message => {
-              setRevealed(old => { const next = { ...old }; delete next[item.id]; return next })
-              setNotice(message)
-              await refresh()
-            }} />
-          : <LocationBadge location={item.location} />}
-        {(flat || item.source) && <span className="text-xs text-muted-foreground">{flat ? (item.source || groupName) : `(${item.source})`}</span>}
-        {secret && item.can_reveal && (
-          <div className="flex shrink-0 items-center gap-0.5">
-            <Button type="button" size="xs" variant="ghost" disabled={Boolean(revealing[item.id])} aria-label={shownValue !== undefined ? `Hide ${item.name}` : `View ${item.name}`} title={shownValue !== undefined ? 'Hide secret value' : 'View secret value'} onClick={() => { void toggleReveal(item) }}>
-              {shownValue !== undefined ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-            </Button>
-            <Button type="button" size="xs" variant="ghost" aria-label={copied === item.id ? `Copied ${item.name}` : `Copy ${item.name}`} title={copied === item.id ? 'Copied' : 'Copy secret value'} onClick={() => { void copySecret(item) }}>
-              {copied === item.id ? <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
-            </Button>
-          </div>
-        )}
-        {renderItemActions?.(item)}
-        {team && item.source === 'you' && !item.everywhere && !item.id.startsWith('srv_') && (item.kind === 'mcp' || item.kind === 'shared_secret') && <AddToTeamControl team={team} kind={secret ? 'secret' : 'app'} id={secret ? item.name : item.id} provider={item.provider} signIn={item.sign_in} />}
-        {!secret && <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground" title={status}><span aria-label={status} className={`h-2 w-2 rounded-full ${healthy ? 'bg-emerald-500' : 'bg-red-500'}`} />{status}</span>}
+        <button type="button" disabled={disabled} onClick={() => { void openDraft(vaultItemDraft(item, groupName)) }} className={`min-w-0 flex-1 basis-40 truncate text-left hover:underline ${secret ? 'font-mono text-xs' : ''}`} title={item.name || item.provider}>{item.name || item.provider}</button>
+        <div className="ml-auto flex flex-wrap items-center gap-3">
+          {item.can_move || item.everywhere
+            ? <VaultPlaceMenu item={item} disabled={disabled} onError={setError} onMoved={async message => {
+                setRevealed(old => { const next = { ...old }; delete next[item.id]; return next })
+                setNotice(message)
+                await refresh()
+              }} />
+            : <LocationBadge location={item.location} />}
+          {(flat || item.source) && <span className="text-xs text-muted-foreground">{flat ? (item.source || groupName) : `(${item.source})`}</span>}
+          {secret && item.can_reveal && (
+            <div className="flex shrink-0 items-center gap-0.5">
+              <Button type="button" size="xs" variant="ghost" disabled={Boolean(revealing[item.id])} aria-label={shownValue !== undefined ? `Hide ${item.name}` : `View ${item.name}`} title={shownValue !== undefined ? 'Hide secret value' : 'View secret value'} onClick={() => { void toggleReveal(item) }}>
+                {shownValue !== undefined ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+              </Button>
+              <Button type="button" size="xs" variant="ghost" aria-label={copied === item.id ? `Copied ${item.name}` : `Copy ${item.name}`} title={copied === item.id ? 'Copied' : 'Copy secret value'} onClick={() => { void copySecret(item) }}>
+                {copied === item.id ? <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+              </Button>
+            </div>
+          )}
+          {renderItemActions?.(item)}
+          {team && item.source === 'you' && !item.everywhere && !item.id.startsWith('srv_') && (item.kind === 'mcp' || item.kind === 'shared_secret') && <AddToTeamControl team={team} kind={secret ? 'secret' : 'app'} id={secret ? item.name : item.id} provider={item.provider} signIn={item.sign_in} />}
+          {!secret && <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground" title={status}><span aria-label={status} className={`h-2 w-2 rounded-full ${healthy ? 'bg-emerald-500' : 'bg-red-500'}`} />{status}</span>}
+        </div>
         {shownValue !== undefined && (
           <div className="flex basis-full items-center gap-2 rounded-md border border-border bg-muted/40 px-2.5 py-1.5 pl-10">
             <code className="min-w-0 flex-1 break-all font-mono text-xs text-foreground">{shownValue}</code>
