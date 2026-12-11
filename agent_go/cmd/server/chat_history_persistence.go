@@ -4565,7 +4565,9 @@ func DeleteChatHistoryOlderThan(userID string, olderThanDays int, workspacePath 
 			if err := deleteConversationBackgroundTranscripts(userID, chatHistorySessionIDFromFileName(filepath.Base(convPath)), convPath); err != nil {
 				return result, err
 			}
-			if err := removeChatHistoryConversationFile(convPath); err != nil {
+			// Only the transcript: a Work chat's old central copy goes stale while its project copy stays live on
+			// the same runtime folders, so this sweep never retires runtimes; the nightly 30-day idle prune does.
+			if err := os.Remove(convPath); err != nil {
 				return result, err
 			}
 			result.DeletedCount++

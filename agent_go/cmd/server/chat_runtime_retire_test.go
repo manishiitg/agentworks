@@ -147,6 +147,60 @@ func TestDeletedChatRetiresItsRuntimeFolders(t *testing.T) {
 	}
 }
 
+// The "older than N days" sweep of the central chat history removes an old transcript but never its runtime
+// folders: a Work chat's central copy stops updating while its project copy keeps using the same runtime.
+func TestOldCentralChatCopySweepKeepsRuntimeFolders(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("AGENTWORKS_STATE_ROOT", state)
+	docsRoot := t.TempDir()
+	t.Setenv("WORKSPACE_DOCS_PATH", docsRoot)
+	previousAPI, previousOS := runningServerAPI, cliHostOS
+	t.Cleanup(func() { runningServerAPI, cliHostOS = previousAPI, previousOS })
+	runningServerAPI = nil
+	cliHostOS = "linux"
+
+	live := filepath.Join(state, "cli-runtimes", "v1", strings.Repeat("a", 64))
+	if err := os.MkdirAll(live, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	userID := "sweep-user"
+	dateDir := filepath.Join(docsRoot, "_users", userID, "chat_history", "2026-01-02")
+	if err := os.MkdirAll(dateDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	central := filepath.Join(dateDir, "session-s1-conversation.json")
+	old := time.Now().AddDate(0, 0, -90).UTC().Format(time.RFC3339)
+	data, _ := json.Marshal(map[string]interface{}{
+		"session_id":           "s1",
+		"updated_at":           old,
+		"conversation_history": []map[string]string{{"role": "user", "content": "hi"}},
+		"runtime": &ChatHistoryAgentRuntime{Provider: "claude-code", AgentSessionHandle: &mcpagent.AgentSessionHandle{
+			Provider: llmtypes.CodingProviderSessionHandle{WorkingDir: live},
+		}},
+	})
+	if err := os.WriteFile(central, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := DeleteChatHistoryOlderThan(userID, 30, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.DeletedCount != 1 {
+		t.Fatalf("deleted %d transcripts, want 1", result.DeletedCount)
+	}
+	if _, err := os.Stat(central); !os.IsNotExist(err) {
+		t.Fatalf("old central transcript kept: %v", err)
+	}
+	time.Sleep(100 * time.Millisecond) // a retire would remove in the background
+	if _, err := os.Stat(live); err != nil {
+		t.Fatalf("live chat's runtime folder removed by the sweep: %v", err)
+	}
+	if tombs := retiredRuntimes(filepath.Dir(live), live); len(tombs) != 0 {
+		t.Fatalf("runtime retired by the sweep: %v", tombs)
+	}
+}
+
 func retiredRuntimes(v1, dir string) []string {
 	matches, _ := filepath.Glob(filepath.Join(v1, deletedChatRuntimePrefix+filepath.Base(dir)+"-*"))
 	return matches
