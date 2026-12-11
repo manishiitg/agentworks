@@ -134,3 +134,74 @@ func TestSilentAgentTurnPreservesPriorNotifiableAndAllowsErrors(t *testing.T) {
 		t.Fatal("expected failed agent-to-agent turn not to be marked silent")
 	}
 }
+
+func TestSilentCompactionTurnSuppressesUnreadAndPreservesPriorNotifiable(t *testing.T) {
+	api := &StreamingAPI{
+		activeSessions:     make(map[string]*ActiveSessionInfo),
+		runtimeCoordinator: NewRuntimeCoordinator(),
+	}
+	relay := &desktopRelayBusy{api: api}
+
+	// 1. Cold session (e.g. after app restart): compaction-only turn completes silently with no notifiable timestamp.
+	const coldSID = "sess-cold-compact"
+	api.trackActiveSessionWithTurnFlags(coldSID, "multi-agent", "prior message", "owner", "", "interactive", "Cold Chat", "", "", false, true)
+	if !relay.shouldSkipFinishedNotify(coldSID) {
+		t.Fatal("expected mobile relay finished notify to skip compaction-only turn")
+	}
+	if active, _ := api.getActiveSession(coldSID); active.silentCompletionReason() != "compaction_only" {
+		t.Fatalf("expected silentCompletionReason=compaction_only, got %q", active.silentCompletionReason())
+	}
+	api.updateSessionStatus(coldSID, "completed")
+
+	coldSnap, ok := api.authoritativeRuntimeSnapshot(coldSID)
+	if !ok {
+		t.Fatal("expected runtime snapshot after cold compaction")
+	}
+	if !coldSnap.SilentCompletion {
+		t.Fatal("expected compaction-only turn to set SilentCompletion=true")
+	}
+	if coldSnap.LastNotifiableCompletedAt != nil {
+		t.Fatalf("expected LastNotifiableCompletedAt=nil after cold compaction, got %v", coldSnap.LastNotifiableCompletedAt)
+	}
+
+	// 2. Warm session with prior user reply: compaction preserves the older LastNotifiableCompletedAt without advancing it.
+	const warmSID = "sess-warm-compact"
+	api.trackActiveSession(warmSID, "multi-agent", "user question", "owner", "", "interactive", "Warm Chat", "", "")
+	api.updateSessionStatus(warmSID, "completed")
+	warmBefore, ok := api.authoritativeRuntimeSnapshot(warmSID)
+	if !ok || warmBefore.LastNotifiableCompletedAt == nil {
+		t.Fatal("expected LastNotifiableCompletedAt after user turn")
+	}
+	firstNotifiable := *warmBefore.LastNotifiableCompletedAt
+
+	time.Sleep(5 * time.Millisecond)
+
+	api.trackActiveSessionWithTurnFlags(warmSID, "multi-agent", "user question", "owner", "", "interactive", "Warm Chat", "", "", false, true)
+	api.updateSessionStatus(warmSID, "completed")
+	warmAfter, ok := api.authoritativeRuntimeSnapshot(warmSID)
+	if !ok {
+		t.Fatal("expected runtime snapshot after warm compaction")
+	}
+	if !warmAfter.SilentCompletion {
+		t.Fatal("expected warm compaction turn to set SilentCompletion=true")
+	}
+	if warmAfter.LastNotifiableCompletedAt == nil || !warmAfter.LastNotifiableCompletedAt.Equal(firstNotifiable) {
+		t.Fatalf("expected LastNotifiableCompletedAt=%v to be preserved, got %v", firstNotifiable, warmAfter.LastNotifiableCompletedAt)
+	}
+
+	time.Sleep(5 * time.Millisecond)
+
+	// 3. Subsequent normal person turn clears compaction flag and advances LastNotifiableCompletedAt.
+	api.trackActiveSessionWithTurnFlags(warmSID, "multi-agent", "follow up", "owner", "", "interactive", "Warm Chat", "", "", false, false)
+	api.updateSessionStatus(warmSID, "completed")
+	warmNext, ok := api.authoritativeRuntimeSnapshot(warmSID)
+	if !ok {
+		t.Fatal("expected runtime snapshot after follow-up person turn")
+	}
+	if warmNext.SilentCompletion {
+		t.Fatal("expected follow-up person turn not to be silent")
+	}
+	if warmNext.LastNotifiableCompletedAt == nil || !warmNext.LastNotifiableCompletedAt.After(firstNotifiable) {
+		t.Fatalf("expected LastNotifiableCompletedAt to advance after follow-up turn, got %v (prior %v)", warmNext.LastNotifiableCompletedAt, firstNotifiable)
+	}
+}
