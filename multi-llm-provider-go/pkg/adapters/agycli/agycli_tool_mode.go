@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/url"
 	"os"
 	"os/exec"
@@ -622,25 +623,33 @@ func agyBridgeHostPorts(mcpJSON string) []string {
 	return out
 }
 
-// Bound local Crews preserve project hooks. The CLI loads global hooks from
-// .gemini/config/hooks.json in this run's isolated HOME (not settings.json).
+// Always install the managed PreToolUse gate in this session's isolated HOME
+// (.gemini/config/hooks.json) whenever privateHome is available. Writing to
+// workingDir/.agents/hooks.json raced with per-turn workspace cleanup on
+// managed projects (deleting the hook out from under warm agy acp sessions)
+// and contended across concurrent chats sharing a folder.
 func agyHoldToolModeHookForCall(workingDir, privateHome, mode string, opts *llmtypes.CallOptions, hostPorts ...string) (func(), error) {
-	if !llmtypes.CLIHasPrivateRuntime(opts) {
-		return agyHoldToolModeHook(workingDir, mode, hostPorts...)
-	}
 	if mode == "" {
 		return func() {}, nil
+	}
+	if strings.TrimSpace(privateHome) == "" {
+		if llmtypes.CLIHasPrivateRuntime(opts) {
+			return nil, fmt.Errorf("agy private hook home is unavailable")
+		}
+		release, err := agyHoldToolModeHook(workingDir, mode, hostPorts...)
+		if err == nil {
+			log.Printf("[AGY_HOOK] event=installed scope=workspace mode=%s", mode)
+		}
+		return release, err
 	}
 	python, err := exec.LookPath("python3")
 	if err != nil {
 		return nil, fmt.Errorf("agy native tools mode requires python3: %w", err)
 	}
-	if privateHome == "" {
-		return nil, fmt.Errorf("agy private hook home is unavailable")
-	}
 	hookPath := filepath.Join(privateHome, ".gemini", "config", "hooks.json")
 	if err := agyWritePrivateJSON(hookPath, map[string]interface{}{agyToolModeHookName: agyManagedToolHookEntry(python, mode, hostPorts...)}); err != nil {
 		return nil, err
 	}
+	log.Printf("[AGY_HOOK] event=installed scope=private_home mode=%s", mode)
 	return func() { _ = os.Remove(hookPath) }, nil
 }

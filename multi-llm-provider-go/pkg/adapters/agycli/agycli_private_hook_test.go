@@ -39,3 +39,31 @@ func TestPrivateRuntimeHookPreservesProjectConfiguration(t *testing.T) {
 		t.Fatal("project hook changed", err)
 	}
 }
+
+// Managed projects (no CLIRuntimeDir) must also install the PreToolUse gate in
+// the session's isolated HOME instead of workingDir/.agents/hooks.json so
+// per-turn workspace cleanup cannot delete hooks out from under warm agy acp
+// processes.
+func TestManagedProjectHookUsesPrivateHomeWithoutTouchingWorkspace(t *testing.T) {
+	project, home := t.TempDir(), t.TempDir()
+	release, err := agyHoldToolModeHookForCall(project, home, "full", &llmtypes.CallOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	private := filepath.Join(home, ".gemini", "config", "hooks.json")
+	raw, err := os.ReadFile(private)
+	if err != nil {
+		t.Fatalf("expected hook in private home: %v", err)
+	}
+	var hooks map[string]interface{}
+	if json.Unmarshal(raw, &hooks) != nil || !agyIsManagedToolHook(hooks[agyToolModeHookName]) {
+		t.Fatal("private home missing managed agy hook")
+	}
+	if _, err := os.Stat(filepath.Join(project, ".agents", "hooks.json")); !os.IsNotExist(err) {
+		t.Fatalf("workspace .agents/hooks.json should not be created when privateHome is set (err=%v)", err)
+	}
+	release()
+	if _, err := os.Stat(private); !os.IsNotExist(err) {
+		t.Fatal("private hook not removed on release")
+	}
+}
