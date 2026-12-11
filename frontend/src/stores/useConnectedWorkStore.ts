@@ -7,7 +7,7 @@ import { agentApi, connectionApiBase, getAuthToken } from '../services/api'
 import type { ActiveSessionInfo, HeaderSummaryResponse } from '../services/api-types'
 import { connectionLiveFeed, liveFeed } from '../services/liveFeed'
 import { captureChatIdentity, isChatIdentityCurrent } from '../utils/chatIdentity'
-import { setPlaceProjects, setServerProjectList } from '../utils/remoteSessions'
+import { setPlaceProjects, setSavedConnections, setServerProjectList } from '../utils/remoteSessions'
 import { getRawActiveWorkspaceId, useWorkspaceConnectionStore } from './useWorkspaceConnectionStore'
 
 export const localConnection: DesktopConnection = { id: 'local', name: 'Local', server: '' }
@@ -86,6 +86,7 @@ export const useConnectedWorkStore = create<{
         setOnlinePlaces(data.online_places)
         const connections = [localConnection, ...data.connections.map(connection => ({ ...connection, name: useSidebarExpansionStore.getState().connectionNames[connection.id] || connectionDisplayName(connection) }))]
         const ids = new Set(connections.map(connection => connection.id))
+        setSavedConnections([...ids])
         set(state => ({ connections, loaded: true, error: '',
           inventory: Object.fromEntries(Object.entries(state.inventory).filter(([id]) => ids.has(id))),
           activity: Object.fromEntries(Object.entries(state.activity).filter(([id]) => ids.has(id))),

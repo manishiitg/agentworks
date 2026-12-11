@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { expect, it } from 'vitest'
-import { registerRemoteProject, registerRemoteSession, remoteRequestConnection, remoteSessionConnection, setPlaceProjects, setRemoteActivePaneProject, setRemoteOpenProjectLookup, setRemoteSessionProjectLookup } from './remoteSessions'
+import { registerRemoteProject, registerRemoteSession, remoteRequestConnection, remoteSessionConnection, setPlaceProjects, setRemoteActivePaneProject, setRemoteOpenProjectLookup, setRemoteSessionProjectLookup, setSavedConnections, setServerProjectList } from './remoteSessions'
 
 // A server project opened in place (#3383) sends only its own requests to its server; everything that does not name
 // it, its chats or (while it is open) its folders stays on this Mac. A Mac copy can share the folder name.
@@ -98,4 +98,21 @@ it('keeps the chat of an online project that runs on this Mac on this Mac', () =
   expect(remoteRequestConnection({ ...conversation, data: { conversation_key: 'host-crew:chat:b' } })).toBe('srv')
   expect(remoteRequestConnection({ url: '/api/query', headers: { 'X-Session-ID': 'host-chat' } })).toBe('srv')
   setPlaceProjects([])
+})
+
+// #7033: signed out of a server and in again, its project's chats were still read through the removed sign-in.
+it('sends nothing through a sign-in that was removed', () => {
+  setRemoteSessionProjectLookup(session => session === 'crew-chat' ? 'again-crew' : undefined)
+  registerRemoteProject('again-crew', 'old-sign-in')
+  registerRemoteSession('crew-chat', 'old-sign-in')
+  setServerProjectList('old-sign-in', ['again-crew'])
+  expect(remoteSessionConnection('crew-chat')).toBe('old-sign-in')
+  setSavedConnections(['local', 'new-sign-in'])
+  expect(remoteSessionConnection('crew-chat')).toBeUndefined()
+  setServerProjectList('new-sign-in', ['again-crew'])
+  // A list read through the old sign-in comes back late.
+  registerRemoteProject('again-crew', 'old-sign-in')
+  registerRemoteSession('crew-chat', 'old-sign-in')
+  expect(remoteSessionConnection('crew-chat')).toBe('new-sign-in')
+  setSavedConnections()
 })
