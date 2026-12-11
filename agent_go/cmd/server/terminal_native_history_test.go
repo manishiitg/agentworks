@@ -108,6 +108,56 @@ func TestNativeTerminalObserverSkipsTranscriptPollWithoutTerminalInput(t *testin
 	}
 }
 
+// #7048: startup-restored observers (skipPrimeRead) and non-tmux chats (empty
+// TmuxSession) skip reading full native transcripts at prime, and a later live
+// terminal attach primes the baseline cleanly before interactive input arrives.
+func TestNativeTerminalObserverSkipsPrimeReadWithoutTerminalViewer(t *testing.T) {
+	workingDir, path := privateClaudeHistoryFixture(t)
+	writeClaudeChatTurns(t, path, "initial", "initial reply")
+
+	// 1. Non-tmux session (SDK/MSP/ACP/app-server): skips transcript read on prime.
+	noTmux := nativeInputObserverFixture(t)
+	noTmux.snapshot.TmuxSession = ""
+	noTmux.provider, noTmux.nativeID, noTmux.workingDir, noTmux.home = "claude-code", "native-private", workingDir, t.TempDir()
+	st := noTmux.pollWithStats(true)
+	if !noTmux.primed || !st.skipped || st.filesRead != 0 || st.bytesRead != 0 || noTmux.path != "" {
+		t.Fatalf("non-tmux prime should skip transcript read: primed=%v path=%q stats=%+v", noTmux.primed, noTmux.path, st)
+	}
+
+	// 2. Startup-restored session (skipPrimeRead=true): skips transcript read at boot,
+	// then lazily primes baseline when a live terminal viewer attaches.
+	restored := nativeInputObserverFixture(t)
+	restored.skipPrimeRead = true
+	restored.provider, restored.nativeID, restored.workingDir, restored.home = "claude-code", "native-private", workingDir, t.TempDir()
+	st = restored.pollWithStats(true)
+	if !restored.primed || !st.skipped || st.filesRead != 0 || st.bytesRead != 0 || restored.path != "" {
+		t.Fatalf("startup-restored prime should skip transcript read: primed=%v path=%q stats=%+v", restored.primed, restored.path, st)
+	}
+
+	// Steady-state poll before viewer attach stays skipped with no disk read.
+	st = restored.pollWithStats(false)
+	if !st.skipped || st.filesRead != 0 || restored.path != "" {
+		t.Fatalf("poll(false) before terminal attach should stay skipped: path=%q stats=%+v", restored.path, st)
+	}
+
+	// Live terminal viewer attaches: baseline is primed once without replaying "initial".
+	restored.primeOnTerminalAttach(restored.snapshot.TmuxSession)
+	if restored.path != path || len(restored.previous) != 2 {
+		t.Fatalf("primeOnTerminalAttach should load baseline: path=%q prev=%d", restored.path, len(restored.previous))
+	}
+	if counts := nativeTerminalEventUserCounts(restored.api.eventStore, restored.snapshot.SessionID); counts["initial"] != 0 {
+		t.Fatalf("baseline history replayed on attach: %v", counts)
+	}
+
+	// Subsequent terminal input is accepted cleanly.
+	tmuxinput.Default.NoteInteractiveInput(restored.snapshot.TmuxSession, []byte("typed after attach\r"))
+	writeClaudeChatTurns(t, path, "initial", "initial reply", "typed after attach", "reply after attach")
+	restored.poll(false)
+	if counts := nativeTerminalEventUserCounts(restored.api.eventStore, restored.snapshot.SessionID); counts["typed after attach"] != 1 || counts["initial"] != 0 {
+		t.Fatalf("expected only post-attach terminal input, got counts=%v", counts)
+	}
+}
+
 // PLAT-525: a chat read restores the platform journal, never historical CLI
 // rows. Live terminal input is captured by the separate native observer above.
 func TestChatPageKeepsSavedHistoryWithoutNativeTranscriptCatchup(t *testing.T) {

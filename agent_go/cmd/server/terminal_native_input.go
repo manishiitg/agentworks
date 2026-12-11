@@ -26,11 +26,13 @@ type nativeTerminalObserver struct {
 	api                                              *StreamingAPI
 	snapshot                                         terminals.Snapshot
 	ready                                            chan struct{}
+	pollMu                                           sync.Mutex
 	mu                                               sync.Mutex
 	lastAssistant                                    string
 	nativeInputs                                     bool
 	sessionOwnsCompletion                            bool
 	primed                                           bool
+	skipPrimeRead                                    bool
 	initialSubmissions                               uint64
 	fileStamp                                        string
 	homeResolved                                     bool
@@ -59,6 +61,9 @@ func (api *StreamingAPI) ensureNativeTerminalObserver(snapshot terminals.Snapsho
 	if existing := api.nativeObservers[snapshot.SessionID]; existing != nil {
 		api.nativeObserversMu.Unlock()
 		<-existing.ready
+		if strings.TrimSpace(snapshot.TmuxSession) != "" {
+			existing.primeOnTerminalAttach(snapshot.TmuxSession)
+		}
 		return
 	}
 	o := &nativeTerminalObserver{api: api, snapshot: snapshot, ready: make(chan struct{}), done: make(chan struct{}),
@@ -79,8 +84,11 @@ func (o *nativeTerminalObserver) run() {
 			delete(o.api.nativeObservers, o.snapshot.SessionID)
 		}
 		o.api.nativeObserversMu.Unlock()
-		if o.provider == "muse-cli" && o.path != "" {
-			musecli.ReleaseNativeTranscriptCursor(o.path)
+		o.pollMu.Lock()
+		provider, path := o.provider, o.path
+		o.pollMu.Unlock()
+		if provider == "muse-cli" && path != "" {
+			musecli.ReleaseNativeTranscriptCursor(path)
 		}
 		tmuxinput.Default.ClearInteractiveDraft(o.snapshot.TmuxSession)
 	}()
@@ -253,37 +261,113 @@ func nativeTerminalFileStamp(path string) string {
 	return stamp.String()
 }
 
+type nativeTerminalPollStats struct {
+	filesRead int
+	bytesRead int64
+	skipped   bool
+}
+
+// shouldSkipTranscriptOnPrime reports whether priming can skip reading the
+// native transcript from disk: either the observer was restored at server
+// startup without a live terminal viewer, or the chat has no tmux terminal.
+func (o *nativeTerminalObserver) shouldSkipTranscriptOnPrime() bool {
+	o.api.nativeObserversMu.Lock()
+	tmux := strings.TrimSpace(o.snapshot.TmuxSession)
+	o.api.nativeObserversMu.Unlock()
+	return o.skipPrimeRead || tmux == ""
+}
+
+// primeOnTerminalAttach establishes the transcript baseline once a live terminal
+// viewer attaches to an observer that started headless (for example after a
+// server restart), before the person can submit terminal input.
+func (o *nativeTerminalObserver) primeOnTerminalAttach(tmuxSession string) {
+	tmuxSession = strings.TrimSpace(tmuxSession)
+	if tmuxSession == "" {
+		return
+	}
+	o.pollMu.Lock()
+	defer o.pollMu.Unlock()
+	o.api.nativeObserversMu.Lock()
+	if o.snapshot.TmuxSession == "" {
+		o.snapshot.TmuxSession = tmuxSession
+	}
+	o.api.nativeObserversMu.Unlock()
+	o.skipPrimeRead = false
+	if o.path != "" {
+		return
+	}
+	messages, path, ok := o.read()
+	if !ok {
+		return
+	}
+	o.consume(messages, path, true)
+}
+
 func (o *nativeTerminalObserver) poll(prime bool) {
-	hasTerminalInput := tmuxinput.Default.HasInteractiveSubmissions(o.snapshot.TmuxSession)
-	if !prime && !hasTerminalInput && !o.hasNativeInputs() {
-		// #6831: when no interactive terminal submission has occurred, chat-initiated
-		// turns already stream through the live path and consume() ignores transcript rows.
-		// Skip the 400ms ReadNativeTranscript poll once primed (and for cold record-backed
-		// sessions) while keeping structured coding-record polling active.
-		if o.primed {
-			logOnChange("native_obs_skip:"+o.snapshot.SessionID, "[NATIVE_TERMINAL] event=transcript_poll_skipped session=%s provider=%s reason=no_terminal_input", o.snapshot.SessionID, o.provider)
+	_ = o.pollWithStats(prime)
+}
+
+func (o *nativeTerminalObserver) pollWithStats(prime bool) nativeTerminalPollStats {
+	o.pollMu.Lock()
+	defer o.pollMu.Unlock()
+	o.api.nativeObserversMu.Lock()
+	tmux := o.snapshot.TmuxSession
+	o.api.nativeObserversMu.Unlock()
+	hasTerminalInput := tmuxinput.Default.HasInteractiveSubmissions(tmux)
+	if !hasTerminalInput && !o.hasNativeInputs() {
+		if prime && o.shouldSkipTranscriptOnPrime() {
+			// #7048: startup-restored and non-tmux sessions have no live
+			// terminal viewer or interactive input, so skip reading transcripts
+			// at prime while keeping structured coding-record polling active.
 			o.pollNativeCodingRecords()
-			return
+			o.primed, o.lastRead = true, time.Now()
+			o.initialSubmissions = tmuxinput.Default.InteractiveSubmissionCount(tmux)
+			o.eventCounts = nativeTerminalEventUserCounts(o.api.eventStore, o.snapshot.SessionID)
+			for text, count := range o.eventCounts {
+				o.coveredCounts[text] = count
+			}
+			return nativeTerminalPollStats{skipped: true}
 		}
-		if _, warm := mcpagent.LookupSession(o.snapshot.SessionID); !warm && o.nativeRecords != nil {
-			o.pollNativeCodingRecords()
-			return
+		if !prime {
+			// #6831: when no interactive terminal submission has occurred, chat-initiated
+			// turns already stream through the live path and consume() ignores transcript rows.
+			// Skip the 400ms ReadNativeTranscript poll once primed (and for cold record-backed
+			// sessions) while keeping structured coding-record polling active.
+			if o.primed {
+				if o.path != "" {
+					logOnChangeEvery("native_obs_skip:"+o.snapshot.SessionID, logOnChangeSteady, "[NATIVE_TERMINAL] event=transcript_poll_skipped session=%s provider=%s reason=no_terminal_input", o.snapshot.SessionID, o.provider)
+				}
+				o.pollNativeCodingRecords()
+				return nativeTerminalPollStats{skipped: true}
+			}
+			if _, warm := mcpagent.LookupSession(o.snapshot.SessionID); !warm && o.nativeRecords != nil {
+				o.pollNativeCodingRecords()
+				return nativeTerminalPollStats{skipped: true}
+			}
 		}
 	}
 	messages, path, ok := o.read()
 	o.pollNativeCodingRecords()
+	var stats nativeTerminalPollStats
+	if ok && path != "" {
+		stats.filesRead = 1
+		if info, err := os.Stat(path); err == nil {
+			stats.bytesRead = info.Size()
+		}
+	}
 	if !ok {
 		if prime {
 			o.primed, o.lastRead = true, time.Now()
-			o.initialSubmissions = tmuxinput.Default.InteractiveSubmissionCount(o.snapshot.TmuxSession)
+			o.initialSubmissions = tmuxinput.Default.InteractiveSubmissionCount(tmux)
 			o.eventCounts = nativeTerminalEventUserCounts(o.api.eventStore, o.snapshot.SessionID)
 			for text, count := range o.eventCounts {
 				o.coveredCounts[text] = count
 			}
 		}
-		return
+		return stats
 	} // A missing/partially flushed transcript never advances the cursor.
 	o.consume(messages, path, prime)
+	return stats
 }
 
 func (o *nativeTerminalObserver) consume(messages []builderConversationMessage, path string, prime bool) {
