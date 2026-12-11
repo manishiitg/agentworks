@@ -205,6 +205,11 @@ func pruneDeletedCrewMacAgents(project, person string, present map[string]bool) 
 	stale := func(a crewTeamRegisteredAgent) bool {
 		return a.OwnerID == person && a.Place == "mac" && a.Kind != "terminal" && a.Tab != "" && a.Tab != macDefaultTab && !crewFunctionTabKey(a.ChatKey) && !present[a.Tab]
 	}
+	pruneDeletedCrewAgents(project, person, stale)
+}
+
+// pruneDeletedCrewAgents removes the agents stale says are gone from the Team record.
+func pruneDeletedCrewAgents(project, person string, stale func(crewTeamRegisteredAgent) bool) {
 	t, err := readCrewTeam(project)
 	if err != nil || !slices.ContainsFunc(slices.Collect(maps.Values(t.Agents)), stale) {
 		return

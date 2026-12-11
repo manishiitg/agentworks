@@ -195,6 +195,40 @@ func TestCrewTeamOnlineProjectAccess(t *testing.T) {
 	}
 }
 
+// Live 11 Dec: chats deleted from an online project stayed in its Team's Always-on agents. Only the deleted one goes; a
+// maker whose chats could not be read keeps all of theirs.
+func TestCrewTeamDeletedOnlineProjectAgentLeavesTheTeam(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	_, _ = newExternalCrewCommandFixture(t)
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	row := func(id, maker, tab string) crewTeamRegisteredAgent {
+		return crewTeamRegisteredAgent{ID: id, OwnerID: crewTeamProjectMakerID("srv", maker), Tab: tab, ChatKey: "srv" + codeChatSideMarker + tab, Name: "New chat", Place: "server", InTeam: true}
+	}
+	team := crewTeam{ProjectID: "team", OwnerID: "owner", On: true, Projects: []crewTeamProject{{ProjectID: "srv"}}, Agents: map[string]crewTeamRegisteredAgent{
+		"kept": row("kept", "maker", "t1"), "deleted": row("deleted", "maker", "t2"), "unread": row("unread", "other", "t3"),
+	}}
+	if err := writeCrewTeamAgentFixture(team); err != nil {
+		t.Fatal(err)
+	}
+	key := "srv" + codeChatSideMarker + "t1"
+	if err := defaultProductConversationRegistryStore().writeDocument(t.Context(), productConversationRegistryPath("maker"), productConversationRegistryDocument{
+		Version: productConversationRegistryVersion,
+		Entries: map[string]ProductConversationRecord{productConversationRegistryEntryKey(crewProfileID, key): {ConversationID: "c1", ConversationKey: key, ProfileID: crewProfileID, SessionID: "s1", ResourceID: "srv"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if gone := pruneDeletedCrewProjectAgents(t.Context(), team); !gone["deleted"] || len(gone) != 1 {
+		t.Fatalf("removed %v, want only the deleted chat", gone)
+	}
+	read, err := readCrewTeam("team")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, still := read.Agents["deleted"]; still || len(read.Agents) != 2 {
+		t.Fatalf("the Team record still has %d agents, want the deleted chat gone and the others kept", len(read.Agents))
+	}
+}
+
 // #3664: an online project's agents are Team agent rows owned by the project's own identity. A joined teammate reaches
 // them, and they run as the project's main owner in that project; someone outside the Team, a project that left, or a
 // Team that is off reaches nothing. The rows never belong to the main owner's account.

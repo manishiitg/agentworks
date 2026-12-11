@@ -379,6 +379,47 @@ func crewTeamProjectAgents(ctx context.Context, t crewTeam, project, maker strin
 	return out
 }
 
+// pruneDeletedCrewProjectAgents removes online project agents whose chat was deleted from the Team record and returns
+// their IDs: the Team kept the row and listed the deleted chat under Always-on agents. An unnamed or hidden chat still
+// exists, so its row and sharing stay; a maker whose chats could not be read loses nothing.
+func pruneDeletedCrewProjectAgents(ctx context.Context, t crewTeam) map[string]bool {
+	if IsLocalMode() {
+		return nil // the project's chats are on its server, which keeps this record
+	}
+	store := defaultProductConversationRegistryStore()
+	chats := map[string]map[string]ProductConversationRecord{}
+	deleted := map[string]bool{}
+	for id, a := range t.Agents {
+		project, isProject := crewTeamMemberProjectID(a.OwnerID)
+		maker := crewTeamProjectMaker(a.OwnerID)
+		if !isProject || maker == "" || a.ChatKey == "" || !t.hasProject(project) {
+			continue
+		}
+		entries, read := chats[maker]
+		if !read {
+			path := productConversationRegistryPath(maker)
+			mu := productConversationRegistryMutex(path)
+			mu.RLock()
+			doc, err := store.directoryReadDocument(ctx, path)
+			mu.RUnlock()
+			if err == nil {
+				entries = doc.Entries
+			}
+			chats[maker] = entries
+		}
+		if len(entries) == 0 {
+			continue
+		}
+		if _, exists := entries[productConversationRegistryEntryKey(crewProfileID, a.ChatKey)]; !exists {
+			deleted[id] = true
+		}
+	}
+	if len(deleted) > 0 {
+		pruneDeletedCrewAgents(t.ProjectID, "online_project", func(a crewTeamRegisteredAgent) bool { return deleted[a.ID] })
+	}
+	return deleted
+}
+
 // A Team in an online project's Users (owner, 26 Nov, #4087): a Team member's ask to one of the project's agents runs
 // as that person, a User of the project: working power in the project, its setup locked for them (the turn's asked_by,
 // crew_setup_lock.go), on the agent's own AI login, with the cost recorded against the asker.
