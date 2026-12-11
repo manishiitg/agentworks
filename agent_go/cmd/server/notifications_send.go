@@ -53,9 +53,11 @@ func (api *StreamingAPI) notifyTurnEnded(sessionID, previous, status string, inf
 	if isScheduledSessionIdentity(sessionID, info.TriggeredBy) || strings.HasPrefix(info.TurnProvider, "bot_") {
 		return
 	}
-	if status == "completed" && info.AgentMessageOnlyTurn {
-		log.Printf("[NOTIFY] session=%s event=finished result=skipped reason=agent_message_only", sessionID)
-		return
+	if status == "completed" {
+		if reason := info.silentCompletionReason(); reason != "" {
+			log.Printf("[NOTIFY] session=%s event=finished result=skipped reason=%s", sessionID, reason)
+			return
+		}
 	}
 	event := notifyEventFinished
 	if status == "error" {

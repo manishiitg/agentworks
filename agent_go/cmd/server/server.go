@@ -137,8 +137,14 @@ type ActiveSessionInfo struct {
 	// AgentMessageOnlyTurn is true when the current or most recently completed
 	// turn only received agent-to-agent input (no person input).
 	AgentMessageOnlyTurn bool `json:"-"`
+	// CompactionOnlyTurn is true when the current or most recently completed
+	// turn is a server-driven compaction/summary run (idle tidy, Compact at 400K,
+	// Compact now, or pre-queue compact), which should not light up the left-menu
+	// green unread dot or send a finished notification (#7059).
+	CompactionOnlyTurn bool `json:"-"`
 	// LastNotifiableCompletedAt records the latest non-silent completion time so
-	// a later agent-to-agent turn preserves any older unread reply meant for the person.
+	// a later agent-to-agent or compaction turn preserves any older unread reply
+	// meant for the person.
 	LastNotifiableCompletedAt *time.Time `json:"-"`
 	ParentSessionID             string           `json:"parent_session_id,omitempty"`
 	SessionKind                 string           `json:"session_kind,omitempty"`
@@ -2602,7 +2608,8 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 
 	// Track active session for page refresh recovery (no observer needed)
 	agentMessageOnlyTurn := isPureAgentMessageTurn(r.Context(), req)
-	api.trackActiveSession(sessionID, req.AgentMode, req.Query, currentUserID, req.BotPlatform, req.TriggeredBy, req.SessionTitle, req.ParentSessionID, req.SessionKind)
+	compactionOnlyTurn := idleRun != nil
+	api.trackActiveSessionWithTurnFlags(sessionID, req.AgentMode, req.Query, currentUserID, req.BotPlatform, req.TriggeredBy, req.SessionTitle, req.ParentSessionID, req.SessionKind, agentMessageOnlyTurn, compactionOnlyTurn)
 	api.activeSessionsMux.Lock()
 	if sess, ok := api.activeSessions[sessionID]; ok {
 		sess.Username = queryLogCtx.Username
@@ -2611,7 +2618,8 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 			sess.TurnProvider = claims.Provider
 		}
 		sess.AgentMessageOnlyTurn = agentMessageOnlyTurn
-		if !agentMessageOnlyTurn && strings.TrimSpace(req.TriggeredBy) == "" && strings.EqualFold(strings.TrimSpace(sess.TriggeredBy), "agent_message") {
+		sess.CompactionOnlyTurn = compactionOnlyTurn
+		if !agentMessageOnlyTurn && !compactionOnlyTurn && strings.TrimSpace(req.TriggeredBy) == "" && strings.EqualFold(strings.TrimSpace(sess.TriggeredBy), "agent_message") {
 			sess.TriggeredBy = ""
 			sess.TriggeredByLabel = ""
 		}

@@ -93,8 +93,32 @@ func (api *StreamingAPI) noteTurnInputOrigin(sessionID string, agentOnly, starts
 	}
 }
 
+func (s *ActiveSessionInfo) silentCompletionReason() string {
+	if s == nil {
+		return ""
+	}
+	if s.CompactionOnlyTurn {
+		return "compaction_only"
+	}
+	if s.AgentMessageOnlyTurn {
+		return "agent_message_only"
+	}
+	return ""
+}
+
+func (s *ActiveSessionInfo) isSilentCompletionTurn() bool {
+	return s.silentCompletionReason() != ""
+}
+
 // trackActiveSession tracks a new active session
 func (api *StreamingAPI) trackActiveSession(sessionID, agentMode, query, userID, botPlatform, triggeredBy, sessionTitle, parentSessionID, sessionKind string) {
+	api.trackActiveSessionWithTurnFlags(sessionID, agentMode, query, userID, botPlatform, triggeredBy, sessionTitle, parentSessionID, sessionKind, false, false)
+}
+
+// trackActiveSessionWithTurnFlags tracks a new active session and sets silent-turn flags
+// atomically before publishSessionChanged fires so polls/SSE never observe an intermediate
+// non-silent running state.
+func (api *StreamingAPI) trackActiveSessionWithTurnFlags(sessionID, agentMode, query, userID, botPlatform, triggeredBy, sessionTitle, parentSessionID, sessionKind string, agentMessageOnly, compactionOnly bool) {
 	if api.eventStore != nil {
 		api.claimCrewMainSession(sessionID, userID)
 		api.eventStore.SetSessionOwner(sessionID, userID)
@@ -138,6 +162,8 @@ func (api *StreamingAPI) trackActiveSession(sessionID, agentMode, query, userID,
 		UserID:                    userID,
 		BotPlatform:               botPlatform,
 		TriggeredBy:               triggeredBy,
+		AgentMessageOnlyTurn:      agentMessageOnly,
+		CompactionOnlyTurn:        compactionOnly,
 		LastNotifiableCompletedAt: lastNotifiableCompletedAt,
 	}
 
@@ -183,8 +209,8 @@ func (api *StreamingAPI) updateSessionStatusWithReason(sessionID, status, reason
 		session.LastActivity = time.Now()
 		session.LastWorkedAt = session.LastActivity
 		if status == "completed" && changed {
-			if session.AgentMessageOnlyTurn {
-				log.Printf("[UNREAD] event=completion_suppressed session=%s reason=agent_message_only has_prior_notifiable=%t", sessionID, session.LastNotifiableCompletedAt != nil)
+			if reason := session.silentCompletionReason(); reason != "" {
+				log.Printf("[UNREAD] event=completion_suppressed session=%s reason=%s has_prior_notifiable=%t", sessionID, reason, session.LastNotifiableCompletedAt != nil)
 			} else {
 				completedAt := session.LastActivity.UTC()
 				session.LastNotifiableCompletedAt = &completedAt

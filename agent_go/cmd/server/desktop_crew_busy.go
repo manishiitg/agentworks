@@ -201,7 +201,7 @@ func (b *desktopRelayBusy) shouldSkipFinishedNotify(id string) bool {
 	if !ok || active == nil {
 		return false
 	}
-	if active.AgentMessageOnlyTurn {
+	if active.isSilentCompletionTurn() {
 		return true
 	}
 	return isScheduledSessionIdentity(id, active.TriggeredBy) || strings.HasPrefix(active.TurnProvider, "bot_")
