@@ -704,6 +704,12 @@ func crewTeamReadChat(ctx context.Context, viewer, target string, args map[strin
 	}
 	row, t, err := crewTeamAdmitAddress(ctx, viewer, target)
 	if err != nil {
+		if reason := crewTeamReachReason(err); reason != "crew_joined" && reason != "binding_changed" {
+			if ownerName, agentName, ok := strings.Cut(strings.TrimPrefix(target, "agent:"), "/"); ok && strings.HasPrefix(agentName, "chat-") && strings.EqualFold(ownerName, shareOwnerLabel(viewer)) {
+				log.Printf("[TEAM_CHAT_READ] project=- agent=%s caller=%s event=refused reason=own_chat_not_in_team", agentName, viewer)
+				return nil, admissionRefused("This is your own chat and it is not shared in a Team. Use chat_history_read to read your own chats.")
+			}
+		}
 		return nil, err
 	}
 	a, ok := t.Agents[row.ID]
