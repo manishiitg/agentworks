@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -318,6 +319,39 @@ func TestVaultMeImportKeepsAMovedSignInOnlyAfterOneRenewal(t *testing.T) {
 	}
 	if w := broker(refusedID); w.Code == 200 {
 		t.Fatal("the removed app still had a sign-in")
+	}
+}
+
+// Moving an app to all computers failed with "doesn't work from your company's server" when the person already had that
+// app there (#7107): a second account moves beside it, and an app that needs no key answers that it is already there.
+func TestMovingAnAppAlreadyOnTheServer(t *testing.T) {
+	t.Setenv("MULTI_USER_MODE", "false")
+	t.Setenv("CAPLAYER_SERVICE_TOKEN", strings.Repeat("s", 32))
+	t.Setenv("CAPLAYER_SERVICE_TOKEN_FILE", "")
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"vaults": []any{map[string]any{"group": map[string]any{"ID": "v-alice", "Name": personalVaultName}, "role": "owner"}}})
+			return
+		}
+		var in struct{ Slug string }
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		if in.Slug == "" {
+			w.WriteHeader(400)
+			_, _ = w.Write([]byte(`{"error":"a connector with this provider and instance name already exists"}`))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(vaultOAuthConnection{ID: "c-00000002", Label: "Docs", VaultID: "v-alice"})
+	}))
+	defer gateway.Close()
+	t.Setenv("CAPLAYER_SERVICE_URL", gateway.URL)
+
+	in := vaultMoveRequest{Label: "Docs", Provider: "docs", UpstreamURL: "https://mcp.example.com/mcp"}
+	if _, _, err := importVaultKeyApp(context.Background(), "alice", in); !errors.Is(err, errVaultAppAlreadyHere) {
+		t.Fatalf("an app without a key was added twice: %v", err)
+	}
+	in.Credential = "key"
+	if id, _, err := importVaultKeyApp(context.Background(), "alice", in); err != nil || id != "c-00000002" {
+		t.Fatalf("a second account could not move: %q %v", id, err)
 	}
 }
 
