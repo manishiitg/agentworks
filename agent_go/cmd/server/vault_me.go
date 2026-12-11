@@ -24,6 +24,9 @@ func (api *StreamingAPI) registerVaultMeRoutes(r *mux.Router) {
 	r.HandleFunc("/vault/me/secret/{name}", api.handleVaultMeSecretSave).Methods("PUT")
 	r.HandleFunc("/vault/me/secret/{name}", api.handleVaultMeSecretRemove).Methods("DELETE")
 	r.HandleFunc("/vault/me/keys", api.handleVaultMeKeys).Methods("GET")
+	// Two accounts of one person (linked_accounts.go).
+	r.HandleFunc("/account/links", api.handleAccountLinks).Methods("GET", "POST")
+	r.HandleFunc("/account/links/{id}", api.handleAccountLink).Methods("POST", "DELETE")
 	r.HandleFunc("/my-skills", api.handleMySkills).Methods("GET")
 	r.HandleFunc("/my-skills/{slug}", api.handleMySkillGet).Methods("GET")
 	r.HandleFunc("/my-skills/{slug}", api.handleMySkillSave).Methods("PUT")
@@ -69,6 +72,13 @@ func (api *StreamingAPI) handleVaultMeTools(w http.ResponseWriter, r *http.Reque
 			out[i].Own = own[out[i].ID]
 		}
 	}
+	for _, apps := range linkedApps(r.Context(), person) {
+		for _, app := range apps {
+			if !slices.ContainsFunc(out, func(row vaultRuntimeServer) bool { return row.ID == app.ID }) {
+				out = append(out, app)
+			}
+		}
+	}
 	logOnChange("vault_me_list|"+person, "[VAULT_ME] user=%s list result=ok apps=%d", person, len(out))
 	writeUsersJSON(w, http.StatusOK, map[string]any{"servers": out})
 }
@@ -96,20 +106,20 @@ func (api *StreamingAPI) handleVaultMeMCP(w http.ResponseWriter, r *http.Request
 		writeUsersError(w, http.StatusServiceUnavailable, "Your Vault on this server can't be read right now; try again.")
 		return
 	}
-	found := false
-	for _, row := range rows {
-		if row.ID == conn {
-			found = true
-			break
-		}
+	// An app of the person's linked account is used as that account.
+	actor := ""
+	if slices.ContainsFunc(rows, func(row vaultRuntimeServer) bool { return row.ID == conn }) {
+		actor = person
+	} else {
+		actor = linkedAppHolder(r.Context(), person, conn)
 	}
-	if !found {
+	if actor == "" {
 		log.Printf("[VAULT_ME] user=%s conn=%s result=refused reason=not_in_vault", person, conn)
 		writeUsersError(w, http.StatusForbidden, "This app isn't in your Vault on this server, or you can't use it.")
 		return
 	}
-	log.Printf("[VAULT_ME] user=%s conn=%s method=%s result=forwarded", person, conn, r.Method)
-	vaultGatewayMCPProxy(target, secret, "/api/admin/runtime/mcp", vaultDelegation{Person: person, Connector: conn}).ServeHTTP(w, r)
+	log.Printf("[VAULT_ME] user=%s conn=%s method=%s as=%s result=forwarded", person, conn, r.Method, actor)
+	vaultGatewayMCPProxy(target, secret, "/api/admin/runtime/mcp", vaultDelegation{Person: actor, Connector: conn}).ServeHTTP(w, r)
 }
 
 // handleVaultMeSecret answers one secret value the person may use on this server (the Vault grants a turn here uses).
@@ -179,6 +189,9 @@ func (api *StreamingAPI) handleVaultMeSecret(w http.ResponseWriter, r *http.Requ
 		if len(found) == 1 {
 			match = found[0]
 		}
+	}
+	if match == nil {
+		match = linkedSecret(r.Context(), person, short)
 	}
 	if match == nil || match.Value == "" {
 		log.Printf("[VAULT_ME] user=%s secret=%s result=not_found", person, name)
