@@ -17,7 +17,12 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/filesnapshots"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
+	"golang.org/x/sync/singleflight"
 )
+
+// replyCardFlight deduplicates concurrent in-flight cold reply_card builds
+// (pure deduplication, zero result caching) (#7056).
+var replyCardFlight singleflight.Group
 
 type chatStartMessage = apicontract.ChatStartMessage
 type chatSnapshotReference = apicontract.ChatSnapshotReference
@@ -498,35 +503,50 @@ func (api *StreamingAPI) serveChatFileReview(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if op == "reply_card" {
-		groupsStart := time.Now()
-		var fallbackGroups []filesnapshots.Group
-		if id != "" {
-			fallbackGroups, _ = history.summaryGroups(id)
-		}
-		groups := replyFileGroupsWithPRBudgetAndFallback(ctx, roots, prefix, comparison, allow, lookUpPullRequests, nil, replyPRColdWaitBudget, fallbackGroups)
-		groupsMS := time.Since(groupsStart).Milliseconds()
-		cardStart := time.Now()
-		card := api.replyCard(r, root, groups)
-		cardMS := time.Since(cardStart).Milliseconds()
-		if totalMS := compareMS + groupsMS + cardMS; totalMS >= 300 {
-			log.Printf("[REPLY_CARD_SLOW] session=%s snapshot=%s pr=%t total_ms=%d compare_ms=%d groups_ms=%d card_ms=%d changes=%d groups=%d",
-				sessionID, id, lookUpPullRequests, totalMS, compareMS, groupsMS, cardMS, len(comparison.Changes), len(groups))
-		}
-		card["note"] = comparison.Note
-		// The card's counts as decided now: a card saved while another chat's
-		// turn was still running is settled once that turn has finished.
-		if a, ok := decisions[id]; ok && a.Rule == replyAttributionRule {
-			totals := reviewSummary(comparison)
-			others := []string{}
-			for _, p := range a.Others {
-				if baseAllow(p) {
-					others = append(others, prefix+p)
-				}
+		person := GetUserIDFromContext(r.Context())
+		throughID := r.URL.Query().Get("through_snapshot_id")
+		sfKey := strings.Join([]string{person, root, sessionID, id, throughID, strconv.FormatBool(lookUpPullRequests)}, "\x00")
+		rawVal, err, shared := replyCardFlight.Do(sfKey, func() (any, error) {
+			groupsStart := time.Now()
+			var fallbackGroups []filesnapshots.Group
+			if id != "" {
+				fallbackGroups, _ = history.summaryGroups(id)
 			}
-			card["summary"] = totals
-			card["attribution"] = apicontract.ChatReviewAttribution{Others: others, OthersCount: a.OthersCount, Pending: a.Pending}
+			groups := replyFileGroupsWithPRBudgetAndFallback(context.WithoutCancel(ctx), roots, prefix, comparison, allow, lookUpPullRequests, nil, replyPRColdWaitBudget, fallbackGroups)
+			groupsMS := time.Since(groupsStart).Milliseconds()
+			cardStart := time.Now()
+			card := api.replyCard(r, root, groups)
+			cardMS := time.Since(cardStart).Milliseconds()
+			if totalMS := compareMS + groupsMS + cardMS; totalMS >= 300 {
+				log.Printf("[REPLY_CARD_SLOW] session=%s snapshot=%s pr=%t total_ms=%d compare_ms=%d groups_ms=%d card_ms=%d changes=%d groups=%d",
+					sessionID, id, lookUpPullRequests, totalMS, compareMS, groupsMS, cardMS, len(comparison.Changes), len(groups))
+			}
+			card["note"] = comparison.Note
+			// The card's counts as decided now: a card saved while another chat's
+			// turn was still running is settled once that turn has finished.
+			if a, ok := decisions[id]; ok && a.Rule == replyAttributionRule {
+				totals := reviewSummary(comparison)
+				others := []string{}
+				for _, p := range a.Others {
+					if baseAllow(p) {
+						others = append(others, prefix+p)
+					}
+				}
+				card["summary"] = totals
+				card["attribution"] = apicontract.ChatReviewAttribution{Others: others, OthersCount: a.OthersCount, Pending: a.Pending}
+			}
+			return json.Marshal(card)
+		})
+		if err != nil {
+			externalError(w, 500, "reply_card_failed", "Could not build reply card.")
+			return
 		}
-		externalJSON(w, card)
+		if shared {
+			log.Printf("[FILE_REVIEW] event=reply_card_deduped session=%s snapshot=%s shared=true", sessionID, id)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(rawVal.([]byte))
 		return
 	}
 	summary := reviewSummary(comparison)

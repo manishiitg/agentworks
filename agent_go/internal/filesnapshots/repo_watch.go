@@ -36,6 +36,27 @@ type LooseWatch interface {
 	LooseToken() (token uint64, ok bool)
 }
 
+// RepoTouchWatch is an optional RepoWatch extension reporting whether a real
+// filesystem event (not a workspace-wide overflow) has ever landed inside dir.
+// Deep nested checkouts (e.g. code/reference/*) with Touched(dir) == false are
+// skipped during capture until someone actually edits them (#7056).
+type RepoTouchWatch interface {
+	Touched(dir string) bool
+}
+
+// isNestedSubRepo reports whether rel is a checkout nested at depth >= 2
+// outside standard agent worktree folders (.worktrees/, .claude/worktrees/).
+func isNestedSubRepo(rel string) bool {
+	if rel == "" || !strings.Contains(rel, "/") {
+		return false
+	}
+	wrapped := "/" + rel + "/"
+	if strings.Contains(wrapped, "/.worktrees/") || strings.Contains(wrapped, "/.claude/worktrees/") {
+		return false
+	}
+	return true
+}
+
 type looseWalkCache struct {
 	mu        sync.Mutex
 	token     uint64
@@ -134,14 +155,15 @@ func commonGitDir(gitDir string) string {
 // repoPlan is what one capture does with each checkout: reuse its last read,
 // or read it and say why.
 type repoPlan struct {
-	token   uint64
-	watched bool
-	reuse   bool
-	reason  string // new, changed, expired or unwatched
+	token         uint64
+	watched       bool
+	reuse         bool
+	skipUntouched bool
+	reason        string // new, changed, expired, untouched_nested or unwatched
 }
 
 // planRepos decides which checkouts this capture reads (repo_watch.go).
-func (s Store) planRepos(dirs []string, settled bool, stats *CaptureStats) ([]repoPlan, []gitTurnRepo) {
+func (s Store) planRepos(dirs, roots []string, settled bool, stats *CaptureStats) ([]repoPlan, []gitTurnRepo) {
 	plans, reused := make([]repoPlan, len(dirs)), make([]gitTurnRepo, len(dirs))
 	if s.Watch == nil {
 		for i := range plans {
@@ -152,6 +174,7 @@ func (s Store) planRepos(dirs []string, settled bool, stats *CaptureStats) ([]re
 	if !settled {
 		s.settleWatch(stats)
 	}
+	touchWatch, hasTouch := s.Watch.(RepoTouchWatch)
 	type aged struct {
 		i  int
 		at time.Time
@@ -164,6 +187,11 @@ func (s Store) planRepos(dirs []string, settled bool, stats *CaptureStats) ([]re
 			continue
 		}
 		plans[i].token, plans[i].watched = token, true
+		if hasTouch && i < len(roots) && isNestedSubRepo(roots[i]) && !touchWatch.Touched(dir) {
+			plans[i].skipUntouched = true
+			plans[i].reason = "untouched_nested"
+			continue
+		}
 		repo, at, hit := s.reusedRepo(dir, token)
 		switch {
 		case hit:

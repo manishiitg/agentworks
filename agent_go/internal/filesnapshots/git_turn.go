@@ -420,10 +420,11 @@ func (s Store) turnCandidatePaths(ctx context.Context, dir, head string) ([]stri
 // (a broken .git folder, an index the server account cannot open) is skipped
 // and named in the log, so one bad checkout never fails the whole reply.
 func (s Store) turnRepos(ctx context.Context, dirs []string, stats *CaptureStats) (map[string]gitTurnRepo, map[string]bool, error) {
-	return s.turnReposWithSettled(ctx, dirs, stats, false)
+	out, skipped, _, err := s.turnReposWithSettled(ctx, dirs, stats, false)
+	return out, skipped, err
 }
 
-func (s Store) turnReposWithSettled(ctx context.Context, dirs []string, stats *CaptureStats, settled bool) (map[string]gitTurnRepo, map[string]bool, error) {
+func (s Store) turnReposWithSettled(ctx context.Context, dirs []string, stats *CaptureStats, settled bool) (map[string]gitTurnRepo, map[string]bool, map[string]bool, error) {
 	// Leave the other half of the boundary for importing and publishing healthy
 	// files. One slow checkout must not consume the entire capture deadline.
 	budget := 30 * time.Second
@@ -433,26 +434,36 @@ func (s Store) turnReposWithSettled(ctx context.Context, dirs []string, stats *C
 	discovery, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	type result struct {
-		root string
-		repo gitTurnRepo
-		err  error
+		root      string
+		repo      gitTurnRepo
+		untouched bool
+		err       error
 	}
 	results := make([]result, len(dirs))
+	roots := make([]string, len(dirs))
 	for i, dir := range dirs {
 		rel, err := filepath.Rel(s.Root, dir)
 		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return nil, nil, errors.New("checkout outside workspace")
+			return nil, nil, nil, errors.New("checkout outside workspace")
 		}
 		if rel == "." {
 			rel = ""
 		}
-		results[i].root = filepath.ToSlash(rel)
+		root := filepath.ToSlash(rel)
+		results[i].root = root
+		roots[i] = root
 	}
-	plans, reusedRepos := s.planRepos(dirs, settled, stats)
+	plans, reusedRepos := s.planRepos(dirs, roots, settled, stats)
 	var reused atomic.Int64
+	var untouchedCount atomic.Int64
 	_ = parallel(len(dirs), func(i int) error {
 		started := time.Now()
 		token, watched := plans[i].token, plans[i].watched
+		if plans[i].skipUntouched {
+			results[i].untouched = true
+			untouchedCount.Add(1)
+			return nil
+		}
 		if plans[i].reuse {
 			results[i].repo = reusedRepos[i]
 			reused.Add(1)
@@ -477,9 +488,14 @@ func (s Store) turnReposWithSettled(ctx context.Context, dirs []string, stats *C
 		return nil
 	})
 	stats.ReposReused = int(reused.Load())
-	out, skipped := map[string]gitTurnRepo{}, map[string]bool{}
+	stats.ReposUntouchedSkipped = int(untouchedCount.Load())
+	out, skipped, untouched := map[string]gitTurnRepo{}, map[string]bool{}, map[string]bool{}
 	count := 0
 	for _, r := range results {
+		if r.untouched {
+			untouched[r.root] = true
+			continue
+		}
 		if count+len(r.repo.Dirty) > maxTurnPaths {
 			r.err = errTurnPathLimit
 		}
@@ -494,7 +510,7 @@ func (s Store) turnReposWithSettled(ctx context.Context, dirs []string, stats *C
 			count += len(r.repo.Dirty)
 		}
 	}
-	return out, skipped, ctx.Err()
+	return out, skipped, untouched, ctx.Err()
 }
 
 func (s Store) turnRepo(ctx context.Context, dir, root string) (gitTurnRepo, error) {
@@ -610,7 +626,9 @@ func (s Store) BeginGitTurn(ctx context.Context, execution string) (Record, erro
 	if err != nil {
 		return r, err
 	}
-	r.GitTurn, _, err = s.turnReposWithSettled(ctx, dirs, &r.BeforeCapture, settled)
+	var untouchedBefore map[string]bool
+	r.GitTurn, _, untouchedBefore, err = s.turnReposWithSettled(ctx, dirs, &r.BeforeCapture, settled)
+	r.UntouchedRepos = turnKeys(untouchedBefore)
 	r.BeforeCapture.DiscoveryMS = time.Since(discoveryStarted).Milliseconds()
 	if err != nil {
 		return r, err
@@ -670,7 +688,7 @@ func (s Store) FinishGitTurn(ctx context.Context, execution string) (Record, err
 	if err != nil {
 		return Record{}, err
 	}
-	repos, unreadable, err := s.turnReposWithSettled(ctx, dirs, &stats, settled)
+	repos, unreadable, _, err := s.turnReposWithSettled(ctx, dirs, &stats, settled)
 	stats.DiscoveryMS = time.Since(discoveryStarted).Milliseconds()
 	gateStarted := time.Now()
 	unlock, lockErr := s.lock(ctx)
@@ -702,6 +720,10 @@ func (s Store) FinishGitTurn(ctx context.Context, execution string) (Record, err
 	for _, root := range r.BeforeRepos {
 		presentBefore[root] = true
 	}
+	untouchedBefore := map[string]bool{}
+	for _, root := range r.UntouchedRepos {
+		untouchedBefore[root] = true
+	}
 	previous, err := s.turnTree(ctx, r.Before)
 	if err != nil {
 		return r, err
@@ -719,7 +741,7 @@ func (s Store) FinishGitTurn(ctx context.Context, execution string) (Record, err
 		if !existed && !presentBefore[root] && r.BeforeCapture.Deferred != "loose_file_limit" {
 			r.MadeRepos = append(r.MadeRepos, s.madeCheckout(ctx, end))
 		}
-		if !existed && (presentBefore[root] || r.BeforeCapture.Deferred == "loose_file_limit") {
+		if !existed && ((presentBefore[root] && !untouchedBefore[root]) || r.BeforeCapture.Deferred == "loose_file_limit") {
 			// No trustworthy before-image, including roots hidden by a capped
 			// ordinary walk. Never call pre-existing dirty files new reply edits.
 			r.Review.IncompleteRoots = append(r.Review.IncompleteRoots, root)
