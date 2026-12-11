@@ -339,10 +339,12 @@ type museTranscriptReaderState struct {
 }
 
 const (
-	museTranscriptCacheMaxEntries = 16
-	museTranscriptCacheIdleTTL    = 10 * time.Minute
-	museTranscriptTailSigBytes    = 64
-	museTranscriptIncLogInterval  = 60 * time.Second
+	museTranscriptCacheMaxEntries   = 16
+	museTranscriptCacheIdleTTL      = 10 * time.Minute
+	museTranscriptTailSigBytes      = 64
+	museTranscriptIncLogInterval    = 60 * time.Second
+	museTranscriptSlowFullRead      = 100 * time.Millisecond
+	museTranscriptCursorLogInterval = 5 * time.Minute
 )
 
 var (
@@ -350,6 +352,7 @@ var (
 	museTranscriptCache             = map[museTranscriptCacheKey]*museTranscriptReaderState{}
 	museTranscriptLastLoggedEntries = -1
 	museTranscriptLastLoggedBucket  = -1
+	museTranscriptLastCursorLog     time.Time
 
 	museMarkerCommandIntake = []byte(`"runtime.command_intake.received"`)
 	museMarkerUserIntent    = []byte(`"runtime.user_intent.accepted"`)
@@ -379,18 +382,37 @@ func museApproxMessageBytes(msgs []llmtypes.MessageContent) int {
 	return total
 }
 
-func museLogCursorStateLocked() {
+// museShouldLogRead logs a full read only when slow (>= museTranscriptSlowFullRead)
+// or not a first read (fallback reasons: rotated/truncated/rewritten), while keeping
+// incremental reads rate-limited (#7048).
+func museShouldLogRead(mode, reason string, elapsed time.Duration, bytesRead int64, linesParsed int, prevLogged bool, sinceLastIncLog time.Duration) bool {
+	switch mode {
+	case "full":
+		return reason != "cold" || elapsed >= museTranscriptSlowFullRead
+	case "incremental":
+		return bytesRead > 0 && (linesParsed > 0 || !prevLogged || sinceLastIncLog >= museTranscriptIncLogInterval)
+	default:
+		return false
+	}
+}
+
+func museLogCursorStateLocked(now time.Time) {
 	entries := len(museTranscriptCache)
 	approxBytes := 0
 	for k, st := range museTranscriptCache {
 		approxBytes += len(k.logPath) + len(st.tailSig) + museApproxMessageBytes(st.messages) + (len(st.seen)+len(st.ended)+len(st.starts))*64
 	}
 	bucket := approxBytes / (64 * 1024)
-	if entries != museTranscriptLastLoggedEntries || bucket != museTranscriptLastLoggedBucket {
-		museTranscriptLastLoggedEntries = entries
-		museTranscriptLastLoggedBucket = bucket
-		log.Printf("[MUSE_TRANSCRIPT] event=cursor_state entries=%d approx_bytes=%d", entries, approxBytes)
+	if entries == museTranscriptLastLoggedEntries && bucket == museTranscriptLastLoggedBucket {
+		return
 	}
+	if !museTranscriptLastCursorLog.IsZero() && now.Sub(museTranscriptLastCursorLog) < museTranscriptCursorLogInterval {
+		return
+	}
+	museTranscriptLastLoggedEntries = entries
+	museTranscriptLastLoggedBucket = bucket
+	museTranscriptLastCursorLog = now
+	log.Printf("[MUSE_TRANSCRIPT] event=cursor_state entries=%d approx_bytes=%d", entries, approxBytes)
 }
 
 func museSweepIdleTranscriptStatesLocked(now time.Time) {
@@ -402,7 +424,7 @@ func museSweepIdleTranscriptStatesLocked(now time.Time) {
 		}
 	}
 	if evicted {
-		museLogCursorStateLocked()
+		museLogCursorStateLocked(now)
 	}
 }
 
@@ -423,7 +445,7 @@ func ReleaseNativeTranscriptCursor(logPath string) {
 		}
 	}
 	if removed {
-		museLogCursorStateLocked()
+		museLogCursorStateLocked(time.Now())
 	}
 }
 
@@ -736,12 +758,12 @@ func readMuseTranscriptMessagesWithStats(logPath, runID string, withTools bool) 
 	}
 
 	now := time.Now()
-	shouldLog := mode == "full" ||
-		(mode == "incremental" && bytesRead > 0 && (linesParsed > 0 || !prevLogged || now.Sub(prevIncLog) >= museTranscriptIncLogInterval))
+	elapsed := now.Sub(started)
+	shouldLog := museShouldLogRead(mode, reason, elapsed, bytesRead, linesParsed, prevLogged, now.Sub(prevIncLog))
 	if shouldLog {
 		log.Printf(
 			"[MUSE_TRANSCRIPT] event=read mode=%s reason=%s file_bytes=%d bytes_read=%d bytes_skipped=%d lines_total=%d lines_parsed=%d messages=%d ms=%d",
-			stats.mode, stats.reason, stats.fileBytes, stats.bytesRead, stats.bytesSkipped, stats.linesTotal, stats.linesParsed, stats.messages, now.Sub(started).Milliseconds(),
+			stats.mode, stats.reason, stats.fileBytes, stats.bytesRead, stats.bytesSkipped, stats.linesTotal, stats.linesParsed, stats.messages, elapsed.Milliseconds(),
 		)
 	}
 
@@ -771,7 +793,7 @@ func readMuseTranscriptMessagesWithStats(logPath, runID string, withTools bool) 
 		lastIncLog:     nextIncLog,
 		loggedIncFirst: nextLogged,
 	}
-	museLogCursorStateLocked()
+	museLogCursorStateLocked(now)
 	museTranscriptCacheMu.Unlock()
 
 	return out, true, stats

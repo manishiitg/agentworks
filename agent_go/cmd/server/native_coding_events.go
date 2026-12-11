@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	storeevents "github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
@@ -96,10 +98,22 @@ func (api *StreamingAPI) restoreNativeCodingObservers() {
 	}
 	files, _ := filepath.Glob(filepath.Join(root, "native-records", "*.json"))
 	restored := map[string]int{}
-	// One summary line per provider per startup instead of one line per chat (13.5% of all log lines, PLAT-746-2041).
+	started := time.Now()
+	var primeWG sync.WaitGroup
+	var primeSessions, primeFiles, primeBytes, primeSkipped atomic.Int64
+	// One summary line per provider per startup instead of one line per chat (13.5% of all log lines, PLAT-746-2041),
+	// plus one summary line once the startup prime batch finishes (#7048).
 	defer func() {
 		for _, line := range nativeRestoreSummaryLines(restored) {
 			log.Print(line)
+		}
+		if total := primeSessions.Load(); total > 0 {
+			go func() {
+				primeWG.Wait()
+				if line := nativeStartupPrimeSummaryLine(total, primeFiles.Load(), primeBytes.Load(), primeSkipped.Load(), time.Since(started)); line != "" {
+					log.Print(line)
+				}
+			}()
 		}
 	}()
 	for _, file := range files {
@@ -124,7 +138,7 @@ func (api *StreamingAPI) restoreNativeCodingObservers() {
 		api.sessionWorkspaceFolders[saved.SessionID] = saved.Workspace
 		api.sessionWorkspaceMu.Unlock()
 		saved.filename = file
-		o := &nativeTerminalObserver{api: api, snapshot: terminals.Snapshot{SessionID: saved.SessionID, TmuxSession: saved.TmuxSession, ExecutionKind: "main_agent", CreatedAt: saved.BaselineAt}, provider: saved.Provider, nativeID: saved.NativeID, workingDir: saved.WorkingDir, runtimeDir: saved.RuntimeDir, nativeRecords: &saved, ready: make(chan struct{}), done: make(chan struct{}), nativeCounts: map[string]int{}, coveredCounts: map[string]int{}, eventCounts: map[string]int{}}
+		o := &nativeTerminalObserver{api: api, snapshot: terminals.Snapshot{SessionID: saved.SessionID, TmuxSession: saved.TmuxSession, ExecutionKind: "main_agent", CreatedAt: saved.BaselineAt}, skipPrimeRead: true, provider: saved.Provider, nativeID: saved.NativeID, workingDir: saved.WorkingDir, runtimeDir: saved.RuntimeDir, nativeRecords: &saved, ready: make(chan struct{}), done: make(chan struct{}), nativeCounts: map[string]int{}, coveredCounts: map[string]int{}, eventCounts: map[string]int{}}
 		api.nativeObserversMu.Lock()
 		if api.nativeObservers == nil {
 			api.nativeObservers = map[string]*nativeTerminalObserver{}
@@ -141,7 +155,21 @@ func (api *StreamingAPI) restoreNativeCodingObservers() {
 		// that moved to another app keeps its earlier app's open question cards,
 		// and they must stay answerable (or close) after a restart.
 		api.restoreQuestionsOnce(saved.SessionID)
-		go func() { o.poll(true); close(o.ready); go o.run() }()
+		primeSessions.Add(1)
+		primeWG.Add(1)
+		go func(obs *nativeTerminalObserver) {
+			st := obs.pollWithStats(true)
+			if st.filesRead > 0 {
+				primeFiles.Add(int64(st.filesRead))
+				primeBytes.Add(st.bytesRead)
+			}
+			if st.skipped {
+				primeSkipped.Add(1)
+			}
+			close(obs.ready)
+			primeWG.Done()
+			go obs.run()
+		}(o)
 		restored[saved.Provider]++
 	}
 }
@@ -159,6 +187,15 @@ func nativeRestoreSummaryLines(restored map[string]int) []string {
 		lines = append(lines, fmt.Sprintf("[NATIVE_RECORD] event=restored provider=%s sessions=%d", provider, restored[provider]))
 	}
 	return lines
+}
+
+// nativeStartupPrimeSummaryLine gives one "[NATIVE_TERMINAL] event=startup_prime"
+// summary line per server startup (#7048).
+func nativeStartupPrimeSummaryLine(sessions, files, bytes, skipped int64, elapsed time.Duration) string {
+	if sessions <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("[NATIVE_TERMINAL] event=startup_prime sessions=%d files=%d bytes=%d skipped=%d reason=no_terminal_input ms=%d", sessions, files, bytes, skipped, elapsed.Milliseconds())
 }
 
 func (api *StreamingAPI) stopNativeCodingObservers() {

@@ -1,6 +1,8 @@
 package musecli
 
 import (
+	"bytes"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -236,6 +238,7 @@ func TestMuseTranscriptCursorReleaseIdleSweepAndCap(t *testing.T) {
 	museTranscriptCache = map[museTranscriptCacheKey]*museTranscriptReaderState{}
 	museTranscriptLastLoggedEntries = -1
 	museTranscriptLastLoggedBucket = -1
+	museTranscriptLastCursorLog = time.Time{}
 	museTranscriptCacheMu.Unlock()
 
 	dir := t.TempDir()
@@ -280,5 +283,54 @@ func TestMuseTranscriptCursorReleaseIdleSweepAndCap(t *testing.T) {
 	museTranscriptCacheMu.Unlock()
 	if idleStillPresent {
 		t.Fatalf("expected idle entry %s to be swept", idlePath)
+	}
+}
+
+// #7048: fast cold first reads stay quiet; slow cold reads and non-first
+// fallback full reads (rotated/truncated/rewritten) are logged.
+func TestMuseTranscriptReadLoggingPolicy(t *testing.T) {
+	if museShouldLogRead("full", "cold", 15*time.Millisecond, 1024, 2, false, 0) {
+		t.Fatal("fast cold full read should not log")
+	}
+	if !museShouldLogRead("full", "cold", museTranscriptSlowFullRead, 9<<20, 100, false, 0) {
+		t.Fatal("slow cold full read should log")
+	}
+	for _, reason := range []string{"rotated", "truncated", "rewritten"} {
+		if !museShouldLogRead("full", reason, 5*time.Millisecond, 1024, 1, false, 0) {
+			t.Fatalf("non-first full read reason=%s should log", reason)
+		}
+	}
+	if museShouldLogRead("unchanged", "unchanged", time.Millisecond, 0, 0, true, 0) {
+		t.Fatal("unchanged read should not log")
+	}
+}
+
+// #7048: rapid cursor cache churn emits at most one cursor_state line per interval.
+func TestMuseTranscriptCursorStateRateLimited(t *testing.T) {
+	museTranscriptCacheMu.Lock()
+	museTranscriptCache = map[museTranscriptCacheKey]*museTranscriptReaderState{}
+	museTranscriptLastLoggedEntries = -1
+	museTranscriptLastLoggedBucket = -1
+	museTranscriptLastCursorLog = time.Time{}
+	museTranscriptCacheMu.Unlock()
+
+	var buf bytes.Buffer
+	prevOut := log.Writer()
+	log.SetOutput(&buf)
+	defer log.SetOutput(prevOut)
+
+	now := time.Now()
+	museTranscriptCacheMu.Lock()
+	for i := 0; i < 10; i++ {
+		museTranscriptCache[museTranscriptCacheKey{logPath: string(rune('a' + i))}] = &museTranscriptReaderState{lastUsed: now}
+		museLogCursorStateLocked(now.Add(time.Duration(i) * time.Second))
+	}
+	// After the interval elapses, another state change logs once more.
+	museTranscriptCache[museTranscriptCacheKey{logPath: "after-interval"}] = &museTranscriptReaderState{lastUsed: now}
+	museLogCursorStateLocked(now.Add(museTranscriptCursorLogInterval + time.Second))
+	museTranscriptCacheMu.Unlock()
+
+	if got := strings.Count(buf.String(), "[MUSE_TRANSCRIPT] event=cursor_state"); got != 2 {
+		t.Fatalf("cursor_state lines = %d, want 2:\n%s", got, buf.String())
 	}
 }
