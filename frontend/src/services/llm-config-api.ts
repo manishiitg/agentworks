@@ -302,7 +302,7 @@ export const llmConfigService = {
   // often take over 30 s, which the shared 30 s limit reported as a failed check (PLAT-720).
   byokTestKey: async (request: ByokRequest): Promise<ByokCheck> => (await llmConfigApi.post('/api/byok/test-key', request, { timeout: 60000 })).data,
   byokModels: async (request: ByokRequest, connection?: string): Promise<ByokModelsResponse> => (await llmConfigApi.post('/api/byok/models', request, connection ? { baseURL: connectionApiBase(connection) } : undefined)).data,
-  byokTryModel: async (request: ByokRequest & { model: string }): Promise<ByokCheck> => (await llmConfigApi.post('/api/byok/try-model', request, { timeout: 60000 })).data,
+  byokTryModel: async (request: ByokRequest & { model: string }, connection?: string): Promise<ByokCheck> => (await llmConfigApi.post('/api/byok/try-model', request, { timeout: 60000, ...(connection ? { baseURL: connectionApiBase(connection) } : {}) })).data,
 
   getProviderAccountStatus: async (connectionId: string, verify = false, workspacePath?: string | null): Promise<ProviderAccountStatus> => {
     const query = new URLSearchParams()

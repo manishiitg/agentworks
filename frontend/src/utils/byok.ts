@@ -58,12 +58,13 @@ export function freeModelErrorHint(error?: string | null): string | null {
 }
 
 /**
- * Initial starred picks when setting up a model key. On OpenRouter, pre-star up
- * to 4 live free tool-capable models (including the openrouter/free router when
- * available) so the chat composer has immediate fallbacks if one hits a 429.
+ * Initial starred picks when setting up a model key. On free-tier catalogs
+ * (OpenRouter and NVIDIA NIM), pre-star up to 4 live free recommended models
+ * (including the openrouter/free router when available) so the chat composer
+ * has immediate choices and fallbacks instead of locking the key to one model.
  */
 export function initialByokPicks(serviceId: string, models: ByokModel[], defaultModel?: string): string[] {
-  if (serviceId !== 'openrouter') return defaultModel ? [defaultModel] : []
+  if (serviceId !== 'openrouter' && serviceId !== 'nvidia') return defaultModel ? [defaultModel] : []
   const maxPicks = 4
   const picks: string[] = []
   const add = (id?: string) => {
@@ -71,7 +72,7 @@ export function initialByokPicks(serviceId: string, models: ByokModel[], default
   }
   add(defaultModel)
   const freeAgents = models.filter(model => model.is_free && model.recommended)
-  const router = freeAgents.find(model => model.model_id === 'openrouter/openrouter/free')
+  const router = serviceId === 'openrouter' ? freeAgents.find(model => model.model_id === 'openrouter/openrouter/free') : undefined
   for (const model of freeAgents) {
     if (router && picks.length === maxPicks - 1 && !picks.includes(router.model_id)) {
       add(router.model_id)

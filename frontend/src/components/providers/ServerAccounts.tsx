@@ -1,7 +1,7 @@
 // Add your own AI account to a connected server from the Mac app, and see the ones you have there (#3807).
 // Everything goes to the server's own routes through the Mac's connection (serverAccounts.ts): the server checks the
 // key, who you are there, whether it allows your own accounts and who you may share with. This page only shows it.
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { Loader2, UserRound, X } from 'lucide-react'
 import GuidedProviderTerminal from './GuidedProviderTerminal'
 import { Segmented } from './ChoiceChips'
@@ -9,7 +9,11 @@ import { SharingFields, sharingSummary } from './SharingEditor'
 import { providerApiErrorText, type ProviderAccountSharing, type ProviderConnection, type ProviderSetupSession, type ProviderShareTargets } from '../../services/llm-config-api'
 import { serverAccounts } from '../../services/serverAccounts'
 import type { DesktopConnection } from '../../services/desktopConnections'
+import { allowedModelsSummary, allowedModelsText } from '../../utils/allowedModels'
+import { byokServiceOf } from '../../utils/byok'
 import { desktopLabels } from '../../utils/desktopPlatform'
+
+const ByokModelBrowser = lazy(() => import('./ByokModelBrowser'))
 
 const BROWSER_SIGN_IN = new Set(['claude-code', 'codex-cli', 'cursor-cli', 'muse-cli', 'agy-cli'])
 // What to paste for each program, and where to get it.
@@ -179,6 +183,7 @@ export function YourAccountsOnServer({ server, provider, version, onChanged }: {
   const [error, setError] = useState<string | null>(null)
   const [signIn, setSignIn] = useState<{ id: string; session: ProviderSetupSession } | null>(null)
   const [sharingFor, setSharingFor] = useState<{ id: string; draft: ProviderAccountSharing } | null>(null)
+  const [modelsFor, setModelsFor] = useState<{ id: string; picks: string[] } | null>(null)
   if (program === 'loading' || program === 'unavailable' || program.accounts.length === 0) return null
   const run = async (action: () => Promise<void>, fallback: string) => {
     setBusy(true); setError(null)
@@ -188,17 +193,37 @@ export function YourAccountsOnServer({ server, provider, version, onChanged }: {
   return <div className="mt-5">
     <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Your accounts on {server.name}</div>
     <ul className="divide-y divide-border">
-      {program.accounts.map(record => <li key={record.id} className="flex flex-wrap items-start gap-3 py-3 first:pt-0 last:pb-0">
+      {program.accounts.map(record => {
+        const keyService = byokServiceOf(record)
+        return <li key={record.id} className="flex flex-wrap items-start gap-3 py-3 first:pt-0 last:pb-0">
         <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground"><UserRound className="h-4 w-4" /></div>
         <div className="min-w-0 flex-1">
           <p className="text-sm font-medium text-foreground">{record.display_name}</p>
           <p className="mt-0.5 text-xs text-muted-foreground">{record.configured === false ? 'Not signed in yet' : record.auth_method === 'cli_login' ? 'Your own login' : 'Your key'} · Who can use it: {record.sharing?.mode === 'shared' ? sharingSummary(record.sharing) : 'Only me'}</p>
+          {keyService && <p className="mt-0.5 text-xs text-muted-foreground">Models: {record.allowed_models?.length ? allowedModelsText(record.allowed_models.map(id => id.slice(id.indexOf('/') + 1))) : allowedModelsSummary(record.allowed_models)}</p>}
           <p className="mt-0.5 text-xs text-muted-foreground">Kept on {server.name}. Your runs there use it when you pick it in a project's Models.</p>
           <div className="mt-1 flex flex-wrap gap-3 text-xs">
             {record.auth_method === 'cli_login' && <button type="button" disabled={busy} className={linkClass} onClick={() => void run(async () => setSignIn({ id: record.id, session: await startSignIn(server, provider, record.id) }), 'Could not start the sign-in.')}>{record.configured === false ? 'Sign in' : 'Sign in again'}</button>}
+            {keyService && <button type="button" disabled={busy} className={linkClass} onClick={() => setModelsFor(current => current?.id === record.id ? null : { id: record.id, picks: record.allowed_models ?? [] })}>Models</button>}
             <button type="button" disabled={busy} className={linkClass} onClick={() => setSharingFor({ id: record.id, draft: record.sharing ?? { mode: 'private' } })}>Who can use it</button>
             <button type="button" disabled={busy} className="font-medium text-destructive hover:underline disabled:opacity-50" onClick={() => { if (window.confirm(`Remove ${record.display_name} from ${server.name}? Projects there that use it stop until they pick another account.`)) void run(async () => { await api.remove(record.id); onChanged() }, 'Could not remove the account.') }}>Remove</button>
           </div>
+          {modelsFor?.id === record.id && keyService && <div className="mt-3 space-y-2 rounded-lg border border-border p-3">
+            <Suspense fallback={<p className="text-xs text-muted-foreground">Loading model catalog…</p>}>
+              <ByokModelBrowser
+                request={{ connection_id: record.id }}
+                service={record.underlying_provider}
+                connection={server.id}
+                value={modelsFor.picks}
+                onChange={picks => setModelsFor({ id: record.id, picks })}
+                manualIds={record.underlying_provider === 'openai-compatible'}
+              />
+            </Suspense>
+            <div className="flex gap-2">
+              <button type="button" disabled={busy || modelsFor.picks.length === 0} className="rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50" onClick={() => void run(async () => { await api.updateAccount(record.id, { allowed_models: modelsFor.picks }); setModelsFor(null); onChanged() }, 'Could not save allowed models.')}>Save models</button>
+              <button type="button" disabled={busy} className="rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-50" onClick={() => setModelsFor(null)}>Cancel</button>
+            </div>
+          </div>}
           {sharingFor?.id === record.id && <form className="mt-3 space-y-3 rounded-lg border border-border p-3" onSubmit={event => { event.preventDefault(); void run(async () => { await api.setSharing(record.id, sharingFor.draft); setSharingFor(null); onChanged() }, 'Could not save who can use it.') }}>
             <div className="flex justify-end"><button type="button" aria-label="Close" className="text-muted-foreground" onClick={() => setSharingFor(null)}><X className="h-4 w-4" /></button></div>
             <SharingFields value={sharingFor.draft} onChange={draft => setSharingFor({ id: record.id, draft })} disabled={busy} peopleOnly={!program.admin} loadTargets={targetsFor(server.id)} place={server.name} />
@@ -206,7 +231,7 @@ export function YourAccountsOnServer({ server, provider, version, onChanged }: {
           </form>}
           {signIn?.id === record.id && <SignInWindow server={server} session={signIn.session} onDone={() => { setSignIn(null); onChanged() }} />}
         </div>
-      </li>)}
+      </li>})}
     </ul>
     {error && <p role="alert" className="mt-2 rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive">{error}</p>}
   </div>
