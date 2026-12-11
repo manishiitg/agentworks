@@ -341,6 +341,7 @@ func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabR
 		}
 		person(p.UserID, note, true)
 	}
+	crewTeamFillDoing(t, viewer, reachRows, out.People)
 	uses, usesNote := crewTeamUses(ctx, t)
 	lap("uses")
 	// Teammates' rows are the reach rows (the panel and header read the same answer), plus a chat its owner is pairing

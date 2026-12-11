@@ -11,7 +11,7 @@ it('keeps a many-person Team header bounded to three avatars and counts, with fu
  const people=Array.from({length:7},(_,i)=>({user_id:`person-${i}`,name:`Teammate ${i}`,you:false,active:true,can_remove:false,presence:{online:i===0,line:i===0?'Mac online':'Mac offline',tone:(i===0?'on':'away') as 'on'|'away'}}))
  const view={team:{on:true,name:'Design workspace'},people:[{user_id:'viewer',name:'My own face',you:true,active:true,can_remove:false},{user_id:'invited',name:'Pending invitation',you:false,note:'invited' as const,active:false,can_remove:false},...people],reachable:[{activity:'running',kind:'terminal'},{activity:'waiting',kind:'terminal'}]}
  try {
-  await act(async()=>root.render(<TeamPanelHeader view={view} onPersonSelect={select}/>))
+  await act(async()=>root.render(<TeamPanelHeader expanded={false} view={view} onPersonSelect={select}/>))
   expect(host.textContent).toContain('Design workspace')
   expect(host.querySelector('[aria-label="Show My own face\'s agents"]')).toBeNull()
   expect(host.querySelector('[title]')?.getAttribute('title')).not.toContain('My own face')
@@ -29,17 +29,18 @@ it('keeps a many-person Team header bounded to three avatars and counts, with fu
   expect(host.querySelector('[title]')?.getAttribute('title')).toContain('Teammate 6')
   expect(host.textContent).not.toContain('Teammate')
   // Owner, 2026-11-17: the Team name opens the Team tab; the count still folds the section.
+  // Open, the panel itself lists the people, so the header shows no photos (owner, 11 Dec).
   const name=vi.fn(),toggle=vi.fn()
   await act(async()=>root.render(<TeamPanelHeader view={view} onName={name} onToggle={toggle}/>))
-  await act(async()=>host.querySelector<HTMLButtonElement>('[title="Open Design workspace"]')!.click());expect(name).toHaveBeenCalledOnce();expect(toggle).not.toHaveBeenCalled()
+  await act(async()=>host.querySelector<HTMLButtonElement>('[title="Open Design workspace"]')!.click());expect(host.querySelector('[aria-label="Team people"]')).toBeNull();expect(name).toHaveBeenCalledOnce();expect(toggle).not.toHaveBeenCalled()
   await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Collapse Team"]')!.click());expect(toggle).toHaveBeenCalledOnce()
   // #4929: online project globe icons in the header select the project's agents like a teammate avatar.
   const onlineView={...view,online_projects:[{id:'project:proj-1',project_id:'proj-1',name:'Server Ops',line:'Online 24/7 on the server'}]}
-  await act(async()=>root.render(<TeamPanelHeader view={onlineView} selectedPerson="project:proj-1" onPersonSelect={select}/>))
+  await act(async()=>root.render(<TeamPanelHeader expanded={false} view={onlineView} selectedPerson="project:proj-1" onPersonSelect={select}/>))
   const globe=host.querySelector<HTMLButtonElement>('[aria-label="Show always-on agents in Server Ops"]')!
   expect(globe.getAttribute('aria-pressed')).toBe('true')
   await act(async()=>globe.click());expect(select).toHaveBeenLastCalledWith(undefined)
-  await act(async()=>root.render(<TeamPanelHeader view={onlineView} onPersonSelect={select}/>))
+  await act(async()=>root.render(<TeamPanelHeader expanded={false} view={onlineView} onPersonSelect={select}/>))
   await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Show always-on agents in Server Ops"]')!.click());expect(select).toHaveBeenLastCalledWith('project:proj-1')
   // Catch me up is just the star (owner, 1 Dec): the count of teammate agents since the last mark is only in the tooltip.
   const catchUpClick=vi.fn()

@@ -30,11 +30,12 @@ export function TeamPanelHeader({view,connection,fallback='Team',selectedPerson,
  </button>
  return <div className="relative flex min-w-0 items-center gap-1.5 px-1 py-1" title={`${people.length} people: ${names}`}>
   <button type="button" data-testid={!onToggle ? TID.CONTEXT_TEAM : undefined} data-state={expanded?'open':'closed'} onClick={onName||toggle} aria-expanded={!onName&&onToggle?expanded:undefined} title={onName?`Open ${view.team.name||'Team'}`:view.team.name||'Team'} className="min-w-0 truncate text-left text-xs font-medium hover:text-primary">{view.team.name||'Team'}</button>
-  {people.length>0&&<span role="group" aria-label="Team people" className="inline-flex shrink-0 items-center -space-x-1">
+  {/* Open, the panel lists the people itself; the photos are for the folded section. */}
+  {!expanded&&people.length>0&&<span role="group" aria-label="Team people" className="inline-flex shrink-0 items-center -space-x-1">
    {people.slice(0,3).map(avatar)}
    {people.length>3&&<button type="button" aria-label="More Team people" aria-expanded={more} onClick={()=>setMore(!more)} className="pl-1.5 text-[10px] text-muted-foreground">+{people.length-3}</button>}
   </span>}
-  {!!view.online_projects?.length&&<span role="group" aria-label="Always-on agents" className="inline-flex shrink-0 items-center -space-x-1">
+  {!expanded&&!!view.online_projects?.length&&<span role="group" aria-label="Always-on agents" className="inline-flex shrink-0 items-center -space-x-1">
    {view.online_projects.slice(0,3).map(mate=><button key={mate.id} type="button" title={`Always-on agents in ${mate.name} · ${mate.line}`} aria-label={`Show always-on agents in ${mate.name}`} aria-pressed={selectedPerson===mate.id} onClick={()=>onPersonSelect?onPersonSelect(selectedPerson===mate.id?undefined:mate.id):(onToggle&&!expanded?toggle():undefined)} style={{width:20,height:20,minWidth:20,minHeight:20,padding:0}} className={`relative inline-flex shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${selectedPerson===mate.id?'ring-2 ring-primary':''}`}>
     <span className="inline-flex h-4 w-4 items-center justify-center rounded-full border border-background bg-emerald-100 text-emerald-700 dark:bg-emerald-900 dark:text-emerald-300"><Globe aria-hidden="true" className="h-2.5 w-2.5"/></span>
     <span role="img" aria-label="Online" className="absolute -bottom-px -right-px h-1.5 w-1.5 rounded-full border border-background bg-emerald-500"/>
@@ -46,6 +47,6 @@ export function TeamPanelHeader({view,connection,fallback='Team',selectedPerson,
    </button>}
    <button type="button" data-testid={onToggle ? TID.CONTEXT_TEAM : undefined} data-state={expanded?'open':'closed'} aria-label={expanded?'Collapse Team':'Expand Team'} aria-expanded={expanded} onClick={toggle} className="inline-flex shrink-0 items-center gap-1 text-[10px] text-muted-foreground">{working>0&&<span>{working} working</span>}{needsCount>0&&<span className="text-amber-700 dark:text-amber-300">· {needsCount} Needs you</span>}{onToggle&&<ChevronRight aria-hidden="true" className={`h-3 w-3 ${expanded?'rotate-90':''}`}/>}</button>
   </div>
-  {more&&<div role="group" aria-label="More Team people" className="absolute left-0 top-full z-20 flex flex-wrap gap-2 rounded-lg border border-border bg-popover p-2">{people.slice(3).map(avatar)}</div>}
+  {more&&!expanded&&<div role="group" aria-label="More Team people" className="absolute left-0 top-full z-20 flex flex-wrap gap-2 rounded-lg border border-border bg-popover p-2">{people.slice(3).map(avatar)}</div>}
  </div>
 }

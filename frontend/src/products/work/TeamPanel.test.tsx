@@ -21,55 +21,37 @@ async function render(view:TeamPanelView='live',rows=agents,scope='server:person
 const click=async(text:string)=>{const button=[...host.querySelectorAll('button')].find(row=>row.textContent?.trim()===text||row.getAttribute('aria-label')?.includes(text)||row.textContent?.trim().startsWith(text));expect(button).toBeTruthy();await act(async()=>button!.click())}
 afterEach(async()=>{await act(async()=>root.render(null));vi.clearAllMocks()})
 
-it('shows admitted working people only, does not pin idle agents, and replaces live lines without inventing targets',async()=>{
- await render()
- const panel=host.querySelector('[aria-label="Team live panel"]')!
- expect(panel.querySelector('[aria-label="Working now"]')?.querySelectorAll('button')).toHaveLength(2)
- expect(panel.querySelector('[role="group"][aria-label="Colleague"]')).toBeNull()
- const group=panel.querySelector('[aria-label="Working now"]')!
- expect(group.querySelectorAll('button')).toHaveLength(2)
- expect(group.querySelector('[data-theme-agent-state]')).toBeNull()
- expect(group.querySelector('[role="img"][aria-label="Claude Code"] img')?.getAttribute('src')).toBe('/provider-icons/claude.ico')
- expect(group.querySelector('[role="img"][aria-label="Codex"] img')?.getAttribute('src')).toBe('/provider-icons/codex.png')
- // Owner, 7 Dec: no state or mode dots in Team lists; a waiting row keeps its "waiting for <person>" line.
- expect(group.querySelector('[role="img"][aria-label="running"], [role="img"][aria-label="waiting"], [role="img"][data-mode]')).toBeNull()
- expect(group.textContent).not.toMatch(/Claude|codex|running/)
- for(const row of group.querySelectorAll('button')) {
-  expect(row.classList.contains('w-full')).toBe(true)
-  expect(row.classList.contains('pl-6')).toBe(false)
-  expect(row.querySelector('.animate-spin')).toBeNull()
- }
- expect(group.textContent).not.toContain('typing…')
- expect(panel.querySelector('[aria-label="Open Colleague\'s Review"]')?.getAttribute('title')).toContain('Update needed')
- expect(panel.textContent).not.toContain('helper-build')
- expect(panel.querySelector('[aria-label="Open Colleague\'s Review"]')?.getAttribute('title')).toContain('AgentWorks helper-build')
- const hover=panel.querySelector('[aria-label="Open Colleague\'s Review"]')?.getAttribute('title')
- expect(hover).toContain('Review shared changes');expect(hover).toContain('Check a patch');expect(hover).toContain('Explain a failure')
- // The last message sits in the row's tooltip, not on the row (owner, 1 Dec).
- expect(host.querySelector('[aria-label="Open Colleague\'s Measurements"]')?.getAttribute('title')).toContain('Shared doing line')
- expect(panel.textContent).not.toContain('Idle person')
- expect(panel.textContent).not.toContain('Away person')
- expect(panel.textContent).not.toContain('My private work')
+// Owner, 11 Dec: the Team panel lists people with what they're on; their agents are one click in, helpers never.
+it('lists people with what they are on, and their agents one click in without helpers',async()=>{
+ const select=vi.fn()
+ const people=[
+  {user_id:'me',name:'My own face',you:true,active:true,can_remove:false},
+  {user_id:'person-1',name:'Colleague',you:false,active:true,can_remove:false,doing:'Part refunds',presence:{online:true,line:'Mac is on',tone:'on' as const}},
+  {user_id:'person-2',name:'Alex',you:false,active:true,can_remove:false,presence:{online:false,line:'Mac is off',tone:'away' as const}},
+  {user_id:'person-3',name:'Pending',note:'invited' as const,you:false,active:false,can_remove:false},
+ ]
+ const rows=[...agents,{...agents[1],id:'helper',name:'Small helper',worker:true}]
+ const draw=(selected?:string)=>act(async()=>root.render(<TeamPanel scope="person" agents={rows} people={people} selectedPerson={selected} onPersonSelect={select} onNavigate={navigate} onAsk={ask}/>))
+ await draw()
+ const list=host.querySelector('[aria-label="Team people"]')!
+ expect([...list.querySelectorAll('button')].map(row=>row.getAttribute('aria-label'))).toEqual(["Show Colleague's agents","Show Alex's agents"])
+ expect(list.textContent).toContain('Part refunds');expect(list.textContent).toContain('Offline')
+ expect(list.querySelectorAll('[aria-label="Mac online"]')).toHaveLength(1)
+ expect(host.textContent).not.toContain('Measurements')
+ await act(async()=>list.querySelector('button')!.click());expect(select).toHaveBeenCalledWith('person-1')
+ await draw('person-1')
+ const view=host.querySelector('[aria-label="Colleague\'s agents"]')!
+ expect(view.textContent).toContain('Review');expect(view.textContent).not.toContain('Small helper')
+ expect(view.querySelector('[role="img"][aria-label="Claude Code"] img')?.getAttribute('src')).toBe('/provider-icons/claude.ico')
+ const hover=view.querySelector('[aria-label="Open Colleague\'s Review"]')?.getAttribute('title')
+ expect(hover).toContain('Explain a failure');expect(hover).toContain('Update needed')
+ expect(view.querySelector('[aria-label="Open Colleague\'s Measurements"]')?.getAttribute('title')).toContain('Shared doing line')
  await click('Review');expect(ask).toHaveBeenCalledWith(agents[1])
- await render('live',agents.map(row=>row.id==='peer'?{...row,typing:false,last_message:'Layout ready'}:row))
- const updated=host.querySelector('[aria-label="Open Colleague\'s Review"]')?.getAttribute('title')
- expect(updated).not.toContain('Checking the layout')
- expect(updated).toContain('Layout ready')
- // Both short server CLI labels and engine IDs use the existing logo assets.
- for(const [cli,icon] of [['cursor-cli','cursor.svg'],['Muse','muse.ico'],['agy','antigravity.svg']]) {
-  await render('live',[{...agents[1],cli}])
-  expect(host.querySelector('[aria-label="Working now"] button img')?.getAttribute('src')).toBe(`/provider-icons/${icon}`)
- }
- await render('live',[{...agents[1],cli:'Other program'}])
- expect(host.querySelector('[role="img"][aria-label="Other program"] svg')).toBeTruthy()
- expect(host.textContent).not.toContain('Other program')
- await act(async()=>root.render(<TeamPanel scope="person" agents={agents} people={[{user_id:'person-1',name:'Colleague',you:false,active:true,can_remove:false}]} selectedPerson="person-1" onNavigate={navigate} onAsk={ask}/>))
- expect(host.querySelector('[aria-label="Colleague\'s agents"] button[title]')?.getAttribute('title')).toContain('Explain a failure')
 })
 
 it('opens searchable agent details through right-panel navigation, with status and the same admitted ask row',async()=>{
  await render('agents')
- expect(host.querySelector('[aria-label="Working now"]')).toBeNull()
+ expect(host.querySelector('[aria-label="Team people"]')).toBeNull()
  expect(host.textContent).toContain('Idle agent')
  expect(host.textContent).toContain('Offline agent')
  const input=host.querySelector('input')!
@@ -88,7 +70,7 @@ it('opens Shared by you as a separate right-panel view, never an inline disclosu
 
 it('gives empty live sections no space and keeps a 35-row detail list in the panel scroll body',async()=>{
  await act(async()=>root.render(<TeamPanel scope="empty" agents={[]} onAsk={ask} onNavigate={navigate}/>))
- expect(host.querySelector('[aria-label="Working now"]')).toBeNull()
+ expect(host.querySelector('[aria-label="Team people"]')).toBeNull()
  expect(host.textContent).not.toContain('No teammates working now')
  expect(host.textContent).not.toContain('Shared by you')
  const rows:TeamPanelAgent[]=Array.from({length:35},(_,i)=>({...agents[1],id:`agent-${i}`,name:`Helper ${i}`}))
@@ -98,23 +80,6 @@ it('gives empty live sections no space and keeps a 35-row detail list in the pan
  expect(host.querySelector('.workspace-menu-scroll')?.contains(list)).toBe(true)
  await act(async()=>(list.querySelectorAll('button')[34] as HTMLButtonElement).click())
  expect(ask).toHaveBeenCalledWith(rows[34])
-})
-
-// The compact panel groups working agents by person without repeating avatars on each row.
-it('groups working agents by person and keeps marks without a replacement chips row',async()=>{
- await render('live',[agents[0],{...agents[1],person:'Alex'},{...agents[2],person:'Blair',person_id:'person-2'}])
- const working=host.querySelector('[aria-label="Working now"]')!
- const rows=working.querySelectorAll('button')
- expect(rows).toHaveLength(2)
- expect(working.querySelector('[title="Alex"] [aria-hidden="true"]')?.textContent).toBe('A')
- expect(working.querySelector('[title="Blair"] [aria-hidden="true"]')?.textContent).toBe('B')
- expect(rows[0].querySelector('[title="Alex"]')).toBeNull()
- expect(working.querySelector('[data-theme-agent-state]')).toBeNull()
- expect(host.querySelector('nav[aria-label="Team details"]')).toBeNull()
- await render('live',[agents[0],agents[3]])
- expect(host.querySelector('[aria-label="Working now"]')).toBeNull()
- expect(host.textContent).not.toContain('No teammates working now')
- expect(host.textContent).not.toContain('My private work')
 })
 
 // #3194: the offline line is the server's (Away first, then how long and the asker's choice); asking keeps the identity.
@@ -145,14 +110,14 @@ it('shows a selected person in place, working first and idle dimmed, and clears 
  await act(async()=>root.render(<TeamPanel scope="one" people={[selected]} selectedPerson="person-1" onPersonSelect={select} agents={[]} onAsk={ask} onNavigate={navigate}/>))
  expect(host.textContent).toContain("Colleague hasn't added an agent to this Team yet.")
  expect(host.querySelector('button[aria-label^="Open"]')).toBeNull()
- await click('Back to working agents');expect(select).toHaveBeenCalledWith(undefined)
+ await click('Back to people');expect(select).toHaveBeenCalledWith(undefined)
  await act(async()=>root.render(<TeamPanel scope="new-account" people={[]} selectedPerson="person-1" agents={[]} onAsk={ask} onNavigate={navigate}/>))
  expect(host.textContent).not.toContain('Colleague')
- expect(host.querySelector('[aria-label="Working now"]')).toBeNull()
+ expect(host.querySelector('[aria-label="Team people"]')).toBeNull()
 })
 
-// #4806, #4809 & #4929: unified Team section — online projects follow the same Working now + selectable view as teammates.
-it('renders grouped working rows (people + online projects) and opens an online project view like a teammate',async()=>{
+// #4806, #4809 & #4929: an online project is a row like a teammate, with its agents one click in.
+it('lists an online project and opens an online project view like a teammate',async()=>{
  const openProject=vi.fn(),select=vi.fn()
  const online=[{id:'project:proj-online',project_id:'proj-online',name:'design-ops online',line:'Online 24/7 on the server'}]
  const rows:TeamPanelAgent[]=[
@@ -163,39 +128,9 @@ it('renders grouped working rows (people + online projects) and opens an online 
   {id:'online-own-shared',name:'my-online-bot',person:'Project: design-ops online',person_id:'project:proj-online/me',online_project:'proj-online',mine:true,in_team:true,online:true,place:'server',purpose:'Shared online helper',cli:'Claude Code'},
   {id:'online-own-private',name:'my-private-bot',person:'Project: design-ops online',person_id:'project:proj-online/me',online_project:'proj-online',mine:true,in_team:false,online:true,place:'server',purpose:'Private draft',cli:'Claude Code'},
  ]
- await act(async()=>root.render(
-  <TeamPanel
-   scope="calm"
-   agents={rows}
-   onlineProjects={online}
-   onOpenProject={openProject}
-   onPersonSelect={select}
-   onAsk={ask}
-   onNavigate={navigate}
-  />
- ))
- const workingSection=host.querySelector('[aria-label="Working now"]')!
- expect(workingSection.querySelectorAll('[title="Colleague"]')).toHaveLength(1)
- expect(workingSection.querySelector('[title="design-ops online · Online 24/7 on the server"]')).toBeTruthy()
- // Online project idle agents stay out of the default live view, matching people.
- expect(host.querySelector('[aria-label="Online projects this Team uses"]')).toBeNull()
- expect(host.textContent).not.toContain('docs-helper')
- const workingBtns=workingSection.querySelectorAll('button[aria-label^="Open"]')
- expect(workingBtns).toHaveLength(3)
- expect(workingBtns[0].className).toContain('flex-col')
- expect(workingBtns[0].textContent).toContain('perf-monitor')
- // The purpose stays in the tooltip, not on the row (too much space).
- expect(workingBtns[0].textContent).not.toContain('Monitors build and server speed')
- // A teammate's Private chat says so on hover only: no dot, no pill (owner, 7 Dec).
- expect(workingBtns[0].querySelector('[role="img"][data-mode]')).toBeNull()
- expect(workingBtns[0].getAttribute('title')).toContain('Private')
- expect(workingBtns[0].textContent).not.toContain('Private')
- expect(workingBtns[1].textContent).not.toContain('Checking release build')
- expect(workingBtns[1].textContent).not.toContain('Tracks releases')
- expect(workingBtns[2].textContent).toContain('sync-worker')
- expect(workingBtns[2].querySelector('[role="img"][aria-label="Claude Code"]')).toBeTruthy()
- await click('Open ↗')
- expect(openProject).toHaveBeenCalledWith('project:proj-online')
+ await act(async()=>root.render(<TeamPanel scope="calm" agents={rows} onlineProjects={online} onOpenProject={openProject} onPersonSelect={select} onAsk={ask} onNavigate={navigate}/>))
+ expect(host.textContent).not.toContain('docs-helper');expect(host.textContent).not.toContain('sync-worker')
+ await click('Show always-on agents in design-ops online');expect(select).toHaveBeenCalledWith('project:proj-online')
 
  // Selecting the online project from the header globe shows Working first, then Idle, plus Open ↗ and back.
  await act(async()=>root.render(
@@ -222,16 +157,8 @@ it('renders grouped working rows (people + online projects) and opens an online 
  expect(projectBtns[3].textContent).toContain('Only you')
  expect(projectBtns[1].classList.contains('opacity-65')).toBe(true)
  expect(list.textContent).toContain('Idle')
- await click('Open ↗');expect(openProject).toHaveBeenCalledTimes(2)
- await click('Back to working agents');expect(select).toHaveBeenCalledWith(undefined)
-})
-
-it('omits the redundant right-panel Pairing card since paired chats live in the left sidebar (#6025)',async()=>{
- const pairLive:TeamPanelAgent={...agents[1],id:'pair-live',name:'Checkout refactor',person:'Alex',online:true,activity:'running',can_pair_write:true,chat_share:'',presence_count:2}
- const pairOff:TeamPanelAgent={...agents[1],id:'pair-off',name:'Legacy audit',person:'Priya',online:false,activity:'',can_pair_write:true,chat_share:''}
- await render('live',[pairOff,pairLive],'pair-live-test')
- expect(host.querySelector('[aria-label="Pairing sessions"]')).toBeNull()
- expect(host.querySelector('[aria-label="Working now"]')).toBeNull()
+ await click('Open ↗');expect(openProject).toHaveBeenCalledWith('project:proj-online')
+ await click('Back to people');expect(select).toHaveBeenCalledWith(undefined)
 })
 
 // #5930: teammate sidebar rows expose quick Ask, Pair and Fork actions based on backend admission flags.
@@ -241,7 +168,7 @@ it('renders compact Ask, Pair and Fork actions on teammate rows when target is s
  const pairedRow:TeamPanelAgent={...agents[1],id:'paired-1',name:'Live debug',person:'Colleague',address:'agent:peer/paired-1',in_team:true,can_pair_write:true,in_chat:true,can_fork:true}
  await act(async()=>root.render(
   <WorkspaceContextCard>
-   <TeamPanel scope="sidebar-actions" target={{project:'team-proj',connection:'srv-1'}} agents={[sharedRow,privateRow,pairedRow]} view="live" onNavigate={navigate} onAsk={ask}/>
+   <TeamPanel scope="sidebar-actions" target={{project:'team-proj',connection:'srv-1'}} people={[{user_id:'u2',name:'Colleague',active:true,can_remove:false,you:false}]} selectedPerson="u2" agents={[sharedRow,privateRow,pairedRow].map(row=>({...row,person_id:'u2'}))} view="live" onNavigate={navigate} onAsk={ask}/>
   </WorkspaceContextCard>,
  ))
  const sharedActions=host.querySelector('[aria-label="Actions for Tunnel POC"]')!
@@ -254,10 +181,6 @@ it('renders compact Ask, Pair and Fork actions on teammate rows when target is s
  expect(privateActions.querySelector('button[aria-label="Ask Colleague to pair"]')).toBeTruthy()
  expect(privateActions.querySelector('button[aria-label="Fork Perf audit to my Mac"]')).toBeNull()
 
- // #5962 / #5987: active Pair chats never duplicate in Working now, and hide from the right-sidebar Pairing card while you are already in that chat.
- expect(host.querySelector('[aria-label="Working now"]')?.textContent).not.toContain('Live debug')
- expect(host.querySelector('[aria-label="Pairing sessions"]')).toBeNull()
-
  // #5974: when viewing a teammate's filtered agent list, an active Pair row shows In chat instead of Join pair.
  await act(async()=>root.render(
   <WorkspaceContextCard>
@@ -267,19 +190,4 @@ it('renders compact Ask, Pair and Fork actions on teammate rows when target is s
  const personActions=host.querySelector('[aria-label="Actions for Live debug"]')!
  expect(personActions.querySelector('[aria-label="In chat with Live debug"]')).toBeTruthy()
  expect(personActions.querySelector('button[aria-label="Join pair in Live debug"]')).toBeNull()
-})
-
-
-
-// Owner, 7 Dec: an agent stays in Working now for 30 minutes after it stops, dimmed with when it last worked.
-it('keeps an agent in Working now for 30 minutes after it stops',async()=>{
- const ago=(min:number)=>new Date(Date.now()-min*60_000).toISOString()
- await render('live',[
-  {id:'recent',name:'Recent helper',person:'Colleague',person_id:'colleague',mine:false,online:true,place:'mac',last_message_at:ago(10)},
-  {id:'stale',name:'Stale helper',person:'Colleague',person_id:'colleague',mine:false,online:true,place:'mac',last_message_at:ago(40)},
- ])
- const section=host.querySelector('[aria-label="Working now"]')!
- expect(section.textContent).toContain('Recent helper')
- expect(section.textContent).toContain('worked 10m ago')
- expect(section.textContent).not.toContain('Stale helper')
 })

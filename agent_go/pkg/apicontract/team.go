@@ -712,6 +712,8 @@ type TeamTabPerson struct {
 	CanRemove   bool               `json:"can_remove"`
 	You         bool               `json:"you"`
 	Presence    *TeamTabPresence   `json:"presence,omitempty"`
+	// Doing is the one line of what this person is on, in the server's words; empty when nothing is known.
+	Doing string `json:"doing,omitempty"`
 }
 
 // TeamAgentUse is one app or secret (by name) that an agent uses.
