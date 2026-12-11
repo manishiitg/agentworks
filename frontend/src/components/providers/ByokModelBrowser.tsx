@@ -108,7 +108,7 @@ export default function ByokModelBrowser({ request, service, connection, value, 
         {models.some(model => model.is_free) && <button type="button" aria-pressed={freeOnly} className={chip(freeOnly)} onClick={() => setFreeOnly(on => !on)}>Free</button>}
         {models.some(model => model.recommended) && <button type="button" aria-pressed={agentsOnly} className={chip(agentsOnly)} onClick={() => setAgentsOnly(on => !on)}>Recommended for agents</button>}
       </div>
-      <p className="text-[11px] text-gray-500 dark:text-gray-400">
+      <p className="text-[11px] text-muted-foreground">
         {onUse
           ? <>Click <strong>Use</strong> to switch this chat right away (auto-pins to your quick list), or star favorites for later. <strong>Try it</strong> checks tool calling.</>
           : <>Star the models you want in chat; the first is the default. <strong>Try it</strong> sends one short request with a tool to check the model can work as an agent.</>}
