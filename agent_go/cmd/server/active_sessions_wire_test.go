@@ -121,12 +121,18 @@ func TestChatContextWireContractsMatch(t *testing.T) {
 
 	now := time.Date(2026, 12, 6, 0, 0, 0, 0, time.UTC)
 	sample := chatContextView{
-		SessionID:  "sess-ctx",
-		CanCompact: true,
-		CanNewChat: true,
-		Access:     &chatAccessView{Mode: "project", Effective: "project", Options: []chatAccessOption{{Mode: "project", Available: true}}},
-		Replies:    &chatRepliesView{Style: "default", Styles: []string{"default"}, NextSteps: true, UnrelatedTask: "ask", UnrelatedTasks: []string{"ask"}, GoalPlan: true, TrackSteps: true},
-		Worker:     &chatWorkerView{On: true, Parent: "Lead"},
+		SessionID:       "sess-ctx",
+		AutoCompactAt:   400000,
+		AutoCompactNote: "Over 400K · compacts ~1m after idle",
+		AccountLabel:    "Work Google · Claude & GPT",
+		AccountBilling:  "subscription",
+		AccountSpend:    &accountSpend{TodayUSD: 1.42, WeekUSD: 18.60, OwnShare: true},
+		Limits:          []chatUsageLimit{{Label: "5h", UsedPercent: 78, PaceLabel: "~2.1× pace", PaceTone: "fast"}},
+		CanCompact:      true,
+		CanNewChat:      true,
+		Access:          &chatAccessView{Mode: "project", Effective: "project", Options: []chatAccessOption{{Mode: "project", Available: true}}},
+		Replies:         &chatRepliesView{Style: "default", Styles: []string{"default"}, NextSteps: true, UnrelatedTask: "ask", UnrelatedTasks: []string{"ask"}, GoalPlan: true, TrackSteps: true},
+		Worker:          &chatWorkerView{On: true, Parent: "Lead"},
 		Cost: &costledger.SessionCost{
 			TotalUSD: 1.25,
 			Basis:    "actual",
@@ -141,7 +147,7 @@ func TestChatContextWireContractsMatch(t *testing.T) {
 	if err := json.Unmarshal(raw, &roundTrip); err != nil {
 		t.Fatalf("unmarshal into apicontract.ChatContextView: %v", err)
 	}
-	if roundTrip.SessionID != "sess-ctx" || roundTrip.Worker == nil || roundTrip.Worker.Parent != "Lead" || roundTrip.Cost == nil || roundTrip.Cost.TotalUSD != 1.25 {
+	if roundTrip.SessionID != "sess-ctx" || roundTrip.AutoCompactAt != 400000 || roundTrip.AccountLabel != "Work Google · Claude & GPT" || roundTrip.AccountSpend == nil || roundTrip.AccountSpend.TodayUSD != 1.42 || len(roundTrip.Limits) != 1 || roundTrip.Limits[0].PaceTone != "fast" || roundTrip.Worker == nil || roundTrip.Worker.Parent != "Lead" || roundTrip.Cost == nil || roundTrip.Cost.TotalUSD != 1.25 {
 		t.Fatalf("unexpected ChatContextView round-trip: %+v", roundTrip)
 	}
 }

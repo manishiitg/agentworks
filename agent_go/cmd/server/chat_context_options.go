@@ -16,6 +16,7 @@ import (
 	agent "github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentwrapper"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/costledger"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/llmguard"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/orchestrator"
 	mcpagent "github.com/manishiitg/mcpagent/agent"
 	llmproviders "github.com/manishiitg/multi-llm-provider-go"
@@ -72,6 +73,17 @@ type chatContextView struct {
 	// UsedTokens and WindowTokens are the context at the chat's last model call; 0 means not reported yet.
 	UsedTokens   int `json:"used_tokens,omitempty"`
 	WindowTokens int `json:"window_tokens,omitempty"`
+	// AutoCompactAt is the token threshold where automatic compaction triggers (for example 400K when Compact at
+	// 400K is on for a >400K window); 0 when no exact threshold applies.
+	AutoCompactAt int `json:"auto_compact_at,omitempty"`
+	// AutoCompactNote explains pending automatic compaction when the chat is already over AutoCompactAt.
+	AutoCompactNote string `json:"auto_compact_note,omitempty"`
+	// AccountLabel names the chat's active account (and Antigravity model family bucket when applicable).
+	AccountLabel string `json:"account_label,omitempty"`
+	// AccountBilling is "subscription" or "api_key", decided by the server from the active account.
+	AccountBilling string `json:"account_billing,omitempty"`
+	// AccountSpend is today's and this week's spend for an API-key account; absent for subscription plans.
+	AccountSpend *accountSpend `json:"account_spend,omitempty"`
 	// Limits are the plan windows of this chat's own account: as its session reported them, else as its
 	// provider answered a direct quota request for that account (chat_usage_probe.go); empty when unknown.
 	Limits []chatUsageLimit `json:"limits,omitempty"`
@@ -275,6 +287,160 @@ func appendCustomChatUsageLimit(limits []chatUsageLimit, label string, percent f
 		limit.ResetsAt = resets.UTC().Format(time.RFC3339)
 	}
 	return append(limits, limit)
+}
+
+// compactEarlyApplies reports whether "Compact at 400K" can ever trigger for a chat's context window.
+// Models with <=400K windows (Codex 272K, Cursor/Muse 200K, Pi 128K) hide the switch because 400K cannot trigger;
+// an unknown window (0) keeps it available.
+func compactEarlyApplies(windowTokens int) bool {
+	return windowTokens <= 0 || windowTokens > compactEarlyTokens
+}
+
+// chatUsageWindowDuration returns the full duration of a known plan quota window label.
+func chatUsageWindowDuration(label string) time.Duration {
+	switch {
+	case label == "5h":
+		return 5 * time.Hour
+	case label == "7d" || strings.HasPrefix(label, "7d · "):
+		return 7 * 24 * time.Hour
+	case label == "month" || strings.HasPrefix(label, "month · "):
+		return 30 * 24 * time.Hour
+	default:
+		return 0
+	}
+}
+
+const (
+	chatUsagePaceMinElapsed = 0.05 // ignore first 5% of a window to avoid noisy reset spikes
+	chatUsagePaceMinUsedPct = 15.0
+	chatUsagePaceFastRatio  = 1.4
+	chatUsagePaceHotRatio   = 2.2
+)
+
+// annotateChatUsagePace attaches a quiet burn-pace tag (for example "~2.1× pace") only when a window is burning
+// faster than 1.4× elapsed window time (approved right-pane Context mockup, #7100).
+func annotateChatUsagePace(limits []chatUsageLimit, now time.Time) []chatUsageLimit {
+	if len(limits) == 0 {
+		return limits
+	}
+	out := append([]chatUsageLimit(nil), limits...)
+	for i := range out {
+		dur := chatUsageWindowDuration(out[i].Label)
+		if dur <= 0 || out[i].ResetsAt == "" || out[i].UsedPercent < chatUsagePaceMinUsedPct || out[i].UsedPercent >= 100 {
+			continue
+		}
+		resetsAt, err := time.Parse(time.RFC3339, out[i].ResetsAt)
+		if err != nil || !resetsAt.After(now) {
+			continue
+		}
+		remaining := resetsAt.Sub(now)
+		if remaining >= dur {
+			continue
+		}
+		elapsedFraction := float64(dur-remaining) / float64(dur)
+		if elapsedFraction < chatUsagePaceMinElapsed {
+			continue
+		}
+		pace := (out[i].UsedPercent / 100.0) / elapsedFraction
+		if pace <= chatUsagePaceFastRatio {
+			continue
+		}
+		if pace >= 9.95 {
+			out[i].PaceLabel = "9.9×+ pace"
+		} else {
+			out[i].PaceLabel = fmt.Sprintf("~%.1f× pace", pace)
+		}
+		if pace >= chatUsagePaceHotRatio || out[i].UsedPercent >= 90 {
+			out[i].PaceTone = "hot"
+		} else {
+			out[i].PaceTone = "fast"
+		}
+	}
+	return out
+}
+
+func canonicalChatBillingProvider(provider string) string {
+	switch chatProviderKey(provider) {
+	case "claude":
+		return "claude-code"
+	case "codex":
+		return "codex-cli"
+	case "cursor":
+		return "cursor-cli"
+	case "muse":
+		return "muse-cli"
+	case "agy":
+		return "agy-cli"
+	case "pi":
+		return "pi-cli"
+	default:
+		return ""
+	}
+}
+
+// chatContextAccountInfo resolves the active account display label (plus Antigravity model family bucket),
+// billing type ("subscription" vs "api_key"), and API-key spend (Today / Week) for the right-pane Context section.
+func (api *StreamingAPI) chatContextAccountInfo(ctx context.Context, owner string, subject chatUsageSubject) (label, billing string, spend *accountSpend) {
+	canonical := canonicalChatBillingProvider(subject.provider)
+	if canonical == "" {
+		return "", "", nil
+	}
+	connID := strings.TrimSpace(subject.connection)
+	if suffix, ok := strings.CutPrefix(connID, llmguard.ServerDefaultConnectionPrefix); ok {
+		connID = "global:" + suffix
+	}
+	if connID == "" && !subject.switched {
+		connID = "global:" + canonical
+	}
+	if connID == "" {
+		return "", "", nil
+	}
+	billing = accountBilling(ctx, canonical, connID)
+	localPersonal := IsLocalMode() && !IsMultiUserMode()
+	if strings.HasPrefix(connID, "global:") {
+		if localPersonal {
+			if canonical == "agy-cli" && billing != billingAPIKey {
+				label = "Google"
+			} else {
+				label = sharedAccountLabel(canonical)
+			}
+		} else {
+			label = "Shared " + sharedAccountLabel(canonical)
+		}
+	} else {
+		providerConnectionsMu.Lock()
+		records, err := loadProviderConnections(ctx)
+		providerConnectionsMu.Unlock()
+		if err == nil {
+			for _, record := range records {
+				if record.ID != connID {
+					continue
+				}
+				if record.OwnerUserID != owner {
+					if _, err := api.admitProviderAccount(ctx, providerAccountScope{Principal: owner}, record.Provider, record.ID); err != nil {
+						return "", "", nil
+					}
+				}
+				label = firstNonEmptyTrimmed(record.DisplayName, sharedAccountLabel(canonical))
+				break
+			}
+		}
+	}
+	if canonical == "agy-cli" && billing != billingAPIKey && label != "" {
+		if family := agyModelFamily(subject.model); family != "" && !strings.Contains(strings.ToLower(label), strings.ToLower(family)) {
+			label = label + " · " + family
+		}
+	}
+	if billing == billingAPIKey && api != nil && api.costLedger != nil {
+		spends := api.accountSpends(owner, localPersonal)
+		if found := spends[connID]; found != nil {
+			copySpend := *found
+			spend = &copySpend
+		} else {
+			spend = &accountSpend{OwnShare: !localPersonal}
+		}
+	}
+	return label, billing, spend
 }
 
 // productChatTab reports whether a tab's turns run through the product chat path (Crew and Code tabs), where
@@ -516,6 +682,8 @@ func (api *StreamingAPI) chatContextViewFor(ctx context.Context, owner string, t
 	subject, transport := api.chatUsageSubjectForTab(owner, tab)
 	view := chatContextView{SessionID: sessionID}
 	view.UsedTokens, view.WindowTokens, view.Limits = api.chatUsage(sessionID, subject, true)
+	view.Limits = annotateChatUsagePace(view.Limits, time.Now())
+	view.AccountLabel, view.AccountBilling, view.AccountSpend = api.chatContextAccountInfo(ctx, owner, subject)
 	if len(view.Limits) == 0 {
 		view.LimitsNote = probedChatLimitsNote(subject.provider, subject.connection)
 	}
@@ -529,16 +697,28 @@ func (api *StreamingAPI) chatContextViewFor(ctx context.Context, owner string, t
 			view.UsedTokens = breakdown.Total
 		}
 	}
-	if view.UsedTokens > 0 && view.WindowTokens <= 0 && !subject.switched {
+	effectiveWindow := view.WindowTokens
+	if effectiveWindow <= 0 && !subject.switched {
 		// A coding agent's own app reports what it uses but not its limit: take the limit from the model catalog.
-		view.WindowTokens = orchestrator.ModelContextWindow(subject.provider, subject.model)
+		effectiveWindow = orchestrator.ModelContextWindow(subject.provider, subject.model)
+		if view.UsedTokens > 0 {
+			view.WindowTokens = effectiveWindow
+		}
 	}
 	if llmproviders.IdleCompactSupported(llmproviders.Provider(strings.ToLower(subject.provider)), transport) {
 		pref := loadCompactionPreferences(ctx, owner)
 		view.IdleCompaction = &chatContextSwitch{On: !pref.IdleOff}
 		view.Hint = idleCompactHint()
-		view.CompactEarly = &chatContextSwitch{On: pref.compactEarly()}
-		view.CompactEarlyHint = compactEarlyHint()
+		if compactEarlyApplies(effectiveWindow) {
+			view.CompactEarly = &chatContextSwitch{On: pref.compactEarly()}
+			view.CompactEarlyHint = compactEarlyHint()
+			if pref.compactEarly() && view.WindowTokens > compactEarlyTokens {
+				view.AutoCompactAt = compactEarlyTokens
+				if view.UsedTokens >= compactEarlyTokens {
+					view.AutoCompactNote = fmt.Sprintf("Over %dK · compacts ~1m after idle", compactEarlyTokens/1000)
+				}
+			}
+		}
 	}
 	if isCodingAgentProvider(subject.provider, subject.model) && productChatTab(tab) {
 		view.Access = chatAccessViewFor(tab.Identity.AccessMode, subject.provider, cliPersonalMac())

@@ -4,7 +4,8 @@ import { createRoot } from 'react-dom/client'
 import { describe, expect, it, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { agentApi } from '../../services/api'
-import { cacheText, costHeading, isFocusedChat, PartsBlock, tokenShare } from './ChatContextSection'
+import { cacheText, compactingSummary, CostBlock, costHeading, isFocusedChat, MessageLimitBlock, PartsBlock, PlanBlock, SettingsBlock, tokenShare } from './ChatContextSection'
+import { ContextMeter } from '../chat/ContextMeter'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
@@ -93,5 +94,80 @@ describe('isFocusedChat', () => {
     expect(isFocusedChat('a', 'b')).toBe(false)
     expect(isFocusedChat('a', null)).toBe(false)
     expect(isFocusedChat('', '')).toBe(false)
+  })
+})
+
+describe('right-pane Context v2 blocks (#7100)', () => {
+  const baseView = { session_id: 's1', can_compact: true, can_new_chat: true }
+
+  it('renders API key spend with account label instead of empty plan copy', () => {
+    const html = renderToStaticMarkup(
+      <PlanBlock
+        view={{ ...baseView, account_label: 'OpenRouter key', account_billing: 'api_key', account_spend: { today_usd: 1.42, week_usd: 18.6, own_share: false } }}
+        projectId="proj-1"
+      />,
+    )
+    expect(html).toContain('API key spend')
+    expect(html).toContain('OpenRouter key')
+    expect(html).toContain('Today $1.42 · This week $18.60')
+    expect(html).not.toContain('has not reported its plan use yet')
+  })
+
+  it('renders account/bucket label and fast-pace pill on plan windows', () => {
+    const html = renderToStaticMarkup(
+      <PlanBlock
+        view={{
+          ...baseView,
+          account_label: 'Google · Claude & GPT',
+          account_billing: 'subscription',
+          limits: [{ label: '5h', used_percent: 78, pace_label: '~2.1× pace', pace_tone: 'fast' }],
+        }}
+        projectId="proj-1"
+      />,
+    )
+    expect(html).toContain('Your plan')
+    expect(html).toContain('Google · Claude &amp; GPT')
+    expect(html).toContain('~2.1× pace')
+  })
+
+  it('surfaces cache hit % inline and warns when cache hit drops mid-chat', () => {
+    const tokens = { new_input: 1000, cache_read: 9000, cache_write: 0, output: 500, thinking: 0 }
+    const html = renderToStaticMarkup(
+      <CostBlock cost={{
+        total_usd: 9.11,
+        basis: 'estimate',
+        unpriced_calls: 0,
+        today_usd: 3.84,
+        current: { providers: ['claude-code'], apps: ['Claude'], from: '2026-12-10T00:00:00Z', to: '2026-12-11T00:00:00Z', total_usd: 9.11, helper_usd: 0.42, calls: 8, tokens, models: [], cache_percent: 44, unpriced_calls: 0 },
+      }} />,
+    )
+    expect(html).toContain('44% cached')
+    expect(html).toContain('helpers $0.42')
+    expect(html).toContain('Low cache hit (44%)')
+  })
+
+  it('collapses unset message limit to one line and folds Compacting with summary', () => {
+    const limitHtml = renderToStaticMarkup(<MessageLimitBlock sessionId="s1" limit={{ usd: 0, steps: 0, steps_only: true }} />)
+    expect(limitHtml).toContain('Limit per message:')
+    expect(limitHtml).toContain('None')
+    expect(limitHtml).toContain('Set')
+
+    const settingsHtml = renderToStaticMarkup(
+      <SettingsBlock
+        view={{ ...baseView, idle_compaction: { on: true }, compact_early: { on: true } }}
+        working={false}
+        onAct={() => {}}
+      />,
+    )
+    expect(settingsHtml).toContain('<details')
+    expect(settingsHtml).toContain('Idle on · 400K on')
+    expect(compactingSummary({ idle_compaction: { on: true } })).toBe('Idle on')
+  })
+
+  it('draws an auto-compact tick on ContextMeter when autoCompactAt is within window', () => {
+    const withTick = renderToStaticMarkup(<ContextMeter used={429_000} windowTokens={1_048_576} autoCompactAt={400_000} />)
+    expect(withTick).toContain('Auto-compacts around 400k')
+    const withoutTick = renderToStaticMarkup(<ContextMeter used={168_000} windowTokens={272_000} />)
+    expect(withoutTick).not.toContain('Auto-compacts around')
   })
 })

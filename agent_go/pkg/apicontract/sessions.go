@@ -319,6 +319,8 @@ type ChatUsageLimit struct {
 	Label       string  `json:"label"`
 	UsedPercent float64 `json:"used_percent"`
 	ResetsAt    string  `json:"resets_at,omitempty"`
+	PaceLabel   string  `json:"pace_label,omitempty"`
+	PaceTone    string  `json:"pace_tone,omitempty" jsonschema:"enum=fast,enum=hot"`
 }
 
 type ChatContextSwitch struct {
@@ -445,6 +447,11 @@ type ChatContextView struct {
 	SessionID        string                `json:"session_id"`
 	UsedTokens       int                   `json:"used_tokens,omitempty"`
 	WindowTokens     int                   `json:"window_tokens,omitempty"`
+	AutoCompactAt    int                   `json:"auto_compact_at,omitempty"`
+	AutoCompactNote  string                `json:"auto_compact_note,omitempty"`
+	AccountLabel     string                `json:"account_label,omitempty"`
+	AccountBilling   string                `json:"account_billing,omitempty" jsonschema:"enum=api_key,enum=subscription"`
+	AccountSpend     *AccountSpend         `json:"account_spend,omitempty"`
 	Limits           []ChatUsageLimit      `json:"limits,omitempty"`
 	LimitsNote       string                `json:"limits_note,omitempty"`
 	IdleCompaction   *ChatContextSwitch    `json:"idle_compaction,omitempty"`

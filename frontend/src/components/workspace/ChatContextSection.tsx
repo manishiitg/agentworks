@@ -73,14 +73,14 @@ function FocusedChatContext({ sessionId, busy, enabled }: { sessionId: string; b
 
   const used = view?.used_tokens ?? 0
   const windowTokens = view?.window_tokens ?? 0
-  if (!view || (!(used > 0) && !view.cost && !(view.limits?.length) && !view.idle_compaction)) return null
+  if (!view || (!(used > 0) && !view.cost && !(view.limits?.length) && !view.account_spend && !view.idle_compaction)) return null
   const percent = windowTokens > 0 ? Math.min(100, Math.round((used / windowTokens) * 100)) : 0
   const act = async (change: ChatContextChange) => { if (working) return; setWorking(true); try { await changeChatContext(sessionId, change) } finally { setWorking(false) } }
 
   return <details ref={ref} open={open} onToggle={event => setOpen((event.target as HTMLDetailsElement).open)} data-testid="chat-context-section" data-state={open ? 'open' : 'closed'} className="group/ctx border-t border-border pt-2 first:border-t-0 first:pt-0">
     <summary data-testid={TID.CONTEXT_USAGE} data-state={open ? 'open' : 'closed'} className="flex cursor-pointer list-none items-center gap-1.5 py-1 text-[11px] font-medium text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
       <ChevronRight aria-hidden="true" className="h-3 w-3 transition-transform group-open/ctx:rotate-90" />Context
-      <ContextSummary used={used} windowTokens={windowTokens} limits={view.limits} />
+      <ContextSummary used={used} windowTokens={windowTokens} limits={view.limits} accountBilling={view.account_billing} accountSpend={view.account_spend} />
     </summary>
     {open && <div className="space-y-3 pb-1 pl-1.5 pr-1 text-xs">
       {/* Approved order (owner, 22 Nov): how full, plan use, cost in one line, then the detail folded away. */}
@@ -102,14 +102,19 @@ function FocusedChatContext({ sessionId, busy, enabled }: { sessionId: string; b
 }
 
 /** The short line in the section header: "331k ▬ · 5h 26% · 7d 56% · Tue" (full numbers on hover). */
-function ContextSummary({ used, windowTokens, limits }: { used: number; windowTokens: number; limits: ChatContextView['limits'] }) {
+function ContextSummary({ used, windowTokens, limits, accountBilling, accountSpend }: { used: number; windowTokens: number; limits: ChatContextView['limits']; accountBilling?: ChatContextView['account_billing']; accountSpend?: ChatContextView['account_spend'] }) {
   const plan = chatLimitsPercent(limits)
-  if (!(used > 0) && !plan) return null
-  const full = [used > 0 ? `${formatTokens(used)}${windowTokens > 0 ? ` of ${formatTokens(windowTokens)}` : ''} context used` : '', chatLimitsText(limits)].filter(Boolean).join(' · ')
+  const apiTail = !plan && accountBilling === 'api_key' && accountSpend && accountSpend.today_usd > 0 ? `API ${usd(accountSpend.today_usd)}` : ''
+  const tail = plan || apiTail
+  if (!(used > 0) && !tail) return null
+  const full = [
+    used > 0 ? `${formatTokens(used)}${windowTokens > 0 ? ` of ${formatTokens(windowTokens)}` : ''} context used` : '',
+    chatLimitsText(limits) || (apiTail ? `API key spend today ${usd(accountSpend!.today_usd)}` : ''),
+  ].filter(Boolean).join(' · ')
   return <span data-testid="chat-context-summary" title={full} className="ml-auto group-open/ctx:hidden flex min-w-0 items-center gap-1.5 truncate font-normal tabular-nums">
     {used > 0 && <span>{formatTokens(used)}</span>}
     {used > 0 && windowTokens > 0 && <ContextMeter decorative className="w-8 shrink-0" used={used} windowTokens={windowTokens} />}
-    {plan && <span className="truncate">{used > 0 && <span aria-hidden="true">· </span>}{plan}</span>}
+    {tail && <span className="truncate">{used > 0 && <span aria-hidden="true">· </span>}{tail}</span>}
   </span>
 }
 
@@ -122,9 +127,10 @@ function FullnessBlock({ view, used, windowTokens, percent, working, onAct }: { 
       {windowTokens > 0 && <span className="text-lg font-semibold tabular-nums">{percent}%</span>}
       <span className="text-[11px] tabular-nums text-muted-foreground">{formatTokens(used)}{windowTokens > 0 ? ` of ${formatTokens(windowTokens)} used` : ' used'}</span>
     </div>
-    {windowTokens > 0 && <ContextMeter className="mt-1.5 h-2" used={used} windowTokens={windowTokens} />}
+    {windowTokens > 0 && <ContextMeter className="mt-1.5 h-2" used={used} windowTokens={windowTokens} autoCompactAt={view.auto_compact_at} />}
     {full && <p className="mt-1.5 text-[11px] text-diff-del">Almost full. This chat will compact soon so it can keep going.</p>}
-    {!full && percent > 50 && view.can_compact && <p className="mt-1.5 text-[11px] text-muted-foreground">Over half full. Compact when you reach a good stopping point.</p>}
+    {!full && view.auto_compact_note && <p className="mt-1.5 text-[11px] text-muted-foreground">{view.auto_compact_note}</p>}
+    {!full && !view.auto_compact_note && percent > 50 && view.can_compact && <p className="mt-1.5 text-[11px] text-muted-foreground">Over half full. Compact when you reach a good stopping point.</p>}
     {/* Buttons only once the chat is getting full; before that, quiet links so nothing urges an action. */}
     {view.can_compact && (percent > 50 ? <div className="mt-2 flex flex-wrap gap-1.5">
       {view.can_compact && <button type="button" disabled={working} title="Summarise this chat now, so each next step reads less." onClick={() => onAct({ action: 'compact' })} className={`rounded-md border px-2 py-1 text-xs disabled:opacity-50 ${full ? 'border-primary bg-primary text-primary-foreground' : 'border-border hover:bg-muted'}`}>Compact now</button>}
@@ -208,14 +214,23 @@ function PeriodDetail({ period }: { period: ChatContextCostPeriod }) {
 }
 
 /** The cost in one line (owner, 22 Nov: it is not charged money on a subscription, so it must not dominate). */
-function CostBlock({ cost }: { cost: ChatContextCost }) {
+export function CostBlock({ cost }: { cost: ChatContextCost }) {
   const heading = costHeading(cost)
   const now = cost.current
   const about = cost.basis === 'actual' ? '' : 'about '
-  const line = [heading.note, (cost.today_usd ?? 0) > 0 ? `today ${about}${usd(cost.today_usd ?? 0)}` : '', `${now.calls.toLocaleString()} model ${now.calls === 1 ? 'call' : 'calls'}`, now.helper_usd > 0 ? `helper agents ${usd(now.helper_usd)} of this` : ''].filter(Boolean).join(' · ')
+  const basisNote = cost.basis === 'actual' ? 'Billed' : cost.basis === 'estimate' ? 'Plan equiv.' : 'Partly plan equiv.'
+  const line = [
+    basisNote,
+    (cost.today_usd ?? 0) > 0 ? `today ${cost.basis === 'actual' ? '' : '~'}${usd(cost.today_usd ?? 0)}` : '',
+    `${now.calls.toLocaleString()} ${now.calls === 1 ? 'call' : 'calls'}`,
+    now.cache_percent > 0 ? `${now.cache_percent}% cached` : '',
+    now.helper_usd > 0 ? `helpers ${usd(now.helper_usd)}` : '',
+  ].filter(Boolean).join(' · ')
+  const lowCache = now.calls >= 4 && now.cache_percent > 0 && now.cache_percent < 55
   return <div>
     <div className="flex items-baseline gap-2 text-[11px]"><span className="min-w-0 flex-1 text-muted-foreground">{heading.label}</span><span className="shrink-0 text-xs font-medium tabular-nums">{heading.value}</span></div>
-    <p className="text-[11px] tabular-nums text-muted-foreground">{line}</p>
+    <p className="text-[11px] tabular-nums text-muted-foreground" title={heading.note}>{line}</p>
+    {lowCache && <p className="mt-0.5 text-[11px] text-amber-600 dark:text-amber-400">Low cache hit ({now.cache_percent}%) — prompt changed mid-chat.</p>}
     {cost.earlier && <p className="flex gap-2 text-[11px] tabular-nums"><span className="flex-1 text-muted-foreground">Whole chat{dayLabel(cost.earlier.from) ? ` since ${dayLabel(cost.earlier.from)}` : ''}</span><span>{about}{usd(cost.total_usd)}</span></p>}
   </div>
 }
@@ -249,7 +264,7 @@ function DetailsBlock({ sessionId, view, used }: { sessionId: string; view: Chat
 }
 
 /** Limit for each message (#4897): what this message used against it; the chat's own is in the Mode menu, ⌥↵ sets one for a single message. */
-function MessageLimitBlock({ sessionId, limit }: { sessionId: string; limit: ChatMessageLimitView }) {
+export function MessageLimitBlock({ sessionId, limit }: { sessionId: string; limit: ChatMessageLimitView }) {
   const turn = limit.turn
   const meter = (label: string, used: number, max: number, text: string) => {
     const percent = Math.min(100, Math.round((used / max) * 100))
@@ -262,12 +277,18 @@ function MessageLimitBlock({ sessionId, limit }: { sessionId: string; limit: Cha
   const none = messageLimitText(limit) === 'None'
   const usdLimit = turn && !limit.steps_only ? turn.usd_limit : 0
   const turnLimited = Boolean(turn && (usdLimit > 0 || turn.step_limit > 0))
+  const openEditor = () => window.dispatchEvent(new CustomEvent(openMessageLimitEvent, { detail: { sessionId } }))
+  if (none && !turnLimited) {
+    return <div className="flex items-baseline gap-2 text-[11px]" data-testid="chat-message-limit-block" title={`Each reply runs until it finishes or you stop it. ${messageLimitKey} sends one message with a limit.`}>
+      <span className="min-w-0 flex-1 text-muted-foreground">Limit per message: <span className="text-foreground">None</span></span>
+      <button type="button" className="shrink-0 text-[11px] text-primary hover:underline" onClick={openEditor}>Set</button>
+    </div>
+  }
   return <div className="space-y-1.5" data-testid="chat-message-limit-block">
     <div className="flex items-baseline gap-2 text-[11px]">
-      <span className="min-w-0 flex-1 text-muted-foreground">Limit for each message</span>
-      <button type="button" className="shrink-0 text-xs text-primary hover:underline" onClick={() => window.dispatchEvent(new CustomEvent(openMessageLimitEvent, { detail: { sessionId } }))}>{none ? 'Set' : `${messageLimitText(limit)} · Change`}</button>
+      <span className="min-w-0 flex-1 text-muted-foreground">Limit per message</span>
+      <button type="button" className="shrink-0 text-[11px] text-primary hover:underline" onClick={openEditor}>{none ? 'Set' : `${messageLimitText(limit)} · Change`}</button>
     </div>
-    {none && !turnLimited && <p className="text-[11px] text-muted-foreground">None. Each reply runs until it finishes or you stop it. {messageLimitKey} sends one message with a limit.</p>}
     {turn?.once && <p className="text-[11px] text-muted-foreground">This message has its own limit ({messageLimitKey}).</p>}
     {turn && usdLimit > 0 && meter('This message', turn.usd, usdLimit, `$${turn.usd.toFixed(2)} of $${usdLimit.toFixed(2)}`)}
     {turn && turn.step_limit > 0 && meter('Steps this message', turn.steps, turn.step_limit, `${turn.steps} of ${turn.step_limit}`)}
@@ -275,36 +296,71 @@ function MessageLimitBlock({ sessionId, limit }: { sessionId: string; limit: Cha
   </div>
 }
 
-/** The chat's compact switches, moved here from the model menu: the server offers them and saves each change. */
-function SettingsBlock({ view, working, onAct }: { view: ChatContextView; working: boolean; onAct: (change: ChatContextChange) => void }) {
+/** Concise inline status for the folded Compacting disclosure ("Idle on · 400K on", "Idle on", "Idle off"). */
+export function compactingSummary(view: Pick<ChatContextView, 'idle_compaction' | 'compact_early'>): string {
+  return [
+    view.idle_compaction ? (view.idle_compaction.on ? 'Idle on' : 'Idle off') : '',
+    view.compact_early ? (view.compact_early.on ? '400K on' : '400K off') : '',
+  ].filter(Boolean).join(' · ')
+}
+
+/** The chat's compact switches, folded at the bottom of the panel so nothing clips on shorter screens (#7100). */
+export function SettingsBlock({ view, working, onAct }: { view: ChatContextView; working: boolean; onAct: (change: ChatContextChange) => void }) {
   if (!view.idle_compaction && !view.compact_early) return null
+  const summary = compactingSummary(view)
   const row = (label: string, on: boolean, hint: string | undefined, change: ChatContextChange) => <label className="flex cursor-pointer items-start gap-2 text-[11px]" title={hint}>
     <input type="checkbox" className="mt-0.5 accent-primary" checked={on} disabled={working} onChange={() => onAct(change)} />
     <span className="min-w-0 flex-1"><span>{label}</span>{hint && <span className="block text-muted-foreground">{hint}</span>}</span>
   </label>
-  return <div className="space-y-1.5">
-    <h4 className="text-[11px] font-medium text-muted-foreground">Compacting</h4>
-    {view.idle_compaction && row('Auto-compact when idle', view.idle_compaction.on, view.idle_compaction_hint, { idle_compaction: !view.idle_compaction.on })}
-    {view.compact_early && row('Compact at 400K', view.compact_early.on, view.compact_early_hint, { compact_early: !view.compact_early.on })}
-  </div>
+  return <details className="group/compact" data-testid="chat-compacting-section">
+    <summary className="flex cursor-pointer list-none items-center gap-1.5 text-[11px] font-medium text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
+      <ChevronRight aria-hidden="true" className="h-3 w-3 transition-transform group-open/compact:rotate-90" />
+      <span>Compacting</span>
+      {summary && <span className="ml-auto font-normal text-[10.5px] text-muted-foreground">{summary}</span>}
+    </summary>
+    <div className="space-y-2 pt-2 pl-4">
+      {view.idle_compaction && row('Auto-compact when idle', view.idle_compaction.on, view.idle_compaction_hint, { idle_compaction: !view.idle_compaction.on })}
+      {view.compact_early && row('Compact at 400K', view.compact_early.on, view.compact_early_hint, { compact_early: !view.compact_early.on })}
+    </div>
+  </details>
 }
 
-/** The account's plan windows with their reset times, and where to see every account and this Crew's usage. */
-function PlanBlock({ view, projectId, onOpenAccounts }: { view: ChatContextView; projectId: string; onOpenAccounts?: () => void }) {
+/** The account's plan windows (or API key spend for BYOK/API-key accounts), plus links to accounts and usage history. */
+export function PlanBlock({ view, projectId, onOpenAccounts }: { view: ChatContextView; projectId: string; onOpenAccounts?: () => void }) {
   const limits = view.limits ?? []
   const link = 'text-[11px] text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+  const isApiKey = view.account_billing === 'api_key' && !limits.length
   return <div>
-    <h4 className="mb-0.5 text-[11px] font-medium text-muted-foreground">Your plan</h4>
-    {limits.map(limit => {
-      const value = Math.round(limit.used_percent)
-      const resets = resetDate(limit.resets_at)
-      return <div key={limit.label} className="mb-1 text-[11px] tabular-nums">
-        <div className="flex gap-2"><span className="min-w-8 shrink-0">{limit.label}</span><span className="flex-1 text-muted-foreground">{value}% used{resets ? ` · resets ${resets}` : ''}</span></div>
-        <div className="mt-0.5 h-1 overflow-hidden rounded-full bg-muted"><div className={`h-1 rounded-full ${value >= 90 ? 'bg-diff-del' : value >= 75 ? 'bg-amber-500' : 'bg-muted-foreground/60'}`} style={{ width: `${Math.min(100, Math.max(0, value))}%` }} /></div>
-      </div>
-    })}
-    {!limits.length && <p className="text-[11px] text-muted-foreground">{view.limits_note || 'This account has not reported its plan use yet.'}</p>}
-    <div className="mt-1 flex flex-wrap gap-x-3">
+    <div className="mb-1 flex items-baseline justify-between gap-2 text-[11px]">
+      <h4 className="shrink-0 font-medium text-muted-foreground">{isApiKey ? 'API key spend' : 'Your plan'}</h4>
+      {view.account_label && <span className="min-w-0 truncate text-[10.5px] text-muted-foreground" title={view.account_label}>{view.account_label}</span>}
+    </div>
+    {isApiKey ? (
+      view.account_spend
+        ? <p className="text-[11px] tabular-nums text-muted-foreground">Today {usd(view.account_spend.today_usd)} · This week {usd(view.account_spend.week_usd)}{view.account_spend.own_share ? ' (your share)' : ''}</p>
+        : <p className="text-[11px] text-muted-foreground">{view.limits_note || 'Billed per token on this API key.'}</p>
+    ) : <>
+      {limits.map(limit => {
+        const value = Math.round(limit.used_percent)
+        const resets = resetDate(limit.resets_at)
+        const barTone = value >= 90 || limit.pace_tone === 'hot' ? 'bg-diff-del' : value >= 75 || limit.pace_tone === 'fast' ? 'bg-amber-500' : 'bg-muted-foreground/60'
+        const paceClass = limit.pace_tone === 'hot'
+          ? 'bg-diff-del/15 text-diff-del'
+          : 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
+        return <div key={limit.label} className="mb-1.5 last-of-type:mb-0 text-[11px] tabular-nums">
+          <div className="flex items-baseline gap-2">
+            <span className="min-w-8 shrink-0 font-medium">{limit.label}</span>
+            <span className="min-w-0 flex-1 text-muted-foreground">
+              {value}%{resets ? ` · resets ${resets}` : ' used'}
+              {limit.pace_label && <span className={`ml-1 inline-block rounded-full px-1.5 text-[10px] font-medium leading-[1.35] ${paceClass}`}>{limit.pace_label}</span>}
+            </span>
+          </div>
+          <div className="mt-0.5 h-1 overflow-hidden rounded-full bg-muted"><div className={`h-1 rounded-full ${barTone}`} style={{ width: `${Math.min(100, Math.max(0, value))}%` }} /></div>
+        </div>
+      })}
+      {!limits.length && <p className="text-[11px] text-muted-foreground">{view.limits_note || 'This account has not reported its plan use yet.'}</p>}
+    </>}
+    <div className="mt-1.5 flex flex-wrap gap-x-3">
       <button type="button" className={link} onClick={onOpenAccounts ?? openSubscriptionLimits}>All accounts and usage</button>
       {projectId && <button type="button" className={link} onClick={() => window.dispatchEvent(new CustomEvent('agentworks:open-chat-usage', { detail: { projectId } }))}>Usage history</button>}
     </div>

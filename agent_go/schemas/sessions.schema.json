@@ -1,5 +1,25 @@
 {
   "$defs": {
+    "AccountSpend": {
+      "additionalProperties": false,
+      "properties": {
+        "own_share": {
+          "type": "boolean"
+        },
+        "today_usd": {
+          "type": "number"
+        },
+        "week_usd": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "today_usd",
+        "week_usd",
+        "own_share"
+      ],
+      "type": "object"
+    },
     "ActiveSession": {
       "additionalProperties": false,
       "properties": {
@@ -468,6 +488,25 @@
         "access": {
           "$ref": "#/$defs/ChatAccessView"
         },
+        "account_billing": {
+          "enum": [
+            "api_key",
+            "subscription"
+          ],
+          "type": "string"
+        },
+        "account_label": {
+          "type": "string"
+        },
+        "account_spend": {
+          "$ref": "#/$defs/AccountSpend"
+        },
+        "auto_compact_at": {
+          "type": "integer"
+        },
+        "auto_compact_note": {
+          "type": "string"
+        },
         "can_compact": {
           "type": "boolean"
         },
@@ -688,6 +727,16 @@
       "additionalProperties": false,
       "properties": {
         "label": {
+          "type": "string"
+        },
+        "pace_label": {
+          "type": "string"
+        },
+        "pace_tone": {
+          "enum": [
+            "fast",
+            "hot"
+          ],
           "type": "string"
         },
         "resets_at": {
