@@ -274,13 +274,12 @@ func artifactCommentAgent(ctx context.Context, target dashboardTarget, id string
 	if err != nil || len(chats) == 0 {
 		return chat, "no_chat", false
 	}
-	main := crewOwnerDefaultAgentKey(target.ID)
 	for _, c := range chats {
-		if c.OwnerID == projectOwner && main != "" && c.Record.ConversationKey == main {
+		if c.Record.IsDefaultAgent {
 			return c, "main_agent", true
 		}
 	}
-	return chats[0], "first_agent", true
+	return slices.MaxFunc(chats, func(a, b crewOwnerChat) int { return strings.Compare(a.Record.UpdatedAt, b.Record.UpdatedAt) }), "latest_agent", true
 }
 
 func artifactCommentAgentName(chat crewOwnerChat) string {
