@@ -44,7 +44,6 @@ export function WorkContextSubmenu({
   view,
   scope,
   workspacePath,
-  profileId,
   inventory,
   integrations,
   apps,
@@ -64,7 +63,6 @@ export function WorkContextSubmenu({
   view: 'full' | 'integrations'
   scope: string
   workspacePath: string
-  profileId: 'work'
   inventory: CrewMenuItem[]
   integrations: CrewMenuItem[]
   apps: CrewPanelRow[]
@@ -87,7 +85,7 @@ export function WorkContextSubmenu({
       <Row icon={CalendarClock} detail={details?.['schedules:schedules']} onClick={() => onOpenAutomation('schedules')}>Schedules</Row>
     </div>
     if (item.id === 'dashboard') return <WorkspaceDashboardMenu key={item.id} documents={documents} createTarget={dashboardChatTarget} onSelect={path => onOpen({ ...item, reportPath: path })}/>
-    if (item.id === 'browser') return <WorkspaceBrowserRow key={item.id} workspacePath={workspacePath} profileId={profileId} status={browser} onClick={() => onOpen(item)}/>
+    if (item.id === 'browser') return <WorkspaceBrowserRow key={item.id} status={browser} onClick={() => onOpen(item)}/>
     const connections = view === 'integrations' ? apps.filter(row => row.destination === item.id) : []
     const status = details?.[item.id]
     const color = connections.some(row => row.attention) ? 'text-warning' : connections.some(row => row.connected) ? 'text-success' : undefined

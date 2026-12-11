@@ -2,8 +2,10 @@ import { Cloud, Laptop, Loader2, Server } from 'lucide-react'
 import { TID } from '../../testids'
 
 /** A place a chat can run, as its card shows it. */
-export type PlaceCard = { id: string; kind: 'mac' | 'online' | 'ssh'; name: string; line: string; unavailable?: boolean }
+export type PlaceCard = { id: string; kind: 'mac' | 'online' | 'ssh'; name: string; line: string; unavailable?: boolean; browser?: string }
 
+/** Which browser an agent gets there (owner, 11 Dec, #7022): online agents never use the person's own. */
+export const PLACE_BROWSER = { mac: 'Can use your Chrome', online: 'Uses the server’s browser, not yours', ssh: 'No browser' }
 const ICONS = { mac: Laptop, online: Cloud, ssh: Server }
 
 /** "Runs on": one card for each place, shown by a new agent's empty chat and by New project (#6841). */
@@ -19,6 +21,7 @@ export function PlaceCards({ places, value, busy, onPick }: { places: PlaceCard[
           <span className="truncate">{place.name}</span>
         </span>
         <span className="mt-0.5 text-xs text-muted-foreground">{busy === place.id ? 'Starting…' : place.line}</span>
+        {!place.unavailable && busy !== place.id && <span className="text-xs text-muted-foreground">{place.browser ?? PLACE_BROWSER[place.kind]}</span>}
       </button>
     })}
   </div>

@@ -170,7 +170,7 @@ export function BrowserWorkspacePanel({ chatContextTabId, workspacePath, browser
         const isAlso = isAlsoMode('headless') && !isMain
         const active = isMain || isAlso
         const subtitle = isMain
-          ? 'Runs on the server · agents use this one by default'
+          ? modes.includes('extension') ? 'Runs on the server · agents use this one by default' : 'Runs on the server. Your own browser and sign-ins are not used.'
           : isAlso
             ? 'Runs on the server · agents use it when asked for "headless"'
             : 'Runs on the server, without your sign-ins'
@@ -199,7 +199,10 @@ export function BrowserWorkspacePanel({ chatContextTabId, workspacePath, browser
     </>
   }
   const overview = configurable ? (actions: BrowserEmptyStateActions) => <>
-    {connection.loading ? <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="h-3.5 w-3.5 animate-spin" />Checking browser connections…</p> : <ChromeExtensionConnection key={`${extensionProfile}:${workspacePath}`} connection={connection} mac={mac} extraBrowsers={modeCards(actions)} />}
+    {connection.loading ? <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="h-3.5 w-3.5 animate-spin" />Checking browser connections…</p> : modes.length > 0 && !modes.includes('extension')
+      // An online project's agents use the server's browser only (#7022).
+      ? <div className="space-y-3" aria-label="Choose browser">{modeCards(actions)}{connection.error && <p role="alert" className="text-xs text-destructive">{connection.error}</p>}</div>
+      : <ChromeExtensionConnection key={`${extensionProfile}:${workspacePath}`} connection={connection} mac={mac} extraBrowsers={modeCards(actions)} />}
   </> : undefined
 
   return <div data-testid={TID.BROWSER_PANEL} className="flex h-full min-h-0 flex-1 flex-col"><WorkflowLiveBrowser key={workspacePath} chatContextTabId={chatContextTabId} workspacePath={workspacePath} scopeNoun={scopeNoun} profileId={profileId} overview={overview} overviewFooter={configurable ? <BrowserScriptSetup onSendToAgent={onSendToAgent} /> : undefined} /></div>

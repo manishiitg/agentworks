@@ -72,6 +72,7 @@ func crewScriptManifest(ctx context.Context, binding *crewExecutableBinding) (*W
 	if err != nil {
 		return nil, false, err
 	}
+	applyServerBrowserOnly(binding.CrewRoot, &manifest.Capabilities)
 
 	if err := loadWorkflowEntryActions(ctx, binding.Root, manifest); err != nil {
 		return nil, false, err

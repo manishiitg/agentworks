@@ -49,7 +49,7 @@ Every Watcher detector is a scheduled check (every 5 to 15 minutes) that prints 
 - **Mail, Drive, Sheets:** Google through the bridge's `google/gog` route (`gmail search`, `drive ls`/`drive search`, `sheets get`). The Google connection must allow that service; if not, say which to turn on in Vault.
 - **GitHub issues:** the GitHub API with the person's selected token secret.
 - **Linear, Jira, Notion and other apps:** their read-only list, get or search tools through the bridge. If an app has none, say so plainly.
-- **Browser backup:** when an app's connection fails, POST `browser/read` with `{"url": "https://..."}` reads the page's visible text in this project's Chrome (AgentWorks extension only, while connected).
+- **Browser backup:** when an app's connection fails, POST `browser/read` with `{"url": "https://..."}` reads the page's visible text in this project's Chrome (AgentWorks extension only, while connected; not in a project on the server, which has no personal Chrome).
 
 ## Lead agent instructions
 

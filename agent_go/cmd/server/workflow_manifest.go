@@ -775,6 +775,8 @@ func readWorkflowManifest(ctx context.Context, workspacePath string, persistMigr
 	// them through the normal manifest writer and changelog. Never rewrite a
 	// published snapshot for this product policy change.
 
+	applyServerBrowserOnly(workspacePath, &m.Capabilities)
+
 	llmConfigMigrated := workflowtypes.NormalizePresetLLMConfig(m.Capabilities.LLMConfig)
 
 	// A field retired from the Go schema (e.g. a past execution_defaults knob

@@ -96,7 +96,7 @@ func (api *StreamingAPI) handleBrowserExtension(w http.ResponseWriter, r *http.R
 			AlsoModes    []string           `json:"also_modes,omitempty"`
 			AllowedModes []string           `json:"allowed_modes"`
 			CDPBrowsers  []browser.CDPEntry `json:"cdp_browsers,omitempty"`
-		}{status, settings.Mode, settings.AlsoModes, browser.VisibleModes(), settings.cdpEntries()})
+		}{status, settings.Mode, settings.AlsoModes, workspaceBrowserModes(workspace), settings.cdpEntries()})
 		return
 	}
 	physical, err := api.projectExtensionAccess(r, workspace, r.URL.Query().Get("profile_id"))
@@ -127,6 +127,11 @@ func (api *StreamingAPI) handleBrowserExtension(w http.ResponseWriter, r *http.R
 		}
 		if json.NewDecoder(io.LimitReader(r.Body, 1024)).Decode(&req) != nil {
 			http.Error(w, "Invalid browser request", 400)
+			return
+		}
+		if (req.Action == "connect" || req.Action == "also") && serverBrowserOnly(workspace) {
+			log.Printf("[BROWSER_MODE] event=refused action=%s workspace=%q user=%s reason=server_browser_only", req.Action, workspace, user)
+			http.Error(w, serverBrowserOnlyMessage, 400)
 			return
 		}
 		switch req.Action {
@@ -438,7 +443,7 @@ func (api *StreamingAPI) handleBrowserExtension(w http.ResponseWriter, r *http.R
 		AlsoModes    []string           `json:"also_modes,omitempty"`
 		AllowedModes []string           `json:"allowed_modes"`
 		CDPBrowsers  []browser.CDPEntry `json:"cdp_browsers,omitempty"`
-	}{status, settings.Mode, settings.AlsoModes, browser.VisibleModes(), settings.cdpEntries()})
+	}{status, settings.Mode, settings.AlsoModes, workspaceBrowserModes(workspace), settings.cdpEntries()})
 }
 func (api *StreamingAPI) handleBrowserExtensionConnect(w http.ResponseWriter, r *http.Request) {
 	browserrelay.Default.ServeExtensionAuthorizedWithNames(w, r, func(user, scope, workspace, profile string) error {
@@ -512,6 +517,9 @@ func (api *StreamingAPI) handleBrowserExtensionDownload(w http.ResponseWriter, r
 // Only creation calls this: visiting a panel never replaces an existing choice.
 // Reusing a personal account browser grants only this new Crew's own tabs.
 func selectSoleNewCrewBrowser(ctx context.Context, user, workspace, profile string) error {
+	if serverBrowserOnly(workspace) {
+		return nil
+	}
 	var id string
 	for _, connection := range browserrelay.Default.Browsers(user) {
 		if !connection.Enabled || !connection.Connected {

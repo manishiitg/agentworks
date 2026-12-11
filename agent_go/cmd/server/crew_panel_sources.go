@@ -289,43 +289,42 @@ func (api *StreamingAPI) crewPanelSources(r *http.Request, project, workspace st
 			}
 			return section, err
 		}},
-		{id: "browser", title: "Browser", allowed: connections, read: func(ctx context.Context) (crewPanelSection, error) {
+		{id: "browser", title: "Browser", allowed: connections || serverBrowserOnly(workspace), read: func(ctx context.Context) (crewPanelSection, error) {
 			section := crewPanelSection{}
-			data, _, statusCode, err := api.browserExtensionStatusForRequest(r.WithContext(ctx), workspace, "work")
+			open := false
+			for _, s := range api.liveBrowserSessionsForWorkspace(ctx, workspace) {
+				// Completed Playwright recordings are replays, not live connections.
+				open = open || s["state"] != "completed"
+			}
+			if serverBrowserOnly(workspace) {
+				// Everyone working in an online project sees which browser it uses, not only its owner.
+				physical, err := api.browserWorkspaceAccess(r.WithContext(ctx), workspace, "work", false)
+				if err != nil {
+					return section, crewPanelReadError{status: http.StatusForbidden, reason: err.Error()}
+				}
+				settings, err := readWorkspaceBrowserSettings(ctx, physical)
+				if err != nil {
+					return section, crewPanelReadError{status: http.StatusBadGateway, reason: err.Error()}
+				}
+				row, note := crewPanelBrowserRow(settings, "", false, open)
+				section.Detail, section.Rows = note, []crewPanelRow{row}
+				return section, nil
+			}
+			data, settings, statusCode, err := api.browserExtensionStatusForRequest(r.WithContext(ctx), workspace, "work")
 			if err != nil {
 				return section, crewPanelReadError{status: statusCode, reason: err.Error()}
 			}
-			name := "Browser"
-			label := "No browser open"
-			connected := data.Connected
+			name := ""
 			if data.Selected {
-				label = "Browser offline"
+				name = "Chrome"
 				for _, b := range data.Browsers {
 					if b.ID == data.BrowserID {
 						name = b.Name
-						if b.Connected {
-							label = "Connecting…"
-						}
-					}
-				}
-				if connected {
-					label = "Connected"
-				}
-			} else {
-				liveSessions := api.liveBrowserSessionsForWorkspace(ctx, workspace)
-				if data.AccountConnected {
-					label = "Choose browser"
-				}
-				for _, s := range liveSessions {
-					if s["state"] != "completed" {
-						connected = true
-						label = "Connected"
-						break
 					}
 				}
 			}
-			section.Detail = label
-			section.Rows = []crewPanelRow{{ID: "browser", Label: name, Detail: label, Destination: "browser", Connected: connected}}
+			row, note := crewPanelBrowserRow(settings, name, data.Connected, open)
+			section.Detail, section.Rows = note, []crewPanelRow{row}
 			return section, nil
 		}},
 		{id: "github", title: "GitHub", allowed: connections, read: func(ctx context.Context) (crewPanelSection, error) {

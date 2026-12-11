@@ -1,6 +1,7 @@
 package server
 
 import (
+	"log"
 	"net/http"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/browserrelay"
@@ -90,6 +91,11 @@ func (api *StreamingAPI) externalBrowserConnectionsCall(w http.ResponseWriter, r
 	}
 	if _, err := api.projectExtensionAccess(r, root, profile); err != nil {
 		externalError(w, 403, "forbidden", "This project cannot use your personal browser. Choose a project you build.")
+		return
+	}
+	if (action == "select" || action == "add") && serverBrowserOnly(root) {
+		log.Printf("[BROWSER_MODE] event=refused action=%s workspace=%q user=%s reason=server_browser_only", action, root, c.UserID)
+		externalError(w, 400, "server_browser_only", serverBrowserOnlyMessage)
 		return
 	}
 	scope := browserSessionForWorkspace(c.UserID, root)

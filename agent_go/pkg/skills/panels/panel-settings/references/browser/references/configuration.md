@@ -5,7 +5,11 @@ chat, `browser` lists the person's saved Chrome and Edge browsers,
 returns their setup link, and selects or disconnects one for this project. It never
 disconnects the person's other projects.
 
-A project can use several browsers at the same time: one main browser and others
+A project on the server uses the server's browser only (`headless`): it cannot be
+connected to a person's own Chrome or Edge. To work in someone's signed-in Chrome,
+use an agent on their computer. A project on an SSH machine has no browser.
+
+Elsewhere, a project can use several browsers at the same time: one main browser and others
 added alongside it — including multiple Chrome/Edge extension profiles and, when
 supported by the installation, CDP (`AgentWorks' own Chrome`) or the server
 browser (`headless`). `agent_browser` status lists connected extension browsers
