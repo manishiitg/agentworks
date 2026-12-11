@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 """Daily disk maintenance for a Linux host running AgentWorks (PLAT-746-799). Runs as root.
 
-1. In chat folders (.sandbox-cache) unused for IDLE_DAYS: remove download caches and temp
-   files. Chat history, session databases, settings, homes and logins are never touched.
+1. Remove whole chat runtime folders (cli-runtimes/v1/<digest>, in the app's state and in each slot's
+   state) unused for RUNTIME_IDLE_DAYS, and deleted chats' folders (the server renames them to
+   .deleted-<digest>-<time> when the chat is deleted) at once (GitHub #7108). A chat that comes back
+   after that starts a fresh native session from its saved history, which lives elsewhere.
+   In the remaining chat folders (.sandbox-cache) unused for IDLE_DAYS: remove download caches and
+   temp files. Chat history, session databases, settings, homes and logins stay there.
 2. Remove a slot's shared tool-cache when it is over TOOL_CACHE_CAP_GB and unused.
 3. Remove regenerable temp caches: node compile cache files and leftover go-build temp folders
    in /tmp, and root's Go build cache files, once unused for TEMP_CACHE_DAYS.
@@ -15,6 +19,8 @@ Nothing a live process points at is removed. Without --apply it only reports.
 import argparse, glob, json, os, re, shutil, stat, subprocess, time
 
 IDLE_DAYS = 7
+RUNTIME_IDLE_DAYS = 30  # a chat runtime folder unused this long goes whole (#7108)
+RUNTIME_NAME = re.compile(r'[0-9a-f]{64}|\.deleted-[0-9a-f]{64}-[0-9]+')  # a chat's, or a deleted chat's
 TOOL_CACHE_CAP_GB = 10
 LOW_FREE_PERCENT = 15
 KEEP_REPORTS = 60
@@ -134,6 +140,39 @@ def clean_chats(root, live, apply, now):
     log('chat_caches', applied=apply, freed_gb='%.1f' % (freed / 1e9))
 
 
+def runtime_folders(root):
+    """Chat runtime folders: <product>/state/cli-runtimes/v1/* (before slots) and
+    <product>/slots/state/<slot>/cli-runtimes/v1/*. Only real folders named by a digest."""
+    out = []
+    for pattern in ('/*/state/cli-runtimes/v1', '/*/slots/state/*/cli-runtimes/v1'):
+        for base in glob.glob(glob.escape(root) + pattern):
+            try:
+                with os.scandir(base) as entries:  # scandir, not glob: glob skips the .deleted- names
+                    out += [e.path for e in entries if RUNTIME_NAME.fullmatch(e.name) and e.is_dir(follow_symlinks=False)]
+            except OSError:
+                pass
+    return sorted(out)
+
+
+def prune_runtimes(root, live, apply, now):
+    """Remove deleted chats' runtime folders and whole runtime folders idle for RUNTIME_IDLE_DAYS (#7108)."""
+    counts = {'deleted': 0, 'idle': 0, 'in_use': 0, 'recent': 0}
+    freed = {'deleted': 0, 'idle': 0}
+    for path in runtime_folders(root):
+        kind = 'deleted' if os.path.basename(path).startswith('.deleted-') else 'idle'
+        if used(path, live):
+            counts['in_use'] += 1
+            continue
+        if kind == 'idle' and now - newest(path) <= RUNTIME_IDLE_DAYS * 86400:
+            counts['recent'] += 1
+            continue
+        counts[kind] += 1
+        freed[kind] += rm(path, apply)
+    log('chat_runtimes', applied=apply, removed_deleted=counts['deleted'], removed_idle=counts['idle'],
+        kept_in_use=counts['in_use'], kept_recent=counts['recent'], freed_deleted_gb='%.1f' % (freed['deleted'] / 1e9),
+        freed_idle_gb='%.1f' % (freed['idle'] / 1e9), idle_days=RUNTIME_IDLE_DAYS)
+
+
 def cap_tool_caches(root, live, apply):
     for path in glob.glob(root + '/*/slots/state/*/tool-cache'):
         total = size(path)
@@ -218,6 +257,7 @@ def main():
     args = parser.parse_args()
     root = os.path.realpath(args.root)
     live = refs()
+    prune_runtimes(root, live, args.apply, time.time())
     clean_chats(root, live, args.apply, time.time())
     cap_tool_caches(root, live, args.apply)
     clean_temp_caches(live, args.apply, time.time())
