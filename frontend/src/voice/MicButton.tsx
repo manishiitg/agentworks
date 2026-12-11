@@ -34,6 +34,9 @@ interface MicButtonProps {
   bannerHost?: HTMLElement | null
   /** Only the visible composer should own the global ⌥ / ⌘⇧M shortcuts. */
   shortcutEnabled?: boolean
+  /** An open box over the chat (a comment): while it is mounted it has the voice
+   * keys and the chat composer does not. */
+  takesShortcuts?: boolean
   disabled?: boolean
   /** Called at the moment a recording stops; true sends the transcript right
    * away instead of leaving it for the user to send. A function, not a plain boolean, so a Settings toggle
@@ -51,6 +54,9 @@ interface MicButtonProps {
 
 type SetupPhase = 'unknown' | 'needed' | 'offer' | 'downloading' | 'ready' | 'failed'
 type DictationTrigger = 'click' | 'hold-alt' | 'hold-space' | 'hold-touch' | 'tap'
+
+// Open boxes that take the voice keys, the newest last.
+const shortcutTakers: object[] = []
 
 const ALT_HOLD_MS = 300
 const SPACE_HOLD_MS = 280
@@ -101,6 +107,7 @@ export const MicButton = forwardRef(function MicButton({
   onStateChange,
   bannerHost,
   shortcutEnabled = true,
+  takesShortcuts = false,
   disabled,
   autoSubmitOnStop,
   hideButton = false,
@@ -334,18 +341,27 @@ export const MicButton = forwardRef(function MicButton({
     return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [micState, cancelDictation])
 
+  const shortcutSelf = useRef({})
+  const hasShortcuts = useCallback(() => !shortcutTakers.length || shortcutTakers[shortcutTakers.length - 1] === shortcutSelf.current, [])
+  useEffect(() => {
+    if (!takesShortcuts) return
+    const self = shortcutSelf.current
+    shortcutTakers.push(self)
+    return () => { shortcutTakers.splice(shortcutTakers.indexOf(self), 1) }
+  }, [takesShortcuts])
+
   // ⌘⇧M (Ctrl⇧M) toggles dictation from anywhere in the window.
   useEffect(() => {
     if (!shortcutEnabled || disabled) return
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && (e.key === 'm' || e.key === 'M')) {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && (e.key === 'm' || e.key === 'M') && hasShortcuts()) {
         e.preventDefault()
         toggle('tap')
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [shortcutEnabled, disabled, toggle])
+  }, [shortcutEnabled, disabled, toggle, hasShortcuts])
 
   // ⌥ (Option) supports BOTH hold-to-talk (>300 ms, release to finish) and
   // quick solo tap (<300 ms, hands-free toggle). Combined ⌥ chords (⌥+arrow,
@@ -376,7 +392,7 @@ export const MicButton = forwardRef(function MicButton({
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Alt') {
-        if (e.repeat || e.metaKey || e.ctrlKey || e.shiftKey) return
+        if (e.repeat || e.metaKey || e.ctrlKey || e.shiftKey || !hasShortcuts()) return
         downAt = Date.now()
         solo = true
         altHoldActiveRef.current = false
@@ -424,7 +440,7 @@ export const MicButton = forwardRef(function MicButton({
       window.removeEventListener('mousedown', onInterrupt)
       window.removeEventListener('blur', onInterrupt)
     }
-  }, [shortcutEnabled, disabled])
+  }, [shortcutEnabled, disabled, hasShortcuts])
 
   // Optional Hold Space push-to-talk when the composer is focused and empty.
   useEffect(() => {
@@ -700,11 +716,11 @@ export const MicButton = forwardRef(function MicButton({
       </span>
     ) : (
       <span className="flex flex-col gap-1.5 rounded-xl border border-border bg-card px-3 py-2 text-xs text-foreground shadow-sm" role="status">
-        <span className="flex items-start gap-2">
+        <span className="flex flex-wrap items-start gap-x-2">
           <span className="mt-1.5 h-2 w-2 shrink-0 animate-pulse rounded-full bg-red-500" aria-hidden="true" />
           <span className="sr-only">{recording ? 'Listening' : 'Finishing'}</span>
           <span
-            className={`min-w-0 flex-1 whitespace-pre-wrap break-words leading-5 ${transcriptPreview ? '' : 'italic text-muted-foreground'}`}
+            className={`min-w-40 flex-1 whitespace-pre-wrap break-words leading-5 ${transcriptPreview ? '' : 'italic text-muted-foreground'}`}
             title={transcript || undefined}
           >
             {transcriptPreview || 'Listening…'}
@@ -755,7 +771,7 @@ export const MicButton = forwardRef(function MicButton({
     banner = (
       <span className={bannerClass} role="status">
         <Download className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-        <span className="min-w-0 flex-1 truncate">Download voice model (~{sizeLabel}, one-time)</span>
+        <span className="min-w-0 flex-1">Download voice model (~{sizeLabel}, one-time)</span>
         <button type="button" className="shrink-0 rounded-full bg-primary px-2.5 py-0.5 text-xs font-medium text-primary-foreground hover:opacity-90" onClick={() => { void beginSetup() }}>
           Download
         </button>

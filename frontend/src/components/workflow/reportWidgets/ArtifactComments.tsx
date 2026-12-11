@@ -1,6 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Loader2, MessageSquare, MessageSquarePlus, X } from 'lucide-react'
 import api from '../../../services/api'
+import { useCapabilitiesStore } from '../../../stores/useCapabilitiesStore'
+import { useChatDisplayStore } from '../../../stores/useChatDisplayStore'
+import type { MicButtonHandle, MicState } from '../../../voice/MicButton'
 import { formatRelativeSeconds } from '../../../utils/relativeTime'
 import type { CommentPlace, PageCommentEvent, PageComments } from './pageComments'
 
@@ -13,7 +16,11 @@ type View = { comments: Comment[]; me: string; builder: boolean; can_send: boole
 type Draft = { place?: CommentPlace; quote: string }
 type Change = { action: 'add' | 'reply' | 'resolve' | 'reopen' | 'send'; comment_id?: string; comment_ids?: string[]; text?: string; quote?: string; where?: CommentPlace }
 
+// Loaded when a box opens, so the first page load stays within its size budget.
+const MicButton = lazy(() => import('../../../voice/MicButton').then(module => ({ default: module.MicButton })))
+
 const DRAFT = 'draft'
+const leaveForReview = () => false
 // The panel sits beside the page from this width; a narrower view gets it as a sheet from the bottom.
 const BESIDE_MIN = 720
 
@@ -31,17 +38,38 @@ function Composer({ label, placeholder, action, busy, onCancel, onSubmit }: {
   label: string; placeholder: string; action: string; busy: boolean; onCancel: () => void; onSubmit: (text: string) => void
 }) {
   const [text, setText] = useState('')
-  const submit = () => { if (text.trim() && !busy) onSubmit(text.trim()) }
+  const box = useRef<HTMLTextAreaElement>(null)
+  // Speaking (#7179): the chat's microphone. What was said lands in the box to check; saving stays a press.
+  const voiceAvailable = useCapabilitiesStore(state => state.capabilities?.voice?.available ?? false)
+  const showMicrophone = useChatDisplayStore(state => state.showMicrophone)
+  const mic = useRef<MicButtonHandle>(null)
+  const [micState, setMicState] = useState<MicState>('idle')
+  const [banner, setBanner] = useState<HTMLElement | null>(null)
+  const recording = micState === 'recording'
+  const speaking = micState !== 'idle'
+  const heard = useCallback((words: string) => {
+    setText(typed => typed && !/\s$/.test(typed) ? `${typed} ${words}` : typed + words)
+    box.current?.focus()
+  }, [])
+  const boxIsEmpty = useCallback(() => !!box.current && document.activeElement === box.current && !box.current.value.trim(), [])
+  const submit = () => {
+    if (recording) mic.current?.stopDictation()
+    else if (text.trim() && !busy && !speaking) onSubmit(text.trim())
+  }
   return <form onSubmit={event => { event.preventDefault(); submit() }}>
-    <textarea autoFocus aria-label={label} placeholder={placeholder} value={text} maxLength={4000} onChange={event => setText(event.target.value)}
+    <textarea ref={box} autoFocus aria-label={label} placeholder={placeholder} value={text} maxLength={4000} onChange={event => setText(event.target.value)}
       onKeyDown={event => {
         if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); submit() }
+        else if (event.key === 'Enter' && recording) { event.preventDefault(); mic.current?.stopDictation() }
         if (event.key === 'Escape') { event.stopPropagation(); onCancel() }
       }}
       className="mt-2 block min-h-16 w-full resize-y rounded-md border border-border bg-background px-2.5 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" />
-    <div className="mt-2 flex justify-end gap-2">
+    <div ref={setBanner} className="mt-2" />
+    <div className="flex items-center justify-end gap-2">
+      {voiceAvailable && (showMicrophone || speaking) && <div className="mr-auto"><Suspense fallback={null}><MicButton ref={mic} profileId="" onText={heard} onStateChange={setMicState}
+        bannerHost={banner} takesShortcuts disabled={busy} autoSubmitOnStop={leaveForReview} canHoldSpace={boxIsEmpty} /></Suspense></div>}
       <button type="button" className={button} onClick={onCancel}>Cancel</button>
-      <button type="submit" className={mainButton} disabled={busy || !text.trim()}>{action}</button>
+      <button type="submit" className={mainButton} disabled={busy || (!recording && (speaking || !text.trim()))}>{action}</button>
     </div>
   </form>
 }
