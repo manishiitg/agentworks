@@ -211,3 +211,16 @@ describe('concurrent Chat + Schedule session isolation', () => {
     expect(chatIDs).toEqual(['chat-live-1'])
   })
 })
+
+// #7038: after switching accounts, the Team's copy of a teammate's agent (a tab of the Mac project) sent the open online
+// chat's requests to this Mac, and the chat opened empty.
+it('a chat with two tabs belongs to the open one, then to its own project, not a Team copy', async () => {
+  const { sessionProjectId } = await import('./useChatStore')
+  const tabs = {
+    copy: { tabId: 'copy', sessionId: 's', metadata: { agentProfileProjectId: 'mac', agentProfileConversationKey: 'mac:team:online:chat:a' } },
+    own: { tabId: 'own', sessionId: 's', metadata: { agentProfileProjectId: 'online', agentProfileConversationKey: 'online:chat:a' } },
+  } as unknown as Parameters<typeof sessionProjectId>[1]
+  expect(sessionProjectId('s', tabs, 'own')).toBe('online')
+  expect(sessionProjectId('s', tabs, null)).toBe('online')
+  expect(sessionProjectId('s', tabs, 'copy')).toBe('mac')
+})
