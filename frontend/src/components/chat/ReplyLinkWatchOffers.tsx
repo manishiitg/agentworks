@@ -34,7 +34,6 @@ function linkIcon(kind: WatchableLinkKind) {
   switch (kind) {
     case 'slack':
       return <MessageSquare className="h-3.5 w-3.5 shrink-0 text-warning" aria-hidden="true" />
-    case 'github_pr':
     case 'github_issue':
       return <GitPullRequest className="h-3.5 w-3.5 shrink-0 text-warning" aria-hidden="true" />
     case 'google_doc':
@@ -71,9 +70,10 @@ function buildAgentSetupPrompt(offer: ReplyLinkWatchOffer, variant: 'primary' | 
 
 /**
  * Unified inside-chat Watch chip rendered below a reply whenever the turn mentions
- * a Slack, GitHub PR/Issue, Google Doc/Sheet/Slides, Linear ticket, or Notion link (#6993).
+ * a Slack, GitHub Issue, Google Doc/Sheet/Slides, Linear ticket, or Notion link (#6993, #7088).
+ * GitHub PRs use PRWatcherControls on the PR card instead of duplicating Watch & fix here.
  *
- * - Slack & GitHub PR: native 1-click server Watchers (zero LLM turn).
+ * - Slack: native 1-click server Watcher (zero LLM turn).
  * - GitHub Issue, Google Doc, Linear, Notion: sends a crisp Watcher-setup message to this chat.
  * - Hidden while streaming, max 1 offer per reply, permanently dismissible per link with Undo.
  */
@@ -120,13 +120,6 @@ export function ReplyLinkWatchOffers({
           skipBots: true,
           skipSelf: true,
         })
-        onStarted?.()
-      } else if (offer.kind === 'github_pr' && offer.githubRepo && offer.githubNumber) {
-        const mode = variant === 'secondary' ? 'checks' : 'ready'
-        await conditionTriggersApi.watchPR(projectId, sessionId, {
-          repository: offer.githubRepo,
-          number: offer.githubNumber,
-        }, mode)
         onStarted?.()
       } else {
         if (!tabId) throw new Error('This chat is not ready to send messages yet.')

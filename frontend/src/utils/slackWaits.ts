@@ -582,7 +582,7 @@ export function summarizeProjectWatcherNudgeState(
   }
 }
 
-export type WatchableLinkKind = 'slack' | 'github_pr' | 'github_issue' | 'google_doc' | 'linear' | 'notion'
+export type WatchableLinkKind = 'slack' | 'github_issue' | 'google_doc' | 'linear' | 'notion'
 
 export interface ReplyLinkWatchOffer {
   kind: WatchableLinkKind
@@ -605,7 +605,8 @@ export interface ReplyLinkWatchOffer {
 const GENERIC_HTTPS_URL_RE = /https:\/\/[^\s<>)\]"']+/gi
 
 /**
- * Parse one Slack, GitHub PR/Issue, Google Doc/Sheet/Slides, Linear ticket, or Notion page URL (#6993).
+ * Parse one Slack, GitHub Issue, Google Doc/Sheet/Slides, Linear ticket, or Notion page URL (#6993, #7088).
+ * GitHub PR URLs are intentionally excluded here because PRWatcherControls already provides Watch & fix on PR cards.
  * Pure client-side parse — zero network calls.
  */
 export function parseWatchableLinkUrl(rawInput: string): ReplyLinkWatchOffer | null {
@@ -640,23 +641,21 @@ export function parseWatchableLinkUrl(rawInput: string): ReplyLinkWatchOffer | n
   const host = u.hostname.toLowerCase()
   const parts = u.pathname.replace(/^\/+|\/+$/g, '').split('/').filter(Boolean)
 
-  // GitHub PR or Issue
-  if (host === 'github.com' && parts.length >= 4 && (parts[2] === 'pull' || parts[2] === 'issues') && /^[0-9]+$/.test(parts[3])) {
+  // GitHub Issue (PRs already have native Watch & fix controls via PRWatcherControls, #7088)
+  if (host === 'github.com' && parts.length >= 4 && parts[2] === 'issues' && /^[0-9]+$/.test(parts[3])) {
     const repo = `${parts[0]}/${parts[1]}`
     const num = Number(parts[3])
-    const isPR = parts[2] === 'pull'
-    const canonical = `https://github.com/${repo}/${isPR ? 'pull' : 'issues'}/${num}`
+    const canonical = `https://github.com/${repo}/issues/${num}`
     return {
-      kind: isPR ? 'github_pr' : 'github_issue',
+      kind: 'github_issue',
       key: `link:github:${repo}#${num}`,
       url: canonical,
-      badge: isPR ? 'GitHub PR' : 'GitHub Issue',
+      badge: 'GitHub Issue',
       title: `${repo}#${num}`,
-      native: isPR,
+      native: false,
       githubRepo: repo,
       githubNumber: num,
-      primaryLabel: isPR ? 'Watch & fix' : 'Watch replies',
-      secondaryLabel: isPR ? 'Checks only' : undefined,
+      primaryLabel: 'Watch replies',
     }
   }
 
@@ -766,15 +765,11 @@ function isLinkAlreadyWatched(offer: ReplyLinkWatchOffer, triggers: ConditionTri
         return true
       }
     }
-    if (offer.kind === 'github_pr' && t.github_pr && offer.githubRepo && offer.githubNumber) {
-      if (t.github_pr.repository.toLowerCase() === offer.githubRepo.toLowerCase() && t.github_pr.number === offer.githubNumber) {
-        return true
-      }
-    }
     if (offer.kind === 'github_issue' && t.reply_wait?.source === 'github_issue' && offer.githubRepo && offer.githubNumber) {
+      const target = t.reply_wait.target_id.toLowerCase()
       if (
-        t.reply_wait.target_id.toLowerCase() === offer.githubRepo.toLowerCase() &&
-        String(t.reply_wait.thread_id || '') === String(offer.githubNumber)
+        target === `${offer.githubRepo}#${offer.githubNumber}`.toLowerCase() ||
+        (target === offer.githubRepo.toLowerCase() && String(t.reply_wait.thread_id || '') === String(offer.githubNumber))
       ) {
         return true
       }

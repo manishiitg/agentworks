@@ -43,19 +43,15 @@ afterEach(async () => {
   vi.clearAllMocks()
 })
 
-it('parses Slack, GitHub PR/Issue, Google Docs/Sheets, Linear, and Notion links and ignores unrelated URLs', () => {
+it('parses Slack, GitHub Issue, Google Docs/Sheets, Linear, and Notion links and ignores GitHub PRs and unrelated URLs (#7088)', () => {
   expect(parseWatchableLinkUrl('https://acme.slack.com/archives/C0REL00001/p1796284443679519')).toMatchObject({
     kind: 'slack',
     native: true,
     slackChannelId: 'C0REL00001',
     slackThreadTs: '1796284443.679519',
   })
-  expect(parseWatchableLinkUrl('https://github.com/acme/web-app/pull/418')).toMatchObject({
-    kind: 'github_pr',
-    native: true,
-    githubRepo: 'acme/web-app',
-    githubNumber: 418,
-  })
+  // GitHub PRs already have native PRWatcherControls Watch & fix on PR cards
+  expect(parseWatchableLinkUrl('https://github.com/acme/web-app/pull/418')).toBeNull()
   expect(parseWatchableLinkUrl('https://github.com/acme/web-app/issues/912')).toMatchObject({
     kind: 'github_issue',
     native: false,
@@ -100,21 +96,21 @@ it('linkWatchOffersByReply extracts links from user/agent turns, skips already-w
       data: { data: { content: 'Set up a scheduled Watcher attached to this chat for https://linear.app/acme/issue/ENG-412/fix' } },
     } as unknown as PollingEvent,
     { id: 'r2', session_id: 'chat-1', type: 'agent_message', timestamp: '2026-12-10T10:01:05Z', data: { data: { content: 'Watcher created.' } } } as unknown as PollingEvent,
-    // Already watched PR should be skipped
+    // Already watched GitHub issue should be skipped
     {
       id: 'u3',
       session_id: 'chat-1',
       type: 'user_message',
       timestamp: '2026-12-10T10:02:00Z',
-      data: { data: { content: 'Review https://github.com/acme/web-app/pull/418' } },
+      data: { data: { content: 'Check https://github.com/acme/web-app/issues/912' } },
     } as unknown as PollingEvent,
     { id: 'r3', session_id: 'chat-1', type: 'agent_message', timestamp: '2026-12-10T10:02:05Z', data: { data: { content: 'Looks good.' } } } as unknown as PollingEvent,
   ]
 
   const existing: ConditionTrigger[] = [
     {
-      id: 'cond-pr-418',
-      name: 'Watch PR #418',
+      id: 'cond-issue-912',
+      name: 'GitHub issue #912',
       enabled: true,
       cron_expression: '* * * * *',
       timezone: '',
@@ -122,7 +118,7 @@ it('linkWatchOffersByReply extracts links from user/agent turns, skips already-w
       sha256: '',
       revision: 'rev-1',
       target: { kind: 'agent', chat_id: 'c1' },
-      github_pr: { repository: 'acme/web-app', number: 418, mode: 'ready' },
+      reply_wait: { source: 'github_issue', target_id: 'acme/web-app#912', session_id: 'chat-1' },
     },
   ]
 
@@ -134,7 +130,7 @@ it('linkWatchOffersByReply extracts links from user/agent turns, skips already-w
 
 it('mounts Watch offers with the real chat store and starts a Watcher from the reply', async () => {
   const onStarted = vi.fn()
-  const prOffer = parseWatchableLinkUrl('https://github.com/acme/web-app/pull/418')!
+  const slackOffer = parseWatchableLinkUrl('https://acme.slack.com/archives/C0REL00001/p1796284443679519')!
   const docOffer = parseWatchableLinkUrl('https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQr/edit')!
   const tabId = await useChatStore.getState().createChatTab(
     'Project chat',
@@ -150,18 +146,23 @@ it('mounts Watch offers with the real chat store and starts a Watcher from the r
 
   // Suppressed while streaming
   await act(async () => {
-    chatRoot.render(<ReplyLinkWatchOffers sessionId="chat-1" offers={[prOffer]} streaming onStarted={onStarted} />)
+    chatRoot.render(<ReplyLinkWatchOffers sessionId="chat-1" offers={[slackOffer]} streaming onStarted={onStarted} />)
   })
   expect(host.querySelector('[data-testid="link-watch-offer-row"]')).toBeNull()
 
-  // Native GitHub PR "Checks only" (secondary)
+  // Native Slack "Keep watching" (secondary for a thread link)
   await act(async () => {
-    chatRoot.render(<ReplyLinkWatchOffers sessionId="chat-1" offers={[prOffer]} onStarted={onStarted} />)
+    chatRoot.render(<ReplyLinkWatchOffers sessionId="chat-1" offers={[slackOffer]} onStarted={onStarted} />)
   })
   await act(async () => {
     ;(host!.querySelector('[data-testid="link-watch-offer-secondary"]') as HTMLButtonElement).click()
   })
-  expect(mockState.watchPR).toHaveBeenCalledWith('proj-1', 'chat-1', { repository: 'acme/web-app', number: 418 }, 'checks')
+  expect(mockState.watchSlack).toHaveBeenCalledWith('proj-1', expect.objectContaining({
+    sessionId: 'chat-1',
+    ongoing: true,
+    replyMode: 'draft',
+    target: expect.objectContaining({ channel_id: 'C0REL00001', thread_ts: '1796284443.679519' }),
+  }))
   expect(onStarted).toHaveBeenCalledTimes(1)
 
   // Google Doc sends setup prompt to chat agent
