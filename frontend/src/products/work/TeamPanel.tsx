@@ -111,7 +111,14 @@ export function TeamPanel({scope,connection,target,agents,onAsk,people=[],select
  const selected=selectedUser||selectedProject
  // One row per person, not per agent (owner, 11 Dec): photo, name and what they're on; their agents are one click in.
  const teammates=people.filter(item=>!item.you&&item.note!=='you'&&item.note!=='invited')
- const onlineWorking=(project:string)=>busy.filter(row=>row.online_project===project).length
+ // Under a person: working agents first, then the ones that worked last; three, and the rest one click in. Active Pair
+ // chats are in the left menu, helpers under the agent they work for.
+ const lastAt=(row:TeamPanelAgent)=>Date.parse(row.last_message_at||'')||0
+ const listed=(list:TeamPanelAgent[])=>list.filter(row=>!row.worker&&!row.can_pair_write).sort((a,b)=>Number(working(b))-Number(working(a))||lastAt(b)-lastAt(a))
+ const agentList=(list:TeamPanelAgent[],of:string,more:()=>void)=>list.length>0&&<div className="space-y-0.5 pl-6">
+  {list.slice(0,3).map(row=>compactAgent(row))}
+  {list.length>3&&<button type="button" aria-label={`Show all of ${of}'s agents`} onClick={more} className="px-1.5 text-[11px] text-muted-foreground hover:text-primary">+{list.length-3} more</button>}
+ </div>
  const personalWorking=personal.filter(working)
  const personalIdle=personal.filter(row=>!working(row))
  const avatarConnection=connection||personal[0]?.connection||agents[0]?.connection
@@ -133,20 +140,28 @@ export function TeamPanel({scope,connection,target,agents,onAsk,people=[],select
     {personalIdle.map(row=>compactAgent(row))}
     {!personal.length&&<p className="px-1.5 py-2 text-xs text-muted-foreground">{selectedProject?'No always-on agents here yet.':`${selectedUser!.name} hasn't added an agent to this Team yet.`}</p>}
    </section>:<>
-    {teammates.length>0&&<div role="group" aria-label="Team people" className="space-y-0.5">
-     {teammates.map(item=><button key={item.user_id} type="button" data-testid={TID.TEAM_MEMBER} data-id={item.user_id} aria-label={`Show ${item.name}'s agents`} title={[item.name,item.doing,item.presence?.line].filter(Boolean).join(' · ')} onClick={()=>onPersonSelect?.(item.user_id)} className={personRow}>
-      <span className="relative inline-flex shrink-0"><Avatar {...item} name={item.name} connection={avatarConnection} className="h-6 w-6 shrink-0 aspect-square leading-none text-[10px]"/>{item.presence?.online&&<span role="img" aria-label="Mac online" className="absolute -bottom-px -right-px h-2 w-2 rounded-full border border-background bg-emerald-500"/>}</span>
-      <span className="min-w-0 flex-1"><span className="block truncate text-xs font-medium text-foreground">{item.name}</span>
-       {item.doing&&<span className="block truncate text-[11px] text-muted-foreground">{[item.doing,formatRelativeIso(item.doing_at)].filter(Boolean).join(' · ')}</span>}
-       {item.presence?.tone==='away'&&<span className="block truncate text-[11px] text-amber-600 dark:text-amber-400">Offline</span>}</span>
-     </button>)}
+    {teammates.length>0&&<div role="group" aria-label="Team people" className="space-y-1.5">
+     {teammates.map(item=>{
+      const theirs=listed(rows.filter(row=>row.person_id===item.user_id&&!row.online_project))
+      return <div key={item.user_id}>
+       <button type="button" data-testid={TID.TEAM_MEMBER} data-id={item.user_id} aria-label={`Show ${item.name}'s agents`} title={[item.name,item.doing,item.presence?.line].filter(Boolean).join(' · ')} onClick={()=>onPersonSelect?.(item.user_id)} className={personRow}>
+        <span className="relative inline-flex shrink-0"><Avatar {...item} name={item.name} connection={avatarConnection} className="h-6 w-6 shrink-0 aspect-square leading-none text-[10px]"/>{item.presence?.online&&<span role="img" aria-label="Mac online" className="absolute -bottom-px -right-px h-2 w-2 rounded-full border border-background bg-emerald-500"/>}</span>
+        <span className="min-w-0 flex-1"><span className="flex min-w-0 items-baseline gap-1.5"><span className="truncate text-xs font-medium text-foreground">{item.name}</span>{item.presence?.tone==='away'&&<span className="shrink-0 text-[11px] text-amber-600 dark:text-amber-400">Offline</span>}</span>
+         {item.doing&&<span className="block truncate text-[11px] text-muted-foreground">{item.doing}</span>}
+         {!rows.some(row=>row.person_id===item.user_id)&&<span className="block truncate text-[11px] text-muted-foreground">No agents shared yet</span>}</span>
+       </button>
+       {agentList(theirs,item.name,()=>onPersonSelect?.(item.user_id))}
+      </div>})}
     </div>}
-    {onlineProjects.length>0&&<div role="group" aria-label="Always-on agents" className="space-y-0.5">
-     {onlineProjects.map(mate=><button key={mate.id} type="button" aria-label={`Show always-on agents in ${mate.name}`} title={`Always-on agents in ${mate.name} · ${mate.line}`} onClick={()=>onPersonSelect?.(mate.id)} className={personRow}>
-      <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-900 dark:text-emerald-300"><Globe aria-hidden="true" className="h-3.5 w-3.5"/></span>
-      <span className="min-w-0 flex-1"><span className="block truncate text-xs font-medium text-foreground">{mate.name}</span><span className="block truncate text-[11px] text-muted-foreground">{['Always-on agents',onlineWorking(mate.project_id)>0&&`${onlineWorking(mate.project_id)} working`].filter(Boolean).join(' · ')}</span></span>
-     </button>)}
-    </div>}
+    {onlineProjects.map(mate=>{
+     // The Team's agents that run on the server are not a person (owner, 11 Dec): a plain heading, no photo.
+     const theirs=listed(agents.filter(row=>row.online_project===mate.project_id))
+     return <div key={mate.id} role="group" aria-label={`Always-on agents in ${mate.name}`} className="border-t border-border/60 pt-2">
+      <button type="button" aria-label={`Show always-on agents in ${mate.name}`} title={`${mate.name} · ${mate.line}`} onClick={()=>onPersonSelect?.(mate.id)} className={`${personRow} text-[11px] text-muted-foreground`}>
+       <span className="min-w-0 flex-1 truncate">Always-on agents{onlineProjects.length>1?` · ${mate.name}`:''}</span>
+      </button>
+      {agentList(theirs,mate.name,()=>onPersonSelect?.(mate.id))}
+     </div>})}
    </>}
    {!selected&&files&&<div className={teammates.length+onlineProjects.length>0?'border-t border-border/60 pt-2':undefined}>{files}</div>}
   </>}

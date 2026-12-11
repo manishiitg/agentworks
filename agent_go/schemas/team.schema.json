@@ -2754,9 +2754,6 @@
         "doing": {
           "type": "string"
         },
-        "doing_at": {
-          "type": "string"
-        },
         "name": {
           "type": "string"
         },

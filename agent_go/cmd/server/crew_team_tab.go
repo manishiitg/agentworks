@@ -275,7 +275,7 @@ func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabR
 		// visible agents and unified sharing controls with no separate Team needed.
 		if crewServerProjectBuilder(t.ProjectID, viewer) {
 			crewServerTeamTabFor(ctx, t, viewer, setups, defaultKey, &out)
-			crewTeamFillDoing(t, viewer, out.Reachable, out.People)
+			crewTeamFillDoing(t, viewer, out.People)
 			return out
 		}
 		// Team off on a Mac project: the owner's own agents, all Only you.
@@ -342,7 +342,7 @@ func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabR
 		}
 		person(p.UserID, note, true)
 	}
-	crewTeamFillDoing(t, viewer, out.Reachable, out.People)
+	crewTeamFillDoing(t, viewer, out.People)
 	uses, usesNote := crewTeamUses(ctx, t)
 	lap("uses")
 	// Teammates' rows are the reach rows (the panel and header read the same answer), plus a chat its owner is pairing
