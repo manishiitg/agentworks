@@ -64,7 +64,11 @@ func normalizeMessageAgentName(name string) (string, error) {
 }
 
 func namedAgentConnectionAllowed(a namedMessageAgent, claims *UserClaims) bool {
-	if claims == nil || claims.UserID != a.UserID || userAccessForClaims(claims).Disabled {
+	return namedAgentConnectionAllowedWithDirectory(a, claims, nil)
+}
+
+func namedAgentConnectionAllowedWithDirectory(a namedMessageAgent, claims *UserClaims, dir *userDirectory) bool {
+	if claims == nil || claims.UserID != a.UserID || userAccessForClaimsWithDirectory(claims, dir).Disabled {
 		return false
 	}
 	if claims.AccessToken == nil {
@@ -82,7 +86,11 @@ func namedAgentConnectionAllowed(a namedMessageAgent, claims *UserClaims) bool {
 }
 
 func namedAgentOperationAllowed(claims *UserClaims, send bool) bool {
-	if claims == nil || userAccessForClaims(claims).Disabled {
+	return namedAgentOperationAllowedWithDirectory(claims, send, nil)
+}
+
+func namedAgentOperationAllowedWithDirectory(claims *UserClaims, send bool, dir *userDirectory) bool {
+	if claims == nil || userAccessForClaimsWithDirectory(claims, dir).Disabled {
 		return false
 	}
 	if claims.AccessToken == nil {

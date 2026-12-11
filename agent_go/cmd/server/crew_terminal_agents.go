@@ -44,11 +44,16 @@ func (api *StreamingAPI) handleCrewOwnTerminalAgents(w http.ResponseWriter, r *h
 	probeNow := time.Now()
 	out := []crewOwnTerminalAgent{}
 	staleByIndex := []bool{}
+	var ownTerminals []crewTeamRegisteredAgent
 	for _, a := range t.Agents {
-		if a.OwnerID != claims.UserID || a.Kind != "terminal" {
-			continue
+		if a.OwnerID == claims.UserID && a.Kind == "terminal" {
+			ownTerminals = append(ownTerminals, a)
 		}
-		named, err := currentCrewTeamTerminal(r.Context(), t, a)
+	}
+	termLookup := &crewTeamTerminalLookup{}
+	termLookup.preloadForTerminals(r.Context(), ownTerminals)
+	for _, a := range ownTerminals {
+		named, err := currentCrewTeamTerminalWithLookup(r.Context(), t, a, func() (string, bool) { return crewMacPairForTeam(a.OwnerID, t) }, termLookup)
 		if err != nil {
 			continue
 		}
@@ -152,12 +157,22 @@ func (api *StreamingAPI) handleCrewOwnTerminalAgents(w http.ResponseWriter, r *h
 	counts := map[string]int{}
 	rows := out[:0]
 	now := time.Now()
+	// Fresh request-scoped lookup after probes so any post-probe reattach or
+	// revocation is read live, while still batching SQLite lookups across rows.
+	postLookup := &crewTeamTerminalLookup{}
+	postTerminals := make([]crewTeamRegisteredAgent, 0, len(out))
+	for _, item := range out {
+		if a, ok := current.Agents[item.ID]; ok && a.OwnerID == claims.UserID {
+			postTerminals = append(postTerminals, a)
+		}
+	}
+	postLookup.preloadForTerminals(r.Context(), postTerminals)
 	for _, item := range out {
 		a, ok := current.Agents[item.ID]
 		if !ok || a.OwnerID != claims.UserID {
 			continue
 		}
-		if named, err := currentCrewTeamTerminal(r.Context(), current, a); err == nil {
+		if named, err := currentCrewTeamTerminalWithLookup(r.Context(), current, a, func() (string, bool) { return crewMacPairForTeam(a.OwnerID, current) }, postLookup); err == nil {
 			_, waiting := waits[a.ChatKey]
 			label, _ := crewTeamTerminalState(named, nil, waiting && a.InTeam, "", true)
 			// Menu only (#6242): a chat whose host app stays open is still listed Offline after 3 hours without a turn.
