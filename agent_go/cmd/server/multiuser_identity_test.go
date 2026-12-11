@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/internal/livefeed"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workspaceref"
 	"github.com/manishiitg/coding-agent-loop/workspace/slots"
 )
@@ -212,7 +213,7 @@ func assertMultiUserAccess(t *testing.T, f *multiUserFixture, layout identityLay
 		if crewAccessFor(f.Claims(fixtureUserC), ref) != crewAccessNone {
 			t.Error("C has crew access by the resolver")
 		}
-		if newLiveFeedAccess(f.Claims(fixtureUserC)).visible(f.Ctx(fixtureUserC), "Crew/"+fixtureCrewFolder) {
+		if newLiveFeedAccess(f.Claims(fixtureUserC)).visible(f.Ctx(fixtureUserC), "Crew/"+fixtureCrewFolder, livefeed.Plan) {
 			t.Error("C sees the Crew's live feed")
 		}
 		// Sharing off (AGENTWORKS_PROJECT_SHARING=off): B is not a reader either.
