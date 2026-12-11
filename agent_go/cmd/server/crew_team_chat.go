@@ -140,8 +140,16 @@ func (api *StreamingAPI) registerCrewTeamChatTool(reg definitionToolRegistrar, g
 			}
 			id := ""
 			wanted := externalArg(args, "network")
+			machineTeam, machineSignIn := "", desktopConnection{}
+			if b == nil && project == manifest.ID && sharedSender == "" && sourceKey == "" {
+				if machineTeam, machineSignIn, err = machineProjectTeam(ctx, caller.UserID, manifest.ID, root); err != nil {
+					return "", err
+				}
+			}
 			if b != nil && b.Side == "local" && !(action == "search" && wanted != "") {
 				id = b.ConnectionID
+			} else if machineTeam != "" && !(action == "search" && wanted != "") {
+				id, project, currentTeamProject = machineSignIn.ID, machineTeam, machineTeam
 			} else {
 				connections, err := readDesktopConnections(caller.UserID)
 				if err != nil {

@@ -210,6 +210,7 @@ func readCrewMachineProjects(ctx context.Context, owner, project string, previou
 		}
 		logOnChange(logKey, "[CREW_PLACE] project=%s event=machine_chats_listed target_project=%s machine=%q chats=%d", project, link.ProjectID, entry.MachineName, len(entry.Chats))
 		out = append(out, entry)
+		tellMachineItsTeam(ctx, owner, project, link, connection)
 	}
 	return out
 }
