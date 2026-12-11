@@ -88,22 +88,22 @@ export function TeamPanel({scope,connection,target,agents,onAsk,people=[],select
  </button>
  const personRow='flex w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left hover:bg-background/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
  const compactAgent=(row:TeamPanelAgent,list=false)=>{
-  // What the agent can be asked about is the row's text (owner, 11 Dec); its name is in the tooltip, and on the person's page under it.
+  // The name, then one line on what it can be asked about (owner, 11 Dec); the whole text is in the tooltip.
   const line=row.purpose?.trim()
   const state=row.activity==='waiting'?'waiting':working(row)?'running':'idle'
   // The last message and purpose are in the tooltip, not on the row (owner, 1 Dec: not relevant, too much space); the
   // row keeps a line only when the agent waits for someone.
   const waitingLine=row.activity==='waiting'?status(row):''
   const workedLine=recentlyWorked(row)?`worked ${formatRelativeIso(row.last_message_at,{style:'long'})}`:''
-  const rowButton=<button key={row.id} type="button" data-testid={TID.TEAM_AGENT} data-id={row.id} data-sharing={teamAgentSharing(row)} aria-label={`Open ${row.person}'s ${row.name}`} onClick={()=>onAsk(row)} title={agentPurposeTooltip(row,[name(row),runtime(row,true),status(row),!row.mine&&MODE_WORD[teammateChatMode({canPairWrite:row.can_pair_write,chatShare:row.chat_share})],row.update_needed&&'Update needed',row.last_message].filter(Boolean).join(' · '))} className={`group flex w-full min-w-0 flex-col gap-0.5 rounded-md px-1.5 py-1 text-left hover:bg-background/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${state==='idle'?'opacity-65':''}`}>
+  const rowButton=<button key={row.id} type="button" data-testid={TID.TEAM_AGENT} data-id={row.id} data-sharing={teamAgentSharing(row)} aria-label={`Open ${row.person}'s ${row.name}`} onClick={()=>onAsk(row)} title={agentPurposeTooltip(row,[runtime(row,true),status(row),!row.mine&&MODE_WORD[teammateChatMode({canPairWrite:row.can_pair_write,chatShare:row.chat_share})],row.update_needed&&'Update needed',row.last_message].filter(Boolean).join(' · '))} className={`group flex w-full min-w-0 flex-col gap-0.5 rounded-md px-1.5 py-1 text-left hover:bg-background/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${state==='idle'?'opacity-65':''}`}>
    <span className="flex w-full min-w-0 items-center gap-1.5">
-    <span className={`min-w-0 flex-1 text-xs font-medium text-foreground ${line?'line-clamp-2':'truncate'}`}>{line||name(row)}</span>
+    <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">{name(row)}</span>
     {row.mine&&row.online_project&&row.in_team===false&&<span className="shrink-0 text-[10px] text-muted-foreground" title="Not shared with the Team">Only you</span>}
     
     <CodingCliIcon provider={row.cli||row.engine} className="inline-flex h-3.5 w-3.5 shrink-0 items-center opacity-80"/>
     <AgentPlaceMark place={row.place==='server'?'server':'mac'}/>
    </span>
-   {line&&!list&&<span className="block w-full min-w-0 truncate text-[11px] text-muted-foreground">{name(row)}</span>}
+   {line&&<span className="block w-full min-w-0 truncate text-[11px] text-muted-foreground">{line}</span>}
    {waitingLine&&<span className="block w-full min-w-0 truncate pl-3 text-[11px] text-amber-600 dark:text-amber-400">{waitingLine}</span>}
    {workedLine&&<span className="block w-full min-w-0 truncate pl-3 text-[11px] text-muted-foreground">{workedLine}</span>}
    {(row.work_context?.team_issue||!!row.overlaps?.length)&&<span className="flex w-full min-w-0 flex-wrap items-center gap-1 pl-3 pt-0.5">{row.work_context&&<WorkContextChip workContext={row.work_context} compact/>}{!!row.overlaps?.length&&<OverlapChip overlaps={row.overlaps} compact/>}</span>}
