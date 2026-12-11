@@ -812,6 +812,11 @@ func desktopProxyTransports() (normal, stream *http.Transport) {
 	return desktopProxyTransport, desktopProxyStreamTrans
 }
 
+// isDesktopProxyStreamingRequest identifies genuine long-lived streams
+// (WebSockets, SSE, /stream, /api/events, /api/external/v1/agents/events).
+// Ordinary JSON polling endpoints like /api/sessions/{id}/events and
+// /api/crew-teams/{project}/events are NOT streams and must keep the read
+// header timeout and unreachable cooldown (#7049).
 func isDesktopProxyStreamingRequest(r *http.Request, path string, streamUpgrade bool) bool {
 	if streamUpgrade {
 		return true
@@ -819,7 +824,7 @@ func isDesktopProxyStreamingRequest(r *http.Request, path string, streamUpgrade 
 	if strings.Contains(strings.ToLower(r.Header.Get("Accept")), "text/event-stream") {
 		return true
 	}
-	return strings.HasSuffix(path, "/events") || strings.HasSuffix(path, "/stream")
+	return path == "/api/events" || path == "/api/external/v1/agents/events" || strings.HasSuffix(path, "/stream")
 }
 
 func desktopProxyInCooldown(connID string) bool {
@@ -1064,7 +1069,7 @@ func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *
 			}
 			if !isStream && proxyErr != nil && req.Context().Err() == nil && !errors.Is(proxyErr, context.Canceled) && !errors.Is(proxyErr, errDesktopProxyRedirectRefused) {
 				markDesktopProxyFailed(c.ID, path, proxyErr)
-				logOnChange("proxy_err|"+c.ID, "[CREW_CONNECTION] event=proxy_failed connection=%s path=%q err=%v", c.ID, path, proxyErr)
+				logOnChange("proxy_err|"+c.ID, "[CREW_CONNECTION] event=proxy_failed connection=%s path=%q ms=%d err=%v", c.ID, path, time.Since(proxyStarted).Milliseconds(), proxyErr)
 			}
 			http.Error(out, `{"error":"Cannot reach this server. Your other connections are still available."}`, 502)
 		},

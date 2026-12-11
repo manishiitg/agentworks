@@ -316,8 +316,13 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 		owned := crewProjectOwnedByCallerStrict(claims.UserID, crewPath)
 		// A co-owner of a server project lists its chats like the main owner (#4774); Users do not.
 		builds := owned || profileID == crewProfileID && crewLivesOnServer(id) && crewSeatBuilderWithTeamSet(crewPath, claims.UserID, callerTeamSet)
-		team, teamErr := getTeam(id)
-		inTeam := !IsLocalMode() && teamErr == nil && crewTeamAgentsVisible(team, claims.UserID) && team.OwnerID == owner
+		var team crewTeam
+		var teamErr error
+		var inTeam bool
+		if !(networkRowsOnly && reach == nil) {
+			team, teamErr = getTeam(id)
+			inTeam = !IsLocalMode() && teamErr == nil && crewTeamAgentsVisible(team, claims.UserID) && team.OwnerID == owner
+		}
 		// Evaluate reach BEFORE reading crew functions or chats so out-of-reach
 		// crews perform zero extra workspace reads.
 		scopedOnly := reach != nil && (builds || inTeam) && !reach.crew(crewPath, id)
