@@ -714,6 +714,8 @@ type TeamTabPerson struct {
 	Presence    *TeamTabPresence   `json:"presence,omitempty"`
 	// Doing is the one line of what this person is on, in the server's words; empty when nothing is known.
 	Doing string `json:"doing,omitempty"`
+	// DoingAt is when they last worked, set only when Doing names past work.
+	DoingAt string `json:"doing_at,omitempty"`
 }
 
 // TeamAgentUse is one app or secret (by name) that an agent uses.

@@ -111,6 +111,7 @@ export function TeamPanel({scope,connection,target,agents,onAsk,people=[],select
  const selected=selectedUser||selectedProject
  // One row per person, not per agent (owner, 11 Dec): photo, name and what they're on; their agents are one click in.
  const teammates=people.filter(item=>!item.you&&item.note!=='you'&&item.note!=='invited')
+ const onlineWorking=(project:string)=>busy.filter(row=>row.online_project===project).length
  const personalWorking=personal.filter(working)
  const personalIdle=personal.filter(row=>!working(row))
  const avatarConnection=connection||personal[0]?.connection||agents[0]?.connection
@@ -136,14 +137,14 @@ export function TeamPanel({scope,connection,target,agents,onAsk,people=[],select
      {teammates.map(item=><button key={item.user_id} type="button" data-testid={TID.TEAM_MEMBER} data-id={item.user_id} aria-label={`Show ${item.name}'s agents`} title={[item.name,item.doing,item.presence?.line].filter(Boolean).join(' · ')} onClick={()=>onPersonSelect?.(item.user_id)} className={personRow}>
       <span className="relative inline-flex shrink-0"><Avatar {...item} name={item.name} connection={avatarConnection} className="h-6 w-6 shrink-0 aspect-square leading-none text-[10px]"/>{item.presence?.online&&<span role="img" aria-label="Mac online" className="absolute -bottom-px -right-px h-2 w-2 rounded-full border border-background bg-emerald-500"/>}</span>
       <span className="min-w-0 flex-1"><span className="block truncate text-xs font-medium text-foreground">{item.name}</span>
-       {item.doing&&<span className="block truncate text-[11px] text-muted-foreground">{item.doing}</span>}
+       {item.doing&&<span className="block truncate text-[11px] text-muted-foreground">{[item.doing,formatRelativeIso(item.doing_at)].filter(Boolean).join(' · ')}</span>}
        {item.presence?.tone==='away'&&<span className="block truncate text-[11px] text-amber-600 dark:text-amber-400">Offline</span>}</span>
      </button>)}
     </div>}
     {onlineProjects.length>0&&<div role="group" aria-label="Always-on agents" className="space-y-0.5">
      {onlineProjects.map(mate=><button key={mate.id} type="button" aria-label={`Show always-on agents in ${mate.name}`} title={`Always-on agents in ${mate.name} · ${mate.line}`} onClick={()=>onPersonSelect?.(mate.id)} className={personRow}>
       <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-900 dark:text-emerald-300"><Globe aria-hidden="true" className="h-3.5 w-3.5"/></span>
-      <span className="min-w-0 flex-1"><span className="block truncate text-xs font-medium text-foreground">{mate.name}</span><span className="block truncate text-[11px] text-muted-foreground">Always-on agents</span></span>
+      <span className="min-w-0 flex-1"><span className="block truncate text-xs font-medium text-foreground">{mate.name}</span><span className="block truncate text-[11px] text-muted-foreground">{['Always-on agents',onlineWorking(mate.project_id)>0&&`${onlineWorking(mate.project_id)} working`].filter(Boolean).join(' · ')}</span></span>
      </button>)}
     </div>}
    </>}
