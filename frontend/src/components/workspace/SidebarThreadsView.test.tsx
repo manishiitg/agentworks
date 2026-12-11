@@ -205,9 +205,13 @@ it('shows Worker or Child and parent name on nested thread subtitles with clean 
     expect(leadRow.querySelector('[title="Acme"]')).toBeTruthy()
 
     const workerRow = rowByName('Layout check')
-    expect(workerRow.querySelector('[data-thread-relation="worker"]')?.textContent).toBe('Worker')
+    const workerBadge = workerRow.querySelector('[data-thread-relation="worker"]')!
+    expect(workerBadge).toBeTruthy()
+    expect(workerBadge.getAttribute('aria-label')).toBe('Worker')
+    expect(workerBadge.querySelector('svg')).toBeTruthy()
     expect(workerRow.textContent).toContain('Frontend lead')
     expect(workerRow.textContent).toContain('Needs you')
+    expect(workerRow.textContent).not.toContain('Worker')
     expect(workerRow.textContent).not.toContain('Child')
     expect(workerRow.querySelector('[title="Acme · Worker for Frontend lead · Needs you"]')).toBeTruthy()
 
@@ -217,7 +221,9 @@ it('shows Worker or Child and parent name on nested thread subtitles with clean 
     expect(childRow.querySelector('[title="Acme · Child of Archived lead"]')).toBeTruthy()
 
     const orphanWorkerRow = rowByName('Orphan worker')
-    expect(orphanWorkerRow.querySelector('[data-thread-relation="worker"]')?.textContent).toBe('Worker')
+    const orphanWorkerBadge = orphanWorkerRow.querySelector('[data-thread-relation="worker"]')!
+    expect(orphanWorkerBadge).toBeTruthy()
+    expect(orphanWorkerBadge.querySelector('svg')).toBeTruthy()
     expect(orphanWorkerRow.querySelector('[title="Acme · Worker"]')).toBeTruthy()
 
     const orphanChildRow = rowByName('Orphan child')
