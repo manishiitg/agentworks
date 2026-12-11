@@ -3724,12 +3724,23 @@ export const useChatStore = create<ChatState>()(
     )
 )
 
+/** The project a chat's requests belong to. One chat can have two tabs: its own project's, and a Team's copy of a
+ * teammate's agent in another project. The open tab decides, then the chat's own project (#7038: a Team copy kept from
+ * before switching accounts sent the chat's requests to this Mac, which doesn't have it). */
+export function sessionProjectId(sessionId: string, chatTabs: Record<string, ChatTab>, activeTabId?: string | null): string | undefined {
+  const tabs = Object.values(chatTabs).filter(item => item.sessionId === sessionId)
+  const tab = tabs.find(item => item.tabId === activeTabId)
+    ?? tabs.find(item => !item.metadata?.agentProfileConversationKey?.includes(':team:'))
+    ?? tabs[0]
+  return tab?.metadata?.agentProfileOnlineProject?.id || tab?.metadata?.agentProfileProjectId
+}
+
 // A server project opened in place (#3383): its chats' requests and streams follow the project's server.
 // Your own online agent's tab sits in this Mac project but its chat belongs to its server project, so a request
 // naming this Mac project never follows that chat to the server (#4520: the Mac's agent list then failed).
 setRemoteSessionProjectLookup(sessionId => {
-  const tab = Object.values(useChatStore.getState().chatTabs).find(item => item.sessionId === sessionId)
-  return tab?.metadata?.agentProfileOnlineProject?.id || tab?.metadata?.agentProfileProjectId
+  const { chatTabs, activeTabId } = useChatStore.getState()
+  return sessionProjectId(sessionId, chatTabs, activeTabId)
 })
 
 if (chatPersistStorage) {
