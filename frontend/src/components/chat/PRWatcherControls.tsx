@@ -2,7 +2,7 @@ import * as Menu from '@radix-ui/react-dropdown-menu'
 import { ChevronDown, Eye } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import axios from 'axios'
-import { conditionTriggersApi, type ConditionTrigger } from '../../api/conditionTriggers'
+import { CONDITION_TRIGGERS_CHANGED_EVENT, conditionTriggersApi, type ConditionTrigger } from '../../api/conditionTriggers'
 import { useChatStore } from '../../stores/useChatStore'
 import type { ReplyFileGroup } from '../../utils/replyFileChanges'
 import { sendWorkspacePaneMessageToChat } from '../../utils/workspacePaneChat'
@@ -28,7 +28,7 @@ export function PRWatcherControls({ compact = false, group, sessionId }: { compa
   const eligible = !!projectId && group.pr?.state === 'open' && !!group.pr.number && !!group.github_repo
   const load = async () => {
     const result = await conditionTriggersApi.list(projectId!, 'work')
-    return result.triggers.filter(item => item.github_pr && item.github_pr.repository === group.github_repo && item.github_pr.number === group.pr?.number && (item.github_pr.worktree ?? '') === group.root && item.github_pr.session_id === sessionId)
+    return result.triggers.filter(item => !item.completed_at && item.github_pr && item.github_pr.repository === group.github_repo && item.github_pr.number === group.pr?.number && (item.github_pr.worktree ?? '') === group.root && item.github_pr.session_id === sessionId)
   }
   useEffect(() => {
     setWatchers([]); setSent(false); setError(''); setMenu(false)
@@ -39,8 +39,18 @@ export function PRWatcherControls({ compact = false, group, sessionId }: { compa
     }
     refresh()
     const timer = window.setInterval(() => { if (document.visibilityState !== 'hidden') refresh() }, 60_000)
+    const onChanged = (event: Event) => {
+      const detail = (event as CustomEvent<{ projectId?: string }>).detail
+      if (!detail?.projectId || detail.projectId === projectId) refresh()
+    }
     window.addEventListener('focus', refresh)
-    return () => { live = false; window.clearInterval(timer); window.removeEventListener('focus', refresh) }
+    window.addEventListener(CONDITION_TRIGGERS_CHANGED_EVENT, onChanged)
+    return () => {
+      live = false
+      window.clearInterval(timer)
+      window.removeEventListener('focus', refresh)
+      window.removeEventListener(CONDITION_TRIGGERS_CHANGED_EVENT, onChanged)
+    }
   }, [eligible, projectId, sessionId, group.root, group.github_repo, group.pr?.number])
   if (!eligible) return null
   const showError = (e: unknown) => setError(axios.isAxiosError(e) && typeof e.response?.data === 'string' ? e.response.data : e instanceof Error ? e.message : 'Could not update this PR watch. Try again.')
@@ -56,10 +66,25 @@ export function PRWatcherControls({ compact = false, group, sessionId }: { compa
       setSent(true)
     } catch (e) { showError(e) } finally { setBusy(false) }
   }
-  const stop = async (watcher: ConditionTrigger) => {
+  const setEnabled = async (targets: ConditionTrigger[], enabled: boolean) => {
     setBusy(true)
-    try { await conditionTriggersApi.manage(projectId!, 'update', watcher.id, { enabled: false }, watcher.revision, 'work'); setWatchers(await load()); setError('') }
-    catch (e) { showError(e) } finally { setBusy(false) }
+    try {
+      for (const watcher of targets) {
+        if (watcher.enabled !== enabled) {
+          await conditionTriggersApi.manage(projectId!, 'update', watcher.id, { enabled }, watcher.revision, 'work')
+        }
+      }
+      setWatchers(await load()); setError('')
+    } catch (e) { showError(e) } finally { setBusy(false) }
+  }
+  const removeAll = async (targets: ConditionTrigger[]) => {
+    setBusy(true)
+    try {
+      for (const watcher of targets) {
+        await conditionTriggersApi.manage(projectId!, 'delete', watcher.id, undefined, watcher.revision, 'work')
+      }
+      setWatchers(await load()); setError('')
+    } catch (e) { showError(e) } finally { setBusy(false) }
   }
   const start = async () => {
     setBusy(true); setError(''); setMenu(false)
@@ -67,13 +92,14 @@ export function PRWatcherControls({ compact = false, group, sessionId }: { compa
     catch (e) { showError(e) } finally { setBusy(false) }
   }
   const active = watchers.filter(item => item.enabled)
+  const paused = watchers.filter(item => !item.enabled)
   const readyWatch = active.some(item => item.github_pr?.mode === 'ready')
   const iconBtn = compact
     ? 'inline-flex h-[18px] shrink-0 items-center gap-1 whitespace-nowrap px-1.5 text-[11px] leading-none text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring'
     : 'inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap px-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
   const pillBorder = compact ? 'rounded border border-border/70' : 'rounded-md border border-border'
   return <span className="relative inline-flex shrink-0 items-center gap-2">
-    {active.length === 0
+    {active.length === 0 && paused.length === 0
       ? <span className={`inline-flex items-center ${pillBorder}`}>
         <button type="button" disabled={busy} data-testid="pr-watch-fix" title="Fix failing checks, conflicts and review comments until the PR is ready to merge. It never merges: you or your team do." className={`${iconBtn} ${compact ? 'rounded-l' : 'rounded-l-md'}`} onClick={() => void start()}><Eye className={compact ? 'h-3 w-3' : 'h-3.5 w-3.5'} aria-hidden="true" />Watch &amp; fix</button>
         <Menu.Root open={menu} onOpenChange={setMenu}>
@@ -89,10 +115,17 @@ export function PRWatcherControls({ compact = false, group, sessionId }: { compa
           </Menu.Portal>
         </Menu.Root>
       </span>
-      : <span className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap ${compact ? 'text-[11px]' : 'text-xs'}`}>
-        <span data-testid="pr-watch-status" className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-primary/10 text-primary ${compact ? 'px-1.5 py-0.5 leading-none' : 'px-2 py-0.5'}`}><span className="h-1.5 w-1.5 animate-pulse rounded-full bg-current" aria-hidden="true" />{readyWatch ? 'Watching · until merge-ready' : 'Watching · fixing'}</span>
-        <button type="button" disabled={busy} className="shrink-0 whitespace-nowrap rounded px-1.5 text-muted-foreground hover:bg-muted hover:text-foreground" onClick={() => void Promise.all(active.map(stop))}>Stop</button>
-      </span>}
+      : active.length > 0
+        ? <span className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap ${compact ? 'text-[11px]' : 'text-xs'}`}>
+          <span data-testid="pr-watch-status" className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-primary/10 text-primary ${compact ? 'px-1.5 py-0.5 leading-none' : 'px-2 py-0.5'}`}><span className="h-1.5 w-1.5 animate-pulse rounded-full bg-current" aria-hidden="true" />{readyWatch ? 'Watching · until merge-ready' : 'Watching · fixing'}</span>
+          <button type="button" data-testid="pr-watch-pause" disabled={busy} className="shrink-0 whitespace-nowrap rounded px-1.5 text-muted-foreground hover:bg-muted hover:text-foreground" onClick={() => void setEnabled(active, false)}>Pause</button>
+          <button type="button" data-testid="pr-watch-remove" disabled={busy} className="shrink-0 whitespace-nowrap rounded px-1.5 text-muted-foreground hover:bg-muted hover:text-destructive" onClick={() => void removeAll(watchers)}>Remove</button>
+        </span>
+        : <span className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap ${compact ? 'text-[11px]' : 'text-xs'}`}>
+          <span data-testid="pr-watch-status" className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-muted text-muted-foreground ${compact ? 'px-1.5 py-0.5 leading-none' : 'px-2 py-0.5'}`}><span className="h-1.5 w-1.5 rounded-full bg-muted-foreground/50" aria-hidden="true" />Paused</span>
+          <button type="button" data-testid="pr-watch-resume" disabled={busy} className="shrink-0 whitespace-nowrap rounded px-1.5 font-medium text-primary hover:bg-primary/10" onClick={() => void setEnabled(paused, true)}>Resume</button>
+          <button type="button" data-testid="pr-watch-remove" disabled={busy} className="shrink-0 whitespace-nowrap rounded px-1.5 text-muted-foreground hover:bg-muted hover:text-destructive" onClick={() => void removeAll(watchers)}>Remove</button>
+        </span>}
     {sent && <span role="status" className="text-xs text-muted-foreground">Sent to chat</span>}
     {error && <span role="alert" className="text-xs text-destructive">{error}</span>}
   </span>

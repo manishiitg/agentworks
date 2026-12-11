@@ -80,41 +80,53 @@ function useChatTabId(sessionId: string) {
 
 const REPLY_MODE_OPTIONS: ReplyWaitMode[] = ['observe', 'draft', 'safe', 'full']
 
-/** Reply waits this chat started (Slack and GitHub issues), plus all project triggers (same cached read), refreshed every minute while visible. */
+/** Reply waits and GitHub PR watches this chat started, plus all project triggers (same cached read), refreshed every minute while visible. */
 export function useSessionSlackWaits(sessionId: string) {
   const projectId = useChatProject(sessionId)
   const [waits, setWaits] = useState<ConditionTrigger[]>([])
+  const [sessionWatches, setSessionWatches] = useState<ConditionTrigger[]>([])
   const [projectTriggers, setProjectTriggers] = useState<ConditionTrigger[]>([])
   const sessionIdRef = useRef(sessionId)
   sessionIdRef.current = sessionId
   const load = useCallback(async () => {
-    if (!projectId || !sessionId) return { sessionWaits: [] as ConditionTrigger[], all: [] as ConditionTrigger[] }
+    if (!projectId || !sessionId) {
+      return {
+        sessionWaits: [] as ConditionTrigger[],
+        watches: [] as ConditionTrigger[],
+        all: [] as ConditionTrigger[],
+      }
+    }
     const result = await conditionTriggersApi.list(projectId, 'work', true)
     const all = result.triggers || []
+    const watches = all.filter(item => (isReplyWaitTrigger(item) || Boolean(item.github_pr)) && replyWaitSessionId(item) === sessionId)
     return {
-      sessionWaits: all.filter(item => isReplyWaitTrigger(item) && replyWaitSessionId(item) === sessionId),
+      sessionWaits: watches.filter(isReplyWaitTrigger),
+      watches,
       all,
     }
   }, [projectId, sessionId])
   const refresh = useCallback(() => {
     const targetSession = sessionId
     const identity = captureChatIdentity()
-    void load().then(({ sessionWaits, all }) => {
+    void load().then(({ sessionWaits, watches, all }) => {
       if (sessionIdRef.current === targetSession && isChatIdentityCurrent(identity)) {
         setWaits(sessionWaits)
+        setSessionWatches(watches)
         setProjectTriggers(all)
       }
     }).catch(() => undefined)
   }, [load, sessionId])
   useEffect(() => {
     setWaits([])
+    setSessionWatches([])
     setProjectTriggers([])
     if (!projectId || !sessionId) return
     let live = true
     const tick = () => {
-      void load().then(({ sessionWaits, all }) => {
+      void load().then(({ sessionWaits, watches, all }) => {
         if (live) {
           setWaits(sessionWaits)
+          setSessionWatches(watches)
           setProjectTriggers(all)
         }
       }).catch(() => undefined)
@@ -134,7 +146,7 @@ export function useSessionSlackWaits(sessionId: string) {
       window.removeEventListener(CONDITION_TRIGGERS_CHANGED_EVENT, onChanged)
     }
   }, [load, projectId, sessionId])
-  return { waits, projectTriggers, refresh }
+  return { waits, sessionWatches, projectTriggers, refresh }
 }
 
 // Under the reply that sent a message/email/comment: where it went, whether the chat is waiting
@@ -210,7 +222,7 @@ export function ReplySlackWaits({ waits, sessionId, onChange }: { waits: Conditi
       const expiresAt = rw?.expires_at ?? 0
       const ongoing = Boolean(rw?.ongoing)
       const replyMode = effectiveReplyMode(rw)
-      const supportsReplyRule = source === 'slack'
+      const supportsReplyRule = rw?.source === 'slack' || rw?.source === 'github_issue'
       const status = slackWaitStatus(wait)
       const replies = replyWaitDeliveredCount(wait)
       const where = replyWaitWhere(wait)
@@ -269,7 +281,7 @@ export function ReplySlackWaits({ waits, sessionId, onChange }: { waits: Conditi
           {supportsReplyRule && <button
             type="button"
             data-testid="slack-wait-reply-mode"
-            title="Click to manage Slack reply rules for this channel"
+            title={`Click to manage ${sourceLabel} reply rules`}
             onClick={openWatchRules}
             className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-border bg-muted/60 px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >

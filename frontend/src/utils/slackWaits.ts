@@ -1,4 +1,4 @@
-import type { ConditionTrigger, ReplyWaitConfig, ReplyWaitMode, ReplyWaitSource } from '../api/conditionTriggers'
+import type { ConditionGitHubPRMode, ConditionTrigger, ReplyWaitConfig, ReplyWaitMode, ReplyWaitSource } from '../api/conditionTriggers'
 import type { CrewPanel } from '../generated/crew-panel'
 import type { PollingEvent } from '../services/api-types'
 import { normalizeTranscriptChunkEvents } from './transcriptChunkUpdates'
@@ -52,6 +52,28 @@ export function replyModeDescription(mode: ReplyWaitMode): string {
   }
 }
 
+export function githubPRModeLabel(mode?: ConditionGitHubPRMode | string): string {
+  switch (mode) {
+    case 'checks': return 'Checks'
+    case 'deployment': return 'Deploy'
+    case 'autofix': return 'Auto-fix'
+    case 'ready':
+    default:
+      return 'Merge-ready'
+  }
+}
+
+export function githubPRModeDescription(mode?: ConditionGitHubPRMode | string): string {
+  switch (mode) {
+    case 'checks': return 'Watches CI checks for this commit and reports once they finish.'
+    case 'deployment': return 'Watches deployment checks for this commit and reports once done.'
+    case 'autofix': return 'Fixes failing checks, conflicts, and review comments as commits land. Never merges.'
+    case 'ready':
+    default:
+      return 'Fixes checks, conflicts, out-of-date branch, and review comments until ready. Never merges.'
+  }
+}
+
 export function slackWaitStatus(wait: ConditionTrigger): SlackWaitStatus {
   const replies = replyWaitDeliveredCount(wait)
   if (wait.enabled && !wait.completed_at) return wait.last_status === 'error' ? 'error' : 'waiting'
@@ -69,6 +91,28 @@ export function isManageableSlackWait(wait: ConditionTrigger, now = Date.now()):
   if (rw?.source !== 'slack' || wait.completed_at) return false
   if (wait.enabled) return true
   return Boolean(rw.ongoing) || !rw.expires_at || rw.expires_at * 1000 > now
+}
+
+/** True for active or resumable (paused, non-expired, non-completed) Slack or GitHub watches bound to a chat (#7035). */
+export function isManageableSessionWatch(wait: ConditionTrigger, now = Date.now()): boolean {
+  if (wait.completed_at) return false
+  if (wait.github_pr) return true
+  const rw = wait.reply_wait
+  if (!rw || (rw.source !== 'slack' && rw.source !== 'github_issue')) return false
+  if (wait.enabled) return true
+  return Boolean(rw.ongoing) || !rw.expires_at || rw.expires_at * 1000 > now
+}
+
+/** Compact pill label for any chat-bound Slack or GitHub watch (#7035). */
+export function sessionWatchShortLabel(wait: ConditionTrigger): string {
+  if (wait.github_pr) return `PR #${wait.github_pr.number}`
+  if (wait.reply_wait?.source === 'github_issue') {
+    const raw = (wait.reply_wait.label || wait.reply_wait.target_id || '').trim()
+    const match = raw.match(/#(\d+)$/)
+    if (match) return `Issue #${match[1]}`
+    return raw || 'GitHub issue'
+  }
+  return slackWaitShortLabel(wait)
 }
 
 export function replyWaitSessionId(wait: ConditionTrigger): string {
