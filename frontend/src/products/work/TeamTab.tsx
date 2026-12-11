@@ -111,7 +111,7 @@ export function teamSettlingServer(projectId: string): string {
   return entry && Date.now() - entry.at < SETTLE_MS ? entry.server : ''
 }
 
-export function TeamTab({ projectId, goOnline, onBack, agents, initialTab }: { projectId: string; goOnline?: TeamGoOnline; onBack?: () => void; agents?: ReactNode; initialTab?: CrewTeamSection }) {
+export function TeamTab({ projectId, goOnline, onBack, agents, people, initialTab }: { projectId: string; goOnline?: TeamGoOnline; onBack?: () => void; agents?: ReactNode; people?: ReactNode; initialTab?: CrewTeamSection }) {
   const state = useTeamTab(projectId)
   const tabId = useId()
   const [section, setSection] = useState<{ project: string; tab: CrewTeamSection } | undefined>(() => {
@@ -182,21 +182,26 @@ export function TeamTab({ projectId, goOnline, onBack, agents, initialTab }: { p
   if (settlingServer && (!view || !target)) return <p role="status" className="flex items-center gap-2 p-4 text-sm text-muted-foreground"><Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" />Putting this project online on {settlingServer}…</p>
   if (!view || !target) return error ? <p role="alert" className="p-4 text-xs text-muted-foreground">{error}</p> : <p role="status" className="p-4 text-sm text-muted-foreground">Loading Team…</p>
   const { team } = view
-  const requested = team.on && section?.project === projectId ? section.tab : team.on ? 'today' : 'people'
+  // An online project without a Team of its own (people given) has the same page with the two tabs that work there:
+  // its agents and its people. The rest needs a Team that is on.
+  const online = !team.on && !!people
+  const tabbed = team.on || online
+  const onlineTab: CrewTeamSection = section?.project === projectId ? (section.tab === 'people' ? 'people' : 'agents') : view.shared_in ? 'agents' : 'people'
+  const requested = online ? onlineTab : team.on && section?.project === projectId ? section.tab : team.on ? 'today' : 'people'
   // Team tabs (owner, 8 Dec, approved `team-tabs-naming-mockup` v2): what a Team uses every day as three tabs (Catch up,
   // Always-on agents, Get set up); Live as a "● N working" pill and People, Agents and Files as small links on the right,
   // opened when something needs changing. Instructions and Ship it (was Deploys, renamed 9 Dec) are main tabs (owner, 9 Dec): Deploys (was Release
   // process) lives in Team only, not in the project menu; Team instructions moved out of Get set up into their own tab.
-  const tabs: CrewTeamSection[] = ['today', 'online', 'setups', 'instructions', 'deploys']
+  const tabs: CrewTeamSection[] = online ? ['agents', 'people'] : ['today', 'online', 'setups', 'instructions', 'deploys']
   const sideLinks: CrewTeamSection[] = ['people', 'agents', 'sync']
   const tabLabel: Record<CrewTeamSection, string> = { today: 'Catch up', online: 'Always-on agents', setups: 'Get set up', live: 'Live', people: 'People', agents: 'Agents', sync: 'Files', instructions: 'Instructions', deploys: 'Ship it' }
   const liveWorkingCount = (view.reachable || []).filter(r => r.activity === 'running' || r.activity === 'waiting').length
   const selected = requested
   if (team.on) wentOnline.delete(projectId)
-  if (view.new_team && !noTeam) return <TeamWizard target={target} onNo={() => setNoTeam(true)} offset={settling ? 1 : 0} />
+  if (view.new_team && !noTeam && !online) return <TeamWizard target={target} onNo={() => setNoTeam(true)} offset={settling ? 1 : 0} />
   return <div>
     {/* Pinned flat underline tab bar (#5570, #5602): flush at top-0 of the scroll pane with solid background so scrolled cards never peek above or bleed through. */}
-    {team.on && <TopBarHeader>
+    {tabbed && <TopBarHeader>
       {back}
       <div role="tablist" aria-label="Team" className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
         {tabs.map(tab => <button key={tab} type="button" role="tab"
@@ -217,7 +222,7 @@ export function TeamTab({ projectId, goOnline, onBack, agents, initialTab }: { p
           </span>
         </button>)}
       </div>
-      <div className="flex shrink-0 items-center gap-0.5">
+      {team.on && <div className="flex shrink-0 items-center gap-0.5">
         {liveWorkingCount > 0
           ? <button type="button" aria-pressed={selected === 'live'} title="Who is working now" onClick={() => setSection({ project: projectId, tab: 'live' })}
               className={`mr-1 inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 hover:bg-emerald-500/15 dark:text-emerald-400 ${selected === 'live' ? 'ring-1 ring-emerald-500/50' : ''}`}>
@@ -227,12 +232,12 @@ export function TeamTab({ projectId, goOnline, onBack, agents, initialTab }: { p
         <span className="mx-1 h-4 w-px bg-border" aria-hidden="true" />
         {sideLinks.map(link => <button key={link} type="button" aria-pressed={selected === link} onClick={() => setSection({ project: projectId, tab: link })}
           className={`rounded-md px-1.5 py-1 text-[11px] ${selected === link ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground hover:bg-muted hover:text-foreground'}`}>{tabLabel[link]}</button>)}
-      </div>
+      </div>}
       <PagePinMenu projectId={projectId} page={selected === 'deploys' ? 'deploys' : 'team'}/>
     </TopBarHeader>}
-    <div className={team.on ? 'mx-auto max-w-6xl space-y-3 p-4' : 'space-y-3'}>
+    <div className={tabbed ? 'mx-auto max-w-6xl space-y-3 p-4' : 'space-y-3'}>
       {notice && <p role="alert" className="flex items-start gap-2 rounded-lg border border-destructive/40 px-3 py-2 text-xs text-destructive"><span className="min-w-0 flex-1">{notice}</span><button type="button" aria-label="Dismiss" onClick={() => setNotice('')} className="shrink-0 hover:text-foreground"><X className="h-3.5 w-3.5" /></button></p>}
-      <div role={team.on ? 'tabpanel' : undefined} id={`${tabId}-${selected}-panel`} aria-labelledby={team.on && tabs.includes(selected) ? `${tabId}-${selected}` : undefined} aria-label={team.on && !tabs.includes(selected) ? tabLabel[selected] : undefined} tabIndex={0} className="space-y-3">
+      <div role={tabbed ? 'tabpanel' : undefined} id={`${tabId}-${selected}-panel`} aria-labelledby={tabbed && tabs.includes(selected) ? `${tabId}-${selected}` : undefined} aria-label={tabbed && !tabs.includes(selected) ? tabLabel[selected] : undefined} tabIndex={0} className="space-y-3">
         {selected === 'today' && <TeamHubToday target={target} projectId={projectId} teamState={state} view={view} showSummary={summaryAsked} onSelectTab={tab => setSection({ project: projectId, tab })} />}
         {selected === 'live' && (
           <div className="space-y-3">
@@ -259,7 +264,8 @@ export function TeamTab({ projectId, goOnline, onBack, agents, initialTab }: { p
         {selected === 'setups' && (setups.error?<p role="alert" className="text-sm text-destructive">{setups.error}</p>:<TeamKit key={`${captureChatIdentity()}:${target.connection||''}:${target.project}`} target={target} projectId={projectId} list={setups.data} refreshKey={setups.version} folder={team.folder.folders?.find(item=>!item.file)?.path}/>)}
         {selected === 'online' && liveRefusalNote && <p role="status" className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-foreground">{liveRefusalNote}</p>}
         {selected === 'online' && <TeamAlwaysOnAgents target={target} projectId={projectId} view={view} onSelectTab={tab => setSection({ project: projectId, tab })} onOpenSummary={() => { setSummaryAsked(true); setSection({ project: projectId, tab: 'today' }) }} onRefusalNote={setLiveRefusalNote} />}
-        {selected === 'people' && <><PeopleCard view={view} target={target} projectId={projectId} />{view.can_leave && view.leave_confirm && <LeaveTeam target={target} confirm={view.leave_confirm} />}{view.stop_confirm && <StopTeam view={view} target={target} confirm={view.stop_confirm} />}</>}
+        {selected === 'people' && online && people}
+        {selected === 'people' && !online && <><PeopleCard view={view} target={target} projectId={projectId} />{view.can_leave && view.leave_confirm && <LeaveTeam target={target} confirm={view.leave_confirm} />}{view.stop_confirm && <StopTeam view={view} target={target} confirm={view.stop_confirm} />}</>}
         {selected === 'agents' && <section aria-label="Agents" className="space-y-3">{agents}</section>}
         {selected === 'sync' && (() => {
           const sharedFolder = team.folder.folders?.find(item => !item.file)?.path

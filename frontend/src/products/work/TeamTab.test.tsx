@@ -59,6 +59,11 @@ it('opens on Catch up, keeps three daily tabs, and opens Live, People, Agents an
     expect(host.querySelector('section[aria-label="People"]')).not.toBeNull()
     await act(async () => openCrewAccess('one', '', 'team', 'sync'))
     expect(link('Files').getAttribute('aria-pressed')).toBe('true')
+    // Owner, 11 Dec: an online project (no Team of its own) opens the same page, with its agents and its people.
+    await act(async () => root.render(<TeamTab projectId="off" people={<p>Co-owners</p>} agents={<p>My agents</p>} />))
+    expect([...host.querySelectorAll('[role="tab"]')].map(item => item.textContent)).toEqual(['Agents', 'People'])
+    await act(async () => tab('Agents').click()); expect(host.textContent).toContain('My agents')
+    await act(async () => tab('People').click()); expect(host.textContent).toContain('Co-owners')
     await act(async () => root.render(<TeamTab projectId="off" />))
     expect(host.querySelector('[role="tablist"]')).toBeNull()
     expect(host.querySelector('section[aria-label="People"]')).not.toBeNull()

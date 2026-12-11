@@ -446,8 +446,8 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
   // A row only the Mac can change, as the server words it here.
   const serverCopies = [...(team?.server_data ? [{ name: `Shared with the team: ${team.server_data.name}`, detail: 'kept on the server so your team can sync it' }] : [])]
   // Flush when the Team page renders its own pinned top tab bar so sticky top-0 sits at y=0 without negative margins (#5570).
-  const flushTeamPage = !(here && needsServer) && shown === 'team' && tabs.length <= 1 && !(status.access_co_owners && workspacePath)
-  const showHeader = tabs.length > 1 || shown !== 'team' || Boolean(status.access_co_owners && workspacePath)
+  const flushTeamPage = !(here && needsServer) && shown === 'team' && tabs.length <= 1
+  const showHeader = tabs.length > 1 || shown !== 'team'
   const headerTitle = tabs[0]?.label || (shown === 'team' ? 'Team' : 'Remote Control')
   // Team on while Mac online is off (the Mac app's own Crew): the Mac turns both on (the server decides, owner 5 Nov).
   return <div className="text-sm">
@@ -624,10 +624,8 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
     {/* Team (owner, 11 Nov: its own menu row and page): the server's /share reply's team option. The Mac app's own Crew
         turns the Team on through the Mac while Mac online is off. */}
     {!(here && needsServer) && shown === 'team' && <section role="tabpanel" id={`crew-access-panel-${projectId}-team`} aria-labelledby={`crew-access-${projectId}-team`} className={flushTeamPage ? '' : 'space-y-3'}>
-      {/* A Crew on the server has co-owners instead of a Team (owner, 21 Nov): the Access panel with Shared with and Co-owners. */}
-      {status.access_co_owners && workspacePath
-        ? <ShareDashboardButton workspacePath={workspacePath} variant="panel" coOwnersOnly />
-        : <ShareCrew projectId={projectId} onBack={tabs.length > 1 ? undefined : onBack} goOnline={here ? { servers: connections.map(item => ({ id: item.id, name: item.name || networkName(item.id) })), go: via => run('relay', via), signIn: () => { setSection('mac') }, machineName: sshMachine?.name, sshConnectionId: sshMachine?.id, onJoined: () => { void useConnectedWorkStore.getState().refresh(true); setReload(value => value + 1) } } : undefined} />}
+      {/* An online project opens the regular Team page (owner, 11 Dec); its People tab is who can use and change it. */}
+      <ShareCrew projectId={projectId} people={status.access_co_owners && workspacePath ? <ShareDashboardButton workspacePath={workspacePath} variant="panel" coOwnersOnly /> : undefined} onBack={tabs.length > 1 ? undefined : onBack} goOnline={here ? { servers: connections.map(item => ({ id: item.id, name: item.name || networkName(item.id) })), go: via => run('relay', via), signIn: () => { setSection('mac') }, machineName: sshMachine?.name, sshConnectionId: sshMachine?.id, onJoined: () => { void useConnectedWorkStore.getState().refresh(true); setReload(value => value + 1) } } : undefined} />
     </section>}
     {status.access_laptop && shown !== 'mac' && <div className={flushTeamPage ? 'px-4 pb-4' : undefined}><LaptopCard sessionId={sessionId} /></div>}
     {error && <p role="alert" className={`text-xs text-amber-600 ${flushTeamPage ? 'px-4 pb-4' : ''}`}>{error}</p>}

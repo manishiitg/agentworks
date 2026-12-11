@@ -16,7 +16,7 @@ import { useWorkspaceConnectionStore } from '../../stores/useWorkspaceConnection
 
 export function CrewTeamPanel({ scope, projectId, team, panelView='live', onPanelView, selectedPerson, onPersonSelect, collapsed=false, onCatchUp, setupsToDo }: {collapsed?:boolean;selectedPerson?:string;onPersonSelect?:(id?:string)=>void;onCatchUp?:(users?:string[])=>void;setupsToDo?:number;scope:string; projectId:string; team:TeamTabState; panelView?:TeamPanelView; onPanelView:(view:TeamPanelView,agent?:string)=>void}) {
  const [catchUp, setCatchUp] = useState<{ users?: string[] } | null>(null)
- const triggerCatchUp = onCatchUp ?? (users => setCatchUp({ users }))
+ const triggerCatchUp = team.view?.team.on ? onCatchUp ?? ((users?: string[]) => setCatchUp({ users })) : undefined
  const user = useAuthStore(state => state.user?.id)
  const activeTab = useChatStore(state => state.activeTabId ? state.chatTabs[state.activeTabId] : undefined)
  const server = useWorkspaceConnectionStore(state => state.activeWorkspaceId)
