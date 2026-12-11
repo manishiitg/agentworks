@@ -7,6 +7,7 @@ import { AgentMark, latestTime } from '../chat/AgentIcon'
 import { agentTeamShareFromRow } from '../chat/AgentInTeamMark'
 import { useAgentMenuState, type AgentMenuState } from '../chat/agentMenuState'
 import { useChatStore } from '../../stores/useChatStore'
+import { chatSessionInfo } from '../../utils/chatSessionInfo'
 import { useShallow } from 'zustand/react/shallow'
 import { openAgentTab } from '../../utils/openAgentTab'
 import { hasActiveSessionWork } from '../../utils/activitySessions'
@@ -119,10 +120,8 @@ function useFolds(projectId: string) {
 
 /** One state resolver for both live tabs and loaded rows from other projects (local or remote). */
 function useSidebarAgentState(projectId: string, agent: CrewAgentRow): AgentMenuState {
-  const local = !agent.remote
   const sessionId = agent.sessionId
   const resolvedTabId = useChatStore(state => {
-    if (!local) return undefined
     if (state.chatTabs[agent.tabId]) return agent.tabId
     if (!sessionId) return undefined
     return Object.values(state.chatTabs).find(tab => tab.sessionId === sessionId && tab.metadata?.agentProfileProjectId === projectId)?.tabId
@@ -130,9 +129,9 @@ function useSidebarAgentState(projectId: string, agent: CrewAgentRow): AgentMenu
   const localState = useAgentMenuState(
     resolvedTabId || (sessionId ? `sidebar:${projectId}:${sessionId}` : agent.tabId),
     agent.activity || undefined,
-    local && !resolvedTabId && sessionId ? { sessionId } : undefined,
+    !resolvedTabId && sessionId ? { sessionId } : undefined,
   )
-  if (local) return localState
+  if (localState || !agent.remote) return localState
   if (agent.activity === 'waiting' || runtimeNeedsUserInput(agent.session)) return 'waiting'
   if (agent.activity === 'running' || (agent.session && hasActiveSessionWork(agent.session))) return 'running'
   return null
@@ -1058,13 +1057,13 @@ function AgentRow({ projectId, editable, agent, workerFor, status, pairJoin, tea
   // An idle row shows when it was last active, from the active-session list the app already holds (nothing new is read).
   const tabLastActivity = useChatStore(store => {
     const sessionId = store.chatTabs[agent.tabId]?.sessionId
-    return sessionId ? store.activeSessionsCache.find(session => session.session_id === sessionId)?.last_activity : undefined
+    return chatSessionInfo(store, sessionId)?.last_activity
   })
   const lastActivity = tabLastActivity || agent.session?.last_activity
   // A worker's question counting down to its parent (#6139), from the same session status.
   const tabRuntime = useChatStore(store => {
     const sessionId = store.chatTabs[agent.tabId]?.sessionId || agent.sessionId
-    return sessionId ? store.activeSessionsCache.find(session => session.session_id === sessionId)?.runtime_state : undefined
+    return chatSessionInfo(store, sessionId)?.runtime_state
   })
   const forwardAt = tabRuntime?.forward_at || agent.session?.runtime_state?.forward_at
   // Its last reply ends with a next card nobody picked yet: the row says so for any chat, worker or not.

@@ -1,5 +1,5 @@
 import { getChatAccessNotice } from '../services/chatAccess'
-import { setRemoteSessionProjectLookup } from '../utils/remoteSessions'
+import { remoteSessionConnection, setRemoteSessionProjectLookup } from '../utils/remoteSessions'
 import { randomUUID } from '../utils/randomUUID'
 import { getWorkspaceScopedStorageKey } from './useWorkspaceConnectionStore'
 import { captureChatIdentity, isChatIdentityCurrent, assertChatIdentityCurrent, invalidateChatIdentity, getAccountChatStorageKey, readPersistedChatOwner } from '../utils/chatIdentity'
@@ -608,6 +608,8 @@ export interface ChatState extends StoreActions {
   
   // Active sessions cache (shared across all components)
   activeSessionsCache: ActiveSessionInfo[]
+  // Chats running on a machine or online, by session, as their own place last reported them (#7026).
+  elsewhereSessions: Record<string, ActiveSessionInfo>
   activeSessionsCacheTimestamp: number | null
   activeSessionsPollingInterval: NodeJS.Timeout | null
   // Workflow schedule header counts, refreshed as a side effect of
@@ -735,6 +737,8 @@ export interface ChatState extends StoreActions {
   
   // Active sessions cache actions
   getActiveSessions: (forceRefresh?: boolean) => Promise<ActiveSessionInfo[]>
+  /** Each other place's own chats, as it last reported them; changed names the places just read. */
+  setElsewhereSessions: (byConnection: Record<string, ActiveSessionInfo[]>, changed: string[]) => void
   getActiveSessionIds: () => Set<string>
   startActiveSessionsPolling: () => void
   stopActiveSessionsPolling: () => void
@@ -1008,7 +1012,9 @@ const chatPersistStorage = (() => {
 export const reconcileSessionTabStreamingState = (
   state: ChatState,
   activeSessions: ActiveSessionInfo[],
-  now: number
+  now: number,
+  // The connection these sessions run on (a machine or an online server); none for this window's own.
+  connection?: string
 ): Partial<ChatState> => {
   const activeSessionById = new Map(activeSessions.map(session => [session.session_id, session]))
   let nextChatTabs: Record<string, ChatTab> | null = null
@@ -1019,6 +1025,8 @@ export const reconcileSessionTabStreamingState = (
   for (const [tabId, tab] of Object.entries(state.chatTabs)) {
     if (!tab.sessionId) continue
     const activeSession = activeSessionById.get(tab.sessionId)
+    // One place's list says nothing about a chat that runs in another (#7026).
+    if (!activeSession && (connection ? remoteSessionConnection(tab.sessionId) !== connection : state.elsewhereSessions?.[tab.sessionId])) continue
     const activity = activeSession ? sessionStreamingState(activeSession) : undefined
 
     // A background tab may have no live chat event reader. Recover its unseen reply from the
@@ -1140,6 +1148,7 @@ export const useChatStore = create<ChatState>()(
       
       // Active sessions cache (shared across all components)
       activeSessionsCache: [],
+      elsewhereSessions: {},
       activeSessionsCacheTimestamp: null,
       activeSessionsPollingInterval: null,
       workflowScheduleSummary: null,
@@ -2493,6 +2502,7 @@ export const useChatStore = create<ChatState>()(
           tabHistoryPagination: {},
           tabSessionStatus: {},
           activeSessionsCache: [],
+          elsewhereSessions: {},
           activeSessionsCacheTimestamp: null,
           activeSessionsPollingInterval: null,
           workflowScheduleSummary: null,
@@ -3647,6 +3657,17 @@ export const useChatStore = create<ChatState>()(
         return fetchPromise
       },
       
+      setElsewhereSessions: (byConnection: Record<string, ActiveSessionInfo[]>, changed: string[]) => {
+        set(currentState => {
+          const all = Object.fromEntries(Object.values(byConnection).flat().map(session => [session.session_id, session]))
+          let patch: Partial<ChatState> = { elsewhereSessions: replaceEqualDeep(currentState.elsewhereSessions, all) }
+          for (const connection of changed) {
+            patch = { ...patch, ...reconcileSessionTabStreamingState({ ...currentState, ...patch }, byConnection[connection] || [], Date.now(), connection) }
+          }
+          return patch
+        })
+      },
+
       getActiveSessionIds: (): Set<string> => {
         const state = get()
         return new Set(state.activeSessionsCache.map(s => s.session_id))

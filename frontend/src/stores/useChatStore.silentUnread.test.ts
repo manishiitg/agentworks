@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { reconcileSessionTabStreamingState, useChatStore, type ChatTab } from './useChatStore'
 import type { ActiveSessionInfo, RuntimeSnapshot } from '../services/api-types'
+import { registerRemoteSession } from '../utils/remoteSessions'
 
 function makeTab(overrides: Partial<ChatTab> = {}): ChatTab {
   return {
@@ -136,5 +137,29 @@ describe('silent agent-to-agent unread suppression (#6732)', () => {
     expect(useChatStore.getState().chatTabs['tab-y'].hasUnreadCompletion).toBe(false)
     useChatStore.getState().setTabCompleted('tab-y', true)
     expect(useChatStore.getState().chatTabs['tab-y'].hasUnreadCompletion).toBe(true)
+  })
+})
+
+// #7026: a chat on a machine or online never showed working or unread in the Mac's left menu, and this Mac's own list
+// switched its working mark off.
+describe('a chat that runs elsewhere', () => {
+  const running = { phase: 'running' as const, completed_at: undefined, foreground_turn: { busy: true, has_cancel: true, can_steer: false, synthetic: false } }
+  it("follows its own place's list, not this Mac's", () => {
+    registerRemoteSession('sess-y', 'machine-1')
+    useChatStore.setState({ activeTabId: 'tab-x', chatTabs: { 'tab-y': makeTab() }, tabSessionStatus: {}, elsewhereSessions: {} })
+    const place = (runtime: Partial<RuntimeSnapshot>) => useChatStore.getState().setElsewhereSessions({ 'machine-1': [makeSession(runtime)] }, ['machine-1'])
+    const tab = () => useChatStore.getState().chatTabs['tab-y']
+
+    place(running)
+    expect(tab().isStreaming).toBe(true)
+    const mac = reconcileSessionTabStreamingState(useChatStore.getState(), [], Date.now() + 60_000)
+    expect(mac.chatTabs).toBeUndefined()
+    useChatStore.getState().setElsewhereSessions({ 'machine-2': [], 'machine-1': [makeSession(running)] }, ['machine-2'])
+    expect(tab().isStreaming).toBe(true)
+
+    useChatStore.setState(state => ({ chatTabs: { 'tab-y': { ...state.chatTabs['tab-y'], lastStreamingStartedAt: Date.parse('2026-12-09T10:05:00Z') } } }))
+    place({ phase: 'completed' })
+    expect(tab().isStreaming).toBe(false)
+    expect(tab().hasUnreadCompletion).toBe(true)
   })
 })
