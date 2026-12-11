@@ -87,11 +87,19 @@ func terminalCrewMemberships() (map[string]string, error) {
 			continue
 		}
 		// Header-first live validation: corrupt team.json still fails closed,
-		// while Teams with no terminal rows skip decoding Agents completely (#7125).
-		hdr, raw, _, err := readCrewTeamHeaderRaw(entry.Name())
+		// while Teams with no terminal rows skip decoding Agents completely (#7125, #7141).
+		dir, err := crewTeamDir(entry.Name())
+		if err != nil {
+			return nil, err
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, "team.json"))
 		if os.IsNotExist(err) {
 			continue
 		}
+		if err != nil {
+			return nil, err
+		}
+		hdr, _, err := decodeCrewTeamHeaderStream(bytes.NewReader(raw), entry.Name())
 		if err != nil {
 			return nil, err
 		}
