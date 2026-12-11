@@ -109,8 +109,10 @@ export function WorkContextAccessFooter({
   })
 
   const teamActive = Boolean(teamState.view?.team.on || teamState.view?.shared_in)
+  // Catch me up reads a Team that is on; an online project's own people have none, so no button that only refuses.
+  const canCatchUp = Boolean(teamState.target && teamState.view?.team.on)
   const catchUpMembers = (teamState.view?.people || []).filter(p => p.note !== 'invited').map(p => ({ user_id: p.user_id, name: p.name, you: p.you }))
-  const renderAccessRow = (item: CrewMenuItem) => item.id === 'mcp:team' && teamActive ? <div key={item.id}><TeamPanelHeader onName={() => openCrewAccess(projectId, '', 'team', 'today')} view={teamState.view} connection={teamState.target?.connection} selectedPerson={selectedPerson} onPersonSelect={onSelectPerson} expanded={showTeam} onToggle={onToggleTeamCollapsed} onCatchUp={teamState.target ? () => setCatchUp({}) : undefined} needsCount={needsCount} /><PendingAgentForks state={teamState} place="menu" /></div>
+  const renderAccessRow = (item: CrewMenuItem) => item.id === 'mcp:team' && teamActive ? <div key={item.id}><TeamPanelHeader onName={() => openCrewAccess(projectId, '', 'team', 'today')} view={teamState.view} connection={teamState.target?.connection} selectedPerson={selectedPerson} onPersonSelect={onSelectPerson} expanded={showTeam} onToggle={onToggleTeamCollapsed} onCatchUp={canCatchUp ? () => setCatchUp({}) : undefined} needsCount={needsCount} /><PendingAgentForks state={teamState} place="menu" /></div>
     : noTeamYet && item.id === 'mcp:team' ? (teamHidden ? null : <div key={item.id}>
       {/* No Team yet (owner, 18 Nov; ⓘ card and Hide into Connections, #3780). */}
       <SetupPrompt icon={item.icon} testId={TID.CONTEXT_TEAM} actionTestId={TID.TEAM_START} title={crewTeamTitle(accessTree, item)} line={TEAM_SETUP_LINE} action="Start a Team" onAction={() => onOpen(item)} onHide={onHideTeam}
@@ -119,7 +121,7 @@ export function WorkContextAccessFooter({
     </div>)
     : <Row key={item.id} icon={item.icon} testId={item.id === 'mcp:team' ? TID.CONTEXT_TEAM : undefined} detail={item.id === 'mcp:team' && access?.co_owners ? accessTree.find(line => line.kind === 'team')?.detail : undefined} onClick={() => onOpen(item)}>{item.id === 'mcp:team' ? crewTeamTitle(accessTree, item) : item.label}</Row>
 
-  const teamTree = (teamLines.length > 0 || teamActive || !!teamState.error) && <div role="list" aria-label="Team details" className={showTeam ? 'pt-1 pb-0.5' : undefined}><CrewTeamPanel projectId={projectId} scope={scope} team={teamState} collapsed={!showTeam} selectedPerson={selectedPerson} onPersonSelect={onSelectPerson} onPanelView={onOpenTeamPane} onCatchUp={teamState.target ? users => setCatchUp({ users }) : undefined} setupsToDo={!access?.co_owners ? setupsToDo : undefined} />{!teamActive && renderTreeLines(teamLines)}</div>
+  const teamTree = (teamLines.length > 0 || teamActive || !!teamState.error) && <div role="list" aria-label="Team details" className={showTeam ? 'pt-1 pb-0.5' : undefined}><CrewTeamPanel projectId={projectId} scope={scope} team={teamState} collapsed={!showTeam} selectedPerson={selectedPerson} onPersonSelect={onSelectPerson} onPanelView={onOpenTeamPane} onCatchUp={canCatchUp ? users => setCatchUp({ users }) : undefined} setupsToDo={!access?.co_owners ? setupsToDo : undefined} />{!teamActive && renderTreeLines(teamLines)}</div>
 
   return <div className="space-y-0.5">
     {visibleItems.map(item => <div key={item.id}>

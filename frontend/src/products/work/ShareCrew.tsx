@@ -29,7 +29,7 @@ const toOwnAgent = (projectId: string, draft: string) => {
  * agents follow People. The server writes every line and says what this person may change; the page prints it and
  * sends their change to the existing routes. The same page for the owner and every teammate.
  */
-export function ShareCrew({ projectId, onBack, goOnline }: { projectId: string; onBack?: () => void; goOnline?: TeamGoOnline }) {
+export function ShareCrew({ projectId, onBack, goOnline, people }: { projectId: string; onBack?: () => void; goOnline?: TeamGoOnline; people?: ReactNode }) {
   const state = useTeamTab(projectId)
   const { target } = state
   const [page, setPage] = useState<CrewSharePage>()
@@ -51,21 +51,24 @@ export function ShareCrew({ projectId, onBack, goOnline }: { projectId: string; 
   }, [target?.project, target?.connection, target?.sshConnection]) // eslint-disable-line react-hooks/exhaustive-deps
   // The Mac app's own Crew before Mac online pairs it has no server copy yet: its Team switch.
   if (state.unbound) return <TeamTab projectId={projectId} goOnline={goOnline} onBack={onBack} />
+  // Someone who can't read the Team tab still reaches who can use this online project.
+  if (people && (!page || !target) && (error || state.error)) return <div><ProjectPageHeader title="People" onBack={onBack}/><div className={PROJECT_PAGE_BODY}>{people}</div></div>
   if (!page || !target) return error ? <p role="alert" className="p-4 text-xs text-muted-foreground">{error}</p> : <p role="status" className="p-4 text-sm text-muted-foreground">{teamSettlingServer(projectId) ? `Putting this project online on ${teamSettlingServer(projectId)}…` : 'Loading…'}</p>
   const option = page.options.find(item => item.key === 'team')
   if (!option) return null
   // With the Team on, the Team page starts with its tabs and the back arrow beside them, like every other side panel
   // page (owner, 11 Nov: "follow what we have everywhere"; YourComputerPanel, 4 Nov: no title row).
   const teamOn = !!state.view?.team.on
-  const teamTabs = teamOn && !state.view?.new_team
+  // people: an online project, which has the page's tabs without a Team of its own.
+  const teamTabs = !!people || teamOn && !state.view?.new_team
   const agents = <ShareAgents page={page} target={target} projectId={projectId} />
   return <div>
     {!teamTabs && <ProjectPageHeader title={option.title} onBack={onBack} actions={<span className={`shrink-0 whitespace-nowrap text-xs ${option.on ? 'text-emerald-600 dark:text-emerald-400' : 'text-muted-foreground'}`}>{option.status}</span>}/>}
     <div className={teamTabs ? '' : PROJECT_PAGE_BODY}>
       {!teamTabs && option.line && <p className="text-xs text-muted-foreground">{option.line}</p>}
       {error && <p role="alert" className={teamTabs ? 'px-4 pt-3 text-xs text-destructive' : 'text-xs text-destructive'}>{error}</p>}
-      <TeamTab projectId={projectId} goOnline={goOnline} onBack={teamTabs ? onBack : undefined} agents={agents} />
-      {!teamOn && !state.view?.new_team && agents}
+      <TeamTab projectId={projectId} goOnline={goOnline} onBack={teamTabs ? onBack : undefined} agents={agents} people={people} />
+      {!people && !teamOn && !state.view?.new_team && agents}
     </div>
   </div>
 }
