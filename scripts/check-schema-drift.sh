@@ -52,7 +52,15 @@ fi
 # Snapshot current generated content to a temp dir so we can compare after
 # regeneration.
 SNAPSHOT_DIR=$(mktemp -d)
-trap "rm -rf $SNAPSHOT_DIR" EXIT
+LINKED_MODULES=""
+trap 'rm -rf "$SNAPSHOT_DIR"; [ -z "$LINKED_MODULES" ] || rm -f "$LINKED_MODULES"' EXIT
+# A worktree has no frontend/node_modules of its own, so the TypeScript files went unchecked there: borrow the main
+# checkout's while this runs.
+MAIN_MODULES="$(cd "$(git rev-parse --git-common-dir)/.." && pwd)/frontend/node_modules"
+if [ ! -e "$REPO_ROOT/frontend/node_modules" ] && [ -d "$MAIN_MODULES" ]; then
+    LINKED_MODULES="$REPO_ROOT/frontend/node_modules"
+    ln -s "$MAIN_MODULES" "$LINKED_MODULES"
+fi
 for f in "${GENERATED_FILES[@]}"; do
     src="$REPO_ROOT/$f"
     if [ -f "$src" ]; then
