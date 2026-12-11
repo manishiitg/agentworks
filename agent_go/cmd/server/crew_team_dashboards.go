@@ -100,7 +100,7 @@ func (api *StreamingAPI) handleCrewTeamDashboardAction(w http.ResponseWriter, r 
 			externalError(w, 409, "project_unavailable", "This project's files can't be reached right now.")
 			return
 		}
-		page, err := crewTeamArtifactPage(r.Context(), dashboardTeamRoots{ID: roots.ID, Files: roots.Files}, args.DashboardID+".html")
+		page, err := crewTeamArtifactPage(dashboardTeamRoots{ID: roots.ID, Files: roots.Files}, args.DashboardID+".html")
 		if err != nil {
 			dashboardError(w, err)
 			return

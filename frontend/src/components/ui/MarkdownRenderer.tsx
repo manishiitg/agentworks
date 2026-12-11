@@ -5,7 +5,8 @@ import { ChatImage, ChatVideo } from './ChatImage'
 import { ConversationImageRoot } from './ConversationImageRoot'
 import { sharedLink, repairLocalAppLink, isSharedAppRoute } from '../../utils/sharedLinks'
 import { PanelsTopLeft } from 'lucide-react'
-import { dashboardWorkspaceLink, macRelayedDashboardLink } from '../../services/dashboardDirectory'
+import { dashboardWorkspaceLink, macRelayedDashboardLink, teammateArtifactLink } from '../../services/dashboardDirectory'
+import { ArtifactTeamShare } from './ArtifactTeamShare'
 import { useChatStore } from '../../stores/useChatStore'
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState, useCallback } from 'react'
 import ReactMarkdown from 'react-markdown'
@@ -897,6 +898,11 @@ const MarkdownRendererImpl: React.FC<MarkdownRendererProps> = ({
     const activeTab = state.activeTabId ? state.chatTabs[state.activeTabId] : undefined
     return activeTab?.metadata?.agentProfileChatLocation === 'mac' ? activeTab.metadata.agentProfileProjectId : undefined
   })
+  // Whose chat this is, when it is a teammate's: their Artifact links open the Team's copies.
+  const teammateName = useChatStore(state => {
+    const metadata = state.activeTabId ? state.chatTabs[state.activeTabId]?.metadata : undefined
+    return metadata?.agentProfileTabCanWrite === false ? metadata.agentProfileTabOwnerName || 'the person who made it' : undefined
+  })
   const handleMarkdownClickCapture = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
     const target = event.target
     if (!(target instanceof Element)) return
@@ -1215,10 +1221,13 @@ const MarkdownRendererImpl: React.FC<MarkdownRendererProps> = ({
           </span>
         )
       }
-      const macDashTarget = !untrustedContent ? macRelayedDashboardLink(externalHref, activeMacProjectId) : null
-      const isDashboardLink = !untrustedContent && Boolean(dashboardWorkspaceLink(externalHref) || macDashTarget)
-      const resolvedHref = macDashTarget && typeof window !== 'undefined' ? `${window.location.origin}${macDashTarget.path}` : externalHref
-      return (
+      const macDashTarget = !untrustedContent && !teammateName ? macRelayedDashboardLink(externalHref, activeMacProjectId) : null
+      const teamLink = macDashTarget ? null : teammateArtifactLink(externalHref, teammateName)
+      const ownLink = !untrustedContent && !macDashTarget ? dashboardWorkspaceLink(externalHref) : null
+      const isDashboardLink = Boolean(ownLink || macDashTarget || teamLink)
+      const shareCode = ownLink && !teamLink && 'code' in ownLink ? ownLink.code : ''
+      const resolvedHref = macDashTarget && typeof window !== 'undefined' ? `${window.location.origin}${macDashTarget.path}` : teamLink ?? externalHref
+      return (<>
         <a
           href={resolvedHref}
           target="_blank"
@@ -1256,7 +1265,8 @@ const MarkdownRendererImpl: React.FC<MarkdownRendererProps> = ({
             ? <><PanelsTopLeft aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" /><span className="truncate">{children}</span></>
             : children}
         </a>
-      )
+        {shareCode && <ArtifactTeamShare code={shareCode} />}
+      </>)
     },
     img: ({ src, alt }: { src?: string; alt?: string }) => {
       if (untrustedContent) return <span className="text-muted-foreground">[Image{alt ? `: ${alt}` : ''}]</span>
@@ -1270,7 +1280,7 @@ const MarkdownRendererImpl: React.FC<MarkdownRendererProps> = ({
         ? 'my-3 max-h-80 max-w-full rounded-lg object-contain'
         : 'my-3 max-h-[75vh] max-w-full rounded-lg object-contain'} />
     },
-  }), [renderPre, scopedChatFiles, untrustedContent, renderEmbeddedWidget, disablePathLinking, resolveWorkspaceTargetForView, workspaceLinkHref, openResolvedWorkspaceTarget, resolveWorkspaceHref, conversationImageRoot, compactImages, activeMacProjectId])
+  }), [renderPre, scopedChatFiles, untrustedContent, renderEmbeddedWidget, disablePathLinking, resolveWorkspaceTargetForView, workspaceLinkHref, openResolvedWorkspaceTarget, resolveWorkspaceHref, conversationImageRoot, compactImages, activeMacProjectId, teammateName])
 
   return (
     <div

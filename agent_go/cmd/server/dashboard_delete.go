@@ -48,6 +48,7 @@ func (api *StreamingAPI) deleteDashboard(w http.ResponseWriter, r *http.Request,
 	}
 	done = true
 	log.Printf("[DASHBOARD_DELETE] project=%s dashboard=%s event=done deleted=%t files_kept=true", target.ID, req.ID, result.Deleted)
+	api.dashboardTeamCopyAfter(r.Context(), GetUserFromContext(r.Context()), target, "delete", req.ID)
 	externalJSON(w, result)
 }
 

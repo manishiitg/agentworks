@@ -175,7 +175,9 @@ func (api *StreamingAPI) crewDashboardsTabFor(w http.ResponseWriter, r *http.Req
 		who         = "people who work with you"
 		shared      []crewTeamArtifact
 		hasTeamDir  bool
-		readShared  = filter != "dashboard"
+		// artifactProject is whose own pages these are, to tell their Team copies from a teammate's of the same name.
+		artifactProject string
+		readShared      = filter != "dashboard"
 	)
 	var wg sync.WaitGroup
 	wg.Add(1)
@@ -192,8 +194,8 @@ func (api *StreamingAPI) crewDashboardsTabFor(w http.ResponseWriter, r *http.Req
 		go func() {
 			defer wg.Done()
 			if roots, found, err := crewStorageRoots(root); err == nil && found {
-				_, teamErr := crewTeamArtifactsDir(roots.ID)
-				hasTeamDir = teamErr == nil
+				place, teamErr := crewTeamArtifactsPlaceFor(roots.ID, roots.Files)
+				hasTeamDir, artifactProject = teamErr == nil && !place.ReadOnly, roots.ID
 				shared = crewTeamArtifacts(dashboardTeamRoots{ID: roots.ID, Files: roots.Files})
 			}
 		}()
@@ -238,11 +240,11 @@ func (api *StreamingAPI) crewDashboardsTabFor(w http.ResponseWriter, r *http.Req
 			tab.Items[i].CanShareTeam = hasTeamDir && tab.CanChange && tab.Items[i].Kind == "artifact"
 		}
 		for _, a := range shared {
-			if at := slices.IndexFunc(tab.Items, func(item crewDashboardsTabItem) bool { return item.ID == a.ID }); at >= 0 {
+			if at := slices.IndexFunc(tab.Items, func(item crewDashboardsTabItem) bool { return !item.FromTeam && a.ownedBy(artifactProject, item.ID) }); at >= 0 {
 				tab.Items[at].TeamShared = true
 				continue
 			}
-			if at := slices.IndexFunc(rows, func(row crewTeamDashboard) bool { return row.ID == a.ID }); at >= 0 {
+			if at := slices.IndexFunc(rows, func(row crewTeamDashboard) bool { return a.ownedBy(artifactProject, row.ID) }); at >= 0 {
 				continue // this project's own page, filtered out of view
 			}
 			counts["artifact"]++
