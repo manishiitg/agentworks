@@ -244,14 +244,13 @@ func detectTurnGitCheckouts(rawToolTexts []string, rootDir string) []detectedGit
 	}
 	seenRepos := map[string]bool{}
 	out := make([]detectedGitCheckout, 0, overlapMaxCheckouts)
-	defaultCandidates := make([]detectedGitCheckout, 0, 4)
 	for _, dir := range candidates {
 		co, ok := inspectGitCheckout(dir)
 		if !ok || co.repo == "" {
 			continue
 		}
+		// The main checkout is every chat's: its modified files never say which chat is editing (#7078).
 		if isDefaultGitBranch(co.branch) {
-			defaultCandidates = append(defaultCandidates, co)
 			continue
 		}
 		if seenRepos[co.repo] {
@@ -261,25 +260,6 @@ func detectTurnGitCheckouts(rawToolTexts []string, rootDir string) []detectedGit
 		out = append(out, co)
 		if len(out) >= overlapMaxCheckouts {
 			break
-		}
-	}
-	// Secondary pass (#5714): include a default-branch checkout only when no
-	// feature branch for the same repo was touched AND it has uncommitted dirty
-	// code files (clean main checkouts stay ignored).
-	if len(out) < overlapMaxCheckouts && len(defaultCandidates) > 0 {
-		ctx := context.Background()
-		for _, co := range defaultCandidates {
-			if seenRepos[co.repo] {
-				continue
-			}
-			if len(readCheckoutDirtyFiles(ctx, co.dir, true)) == 0 {
-				continue
-			}
-			seenRepos[co.repo] = true
-			out = append(out, co)
-			if len(out) >= overlapMaxCheckouts {
-				break
-			}
 		}
 	}
 	return out
@@ -359,7 +339,7 @@ func isOverlapIgnoredPath(p string) bool {
 	}
 	for _, seg := range strings.Split(lower, "/") {
 		switch seg {
-		case ".git", ".agentworks", "node_modules", "dist", "build", ".next", "vendor", "__pycache__", ".venv", "venv":
+		case ".git", ".agentworks", "generated", "node_modules", "dist", "build", ".next", "vendor", "__pycache__", ".venv", "venv":
 			return true
 		}
 	}
@@ -376,7 +356,8 @@ func sanitizeWorkFileSets(sets []crewTeamWorkFileSet, now time.Time) []crewTeamW
 	for _, s := range sets {
 		repo := strings.ToLower(sanitizeWorkContextString(s.Repo, 120))
 		branch := sanitizeWorkContextString(s.Branch, 120)
-		if repo == "" || seenRepos[repo] {
+		// The server drops the main checkout too: each Mac reports its own sets (#7078).
+		if repo == "" || seenRepos[repo] || isDefaultGitBranch(branch) {
 			continue
 		}
 		if s.UpdatedAt != "" {
@@ -397,10 +378,6 @@ func sanitizeWorkFileSets(sets []crewTeamWorkFileSet, now time.Time) []crewTeamW
 			seenFiles[f] = true
 			cleanFiles = append(cleanFiles, f)
 			totalFiles++
-		}
-		// Default branches (main/master) only participate when they have uncommitted dirty files.
-		if isDefaultGitBranch(branch) && len(cleanFiles) == 0 {
-			continue
 		}
 		seenRepos[repo] = true
 		sort.Strings(cleanFiles)
@@ -479,17 +456,10 @@ func runGitLines(ctx context.Context, dir string, args ...string) []string {
 	return strings.Split(raw, "\n")
 }
 
-func readCheckoutDirtyFiles(ctx context.Context, dir string, trackedOnly bool) []string {
-	untrackedFlag := "-uall"
-	if trackedOnly {
-		untrackedFlag = "-uno"
-	}
+func readCheckoutDirtyFiles(ctx context.Context, dir string) []string {
 	seen := map[string]bool{}
-	for _, line := range runGitLines(ctx, dir, "status", "--porcelain", untrackedFlag) {
+	for _, line := range runGitLines(ctx, dir, "status", "--porcelain", "-uall") {
 		if len(line) < 4 {
-			continue
-		}
-		if trackedOnly && strings.HasPrefix(line, "??") {
 			continue
 		}
 		rest := strings.TrimSpace(line[3:])
@@ -515,9 +485,7 @@ func readCheckoutDirtyFiles(ctx context.Context, dir string, trackedOnly bool) [
 
 // readCheckoutTouchedFiles reads the exact set of active changed files in dir:
 // union of committed branch diff against the default base and uncommitted/
-// untracked files from git status --porcelain. On default branches (main/master),
-// only tracked modified/staged files are returned so committed history and
-// permanent untracked scratch files never collide.
+// untracked files from git status --porcelain.
 func readCheckoutTouchedFiles(ctx context.Context, dir, commonDir, branch string) []string {
 	seen := map[string]bool{}
 	add := func(p string) {
@@ -528,15 +496,12 @@ func readCheckoutTouchedFiles(ctx context.Context, dir, commonDir, branch string
 		seen[p] = true
 	}
 
-	onDefault := isDefaultGitBranch(branch)
-	if !onDefault {
-		if baseRef := resolveDefaultBaseRef(commonDir, branch); baseRef != "" {
-			for _, line := range runGitLines(ctx, dir, "diff", "--name-only", baseRef+"...HEAD") {
-				add(line)
-			}
+	if baseRef := resolveDefaultBaseRef(commonDir, branch); baseRef != "" {
+		for _, line := range runGitLines(ctx, dir, "diff", "--name-only", baseRef+"...HEAD") {
+			add(line)
 		}
 	}
-	for _, f := range readCheckoutDirtyFiles(ctx, dir, onDefault) {
+	for _, f := range readCheckoutDirtyFiles(ctx, dir) {
 		seen[f] = true
 	}
 
@@ -655,11 +620,11 @@ func refreshSessionCheckouts(ctx context.Context, sessionID string, states []*se
 			removeSessionCheckout(sessionID, st.repo)
 			continue
 		}
-		files := readCheckoutTouchedFiles(ctx, dir, commonDir, co.branch)
-		if isDefaultGitBranch(co.branch) && len(files) == 0 {
+		if isDefaultGitBranch(co.branch) {
 			removeSessionCheckout(sessionID, st.repo)
 			continue
 		}
+		files := readCheckoutTouchedFiles(ctx, dir, commonDir, co.branch)
 		sessionWorkFilesStore.mu.Lock()
 		if m := sessionWorkFilesStore.sessions[sessionID]; m != nil && m[st.repo] == st {
 			st.branch = co.branch
@@ -724,7 +689,7 @@ func getSessionWorkFiles(ctx context.Context, sessionID string, now time.Time) [
 	}
 	out := make([]crewTeamWorkFileSet, 0, len(byRepo))
 	for _, st := range byRepo {
-		if (isDefaultGitBranch(st.branch) && len(st.files) == 0) || now.Sub(st.touchedAt) > overlapFileTTL {
+		if now.Sub(st.touchedAt) > overlapFileTTL {
 			continue
 		}
 		out = append(out, crewTeamWorkFileSet{
@@ -895,12 +860,7 @@ func crewTeamComputeOverlaps(ctx context.Context, team crewTeam, people []crewTe
 					if sa.Repo == "" || sa.Repo != sb.Repo {
 						continue
 					}
-					// Two tabs of the same person on the default branch inspect the same
-					// checkout on disk (#5729): never report them as colliding with each other.
-					if a.ownerID == b.ownerID && isDefaultGitBranch(sa.Branch) && isDefaultGitBranch(sb.Branch) {
-						continue
-					}
-					sameBranch := !isDefaultGitBranch(sa.Branch) && strings.EqualFold(sa.Branch, sb.Branch)
+					sameBranch := strings.EqualFold(sa.Branch, sb.Branch)
 					sharedFiles := intersectSortedStrings(sa.Files, sb.Files, overlapMaxFilesPerPeer)
 					if !sameBranch && len(sharedFiles) == 0 {
 						continue
@@ -992,10 +952,18 @@ func intersectSortedStrings(a, b []string, limit int) []string {
 
 func logOverlapChange(project, viewer string, overlaps map[string][]crewTeamOverlap) {
 	keys := make([]string, 0, len(overlaps))
-	total := 0
+	total, topFile := 0, ""
+	files := map[string]int{}
 	for id, list := range overlaps {
 		keys = append(keys, id)
 		total += len(list)
+		for _, o := range list {
+			for _, f := range o.Files {
+				if files[f]++; topFile == "" || files[f] > files[topFile] || (files[f] == files[topFile] && f < topFile) {
+					topFile = f
+				}
+			}
+		}
 	}
 	sort.Strings(keys)
 	var b strings.Builder
@@ -1026,5 +994,5 @@ func logOverlapChange(project, viewer string, overlaps map[string][]crewTeamOver
 		}
 		return
 	}
-	log.Printf("[WORK_OVERLAP] project=%s viewer=%s event=detected agents=%d entries=%d", project, viewer, len(overlaps), total)
+	log.Printf("[WORK_OVERLAP] project=%s viewer=%s event=detected agents=%d entries=%d top_file=%q top_file_entries=%d", project, viewer, len(overlaps), total, topFile, files[topFile])
 }
