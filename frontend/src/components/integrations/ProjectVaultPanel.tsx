@@ -23,6 +23,7 @@ import { Button } from '../ui/Button'
 import { Checkbox } from '../ui/checkbox'
 import { Input } from '../ui/Input'
 import { SecretField } from '../ui/SecretField'
+import { VaultPlaceMenu } from './VaultPlaceMenu'
 import { useVaultSetupDraft } from './useVaultSetupDraft'
 import { AddToTeamControl, useAddToTeam } from '../../products/work/TeamWay'
 
@@ -663,7 +664,13 @@ export function ProjectVaultPanel({
         <Checkbox aria-label={`Use ${item.name || item.provider} from ${groupName}`} checked={item.selected} disabled={disabled || busy || !item.can_select} onCheckedChange={() => { void toggle(item) }} />
         <Icon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
         <button type="button" disabled={disabled} onClick={() => { void openDraft(vaultItemDraft(item, groupName)) }} className={`min-w-0 flex-1 truncate text-left hover:underline ${secret ? 'font-mono text-xs' : ''}`} title={item.name || item.provider}>{item.name || item.provider}</button>
-        <LocationBadge location={item.location} />
+        {item.can_move || item.everywhere
+          ? <VaultPlaceMenu item={item} disabled={disabled} onError={setError} onMoved={async message => {
+              setRevealed(old => { const next = { ...old }; delete next[item.id]; return next })
+              setNotice(message)
+              await refresh()
+            }} />
+          : <LocationBadge location={item.location} />}
         {(flat || item.source) && <span className="text-xs text-muted-foreground">{flat ? (item.source || groupName) : `(${item.source})`}</span>}
         {secret && item.can_reveal && (
           <div className="flex shrink-0 items-center gap-0.5">
@@ -676,7 +683,7 @@ export function ProjectVaultPanel({
           </div>
         )}
         {renderItemActions?.(item)}
-        {team && item.source === 'you' && (item.kind === 'mcp' || item.kind === 'shared_secret') && <AddToTeamControl team={team} kind={secret ? 'secret' : 'app'} id={secret ? item.name : item.id} provider={item.provider} signIn={item.sign_in} />}
+        {team && item.source === 'you' && !item.everywhere && !item.id.startsWith('srv_') && (item.kind === 'mcp' || item.kind === 'shared_secret') && <AddToTeamControl team={team} kind={secret ? 'secret' : 'app'} id={secret ? item.name : item.id} provider={item.provider} signIn={item.sign_in} />}
         {!secret && <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground" title={status}><span aria-label={status} className={`h-2 w-2 rounded-full ${healthy ? 'bg-emerald-500' : 'bg-red-500'}`} />{status}</span>}
         {shownValue !== undefined && (
           <div className="flex basis-full items-center gap-2 rounded-md border border-border bg-muted/40 px-2.5 py-1.5 pl-10">
@@ -704,6 +711,7 @@ export function ProjectVaultPanel({
         <LocationBadge location={data?.project_place} />
       </div>
       {(error || setup.error) && <p role="alert" className="text-xs text-destructive">{error || setup.error}</p>}
+      {notice && <p role="status" className="text-xs text-muted-foreground">{notice}</p>}
       {!data && !error && <p role="status" className="text-muted-foreground">Loading integrations…</p>}
       {data && !secretsOnly && (
         <label className="flex items-center gap-3 rounded-lg border border-border px-3 py-2.5">

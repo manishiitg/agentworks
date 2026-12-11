@@ -100,6 +100,14 @@ func (api *StreamingAPI) storeManagedGlobalSecret(ctx context.Context, name, val
 	return nil
 }
 
+// managedGlobalValue is one stored value, for the server's own use.
+func managedGlobalValue(name string) (string, bool) {
+	managedGlobalsMu.RLock()
+	defer managedGlobalsMu.RUnlock()
+	value, ok := managedGlobals[name]
+	return value, ok
+}
+
 // removeManagedGlobalSecretValue deletes a stored value with no role check (a vault owner removing a vault secret).
 func (api *StreamingAPI) removeManagedGlobalSecretValue(ctx context.Context, name string) error {
 	managedGlobalsMu.Lock()
@@ -234,6 +242,12 @@ func (api *StreamingAPI) handleRevealGlobalSecret(w http.ResponseWriter, r *http
 			return
 		}
 		http.Error(w, "name is required", http.StatusBadRequest)
+		return
+	}
+	if value, ok := api.revealKeyOnServer(r.Context(), userID, name); ok {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(secretDecryptResponse{Value: value})
 		return
 	}
 	if !canRevealGlobalSecret(r.Context(), userID, name) {

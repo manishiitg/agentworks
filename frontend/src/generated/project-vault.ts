@@ -31,9 +31,11 @@ export interface ProjectVaultItem {
   account_email?: string;
   app?: string;
   can_copy_to_project?: boolean;
+  can_move?: boolean;
   can_remove?: boolean;
   can_reveal?: boolean;
   can_select: boolean;
+  everywhere?: boolean;
   id: string;
   kind: VaultItemKind;
   location?: VaultItemLocation;

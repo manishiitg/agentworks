@@ -60,6 +60,11 @@ func (api *StreamingAPI) secretPlaces(ctx context.Context, person, root string) 
 			view.Places = append(view.Places, p)
 		}
 	}
+	if home, ok := homeVaultServer(ctx, person); ok {
+		if own, ok := macOwnVaultFor(ctx, person, home); ok && len(own.Keys) > 0 {
+			view.Places = append(view.Places, secretPlace{Place: "all_computers", Name: "All your computers", Reaches: "Only you, in your projects on every computer you are signed in on. manage_my_vaults set_place moves a key here or back to this Mac.", Keys: own.Keys})
+		}
+	}
 	company := []string{}
 	if IsLocalMode() {
 		company = api.macCompanyKeyNames(ctx, person, root)

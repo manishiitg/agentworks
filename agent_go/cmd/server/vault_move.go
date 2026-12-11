@@ -36,6 +36,11 @@ type vaultMoveRequest struct {
 	Token       json.RawMessage `json:"token"`
 	Config      json.RawMessage `json:"config"`
 	Client      json.RawMessage `json:"client,omitempty"`
+	// An app without a sign-in moves with its saved key instead (none for an open app): oauth_server is empty.
+	Provider   string `json:"provider,omitempty"`
+	Credential string `json:"credential,omitempty"`
+	AuthScheme string `json:"auth_scheme,omitempty"`
+	Transport  string `json:"transport,omitempty"`
 }
 
 // vaultMoveAppName is the app's name in the plain lines: the catalog app, or a custom app's label.
@@ -73,14 +78,25 @@ func (api *StreamingAPI) handleVaultMeImport(w http.ResponseWriter, r *http.Requ
 	var in vaultMoveRequest
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
 	dec.DisallowUnknownFields()
-	if dec.Decode(&in) != nil || dec.Decode(&struct{}{}) != io.EOF || strings.TrimSpace(in.OAuthServer) == "" || strings.TrimSpace(in.UpstreamURL) == "" ||
-		len(in.Token) == 0 || len(in.Config) == 0 || len(in.Label) > 100 {
+	if dec.Decode(&in) != nil || dec.Decode(&struct{}{}) != io.EOF || strings.TrimSpace(in.UpstreamURL) == "" || len(in.Label) > 100 ||
+		in.OAuthServer != "" && (len(in.Token) == 0 || len(in.Config) == 0) || in.OAuthServer == "" && strings.TrimSpace(in.Provider) == "" {
 		writeUsersError(w, http.StatusBadRequest, "Move a signed-in app from your Mac's Vault.")
 		return
 	}
-	app := vaultMoveAppName(in.OAuthServer, in.Label)
-	id, label, synced, err := api.importVaultConnection(r.Context(), person, in)
+	app := vaultMoveAppName(in.OAuthServer, firstNonEmptyTrimmed(in.Label, in.Provider))
+	var id, label string
+	var synced bool
+	var err error
+	if in.OAuthServer == "" {
+		id, label, err = importVaultKeyApp(r.Context(), person, in)
+		synced = err == nil
+	} else {
+		id, label, synced, err = api.importVaultConnection(r.Context(), person, in)
+	}
 	switch {
+	case err != nil && in.OAuthServer == "":
+		log.Printf("[VAULT_MOVE] user=%s provider=%s result=error kind=key err_type=%T", person, in.Provider, err)
+		writeUsersJSON(w, http.StatusBadGateway, map[string]any{"error": app + " doesn't work from your company's server, so it stays on your Mac."})
 	case errors.Is(err, errVaultMoveRefused):
 		log.Printf("[VAULT_MOVE] user=%s provider=%s result=refresh_failed", person, in.OAuthServer)
 		writeUsersJSON(w, http.StatusConflict, map[string]any{"error": vaultMoveRefusedLine(app), "open_vault": true})
@@ -88,9 +104,36 @@ func (api *StreamingAPI) handleVaultMeImport(w http.ResponseWriter, r *http.Requ
 		log.Printf("[VAULT_MOVE] user=%s provider=%s result=error err_type=%T", person, in.OAuthServer, err)
 		writeUsersJSON(w, http.StatusBadGateway, map[string]any{"error": app + " couldn't be added to your Vault on this server; try again. Your Mac keeps its own sign-in.", "open_vault": true})
 	default:
-		log.Printf("[VAULT_MOVE] user=%s provider=%s conn=%s result=moved synced=%t", person, in.OAuthServer, id, synced)
+		markVaultHome(person)
+		log.Printf("[VAULT_MOVE] user=%s provider=%s conn=%s result=moved synced=%t", person, firstNonEmptyTrimmed(in.OAuthServer, in.Provider), id, synced)
 		writeUsersJSON(w, http.StatusOK, map[string]any{"id": id, "label": label, "synced": synced})
 	}
+}
+
+// importVaultKeyApp makes the person's own app here with its saved key. The Vault service connects to it first, so an
+// app that only answers on the Mac's own network, or a key it refuses, is not kept.
+func importVaultKeyApp(ctx context.Context, person string, in vaultMoveRequest) (string, string, error) {
+	vaultID, err := ensurePersonalVault(ctx, person)
+	if err != nil {
+		return "", "", err
+	}
+	label := firstNonEmptyTrimmed(in.Label, in.Provider)
+	connectors := "/api/vaults/" + url.PathEscape(vaultID) + "/connectors"
+	data, err := vaultPersonRequest(ctx, person, http.MethodPost, connectors, vaultPromoteJSON(map[string]any{
+		"Name": in.Provider, "Label": label, "URL": in.UpstreamURL, "Credential": in.Credential, "AuthScheme": in.AuthScheme, "Transport": in.Transport,
+	}))
+	if err != nil {
+		return "", "", err
+	}
+	var made vaultOAuthConnection
+	if json.Unmarshal(data, &made) != nil || !vaultConnectionID.MatchString(made.ID) {
+		return "", "", errors.New("Vault returned no connection ID")
+	}
+	if made.OAuthServer != "" || made.OAuthCredentialID != "" {
+		_, _ = vaultPersonRequest(context.WithoutCancel(ctx), person, http.MethodDelete, connectors+"/"+url.PathEscape(made.ID), nil)
+		return "", "", errors.New("the app asks for a sign-in here")
+	}
+	return made.ID, firstNonEmptyTrimmed(made.Label, label), nil
 }
 
 // importVaultConnection makes the person's own app here with the moved files and renews its sign-in once. Anything
@@ -236,12 +279,10 @@ func (api *StreamingAPI) moveVaultAppToServer(ctx context.Context, owner string,
 	if !api.vaultActorCanManage(ctx, owner, id) {
 		return refuse(http.StatusForbidden, "Only the app's owner can move it.")
 	}
-	if conn.OAuthServer == "" || conn.OAuthCredentialID != id {
-		return refuse(http.StatusBadRequest, "Only apps you signed in to can move to the server.")
-	}
-	app := vaultMoveAppName(conn.OAuthServer, conn.Label)
+	signedIn := conn.OAuthServer != "" && conn.OAuthCredentialID == id
+	app := vaultMoveAppName(conn.OAuthServer, firstNonEmptyTrimmed(conn.Label, conn.Provider))
 	logMove := func(result string) {
-		log.Printf("[VAULT_MOVE] user=%s conn=%s server=%s provider=%s result=%s", owner, id, serverVaultConnShort(c.ID), conn.OAuthServer, result)
+		log.Printf("[VAULT_MOVE] user=%s conn=%s server=%s provider=%s signed_in=%t result=%s", owner, id, serverVaultConnShort(c.ID), firstNonEmptyTrimmed(conn.OAuthServer, conn.Provider), signedIn, result)
 	}
 	mutex := platformMCPOAuthMutex("vault:" + id)
 	mutex.Lock()
@@ -251,26 +292,16 @@ func (api *StreamingAPI) moveVaultAppToServer(ctx context.Context, owner string,
 			mutex.Unlock()
 		}
 	}()
-	token, tokenErr := oauth.ReadTokenFile(getUserTokenFilePath(platformMCPTokenUserID, vaultCredentialName(id)))
-	rawConfig, configErr := oauth.ReadTokenFile(vaultCredentialConfigPath(id))
-	var config oauth.OAuthConfig
-	if tokenErr != nil || configErr != nil || json.Unmarshal(rawConfig, &config) != nil {
-		return refuse(http.StatusConflict, "Sign in to "+app+" on this Mac first, or sign in to it on the server.")
-	}
-	// The setup moves without this Mac's file paths; a client secret kept in its own file travels inline.
-	if config.ClientSecret == "" && config.ClientSecretFile != "" {
-		if secret, err := oauth.ReadClientSecretFile(config.ClientSecretFile); err == nil {
-			config.ClientSecret = secret
+	in := vaultMoveRequest{Label: conn.Label, UpstreamURL: conn.UpstreamURL}
+	if signedIn {
+		line, ok := vaultMoveSignIn(id, conn, &in)
+		if !ok {
+			logMove("not_signed_in")
+			return refuse(http.StatusConflict, line)
 		}
-	}
-	config.TokenFile, config.ClientSecretFile = "", ""
-	cleanConfig, _ := json.Marshal(config)
-	in := vaultMoveRequest{Label: conn.Label, UpstreamURL: conn.UpstreamURL, OAuthServer: conn.OAuthServer, Token: token, Config: cleanConfig}
-	if client, err := oauth.ReadTokenFile(getUserClientFilePath(platformMCPTokenUserID, vaultCredentialName(id))); err == nil && len(client) > 0 {
-		in.Client = client
-	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
-		logMove("error")
-		return refuse(http.StatusConflict, "Sign in to "+app+" on this Mac first, or sign in to it on the server.")
+	} else if line, ok := vaultMoveKey(ctx, owner, id, conn, &in); !ok {
+		logMove("key_unavailable")
+		return refuse(http.StatusConflict, line)
 	}
 	body, _ := json.Marshal(in)
 	moveCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
@@ -335,6 +366,47 @@ func (api *StreamingAPI) moveVaultAppToServer(ctx context.Context, owner string,
 	logMove("moved")
 	api.retickMovedVaultApp(ctx, owner, id, serverVaultName(c.ID, answer.ID))
 	return http.StatusOK, map[string]any{"moved": true, "server_id": answer.ID, "label": firstNonEmptyTrimmed(answer.Label, conn.Label)}
+}
+
+// vaultMoveSignIn opens the app's three sealed credential files into in; line says why not.
+func vaultMoveSignIn(id string, conn vaultOAuthConnection, in *vaultMoveRequest) (string, bool) {
+	again := "Sign in to " + vaultMoveAppName(conn.OAuthServer, conn.Label) + " on this Mac first, or sign in to it on the server."
+	token, tokenErr := oauth.ReadTokenFile(getUserTokenFilePath(platformMCPTokenUserID, vaultCredentialName(id)))
+	rawConfig, configErr := oauth.ReadTokenFile(vaultCredentialConfigPath(id))
+	var config oauth.OAuthConfig
+	if tokenErr != nil || configErr != nil || json.Unmarshal(rawConfig, &config) != nil {
+		return again, false
+	}
+	// The setup moves without this Mac's file paths; a client secret kept in its own file travels inline.
+	if config.ClientSecret == "" && config.ClientSecretFile != "" {
+		if secret, err := oauth.ReadClientSecretFile(config.ClientSecretFile); err == nil {
+			config.ClientSecret = secret
+		}
+	}
+	config.TokenFile, config.ClientSecretFile = "", ""
+	cleanConfig, _ := json.Marshal(config)
+	in.OAuthServer, in.Token, in.Config = conn.OAuthServer, token, cleanConfig
+	if client, err := oauth.ReadTokenFile(getUserClientFilePath(platformMCPTokenUserID, vaultCredentialName(id))); err == nil && len(client) > 0 {
+		in.Client = client
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return again, false
+	}
+	return "", true
+}
+
+// vaultMoveKey puts the app's saved key (none for an open app) into in; line says why not.
+func vaultMoveKey(ctx context.Context, owner, id string, conn vaultOAuthConnection, in *vaultMoveRequest) (string, bool) {
+	app := firstNonEmptyTrimmed(conn.Label, conn.Provider, "This app")
+	if conn.VaultID == "" || conn.OAuthServer != "" {
+		return "Sign in to " + app + " on this Mac first, or sign in to it on the server.", false
+	}
+	data, err := vaultPersonRequest(ctx, owner, http.MethodGet, "/api/vaults/"+url.PathEscape(conn.VaultID)+"/connectors/"+url.PathEscape(id)+"/credentials", nil)
+	var saved struct{ Credential, AuthScheme, Transport string }
+	if err != nil || json.Unmarshal(data, &saved) != nil {
+		return app + " can't move from this Mac.", false
+	}
+	in.Provider, in.Credential, in.AuthScheme, in.Transport = conn.Provider, saved.Credential, saved.AuthScheme, saved.Transport
+	return "", true
 }
 
 // retickMovedVaultApp keeps a moved app chosen where it was: a Crew on "chosen apps only" that picked the Mac's app
