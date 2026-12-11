@@ -48,15 +48,47 @@ const newestTime=(team:MonitorTeam)=>Date.parse(team.work?.last_worked_at||'')||
 // Admin only: someone working on that server outside your Teams, as the server words it (activity, never chat text).
 export type AdminPerson = TeamAdminPerson
 export type MonitorSource={connectionId:string;network:string;networkId:string;crews:Crew[];company:AdminPerson[];hasCompany?:boolean;error?:string}
+// In-flight promise deduplication shared across concurrent useTeamCrews callers
+// (e.g. TeamMonitor + TeamsOverviewPage + MobileCompanion) for the same request
+// key. Holds only the active pending promise and deletes it immediately on
+// settlement (no post-settlement cache; #7142).
+const inFlightTeamMonitorRequests = new Map<string, Promise<TeamMonitorResponse>>()
+
+function fetchTeamMonitorInFlight(key: string, url: string): Promise<TeamMonitorResponse> {
+ const existing = inFlightTeamMonitorRequests.get(key)
+ if (existing) return existing
+ const pending = api.get<TeamMonitorResponse>(url).then(({ data }) => data).finally(() => {
+  if (inFlightTeamMonitorRequests.get(key) === pending) {
+   inFlightTeamMonitorRequests.delete(key)
+  }
+ })
+ inFlightTeamMonitorRequests.set(key, pending)
+ return pending
+}
+
 // period=week is the Teams overview page's "This week"; the menu always reads today.
 // includeCompany is false while the Company view is closed so the server skips reading 7-day Company usage (#7003).
-export function useTeamCrews(period:'day'|'week'='day',includeCompany=false):{sources:MonitorSource[];notice:string;people:TeamOverviewPerson[];summary:string;loading:boolean} {
+export function useTeamCrews(
+ period:'day'|'week'='day',
+ includeCompany=false,
+ options?:{minIntervalMs?:number;open?:boolean}
+):{sources:MonitorSource[];notice:string;people:TeamOverviewPerson[];summary:string;loading:boolean} {
  const user=useAuthStore(state=>state.user?.id||'')
  const active=getRawActiveWorkspaceId()
  const allowed=(useAuthStore(state=>state.user?.allowed_products)||['work']).includes('work')
  const [loaded,setLoaded]=useState<{identity:number;period:string;sources:MonitorSource[];notice:string;people:TeamOverviewPerson[];summary:string}>()
  const [refresh,setRefresh]=useState(0)
- useLiveRefetch(()=>setRefresh(v=>v+1),{kinds:['sessions','crew_panel'],fallbackMs:60000,safetyMs:60000,minIntervalMs:5000,enabled:allowed&&!!user})
+ const lastFetchAtRef=useRef(0)
+ const prevOpenRef=useRef(Boolean(options?.open))
+ const minIntervalMs=options?.minIntervalMs??5000
+ useLiveRefetch(()=>setRefresh(v=>v+1),{kinds:['sessions','crew_panel'],fallbackMs:60000,safetyMs:60000,minIntervalMs,enabled:allowed&&!!user})
+ useEffect(()=>{
+  const isOpen=Boolean(options?.open)
+  if(isOpen&&!prevOpenRef.current&&Date.now()-lastFetchAtRef.current>=5000){
+   setRefresh(v=>v+1)
+  }
+  prevOpenRef.current=isOpen
+ },[options?.open])
  useEffect(()=>{const reload=()=>setRefresh(v=>v+1);window.addEventListener('agentworks:team-updated',reload);return()=>window.removeEventListener('agentworks:team-updated',reload)},[])
  useEffect(()=>{
   if(!allowed||!user)return
@@ -66,7 +98,10 @@ export function useTeamCrews(period:'day'|'week'='day',includeCompany=false):{so
   if(period==='week')params.set('period','week')
   if(!includeCompany)params.set('company','0')
   const qs=params.toString()
-  void api.get<TeamMonitorResponse>(`/api/crew-team-monitor${qs?`?${qs}`:''}`).then(({data})=>{
+  const url=`/api/crew-team-monitor${qs?`?${qs}`:''}`
+  const requestKey=`${user}|${active}|${url}`
+  lastFetchAtRef.current=Date.now()
+  void fetchTeamMonitorInFlight(requestKey,url).then(data=>{
    if(disposed||!isChatIdentityCurrent(identity))return
    setLoaded({identity,period,notice:data.notice||'',people:data.people||[],summary:data.summary||'',sources:data.connections.map(source=>({connectionId:source.connection==='local'?active:source.connection,network:source.network||'',networkId:source.network_id||window.location.origin,crews:source.teams.map(live=>({id:live.project_id,name:live.name||'Team',team_live:live})),company:source.company||[],hasCompany:!!(source.has_company||source.company?.length),error:source.error}))})
   }).catch(()=>{if(!disposed&&isChatIdentityCurrent(identity))setLoaded({identity,period,sources:[],people:[],summary:'',notice:'Teams temporarily unavailable. Try again.'})})
@@ -97,7 +132,7 @@ export function TeamMonitor() {
  const [showInHeader,setShowInHeader]=useTeamMonitorInHeader()
  const [view,setView]=useState<'team'|'person'|'company'>('team'),[openPerson,setOpenPerson]=useState('')
  const [open,setOpen]=useState(false),[only,setOnly]=useState(''),[revision,setRevision]=useState(0)
- const {sources,notice,people,summary,loading}=useTeamCrews('day',open&&view==='company')
+ const {sources,notice,people,summary,loading}=useTeamCrews('day',open&&view==='company',{minIntervalMs:open?5000:15000,open})
  const [pairOpen,setPairOpen]=useState(false),[pairToast,setPairToast]=useState<Row|null>(null)
  const [pairReqToast,setPairReqToast]=useState<{key:string;team:MonitorTeam;req:TeamPairRequest}|null>(null)
  const [answeringPairReqKeys,setAnsweringPairReqKeys]=useState<Set<string>>(()=>new Set()),[answeredPairReqKeys,setAnsweredPairReqKeys]=useState<Set<string>>(()=>new Set())

@@ -3,15 +3,15 @@ import React,{act,useEffect} from 'react'
 import {createPortal} from 'react-dom'
 import {createRoot} from 'react-dom/client'
 import {expect,it,vi} from 'vitest'
-import {TeamMonitor} from './TeamMonitor'
-const f=vi.hoisted(()=>({list:vi.fn(),request:vi.fn(),pairManage:vi.fn(),pairRequest:vi.fn(),draft:vi.fn(()=>true),openTeam:vi.fn(),openProject:vi.fn(),openInPlace:vi.fn(),openTeammate:vi.fn(),queueTeammate:vi.fn(),page:vi.fn(),companyShow:vi.fn(),companySetOpen:vi.fn(),ownSummary:{working:0,needsInput:0,stuck:0,totalCount:0},surface:{productSurface:'work',selectedWorkProjectId:'' as string|null}}))
+import {TeamMonitor,useTeamCrews} from './TeamMonitor'
+const f=vi.hoisted(()=>({list:vi.fn(),liveRefetch:vi.fn(),request:vi.fn(),pairManage:vi.fn(),pairRequest:vi.fn(),draft:vi.fn(()=>true),openTeam:vi.fn(),openProject:vi.fn(),openInPlace:vi.fn(),openTeammate:vi.fn(),queueTeammate:vi.fn(),page:vi.fn(),companyShow:vi.fn(),companySetOpen:vi.fn(),ownSummary:{working:0,needsInput:0,stuck:0,totalCount:0},surface:{productSurface:'work',selectedWorkProjectId:'' as string|null}}))
 vi.mock('../../stores/useAppStore',()=>({useAppStore:{getState:()=>({setAdminPage:f.page})}}))
 vi.mock('../../products/work/company/companyPageStore',()=>({useCompanyPageStore:{getState:()=>({show:f.companyShow,setOpen:f.companySetOpen})}}))
 vi.mock('../../stores/useProductSurfaceStore',()=>({useProductSurfaceStore:{getState:()=>f.surface}}))
 vi.mock('../../services/api',()=>({default:{get:f.list},getApiBaseUrl:()=>'',getAuthToken:()=>'',getDesktopApiBaseUrl:()=>'',getLocalApiBaseUrl:()=>'',agentApi:{listWorkspaceNavigation:vi.fn()}}))
 vi.mock('../../stores/useAuthStore',()=>({useAuthStore:(select:(s:unknown)=>unknown)=>select({user:{id:'viewer',allowed_products:['work']}})}))
 vi.mock('../../stores/useConnectedWorkStore',()=>({hasDesktopConnections:()=>false,useConnectedWorkPolling:()=>{},connectedLocations:()=>[],useConnectedWorkStore:()=>({connections:[]})}))
-vi.mock('../../hooks/useLiveRefetch',()=>({useLiveRefetch:()=>{}}))
+vi.mock('../../hooks/useLiveRefetch',()=>({useLiveRefetch:(cb:()=>void,opts:unknown)=>{f.liveRefetch(cb,opts)}}))
 vi.mock('../../utils/chatIdentity',()=>({captureChatIdentity:()=>1,isChatIdentityCurrent:()=>true,getAccountScopedStorageKey:(k:string)=>k}))
 vi.mock('../../stores/useChatStore',()=>({useChatStore:{getState:()=>({addToast:vi.fn(),chatTabs:{},activeTabId:''}),subscribe:()=>()=>{}}}))
 vi.mock('../../stores/useWorkspaceConnectionStore',()=>({getRawActiveWorkspaceId:()=> 'local',getWorkspaceScopedStorageKey:(key:string)=>key,useWorkspaceConnectionStore:(select:(s:unknown)=>unknown)=>select({activeWorkspaceId:'local'})}))
@@ -209,5 +209,41 @@ it('omits the owner Pairing top-bar pill and approves incoming pair requests (#4
   await act(async()=>{[...needs.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent==='Pair with Priya')!.click();await Promise.resolve()})
   expect(f.pairRequest).toHaveBeenCalledWith({project:'crew',connection:'local'},{request_id:'pair-req-1',agent_id:'team-agent-other',requester_id:'priya',action:'approve'})
  }finally{await act(async()=>root.unmount());host.remove()}
+})
+
+it('uses 15s minIntervalMs while closed, switches to 5s when open, and deduplicates in-flight monitor requests without caching (#7142)',async()=>{
+ f.list.mockClear();f.liveRefetch.mockClear()
+ let resolveFirst!: (v:{data:{connections:unknown[]}})=>void
+ f.list.mockImplementationOnce(()=>new Promise(r=>{resolveFirst=r}))
+ const Dual=()=>{
+  const a=useTeamCrews('day',false,{minIntervalMs:15000})
+  const b=useTeamCrews('day',false)
+  return <div data-testid="dual">{a.loading||b.loading?'loading':'ready'}</div>
+ }
+ const host=document.createElement('div'),root=createRoot(host);document.body.append(host)
+ try{
+  await act(async()=>{root.render(<Dual/>);await Promise.resolve()})
+  // Two simultaneous callers for the exact same URL share one in-flight request.
+  expect(f.list).toHaveBeenCalledTimes(1)
+  expect(f.list).toHaveBeenCalledWith('/api/crew-team-monitor?company=0')
+  await act(async()=>{resolveFirst({data:{connections:[]}});await Promise.resolve()})
+  expect(host.textContent).toBe('ready')
+  // Once settled, no result is cached: a subsequent team-updated event issues a fresh request (still deduped across both callers).
+  f.list.mockResolvedValueOnce({data:{connections:[]}})
+  await act(async()=>{window.dispatchEvent(new Event('agentworks:team-updated'));await Promise.resolve()})
+  expect(f.list).toHaveBeenCalledTimes(2)
+ }finally{await act(async()=>root.unmount());host.remove()}
+
+ // TeamMonitor uses 15s while closed and 5s when opened.
+ f.list.mockClear();f.liveRefetch.mockClear()
+ f.list.mockResolvedValue({data:{connections:[{connection:'local',teams:[{project_id:'crew',name:'Example',people:[],agents:[],idle:[],needs:[]}]}]}})
+ const host2=document.createElement('div'),root2=createRoot(host2);document.body.append(host2)
+ try{
+  await act(async()=>{root2.render(<TeamMonitor/>);await Promise.resolve()})
+  const lastOpts=()=>f.liveRefetch.mock.calls[f.liveRefetch.mock.calls.length-1]?.[1] as {minIntervalMs?:number}
+  expect(lastOpts().minIntervalMs).toBe(15000)
+  await act(async()=>{host2.querySelector<HTMLButtonElement>('[aria-label="Open Team monitor"]')!.click();await Promise.resolve()})
+  expect(lastOpts().minIntervalMs).toBe(5000)
+ }finally{await act(async()=>root2.unmount());host2.remove()}
 })
 
