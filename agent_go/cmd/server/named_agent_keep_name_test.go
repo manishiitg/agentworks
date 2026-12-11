@@ -22,6 +22,7 @@ func TestAutomaticAttachKeepsTheChatsChosenName(t *testing.T) {
 		oldGone             bool
 	}{
 		{label: "auto keeps the chosen name", source: "auto", name: "claude-folder-0a1b2c3d", code: 200, wantName: "chosen-name", wantID: "agent-chosen"},
+		{label: "omitted source with auto-shaped name keeps the chosen name even if taken (#7016)", name: "claude-workspace-0a1b2c3d", code: 200, wantName: "chosen-name", wantID: "agent-chosen"},
 		{label: "typed name renames in place", name: "renamed-chat", code: 200, wantName: "renamed-chat", wantID: "agent-chosen", oldGone: true},
 		{label: "typed name of another chat is refused", name: "other-chat", code: 409},
 	} {
@@ -32,6 +33,7 @@ func TestAutomaticAttachKeepsTheChatsChosenName(t *testing.T) {
 			state := agentMessageStore{Agents: []namedMessageAgent{
 				{ID: "agent-chosen", UserID: "owner", Name: "chosen-name", EverAttached: true, CreatedAt: time.Now().UTC(), Attachment: &namedAgentAttachment{ID: "attach-chosen", Provider: "claude", SessionID: session}},
 				{ID: "agent-other-chat", UserID: "owner", Name: "other-chat", CreatedAt: time.Now().UTC(), Attachment: &namedAgentAttachment{ID: "attach-other", Provider: "claude", SessionID: "another-session"}},
+				{ID: "agent-taken-auto", UserID: "owner", Name: "claude-workspace-0a1b2c3d", CreatedAt: time.Now().UTC(), Attachment: &namedAgentAttachment{ID: "attach-taken", Provider: "claude", SessionID: "third-session"}},
 			}}
 			if err := saveAgentMessageStore(t.Context(), state); err != nil {
 				t.Fatal(err)

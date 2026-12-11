@@ -440,12 +440,18 @@ func (api *StreamingAPI) externalNamedAgentRegistration(w http.ResponseWriter, r
 		externalCommunicationError(w, 400, "registration_refused", err)
 		return
 	}
-	if externalArg(args, "action") == "register" && externalArg(args, "name_source") == "auto" && externalArg(args, "expected_agent_id") == "" {
+	nameSource := externalArg(args, "name_source")
+	autoName := nameSource == "auto" || (nameSource == "" && isInferredAutoAgentName(externalArg(args, "provider"), name))
+	if externalArg(args, "action") == "register" && autoName && externalArg(args, "expected_agent_id") == "" {
 		// A name the CLI made up (automatic reconnect, bare attach) never replaces the one a chat already has: only
 		// agentworks attach NAME renames a chat, so its earlier message threads keep working.
 		session := externalArg(args, "native_session_id")
 		if kept := sessionAgentName(s.Agents, claims.UserID, externalArg(args, "provider"), session); kept != "" && kept != name {
-			log.Printf("[AGENTBRIDGE] event=attach_kept_name account=%s session=%s name=%s proposed=%s source=auto at=server", claims.UserID, session, kept, name)
+			source := "auto"
+			if nameSource == "" {
+				source = "auto_inferred"
+			}
+			log.Printf("[AGENTBRIDGE] event=attach_kept_name account=%s session=%s name=%s proposed=%s source=%s at=server", claims.UserID, session, kept, name, source)
 			name = kept
 		}
 	}
@@ -455,7 +461,7 @@ func (api *StreamingAPI) externalNamedAgentRegistration(w http.ResponseWriter, r
 			index = i
 		}
 	}
-	if externalArg(args, "action") == "register" && externalArg(args, "name_source") != "auto" && externalArg(args, "expected_agent_id") == "" {
+	if externalArg(args, "action") == "register" && !autoName && externalArg(args, "expected_agent_id") == "" {
 		// agentworks attach NEW-NAME for a chat that already has a name renames that agent in place (owner, 8 Dec): it
 		// keeps its ID, so its message threads, Team row, pairing and Catch up choice stay. Its address becomes the
 		// new name and the old one stops working (no alias). A name another of this person's agents holds is refused.
@@ -534,6 +540,31 @@ func (api *StreamingAPI) externalNamedAgentRegistration(w http.ResponseWriter, r
 		out["connection_id"] = claims.AccessToken.ID
 	}
 	externalJSON(w, out)
+}
+
+// isInferredAutoAgentName matches the default CLI-generated name shape (<provider>-<dir>-<8hex>)
+// sent by older CLIs/hooks that omit name_source=auto on reconnect (#7016).
+func isInferredAutoAgentName(provider, name string) bool {
+	provider = strings.ToLower(strings.TrimSpace(provider))
+	if provider == "" || !strings.HasPrefix(name, provider+"-") {
+		return false
+	}
+	rest := name[len(provider)+1:]
+	dash := strings.LastIndexByte(rest, '-')
+	if dash <= 0 {
+		return false
+	}
+	suffix := rest[dash+1:]
+	if len(suffix) != 8 {
+		return false
+	}
+	for i := 0; i < len(suffix); i++ {
+		c := suffix[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
 }
 
 // sessionAgentName is the name a person's native chat (provider + exact session) is attached under now: online

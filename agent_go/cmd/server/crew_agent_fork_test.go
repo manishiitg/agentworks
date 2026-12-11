@@ -814,3 +814,20 @@ type unreadableUserDirectory struct{ userDirectoryBackend }
 func (unreadableUserDirectory) Version(context.Context) (string, error) {
 	return "", errors.New("people directory unavailable")
 }
+
+// #7016: calling messages action=history on the caller's own unshared chat-* address
+// returns a clear hint pointing to chat_history_read instead of "not shared with you now",
+// while another person's unshared chat-* still returns the standard refusal.
+func TestCrewTeamReadChatOwnChatHint(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("MULTI_USER_MODE", "true")
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"Owner"},{"id":"other","username":"Other"}]}`)
+	ctx := context.WithValue(t.Context(), UserContextKey, &UserClaims{UserID: "owner"})
+
+	if _, err := crewTeamReadChat(ctx, "owner", "agent:Owner/chat-12345678", nil); err == nil || !strings.Contains(err.Error(), "chat_history_read") {
+		t.Fatalf("own unshared chat should hint chat_history_read, got: %v", err)
+	}
+	if _, err := crewTeamReadChat(ctx, "owner", "agent:Other/chat-12345678", nil); err == nil || !strings.Contains(err.Error(), "not shared with you now") {
+		t.Fatalf("other person's unshared chat should keep standard refusal, got: %v", err)
+	}
+}
