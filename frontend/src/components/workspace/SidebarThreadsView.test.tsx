@@ -172,3 +172,59 @@ it('shows hover-only automation mark on scheduled threads without reach badge', 
     host.remove()
   }
 })
+
+it('shows Worker or Child and parent name on nested thread subtitles with clean fallbacks', async () => {
+  vi.spyOn(agentApi, 'listAgentProfileSideChats').mockResolvedValue([
+    { can_write: true, pinned: true, conversation_key: 'p1:chat:lead', name: 'Frontend lead', session_id: 's-lead', last_message_at: '2026-11-25T10:00:00Z' },
+    { can_write: true, pinned: false, conversation_key: 'p1:chat:hidden-parent', name: 'Archived lead', session_id: 's-hidden', last_message_at: '2026-11-25T08:00:00Z' },
+    { can_write: true, pinned: true, conversation_key: 'p1:chat:worker', name: 'Layout check', session_id: 's-worker', forked_from: 'p1:chat:lead', worker: true, last_message_at: '2026-11-25T12:00:00Z' },
+    { can_write: true, pinned: true, conversation_key: 'p1:chat:child', name: 'Second opinion', session_id: 's-child', forked_from: 'p1:chat:hidden-parent', worker: false, last_message_at: '2026-11-25T11:30:00Z' },
+    { can_write: true, pinned: true, conversation_key: 'p1:chat:orphan-worker', name: 'Orphan worker', session_id: 's-ow', forked_from: 'p1:chat:deleted', worker: true, last_message_at: '2026-11-25T11:00:00Z' },
+    { can_write: true, pinned: true, conversation_key: 'p1:chat:orphan-child', name: 'Orphan child', session_id: 's-oc', forked_from: 'p1:chat:deleted', last_message_at: '2026-11-25T10:30:00Z' },
+  ])
+  useChatStore.setState({
+    activeSessionsCache: [
+      { session_id: 's-worker', status: 'idle', needs_user_input: true, crew_project_id: 'p1' } as never,
+    ],
+  })
+
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  try {
+    await act(async () => {
+      root.render(<SidebarThreadsView projects={[{ id: 'p1', name: 'Acme' }]} scope="local:owner" />)
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    const rowByName = (label: string) =>
+      [...host.querySelectorAll<HTMLButtonElement>('[role="listitem"]')].find(row => row.querySelector(`[title="${label}"]`)?.textContent === label)!
+
+    const leadRow = rowByName('Frontend lead')
+    expect(leadRow.querySelector('[data-thread-relation]')).toBeNull()
+    expect(leadRow.querySelector('[title="Acme"]')).toBeTruthy()
+
+    const workerRow = rowByName('Layout check')
+    expect(workerRow.querySelector('[data-thread-relation="worker"]')?.textContent).toBe('Worker')
+    expect(workerRow.textContent).toContain('Frontend lead')
+    expect(workerRow.textContent).toContain('Needs you')
+    expect(workerRow.textContent).not.toContain('Child')
+    expect(workerRow.querySelector('[title="Acme · Worker for Frontend lead · Needs you"]')).toBeTruthy()
+
+    const childRow = rowByName('Second opinion')
+    expect(childRow.querySelector('[data-thread-relation="child"]')?.textContent).toBe('Child')
+    expect(childRow.textContent).toContain('Archived lead')
+    expect(childRow.querySelector('[title="Acme · Child of Archived lead"]')).toBeTruthy()
+
+    const orphanWorkerRow = rowByName('Orphan worker')
+    expect(orphanWorkerRow.querySelector('[data-thread-relation="worker"]')?.textContent).toBe('Worker')
+    expect(orphanWorkerRow.querySelector('[title="Acme · Worker"]')).toBeTruthy()
+
+    const orphanChildRow = rowByName('Orphan child')
+    expect(orphanChildRow.querySelector('[data-thread-relation="child"]')?.textContent).toBe('Child')
+    expect(orphanChildRow.querySelector('[title="Acme · Child"]')).toBeTruthy()
+  } finally {
+    await act(async () => root.unmount())
+    host.remove()
+  }
+})

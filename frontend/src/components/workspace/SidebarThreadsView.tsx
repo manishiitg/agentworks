@@ -21,15 +21,31 @@ import { agentRowThemeProps } from './SidebarAgentRowLine'
 export type SidebarViewMode = 'projects' | 'threads'
 type ThreadStatus = 'running' | 'waiting' | 'idle'
 
+type ThreadRelation = {
+  kind: 'worker' | 'child'
+  label: 'Worker' | 'Child'
+  parentName?: string
+}
+
 type ThreadItem = {
   id: string
   projectId: string
   projectName: string
   chat: AgentProfileSideChat
   name: string
+  relation?: ThreadRelation
   status: ThreadStatus
   lastMessageAt?: string
   timestamp: number
+}
+
+function resolveThreadRelation(chat: AgentProfileSideChat, byKey: Map<string, AgentProfileSideChat>): ThreadRelation | undefined {
+  const parentKey = chat.forked_from && chat.forked_from !== chat.conversation_key ? chat.forked_from : undefined
+  const parentRow = parentKey ? byKey.get(parentKey) : undefined
+  const parentName = parentRow ? (parentRow.name?.trim() || (parentRow.is_default_agent ? 'Main' : undefined)) : undefined
+  if (chat.worker) return { kind: 'worker', label: 'Worker', parentName }
+  if (parentKey) return { kind: 'child', label: 'Child', parentName }
+  return undefined
 }
 
 const VIEW_STORAGE_PREFIX = 'agentworks.sidebar.view.'
@@ -157,6 +173,7 @@ export function SidebarThreadsView({
     const list: ThreadItem[] = []
     for (const project of projects) {
       const rows = currentByProject[project.id] || []
+      const byKey = new Map(rows.map(chat => [chat.conversation_key, chat]))
       for (const chat of rows) {
         if (chat.can_write === false) continue
         const id = `${project.id}:${chat.conversation_key}`
@@ -176,6 +193,7 @@ export function SidebarThreadsView({
           projectName: project.name,
           chat,
           name: chat.name || 'Agent',
+          relation: resolveThreadRelation(chat, byKey),
           status,
           lastMessageAt,
           timestamp,
@@ -244,6 +262,12 @@ export function SidebarThreadsView({
     const isActive = selectedProjectId === item.projectId && activeTabMeta.projectId === item.projectId && activeTabMeta.conversationKey === item.chat.conversation_key
     const age = shortAgo(item.lastMessageAt)
     const statusSuffix = item.status === 'waiting' ? ' · Needs you' : ''
+    const relationTooltip = item.relation
+      ? item.relation.kind === 'worker'
+        ? (item.relation.parentName ? ` · Worker for ${item.relation.parentName}` : ' · Worker')
+        : (item.relation.parentName ? ` · Child of ${item.relation.parentName}` : ' · Child')
+      : ''
+    const subtitleTitle = `${item.projectName}${relationTooltip}${statusSuffix}`
     const team = teamByProject[item.projectId]
     const rawSetup = team ? agentSetupForTab(team, item.chat.conversation_key, !!item.chat.is_default_agent, item.chat.can_write !== false) : undefined
     const setup = rawSetup ? { ...rawSetup, reach: '' as const } : undefined
@@ -257,9 +281,23 @@ export function SidebarThreadsView({
             {age && <span className="shrink-0 tabular-nums text-[11px] text-muted-foreground">{age}</span>}
             {item.status !== 'idle' && <span aria-hidden="true" data-thread-status-dot className={`h-2 w-2 shrink-0 rounded-full ${item.status === 'running' ? 'bg-info motion-safe:animate-pulse' : 'bg-[hsl(var(--warning))]'}`} />}
           </span>
-          <span className="flex items-center gap-1 text-[11px] text-muted-foreground" title={`${item.projectName}${statusSuffix}`}>
+          <span className="flex items-center gap-1 text-[11px] text-muted-foreground" title={subtitleTitle}>
             <CodingCliIcon provider={item.chat.provider} className="inline-flex h-3.5 w-3.5 shrink-0 items-center" />
-            <span className="min-w-0 truncate">{item.projectName}{statusSuffix}</span>
+            {item.relation
+              ? <span className="flex min-w-0 flex-1 items-center gap-[3px] overflow-hidden">
+                <span className="min-w-0 max-w-[52%] shrink truncate">{item.projectName}</span>
+                <span aria-hidden="true" className="shrink-0 opacity-70">·</span>
+                <span data-thread-relation={item.relation.kind} className={`shrink-0 font-medium ${item.relation.kind === 'worker' ? 'text-foreground/80' : 'text-muted-foreground'}`}>{item.relation.label}</span>
+                {item.relation.parentName && <>
+                  <span aria-hidden="true" className="shrink-0 opacity-70">·</span>
+                  <span className="min-w-0 shrink truncate">{item.relation.parentName}</span>
+                </>}
+                {item.status === 'waiting' && <>
+                  <span aria-hidden="true" className="shrink-0 opacity-70">·</span>
+                  <span className="shrink-0">Needs you</span>
+                </>}
+              </span>
+              : <span className="min-w-0 truncate">{item.projectName}{statusSuffix}</span>}
           </span>
         </span>
       </button>
