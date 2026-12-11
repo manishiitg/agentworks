@@ -261,16 +261,7 @@ func (p *PiCLIAdapter) consumeRPCTurn(ctx context.Context, s *piRPCSession, r *p
 						emitText(final)
 					}
 					messages = append(messages, llmtypes.MessageContent{Role: llmtypes.ChatMessageTypeAI, Parts: piTranscriptParts(parts)})
-					status := &llmtypes.StatusLine{Provider: "pi-cli", Model: s.model, Metadata: piRPCMetadata(s)}
-					status.InputTokens = usage.Input
-					status.OutputTokens = usage.Output
-					status.CacheReadInputTokens = usage.CacheRead
-					status.CacheCreationInputTokens = usage.CacheWrite
-					status.CostUSD = usage.Cost.Total
-					s.mu.Lock()
-					s.status = status
-					s.mu.Unlock()
-					emit(llmtypes.StreamChunk{Type: llmtypes.StreamChunkTypeStatusLine, StatusLine: status})
+					emitPiRPCStatus(s, &usage, emit)
 				case "toolResult":
 					messages = append(messages, llmtypes.MessageContent{Role: llmtypes.ChatMessageTypeTool, Parts: []llmtypes.ContentPart{llmtypes.ToolCallResponse{ToolCallID: m.ToolCallID, Name: m.ToolName, Content: piTranscriptText(parts), IsError: m.IsError}}})
 				}
@@ -285,6 +276,10 @@ func (p *PiCLIAdapter) consumeRPCTurn(ctx context.Context, s *piRPCSession, r *p
 				chunk.Metadata = piRPCMetadata(s)
 				emit(chunk)
 				delete(calls, event.ToolCallID)
+			case "entry_appended":
+				if addPiCacheWarmUsage(s, &usage, event.Entry) {
+					emitPiRPCStatus(s, &usage, emit)
+				}
 			case "compaction_start", "compaction_end":
 				if chunk, ok := compaction.fromStructuredEvent(event, time.Now()); ok {
 					emit(chunk)

@@ -181,6 +181,7 @@ func (p *PiCLIAdapter) launchRPC(ctx context.Context, opts *llmtypes.CallOptions
 		cleanup()
 		return nil, "", err
 	}
+	logPiProcessStart(prefix, nativeID, provider)
 	r := &piRPC{cmd: cmd, nativeID: nativeID, stdin: stdin, pending: map[string]chan piRPCRecord{}, events: make(chan piRPCRecord, 4096), done: make(chan struct{}), exited: make(chan struct{}), exitInfo: make(chan struct{}), stop: stop, process: llmtypes.NewAgentProcess("pi-cli", piInteractiveSessionIDFromOptions(opts))}
 	go r.read(stdout)
 	go func() {

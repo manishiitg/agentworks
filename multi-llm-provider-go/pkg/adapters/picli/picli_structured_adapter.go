@@ -31,6 +31,8 @@ type piJSONEvent struct {
 	// compaction_start / compaction_end (see piCompactionTracker).
 	Reason  string `json:"reason,omitempty"`
 	Aborted bool   `json:"aborted,omitempty"`
+	// entry_appended: a session entry Pi wrote outside a message, such as cache-warming usage.
+	Entry *piSessionEntry `json:"entry,omitempty"`
 }
 
 type piStructuredToolCall struct {
