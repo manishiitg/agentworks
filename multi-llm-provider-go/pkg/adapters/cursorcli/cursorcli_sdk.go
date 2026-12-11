@@ -578,9 +578,16 @@ func (c *CursorCLIAdapter) launchSDK(ctx context.Context, opts *llmtypes.CallOpt
 	if mode := cursorMetaString(opts, MetadataKeyMode); mode == "plan" {
 		start["mode"] = mode
 	}
-	if cursorMetaBool(opts, MetadataKeyDenyBuiltinTools) && !cursorFullNativeFromOptions(opts) {
+	mcpOnly := cursorMetaBool(opts, MetadataKeyDenyBuiltinTools) && !cursorFullNativeFromOptions(opts)
+	if mcpOnly {
 		start["tools"] = []string{"mcp"}
 	}
+	// The person's own ~/.cursor/agents, which the SDK never loads itself (Cursor-app parity).
+	userAgents := cursorStartUserSubagents(opts, cmd.Env, cwd, mcpOnly, os.Getenv("MULTI_USER_MODE") == "true", serverHomeDir())
+	if len(userAgents.agents) > 0 {
+		start["agents"] = userAgents.agents
+	}
+	c.logUserSubagents(owner, userAgents)
 	if storeRoot == "" {
 		// Without a private runtime every bridge opens the SDK's one shared store; two opening it at the same
 		// moment fail with "database is locked". Start them one at a time; runs still go in parallel.

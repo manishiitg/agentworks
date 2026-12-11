@@ -386,6 +386,8 @@ async function main() {
       } },
     ...(start.mode ? { mode: start.mode } : {}),
     ...(start.tools ? { tools: start.tools } : {}),
+    // The person's own ~/.cursor/agents (Go reads them from the chat's account home; the SDK loads only the project's).
+    ...(start.agents ? { agents: start.agents } : {}),
     ...(start.mcp_servers ? { mcpServers: Object.fromEntries(Object.entries(start.mcp_servers).filter(([name]) => !blockedMcp.has(name))) } : {}),
   });
   // Team MCP policy (SDK 1.5): Cursor refuses a whole run when the team blocks any MCP server it is given
