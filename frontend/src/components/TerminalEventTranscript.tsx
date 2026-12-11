@@ -2101,7 +2101,14 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
   }, [listData, scoped])
   const workingNow = runtimeActivity !== undefined && runtimeActivity.state !== 'ready'
 
-  const keys = useMemo(() => listData.map(item => item.key), [listData])
+  const keysRef = useRef<string[]>([])
+  const keys = useMemo(() => {
+    const next = listData.map(item => item.key)
+    const prev = keysRef.current
+    if (prev.length === next.length && prev.every((k, i) => k === next[i])) return prev
+    keysRef.current = next
+    return next
+  }, [listData])
   const [pagination, setPagination] = useState(() => ({ keys, first: 1_000_000 }))
   // Adjust data and the inverse index in the same render so Virtuoso can
   // preserve the visible row when older history is prepended.
@@ -2123,11 +2130,17 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
     for (let i = 0; i < keys.length; i++) map.set(keys[i], i)
     return map
   }, [keys])
+  const keyIndexMapRef = useRef(keyIndexMap)
+  keyIndexMapRef.current = keyIndexMap
+  const firstItemIndexRef = useRef(firstItemIndex)
+  firstItemIndexRef.current = firstItemIndex
   const turnRailEntries = useMemo(
     () => (searchable ? extractChatTurnRailEntries(items) : []),
     [searchable, items],
   )
   const showTurnRail = searchable && showTurnRailPref && turnRailEntries.length >= CHAT_TURN_RAIL_MIN_TURNS
+  const showTurnRailRef = useRef(showTurnRail)
+  showTurnRailRef.current = showTurnRail
   const turnRailScopeKey = useMemo(
     () => terminal?.session_id || events?.find(event => event.session_id)?.session_id || readingKey || '',
     [events, readingKey, terminal?.session_id],
@@ -2164,7 +2177,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
           if (rect.bottom <= scrollerRect.top || rect.top >= scrollerRect.bottom) continue
           const key = row.dataset.transcriptKey
           if (!key) continue
-          const idx = keyIndexMap.get(key)
+          const idx = keyIndexMapRef.current.get(key)
           if (idx === undefined) continue
           if (idx < minIdx) minIdx = idx
           if (idx > maxIdx) maxIdx = idx
@@ -2178,7 +2191,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
     if (fallback) {
       setVisibleRange(prev => (prev && prev.startIndex === fallback.startIndex && prev.endIndex === fallback.endIndex ? prev : fallback))
     }
-  }, [keyIndexMap])
+  }, [])
   const scheduleViewportMeasure = useCallback((fallback?: VisibleIndexRange) => {
     if (railMeasureFrameRef.current !== null) return
     railMeasureFrameRef.current = window.requestAnimationFrame(() => {
@@ -2237,13 +2250,17 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
       railScrollerEl.removeEventListener('keydown', onKeyDown)
     }
   }, [showTurnRail, railScrollerEl, scheduleViewportMeasure, revealRailForScroll])
+  // Keep scrollerRef and rangeChanged referentially stable across event updates:
+  // react-virtuoso puts scrollerRef in its scroll-listener useEffect deps, so
+  // changing its identity on every event tears down (scrollerRef(null)) and
+  // re-attaches the scroller + scrollContainerState, causing visible flicker (#7150).
   const handleScrollerRef = useCallback((element: HTMLElement | Window | null) => {
     const next = element instanceof HTMLElement ? element : null
     railScrollerRef.current = next
     setRailScrollerEl(prev => (prev === next ? prev : next))
     scroll.scrollerRef(element)
-    if (showTurnRail && next) scheduleViewportMeasure()
-  }, [scroll.scrollerRef, showTurnRail, scheduleViewportMeasure])
+    if (showTurnRailRef.current && next) scheduleViewportMeasure()
+  }, [scroll.scrollerRef, scheduleViewportMeasure])
   const handleRailZoneMouseMove = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
     if (!showTurnRail) return
     const rect = event.currentTarget.getBoundingClientRect()
@@ -2270,10 +2287,11 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
     setRailEdgeHovered(false)
   }, [])
   const handleRangeChanged = useCallback((range: { startIndex: number; endIndex: number }) => {
-    const startIndex = Math.max(0, range.startIndex - firstItemIndex)
-    const endIndex = Math.max(startIndex, range.endIndex - firstItemIndex)
+    const base = firstItemIndexRef.current
+    const startIndex = Math.max(0, range.startIndex - base)
+    const endIndex = Math.max(startIndex, range.endIndex - base)
     scheduleViewportMeasure({ startIndex, endIndex })
-  }, [firstItemIndex, scheduleViewportMeasure])
+  }, [scheduleViewportMeasure])
   const handleJumpToTurn = useCallback((entry: ChatTurnRailEntry) => {
     scroll.jumpToKey(entry.key)
     setRailJumpKey(entry.key)

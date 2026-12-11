@@ -7,11 +7,24 @@ import type { PollingEvent } from '../services/api-types'
 import { TerminalEventTranscript } from './TerminalEventTranscript'
 import { transcriptReadingState, followTranscriptLatest, type TranscriptReadingState } from './useTranscriptScroll'
 
-const scroll = vi.hoisted(() => ({ jump: vi.fn(), rows: [] as { key: string }[] }))
-vi.mock('react-virtuoso', () => ({ Virtuoso: ({ data }: { data: { key: string }[] }) => { scroll.rows = data; return <div /> } }))
+const scroll = vi.hoisted(() => ({
+  jump: vi.fn(),
+  scrollerRef: vi.fn(),
+  rows: [] as { key: string }[],
+  scrollerRefs: [] as unknown[],
+  rangeChangedRefs: [] as unknown[],
+}))
+vi.mock('react-virtuoso', () => ({
+  Virtuoso: ({ data, scrollerRef, rangeChanged }: { data: { key: string }[]; scrollerRef?: unknown; rangeChanged?: unknown }) => {
+    scroll.rows = data
+    scroll.scrollerRefs.push(scrollerRef)
+    scroll.rangeChangedRefs.push(rangeChanged)
+    return <div />
+  },
+}))
 vi.mock('./useTranscriptScroll', async original => ({
   ...await original<typeof import('./useTranscriptScroll')>(),
-  useTranscriptScroll: () => ({ following: false, settled: true, scrollerRef: vi.fn(), layoutChanged: vi.fn(), heightChanged: vi.fn(), jumpToLatest: scroll.jump, jumpToKey: vi.fn(), preserveDisclosure: vi.fn(), preserveReadingPosition: vi.fn() }),
+  useTranscriptScroll: () => ({ following: false, settled: true, scrollerRef: scroll.scrollerRef, layoutChanged: vi.fn(), heightChanged: vi.fn(), jumpToLatest: scroll.jump, jumpToKey: vi.fn(), preserveDisclosure: vi.fn(), preserveReadingPosition: vi.fn() }),
 }))
 // Rendering rich row bodies is independent of deciding whether history may scroll.
 vi.mock('./events/EventDispatcher', () => ({ EventDispatcher: () => null }))
@@ -19,7 +32,13 @@ vi.mock('./ui/MarkdownRenderer', () => ({ ConversationMarkdownRenderer: () => nu
 
 const host = document.createElement('div')
 const root = createRoot(host)
-afterEach(() => { act(() => root.render(null)); scroll.jump.mockClear() })
+afterEach(() => {
+  act(() => root.render(null))
+  scroll.jump.mockClear()
+  scroll.scrollerRef.mockClear()
+  scroll.scrollerRefs = []
+  scroll.rangeChangedRefs = []
+})
 const message = (id: string, sequence: number): PollingEvent => ({
   id, type: 'user_message', session_id: 'cached-chat', sequence,
   timestamp: '2026-11-14T04:00:00Z', data: { type: 'user_message', data: { content: id } },
@@ -190,4 +209,29 @@ it('pins scrollTop synchronously on heightChanged and uses scrollToIndex when mo
   await act(async () => triggerHeight?.())
   expect(top).toBe(1220)
   expect(scrollToIndex).toHaveBeenCalledWith({ index: 'LAST', align: 'end', behavior: 'auto' })
+})
+
+// #7150: react-virtuoso puts scrollerRef in its scroll-listener useEffect deps;
+// changing scrollerRef or rangeChanged on every event tore down and re-attached
+// the scroller during running turns.
+it('keeps Virtuoso scrollerRef and rangeChanged referentially stable as events arrive', async () => {
+  const reply = (id: string, sequence: number): PollingEvent => ({
+    id, type: 'agent_end', session_id: 'cached-chat', sequence,
+    timestamp: '2026-11-14T04:01:00Z', data: { type: 'agent_end', data: { result: `Reply ${id}` } },
+  } as PollingEvent)
+  const initial: PollingEvent[] = [
+    message('turn-1', 1), reply('r-1', 2),
+    message('turn-2', 3), reply('r-2', 4),
+    message('turn-3', 5), reply('r-3', 6),
+    message('turn-4', 7),
+  ]
+  await act(async () => root.render(<TerminalEventTranscript searchable terminal={null} events={initial} scrollKey="stable-scroller-ref" />))
+  const firstScrollerRef = scroll.scrollerRefs.at(-1)
+  const firstRangeChanged = scroll.rangeChangedRefs.at(-1)
+  expect(typeof firstScrollerRef).toBe('function')
+  expect(typeof firstRangeChanged).toBe('function')
+
+  await act(async () => root.render(<TerminalEventTranscript searchable terminal={null} events={[...initial, reply('r-4', 8), message('turn-5', 9)]} scrollKey="stable-scroller-ref" />))
+  expect(scroll.scrollerRefs.at(-1)).toBe(firstScrollerRef)
+  expect(scroll.rangeChangedRefs.at(-1)).toBe(firstRangeChanged)
 })

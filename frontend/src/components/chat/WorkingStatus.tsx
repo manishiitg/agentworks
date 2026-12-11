@@ -53,9 +53,9 @@ export function WorkingStatus({ realStatus, startedAt, lastOutputAt, phase, clas
   const resolved = resolveWorkingLabel(realStatus, phone ? 'Working' : WORKING_WORDS[reduced ? 0 : word.index])
   const text = notYetRunning ? phase.text : resolved.text
   const accessibleText = notYetRunning ? phase.text : resolved.real ? resolved.text : WORKING_ACCESSIBLE_LABEL
-  const elapsed = phase?.phase === 'waiting_for_you' || phase?.phase === 'quiet' || lastOutputAt === undefined || now < lastOutputAt
-    ? '' : ` · ${formatElapsed(now - lastOutputAt)} since update`
-  const durationTitle = startedAt !== undefined && now >= startedAt ? `Turn duration: ${formatElapsed(now - startedAt)}` : undefined
+  const elapsed = phase?.phase === 'waiting_for_you' || phase?.phase === 'quiet' || lastOutputAt === undefined
+    ? '' : ` · ${formatElapsed(Math.max(0, now - lastOutputAt))} since update`
+  const durationTitle = startedAt !== undefined ? `Turn duration: ${formatElapsed(Math.max(0, now - startedAt))}` : undefined
   return (
     <span className={`inline-flex min-w-0 max-w-full flex-col ${className ?? ''}`} data-testid="working-status">
       <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">{accessibleText}</span>
