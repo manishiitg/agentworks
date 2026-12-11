@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { ConditionTrigger } from '../../api/conditionTriggers'
 import type { PollingEvent } from '../../services/api-types'
-import { extractFirstSlackArchiveUrl, parseSlackArchiveUrl, slackReadTargetsByReply } from '../../utils/slackWaits'
+import { extractFirstSlackArchiveUrl, isManageableSlackWait, parseSlackArchiveUrl, slackReadTargetsByReply } from '../../utils/slackWaits'
 import { ReplySlackReadOffers } from './ReplySlackWaits'
 import { ActiveSlackWatchList, SlackWatchComposerChip } from './SlackWatchPicker'
 
@@ -93,7 +93,7 @@ it('extracts unread Slack read tool targets per reply and omits already-watched 
   }])
 })
 
-it('ActiveSlackWatchList stops watches and hands off adding a new watch to the chat agent', async () => {
+it('ActiveSlackWatchList pauses, resumes, deletes on Stop, and hands off adding a new watch (#7010)', async () => {
   const onChanged = vi.fn()
   const onAskWatchSlack = vi.fn()
   const onClose = vi.fn()
@@ -119,15 +119,96 @@ it('ActiveSlackWatchList stops watches and hands off adding a new watch to the c
   expect(host.textContent).toContain('#incidents')
   expect(host.textContent).toContain('Keep watching')
 
-  const stopBtn = [...host.querySelectorAll('button')].find(b => b.textContent === 'Stop') as HTMLButtonElement
-  await act(async () => stopBtn.click())
+  // Pause toggles enabled=false
+  const pauseBtn = host.querySelector('[data-testid="slack-watch-pause"]') as HTMLButtonElement
+  await act(async () => pauseBtn.click())
   expect(api.manage).toHaveBeenCalledWith('project-1', 'update', 'cond-1', { enabled: false }, 'rev-1', 'work')
   expect(onChanged).toHaveBeenCalledTimes(1)
+
+  // Re-render paused state: card remains visible with Paused label and Resume button
+  api.manage.mockClear()
+  const paused: ConditionTrigger[] = [{ ...active[0], enabled: false, revision: 'rev-2' }]
+  await act(async () => {
+    root.render(
+      <ActiveSlackWatchList
+        projectId="project-1"
+        activeWaits={paused}
+        onChanged={onChanged}
+        onAskWatchSlack={onAskWatchSlack}
+        onClose={onClose}
+      />,
+    )
+  })
+  expect(host.textContent).toContain('Paused · Keep watching')
+  const resumeBtn = host.querySelector('[data-testid="slack-watch-resume"]') as HTMLButtonElement
+  await act(async () => resumeBtn.click())
+  expect(api.manage).toHaveBeenCalledWith('project-1', 'update', 'cond-1', { enabled: true }, 'rev-2', 'work')
+
+  // Stop deletes permanently
+  api.manage.mockClear()
+  const stopBtn = host.querySelector('[data-testid="slack-watch-stop"]') as HTMLButtonElement
+  await act(async () => stopBtn.click())
+  expect(api.manage).toHaveBeenCalledWith('project-1', 'delete', 'cond-1', undefined, 'rev-2', 'work')
 
   const addBtn = host.querySelector('[data-testid="active-slack-watch-add"]') as HTMLButtonElement
   await act(async () => addBtn.click())
   expect(onClose).toHaveBeenCalledTimes(1)
   expect(onAskWatchSlack).toHaveBeenCalledTimes(1)
+})
+
+it('ActiveSlackWatchList supports Pause all, Resume all, Stop all, and skips expired disabled watches (#7010)', async () => {
+  const onChanged = vi.fn()
+  const nowSec = Math.floor(Date.now() / 1000)
+  const watches: ConditionTrigger[] = [
+    {
+      id: 'cond-a', name: 'Watch Slack: #dev', enabled: true, cron_expression: '* * * * *', timezone: '', script: '', sha256: '', revision: 'rev-a',
+      target: { kind: 'agent', chat_id: 'abc' },
+      reply_wait: { source: 'slack', session_id: 'chat-1', target_id: 'C0DEV001', label: '#dev', ongoing: true },
+    },
+    {
+      id: 'cond-b', name: 'Watch Slack: #devtrackr', enabled: true, cron_expression: '* * * * *', timezone: '', script: '', sha256: '', revision: 'rev-b',
+      target: { kind: 'agent', chat_id: 'abc' },
+      reply_wait: { source: 'slack', session_id: 'chat-1', target_id: 'C0DEV002', label: '#devtrackr', ongoing: true },
+    },
+    {
+      id: 'cond-expired', name: 'Watch Slack: #old', enabled: false, cron_expression: '* * * * *', timezone: '', script: '', sha256: '', revision: 'rev-old',
+      target: { kind: 'agent', chat_id: 'abc' },
+      reply_wait: { source: 'slack', session_id: 'chat-1', target_id: 'C0OLD001', label: '#old', ongoing: false, expires_at: nowSec - 60 },
+    },
+  ]
+  expect(isManageableSlackWait(watches[0], nowSec * 1000)).toBe(true)
+  expect(isManageableSlackWait(watches[2], nowSec * 1000)).toBe(false)
+
+  host = document.createElement('div')
+  document.body.appendChild(host)
+  const root = createRoot(host)
+  await act(async () => {
+    root.render(<ActiveSlackWatchList projectId="project-1" activeWaits={watches} onChanged={onChanged} />)
+  })
+  expect(host.querySelectorAll('[data-testid="slack-active-watch-card"]')).toHaveLength(2)
+  expect(host.textContent).not.toContain('#old')
+
+  const pauseAllBtn = host.querySelector('[data-testid="slack-watch-pause-all"]') as HTMLButtonElement
+  await act(async () => pauseAllBtn.click())
+  expect(api.manage).toHaveBeenCalledWith('project-1', 'update', 'cond-a', { enabled: false }, 'rev-a', 'work')
+  expect(api.manage).toHaveBeenCalledWith('project-1', 'update', 'cond-b', { enabled: false }, 'rev-b', 'work')
+
+  api.manage.mockClear()
+  const allPaused = watches.slice(0, 2).map(w => ({ ...w, enabled: false }))
+  await act(async () => {
+    root.render(<ActiveSlackWatchList projectId="project-1" activeWaits={allPaused} onChanged={onChanged} />)
+  })
+  expect(host.textContent).toContain('all paused')
+  const resumeAllBtn = host.querySelector('[data-testid="slack-watch-resume-all"]') as HTMLButtonElement
+  await act(async () => resumeAllBtn.click())
+  expect(api.manage).toHaveBeenCalledWith('project-1', 'update', 'cond-a', { enabled: true }, 'rev-a', 'work')
+  expect(api.manage).toHaveBeenCalledWith('project-1', 'update', 'cond-b', { enabled: true }, 'rev-b', 'work')
+
+  api.manage.mockClear()
+  const stopAllBtn = host.querySelector('[data-testid="slack-watch-stop-all"]') as HTMLButtonElement
+  await act(async () => stopAllBtn.click())
+  expect(api.manage).toHaveBeenCalledWith('project-1', 'delete', 'cond-a', undefined, 'rev-a', 'work')
+  expect(api.manage).toHaveBeenCalledWith('project-1', 'delete', 'cond-b', undefined, 'rev-b', 'work')
 })
 
 it('SlackWatchComposerChip detects pasted Slack link client-side and starts watching in one click', async () => {
@@ -210,8 +291,8 @@ it('ActiveSlackWatchList groups threads per channel, promotes to whole channel, 
     ongoing: true,
     target: expect.objectContaining({ channel_id: 'C0DEVQA01', label: '#dev-qa' }),
   }))
-  expect(api.manage).toHaveBeenCalledWith('project-1', 'update', 'cond-t1', { enabled: false }, 'rev-1', 'work')
-  expect(api.manage).toHaveBeenCalledWith('project-1', 'update', 'cond-t2', { enabled: false }, 'rev-2', 'work')
+  expect(api.manage).toHaveBeenCalledWith('project-1', 'delete', 'cond-t1', undefined, 'rev-1', 'work')
+  expect(api.manage).toHaveBeenCalledWith('project-1', 'delete', 'cond-t2', undefined, 'rev-2', 'work')
 })
 
 it('ReplySlackReadOffers starts a 1-click watch for a Slack thread read during the turn', async () => {

@@ -1,7 +1,7 @@
 import { OwnTerminalAgents } from '../../products/work/OwnTerminalAgents'
 import { Fragment, useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronRight, Cog, FileText, Globe, LayoutDashboard, ListChecks, MessageSquare, MoreHorizontal, PanelRight, PinOff, Rocket, Terminal as TerminalIcon, Users, Workflow, X } from 'lucide-react'
+import { ChevronRight, Cog, Eye, FileText, Globe, LayoutDashboard, ListChecks, MoreHorizontal, PanelRight, PinOff, Rocket, Terminal as TerminalIcon, Users, Workflow, X } from 'lucide-react'
 import { AgentActionsMenu, useCrewAgentsStore, type CrewAgentRow, type CrewClosedAgent } from '../chat/AgentCard'
 import { AgentMark, latestTime } from '../chat/AgentIcon'
 import { agentTeamShareFromRow } from '../chat/AgentInTeamMark'
@@ -1210,8 +1210,8 @@ function AgentRow({ projectId, editable, agent, workerFor, status, pairJoin, tea
         </div>}
         {onWatchSlack && <div className="mb-0.5 border-b border-border pb-0.5">
           <button type="button" role="menuitem" data-testid="sidebar-watch-slack" className={menuItem} onClick={() => { setMenu(false); onWatchSlack() }}>
-            <MessageSquare aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-            <span>Watch Slack</span>
+            <Eye aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+            <span>Watch updates…</span>
           </button>
         </div>}
         <AgentActionsMenu name={agent.name} actions={actions || {}} sidebarHidden={agent.sidebarHidden} onMarkUnread={canMarkUnread ? () => markUnread(agent.tabId) : undefined} onRemove={agent.info?.onRemove} onDone={() => setMenu(false)} />
