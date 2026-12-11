@@ -54,7 +54,7 @@ var crewOwnerTabBatch = struct {
 	lastLogNano    atomic.Int64
 }{}
 
-const crewOwnerTabLogInterval = time.Minute
+const crewOwnerTabLogInterval = 10 * time.Minute
 
 func maybeLogCrewOwnerTabBatch() {
 	now := time.Now().UnixNano()
