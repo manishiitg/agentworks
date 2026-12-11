@@ -64,8 +64,18 @@ func crewBotAdmits(rec projectOwnerRecord, key, user string) bool {
 	if bot.Everyone || containsID(bot.People, user) {
 		return true
 	}
-	for _, team := range crewTeamsOn() {
-		if containsID(bot.Teams, team.ProjectID) && (team.OwnerID == user || containsID(crewTeamJoinedPeople(team), user)) {
+	// Direct live header lookup for only the Teams listed on bot.Teams:
+	// 0 directory scans and 0 full Agents decodes (#7125).
+	for _, teamID := range bot.Teams {
+		if teamID == "" {
+			continue
+		}
+		team, _, _, err := readCrewTeamHeaderRaw(teamID)
+		if err != nil {
+			continue
+		}
+		crewTeamRecordHeaderOnly.Add(1)
+		if team.On && (team.OwnerID == user || containsID(crewTeamJoinedPeople(team), user)) {
 			return true
 		}
 	}
@@ -347,7 +357,7 @@ func crewBotEditable(ctx context.Context, caller, root, key string) (projectOwne
 
 func crewBotTeamChoices(user string) []map[string]string {
 	out := []map[string]string{}
-	for _, team := range crewTeamsOn() {
+	for _, team := range crewTeamsOnHeaders() {
 		if team.OwnerID == user || containsID(crewTeamJoinedPeople(team), user) {
 			out = append(out, map[string]string{"team_id": team.ProjectID, "name": team.Name})
 		}

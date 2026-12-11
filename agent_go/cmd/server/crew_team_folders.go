@@ -57,7 +57,7 @@ func crewTeamForTab(w http.ResponseWriter, r *http.Request, write bool) (crewTea
 		return crewTeam{}, nil, false
 	}
 	owner := ownerOfCrewProjectID(project)
-	t, err := readCrewTeamOrNew(project, claims.UserID)
+	t, err := readCrewTeamOrNewCtx(r.Context(), project, claims.UserID)
 	serverBuilder := !write && crewServerProjectBuilder(project, claims.UserID)
 	if serverBuilder && err == nil && t.OwnerID != owner && owner != "" {
 		t.OwnerID = owner

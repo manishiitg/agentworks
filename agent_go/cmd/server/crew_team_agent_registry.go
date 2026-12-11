@@ -147,6 +147,10 @@ func assignCrewTeamAgentIDsFastReadOnly(t crewTeam, filename string, people []cr
 }
 
 func assignCrewTeamAgentIDsWithDefault(t crewTeam, people []crewTeamAgentsPerson, ownerDefaultKey string) error {
+	return assignCrewTeamAgentIDsWithDefaultCtx(nil, t, people, ownerDefaultKey)
+}
+
+func assignCrewTeamAgentIDsWithDefaultCtx(ctx context.Context, t crewTeam, people []crewTeamAgentsPerson, ownerDefaultKey string) error {
 	dir, err := crewTeamDir(t.ProjectID)
 	if err != nil {
 		return err
@@ -163,6 +167,9 @@ func assignCrewTeamAgentIDsWithDefault(t crewTeam, people []crewTeamAgentsPerson
 	raw, err := os.ReadFile(filename)
 	if err == nil {
 		crewTeamAgentRegistryDiskReads.Add(1)
+		if st := crewTeamReqStatsFrom(ctx); st != nil {
+			st.teamDecodes.Add(1)
+		}
 		current = crewTeam{}
 		if err = json.Unmarshal(raw, &current); err != nil || current.RegistryVersion != 1 || current.ProjectID != t.ProjectID || current.OwnerID != t.OwnerID || t.On && !current.On {
 			return fmt.Errorf("Team registry is unavailable")
@@ -296,6 +303,9 @@ func assignCrewTeamAgentIDsWithDefault(t crewTeam, people []crewTeamAgentsPerson
 		return err
 	}
 	crewTeamAgentRegistryWrites.Add(1)
+	if st := crewTeamReqStatsFrom(ctx); st != nil {
+		st.registryWrites.Add(1)
+	}
 	for _, a := range created {
 		reason := "new_agent_team_default"
 		if !a.InTeam {

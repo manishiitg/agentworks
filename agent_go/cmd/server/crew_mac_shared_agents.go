@@ -873,6 +873,18 @@ func crewOwnTeamAgentMessage(project, tab string, source, dest agentMessageEndpo
 	if source.ID != project && !source.TeamPanel || !crewOwnAgentMessage(dest, source) {
 		return false
 	}
+	if !IsLocalMode() {
+		hdr, raw, path, err := readCrewTeamHeaderRaw(project)
+		if err != nil {
+			return false
+		}
+		if !hdr.On || hdr.OwnerID != dest.UserID {
+			crewTeamRecordHeaderOnly.Add(1)
+			return false
+		}
+		t, err := decodeCrewTeamFull(project, path, raw)
+		return err == nil && t.agentInTeam(dest.UserID, tab)
+	}
 	t, err := liveCrewTeam(project)
 	return err == nil && t.On && t.OwnerID == dest.UserID && t.agentInTeam(dest.UserID, tab)
 }

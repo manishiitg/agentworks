@@ -1,7 +1,9 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -29,18 +31,36 @@ func terminalCrewMemberships() (map[string]string, error) {
 		return nil, err
 	}
 	joined := map[string]string{}
+	var terminalMarker = []byte(`"terminal"`)
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
 		}
-		t, err := readCrewTeam(entry.Name())
+		// Header-first live validation: corrupt team.json still fails closed,
+		// while Teams with no terminal rows skip decoding Agents completely (#7125).
+		hdr, raw, _, err := readCrewTeamHeaderRaw(entry.Name())
 		if os.IsNotExist(err) {
 			continue
 		}
 		if err != nil {
 			return nil, err
 		}
-		for _, row := range t.Agents {
+		if !bytes.Contains(raw, terminalMarker) {
+			crewTeamRecordHeaderOnly.Add(1)
+			continue
+		}
+		var partial struct {
+			Agents map[string]struct {
+				Kind     string `json:"kind"`
+				Terminal *struct {
+					NamedAgentID string `json:"named_agent_id"`
+				} `json:"terminal"`
+			} `json:"agents"`
+		}
+		if err := json.Unmarshal(raw, &partial); err != nil {
+			return nil, err
+		}
+		for _, row := range partial.Agents {
 			if row.Kind != "terminal" || row.Terminal == nil {
 				continue
 			}
@@ -48,7 +68,7 @@ func terminalCrewMemberships() (map[string]string, error) {
 			if _, exists := joined[id]; exists {
 				joined[id] = ""
 			} else {
-				joined[id] = t.ProjectID
+				joined[id] = hdr.ProjectID
 			}
 		}
 	}

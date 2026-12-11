@@ -266,7 +266,7 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 		out = append(out, person)
 	}
 	out = append(out, crewTeamProjectPeople(ctx, t, caller)...) // online projects in the Team (#3664)
-	if err := assignCrewTeamAgentIDsWithDefault(t, out, defaultKey); err != nil {
+	if err := assignCrewTeamAgentIDsWithDefaultCtx(ctx, t, out, defaultKey); err != nil {
 		log.Printf("[CREW_TEAM] project=%s event=agent_registry_unavailable reason=%q", t.ProjectID, err)
 		return nil
 	}
