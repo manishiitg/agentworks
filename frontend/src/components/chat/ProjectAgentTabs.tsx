@@ -368,12 +368,15 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
         // Bots live on the server (#4545); the server checks the agent is yours.
         bot: !isLocalDeployment() && !elsewhere && canControl(tab) && tab.metadata?.agentProfileWorkspace && tab.metadata?.agentProfileConversationKey
           ? { workspace: tab.metadata.agentProfileWorkspace, agentKey: tab.metadata.agentProfileConversationKey, ask: (message: string) => { sendToTab(tab.tabId, message) } } : undefined,
-        // Chat-first Watch updates / Slack handoff (#5985, #7010); active pill still reflects live watches (#5963).
+        // Chat-first Watch updates / Slack handoff (#5985, #7010, #7046); active pill still reflects live watches (#5963).
         onWatchSlack: surface === 'work' && placeProject && canControl(tab)
           ? () => { sendToTab(tab.tabId, WATCH_SLACK_CHAT_PROMPT) }
           : undefined,
         onWatchUpdates: surface === 'work' && placeProject && canControl(tab)
           ? () => { sendToTab(tab.tabId, WATCH_UPDATES_CHAT_PROMPT) }
+          : undefined,
+        onWatchPrompt: surface === 'work' && placeProject && canControl(tab)
+          ? (prompt: string) => { sendToTab(tab.tabId, prompt) }
           : undefined,
         slackWatchSession: surface === 'work' && placeProject && canControl(tab)
           ? { projectId: elsewhere?.id ?? placeProject, sessionId: tab.sessionId || listedFor(tab)?.session_id || undefined }

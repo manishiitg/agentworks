@@ -4,9 +4,9 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { ConditionTrigger } from '../../api/conditionTriggers'
 import type { PollingEvent } from '../../services/api-types'
-import { extractFirstSlackArchiveUrl, isManageableSessionWatch, isManageableSlackWait, parseSlackArchiveUrl, sessionWatchShortLabel, slackReadTargetsByReply } from '../../utils/slackWaits'
+import { appWatchBadge, extractFirstSlackArchiveUrl, isManageableSessionWatch, isManageableSlackWait, parseSlackArchiveUrl, sessionWatchShortLabel, slackReadTargetsByReply } from '../../utils/slackWaits'
 import { ReplySlackReadOffers } from './ReplySlackWaits'
-import { ActiveSlackWatchList, SlackWatchComposerChip } from './SlackWatchPicker'
+import { ActiveSlackWatchList, SlackWatchComposerChip, WATCH_GOOGLE_APPS_CHAT_PROMPT, WATCH_LINEAR_CHAT_PROMPT, WATCH_NOTION_CHAT_PROMPT } from './SlackWatchPicker'
 
 const api = vi.hoisted(() => ({
   list: vi.fn().mockResolvedValue({ triggers: [] }),
@@ -404,4 +404,74 @@ it('ActiveSlackWatchList unifies Slack, GitHub PR, and GitHub issue watches with
   expect(api.manage).toHaveBeenCalledWith('project-1', 'delete', 'cond-slack', undefined, 'rev-s', 'work')
   expect(api.manage).toHaveBeenCalledWith('project-1', 'delete', 'cond-pr', undefined, 'rev-pr', 'work')
   expect(api.manage).toHaveBeenCalledWith('project-1', 'delete', 'cond-issue', undefined, 'rev-iss', 'work')
+})
+
+it('ActiveSlackWatchList renders Gmail, Linear, and Notion chat watchers and multi-app Watch more chips (#7046)', async () => {
+  const onSendWatchPrompt = vi.fn()
+  const onClose = vi.fn()
+  const appWatches: ConditionTrigger[] = [
+    {
+      id: 'cond-gmail', name: 'Watch urgent Gmail', enabled: true, cron_expression: '', timezone: '', script: '', sha256: '', revision: 'rev-g',
+      check_mode: 'inbox', email_source: 'personal_gmail',
+      target: { kind: 'agent', chat_id: 'chat-a' },
+    },
+    {
+      id: 'cond-linear', name: 'Linear bugs watcher', enabled: false, cron_expression: '*/5 * * * *', timezone: '', script: 'watchers/linear.py', sha256: '', revision: 'rev-l',
+      target: { kind: 'agent', chat_id: 'chat-a' },
+    },
+    {
+      id: 'cond-notion', name: 'Notion roadmap updates', enabled: true, cron_expression: '*/15 * * * *', timezone: '', script: 'watchers/notion.py', sha256: '', revision: 'rev-n',
+      target: { kind: 'agent', chat_id: 'chat-a' },
+    },
+  ]
+
+  expect(isManageableSessionWatch(appWatches[0])).toBe(true)
+  expect(appWatchBadge(appWatches[0])).toEqual({ kind: 'gmail', label: 'Gmail' })
+  expect(appWatchBadge(appWatches[1])).toEqual({ kind: 'linear', label: 'Linear' })
+  expect(appWatchBadge(appWatches[2])).toEqual({ kind: 'notion', label: 'Notion' })
+  expect(sessionWatchShortLabel(appWatches[0])).toBe('Gmail')
+
+  host = document.createElement('div')
+  document.body.appendChild(host)
+  const root = createRoot(host)
+  await act(async () => {
+    root.render(
+      <ActiveSlackWatchList
+        projectId="project-1"
+        sessionId="chat-1"
+        activeWaits={appWatches}
+        onSendWatchPrompt={onSendWatchPrompt}
+        onClose={onClose}
+      />,
+    )
+  })
+
+  expect(host.querySelectorAll('[data-testid="app-watch-card"]')).toHaveLength(3)
+  expect(host.textContent).toContain('Your Gmail · new mail')
+  expect(host.textContent).toContain('Linear bugs watcher')
+  expect(host.textContent).toContain('Notion roadmap updates')
+
+  // Pause Gmail watcher, Resume Linear watcher, Remove Notion watcher
+  const pauseBtns = host.querySelectorAll('[data-testid="app-watch-pause"]')
+  await act(async () => (pauseBtns[0] as HTMLButtonElement).click())
+  expect(api.manage).toHaveBeenCalledWith('project-1', 'update', 'cond-gmail', { enabled: false }, 'rev-g', 'work')
+
+  api.manage.mockClear()
+  const resumeBtn = host.querySelector('[data-testid="app-watch-resume"]') as HTMLButtonElement
+  await act(async () => resumeBtn.click())
+  expect(api.manage).toHaveBeenCalledWith('project-1', 'update', 'cond-linear', { enabled: true }, 'rev-l', 'work')
+
+  api.manage.mockClear()
+  const removeBtns = host.querySelectorAll('[data-testid="app-watch-remove"]')
+  await act(async () => (removeBtns[2] as HTMLButtonElement).click())
+  expect(api.manage).toHaveBeenCalledWith('project-1', 'delete', 'cond-notion', undefined, 'rev-n', 'work')
+
+  // Multi-app Watch more chips send source-specific prompts
+  await act(async () => (host!.querySelector('[data-testid="watch-add-google"]') as HTMLButtonElement).click())
+  expect(onSendWatchPrompt).toHaveBeenLastCalledWith(WATCH_GOOGLE_APPS_CHAT_PROMPT)
+  await act(async () => (host!.querySelector('[data-testid="watch-add-linear"]') as HTMLButtonElement).click())
+  expect(onSendWatchPrompt).toHaveBeenLastCalledWith(WATCH_LINEAR_CHAT_PROMPT)
+  await act(async () => (host!.querySelector('[data-testid="watch-add-notion"]') as HTMLButtonElement).click())
+  expect(onSendWatchPrompt).toHaveBeenLastCalledWith(WATCH_NOTION_CHAT_PROMPT)
+  expect(onClose).toHaveBeenCalledTimes(3)
 })
