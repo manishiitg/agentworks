@@ -22,7 +22,20 @@ export function setRemoteActivePaneProject(projectId?: string | null) {
   activePaneProject = projectId || undefined
 }
 
-export function registerRemoteSession(sessionId: string, connectionId: string) { sessions.set(sessionId, connectionId) }
+// This Mac's saved sign-ins and machines, once read. A removed one no longer answers, so nothing is sent through it
+// (#7033: after signing out and in again, a project's chats still went through the old sign-in and opened empty).
+let saved: Set<string> | undefined
+const removed = (connectionId: string) => saved !== undefined && !saved.has(connectionId)
+
+export function setSavedConnections(ids?: readonly string[]) {
+  saved = ids && new Set(ids)
+  for (const routes of [sessions, projects, serverListed, pageFolders]) {
+    for (const [key, connection] of routes) if (removed(connection)) routes.delete(key)
+  }
+  for (const project of folders.keys()) if (!projects.has(project)) folders.delete(project)
+}
+
+export function registerRemoteSession(sessionId: string, connectionId: string) { if (!removed(connectionId)) sessions.set(sessionId, connectionId) }
 
 /** The dashboard page's folder on another connection, or none (a project here, or the page closed). */
 export function setRemoteDashboardFolder(folder?: string, connectionId?: string) {
@@ -33,6 +46,7 @@ export function setRemoteDashboardFolder(folder?: string, connectionId?: string)
 
 /** A project that lives on another connection and opens in this window, with its workspace and files folders. */
 export function registerRemoteProject(projectId: string, connectionId: string, ...paths: Array<string | undefined>) {
+  if (removed(connectionId)) return
   projects.set(projectId, connectionId)
   const named = paths.filter((path): path is string => Boolean(path)).map(path => path.replace(/^\/+|\/+$/g, ''))
   if (named.length) folders.set(projectId, named)

@@ -915,7 +915,7 @@ func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *
 	c, err := desktopConnectionFor(owner, connID)
 	if err != nil {
 		logOnChange("proxy_not_found|"+connID, "[CREW_CONNECTION] event=proxy_refused connection=%s reason=connection_not_found", connID)
-		http.Error(w, `{"error":"Connection is unavailable. Connect to the server again."}`, 404)
+		http.Error(w, `{"error":"Connection is unavailable. Connect to the server again.","reason":"connection_removed"}`, 404)
 		return
 	}
 	path := "/" + mux.Vars(r)["path"]

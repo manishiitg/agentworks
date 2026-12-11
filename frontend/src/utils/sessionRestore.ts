@@ -191,7 +191,8 @@ async function doRestoreSession(
 }
 
 function isNotFoundError(error: unknown): boolean {
-  return axios.isAxiosError(error) && error.response?.status === 404
+  // A removed sign-in says nothing about the chat: it is not an empty one (#7033).
+  return axios.isAxiosError(error) && error.response?.status === 404 && error.response.data?.reason !== 'connection_removed'
 }
 
 
