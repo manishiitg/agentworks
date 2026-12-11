@@ -330,8 +330,16 @@ func (api *StreamingAPI) recordChatImageNotice(session, message string) {
 	api.eventStore.AddEvent(session, event)
 }
 
-// The SDK cannot persist attachment capabilities in its string-only steer
-// queue. A proven native refusal returns to the existing durable host lane.
+func (api *StreamingAPI) recordBackgroundCommandNotice(session, message string) {
+	if api == nil || api.eventStore == nil || strings.TrimSpace(session) == "" || strings.TrimSpace(message) == "" {
+		return
+	}
+	event := storeevents.Event{ID: fmt.Sprintf("background-command-notice:%d", time.Now().UnixNano()), Type: "background_command_notice", SessionID: session, Timestamp: time.Now(), ExecutionID: "main:" + session, ParentExecutionID: "session:" + session, ExecutionKind: "main_agent", Data: unifiedevents.NewAgentEvent(&unifiedevents.GenericEventData{Data: map[string]interface{}{"message": message}})}
+	api.eventStore.AddEvent(session, event)
+}
+
+// A proven native refusal (attachment cannot enter text-only steer, or a foreground
+// command blocked live steer) returns cleanly to the existing durable host turn queue.
 func (api *StreamingAPI) queueDeferredChatImage(w http.ResponseWriter, r *http.Request, session string, err error) bool {
 	var deliveryErr *mcpagent.CodingAgentDeliveryError
 	if !errors.As(err, &deliveryErr) || deliveryErr.Kind != mcpagent.DeliveryErrorKindQueueRequired {
@@ -339,10 +347,19 @@ func (api *StreamingAPI) queueDeferredChatImage(w http.ResponseWriter, r *http.R
 	}
 	input, known := r.Context().Value(retainedQueueInputKey{}).(retainedQueueInput)
 	if !known || conversationTurnQueueExecution(r.Context()) || isQueuedMessageSteer(r.Context()) {
-		writeAgentProfileError(w, http.StatusConflict, "The image was not delivered. Send it again after this turn finishes.")
+		if deliveryErr.Reason == "foreground_tool_busy" {
+			writeAgentProfileError(w, http.StatusConflict, "A command is still running. Send again or press ⌘↵ to queue your message.")
+		} else {
+			writeAgentProfileError(w, http.StatusConflict, "The image was not delivered. Send it again after this turn finishes.")
+		}
 		return true
 	}
-	log.Printf("[CHAT_IMAGE] session=%s provider=%s native=false action=queued reason=native_turn_not_ready", session, deliveryErr.Provider)
+	if deliveryErr.Reason == "foreground_tool_busy" {
+		log.Printf("[QUERY->LIVE] session=%s provider=%s action=queued reason=foreground_tool_busy", session, deliveryErr.Provider)
+		api.recordBackgroundCommandNotice(session, "This CLI can’t take a live steer while a command runs. Your message was queued and will run next.")
+	} else {
+		log.Printf("[CHAT_IMAGE] session=%s provider=%s native=false action=queued reason=native_turn_not_ready", session, deliveryErr.Provider)
+	}
 	if input.LiveInput {
 		return api.queueLiveInputTurnResponse(w, r, GetUserIDFromContext(r.Context()), session, input.Request)
 	}

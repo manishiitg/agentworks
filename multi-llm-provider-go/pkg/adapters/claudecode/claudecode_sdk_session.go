@@ -188,6 +188,24 @@ func SetSDKBackgroundListener(listener func(SDKBackgroundUpdate)) {
 	claudeSDKBackgroundListener.Store(&listener)
 }
 
+var claudeSDKSteerBackgroundListener atomic.Pointer[func(owner string, commands []string)]
+
+// SetSDKSteerBackgroundListener receives a notification when a steer moved one
+// or more foreground Bash commands to the background so the host can record a quiet notice.
+func SetSDKSteerBackgroundListener(listener func(owner string, commands []string)) {
+	if listener == nil {
+		claudeSDKSteerBackgroundListener.Store(nil)
+		return
+	}
+	claudeSDKSteerBackgroundListener.Store(&listener)
+}
+
+func notifyClaudeSDKSteerBackgrounded(owner string, commands []string) {
+	if listener := claudeSDKSteerBackgroundListener.Load(); listener != nil {
+		(*listener)(strings.TrimSpace(owner), append([]string(nil), commands...))
+	}
+}
+
 func notifyClaudeSDKBackground(update SDKBackgroundUpdate) {
 	if update.Owner == "" {
 		return

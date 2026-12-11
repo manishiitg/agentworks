@@ -49,7 +49,7 @@ import type { ChatRuntimeActivity } from '../utils/chatRuntimeActivity'
 import React, { memo, createContext, useContext, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso'
 import { prependedIndex, transcriptReadingState, useTranscriptScroll, type TranscriptReadingState } from './useTranscriptScroll'
-import { AlertCircle, Bookmark, Bot, CheckCircle2, ChevronDown, ChevronRight, CircleDashed, FilePlus, FileText, Globe, Hourglass, ListChecks, Mic, Pencil, RotateCcw, Search, Terminal as TerminalIcon, Wrench, XCircle } from 'lucide-react'
+import { AlertCircle, ArrowUpRight, Bookmark, Bot, CheckCircle2, ChevronDown, ChevronRight, CircleDashed, FilePlus, FileText, Globe, Hourglass, ListChecks, Mic, Pencil, RotateCcw, Search, Terminal as TerminalIcon, Wrench, XCircle } from 'lucide-react'
 import { describeToolStep, isBackgroundWaitTool, summarizeSteps, type StepDescription, type StepKind } from '../utils/describeToolStep'
 import { isVoiceMessage } from '../voice/voiceMessages'
 import { WorkspaceImage } from './ui/WorkspaceImage'
@@ -1242,6 +1242,83 @@ const RunActivityEvent: React.FC<{ label: string; target: string; state: 'starti
   </div>
 )
 
+const BackgroundCommandContext = createContext<boolean>(false)
+const BACKGROUND_COMMAND_DELAY_MS = 5000
+
+function backgroundableCommandTarget(pairs: PairedToolCall[]): { sessionId: string; toolCallId: string; startedAt: number } | null {
+  const current = [...pairs].reverse().find(
+    pair => pair.status === 'running' && stepOf(pair).kind === 'run' && !pair.liveOutput?.stopId && Boolean(pair.callId),
+  )
+  if (!current || !current.callId) return null
+  const sessionId = current.events.find(event => event.session_id)?.session_id
+  if (!sessionId) return null
+  const startedAt = Date.parse(current.events[0]?.timestamp || '')
+  return { sessionId, toolCallId: current.callId, startedAt }
+}
+
+function useBackgroundCommandReady(startedAt: number | null): boolean {
+  const [ready, setReady] = useState(() => startedAt !== null && (!Number.isFinite(startedAt) || Date.now() - startedAt >= BACKGROUND_COMMAND_DELAY_MS))
+  useEffect(() => {
+    if (startedAt === null) { setReady(false); return }
+    if (!Number.isFinite(startedAt)) { setReady(true); return }
+    const remaining = BACKGROUND_COMMAND_DELAY_MS - (Date.now() - startedAt)
+    if (remaining <= 0) { setReady(true); return }
+    setReady(false)
+    const timer = window.setTimeout(() => setReady(true), remaining)
+    return () => window.clearTimeout(timer)
+  }, [startedAt])
+  return ready
+}
+
+// Moves one running foreground command to the background (#7099).
+const BackgroundCommandButton: React.FC<{ sessionId: string; toolCallId: string }> = ({ sessionId, toolCallId }) => {
+  const [state, setState] = useState<'ready' | 'moving' | 'failed'>('ready')
+  const move = (e: React.MouseEvent) => {
+    e.stopPropagation()
+    if (state === 'moving') return
+    setState('moving')
+    agentApi.backgroundSessionCommand(sessionId, toolCallId).then(
+      () => {
+        setState('ready')
+        useChatStore.getState().addToast('Moved to background', 'info')
+      },
+      () => setState('failed'),
+    )
+  }
+  if (state === 'failed') {
+    return (
+      <span className="ml-1 inline-flex flex-wrap items-center gap-1.5 text-[11px] text-destructive" data-testid="background-command-error">
+        <span>Couldn’t move that command to the background. Press ⌘↵ to queue your message, or Stop to end it.</span>
+        <button type="button" onClick={move} className="shrink-0 rounded border border-border bg-card px-1.5 py-0.5 text-[10px] text-foreground hover:bg-muted">
+          Try again
+        </button>
+      </span>
+    )
+  }
+  return (
+    <button
+      type="button"
+      onClick={move}
+      disabled={state === 'moving'}
+      data-testid="move-to-background-button"
+      title="Move this command to the background (Ctrl+B)"
+      className="ml-1 inline-flex shrink-0 items-center gap-1 rounded border border-border bg-card px-1.5 py-0.5 text-[10px] leading-4 text-foreground hover:bg-muted disabled:opacity-60"
+    >
+      <ArrowUpRight className="h-3 w-3 shrink-0" aria-hidden="true" />
+      <span>{state === 'moving' ? 'Moving…' : 'Move to background'}</span>
+      <span className="hidden text-[9px] text-muted-foreground sm:inline">⌃B</span>
+    </button>
+  )
+}
+
+const RunningCommandBackgroundAction: React.FC<{ pairs: PairedToolCall[]; running: boolean }> = ({ pairs, running }) => {
+  const canBackground = useContext(BackgroundCommandContext)
+  const target = running && canBackground ? backgroundableCommandTarget(pairs) : null
+  const ready = useBackgroundCommandReady(target ? target.startedAt : null)
+  if (!target || !ready) return null
+  return <BackgroundCommandButton sessionId={target.sessionId} toolCallId={target.toolCallId} />
+}
+
 const TOOL_ARTIFACT_KEYS = ['result', 'output', 'error'] as const
 
 const ToolCallCard: React.FC<{ pair: PairedToolCall; row?: boolean }> = ({ pair, row = false }) => {
@@ -1317,6 +1394,7 @@ const ToolCallCard: React.FC<{ pair: PairedToolCall; row?: boolean }> = ({ pair,
           : <ChevronRight className="ml-auto h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-label="Show tool details" />}
       </button>
       {liveStop && sessionId && <StopCommandButton sessionId={sessionId} stopId={liveStop} />}
+      {!liveStop && displayStatus === 'running' && <RunningCommandBackgroundAction pairs={[pair]} running />}
       {helperCallId && <button type="button" onClick={() => setHelperOpen(true)} className="mr-1 shrink-0 rounded px-2 py-1 text-[11px] text-primary hover:bg-muted">Open</button>}
       </div>
       {helperOpen && helperCallId && sessionId && <SubagentChatPanel sessionId={sessionId} toolCallId={helperCallId} title="Helper agent" onClose={() => setHelperOpen(false)} />}
@@ -1488,21 +1566,25 @@ const WorkingGroup: React.FC<{ item: Extract<TranscriptRenderItem, { kind: 'work
   const [expanded, toggle] = useDisclosure(item.key, false)
   const tools = item.steps.reduce((sum, step) => sum + (step.kind === 'tools' ? step.toolCount : 0), 0)
   const duration = workingDuration(item.steps)
-  const completed = pairToolCalls(item.events).every(tool => tool.status !== 'running')
+  const pairs = useMemo(() => pairToolCalls(item.events), [item.events])
+  const completed = pairs.every(tool => tool.status !== 'running')
   const summary = tools ? `${tools} ${tools === 1 ? 'step' : 'steps'}` : ''
   const label = live ? phase?.text || 'Working' : completed && duration ? `Worked for ${duration}` : 'Activity'
   return (
     <div data-testid="terminal-working-group" data-theme-turn-live={live ? "true" : "false"} className="my-1">
-      <button
-        type="button"
-        onClick={toggle}
-        aria-expanded={expanded}
-        className="flex items-center gap-1 py-1 text-left text-[11px] text-muted-foreground transition-colors hover:text-foreground"
-      >
-        <span>{label}</span>{live && <LoadingIndicator className="h-3 w-3" />}
-        {summary && <span>· {summary}</span>}
-        {expanded ? <ChevronDown className="h-3 w-3 shrink-0" /> : <ChevronRight className="h-3 w-3 shrink-0" />}
-      </button>
+      <div className="flex flex-wrap items-center gap-1">
+        <button
+          type="button"
+          onClick={toggle}
+          aria-expanded={expanded}
+          className="flex items-center gap-1 py-1 text-left text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+        >
+          <span>{label}</span>{live && <LoadingIndicator className="h-3 w-3" />}
+          {summary && <span>· {summary}</span>}
+          {expanded ? <ChevronDown className="h-3 w-3 shrink-0" /> : <ChevronRight className="h-3 w-3 shrink-0" />}
+        </button>
+        {!expanded && <RunningCommandBackgroundAction pairs={pairs} running={live} />}
+      </div>
       {expanded && (
         <div data-testid="terminal-working-group-steps" className="mt-1 border-l border-border pl-3">
           {item.steps.map((step, index) => step.kind === 'thinking'
@@ -1621,11 +1703,14 @@ const ToolCallGroup: React.FC<{ pairs: PairedToolCall[]; toolCount: number; live
   const [open, setOpen] = React.useState(false)
   const running = live && pairs.some(pair => pair.status === 'running')
   return <div className="my-1" data-testid="terminal-tool-call-group" data-theme-tools-running={running ? "true" : "false"}>
-    <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)}
-      className="flex min-w-0 max-w-full items-center gap-1 py-1 text-left text-[11px] text-muted-foreground hover:text-foreground">
-      <StepsHeadline pairs={pairs} running={running} />
-      {open ? <ChevronDown aria-hidden="true" className="h-3 w-3" /> : <ChevronRight aria-hidden="true" className="h-3 w-3" />}
-    </button>
+    <div className="flex flex-wrap items-center gap-1">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)}
+        className="flex min-w-0 max-w-full items-center gap-1 py-1 text-left text-[11px] text-muted-foreground hover:text-foreground">
+        <StepsHeadline pairs={pairs} running={running} />
+        {open ? <ChevronDown aria-hidden="true" className="h-3 w-3" /> : <ChevronRight aria-hidden="true" className="h-3 w-3" />}
+      </button>
+      {!open && <RunningCommandBackgroundAction pairs={pairs} running={running} />}
+    </div>
     {open && <div className="border-l border-border pl-3"><StepRows pairs={pairs} /></div>}
   </div>
 }
@@ -1634,8 +1719,9 @@ const ToolCallGroup: React.FC<{ pairs: PairedToolCall[]; toolCount: number; live
 // Incoming/outgoing message cards remain independent conversation content.
 const WorkSummary: React.FC<{ pairs: PairedToolCall[]; toolCount: number; live: boolean }> = ({ pairs, live }) => {
   const running = live && pairs.some(pair => pair.status === 'running')
-  return <div data-testid="terminal-work-summary" data-theme-tools-running={running ? "true" : "false"} className="my-1 flex min-w-0 items-center gap-1 py-1 text-[11px] text-muted-foreground">
+  return <div data-testid="terminal-work-summary" data-theme-tools-running={running ? "true" : "false"} className="my-1 flex min-w-0 flex-wrap items-center gap-1 py-1 text-[11px] text-muted-foreground">
     <StepsHeadline pairs={pairs} running={running} />
+    <RunningCommandBackgroundAction pairs={pairs} running={running} />
   </div>
 }
 
@@ -1748,6 +1834,8 @@ interface TerminalEventTranscriptProps {
   runtimeActivity?: ChatRuntimeActivity
   /** True when the pinned task strip above the composer owns at least one running background task (#5506). */
   hasPinnedBackgroundTask?: boolean
+  /** Server-decided: owner can move a running foreground command to the background (#7099). */
+  canBackgroundCommand?: boolean
   /** Opt in only on the mounted main chat, never an execution inspector. */
   searchable?: boolean
   /** Pause, Resume and Clear of the pinned goal bar (main chat only): sends the /goal command the person would type. */
@@ -1796,6 +1884,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
   assistantIcon,
   runtimeActivity,
   hasPinnedBackgroundTask = false,
+  canBackgroundCommand = false,
   nextStepsSlot,
   searchable = false,
   readingState,
@@ -1949,6 +2038,34 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
     })
     return at < 0 ? [...items, live] : [...items.slice(0, at), live, ...items.slice(at)]
   }, [items, streamingGeneration, hasLiveStatus, hasLiveText, liveStreamSessionId, streamingStatus, streamingText, runtimeActivity?.state, hideBackgroundActivity])
+  // Ctrl+B moves the active running foreground command to the background (#7099).
+  const activeBackgroundCommand = useMemo(() => {
+    if (!canBackgroundCommand) return null
+    for (let i = listData.length - 1; i >= 0; i--) {
+      const item = listData[i]
+      if (item.kind !== 'tools' && item.kind !== 'working') continue
+      const target = backgroundableCommandTarget(pairToolCalls(item.events))
+      if (target) return target
+    }
+    return null
+  }, [canBackgroundCommand, listData])
+  const backgroundShortcutInFlightRef = useRef(false)
+  useEffect(() => {
+    if (!activeBackgroundCommand) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'b') return
+      if (backgroundShortcutInFlightRef.current) return
+      e.preventDefault()
+      backgroundShortcutInFlightRef.current = true
+      agentApi.backgroundSessionCommand(activeBackgroundCommand.sessionId, activeBackgroundCommand.toolCallId).then(
+        () => { useChatStore.getState().addToast('Moved to background', 'info') },
+        () => { useChatStore.getState().addToast('Couldn’t move that command to the background. Press ⌘↵ to queue your message, or Stop to end it.', 'error') },
+      ).finally(() => { backgroundShortcutInFlightRef.current = false })
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [activeBackgroundCommand])
+
   // The person's latest message carries the limit-for-each-message count (#4897).
   const latestUserKey = useMemo(() => {
     for (let i = listData.length - 1; i >= 0; i--) {
@@ -2297,6 +2414,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
       )}
       {/* Virtualized: the tree inherited this from EventHierarchy. A flat list
           that rendered every event would regress long sessions badly. */}
+      <BackgroundCommandContext.Provider value={canBackgroundCommand}>
       <UserMessageTurnActionsContext.Provider value={userMessageTurnActions}>
       <MessageContextMenuContext.Provider value={setContextMenu}>
       <div
@@ -2482,6 +2600,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
       </div>
       </MessageContextMenuContext.Provider>
       </UserMessageTurnActionsContext.Provider>
+      </BackgroundCommandContext.Provider>
       <MessageContextMenuPortal menu={contextMenu} onClose={closeContextMenu} />
       {!scroll.following && !isAtTranscriptEnd && (
         <div className="absolute inset-x-0 bottom-3 z-10 flex justify-center pointer-events-none">

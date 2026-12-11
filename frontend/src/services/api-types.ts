@@ -907,6 +907,7 @@ export interface SessionBackgroundWorkItem {
 export interface SessionBackgroundWorkResponse {
   session_id: string
   items: SessionBackgroundWorkItem[]
+  can_background_command?: boolean
 }
 
 export interface SessionExecutionTreeResponse {

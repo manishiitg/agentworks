@@ -24,6 +24,7 @@ type sseEventMessage struct {
 	HasRunningBackgroundAgents bool             `json:"has_running_background_agents,omitempty"`
 	IsSyntheticTurn            bool             `json:"is_synthetic_turn,omitempty"` // True when running auto-notification turn (frontend should not block input)
 	CanSteer                   bool             `json:"can_steer,omitempty"`
+	CanBackgroundCommand       bool             `json:"can_background_command,omitempty"`
 	RuntimeState               *RuntimeSnapshot `json:"runtime_state,omitempty"`
 }
 
@@ -191,6 +192,7 @@ func (api *StreamingAPI) handleSSEStream(w http.ResponseWriter, r *http.Request)
 					DisplayStatus: runtimeStatus.Status, LastProcessedIndex: cursor,
 					HasRunningBackgroundAgents: runtimeStatus.HasRunningBackgroundAgents,
 					IsSyntheticTurn:            api.isSyntheticTurn(sessionID), CanSteer: runtimeStatus.CanSteer,
+					CanBackgroundCommand:       api.ownsChatSession(r, sessionID) && canBackgroundSessionCommand(sessionID),
 					RuntimeState: &runtimeState,
 				}
 				if err := writeSSEEvent(w, "event", cursor, api.nativeUsageResponse(r, sessionID, msg)); err != nil {
@@ -236,6 +238,7 @@ func (api *StreamingAPI) handleSSEStream(w http.ResponseWriter, r *http.Request)
 				HasRunningBackgroundAgents: runtimeStatus.HasRunningBackgroundAgents,
 				IsSyntheticTurn:            api.isSyntheticTurn(sessionID),
 				CanSteer:                   runtimeStatus.CanSteer,
+				CanBackgroundCommand:       api.ownsChatSession(r, sessionID) && canBackgroundSessionCommand(sessionID),
 				RuntimeState:               &runtimeState,
 			}
 			if err := writeSSEEvent(w, "event", resultLastIndex, api.nativeUsageResponse(r, sessionID, msg)); err != nil {
@@ -397,6 +400,7 @@ func (api *StreamingAPI) handleSSEStream(w http.ResponseWriter, r *http.Request)
 					DisplayStatus: runtimeStatus.Status, LastProcessedIndex: -2,
 					HasRunningBackgroundAgents: runtimeStatus.HasRunningBackgroundAgents,
 					IsSyntheticTurn:            api.isSyntheticTurn(sessionID), CanSteer: runtimeStatus.CanSteer,
+					CanBackgroundCommand:       api.ownsChatSession(r, sessionID) && canBackgroundSessionCommand(sessionID),
 					RuntimeState: &runtimeState,
 				}
 				if err := writeSSEEvent(w, "event", -1, api.nativeUsageResponse(r, sessionID, msg)); err != nil {
@@ -447,6 +451,7 @@ func (api *StreamingAPI) handleSSEStream(w http.ResponseWriter, r *http.Request)
 				HasRunningBackgroundAgents: runtimeStatus.HasRunningBackgroundAgents,
 				IsSyntheticTurn:            api.isSyntheticTurn(sessionID),
 				CanSteer:                   runtimeStatus.CanSteer,
+				CanBackgroundCommand:       api.ownsChatSession(r, sessionID) && canBackgroundSessionCommand(sessionID),
 				RuntimeState:               &runtimeState,
 			}
 			if err := writeSSEEvent(w, "event", lastIndex, api.nativeUsageResponse(r, sessionID, msg)); err != nil {

@@ -735,3 +735,160 @@ export function query({ prompt }) {
   assert.equal(results[1].sdk_parked_turn, undefined);
   assert.equal(stderr.includes('CAN_USE_TOOL_SHADOWED'), false);
 });
+
+test('#7099 steer auto-backgrounds a running foreground Bash command and lists it in sdk_background', { timeout: 10000 }, async t => {
+  const folder = mkdtempSync(join(tmpdir(), 'sdk-steer-bash-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  writeFileSync(join(folder, 'sdk.mjs'), `
+export function query({ prompt }) {
+  const moved = [];
+  let releaseBash;
+  const bashMoved = new Promise(resolve => { releaseBash = resolve; });
+  const iterator = (async function* () {
+    const first = await prompt.next();
+    yield { type: 'system', subtype: 'init', session_id: 'native-test' };
+    yield { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'bash-1', name: 'Bash', input: { command: 'tail -f build.log', description: 'Follow build log' } }] } };
+    await bashMoved;
+    yield { type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'b-1', run_id: '1', tool_use_id: 'bash-1', description: 'Follow build log' }] };
+    yield { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'bash-1', content: 'Command running in background' }] }, tool_use_result: { backgroundTaskId: 'b-1' } };
+    const steer = await prompt.next();
+    if (steer.done || steer.value.priority !== 'now') throw new Error('steer missing');
+    yield { type: 'user', uuid: steer.value.uuid };
+    yield { type: 'result', result: 'steered after bg: ' + moved.join(','), user_message_uuids: [first.value.uuid, steer.value.uuid] };
+  })();
+  iterator.backgroundTasks = async id => { moved.push(id); releaseBash(); return true; };
+  iterator.close = () => {};
+  return iterator;
+}`);
+  const child = spawn(process.execPath, [join(__dirname, 'claude_sdk_bridge.cjs'), join(folder, 'sdk.mjs'), 'unused'], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, AGENTWORKS_CLI_LAUNCH: '' } });
+  t.after(() => child.kill());
+  const events = []; let pending = '', stderr = '', steered = false, released = false;
+  child.stderr.on('data', data => stderr += data);
+  child.stdout.on('data', data => {
+    pending += data;
+    while (pending.includes('\n')) {
+      const end = pending.indexOf('\n'), line = pending.slice(0, end); pending = pending.slice(end + 1);
+      const event = JSON.parse(line); events.push(event);
+      if (!steered && event.type === 'assistant') {
+        steered = true;
+        child.stdin.write(JSON.stringify({ type: 'steer', id: 'steer-1', text: 'Continue with the PR' }) + '\n');
+      }
+      if (!released && event.type === 'result') {
+        released = true;
+        child.stdin.write(JSON.stringify({ type: 'release', keep: false }) + '\n');
+      }
+    }
+  });
+  const finished = new Promise((resolve, reject) => { child.once('error', reject); child.once('exit', code => code === 0 ? resolve() : reject(new Error(stderr || 'bridge failed'))); });
+  child.stdin.write(JSON.stringify({ type: 'prompt', text: 'Tail the build log' }) + '\n');
+  await finished;
+  const steerBg = events.find(e => e.type === 'sdk_steer_background' && e.steer_background_kind === 'command');
+  assert.deepEqual(steerBg?.steer_background, { moved: 1, unmatched: 0, failed: 0, timed_out: false });
+  assert.deepEqual(steerBg?.moved_commands, ['tail -f build.log']);
+  const bgList = events.find(e => e.type === 'sdk_background' && e.background?.some(task => task.task_id === 'b-1'));
+  assert.ok(bgList, 'expected moved Bash command to appear in sdk_background');
+  assert.equal(bgList.background[0].command, 'tail -f build.log');
+  const ack = events.find(e => e.type === 'sdk_control_result' && e.id === 'steer-1');
+  assert.equal(ack?.is_error, undefined);
+  const res = events.find(e => e.type === 'result');
+  assert.equal(res?.result, 'steered after bg: bash-1');
+  assert.equal(res?.sdk_continues, false);
+  assert.equal(res?.sdk_parked, true);
+});
+
+test('#7099 steer returns queue_required without sending when Bash cannot be backgrounded', { timeout: 10000 }, async t => {
+  const folder = mkdtempSync(join(tmpdir(), 'sdk-steer-busy-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  writeFileSync(join(folder, 'sdk.mjs'), `
+export function query({ prompt }) {
+  let done;
+  const finish = new Promise(resolve => { done = resolve; });
+  const iterator = (async function* () {
+    const first = await prompt.next();
+    yield { type: 'system', subtype: 'init', session_id: 'native-test' };
+    yield { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'bash-busy', name: 'Bash', input: { command: 'sleep 60' } }] } };
+    await finish;
+    yield { type: 'result', result: 'finished without steer', user_message_uuids: [first.value.uuid] };
+  })();
+  iterator.backgroundTasks = async () => { setTimeout(done, 20); throw new Error('disabled'); };
+  iterator.close = () => {};
+  return iterator;
+}`);
+  const child = spawn(process.execPath, [join(__dirname, 'claude_sdk_bridge.cjs'), join(folder, 'sdk.mjs'), 'unused'], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, AGENTWORKS_CLI_LAUNCH: '' } });
+  t.after(() => child.kill());
+  const events = []; let pending = '', stderr = '', steered = false;
+  child.stderr.on('data', data => stderr += data);
+  child.stdout.on('data', data => {
+    pending += data;
+    while (pending.includes('\n')) {
+      const end = pending.indexOf('\n'), line = pending.slice(0, end); pending = pending.slice(end + 1);
+      const event = JSON.parse(line); events.push(event);
+      if (!steered && event.type === 'assistant') {
+        steered = true;
+        child.stdin.write(JSON.stringify({ type: 'steer', id: 'steer-busy', text: 'Next step' }) + '\n');
+      }
+    }
+  });
+  const finished = new Promise((resolve, reject) => { child.once('error', reject); child.once('exit', code => code === 0 ? resolve() : reject(new Error(stderr || 'bridge failed'))); });
+  child.stdin.write(JSON.stringify({ type: 'prompt', text: 'Run slow command' }) + '\n');
+  await finished;
+  const ack = events.find(e => e.type === 'sdk_control_result' && e.id === 'steer-busy');
+  assert.equal(ack?.is_error, true);
+  assert.equal(ack?.queue_required, true);
+  assert.equal(ack?.control_error, 'foreground_tool_busy');
+});
+
+test('#7099 explicit background_task moves a foreground Bash command and reports not_found when unmatched', { timeout: 10000 }, async t => {
+  const folder = mkdtempSync(join(tmpdir(), 'sdk-explicit-bg-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  writeFileSync(join(folder, 'sdk.mjs'), `
+export function query({ prompt }) {
+  let movedResolve;
+  const movedReady = new Promise(resolve => { movedResolve = resolve; });
+  const iterator = (async function* () {
+    const first = await prompt.next();
+    yield { type: 'system', subtype: 'init', session_id: 'native-test' };
+    yield { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'bash-2', name: 'Bash', input: { command: 'npm test' } }] } };
+    await movedReady;
+    yield { type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'b-2', run_id: '1', tool_use_id: 'bash-2', description: 'npm test' }] };
+    yield { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'bash-2', content: 'Command running in background' }] }, tool_use_result: { backgroundTaskId: 'b-2' } };
+    yield { type: 'result', result: 'backgrounded', user_message_uuids: [first.value.uuid] };
+  })();
+  iterator.backgroundTasks = async id => {
+    if (id === 'bash-2') { movedResolve(); return true; }
+    return false;
+  };
+  iterator.close = () => {};
+  return iterator;
+}`);
+  const child = spawn(process.execPath, [join(__dirname, 'claude_sdk_bridge.cjs'), join(folder, 'sdk.mjs'), 'unused'], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, AGENTWORKS_CLI_LAUNCH: '' } });
+  t.after(() => child.kill());
+  const events = []; let pending = '', stderr = '', sent = false, released = false;
+  child.stderr.on('data', data => stderr += data);
+  child.stdout.on('data', data => {
+    pending += data;
+    while (pending.includes('\n')) {
+      const end = pending.indexOf('\n'), line = pending.slice(0, end); pending = pending.slice(end + 1);
+      const event = JSON.parse(line); events.push(event);
+      if (!sent && event.type === 'assistant') {
+        sent = true;
+        child.stdin.write(JSON.stringify({ type: 'background_task', id: 'bg-missing', tool_use_id: 'nope' }) + '\n');
+        child.stdin.write(JSON.stringify({ type: 'background_task', id: 'bg-ok', tool_use_id: 'bash-2' }) + '\n');
+      }
+      if (!released && event.type === 'result') {
+        released = true;
+        child.stdin.write(JSON.stringify({ type: 'release', keep: false }) + '\n');
+      }
+    }
+  });
+  const finished = new Promise((resolve, reject) => { child.once('error', reject); child.once('exit', code => code === 0 ? resolve() : reject(new Error(stderr || 'bridge failed'))); });
+  child.stdin.write(JSON.stringify({ type: 'prompt', text: 'Run tests' }) + '\n');
+  await finished;
+  const miss = events.find(e => e.type === 'sdk_control_result' && e.id === 'bg-missing');
+  assert.equal(miss?.is_error, true);
+  assert.equal(miss?.control_error, 'not_found');
+  const ok = events.find(e => e.type === 'sdk_control_result' && e.id === 'bg-ok');
+  assert.equal(ok?.is_error, undefined);
+  const bgList = events.find(e => e.type === 'sdk_background' && e.background?.some(task => task.task_id === 'b-2'));
+  assert.ok(bgList, 'expected explicit background_task command in sdk_background');
+});

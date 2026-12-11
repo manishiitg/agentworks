@@ -1567,9 +1567,11 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
 
   // Reusable event processing logic — shared by both SSE and polling paths.
   // Takes an events response (same shape from SSE or REST) and a tab, then processes
+  const [canBackgroundBySession, setCanBackgroundBySession] = useState<Record<string, boolean>>({})
+
   // session status, streaming chunks, event filtering, and stores events.
   const processEventsResponse = useCallback((
-    response: SessionActivitySnapshot & { events: PollingEvent[]; session_status?: string; last_processed_index?: number; has_more?: boolean; has_running_background_agents?: boolean; is_synthetic_turn?: boolean; can_steer?: boolean; session_id?: string },
+    response: SessionActivitySnapshot & { events: PollingEvent[]; session_status?: string; last_processed_index?: number; has_more?: boolean; has_running_background_agents?: boolean; is_synthetic_turn?: boolean; can_steer?: boolean; can_background_command?: boolean; session_id?: string },
     sessionId: string,
     tab: ChatTab | null
   ) => {
@@ -1583,6 +1585,14 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
     const sessionStatus = unacknowledgedSendSessionsRef.current.has(actualSessionId) && activity.status !== 'running'
       ? undefined
       : activity.status
+    if (actualSessionId) {
+      if (typeof response.can_background_command === 'boolean') {
+        const nextCanBg = response.can_background_command
+        setCanBackgroundBySession(prev => prev[actualSessionId] === nextCanBg ? prev : { ...prev, [actualSessionId]: nextCanBg })
+      } else if (sessionStatus === 'completed' || sessionStatus === 'error' || sessionStatus === 'stopped' || sessionStatus === 'inactive') {
+        setCanBackgroundBySession(prev => prev[actualSessionId] ? { ...prev, [actualSessionId]: false } : prev)
+      }
+    }
     if (tab && sessionStatus) {
       const hasBgAgents = activity.hasRunningBgAgents
       const isSyntheticTurn = activity.isSyntheticTurn
@@ -1906,6 +1916,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
           has_running_background_agents: msg.has_running_background_agents,
           is_synthetic_turn: msg.is_synthetic_turn,
           can_steer: msg.can_steer,
+          can_background_command: msg.can_background_command,
         },
         sid,
         matchingTab
@@ -3721,6 +3732,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
                     quoteTabId={hideInput || !!activeTab?.metadata?.isViewOnly || observingOwnerTab || isReadOnlyRunView ? undefined : activeTab.tabId}
                     runtimeActivity={runtimeActivity}
                     hasPinnedBackgroundTask={hasPinnedBackgroundTask}
+                    canBackgroundCommand={Boolean(activeSessionId && canBackgroundBySession[activeSessionId] && !hideInput && !activeTab?.metadata?.isViewOnly && !observingOwnerTab && !isReadOnlyRunView)}
                     events={transcriptEvents}
                     terminal={null}
                     onAnswerCodingAgentQuestion={activeTab?.metadata?.isViewOnly || (observingOwnerTab && !pairCardAnswer) || isReadOnlyRunView ? undefined : answerCodingAgentQuestion}
@@ -3793,6 +3805,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
                     quoteTabId={hideInput || !!activeTab?.metadata?.isViewOnly || observingOwnerTab || isReadOnlyRunView ? undefined : activeTab.tabId}
                     runtimeActivity={runtimeActivity}
                     hasPinnedBackgroundTask={hasPinnedBackgroundTask}
+                    canBackgroundCommand={Boolean(activeSessionId && canBackgroundBySession[activeSessionId] && !hideInput && !activeTab?.metadata?.isViewOnly && !observingOwnerTab && !isReadOnlyRunView)}
                     events={transcriptEvents}
                     terminal={null}
                     onAnswerCodingAgentQuestion={activeTab?.metadata?.isViewOnly || (observingOwnerTab && !pairCardAnswer) || isReadOnlyRunView ? undefined : answerCodingAgentQuestion}

@@ -54,6 +54,7 @@ export type PollingEvent = PollingEventSchema & {
 export type GetEventsResponse = Omit<GetEventsEnvelope, 'events' | 'native_goal_snapshot'> & {
   events: PollingEvent[]
   native_goal_snapshot?: PollingEvent
+  can_background_command?: boolean
 }
 
 export interface TerminalEventsResponse {
@@ -149,6 +150,7 @@ export interface TerminalStatus {
 
 export type SSEEventMessage = Omit<SSEEventEnvelope, 'events'> & {
   events: PollingEvent[]
+  can_background_command?: boolean
 }
 
 // ---- persisted chat history (what /api/chat-history/sessions/{id} returns) ----

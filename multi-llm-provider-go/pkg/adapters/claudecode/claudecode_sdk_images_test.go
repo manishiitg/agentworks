@@ -34,7 +34,7 @@ func (w *sdkImageFrameWriter) Write(b []byte) (int, error) {
 		w.Reset()
 		w.frames = append(w.frames, request)
 		if request["type"] == "steer" {
-			w.process.acknowledgeControl(request["id"].(string), false, false)
+			w.process.acknowledgeControl(request["id"].(string), false, false, false, "")
 		}
 	}
 	return n, nil

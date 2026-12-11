@@ -1,8 +1,11 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"sort"
 	"strings"
@@ -11,6 +14,12 @@ import (
 	"github.com/gorilla/mux"
 	stepworkflow "github.com/manishiitg/coding-agent-loop/agent_go/pkg/orchestrator/agents/workflow/step_based_workflow"
 	orchEvents "github.com/manishiitg/coding-agent-loop/agent_go/pkg/orchestrator/events"
+	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/claudecode"
+)
+
+var (
+	canBackgroundSessionCommand = claudecode.CanBackgroundClaudeSDKCommand
+	backgroundSessionCommand    = claudecode.BackgroundClaudeSDKTask
 )
 
 // Background work a chat started (PLAT-705): steps and workflow runs from
@@ -178,7 +187,53 @@ func (api *StreamingAPI) handleGetSessionBackgroundWork(w http.ResponseWriter, r
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"session_id": sessionID, "items": api.sessionBackgroundWork(sessionID)})
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"session_id":             sessionID,
+		"items":                  api.sessionBackgroundWork(sessionID),
+		"can_background_command": canBackgroundSessionCommand(sessionID),
+	})
+}
+
+// POST /api/sessions/{session_id}/background-work/{tool_call_id}/background
+// moves a running foreground command (or the active one when tool_call_id is "_active")
+// into the background so the chat can take new messages immediately (#7099).
+func (api *StreamingAPI) handleBackgroundSessionCommand(w http.ResponseWriter, r *http.Request) {
+	vars := mux.Vars(r)
+	sessionID, toolCallID := strings.TrimSpace(vars["session_id"]), strings.TrimSpace(vars["tool_call_id"])
+	if sessionID == "" || toolCallID == "" {
+		http.Error(w, "Session not found", http.StatusNotFound)
+		return
+	}
+	if !api.ownsChatSession(r, sessionID) {
+		log.Printf("[BACKGROUND_WORK] event=background_command session=%s tool_call_id=%s outcome=refused reason=not_session_owner", sessionID, toolCallID)
+		if api.crewSessionTabView(r, sessionID) {
+			http.Error(w, "Only the chat owner can move a running command to the background.", http.StatusForbidden)
+			return
+		}
+		http.Error(w, "Session not found", http.StatusNotFound)
+		return
+	}
+	targetID := toolCallID
+	if targetID == "_active" {
+		targetID = ""
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+	defer cancel()
+	if err := backgroundSessionCommand(ctx, sessionID, targetID); err != nil {
+		if errors.Is(err, claudecode.ErrBackgroundTaskNotFound) {
+			log.Printf("[BACKGROUND_WORK] event=background_command session=%s tool_call_id=%s outcome=not_found reason=no_running_command", sessionID, toolCallID)
+			http.Error(w, "That command is no longer running in the foreground.", http.StatusNotFound)
+			return
+		}
+		log.Printf("[BACKGROUND_WORK] event=background_command session=%s tool_call_id=%s outcome=failed reason=%v", sessionID, toolCallID, err)
+		http.Error(w, "Couldn't move that command to the background.", http.StatusConflict)
+		return
+	}
+	api.observeRuntimeSnapshot(sessionID)
+	api.publishSessionChanged(sessionID)
+	log.Printf("[BACKGROUND_WORK] event=background_command session=%s tool_call_id=%s outcome=ok", sessionID, toolCallID)
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"backgrounded": true, "tool_call_id": toolCallID})
 }
 
 // POST /api/sessions/{session_id}/background-work/{execution_id}/stop ends one

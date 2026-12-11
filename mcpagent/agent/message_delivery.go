@@ -197,6 +197,9 @@ func (a *Agent) deliverUserMessage(ctx context.Context, req UserMessageDeliveryR
 			return llm.SendCodingAgentRetainedInput(ctx, provider, a.modelID, req.SessionID, message)
 		}
 		err := send()
+		if err != nil && errors.Is(err, llmtypes.ErrCodingAgentSteerBusy) {
+			return result, &CodingAgentDeliveryError{Kind: DeliveryErrorKindQueueRequired, Provider: provider, Reason: "foreground_tool_busy"}
+		}
 		if err != nil && inputNotTaken(err) && len(llmtypes.NativeImageInputsForSession(ctx, req.SessionID)) > 0 {
 			return result, &CodingAgentDeliveryError{Kind: DeliveryErrorKindQueueRequired, Provider: provider, Reason: "native image input not taken; use host attachment queue"}
 		}

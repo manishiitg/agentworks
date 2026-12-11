@@ -102,6 +102,23 @@ func (api *StreamingAPI) wireClaudeBackgroundTasks() {
 			go api.showClaudeWake(sessionID)
 		}
 	})
+	claudecode.SetSDKSteerBackgroundListener(func(owner string, commands []string) {
+		sessionID := strings.TrimSpace(owner)
+		if sessionID == "" || api.eventStore == nil || !api.eventStore.IsDurableChatSession(sessionID) {
+			return
+		}
+		label := ""
+		if len(commands) > 0 {
+			label = oneLine(strings.TrimSpace(commands[0]), 90)
+		}
+		notice := "Moved the running command to background so your message could go through."
+		if label != "" {
+			notice = fmt.Sprintf("Moved %q to background so your message could go through.", label)
+		}
+		api.recordBackgroundCommandNotice(sessionID, notice)
+		api.observeRuntimeSnapshot(sessionID)
+		api.publishSessionChanged(sessionID)
+	})
 }
 
 func claudeTasksRunning(sessionID string) bool {

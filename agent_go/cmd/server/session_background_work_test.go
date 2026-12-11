@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -160,5 +161,72 @@ func TestSessionBackgroundWorkIsOwnerScoped(t *testing.T) {
 	}
 	if step.GetStatus() != BGAgentCanceled || child.GetStatus() != BGAgentCanceled {
 		t.Fatalf("step=%s child=%s, want both canceled", step.GetStatus(), child.GetStatus())
+	}
+}
+
+// #7099: POST /api/sessions/{session_id}/background-work/{tool_call_id}/background
+// is strictly owner-only (outsiders get 404), maps not-found vs failure cleanly,
+// and translates "_active" into targeting the active foreground command.
+func TestBackgroundSessionCommandOwnerScopedAndOutcomes(t *testing.T) {
+	api := lifecycleTestAPI()
+	api.activeSessions = map[string]*ActiveSessionInfo{"chat-a": {SessionID: "chat-a", UserID: "alice"}}
+
+	var calls []string
+	oldCan, oldBg := canBackgroundSessionCommand, backgroundSessionCommand
+	defer func() { canBackgroundSessionCommand, backgroundSessionCommand = oldCan, oldBg }()
+	canBackgroundSessionCommand = func(owner string) bool { return owner == "chat-a" }
+	backgroundSessionCommand = func(_ context.Context, owner, toolCallID string) error {
+		calls = append(calls, owner+"/"+toolCallID)
+		switch toolCallID {
+		case "missing":
+			return claudecode.ErrBackgroundTaskNotFound
+		case "broken":
+			return errors.New("sdk rejected")
+		default:
+			return nil
+		}
+	}
+
+	router := mux.NewRouter()
+	router.HandleFunc("/api/sessions/{session_id}/background-work", api.handleGetSessionBackgroundWork).Methods("GET")
+	router.HandleFunc("/api/sessions/{session_id}/background-work/{tool_call_id}/background", api.handleBackgroundSessionCommand).Methods("POST")
+	call := func(method, path, user string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, nil)
+		r = r.WithContext(context.WithValue(r.Context(), UserContextKey, &UserClaims{UserID: user}))
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		return w
+	}
+
+	// Outsider cannot move a running command and gets 404 (no existence leak).
+	if w := call("POST", "/api/sessions/chat-a/background-work/tool-1/background", "mallory"); w.Code != http.StatusNotFound || len(calls) != 0 {
+		t.Fatalf("outsider background: code=%d calls=%v", w.Code, calls)
+	}
+	// Owner sees can_background_command=true in GET /background-work.
+	w := call("GET", "/api/sessions/chat-a/background-work", "alice")
+	var listBody struct {
+		CanBackgroundCommand bool `json:"can_background_command"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &listBody); err != nil || !listBody.CanBackgroundCommand {
+		t.Fatalf("owner background-work capability: code=%d body=%s", w.Code, w.Body.String())
+	}
+	// Owner succeeds on explicit tool_call_id.
+	if w := call("POST", "/api/sessions/chat-a/background-work/tool-1/background", "alice"); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"backgrounded":true`) {
+		t.Fatalf("owner background tool-1: code=%d body=%s", w.Code, w.Body.String())
+	}
+	// "_active" translates to empty toolCallID (background active foreground Bash command).
+	if w := call("POST", "/api/sessions/chat-a/background-work/_active/background", "alice"); w.Code != http.StatusOK {
+		t.Fatalf("owner background _active: code=%d body=%s", w.Code, w.Body.String())
+	}
+	// Not found returns 404; generic failure returns 409.
+	if w := call("POST", "/api/sessions/chat-a/background-work/missing/background", "alice"); w.Code != http.StatusNotFound {
+		t.Fatalf("missing command: code=%d body=%s", w.Code, w.Body.String())
+	}
+	if w := call("POST", "/api/sessions/chat-a/background-work/broken/background", "alice"); w.Code != http.StatusConflict {
+		t.Fatalf("failed background: code=%d body=%s", w.Code, w.Body.String())
+	}
+	want := []string{"chat-a/tool-1", "chat-a/", "chat-a/missing", "chat-a/broken"}
+	if strings.Join(calls, ",") != strings.Join(want, ",") {
+		t.Fatalf("calls = %v, want %v", calls, want)
 	}
 }
