@@ -392,9 +392,7 @@ echo "==> Verifying assets"
 expected_assets=()
 $nightly || expected_assets+=("Runloop-$version-arm64.dmg")
 for arch in arm64 x64; do
-  for extension in dmg zip; do
-    expected_assets+=("AgentWorks-$version-$arch.$extension" "AgentWorks-$version-$arch.$extension.sha256")
-  done
+  expected_assets+=("AgentWorks-$version-$arch.dmg" "AgentWorks-$version-$arch.dmg.sha256")
  done
 
 release_assets="$(gh release view "$tag" --repo "$REPO" --json assets --jq '.assets[].name')"
