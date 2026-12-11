@@ -171,7 +171,8 @@ export async function loadWorkSessionsIncludingShared(product: ProjectProductCon
   return [...owned, ...shared.filter(session => !ownedIds.has(session.id))]
 }
 
-const REMOTE_WORK_SESSION_TTL_MS = 60_000
+const REMOTE_WORK_SESSION_FRESH_MS = 60_000
+const REMOTE_WORK_SESSION_STALE_MS = 30 * 60_000
 const MAX_REMOTE_WORK_SESSIONS = 64
 const remoteWorkSessionCache = new Map<string, { session: WorkSession; at: number }>()
 const inFlightRemoteWorkSessions = new Map<string, Promise<WorkSession | undefined>>()
@@ -180,14 +181,15 @@ function remoteWorkSessionKey(connection: string, projectId: string): string {
   return `${connection}:${projectId}`
 }
 
-/** Synchronous cache lookup for a remote project loaded by resolveProductRoute or a recent switch (#7089). */
+/** Synchronous cache lookup for a remote project loaded by resolveProductRoute, pinned warm-up, or a recent switch (#7089, #7114). */
 export function cachedRemoteWorkSession(projectId: string | null | undefined): WorkSession | undefined {
   const connection = remoteProjectConnection(projectId)
   if (!projectId || !connection) return undefined
-  const entry = remoteWorkSessionCache.get(remoteWorkSessionKey(connection, projectId))
+  const key = remoteWorkSessionKey(connection, projectId)
+  const entry = remoteWorkSessionCache.get(key)
   if (!entry) return undefined
-  if (Date.now() - entry.at > REMOTE_WORK_SESSION_TTL_MS) {
-    remoteWorkSessionCache.delete(remoteWorkSessionKey(connection, projectId))
+  if (Date.now() - entry.at > REMOTE_WORK_SESSION_STALE_MS) {
+    remoteWorkSessionCache.delete(key)
     return undefined
   }
   return entry.session
@@ -203,26 +205,13 @@ export function invalidateRemoteWorkSession(projectId?: string | null) {
   }
 }
 
-/** A project on another of this Mac's connections, opened in this window without a reload (#3383, #7089):
- * fetches only the single target project (never all projects on that server), caches it for instant repeat
- * switches, and deduplicates concurrent in-flight loads between resolveProductRoute and WorkSurface. */
-export async function loadRemoteWorkSession(
+function fetchRemoteWorkSession(
   product: ProjectProductConfig,
-  projectId: string | null | undefined,
-  options?: { force?: boolean },
+  projectId: string,
+  connection: string,
+  key: string,
+  reason?: 'pinned' | 'hover' | 'revalidate',
 ): Promise<WorkSession | undefined> {
-  const connection = remoteProjectConnection(projectId)
-  if (!projectId || !connection) return undefined
-  const key = remoteWorkSessionKey(connection, projectId)
-  if (!options?.force) {
-    const cached = cachedRemoteWorkSession(projectId)
-    if (cached) {
-      registerRemoteProject(cached.id, connection, cached.workspacePath, cached.filesPath)
-      return cached
-    }
-    const pending = inFlightRemoteWorkSessions.get(key)
-    if (pending) return pending
-  }
   const startedAt = Date.now()
   const load = (async (): Promise<WorkSession | undefined> => {
     const owned = await loadProductProjects(product.projectsRoot, product.profileId, {
@@ -249,16 +238,54 @@ export async function loadRemoteWorkSession(
       project: projectId,
       connection,
       cached: false,
+      ...(reason ? { reason } : {}),
       ms: Date.now() - startedAt,
     })
     return tagged
   })()
   inFlightRemoteWorkSessions.set(key, load)
-  try {
-    return await load
-  } finally {
+  return load.finally(() => {
     if (inFlightRemoteWorkSessions.get(key) === load) inFlightRemoteWorkSessions.delete(key)
+  })
+}
+
+/** A project on another of this Mac's connections, opened in this window without a reload (#3383, #7089, #7114):
+ * fetches only the single target project (never all projects on that server), returns cached metadata immediately
+ * (stale-while-revalidate up to 30 min, silent background refresh after 60 s), and deduplicates concurrent loads. */
+export async function loadRemoteWorkSession(
+  product: ProjectProductConfig,
+  projectId: string | null | undefined,
+  options?: { force?: boolean; reason?: 'pinned' | 'hover' },
+): Promise<WorkSession | undefined> {
+  const connection = remoteProjectConnection(projectId)
+  if (!projectId || !connection) return undefined
+  const key = remoteWorkSessionKey(connection, projectId)
+  if (!options?.force) {
+    const entry = remoteWorkSessionCache.get(key)
+    if (entry) {
+      const age = Date.now() - entry.at
+      if (age <= REMOTE_WORK_SESSION_STALE_MS) {
+        registerRemoteProject(entry.session.id, connection, entry.session.workspacePath, entry.session.filesPath)
+        if (age > REMOTE_WORK_SESSION_FRESH_MS && !inFlightRemoteWorkSessions.has(key)) {
+          void fetchRemoteWorkSession(product, projectId, connection, key, options?.reason ?? 'revalidate').catch(() => undefined)
+        }
+        return entry.session
+      }
+      remoteWorkSessionCache.delete(key)
+    }
+    const pending = inFlightRemoteWorkSessions.get(key)
+    if (pending) return pending
   }
+  return fetchRemoteWorkSession(product, projectId, connection, key, options?.reason)
+}
+
+/** Best-effort background warm-up for pinned or hovered remote projects (#7114). Never throws. */
+export function warmRemoteWorkSession(
+  product: ProjectProductConfig,
+  projectId: string | null | undefined,
+  reason: 'pinned' | 'hover',
+): Promise<WorkSession | undefined> {
+  return loadRemoteWorkSession(product, projectId, { reason }).catch(() => undefined)
 }
 
 /** The window's own projects plus the open server project, if any; the server project replaces a same-ID row. */

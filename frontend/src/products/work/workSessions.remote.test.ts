@@ -7,6 +7,7 @@ import {
   cachedRemoteWorkSession,
   invalidateRemoteWorkSession,
   loadRemoteWorkSession,
+  warmRemoteWorkSession,
 } from './workSessions'
 
 describe('loadRemoteWorkSession (#7089)', () => {
@@ -97,5 +98,42 @@ describe('loadRemoteWorkSession (#7089)', () => {
     expect(loaded?.connectionId).toBe('srv-1')
     expect(fileSpy).not.toHaveBeenCalled()
     expect(sharedSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('serves stale cached sessions immediately after 60s while revalidating in the background (#7114)', async () => {
+    registerRemoteProject('proj-target', 'srv-1')
+    let title = 'Initial Title'
+    const listOwnSpy = vi.spyOn(agentApi, 'listOwnSharedProjects').mockResolvedValue({
+      projects: [{ id: 'proj-target', workspace_path: 'Crew/target-app', files_path: 'Crew/target-app/_files' }],
+    } as never)
+    vi.spyOn(agentApi, 'getPlannerFileContent').mockImplementation(async (filepath: string) => {
+      if (filepath === 'Crew/target-app/product.json') {
+        return { data: { content: JSON.stringify({ schema_version: 1, product: 'work', id: 'proj-target', title, session_id: 's1' }) } } as never
+      }
+      return { data: { content: JSON.stringify({ selected_servers: [] }) } } as never
+    })
+
+    const baseNow = 1_700_000_000_000
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(baseNow)
+
+    const initial = await warmRemoteWorkSession(CREW_PRODUCT, 'proj-target', 'pinned')
+    expect(initial?.title).toBe('Initial Title')
+    expect(listOwnSpy).toHaveBeenCalledTimes(1)
+
+    // After 61s (stale but < 30m): returns cached session immediately and kicks off a background refresh.
+    title = 'Refreshed Title'
+    nowSpy.mockReturnValue(baseNow + 61_000)
+    const staleHit = await loadRemoteWorkSession(CREW_PRODUCT, 'proj-target')
+    expect(staleHit?.title).toBe('Initial Title')
+
+    // Flush the background revalidation promise chain.
+    await vi.waitFor(() => {
+      expect(cachedRemoteWorkSession('proj-target')?.title).toBe('Refreshed Title')
+    })
+    expect(listOwnSpy).toHaveBeenCalledTimes(2)
+
+    // After > 30m: entry is expired.
+    nowSpy.mockReturnValue(baseNow + 61_000 + 31 * 60_000)
+    expect(cachedRemoteWorkSession('proj-target')).toBeUndefined()
   })
 })
