@@ -705,6 +705,9 @@ func (api *StreamingAPI) sendAgentMessage(ctx context.Context, userID string, ca
 			}
 			if index >= 0 {
 				refreshAgentMessageSender(&s.Conversations[index].Endpoints[side], e)
+				if dest.TeamProjectID != "" {
+					s.Conversations[index].Endpoints[1-side].TeamProjectID = dest.TeamProjectID
+				}
 			}
 		}
 		if index < 0 {
@@ -734,11 +737,11 @@ func (api *StreamingAPI) sendAgentMessage(ctx context.Context, userID string, ca
 		}
 	}
 	stage = "participant_admission"
-	dest := c.Endpoints[1-side]
-	if err = recheckAgentConversationContact(ctx, *c); err != nil {
+	if err = recheckAgentConversationContactForWrite(ctx, c); err != nil {
 		agentMessageMu.Unlock()
 		return nil, err
 	}
+	dest := c.Endpoints[1-side]
 	if err = validateMessageDestination(ctx, dest); err != nil {
 		agentMessageMu.Unlock()
 		return nil, err
@@ -2233,6 +2236,9 @@ func refreshAgentMessageSender(stored *agentMessageEndpoint, current agentMessag
 	stored.FunctionCallID, stored.OwnerAuthority, stored.TeamPanel = current.FunctionCallID, current.OwnerAuthority, current.TeamPanel
 	if current.Session != "" {
 		stored.Session = current.Session
+	}
+	if current.TeamProjectID != "" {
+		stored.TeamProjectID = current.TeamProjectID
 	}
 }
 

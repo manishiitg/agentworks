@@ -886,7 +886,12 @@ func writeAgentMailboxDiff(tx *sql.Tx, base *agentMailboxImage, s *agentMessageS
 		cols := append([]any{c.ID, ord, c.Next}, endpointColumns(c.Endpoints[0])...)
 		cols = append(cols, endpointColumns(c.Endpoints[1])...)
 		cols = append(cols, string(endpoints))
-		if !existed || old.Conversations[oi].Next != c.Next || !sameAgentMessageEndpoint(old.Conversations[oi].Endpoints[0], c.Endpoints[0]) || !sameAgentMessageEndpoint(old.Conversations[oi].Endpoints[1], c.Endpoints[1]) || base.convOrds[c.ID] != ord {
+		if !existed || old.Conversations[oi].Next != c.Next ||
+			!sameAgentMessageEndpoint(old.Conversations[oi].Endpoints[0], c.Endpoints[0]) ||
+			!sameAgentMessageEndpoint(old.Conversations[oi].Endpoints[1], c.Endpoints[1]) ||
+			old.Conversations[oi].Endpoints[0].TeamProjectID != c.Endpoints[0].TeamProjectID ||
+			old.Conversations[oi].Endpoints[1].TeamProjectID != c.Endpoints[1].TeamProjectID ||
+			base.convOrds[c.ID] != ord {
 			if err := exec(`INSERT INTO conversations(inbox_id, ord, next_sequence, a_user_id, a_kind, a_ref_id, a_named_agent_id, a_external, a_profile, a_session, b_user_id, b_kind, b_ref_id, b_named_agent_id, b_external, b_profile, b_session, endpoints)
 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(inbox_id) DO UPDATE SET ord=excluded.ord, next_sequence=excluded.next_sequence,

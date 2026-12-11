@@ -478,3 +478,278 @@ func TestCrewTeamTerminalHintAdmissionAndWakeDedup(t *testing.T) {
 		t.Fatal("stale hint after terminal left all Teams must be refused")
 	}
 }
+
+// #7140 follow-up: Verify that legacy conversations in mailbox.sqlite with
+// TeamProjectID == "" converge to TeamProjectID = "team-a" on send/reuse/reply,
+// persist the hint to SQLite, subsequently hit reason=hint_hit with scans=0,
+// and stop flapping scans=1/scans=0 on scope-deduped polls.
+func TestCrewTeamTerminalHintPersistedOnSendReuseAndReply(t *testing.T) {
+	logs := captureLogs(t)
+	env := newTriggerLinkEnv(t)
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	t.Setenv("MULTI_USER_MODE", "true")
+	t.Setenv("AUTH_SECRET", "team-terminal-hint-persist-fixture")
+
+	withMemoryUserDirectory(t, `{"users":[
+		{"id":"owner","username":"owner","can_create":true,"products":["work"]},
+		{"id":"member","username":"member","can_create":true,"products":["work"]}
+	]}`)
+
+	ctx := context.Background()
+	oauth, err := openMCPOAuthStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer oauth.Close()
+
+	issueOAuth := func(userID string) string {
+		t.Helper()
+		device, verify, err := oauth.CreateCLIDevice(ctx, "messages:send", "messages:read", "crews:run")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := oauth.DecideCLIDevice(ctx, verify, &UserClaims{UserID: userID, Username: userID}, true); err != nil {
+			t.Fatal(err)
+		}
+		grant, _, _, err := oauth.PollCLIDevice(ctx, device, "https://example.com/api/external/v1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return "oauth-" + grant.FamilyID
+	}
+	ownerConn := issueOAuth("owner")
+	memberConn := issueOAuth("member")
+	now := time.Now().UTC()
+
+	writeTeam := func(project string, team crewTeam) {
+		t.Helper()
+		if err := defaultProjectOwners().Register(projectOwnerRecord{
+			Product:   "work",
+			Folder:    project,
+			OwnerID:   team.OwnerID,
+			ProjectID: project,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		dir, err := crewTeamDir(project)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := writeCrewTeamFileAtomic(dir, team); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	teamAgentID := crewTeamAgentIDPrefix + "22222222-3333-4444-8555-666666666666"
+	writeTeam("team-a", crewTeam{
+		RegistryVersion: 1,
+		ProjectID:       "team-a",
+		Name:            "Team A",
+		OwnerID:         "owner",
+		On:              true,
+		People:          []crewTeamPerson{{UserID: "owner"}, {UserID: "member"}},
+		Agents: map[string]crewTeamRegisteredAgent{
+			teamAgentID: {
+				ID:      teamAgentID,
+				OwnerID: "owner",
+				Tab:     "terminal-1",
+				ChatKey: "sess-1",
+				Name:    "Term One",
+				Place:   "mac",
+				Kind:    "terminal",
+				InTeam:  true,
+				Terminal: &crewTeamTerminal{
+					NamedAgentID: "na-term-1",
+					AttachmentID: "att-1",
+					Provider:     "claude",
+				},
+			},
+		},
+	})
+
+	// Seed a legacy conversation (exact pre-#7144 shape: TeamAgentID set, TeamProjectID empty).
+	legacyConv := agentConversation{
+		ID:   "inbox-legacy-term",
+		Next: 1,
+		Endpoints: [2]agentMessageEndpoint{
+			{
+				UserID:       "member",
+				Kind:         triggerCallerUser,
+				ID:           "member",
+				External:     true,
+				NamedAgentID: "na-member-1",
+				Label:        "member-cli",
+			},
+			{
+				UserID:       "owner",
+				Kind:         triggerCallerUser,
+				ID:           "owner",
+				External:     true,
+				NamedAgentID: "na-term-1",
+				TeamAgentID:  teamAgentID,
+				// TeamProjectID intentionally empty (legacy pre-#7144 row).
+				Label: "Term One",
+			},
+		},
+	}
+
+	agentMessageMu.Lock()
+	store := agentMessageStore{
+		Agents: []namedMessageAgent{
+			{
+				ID: "na-term-1", UserID: "owner", Name: "term-one", Connections: []string{ownerConn},
+				Attachment: &namedAgentAttachment{ID: "att-1", DeliveryContract: 2, ConnectionID: ownerConn, SessionID: "sess-1", Provider: "claude", Activity: "idle", ActivityAt: now},
+			},
+			{
+				ID: "na-member-1", UserID: "member", Name: "member-cli", Connections: []string{memberConn},
+				Attachment: &namedAgentAttachment{ID: "att-m1", DeliveryContract: 2, ConnectionID: memberConn, SessionID: "sess-m1", Provider: "claude", Activity: "idle", ActivityAt: now},
+			},
+		},
+		Conversations: []agentConversation{legacyConv},
+	}
+	if err := saveAgentMessageStore(ctx, store); err != nil {
+		agentMessageMu.Unlock()
+		t.Fatal(err)
+	}
+	agentMessageMu.Unlock()
+
+	t.Cleanup(func() {
+		logOnChangeLast.Delete("team_reach|terminal_lookup|member|na-term-1")
+	})
+
+	// 1. Before any send/reply: two lookups in one scan scope must NOT flap scans=1/scans=0 in logs.
+	logOnChangeLast.Delete("team_reach|terminal_lookup|member|na-term-1")
+	logOffset := len(logs.String())
+	pollCtx, pollScope := withTerminalCrewScanScope(ctx)
+	if err := recheckAgentConversationContact(pollCtx, legacyConv); err != nil {
+		t.Fatalf("legacy poll 1: %v", err)
+	}
+	// Second admission in same scope (simulating externalAuthorizeConversationPeer right after recheck):
+	if _, err := crewTeamConversationAdmission(pollCtx, legacyConv); err != nil {
+		t.Fatalf("legacy poll 2: %v", err)
+	}
+	if _, scans, hits, misses, _, _ := pollScope.stats(); scans != 1 || hits != 0 || misses != 2 {
+		t.Fatalf("legacy poll scope stats = (scans=%d hits=%d misses=%d), want (1,0,2)", scans, hits, misses)
+	}
+	pollLogs := logs.String()[logOffset:]
+	if strings.Contains(pollLogs, "scans=0 reason=hint_miss") {
+		t.Fatalf("scope-deduped hint_miss repeat flapped scans=0 into log:\n%s", pollLogs)
+	}
+
+	// 2. Real reply into the legacy inbox via sendAgentMessage: must stamp and persist TeamProjectID="team-a".
+	memberClaims, err := agentMessageConnectionClaims(ctx, memberConn)
+	if err != nil {
+		t.Fatalf("member claims: %v", err)
+	}
+	sendCtx := context.WithValue(ctx, UserContextKey, memberClaims)
+	caller := triggerLinkCaller{
+		Stamp:        triggerCaller{Type: triggerCallerUser, ID: "member"},
+		NamedAgentID: "na-member-1",
+		Label:        "member-cli",
+	}
+	if _, err := env.api.sendAgentMessage(sendCtx, "member", caller, triggerTarget{}, "ping on legacy thread", "inbox-legacy-term", ""); err != nil {
+		t.Fatalf("sendAgentMessage reply on legacy inbox: %v", err)
+	}
+
+	// Reload from mailbox.sqlite (readAgentMessageSnapshot) and verify TeamProjectID persisted.
+	snap, err := readAgentMessageSnapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.Conversations) != 1 || snap.Conversations[0].Endpoints[1].TeamProjectID != "team-a" {
+		t.Fatalf("persisted Endpoints[1].TeamProjectID = %q, want team-a", snap.Conversations[0].Endpoints[1].TeamProjectID)
+	}
+
+	// 3. Subsequent wake/read admission on the persisted conversation MUST hit reason=hint_hit!
+	// The first hinted call in a fresh stateRoot may perform 1 scan to initialize the deny-only
+	// terminalCrewDupWatch; steady subsequent wake passes MUST do scans=0 with reason=hint_hit.
+	warmCtx, warmScope := withTerminalCrewScanScope(ctx)
+	if err := recheckAgentConversationContact(warmCtx, snap.Conversations[0]); err != nil {
+		t.Fatalf("post-reply wake admission (warm): %v", err)
+	}
+	if admissions, _, hits, misses, stale, _ := warmScope.stats(); admissions != 1 || hits != 1 || misses != 0 || stale != 0 {
+		t.Fatalf("post-reply warm wake stats = (adm=%d hits=%d misses=%d stale=%d), want (1,1,0,0)", admissions, hits, misses, stale)
+	}
+	logOnChangeLast.Delete("team_reach|terminal_lookup|member|na-term-1")
+	logOffset = len(logs.String())
+	wakeCtx, wakeScope := withTerminalCrewScanScope(ctx)
+	if err := recheckAgentConversationContact(wakeCtx, snap.Conversations[0]); err != nil {
+		t.Fatalf("post-reply wake admission (steady): %v", err)
+	}
+	if admissions, scans, hits, misses, stale, _ := wakeScope.stats(); admissions != 1 || scans != 0 || hits != 1 || misses != 0 || stale != 0 {
+		t.Fatalf("post-reply steady wake stats = (adm=%d scans=%d hits=%d misses=%d stale=%d), want (1,0,1,0,0)", admissions, scans, hits, misses, stale)
+	}
+	if !strings.Contains(logs.String()[logOffset:], "[TEAM_TERMINAL_ADMIT] event=lookup named=na-term-1 team=team-a scans=0 reason=hint_hit") {
+		t.Fatalf("expected hint_hit log line after sendAgentMessage reply, got:\n%s", logs.String()[logOffset:])
+	}
+
+	// 4. Reuse path (inboxID == "" from a Crew sender to a legacy conversation with empty TeamProjectID)
+	// must also stamp TeamProjectID onto Endpoints[1-side] and persist it.
+	crewCaller := triggerLinkCaller{
+		Stamp: triggerCaller{Type: triggerCallerCrew, ID: "team-a", ProfileID: crewProfileID},
+		Label: "Helper",
+		Chat:  &codeChat{SessionID: "sess-crew-1", Key: "team-a:chat:helper"},
+	}
+	legacyCrewConv := agentConversation{
+		ID:   "inbox-legacy-crew",
+		Next: 1,
+		Endpoints: [2]agentMessageEndpoint{
+			callerMessageEndpoint("member", crewCaller),
+			{
+				UserID:       "owner",
+				Kind:         triggerCallerUser,
+				ID:           "owner",
+				External:     true,
+				NamedAgentID: "na-term-1",
+				TeamAgentID:  teamAgentID,
+				Label:        "Term One",
+			},
+		},
+	}
+	agentMessageMu.Lock()
+	s2, err := readAgentMessageStore(ctx)
+	if err != nil {
+		agentMessageMu.Unlock()
+		t.Fatal(err)
+	}
+	s2.Conversations = append(s2.Conversations, legacyCrewConv)
+	if err := saveAgentMessageStore(ctx, s2); err != nil {
+		agentMessageMu.Unlock()
+		t.Fatal(err)
+	}
+	agentMessageMu.Unlock()
+
+	destTarget := triggerTarget{
+		TeamAgentID:      teamAgentID,
+		TeamProjectID:    "team-a",
+		NamedAgentID:     "na-term-1",
+		ShareOwnerUserID: "owner",
+		Kind:             triggerCallerUser,
+		Label:            "Term One",
+	}
+	crewCtx := context.WithValue(ctx, UserContextKey, &UserClaims{UserID: "member", Username: "member"})
+	if _, err := env.api.sendAgentMessage(crewCtx, "member", crewCaller, destTarget, "hello from crew", "", ""); err != nil {
+		t.Fatalf("sendAgentMessage crew reuse: %v", err)
+	}
+	snap, err = readAgentMessageSnapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var foundCrew *agentConversation
+	for i := range snap.Conversations {
+		if snap.Conversations[i].ID == "inbox-legacy-crew" {
+			foundCrew = &snap.Conversations[i]
+			break
+		}
+	}
+	if foundCrew == nil || foundCrew.Endpoints[1].TeamProjectID != "team-a" {
+		t.Fatalf("crew reuse did not persist TeamProjectID=team-a: %+v", foundCrew)
+	}
+	reuseCtx, reuseScope := withTerminalCrewScanScope(ctx)
+	if err := recheckAgentConversationContact(reuseCtx, *foundCrew); err != nil {
+		t.Fatalf("post-reuse admission: %v", err)
+	}
+	if _, scans, hits, misses, _, _ := reuseScope.stats(); scans != 0 || hits != 1 || misses != 0 {
+		t.Fatalf("post-reuse stats = (scans=%d hits=%d misses=%d), want (0,1,0)", scans, hits, misses)
+	}
+}
