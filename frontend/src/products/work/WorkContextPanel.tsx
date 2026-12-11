@@ -147,12 +147,20 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
   }
   const openID = (id: string) => { const item = byId.get(id); if (item) open(item) }
 
+  const isActiveAutomationRow = (detail?: string) => !/^(Paused|Completed)\b/i.test((detail || '').trim())
   const workflowRows = section('workflow')?.rows.filter(row => row.destination === 'workflow') ?? []
+  const allScheduleRows = section('schedules')?.rows ?? []
+  const allWatcherRows = section('watchers')?.rows ?? []
+  const activeScheduleRows = allScheduleRows.filter(row => isActiveAutomationRow(row.detail))
+  const activeWatcherRows = allWatcherRows.filter(row => isActiveAutomationRow(row.detail))
+  const activeAutomationCount = activeScheduleRows.length + activeWatcherRows.length
+  const totalAutomationRows = allScheduleRows.length + allWatcherRows.length
   const automationChips = [
-    { key: 'workflow', label: 'Workflow', count: workflowRows.length },
-    { key: 'schedules', label: 'Schedules', count: (section('schedules')?.rows.length ?? 0) + (section('watchers')?.rows.length ?? 0) },
+    { key: 'schedules', label: activeScheduleRows.length === 1 ? 'active schedule' : 'active schedules', count: activeScheduleRows.length },
+    { key: 'watchers', label: activeWatcherRows.length === 1 ? 'active watcher' : 'active watchers', count: activeWatcherRows.length },
+    { key: 'workflow', label: workflowRows.length === 1 ? 'workflow' : 'workflows', count: workflowRows.length },
   ].filter(chip => chip.count > 0)
-  const automationCount = automationChips.reduce((total, chip) => total + chip.count, 0)
+  const automationCount = activeAutomationCount
   // The Workflow row opens in place and lists the Crew's workflows (owner, 19 Nov); each opens its own page.
   // An online row lives on the Team, not on this Mac: it opens the workflows page, where it is listed.
   const openWorkflow = (rowId: string) => { if (rowId.startsWith('workflow:')) openCrewWorkflow(projectId, rowId.replace(/^workflow:/, '')); openID('workflow') }
@@ -309,11 +317,13 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
         : 'Connections · Set up apps & MCPs'
   const connectionsTip = companyToConnect > 0 ? `${connectionsHint} · ${companyToConnect} company app${companyToConnect === 1 ? '' : 's'} to connect` : connectionsHint
 
-  const automationsHint = automationCount > 0
-    ? `Automations · ${automationChips.map(chip => `${chip.count} ${chip.label.toLowerCase()}`).join(' · ')}`
-    : data?.details.automations
-      ? `Automations · ${data.details.automations}`
-      : 'Automations · None yet'
+  const automationsHint = automationChips.length > 0
+    ? `Automations · ${automationChips.map(chip => `${chip.count} ${chip.label}`).join(' · ')}`
+    : totalAutomationRows > 0
+      ? 'Automations · None active'
+      : data?.details.automations
+        ? `Automations · ${data.details.automations}`
+        : 'Automations · None yet'
 
   const computerState = access?.place
   const theirs = access?.role === 'member' || access?.role === 'shared'

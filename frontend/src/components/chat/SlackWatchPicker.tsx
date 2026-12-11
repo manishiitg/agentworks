@@ -289,9 +289,9 @@ export function ActiveSlackWatchList({
               data-testid="slack-watch-stop-all"
               disabled={busyKey !== ''}
               onClick={() => void stopAll()}
-              className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+              className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-destructive disabled:opacity-50"
             >
-              Stop all
+              Remove all
             </button>
           </div>
         </div>
@@ -391,9 +391,9 @@ export function ActiveSlackWatchList({
                     data-testid="slack-watch-stop"
                     disabled={busy}
                     onClick={() => void stopGroup(group)}
-                    className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+                    className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-destructive disabled:opacity-50"
                   >
-                    Stop
+                    Remove
                   </button>
                 </div>
 
@@ -481,9 +481,9 @@ export function ActiveSlackWatchList({
                             data-testid="slack-watch-thread-stop"
                             disabled={busy}
                             onClick={() => void stopOne(item)}
-                            className="shrink-0 rounded px-1 py-0.5 text-[10.5px] hover:bg-muted hover:text-foreground disabled:opacity-50"
+                            className="shrink-0 rounded px-1 py-0.5 text-[10.5px] hover:bg-muted hover:text-destructive disabled:opacity-50"
                           >
-                            Stop
+                            Remove
                           </button>
                         </div>
                       )
