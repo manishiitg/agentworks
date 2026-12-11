@@ -58,7 +58,13 @@ const deny = () => ({ behavior: 'deny', message: 'The request was cancelled. Use
 function createHelperTracker(publish, includeShell = false) {
   const tools = new Map(), helpers = new Map(), shells = new Map(), helperTools = new Map();
   // nestedTools: Agent calls made inside a subagent. backgrounded: foreground calls already moved aside.
-  const nestedTools = new Set(), backgrounded = new Set();
+  // otherTools: top-level non-Bash/non-Agent foreground tools currently executing (e.g. MCP calls).
+  const nestedTools = new Set(), backgrounded = new Set(), otherTools = new Set(), otherToolWaiters = new Set();
+  const notifyOtherToolsClear = () => {
+    if (otherTools.size > 0) return;
+    for (const resolve of otherToolWaiters) resolve(true);
+    otherToolWaiters.clear();
+  };
   const isHelper = event => event.task_type === 'local_agent' || ['Agent', 'Task'].includes(tools.get(event.tool_use_id));
   const observe = event => {
     if (event.type === 'assistant') {
@@ -69,18 +75,37 @@ function createHelperTracker(publish, includeShell = false) {
           helperTools.set(block.id, { helper_type: typeof block.input?.subagent_type === 'string' ? block.input.subagent_type : '',
             helper_description: typeof block.input?.description === 'string' ? block.input.description : '',
             helper_mode: block.input?.run_in_background === true ? 'async' : 'foreground' });
+        } else if (block.type === 'tool_use' && block.name === 'Bash') {
+          if (!event.parent_tool_use_id) {
+            shells.set(block.id, {
+              command: typeof block.input?.command === 'string' ? block.input.command : '',
+              description: typeof block.input?.description === 'string' ? block.input.description : '',
+              mode: block.input?.run_in_background === true ? 'explicit' : '',
+              done: false,
+            });
+          }
+        } else if (block.type === 'tool_use' && !event.parent_tool_use_id && block.id &&
+            !['AskUserQuestion', 'ExitPlanMode', 'EnterPlanMode'].includes(block.name)) {
+          otherTools.add(block.id);
         }
-        if (block.type === 'tool_use' && block.name === 'Bash') shells.set(block.id, {
-          command: typeof block.input?.command === 'string' ? block.input.command : '',
-          mode: block.input?.run_in_background === true ? 'explicit' : ''
-        });
       }
     }
-    if (event.type === 'user' && event.toolUseResult && Object.hasOwn(event.toolUseResult, 'timedOutAfterMs')) {
-      for (const block of event.message?.content || []) {
+    if (event.type === 'user' && Array.isArray(event.message?.content)) {
+      const result = event.tool_use_result ?? event.toolUseResult;
+      const timedOut = Boolean(result && Object.hasOwn(result, 'timedOutAfterMs'));
+      for (const block of event.message.content) {
+        if (block?.type !== 'tool_result') continue;
+        if (otherTools.delete(block.tool_use_id)) notifyOtherToolsClear();
         const shell = shells.get(block.tool_use_id);
-        if (block.type === 'tool_result' && shell && !shell.mode) shell.mode = 'auto';
+        if (shell) {
+          shell.done = true;
+          if (!shell.mode && timedOut) shell.mode = 'auto';
+        }
       }
+    }
+    if (event.type === 'result') {
+      for (const shell of shells.values()) shell.done = true;
+      if (otherTools.size) { otherTools.clear(); notifyOtherToolsClear(); }
     }
     if (event.type !== 'system') return;
     const entries = event.subtype === 'background_tasks_changed' ? (event.tasks || []) :
@@ -123,7 +148,37 @@ function createHelperTracker(publish, includeShell = false) {
   const foreground = () => [...helpers.values()].filter(helper => helper.state === 'started' && helper.kind === 'helper' &&
     helper.helper_mode === 'foreground' && helper.tool_use_id && !nestedTools.has(helper.tool_use_id) &&
     !backgrounded.has(helper.tool_use_id)).map(helper => helper.tool_use_id);
-  return { observe, foreground, markBackgrounded: id => backgrounded.add(id),
+  // Top-level foreground Bash commands still running: moving them aside unblocks mid-turn steer (#7099).
+  const foregroundCommands = () => [...shells.entries()]
+    .filter(([id, shell]) => !shell.done && !shell.mode && !backgrounded.has(id))
+    .map(([id]) => id);
+  const markCommandBackgrounded = id => {
+    backgrounded.add(id);
+    const shell = shells.get(id);
+    if (shell) {
+      if (!shell.mode) shell.mode = 'backgrounded';
+      shell.done = true;
+    }
+  };
+  const unmarkCommandBackgrounded = id => {
+    backgrounded.delete(id);
+    const shell = shells.get(id);
+    if (shell && shell.mode === 'backgrounded') {
+      shell.mode = '';
+      shell.done = false;
+    }
+  };
+  const waitForOtherForegroundTools = (timeoutMs = 5000) => {
+    if (otherTools.size === 0) return Promise.resolve(true);
+    return new Promise(resolve => {
+      const done = cleared => { clearTimeout(timer); otherToolWaiters.delete(done); resolve(cleared); };
+      const timer = setTimeout(() => done(false), timeoutMs);
+      otherToolWaiters.add(done);
+    });
+  };
+  return { observe, foreground, foregroundCommands, markBackgrounded: id => backgrounded.add(id),
+    markCommandBackgrounded, unmarkCommandBackgrounded,
+    hasOtherForegroundTools: () => otherTools.size > 0, waitForOtherForegroundTools,
     running: () => [...helpers.values()].some(helper => helper.state === 'started' && helper.kind !== 'background_command') };
 }
 
@@ -324,7 +379,7 @@ function createTaskOutputTail(publish, { pollMs = TASK_OUTPUT_POLL_MS, root = cl
     if (event.subtype === 'task_notification') finish(event.task_id, event.output_file);
   };
   const close = () => { for (const tail of tails.values()) clearInterval(tail.timer); tails.clear(); };
-  return { observe, close, running: () => [...tails.keys()] };
+  return { observe, close, trackShell: id => { if (id) shells.add(id); }, untrackShell: id => { shells.delete(id); }, running: () => [...tails.keys()] };
 }
 
 // Await each native acknowledgement before the next user input can be yielded.
@@ -554,14 +609,56 @@ async function main() {
           if (!run || ended || !turnActive) {
             emit({ type: 'sdk_control_result', id: request.id, is_error: true, input_not_sent: true });
           } else {
-            // Steers stay in order; one that waits for subagents to move aside waits at most 5 s.
-            const foreground = helpers.foreground();
+            // Steers stay in order; foreground subagents and Bash commands move to background
+            // first (bounded at 5s) so the steer can be taken immediately instead of hanging (#7099).
             steerChain = steerChain.then(async () => {
+              if (ended || !turnActive) { emit({ type: 'sdk_control_result', id: request.id, is_error: true, input_not_sent: true }); return; }
+              const foreground = helpers.foreground();
               if (foreground.length) {
                 const moved = await moveForegroundHelpersAside(run, foreground);
                 foreground.forEach(helpers.markBackgrounded);
                 emit({ type: 'sdk_steer_background', steer_background: moved });
                 if (ended || !turnActive) { emit({ type: 'sdk_control_result', id: request.id, is_error: true, input_not_sent: true }); return; }
+              }
+              const foregroundCommands = helpers.foregroundCommands();
+              if (foregroundCommands.length) {
+                for (const id of foregroundCommands) {
+                  ownBackground.add(id);
+                  helpers.markCommandBackgrounded(id);
+                  taskOutput.trackShell(id);
+                }
+                const moved = await moveForegroundHelpersAside(run, foregroundCommands);
+                if (moved.moved > 0) {
+                  const labels = foregroundCommands.map(id => {
+                    const info = toolInfo.get(id) || {};
+                    return info.command || info.description || '';
+                  }).filter(Boolean);
+                  reportBackground();
+                  emit({ type: 'sdk_steer_background', steer_background: moved, steer_background_kind: 'command', ...(labels.length ? { moved_commands: labels } : {}) });
+                }
+                if (moved.failed > 0 || moved.timed_out) {
+                  const activeToolIds = new Set(taskTool.values());
+                  for (const id of foregroundCommands) {
+                    if (!activeToolIds.has(id)) { ownBackground.delete(id); helpers.unmarkCommandBackgrounded(id); taskOutput.untrackShell(id); }
+                  }
+                  emit({ type: 'sdk_control_result', id: request.id, is_error: true, queue_required: true, control_error: 'foreground_tool_busy' });
+                  return;
+                }
+                if (moved.moved === 0) {
+                  const activeToolIds = new Set(taskTool.values());
+                  for (const id of foregroundCommands) {
+                    if (!activeToolIds.has(id)) { ownBackground.delete(id); helpers.unmarkCommandBackgrounded(id); taskOutput.untrackShell(id); }
+                  }
+                }
+                if (ended || !turnActive) { emit({ type: 'sdk_control_result', id: request.id, is_error: true, input_not_sent: true }); return; }
+              }
+              if (helpers.hasOtherForegroundTools()) {
+                const cleared = await helpers.waitForOtherForegroundTools(5000);
+                if (ended || !turnActive) { emit({ type: 'sdk_control_result', id: request.id, is_error: true, input_not_sent: true }); return; }
+                if (!cleared) {
+                  emit({ type: 'sdk_control_result', id: request.id, is_error: true, queue_required: true, control_error: 'foreground_tool_busy' });
+                  return;
+                }
               }
               const uuid = randomUUID();
               steering.set(uuid, request.id);
@@ -569,6 +666,41 @@ async function main() {
               input.push({ content: sdkUserContent(request), uuid, priority: 'now', person: request.person === true });
               wake?.();
             }).catch(() => emit({ type: 'sdk_control_result', id: request.id, is_error: true, input_not_sent: true }));
+          }
+        }
+        else if (request.type === 'background_task') {
+          if (!run || ended || !turnActive || typeof run.backgroundTasks !== 'function') {
+            emit({ type: 'sdk_control_result', id: request.id, is_error: true, control_error: 'unsupported_or_idle' });
+          } else {
+            const requestedId = typeof request.tool_use_id === 'string' ? request.tool_use_id.trim() : '';
+            const targets = requestedId ? [requestedId] : helpers.foregroundCommands();
+            if (!targets.length) {
+              emit({ type: 'sdk_control_result', id: request.id, is_error: true, control_error: 'no_running_command' });
+            } else {
+              for (const id of targets) {
+                ownBackground.add(id);
+                helpers.markCommandBackgrounded(id);
+                taskOutput.trackShell(id);
+              }
+              void moveForegroundHelpersAside(run, targets).then(moved => {
+                if (moved.moved > 0) {
+                  reportBackground();
+                  emit({ type: 'sdk_control_result', id: request.id });
+                  return;
+                }
+                const activeToolIds = new Set(taskTool.values());
+                for (const id of targets) {
+                  if (!activeToolIds.has(id)) { ownBackground.delete(id); helpers.unmarkCommandBackgrounded(id); taskOutput.untrackShell(id); }
+                }
+                emit({ type: 'sdk_control_result', id: request.id, is_error: true, control_error: moved.failed > 0 || moved.timed_out ? 'failed' : 'not_found' });
+              }, () => {
+                const activeToolIds = new Set(taskTool.values());
+                for (const id of targets) {
+                  if (!activeToolIds.has(id)) { ownBackground.delete(id); helpers.unmarkCommandBackgrounded(id); taskOutput.untrackShell(id); }
+                }
+                emit({ type: 'sdk_control_result', id: request.id, is_error: true, control_error: 'failed' });
+              });
+            }
           }
         }
         else if (request.type === 'permission') (permissions.get(request.id) || elicitations.get(request.id))?.(request.response);
@@ -694,6 +826,8 @@ async function main() {
           if (block?.type === 'tool_use' && block.input?.run_in_background === true) {
             ownBackground.add(block.id);
             toolInfo.set(block.id, { description: typeof block.input.description === 'string' ? block.input.description : '', command: typeof block.input.command === 'string' ? block.input.command : '' });
+          } else if (block?.type === 'tool_use' && block.name === 'Bash' && !event.parent_tool_use_id) {
+            toolInfo.set(block.id, { description: typeof block.input?.description === 'string' ? block.input.description : '', command: typeof block.input?.command === 'string' ? block.input.command : '' });
           }
         }
       }

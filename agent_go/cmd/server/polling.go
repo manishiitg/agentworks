@@ -180,6 +180,7 @@ type GetEventsResponse struct {
 	HasRunningBackgroundAgents bool             `json:"has_running_background_agents,omitempty"` // Whether background agents are still running for this session
 	IsSyntheticTurn            bool             `json:"is_synthetic_turn,omitempty"`             // True when running auto-notification turn (frontend should not block input)
 	CanSteer                   bool             `json:"can_steer,omitempty"`                     // True when a live foreground agent can accept steer injection
+	CanBackgroundCommand       bool             `json:"can_background_command,omitempty"`        // True when the owner can move a running foreground command to the background (#7099)
 	RuntimeState               *RuntimeSnapshot `json:"runtime_state,omitempty"`
 	OldestSequence             int64            `json:"oldest_sequence,omitempty"`
 	LatestSequence             int64            `json:"latest_sequence,omitempty"`
@@ -394,6 +395,7 @@ func (api *StreamingAPI) handleGetSessionEvents(w http.ResponseWriter, r *http.R
 	runtimeDone = time.Now()
 	runtimeStatus := sessionDisplayStatusFromRuntime(runtimeState)
 	canSteer := runtimeStatus.CanSteer
+	canBackgroundCommand := api.ownsChatSession(r, sessionID) && canBackgroundSessionCommand(sessionID)
 	hasRunningBackgroundAgents = runtimeStatus.HasRunningBackgroundAgents
 
 	// If the session doesn't exist in the in-memory event store, return an
@@ -409,6 +411,7 @@ func (api *StreamingAPI) handleGetSessionEvents(w http.ResponseWriter, r *http.R
 			LastProcessedIndex:         -1,
 			HasRunningBackgroundAgents: hasRunningBackgroundAgents,
 			CanSteer:                   canSteer,
+			CanBackgroundCommand:       canBackgroundCommand,
 			RuntimeState:               &runtimeState,
 		}
 		if err := json.NewEncoder(w).Encode(api.nativeUsageResponse(r, sessionID, response)); err != nil {
@@ -432,6 +435,7 @@ func (api *StreamingAPI) handleGetSessionEvents(w http.ResponseWriter, r *http.R
 		LastProcessedIndex:         lastProcessedIndex,
 		HasRunningBackgroundAgents: hasRunningBackgroundAgents,
 		CanSteer:                   canSteer,
+		CanBackgroundCommand:       canBackgroundCommand,
 		RuntimeState:               &runtimeState,
 		OldestSequence:             firstEventSequence(sessionEvents),
 		LatestSequence:             lastEventSequence(sessionEvents, int64(lastProcessedIndex)),
@@ -1130,6 +1134,7 @@ func (api *StreamingAPI) handleGetSessionStatus(w http.ResponseWriter, r *http.R
 		"last_activity":             activeSession.LastActivity,
 		"query":                     activeSession.Query,
 		"can_steer":                 canSteer,
+		"can_background_command":    api.ownsChatSession(r, sessionID) && canBackgroundSessionCommand(sessionID),
 		"has_retained_tmux_session": hasRetainedTmuxSession,
 		"runtime_state":             runtimeState,
 	}

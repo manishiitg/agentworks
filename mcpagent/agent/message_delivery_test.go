@@ -265,3 +265,30 @@ func TestNativeImageDeliveryCannotFallIntoTextOnlySteerQueue(t *testing.T) {
 		t.Fatal("attachment was accepted as text only")
 	}
 }
+
+// #7099: when a coding CLI refuses a live steer because a foreground tool is
+// busy (without having written the message to the CLI), return QueueRequired
+// immediately so the server puts it in the durable turn queue instead of waiting.
+func TestForegroundToolBusySteerQueuesImmediately(t *testing.T) {
+	defer func(send func(context.Context, llm.Provider, string, string, string) error) {
+		sendCodingAgentLiveInput = send
+	}(sendCodingAgentLiveInput)
+	attempts := 0
+	sendCodingAgentLiveInput = func(context.Context, llm.Provider, string, string, string) error {
+		attempts++
+		return fmt.Errorf("%w: foreground Bash busy", llmtypes.ErrCodingAgentSteerBusy)
+	}
+	a := &Agent{provider: llm.ProviderClaudeCode, modelID: "claude-sonnet-4-6"}
+	a.setTurnInFlight(true)
+	_, err := a.deliverUserMessage(context.Background(), UserMessageDeliveryRequest{SessionID: "busy-chat", Message: "skip that check", Intent: UserMessageDeliveryIntentLiveInput})
+	var deliveryErr *CodingAgentDeliveryError
+	if !errors.As(err, &deliveryErr) || deliveryErr.Kind != DeliveryErrorKindQueueRequired || deliveryErr.Reason != "foreground_tool_busy" {
+		t.Fatalf("expected foreground_tool_busy QueueRequired, got %v", err)
+	}
+	if attempts != 1 {
+		t.Fatalf("expected immediate fallback without retry loop, got %d attempts", attempts)
+	}
+	if len(a.drainSteerMessages()) != 0 {
+		t.Fatal("message should go to the durable turn queue, not the in-memory steer queue")
+	}
+}

@@ -279,6 +279,9 @@ func claudeSDKPermission(ctx context.Context, tool string, input json.RawMessage
 	return map[string]any{"behavior": "allow", "updatedInput": value}
 }
 
+// ErrBackgroundTaskNotFound reports that no matching foreground command is running in the active Claude SDK turn.
+var ErrBackgroundTaskNotFound = errors.New("Claude SDK has no matching running foreground command")
+
 func (p *claudeSDKProcess) interrupt(ctx context.Context) error {
 	p.interrupted.Store(true)
 	return p.control(ctx, "interrupt", "")
@@ -288,11 +291,20 @@ func (p *claudeSDKProcess) steer(ctx context.Context, message string) error {
 	return p.control(ctx, "steer", message)
 }
 
+func (p *claudeSDKProcess) backgroundTask(ctx context.Context, toolUseID string) error {
+	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	return p.control(ctx, "background_task", strings.TrimSpace(toolUseID))
+}
+
 func (p *claudeSDKProcess) control(ctx context.Context, kind, message string) (controlErr error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	var request any = map[string]any{"type": kind, "text": message}
+	if kind == "background_task" {
+		request = map[string]any{"type": kind, "tool_use_id": message}
+	}
 	closeImages := func() {}
 	if kind == "steer" {
 		person := llmtypes.PersonTypedInputForSession(ctx, p.session.owner)
@@ -347,28 +359,66 @@ func (p *claudeSDKProcess) control(ctx context.Context, kind, message string) (c
 		return fmt.Errorf("%w: Claude SDK turn ended before native input/control acknowledgement", llmtypes.ErrCodingAgentTurnEndedBeforeInputAck)
 	}
 }
-func (p *claudeSDKProcess) acknowledgeControl(id string, failed, notSent bool) {
+func (p *claudeSDKProcess) acknowledgeControl(id string, failed, notSent, queueRequired bool, reason string) {
 	p.controlsMu.Lock()
 	reply := p.controls[id]
 	if text, ok := p.steers[id]; ok {
 		delete(p.steers, id)
-		if !failed && !notSent {
+		if !failed && !notSent && !queueRequired {
 			p.answering = text // Claude took the steer; its next answer replies to it
 		}
 	}
 	p.controlsMu.Unlock()
 	if reply != nil {
 		var err error
-		if notSent {
+		if queueRequired {
+			err = fmt.Errorf("%w: Claude SDK foreground tool busy (%s)", llmtypes.ErrCodingAgentSteerBusy, reason)
+		} else if notSent {
 			err = fmt.Errorf("%w: Claude SDK turn is no longer accepting input", llmtypes.ErrCodingAgentInputNotSent)
 		} else if failed {
-			err = fmt.Errorf("Claude SDK rejected control request")
+			if reason == "not_found" || reason == "no_running_command" || reason == "unsupported_or_idle" {
+				err = fmt.Errorf("%w (%s)", ErrBackgroundTaskNotFound, reason)
+			} else if reason != "" {
+				err = fmt.Errorf("Claude SDK rejected control request (%s)", reason)
+			} else {
+				err = fmt.Errorf("Claude SDK rejected control request")
+			}
 		}
 		select {
 		case reply <- err:
 		default:
 		}
 	}
+}
+
+// CanBackgroundClaudeSDKCommand reports whether owner has an active Claude SDK turn that can move
+// a running foreground Bash command to the background.
+func CanBackgroundClaudeSDKCommand(owner string) bool {
+	_, ok := claudeSDKProcesses.Get(strings.TrimSpace(owner))
+	return ok
+}
+
+// BackgroundClaudeSDKTask asks the active Claude SDK turn for owner to move a running foreground
+// Bash command (or all foreground Bash commands when toolUseID is empty) to the background.
+func BackgroundClaudeSDKTask(ctx context.Context, owner, toolUseID string) error {
+	owner = strings.TrimSpace(owner)
+	toolUseID = strings.TrimSpace(toolUseID)
+	process, ok := claudeSDKProcesses.Get(owner)
+	if !ok {
+		log.Printf("[CLAUDE_SDK] event=background_command session=%s tool_call_id=%s outcome=not_found reason=no_active_turn", owner, toolUseID)
+		return fmt.Errorf("%w: no active Claude SDK turn", ErrBackgroundTaskNotFound)
+	}
+	err := process.backgroundTask(ctx, toolUseID)
+	if err != nil {
+		outcome := "failed"
+		if errors.Is(err, ErrBackgroundTaskNotFound) {
+			outcome = "not_found"
+		}
+		log.Printf("[CLAUDE_SDK] event=background_command session=%s tool_call_id=%s outcome=%s reason=%v", owner, toolUseID, outcome, err)
+		return err
+	}
+	log.Printf("[CLAUDE_SDK] event=background_command session=%s tool_call_id=%s outcome=ok", owner, toolUseID)
+	return nil
 }
 
 // SendClaudeCodeSDKInput never falls back to a tmux session from another transport.

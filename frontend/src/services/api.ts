@@ -1215,6 +1215,11 @@ export const agentApi = {
     await api.post(`/api/sessions/${encodeURIComponent(sessionId)}/background-work/${encodeURIComponent(itemId)}/stop`)
   },
 
+  backgroundSessionCommand: async (sessionId: string, toolCallId: string): Promise<{ backgrounded: boolean; tool_call_id: string }> => {
+    const response = await api.post(`/api/sessions/${encodeURIComponent(sessionId)}/background-work/${encodeURIComponent(toolCallId)}/background`)
+    return response.data
+  },
+
   getWorkspaceStepInspections: async (workspace: string, options: { sessionId?: string; excludeSessionIds?: string[]; cursor?: string } = {}): Promise<import('./api-types').WorkspaceStepInspectionsResponse> => {
     const params = new URLSearchParams({ workspace_path: workspace })
     if (options.sessionId) params.set('session_id', options.sessionId)

@@ -11,3 +11,8 @@ var ErrCodingAgentInputNotSent = errors.New("coding agent input was not sent")
 // turn ended without a native input receipt. It is uncertain, NOT InputNotSent:
 // callers need exact final-journal evidence before retrying the input.
 var ErrCodingAgentTurnEndedBeforeInputAck = errors.New("coding agent turn ended before input acknowledgement")
+
+// ErrCodingAgentSteerBusy means the coding agent is busy inside a foreground
+// tool and did NOT receive the steered message, so the host may safely queue
+// it for the next turn without risking duplicate delivery.
+var ErrCodingAgentSteerBusy = errors.New("coding agent foreground tool is busy; input not sent")

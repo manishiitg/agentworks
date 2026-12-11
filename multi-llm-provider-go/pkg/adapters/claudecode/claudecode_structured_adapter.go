@@ -56,15 +56,19 @@ type claudeStreamEvent struct {
 	} `json:"sdk_hold,omitempty"`
 	// sdk_scheduled_wake: epoch ms of Claude's pending ScheduleWakeup, 0 when none (#3128).
 	ScheduledFor int64 `json:"scheduled_for,omitempty"`
-	// sdk_steer_background: foreground subagents moved to the background before a steer (#3128).
+	// sdk_steer_background: foreground subagents or Bash commands moved to the background before a steer (#3128, #7099).
 	SteerBackground *struct {
 		Moved     int  `json:"moved"`
 		Unmatched int  `json:"unmatched"`
 		Failed    int  `json:"failed"`
 		TimedOut  bool `json:"timed_out"`
 	} `json:"steer_background,omitempty"`
-	InputNotSent bool     `json:"input_not_sent,omitempty"`
-	ControlID    string   `json:"id,omitempty"`
+	SteerBackgroundKind string   `json:"steer_background_kind,omitempty"`
+	MovedCommands       []string `json:"moved_commands,omitempty"`
+	InputNotSent        bool     `json:"input_not_sent,omitempty"`
+	QueueRequired       bool     `json:"queue_required,omitempty"`
+	ControlError        string   `json:"control_error,omitempty"`
+	ControlID           string   `json:"id,omitempty"`
 	Errors       []string `json:"errors,omitempty"`
 	// TerminalReason is why the SDK ended the turn (prompt_too_long, blocking_limit, aborted_tools, ...).
 	// system/informational lines (Agent SDK): content is a plain string there,
@@ -896,7 +900,7 @@ func (c *ClaudeCodeInteractiveAdapter) generateContentStructuredOnce(ctx context
 				}
 			case "sdk_control_result":
 				if sdkProcess != nil {
-					sdkProcess.acknowledgeControl(ev.ControlID, ev.IsError, ev.InputNotSent)
+					sdkProcess.acknowledgeControl(ev.ControlID, ev.IsError, ev.InputNotSent, ev.QueueRequired, ev.ControlError)
 				}
 			case "sdk_permission_cancel":
 				questions.Cancel(ev.RequestID)
@@ -916,9 +920,18 @@ func (c *ClaudeCodeInteractiveAdapter) generateContentStructuredOnce(ctx context
 					sess.setScheduledWake(claudeSDKScheduledWakeTime(ev.ScheduledFor))
 				}
 			case "sdk_steer_background":
-				if c.logger != nil && ev.SteerBackground != nil {
+				if ev.SteerBackground != nil {
 					moved := ev.SteerBackground
-					c.logger.Infof("[SDK_STEER] session=%s action=background_subagents moved=%d unmatched=%d failed=%d timed_out=%t", owner, moved.Moved, moved.Unmatched, moved.Failed, moved.TimedOut)
+					action := "background_subagents"
+					if ev.SteerBackgroundKind == "command" {
+						action = "background_commands"
+					}
+					if c.logger != nil {
+						c.logger.Infof("[SDK_STEER] session=%s action=%s moved=%d unmatched=%d failed=%d timed_out=%t", owner, action, moved.Moved, moved.Unmatched, moved.Failed, moved.TimedOut)
+					}
+					if ev.SteerBackgroundKind == "command" && moved.Moved > 0 {
+						notifyClaudeSDKSteerBackgrounded(owner, ev.MovedCommands)
+					}
 				}
 
 			case "sdk_hook":
