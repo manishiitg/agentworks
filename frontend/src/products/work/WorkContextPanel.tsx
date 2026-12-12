@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useState } from 'react'
-import { Activity, Cloud, Laptop, Layers, Plug, Plus, RefreshCw, Route, Server, Users, Zap } from 'lucide-react'
+import { Cloud, Laptop, Layers, ListChecks, Plug, Plus, RefreshCw, Route, Server, Users, Zap } from 'lucide-react'
 import { openConnectedServers } from '../../components/workspace/ConnectedServersMenuItem'
 import { WorkspacePanelVisibilityContext } from '../../components/workspace/WorkspacePanelToggle'
 import { useCrewPanel } from './useCrewPanel'
@@ -184,7 +184,7 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
   const remoteItem = accessItems.find(item => item.id === 'mcp:online')
   const artifactsItem = accessItems.find(item => item.id === 'mcp:artifacts')
   const hiddenSetups: WorkContextHiddenSetup[] = [
-    ...(activityHidden && activityAgent && section('activity')?.rows.length === 0 ? [{ id: 'activity', icon: Activity, title: 'Project activity', line: projectActivityLine, action: 'Set up', onClick: () => activityAgent(projectActivitySetupMessage) }] : []),
+    ...(activityHidden && activityAgent && section('activity')?.rows.length === 0 ? [{ id: 'activity', icon: ListChecks, title: 'Autopilot', line: projectActivityLine, action: 'Set up', onClick: () => activityAgent(projectActivitySetupMessage) }] : []),
     ...(teamHidden && noTeamYet && teamItem && !access?.co_owners ? [{ id: 'team', icon: teamItem.icon, title: crewTeamTitle(accessTree, teamItem), line: TEAM_SETUP_LINE, action: 'Start a Team', onClick: () => open(teamItem) }] : []),
     // Link this Mac to a company server without starting a Team (owner, 8 Dec): opens the Servers page. Only the Mac
     // app's own window manages servers.
@@ -424,8 +424,8 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
       <p>Artifacts work in projects on the server.</p>
     </div> : <>
       {changes}
-      {/* Project activity sits right under Git (owner, 21 Nov, #3476). */}
-      <ProjectActivityRows key={`${scope}:activity`} section={section('activity')} projectId={projectId} onAgent={activityAgent} onWatchers={() => openAutomation('conditions')} onOpenTask={id => openProjectTasksItem(projectId, id)} onOpenTasks={() => openCrewAccess(projectId, '', 'autopilot')} tasksStorageKey={getAccountScopedStorageKey(`agentworks.task-groups-folded:${projectId || workspacePath}`, user?.id ?? null)} hidden={activityHidden} onHide={() => { hideActivity(); addToast('Project activity hidden. Set it up any time from Connections.', 'info') }}/>
+      {/* Autopilot sits right under Git (owner, 21 Nov, #3476; always Autopilot, 12 Dec, #7269). */}
+      <ProjectActivityRows key={`${scope}:activity`} section={section('activity')} projectId={projectId} onAgent={activityAgent} onWatchers={() => openAutomation('conditions')} onOpenTask={id => openProjectTasksItem(projectId, id)} onOpenTasks={() => openCrewAccess(projectId, '', 'autopilot')} tasksStorageKey={getAccountScopedStorageKey(`agentworks.task-groups-folded:${projectId || workspacePath}`, user?.id ?? null)} hidden={activityHidden} onHide={() => { hideActivity(); addToast('Autopilot hidden. Set it up any time from Connections.', 'info') }}/>
       {companyAppsOn && <CompanyAppsPanelRow companyApps={companyApps} onOpenConnections={() => showMenu('integrations')} onHidden={() => addToast('Company apps hidden here. They stay in Connections.', 'info')} openKey={getAccountScopedStorageKey('agentworks.company-apps-panel-open', user?.id ?? null)}/>}
       {/* Run mode keeps its dashboard menu; builder mode uses the Artifacts icon in WorkContextToolsStrip (#5754). */}
       {byId.has('dashboard') && accessItems.length === 0 && <WorkspaceDashboardMenu key={`${scope}:dashboards`} documents={documents} createTarget={dashboardChatTarget} onSelect={path => {

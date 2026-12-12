@@ -74,7 +74,7 @@ export function projectLeadMessage(kind: 'pause' | 'resume' | 'auto' | 'ask' | '
   return `Switch Tasks to auto: task_settings mode=auto. ${lead} hands new tasks out by itself and chases them until they're done.`
 }
 
-export const projectActivityChangeMessage = 'I want to change Project activity for this project. Show me what it watches now, the lead agent, and the steps and rules of the Tasks list, then ask what to add, change or remove.'
+export const projectActivityChangeMessage = 'I want to change Autopilot for this project. Show me what it watches now, the lead agent, and the steps and rules of the Tasks list, then ask what to add, change or remove.'
 
 const kindLetter: Record<string, string> = { slack: 'S', mail: 'M', tasks: 'T', github: 'G', notion: 'N', drive: 'D', other: '•' }
 const kindTone: Record<string, string> = { slack: 'bg-purple-500/15 text-purple-700 dark:text-purple-300', mail: 'bg-blue-500/15 text-blue-700 dark:text-blue-300', tasks: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300', github: 'bg-foreground/10 text-foreground', notion: 'bg-foreground/10 text-foreground', drive: 'bg-amber-500/15 text-amber-700 dark:text-amber-300', other: 'bg-muted text-muted-foreground' }
