@@ -23,6 +23,7 @@ import {
   severityLabel,
   startSecondOpinion,
   toggleReviewFinding,
+  useReviewPreferredModels,
   useSecondOpinionView,
   withListedModels,
   withReviewModel,
@@ -81,10 +82,11 @@ export const SecondOpinionPanel: React.FC<{
     || meta?.agentProfileEngine
     || meta?.agentProfileChatProvider
   const currentModelId = meta?.agentProfileModelID
+  const preferredModels = useReviewPreferredModels()
 
   const { options: builtOptions, hasDifferentProvider } = useMemo(
-    () => buildReviewModelOptions(sources.options, sources.accounts, currentProvider, currentModelId, sources.providerManifest),
-    [sources.options, sources.accounts, currentProvider, currentModelId, sources.providerManifest],
+    () => buildReviewModelOptions(sources.options, sources.accounts, currentProvider, currentModelId, sources.providerManifest, preferredModels),
+    [sources.options, sources.accounts, currentProvider, currentModelId, sources.providerManifest, preferredModels],
   )
   const modelsLoaded = sources.accounts !== null
   // Antigravity and Cursor models are listed per account. Listing runs the program (agy takes seconds), so it starts
@@ -134,10 +136,11 @@ export const SecondOpinionPanel: React.FC<{
     if (shownItem?.restored) nameRestoredReview(tabId, shownItem, modelOptions)
   }, [tabId, shownItem, modelOptions])
 
-  // The panel keeps reviews in memory only: after a reload, the server's review copies of this chat come back.
+  // The panel keeps reviews in memory only: after a reload or when opening the picker, refresh reviews and recent model usage.
+  const pickerNonce = view?.kind === 'picker' ? view.picker.nonce : 0
   useEffect(() => {
     void syncSecondOpinions(tabId).catch(() => undefined)
-  }, [tabId])
+  }, [tabId, pickerNonce])
 
   useEffect(() => {
     if (!reviewing?.sessionId) return

@@ -183,10 +183,10 @@ type discussSteeringNote struct {
 }
 
 type discussDisagreement struct {
-	Topic     string `json:"topic"`
-	Majority  string `json:"majority"`
-	Minority  string `json:"minority"`
-	WhoSplit  string `json:"who_split,omitempty"`
+	Topic    string `json:"topic"`
+	Majority string `json:"majority"`
+	Minority string `json:"minority"`
+	WhoSplit string `json:"who_split,omitempty"`
 }
 
 type discussSynthesis struct {
@@ -840,9 +840,16 @@ type discussPreferredModel struct {
 }
 
 // preferredDiscussModelsForUser inspects the owner's saved chats across projects in the
-// conversation registry to rank providers by real usage frequency/recency and pick the
-// owner's last-used model for each provider (skipping hidden side copies).
+// conversation registry to rank providers by recent usage and pick the owner's last-used
+// model for each provider (skipping hidden side copies).
 func preferredDiscussModelsForUser(ctx context.Context, userID string, options []agentprofiles.ProviderOption) []discussPreferredModel {
+	return preferredModelsForUser(ctx, userID, options, false)
+}
+
+// preferredModelsForUser ranks providers by recent usage (14-day frequency, then recency,
+// then all-time count) and picks the most recently used model for each provider (#7464).
+// When includeReviews is true, explicit /review copies also count toward provider/model recency.
+func preferredModelsForUser(ctx context.Context, userID string, options []agentprofiles.ProviderOption, includeReviews bool) []discussPreferredModel {
 	if strings.TrimSpace(userID) == "" {
 		return nil
 	}
@@ -872,16 +879,19 @@ func preferredDiscussModelsForUser(ctx context.Context, userID string, options [
 		return raw, raw
 	}
 
+	recentCutoff := time.Now().UTC().AddDate(0, 0, -14).Format(time.RFC3339)
 	type usageAgg struct {
-		engine       string
-		provider     string
-		chatCount    int
-		lastUsedAt   string
-		lastModelID  string
-		lastConnID   string
-		modelCounts  map[string]int
-		modelLastAt  map[string]string
-		modelConnID  map[string]string
+		engine      string
+		provider    string
+		chatCount   int
+		recentCount int
+		lastUsedAt  string
+		lastModelAt string
+		lastModelID string
+		lastConnID  string
+		modelCounts map[string]int
+		modelLastAt map[string]string
+		modelConnID map[string]string
 	}
 	byProvider := map[string]*usageAgg{}
 	recordSample := func(rawEngine, modelID, connID, ts string) {
@@ -901,6 +911,9 @@ func preferredDiscussModelsForUser(ctx context.Context, userID string, options [
 			byProvider[provider] = agg
 		}
 		agg.chatCount++
+		if ts != "" && ts >= recentCutoff {
+			agg.recentCount++
+		}
 		if ts > agg.lastUsedAt {
 			agg.lastUsedAt = ts
 		}
@@ -915,14 +928,15 @@ func preferredDiscussModelsForUser(ctx context.Context, userID string, options [
 				agg.modelConnID[mid] = strings.TrimSpace(connID)
 			}
 		}
-		if ts >= agg.lastUsedAt || agg.lastModelID == "" {
+		if ts >= agg.lastModelAt || agg.lastModelID == "" {
+			agg.lastModelAt = ts
 			agg.lastModelID = mid
 			agg.lastConnID = strings.TrimSpace(connID)
 		}
 	}
 
 	for entryKey, rec := range doc.Entries {
-		if hiddenFromTabStrip(rec.ConversationKey) {
+		if hiddenFromTabStrip(rec.ConversationKey) && !(includeReviews && isReviewConversationKey(rec.ConversationKey)) {
 			continue
 		}
 		id := doc.Agents[entryKey]
@@ -939,7 +953,11 @@ func preferredDiscussModelsForUser(ctx context.Context, userID string, options [
 		}
 	}
 
-	out := make([]discussPreferredModel, 0, len(byProvider))
+	type rankedModel struct {
+		item        discussPreferredModel
+		recentCount int
+	}
+	ranked := make([]rankedModel, 0, len(byProvider))
 	for _, agg := range byProvider {
 		chosenModel := agg.lastModelID
 		chosenConn := agg.lastConnID
@@ -955,21 +973,31 @@ func preferredDiscussModelsForUser(ctx context.Context, userID string, options [
 				}
 			}
 		}
-		out = append(out, discussPreferredModel{
-			Engine:       agg.engine,
-			Provider:     agg.provider,
-			ModelID:      chosenModel,
-			ConnectionID: chosenConn,
-			ChatCount:    agg.chatCount,
-			LastUsedAt:   agg.lastUsedAt,
+		ranked = append(ranked, rankedModel{
+			item: discussPreferredModel{
+				Engine:       agg.engine,
+				Provider:     agg.provider,
+				ModelID:      chosenModel,
+				ConnectionID: chosenConn,
+				ChatCount:    agg.chatCount,
+				LastUsedAt:   agg.lastUsedAt,
+			},
+			recentCount: agg.recentCount,
 		})
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].ChatCount != out[j].ChatCount {
-			return out[i].ChatCount > out[j].ChatCount
+	sort.Slice(ranked, func(i, j int) bool {
+		if ranked[i].recentCount != ranked[j].recentCount {
+			return ranked[i].recentCount > ranked[j].recentCount
 		}
-		return out[i].LastUsedAt > out[j].LastUsedAt
+		if ranked[i].item.LastUsedAt != ranked[j].item.LastUsedAt {
+			return ranked[i].item.LastUsedAt > ranked[j].item.LastUsedAt
+		}
+		return ranked[i].item.ChatCount > ranked[j].item.ChatCount
 	})
+	out := make([]discussPreferredModel, len(ranked))
+	for i, r := range ranked {
+		out[i] = r.item
+	}
 	return out
 }
 
