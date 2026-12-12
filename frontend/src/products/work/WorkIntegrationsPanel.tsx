@@ -20,6 +20,7 @@ import { isWorkIntegrationTabEnabled } from './workViewGating'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { integrationProductAvailable } from '../../components/integrations/integrationSections'
 import { isLocalDeployment } from '../productSurfaceConfig'
+import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import { remoteProjectConnection } from '../../utils/remoteSessions'
 import { ComputerUsePanel } from './ComputerUsePanel'
 import { WorkLinkedProjectsPanel } from './WorkLinkedProjectsPanel'
@@ -72,6 +73,11 @@ export function WorkIntegrationsPanel({ accessLoading = false, onAppsSaved, canE
   })
   useEffect(() => { onAccessPage?.(tab === 'access'); return () => onAccessPage?.(false) }, [tab, onAccessPage])
   useEffect(() => { if (tab !== 'access') onFullScreen?.(false); return () => onFullScreen?.(false) }, [tab, onFullScreen])
+  const remoteConnId = remoteProjectConnection(projectId)
+  const isSSHProject = useConnectedWorkStore(state => Boolean(
+    remoteConnId && state.connections?.some(entry => entry.id === remoteConnId && entry.kind === 'ssh'),
+  ))
+  const serverMacConnection = remoteConnId && !isSSHProject ? remoteConnId : undefined
   const labels: Record<WorkIntegrationTab, string> = { apps: INTEGRATION_LABELS[integrationSection], brain: 'Brain', folders: 'Folders', 'mac-folders': `Folders on ${desktopLabels().thisComputer}`, 'linked-projects': 'Linked projects', 'slack-bot': 'Slack bot', slack: 'Use Slack as me', whatsapp: 'WhatsApp', cli: 'MCP access', access: 'Share', 'computer-use': 'Computer use', 'message-agents': 'Message other agents' }
   if (accessLoading) return <p role="status" className="p-4 text-sm text-muted-foreground">Loading project access…</p>
   return <div className="flex h-full min-h-0 flex-col bg-background">
@@ -88,11 +94,13 @@ export function WorkIntegrationsPanel({ accessLoading = false, onAppsSaved, canE
         {/* In the Mac app this is the folders attached on this Mac (Downloads, your whole Mac, picked folders); on a server it
             is the person's laptop as seen from the server (owner, 4 Nov). A server project opened in the Mac app uses this
             Mac through its server, with your own folders for it (owner, 27 Nov). */}
-        {tab === 'mac-folders' && (isLocalDeployment() && remoteProjectConnection(projectId)
-          ? <CodeLocalFilesSettings sessionId={sessionId} thisMac={remoteProjectConnection(projectId)} />
-          : isLocalDeployment()
+        {tab === 'mac-folders' && (isLocalDeployment() && serverMacConnection
+          ? <CodeLocalFilesSettings sessionId={sessionId} thisMac={serverMacConnection} />
+          : isLocalDeployment() && !isSSHProject
           ? <WorkFoldersSection workspacePath={workspacePath} />
-          : <CodeLocalFilesSettings sessionId={sessionId} />)}
+          : !isSSHProject
+          ? <CodeLocalFilesSettings sessionId={sessionId} />
+          : null)}
         {tab === 'linked-projects' && <WorkLinkedProjectsPanel projectId={projectId} canEdit={canEdit} />}
         {tab === 'message-agents' && <ProjectAgentBridgePanel target={`workspace:${product.profileId}:${projectId}`} tabId={tabId} onAsk={draft} view="others" />}
         {tab === 'cli' && <ProjectMcpSetupPanel workspacePath={workspacePath} />}

@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CodeChatConnectionStatus } from './CodeChatConnectionStatus'
 import { useChatStore } from '../../stores/useChatStore'
 import { useCapabilitiesStore } from '../../stores/useCapabilitiesStore'
+import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 
 const mocks = vi.hoisted(() => ({
   apiGet: vi.fn(),
@@ -12,9 +13,13 @@ const mocks = vi.hoisted(() => ({
   remoteProjectConnection: vi.fn(),
 }))
 
-vi.mock('../../services/api', () => ({
-  default: { get: mocks.apiGet },
-}))
+vi.mock('../../services/api', async importOriginal => {
+  const actual = await importOriginal<typeof import('../../services/api')>()
+  return {
+    ...actual,
+    default: { ...actual.default, get: mocks.apiGet },
+  }
+})
 vi.mock('../../services/desktopConnections', () => ({
   desktopRequest: mocks.desktopRequest,
 }))
@@ -43,6 +48,7 @@ function setupTab(projectId: string) {
 afterEach(() => {
   useChatStore.setState({ chatTabs: {} })
   useCapabilitiesStore.setState({ capabilities: null, loading: false, error: null })
+  useConnectedWorkStore.setState({ connections: [] })
   vi.clearAllMocks()
   document.body.innerHTML = ''
 })
@@ -115,6 +121,31 @@ describe('CodeChatConnectionStatus', () => {
         window.dispatchEvent(new Event('crew-laptop-settings-changed'))
       })
       expect(host.textContent).toBe('Using ~/Downloads on other-laptop-9999')
+    } finally {
+      await act(async () => {
+        root.unmount()
+      })
+      host.remove()
+    }
+  })
+
+  it('skips this-mac and laptop calls for SSH machine projects (#7412)', async () => {
+    mocks.remoteProjectConnection.mockReturnValue('ssh-conn-1')
+    useConnectedWorkStore.setState({
+      connections: [{ id: 'ssh-conn-1', kind: 'ssh', name: 'devbox' } as never],
+    })
+    setupTab('proj-ssh')
+
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(<CodeChatConnectionStatus sessionId="sess-1" />)
+      })
+      expect(mocks.desktopRequest).not.toHaveBeenCalled()
+      expect(mocks.apiGet).not.toHaveBeenCalled()
+      expect(host.textContent).toBe('')
     } finally {
       await act(async () => {
         root.unmount()

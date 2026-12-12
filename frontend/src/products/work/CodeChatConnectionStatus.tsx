@@ -5,6 +5,7 @@ import api from '../../services/api'
 import { laptopSettingsEndpoint } from '../../components/workspace/laptopAccess'
 import { useChatStore } from '../../stores/useChatStore'
 import { useCapabilitiesStore } from '../../stores/useCapabilitiesStore'
+import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import { desktopRequest } from '../../services/desktopConnections'
 import { desktopLabels } from '../../utils/desktopPlatform'
 import { remoteProjectConnection } from '../../utils/remoteSessions'
@@ -30,40 +31,45 @@ export function CodeChatConnectionStatus({ sessionId }: { sessionId: string }) {
   const capabilityHostLabel = useCapabilitiesStore(state => state.capabilities?.host_label || '')
   // A server project opened in the desktop app: say "on this Mac" / "on this PC" / "on this computer"
   // using the local backend's host_label (owner, 27 Nov; #6331).
+  // SSH machine projects run on the SSH machine and do not mount this computer's folders (#6394, #7412).
   const connection = remoteProjectConnection(project)
+  const isSSHConnection = useConnectedWorkStore(state => Boolean(
+    connection && state.connections?.some(entry => entry.id === connection && entry.kind === 'ssh'),
+  ))
+  const serverConnection = connection && !isSSHConnection ? connection : undefined
   useEffect(() => {
     let active = true
     setThisMac('')
     setThisComputerLabel('')
-    if (connection) void desktopRequest<{ device_id: string; host_label?: string }>(`/${encodeURIComponent(connection)}/this-mac`).then(result => {
+    if (serverConnection) void desktopRequest<{ device_id: string; host_label?: string }>(`/${encodeURIComponent(serverConnection)}/this-mac`).then(result => {
       if (active) {
         setThisMac(result.device_id)
         setThisComputerLabel(result.host_label || '')
       }
     }).catch(() => undefined)
     return () => { active = false }
-  }, [connection])
+  }, [serverConnection])
   // Opening a server project here links this Mac's Downloads (Read) for the person, like this Mac's own projects
   // (owner, 28 Nov, #4504). The Mac app's backend decides: only when nothing is saved for the project yet.
   useEffect(() => {
-    const key = connection && project ? `${connection}/${project}` : ''
+    const key = serverConnection && project ? `${serverConnection}/${project}` : ''
     if (!key || downloadsAsked.has(key)) return
     downloadsAsked.add(key)
-    void desktopRequest<{ linked: boolean }>(`/${encodeURIComponent(connection!)}/this-mac/downloads?project=${encodeURIComponent(project!)}`, 'POST')
+    void desktopRequest<{ linked: boolean }>(`/${encodeURIComponent(serverConnection!)}/this-mac/downloads?project=${encodeURIComponent(project!)}`, 'POST')
       .then(result => { if (result.linked) window.dispatchEvent(new Event('crew-laptop-settings-changed')) }).catch(() => undefined)
-  }, [connection, project])
+  }, [serverConnection, project])
   useEffect(() => {
     let active = true
     setComputer('')
     const load = () => {
-      if (endpoint) void api.get<{ device_id: string; folders: { path: string }[] }>(endpoint, { skipSessionContext: true })
+      if (endpoint && !isSSHConnection) void api.get<{ device_id: string; folders: { path: string }[] }>(endpoint, { skipSessionContext: true })
         .then(result => { if (active) { setComputer(result.data.folders?.length ? result.data.device_id : ''); setFolders((result.data.folders || []).map(item => item.path)) } }).catch(() => { if (active) setComputer('') })
     }
     load()
     window.addEventListener('crew-laptop-settings-changed', load)
     return () => { active = false; window.removeEventListener('crew-laptop-settings-changed', load) }
-  }, [endpoint])
-  if (!computer) return null
+  }, [endpoint, isSSHConnection])
+  if (!computer || isSSHConnection) return null
   // Opens the Crew's Local laptop panel, the way the model name opens Models.
   const hostLabel = thisComputerLabel || capabilityHostLabel || desktopLabels().thisComputer
   const where = computer === thisMac ? hostLabel : computer
