@@ -113,7 +113,8 @@ describe('Mobile sidebar drawer and Chat Back clearance (#7442)', () => {
         root.render(<SidebarActions />)
       })
       const desktopText = host.textContent || ''
-      expect(desktopText).toContain('New project')
+      expect(desktopText).toContain('New')
+      expect(desktopText).not.toContain('New project')
       expect(desktopText).toContain('Search')
       expect(desktopText).toContain('Company')
       expect(desktopText).not.toContain('Needs you')

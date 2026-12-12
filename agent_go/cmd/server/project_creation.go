@@ -155,6 +155,16 @@ func (api *StreamingAPI) createdProjectResponse(ctx context.Context, claims *Use
 	return map[string]any{"workspace_id": profileID + ":" + id, "id": id, "workspace_path": root, "files_path": crewFilesPath(root), "folder": localProjectFolder(root), "product_manifest": manifest, "runtime_manifest": runtime}, nil
 }
 
+// Record the decision on the machine that actually resolved the target.
+// Do not rely on a client-supplied machine name or include paths or messages.
+func logNewTarget(kind, project, reason string) {
+	place := "online"
+	if IsLocalMode() {
+		place = currentMachineKind()
+	}
+	log.Printf("[CREW_PLACE] event=new_target kind=%s project=%s place=%s reason=%s", kind, logContextValue(project), place, reason)
+}
+
 func (api *StreamingAPI) handleCreateAgentProfileProject(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodOptions {
 		w.WriteHeader(http.StatusNoContent)
@@ -197,6 +207,7 @@ func (api *StreamingAPI) handleCreateAgentProfileProject(w http.ResponseWriter, 
 	}
 	if existing, ok := api.existingProjectInFolder(r.Context(), claims, profileID, spec.RootPath); ok {
 		existingID, _ := existing["id"].(string)
+		logNewTarget("chosen_folder", existingID, "folder_match")
 		log.Printf("[CREW_PROJECT] event=create_existing profile=%s project=%s user=%s ms=%d", logContextValue(profileID), logContextValue(existingID), logContextValue(userID), time.Since(started).Milliseconds())
 		writeAgentProfileJSON(w, http.StatusOK, existing)
 		return
@@ -213,6 +224,11 @@ func (api *StreamingAPI) handleCreateAgentProfileProject(w http.ResponseWriter, 
 		log.Printf("[CREW_PROJECT] event=create_failed profile=%s project=%s user=%s reason=response_error ms=%d err=%v", logContextValue(profileID), logContextValue(id), logContextValue(userID), time.Since(started).Milliseconds(), err)
 		writeAgentProfileError(w, http.StatusInternalServerError, externalCrewCreateError(id, err))
 		return
+	}
+	if input.NewFolder || strings.TrimSpace(spec.RootPath) == "" {
+		logNewTarget("new_folder", id, "created")
+	} else {
+		logNewTarget("chosen_folder", id, "created")
 	}
 	warningsCount := 0
 	if setupErr != nil {

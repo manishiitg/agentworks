@@ -1,3 +1,6 @@
+import { sendWorkspacePaneMessageToChat } from '../../utils/workspacePaneChat'
+import { openProjectInPlace } from '../../utils/openProjectInPlace'
+import type { FolderProject } from './FolderChoice'
 import { randomUUID } from '../../utils/randomUUID'
 import { PerfProfiler } from '../../utils/frontendPerf'
 // Pinnable left-menu pages (#6619).
@@ -858,7 +861,9 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
   const [importLocalChat, setImportLocalChat] = useState(false)
   // Import a chat for a chat on a machine (#6764): the project there, and whether its folder has no chats of its own.
   const [discoverSkills, setDiscoverSkills] = useState(false)
-  const mine = request?.projectId === projectId ? request.kind : undefined
+  const mine = request?.projectId === projectId && (!request.destination || (
+    projectActionReady && request.destination === (projectSession.connectionId || getRawActiveWorkspaceId())
+  )) ? request.kind : undefined
   useEffect(() => {
     if (mine === 'importChat') { onRequestHandled?.(); setImportLocalChat(true) }
     if (mine === 'skills') { onRequestHandled?.(); if (allowSideChats) setDiscoverSkills(true) }
@@ -986,10 +991,21 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
   // folder, model, MCPs and skills as the primary, its own conversation.
   // No name: a new chat the server names from its first message (#4439); the tab says "New chat" until then.
   const namingUntil = useRef(0)
+  const startedRequest = useRef(new WeakSet<ProjectStartRequest>())
   const openSideChat = async (requestedName: string) => {
+    const fresh = mine === 'start' ? request?.firstMessage : undefined
+    const identity = captureChatIdentity()
     const typed = requestedName.trim()
     const name = typed || 'New chat'
     if (opening) return false
+    if (fresh && request) {
+      if (startedRequest.current.has(request)) return false
+      startedRequest.current.add(request)
+      if (request.destination !== (remoteProjectConnection(projectId) || getRawActiveWorkspaceId())) {
+        useChatStore.getState().addToast('Project location changed. Choose the project again.', 'error')
+        return false
+      }
+    }
     const primary = projectSeed
     setOpening(true)
     try {
@@ -998,14 +1014,22 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
       // The server names the new tab's agent and its chat title from this name, and starts it on the model of the chat
       // it is opened from (the active one); its chat-models answer then shows that model.
       const opener = activeTabId ? chatTabs[activeTabId] : undefined
-      const openedFrom = opener && belongsToWorkProject(opener, projectId) ? opener.metadata?.agentProfileConversationKey : undefined
+      const openedFrom = !fresh && opener && belongsToWorkProject(opener, projectId) ? opener.metadata?.agentProfileConversationKey : undefined
       if (!typed) namingUntil.current = Date.now() + 120_000
       // Without a name it is New agent: the server answers with the person's empty chat here when there is one (#7235).
-      const conversation = await agentApi.resolveAgentProfileConversation(profileId, { conversation_key: key, ...(typed ? { name: typed } : { trigger: 'new_agent' }), ...(openedFrom ? { opened_from: openedFrom } : {}) })
+      const conversation = await agentApi.resolveAgentProfileConversation(profileId, { conversation_key: key, ...(typed ? { name: typed } : { trigger: fresh ? 'new_target' : 'new_agent' }), ...(openedFrom ? { opened_from: openedFrom } : {}) })
+      if (!isChatIdentityCurrent(identity)) return false
+      if (fresh && (conversation.conversation_key !== key || !conversation.session_id || conversation.can_write === false)) {
+        throw new Error('Could not start a new thread in this project.')
+      }
       const reused = Object.values(useChatStore.getState().chatTabs).find(tab => tab.metadata?.agentProfileConversationKey === conversation.conversation_key)
       if (reused) {
         openAgentTab(reused.tabId)
         activateTab(reused.tabId)
+        if (fresh) {
+          if (reused.sessionId !== conversation.session_id) throw new Error('The thread changed. Your message was not sent.')
+          await sendWorkspacePaneMessageToChat({ tabId: reused.tabId, message: fresh })
+        }
         return
       }
       // The server now holds this chat; show its row at once rather than after the next list.
@@ -1032,6 +1056,8 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
         selectedSkills: primary.config.selectedSkills,
       })
       activateTab(tabId)
+      // Address the resolved tab, never the previously active conversation.
+      if (fresh && isChatIdentityCurrent(identity)) await sendWorkspacePaneMessageToChat({ tabId, message: fresh })
     } catch (cause) {
       useChatStore.getState().addToast(cause instanceof Error ? cause.message : 'Could not open a new agent.', 'error')
       return false
@@ -1442,13 +1468,26 @@ function WorkTopBarControl({
 }
 
 /** What a project's start page asked its tabs to do. */
-type ProjectStartRequest = { projectId: string; kind: 'start' | 'importChat' | 'importMcp' | 'skills' }
+type ProjectStartRequest = { projectId: string; destination?: string; firstMessage?: string; kind: 'start' | 'importChat' | 'importMcp' | 'skills' }
 
 function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
   const { sessions, selected, select, create, remove, updateNativeAgentTools, updateDeveloperTools, updateSelections, updateIdentity, refresh, loading: sessionsLoading, remoteLoading, error: sessionsError } = useWorkSessions(product)
   const [projectRequest, setProjectRequest] = useState<ProjectStartRequest | null>(null)
   const requestFor = useCallback((kind: ProjectStartRequest['kind']) => { if (selected) setProjectRequest({ projectId: selected.id, kind }) }, [selected])
   const clearProjectRequest = useCallback(() => setProjectRequest(null), [])
+  // A failed location switch must not leave a draft armed for a later visit.
+  useEffect(() => {
+    if (!projectRequest?.firstMessage) return
+    const cancel = () => {
+      if (currentProductRoute()?.id !== projectRequest.projectId) clearProjectRequest()
+    }
+    const timeout = window.setTimeout(() => {
+      clearProjectRequest()
+      useChatStore.getState().addToast('Could not open the project. Your message was not sent.', 'error')
+    }, 15000)
+    window.addEventListener('popstate', cancel)
+    return () => { window.clearTimeout(timeout); window.removeEventListener('popstate', cancel) }
+  }, [projectRequest, clearProjectRequest])
   const [importAvailability, setImportAvailability] = useState<{ projectId: string; chats: boolean; otherChats?: boolean; mcp: boolean; folder?: string } | null>(null)
   const { tabId, canonicalTabId, projectReady, error: chatError } = useWorkChatTab(product, selected)
   // A project with no chat yet shows only its first-message page; the side panel comes with the first chat.
@@ -1530,6 +1569,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
   // In the Mac app, New project can also make the project on a server or SSH machine this Mac is connected to (#4491, #6258).
   const connections = useConnectedWorkStore(useShallow(state => state.connections))
   const inventory = useConnectedWorkStore(state => state.inventory)
+  const inventoryCurrent = useConnectedWorkStore(state => isChatIdentityCurrent(state.identity))
   const startServers = useMemo<StartServer[]>(() => startCanChooseFolder
     ? connections.filter(connection => connection.id !== 'local').map(connection => ({
       id: connection.id,
@@ -1543,6 +1583,20 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
       sshKeyFile: connection.ssh?.identity_file,
     }))
     : [], [startCanChooseFolder, connections, inventory])
+  const startProjects = useMemo<FolderProject[]>(() => {
+    if (!createOpen) return []
+    const local: FolderProject[] = sessions.filter(item => item.product === 'work' && !item.shared && !item.connectionId)
+      .map(item => ({ id: item.id, name: item.title, place: startPlace }))
+    const localIds = new Set(local.map(project => project.id))
+    const remote = (inventoryCurrent ? startServers : []).flatMap(server => {
+      const list = inventory[server.id]
+      if (!server.online || list?.status !== 'connected') return []
+      return list.projects.filter(item => item.kind === 'crew' && !localIds.has(item.id)
+        && item.owned_by_caller !== false && !item.shared_line && (!item.role || item.role === 'owner'))
+        .map(item => ({ id: item.id, name: item.name, connection: server.id, place: server.name }))
+    })
+    return [...local, ...remote].sort((a, b) => a.name.localeCompare(b.name))
+  }, [createOpen, sessions, startServers, inventory, inventoryCurrent, startPlace])
   useEffect(() => { if (createOpen && startCanChooseFolder) void useConnectedWorkStore.getState().refresh() }, [createOpen, startCanChooseFolder])
   // Choosing another project leaves the start page.
   useEffect(() => { setCreateOpen(false) }, [selected?.id])
@@ -2388,7 +2442,10 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
       }
       setCreateOpen(false)
       // The start page's first message (#4439) opens the project's first chat and is sent there.
-      if (firstMessage && !imported) { pendingSend.current = firstMessage; setProjectRequest({ projectId: created.id, kind: 'start' }) }
+      if (firstMessage && !imported) {
+        if (created.existing) setProjectRequest({ projectId: created.id, kind: 'start', firstMessage, destination: created.connectionId || connection || getRawActiveWorkspaceId() })
+        else { pendingSend.current = firstMessage; setProjectRequest({ projectId: created.id, kind: 'start' }) }
+      }
       if (imported) {
         openAppProduct({ surface: 'work', id: created.id, agent: imported.conversation_key.split(':chat:')[1] })
         // The project's agent strip listed its chats before the import finished: list again now so the imported chat
@@ -2420,6 +2477,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
       return
     }
     setCreateError(null)
+    clearProjectRequest()
     setCreateOpen(true)
   }, [canCreateProjects, refuseCreate])
   useProductCreateRequest('work', openCreateProject)
@@ -2544,12 +2602,18 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
           {createOpen ? (
             // New project (#4439): no dialog, just the message box; the first message creates the project.
             <div className="flex h-full flex-col">
-              <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-4 text-sm font-semibold">New project
+              <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-4 text-sm font-semibold">New
                 {selected && <button type="button" disabled={creating} onClick={() => setCreateOpen(false)} className="ml-auto rounded-md px-2 py-1 text-xs font-normal text-muted-foreground hover:bg-muted hover:text-foreground">Cancel</button>}
               </div>
               <div className="min-h-0 flex-1">
                 <StartPage mode="new" place={startPlace} canChooseFolder={startCanChooseFolder} submitting={creating} error={createError}
-                  servers={startServers}
+                  servers={startServers} projects={startProjects}
+                  onThread={(text, project) => {
+                    setCreateError(null)
+                    setProjectRequest({ projectId: project.id, kind: 'start', firstMessage: text, destination: project.connection || getRawActiveWorkspaceId() })
+                    setCreateOpen(false)
+                    openProjectInPlace(project.connection || getRawActiveWorkspaceId(), { surface: 'work', id: project.id }, 'new_thread')
+                  }}
                   onSend={(text: string, folder: StartFolder, server?: StartServer, runsOn?: RunsOnSelection, newFolder?: boolean) => { void createProject('', '', undefined, runsOn, undefined, folder, undefined, text, server?.id, undefined, newFolder) }}
                   onBringInSetup={startCanChooseFolder ? async (ids: string[], folder?: string, server?: StartServer, chats?: { chats: LocalChat[]; claudeDir?: string; schedules?: MacSchedule[] }) => { if (folder) await createProject('', '', undefined, undefined, undefined, folder, chats, undefined, server?.id, ids) } : undefined} />
               </div>
