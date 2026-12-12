@@ -1586,16 +1586,20 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
   const startProjects = useMemo<FolderProject[]>(() => {
     if (!createOpen) return []
     const local: FolderProject[] = sessions.filter(item => item.product === 'work' && !item.shared && !item.connectionId)
-      .map(item => ({ id: item.id, name: item.title, place: startPlace }))
+      .map(item => ({ id: item.id, name: item.title, folder: item.folder, place: startPlace }))
     const localIds = new Set(local.map(project => project.id))
     const remote = (inventoryCurrent ? startServers : []).flatMap(server => {
       const list = inventory[server.id]
       if (!server.online || list?.status !== 'connected') return []
-      return list.projects.filter(item => item.kind === 'crew' && !localIds.has(item.id)
+      return list.projects.filter(item => item.kind === 'crew' && !localIds.has(item.id) && !localIds.has(item.listed_in || '')
         && item.owned_by_caller !== false && !item.shared_line && (!item.role || item.role === 'owner'))
         .map(item => ({ id: item.id, name: item.name, connection: server.id, place: server.name }))
     })
-    return [...local, ...remote].sort((a, b) => a.name.localeCompare(b.name))
+    // Match inventory by destination, never by display name. A linked copy already
+    // listed under a local project is not a separate thread destination.
+    const unique = new Map<string, FolderProject>()
+    for (const row of [...local, ...remote]) unique.set(JSON.stringify([row.connection, row.id]), row)
+    return [...unique.values()].sort((a, b) => a.name.localeCompare(b.name) || a.place.localeCompare(b.place) || a.id.localeCompare(b.id))
   }, [createOpen, sessions, startServers, inventory, inventoryCurrent, startPlace])
   useEffect(() => { if (createOpen && startCanChooseFolder) void useConnectedWorkStore.getState().refresh() }, [createOpen, startCanChooseFolder])
   // Choosing another project leaves the start page.
