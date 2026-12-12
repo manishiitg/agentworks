@@ -48,7 +48,6 @@ import { sendWorkspacePaneMessageToChat } from '../../utils/workspacePaneChat'
 import { isInternalChildSession } from '../../utils/workflowSessionKinds'
 import { NeedCard } from '../../products/work/ActivitySection'
 import { refreshCrewPlace, useYourComputerSummary } from '../../products/work/YourComputerPanel'
-import { HeaderAgentSharing } from '../../products/work/ShareCrew'
 import { teamAgentForTab, teamRequest, useTeamTab, type TeamTarget } from '../../products/work/teamApi'
 import type { TeamNeedAnswer } from '../../products/work/TeamActivity'
 import { useTeamCrews } from './TeamMonitor'
@@ -1014,12 +1013,7 @@ export function MobileCompanion({
   const currentAgentName = currentTab?.name?.trim() || agentRoster.find(a => a.isCurrent)?.name || 'Chat'
   const currentAgentStatus = agentRoster.find(a => a.isCurrent)?.status || (currentTab?.isStreaming ? 'running' : 'idle')
 
-  const [shareSheetOpen, setShareSheetOpen] = useState(false)
-  useEffect(() => {
-    setShareSheetOpen(false)
-  }, [projectId, activeTabId])
   const teamState = useTeamTab(projectId)
-  const sharesWithTeam = Boolean(teamState.view?.team?.on || teamState.view?.shared_in)
   const activeCanControl = currentTab?.metadata?.isViewOnly !== true && currentTab?.metadata?.agentProfileTabCanWrite !== false
   const activeConvKey = currentTab?.metadata?.agentProfileConversationKey
   const activeIsDefault = Boolean(
@@ -1029,8 +1023,6 @@ export function MobileCompanion({
   const activeTeamRow = activeCanControl
     ? teamAgentForTab(teamState, activeConvKey, activeIsDefault, true)
     : undefined
-  const canOpenAgentAccess = tab === 'chat' && sharesWithTeam && activeTeamRow?.mine
-
   // Open a tab or session in Chat view (routes through openAgentTab so ?agent= updates before activation
   // and WorkSurface never snaps back to the previously opened chat).
   const openAgentInChat = useCallback(
@@ -1230,9 +1222,7 @@ export function MobileCompanion({
           />
           <span className="min-w-0">
             <span className="block truncate text-[13px] font-semibold leading-tight text-foreground">
-              {canOpenAgentAccess ? <button type="button" data-testid="mobile-header-share-button"
-                aria-label={`Who can ask ${currentAgentName}`} aria-haspopup="dialog" aria-expanded={shareSheetOpen}
-                className="block max-w-full truncate text-left" onClick={() => setShareSheetOpen(true)}>{currentAgentName} ⌄</button> : currentAgentName}
+              {currentAgentName}
             </span>
             <span className="flex items-center gap-1 truncate text-[11px] leading-tight text-muted-foreground">
               <span className="truncate">{projectName}</span>
@@ -2145,19 +2135,6 @@ export function MobileCompanion({
             </p>
           )}
         </div>
-      </BottomSheet>
-
-      {/* Team Sharing Bottom Sheet (#6909): renders the same server-backed HeaderAgentSharing card as desktop */}
-      <BottomSheet
-        open={shareSheetOpen && Boolean(activeTeamRow)}
-        title={currentAgentName}
-        onClose={() => setShareSheetOpen(false)}
-      >
-        {activeTeamRow && (
-          <div data-testid="mobile-header-share-sheet" className="text-sm">
-            <HeaderAgentSharing projectId={projectId} agentKey={activeTeamRow.key} defaultOpen bare />
-          </div>
-        )}
       </BottomSheet>
 
       {/* Mac-only Settings Refusal Sheet */}

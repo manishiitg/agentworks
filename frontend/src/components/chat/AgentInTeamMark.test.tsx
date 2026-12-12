@@ -102,13 +102,10 @@ describe('AgentHeaderLine agent access', () => {
       expect(host.textContent).not.toContain('Only you')
       expect(host.textContent).not.toContain('Team')
 
-      const privateTrigger = host.querySelector<HTMLButtonElement>('button[aria-label="Who can ask Scratchpad"]')
-      await act(async () => privateTrigger!.click())
-      const privateSharing = document.body.querySelector('[role="dialog"][aria-label="Sharing for Scratchpad"]')
-      expect(privateSharing).not.toBeNull()
-      expect(privateSharing?.querySelector('[data-testid="header-sharing"]')?.getAttribute('data-bare')).toBe('true')
-
-      // A chat invite dismisses the open agent popup without opening the options menu.
+      // The Team trigger replaces the duplicate name shortcut; the caret still opens details.
+      expect(host.querySelector('[data-agent-access]')).toBeNull()
+      await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="About Scratchpad"]')!.click())
+      expect(document.body.querySelector('[role="dialog"]')).not.toBeNull()
       await act(async () => host.querySelector<HTMLButtonElement>('[data-invite]')!.click())
       expect(document.body.querySelector('[role="dialog"]')).toBeNull()
       await act(async () => root.render(<AgentHeaderLine crewName="ai-work" agent={sharedRow} />))

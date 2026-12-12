@@ -74,7 +74,7 @@ export function CrewTeamPanel({ scope, projectId, team, panelView='live', onPane
   {panelView==='live' && !selectedPerson && team.view.agents.some(a=>!a.mine&&a.chat_invited) && <section aria-label="Chats shared with you" className="mb-2 border-b border-border pb-2">
    <h3 className="px-2 text-[11px] font-medium text-muted-foreground">Chats shared with you</h3>
    {team.view.agents.filter(a=>!a.mine&&a.chat_invited).map(a=><button type="button" key={a.id} onClick={()=>openTeammateAgent(projectId,a.watch_key||a.key,a.owner_id)} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted">
-     <span className="min-w-0 flex-1 truncate">{a.owner_name} · {a.name}</span><span className="shrink-0 text-[10px] text-muted-foreground">{a.can_pair_write?'Can participate':'Can view'}</span>
+     <span className="min-w-0 flex-1 truncate">{a.owner_name} · {a.name}</span><span className="shrink-0 text-[10px] text-muted-foreground">{a.can_pair_write?'Pair':'View'}</span>
    </button>)}
   </section>}
   <TeamPanel connection={target?.connection} target={target||undefined} onlineProjects={team.view.online_projects} onOpenProject={openProject} onCatchUp={triggerCatchUp} files={(team.view.team.folder_access || (setupsToDo ?? 0) > 0) ? <TeamFilesRow projectId={projectId} target={target||undefined} sync={team.view.sync} enabled={!!team.view.team.folder_access} folder={team.view.team.folder.folders?.find(item=>!item.file)?.path} setupsToDo={setupsToDo}/> : undefined} selectedPerson={selectedPerson} onPersonSelect={onPersonSelect} people={team.view.people} view={panelView} onNavigate={onPanelView} shared={shared} onShared={openShared} scope={scope} agents={rows} onAsk={ask}/>
