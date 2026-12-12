@@ -396,6 +396,16 @@ export function useWorkModelChoices({ options, accounts, providerManifest }: Ret
   const selectableModels = useMemo<SelectableModelMetadata[]>(() => {
     if (keyModelChoices) return keyModelChoices
     const metadataById = new Map(modelCatalog.map(model => [model.model_id, model]))
+    if (selectedOption?.provider === 'pi-cli' && inUseAccount?.via_connection && selectedAllowedModels?.length) {
+      return selectedAllowedModels.map(id => metadataById.get(id) || toModelMetadata({
+        model_id: id,
+        model_name: id.includes('/') ? id.slice(id.indexOf('/') + 1) : id,
+        provider: 'pi-cli',
+        context_window: 0,
+        input_cost_per_1m: 0,
+        output_cost_per_1m: 0,
+      }))
+    }
     return filterAllowedModels((currentGroup?.models || []).map(({ id, label }) => metadataById.get(id) || toModelMetadata({
       model_id: id,
       model_name: label,
@@ -404,7 +414,7 @@ export function useWorkModelChoices({ options, accounts, providerManifest }: Ret
       input_cost_per_1m: 0,
       output_cost_per_1m: 0,
     })), selectedAllowedModels)
-  }, [keyModelChoices, currentGroup?.models, modelCatalog, selectedOption?.provider, selectedAllowedModels])
+  }, [keyModelChoices, currentGroup?.models, modelCatalog, selectedOption?.provider, inUseAccount?.via_connection, selectedAllowedModels])
   // The account a switch to another provider names: the person's own, else none (the server's, which the server
   // picks), else one shared with them, which the server only uses when named.
   const switchAccountFor = (option: AgentProfileProviderOption) => {

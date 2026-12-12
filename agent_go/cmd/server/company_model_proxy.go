@@ -35,10 +35,10 @@ import (
 )
 
 // companyProxyModels is each program the server can lend through its model proxy, and the model names it may ask for.
-var companyProxyModels = map[string]string{"muse-cli": "muse-", "codex-cli": "gpt-", "claude-code": "claude-", "cursor-cli": ""}
+var companyProxyModels = map[string]string{"muse-cli": "muse-", "codex-cli": "gpt-", "claude-code": "claude-", "cursor-cli": "", "pi-cli": ""}
 
 // companyProxyPaths are the only proxy routes a program needs.
-var companyProxyPaths = map[string]bool{"responses": true, "models": true, "messages": true, "messages/count_tokens": true}
+var companyProxyPaths = map[string]bool{"responses": true, "chat/completions": true, "models": true, "messages": true, "messages/count_tokens": true}
 
 // companyProxyHeaders are the request headers a program's API needs passed through (Anthropic's version and betas).
 var companyProxyHeaders = []string{"Accept", "Anthropic-Version", "Anthropic-Beta", "Openai-Beta"}
@@ -129,7 +129,7 @@ func readProxyRequest(r *http.Request, provider string) ([]byte, string, error) 
 	var request struct {
 		Model string `json:"model"`
 	}
-	if json.Unmarshal(body, &request) != nil || !strings.HasPrefix(request.Model, companyProxyModels[provider]) {
+	if json.Unmarshal(body, &request) != nil || strings.TrimSpace(request.Model) == "" || !strings.HasPrefix(request.Model, companyProxyModels[provider]) {
 		return nil, "", fmt.Errorf("this account only runs %s models", providerAccountProductName(provider))
 	}
 	return body, request.Model, nil
@@ -180,6 +180,9 @@ func (u *proxyUsage) Write(p []byte) (int, error) {
 			switch {
 			// A reply that ends incomplete or failed still used tokens and carries its usage the same way.
 			case bytes.Contains(data, []byte(`"response.completed"`)), bytes.Contains(data, []byte(`"response.incomplete"`)), bytes.Contains(data, []byte(`"response.failed"`)):
+				u.final = append([]byte(nil), bytes.TrimSpace(data)...)
+			case bytes.Contains(data, []byte(`"prompt_tokens"`)) && bytes.Contains(data, []byte(`"usage"`)):
+				// OpenAI Chat Completions stream: final chunk carries usage.prompt_tokens / completion_tokens.
 				u.final = append([]byte(nil), bytes.TrimSpace(data)...)
 			case bytes.Contains(data, []byte(`"message_start"`)), bytes.Contains(data, []byte(`"message_delta"`)):
 				// Anthropic: input usage arrives with message_start, output usage with the last message_delta.
@@ -270,9 +273,20 @@ func (u *proxyUsage) tokens() (input, output, reasoning, cached int, ok bool) {
 		OutputDetails struct {
 			Reasoning int `json:"reasoning_tokens"`
 		} `json:"output_tokens_details"`
+		PromptTokens     int `json:"prompt_tokens"`
+		CompletionTokens int `json:"completion_tokens"`
+		PromptDetails    struct {
+			Cached int `json:"cached_tokens"`
+		} `json:"prompt_tokens_details"`
+		CompletionDetails struct {
+			Reasoning int `json:"reasoning_tokens"`
+		} `json:"completion_tokens_details"`
 	}
 	if len(raw) == 0 || json.Unmarshal(raw, &usage) != nil {
 		return 0, 0, 0, 0, false
+	}
+	if usage.Input == 0 && usage.Output == 0 && (usage.PromptTokens > 0 || usage.CompletionTokens > 0) {
+		return usage.PromptTokens, usage.CompletionTokens, usage.CompletionDetails.Reasoning, usage.PromptDetails.Cached, true
 	}
 	return usage.Input, usage.Output, usage.OutputDetails.Reasoning, usage.Details.Cached, true
 }
@@ -297,6 +311,18 @@ func (api *StreamingAPI) handleCompanyModelProxy(w http.ResponseWriter, r *http.
 	own, hasOwn := ownServerLoginAccount(r.Context(), caller, provider)
 	hasOwn = hasOwn && providerEnabled(provider)
 	if _, offered := companyProxyModels[provider]; !hasOwn && (!offered || !providerEnabled(provider) || companyLendingLabel(r.Context(), provider) == "") {
+		reason := "not_lent"
+		if !offered {
+			reason = "provider_unsupported"
+		} else if !providerEnabled(provider) {
+			reason = "provider_disabled"
+		} else if provider == "pi-cli" && lendingOn(provider) {
+			if _, piReason := piCompanyGatewayReady(r.Context()); piReason != "" {
+				reason = piReason
+			}
+		}
+		logOnChange("model_proxy|offer_refused|"+caller+"|"+provider+"|"+reason,
+			"[MODEL_PROXY] event=offer_refused person=%s provider=%s path=%s reason=%s", caller, provider, path, reason)
 		desktopJSONError(w, 404, "This server does not offer its "+providerAccountProductName(provider)+" account for use on your Mac.")
 		return
 	}
@@ -311,10 +337,35 @@ func (api *StreamingAPI) handleCompanyModelProxy(w http.ResponseWriter, r *http.
 	}
 	account := "global:" + provider
 	if _, err := api.admitProviderAccount(r.Context(), providerAccountScope{Principal: caller}, provider, account); err != nil {
-		if r.Method == http.MethodGet && path == "models" && admissionStatus(err) == http.StatusForbidden {
+		status := admissionStatus(err)
+		if r.Method == http.MethodGet && path == "models" && status == http.StatusForbidden {
 			w.Header().Set("X-AgentWorks-Model-Offer", "not_offered")
 		}
-		desktopJSONError(w, admissionStatus(err), err.Error())
+		logOnChange("model_proxy|offer_refused|"+caller+"|"+provider+"|not_admitted",
+			"[MODEL_PROXY] event=offer_refused person=%s provider=%s path=%s status=%d reason=not_admitted error=%v", caller, provider, path, status, err)
+		desktopJSONError(w, status, err.Error())
+		return
+	}
+	if provider == "pi-cli" && path == "models" {
+		_, offeredModels, reason := piCompanyAllowedCatalog(r.Context(), caller)
+		if reason != "" {
+			status := http.StatusNotFound
+			if reason == "no_allowed_models" {
+				status = http.StatusForbidden
+				w.Header().Set("X-AgentWorks-Model-Offer", "not_offered")
+			}
+			logOnChange("model_proxy|offer_refused|"+caller+"|pi-cli|"+reason,
+				"[MODEL_PROXY] event=offer_refused person=%s provider=pi-cli path=models status=%d reason=%s", caller, status, reason)
+			desktopJSONError(w, status, "This server does not offer any Pi models for your account.")
+			return
+		}
+		logOnChange("model_proxy|offered|"+caller+"|pi-cli|"+strings.Join(offeredModels, ","),
+			"[MODEL_PROXY] event=offered person=%s provider=pi-cli models=%d", caller, len(offeredModels))
+		data := make([]map[string]string, 0, len(offeredModels))
+		for _, id := range offeredModels {
+			data = append(data, map[string]string{"id": id, "object": "model"})
+		}
+		desktopJSON(w, map[string]any{"object": "list", "data": data})
 		return
 	}
 	// A key or Cursor relay has no proxy model list: the Mac only asks whether the program is offered.
@@ -326,11 +377,6 @@ func (api *StreamingAPI) handleCompanyModelProxy(w http.ResponseWriter, r *http.
 		desktopJSONError(w, 404, "Not found.")
 		return
 	}
-	base, sign, configured := companyUpstream(r.Context(), provider)
-	if !configured {
-		desktopJSONError(w, 404, "This server does not offer its "+providerAccountProductName(provider)+" account for use on your Mac.")
-		return
-	}
 	if rejectProxyWebSocketUpgrade(w, r, path) {
 		return
 	}
@@ -340,23 +386,65 @@ func (api *StreamingAPI) handleCompanyModelProxy(w http.ResponseWriter, r *http.
 		desktopJSONError(w, 400, err.Error())
 		return
 	}
-	if err := checkAccountModel(withModelLimitPerson(r.Context(), caller), provider, account, model); err != nil {
-		// A program also asks for models nobody picked (Muse's background model, its model id without the
-		// contributor suffix, Claude's small model): like a chat on this server, the request moves to an allowed
-		// model instead of failing the whole turn. Only an allowed model ever runs.
-		allowed, _, _ := accountAllowedModels(withModelLimitPerson(r.Context(), caller), provider, account)
-		substitute := allowedSubstitute(model, allowed)
-		rewritten, rewriteErr := withProxyModel(body, substitute)
-		if substitute == "" || rewriteErr != nil {
-			log.Printf("[MODEL_PROXY] event=model_refused person=%s provider=%s model=%s reason=model_not_allowed error=%v", caller, provider, model, err)
-			desktopJSONError(w, 400, err.Error())
+	var (
+		base       string
+		sign       func(*http.Request)
+		configured bool
+	)
+	if provider == "pi-cli" {
+		canonicalModel, upstreamModel, piBase, piSign, piReason := resolvePiCompanyUpstream(r.Context(), model)
+		if piReason != "" {
+			log.Printf("[MODEL_PROXY] event=request_refused person=%s provider=pi-cli model=%s reason=%s", caller, model, piReason)
+			desktopJSONError(w, 400, "Model "+model+" is not available on this server's Pi gateway.")
 			return
 		}
-		logOnChange("model_proxy|substituted|"+caller+"|"+provider+"|"+model+"|"+substitute,
-			"[MODEL_PROXY] event=model_substituted person=%s provider=%s requested=%s substituted=%s reason=model_not_allowed",
-			caller, provider, model, substitute)
-		body, model = rewritten, substitute
+		model = canonicalModel
+		base, sign, configured = piBase, piSign, true
+		if err := checkAccountModel(withModelLimitPerson(r.Context(), caller), provider, account, model); err != nil {
+			allowed, _, _ := accountAllowedModels(withModelLimitPerson(r.Context(), caller), provider, account)
+			substitute := allowedSubstitute(model, allowed)
+			subCanon, subUpstream, subBase, subSign, subReason := resolvePiCompanyUpstream(r.Context(), substitute)
+			rewritten, rewriteErr := withProxyModel(body, subUpstream)
+			if substitute == "" || subReason != "" || rewriteErr != nil {
+				log.Printf("[MODEL_PROXY] event=model_refused person=%s provider=pi-cli model=%s reason=model_not_allowed error=%v", caller, model, err)
+				desktopJSONError(w, 400, err.Error())
+				return
+			}
+			logOnChange("model_proxy|substituted|"+caller+"|pi-cli|"+model+"|"+subCanon,
+				"[MODEL_PROXY] event=model_substituted person=%s provider=pi-cli requested=%s substituted=%s reason=model_not_allowed",
+				caller, model, subCanon)
+			body, model, upstreamModel, base, sign = rewritten, subCanon, subUpstream, subBase, subSign
+		}
+		if upstreamModel != "" {
+			if rewritten, rewriteErr := withProxyModel(body, upstreamModel); rewriteErr == nil {
+				body = rewritten
+			}
+		}
+	} else {
+		base, sign, configured = companyUpstream(r.Context(), provider)
+		if !configured {
+			desktopJSONError(w, 404, "This server does not offer its "+providerAccountProductName(provider)+" account for use on your Mac.")
+			return
+		}
+		if err := checkAccountModel(withModelLimitPerson(r.Context(), caller), provider, account, model); err != nil {
+			// A program also asks for models nobody picked (Muse's background model, its model id without the
+			// contributor suffix, Claude's small model): like a chat on this server, the request moves to an allowed
+			// model instead of failing the whole turn. Only an allowed model ever runs.
+			allowed, _, _ := accountAllowedModels(withModelLimitPerson(r.Context(), caller), provider, account)
+			substitute := allowedSubstitute(model, allowed)
+			rewritten, rewriteErr := withProxyModel(body, substitute)
+			if substitute == "" || rewriteErr != nil {
+				log.Printf("[MODEL_PROXY] event=model_refused person=%s provider=%s model=%s reason=model_not_allowed error=%v", caller, provider, model, err)
+				desktopJSONError(w, 400, err.Error())
+				return
+			}
+			logOnChange("model_proxy|substituted|"+caller+"|"+provider+"|"+model+"|"+substitute,
+				"[MODEL_PROXY] event=model_substituted person=%s provider=%s requested=%s substituted=%s reason=model_not_allowed",
+				caller, provider, model, substitute)
+			body, model = rewritten, substitute
+		}
 	}
+	_ = configured
 	// A model whose own token limit the person has used up is refused like on the server (a chat there is moved to
 	// another allowed model; here the program picked the model, so it is told to pick another).
 	if model != "" {
@@ -398,6 +486,11 @@ func (api *StreamingAPI) handleCompanyModelProxy(w http.ResponseWriter, r *http.
 	}
 	input, output, reasoning, cached, counted := usage.tokens()
 	served := usage.servedModel()
+	if provider == "pi-cli" && served != "" && !strings.Contains(served, "/") {
+		if provPrefix, _, ok := strings.Cut(model, "/"); ok && provPrefix != "" {
+			served = provPrefix + "/" + served
+		}
+	}
 	effectiveModel := firstNonEmptyTrimmed(served, model)
 	if served != "" && !strings.EqualFold(served, model) {
 		log.Printf("[MODEL_PROXY] event=model_mismatch person=%s provider=%s requested=%s actual=%s", caller, provider, model, served)
@@ -438,6 +531,33 @@ func (api *StreamingAPI) handleCompanyModelCatalog(w http.ResponseWriter, r *htt
 		return
 	}
 	provider := mux.Vars(r)["provider"]
+	if provider == "pi-cli" {
+		if !providerEnabled("pi-cli") || companyLendingLabel(r.Context(), "pi-cli") == "" {
+			logOnChange("model_proxy|catalog_refused|"+caller+"|pi-cli|not_lent",
+				"[MODEL_PROXY] event=catalog_refused person=%s provider=pi-cli reason=not_lent", caller)
+			desktopJSONError(w, 404, "Not found.")
+			return
+		}
+		if _, err := api.admitProviderAccount(r.Context(), providerAccountScope{Principal: caller}, "pi-cli", "global:pi-cli"); err != nil {
+			logOnChange("model_proxy|catalog_refused|"+caller+"|pi-cli|not_admitted",
+				"[MODEL_PROXY] event=catalog_refused person=%s provider=pi-cli reason=not_admitted error=%v", caller, err)
+			desktopJSONError(w, admissionStatus(err), err.Error())
+			return
+		}
+		payload, _, reason := piCompanyAllowedCatalog(r.Context(), caller)
+		if reason != "" {
+			logOnChange("model_proxy|catalog_refused|"+caller+"|pi-cli|"+reason,
+				"[MODEL_PROXY] event=catalog_refused person=%s provider=pi-cli reason=%s", caller, reason)
+			status := http.StatusNotFound
+			if reason == "no_allowed_models" {
+				status = http.StatusForbidden
+			}
+			desktopJSONError(w, status, "The server has no Pi gateway models available for your account.")
+			return
+		}
+		desktopJSON(w, payload)
+		return
+	}
 	if companyProxyCatalogs[provider] == "" || companyLendingLabel(r.Context(), provider) == "" {
 		desktopJSONError(w, 404, "Not found.")
 		return
@@ -762,6 +882,8 @@ func (api *StreamingAPI) syncCompanyAccounts(ctx context.Context, owner string) 
 	// colors[connection][program] / ownColors[connection][program]: badge accent colors synced from the server.
 	colors := map[string]map[string]string{}
 	ownColors := map[string]map[string]string{}
+	// piCatalogs[connection]: sanitized Pi gateway models.json + settings.json fetched when a server offers pi-cli.
+	piCatalogs := map[string]*piCompanyCatalogPayload{}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	for _, c := range connections {
@@ -810,8 +932,26 @@ func (api *StreamingAPI) syncCompanyAccounts(ctx context.Context, owner string) 
 					} else {
 						companyNotOffered.Store(key, time.Now())
 					}
+					var piCat *piCompanyCatalogPayload
+					if offered && provider == "pi-cli" && !own {
+						cat, catErr := fetchPiCompanyCatalog(ctx, owner, c)
+						if catErr != nil {
+							logOnChange("desktop_account|pi_catalog_failed|"+c.ID,
+								"[DESKTOP_ACCOUNT] event=pi_company_catalog_failed connection=%s reason=fetch_failed error=%v", c.ID, catErr)
+							// Defer creating/updating a Pi company account without its gateway config.
+							return
+						}
+						piCat = cat
+					}
 					mu.Lock()
 					want[c.ID][provider], owned[c.ID][provider] = offered, own
+					if piCat != nil {
+						piCatalogs[c.ID] = piCat
+						if models[c.ID] == nil {
+							models[c.ID] = map[string][]string{}
+						}
+						models[c.ID]["pi-cli"] = piCat.Models
+					}
 					mu.Unlock()
 				}
 			}(c, provider)
@@ -844,6 +984,19 @@ func (api *StreamingAPI) syncCompanyAccounts(ctx context.Context, owner string) 
 			}
 			if allowed, known := models[record.ViaConnection][record.Provider]; known && strings.Join(allowed, ",") != strings.Join(record.AllowedModels, ",") {
 				record.AllowedModels, changed = allowed, true
+			}
+			if record.Provider == "pi-cli" {
+				if piCat := piCatalogs[record.ViaConnection]; piCat != nil {
+					if len(piCat.Providers) > 0 && record.UnderlyingProvider != piCat.Providers[0] {
+						record.UnderlyingProvider, changed = piCat.Providers[0], true
+					}
+					if err := writeCompanyPiTemplate(record, piCat); err != nil {
+						log.Printf("[DESKTOP_ACCOUNT] event=pi_company_template_failed connection=%s account=%s reason=write_error error=%v", record.ViaConnection, record.ID, err)
+					} else {
+						logOnChange("desktop_account|pi_template_synced|"+record.ViaConnection+"|"+record.ID+"|"+strings.Join(piCat.Models, ","),
+							"[DESKTOP_ACCOUNT] event=pi_company_template_synced connection=%s account=%s models=%d", record.ViaConnection, record.ID, len(piCat.Models))
+					}
+				}
 			}
 			colorMap := colors[record.ViaConnection]
 			if record.OwnOnServer {
@@ -878,6 +1031,18 @@ func (api *StreamingAPI) syncCompanyAccounts(ctx context.Context, owner string) 
 				record.Credential = "sk-ant-oat01-agentworks-" + record.Credential
 			case "codex-cli":
 				record.Credential = "sk-agentworks-" + record.Credential
+			case "pi-cli":
+				record.Credential = "sk-agentworks-pi-" + record.Credential
+				if piCat := piCatalogs[id]; piCat != nil {
+					if len(piCat.Providers) > 0 {
+						record.UnderlyingProvider = piCat.Providers[0]
+					}
+					if err := writeCompanyPiTemplate(record, piCat); err != nil {
+						log.Printf("[DESKTOP_ACCOUNT] event=pi_company_template_failed connection=%s account=%s reason=write_error error=%v", id, record.ID, err)
+						continue
+					}
+					log.Printf("[DESKTOP_ACCOUNT] event=pi_company_template_synced connection=%s account=%s models=%d", id, record.ID, len(piCat.Models))
+				}
 			}
 			next = append(next, record)
 			changed = true

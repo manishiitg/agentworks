@@ -66,6 +66,16 @@ func LoadPiAgentTemplate() (*PiAgentTemplate, error) {
 	return loadPiAgentTemplateDir(dir)
 }
 
+// LoadPiAgentTemplateFromDir reads and validates one Pi template folder (such
+// as a synced company account's proxy template). Returns nil, nil when dir is empty.
+func LoadPiAgentTemplateFromDir(dir string) (*PiAgentTemplate, error) {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return nil, nil
+	}
+	return loadPiAgentTemplateDir(dir)
+}
+
 func loadPiAgentTemplateDir(dir string) (*PiAgentTemplate, error) {
 	tmpl := &PiAgentTemplate{Dir: dir}
 	models, err := os.ReadFile(filepath.Join(dir, "models.json"))
@@ -229,14 +239,24 @@ func validatePiTemplateSettings(raw []byte) error {
 	return nil
 }
 
-// stagePiAgentTemplate writes the deployment template into a session's
-// private agent dir. A broken template fails the launch rather than starting
-// Pi without the deployment's providers.
+// stagePiAgentTemplate writes the deployment or account template into a
+// session's private agent dir. A broken template fails the launch rather than
+// starting Pi without the deployment's providers.
 //
 // custom is the account's own OpenAI-compatible endpoint (PiCustomProvider),
 // merged into the template's models.json; nil when the account has none.
-func stagePiAgentTemplate(agentDir string, custom *PiCustomProvider) error {
-	tmpl, err := LoadPiAgentTemplate()
+// accountTemplateDir, when non-empty, selects a per-account template directory
+// (for example a synced company gateway account) instead of the process env.
+func stagePiAgentTemplate(agentDir string, custom *PiCustomProvider, accountTemplateDir string) error {
+	var (
+		tmpl *PiAgentTemplate
+		err  error
+	)
+	if dir := strings.TrimSpace(accountTemplateDir); dir != "" {
+		tmpl, err = loadPiAgentTemplateDir(dir)
+	} else {
+		tmpl, err = LoadPiAgentTemplate()
+	}
 	if err != nil {
 		return err
 	}
