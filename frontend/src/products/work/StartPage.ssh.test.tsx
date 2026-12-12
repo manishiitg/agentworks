@@ -168,7 +168,7 @@ describe('StartPage SSH machine flow', () => {
       })
       // One Bring in this folder step (#7241); its sheet chooses another folder.
       await act(async () => { findButtonByText(host, 'Bring in this folder').click() })
-      await act(async () => { findButtonByText(document.body, 'Choose another folder…').click() })
+      await act(async () => { findButtonByText(document.body, 'Another folder…').click() })
       const pickBtn = document.body.querySelector('[data-testid="pick-remote-repo"]') as HTMLButtonElement
       expect(pickBtn).not.toBeNull()
       expect(macPicker).not.toHaveBeenCalled()

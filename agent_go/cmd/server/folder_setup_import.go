@@ -48,6 +48,9 @@ type folderSetupScan struct {
 	Summary string   `json:"summary,omitempty"`
 	// SchedulesNote says why no schedules were found, when none were.
 	SchedulesNote string `json:"schedules_note,omitempty"`
+	// Folder is the scanned folder's path on this machine; a project on an SSH machine maps the Mac's Claude
+	// schedules onto it (#7280).
+	Folder string `json:"folder,omitempty"`
 }
 
 type folderSetupPayload struct {
@@ -392,6 +395,17 @@ func (api *StreamingAPI) handleFolderSetup(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if r.Method == http.MethodGet {
+		// A project on an SSH machine asks this Mac for its Claude desktop tasks, mapped to the project's folder there
+		// (#7280). Only the person in the app: the answer carries the tasks' instructions.
+		if machineFolder := strings.TrimSpace(r.URL.Query().Get("machine_folder")); machineFolder != "" {
+			if claims.AccessToken != nil {
+				log.Printf("[FOLDER_SETUP] event=refused reason=agent_token action=mac_schedules")
+				externalError(w, 403, "forbidden", "Bringing in your Mac's Claude schedules is done in the AgentWorks app: Bring in this folder.")
+				return
+			}
+			writeAgentProfileJSON(w, 200, map[string]any{"schedules": macSchedulesForMachine(machineFolder, strings.TrimSpace(r.URL.Query().Get("mac_folder")), r.URL.Query().Get("machine"))})
+			return
+		}
 		folder := strings.TrimSpace(r.URL.Query().Get("folder"))
 		from := strings.TrimSpace(r.URL.Query().Get("from"))
 		if id := r.URL.Query().Get("project_id"); id != "" {
@@ -415,6 +429,7 @@ func (api *StreamingAPI) handleFolderSetup(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		scan, _ := api.scanFolderSetup(folder)
+		scan.Folder = folder
 		if from != "" {
 			scan = withoutFolderScripts(scan)
 		}
@@ -427,8 +442,16 @@ func (api *StreamingAPI) handleFolderSetup(w http.ResponseWriter, r *http.Reques
 		IDs       []string `json:"ids"`
 		// From: another folder on this Mac to bring setup in from, instead of the project's own (#6205).
 		From string `json:"from"`
+		// Schedules: Claude desktop tasks the person's Mac read and mapped to this machine's project folder (#7280).
+		Schedules []struct {
+			ID      string `json:"id"`
+			Name    string `json:"name"`
+			Cron    string `json:"cron"`
+			Enabled bool   `json:"enabled"`
+			Prompt  string `json:"prompt"`
+		} `json:"schedules"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil || in.ProjectID == "" || len(in.IDs) == 0 || len(in.IDs) > 200 {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil || in.ProjectID == "" || len(in.IDs)+len(in.Schedules) == 0 || len(in.IDs) > 200 || len(in.Schedules) > 100 {
 		externalError(w, 400, "bad_request", "Send project_id and the ids to bring in.")
 		return
 	}
@@ -444,7 +467,24 @@ func (api *StreamingAPI) handleFolderSetup(w http.ResponseWriter, r *http.Reques
 		folder, other = from, true
 		log.Printf("[FOLDER_SETUP] event=import_from_other project=%s folder=%q ids=%d", in.ProjectID, filepath.Base(from), len(in.IDs))
 	}
-	results := api.importFolderSetup(r, claims, in.ProjectID, crew, folder, other, in.IDs)
+	results := []folderSetupResult{}
+	if len(in.IDs) > 0 {
+		results = api.importFolderSetup(r, claims, in.ProjectID, crew, folder, other, in.IDs)
+	}
+	for _, task := range in.Schedules {
+		if strings.TrimSpace(task.ID) == "" || strings.TrimSpace(task.Cron) == "" || strings.TrimSpace(task.Prompt) == "" {
+			results = append(results, folderSetupResult{ID: "schedule:mac:" + task.ID, Kind: "schedule", Name: task.Name, Status: "failed", Message: "Missing its timetable or instructions."})
+			log.Printf("[FOLDER_SETUP] event=schedule project=%s schedule=%q from=%q ok=false reason=%q", in.ProjectID, task.Name, "Claude desktop on your Mac", "incomplete")
+			continue
+		}
+		schedule := folderSchedule{ID: task.ID, ScheduleID: "claude-" + setupSlug(task.ID), From: "Claude desktop on your Mac", Name: firstNonEmptyTrimmed(task.Name, task.ID), Cron: strings.TrimSpace(task.Cron), Enabled: task.Enabled, Prompt: strings.TrimSpace(task.Prompt)}
+		err := api.importProjectSchedule(r.Context(), claims, in.ProjectID, schedule)
+		out := folderSetupResult{ID: "schedule:mac:" + task.ID, Kind: "schedule", Name: schedule.Name, Status: "added"}
+		if err != nil {
+			out.Status, out.Message = "failed", err.Error()
+		}
+		results = append(results, out)
+	}
 	writeAgentProfileJSON(w, 200, map[string]any{"results": results})
 }
 
@@ -599,22 +639,7 @@ func (api *StreamingAPI) importFolderSetup(r *http.Request, claims *UserClaims, 
 			}
 			results = append(results, out)
 		case "schedule":
-			task := payload.schedule
-			// Same timetable in this machine's local time, its own new conversation each run like Claude's tasks;
-			// a stable ID so bringing it in twice says so instead of making a second copy.
-			_, err := api.projectActions.CreateProjectSchedule(ctx, claims.UserID, crewProfileID, projectID, productschedule.Schedule{
-				ID: task.ScheduleID, Name: task.Name, Description: "Brought in from " + task.From, Enabled: task.Enabled,
-				CronExpression: task.Cron, Messages: []string{task.Prompt}, Isolated: true, New: true,
-			})
-			if err != nil && strings.Contains(strings.ToLower(err.Error()), "duplicate") {
-				err = fmt.Errorf("already brought in")
-			}
-			reason := ""
-			if err != nil {
-				reason = err.Error()
-			}
-			log.Printf("[FOLDER_SETUP] event=schedule project=%s schedule=%q from=%q cron=%q enabled=%t ok=%t reason=%q", projectID, task.Name, task.From, task.Cron, task.Enabled, err == nil, reason)
-			result(item, err)
+			result(item, api.importProjectSchedule(ctx, claims, projectID, payload.schedule))
 		case "memory":
 			result(item, appendWorkspaceSection(ctx, workspace+"/MEMORY.md", "## "+stamp+" — Brought in from Claude Code memory\n\n"+payload.text))
 		case "scripts":
@@ -744,4 +769,22 @@ func folderSetupAction(api *StreamingAPI, w http.ResponseWriter, r *http.Request
 	request.Body = io.NopCloser(bytes.NewReader(body))
 	request.ContentLength = int64(len(body))
 	api.handleFolderSetup(w, request)
+}
+
+// importProjectSchedule makes a found schedule the project's own: the same timetable in this machine's local time, a
+// new conversation each run like Claude's tasks, and a stable ID so bringing it in twice says so.
+func (api *StreamingAPI) importProjectSchedule(ctx context.Context, claims *UserClaims, projectID string, task folderSchedule) error {
+	_, err := api.projectActions.CreateProjectSchedule(ctx, claims.UserID, crewProfileID, projectID, productschedule.Schedule{
+		ID: task.ScheduleID, Name: task.Name, Description: "Brought in from " + task.From, Enabled: task.Enabled,
+		CronExpression: task.Cron, Messages: []string{task.Prompt}, Isolated: true, New: true,
+	})
+	if err != nil && strings.Contains(strings.ToLower(err.Error()), "duplicate") {
+		err = fmt.Errorf("already brought in")
+	}
+	reason := ""
+	if err != nil {
+		reason = err.Error()
+	}
+	log.Printf("[FOLDER_SETUP] event=schedule project=%s schedule=%q from=%q cron=%q enabled=%t ok=%t reason=%q", projectID, task.Name, task.From, task.Cron, task.Enabled, err == nil, reason)
+	return err
 }
