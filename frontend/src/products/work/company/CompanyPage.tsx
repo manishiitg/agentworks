@@ -10,7 +10,6 @@ import { VaultMark } from '../../mcp-gateway/VaultMark'
 import { CompanyKeysPanel } from '../../mcp-gateway/CompanyKeysPanel'
 import { BotChatPage, BotsDirectory, useBots } from '../bots/BotsPage'
 import { useCompanyPageStore, type CompanyTab } from './companyPageStore'
-import { SignInAppsPanel } from './SignInAppsPanel'
 import { CompanyAppsPanel } from './CompanyAppsPanel'
 import { CompanySkillsPanel } from './CompanySkillsPanel'
 
@@ -85,7 +84,7 @@ function CompanyTabs() {
       </div>}
       {current === 'teams' && <Suspense fallback={<Loading />}><div className="min-h-0 flex-1"><TeamsOverviewPage embedded /></div></Suspense>}
       {current === 'dashboards' && <Suspense fallback={<Loading />}><div className="min-h-0 flex-1"><DashboardsPage embedded /></div></Suspense>}
-      {current === 'signin' && <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-7"><CompanyAppsPanel /><SignInAppsPanel embedded /></div>}
+      {current === 'signin' && <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-7"><CompanyAppsPanel /></div>}
       {current === 'costs' && <Suspense fallback={<Loading />}><div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-7"><CostsOverview /></div></Suspense>}
     </div>
   </div>
