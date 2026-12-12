@@ -62,8 +62,8 @@ it('persists dismissal across switching chats, clears left-menu Pick state, and 
   const blockB = 'Deployed.\n```next\n{"summary":"Live","question":"Check logs?","options":["Check","Done"]}\n```'
   useChatStore.setState({
     tabEvents: {
-      'sess-a': [{ id: 'ev-1', type: 'unified_completion', timestamp: '2026-12-12T10:00:00Z', data: { content: blockA } }],
-      'sess-b': [{ id: 'ev-b', type: 'unified_completion', timestamp: '2026-12-12T10:00:00Z', data: { content: blockB } }],
+      'sess-a': [{ id: 'ev-1', type: 'unified_completion', timestamp: '2026-12-12T10:00:00Z', data: { data: { final_result: blockA } } }],
+      'sess-b': [{ id: 'ev-b', type: 'unified_completion', timestamp: '2026-12-12T10:00:00Z', data: { data: { final_result: blockB } } }],
     },
     activeSessionsCache: [
       { session_id: 'sess-a', runtime_state: { next_card_waiting: true } } as never,
@@ -104,7 +104,7 @@ it('persists dismissal across switching chats, clears left-menu Pick state, and 
       useChatStore.setState({
         tabEvents: {
           ...useChatStore.getState().tabEvents,
-          'sess-a': [{ id: 'ev-rehydrated', type: 'unified_completion', timestamp: '2026-12-12T10:00:00Z', data: { content: blockA } }],
+          'sess-a': [{ id: 'ev-rehydrated', type: 'unified_completion', timestamp: '2026-12-12T10:00:00Z', data: { data: { final_result: blockA } } }],
         },
       })
     })
@@ -116,7 +116,7 @@ it('persists dismissal across switching chats, clears left-menu Pick state, and 
       useChatStore.setState({
         tabEvents: {
           ...useChatStore.getState().tabEvents,
-          'sess-a': [{ id: 'ev-2', type: 'unified_completion', timestamp: '2026-12-12T10:01:00Z', data: { content: blockB } }],
+          'sess-a': [{ id: 'ev-2', type: 'unified_completion', timestamp: '2026-12-12T10:01:00Z', data: { data: { final_result: blockB } } }],
         },
       })
     })
