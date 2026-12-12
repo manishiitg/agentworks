@@ -8,7 +8,8 @@ import { backgroundStatus } from './backgroundStatus'
 /** One passive decoder, not a theme renderer or script. Remount on account/server change. */
 export function AppearanceVideo() {
   const person = useAuthStore(state => state.user?.id)
-  const server = useWorkspaceConnectionStore(state => state.activeWorkspaceId)
+  // Match ThemeContext's desktop scope so personal videos stay mounted across connected servers on Mac (#7205).
+  const server = useWorkspaceConnectionStore(state => window.electronAPI ? 'local' : state.activeWorkspaceId)
   const scope = useAppearanceStore(state => state.scope)
   const video = useAppearanceStore(state => shownTheme(state).background_video)
   if (!person || scope !== JSON.stringify([server, person]) || !video) return null

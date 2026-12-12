@@ -2,7 +2,9 @@ import { useChatStore } from '../stores/useChatStore'
 import { fillOwnAgentDraft } from './agentPurposeDraft'
 import { openProductWorkspace } from './productWorkspaceNavigation'
 
-export const APPEARANCE_PROMPT = `Change how my AgentWorks app looks. First read my personal appearance and its offered guide using settings action=appearance, and read the appearance skill. Use the appearance tool, not application source files. Help me choose a look, save it as a named personal theme and apply it. Keep text readable, code monospace, and project files and authored Artifacts unchanged. Respect reduced motion and pause custom motion when hidden. Check the real app before saying the look works; if you cannot see it, ask me to look.
+export const APPEARANCE_PROMPT = `Change how my AgentWorks app looks. First read my personal appearance and its offered guide using settings action=appearance, and read the appearance skill (panel-settings -> references/appearance/SKILL.md). Use the appearance tool, not application source files.
+
+Design a cohesive, high-craft look with a clear surface elevation ladder, strong text contrast, distinct 8px left-menu status dots (working, waiting, done, failed), full-width chat (omit reading_width_px unless I ask), unboxed sidebar rows, a single clean focus state on the outer composer card, and one memorable signature touch instead of noisy decoration. Preview on /appearance/preview in both Light and Dark, fix any returned warnings or dropped CSS, save as a named personal theme, apply it, and visually verify the real app before saying it works (if you cannot see it, ask me to look).
 
 The style I want: `
 

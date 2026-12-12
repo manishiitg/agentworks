@@ -10,7 +10,8 @@ const MAX_IMAGE_BYTES = 5 * 1024 * 1024
 
 export function AppearanceImage() {
   const actor = useAuthStore(state => state.user?.id)
-  const server = useWorkspaceConnectionStore(state => state.activeWorkspaceId)
+  // Match ThemeContext's desktop scope so personal wallpapers stay mounted across connected servers on Mac (#7205).
+  const server = useWorkspaceConnectionStore(state => window.electronAPI ? 'local' : state.activeWorkspaceId)
   const scope = useAppearanceStore(state => state.scope)
   const image = useAppearanceStore(state => shownTheme(state).background_image)
   if (!actor || scope !== JSON.stringify([server, actor]) || !image) return null
@@ -26,8 +27,8 @@ function PersonalImage({ image }: { image: ImageSettings }) {
     let owned: string | undefined
     void api.get<Blob>(`/api/appearance/images/${image.asset_id}`, { responseType: 'blob', skipSessionContext: true, signal: controller.signal }).then(({ data }) => {
       if (controller.signal.aborted) return
-      if (data.size > MAX_IMAGE_BYTES || !['image/png', 'image/jpeg'].includes(data.type)) {
-        report.state('error', 'The image is not a PNG or JPEG up to 5 MB.')
+      if (data.size > MAX_IMAGE_BYTES || !['image/png', 'image/jpeg', 'image/webp'].includes(data.type)) {
+        report.state('error', 'The image is not a PNG, JPEG or WebP up to 5 MB.')
         return
       }
       owned = URL.createObjectURL(data)

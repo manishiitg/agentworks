@@ -61,9 +61,9 @@ function ToolCard({ name, state }: { name: string; state: 'running' | 'ok' | 'er
   </div>
 }
 
-function AgentRow({ name, selected, state }: { name: string; selected?: boolean; state: 'running' | 'waiting' | 'quiet' }) {
-  return <div data-theme-row="agent" data-theme-agent-state={state} data-theme-agent-selected={selected ? 'true' : 'false'} className="group relative rounded-md">
-    <div role="listitem" aria-current={selected ? 'page' : undefined} className={`${sidebarAgentRowClass} gap-2 ${selected ? sidebarSelectedRowClass : 'text-muted-foreground'}`}>
+function AgentRow({ name, selected, state }: { name: string; selected?: boolean; state: 'running' | 'waiting' | 'awaiting' | 'done' | 'failed' | 'quiet' }) {
+  return <div data-theme-row="agent" data-theme-agent-state={state} data-theme-agent-selected={selected ? 'true' : 'false'} className={`group relative rounded-md ${selected ? sidebarSelectedRowClass : 'hover:bg-muted'}`}>
+    <div role="listitem" aria-current={selected ? 'page' : undefined} className={`${sidebarAgentRowClass} gap-2 ${selected ? 'font-medium text-foreground' : 'text-foreground/90'}`}>
       <span className="block min-w-0 flex-1 truncate">{name}</span>
       <AgentMark state={state === 'quiet' ? null : state} dot />
     </div>
@@ -100,12 +100,17 @@ export default function AppearancePreviewPage() {
       <AppearanceImage />
     </>}
     <div data-app-sidebar data-theme-surface="sidebar" className="relative z-40 w-64 shrink-0 max-md:hidden">
-      <aside aria-label="Sample chat navigation" className="flex h-full w-full flex-col gap-0.5 border-r border-border bg-background p-2">
-        <div data-theme-row="navigation" className="px-2 py-1 text-xs font-medium text-muted-foreground">Agents</div>
+      <aside aria-label="Sample chat navigation" className="flex h-full w-full flex-col gap-0.5 border-r border-border bg-surface-sidebar p-2">
+        <div data-theme-row="navigation" className="flex h-[26px] items-center px-2 text-[12.5px] text-muted-foreground">Navigation</div>
+        <div data-theme-row="project" className="mt-1 flex h-6 items-center px-2 text-xs font-medium text-foreground/75">Sample project</div>
         <div role="list" className="space-y-0.5">
-          <AgentRow name="Selected agent" selected state="quiet" />
-          <AgentRow name="Running agent" state="running" />
-          <AgentRow name="Waiting agent" state="waiting" />
+          <AgentRow name="Selected (quiet)" selected state="quiet" />
+          <AgentRow name="Selected (working)" selected state="running" />
+          <AgentRow name="Working agent" state="running" />
+          <AgentRow name="Needs you" state="waiting" />
+          <AgentRow name="Waiting on parent" state="awaiting" />
+          <AgentRow name="Finished (unread)" state="done" />
+          <AgentRow name="Stopped with error" state="failed" />
           <AgentRow name="Quiet agent" state="quiet" />
         </div>
       </aside>
@@ -119,19 +124,21 @@ export default function AppearancePreviewPage() {
           <button type="button" className="ml-auto underline" aria-pressed={panelOpen} onClick={() => setPanelOpen(open => !open)}>{panelOpen ? 'Close' : 'Open'} right panel</button>
           <a className="underline" href={`?mode=${other}`}>Show {other === 'light' ? 'Light' : 'Dark'}</a>
         </div>
-        <div data-theme-surface="chat" className="mx-auto max-w-3xl space-y-8 px-4 py-6">
+        {/* Full width with real transcript hooks so preview matches the real app and exposes accidental reading_width_px gutters (#7205). */}
+        <div data-theme-surface="chat" data-chat-find-scope="" className="w-full space-y-8 px-5 py-6">
           <Section title="Messages">
             <div data-theme-chat-row="" className="flow-root px-2">
               <div data-theme-message-role="user" className="ml-auto mt-2 flex max-w-[75%] flex-col items-end text-right">
-                <div data-theme-message-body="" className="max-w-full whitespace-pre-wrap break-words rounded-2xl bg-muted px-4 py-3 text-left text-sm text-foreground">Can you summarise this week's sales and flag anything unusual?</div>
+                <div data-theme-message-body="" data-testid="transcript-user-bubble" className="max-w-full whitespace-pre-wrap break-words rounded-2xl bg-muted px-4 py-3 text-left text-sm text-foreground">Can you summarise this week's sales and flag anything unusual?</div>
               </div>
             </div>
             <div data-theme-chat-row="" className="flow-root px-2">
               <article data-theme-message-role="assistant" className="my-4 pl-1 pr-1">
-                <div data-theme-message-body="" className="space-y-2 text-sm leading-6">
+                <div data-theme-message-body="" className="conversation-markdown space-y-2 text-sm leading-6">
+                  <h3>Weekly summary</h3>
                   <p>Sales were up <strong>12%</strong> on last week. Two things stand out:</p>
                   <ul className="list-disc pl-5"><li>Returns doubled on Tuesday.</li><li>One region had no orders on Friday.</li></ul>
-                  <p>Here is <a className="text-primary underline" href="#messages">a link</a> and some <code className="rounded bg-muted px-1 font-mono text-[0.9em]">inline code</code>.</p>
+                  <p>Here is <a className="text-primary underline" href="#messages">a link</a> and some <code>inline_code()</code>.</p>
                 </div>
               </article>
             </div>
@@ -163,8 +170,17 @@ export default function AppearancePreviewPage() {
               </div>
             </div>
           </Section>
-          <Section title="Panel">
-            <div data-theme-surface="panel" data-theme-card="" className="rounded-lg border border-border bg-card p-4 text-sm text-card-foreground shadow-sm">A card on a panel surface, with <span className="text-muted-foreground">muted text</span>.</div>
+          <Section title="Panel & inputs">
+            <div data-theme-surface="panel" data-theme-card="" className="space-y-3 rounded-lg border border-border bg-card p-4 text-sm text-card-foreground shadow-sm">
+              <p>A card on a panel surface, with <span className="text-muted-foreground">muted text</span>.</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <input type="text" data-theme-control="input" aria-label="Sample input" defaultValue="Sample input" readOnly className="h-8 rounded-md border border-input bg-transparent px-2.5 text-xs text-foreground" />
+                <select data-theme-control="select" aria-label="Sample select" defaultValue="normal" className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground">
+                  <option value="normal">Option A</option>
+                  <option value="alt">Option B</option>
+                </select>
+              </div>
+            </div>
           </Section>
           <Section title="Composer">
             <ChatComposerCard>

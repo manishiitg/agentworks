@@ -699,7 +699,13 @@ func (api *StreamingAPI) appearanceResponse(w http.ResponseWriter, r *http.Reque
 			}
 			_ = json.NewEncoder(w).Encode(reply)
 		case "preview":
-			_ = json.NewEncoder(w).Encode(map[string]any{"summary": "Preview ready. Open /appearance/preview (add ?mode=light or ?mode=dark) in the browser to check it on sample content; the person's look is unchanged. Read again for last_report.preview.", "preview": label})
+			out := map[string]any{"summary": "Preview ready. Open /appearance/preview (add ?mode=light or ?mode=dark) in the browser to check it on sample content; the person's look is unchanged. Read again for last_report.preview.", "preview": label}
+			if preview != nil {
+				if warnings := appearanceThemeWarnings(*preview); len(warnings) > 0 {
+					out["warnings"] = warnings
+				}
+			}
+			_ = json.NewEncoder(w).Encode(out)
 		case "end_preview":
 			_ = json.NewEncoder(w).Encode(map[string]any{"summary": "Preview ended. The person's look is unchanged."})
 		default:
@@ -711,7 +717,13 @@ func (api *StreamingAPI) appearanceResponse(w http.ResponseWriter, r *http.Reque
 			if len(changed) == 0 {
 				summary = "No appearance settings changed. The actual appearance has not been visually checked."
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"summary": summary, "current": map[string]any{"name": doc.Current.Name, "mode": doc.Current.Mode, "follow_system": doc.Current.FollowSystem}, "changed_fields": changed})
+			out := map[string]any{"summary": summary, "current": map[string]any{"name": doc.Current.Name, "mode": doc.Current.Mode, "follow_system": doc.Current.FollowSystem}, "changed_fields": changed}
+			if request.Operation == "apply" || request.Operation == "save" {
+				if warnings := appearanceThemeWarnings(doc.Current); len(warnings) > 0 {
+					out["warnings"] = warnings
+				}
+			}
+			_ = json.NewEncoder(w).Encode(out)
 		}
 		return
 	}

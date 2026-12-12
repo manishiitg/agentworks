@@ -32,7 +32,8 @@ function useAnyAgentRunning() {
 /** Personal script or shader background, behind every app surface. */
 export default function AppearanceBackground() {
   const actor = useAuthStore(state => state.user?.id)
-  const server = useWorkspaceConnectionStore(state => state.activeWorkspaceId)
+  // Match ThemeContext's desktop scope so shaders/scripts stay mounted when viewing a connected server on Mac (#7205).
+  const server = useWorkspaceConnectionStore(state => window.electronAPI ? 'local' : state.activeWorkspaceId)
   const scope = useAppearanceStore(state => state.scope)
   const theme = useAppearanceStore(shownTheme)
   const profile = useAppearanceStore(shownMode)

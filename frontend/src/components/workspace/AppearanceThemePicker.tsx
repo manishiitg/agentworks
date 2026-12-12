@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import { Check, ChevronDown, Monitor, Moon, Sun, Trash2 } from 'lucide-react'
 import { defaultAppearance, INTERFACE_FONTS, systemMode, type AppearanceTheme } from '../../stores/appearanceTheme'
 import { useAppearanceStore } from '../../stores/useAppearanceStore'
@@ -18,6 +19,8 @@ export function AppearanceThemePicker({ menu = false }: { menu?: boolean }) {
   const fonts = useAppearanceStore(state => state.guide?.fonts)
   const typography = (patch: { interface_font?: string; interface_size?: number }) => void change('apply', patch, undefined, false)
   const semantics = (selected: boolean) => menu ? { role: 'menuitemradio' as const, 'aria-checked': selected } : { 'aria-pressed': selected }
+  const activeSavedRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => { activeSavedRef.current?.scrollIntoView?.({ block: 'nearest' }) }, [current.name])
 
   return <div role="group" aria-label="Themes" className="space-y-2.5">
     <div className="grid grid-cols-3 gap-1 rounded-lg bg-muted p-1">
@@ -37,9 +40,9 @@ export function AppearanceThemePicker({ menu = false }: { menu?: boolean }) {
           onClick={() => void change('apply', current.name === 'Default'
             ? { ...defaultAppearance(), mode, follow_system: follow, interface_font: current.interface_font, interface_size: current.interface_size, code_font: current.code_font, code_size: current.code_size }
             : { ...defaultAppearance(), mode, follow_system: follow })}
-          className={`flex h-7 max-md:h-9 min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${selected ? 'bg-card font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
+          className={`flex h-7 max-md:h-9 min-w-0 items-center justify-center whitespace-nowrap rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${menu ? 'gap-1 px-1 text-[11px]' : 'gap-1.5 px-2 text-xs'} ${selected ? 'bg-card font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
         >
-          <Icon aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+          <Icon aria-hidden="true" className={menu ? 'h-3 w-3 shrink-0' : 'h-3.5 w-3.5 shrink-0'} />
           <span className="truncate">{label}</span>
         </button>
       })}
@@ -47,11 +50,11 @@ export function AppearanceThemePicker({ menu = false }: { menu?: boolean }) {
 
     {saved.length > 0 && <div>
       <p className="px-1 pb-1 text-[11px] font-medium text-muted-foreground">Saved themes</p>
-      <div className="max-h-44 space-y-0.5 overflow-y-auto">
+      <div className="max-h-52 space-y-0.5 overflow-y-auto">
         {saved.map(theme => {
           const selected = current.name === theme.name
           const { bg, accent } = themeSwatch(theme)
-          return <div key={theme.name} className={`group flex items-center gap-1 rounded-md px-1 transition-colors ${selected ? 'bg-muted' : 'hover:bg-muted/70'}`}>
+          return <div key={theme.name} ref={selected ? activeSavedRef : undefined} className={`group flex items-center gap-1 rounded-md px-1 transition-colors ${selected ? 'bg-muted' : 'hover:bg-muted/70'}`}>
             <button
               type="button"
               {...semantics(selected)}
