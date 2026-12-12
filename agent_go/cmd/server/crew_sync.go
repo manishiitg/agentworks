@@ -329,10 +329,14 @@ func (api *StreamingAPI) crewSync(ctx context.Context, claims *UserClaims, id st
 			return crewSyncReply{ProjectID: existing, Binding: b}, nil
 		}
 		binding := crewroot.SyncBinding{Mode: "relay", ArchiveOnly: input.ArchiveOnly, SplitFiles: input.SplitFiles, PairID: input.PairID, Side: "server", Editing: "local", PeerProjectID: input.SourceID, MacName: input.MacName, MacID: input.MacID, MachineKind: normalizeMachineKind(input.MachineKind)}
-		created, err := api.createWorkspace(ctx, claims, crewProfileID, crewSpec{Name: input.Name}, false, workspaceCreation{SyncBinding: &binding})
+		// The Team's server copy of the caller's own Mac project: a link, not a new project, so it does not need the
+		// account's create permission (#7308; an editor's Start Team got 409 here).
+		created, err := api.createWorkspace(ctx, claims, crewProfileID, crewSpec{Name: input.Name}, false, workspaceCreation{SyncBinding: &binding, TeamLink: true})
 		if err != nil {
 			return crewSyncReply{}, err
 		}
+		access := userAccessForClaims(claims)
+		log.Printf("[CREW_RELAY] event=team_link_created user=%s server_project=%s source=%s can_create=%t", logUsernameForUserID(claims.UserID), created, input.SourceID, access.CanCreateIn(crewProfileID))
 		if err := crewroot.WriteSync(created, binding); err != nil {
 			return crewSyncReply{}, err
 		}

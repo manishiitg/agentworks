@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
+	"log"
 	"net/http"
 	"path"
 	"sort"
@@ -478,6 +479,9 @@ type workspaceCreation struct {
 	SyncBinding *crewroot.SyncBinding
 	ReservedID  string
 	Restore     bool
+	// TeamLink: the server copy of the caller's own Mac project, made when they start its Team (crewSync create).
+	// It is checked with projectLinkGate, which does not need the account's create permission (#7308).
+	TeamLink bool
 }
 
 func (api *StreamingAPI) createWorkspace(ctx context.Context, claims *UserClaims, profileID string, spec crewSpec, enableSchedules bool, creation workspaceCreation) (string, error) {
@@ -486,7 +490,19 @@ func (api *StreamingAPI) createWorkspace(ctx context.Context, claims *UserClaims
 			return "", err
 		}
 	}
-	if status, message := projectCreationGate(claims, profileID); status != 0 {
+	if creation.TeamLink {
+		if creation.SyncBinding == nil || creation.SyncBinding.Mode != "relay" || creation.SyncBinding.Side != "server" || len(spec.Functions) > 0 || len(spec.Schedules) > 0 || len(spec.Files) > 0 || spec.RootPath != "" {
+			return "", fmt.Errorf("a Team link is an empty server copy of a Mac project")
+		}
+		if status, message, reason := projectLinkGate(claims, profileID); status != 0 {
+			user := ""
+			if claims != nil {
+				user = logUsernameForUserID(claims.UserID)
+			}
+			log.Printf("[CREW_RELAY] event=team_link_refused user=%s reason=%s", user, reason)
+			return "", &crewSyncFailure{Code: "team_link_refused", Message: message, Status: status}
+		}
+	} else if status, message := projectCreationGate(claims, profileID); status != 0 {
 		return "", fmt.Errorf("%s", message)
 	}
 	spec, err := normalizeCrewSpec(spec)

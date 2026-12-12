@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/accesstokens"
 )
 
 // PLAT-746-972: a newly created split-folder twin lost its manifests when
@@ -105,5 +107,39 @@ func TestSplitRelayCreationRemainsAdmitted(t *testing.T) {
 			t.Fatal("unreadable existing twin was replaced by a duplicate")
 		}
 
+	}
+}
+
+// #7308: Start Team for your own Mac project makes its server copy (crewSync create). An editor without create
+// permission got 409 there. The copy needs every account check except create permission; ordinary creation still
+// needs it, and disabled accounts, accounts that cannot edit and narrow tokens stay refused.
+func TestTeamLinkNeedsEditNotCreatePermission(t *testing.T) {
+	f, _ := newExternalCrewCommandFixture(t)
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	withMemoryUserDirectory(t, `{"users":[{"id":"editor","username":"editor","role":"editor","products":["work"]},{"id":"viewer","username":"viewer","role":"viewer","products":["work"]},{"id":"gone","username":"gone","role":"editor","products":["work"],"disabled":true}]}`)
+	link := func(claims *UserClaims, source string) (crewSyncReply, error) {
+		ctx := context.WithValue(t.Context(), UserContextKey, claims)
+		return f.api.crewSync(ctx, claims, "new", crewSyncRequest{Action: "create", PairID: "pair-" + source, SourceID: source, Name: "Example " + source})
+	}
+	editor := &UserClaims{UserID: "editor", Username: "editor"}
+	created, err := link(editor, "mac-editor")
+	if err != nil || created.ProjectID == "" || created.Binding == nil || created.Binding.Mode != "relay" {
+		t.Fatalf("editor's Team link refused: %+v %v", created, err)
+	}
+	ctx := context.WithValue(t.Context(), UserContextKey, editor)
+	if _, err := f.api.createWorkspaceFromSpec(ctx, editor, crewProfileID, crewSpec{Name: "Ordinary"}, false); err == nil {
+		t.Fatal("an editor without create permission created an ordinary project")
+	}
+	if _, err := f.api.createWorkspace(ctx, editor, crewProfileID, crewSpec{Name: "Not a link"}, false, workspaceCreation{TeamLink: true}); err == nil {
+		t.Fatal("a Team link without its relay binding was created")
+	}
+	for name, claims := range map[string]*UserClaims{
+		"cannot edit":  {UserID: "viewer", Username: "viewer"},
+		"disabled":     {UserID: "gone", Username: "gone"},
+		"narrow token": {UserID: "editor", Username: "editor", AccessToken: &accesstokens.Token{Scopes: []string{"crews:read"}, AllCrews: true}},
+	} {
+		if _, err := link(claims, "mac-"+strings.ReplaceAll(name, " ", "-")); err == nil {
+			t.Fatalf("%s: Team link created", name)
+		}
 	}
 }

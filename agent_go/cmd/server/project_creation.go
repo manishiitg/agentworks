@@ -22,14 +22,42 @@ import (
 // service. The current caller creates their own project, including co-owners
 // whose current turn uses the main owner's provider account.
 func projectCreationGate(claims *UserClaims, profileID string) (int, string) {
+	status, message, _ := projectGate(claims, profileID, true)
+	return status, message
+}
+
+// projectLinkGate admits the server copy made when someone starts a Team for their own Mac project (#7308): the link
+// the Team needs, not a new project of their choosing. It keeps every check of projectCreationGate (signed in, the
+// product, not disabled, may edit, the connection's token) except the account's create permission, so an editor
+// can start a Team without being allowed to create ordinary projects. reason names the check that refused.
+func projectLinkGate(claims *UserClaims, profileID string) (status int, message, reason string) {
+	return projectGate(claims, profileID, false)
+}
+
+func projectGate(claims *UserClaims, profileID string, create bool) (int, string, string) {
 	if claims == nil || strings.TrimSpace(claims.UserID) == "" {
-		return http.StatusUnauthorized, "Sign in to create a project."
+		return http.StatusUnauthorized, "Sign in to create a project.", "signed_out"
 	}
 	access := userAccessForClaims(claims)
-	if !isProjectProfileID(profileID) || !workspaceOriginAllowed(claims, profileID) || access.Disabled || !access.CanEdit || !access.CanCreateIn(profileID) || !workspaceCreateTokenAllowed(claims) {
-		return http.StatusForbidden, "This account cannot create a project here. An administrator can change its create permissions."
+	reason := ""
+	switch {
+	case !isProjectProfileID(profileID):
+		reason = "not_project_product"
+	case !workspaceOriginAllowed(claims, profileID):
+		reason = "product_not_allowed"
+	case access.Disabled:
+		reason = "account_disabled"
+	case !access.CanEdit:
+		reason = "cannot_edit"
+	case create && !access.CanCreateIn(profileID):
+		reason = "cannot_create"
+	case !workspaceCreateTokenAllowed(claims):
+		reason = "token_scope"
 	}
-	return 0, ""
+	if reason != "" {
+		return http.StatusForbidden, "This account cannot create a project here. An administrator can change its create permissions.", reason
+	}
+	return 0, "", ""
 }
 
 func projectCreationWarning(err error) string {
