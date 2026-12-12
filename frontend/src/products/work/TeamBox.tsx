@@ -10,7 +10,7 @@ import { CatchUpSheet } from './CatchUpSheet'
 import { ChatAccess } from './ChatAccess'
 import { HandoverSheet } from './HandoverSheet'
 import { teamCanReadChat } from './catchUpDraft'
-import { handoverPeople } from './handoverDraft'
+import { handoverPeople, revealHandover } from './handoverDraft'
 import { openCrewAccess } from './MacSharedAgents'
 import { useChatPresence } from './useChatPresence'
 import { crewSharePage, teamChanged, teamFailure, teamRequest, type CrewShareAgent, type TeamHandover, type TeamTabAgent, type TeamTabState } from './teamApi'
@@ -208,12 +208,19 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId }: {
       {handovers.map(handover => {
         const [word, dot] = STATUS[handover.status] || [handover.status, 'bg-muted-foreground']
         const person = teammates.find(entry => entry.user_id === handover.person_id)
-        return <div key={handover.id} title={`${handover.direction === 'sent' ? 'To' : 'From'} ${handover.person_name}${handover.status_note ? ` · ${handover.status_note}` : ''}`}
-          className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm">
+        return <button type="button" key={handover.id} onClick={() => {
+          const missing = !revealHandover(handover.id)
+          console.info('[TEAM_HANDOVER]', { event: 'open_card', project: target?.project, handover: handover.id, reason: missing ? 'not_in_view' : 'card_found' })
+          if (missing) {
+            useChatStore.getState().addToast('Open the original chat and load the handoff to see its card.', 'info')
+          }
+          close()
+        }} title={`${handover.direction === 'sent' ? 'To' : 'From'} ${handover.person_name}${handover.status_note ? ` · ${handover.status_note}` : ''}`}
+          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm hover:bg-muted">
           <Avatar {...person} name={person?.name || handover.person_name} connection={target?.connection} className="h-5 w-5 shrink-0 text-[9px]" />
           <span className="min-w-0 flex-1 truncate">{handover.title}</span>
           <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px]"><span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${dot}`} />{word}</span>
-        </div>
+        </button>
       })}
     </>}
     {mine && agent && <>

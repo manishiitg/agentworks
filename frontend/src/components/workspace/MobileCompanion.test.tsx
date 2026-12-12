@@ -18,7 +18,7 @@ const mocks = vi.hoisted(() => ({
   openGlobalTab: vi.fn(() => true),
   openGlobalActivitySession: vi.fn().mockResolvedValue(undefined),
   sendWorkspacePaneMessageToChat: vi.fn().mockResolvedValue(undefined),
-  teamState: { view: undefined as undefined | { team?: { on?: boolean }; shared_in?: unknown; agents?: Array<{ key: string; mine?: boolean; in_team?: boolean; chat_share?: string }> } },
+  teamState: { target: { project: "proj-1" }, view: undefined as undefined | { team?: { on?: boolean }; shared_in?: unknown; agents?: Array<{ key: string; mine?: boolean; in_team?: boolean; chat_share?: string }> } },
   teamAgentRow: undefined as undefined | { key: string; mine?: boolean; in_team?: boolean; chat_share?: string },
   computerPlace: 'online' as 'online' | 'mac' | 'mac_off' | null,
   teammateIdentity: null as null | { name: string; person: string; online?: boolean; working?: boolean; canPairWrite?: boolean },
@@ -69,6 +69,7 @@ vi.mock('../chat/AgentCard', () => ({
 }))
 // AgentPlaceMark reads machine colours. This fixture has no connected machines or live feed.
 vi.mock('../../stores/useConnectedWorkStore', () => ({
+  hasDesktopConnections: () => false,
   useConnectedWorkStore: (select: (state: { connections: never[] }) => unknown) => select({ connections: [] }),
 }))
 
@@ -99,7 +100,12 @@ vi.mock('../../products/work/TeammateChatIdentity', () => ({
 vi.mock('../../products/work/teamApi', () => ({
   teamRequest: vi.fn(),
   useTeamTab: () => mocks.teamState,
+  useChatTeam: () => ({ state: {} }),
   teamAgentForTab: () => mocks.teamAgentRow,
+}))
+vi.mock('../../products/work/TeamBox', () => ({
+  TeamBox: ({ agent, projectId, tabId }: { agent?: { key: string }; projectId: string; tabId: string }) =>
+    <button data-testid="team-box" data-project={projectId} data-agent-key={agent?.key} data-tab={tabId} />,
 }))
 // The chat invitation flow has its own phone test. Keep its account services out of the header fixture.
 vi.mock('../../products/work/PairButton', () => ({
@@ -121,7 +127,7 @@ afterEach(() => {
   mocks.tabEvents = {}
   mocks.activeSessionsCache = []
   mocks.crewAgentsState = { projectId: null, agents: [] }
-  mocks.teamState = { view: undefined }
+  mocks.teamState = { target: { project: 'proj-1' }, view: undefined }
   mocks.teamAgentRow = undefined
   mocks.computerPlace = 'online'
   mocks.teammateIdentity = null
@@ -523,7 +529,7 @@ describe('MobileCompanion Needs-you cards (#6387)', () => {
         },
       } as ChatTab,
     }
-    mocks.teamState = { view: { team: { on: true } } }
+    mocks.teamState = { target: { project: 'proj-1' }, view: { team: { on: true } } }
     mocks.teamAgentRow = { key: 'agent-a', mine: true, in_team: true, chat_share: 'summaries' }
 
     const host = document.createElement('div')
@@ -543,7 +549,8 @@ describe('MobileCompanion Needs-you cards (#6387)', () => {
         )
       })
 
-      const menu = host.querySelector('[data-testid="chat-invite"]')
+      const menu = host.querySelector('[data-testid="team-box"]')
+      expect(menu?.getAttribute('data-tab')).toBe('tab-a')
       expect(menu?.closest('[data-testid="mobile-header-identity"]')).toBeTruthy()
       expect(menu?.getAttribute('data-project')).toBe('proj-1')
       expect(menu?.getAttribute('data-agent-key')).toBe('agent-a')
@@ -569,7 +576,7 @@ describe('MobileCompanion Needs-you cards (#6387)', () => {
         },
       } as ChatTab,
     }
-    mocks.teamState = { view: { team: { on: true } } }
+    mocks.teamState = { target: { project: 'proj-1' }, view: { team: { on: true } } }
     mocks.teamAgentRow = { key: 'agent-b', mine: true, in_team: true }
 
     const host = document.createElement('div')
@@ -590,6 +597,7 @@ describe('MobileCompanion Needs-you cards (#6387)', () => {
       })
 
       expect(host.querySelector('[data-testid="chat-invite"]')).toBeNull()
+      expect(host.querySelector('[data-testid="team-box"]')).toBeNull()
       expect(host.querySelector('[data-testid="mobile-header-share-button"]')).toBeNull()
     } finally {
       await act(async () => root.unmount())

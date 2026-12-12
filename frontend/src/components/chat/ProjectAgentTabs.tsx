@@ -1,3 +1,4 @@
+import { useHeaderTeam } from '../../products/work/useHeaderTeam'
 import { TeamBox } from '../../products/work/TeamBox'
 import { takeSidebarProjectAction, useSidebarProjectAction } from '../../products/work/sidebarProjectActions'
 import { AGENT_START_OPTION_EVENT, type AgentStartOption } from '../../products/work/agentStartOption'
@@ -29,7 +30,7 @@ import { compactOwnerChatName, ownerShortName } from './chatTabName'
 import { ProjectWorkspaceTitle } from './ProjectWorkspaceTitle'
 import { MobileWorkspaceNavigationContext } from '../workspace/MobileWorkspaceNavigation'
 import { openCrewAccess, openCrewAskThread, useCrewAsking, useCrewLivesOnMac, useYourComputerSummary, type CloudState } from '../../products/work/YourComputerPanel'
-import { agentSetupForTab, teamAgentForTab, useChatTeam, useTeamTab } from '../../products/work/teamApi'
+import { agentSetupForTab, teamAgentForTab, useTeamTab } from '../../products/work/teamApi'
 import { replaceEmptyChat as replaceEmptyChatTab } from '../../products/work/AgentPlaces'
 import type { ChatTabPillProps } from './ChatTabPill'
 import { AgentHeaderLine, useCrewAgentsStore, useOpenAgentStore, type CrewAgentActions, type CrewAgentRow, type CrewClosedAgent } from './AgentCard'
@@ -462,15 +463,8 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
   // The person's own online agent (#4121) is theirs to type into, though grouped under its project.
   const watchingOther = !!openTab && tabOwnerId(openTab) !== '' && !openTab.metadata?.agentProfileOnlineProject
   const ownChat = surface === 'work' && !nativeHeader && openTab && canControl(openTab) && isAgentTab(openTab) ? openTab : undefined
-  const chatKey = ownChat?.metadata?.agentProfileConversationKey
-  const elsewhere = ownChat?.metadata?.agentProfileOnlineProject
-  const embedded = elsewhere && (!elsewhere.kind || elsewhere.kind === 'online') ? elsewhere : undefined
-  const direct = ownChat && team?.team.on ? teamAgentForTab(teamState, chatKey, ownChat.tabId === canonicalTabId, true) : undefined
-  const joinedProject = embedded?.id ?? (onlineProject && !elsewhere && !team?.team.on && (team || teamState.error) ? placeProject : undefined)
-  const joined = useChatTeam(joinedProject, chatKey, embedded?.connection || remoteProjectConnection(placeProject))
-  const chatTeam = joinedProject ? joined.state : teamState
-  const ownTeamRow = joinedProject ? joined.agent : direct
-  const chatAccess = ownChat && placeProject && chatTeam.target && chatTeam.view?.team.on && (!joinedProject || ownTeamRow)
+  const { chatTeam, ownTeamRow, showTeam } = useHeaderTeam(teamState, placeProject, ownChat, ownChat?.tabId === canonicalTabId)
+  const chatAccess = ownChat && placeProject && showTeam
     ? <TeamBox key={ownChat.tabId} state={chatTeam} agent={ownTeamRow} projectId={placeProject} tabId={ownChat.tabId} sessionId={ownChat.sessionId ?? undefined} />
     : null
   const openAgent = crewAgents.find(agent => agent.tabId === openTab?.tabId)
