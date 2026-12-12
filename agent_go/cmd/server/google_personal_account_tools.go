@@ -16,19 +16,29 @@ import (
 
 type personalGoogleAccountRow struct {
 	personalConnectionPermissions
-	ID        string                  `json:"id"`
-	Owner     string                  `json:"owner"`
-	Label     string                  `json:"label"`
-	Selected  bool                    `json:"selected"`
-	Connected bool                    `json:"connected"`
-	Mine      bool                    `json:"mine"`
-	Google    GmailConnectionResponse `json:"google"`
+	ID            string                  `json:"id"`
+	Owner         string                  `json:"owner"`
+	Label         string                  `json:"label"`
+	Selected      bool                    `json:"selected"`
+	ChatSelected  bool                    `json:"chat_selected,omitempty"`
+	DefaultForAll bool                    `json:"default_for_all,omitempty"`
+	Connected     bool                    `json:"connected"`
+	Mine          bool                    `json:"mine"`
+	Google        GmailConnectionResponse `json:"google"`
 }
 
 // The website and Builder/MCP use the same saved records and operations.
 func (api *StreamingAPI) personalGoogleOperation(r *http.Request, workspace string, args map[string]interface{}) (any, error) {
 	action, _ := args["action"].(string)
-	if action != "detach" {
+	sessionID, _ := args["session_id"].(string)
+	if scopeArg, _ := args["scope"].(string); scopeArg == "chat" {
+		if action != "attach" && action != "detach" {
+			return nil, fmt.Errorf("Choose attach or detach to pick this chat's Google account.")
+		}
+		id, _ := args["connection_id"].(string)
+		return api.setChatGoogleAccount(r, sessionID, id, action == "attach")
+	}
+	if action != "detach" && action != "set_default" && action != "use_default" && action != "project_off" && action != "project_on" {
 		if err := personalAccountManagementScope(r, workspace, action == "connect"); err != nil {
 			return nil, err
 		}
@@ -45,19 +55,62 @@ func (api *StreamingAPI) personalGoogleOperation(r *http.Request, workspace stri
 		scope := gmailToolScope(workspace)
 		scope.UserID = actor
 		scope.Workspace = personalConnectionItemRoot(actor, workspace)
+		defaultConn, hasDefault := svc.PersonalDefaultFor(actor)
+		activePersonal, personalSource, hasActivePersonal := svc.ResolvePersonalProjectAccount(actor, scope.Workspace)
+		projectOff := workspace != "" && personalSource == "off"
+		projectOverride := workspace != "" && personalSource == "override"
+		chatID := ""
+		if sessionID = strings.TrimSpace(sessionID); sessionID != "" {
+			if _, cid, found := chatGoogleConnectionFor(r.Context(), productWorkspaceUserID(r.Context()), sessionID); found && cid != "" {
+				chatID = cid
+			}
+		}
 		for _, c := range svc.ListConnections() {
-			selected := workspace != "" && c.UsableFrom(scope)
-			if c.IsPrivate() && c.OwnerID != actor && !selected || !c.IsPrivate() && (workspace != "" || !currentUserIsAdmin(r)) {
+			explicitSelected := workspace != "" && c.UsableFrom(scope)
+			isMine := c.OwnerID == actor
+			if c.IsPrivate() && !isMine && !explicitSelected || !c.IsPrivate() && (workspace != "" || !currentUserIsAdmin(r)) {
 				continue
+			}
+			selected := explicitSelected
+			if workspace != "" && c.Personal && isMine {
+				selected = hasActivePersonal && activePersonal.ID == c.ID
 			}
 			conn := projectGmailConnection(r, svc, c, svc.GetConfig().DefaultConnectionID)
 			permissions := personalConnectionAccess(r, c.OwnerID, workspace, selected, "Google", "Connections")
 			if !c.IsPrivate() {
 				permissions.CanManage, permissions.CanReconnect = conn.CanManage, conn.CanReconnect
 			}
-			accounts = append(accounts, personalGoogleAccountRow{personalConnectionPermissions: permissions, ID: c.ID, Owner: c.OwnerID, Label: conn.Email, Selected: selected, Connected: conn.Auth.Authenticated, Mine: c.OwnerID == actor, Google: conn})
+			accounts = append(accounts, personalGoogleAccountRow{
+				personalConnectionPermissions: permissions,
+				ID:                            c.ID,
+				Owner:                         c.OwnerID,
+				Label:                         conn.Email,
+				Selected:                      selected,
+				ChatSelected:                  isMine && chatID != "" && c.ID == chatID,
+				DefaultForAll:                 c.Personal && isMine && hasDefault && c.ID == defaultConn.ID,
+				Connected:                     conn.Auth.Authenticated,
+				Mine:                          isMine,
+				Google:                        conn,
+			})
 		}
-		result := map[string]any{"accounts": accounts, "can_connect": personalAccountManagementScope(r, workspace, true) == nil, "notice": googleAccountSharingNotice}
+		result := map[string]any{
+			"accounts":         accounts,
+			"can_connect":      personalAccountManagementScope(r, workspace, true) == nil,
+			"notice":           googleAccountSharingNotice,
+			"project_off":      projectOff,
+			"project_override": projectOverride,
+		}
+		if hasDefault {
+			result["default_connection_id"] = defaultConn.ID
+		}
+		if chatID != "" {
+			for _, acct := range accounts {
+				if acct.ChatSelected {
+					result["chat_connection_id"] = chatID
+					break
+				}
+			}
+		}
 		// Which Google account this item actually uses for its Google apps, so the screen can say so
 		// even when the answer is the company default and no personal account is attached here.
 		if workspace != "" {
@@ -74,6 +127,37 @@ func (api *StreamingAPI) personalGoogleOperation(r *http.Request, workspace stri
 			return nil, err
 		}
 		return map[string]any{"selected": action == "attach", "notice": googleAccountSharingNotice}, nil
+	case "set_default":
+		if actor == "" || !canManagePersonalConnection(r, actor) {
+			return nil, fmt.Errorf("Sign in to manage your Google accounts.")
+		}
+		if err := svc.SetPersonalDefault(r.Context(), actor, id); err != nil {
+			return nil, err
+		}
+		return map[string]any{"default_connection_id": id, "message": "This Google account is now your default across all projects."}, nil
+	case "use_default":
+		if actor == "" || !canManagePersonalConnection(r, actor) {
+			return nil, fmt.Errorf("Sign in to manage your Google accounts.")
+		}
+		root := personalConnectionItemRoot(actor, workspace)
+		if err := svc.ResetPersonalProjectToDefault(r.Context(), actor, root); err != nil {
+			return nil, err
+		}
+		return map[string]any{"project_override": false, "project_off": false, "message": "This project now follows your all-projects default Google account."}, nil
+	case "project_off", "project_on":
+		if actor == "" || !canManagePersonalConnection(r, actor) {
+			return nil, fmt.Errorf("Sign in to manage your Google accounts.")
+		}
+		root := personalConnectionItemRoot(actor, workspace)
+		off := action == "project_off"
+		if err := svc.SetPersonalProjectOff(r.Context(), actor, root, off); err != nil {
+			return nil, err
+		}
+		msg := "Google apps are back on in this project."
+		if off {
+			msg = "Google apps are turned off in this project. Your other projects keep your default."
+		}
+		return map[string]any{"project_off": off, "message": msg}, nil
 	case "connect":
 		var input struct {
 			GoogleAppConnectRequest
@@ -105,7 +189,12 @@ func (api *StreamingAPI) personalGoogleOperation(r *http.Request, workspace stri
 			input.ClientName = services.PlatformGoogleClientName
 		}
 		// Never accept credential paths, owner, or product selections from the body.
-		create := services.GmailConnectionInput{Personal: true, OwnerID: actor, Workspaces: googleSelectedWorkspaces(personalConnectionItemRoot(actor, workspace)), DisplayName: googleAppDisplayName(input.DisplayName), ClientName: input.ClientName, AllowReadAccess: input.AllowReadAccess, AllowAgentWriteAccess: input.AllowAgentWriteAccess, Services: input.Services, ServicesSet: true}
+		// New personal connections become the owner's all-projects default automatically
+		// once signed in (#7447) — never silently attaching to a shared project for teammates.
+		if root := personalConnectionItemRoot(actor, workspace); root != "" && svc.IsPersonalProjectOff(actor, root) {
+			_ = svc.SetPersonalProjectOff(r.Context(), actor, root, false)
+		}
+		create := services.GmailConnectionInput{Personal: true, OwnerID: actor, DisplayName: googleAppDisplayName(input.DisplayName), ClientName: input.ClientName, AllowReadAccess: input.AllowReadAccess, AllowAgentWriteAccess: input.AllowAgentWriteAccess, Services: input.Services, ServicesSet: true}
 		conn, err := svc.CreateOrReusePersonalGooglePending(r.Context(), create)
 		if err != nil {
 			return nil, err
@@ -113,7 +202,7 @@ func (api *StreamingAPI) personalGoogleOperation(r *http.Request, workspace stri
 		id = conn.ID
 	case "disconnect", "reconnect", "set_inbox_account":
 	default:
-		return nil, fmt.Errorf("Choose list_saved, connect, attach, detach, reconnect, disconnect or set_inbox_account.")
+		return nil, fmt.Errorf("Choose list_saved, connect, attach, detach, set_default, use_default, project_off, project_on, reconnect, disconnect or set_inbox_account.")
 	}
 	c, ok := svc.GetConnection(id)
 	if !ok || !canManageGoogleAccount(r, c) {
@@ -183,6 +272,9 @@ func (api *StreamingAPI) handlePersonalGoogleAccounts(w http.ResponseWriter, r *
 	}
 	args := map[string]interface{}{"action": "list_saved"}
 	workspace := r.URL.Query().Get("workspace_path")
+	if session := strings.TrimSpace(r.URL.Query().Get("session_id")); session != "" {
+		args["session_id"] = session
+	}
 	if r.Method == http.MethodPost {
 		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&args) != nil {
 			writeAgentProfileError(w, 400, "Choose a Google account and action.")
@@ -198,12 +290,13 @@ func (api *StreamingAPI) handlePersonalGoogleAccounts(w http.ResponseWriter, r *
 	writeAgentProfileJSON(w, 200, result)
 }
 
-func (api *StreamingAPI) registerPersonalGoogleAccountTool(reg definitionToolRegistrar, workspace string) error {
+func (api *StreamingAPI) registerPersonalGoogleAccountTool(reg definitionToolRegistrar, workspace, sessionID string) error {
 	return reg.RegisterCustomTool("manage_google_account",
-		"Manage personal Google accounts saved in your Vault. list_saved shows reusable accounts and whether they are used here. connect saves your account and, when called from an item you build, explicitly adds it here, returning a Google sign-in link. attach/detach adds or removes the saved account here; disconnect removes it everywhere; reconnect signs in again and can update permissions. On the website, accounts are managed in each project's Vault panel. Only the account owner signs in; existing Builder and account-management permissions apply. Personal Google connections use gog. On servers, set_inbox_account selects one of your own connected Gmail accounts with read access for personal Gmail Watchers. Personal Gmail Watchers remain explicitly enabled. It does not lend general mailbox access to projects or start work. Company accounts stay administrator-managed. "+googleAccountSharingNotice,
+		"Manage personal Google accounts saved in your Vault. Connect once and your default Google account works across all your projects automatically; each project uses at most one at a time, and one chat can use another of your own (attach/detach with scope chat: only on turns you type in this chat; schedules and Watchers keep the project's). list_saved shows reusable accounts, your all-projects default, and what is used here. connect saves your account and returns a Google sign-in link. attach/detach selects one account for this project (or for this chat with scope chat) or turns it off here; set_default makes an account your default across all projects; use_default resets this project to your all-projects default; project_off/project_on turns personal Google off or back on for just this project; disconnect removes it everywhere; reconnect signs in again and can update permissions. On servers, set_inbox_account selects one of your own connected Gmail accounts with read access for personal Gmail Watchers. Company accounts stay administrator-managed. "+googleAccountSharingNotice,
 		map[string]interface{}{"type": "object", "properties": map[string]interface{}{
-			"action":                   map[string]interface{}{"type": "string", "enum": []string{"list_saved", "connect", "attach", "detach", "disconnect", "reconnect", "set_inbox_account"}},
+			"action":                   map[string]interface{}{"type": "string", "enum": []string{"list_saved", "connect", "attach", "detach", "set_default", "use_default", "project_off", "project_on", "disconnect", "reconnect", "set_inbox_account"}},
 			"connection_id":            map[string]interface{}{"type": "string"},
+			"scope":                    map[string]interface{}{"type": "string", "enum": []string{"project", "chat"}, "description": "attach/detach only: project (default) or chat, for this chat only."},
 			"client_name":              map[string]interface{}{"type": "string", "description": "Optional saved Google sign-in app; omit to use the company app."},
 			"everything":               map[string]interface{}{"type": "boolean", "description": "connect only: one-click sign-in with every Google app on (Gmail reads, drafts and sends; Drive, Docs, Sheets, Slides and Calendar read and edit). Use it when the person just wants their Google connected; it overrides services and the Gmail switches."},
 			"allow_read_access":        map[string]interface{}{"type": "boolean"},
@@ -216,6 +309,11 @@ func (api *StreamingAPI) registerPersonalGoogleAccountTool(reg definitionToolReg
 				if target == "" {
 					return "", fmt.Errorf("Open your project's Vault panel on the website to finish Google sign-in.")
 				}
+			}
+			// The chat is always the one this tool runs in, never one named in the arguments.
+			delete(args, "session_id")
+			if strings.TrimSpace(sessionID) != "" {
+				args["session_id"] = sessionID
 			}
 			req := httptest.NewRequest(http.MethodPost, target, nil).WithContext(ctx)
 			result, err := api.personalGoogleOperation(req, workspace, args)

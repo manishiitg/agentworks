@@ -9,6 +9,7 @@ import (
 	"log"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -30,6 +31,7 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workspaceref"
 	unifiedevents "github.com/manishiitg/mcpagent/events"
 	"github.com/manishiitg/mcpagent/llm"
+	"github.com/manishiitg/mcpagent/mcpclient"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 )
 
@@ -647,6 +649,7 @@ func (api *StreamingAPI) resolveAgentProfileForQuery(ctx context.Context, req *Q
 	}
 	agentRole := ""
 	chatSlack := ""
+	chatGoogle := ""
 	if profile.ID == workproduct.ProfileID {
 		agentRole = agentRolePrompt(ctx, tabOwner, profile.ID, req.AgentProfileConversationKey, workspacePath)
 		// The chat's reply style is a standing rule of the chat, looked up from the
@@ -655,6 +658,7 @@ func (api *StreamingAPI) resolveAgentProfileForQuery(ctx context.Context, req *Q
 		replyTab, replyTabFound := chatContextTabForSession(ctx, tabOwner, sessionID)
 		if replyTabFound {
 			chatSlack = strings.TrimSpace(replyTab.Identity.SlackConnectionID)
+			chatGoogle = strings.TrimSpace(replyTab.Identity.GoogleConnectionID)
 			replyTab.Identity = chatRepliesFor(ctx, tabOwner, replyTab.Identity)
 			agentRole += chatReplyStylePrompt(replyTab.Identity)
 		}
@@ -1053,14 +1057,56 @@ func (api *StreamingAPI) resolveAgentProfileForQuery(ctx context.Context, req *Q
 		req.SessionTitle = promptContext.ProjectTitle
 	}
 	selectedServers := origEnabledServers
-	if mcpInitialized && chatSlack != "" {
+	ownerTypedTurn := othersAsking == "" && personTypedChatTurn(ctx, *req, sessionID, false)
+	activeChatSlack := ""
+	if chatSlack != "" {
 		// The chat's own Slack workspace (#7326) replaces the project's on turns its owner typed here.
-		if othersAsking != "" || !personTypedChatTurn(ctx, *req, sessionID, false) {
+		if !ownerTypedTurn {
 			log.Printf("[SLACK_ACCOUNTS] event=chat_choice_skipped session=%s account=%s reason=not_owner_typed_turn triggered_by=%q", sessionID, chatSlack, req.TriggeredBy)
 		} else {
-			swapped, replaced, reason := chatSlackSelection(mcpSelected, chatSlack, func(id string) string { return vaultConnectionProvider(ctx, id) })
-			log.Printf("[SLACK_ACCOUNTS] event=chat_choice_turn session=%s account=%s replaced=%d reason=%s", sessionID, chatSlack, replaced, reason)
-			mcpSelected = swapped
+			activeChatSlack = chatSlack
+		}
+	}
+	common.SetSessionSlackConnection(sessionID, activeChatSlack)
+	activeChatGoogle := ""
+	if chatGoogle != "" {
+		// The chat's own Google account (#7447) replaces the project's on turns its owner typed here.
+		if !ownerTypedTurn {
+			log.Printf("[GOOGLE_ACCOUNTS] event=chat_choice_skipped session=%s account=%s reason=not_owner_typed_turn triggered_by=%q", sessionID, chatGoogle, req.TriggeredBy)
+		} else {
+			activeChatGoogle = chatGoogle
+			log.Printf("[GOOGLE_ACCOUNTS] event=chat_choice_turn session=%s account=%s reason=applied", sessionID, chatGoogle)
+			if req.notificationItemWorkspace == "" && workspacePath != "" {
+				req.notificationItemWorkspace = personalConnectionItemRoot(tabOwner, workspacePath)
+			}
+			req.notificationMailConnectionID = activeChatGoogle
+		}
+	}
+	common.SetSessionGoogleConnection(sessionID, activeChatGoogle)
+	if mcpInitialized && activeChatSlack != "" {
+		swapped, replaced, reason := chatSlackSelection(mcpSelected, activeChatSlack, func(id string) string { return vaultConnectionProvider(ctx, id) })
+		log.Printf("[SLACK_ACCOUNTS] event=chat_choice_turn session=%s account=%s replaced=%d reason=%s", sessionID, activeChatSlack, replaced, reason)
+		mcpSelected = swapped
+	} else if mcpInitialized && othersAsking == "" && userID != "" && workspacePath != "" && vaultConfigured() {
+		// Apply the user's personal all-projects Slack default or per-project off/override (#7447)
+		// on chosen-apps-only projects too; automatic-apps projects resolve it in vault_app_changes.go.
+		if slices.Contains(mcpSelected, mcpclient.NoServers) {
+			if ownSlacks, err := ownVaultSlacks(ctx, userID); err == nil && len(ownSlacks) > 0 {
+				activeID, _, _, isOff := resolvePersonalSlackForProject(ctx, userID, workspacePath, mcpSelected, true, ownSlacks)
+				if isOff {
+					filtered := make([]string, 0, len(mcpSelected))
+					for _, s := range mcpSelected {
+						if cid, ok := strings.CutPrefix(vaultSelectionName(s), "vault_"); ok && vaultConnectionProvider(ctx, cid) == "slack" {
+							continue
+						}
+						filtered = append(filtered, s)
+					}
+					mcpSelected = filtered
+				} else if activeID != "" && !containsExactString(mcpSelected, vaultServerName(activeID)) {
+					swapped, _, _ := chatSlackSelection(mcpSelected, activeID, func(id string) string { return vaultConnectionProvider(ctx, id) })
+					mcpSelected = swapped
+				}
+			}
 		}
 	}
 	if mcpInitialized {

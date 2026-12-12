@@ -667,6 +667,8 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   const messageLimit = chatContextView?.message_limit
   // The personal Slack workspace this chat uses instead of the project's (#7326); empty when it follows the project.
   const chatSlackWorkspace = chatContextView?.slack_workspace
+  // The personal Google account this chat uses instead of the project's (#7447); empty when it follows the project.
+  const chatGoogleAccount = chatContextView?.google_account
   // ⌥↵: the picker for this message's own limit; picking one sets it on the server and sends the message.
   const [limitPickOpen, setLimitPickOpen] = useState(false)
   // Another person's chat with a shared agent is read here; the viewer's own one keeps its chat box.
@@ -3937,6 +3939,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                     : undefined} />}
                 {developerMode && agentProfileId === 'work' && tabSessionId && <ContextRing sessionId={tabSessionId} busy={isTurnInFlight} />}
                 {agentProfileId === 'work' && chatSlackWorkspace && <span data-testid="chat-slack-chip" className="inline-flex max-w-40 items-center rounded px-1 py-0.5 text-[11px] text-muted-foreground" title={`This chat uses your ${chatSlackWorkspace} Slack instead of the project's. Change it in the project's Slack settings.`}><span className="truncate">Slack: {chatSlackWorkspace}</span></span>}
+                {agentProfileId === 'work' && chatGoogleAccount && <span data-testid="chat-google-chip" className="inline-flex max-w-48 items-center rounded px-1 py-0.5 text-[11px] text-muted-foreground" title={`This chat uses your ${chatGoogleAccount} Google account instead of the project's. Change it in the project's Google apps settings.`}><span className="truncate">Google: {chatGoogleAccount}</span></span>}
                 {agentProfileId === 'work' && !phone && <CodeChatConnectionStatus sessionId={activeTab?.sessionId || ''} />}
                 {/* A Code/Crew tab names its account: global:<provider> (or empty: the selected provider's server account) is a shared account with its own limit; anything else is the person's own. */}
                 <SharedTokenUsageChip accountProvider={sharedAccountProvider(activeTab?.metadata?.agentProfileConnectionID

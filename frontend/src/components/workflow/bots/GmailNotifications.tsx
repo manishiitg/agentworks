@@ -19,9 +19,10 @@ type GmailNotificationsBots = Pick<WorkflowBots,
   | 'gmailOAuthClientError' | 'removeGmailMailboxAndClient' | 'loadGmailConnections'
 >
 
-export function GmailNotifications({ bots, workspacePath, signInSetup }: {
+export function GmailNotifications({ bots, workspacePath, tabId, signInSetup }: {
   bots: GmailNotificationsBots
   workspacePath: string | null
+  tabId?: string
   signInSetup?: ReactNode
 }) {
   const [signInUrl, setSignInUrl] = useState('')
@@ -85,6 +86,7 @@ export function GmailNotifications({ bots, workspacePath, signInSetup }: {
     <PersonalAccountsPanel
       provider="google"
       workspacePath={workspacePath}
+      tabId={tabId}
       compact
       hasCompanyAccounts={companyAccounts.length > 0}
       onChanged={bots.loadGmailConnections}
@@ -119,7 +121,11 @@ export function GmailNotifications({ bots, workspacePath, signInSetup }: {
             </div>
           )}
           {(companyAccounts.length > 0 || hasAttachedPersonal) && (
-            <p className="px-0.5 text-xs text-muted-foreground">Shared with people who can run or edit this project. Removing an account here leaves other projects connected.</p>
+            <p className="px-0.5 text-xs text-muted-foreground">
+              {companyAccounts.length > 0 && !hasAttachedPersonal
+                ? 'Company Google accounts are available to everyone who can run or edit this project.'
+                : 'Your personal Google account works across your projects on your turns. On shared projects, teammates use their own Google account.'}
+            </p>
           )}
           {gmailError && <StatusBanner tone="error">{gmailError}</StatusBanner>}
           {signInSetup && (

@@ -209,6 +209,10 @@ type ProductAgentIdentity struct {
 	// connections used on the turns they type here instead of the project's (chat_slack_account.go). "" follows the
 	// project.
 	SlackConnectionID string `json:"slack_connection_id,omitempty"`
+	// GoogleConnectionID is this chat's own personal Google account (#7447): one of the owner's saved personal Google
+	// accounts used on the turns they type here instead of the project's (chat_google_account.go). "" follows the
+	// project.
+	GoogleConnectionID string `json:"google_connection_id,omitempty"`
 	// AskedBy and AskedByName identify the teammate who initiated a hidden teammate /btw side-check (#7215),
 	// so the receiving owner sees who asked, the side question, and the reply (never the requester's private chat).
 	AskedBy     string `json:"asked_by,omitempty"`
@@ -425,8 +429,10 @@ type chatContextChange struct {
 	ForwardMinutes *int
 	// SlackConnection is the chat's own Slack workspace (#7326); "" follows the project again.
 	SlackConnection *string
-	AskedBy         *string
-	AskedByName     *string
+	// GoogleConnection is the chat's own personal Google account (#7447); "" follows the project again.
+	GoogleConnection *string
+	AskedBy          *string
+	AskedByName      *string
 }
 
 func (store productConversationRegistryStore) setChatContextOptions(ctx context.Context, userID, profileID, conversationKey string, change chatContextChange, actor string) (ProductAgentIdentity, error) {
@@ -486,6 +492,9 @@ func (store productConversationRegistryStore) setChatContextOptions(ctx context.
 	}
 	if change.SlackConnection != nil {
 		identity.SlackConnectionID = strings.TrimSpace(*change.SlackConnection)
+	}
+	if change.GoogleConnection != nil {
+		identity.GoogleConnectionID = strings.TrimSpace(*change.GoogleConnection)
 	}
 	identity.UpdatedBy = strings.TrimSpace(actor)
 	identity.UpdatedAt = time.Now().UTC().Format(time.RFC3339)

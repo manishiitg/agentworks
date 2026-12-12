@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/cmd/server/services"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/common"
 	llmtypes "github.com/manishiitg/multi-llm-provider-go/llmtypes"
 )
 
@@ -107,7 +108,11 @@ func handleSendEmail(ctx context.Context, args map[string]interface{}) (string, 
 		if base.Gmail != nil {
 			dest.Gmail.Workspace = base.Gmail.Workspace
 			dest.Gmail.ConnectionIDs = append([]string(nil), base.Gmail.ConnectionIDs...)
+			dest.Gmail.ChatConnectionID = base.Gmail.ChatConnectionID
 		}
+	}
+	if chatConn := common.GoogleConnectionFromContext(ctx); chatConn != "" && dest.Gmail.ChatConnectionID == "" {
+		dest.Gmail.ChatConnectionID = chatConn
 	}
 	if dest.Gmail.Workspace != "" {
 		google := services.GetGmailService()
@@ -118,7 +123,11 @@ func handleSendEmail(ctx context.Context, args map[string]interface{}) (string, 
 		if len(dest.Gmail.ConnectionIDs) == 1 {
 			id = dest.Gmail.ConnectionIDs[0]
 		}
-		connection, err := google.ConnectionForScope(id, services.GmailUseScope{Workspace: dest.Gmail.Workspace, UserID: dest.UserID})
+		connection, err := google.ConnectionForScope(id, services.GmailUseScope{
+			Workspace:        dest.Gmail.Workspace,
+			UserID:           dest.UserID,
+			ChatConnectionID: dest.Gmail.ChatConnectionID,
+		})
 		if err != nil || !connection.Enabled {
 			return "", fmt.Errorf("Choose an available mail account for this workflow in Google apps; if several accounts are added, choose one sender.")
 		}

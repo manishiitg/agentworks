@@ -11,8 +11,8 @@ import { SlackConnectForm, type SlackConnectPayload } from './SlackConnectForm'
 import { SlackSignInWait } from './SlackSignInWait'
 import { slackErrorText } from '../workflow/bots/SlackSlugsSection'
 
-type SlackAccount = { id: string; owner: string; label: string; team_name?: string; team_domain?: string; user_name?: string; mine: boolean; selected: boolean; chat_selected?: boolean; connected: boolean; can_add: boolean; can_detach: boolean; can_manage: boolean; can_reconnect: boolean; problem?: string }
-type SlackAccounts = { accounts: SlackAccount[]; can_connect: boolean; sign_in_ready?: boolean; redirect_uri?: string; chat_connection_id?: string }
+type SlackAccount = { id: string; owner: string; label: string; team_name?: string; team_domain?: string; user_name?: string; mine: boolean; selected: boolean; chat_selected?: boolean; default_for_all?: boolean; connected: boolean; can_add: boolean; can_detach: boolean; can_manage: boolean; can_reconnect: boolean; problem?: string }
+type SlackAccounts = { accounts: SlackAccount[]; can_connect: boolean; sign_in_ready?: boolean; redirect_uri?: string; chat_connection_id?: string; default_connection_id?: string; project_off?: boolean; project_override?: boolean }
 /** An open sign-in. `key` is the card it belongs to (owner:id), or empty until the server names the new connection. */
 type Pending = { key: string; id: string; url: string; workspace: string; connectedBefore: string[] }
 const key = (account: SlackAccount) => `${account.owner}:${account.id}`
@@ -59,6 +59,7 @@ export default function SlackAccountsPanel({ workspacePath, noun = 'Project', ta
  // The panel header: never "Using …" while a sign-in link is open, so it can't be read as the link's workspace.
  useEffect(() => {
   if (!saved || !scoped) return
+  if (scoped.project_off) { onStatus?.('Off in this project'); return }
   const active = scoped.accounts.find(account => account.selected && account.connected)
   onStatus?.(pending ? 'Finish signing in' : active ? `Using ${nameOf(active)}` : saved.accounts.some(account => account.connected) ? 'Choose a workspace' : saved.sign_in_ready === false ? 'Sign-in setup needed' : 'Not connected')
  }, [saved, scoped, pending, onStatus])
@@ -80,7 +81,8 @@ export default function SlackAccountsPanel({ workspacePath, noun = 'Project', ta
  const act = async (action: string, account?: SlackAccount, extra?: SlackConnectPayload) => {
   setBusy(true); setError(''); setNotice(''); setMenu('')
   try {
-   const result = (await api.post('/api/integrations/slack/accounts', { action, workspace_path: action === 'attach' || action === 'detach' ? workspacePath : '', connection_id: account?.id, connection_owner: account?.owner, ...extra }, { connection })).data
+   const needsWorkspace = action === 'attach' || action === 'detach' || action === 'use_default' || action === 'project_off' || action === 'project_on'
+   const result = (await api.post('/api/integrations/slack/accounts', { action, workspace_path: needsWorkspace ? workspacePath : '', connection_id: account?.id, connection_owner: account?.owner, ...extra }, { connection })).data
    if (result.auth_url) {
     const id = account?.id || result.connection_id || ''
     setPending({ key: account ? key(account) : '', id, url: result.auth_url, workspace: account ? nameOf(account) : extra?.label || '', connectedBefore: accounts.filter(item => item.connected).map(key) })
@@ -121,6 +123,8 @@ export default function SlackAccountsPanel({ workspacePath, noun = 'Project', ta
   if (canSignIn) items.push({ label: 'Sign in to another workspace', run: signIn })
   if (account.can_reconnect) items.push({ label: 'Sign in again', run: () => void act('reconnect', account) })
   if (saved?.can_connect) items.push({ label: 'Use your own Slack app…', run: () => { setMenu(''); setOwnAppOpen(true) } })
+  if (account.mine && account.connected && !account.default_for_all && others.length > 0) items.push({ label: 'Make default for all projects', run: () => void act('set_default', account) })
+  if (account.mine && row?.selected && scoped?.project_override) items.push({ label: 'Use all-projects default', run: () => void act('use_default') })
   if (row?.can_detach) items.push({ label: `Stop using it in this ${lower}`, run: () => void act('detach', account) })
   if (account.can_manage) items.push({ label: 'Disconnect Slack', run: () => void act('disconnect', account), danger: true })
   if (!items.length) return null
@@ -137,7 +141,11 @@ export default function SlackAccountsPanel({ workspacePath, noun = 'Project', ta
   const handle = account.user_name ? `@${account.user_name.replace(/^@/, '')}` : ''
   if (pendingKey === key(account)) return <><span className="text-warning">● Signing in…</span></>
   if (!account.connected) return <><span className="text-warning">● Signed out</span><span className="text-muted-foreground"> · sign in again to keep using it</span></>
-  return <><span className="text-success">● Connected</span><span className="text-muted-foreground">{[handle, here(account)?.selected ? `used in this ${lower}` : `not used in this ${lower}`].filter(Boolean).map(part => ` · ${part}`).join('')}</span></>
+  const row = here(account)
+  const scopeLabel = row?.selected
+    ? (row.default_for_all && !scoped?.project_override ? 'all projects' : `used in this ${lower}`)
+    : (account.default_for_all ? 'your all-projects default' : `not used in this ${lower}`)
+  return <><span className="text-success">● Connected</span><span className="text-muted-foreground">{[handle, scopeLabel].filter(Boolean).map(part => ` · ${part}`).join('')}</span></>
  }
 
  return <section aria-label="Slack" className="space-y-3">
@@ -146,7 +154,14 @@ export default function SlackAccountsPanel({ workspacePath, noun = 'Project', ta
   {notice && <p role="status" className="text-sm">{notice}</p>}
   {!saved && !error && <p role="status" className="text-sm text-muted-foreground">Loading…</p>}
   {saved && scoped && <div className={embedded ? '' : 'rounded-xl border border-border p-4'}>
-   {!primary ? <>
+   {scoped.project_off ? <div className="flex flex-wrap items-center gap-2.5">
+    <ConnectionIcon icon="slack" name="Slack" size="sm"/>
+    <div className="min-w-0 flex-1">
+     <p className="text-sm font-semibold">Slack off in this {lower}</p>
+     <p className="text-xs text-muted-foreground">{primary ? `Your default (${nameOf(primary)}) stays on in your other projects.` : 'Your other projects keep your default.'}</p>
+    </div>
+    <Button size="xs" disabled={busy} onClick={() => void act('project_on')}>Turn on</Button>
+   </div> : !primary ? <>
     <div className="flex items-center gap-2.5"><ConnectionIcon icon="slack" name="Slack" size="sm"/><div className="min-w-0 flex-1"><p className="text-sm font-semibold">Slack</p><p className="text-xs text-muted-foreground">Let this {lower} read and send Slack messages as you.</p></div></div>
     {pending ? wait(pending.workspace) : canSignIn ? <Button className="mt-3 w-full" disabled={busy} onClick={signIn}>{busy ? 'Opening Slack…' : 'Sign in with Slack'}</Button>
      : saved.sign_in_ready === false && <div className="mt-3 rounded-md border border-border bg-muted/40 p-3 text-sm">
@@ -178,6 +193,7 @@ export default function SlackAccountsPanel({ workspacePath, noun = 'Project', ta
         <ConnectionIcon icon="slack" name="Slack" size="xs"/>
         <p className="min-w-0 flex-1 text-sm"><b className="font-medium">{nameOf(account)}</b> <span className="text-xs">{status(account)}</span></p>
         {!signing && account.connected && here(account)?.can_add && <Button size="xs" variant="outline" disabled={busy} onClick={() => void act('attach', account)}>{used ? 'Switch here' : 'Use here'}</Button>}
+        {!signing && account.connected && account.mine && !account.default_for_all && <Button size="xs" variant="ghost" disabled={busy} onClick={() => void act('set_default', account)}>Make default</Button>}
         {!signing && !account.connected && account.can_reconnect && <Button size="xs" variant="outline" disabled={busy} onClick={() => void act('reconnect', account)}>Sign in again</Button>}
         {menuFor(account)}
        </div>

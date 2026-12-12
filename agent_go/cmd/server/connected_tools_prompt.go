@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/cmd/server/services"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/common"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/knowledgebase"
 )
 
@@ -61,16 +62,29 @@ func (api *StreamingAPI) buildConnectedToolsPrompt(ctx context.Context, profileI
 					return "", false
 				}
 				var matched *personalSlackConnection
-				// Prefer exact selected workspace ID first when the person has multiple personal Slacks.
-				for i := range conns {
-					if conns[i].Status == "active" && containsExactString(servers, vaultServerName(conns[i].ID)) {
-						matched = &conns[i]
-						break
+				if isOwner {
+					if chatID := common.SlackConnectionFromContext(ctx); chatID != "" {
+						for i := range conns {
+							if conns[i].Status == "active" && conns[i].ID == chatID {
+								matched = &conns[i]
+								break
+							}
+						}
 					}
-				}
-				if matched == nil {
+					if matched == nil {
+						if activeID, _, _, isOff := resolvePersonalSlackForProject(vaultCtx, person, workspacePath, servers, chosenOnly, conns); !isOff && activeID != "" {
+							for i := range conns {
+								if conns[i].Status == "active" && conns[i].ID == activeID {
+									matched = &conns[i]
+									break
+								}
+							}
+						}
+					}
+				} else {
+					// On shared projects, only an explicitly selected workspace applies (never another person's all-projects default).
 					for i := range conns {
-						if conns[i].Status == "active" && projectVaultAppInUse(vaultCtx, servers, chosenOnly, conns[i].ID) {
+						if conns[i].Status == "active" && containsExactString(servers, vaultServerName(conns[i].ID)) {
 							matched = &conns[i]
 							break
 						}
@@ -145,10 +159,18 @@ func (api *StreamingAPI) buildConnectedToolsPrompt(ctx context.Context, profileI
 		}
 	}
 
-	// 3. Google apps: enabled, connected accounts usable from this project.
+	// 3. Google apps: active connected account for this chat/project (#7447).
 	if !crewAskOnly && !readOnly {
 		if svc := services.GetGmailService(); svc != nil {
-			conns := svc.ConnectionsUsableFrom(gmailToolScope(workspacePath))
+			scope := gmailToolScope(workspacePath)
+			scope.UserID = callerID
+			scope.ChatConnectionID = common.GoogleConnectionFromContext(ctx)
+			var conns []services.GmailConnection
+			if conn, err := svc.ConnectionForScope("", scope); err == nil {
+				conns = []services.GmailConnection{conn}
+			} else {
+				conns = svc.ConnectionsUsableFrom(scope)
+			}
 			sort.Slice(conns, func(i, j int) bool { return conns[i].ID < conns[j].ID })
 			for _, conn := range conns {
 				if !conn.Enabled || conn.Status != services.GmailConnectionConnected {

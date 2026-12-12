@@ -190,3 +190,24 @@ it('offers Refresh on a workspace with a problem and shows when it works again',
   expect(apiPost).toHaveBeenCalledWith('/api/integrations/slack/accounts', { action: 'refresh', workspace_path: '', connection_id: 'c-1', connection_owner: 'default' }, { connection: undefined })
   expect(host.textContent).toContain('Slack is working now.')
 })
+
+it('shows Make default for other workspaces and Turn on when Slack is turned off here (#7447)', async () => {
+  apiGet.mockResolvedValue(accounts([
+    account({ id: 'c-1', team_name: 'Acme Corp', selected: true, default_for_all: true, can_add: false, can_detach: true }),
+    account({ id: 'c-2', team_name: 'Acme Design', default_for_all: false }),
+  ]))
+  apiPost.mockResolvedValueOnce({ data: { default_connection_id: 'c-2', message: 'This Slack workspace is now your default across all projects.' } })
+  await render()
+  expect(host.textContent).toContain('● Connected · all projects')
+  await act(async () => { button(host, 'Make default')!.click() })
+  expect(apiPost).toHaveBeenCalledWith('/api/integrations/slack/accounts', { action: 'set_default', workspace_path: '', connection_id: 'c-2', connection_owner: 'default' }, { connection: undefined })
+
+  apiGet.mockResolvedValue(accounts([
+    account({ id: 'c-1', team_name: 'Acme Corp', selected: false, default_for_all: true }),
+  ], { project_off: true }))
+  apiPost.mockResolvedValueOnce({ data: { project_off: false, message: 'Slack is back on in this project.' } })
+  await render()
+  expect(host.textContent).toContain('Slack off in this project')
+  await act(async () => { button(host, 'Turn on')!.click() })
+  expect(apiPost).toHaveBeenCalledWith('/api/integrations/slack/accounts', { action: 'project_on', workspace_path: 'Crew/demo', connection_id: undefined, connection_owner: undefined }, { connection: undefined })
+})

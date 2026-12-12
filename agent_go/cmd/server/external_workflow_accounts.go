@@ -11,7 +11,7 @@ func isExternalWorkflowAccountTool(name string) bool {
 func externalWorkflowAccountDefinitions(add func(string, string, bool, bool, map[string]any, ...string)) error {
 	api := &StreamingAPI{}
 	reg := crewCapabilityRegistrar{}
-	if err := api.registerPersonalGoogleAccountTool(reg, ""); err != nil {
+	if err := api.registerPersonalGoogleAccountTool(reg, "", ""); err != nil {
 		return err
 	}
 	if err := api.registerPersonalSlackAccountTool(reg, "", ""); err != nil {

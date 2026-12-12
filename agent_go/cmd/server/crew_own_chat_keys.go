@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/common"
 	"github.com/manishiitg/mcpagent/agent/codeexec"
 )
 
@@ -341,19 +342,57 @@ func addOwnChatAppsForPerson(ctx context.Context, sessionID, person, reader stri
 			projectProviders[strings.ToLower(row.Provider)] = true
 		}
 	}
+	slackOff := false
 	preferredSlackID := ""
-	if len(preferredPicks) > 0 {
-		for _, pick := range preferredPicks[0] {
-			if id, ok := strings.CutPrefix(vaultSelectionName(strings.TrimSpace(pick)), "vault_"); ok && ids[id] {
+	if cfg := common.GetSessionShellConfig(sessionID); cfg != nil && strings.TrimSpace(cfg.SlackConnectionID) != "" {
+		if id := strings.TrimSpace(cfg.SlackConnectionID); ids[id] {
+			for _, row := range own {
+				if row.ID == id && strings.EqualFold(row.Provider, "slack") {
+					preferredSlackID = id
+					break
+				}
+			}
+		}
+	}
+	if preferredSlackID == "" {
+		pref := loadPersonalSlackPreferences(ctx, person)
+		slackRoot := ""
+		if cfg := common.GetSessionShellConfig(sessionID); cfg != nil {
+			slackRoot = normalizeSlackProjectRoot(firstNonEmptyTrimmed(cfg.WorkflowPath, cfg.WorkingDir))
+		}
+		if slackRoot != "" && strings.TrimSpace(pref.ProjectOverrides[slackRoot]) == personalSlackProjectOff {
+			slackOff = true
+		} else {
+			if ov := strings.TrimSpace(pref.ProjectOverrides[slackRoot]); ov != "" && ov != personalSlackProjectOff && ids[ov] {
 				for _, row := range own {
-					if row.ID == id && strings.EqualFold(row.Provider, "slack") {
-						preferredSlackID = id
+					if row.ID == ov && strings.EqualFold(row.Provider, "slack") {
+						preferredSlackID = ov
 						break
 					}
 				}
 			}
-			if preferredSlackID != "" {
-				break
+			if preferredSlackID == "" && len(preferredPicks) > 0 {
+				for _, pick := range preferredPicks[0] {
+					if id, ok := strings.CutPrefix(vaultSelectionName(strings.TrimSpace(pick)), "vault_"); ok && ids[id] {
+						for _, row := range own {
+							if row.ID == id && strings.EqualFold(row.Provider, "slack") {
+								preferredSlackID = id
+								break
+							}
+						}
+					}
+					if preferredSlackID != "" {
+						break
+					}
+				}
+			}
+			if preferredSlackID == "" && pref.DefaultConnectionID != "" && ids[pref.DefaultConnectionID] {
+				for _, row := range own {
+					if row.ID == pref.DefaultConnectionID && strings.EqualFold(row.Provider, "slack") {
+						preferredSlackID = pref.DefaultConnectionID
+						break
+					}
+				}
 			}
 		}
 	}
@@ -369,6 +408,9 @@ func addOwnChatAppsForPerson(ctx context.Context, sessionID, person, reader stri
 			continue // the project's own app for this service wins
 		}
 		if strings.EqualFold(row.Provider, "slack") {
+			if slackOff {
+				continue
+			}
 			if preferredSlackID != "" && row.ID != preferredSlackID {
 				continue
 			}

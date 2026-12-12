@@ -17,6 +17,10 @@ vi.mock('../../stores/useAuthStore', () => ({
   useAuthStore: (selector: (store: { user: { id: string }; isMultiUserMode: boolean }) => unknown) =>
     selector({ user: { id: 'alice' }, isMultiUserMode: false }),
 }))
+vi.mock('../../stores/useChatStore', () => ({
+  useChatStore: (selector: (store: { chatTabs: Record<string, { sessionId: string }> }) => unknown) =>
+    selector({ chatTabs: { 'tab-1': { sessionId: 'sess-1' } } }),
+}))
 vi.mock('../../services/api', () => ({
   default: {
     get: vi.fn(async () => ({ data: state.accountsResponse })),
@@ -107,5 +111,65 @@ describe('PersonalAccountsPanel compact project Google mode (#5921)', () => {
     })
     expect(host.textContent).toContain('Google didn’t allow Sheets.')
     expect([...host.querySelectorAll('button')].some(b => b.textContent === 'Sign in again to add Sheets')).toBe(true)
+  })
+
+  it('shows all-projects default badge, Turn off here, Make default, and per-chat Google picker (#7447)', async () => {
+    state.accountsResponse = {
+      ...state.accountsResponse,
+      default_connection_id: 'g1',
+      project_off: false,
+      project_override: false,
+      chat_connection_id: '',
+      accounts: [
+        {
+          id: 'g1', owner: 'alice', label: 'alex@example.com', mine: true, selected: true, default_for_all: true, connected: true,
+          can_add: false, can_manage: true, can_reconnect: true, can_detach: true,
+          google: { id: 'g1', personal: true, allow_read_access: true, allow_agent_write_access: true, services: [], auth: { authenticated: true } },
+        },
+        {
+          id: 'g2', owner: 'alice', label: 'sales@example.com', mine: true, selected: false, default_for_all: false, connected: true,
+          can_add: true, can_manage: true, can_reconnect: true, can_detach: false,
+          google: { id: 'g2', personal: true, allow_read_access: true, allow_agent_write_access: true, services: [], auth: { authenticated: true } },
+        },
+      ],
+    } as typeof state.accountsResponse
+    await act(async () => {
+      root.render(<PersonalAccountsPanel provider="google" workspacePath="Crew/demo" tabId="tab-1" compact hasCompanyAccounts={false} />)
+    })
+    expect(api.get).toHaveBeenCalledWith('/api/integrations/google/accounts', { params: { workspace_path: 'Crew/demo', session_id: 'sess-1' } })
+    expect(host.textContent).toContain('All projects')
+    expect([...host.querySelectorAll('button')].some(b => b.textContent === 'Turn off here')).toBe(true)
+    expect([...host.querySelectorAll('button')].some(b => b.textContent === 'Make default')).toBe(true)
+
+    const picker = host.querySelector('select[aria-label="Google account for this chat"]') as HTMLSelectElement
+    expect(picker).toBeTruthy()
+    expect(Array.from(picker.options).map(o => o.textContent)).toEqual(['Same as project (alex@example.com)', 'sales@example.com'])
+
+    await act(async () => {
+      picker.value = 'g2'
+      picker.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(api.post).toHaveBeenCalledWith('/api/integrations/google/accounts', { action: 'attach', scope: 'chat', session_id: 'sess-1', connection_id: 'g2' })
+    expect(host.textContent).toContain('This chat now uses sales@example.com.')
+  })
+
+  it('shows Turn on card when Google apps are turned off in this project (#7447)', async () => {
+    state.accountsResponse = {
+      ...state.accountsResponse,
+      project_off: true,
+      accounts: [{
+        id: 'g1', owner: 'alice', label: 'alex@example.com', mine: true, selected: false, default_for_all: true, connected: true,
+        can_add: true, can_manage: true, can_reconnect: true, can_detach: false,
+        google: { id: 'g1', personal: true, auth: { authenticated: true } },
+      }],
+    } as typeof state.accountsResponse
+    await act(async () => {
+      root.render(<PersonalAccountsPanel provider="google" workspacePath="Crew/demo" compact hasCompanyAccounts={false} />)
+    })
+    expect(host.textContent).toContain('Google apps off in this project')
+    const turnOn = [...host.querySelectorAll('button')].find(b => b.textContent === 'Turn on')!
+    expect(turnOn).toBeTruthy()
+    await act(async () => turnOn.click())
+    expect(api.post).toHaveBeenCalledWith('/api/integrations/google/accounts', { action: 'project_on', workspace_path: 'Crew/demo', connection_id: undefined, connection_owner: undefined })
   })
 })

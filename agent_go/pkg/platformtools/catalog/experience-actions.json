@@ -631,6 +631,38 @@
   },
   {
     "family": "integrations",
+    "name": "google_set_default",
+    "member": "manage_google_account__set_default",
+    "description": "Make one of your saved Google accounts your default across all projects.",
+    "source": "manage_google_account",
+    "source_action": "set_default"
+  },
+  {
+    "family": "integrations",
+    "name": "google_use_default",
+    "member": "manage_google_account__use_default",
+    "description": "Reset this project to follow your all-projects default Google account.",
+    "source": "manage_google_account",
+    "source_action": "use_default"
+  },
+  {
+    "family": "integrations",
+    "name": "google_project_off",
+    "member": "manage_google_account__project_off",
+    "description": "Turn your personal Google account off in this project without affecting other projects.",
+    "source": "manage_google_account",
+    "source_action": "project_off"
+  },
+  {
+    "family": "integrations",
+    "name": "google_project_on",
+    "member": "manage_google_account__project_on",
+    "description": "Turn your personal Google account back on in this project.",
+    "source": "manage_google_account",
+    "source_action": "project_on"
+  },
+  {
+    "family": "integrations",
     "name": "google_disconnect",
     "member": "manage_google_account__disconnect",
     "description": "Use the current integrations google disconnect operation.",
@@ -684,6 +716,38 @@
     "description": "Use the current integrations google detach operation.",
     "source": "workflow_google_account",
     "source_action": "detach"
+  },
+  {
+    "family": "integrations",
+    "name": "google_set_default",
+    "member": "workflow_google_account__set_default",
+    "description": "Make one of your saved Google accounts your default across all projects.",
+    "source": "workflow_google_account",
+    "source_action": "set_default"
+  },
+  {
+    "family": "integrations",
+    "name": "google_use_default",
+    "member": "workflow_google_account__use_default",
+    "description": "Reset this project to follow your all-projects default Google account.",
+    "source": "workflow_google_account",
+    "source_action": "use_default"
+  },
+  {
+    "family": "integrations",
+    "name": "google_project_off",
+    "member": "workflow_google_account__project_off",
+    "description": "Turn your personal Google account off in this project without affecting other projects.",
+    "source": "workflow_google_account",
+    "source_action": "project_off"
+  },
+  {
+    "family": "integrations",
+    "name": "google_project_on",
+    "member": "workflow_google_account__project_on",
+    "description": "Turn your personal Google account back on in this project.",
+    "source": "workflow_google_account",
+    "source_action": "project_on"
   },
   {
     "family": "integrations",
@@ -743,6 +807,38 @@
   },
   {
     "family": "integrations",
+    "name": "slack_set_default",
+    "member": "manage_slack_account__set_default",
+    "description": "Make one of your saved Slack workspaces your default across all projects.",
+    "source": "manage_slack_account",
+    "source_action": "set_default"
+  },
+  {
+    "family": "integrations",
+    "name": "slack_use_default",
+    "member": "manage_slack_account__use_default",
+    "description": "Reset this project to follow your all-projects default Slack workspace.",
+    "source": "manage_slack_account",
+    "source_action": "use_default"
+  },
+  {
+    "family": "integrations",
+    "name": "slack_project_off",
+    "member": "manage_slack_account__project_off",
+    "description": "Turn your personal Slack workspace off in this project without affecting other projects.",
+    "source": "manage_slack_account",
+    "source_action": "project_off"
+  },
+  {
+    "family": "integrations",
+    "name": "slack_project_on",
+    "member": "manage_slack_account__project_on",
+    "description": "Turn your personal Slack workspace back on in this project.",
+    "source": "manage_slack_account",
+    "source_action": "project_on"
+  },
+  {
+    "family": "integrations",
     "name": "slack_disconnect",
     "member": "manage_slack_account__disconnect",
     "description": "Use the current integrations slack disconnect operation.",
@@ -788,6 +884,38 @@
     "description": "Use the current integrations slack detach operation.",
     "source": "workflow_slack_account",
     "source_action": "detach"
+  },
+  {
+    "family": "integrations",
+    "name": "slack_set_default",
+    "member": "workflow_slack_account__set_default",
+    "description": "Make one of your saved Slack workspaces your default across all projects.",
+    "source": "workflow_slack_account",
+    "source_action": "set_default"
+  },
+  {
+    "family": "integrations",
+    "name": "slack_use_default",
+    "member": "workflow_slack_account__use_default",
+    "description": "Reset this project to follow your all-projects default Slack workspace.",
+    "source": "workflow_slack_account",
+    "source_action": "use_default"
+  },
+  {
+    "family": "integrations",
+    "name": "slack_project_off",
+    "member": "workflow_slack_account__project_off",
+    "description": "Turn your personal Slack workspace off in this project without affecting other projects.",
+    "source": "workflow_slack_account",
+    "source_action": "project_off"
+  },
+  {
+    "family": "integrations",
+    "name": "slack_project_on",
+    "member": "workflow_slack_account__project_on",
+    "description": "Turn your personal Slack workspace back on in this project.",
+    "source": "workflow_slack_account",
+    "source_action": "project_on"
   },
   {
     "family": "integrations",

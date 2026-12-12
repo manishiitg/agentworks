@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/cmd/server/services"
 	agent "github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentwrapper"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/costledger"
@@ -113,6 +114,9 @@ type chatContextView struct {
 	// SlackWorkspace names the personal Slack workspace this chat uses instead of the project's (#7326); "" when the
 	// chat follows the project. Shown as a chip in the chat's composer.
 	SlackWorkspace string `json:"slack_workspace,omitempty"`
+	// GoogleAccount names the personal Google account this chat uses instead of the project's (#7447); "" when the
+	// chat follows the project. Shown as a chip in the chat's composer.
+	GoogleAccount string `json:"google_account,omitempty"`
 	// ModelSwitch is a model change waiting for this chat's reply to finish (chat_model_switch_after_reply.go).
 	ModelSwitch *chatModelSwitchView `json:"model_switch,omitempty"`
 	// Cost is what this chat (and the helper agents it started) has cost so far; absent when the ledger has
@@ -687,6 +691,13 @@ func (api *StreamingAPI) chatContextViewFor(ctx context.Context, owner string, t
 	if id := strings.TrimSpace(tab.Identity.SlackConnectionID); id != "" {
 		// Only chats with their own Slack choice (#7326) look it up; the name is cached after the first read.
 		view.SlackWorkspace = firstNonBlank(api.vaultSlackIdentityCached(ctx, id, true).TeamName, "Slack")
+	}
+	if id := strings.TrimSpace(tab.Identity.GoogleConnectionID); id != "" {
+		if svc := services.GetGmailService(); svc != nil {
+			if conn, ok := svc.GetConnection(id); ok && conn.Personal && conn.Enabled {
+				view.GoogleAccount = firstNonBlank(strings.TrimSpace(conn.Email), strings.TrimSpace(conn.DisplayName), "Google")
+			}
+		}
 	}
 	view.UsedTokens, view.WindowTokens, view.Limits = api.chatUsage(sessionID, subject, true)
 	view.Limits = annotateChatUsagePace(view.Limits, time.Now())

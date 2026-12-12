@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { ChevronDown, Plus } from 'lucide-react'
 import api, { getApiBaseUrl } from '../../services/api'
 import { useAuthStore } from '../../stores/useAuthStore'
+import { useChatStore } from '../../stores/useChatStore'
 import type { GmailConnection } from '../../services/api-types'
 import { Button } from '../ui/Button'
 import ConnectionIcon from '../connectors/ConnectionIcon'
@@ -13,32 +14,37 @@ import { changeGoogleAccountAccess, googleAccessSummary, googleAccessLevels, goo
 
 type Provider = 'google' | 'slack'
 interface Account {
-  id: string; owner: string; label: string; team_name?: string; team_domain?: string; user_name?: string; mine: boolean; selected: boolean; connected: boolean
+  id: string; owner: string; label: string; team_name?: string; team_domain?: string; user_name?: string; mine: boolean; selected: boolean; chat_selected?: boolean; default_for_all?: boolean; connected: boolean
   can_add: boolean; can_manage: boolean; can_reconnect: boolean; can_detach: boolean
   // Why it last failed to connect, in the service's own words (Slack).
   problem?: string
   google?: GmailConnection
 }
-interface Accounts { accounts: Account[]; can_connect: boolean; notice: string; sign_in_ready?: boolean; redirect_uri?: string; in_use?: { id: string; email: string; company_default: boolean } }
+interface Accounts {
+  accounts: Account[]; can_connect: boolean; notice: string; sign_in_ready?: boolean; redirect_uri?: string
+  in_use?: { id: string; email: string; company_default: boolean }
+  default_connection_id?: string; project_off?: boolean; project_override?: boolean; chat_connection_id?: string
+}
 const errorText = (cause: unknown) => {
   const data = (cause as { response?: { data?: { error?: string } | string } })?.response?.data
   return typeof data === 'string' ? data : data?.error || 'Could not update your accounts. Please try again.'
 }
 
 /** Personal records stay in their existing stores. Products only select those records. */
-export default function PersonalAccountsPanel({ workspacePath, provider, onChanged, hideHeading = false, heading, compact = false, hasCompanyAccounts = false }: { heading?: string; hideHeading?: boolean; workspacePath?: string; provider?: Provider; onChanged?: () => void; compact?: boolean; hasCompanyAccounts?: boolean }) {
+export default function PersonalAccountsPanel({ workspacePath, tabId, provider, onChanged, hideHeading = false, heading, compact = false, hasCompanyAccounts = false }: { heading?: string; hideHeading?: boolean; workspacePath?: string; tabId?: string; provider?: Provider; onChanged?: () => void; compact?: boolean; hasCompanyAccounts?: boolean }) {
   const actor = useAuthStore(state => state.user?.id)
   const [managementOpen, setManagementOpen] = useState(false)
   const [accountCount, setAccountCount] = useState<number | null>(null)
   const compactGoogle = compact && provider === 'google' && Boolean(workspacePath)
   const showFirstUseCard = compactGoogle && accountCount === 0 && !hasCompanyAccounts
   return <section aria-label={workspacePath ? 'Saved personal accounts' : 'Your connected accounts'} className={compact ? 'space-y-3' : 'space-y-4'}>
-    {!workspacePath && !hideHeading && !compact && <div><h2 className="text-base font-semibold">Your connected accounts</h2><p className="mt-1 text-xs text-muted-foreground">Sign in once. Choose Use here in each product that should use an account. Choose which projects can use each account.</p></div>}
+    {!workspacePath && !hideHeading && !compact && <div><h2 className="text-base font-semibold">Your connected accounts</h2><p className="mt-1 text-xs text-muted-foreground">Sign in once. Your default account works across all your projects automatically.</p></div>}
     {(['google', 'slack'] as Provider[]).filter(item => !provider || item === provider).map(item => (
       <ProviderAccounts
         key={`${getApiBaseUrl()}:${actor}:${item}:${workspacePath || ''}`}
         provider={item}
         workspacePath={workspacePath}
+        tabId={tabId}
         onChanged={onChanged}
         heading={heading}
         compact={compact}
@@ -72,7 +78,7 @@ export default function PersonalAccountsPanel({ workspacePath, provider, onChang
   </section>
 }
 
-function ProviderAccounts({ provider, workspacePath, onChanged, heading, compact = false, hasCompanyAccounts = false, onAccountsLoaded, onOpenConnect, managementOpen = false }: { heading?: string; provider: Provider; workspacePath?: string; onChanged?: () => void; compact?: boolean; hasCompanyAccounts?: boolean; onAccountsLoaded?: (count: number) => void; onOpenConnect?: () => void; managementOpen?: boolean }) {
+function ProviderAccounts({ provider, workspacePath, tabId, onChanged, heading, compact = false, hasCompanyAccounts = false, onAccountsLoaded, onOpenConnect, managementOpen = false }: { heading?: string; provider: Provider; workspacePath?: string; tabId?: string; onChanged?: () => void; compact?: boolean; hasCompanyAccounts?: boolean; onAccountsLoaded?: (count: number) => void; onOpenConnect?: () => void; managementOpen?: boolean }) {
   const [data, setData] = useState<Accounts | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -81,16 +87,19 @@ function ProviderAccounts({ provider, workspacePath, onChanged, heading, compact
   const [pending, setPending] = useState<{ id: string; url: string; workspace: string; wasConnected: boolean } | null>(null)
   const [slackAddOpen, setSlackAddOpen] = useState(false)
   const multiUser = useAuthStore(state => state.isMultiUserMode)
+  const sessionId = useChatStore(state => tabId ? state.chatTabs[tabId]?.sessionId || '' : '')
   const central = !workspacePath
   const endpoint = `/api/integrations/${provider}/accounts`
   const label = provider === 'google' ? 'Google' : 'Slack'
   const refresh = useCallback(async () => {
     try {
-      const response = await api.get<Accounts>(endpoint, { params: { workspace_path: workspacePath || '' } })
+      const params: Record<string, string> = { workspace_path: workspacePath || '' }
+      if (provider === 'google' && sessionId) params.session_id = sessionId
+      const response = await api.get<Accounts>(endpoint, { params })
       setData(response.data); setError(null)
       onAccountsLoaded?.(response.data.accounts.length)
     } catch (cause) { setError(errorText(cause)) }
-  }, [endpoint, workspacePath, onAccountsLoaded])
+  }, [endpoint, provider, sessionId, workspacePath, onAccountsLoaded])
   useEffect(() => { void refresh() }, [refresh])
   useEffect(() => {
     const focus = () => { void refresh(); onChanged?.() }
@@ -178,18 +187,67 @@ function ProviderAccounts({ provider, workspacePath, onChanged, heading, compact
     const orderedAccounts = data?.accounts
       ? [...data.accounts].sort((a, b) => Number(b.selected) - Number(a.selected))
       : []
-    const showOtherLabel = hasCompanyAccounts && orderedAccounts.length > 0 && !orderedAccounts.some(account => account.selected)
+    const activeAccount = orderedAccounts.find(account => account.selected)
+    const otherAccounts = orderedAccounts.filter(account => account !== activeAccount)
+    const defaultAccount = orderedAccounts.find(account => account.default_for_all) || orderedAccounts.find(account => account.mine)
+    const chatID = data?.chat_connection_id || ''
+    const chatChoices = orderedAccounts.filter(account => account.mine && account.connected && account.id !== activeAccount?.id)
+    const showChatPicker = !!sessionId && !data?.project_off && ((activeAccount?.connected && chatChoices.length > 0) || (!activeAccount && hasCompanyAccounts && !!data?.in_use?.email && chatChoices.length > 0))
+    const projectLabel = activeAccount ? (activeAccount.label || activeAccount.google?.display_name || 'Your Google') : (data?.in_use?.email || 'project default')
+    const chooseForChat = async (id: string) => {
+      setBusy(true); setError(null); setMessage(null)
+      try {
+        await api.post(endpoint, { action: id ? 'attach' : 'detach', scope: 'chat', session_id: sessionId, connection_id: id || chatID })
+        const picked = orderedAccounts.find(account => account.id === id)
+        setMessage(picked
+          ? `This chat now uses ${picked.label || picked.google?.display_name || 'that account'}. Other chats, schedules and Watchers keep ${projectLabel}.`
+          : 'This chat uses the project’s Google account again.')
+        await refresh(); onChanged?.()
+      } catch (cause) { setError(errorText(cause)) }
+      finally { setBusy(false) }
+    }
+    const showOtherLabel = hasCompanyAccounts && orderedAccounts.length > 0 && !activeAccount
     return (
       <div aria-label="Google accounts" className="space-y-2.5">
         {error && <div role="alert" className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-foreground">{error} <Button variant="ghost" size="xs" onClick={() => void refresh()}>Retry</Button></div>}
         {message && <p role="status" className="rounded-lg border border-success/35 bg-success/10 px-3 py-2 text-xs text-foreground">{message}</p>}
         {!data && !error && !hasCompanyAccounts && <p role="status" className="text-xs text-muted-foreground">Loading accounts…</p>}
+        {data?.project_off && (
+          <div className="min-w-0 rounded-xl border border-border bg-muted/35 p-3.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-muted">
+                <ConnectionIcon icon="google" name="Google" size="sm" />
+              </div>
+              <div className="min-w-0 flex-1 basis-40">
+                <p className="text-sm font-medium text-foreground">Google apps off in this project</p>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  {defaultAccount ? `Your default (${defaultAccount.label || defaultAccount.google?.display_name}) stays on in your other projects.` : 'Your other projects keep your default.'}
+                </p>
+              </div>
+              <Button size="xs" disabled={busy} onClick={() => void act('project_on')}>Turn on</Button>
+            </div>
+          </div>
+        )}
+        {!activeAccount && showChatPicker && (
+          <div className="min-w-0 rounded-xl border border-border p-3">
+            <label className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="text-muted-foreground">This chat</span>
+              <select aria-label="Google account for this chat" className="min-w-0 flex-1 rounded-md border border-input bg-background px-2 py-1 text-xs" value={chatID} disabled={busy} onChange={event => void chooseForChat(event.target.value)}>
+                <option value="">Same as project ({projectLabel})</option>
+                {chatChoices.map(account => <option key={`${account.owner}:${account.id}`} value={account.id}>{account.label || account.google?.display_name || 'Your Google'}</option>)}
+              </select>
+            </label>
+            {chatID && <p className="mt-1.5 text-xs text-muted-foreground">Other chats, schedules and Watchers in this project keep {projectLabel}.</p>}
+          </div>
+        )}
         {showOtherLabel && <p className="px-0.5 text-xs font-medium text-muted-foreground">Other available accounts</p>}
-        {orderedAccounts.map(account => {
+        {!data?.project_off && activeAccount && (() => {
+          const account = activeAccount
           const displayTitle = account.label || account.google?.display_name || 'Your Google'
           const statusDotClass = account.google?.enabled === false ? 'bg-muted-foreground/50' : account.connected ? 'bg-success' : 'bg-warning'
           const statusLabel = account.google?.enabled === false ? 'Paused' : account.google?.auth?.checking ? 'Checking sign-in…' : account.connected ? 'Connected' : 'Needs sign-in'
           const roleLabel = account.google?.personal === false ? 'Company account' : 'Personal'
+          const isOverride = !!data?.project_override
           return (
             <div key={`${account.owner}:${account.id}`} className="min-w-0 rounded-xl border border-border p-3.5">
               <div className="flex flex-wrap items-center gap-2.5">
@@ -203,14 +261,29 @@ function ProviderAccounts({ provider, workspacePath, onChanged, heading, compact
                     <span>{statusLabel}</span>
                     <span aria-hidden="true">·</span>
                     <span>{roleLabel}</span>
-                    {account.selected && <span className="rounded-full border border-success/35 bg-success/10 px-1.5 py-0.5 text-[10px] font-medium leading-none text-success">Used here</span>}
+                    {account.mine
+                      ? <span className={isOverride ? 'rounded-full border border-primary/40 bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium leading-none text-primary' : 'rounded-full border border-success/35 bg-success/10 px-1.5 py-0.5 text-[10px] font-medium leading-none text-success'}>{isOverride ? 'This project' : 'All projects'}</span>
+                      : <span className="rounded-full border border-success/35 bg-success/10 px-1.5 py-0.5 text-[10px] font-medium leading-none text-success">Used here</span>}
                   </p>
                 </div>
                 <div className="ml-auto flex shrink-0 items-center gap-1.5">
-                  {account.can_add && !account.selected && <Button size="xs" variant="outline" disabled={busy} onClick={() => void act('attach', account)}>Use here</Button>}
-                  {account.can_detach && <Button size="xs" variant="outline" disabled={busy} onClick={() => void act('detach', account)}>Remove here</Button>}
+                  {account.mine && isOverride && <Button size="xs" variant="outline" disabled={busy} onClick={() => void act('use_default')}>Use default</Button>}
+                  {account.mine && !isOverride && <Button size="xs" variant="ghost" disabled={busy} onClick={() => void act('project_off')}>Turn off here</Button>}
+                  {!account.mine && account.can_detach && <Button size="xs" variant="outline" disabled={busy} onClick={() => void act('detach', account)}>Remove here</Button>}
                 </div>
               </div>
+              {showChatPicker && (
+                <div className="mt-3 border-t border-border pt-2.5">
+                  <label className="flex flex-wrap items-center gap-2 text-xs">
+                    <span className="text-muted-foreground">This chat</span>
+                    <select aria-label="Google account for this chat" className="min-w-0 flex-1 rounded-md border border-input bg-background px-2 py-1 text-xs" value={chatID} disabled={busy} onChange={event => void chooseForChat(event.target.value)}>
+                      <option value="">Same as project ({displayTitle})</option>
+                      {chatChoices.map(choice => <option key={`${choice.owner}:${choice.id}`} value={choice.id}>{choice.label || choice.google?.display_name || 'Your Google'}</option>)}
+                    </select>
+                  </label>
+                  {chatID && <p className="mt-1.5 text-xs text-muted-foreground">Other chats, schedules and Watchers in this project keep {displayTitle}.</p>}
+                </div>
+              )}
               {account.problem && <p role="alert" className="mt-2 break-words text-xs text-destructive">Not working: {account.problem}</p>}
               {account.google && <CompactGoogleChips account={account.google} />}
               {pending && pending.id === account.id ? googleWait() : account.connected && account.google && account.can_reconnect && (() => {
@@ -227,7 +300,40 @@ function ProviderAccounts({ provider, workspacePath, onChanged, heading, compact
               })()}
             </div>
           )
-        })}
+        })()}
+        {!data?.project_off && otherAccounts.length > 0 && (
+          <>
+            {activeAccount && <p className="px-0.5 text-xs font-medium text-muted-foreground">{otherAccounts.length > 1 ? 'Your other Google accounts' : 'Your other Google account'}</p>}
+            {otherAccounts.map(account => {
+              const displayTitle = account.label || account.google?.display_name || 'Your Google'
+              const statusDotClass = account.google?.enabled === false ? 'bg-muted-foreground/50' : account.connected ? 'bg-success' : 'bg-warning'
+              const statusLabel = account.google?.enabled === false ? 'Paused' : account.google?.auth?.checking ? 'Checking sign-in…' : account.connected ? 'Connected' : 'Needs sign-in'
+              return (
+                <div key={`${account.owner}:${account.id}`} className="min-w-0 rounded-xl border border-border p-3">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-muted">
+                      <ConnectionIcon icon="google" name="Google" size="sm" />
+                    </div>
+                    <div className="min-w-0 flex-1 basis-40">
+                      <p className="truncate text-sm font-medium text-foreground" title={displayTitle}>{displayTitle}</p>
+                      <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDotClass}`} />
+                        <span>{statusLabel}</span>
+                        {account.default_for_all && <><span aria-hidden="true">·</span><span>Your all-projects default</span></>}
+                      </p>
+                    </div>
+                    <div className="ml-auto flex shrink-0 items-center gap-1.5">
+                      {account.can_add && account.connected && <Button size="xs" variant="outline" disabled={busy} onClick={() => void act('attach', account)}>Use here</Button>}
+                      {account.mine && account.connected && !account.default_for_all && <Button size="xs" variant="ghost" disabled={busy} onClick={() => void act('set_default', account)}>Make default</Button>}
+                    </div>
+                  </div>
+                  {account.problem && <p role="alert" className="mt-2 break-words text-xs text-destructive">Not working: {account.problem}</p>}
+                  {pending && pending.id === account.id && googleWait()}
+                </div>
+              )
+            })}
+          </>
+        )}
       </div>
     )
   }

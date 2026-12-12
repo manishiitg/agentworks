@@ -121,7 +121,7 @@ func (api *StreamingAPI) registerGmailConnectionManagementTools(registrar defini
 	}, "gmail_connection_management"); err != nil {
 		return err
 	}
-	if err := api.registerPersonalGoogleAccountTool(registrar, workspacePath); err != nil {
+	if err := api.registerPersonalGoogleAccountTool(registrar, workspacePath, sessionID); err != nil {
 		return err
 	}
 	if err := api.registerPersonalSlackAccountTool(registrar, workspacePath, sessionID); err != nil {
