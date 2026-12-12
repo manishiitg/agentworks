@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowUp, Check, ChevronDown, Cloud, Folder, Laptop, Loader2, MessageSquare, Plus, Server, Sparkles, Trash2 } from 'lucide-react'
+import { ArrowUp, Check, ChevronDown, Cloud, Folder, Laptop, Loader2, Plus, Server, Sparkles, Trash2 } from 'lucide-react'
 import { FolderChoice, folderName, type FolderChoiceValue } from './FolderChoice'
 import { NewProjectModelChip } from './NewProjectModelChip'
 import type { RunsOnSelection } from './RunsOnPicker'
@@ -7,7 +7,8 @@ import api, { agentApi } from '../../services/api'
 import { ChatComposerSendButton } from '../../components/chat/ChatComposer'
 import { TID } from '../../testids'
 import { desktopLabels } from '../../utils/desktopPlatform'
-import { FolderSetupSheet, FolderSetupSummary, useFolderSetupScan, useProjectSetupImport, type FolderSetupResult } from './FolderSetup'
+import { FolderSetupSheet, FolderSetupSummary, useClaudeFolderChoice, useFolderChats, useFolderSetupScan, useProjectSetupImport, type FolderSetupResult } from './FolderSetup'
+import type { ImportedLocalChat, LocalChat } from './LocalChatPicker'
 import { ConnectSSHModal } from './ConnectSSHModal'
 import { PLACE_BROWSER, PlaceCards, type PlaceCard } from './PlaceCards'
 import { desktopRequest, setSSHConnectionKey } from '../../services/desktopConnections'
@@ -37,7 +38,7 @@ export type StartServer = {
   sshKeyFile?: string
 }
 
-export function StartPage({ mode, place, projectId, projectFolder, canChooseFolder, servers = [], submitting = false, error, onSend, onImportChat, onBringInSetup, setupResults }: {
+export function StartPage({ mode, place, projectId, projectFolder, canChooseFolder, servers = [], submitting = false, error, onSend, onBringInSetup, onChatImported, setupResults }: {
   mode: 'new' | 'project'
   /** Where it runs, as the server says: This Mac, or the server's name. */
   place: string
@@ -51,11 +52,12 @@ export function StartPage({ mode, place, projectId, projectFolder, canChooseFold
   submitting?: boolean
   error?: string | null
   onSend: (text: string, folder: StartFolder, server?: StartServer, runsOn?: RunsOnSelection) => void
-  /** Mode new: called with the chosen folder (and optional SSH machine), offered only once a folder is chosen (owner, 28 Nov). */
-  onImportChat?: (folder?: string, server?: StartServer) => void
-  /** Bring in the folder's Claude Code, Codex and Cursor setup (#6160): offered once a folder with setup is chosen. Mode new
-   * creates the project from the folder first; it returns the results to show, or nothing when the project opens. */
-  onBringInSetup?: (ids: string[], folder?: string, server?: StartServer) => Promise<FolderSetupResult[] | void>
+  /** Bring in a folder (#6160, #7241): its chats and its Claude Code, Codex and Cursor setup, offered once a folder is
+   * chosen. Mode new creates the project from the folder first; it returns the results to show, or nothing when the
+   * project opens. */
+  onBringInSetup?: (ids: string[], folder?: string, server?: StartServer, chats?: { chats: LocalChat[]; claudeDir?: string }) => Promise<FolderSetupResult[] | void>
+  /** Mode project: a chat brought in from the folder, to open as an agent. */
+  onChatImported?: (chat: ImportedLocalChat) => void
   /** What a just-finished setup import brought in, shown once on the new project's page. */
   setupResults?: FolderSetupResult[]
 }) {
@@ -124,7 +126,10 @@ export function StartPage({ mode, place, projectId, projectFolder, canChooseFold
   const supportsFolderAndImport = mode === 'new' && canChooseFolder && (!liveServer || isSSH)
   const scan = useFolderSetupScan(onBringInSetup && supportsFolderAndImport && folder ? { folder } : null, isSSH ? liveServer?.id : undefined)
   // A project with no chats: its own folder's setup, or another folder the person picks (#6205).
-  const project = useProjectSetupImport(mode === 'project' && onBringInSetup ? projectId : undefined, projectFolder || 'this folder')
+  const project = useProjectSetupImport(mode === 'project' && onBringInSetup ? projectId : undefined, projectFolder || 'this folder', onChatImported ? { onImported: onChatImported } : undefined)
+  // Mode new: the chosen folder's chats, or those in another Claude folder, in the same sheet (#7241).
+  const claude = useClaudeFolderChoice(isSSH && liveServer ? { id: liveServer.id, name: liveServer.name } : undefined)
+  const newChats = useFolderChats(sheet && folder ? { root_path: folder, ...(claude.claudeDir ? { claude_dir: claude.claudeDir } : {}) } : null, isSSH ? liveServer?.id : undefined)
   const setupFolder = mode === 'new' ? (folder ? folderName(folder) : '') : projectFolder || ''
   // Mode new on this Mac or an SSH machine: Send waits for a folder choice; an online server project needs none.
   const folderNeeded = supportsFolderAndImport && choice === null
@@ -159,14 +164,16 @@ export function StartPage({ mode, place, projectId, projectFolder, canChooseFold
       .map(entry => ({ id: entry.id, kind: entry.kind === 'ssh' ? 'ssh' as const : 'online' as const, name: entry.name, line: entry.online ? awayLine : 'Can’t be reached right now', unavailable: !entry.online })),
   ]
   const imports = (liveServer && !isSSH) ? [] : [
-    scan && scan.items.length > 0 && { key: 'setup', icon: Sparkles, label: 'Bring in this folder’s setup', line: `Found in ${setupFolder}: ${scan.summary}`, run: () => setSheet(true) },
-    project.hasOwn ? { key: 'setup', icon: Sparkles, label: 'Bring in this folder’s setup', line: `Found in ${setupFolder}: ${project.own?.summary}`, run: project.open }
-      : project.canPickOther && project.pickOther && mode === 'project' && onBringInSetup && { key: 'setup-other', icon: Sparkles, label: 'Bring in setup from another folder', line: 'Agents, rules, commands and MCP servers from Claude Code, Codex or Cursor', run: () => void project.pickOther?.() },
-    onImportChat && (mode === 'project' || folder) && { key: 'chat', icon: MessageSquare, label: 'Import a chat', line: mode === 'new' && folder ? `From ${folderName(folder)}${isSSH && liveServer ? ` on ${liveServer.name}` : ''}, in Claude Code, Codex or Cursor` : projectFolder ? `From ${projectFolder}, in Claude Code, Codex or Cursor` : `From Claude Code, Codex or Cursor on ${machine.thisComputer}`, run: () => onImportChat(mode === 'new' ? folder : undefined, isSSH ? liveServer : undefined) },
+    // One step for a folder's chats and setup (#7241).
+    mode === 'new' && folder && onBringInSetup && supportsFolderAndImport && { key: 'bring', icon: Sparkles, label: 'Bring in this folder', line: `${folderName(folder)}${isSSH && liveServer ? ` on ${liveServer.name}` : ''}: its chats${scan?.summary ? `, ${scan.summary}` : ' and setup'}`, run: () => setSheet(true) },
+    mode === 'project' && onBringInSetup && { key: 'bring', icon: Sparkles, label: 'Bring in this folder', line: `${setupFolder || 'This folder'}: its chats${project.own?.summary ? `, ${project.own.summary}` : ' and setup'}`, run: project.open },
   ].filter(Boolean) as { key: string; icon: typeof Sparkles; label: string; line: string; run: () => void }[]
   return <div className="flex h-full min-h-0 w-full flex-col items-center justify-center gap-4 overflow-y-auto p-6 text-left" data-testid="work-start-page">
     {project.sheet}
-    {sheet && scan && onBringInSetup && <FolderSetupSheet folder={setupFolder} scan={scan} onImport={ids => onBringInSetup(ids, mode === 'new' ? folder : undefined, isSSH ? liveServer : undefined)} onClose={() => setSheet(false)} />}
+    {sheet && scan && onBringInSetup && <FolderSetupSheet folder={setupFolder} scan={scan}
+      chats={{ ...newChats, claudeFolder: claude.claudeDir, onClaudeFolder: claude.setClaudeDir, onBrowseClaude: claude.onBrowseClaude }}
+      onImport={(ids, chats) => onBringInSetup(ids, mode === 'new' ? folder : undefined, isSSH ? liveServer : undefined, chats.length ? { chats, claudeDir: claude.claudeDir } : undefined)} onClose={() => { setSheet(false); claude.setClaudeDir(undefined) }} />}
+    {claude.picker}
     {connectSSHOpen && <ConnectSSHModal
       onConnected={conn => {
         setConnectSSHOpen(false)

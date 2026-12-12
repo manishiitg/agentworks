@@ -93,7 +93,6 @@ export const TID = {
   USE_MINE_CARD: 'use-mine-card',
   AGENT_START_NAME: 'agent-start-name',
   AGENT_START_FORK: 'agent-start-fork',
-  AGENT_START_IMPORT: 'agent-start-import',
   AGENT_START_SETUP: 'agent-start-setup',
   AGENT_RENAME_INPUT: 'agent-rename-input',
   FORK_AGENT_OPTION: 'fork-agent-option',

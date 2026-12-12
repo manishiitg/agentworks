@@ -5,9 +5,9 @@ import { useChatStore } from '../../stores/useChatStore'
 import { teamAgentFor, teamAgentForTab, useTeamTab } from './teamApi'
 import { ProjectWelcome, useProjectWelcome } from './ProjectWelcome'
 import { CHAT_INSERT_QUOTE_EVENT, type InsertQuoteDetail } from '../../components/chat/ReplyQuote'
-import { GitFork, MessageSquare, Pencil, Sparkles } from 'lucide-react'
+import { GitFork, Pencil, Sparkles } from 'lucide-react'
 import { useProjectSetupImport } from './FolderSetup'
-import { AGENT_START_OPTION_EVENT, type AgentStartOption } from './agentStartOption'
+import { AGENT_START_OPTION_EVENT, FOLDER_CHAT_IMPORTED_EVENT, type AgentStartOption, type ImportedFolderChat } from './agentStartOption'
 import { useYourComputerSummary } from './YourComputerPanel'
 import { TID } from '../../testids'
 import { AgentPlaces } from './AgentPlaces'
@@ -67,7 +67,11 @@ export function ChatEmptyState({ tabId, canImportChat = false, projectName = '' 
   const placeImport = usePlaceChatImport(starting ? place?.id : undefined)
   const importsChat = place ? Boolean(placeImport?.chats || placeImport?.other) : canImportChat
   // The project's own folder, or another folder the person picks (#6205).
-  const setup = useProjectSetupImport(starting ? place?.id || projectId : undefined)
+  // One step for a folder's chats and setup (#7241): each chat brought in opens as an agent here.
+  const setup = useProjectSetupImport(starting ? place?.id || projectId : undefined, 'this folder', importsChat && projectId ? {
+    connection: place?.connection || undefined,
+    onImported: chat => { window.dispatchEvent(new CustomEvent<ImportedFolderChat>(FOLDER_CHAT_IMPORTED_EVENT, { detail: { projectId, place, chat } })) },
+  } : undefined)
   if (macOff) return <div data-theme-surface="empty" data-testid="mac-chat-offline-empty" className="flex flex-1 flex-col items-center justify-center gap-1.5 p-6 text-center text-sm text-muted-foreground">
     {tab?.name && <p className="font-medium text-foreground/80">{tab.name}</p>}
     <p>Your Mac is offline. Earlier messages will appear when it reconnects.</p>
@@ -80,14 +84,14 @@ export function ChatEmptyState({ tabId, canImportChat = false, projectName = '' 
     {shared && <p className="pb-4 text-center text-xs text-muted-foreground">Shared with team · people in this project's Team can watch this agent</p>}
   </div>
   const ask = (option: AgentStartOption['option']) => {
-    if (projectId && tabId) window.dispatchEvent(new CustomEvent<AgentStartOption>(AGENT_START_OPTION_EVENT, { detail: { projectId, tabId, option, ...(option === 'chat' && place ? { place, otherOnly: !placeImport?.chats } : {}) } }))
+    if (projectId && tabId) window.dispatchEvent(new CustomEvent<AgentStartOption>(AGENT_START_OPTION_EVENT, { detail: { projectId, tabId, option } }))
   }
   const options = starting ? [
     { key: 'name', testId: TID.AGENT_START_NAME, icon: Pencil, label: 'Give it a name…', line: 'Otherwise it is named from your first message', run: () => ask('name') },
     { key: 'fork', testId: TID.AGENT_START_FORK, icon: GitFork, label: 'Fork an existing agent…', line: 'Start from a copy of one of this project’s agents', run: () => ask('fork') },
-    importsChat && { key: 'chat', testId: TID.AGENT_START_IMPORT, icon: MessageSquare, label: 'Import a chat…', line: 'From Claude Code, Codex or Cursor, in this folder or another', run: () => ask('chat') },
-    setup.hasOwn ? { key: 'setup', testId: TID.AGENT_START_SETUP, icon: Sparkles, label: 'Bring in this folder’s setup…', line: setup.own?.summary || 'Rules, agents, commands, MCP servers and more', run: setup.open }
-      : setup.canPickOther && setup.pickOther && { key: 'setup', testId: TID.AGENT_START_SETUP, icon: Sparkles, label: 'Bring in setup from another folder…', line: 'Agents, rules, commands and MCP servers from Claude Code, Codex or Cursor', run: () => void setup.pickOther?.() },
+    // Its own folder when it has chats or setup; else another folder the person picks.
+    setup.hasOwn || (importsChat && (!place || placeImport?.chats)) ? { key: 'bring', testId: TID.AGENT_START_SETUP, icon: Sparkles, label: 'Bring in this folder…', line: setup.own?.summary ? `Chats and ${setup.own.summary}` : 'Its Claude Code, Codex and Cursor chats and setup', run: setup.open }
+      : setup.canPickOther && setup.pickOther && { key: 'bring', testId: TID.AGENT_START_SETUP, icon: Sparkles, label: 'Bring in a folder…', line: 'Chats and setup from Claude Code, Codex or Cursor', run: () => void setup.pickOther?.() },
   ].filter(Boolean) as { key: string; testId?: string; icon: typeof Pencil; label: string; line: string; run: () => void }[] : []
   if (options.length === 0) return <div data-theme-surface="empty" className="flex flex-1 flex-col items-center justify-center gap-1 p-6 text-center text-sm text-muted-foreground">
     {!isDefault && tab?.name && <p className="font-medium text-foreground/70">{tab.name}</p>}

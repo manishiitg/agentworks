@@ -269,13 +269,13 @@ export const checks = [
       const named = place.chat
       await newChat(context, place)
       if (place.id === 'online') {
-        assert.equal(await seen(page, 'agent-start-import').count(), 0, 'An online chat offers to import this computer\'s chats')
+        assert.equal(await seen(page, 'agent-start-setup').count(), 0, 'An online chat offers to bring in this computer\'s folder')
       } else {
-        await seen(page, 'agent-start-import').click()
-        const picker = page.getByTestId('local-chat-picker')
-        await picker.getByTestId('local-chat-row').first().waitFor()
-        const titles = await picker.getByTestId('local-chat-row').allInnerTexts()
-        await picker.getByRole('button', { name: 'Close' }).first().click()
+        await seen(page, 'agent-start-setup').click()
+        const picker = page.getByTestId('folder-sheet')
+        await picker.getByTestId('folder-chat-row').first().waitFor()
+        const titles = await picker.getByTestId('folder-chat-row').allInnerTexts()
+        await picker.getByRole('button', { name: 'Skip' }).click()
         assert.ok(titles.some(title => title.includes(`Old chat on ${place.id}`)), `Import lists: ${titles.join(' / ')}`)
         for (const other of place.others) assert.ok(!titles.some(title => title.includes(`Old chat on ${other.id}`)), `Import lists ${other.label}'s chat`)
       }

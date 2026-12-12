@@ -524,6 +524,11 @@ func (api *StreamingAPI) previewNewProjectChats(w http.ResponseWriter, r *http.R
 			return
 		}
 	}
+	// Another Claude folder, picked in the Bring in a folder sheet before the project exists (#7241).
+	var ok bool
+	if r, ok = withClaudeChatsDir(w, r, "", r.URL.Query().Get("claude_dir")); !ok {
+		return
+	}
 	sources, err := api.localNativeSources(r.Context(), claims.UserID, root)
 	if err != nil {
 		externalError(w, 503, "sessions_unavailable", "Your local conversations could not be checked. Try again.")
