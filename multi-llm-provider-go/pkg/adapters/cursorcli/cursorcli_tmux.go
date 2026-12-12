@@ -685,8 +685,8 @@ func (c *CursorCLIAdapter) buildCursorInteractiveLaunch(opts *llmtypes.CallOptio
 	}
 	if opts != nil {
 		// Granted folders reached through links (project/) are outside Cursor's
-		// workspace; --add-dir makes them workspace roots (see SeatbeltGrantedDirs).
-		for _, dir := range clisandbox.SeatbeltGrantedDirs(opts.CLISecurity, workingDir) {
+		// workspace; --add-dir makes them workspace roots (see GrantedDirs).
+		for _, dir := range clisandbox.GrantedDirs(opts.CLISecurity, workingDir) {
 			args = append(args, "--add-dir", dir)
 		}
 	}

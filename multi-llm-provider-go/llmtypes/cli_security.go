@@ -3,6 +3,7 @@ package llmtypes
 import (
 	"fmt"
 	"log"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -196,6 +197,24 @@ func cliPolicyProvider(opts *CallOptions) string {
 // host actually enforces (or compatibility).
 func ValidateCodingCLILaunch(opts *CallOptions) error {
 	return ValidateCLISecurityLaunch(opts, ConfinedModes(opts)...)
+}
+
+// PersonalHostRoots are the folders a CLI on a personal machine edits without
+// asking (the person's home and the temp folder), as when the person runs the
+// CLI directly. Nil anywhere else. Every CLI's "extra workspace folders" come
+// from clisandbox.GrantedDirs, which uses these on a personal machine.
+func (p *CLISecurityPolicy) PersonalHostRoots() []string {
+	if !p.PersonalHostUnconfined() {
+		return nil
+	}
+	var roots []string
+	if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
+		roots = append(roots, filepath.Clean(home))
+	}
+	if tmp := strings.TrimSpace(os.TempDir()); tmp != "" {
+		roots = append(roots, filepath.Clean(tmp))
+	}
+	return roots
 }
 
 // SeatbeltEnforced reports whether this policy confines the CLI with macOS

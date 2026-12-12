@@ -153,7 +153,13 @@ func agyAdditionalWriteDirs(opts *llmtypes.CallOptions, workingDir string) []str
 	if wd := strings.TrimSpace(workingDir); wd != "" {
 		seen[filepath.Clean(wd)] = true
 	}
-	for _, list := range [][]string{opts.CLISecurity.WorkspaceWritePaths, opts.CLISecurity.HostWritePaths} {
+	// A personal machine edits anywhere in the person's home without asking, like
+	// agy run directly; agy's own guards (.env, .git, ~/.gemini) still ask.
+	lists := [][]string{opts.CLISecurity.PersonalHostRoots()}
+	if !opts.CLISecurity.PersonalHostUnconfined() {
+		lists = [][]string{opts.CLISecurity.WorkspaceWritePaths, opts.CLISecurity.HostWritePaths}
+	}
+	for _, list := range lists {
 		for _, dir := range list {
 			dir = filepath.Clean(strings.TrimSpace(dir))
 			if dir == "." || dir == "" || seen[dir] {
