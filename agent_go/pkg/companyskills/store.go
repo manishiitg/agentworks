@@ -36,6 +36,10 @@ const (
 
 	AccessCompany = "company"
 	AccessUsers   = "users"
+
+	// PageLookSlug is the company's page look: the colours, font and logo every agent uses for
+	// dashboards and Artifacts. Only an administrator sets it (#7189).
+	PageLookSlug = "page-look"
 )
 
 // Actor identifies the signed-in user performing a Company Skills action.
@@ -638,6 +642,11 @@ func (s *Store) PublishWithOptions(actor Actor, slug string, files []SkillFileIn
 	if hasScripts && !actor.IsAdmin {
 		log.Printf("[COMPANY_SKILLS] event=publish_refused slug=%s actor=%s reason=scripts_require_admin", slug, actor.UserID)
 		return nil, csErr("FORBIDDEN", "Publishing a company skill that contains scripts requires an administrator.")
+	}
+
+	if slug == PageLookSlug && !actor.IsAdmin {
+		log.Printf("[COMPANY_SKILLS] event=publish_refused slug=%s actor=%s reason=page_look_requires_admin", slug, actor.UserID)
+		return nil, csErr("FORBIDDEN", "Only an administrator can set the company's page look. Ask an admin to change it, or ask for a different look on one page.")
 	}
 
 	var normAccess string

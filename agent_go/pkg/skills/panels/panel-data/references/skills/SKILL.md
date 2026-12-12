@@ -20,6 +20,7 @@ Company Skills are managed from chat through the `skills` tool (`company_skills_
   - **New skills require explicit `access`:** Ask the user who should have access before publishing — pass `access="company"` for everyone, or `access="users"` with `allowed_users` (user IDs, emails, or usernames) and/or `allowed_teams` (Team names or Crew IDs).
   - **Updates:** Re-publishing the same `slug` keeps existing access when `access` is omitted and auto-bumps the minor version (`1.0` → `1.1`, or pass `bump="major"` / `version="2.0"`). Unedited installs across projects auto-update automatically. Always report the returned `display_version` and `visibility_summary`.
   - Text-only skills can be published by any signed-in user (updates require the original publisher or an admin); skills containing scripts require an admin.
+  - `page-look` is the company's page look for dashboards and Artifacts (see `panel-dashboard`): only an admin can publish or update it.
 - **Change who can see & install:** Call `skills` with `action="company_skills_set_access"`, `slug`, `access` (`"company"` or `"users"`), and `allowed_users` / `allowed_teams`.
 - **Browse, inspect, or delete:** `action="company_skills_list"`, `action="company_skills_get"`, `action="company_skills_delete"`.
 - **Install into a project:** Call `skills` with `action="install"` and `source="company:<slug>"` (or users can install/remove directly from Project → Skills → Company).
