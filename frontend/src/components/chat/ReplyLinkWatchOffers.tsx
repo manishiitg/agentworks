@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import axios from 'axios'
-import { Eye, FileText, GitPullRequest, Loader2, MessageSquare, NotebookText, Ticket, X } from 'lucide-react'
+import { Eye, FileText, Loader2, MessageSquare, NotebookText, Ticket, X } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import { conditionTriggersApi } from '../../api/conditionTriggers'
 import { useChatStore } from '../../stores/useChatStore'
@@ -33,24 +33,20 @@ function useChatMeta(sessionId: string): { projectId: string; tabId: string } {
 function linkIcon(kind: WatchableLinkKind) {
   switch (kind) {
     case 'slack':
-      return <MessageSquare className="h-3.5 w-3.5 shrink-0 text-warning" aria-hidden="true" />
-    case 'github_issue':
-      return <GitPullRequest className="h-3.5 w-3.5 shrink-0 text-warning" aria-hidden="true" />
+      return <MessageSquare className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
     case 'google_doc':
-      return <FileText className="h-3.5 w-3.5 shrink-0 text-warning" aria-hidden="true" />
+      return <FileText className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
     case 'linear':
-      return <Ticket className="h-3.5 w-3.5 shrink-0 text-warning" aria-hidden="true" />
+      return <Ticket className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
     case 'notion':
-      return <NotebookText className="h-3.5 w-3.5 shrink-0 text-warning" aria-hidden="true" />
+      return <NotebookText className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
     default:
-      return <Eye className="h-3.5 w-3.5 shrink-0 text-warning" aria-hidden="true" />
+      return <Eye className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
   }
 }
 
 function buildAgentSetupPrompt(offer: ReplyLinkWatchOffer, variant: 'primary' | 'secondary'): string {
   switch (offer.kind) {
-    case 'github_issue':
-      return `Set up a GitHub issue Watcher attached to this chat for ${offer.url} (${offer.title}) to notify me when new comments arrive. Check existing Watchers first and default to Draft & ask before posting any reply.`
     case 'google_doc': {
       const scope = variant === 'secondary' ? 'new comments or mentions only' : 'comments and edits'
       return `Set up a scheduled Watcher attached to this chat for ${offer.badge} ${offer.url} to notify me on ${scope} (checking every 15 minutes). Check existing Watchers first and default to Draft & ask before posting any reply.`
@@ -69,13 +65,10 @@ function buildAgentSetupPrompt(offer: ReplyLinkWatchOffer, variant: 'primary' | 
 }
 
 /**
- * Unified inside-chat Watch chip rendered below a reply whenever the turn mentions
- * a Slack, GitHub Issue, Google Doc/Sheet/Slides, Linear ticket, or Notion link (#6993, #7088).
- * GitHub PRs use PRWatcherControls on the PR card instead of duplicating Watch & fix here.
- *
- * - Slack: native 1-click server Watcher (zero LLM turn).
- * - GitHub Issue, Google Doc, Linear, Notion: sends a crisp Watcher-setup message to this chat.
- * - Hidden while streaming, max 1 offer per reply, permanently dismissible per link with Undo.
+ * Quiet inline Watch bar rendered below the latest reply when the turn mentions
+ * a Slack, Google Doc/Sheet/Slides, Linear ticket, or Notion link (#6993, #7088).
+ * GitHub PRs use PRWatcherControls on the PR/Files bar and GitHub Issues live in
+ * the header Watch menu so developer chats stay uncluttered.
  */
 export function ReplyLinkWatchOffers({
   offers,
@@ -171,21 +164,18 @@ export function ReplyLinkWatchOffers({
             key={offer.key}
             data-testid="link-watch-offer-row"
             data-link-kind={offer.kind}
-            className="inline-flex w-fit max-w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-dashed border-border bg-muted/40 px-2.5 py-1 text-foreground transition-colors hover:border-primary/40 hover:bg-muted/60"
+            className="inline-flex w-fit max-w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-border bg-muted/20 px-2.5 py-1 text-muted-foreground transition-colors hover:bg-muted/40"
           >
             {linkIcon(offer.kind)}
-            <span className="rounded bg-muted px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground">
-              {offer.badge}
-            </span>
             <span className="min-w-0 truncate">
-              Watch <span className="font-medium">{offer.title}</span>
+              {offer.badge} · <span className="text-foreground">{offer.title}</span>
             </span>
             <button
               type="button"
               data-testid="link-watch-offer-primary"
               disabled={busy}
               onClick={() => void runAction(offer, 'primary')}
-              className="inline-flex items-center gap-1 rounded-md bg-primary px-2 py-0.5 text-[11px] font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:bg-muted disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               {busyPrimary && <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />}
               {offer.primaryLabel}
@@ -196,7 +186,7 @@ export function ReplyLinkWatchOffers({
                 data-testid="link-watch-offer-secondary"
                 disabled={busy}
                 onClick={() => void runAction(offer, 'secondary')}
-                className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-0.5 text-[11px] text-foreground hover:bg-muted disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 {busySecondary && <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />}
                 {offer.secondaryLabel}
