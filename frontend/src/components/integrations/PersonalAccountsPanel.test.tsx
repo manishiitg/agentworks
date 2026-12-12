@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
     notice: 'Anyone who can run or change this item can use this Google account through it.',
     in_use: { id: 'c1', email: 'maya.patel@example.com', company_default: true },
   },
+  googleAppConfigured: false,
 }))
 
 vi.mock('../../stores/useAuthStore', () => ({
@@ -23,10 +24,14 @@ vi.mock('../../services/api', () => ({
   },
   getApiBaseUrl: () => 'http://localhost:18743',
 }))
+vi.mock('../../api/googleApp', () => ({
+  googleAppApi: { status: vi.fn(async () => ({ configured: state.googleAppConfigured })) },
+}))
 vi.mock('../../products/work/GoogleAccountConnect', () => ({
   GoogleAccountConnect: () => <div data-testid="google-connect-form">Google connect form</div>,
 }))
 
+import api from '../../services/api'
 import PersonalAccountsPanel from './PersonalAccountsPanel'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
@@ -37,6 +42,7 @@ describe('PersonalAccountsPanel compact project Google mode (#5921)', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    state.googleAppConfigured = false
     state.accountsResponse = {
       accounts: [],
       can_connect: true,
@@ -67,10 +73,39 @@ describe('PersonalAccountsPanel compact project Google mode (#5921)', () => {
     await act(async () => {
       root.render(<PersonalAccountsPanel provider="google" workspacePath="Crew/demo" compact hasCompanyAccounts={false} />)
     })
-    expect(host.textContent).toContain('No Google account connected')
+    expect(host.textContent).toContain('Google apps')
     const connectBtn = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Connect Google account'))!
     expect(connectBtn).toBeTruthy()
     await act(async () => connectBtn.click())
     expect(host.querySelector('[data-testid="google-connect-form"]')).not.toBeNull()
+  })
+
+  it('signs in with one click and every Google app on when the company Google app is set up (#7349)', async () => {
+    state.googleAppConfigured = true
+    vi.spyOn(window, 'open').mockImplementation(() => null)
+    vi.mocked(api.post).mockResolvedValueOnce({ data: { connection_id: 'g-new', auth_url: 'https://accounts.example.com/o/oauth2/auth?x=1' } })
+    await act(async () => {
+      root.render(<PersonalAccountsPanel provider="google" workspacePath="Crew/demo" compact hasCompanyAccounts={false} />)
+    })
+    expect(host.textContent).toContain('Gmail, Drive, Docs, Sheets, Slides and Calendar')
+    const signIn = [...host.querySelectorAll('button')].find(b => b.textContent === 'Sign in with Google')!
+    await act(async () => signIn.click())
+    expect(api.post).toHaveBeenCalledWith('/api/integrations/google/accounts', { workspace_path: 'Crew/demo', action: 'connect', everything: true })
+    expect(host.textContent).toContain('We opened Google in your default browser')
+    expect([...host.querySelectorAll('button')].some(b => b.textContent === 'Copy sign-in link')).toBe(true)
+  })
+
+  it('names the Google apps that Google left out and offers to ask again', async () => {
+    state.accountsResponse = { ...state.accountsResponse, accounts: [{
+      id: 'g1', owner: 'alice', label: 'alex@example.com', mine: true, selected: true, connected: true,
+      can_add: false, can_manage: true, can_reconnect: true, can_detach: true,
+      google: { id: 'g1', allow_read_access: true, allow_agent_write_access: true, services: [{ service: 'calendar', write: true }, { service: 'sheets', write: true }],
+        auth: { authenticated: true, scopes: ['https://www.googleapis.com/auth/gmail.modify', 'https://www.googleapis.com/auth/calendar'] } },
+    }] }
+    await act(async () => {
+      root.render(<PersonalAccountsPanel provider="google" workspacePath="Crew/demo" compact hasCompanyAccounts={false} />)
+    })
+    expect(host.textContent).toContain('Google didn’t allow Sheets.')
+    expect([...host.querySelectorAll('button')].some(b => b.textContent === 'Sign in again to add Sheets')).toBe(true)
   })
 })

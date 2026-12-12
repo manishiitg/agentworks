@@ -69,6 +69,21 @@ var googleServiceCatalog = map[string]googleServiceDef{
 	},
 }
 
+// AllGoogleServiceGrants is every service in the catalog with edit access, in name order: what one-click Google
+// sign-in asks for (#7349).
+func AllGoogleServiceGrants() []GoogleServiceGrant {
+	keys := make([]string, 0, len(googleServiceCatalog))
+	for key := range googleServiceCatalog {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	out := make([]GoogleServiceGrant, 0, len(keys))
+	for _, key := range keys {
+		out = append(out, GoogleServiceGrant{Service: key, Write: true})
+	}
+	return out
+}
+
 // GmailReadonlyScope is the mailbox-read grant used by the shared Google CLI
 // tool. Gmail stays outside googleServiceCatalog because its opt-in is stored
 // as GmailConnection.AllowReadAccess rather than as an additional service.

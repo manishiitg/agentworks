@@ -139,6 +139,17 @@ esac
 	if _, ok := svc.GetConnection(id); ok {
 		t.Fatal("duplicate pending account retained")
 	}
+	// One-click sign-in (#7349) asks for every Google app with full access, whatever the body's own lists say.
+	oneClick := centralCall(`{"action":"connect","everything":true,"client_name":"personal-app","allow_agent_write_access":false,"services":[{"service":"docs"}]}`, "editor", 200)
+	if all, ok := svc.GetConnection(oneClick["connection_id"].(string)); !ok || !all.AllowReadAccess || !all.AllowAgentWriteAccess || len(all.Services) != 5 {
+		t.Fatalf("one-click grants: %+v", all)
+	} else {
+		for _, grant := range all.Services {
+			if !grant.Write {
+				t.Fatalf("one-click left %s read-only", grant.Service)
+			}
+		}
+	}
 	list := centralCall(`{"action":"list_saved"}`, "editor", 200)
 	listJSON, _ := json.Marshal(list)
 	if strings.Contains(string(listJSON), `"id":"other"`) || strings.Contains(string(listJSON), `"id":"company"`) {

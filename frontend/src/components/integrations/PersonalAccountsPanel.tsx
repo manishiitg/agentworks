@@ -8,6 +8,7 @@ import ConnectionIcon from '../connectors/ConnectionIcon'
 import { GoogleAccountConnect } from '../../products/work/GoogleAccountConnect'
 import { SlackConnectForm, type SlackConnectPayload } from './SlackConnectForm'
 import { SlackSignInWait } from './SlackSignInWait'
+import { googleAppApi } from '../../api/googleApp'
 import { changeGoogleAccountAccess, googleAccessSummary, googleAccessLevels, googleAccessShortLabel, googleGrantedAccess, googleAccessLabel, GOOGLE_ACCESS_SERVICES } from '../../products/work/googleAccountAccess'
 
 type Provider = 'google' | 'slack'
@@ -118,6 +119,35 @@ function ProviderAccounts({ provider, workspacePath, onChanged, heading, compact
   useEffect(() => {
     if (pending && !pending.wasConnected && data?.accounts.some(account => account.id === pending.id && account.connected)) setPending(null)
   }, [pending, data])
+  // While a sign-in link is open, check now and then so the row updates by itself (at most ten minutes).
+  useEffect(() => {
+    if (!pending) return
+    const started = Date.now()
+    const timer = window.setInterval(() => { if (Date.now() - started > 10 * 60 * 1000) { window.clearInterval(timer); return } void refresh() }, 4000)
+    return () => window.clearInterval(timer)
+  }, [pending, refresh])
+  // One-click Google (#7349): offered when the company's Google sign-in app is set up.
+  const [googleReady, setGoogleReady] = useState<boolean | null>(null)
+  const oneClickGoogle = compact && provider === 'google' && !central
+  useEffect(() => {
+    if (!oneClickGoogle) return
+    let live = true
+    googleAppApi.status().then(status => { if (live) setGoogleReady(!!status.configured) }).catch(() => { if (live) setGoogleReady(false) })
+    return () => { live = false }
+  }, [oneClickGoogle])
+  const startGoogle = async (body: Record<string, unknown>) => {
+    setBusy(true); setError(null); setMessage(null)
+    try {
+      const result = (await api.post(endpoint, { workspace_path: workspacePath || '', ...body })).data
+      if (result.auth_url) {
+        setPending({ id: result.connection_id || String(body.connection_id || ''), url: result.auth_url, workspace: '', wasConnected: false })
+        window.open(result.auth_url, '_blank', 'noopener,noreferrer')
+      }
+      await refresh(); onChanged?.()
+    } catch (cause) { setError(errorText(cause)) }
+    finally { setBusy(false) }
+  }
+  const googleWait = (compactBox = true) => pending && <SlackSignInWait service="Google" url={pending.url} compact={compactBox} onCancel={() => setPending(null)} onCopyError={setError} />
   const hasMineSlack = provider === 'slack' && !!data?.accounts.some(account => account.mine)
   const hasSelectedMineSlack = provider === 'slack' && !!data?.accounts.some(account => account.mine && account.selected)
   const compactGoogle = compact && provider === 'google'
@@ -134,11 +164,14 @@ function ProviderAccounts({ provider, workspacePath, onChanged, heading, compact
               <ConnectionIcon icon="google" name="Google" size="sm" />
             </div>
             <div className="min-w-0 flex-1">
-              <p className="text-sm font-medium text-foreground">No Google account connected</p>
-              <p className="mt-0.5 text-xs text-muted-foreground">Connect Gmail, Drive, Calendar, Docs, Sheets, or Slides for this project.</p>
+              <p className="text-sm font-medium text-foreground">Google apps</p>
+              <p className="mt-0.5 text-xs text-muted-foreground">Let this project use your company Google account.</p>
             </div>
           </div>
-          {onOpenConnect && <Button size="sm" className="w-full" onClick={onOpenConnect}>Connect Google account</Button>}
+          {pending ? googleWait(false) : googleReady ? <>
+            <Button size="sm" className="w-full" disabled={busy} onClick={() => void startGoogle({ action: 'connect', everything: true })}>{busy ? 'Opening Google…' : 'Sign in with Google'}</Button>
+            <p className="text-xs text-muted-foreground">You get <b className="font-medium text-foreground">Gmail, Drive, Docs, Sheets, Slides and Calendar</b>: read, edit, draft and send.{onOpenConnect && <> <button type="button" className="text-primary underline" onClick={onOpenConnect}>Choose access…</button></>}</p>
+          </> : onOpenConnect && <Button size="sm" className="w-full" onClick={onOpenConnect}>Connect Google account</Button>}
         </div>
       )
     }
@@ -180,6 +213,18 @@ function ProviderAccounts({ provider, workspacePath, onChanged, heading, compact
               </div>
               {account.problem && <p role="alert" className="mt-2 break-words text-xs text-destructive">Not working: {account.problem}</p>}
               {account.google && <CompactGoogleChips account={account.google} />}
+              {pending && pending.id === account.id ? googleWait() : account.connected && account.google && account.can_reconnect && (() => {
+                const missing = googleAppsLeftOut(account.google)
+                if (!missing.length) return null
+                const saved = googleAccessLevels(account.google)
+                const names = missing.join(', ')
+                return <div role="alert" className="mt-2 rounded-md border border-warning/40 bg-warning/10 p-2.5 text-xs">
+                  <b>Google didn’t allow {names}.</b> <span className="text-muted-foreground">The box for it was unticked on Google’s page.</span>
+                  <div className="mt-1.5"><Button size="xs" disabled={busy} onClick={() => void startGoogle({ action: 'reconnect', connection_id: account.id,
+                    services: Object.entries(saved.levels).filter(([, level]) => level !== 'off').map(([service, level]) => ({ service, write: level === 'write' })),
+                    allow_read_access: saved.gmail !== 'off', allow_agent_write_access: saved.gmail === 'write' })}>Sign in again to add {names}</Button></div>
+                </div>
+              })()}
             </div>
           )
         })}
@@ -224,6 +269,18 @@ function ProviderAccounts({ provider, workspacePath, onChanged, heading, compact
     {central && provider === 'slack' && data?.can_connect && slackAddOpen && <SlackConnectForm hasAccount={hasMineSlack} signInReady={data.sign_in_ready !== false} redirectURI={data.redirect_uri} busy={busy} onCancel={() => setSlackAddOpen(false)} onSubmit={payload => act('connect', undefined, payload)} />}
     {central && provider === 'slack' && data?.sign_in_ready === false && !slackAddOpen && <p className="text-xs text-muted-foreground">{multiUser ? 'The default Slack sign-in app is not set up on this server yet. You can still connect a workspace with its own Slack app above, or ask an administrator.' : 'The default Slack sign-in app is not set up on this device yet. You can connect a workspace with its own Slack app above, or set up the default app in a Project’s Slack settings.'}</p>}
   </div>
+}
+
+/** The Google apps this account asks for that Google did not grant (a box unticked on Google's page). */
+function googleAppsLeftOut(account: GmailConnection): string[] {
+  if (!account.auth?.scopes?.length) return []
+  const saved = googleAccessLevels(account)
+  const granted = googleGrantedAccess(account.auth.scopes)
+  return GOOGLE_ACCESS_SERVICES.filter(service => {
+    const want = service.key === 'gmail' ? saved.gmail : saved.levels[service.key] ?? 'off'
+    const got = service.key === 'gmail' ? granted.gmail : granted.levels[service.key] ?? 'off'
+    return want !== 'off' && got === 'off'
+  }).map(service => service.label)
 }
 
 function CompactGoogleChips({ account }: { account: GmailConnection }) {
