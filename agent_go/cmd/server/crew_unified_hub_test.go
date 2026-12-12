@@ -1247,3 +1247,45 @@ func TestUnifiedLinksKeepTeamAwayFromPrivateDeviceAgents(t *testing.T) {
 		t.Fatalf("owner's links changed by the teammate: %d %v", code, out)
 	}
 }
+
+// #7479: deleted/orphaned owner records whose product.json no longer exists on disk (or have an empty title)
+// must never appear in GET /api/unified-directory as raw UUIDs.
+func TestUnifiedDirectoryExcludesDeletedAndOrphanedServerProjects(t *testing.T) {
+	f := newUnifiedHubFixture(t)
+	owner := fixtureUserA
+	putUnifiedServerProject(t, f, owner, "live-proj", "")
+	// Orphaned owner record: no product.json on disk.
+	if err := defaultProjectOwners().Register(projectOwnerRecord{
+		Product:   crewProfileID,
+		Folder:    "397a1558-b91d-4edb-b468-c99cb3d00001",
+		OwnerID:   owner,
+		ProjectID: "397a1558-b91d-4edb-b468-c99cb3d00001",
+	}); err != nil {
+		t.Fatalf("register orphaned owner record: %v", err)
+	}
+	// Empty-title manifest record: should not fall back to raw UUID.
+	emptyRoot := "Crew/49121ca0-5eb7-43cc-be87-2f0d61a00002"
+	f.put(emptyRoot+"/product.json", `{"schema_version":1,"product":"work","id":"49121ca0-5eb7-43cc-be87-2f0d61a00002","title":"","owner_id":"`+owner+`"}`)
+	if err := defaultProjectOwners().Register(projectOwnerRecord{
+		Product:   crewProfileID,
+		Folder:    "49121ca0-5eb7-43cc-be87-2f0d61a00002",
+		OwnerID:   owner,
+		ProjectID: "49121ca0-5eb7-43cc-be87-2f0d61a00002",
+	}); err != nil {
+		t.Fatalf("register empty-title owner record: %v", err)
+	}
+
+	dir := unifiedHubDirectory(t, f, owner)
+	foundLive := false
+	for _, p := range dir.Projects {
+		if p.ProjectID == "live-proj" {
+			foundLive = true
+		}
+		if p.ProjectID == "397a1558-b91d-4edb-b468-c99cb3d00001" || p.ProjectID == "49121ca0-5eb7-43cc-be87-2f0d61a00002" {
+			t.Fatalf("deleted/orphaned project leaked into unified directory: %+v", p)
+		}
+	}
+	if !foundLive {
+		t.Fatalf("expected live-proj in unified directory, got: %+v", dir.Projects)
+	}
+}

@@ -1189,7 +1189,7 @@ export function CrewReferencePicker({
         if (seenPaths.has(normPath)) continue
         if (p.host_kind === 'server' && seenLocalProjectIds.has(p.project_id)) continue
         seenPaths.add(normPath)
-        const machineLabel = (p.machine_name || '').trim() || undefined
+        const machineLabel = (p.machine_name || (p.host_kind === 'server' ? 'Online' : '')).trim() || undefined
         extraProjects.push({
           presetId: p.host_kind === 'device' && p.device_id
             ? `crew:device:${p.device_id}:${p.project_id}`

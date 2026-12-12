@@ -685,11 +685,23 @@ func (api *StreamingAPI) handleUnifiedDirectory(w http.ResponseWriter, r *http.R
 					continue
 				}
 				root := crewProjectRootByID(rec.ProjectID)
-				if root == "" {
+				if root == "" || !projectDiscoveryRootIsCurrent(root) {
 					continue
 				}
 				pKey := unifiedHostKindServer + "::" + rec.ProjectID
 				if _, exists := projectsByKey[pKey]; exists {
+					continue
+				}
+				rawManifest, manifestExists, manifestErr := readFileFromWorkspace(r.Context(), filepath.ToSlash(filepath.Join(strings.TrimSuffix(root, "/"), "product.json")))
+				if manifestErr != nil || !manifestExists {
+					continue
+				}
+				var manifest productProjectManifest
+				if json.Unmarshal([]byte(rawManifest), &manifest) != nil {
+					continue
+				}
+				displayName := strings.TrimSpace(manifest.displayTitle())
+				if displayName == "" {
 					continue
 				}
 				peer, macName := unifiedServerTwinPeer(rec.ProjectID)
@@ -701,7 +713,7 @@ func (api *StreamingAPI) handleUnifiedDirectory(w http.ResponseWriter, r *http.R
 				proj := &unifiedDirectoryProject{
 					HostKind:      unifiedHostKindServer,
 					ProjectID:     rec.ProjectID,
-					Name:          readProjectDisplayName(r.Context(), root, rec.ProjectID),
+					Name:          displayName,
 					WorkspacePath: canonicalCrewWorkspaceRoot(root),
 					CompanyServer: serverOrigin,
 				}
