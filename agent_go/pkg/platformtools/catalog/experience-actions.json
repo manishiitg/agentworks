@@ -138,6 +138,13 @@
     "external_members": "messages__history"
   },
   {
+    "family": "messages",
+    "name": "btw",
+    "member": "ask_agent_btw",
+    "description": "Run a non-interrupting, strictly read-only side-check (/btw) against a Whole-chat shared teammate agent without interrupting its active turn.",
+    "external_members": "messages__btw"
+  },
+  {
     "family": "integrations",
     "name": "slack_route_delete",
     "member": "remove_slack_bot_route",

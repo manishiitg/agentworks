@@ -562,6 +562,14 @@ func (api *StreamingAPI) desktopAgentNetworkMessage(ctx context.Context, owner s
 			args[k] = v
 		}
 	}
+	if in.Btw != nil {
+		// A teammate BTW side-check runs a read-only turn and waits up to teammateBtwRelayTimeout (#7215).
+		ctx = context.WithValue(ctx, crewTeamTransportKey{}, http.DefaultTransport)
+		args["action"] = crewTeamBtwAction
+		for k, v := range in.Btw {
+			args[k] = v
+		}
+	}
 	out := map[string]any{}
 	if err := crewTeamRemoteJSON(ctx, owner, connection, http.MethodPost, "/api/external/v1/agents/app", args, &out); err != nil {
 		return nil, err

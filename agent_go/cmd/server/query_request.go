@@ -213,6 +213,10 @@ type QueryRequest struct {
 	// PlanMode: the person's Plan switch was on when they sent this message (#3699); the turn runs in the
 	// program's own plan mode, like "/plan". Honoured only for a person's own message, never an agent's.
 	PlanMode bool `json:"plan_mode,omitempty"`
+	// TeammateBtw marks a server-authorized read-only teammate side-check (/btw) turn (#7215).
+	// Never settable from HTTP JSON: forces mcp_only (disabling native CLI tools), refuses all MCP/custom/virtual
+	// tools via teammateBtwToolGuard, and injects zero secrets.
+	TeammateBtw bool `json:"-"`
 	// RestartCodingCLI asks for the chat's coding CLI to be closed and relaunched when this
 	// message's turn starts: a product chat's runtime selection changed while a turn was running
 	// (PLAT-676). It is applied between turns, never mid-turn; the flag survives the turn queue.
