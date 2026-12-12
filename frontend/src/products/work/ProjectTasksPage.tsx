@@ -93,7 +93,7 @@ export function ProjectTasksPage({ projectId, workspacePath = '', onBack, wide =
           {row && layout === 'board' && <AutopilotFilters row={row} filter={filter} onFilter={setFilter} onOpen={select}/>}
         </div>
       </ProjectPageHeader>
-      {!row ? <p role="status" className="px-4 py-3 text-sm text-muted-foreground">{error || (data ? 'This project has no task list yet. Set up Project activity from the side panel.' : 'Loading…')}</p>
+      {!row ? <p role="status" className="px-4 py-3 text-sm text-muted-foreground">{error || (data ? 'Autopilot is not set up for this project yet. Set up Autopilot from the side panel.' : 'Loading…')}</p>
         : <>
           <div className="flex min-w-0 items-start">
             <div className="min-w-0 flex-1">
@@ -111,7 +111,7 @@ export function ProjectTasksPage({ projectId, workspacePath = '', onBack, wide =
   return <section data-testid={TID.PROJECT_TASKS} aria-label="Autopilot" className="text-sm">
     <ProjectPageHeader title={title || 'Autopilot'} onBack={back} backLabel={title ? 'Back' : undefined}/>
     <div className="mx-auto max-w-5xl space-y-3 p-4">
-      {!row ? <p role="status" className="text-sm text-muted-foreground">{error || (data ? 'This project has no task list yet. Set up Project activity from the side panel.' : 'Loading…')}</p>
+      {!row ? <p role="status" className="text-sm text-muted-foreground">{error || (data ? 'Autopilot is not set up for this project yet. Set up Autopilot from the side panel.' : 'Loading…')}</p>
         : title && taskId ? <div className="max-w-2xl"><ProjectTasksItem row={row} projectId={projectId} id={taskId} onAgent={onAgent} onOpenTask={open}/></div>
         : <ProjectTasksPanel row={row} projectId={projectId} storageKey={storageKey} onAgent={onAgent} onOpenTask={open}/>}
     </div>

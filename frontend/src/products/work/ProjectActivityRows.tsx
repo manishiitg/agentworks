@@ -12,9 +12,9 @@ import { TID } from '../../testids'
 // the person's own even in a shared Crew.
 const appIcon: Record<string, LucideIcon> = { slack: MessageSquare, mail: Mail, drive: FolderOpen, tasks: ListTodo, 'project-tasks': ListChecks }
 
-export const projectActivityLine = 'Slack, mail, Drive and tasks for this project'
+export const projectActivityLine = 'Watches your tools, creates and drives tasks'
 
-export const projectActivitySetupMessage = 'Set up Project activity for this project. Check which apps this project can reach (Slack, Gmail, Google Drive, GitHub or another task tracker), ask me which channels, mail, folders and task lists matter, then set up Tasks: a dedicated lead agent that keeps one shared task list and hands out the work, fed by a Watcher or a schedule per source, whichever fits best. Follow the project-activity guide in the automations skill.'
+export const projectActivitySetupMessage = 'Set up Autopilot for this project. Check which apps this project can reach (Slack, Gmail, Google Drive, GitHub or another task tracker), ask me which channels, mail, folders and task lists matter, then set up Autopilot: a dedicated lead agent that keeps one shared task list and hands out the work, fed by a Watcher or a schedule per source, whichever fits best. Follow the project-activity guide in the automations skill.'
 
 type ActivityItem = CrewPanelFeedItem
 
@@ -26,7 +26,7 @@ type ActivityItem = CrewPanelFeedItem
 export function projectActivityItemMessage(kind: 'ask' | 'mine' | 'team', source: string, item: ActivityItem, rowID = ''): string {
   const what = `${source}: "${item.title}"${item.url ? ` (${item.url})` : ''}`
   const issue = item.title.match(/#\d+/)?.[0]
-  const where = rowID && item.id ? ` Link the task to this Project activity item and move it through the row's steps (row ${rowID.replace(/^feed:/, '')}, item ${item.id}).` : ''
+  const where = rowID && item.id ? ` Link the task to this Autopilot item and move it through the row's steps (row ${rowID.replace(/^feed:/, '')}, item ${item.id}).` : ''
   if (kind === 'ask') return `Look at this from ${what}. Tell me what it needs and what you suggest; don't change anything yet.`
   if (kind === 'mine') return `Add this to my tasks: ${what}.${issue ? ` Link it to ${issue}.` : ''}${where}`
   return `Make a Team task for this so a teammate's agent can take it: ${what}.${issue ? ` Put it under ${issue}.` : ''}${where}`
@@ -133,9 +133,9 @@ export function ProjectActivityRows({ section, projectId, onAgent, onWatchers, h
   const rows = section.rows
   if (!rows.length) {
     if (!onAgent || hidden) return null
-    return <SetupPrompt icon={Activity} testId={TID.CONTEXT_ACTIVITY} title="Project activity" line={projectActivityLine} action="Set up" onAction={() => onAgent(projectActivitySetupMessage)} onHide={onHide}
-      what="One shared task list for this project, kept up to date for you."
-      points={['It keeps an eye on the Slack channels, mail and task lists you pick', 'New requests become tasks, and an agent picks each one up', 'You see who is on what; only real decisions come to you']}/>
+    return <SetupPrompt icon={ListChecks} testId={TID.CONTEXT_ACTIVITY} title="Autopilot" line={projectActivityLine} action="Set up" onAction={() => onAgent(projectActivitySetupMessage)} onHide={onHide}
+      what="A lead agent that watches your connected tools, creates tasks and drives work for this project."
+      points={['Connects to the Slack channels, mail and task lists you pick', 'Turns new requests into tasks and hands them out to agents', 'You see who is on what; only real decisions come to you']}/>
   }
   return <div data-testid={TID.CONTEXT_ACTIVITY}>
     {rows.map(row => row.group === 'project-tasks' ? <ProjectTasksSummary key={row.id} row={row} projectId={projectId} storageKey={tasksStorageKey} onAgent={onAgent} onOpenTask={onOpenTask} onOpenTasks={onOpenTasks}/> : <WorkspaceCompactGroup key={row.id} title={row.label} icon={appIcon[row.group || ''] || Activity}
