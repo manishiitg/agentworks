@@ -21,6 +21,7 @@ var clientEventKinds = map[string]bool{
 	"project_opened": true, // a project on another connection opened here: detail is what opened it
 	"project_created": true, // a project was created from New project: detail is local/ssh/server (+ _existing / _failed)
 	"project_menu_listed": true, // a newly created project appeared in the left menu: detail is local/ssh/server
+	"notify_open": true, // a Web Push notification tap opened a chat/Needs-you route: detail carries mode, ms, tab hit, event count
 	"screen_error": true, // a screen crash or uncaught error: detail is where it was caught; message, top of stack and page path
 }
 

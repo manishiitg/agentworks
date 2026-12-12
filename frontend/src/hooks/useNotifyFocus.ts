@@ -3,6 +3,7 @@ import { useChatStore } from '../stores'
 import { useMobileChatVisibilityStore } from '../stores/useMobileChatVisibilityStore'
 import { reportNotifyFocus } from '../services/notifications'
 import { liveFeed } from '../services/liveFeed'
+import { openNotificationRoute, prefetchNotificationTarget } from '../utils/notifyOpenRoute'
 import {
   initNotificationSoundUnlock,
   isAgentWorksForeground,
@@ -82,11 +83,34 @@ export function useNotifyFocus() {
     })
 
     const onSwMessage = (event: MessageEvent) => {
-      if (event.data?.type !== 'agentworks-notify-sound') return
-      maybePlay(event.data?.event, event.data?.session, false)
+      const kind = event.data?.type
+      if (kind === 'agentworks-notify-sound') {
+        maybePlay(event.data?.event, event.data?.session, false)
+        return
+      }
+      if (kind === 'agentworks-notify-open') {
+        let handled = false
+        try {
+          handled = openNotificationRoute({
+            route: event.data?.route,
+            session: event.data?.session,
+            tappedAt: event.data?.tappedAt,
+          })
+        } catch {
+          handled = false
+        }
+        event.ports?.[0]?.postMessage({ ok: handled })
+        return
+      }
+      if (kind === 'agentworks-notify-prefetch') {
+        prefetchNotificationTarget({ session: event.data?.session })
+      }
     }
     const hasSw = 'serviceWorker' in navigator
-    if (hasSw) navigator.serviceWorker.addEventListener('message', onSwMessage)
+    if (hasSw) {
+      navigator.serviceWorker.addEventListener('message', onSwMessage)
+      void navigator.serviceWorker.getRegistration('/notify-sw.js').then(reg => reg?.update?.()).catch(() => {})
+    }
 
     return () => {
       unsubLive()
