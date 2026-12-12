@@ -69,6 +69,8 @@ export function ChatAccess({ projectId, target, agent, people, requests = [], cl
           return list.length ? <p key={value}>{value === 'view' ? 'Can view' : 'Can pair'}: {list.slice(0,2).map(name).join(', ')}{list.length > 2 && ` +${list.length-2}`}</p> : null
         })}
       </div>
+      {agent.can_pair_write && <button type="button" disabled={busy} className={control+' text-destructive'}
+        onClick={() => void run(() => crewPairManage(target, {agent_id: agent.id, action: 'stop'}), true)}>Stop pairing</button>}
       {requests.filter(r => r.agent_id === agent.id && r.status === 'pending').map(r =>
         <div key={r.id} className="space-y-2 rounded-lg bg-muted p-2">
           <p>{r.requester_name || 'A teammate'} wants to pair.</p>

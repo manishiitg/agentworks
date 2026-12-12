@@ -1237,7 +1237,7 @@ export function MobileCompanion({
             </span>
           </span>
           {tab === 'chat' && activeTeamRow && currentTab && !currentTab.metadata?.isScheduledRun && !currentTab.metadata?.isBotRun &&
-            <ChatShareButton key={activeTeamRow.id || activeTeamRow.key} state={teamState} agent={activeTeamRow} projectId={projectId} />}
+            <ChatShareButton key={activeTeamRow.id || activeTeamRow.key} state={teamState} agent={activeTeamRow} sessionId={currentTab.sessionId ?? undefined} projectId={projectId} />}
         </div>
 
         {tab === 'chat' && <PhoneAgentSlack tabId={activeTabId} />}
