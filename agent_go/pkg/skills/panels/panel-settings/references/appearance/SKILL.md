@@ -444,9 +444,11 @@ vec3 theme(vec2 uv){
 }
 ```
 
-At most 1280×720, 1x DPR, 30 fps. Hidden pauses; reduced motion or speed 0 draws
-one still frame. Sustained slow frames throttle to 15 fps, then stop to the CSS
-background. A compile or context failure also keeps the CSS background; saving
+Adaptive up to 2560×1440, 1.5x DPR, 30 fps. Hidden pauses; reduced motion or
+speed 0 draws one still frame. Sustained slow frames step down to 1280×720, 1x
+DPR and 15 fps, then stop to the CSS background. Smooth sharp raytraced/SDF
+edges with `smoothstep` (using `1.5 / u_resolution.y`) so curved silhouettes stay
+anti-aliased. A compile or context failure also keeps the CSS background; saving
 does not prove the shader compiles, so check `last_report.app.background`.
 
 ## Script backgrounds
@@ -456,7 +458,8 @@ an isolated Worker on an OffscreenCanvas: no app DOM, chat text, storage,
 network, imports, input or popups. Canvas2D and OffscreenCanvas WebGL are
 available; Three.js is not, so supply self-contained code.
 
-`frame` holds `canvas`, `width`/`height` (at most 1280×720, 1x DPR), `time` and
+`frame` holds `canvas`, `width`/`height` (adaptive up to 2560×1440, 1.5x DPR;
+steps down to 1280×720, 1x DPR when slow), `time` and
 `delta` in seconds, `working` (the current chat is working), `anyWorking` (any
 agent in the left menu is working), `reducedMotion`, and
 `colors`. `colors` contains only the colour roles this theme sets for the current

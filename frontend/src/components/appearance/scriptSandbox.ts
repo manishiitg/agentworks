@@ -82,7 +82,7 @@ export function mountScriptSandbox(host: HTMLElement, script: AppearanceScript, 
   const meter = frameRateMeter(onFps)
   let disposed = false, stopped = false, connected = false, ready = false
   let sequence = 0, pending = 0, time = 0, last = 0, lastDraw = 0, submitted = 0, slow = 0
-  let fps = script.fps
+  let fps = script.fps, hiRes = true
   let timer: ReturnType<typeof setTimeout> | undefined
   let watchdog: ReturnType<typeof setTimeout> | undefined
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -110,15 +110,22 @@ export function mountScriptSandbox(host: HTMLElement, script: AppearanceScript, 
     last = now
     submitted = now
     pending = ++sequence
-    const scale = Math.min(1, 1280 / Math.max(1, innerWidth), 720 / Math.max(1, innerHeight))
+    // Adaptive Retina cap (#7217): crisp up to 2560x1440 / 1.5x DPR, stepping down to 1280x720 / 1x DPR when throttled.
+    const maxDpr = hiRes ? 1.5 : 1
+    const maxW = hiRes ? 2560 : 1280
+    const maxH = hiRes ? 1440 : 720
+    const dpr = Math.min(maxDpr, Math.max(1, typeof devicePixelRatio === 'number' && Number.isFinite(devicePixelRatio) ? devicePixelRatio : 1))
+    const targetW = Math.max(1, innerWidth) * dpr
+    const targetH = Math.max(1, innerHeight) * dpr
+    const scale = Math.min(1, maxW / targetW, maxH / targetH)
     // Only whitelisted primitive palette values and one admitted working boolean.
     const source = inputs()
     const colors = Object.fromEntries(Object.entries(source.colors).filter(([key, value]) => /^[a-z_]+$/.test(key) && /^#[a-f0-9]{6}$/i.test(value)))
     port.postMessage({
       type: 'draw',
       id: pending,
-      width: Math.max(1, Math.floor(innerWidth * scale)),
-      height: Math.max(1, Math.floor(innerHeight * scale)),
+      width: Math.max(1, Math.floor(targetW * scale)),
+      height: Math.max(1, Math.floor(targetH * scale)),
       time,
       delta: time === 0 ? 0 : Math.min(.1, (now - lastDraw) / 1000),
       colors,
@@ -147,8 +154,9 @@ export function mountScriptSandbox(host: HTMLElement, script: AppearanceScript, 
       slow = ms > 33 ? slow + ms + 1000 / fps : 0
       if (slow > 2000) {
         slow = 0
-        if (fps > 15) {
-          fps = 15
+        if (fps > 15 || hiRes) {
+          fps = Math.min(fps, 15)
+          hiRes = false
           status('throttled')
         } else {
           stop('stopped')

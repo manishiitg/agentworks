@@ -75,7 +75,7 @@ export function mountAppearanceShader(canvas: HTMLCanvasElement, config: Appeara
   let timeout: ReturnType<typeof setTimeout> | undefined
   let raf: number | undefined
   let disposed = false, stopped = false, ready = false
-  let fps = 30, overSince: number | undefined, due = 0, lastAt = 0, time = 0, gpuMS = 0
+  let fps = 30, hiRes = true, overSince: number | undefined, due = 0, lastAt = 0, time = 0, gpuMS = 0
   let working = 0, anyWorking = 0
   let accent: [number, number, number] = [.3, .7, 1]
   const motion = matchMedia('(prefers-reduced-motion: reduce)')
@@ -97,6 +97,7 @@ export function mountAppearanceShader(canvas: HTMLCanvasElement, config: Appeara
     overSince = undefined
     if (fps === 30) {
       fps = 15
+      hiRes = false
       status('throttled', ms)
     } else {
       stopped = true
@@ -109,9 +110,16 @@ export function mountAppearanceShader(canvas: HTMLCanvasElement, config: Appeara
     const start = performance.now()
     if (lastAt) time += Math.min(0.1, (start - lastAt) / 1000) * config.speed
     lastAt = start
-    const scale = Math.min(1, 1280 / Math.max(1, innerWidth), 720 / Math.max(1, innerHeight))
-    const width = Math.max(1, Math.floor(innerWidth * scale))
-    const height = Math.max(1, Math.floor(innerHeight * scale))
+    // Adaptive Retina cap (#7217): crisp up to 2560x1440 / 1.5x DPR, stepping down to 1280x720 / 1x DPR when throttled.
+    const maxDpr = hiRes ? 1.5 : 1
+    const maxW = hiRes ? 2560 : 1280
+    const maxH = hiRes ? 1440 : 720
+    const dpr = Math.min(maxDpr, Math.max(1, typeof devicePixelRatio === 'number' && Number.isFinite(devicePixelRatio) ? devicePixelRatio : 1))
+    const targetW = Math.max(1, innerWidth) * dpr
+    const targetH = Math.max(1, innerHeight) * dpr
+    const scale = Math.min(1, maxW / targetW, maxH / targetH)
+    const width = Math.max(1, Math.floor(targetW * scale))
+    const height = Math.max(1, Math.floor(targetH * scale))
     if (canvas.width !== width || canvas.height !== height) {
       canvas.width = width
       canvas.height = height
