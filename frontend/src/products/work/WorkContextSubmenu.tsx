@@ -40,6 +40,8 @@ export type WorkContextMoreItem = {
   onClick: () => void
 }
 
+const projectSetupIds = new Set(['mcp:cli', 'mcp:mac-folders', 'mcp:linked-projects'])
+
 export function WorkContextSubmenu({
   view,
   scope,
@@ -93,11 +95,17 @@ export function WorkContextSubmenu({
   }
 
   const title = view === 'full' ? 'Full menu' : 'Connections'
+  // Group only destinations already offered to this project.
+  const projectSetup = integrations.filter(item => projectSetupIds.has(item.id))
   const hasIntegrationContent = integrations.length > 0 || setups.length > 0
-  return <WorkspaceContextCard title={title} toolsAtTop={view === 'full'} onBack={onBack}>
+  return <WorkspaceContextCard title={title} hideFooter={view === 'integrations'} toolsAtTop={view === 'full'} onBack={onBack}>
     {view === 'integrations' ? <div className="space-y-0.5">
-      {integrations.map(renderItem)}
+      {integrations.filter(item => !projectSetupIds.has(item.id)).map(renderItem)}
       {integrations.some(item => item.id === 'mcp:connected') && <CompanyAppsConnections workspacePath={workspacePath} onOpenSetup={screen => { const item = inventory.find(entry => entry.id === screen) ?? integrations.find(entry => entry.id === screen); if (!item) return false; onOpen(item); return true }}/>}
+      {projectSetup.length > 0 && <section aria-label="Project setup" className="mt-1.5 space-y-0.5 border-t border-border pt-1.5">
+        <h3 className="px-2 py-1 text-xs font-medium text-muted-foreground">Project setup</h3>
+        {projectSetup.map(renderItem)}
+      </section>}
       {setups.length > 0 && <div className={`${integrations.length > 0 ? 'mt-1.5 border-t border-border pt-1.5 ' : ''}space-y-0.5`}>
         {setups.map(item => <Row key={item.id} icon={item.icon} hint={item.line} detail={<span className="font-medium text-primary">{item.action}</span>} onClick={item.onClick}>{item.title}</Row>)}
       </div>}
