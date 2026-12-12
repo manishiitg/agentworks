@@ -677,6 +677,13 @@ func (api *StreamingAPI) handleResolveAgentProfileConversation(w http.ResponseWr
 		}
 		input.ConversationKey = key
 	}
+	trigger := strings.TrimSpace(input.Trigger)
+	if trigger == "new_agent" && profile.ID == crewProfileID && strings.TrimSpace(input.Name) == "" && isSideChatConversationKey(input.ConversationKey) {
+		input.ConversationKey = reuseEmptyChat(r.Context(), productWorkspaceUserID(r.Context()), profile.ID, input.ConversationKey)
+	}
+	if trigger != "" {
+		r = r.WithContext(context.WithValue(r.Context(), newChatTriggerKey{}, trigger))
+	}
 	conversation, err := api.resolveAgentProfileConversation(r, profile, input.ConversationKey, input.Name)
 	if err != nil {
 		log.Printf("[PRODUCT_CONVERSATION] resolve refused profile=%s key=%q: %v", profile.ID, input.ConversationKey, err)
@@ -956,6 +963,11 @@ func (api *StreamingAPI) resolveAgentProfileConversation(r *http.Request, profil
 			if err := defaultProductConversationRegistryStore().markAutoName(r.Context(), userID, profile.ID, record.ConversationKey, autoNameWaitingForMessage); err != nil {
 				return ProductConversationRecord{}, err
 			}
+		}
+		if isSideChatConversationKey(record.ConversationKey) {
+			// One line per chat this server opens, and how many empty ones the person already had there (#7235).
+			project := crewResourceProjectID(record.ConversationKey)
+			log.Printf("[NEW_CHAT] event=created actor=%s project=%s chat=%s trigger=%s named=%t empty_before=%d", logUsernameForUserID(userID), project, record.ConversationKey, newChatTrigger(r.Context()), !autoName, max(0, len(emptyProjectChats(r.Context(), userID, profile.ID, project))-1))
 		}
 	}
 	if owned && (record.IsDefaultAgent || binding.ConversationKey == crewOwnerDefaultChatKey(binding.ResourceID, userID)) {

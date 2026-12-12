@@ -925,7 +925,14 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
       const opener = activeTabId ? chatTabs[activeTabId] : undefined
       const openedFrom = opener && belongsToWorkProject(opener, projectId) ? opener.metadata?.agentProfileConversationKey : undefined
       if (!typed) namingUntil.current = Date.now() + 120_000
-      const conversation = await agentApi.resolveAgentProfileConversation(profileId, { conversation_key: key, ...(typed ? { name: typed } : {}), ...(openedFrom ? { opened_from: openedFrom } : {}) })
+      // Without a name it is New agent: the server answers with the person's empty chat here when there is one (#7235).
+      const conversation = await agentApi.resolveAgentProfileConversation(profileId, { conversation_key: key, ...(typed ? { name: typed } : { trigger: 'new_agent' }), ...(openedFrom ? { opened_from: openedFrom } : {}) })
+      const reused = Object.values(useChatStore.getState().chatTabs).find(tab => tab.metadata?.agentProfileConversationKey === conversation.conversation_key)
+      if (reused) {
+        openAgentTab(reused.tabId)
+        activateTab(reused.tabId)
+        return
+      }
       // The server now holds this chat; show its row at once rather than after the next list.
       setListed(current => [...(current || []).filter(chat => chat.conversation_key !== conversation.conversation_key), { conversation_key: conversation.conversation_key, conversation_id: conversation.conversation_id, session_id: conversation.session_id, name, can_write: conversation.can_write !== false, pinned: true }])
       const chatStore = useChatStore.getState()

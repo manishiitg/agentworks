@@ -156,6 +156,8 @@ type AgentProfileConversationRequest struct {
 	SessionID           string            `json:"session_id,omitempty"`
 	Name                string            `json:"name,omitempty"`
 	OpenedFrom          string            `json:"opened_from,omitempty"`
+	// Trigger says why a chat is opened, for the server log; "new_agent" also reuses the person's empty chat.
+	Trigger string `json:"trigger,omitempty"`
 }
 
 // AgentProfileConversationResponse is the response of agent-profile conversation

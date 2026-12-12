@@ -159,6 +159,7 @@ func (api *StreamingAPI) autoNameChatOnSend(ctx context.Context, userID string, 
 		_ = RenameChatHistorySession(userID, conversation.SessionID, conversation.WorkspacePath, first)
 	}
 	log.Printf("[CHAT_AUTO_NAME] chat=%s step=first_words named=%t", conversation.ConversationKey, first != "")
+	log.Printf("[NEW_CHAT] event=first_message actor=%s chat=%s", logUsernameForUserID(userID), conversation.ConversationKey)
 	provider := firstNonEmptyTrimmed(query.Provider, conversation.Provider)
 	modelID := firstNonEmptyTrimmed(query.ModelID, conversation.ModelID)
 	connectionID := firstNonEmptyTrimmed(query.ConnectionID, conversation.ConnectionID)

@@ -75,6 +75,18 @@ func TestUnnamedChatIsNamedFromFirstMessageAndRenameWins(t *testing.T) {
 		t.Fatalf("name after rename = %q", identity.Name)
 	}
 
+	// #7235: New agent pressed again opens the empty chat it already has, instead of piling up empty chats.
+	empty := open("beta:chat:auto3")
+	req := httptest.NewRequest(http.MethodPost, "/api/agent-profiles/work/conversation", strings.NewReader(`{"conversation_key":"beta:chat:auto4","trigger":"new_agent"}`))
+	req = mux.SetURLVars(req.WithContext(ctx), map[string]string{"id": "work"})
+	rec := httptest.NewRecorder()
+	env.api.handleResolveAgentProfileConversation(rec, req)
+	var again AgentProfileConversationResponse
+	_ = json.Unmarshal(rec.Body.Bytes(), &again)
+	if rec.Code != http.StatusOK || again.ConversationKey != empty.ConversationKey {
+		t.Fatalf("New agent with an empty chat open = %d %s, want %s", rec.Code, rec.Body.String(), empty.ConversationKey)
+	}
+
 	for message, want := range map[string]string{"hello": "", "Please: \"summarise this PDF.\"": "Summarise this PDF"} {
 		if got := autoChatFirstWordsName(message); got != want {
 			t.Fatalf("first words of %q = %q, want %q", message, got, want)

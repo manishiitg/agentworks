@@ -75,6 +75,7 @@ export interface AgentProfileConversationRequest {
   requested_agent?: string;
   resource_id?: string;
   session_id?: string;
+  trigger?: string;
 }
 export interface AgentProfileConversationResponse {
   can_write: boolean;
