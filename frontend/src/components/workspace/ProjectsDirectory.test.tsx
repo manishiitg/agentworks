@@ -24,7 +24,9 @@ vi.mock('../../hooks/useElsewhereChats', () => ({ useElsewhereChats: () => {} })
 vi.mock('../../stores/useConnectedWorkStore', async () => {
   const { captureChatIdentity } = await import('../../utils/chatIdentity')
   const connections = [{ id: 'local', name: 'Local' }, { id: 'remote', name: 'Team space' }]
-  const state = () => ({ identity: captureChatIdentity(), activity: {}, inventory: { remote: {
+  const state = () => ({ identity: captureChatIdentity(), activity: { remote: {
+    status: 'connected', sessions: [{ crew_project_id: 'gamma', needs_user_input: true, last_activity: '2026-01-02T12:00:00Z' }],
+  } }, inventory: { remote: {
     status: 'connected', projects: [{ id: 'gamma', kind: 'crew', name: 'Gamma' }],
   } } })
   return {
@@ -110,6 +112,13 @@ it('opens Projects from the sidebar and keeps browsing, pins and recent shortcut
     expect(read).toHaveBeenCalledOnce()
     expect(chats).not.toHaveBeenCalled()
 
+    await click('Needs you · 1', page())
+    expect(page().textContent).toContain('Gamma')
+    expect(page().textContent).not.toContain('Beta')
+    expect(page().querySelector('time')?.dateTime).toBe('2026-01-02T12:00:00.000Z')
+    await click('Needs you · 1', page())
+    expect(page().textContent).toContain('Beta')
+    expect(chats).not.toHaveBeenCalled()
     expect(page().querySelector('select')).toBeNull()
     // Tabs for easy navigation (owner, 27 Nov): a server's tab lists only that server's projects; All is the full page.
     const tab = (name: string) => [...page().querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(item => item.textContent?.startsWith(name))!
