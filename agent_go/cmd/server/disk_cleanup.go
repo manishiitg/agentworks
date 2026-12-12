@@ -27,8 +27,33 @@ const (
 	autoPprofMaxAge                   = 7 * 24 * time.Hour
 	autoPprofActiveGrace              = 2 * time.Minute
 	chatRuntimeIdleMaxAge             = 30 * 24 * time.Hour // matches deploy/common/disk-maintenance.py RUNTIME_IDLE_DAYS (#7108)
+	providerPackageCacheMaxAge        = 7 * 24 * time.Hour
 	envDisableDiskCleanup             = "AGENTWORKS_DISABLE_DISK_CLEANUP"
 )
+
+// providerPackageManagerCacheNames is the strict allowlist of regenerable
+// package-manager / build cache directories under
+// provider-connections/<id>/home/Library/Caches. Anything else (CLI state,
+// auth/credentials, config) is never touched.
+var providerPackageManagerCacheNames = map[string]bool{
+	"Yarn":          true,
+	"npm":           true,
+	"pnpm":          true,
+	"pip":           true,
+	"pip-tools":     true,
+	"uv":            true,
+	"go-build":      true,
+	"bun":           true,
+	"deno":          true,
+	"Homebrew":      true,
+	"node":          true,
+	"typescript":    true,
+	"ms-playwright": true,
+	"poetry":        true,
+	"pypoetry":      true,
+	"Cargo":         true,
+	"cargo":         true,
+}
 
 var (
 	autoPprofDirPattern       = regexp.MustCompile(`^[0-9]{8}-[0-9]{6}$`)
@@ -65,6 +90,9 @@ func (api *StreamingAPI) runDiskCleanupPass(now time.Time) {
 		if stateRoot, err := workflowCLIStateRoot(); err == nil && stateRoot != "" {
 			sweepIdleChatRuntimes(stateRoot, api.liveChatRuntimeDirs(), now, chatRuntimeIdleMaxAge)
 		}
+	}
+	if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
+		sweepProviderConnectionPackageCaches(filepath.Join(home, ".local", "state", "agentworks", "provider-connections"), now, providerPackageCacheMaxAge)
 	}
 }
 
@@ -485,4 +513,63 @@ func sweepIdleChatRuntimes(stateRoot string, liveDirs map[string]bool, now time.
 		removedDeleted+removedIdle, removedDeleted, removedIdle, keptInUse, keptRecent, bytesFreed, idleDays, time.Since(started).Milliseconds())
 	return removedDeleted, removedIdle, keptInUse, keptRecent, bytesFreed
 }
+
+// sweepProviderConnectionPackageCaches prunes stale (>maxAge unused)
+// allowlisted package-manager cache subdirectories under
+// <providerConnectionsRoot>/<id>/home/Library/Caches/<cacheName>.
+// Credentials, CLI config, and non-allowlisted directories are never touched.
+func sweepProviderConnectionPackageCaches(providerConnectionsRoot string, now time.Time, maxAge time.Duration) (removed int, bytesFreed int64, keptRecent int) {
+	started := time.Now()
+	if strings.TrimSpace(providerConnectionsRoot) == "" || !isRealDirNoSymlink(providerConnectionsRoot) {
+		return 0, 0, 0
+	}
+	connections, err := os.ReadDir(providerConnectionsRoot)
+	if err != nil {
+		return 0, 0, 0
+	}
+	for _, conn := range connections {
+		if conn.Type()&os.ModeSymlink != 0 || !conn.IsDir() {
+			continue
+		}
+		connDir := filepath.Join(providerConnectionsRoot, conn.Name())
+		homeDir := filepath.Join(connDir, "home")
+		libDir := filepath.Join(homeDir, "Library")
+		cachesDir := filepath.Join(libDir, "Caches")
+		if !isRealDirNoSymlink(connDir) || !isRealDirNoSymlink(homeDir) || !isRealDirNoSymlink(libDir) || !isRealDirNoSymlink(cachesDir) {
+			continue
+		}
+		entries, err := os.ReadDir(cachesDir)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if entry.Type()&os.ModeSymlink != 0 || !entry.IsDir() {
+				continue
+			}
+			name := entry.Name()
+			if !providerPackageManagerCacheNames[name] {
+				continue
+			}
+			full := filepath.Join(cachesDir, name)
+			if !isRealDirNoSymlink(full) {
+				continue
+			}
+			sz, newest := dirSizeAndNewestNoSymlink(full)
+			if now.Sub(newest) <= maxAge {
+				keptRecent++
+				continue
+			}
+			if err := os.RemoveAll(full); err != nil {
+				log.Printf("[DISK_CLEANUP] kind=provider_pkg_caches event=error cache=%q reason=%q", name, err.Error())
+				continue
+			}
+			removed++
+			bytesFreed += sz
+		}
+	}
+	log.Printf("[DISK_CLEANUP] kind=provider_pkg_caches removed=%d bytes_freed=%d kept_recent=%d elapsed_ms=%d",
+		removed, bytesFreed, keptRecent, time.Since(started).Milliseconds())
+	return removed, bytesFreed, keptRecent
+}
+
 
