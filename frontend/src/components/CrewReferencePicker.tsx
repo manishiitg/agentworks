@@ -1534,7 +1534,8 @@ export function CrewReferencePicker({
                         </span>
                       )}
                       {rightMeta && (
-                        <span className="ml-auto max-w-[120px] shrink-0 truncate text-[11.5px] text-muted-foreground/80">
+                        <span title={item.machineName}
+                          className={`ml-auto max-w-[120px] truncate text-right text-[11.5px] text-muted-foreground/80 ${item.machineName ? 'min-w-0 flex-1' : 'shrink-0'}`}>
                           {rightMeta}
                         </span>
                       )}
