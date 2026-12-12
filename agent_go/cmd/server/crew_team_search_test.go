@@ -769,7 +769,7 @@ func TestCrewTeamSearchServerChatTimestampsAndReadAudit(t *testing.T) {
 
 	// Regression (#6511): server-fallback chats have no background warmer and must not be
 	// dropped or reported as WarmingAgents when the 600ms synced-chat loadDeadline expires.
-	expiredReply, err := env.api.crewTeamSearchForWithOptions(ctx, team, people, reachRows, live, "u-asha", "", "checkout", false, "24h", "", time.Now().Add(-time.Second))
+	expiredReply, err := env.api.crewTeamSearchForWithOptions(ctx, team, people, reachRows, live, "u-asha", "", "checkout", false, "24h", "", "", time.Now().Add(-time.Second))
 	if err != nil {
 		t.Fatalf("server chat search with expired cold-wait deadline failed: %v", err)
 	}
@@ -957,5 +957,221 @@ func TestCrewTeamSearchWarmRefreshSkipsColdAndPreservesIdleUsed(t *testing.T) {
 	}
 	if _, rePopulated := crewTeamChatLineCache.Load(key); rePopulated {
 		t.Fatal("buildCrewTeamChatLines(preserveUsed=true) must not re-insert an evicted cache entry")
+	}
+}
+
+// #7215: "today" must resolve to the start of the caller's local calendar day (DST-aware),
+// never rolling -24h, so turns from late yesterday are excluded even when <24h old.
+func TestCrewTeamSearchTodayUsesCallerTimezoneDST(t *testing.T) {
+	// 2026-03-08 is US DST spring-forward in America/New_York (02:00 EST -> 03:00 EDT).
+	// Local time: 2026-03-08 10:00:00 EDT = 2026-03-08T14:00:00Z.
+	// Local midnight start of day: 2026-03-08 00:00:00 EST = 2026-03-08T05:00:00Z (9h earlier, NOT 24h).
+	now := time.Date(2026, 3, 8, 14, 0, 0, 0, time.UTC)
+	params, err := parseCrewTeamSearchParamsInTZ("", "refund", false, "today", "", "America/New_York", now)
+	if err != nil {
+		t.Fatalf("parseCrewTeamSearchParamsInTZ failed: %v", err)
+	}
+	wantStart := time.Date(2026, 3, 8, 5, 0, 0, 0, time.UTC)
+	if !params.Window.since.Equal(wantStart) {
+		t.Fatalf("America/New_York DST today start=%s want %s", params.Window.since.Format(time.RFC3339), wantStart.Format(time.RFC3339))
+	}
+	if params.Timezone != "America/New_York" {
+		t.Fatalf("timezone=%q want America/New_York", params.Timezone)
+	}
+
+	// Asia/Kolkata (+05:30): 2026-12-12 09:30 IST = 2026-12-12T04:00:00Z;
+	// local midnight is 2026-12-11T18:30:00Z. A turn at 2026-12-11T18:00:00Z (10h ago) is yesterday.
+	nowIST := time.Date(2026, 12, 12, 4, 0, 0, 0, time.UTC)
+	istParams, err := parseCrewTeamSearchParamsInTZ("", "", false, "today", "", "Asia/Kolkata", nowIST)
+	if err != nil {
+		t.Fatalf("Asia/Kolkata today failed: %v", err)
+	}
+	wantIST := time.Date(2026, 12, 11, 18, 30, 0, 0, time.UTC)
+	if !istParams.Window.since.Equal(wantIST) {
+		t.Fatalf("Asia/Kolkata today start=%s want %s", istParams.Window.since.Format(time.RFC3339), wantIST.Format(time.RFC3339))
+	}
+
+	if _, err := parseCrewTeamSearchParamsInTZ("", "", false, "today", "", "Invalid/Zone", nowIST); err == nil {
+		t.Fatal("invalid timezone must be rejected")
+	}
+}
+
+// #7215: Team search distinguishes checked_at from latest_evidence_at, tags evidence_mode="saved",
+// reports partial/stale/offline coverage accurately, and never adds private source names/counts beyond visibility.
+func TestCrewTeamSearchFreshnessAndCoverageContract(t *testing.T) {
+	checked := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	evidence := time.Date(2026, 12, 12, 8, 15, 0, 0, time.UTC)
+	reply := crewTeamSearchReply{
+		ProjectID:    "proj-1",
+		TeamName:     "Core",
+		GeneratedAt:  checked.Format(time.RFC3339),
+		CheckedAt:    checked.Format(time.RFC3339),
+		EvidenceMode: "saved",
+		WindowStart:  time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC).Format(time.RFC3339),
+		WindowEnd:    checked.Format(time.RFC3339),
+		WindowTZ:     "UTC",
+		Mode:         "search",
+		Since:        "today",
+		Visibility:   crewTeamSearchVisibility{WholeChatAgents: 1, PrivateAgents: 1, PrivateAgentNames: []string{"secret-box"}},
+	}
+	live := []crewTeamSearchLiveAgent{{Person: "Riya", AgentName: "Checkout", Online: false, ChatShare: "whole_chat"}}
+	chats := []crewTeamSearchChatHit{{Person: "Riya", AgentName: "Checkout", ChatShare: "whole_chat", At: evidence.Format(time.RFC3339), Snippet: "retries disabled"}}
+	crewTeamSearchFinalizeReply(&reply, live, chats, 1)
+
+	if reply.EvidenceMode != "saved" {
+		t.Fatalf("evidence_mode=%q want saved", reply.EvidenceMode)
+	}
+	if reply.CheckedAt == reply.LatestEvidenceAt || reply.LatestEvidenceAt != evidence.Format(time.RFC3339) {
+		t.Fatalf("checked_at=%q latest_evidence_at=%q want distinct %q", reply.CheckedAt, reply.LatestEvidenceAt, evidence.Format(time.RFC3339))
+	}
+	if reply.Coverage == nil || !reply.Coverage.Partial || reply.Coverage.OfflineAgents != 1 || len(reply.Coverage.SourcesChecked) == 0 {
+		t.Fatalf("unexpected coverage: %+v", reply.Coverage)
+	}
+	if strings.Contains(reply.Coverage.FreshnessNote, "secret-box") {
+		t.Fatalf("coverage note leaked private agent name: %q", reply.Coverage.FreshnessNote)
+	}
+
+	// Empty today with an old digest (previous day) and a newer live status (or post-until status):
+	// latest_evidence_at must stay empty (status is separate from dated work evidence, and both bounds are enforced).
+	empty := crewTeamSearchReply{
+		ProjectID:    "proj-1",
+		TeamName:     "Core",
+		GeneratedAt:  checked.Format(time.RFC3339),
+		CheckedAt:    checked.Format(time.RFC3339),
+		EvidenceMode: "saved",
+		WindowStart:  time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC).Format(time.RFC3339),
+		WindowEnd:    checked.Format(time.RFC3339),
+		WindowTZ:     "UTC",
+		Mode:         "search",
+		Since:        "today",
+		Digests:      []crewTeamSearchDocHit{{Source: "team/digests/2026-12-11.md", Date: "2026-12-11", Text: "yesterday summary"}},
+	}
+	newerStatus := []crewTeamSearchLiveAgent{{Person: "Riya", AgentName: "Checkout", Online: true, ChatShare: "whole_chat", LastActiveAt: checked.Add(5 * time.Minute).Format(time.RFC3339)}}
+	crewTeamSearchFinalizeReply(&empty, newerStatus, nil, 0)
+	if empty.LatestEvidenceAt != "" {
+		t.Fatalf("empty today with old digest + newer status must have empty latest_evidence_at, got %q", empty.LatestEvidenceAt)
+	}
+	if empty.Coverage == nil || !strings.Contains(empty.Coverage.FreshnessNote, "No saved work evidence found") {
+		t.Fatalf("empty search missing freshness warning: %+v", empty.Coverage)
+	}
+
+	// Date-only digest inside the window keeps "YYYY-MM-DD" without inventing UTC midnight.
+	todayDigest := crewTeamSearchReply{
+		ProjectID:    "proj-1",
+		TeamName:     "Core",
+		GeneratedAt:  checked.Format(time.RFC3339),
+		CheckedAt:    checked.Format(time.RFC3339),
+		EvidenceMode: "saved",
+		WindowStart:  time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC).Format(time.RFC3339),
+		WindowEnd:    checked.Format(time.RFC3339),
+		WindowTZ:     "UTC",
+		Mode:         "search",
+		Since:        "today",
+		Digests:      []crewTeamSearchDocHit{{Source: "team/digests/2026-12-12.md", Date: "2026-12-12", Text: "today summary"}},
+	}
+	crewTeamSearchFinalizeReply(&todayDigest, nil, nil, 0)
+	if todayDigest.LatestEvidenceAt != "2026-12-12" {
+		t.Fatalf("date-only digest must not invent midnight, got %q", todayDigest.LatestEvidenceAt)
+	}
+
+	// Final budget truncation must flip Coverage.Partial to true.
+	bigReply := crewTeamSearchReply{
+		ProjectID:    "proj-1",
+		TeamName:     "Core",
+		GeneratedAt:  checked.Format(time.RFC3339),
+		CheckedAt:    checked.Format(time.RFC3339),
+		EvidenceMode: "saved",
+		WindowStart:  time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC).Format(time.RFC3339),
+		WindowEnd:    checked.Format(time.RFC3339),
+		WindowTZ:     "UTC",
+		Mode:         "search",
+		Since:        "today",
+	}
+	bigChats := []crewTeamSearchChatHit{
+		{Person: "Riya", AgentName: "Checkout", ChatShare: "whole_chat", At: evidence.Format(time.RFC3339), Snippet: strings.Repeat("a", 500)},
+		{Person: "Riya", AgentName: "Checkout", ChatShare: "whole_chat", At: evidence.Add(-time.Minute).Format(time.RFC3339), Snippet: strings.Repeat("b", 500)},
+	}
+	crewTeamSearchFinalizeReply(&bigReply, nil, bigChats, 2)
+	if bigReply.Coverage.Partial {
+		t.Fatalf("pre-budget reply should not be partial yet: %+v", bigReply.Coverage)
+	}
+	_ = crewTeamSearchEnforceBudget(&bigReply, 900)
+	if !bigReply.Truncated || !bigReply.Coverage.Partial {
+		t.Fatalf("final budget truncation must preserve partial coverage: truncated=%t coverage=%+v", bigReply.Truncated, bigReply.Coverage)
+	}
+}
+
+// #7215: project=all preserves partial coverage (unsynced/warming/offline) from quiet teams.
+func TestCrewTeamSearchAllPreservesQuietTeamPartialCoverage(t *testing.T) {
+	origNow := crewTeamSearchNowFn
+	origLines := crewTeamSearchChatLinesFn
+	origDigests := crewTeamSearchDigestListFn
+	t.Cleanup(func() {
+		crewTeamSearchNowFn = origNow
+		crewTeamSearchChatLinesFn = origLines
+		crewTeamSearchDigestListFn = origDigests
+	})
+	now := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	crewTeamSearchNowFn = func() time.Time { return now }
+	crewTeamSearchDigestListFn = func(string) []crewTeamDigestEntry { return nil }
+	crewTeamSearchChatLinesFn = func(crewTeam, crewTeamRegisteredAgent) (crewTeamChatLines, error) {
+		return crewTeamChatLines{}, errCrewTeamNoSyncedChat
+	}
+
+	quietTeam := crewTeam{
+		ProjectID: "proj-quiet",
+		Name:      "Quiet Team",
+		On:        true,
+		OwnerID:   "u-owner",
+		Agents: map[string]crewTeamRegisteredAgent{
+			"agent-unsynced": {
+				ID:      "agent-unsynced",
+				OwnerID: "u-riya",
+				Name:    "Checkout",
+				InTeam:  true,
+				Rule:    crewTeamAgentRule{ChatShare: crewChatShareLive},
+			},
+		},
+	}
+	admitted := []crewTeamSearchAdmittedTeam{{
+		team: quietTeam,
+		people: []crewTeamAgentsPerson{{
+			UserID: "u-riya",
+			Name:   "Riya",
+			Agents: []crewTeamAgent{{ID: "agent-unsynced", Name: "Checkout", InTeam: true}},
+		}},
+		reachRows: []crewTeamReachableAgent{{
+			Team:         "proj-quiet",
+			TeamName:     "Quiet Team",
+			ID:           "agent-unsynced",
+			Kind:         "agent",
+			Name:         "Checkout",
+			PersonID:     "u-riya",
+			Person:       "Riya",
+			Address:      "agent:riya/agent-unsynced",
+			Online:       true,
+			ChatReadable: true,
+		}},
+	}}
+	params, err := parseCrewTeamSearchParamsInTZ("", "refund", false, "today", "", "UTC", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply := crewTeamSearchAllReply{
+		ProjectID:   crewTeamSearchAllProjectID,
+		WindowStart: params.Window.since.UTC().Format(time.RFC3339),
+		WindowEnd:   now.UTC().Format(time.RFC3339),
+		WindowTZ:    "UTC",
+	}
+	totals := (&StreamingAPI{}).crewTeamSearchCollectAllTeams(t.Context(), &UserClaims{UserID: "u-owner"}, admitted, params, now.Add(time.Second), &reply)
+	if len(reply.QuietTeams) != 1 || reply.QuietTeams[0] != "Quiet Team" {
+		t.Fatalf("expected Quiet Team in QuietTeams, got %+v", reply.QuietTeams)
+	}
+	if totals.unsynced != 1 {
+		t.Fatalf("expected quiet team unsynced count=1, got %+v", totals)
+	}
+	cov := crewTeamSearchBuildCoverage(crewTeamSearchVisibility{UnsyncedAgents: totals.unsynced}, totals.offline, false, reply.Truncated)
+	if !cov.Partial {
+		t.Fatalf("quiet unsynced team must mark project=all coverage partial: %+v", cov)
 	}
 }

@@ -27,8 +27,8 @@ func externalCrewTeamSyncDefinition(add func(string, string, bool, bool, map[str
 		"action":            map[string]any{"type": "string", "enum": []any{"search", "overview", "catch_up", "ask_team", "digest", "online_schedules", "work_brief", "work_answer", "setup_targets", "setup_apply", "setup_skip", "setup_kit", "setup_list", "setup_get", "setup_share", "setup_edit", "setup_remove", "setup_checklist", "fork_from", "fork_send", "forks", "fork_accept", "fork_decline", "fork_cancel", "clashes", "resolve", "agents", "agent_rule", "pair", "directory", "people", "settings", "dashboards", "invites", "accept", "decline", "way", "way_add", "way_remove"}},
 		"query":             map[string]any{"type": "string", "maxLength": 200, "description": "search: optional keyword or regex (2-200 chars) to match across Team digests and admitted chats; omit to browse recent work."},
 		"regex":             map[string]any{"type": "boolean", "description": "search: true to treat query as a case-insensitive regular expression."},
-		"since":             externalString("search: time window start (e.g. 24h, 7d, today, 2026-12-01, or RFC3339). Defaults to 24h when browsing without query, 7d when searching with query."),
-		"until":             externalString("search: optional time window end (date, age, or RFC3339)."),
+		"since":             externalString("search: time window start (e.g. 24h, 7d, today [start of caller local calendar day, DST-aware], 2026-12-01, or RFC3339). Defaults to 24h when browsing without query, 7d when searching with query."),
+		"until":             externalString("search: optional time window end (date, age, today, or RFC3339)."),
 		"network":           externalString("search with crew_id=\"all\" on Mac: optional company name when connected to several servers."),
 		"question":          externalString("ask_team: specific question to answer across the Team (reads digests first, then Whole-chat turns only if needed; never reads Summaries-only or Private raw chats)."),
 		"digest_op":         map[string]any{"type": "string", "enum": []any{"status", "run", "cancel", "settings"}, "description": "digest: status (default, returns latest digest, past dates, and settings), run (Run now), cancel, or settings (on=true/false, cadence, time, timezone, where=online|mac)."},
@@ -166,6 +166,13 @@ func (api *StreamingAPI) externalCrewTeamSyncCall(w http.ResponseWriter, r *http
 		}
 		if until := externalArg(args, "until"); until != "" {
 			q.Set("until", until)
+		}
+		if tz := externalArg(args, "timezone"); tz != "" {
+			q.Set("timezone", tz)
+		} else if IsLocalMode() {
+			if tz := crewTeamSearchLocalTimezone(); tz != "" && !strings.EqualFold(tz, "Local") {
+				q.Set("timezone", tz)
+			}
 		}
 		// An agent may receive Summaries-only chat text to summarise; a person's screen never does.
 		q.Set("for", "agent")

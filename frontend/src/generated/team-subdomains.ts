@@ -412,7 +412,11 @@ export interface TeamOnlineSchedulesView {
 }
 export interface TeamSearchAllReply {
   active_teams?: TeamSearchAllTeam[];
+  checked_at?: string;
+  coverage?: TeamSearchCoverage;
+  evidence_mode?: "saved";
   generated_at: string;
+  latest_evidence_at?: string;
   mode: "browse" | "search";
   note?: string;
   person?: string;
@@ -425,6 +429,9 @@ export interface TeamSearchAllReply {
   total_matches?: number;
   truncated?: boolean;
   until?: string;
+  window_end?: string;
+  window_start?: string;
+  window_tz?: string;
 }
 export interface TeamSearchAllTeam {
   chats?: TeamSearchChatHit[];
@@ -479,10 +486,20 @@ export interface TeamSearchVisibility {
   warming_agents?: number;
   whole_chat_agents: number;
 }
+export interface TeamSearchCoverage {
+  freshness_note?: string;
+  offline_agents?: number;
+  partial: boolean;
+  sources_checked: string[];
+}
 export interface TeamSearchReply {
   chats?: TeamSearchChatHit[];
+  checked_at?: string;
+  coverage?: TeamSearchCoverage;
   digests?: TeamSearchDocHit[];
+  evidence_mode?: "saved";
   generated_at: string;
+  latest_evidence_at?: string;
   live?: TeamSearchLiveAgent[];
   matched_people?: string[];
   mode: "browse" | "search";
@@ -497,6 +514,9 @@ export interface TeamSearchReply {
   truncated?: boolean;
   until?: string;
   visibility: TeamSearchVisibility;
+  window_end?: string;
+  window_start?: string;
+  window_tz?: string;
 }
 export interface TeamWayItem {
   added_by?: string;

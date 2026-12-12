@@ -70,6 +70,7 @@ type crewTeamSearchLiveAgent = apicontract.TeamSearchLiveAgent
 type crewTeamSearchDocHit = apicontract.TeamSearchDocHit
 type crewTeamSearchChatHit = apicontract.TeamSearchChatHit
 type crewTeamSearchVisibility = apicontract.TeamSearchVisibility
+type crewTeamSearchCoverage = apicontract.TeamSearchCoverage
 type crewTeamSearchReply = apicontract.TeamSearchReply
 type crewTeamSearchAllTeam = apicontract.TeamSearchAllTeam
 type crewTeamSearchAllReply = apicontract.TeamSearchAllReply
@@ -109,15 +110,61 @@ func crewTeamSearchListDigests(project string) []crewTeamDigestEntry {
 	return listCrewTeamDigestEntries(project)
 }
 
-func crewTeamSearchParseTime(value string, now time.Time) (time.Time, error) {
+// crewTeamSearchLocalTimezone returns the caller host's IANA timezone name when known
+// (resolving /etc/localtime on macOS/Linux when time.Local reports "Local"), else time.Local.String().
+func crewTeamSearchLocalTimezone() string {
+	if name := strings.TrimSpace(time.Local.String()); name != "" && !strings.EqualFold(name, "Local") {
+		return name
+	}
+	if target, err := os.Readlink("/etc/localtime"); err == nil {
+		if _, after, ok := strings.Cut(target, "zoneinfo/"); ok && after != "" {
+			if _, loadErr := time.LoadLocation(after); loadErr == nil {
+				return after
+			}
+		}
+	}
+	if tz := strings.TrimSpace(os.Getenv("TZ")); tz != "" {
+		if _, loadErr := time.LoadLocation(tz); loadErr == nil {
+			return tz
+		}
+	}
+	return time.Local.String()
+}
+
+// crewTeamSearchResolveLocation resolves a caller IANA timezone (DST-aware) for "today" and window reporting (#7215).
+func crewTeamSearchResolveLocation(tzRaw string) (*time.Location, string, error) {
+	tzRaw = strings.TrimSpace(tzRaw)
+	if tzRaw == "" {
+		return time.Local, crewTeamSearchLocalTimezone(), nil
+	}
+	loc, err := time.LoadLocation(tzRaw)
+	if err != nil {
+		return nil, "", crewTeamChatArg("timezone must be a valid IANA name (for example Asia/Kolkata or America/New_York)")
+	}
+	return loc, tzRaw, nil
+}
+
+func crewTeamSearchParseTimeInLocation(value string, now time.Time, loc *time.Location, isUntil bool) (time.Time, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
 		return time.Time{}, nil
 	}
+	if loc == nil {
+		loc = time.Local
+	}
 	if strings.EqualFold(value, "today") {
-		return now.Add(-24 * time.Hour), nil
+		if isUntil {
+			return now.UTC(), nil
+		}
+		localNow := now.In(loc)
+		// Start of the caller's local calendar day (DST-aware), not rolling -24h (#7215).
+		return time.Date(localNow.Year(), localNow.Month(), localNow.Day(), 0, 0, 0, 0, loc).UTC(), nil
 	}
 	return crewTeamChatTime(value, now)
+}
+
+func crewTeamSearchParseTime(value string, now time.Time) (time.Time, error) {
+	return crewTeamSearchParseTimeInLocation(value, now, time.Local, false)
 }
 
 type crewTeamSearchMatcher struct {
@@ -172,17 +219,27 @@ type crewTeamSearchParams struct {
 	Mode     string // "browse" | "search"
 	SinceRaw string
 	UntilRaw string
+	Timezone string
+	Location *time.Location
 	Matcher  *crewTeamSearchMatcher
 	Window   crewTeamChatWindow
 	Now      time.Time
 }
 
 func parseCrewTeamSearchParams(person, query string, regex bool, sinceRaw, untilRaw string, now time.Time) (crewTeamSearchParams, error) {
+	return parseCrewTeamSearchParamsInTZ(person, query, regex, sinceRaw, untilRaw, "", now)
+}
+
+func parseCrewTeamSearchParamsInTZ(person, query string, regex bool, sinceRaw, untilRaw, tzRaw string, now time.Time) (crewTeamSearchParams, error) {
 	person = strings.TrimSpace(person)
 	query = strings.TrimSpace(query)
 	sinceRaw = strings.TrimSpace(sinceRaw)
 	untilRaw = strings.TrimSpace(untilRaw)
 
+	loc, tzName, err := crewTeamSearchResolveLocation(tzRaw)
+	if err != nil {
+		return crewTeamSearchParams{}, err
+	}
 	matcher, err := newCrewTeamSearchMatcher(query, regex)
 	if err != nil {
 		return crewTeamSearchParams{}, err
@@ -199,10 +256,10 @@ func parseCrewTeamSearchParams(person, query string, regex bool, sinceRaw, until
 		}
 	}
 	var w crewTeamChatWindow
-	if w.since, err = crewTeamSearchParseTime(sinceRaw, now); err != nil {
+	if w.since, err = crewTeamSearchParseTimeInLocation(sinceRaw, now, loc, false); err != nil {
 		return crewTeamSearchParams{}, err
 	}
-	if w.until, err = crewTeamSearchParseTime(untilRaw, now); err != nil {
+	if w.until, err = crewTeamSearchParseTimeInLocation(untilRaw, now, loc, true); err != nil {
 		return crewTeamSearchParams{}, err
 	}
 	return crewTeamSearchParams{
@@ -212,6 +269,8 @@ func parseCrewTeamSearchParams(person, query string, regex bool, sinceRaw, until
 		Mode:     mode,
 		SinceRaw: sinceRaw,
 		UntilRaw: untilRaw,
+		Timezone: tzName,
+		Location: loc,
 		Matcher:  matcher,
 		Window:   w,
 		Now:      now,
@@ -766,7 +825,15 @@ func crewTeamSearchEnforceBudget(reply *crewTeamSearchReply, maxBytes int) []byt
 		live:      &reply.Live,
 		truncated: &reply.Truncated,
 	}}
-	return crewTeamSearchEnforceByteBudget(reply, maxBytes, buckets, crewTeamSearchSingleTrimPasses, &reply.Truncated, &reply.PrivacyNotice)
+	wasTruncated := reply.Truncated
+	data := crewTeamSearchEnforceByteBudget(reply, maxBytes, buckets, crewTeamSearchSingleTrimPasses, &reply.Truncated, &reply.PrivacyNotice)
+	if reply.Truncated && !wasTruncated && reply.Coverage != nil {
+		crewTeamSearchApplySingleFreshness(reply)
+		if updated, err := json.Marshal(reply); err == nil {
+			data = updated
+		}
+	}
+	return data
 }
 
 func crewTeamSearchAllEnforceBudget(reply *crewTeamSearchAllReply, maxBytes int) []byte {
@@ -779,7 +846,26 @@ func crewTeamSearchAllEnforceBudget(reply *crewTeamSearchAllReply, maxBytes int)
 			truncated: &reply.ActiveTeams[i].Truncated,
 		}
 	}
-	return crewTeamSearchEnforceByteBudget(reply, maxBytes, buckets, crewTeamSearchAllTrimPasses, &reply.Truncated, &reply.PrivacyNotice)
+	wasTruncated := reply.Truncated
+	data := crewTeamSearchEnforceByteBudget(reply, maxBytes, buckets, crewTeamSearchAllTrimPasses, &reply.Truncated, &reply.PrivacyNotice)
+	if reply.Truncated && !wasTruncated && reply.Coverage != nil {
+		var allChats []crewTeamSearchChatHit
+		var allDigests []crewTeamSearchDocHit
+		for _, team := range reply.ActiveTeams {
+			allChats = append(allChats, team.Chats...)
+			allDigests = append(allDigests, team.Digests...)
+		}
+		loc, _, _ := crewTeamSearchResolveLocation(reply.WindowTZ)
+		ws, we := crewTeamSearchWindowBounds(reply.WindowStart, reply.WindowEnd)
+		latestStr, hasInWindow := crewTeamSearchLatestWorkEvidence(allChats, allDigests, ws, we, loc)
+		reply.LatestEvidenceAt = latestStr
+		reply.Coverage.Partial = true
+		reply.Coverage.FreshnessNote = crewTeamSearchFreshnessNote(hasInWindow, true)
+		if updated, err := json.Marshal(reply); err == nil {
+			data = updated
+		}
+	}
+	return data
 }
 
 // --- Single-team search phases (#5705) ---
@@ -1191,6 +1277,127 @@ func crewTeamSearchActivityRank(act string) int {
 	}
 }
 
+func crewTeamSearchWindowBounds(startStr, endStr string) (time.Time, time.Time) {
+	var start, end time.Time
+	if startStr != "" {
+		start, _ = time.Parse(time.RFC3339, startStr)
+	}
+	if endStr != "" {
+		end, _ = time.Parse(time.RFC3339, endStr)
+	}
+	return start.UTC(), end.UTC()
+}
+
+// crewTeamSearchLatestWorkEvidence computes the newest dated work evidence (chats and digests only;
+// live status is kept separate so a newer/older status timestamp never makes an empty window look current)
+// strictly within [windowStart, windowEnd]. Date-only digest dates are returned as "YYYY-MM-DD" without
+// inventing UTC midnight (#7215).
+func crewTeamSearchLatestWorkEvidence(chats []crewTeamSearchChatHit, digests []crewTeamSearchDocHit, windowStart, windowEnd time.Time, loc *time.Location) (string, bool) {
+	if loc == nil {
+		loc = time.UTC
+	}
+	var latestTS time.Time
+	for _, c := range chats {
+		raw := strings.TrimSpace(c.At)
+		if raw == "" {
+			continue
+		}
+		t, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			continue
+		}
+		t = t.UTC()
+		if !windowStart.IsZero() && t.Before(windowStart) {
+			continue
+		}
+		if !windowEnd.IsZero() && t.After(windowEnd) {
+			continue
+		}
+		if t.After(latestTS) {
+			latestTS = t
+		}
+	}
+	startDate, endDate := "", ""
+	if !windowStart.IsZero() {
+		startDate = windowStart.In(loc).Format("2006-01-02")
+	}
+	if !windowEnd.IsZero() {
+		endDate = windowEnd.In(loc).Format("2006-01-02")
+	}
+	latestDate := ""
+	for _, d := range digests {
+		dateStr := strings.TrimSpace(d.Date)
+		if dateStr == "" {
+			continue
+		}
+		if _, err := time.Parse("2006-01-02", dateStr); err != nil {
+			continue
+		}
+		if startDate != "" && dateStr < startDate {
+			continue
+		}
+		if endDate != "" && dateStr > endDate {
+			continue
+		}
+		if dateStr > latestDate {
+			latestDate = dateStr
+		}
+	}
+	if !latestTS.IsZero() {
+		tsDate := latestTS.In(loc).Format("2006-01-02")
+		if latestDate == "" || tsDate >= latestDate {
+			return latestTS.UTC().Format(time.RFC3339), true
+		}
+	}
+	if latestDate != "" {
+		return latestDate, true
+	}
+	return "", false
+}
+
+func crewTeamSearchFreshnessNote(hasInWindowEvidence, partial bool) string {
+	switch {
+	case !hasInWindowEvidence:
+		return "No saved work evidence found in this window (checked_at is when this search ran, not evidence time; live status is separate); do not treat this as current confirmation."
+	case partial:
+		return "Saved evidence is partial (some admitted sources are offline, unsynced, warming, private, or truncated); cite latest_evidence_at and do not claim full current coverage."
+	default:
+		return ""
+	}
+}
+
+func crewTeamSearchBuildCoverage(vis crewTeamSearchVisibility, offlineAgents int, hasInWindowEvidence, truncated bool) *crewTeamSearchCoverage {
+	partial := truncated || vis.WarmingAgents > 0 || vis.UnsyncedAgents > 0 || offlineAgents > 0 || vis.PrivateAgents > 0
+	return &crewTeamSearchCoverage{
+		SourcesChecked: []string{"live_status", "digests", "admitted_chats"},
+		Partial:        partial,
+		OfflineAgents:  offlineAgents,
+		FreshnessNote:  crewTeamSearchFreshnessNote(hasInWindowEvidence, partial),
+	}
+}
+
+func crewTeamSearchOfflineCount(live []crewTeamSearchLiveAgent) int {
+	offline := 0
+	for _, l := range live {
+		if !l.Online {
+			offline++
+		}
+	}
+	return offline
+}
+
+func crewTeamSearchApplySingleFreshness(reply *crewTeamSearchReply) {
+	loc, _, _ := crewTeamSearchResolveLocation(reply.WindowTZ)
+	ws, we := crewTeamSearchWindowBounds(reply.WindowStart, reply.WindowEnd)
+	latestStr, hasInWindow := crewTeamSearchLatestWorkEvidence(reply.Chats, reply.Digests, ws, we, loc)
+	reply.LatestEvidenceAt = latestStr
+	offline := crewTeamSearchOfflineCount(reply.Live)
+	if reply.Coverage != nil && reply.Coverage.OfflineAgents > offline {
+		offline = reply.Coverage.OfflineAgents
+	}
+	reply.Coverage = crewTeamSearchBuildCoverage(reply.Visibility, offline, hasInWindow, reply.Truncated)
+}
+
 func crewTeamSearchFinalizeReply(reply *crewTeamSearchReply, liveRows []crewTeamSearchLiveAgent, allChatHits []crewTeamSearchChatHit, totalChatMatches int) {
 	sort.SliceStable(liveRows, func(i, j int) bool {
 		ri, rj := crewTeamSearchActivityRank(liveRows[i].Activity), crewTeamSearchActivityRank(liveRows[j].Activity)
@@ -1231,6 +1438,7 @@ func crewTeamSearchFinalizeReply(reply *crewTeamSearchReply, liveRows []crewTeam
 	if n := reply.Visibility.WarmingAgents; n > 0 {
 		reply.Note = strings.TrimSpace(fmt.Sprintf("%d chat(s) are still being prepared (the first search after a restart is slow), so these results are partial. Search again in a minute. %s", n, reply.Note))
 	}
+	crewTeamSearchApplySingleFreshness(reply)
 }
 
 func (api *StreamingAPI) crewTeamSearchFor(
@@ -1244,7 +1452,23 @@ func (api *StreamingAPI) crewTeamSearchFor(
 	sinceRaw, untilRaw string,
 ) (crewTeamSearchReply, error) {
 	return api.crewTeamSearchForWithOptions(
-		ctx, t, people, reachRows, live, viewer, personFilter, query, regex, sinceRaw, untilRaw,
+		ctx, t, people, reachRows, live, viewer, personFilter, query, regex, sinceRaw, untilRaw, "",
+		time.Now().Add(crewTeamSearchColdWait),
+	)
+}
+
+func (api *StreamingAPI) crewTeamSearchForInTZ(
+	ctx context.Context,
+	t crewTeam,
+	people []crewTeamAgentsPerson,
+	reachRows []crewTeamReachableAgent,
+	live crewTeamLiveView,
+	viewer, personFilter, query string,
+	regex bool,
+	sinceRaw, untilRaw, tzRaw string,
+) (crewTeamSearchReply, error) {
+	return api.crewTeamSearchForWithOptions(
+		ctx, t, people, reachRows, live, viewer, personFilter, query, regex, sinceRaw, untilRaw, tzRaw,
 		time.Now().Add(crewTeamSearchColdWait),
 	)
 }
@@ -1257,29 +1481,44 @@ func (api *StreamingAPI) crewTeamSearchForWithOptions(
 	live crewTeamLiveView,
 	viewer, personFilter, query string,
 	regex bool,
-	sinceRaw, untilRaw string,
+	sinceRaw, untilRaw, tzRaw string,
 	loadDeadline time.Time,
 ) (crewTeamSearchReply, error) {
-	params, err := parseCrewTeamSearchParams(personFilter, query, regex, sinceRaw, untilRaw, crewTeamSearchNow())
+	params, err := parseCrewTeamSearchParamsInTZ(personFilter, query, regex, sinceRaw, untilRaw, tzRaw, crewTeamSearchNow())
 	if err != nil {
 		return crewTeamSearchReply{}, err
 	}
 
+	windowEnd := params.Now.UTC()
+	if !params.Window.until.IsZero() {
+		windowEnd = params.Window.until.UTC()
+	}
+	windowStartStr := ""
+	if !params.Window.since.IsZero() {
+		windowStartStr = params.Window.since.UTC().Format(time.RFC3339)
+	}
+	checkedAt := params.Now.UTC().Format(time.RFC3339)
 	reply := crewTeamSearchReply{
-		ProjectID:   t.ProjectID,
-		TeamName:    t.Name,
-		GeneratedAt: params.Now.UTC().Format(time.RFC3339),
-		Mode:        params.Mode,
-		Person:      params.Person,
-		Query:       params.Query,
-		Since:       params.SinceRaw,
-		Until:       params.UntilRaw,
+		ProjectID:    t.ProjectID,
+		TeamName:     t.Name,
+		GeneratedAt:  checkedAt,
+		CheckedAt:    checkedAt,
+		EvidenceMode: "saved",
+		WindowStart:  windowStartStr,
+		WindowEnd:    windowEnd.Format(time.RFC3339),
+		WindowTZ:     params.Timezone,
+		Mode:         params.Mode,
+		Person:       params.Person,
+		Query:        params.Query,
+		Since:        params.SinceRaw,
+		Until:        params.UntilRaw,
 	}
 
 	matchedPeople, matchedNames, allNames, personTokens, labels := crewTeamSearchMatchPeople(t, people, params.Person)
 	reply.MatchedPeople = matchedNames
 	if params.Person != "" && len(matchedPeople) == 0 {
 		reply.Note = fmt.Sprintf("No matching teammate or linked project for %q in this Team. Available: %s.", params.Person, strings.Join(allNames, ", "))
+		reply.Coverage = crewTeamSearchBuildCoverage(reply.Visibility, 0, false, false)
 		return reply, nil
 	}
 
@@ -1406,6 +1645,13 @@ func crewTeamSearchLoadAdmittedTeams(ctx context.Context, claims *UserClaims) ([
 	return admitted, nil
 }
 
+type crewTeamSearchAllTotals struct {
+	warming  int
+	private  int
+	unsynced int
+	offline  int
+}
+
 func (api *StreamingAPI) crewTeamSearchCollectAllTeams(
 	ctx context.Context,
 	claims *UserClaims,
@@ -1413,11 +1659,12 @@ func (api *StreamingAPI) crewTeamSearchCollectAllTeams(
 	params crewTeamSearchParams,
 	loadDeadline time.Time,
 	reply *crewTeamSearchAllReply,
-) (totalWarming, totalPrivate int) {
+) crewTeamSearchAllTotals {
+	var totals crewTeamSearchAllTotals
 	for _, item := range admitted {
 		sub, serr := api.crewTeamSearchForWithOptions(
 			ctx, item.team, item.people, item.reachRows, item.live,
-			claims.UserID, params.Person, params.Query, params.Regex, params.SinceRaw, params.UntilRaw,
+			claims.UserID, params.Person, params.Query, params.Regex, params.SinceRaw, params.UntilRaw, params.Timezone,
 			loadDeadline,
 		)
 		if serr != nil {
@@ -1427,7 +1674,18 @@ func (api *StreamingAPI) crewTeamSearchCollectAllTeams(
 		if params.Person != "" && len(sub.MatchedPeople) == 0 {
 			continue
 		}
-		totalPrivate += sub.Visibility.PrivateAgents
+		// Aggregate partial-coverage signals across ALL admitted teams, including quiet teams (#7215).
+		totals.private += sub.Visibility.PrivateAgents
+		totals.warming += sub.Visibility.WarmingAgents
+		totals.unsynced += sub.Visibility.UnsyncedAgents
+		if sub.Coverage != nil {
+			totals.offline += sub.Coverage.OfflineAgents
+		} else {
+			totals.offline += crewTeamSearchOfflineCount(sub.Live)
+		}
+		if sub.Truncated {
+			reply.Truncated = true
+		}
 		if !crewTeamSearchTeamIsActive(sub, params.Mode, params.Window.since) {
 			reply.QuietTeams = append(reply.QuietTeams, teamLabel)
 			continue
@@ -1448,7 +1706,6 @@ func (api *StreamingAPI) crewTeamSearchCollectAllTeams(
 		if truncated {
 			reply.Truncated = true
 		}
-		totalWarming += sub.Visibility.WarmingAgents
 		reply.TotalMatches += sub.TotalMatches
 		reply.ActiveTeams = append(reply.ActiveTeams, crewTeamSearchAllTeam{
 			ProjectID:    item.team.ProjectID,
@@ -1461,7 +1718,7 @@ func (api *StreamingAPI) crewTeamSearchCollectAllTeams(
 			TotalMatches: sub.TotalMatches,
 		})
 	}
-	return totalWarming, totalPrivate
+	return totals
 }
 
 // handleCrewTeamSearchAll serves GET /api/crew-teams/all/search (#5597, #5705).
@@ -1474,7 +1731,7 @@ func (api *StreamingAPI) handleCrewTeamSearchAll(w http.ResponseWriter, r *http.
 
 	q := r.URL.Query()
 	regex, _ := strconv.ParseBool(strings.TrimSpace(q.Get("regex")))
-	params, err := parseCrewTeamSearchParams(q.Get("person"), q.Get("query"), regex, q.Get("since"), q.Get("until"), crewTeamSearchNow())
+	params, err := parseCrewTeamSearchParamsInTZ(q.Get("person"), q.Get("query"), regex, q.Get("since"), q.Get("until"), q.Get("timezone"), crewTeamSearchNow())
 	if err != nil {
 		log.Printf("[TEAM_SEARCH] project=all viewer=%s event=refused reason=bad_request query_len=%d regex=%t since=%q until=%q",
 			claims.UserID, len(strings.TrimSpace(q.Get("query"))), regex, strings.TrimSpace(q.Get("since")), strings.TrimSpace(q.Get("until")))
@@ -1489,9 +1746,23 @@ func (api *StreamingAPI) handleCrewTeamSearchAll(w http.ResponseWriter, r *http.
 		return
 	}
 
+	windowEnd := params.Now.UTC()
+	if !params.Window.until.IsZero() {
+		windowEnd = params.Window.until.UTC()
+	}
+	windowStartStr := ""
+	if !params.Window.since.IsZero() {
+		windowStartStr = params.Window.since.UTC().Format(time.RFC3339)
+	}
+	checkedAt := params.Now.UTC().Format(time.RFC3339)
 	reply := crewTeamSearchAllReply{
 		ProjectID:    crewTeamSearchAllProjectID,
-		GeneratedAt:  params.Now.UTC().Format(time.RFC3339),
+		GeneratedAt:  checkedAt,
+		CheckedAt:    checkedAt,
+		EvidenceMode: "saved",
+		WindowStart:  windowStartStr,
+		WindowEnd:    windowEnd.Format(time.RFC3339),
+		WindowTZ:     params.Timezone,
 		Mode:         params.Mode,
 		Person:       params.Person,
 		Query:        params.Query,
@@ -1500,9 +1771,25 @@ func (api *StreamingAPI) handleCrewTeamSearchAll(w http.ResponseWriter, r *http.
 		TeamsChecked: len(admitted),
 	}
 
-	totalWarming, totalPrivate := api.crewTeamSearchCollectAllTeams(
+	totals := api.crewTeamSearchCollectAllTeams(
 		r.Context(), claims, admitted, params, time.Now().Add(crewTeamSearchColdWait), &reply,
 	)
+	totalWarming, totalPrivate := totals.warming, totals.private
+
+	var allChats []crewTeamSearchChatHit
+	var allDigests []crewTeamSearchDocHit
+	for _, team := range reply.ActiveTeams {
+		allChats = append(allChats, team.Chats...)
+		allDigests = append(allDigests, team.Digests...)
+	}
+	aggVis := crewTeamSearchVisibility{
+		WarmingAgents:  totals.warming,
+		PrivateAgents:  totals.private,
+		UnsyncedAgents: totals.unsynced,
+	}
+	latestStr, hasInWindow := crewTeamSearchLatestWorkEvidence(allChats, allDigests, params.Window.since, windowEnd, params.Location)
+	reply.LatestEvidenceAt = latestStr
+	reply.Coverage = crewTeamSearchBuildCoverage(aggVis, totals.offline, hasInWindow, reply.Truncated)
 
 	buckets := make([]crewTeamSearchBudgetBucket, len(reply.ActiveTeams))
 	for i := range reply.ActiveTeams {
@@ -1587,12 +1874,13 @@ func (api *StreamingAPI) handleCrewTeamSearch(w http.ResponseWriter, r *http.Req
 	regex, _ := strconv.ParseBool(strings.TrimSpace(q.Get("regex")))
 	since := strings.TrimSpace(q.Get("since"))
 	until := strings.TrimSpace(q.Get("until"))
+	timezone := strings.TrimSpace(q.Get("timezone"))
 
 	people := teamAgentsByPerson(r.Context(), t, claims.UserID)
 	reachRows := crewTeamReachableFrom(r.Context(), t, claims.UserID, people)
 	live := crewTeamLiveFrom(r.Context(), t, people, claims.UserID, reachRows)
 
-	reply, err := api.crewTeamSearchFor(r.Context(), t, people, reachRows, live, claims.UserID, person, query, regex, since, until)
+	reply, err := api.crewTeamSearchForInTZ(r.Context(), t, people, reachRows, live, claims.UserID, person, query, regex, since, until, timezone)
 	if err != nil {
 		var argErr crewTeamChatArgError
 		if errors.As(err, &argErr) {

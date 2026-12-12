@@ -1390,7 +1390,22 @@
           },
           "type": "array"
         },
+        "checked_at": {
+          "type": "string"
+        },
+        "coverage": {
+          "$ref": "#/$defs/TeamSearchCoverage"
+        },
+        "evidence_mode": {
+          "enum": [
+            "saved"
+          ],
+          "type": "string"
+        },
         "generated_at": {
+          "type": "string"
+        },
+        "latest_evidence_at": {
           "type": "string"
         },
         "mode": {
@@ -1434,6 +1449,15 @@
           "type": "boolean"
         },
         "until": {
+          "type": "string"
+        },
+        "window_end": {
+          "type": "string"
+        },
+        "window_start": {
+          "type": "string"
+        },
+        "window_tz": {
           "type": "string"
         }
       },
@@ -1545,6 +1569,31 @@
       ],
       "type": "object"
     },
+    "TeamSearchCoverage": {
+      "additionalProperties": false,
+      "properties": {
+        "freshness_note": {
+          "type": "string"
+        },
+        "offline_agents": {
+          "type": "integer"
+        },
+        "partial": {
+          "type": "boolean"
+        },
+        "sources_checked": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "sources_checked",
+        "partial"
+      ],
+      "type": "object"
+    },
     "TeamSearchDocHit": {
       "additionalProperties": false,
       "properties": {
@@ -1630,13 +1679,28 @@
           },
           "type": "array"
         },
+        "checked_at": {
+          "type": "string"
+        },
+        "coverage": {
+          "$ref": "#/$defs/TeamSearchCoverage"
+        },
         "digests": {
           "items": {
             "$ref": "#/$defs/TeamSearchDocHit"
           },
           "type": "array"
         },
+        "evidence_mode": {
+          "enum": [
+            "saved"
+          ],
+          "type": "string"
+        },
         "generated_at": {
+          "type": "string"
+        },
+        "latest_evidence_at": {
           "type": "string"
         },
         "live": {
@@ -1690,6 +1754,15 @@
         },
         "visibility": {
           "$ref": "#/$defs/TeamSearchVisibility"
+        },
+        "window_end": {
+          "type": "string"
+        },
+        "window_start": {
+          "type": "string"
+        },
+        "window_tz": {
+          "type": "string"
         }
       },
       "required": [
