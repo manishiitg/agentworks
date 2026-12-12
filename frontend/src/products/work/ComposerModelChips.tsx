@@ -1,4 +1,5 @@
 import { accountConfigured, accountOptionLabel, accountRelation, accountUsable, NO_LONGER_AVAILABLE } from '../../components/providers/ProviderAccounts'
+import { AccountColorSwatches, canEditAccountColor, saveAccountAccentColor } from '../../components/providers/AccountColorPicker'
 import { ComposerActionItems, ComposerAttachButton, type ComposerActions } from '../../components/chat/ComposerActionsMenu'
 import { ComposerDisplayMenu } from './ComposerDisplayMenu'
 import { openWorkspaceSettings } from '../../utils/workspaceSettingsNavigation'
@@ -265,6 +266,9 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
   const [machineAccountsModal, setMachineAccountsModal] = useState<{ addProvider?: string } | null>(null)
   const [byokBrowseModal, setByokBrowseModal] = useState<{ initialSearch: string } | null>(null)
   const [refreshingAccounts, setRefreshingAccounts] = useState(false)
+  const [colorStripAccountId, setColorStripAccountId] = useState<string | null>(null)
+  const [savingColorAccountId, setSavingColorAccountId] = useState<string | null>(null)
+  const [colorSaveError, setColorSaveError] = useState('')
   const macProject = meta?.agentProfileChatLocation === 'mac' && !sourceConnection && projectId ? projectId : undefined
   const effectiveWorkspacePath = sourceConnection || macProject ? '' : workspacePath
   const key = meta?.agentProfileConversationKey
@@ -339,6 +343,78 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
     } finally {
       setRefreshingAccounts(false)
     }
+  }
+  const saveComposerAccountColor = async (account: ProviderConnection, hex: string) => {
+    if (savingColorAccountId || macProject) return
+    setSavingColorAccountId(account.id)
+    setColorSaveError('')
+    try {
+      await saveAccountAccentColor(account, hex, sourceConnection)
+      setColorStripAccountId(null)
+      await sources.refresh()
+    } catch (cause) {
+      setColorSaveError(providerApiErrorText(cause, 'Could not save colour.'))
+    } finally {
+      setSavingColorAccountId(null)
+    }
+  }
+  const renderAccountColorDotTrigger = (account: ProviderConnection, dotColor: string | undefined, size: 'sm' | 'md' = 'sm') => {
+    if (!dotColor) return null
+    const editable = !macProject && canEditAccountColor(account)
+    const dotSize = size === 'md' ? 'h-2.5 w-2.5' : 'h-2 w-2'
+    if (macProject) {
+      return <span className={`${dotSize} shrink-0 rounded-full`} style={{ backgroundColor: dotColor }} aria-hidden="true" />
+    }
+    return (
+      <button
+        type="button"
+        data-testid={`composer-account-color-btn-${account.id}`}
+        aria-label={editable ? `Change colour for ${accountChoiceLabel(account)}` : 'Account colour'}
+        title={editable ? 'Change colour' : `Managed by ${account.owner_name || 'the account owner'}`}
+        onPointerDown={event => event.stopPropagation()}
+        onClick={event => {
+          event.preventDefault()
+          event.stopPropagation()
+          setColorSaveError('')
+          setColorStripAccountId(current => (current === account.id ? null : account.id))
+        }}
+        className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-transparent transition-colors hover:border-border hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <span className={`${dotSize} rounded-full`} style={{ backgroundColor: dotColor }} aria-hidden="true" />
+      </button>
+    )
+  }
+  const renderComposerColorStrip = (account: ProviderConnection) => {
+    if (colorStripAccountId !== account.id) return null
+    const editable = !macProject && canEditAccountColor(account)
+    const pickedHex = account.accent_color_default ? '' : (account.accent_color || '')
+    const autoHex = account.accent_color_default ? (account.accent_color || '') : ''
+    return (
+      <div
+        data-testid={`composer-account-color-strip-${account.id}`}
+        className="mx-1.5 mb-1.5 mt-0.5 rounded-lg border border-border bg-background/80 px-2 py-1.5"
+        onPointerDown={event => event.stopPropagation()}
+        onClick={event => event.stopPropagation()}
+        onKeyDown={event => event.stopPropagation()}
+      >
+        {editable ? (
+          <div className="space-y-1">
+            <AccountColorSwatches
+              pickedHex={pickedHex}
+              autoHex={autoHex}
+              size="sm"
+              disabled={savingColorAccountId === account.id}
+              onSelect={hex => void saveComposerAccountColor(account, hex)}
+            />
+            {colorSaveError && <p className="text-[10px] text-destructive">{colorSaveError}</p>}
+          </div>
+        ) : (
+          <p className="text-[11px] text-muted-foreground">
+            Only {account.owner_name || 'the account owner'} can change this colour.
+          </p>
+        )}
+      </div>
+    )
   }
   const refreshAccountsButton = !macProject ? (
     <button
@@ -810,14 +886,19 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
                   const status = accountStatusMeta(account, available)
                   const dotColor = accountAccentColor(account)
                   return (
-                    <button key={account.id} type="button" disabled={saving || !available}
-                      data-testid={TID.ACCOUNT_OPTION} data-id={account.id} data-selected={account.id === currentAccountId ? 'true' : undefined}
-                      onClick={() => { if (!pickModel(selectedOption, undefined, account.id)) onMenuOpen(false) }} className={mobileRowClass}>
-                      {dotColor && <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: dotColor }} aria-hidden="true" />}
-                      <span className="min-w-0 flex-1 truncate font-medium">{accountChoiceLabel(account)}{!available ? ` · ${NO_LONGER_AVAILABLE}` : ''}</span>
-                      {renderStatusHint(status)}
-                      {account.id === currentAccountId && <Check className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />}
-                    </button>
+                    <div key={account.id}>
+                      <div className="flex items-center gap-1">
+                        {renderAccountColorDotTrigger(account, dotColor, 'md')}
+                        <button type="button" disabled={saving || !available}
+                          data-testid={TID.ACCOUNT_OPTION} data-id={account.id} data-selected={account.id === currentAccountId ? 'true' : undefined}
+                          onClick={() => { if (!pickModel(selectedOption, undefined, account.id)) onMenuOpen(false) }} className={`${mobileRowClass} flex-1`}>
+                          <span className="min-w-0 flex-1 truncate font-medium">{accountChoiceLabel(account)}{!available ? ` · ${NO_LONGER_AVAILABLE}` : ''}</span>
+                          {renderStatusHint(status)}
+                          {account.id === currentAccountId && <Check className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />}
+                        </button>
+                      </div>
+                      {renderComposerColorStrip(account)}
+                    </div>
                   )
                 })}
               </div>
@@ -1028,12 +1109,17 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
               const current = option.id === selectedOption.id && account.id === currentAccountId
               const status = accountStatusMeta(account, available)
               const dotColor = accountAccentColor(account)
-              return <Menu.Item key={account.id} data-testid={TID.ACCOUNT_OPTION} data-id={account.id} data-selected={current ? 'true' : undefined} data-disabled={saving || !available ? 'true' : undefined} className={rowClass} disabled={saving || !available} onSelect={event => { if (pickModel(option, undefined, account.id)) event.preventDefault() }}>
-                {dotColor && <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: dotColor }} aria-hidden="true" />}
-                <span className="min-w-0 flex-1 truncate">{account.via_connection ? account.display_name : sshMachine ? (accountRelation(account) === 'server' ? sshMachine.name : account.display_name) : onThisMac && accountRelation(account) === 'server' ? machine.ThisComputer : accountOptionLabel(account)}{!available ? ` · ${NO_LONGER_AVAILABLE}` : ''}</span>
-                {renderStatusHint(status)}
-                {current && <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
-              </Menu.Item>
+              return <div key={account.id}>
+                <div className="flex items-center">
+                  {dotColor && <div className="pl-1.5">{renderAccountColorDotTrigger(account, dotColor)}</div>}
+                  <Menu.Item data-testid={TID.ACCOUNT_OPTION} data-id={account.id} data-selected={current ? 'true' : undefined} data-disabled={saving || !available ? 'true' : undefined} className={`${rowClass} min-w-0 flex-1`} disabled={saving || !available} onSelect={event => { if (pickModel(option, undefined, account.id)) event.preventDefault() }}>
+                    <span className="min-w-0 flex-1 truncate">{account.via_connection ? account.display_name : sshMachine ? (accountRelation(account) === 'server' ? sshMachine.name : account.display_name) : onThisMac && accountRelation(account) === 'server' ? machine.ThisComputer : accountOptionLabel(account)}{!available ? ` · ${NO_LONGER_AVAILABLE}` : ''}</span>
+                    {renderStatusHint(status)}
+                    {current && <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
+                  </Menu.Item>
+                </div>
+                {renderComposerColorStrip(account)}
+              </div>
             })}
             {accounts.length === 0 && <Menu.Item disabled className={rowClass}>{sources.accounts === null ? 'Loading accounts…' : NO_LONGER_AVAILABLE}</Menu.Item>}
             {separator}{sshMachine
@@ -1057,13 +1143,18 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
           const available = accountUsable(account) && accountConfigured(account)
           const status = accountStatusMeta(account, available)
           const dotColor = accountAccentColor(account)
-          return <Menu.Item key={account.id} data-testid={TID.ACCOUNT_OPTION} data-id={account.id} data-selected={account.id === currentAccountId ? 'true' : undefined} data-disabled={saving || !available ? 'true' : undefined} className={rowClass} disabled={saving || !available} onSelect={event => { if (pickModel(selectedOption, undefined, account.id)) event.preventDefault() }}>
-            {dotColor && <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: dotColor }} aria-hidden="true" />}
-            <span className="min-w-0 flex-1 truncate">{accountChoiceLabel(account)}{!available ? ` · ${NO_LONGER_AVAILABLE}` : ''}</span>
-            {accountReach(account) && <span className="shrink-0 rounded-full border border-border px-1.5 text-[10px] text-muted-foreground">{accountReach(account)}</span>}
-            {renderStatusHint(status)}
-            {account.id === currentAccountId && <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
-          </Menu.Item>
+          return <div key={account.id}>
+            <div className="flex items-center">
+              {dotColor && <div className="pl-1.5">{renderAccountColorDotTrigger(account, dotColor)}</div>}
+              <Menu.Item data-testid={TID.ACCOUNT_OPTION} data-id={account.id} data-selected={account.id === currentAccountId ? 'true' : undefined} data-disabled={saving || !available ? 'true' : undefined} className={`${rowClass} min-w-0 flex-1`} disabled={saving || !available} onSelect={event => { if (pickModel(selectedOption, undefined, account.id)) event.preventDefault() }}>
+                <span className="min-w-0 flex-1 truncate">{accountChoiceLabel(account)}{!available ? ` · ${NO_LONGER_AVAILABLE}` : ''}</span>
+                {accountReach(account) && <span className="shrink-0 rounded-full border border-border px-1.5 text-[10px] text-muted-foreground">{accountReach(account)}</span>}
+                {renderStatusHint(status)}
+                {account.id === currentAccountId && <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
+              </Menu.Item>
+            </div>
+            {renderComposerColorStrip(account)}
+          </div>
         })}
         {separator}{sshMachine ? <>
           <Menu.Item className={rowClass} onSelect={() => { afterClose.current = () => openMachineAccounts(selectedOption.provider) }}>

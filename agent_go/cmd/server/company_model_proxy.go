@@ -1009,7 +1009,9 @@ func (api *StreamingAPI) syncCompanyAccounts(ctx context.Context, owner string) 
 			if record.OwnOnServer {
 				colorMap = ownColors[record.ViaConnection]
 			}
-			if accent, known := colorMap[record.Provider]; known && record.AccentColor != accent {
+			// Preserve any colour the person explicitly picked locally on this machine; only apply a
+			// company-picked colour when the synced account does not yet have a local pick.
+			if accent, known := colorMap[record.Provider]; known && accent != "" && record.AccentColor == "" {
 				record.AccentColor, changed = accent, true
 			}
 		}
