@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CrewReferencePicker, clearCrewReferenceCache } from './CrewReferencePicker'
 import api from '../services/api'
 import { loadProductProjects } from '../platform/chat/productProjects'
+import { useTeamTab } from '../products/work/teamApi'
 import { registerRemoteProject, unregisterRemoteProject } from '../utils/remoteSessions'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
@@ -19,6 +20,10 @@ vi.mock('../services/api', async importOriginal => {
 
 vi.mock('../platform/chat/productProjects', () => ({
   loadProductProjects: vi.fn(async () => []),
+}))
+
+vi.mock('../products/work/teamApi', () => ({
+  useTeamTab: vi.fn(() => ({ error: '', retry: () => {} })),
 }))
 
 describe('CrewReferencePicker SSH machine routing (#7236)', () => {
@@ -88,5 +93,71 @@ describe('CrewReferencePicker SSH machine routing (#7236)', () => {
     )
     expect(host.textContent).toContain('Linux Helper')
     expect(host.textContent).toContain('Other Linux Repo')
+  })
+
+  it('lists every joined Team member even with no shared agents, excludes viewer/invited, and puts people first (#7480)', async () => {
+    vi.mocked(useTeamTab).mockReturnValue({
+      error: '',
+      retry: () => {},
+      view: {
+        team: { on: true, name: 'Core' },
+        people: [
+          { user_id: 'u-self', name: 'Me', you: true, active: true, can_remove: false },
+          { user_id: 'u-priya', name: 'Priya', you: false, active: true, doing: 'Fixing auth', can_remove: true },
+          { user_id: 'u-dev', name: 'Dev', you: false, active: false, can_remove: true },
+          { user_id: 'u-invited', name: 'Pending Person', you: false, note: 'invited', active: false, can_remove: true },
+        ],
+      } as never,
+    })
+    vi.mocked(loadProductProjects).mockResolvedValue([
+      { id: 'proj-team', title: 'Core', workspacePath: 'Crew/proj-team' } as never,
+    ])
+    vi.mocked(api.get).mockImplementation(async (url: string) => {
+      if (url === '/api/agent-directory') {
+        return {
+          data: {
+            agents: [
+              { agent_id: 'ta-1', kind: 'team_agent', name: 'Dev Agent', owner_id: 'u-dev', owner: 'Dev', team_name: 'Core', target: 'agent:dev/a1', online: true },
+            ],
+          },
+        } as never
+      }
+      return { data: {} } as never
+    })
+
+    const onSelect = vi.fn()
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    await act(async () => {
+      root!.render(
+        <CrewReferencePicker
+          ref={null}
+          isOpen
+          searchQuery=""
+          projectId="proj-team"
+          listId="test-team-people-list"
+          position={{ bottom: 0, left: 0 }}
+          onActiveOptionChange={() => {}}
+          onSelectCrew={onSelect}
+          onClose={() => {}}
+        />,
+      )
+    })
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+
+    const text = host.textContent || ''
+    // Priya has 0 shared agents yet still appears with her doing line; Dev has 1 shared agent.
+    expect(text).toContain('Priya')
+    expect(text).toContain('Fixing auth')
+    expect(text).toContain('Dev')
+    expect(text).toContain('1 shared agent')
+    expect(text).toContain('Teammate')
+    // Viewer and pending invite are excluded.
+    expect(text).not.toContain('Pending Person')
+    expect(text).not.toContain('Me')
+    // People appear before Team agents.
+    expect(text.indexOf('Priya')).toBeLessThan(text.indexOf('Dev Agent'))
+    expect(text.indexOf('Dev')).toBeLessThan(text.indexOf('Dev Agent'))
   })
 })

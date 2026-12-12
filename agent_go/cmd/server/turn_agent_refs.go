@@ -75,22 +75,19 @@ func (api *StreamingAPI) admitTurnAgentRefs(ctx context.Context, req *QueryReque
 		}
 		seen[key] = true
 
-		// #7215: #person:<owner_user_id> tags resolve strictly by stable owner_id against the caller's
-		// live admitted team_agent directory (never display name, zero permission expansion).
+		// #7215, #7480: #person:<user_id> tags admit any joined member of the caller's active Team
+		// for this project (membership check, never display name and not limited to owners of shared agents).
 		if strings.HasPrefix(key, "person:") {
 			personID := strings.TrimSpace(requested[len("person:"):])
-			if personID == "" {
+			teamLabel, inTeam := admitTurnTeamPerson(projectID, claims.UserID, personID)
+			if !inTeam {
 				refusedCount++
+				log.Printf("[AGENT_REF] event=refused project=%s user=%s person=%s reason=person_not_in_team", projectID, sanitizeUserIDForPath(claims.UserID), logUsernameForUserID(personID))
 				continue
 			}
-			matchedRows, canonicalLabel := matchDirectoryRowsByOwnerID(directory, personID)
-			if len(matchedRows) == 0 {
-				refusedCount++
-				log.Printf("[AGENT_REF] event=refused project=%s user=%s person=%s reason=person_not_in_reach", projectID, sanitizeUserIDForPath(claims.UserID), logUsernameForUserID(personID))
-				continue
-			}
+			matchedRows, rowLabel := matchDirectoryRowsByOwnerID(directory, personID)
 			canonicalTarget := "person:" + personID
-			displayLabel := firstNonEmptyTrimmed(canonicalLabel, strings.TrimSpace(ref.Label), "Teammate")
+			displayLabel := firstNonEmptyTrimmed(rowLabel, teamLabel, strings.TrimSpace(ref.Label), "Teammate")
 			admitted = append(admitted, agentContextRef{Target: canonicalTarget, Label: displayLabel})
 			log.Printf("[AGENT_REF] event=admitted_person project=%s user=%s person=%s agents=%d", projectID, sanitizeUserIDForPath(claims.UserID), logUsernameForUserID(personID), len(matchedRows))
 			agentSummaries := make([]string, 0, len(matchedRows))
@@ -110,7 +107,11 @@ func (api *StreamingAPI) admitTurnAgentRefs(ctx context.Context, req *QueryReque
 				}
 				agentSummaries = append(agentSummaries, fmt.Sprintf("%s (%s, %s) -> target %q", n, access, presence, t))
 			}
-			personLines = append(personLines, fmt.Sprintf("- #person:%s (person_id %q) -> %s", displayLabel, personID, strings.Join(agentSummaries, "; ")))
+			if len(agentSummaries) > 0 {
+				personLines = append(personLines, fmt.Sprintf("- #person:%s (person_id %q) -> %s", displayLabel, personID, strings.Join(agentSummaries, "; ")))
+			} else {
+				personLines = append(personLines, fmt.Sprintf("- #person:%s (no shared agents) -> ask them directly with messages send target=%q (a question card in their Needs you; the answer comes back to this chat)", displayLabel, canonicalTarget))
+			}
 			continue
 		}
 
@@ -224,7 +225,7 @@ func (api *StreamingAPI) admitTurnAgentRefs(ctx context.Context, req *QueryReque
 		notes = append(notes, "Referenced agents for this turn (verified reachable; use messages action=btw/ask/send, agent_status, or read_agent_chat with the exact target, do not substitute another agent):\n"+strings.Join(lines, "\n"))
 	}
 	if len(personLines) > 0 {
-		notes = append(notes, "Referenced teammates for this turn (verified in your Team; do not widen access): check saved work first with team_sync action=search (person=<name>, since=\"today\" with your timezone for today); if current verification is needed on a Whole-chat agent, use non-interrupting messages action=btw (or ask_agent_btw); use live messages action=ask only when live work is needed and allowed:\n"+strings.Join(personLines, "\n"))
+		notes = append(notes, "Referenced teammates for this turn (verified in your Team; do not widen access): check saved work first with team_sync action=search (person=<name>, since=\"today\" with your timezone for today); if current verification is needed on a Whole-chat agent, use non-interrupting messages action=btw (or ask_agent_btw); use live messages action=ask only when live work is needed and allowed; if they have no shared agents, ask them directly with messages send target=\"person:<id>\" (a question card in their Needs you; the answer comes back to this chat):\n"+strings.Join(personLines, "\n"))
 	}
 	if refusedCount == 1 {
 		notes = append(notes, "Note: 1 referenced agent is not reachable from this project, its Team, or a linked project and was left out.")
@@ -403,6 +404,63 @@ func formatAdmittedAgentRefMeta(row map[string]interface{}, currentProjectID str
 		parts = append(parts, crewName)
 	}
 	return strings.Join(parts, " · ")
+}
+
+// admitTurnTeamPerson verifies that personID is a joined member of the caller's active Team
+// for projectID (membership check, never display name and not limited to owners of shared agents).
+func admitTurnTeamPerson(projectID, callerUserID, personID string) (string, bool) {
+	projectID = strings.TrimSpace(projectID)
+	callerUserID = strings.TrimSpace(callerUserID)
+	personID = strings.TrimSpace(personID)
+	if projectID == "" || personID == "" || personID == callerUserID {
+		return "", false
+	}
+
+	teamHasActiveMember := func(t crewTeam, uid string) bool {
+		if !t.On || uid == "" {
+			return false
+		}
+		if uid == t.OwnerID {
+			return IsLocalMode() || crewTeamAccountActive(uid)
+		}
+		for _, p := range t.People {
+			if !p.Invited && p.UserID == uid {
+				return IsLocalMode() || crewTeamAccountActive(uid)
+			}
+		}
+		return false
+	}
+
+	admits := func(t crewTeam) bool {
+		if !t.On {
+			return false
+		}
+		if !IsLocalMode() && !teamHasActiveMember(t, callerUserID) {
+			return false
+		}
+		return teamHasActiveMember(t, personID)
+	}
+
+	if IsLocalMode() {
+		t, err := liveCrewTeam(projectID)
+		if err == nil && admits(t) {
+			return crewPersonShortName(personID), true
+		}
+		return "", false
+	}
+
+	if t, _, _, err := readCrewTeamHeaderRaw(projectID); err == nil {
+		crewTeamRecordHeaderOnly.Add(1)
+		if admits(t) {
+			return crewPersonShortName(personID), true
+		}
+	}
+	for _, t := range crewTeamsOnServer() {
+		if t.hasProject(projectID) && admits(t) {
+			return crewPersonShortName(personID), true
+		}
+	}
+	return "", false
 }
 
 // matchDirectoryRowsByOwnerID finds all already-admitted Team agent rows belonging to ownerID
