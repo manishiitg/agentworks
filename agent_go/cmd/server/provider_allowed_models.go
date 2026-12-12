@@ -512,7 +512,7 @@ func limitProfileModelsToAccount(ctx context.Context, person string, profile age
 	}
 	for i := range options {
 		provider := strings.TrimSpace(options[i].Provider)
-		if provider == "" || len(options[i].ReasoningEfforts) == 0 {
+		if provider == "" || own[provider] || len(options[i].ReasoningEfforts) == 0 {
 			continue
 		}
 		if maxEffort := accountMaxEffort(ctx, provider, ""); maxEffort != "" {

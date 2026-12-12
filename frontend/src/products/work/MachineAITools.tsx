@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Check, CheckCircle2, CircleAlert, KeyRound, Loader2, LogIn, LogOut, Plus, RefreshCw, Terminal, Trash2, UserRound, Users, X } from 'lucide-react'
 import GuidedProviderTerminal from '../../components/providers/GuidedProviderTerminal'
-import { ACCOUNT_ACCENT_COLORS } from '../../components/providers/AccountManageDrawer'
+import { ACCOUNT_ACCENT_COLORS, maxEffortLabel } from '../../components/providers/AccountManageDrawer'
 import { formatResetWhen, nestedServerLimitsPlace, refreshAccountHealth, useAccountLimits } from '../../components/providers/AccountHealth'
 import { SharedAccountUsageLine } from '../../components/providers/SharedTokenUsageNotice'
 import { accountRelation, accountStatusText } from '../../components/providers/ProviderAccounts'
@@ -870,6 +870,14 @@ export function MachineAITools({
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className="truncate text-sm font-medium text-foreground">{record.display_name}</span>
                               <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">{authBadge}</span>
+                              {record.duplicate_of && (
+                                <span
+                                  className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300"
+                                  title={`Same email as ${record.duplicate_of}`}
+                                >
+                                  Duplicate email
+                                </span>
+                              )}
                             </div>
                             <div className="mt-0.5">{renderStatus(record.id, record.configured !== false, isKey)}</div>
                           </div>
@@ -976,11 +984,37 @@ export function MachineAITools({
                                 ? `Your server login, used on ${server.name}. Manage it on the company server.`
                                 : `Shared from the linked company server · company limits apply and usage counts there.`}
                             </p>
-                            {record.allowed_models && record.allowed_models.length > 0 && (
-                              <p className="mt-0.5 text-[11px] text-muted-foreground">Models: {allowedModelsText(record.allowed_models)}</p>
+                            {((record.allowed_models && record.allowed_models.length > 0) || record.max_effort) && (
+                              <p className="mt-0.5 text-[11px] text-muted-foreground">
+                                {[
+                                  record.allowed_models && record.allowed_models.length > 0 ? `Models: ${allowedModelsText(record.allowed_models)}` : '',
+                                  record.max_effort ? `Max effort: ${maxEffortLabel(record.max_effort)}` : '',
+                                ].filter(Boolean).join(' · ')}
+                              </p>
                             )}
                           </div>
+                          {!compact && (
+                            <button
+                              type="button"
+                              data-testid={`machine-account-color-btn-${record.id}`}
+                              onClick={() => setEditingColorAccountId(current => current === record.id ? null : record.id)}
+                              className={subtleButtonClass}
+                              title="Set colour for this account"
+                            >
+                              <span
+                                className="h-2.5 w-2.5 rounded-full border border-border"
+                                style={{ backgroundColor: record.accent_color || 'transparent' }}
+                                aria-hidden="true"
+                              />
+                              Colour
+                            </button>
+                          )}
                         </div>
+                        {editingColorAccountId === record.id && renderAccountColorSwatches(
+                          record.id,
+                          record.accent_color_default ? '' : (record.accent_color || ''),
+                          record.accent_color_default ? (record.accent_color || '') : '',
+                        )}
                         {renderUsage(tool.id, serverAccountId, viaPlace, record.id, Boolean(record.own_on_server))}
                         {!compact && !record.own_on_server && record.via_connection && (
                           <div className="pl-9">

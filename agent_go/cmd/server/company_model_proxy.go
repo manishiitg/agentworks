@@ -455,12 +455,14 @@ func (api *StreamingAPI) handleCompanyModelProxy(w http.ResponseWriter, r *http.
 			return
 		}
 	}
-	if maxEffort := accountMaxEffort(r.Context(), provider, account); maxEffort != "" && len(body) > 0 {
-		if rewritten, requestedEffort, clamped := withProxyMaxEffort(body, provider, maxEffort); clamped {
-			logOnChange("model_proxy|effort_clamped|"+caller+"|"+provider+"|"+requestedEffort+"|"+maxEffort,
-				"[MODEL_PROXY] event=effort_clamped person=%s provider=%s requested=%q clamped=%s max_effort=%s",
-				caller, provider, requestedEffort, maxEffort, maxEffort)
-			body = rewritten
+	if isProxyGenerationPath(path) {
+		if maxEffort := accountMaxEffort(r.Context(), provider, account); maxEffort != "" && len(body) > 0 {
+			if rewritten, requestedEffort, clamped := withProxyMaxEffort(body, provider, maxEffort); clamped {
+				logOnChange("model_proxy|effort_clamped|"+caller+"|"+provider+"|"+requestedEffort+"|"+maxEffort,
+					"[MODEL_PROXY] event=effort_clamped person=%s provider=%s requested=%q clamped=%s max_effort=%s",
+					caller, provider, requestedEffort, maxEffort, maxEffort)
+				body = rewritten
+			}
 		}
 	}
 	req, err := http.NewRequestWithContext(r.Context(), r.Method, base+"/"+path, bytes.NewReader(body))
@@ -885,6 +887,7 @@ func (api *StreamingAPI) syncCompanyAccounts(ctx context.Context, owner string) 
 	// piCatalogs[connection]: sanitized Pi gateway models.json + settings.json fetched when a server offers pi-cli.
 	piCatalogs := map[string]*piCompanyCatalogPayload{}
 	maxEfforts := map[string]map[string]string{}
+	companyLabels := map[string]map[string]string{}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	for _, c := range connections {
@@ -901,6 +904,7 @@ func (api *StreamingAPI) syncCompanyAccounts(ctx context.Context, owner string) 
 			colors[c.ID] = map[string]string{}
 			ownColors[c.ID] = map[string]string{}
 			maxEfforts[c.ID] = map[string]string{}
+			companyLabels[c.ID] = map[string]string{}
 			for _, view := range views {
 				// Only propagate explicitly picked colours from the company server; auto-assigned
 				// multi-account defaults are decided locally per place so a single-account Mac or
@@ -913,6 +917,9 @@ func (api *StreamingAPI) syncCompanyAccounts(ctx context.Context, owner string) 
 					models[c.ID][view.Provider] = view.AllowedModels
 					colors[c.ID][view.Provider] = pickedColor
 					maxEfforts[c.ID][view.Provider] = view.MaxEffort
+					if label := strings.TrimSpace(view.DisplayName); label != "" && label != adminManagedProviderAccountName {
+						companyLabels[c.ID][view.Provider] = label
+					}
 					setSyncedAccountHealth(c.ID, view.Provider, false, view.Health, view.LastWorkedAt)
 				} else if view.Relation == "own" && view.AuthMethod == providerAuthServerLogin {
 					ownColors[c.ID][view.Provider] = pickedColor
@@ -989,7 +996,7 @@ func (api *StreamingAPI) syncCompanyAccounts(ctx context.Context, owner string) 
 			if own := owned[record.ViaConnection][record.Provider]; known && record.OwnOnServer != own {
 				record.OwnOnServer, changed = own, true
 			}
-			if name := serverAccountOnMacName(names[record.ViaConnection], record.Provider, record.OwnOnServer); names[record.ViaConnection] != "" && record.DisplayName != name {
+			if name := serverAccountOnMacName(names[record.ViaConnection], record.Provider, record.OwnOnServer, companyLabels[record.ViaConnection][record.Provider]); names[record.ViaConnection] != "" && record.DisplayName != name {
 				record.DisplayName, changed = name, true
 			}
 			if allowed, known := models[record.ViaConnection][record.Provider]; known && strings.Join(allowed, ",") != strings.Join(record.AllowedModels, ",") {
@@ -1040,7 +1047,7 @@ func (api *StreamingAPI) syncCompanyAccounts(ctx context.Context, owner string) 
 				accent = ownColors[id][provider]
 				maxEffort = ""
 			}
-			record := storedProviderConnection{ProviderConnection: ProviderConnection{ID: uuid.NewString(), Provider: provider, DisplayName: serverAccountOnMacName(names[id], provider, owned[id][provider]),
+			record := storedProviderConnection{ProviderConnection: ProviderConnection{ID: uuid.NewString(), Provider: provider, DisplayName: serverAccountOnMacName(names[id], provider, owned[id][provider], companyLabels[id][provider]),
 				OwnerUserID: owner, Scope: "user", AuthMethod: "api_key", UpdatedAt: time.Now().UTC(), ViaConnection: id, OwnOnServer: owned[id][provider], AllowedModels: models[id][provider], AccentColor: accent, MaxEffort: maxEffort}, Credential: hex.EncodeToString(secret)}
 			switch provider {
 			case "cursor-cli":
@@ -1078,10 +1085,16 @@ func (api *StreamingAPI) syncCompanyAccounts(ctx context.Context, owner string) 
 // serverLoginAccountHeader marks a model-proxy answer that used the person's own login on the server.
 const serverLoginAccountHeader = "X-Agentworks-Account"
 
-// serverAccountOnMacName names a server's account on the Mac: the person's own login there, or the company's.
-func serverAccountOnMacName(server, provider string, own bool) string {
+// serverAccountOnMacName names a server's account on the Mac or SSH machine: the person's own login there,
+// or the company's (using the admin's custom label when set).
+func serverAccountOnMacName(server, provider string, own bool, customLabel ...string) string {
 	if own {
 		return server + " · " + providerAccountProductName(provider) + " (yours, Mac + online)"
+	}
+	if len(customLabel) > 0 {
+		if label := strings.TrimSpace(customLabel[0]); label != "" && label != adminManagedProviderAccountName {
+			return server + " · " + label
+		}
 	}
 	return server + " · " + providerAccountProductName(provider) + " (company)"
 }
@@ -1248,12 +1261,14 @@ func (api *StreamingAPI) handleCompanyServerModelProxy(w http.ResponseWriter, r 
 			desktopJSONError(w, 400, "Cannot read the request.")
 			return
 		}
-		if maxEffort := accountMaxEffort(r.Context(), provider, "global:"+provider); maxEffort != "" && len(raw) > 0 {
-			if rewritten, requestedEffort, clamped := withProxyMaxEffort(raw, provider, maxEffort); clamped {
-				logOnChange("model_proxy|server_effort_clamped|"+provider+"|"+requestedEffort+"|"+maxEffort,
-					"[MODEL_PROXY] event=effort_clamped source=server provider=%s requested=%q clamped=%s max_effort=%s",
-					provider, requestedEffort, maxEffort, maxEffort)
-				raw = rewritten
+		if isProxyGenerationPath(path) {
+			if maxEffort := accountMaxEffort(r.Context(), provider, "global:"+provider); maxEffort != "" && len(raw) > 0 {
+				if rewritten, requestedEffort, clamped := withProxyMaxEffort(raw, provider, maxEffort); clamped {
+					logOnChange("model_proxy|server_effort_clamped|"+provider+"|"+requestedEffort+"|"+maxEffort,
+						"[MODEL_PROXY] event=effort_clamped source=server provider=%s requested=%q clamped=%s max_effort=%s",
+						provider, requestedEffort, maxEffort, maxEffort)
+					raw = rewritten
+				}
 			}
 		}
 		body = bytes.NewReader(raw)
@@ -1279,6 +1294,20 @@ func (api *StreamingAPI) handleCompanyServerModelProxy(w http.ResponseWriter, r 
 	input, output, _, cached, counted := usage.tokens()
 	log.Printf("[MODEL_PROXY] event=server_turn provider=%s path=%s status=%d duration=%s tokens_in=%d tokens_out=%d cached=%d counted=%v",
 		provider, path, resp.StatusCode, time.Since(started).Round(time.Millisecond), input, output, cached, counted)
+}
+
+// isProxyGenerationPath returns true when path is an LLM generation endpoint where
+// reasoning/thinking effort parameters apply, skipping utility endpoints like Anthropic's
+// /v1/messages/count_tokens (which rejects output_config).
+func isProxyGenerationPath(path string) bool {
+	p := strings.ToLower(strings.Trim(strings.TrimSpace(path), "/"))
+	if p == "" {
+		return false
+	}
+	if strings.HasSuffix(p, "/count_tokens") || p == "count_tokens" {
+		return false
+	}
+	return true
 }
 
 // withProxyMaxEffort clamps the reasoning effort in a proxied JSON model request when it is missing
