@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
 func TestAppAgentGrantBoundDeviceIDAndRevocation(t *testing.T) {
@@ -984,4 +986,264 @@ func startFakeSSHTunnelServer(t *testing.T, connID string, handler http.Handler)
 		_ = os.RemoveAll(sockDir)
 		resetDesktopAgentNetworkCacheForTest()
 	})
+}
+
+// saveUnifiedAppAgent registers one open app chat of user on device, in the device's project crewID. twin is the
+// server project the Mac reported as that project's online copy ("" when the project is not paired).
+func saveUnifiedAppAgent(t *testing.T, id, user, device, crewID, twin string) {
+	t.Helper()
+	info := &agentRuntimeInfo{CrewID: crewID, CrewName: crewID, ChatOpen: true, TeamProject: firstNonEmptyTrimmed(twin, crewID)}
+	if err := saveAgentRegistration(t.Context(), namedMessageAgent{
+		ID:           id,
+		UserID:       user,
+		Name:         "app-" + id,
+		Label:        "Worker " + id,
+		EverAttached: true,
+		Attachment: &namedAgentAttachment{
+			ID:            "attach-" + id,
+			DeliveryRoute: appAgentDeliveryRoute,
+			Provider:      "agentworks",
+			DeviceID:      device,
+			SessionID:     "chat-" + id,
+			ConnectionID:  "website:live-" + id,
+			RuntimeInfo:   info,
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// putUnifiedServerProject creates a Crew on the server owned by owner. macPeer, when set, makes it the online copy of
+// that Mac project (the pairing record the Mac's "Reach it from your phone and the web" writes).
+func putUnifiedServerProject(t *testing.T, f *multiUserFixture, owner, id, macPeer string) string {
+	t.Helper()
+	root := f.Layout.CrewPhysical(owner, id)
+	f.put(root+"/product.json", `{"schema_version":1,"product":"work","id":"`+id+`","title":"`+id+`","session_id":"work:project:`+id+`","owner_id":"`+owner+`"}`)
+	f.put(root+"/workflow.json", `{"schema_version":1,"id":"`+id+`","label":"`+id+`","capabilities":{}}`)
+	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: id, OwnerID: owner, ProjectID: id}); err != nil {
+		t.Fatal(err)
+	}
+	if macPeer != "" {
+		if err := crewroot.WriteSync(id, crewroot.SyncBinding{Mode: "relay", Side: "server", Editing: "local", PairID: "pair-" + id, PeerProjectID: macPeer, MacName: "Owner's Mac"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+func newUnifiedHubFixture(t *testing.T) *multiUserFixture {
+	t.Helper()
+	f := newMultiUserFixture(t, sharedIdentityLayout())
+	t.Setenv("AGENTWORKS_STATE_DIR", f.State)
+	t.Setenv("AGENTWORKS_STATE_ROOT", f.State)
+	resetUnifiedDirectoryVersionForTest()
+	t.Cleanup(resetUnifiedDirectoryVersionForTest)
+	return f
+}
+
+// unifiedHubCall sends one request to /api/unified-directory or /api/unified-links as user.
+func unifiedHubCall(t *testing.T, f *multiUserFixture, user, method, target string, body any) (int, map[string]any) {
+	t.Helper()
+	var raw []byte
+	if body != nil {
+		raw, _ = json.Marshal(body)
+	}
+	req := httptest.NewRequest(method, target, bytes.NewReader(raw))
+	req.Host = "acme.example.com"
+	req = req.WithContext(f.Ctx(user))
+	rec := httptest.NewRecorder()
+	if strings.HasPrefix(target, "/api/unified-directory") {
+		f.API.handleUnifiedDirectory(rec, req)
+	} else {
+		f.API.handleUnifiedLinks(rec, req)
+	}
+	out := map[string]any{}
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	return rec.Code, out
+}
+
+func unifiedHubDirectory(t *testing.T, f *multiUserFixture, user string) unifiedDirectoryResponse {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/api/unified-directory", nil)
+	req.Host = "acme.example.com"
+	req = req.WithContext(f.Ctx(user))
+	rec := httptest.NewRecorder()
+	f.API.handleUnifiedDirectory(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/unified-directory as %s: %d %s", user, rec.Code, rec.Body.String())
+	}
+	var dir unifiedDirectoryResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &dir); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func unifiedRefusalReason(out map[string]any) string {
+	failure, _ := out["error"].(map[string]any)
+	return stringField(failure["reason"])
+}
+
+// #7454: a Mac project and its online copy on the server are one project. The unified directory lists it once (so
+// the # picker never shows it twice), carrying the other half as its pair, whether or not the Mac's chats are
+// registered right now.
+func TestUnifiedDirectoryListsPairedProjectOnce(t *testing.T) {
+	f := newUnifiedHubFixture(t)
+	owner := fixtureUserA
+	putUnifiedServerProject(t, f, owner, "twin-on", "mac-on")   // its Mac's chats are registered
+	putUnifiedServerProject(t, f, owner, "twin-off", "mac-off") // its Mac has no registered chats
+	putUnifiedServerProject(t, f, owner, "solo", "")
+	saveUnifiedAppAgent(t, "mac-on-1", owner, "device-a", "mac-on", "twin-on")
+	saveUnifiedAppAgent(t, "mac-on-2", owner, "device-a", "mac-on", "twin-on")
+
+	dir := unifiedHubDirectory(t, f, owner)
+	count := func(ids ...string) int {
+		n := 0
+		for _, p := range dir.Projects {
+			if slices.Contains(ids, p.ProjectID) {
+				n++
+			}
+		}
+		return n
+	}
+	if n := count("twin-on", "mac-on"); n != 1 {
+		t.Fatalf("paired project with a registered Mac listed %d times, want once: %+v", n, dir.Projects)
+	}
+	if n := count("twin-off", "mac-off"); n != 1 {
+		t.Fatalf("paired project without a registered Mac listed %d times, want once: %+v", n, dir.Projects)
+	}
+	for _, p := range dir.Projects {
+		switch p.ProjectID {
+		case "mac-on":
+			if p.HostKind != unifiedHostKindDevice || p.DeviceID != "device-a" || p.AgentCount != 2 || p.Paired == nil ||
+				p.Paired.HostKind != unifiedHostKindServer || p.Paired.ProjectID != "twin-on" {
+				t.Fatalf("paired Mac project should be listed on its Mac with its online copy as the pair: %+v %+v", p, p.Paired)
+			}
+		case "twin-off":
+			if p.HostKind != unifiedHostKindServer || p.Paired == nil || p.Paired.HostKind != unifiedHostKindDevice || p.Paired.ProjectID != "mac-off" {
+				t.Fatalf("online copy of an unregistered Mac project should carry its Mac project as the pair: %+v %+v", p, p.Paired)
+			}
+		case "solo":
+			if p.HostKind != unifiedHostKindServer || p.Paired != nil {
+				t.Fatalf("an unpaired server project must not carry a pair: %+v", p)
+			}
+		}
+	}
+	if count("solo") != 1 {
+		t.Fatalf("unpaired server project missing: %+v", dir.Projects)
+	}
+}
+
+// #7454: linking a project to its own other half (a server project to the Mac project it is the online copy of) is
+// refused as paired_project; the same Mac project links to an unrelated server project of the same owner.
+func TestUnifiedLinksRefusePairedSelfLink(t *testing.T) {
+	f := newUnifiedHubFixture(t)
+	owner := fixtureUserA
+	putUnifiedServerProject(t, f, owner, "twin-on", "mac-on")
+	putUnifiedServerProject(t, f, owner, "solo", "")
+	saveUnifiedAppAgent(t, "mac-on-1", owner, "device-a", "mac-on", "twin-on")
+	// A Mac project that the server has no pairing record for, but whose Mac reports its online copy.
+	putUnifiedServerProject(t, f, owner, "reported-twin", "")
+	saveUnifiedAppAgent(t, "mac-rep-1", owner, "device-a", "mac-rep", "reported-twin")
+
+	macOn := map[string]any{"host_kind": "device", "device_id": "device-a", "project_id": "mac-on"}
+	for _, tc := range []struct {
+		name     string
+		from, to map[string]any
+	}{
+		{"server pairing record", map[string]any{"host_kind": "server", "project_id": "twin-on"}, macOn},
+		{"either direction", macOn, map[string]any{"host_kind": "server", "project_id": "twin-on"}},
+		{"reported by the Mac", map[string]any{"host_kind": "device", "device_id": "device-a", "project_id": "mac-rep"}, map[string]any{"host_kind": "server", "project_id": "reported-twin"}},
+	} {
+		code, out := unifiedHubCall(t, f, owner, http.MethodPost, "/api/unified-links", map[string]any{"from": tc.from, "to": tc.to})
+		if code != http.StatusBadRequest || unifiedRefusalReason(out) != "paired_project" {
+			t.Fatalf("%s: paired self-link = %d %v, want 400 paired_project", tc.name, code, out)
+		}
+	}
+	// Same owner, same device, same Mac project: an unrelated server project links, so the refusal above is the pair.
+	if code, out := unifiedHubCall(t, f, owner, http.MethodPost, "/api/unified-links", map[string]any{"from": map[string]any{"host_kind": "server", "project_id": "solo"}, "to": macOn}); code != http.StatusOK {
+		t.Fatalf("link to an unrelated server project: %d %v", code, out)
+	}
+	if dir := unifiedHubDirectory(t, f, owner); len(dir.Links) != 1 {
+		t.Fatalf("want only the unrelated link saved, got %+v", dir.Links)
+	}
+}
+
+// #7454: a link is one person's own and joins agents only. The owner linking their Team project to a private Mac
+// project shows nothing of that Mac to a teammate, the Mac's agent stays Private (#7404), and a teammate cannot link
+// the owner's Team project into their own graph.
+func TestUnifiedLinksKeepTeamAwayFromPrivateDeviceAgents(t *testing.T) {
+	f := newUnifiedHubFixture(t)
+	owner, teammate := fixtureUserA, fixtureUserB
+	// The owner's Mac Crew, reachable online and with a Team the teammate joined.
+	teamRoot := putUnifiedServerProject(t, f, owner, "team-s", "team-mac")
+	if err := writeCrewTeam(crewTeam{ProjectID: "team-s", OwnerID: owner, On: true, People: []crewTeamPerson{{UserID: teammate}}}); err != nil {
+		t.Fatal(err)
+	}
+	// The teammate really is in this Team with access to the project, so the refusals below come from the link rule.
+	if !crewProjectOwnedByCaller(teammate, teamRoot) {
+		t.Fatal("setup: the teammate should have Team access to the project")
+	}
+	saveUnifiedAppAgent(t, "private-1", owner, "device-a", "private-mac", "")
+	saveUnifiedAppAgent(t, "mate-1", teammate, "device-b", "mate-mac", "")
+
+	if code, out := unifiedHubCall(t, f, owner, http.MethodPost, "/api/unified-links", map[string]any{
+		"from": map[string]any{"host_kind": "server", "project_id": "team-s"},
+		"to":   map[string]any{"host_kind": "device", "device_id": "device-a", "project_id": "private-mac"},
+	}); code != http.StatusOK {
+		t.Fatalf("owner links their Team project to their private Mac project: %d %v", code, out)
+	}
+
+	// The teammate's directory and links hold nothing of the owner's Mac or the owner's link.
+	dirMate := unifiedHubDirectory(t, f, teammate)
+	for _, a := range dirMate.Agents {
+		if a.AgentID == "private-1" || a.DeviceID == "device-a" {
+			t.Fatalf("teammate sees the owner's private Mac agent: %+v", a)
+		}
+	}
+	for _, p := range dirMate.Projects {
+		if p.DeviceID == "device-a" || p.ProjectID == "team-s" {
+			t.Fatalf("teammate's unified directory lists the owner's project: %+v", p)
+		}
+	}
+	if len(dirMate.Links) != 0 {
+		t.Fatalf("teammate sees the owner's link: %+v", dirMate.Links)
+	}
+	// Nor does the linked agent reach the teammate through the agent directory; for the owner it stays Private.
+	ctx := t.Context()
+	snap, err := readAgentMessageSnapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range namedMessageAgentDirectory(f.Ctx(teammate), teammate, snap, false)["agents"].([]map[string]any) {
+		if row["agent_id"] == "private-1" || row["target"] == "agent:app-private-1" {
+			t.Fatalf("teammate's agent directory lists the owner's private Mac agent: %v", row)
+		}
+	}
+	ownerSees := false
+	for _, row := range namedMessageAgentDirectory(f.Ctx(owner), owner, snap, false)["agents"].([]map[string]any) {
+		if row["agent_id"] == "private-1" {
+			ownerSees = true
+			if row["published"] != false {
+				t.Fatalf("linking published the owner's agent: %v", row)
+			}
+		}
+	}
+	if !ownerSees {
+		t.Fatal("setup: the owner's own directory should list their Mac agent")
+	}
+
+	// Team access is not ownership: the teammate cannot put the owner's Team project into their own link graph
+	// (before #7454 a joined member of a Mac Crew's Team passed this check).
+	mateMac := map[string]any{"host_kind": "device", "device_id": "device-b", "project_id": "mate-mac"}
+	if code, out := unifiedHubCall(t, f, teammate, http.MethodPost, "/api/unified-links", map[string]any{"from": map[string]any{"host_kind": "server", "project_id": "team-s"}, "to": mateMac}); code != http.StatusForbidden || unifiedRefusalReason(out) != "not_owner" {
+		t.Fatalf("teammate links the owner's Team project = %d %v, want 403 not_owner", code, out)
+	}
+	// Their own two projects on their own device link.
+	if code, out := unifiedHubCall(t, f, teammate, http.MethodPost, "/api/unified-links", map[string]any{"from": mateMac, "to": map[string]any{"host_kind": "device", "device_id": "device-b", "project_id": "mate-other"}}); code != http.StatusOK {
+		t.Fatalf("teammate links their own projects: %d %v", code, out)
+	}
+	if code, out := unifiedHubCall(t, f, owner, http.MethodGet, "/api/unified-links", nil); code != http.StatusOK || len(out["links"].([]any)) != 1 {
+		t.Fatalf("owner's links changed by the teammate: %d %v", code, out)
+	}
 }
