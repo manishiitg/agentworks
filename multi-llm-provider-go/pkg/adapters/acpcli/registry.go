@@ -139,6 +139,13 @@ type LaunchSpec struct {
 	// created there during the turn are copied into the workspace and embedded
 	// inline in the reply.
 	GeneratedImageRoot string
+	// DefaultMode, when set and Auto-review is off, selects this ACP mode after
+	// handshake (e.g. "accept-edits" for agy >= 1.5.30 preapproved permissions)
+	// and restores it after a /plan turn.
+	DefaultMode string
+	// AdditionalDirectories are extra granted write folders sent on session/new
+	// and session/load when the agent advertises sessionCapabilities.additionalDirectories.
+	AdditionalDirectories []string
 }
 
 // Outcome classifies an agent's turn failures beyond its stop reason.
