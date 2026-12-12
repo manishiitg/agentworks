@@ -151,6 +151,9 @@ async function doRestoreSession(
         isSyntheticTurn: runtime.is_synthetic_turn,
         canSteer: runtime.can_steer,
       })
+      if (runtime.runtime_state) {
+        chatStore.setSessionRuntimeState(sessionId, runtime.runtime_state)
+      }
       if (runtime.events.length > 0) {
         appendRestoredLiveTail(sessionId, runtime.events)
       }

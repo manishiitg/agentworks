@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
   chatTabs: {
     'tab-1': { tabId: 'tab-1', sessionId: 'sess-bg' },
   } as Record<string, { tabId: string; sessionId?: string }>,
+  openNotificationRoute: vi.fn(() => true),
+  prefetchNotificationTarget: vi.fn(),
 }))
 
 vi.mock('../stores', () => ({
@@ -30,6 +32,11 @@ vi.mock('../services/api', () => ({
   getApiBaseUrl: () => 'https://example.com',
   getDesktopApiBaseUrl: () => 'https://example.com',
   getAuthToken: () => 'tok-test',
+}))
+
+vi.mock('../utils/notifyOpenRoute', () => ({
+  openNotificationRoute: mocks.openNotificationRoute,
+  prefetchNotificationTarget: mocks.prefetchNotificationTarget,
 }))
 
 import { useNotifyFocus } from './useNotifyFocus'
@@ -154,6 +161,62 @@ describe('useNotifyFocus mobile visibility and client kind', () => {
       const [, init] = fetchMock.mock.calls[0]
       expect(JSON.parse(init.body as string).session).toBe('sess-bg')
       expect((init.headers as Record<string, string>)['X-AgentWorks-Client']).toBe('desktop')
+    } finally {
+      await act(async () => root.unmount())
+      host.remove()
+    }
+  })
+
+  it('handles SW agentworks-notify-open with port ack and triggers prefetch on push (#7462)', async () => {
+    mocks.openNotificationRoute.mockClear().mockReturnValue(true)
+    mocks.prefetchNotificationTarget.mockClear()
+
+    let swListener: ((event: MessageEvent) => void) | undefined
+    Object.defineProperty(navigator, 'serviceWorker', {
+      configurable: true,
+      value: {
+        getRegistration: vi.fn().mockResolvedValue({ getNotifications: getNotificationsMock, update: vi.fn().mockResolvedValue(undefined) }),
+        addEventListener: vi.fn((type: string, fn: (event: MessageEvent) => void) => {
+          if (type === 'message') swListener = fn
+        }),
+        removeEventListener: vi.fn(),
+      },
+    })
+
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(<FocusHarness />)
+      })
+
+      expect(swListener).toBeTypeOf('function')
+      const ackPort = { postMessage: vi.fn() }
+      swListener!({
+        data: {
+          type: 'agentworks-notify-open',
+          route: '/projects/proj-1?agent=agent-a&mobile_tab=chat',
+          session: 'sess-a',
+          tappedAt: 123456,
+        },
+        ports: [ackPort],
+      } as unknown as MessageEvent)
+
+      expect(mocks.openNotificationRoute).toHaveBeenCalledWith({
+        route: '/projects/proj-1?agent=agent-a&mobile_tab=chat',
+        session: 'sess-a',
+        tappedAt: 123456,
+      })
+      expect(ackPort.postMessage).toHaveBeenCalledWith({ ok: true })
+
+      swListener!({
+        data: {
+          type: 'agentworks-notify-prefetch',
+          session: 'sess-a',
+        },
+      } as unknown as MessageEvent)
+      expect(mocks.prefetchNotificationTarget).toHaveBeenCalledWith({ session: 'sess-a' })
     } finally {
       await act(async () => root.unmount())
       host.remove()
