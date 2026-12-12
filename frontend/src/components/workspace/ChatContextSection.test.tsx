@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { describe, expect, it, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { agentApi } from '../../services/api'
-import { cacheText, compactingSummary, CostBlock, costHeading, isFocusedChat, MessageLimitBlock, PartsBlock, PlanBlock, SettingsBlock, tokenShare } from './ChatContextSection'
+import { cacheText, compactingSummary, ContextSummary, CostBlock, costHeading, isFocusedChat, MessageLimitBlock, PartsBlock, PlanBlock, SettingsBlock, tokenShare } from './ChatContextSection'
 import { ContextMeter } from '../chat/ContextMeter'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
@@ -169,5 +169,46 @@ describe('right-pane Context v2 blocks (#7100)', () => {
     expect(withTick).toContain('Auto-compacts around 400k')
     const withoutTick = renderToStaticMarkup(<ContextMeter used={168_000} windowTokens={272_000} />)
     expect(withoutTick).not.toContain('Auto-compacts around')
+  })
+
+  it('renders two-row collapsed Context header without clipping and collapses to one row when no plan limits exist (#7497)', () => {
+    const now = Date.parse('2026-12-12T10:00:00Z')
+    const twoRow = renderToStaticMarkup(
+      <ContextSummary
+        used={64_700}
+        windowTokens={1_000_000}
+        limits={[
+          { label: '5h', used_percent: 7, resets_at: '2026-12-12T13:00:00Z' },
+          { label: '7d', used_percent: 73, resets_at: '2026-12-12T15:30:00Z' },
+        ]}
+        now={now}
+      />,
+    )
+    expect(twoRow).toContain('64.7k')
+    expect(twoRow).toContain('5h 7%')
+    expect(twoRow).toContain('7d 73%')
+    expect(twoRow).toContain('resets in 5h')
+
+    const apiKeyRow = renderToStaticMarkup(
+      <ContextSummary
+        used={51_200}
+        windowTokens={128_000}
+        limits={[]}
+        accountBilling="api_key"
+        accountSpend={{ today_usd: 1.42, week_usd: 8.65, own_share: false }}
+        now={now}
+      />,
+    )
+    expect(apiKeyRow).toContain('51.2k')
+    expect(apiKeyRow).toContain('API key')
+    expect(apiKeyRow).toContain('$1.42 today')
+
+    const oneRow = renderToStaticMarkup(
+      <ContextSummary used={94_500} windowTokens={1_000_000} limits={[]} now={now} />,
+    )
+    expect(oneRow).toContain('94.5k')
+    expect(oneRow).toContain('data-testid="chat-context-summary"')
+    expect(oneRow).not.toContain('resets')
+    expect(oneRow).not.toContain('API key')
   })
 })

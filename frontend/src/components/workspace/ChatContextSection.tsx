@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { useChatStore } from '../../stores/useChatStore'
 import { useChatContextView } from '../../products/work/useChatContextView'
-import { changeChatContext, chatLimitsPercent, chatLimitsText, resetDate, type ChatContextChange } from '../../products/work/ChatContextItems'
+import { changeChatContext, chatHeadlineLimits, chatLimitsResetLabel, chatLimitsText, resetDate, type ChatContextChange } from '../../products/work/ChatContextItems'
 import { openSubscriptionLimits } from '../../utils/subscriptionLimitsNavigation'
 import { useChatMachinePlace } from '../../products/work/chatMachinePlace'
 import { MachineAIAccountsModal } from '../../products/work/MachineAITools'
@@ -78,8 +78,7 @@ function FocusedChatContext({ sessionId, busy, enabled }: { sessionId: string; b
   const act = async (change: ChatContextChange) => { if (working) return; setWorking(true); try { await changeChatContext(sessionId, change) } finally { setWorking(false) } }
 
   return <details ref={ref} open={open} onToggle={event => setOpen((event.target as HTMLDetailsElement).open)} data-testid="chat-context-section" data-state={open ? 'open' : 'closed'} className="group/ctx border-t border-border pt-2 first:border-t-0 first:pt-0">
-    <summary data-testid={TID.CONTEXT_USAGE} data-state={open ? 'open' : 'closed'} className="flex cursor-pointer list-none items-center gap-1.5 py-1 text-[11px] font-medium text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
-      <ChevronRight aria-hidden="true" className="h-3 w-3 transition-transform group-open/ctx:rotate-90" />Context
+    <summary data-testid={TID.CONTEXT_USAGE} data-state={open ? 'open' : 'closed'} title={collapsedContextTooltip(used, windowTokens, view.limits, view.account_billing, view.account_spend)} className="flex cursor-pointer list-none flex-col gap-0.5 py-1 text-[11px] font-medium text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
       <ContextSummary used={used} windowTokens={windowTokens} limits={view.limits} accountBilling={view.account_billing} accountSpend={view.account_spend} />
     </summary>
     {open && <div className="space-y-3 pb-1 pl-1.5 pr-1 text-xs">
@@ -101,21 +100,58 @@ function FocusedChatContext({ sessionId, busy, enabled }: { sessionId: string; b
   </details>
 }
 
-/** The short line in the section header: "331k ▬ · 5h 26% · 7d 56% · Tue" (full numbers on hover). */
-function ContextSummary({ used, windowTokens, limits, accountBilling, accountSpend }: { used: number; windowTokens: number; limits: ChatContextView['limits']; accountBilling?: ChatContextView['account_billing']; accountSpend?: ChatContextView['account_spend'] }) {
-  const plan = chatLimitsPercent(limits)
-  const apiTail = !plan && accountBilling === 'api_key' && accountSpend && accountSpend.today_usd > 0 ? `API ${usd(accountSpend.today_usd)}` : ''
-  const tail = plan || apiTail
-  if (!(used > 0) && !tail) return null
-  const full = [
+function collapsedToneClass(percent: number): string {
+  if (percent >= 90) return 'font-medium text-diff-del'
+  if (percent >= 75) return 'font-medium text-amber-600 dark:text-amber-400'
+  return ''
+}
+
+function collapsedContextTooltip(used: number, windowTokens: number, limits: ChatContextView['limits'], accountBilling?: ChatContextView['account_billing'], accountSpend?: ChatContextView['account_spend']): string {
+  const apiNote = !(limits?.length) && accountBilling === 'api_key' && accountSpend && accountSpend.today_usd > 0
+    ? `API key spend today ${usd(accountSpend.today_usd)}`
+    : ''
+  return [
     used > 0 ? `${formatTokens(used)}${windowTokens > 0 ? ` of ${formatTokens(windowTokens)}` : ''} context used` : '',
-    chatLimitsText(limits) || (apiTail ? `API key spend today ${usd(accountSpend!.today_usd)}` : ''),
+    chatLimitsText(limits) || apiNote,
   ].filter(Boolean).join(' · ')
-  return <span data-testid="chat-context-summary" title={full} className="ml-auto group-open/ctx:hidden flex min-w-0 items-center gap-1.5 truncate font-normal tabular-nums">
-    {used > 0 && <span>{formatTokens(used)}</span>}
-    {used > 0 && windowTokens > 0 && <ContextMeter decorative className="w-8 shrink-0" used={used} windowTokens={windowTokens} />}
-    {tail && <span className="truncate">{used > 0 && <span aria-hidden="true">· </span>}{tail}</span>}
-  </span>
+}
+
+/**
+ * Two-row collapsed Context header (approved Option A, #7497):
+ * Row 1 keeps "Context" + tokens + mini meter; Row 2 shows plan windows on the left and the tightest reset
+ * ("resets in 5h" / "resets Tue") right-aligned, or "API key" / "$1.42 today" for API-key accounts.
+ * Collapses cleanly to one row when no plan limits or API spend exist.
+ */
+export function ContextSummary({ used, windowTokens, limits, accountBilling, accountSpend, now }: { used: number; windowTokens: number; limits: ChatContextView['limits']; accountBilling?: ChatContextView['account_billing']; accountSpend?: ChatContextView['account_spend']; now?: number }) {
+  const headline = chatHeadlineLimits(limits)
+  const reset = chatLimitsResetLabel(limits, now)
+  const showApiSpend = headline.length === 0 && accountBilling === 'api_key' && Boolean(accountSpend && accountSpend.today_usd > 0)
+  const hasRow2 = headline.length > 0 || showApiSpend
+  const contextPercent = windowTokens > 0 ? Math.min(100, Math.round((used / windowTokens) * 100)) : 0
+  return <>
+    <span className="flex w-full min-w-0 items-center gap-1.5">
+      <ChevronRight aria-hidden="true" className="h-3 w-3 shrink-0 transition-transform group-open/ctx:rotate-90" />
+      <span>Context</span>
+      {used > 0 && <span data-testid={hasRow2 ? undefined : 'chat-context-summary'} className="ml-auto group-open/ctx:hidden flex shrink-0 items-center gap-1.5 font-normal tabular-nums">
+        <span className={windowTokens > 0 ? collapsedToneClass(contextPercent) : undefined}>{formatTokens(used)}</span>
+        {windowTokens > 0 && <ContextMeter decorative className="w-8 shrink-0" used={used} windowTokens={windowTokens} />}
+      </span>}
+    </span>
+    {hasRow2 && <span data-testid="chat-context-summary" className="group-open/ctx:hidden flex w-full min-w-0 items-center justify-between gap-2 pl-[18px] text-[10.5px] font-normal tabular-nums text-muted-foreground">
+      {headline.length > 0 ? <>
+        <span className="flex min-w-0 items-center gap-1">
+          {headline.map((limit, index) => <span key={limit.label} className="inline-flex items-center gap-1">
+            {index > 0 && <span aria-hidden="true" className="opacity-55">·</span>}
+            <span className={collapsedToneClass(Math.round(limit.used_percent))}>{limit.label} {Math.round(limit.used_percent)}%</span>
+          </span>)}
+        </span>
+        {reset && <span className="shrink-0 text-[10px] text-muted-foreground">{reset}</span>}
+      </> : <>
+        <span>API key</span>
+        <span className="shrink-0 text-[10px] text-muted-foreground">{usd(accountSpend!.today_usd)} today</span>
+      </>}
+    </span>}
+  </>
 }
 
 const quietLink = 'text-muted-foreground underline-offset-2 hover:text-foreground hover:underline disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'

@@ -47,6 +47,29 @@ export function shortResetIn(iso: string | undefined, now: number): string {
   return minutes >= 60 ? `${Math.floor(minutes / 60)}h` : minutes >= 1 ? `${minutes}m` : '<1m'
 }
 
+/** Headline plan windows for the collapsed Context row (keeps split/model-scoped windows like "7d · Opus" or "month · Auto" inside expanded Your plan). */
+export function chatHeadlineLimits(limits: ChatContextView['limits']): NonNullable<ChatContextView['limits']> {
+  const all = limits ?? []
+  const headline = all.filter(limit => !limit.label.includes(' · '))
+  return headline.length > 0 ? headline : all
+}
+
+/**
+ * Right-aligned reset label for the two-row collapsed Context header (#7497): picks the highest-used headline
+ * window at or above 50% with a future reset ("resets in 5h", "resets in 45m", or "resets Tue").
+ */
+export function chatLimitsResetLabel(limits: ChatContextView['limits'], now = Date.now()): string {
+  const candidates = chatHeadlineLimits(limits)
+    .filter(limit => limit.used_percent >= 50)
+    .map(limit => ({ used: limit.used_percent, left: shortResetIn(limit.resets_at, now) }))
+    .filter(item => item.left !== '')
+  if (!candidates.length) return ''
+  candidates.sort((a, b) => b.used - a.used)
+  const left = candidates[0].left
+  const underDay = /^(<1m|\d+[hm])$/.test(left)
+  return underDay ? `resets in ${left}` : `resets ${left}`
+}
+
 /**
  * Plan use for the collapsed Context row ("5h 8% · 7d 62% · Tue"). Keeps headline windows only (split or
  * model-scoped windows like "7d · Opus" or "month · Auto" stay in the expanded Your plan block and hover text).
@@ -54,9 +77,7 @@ export function shortResetIn(iso: string | undefined, now: number): string {
  * or "in 5h" when under a day away.
  */
 export function chatLimitsPercent(limits: ChatContextView['limits'], now = Date.now()): string {
-  const all = limits ?? []
-  const headline = all.filter(limit => !limit.label.includes(' · '))
-  const shown = headline.length > 0 ? headline : all
+  const shown = chatHeadlineLimits(limits)
   return shown.map(limit => {
     const base = `${limit.label} ${Math.round(limit.used_percent)}%`
     const left = limit.used_percent >= 50 ? shortResetIn(limit.resets_at, now) : ''

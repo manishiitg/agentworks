@@ -8,7 +8,7 @@ vi.mock('../../services/api', () => ({ agentApi: {} }))
 vi.mock('../../stores/useChatStore', () => ({ useChatStore: Object.assign((select: (state: { activeTabId: string; chatTabs: Record<string, never> }) => unknown) => select({ activeTabId: '', chatTabs: {} }), { getState: () => ({ addToast: () => {} }) }) }))
 import { ComposerDisplayMenu } from './ComposerDisplayMenu'
 import { useChatDisplayStore } from '../../stores/useChatDisplayStore'
-import { chatLimitsPeak, chatLimitsPercent, chatLimitsText, PlanWindowRow } from './ChatContextItems'
+import { chatHeadlineLimits, chatLimitsPeak, chatLimitsPercent, chatLimitsResetLabel, chatLimitsText, PlanWindowRow } from './ChatContextItems'
 
 it('shows every reported subscription window, not just the fullest, without inventing absent windows', () => {
  expect(chatLimitsPercent([{label:'5h',used_percent:40},{label:'7d',used_percent:100,resets_at:'2026-11-20T12:00:00Z'}])).toBe('5h 40% · 7d 100%')
@@ -37,6 +37,16 @@ it('adds a short reset to a collapsed-row window only once it is at least half u
  // Under 50%, missing or past reset: just the percent.
  expect(chatLimitsPercent([{label:'5h',used_percent:49,resets_at:'2026-12-05T12:00:00Z'},{label:'7d',used_percent:70}],now)).toBe('5h 49% · 7d 70%')
  expect(chatLimitsPercent([{label:'7d',used_percent:100,resets_at:'2026-12-01T00:00:00Z'}],now)).toBe('7d 100%')
+})
+
+it('picks the tightest reset label and headline windows for the two-row collapsed header (#7497)', () => {
+ const now=Date.parse('2026-12-05T10:00:00Z')
+ expect(chatHeadlineLimits([{label:'5h',used_percent:7},{label:'7d',used_percent:73},{label:'7d · Opus',used_percent:90}]).map(l=>l.label)).toEqual(['5h','7d'])
+ expect(chatLimitsResetLabel([{label:'5h',used_percent:7,resets_at:'2026-12-05T13:00:00Z'},{label:'7d',used_percent:73,resets_at:'2026-12-05T15:30:00Z'}],now)).toBe('resets in 5h')
+ expect(chatLimitsResetLabel([{label:'5h',used_percent:92,resets_at:'2026-12-05T10:45:30Z'},{label:'7d',used_percent:78,resets_at:'2026-12-08T09:00:00Z'}],now)).toBe('resets in 45m')
+ const reset='2026-12-08T09:00:00Z'
+ expect(chatLimitsResetLabel([{label:'5h',used_percent:14,resets_at:'2026-12-05T14:00:00Z'},{label:'7d',used_percent:62,resets_at:reset}],now)).toBe(`resets ${new Date(reset).toLocaleDateString(undefined,{weekday:'short'})}`)
+ expect(chatLimitsResetLabel([{label:'5h',used_percent:14,resets_at:'2026-12-05T14:00:00Z'},{label:'7d',used_percent:31,resets_at:reset}],now)).toBe('')
 })
 
 it('renders a plan window row with its reset', () => {
