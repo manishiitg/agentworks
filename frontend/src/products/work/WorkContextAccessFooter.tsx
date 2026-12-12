@@ -1,8 +1,6 @@
 import { useState } from 'react'
 import { teamCanReadChat } from './catchUpDraft'
 import { CatchUpSheet } from './CatchUpSheet'
-import { HandoverSheet } from './HandoverSheet'
-import { handoverPeople } from './handoverDraft'
 import { FolderSync, Globe, LayoutDashboard, Link2, TriangleAlert, Users, type LucideIcon } from 'lucide-react'
 import { PendingAgentForks } from '../../components/chat/PendingAgentForks'
 import { SetupPrompt } from '../../components/workspace/SetupPrompt'
@@ -74,7 +72,6 @@ export function WorkContextAccessFooter({
 }) {
   // Remote Control and Artifacts live in WorkContextToolsStrip (#5754); this footer owns Team rows.
   const [catchUp, setCatchUp] = useState<{ users?: string[] } | null>(null)
-  const [handover, setHandover] = useState<{ to?: string } | null>(null)
   const visibleItems = accessItems.filter(item => item.id !== 'mcp:online' && item.id !== 'mcp:artifacts')
   if (visibleItems.length === 0) return null
 
@@ -115,9 +112,7 @@ export function WorkContextAccessFooter({
   // Catch up drafts a request in the person's own open agent (#7405); a person's Catch up names them in it.
   // Catch up asks a few things, then sends to the person's own agent here (#7405); a person's Catch up picks them.
   const startCatchUp = (users?: string[]) => setCatchUp({ users })
-  // Hand to a teammate (#7449) sits beside Catch up; a person's ↗ picks them.
-  const startHandover = (to?: string) => setHandover({ to })
-  const renderAccessRow = (item: CrewMenuItem) => item.id === 'mcp:team' && teamActive ? <div key={item.id}><TeamPanelHeader onName={() => openCrewAccess(projectId, '', 'team', 'today')} view={teamState.view} connection={teamState.target?.connection} selectedPerson={selectedPerson} onPersonSelect={onSelectPerson} expanded={showTeam} onToggle={onToggleTeamCollapsed} onCatchUp={canCatchUp ? () => startCatchUp()  : undefined} onHandover={canCatchUp ? () => startHandover() : undefined} needsCount={needsCount} /><PendingAgentForks state={teamState} place="menu" /></div>
+  const renderAccessRow = (item: CrewMenuItem) => item.id === 'mcp:team' && teamActive ? <div key={item.id}><TeamPanelHeader onName={() => openCrewAccess(projectId, '', 'team', 'today')} view={teamState.view} connection={teamState.target?.connection} selectedPerson={selectedPerson} onPersonSelect={onSelectPerson} expanded={showTeam} onToggle={onToggleTeamCollapsed} onCatchUp={canCatchUp ? () => startCatchUp()  : undefined} needsCount={needsCount} /><PendingAgentForks state={teamState} place="menu" /></div>
     : noTeamYet && item.id === 'mcp:team' ? (teamHidden ? null : <div key={item.id}>
       {/* No Team yet (owner, 18 Nov; ⓘ card and Hide into Connections, #3780). */}
       <SetupPrompt icon={item.icon} testId={TID.CONTEXT_TEAM} actionTestId={TID.TEAM_START} title={crewTeamTitle(accessTree, item)} line={TEAM_SETUP_LINE} action="Start a Team" onAction={() => onOpen(item)} onHide={onHideTeam}
@@ -126,7 +121,7 @@ export function WorkContextAccessFooter({
     </div>)
     : <Row key={item.id} icon={item.icon} testId={item.id === 'mcp:team' ? TID.CONTEXT_TEAM : undefined} detail={item.id === 'mcp:team' && access?.co_owners ? accessTree.find(line => line.kind === 'team')?.detail : undefined} onClick={() => onOpen(item)}>{item.id === 'mcp:team' ? crewTeamTitle(accessTree, item) : item.label}</Row>
 
-  const teamTree = (teamLines.length > 0 || teamActive || !!teamState.error) && <div role="list" aria-label="Team details" className={showTeam ? 'pt-1 pb-0.5' : undefined}><CrewTeamPanel projectId={projectId} scope={scope} team={teamState} collapsed={!showTeam} selectedPerson={selectedPerson} onPersonSelect={onSelectPerson} onPanelView={onOpenTeamPane} onCatchUp={canCatchUp ? users => startCatchUp(users) : undefined} onHandover={canCatchUp ? startHandover : undefined} setupsToDo={!access?.co_owners ? setupsToDo : undefined} />{!teamActive && renderTreeLines(teamLines)}</div>
+  const teamTree = (teamLines.length > 0 || teamActive || !!teamState.error) && <div role="list" aria-label="Team details" className={showTeam ? 'pt-1 pb-0.5' : undefined}><CrewTeamPanel projectId={projectId} scope={scope} team={teamState} collapsed={!showTeam} selectedPerson={selectedPerson} onPersonSelect={onSelectPerson} onPanelView={onOpenTeamPane} onCatchUp={canCatchUp ? users => startCatchUp(users) : undefined} setupsToDo={!access?.co_owners ? setupsToDo : undefined} />{!teamActive && renderTreeLines(teamLines)}</div>
 
   return <div className="space-y-0.5">
     {visibleItems.map(item => <div key={item.id}>
@@ -136,6 +131,5 @@ export function WorkContextAccessFooter({
     {catchUp && <CatchUpSheet projectId={projectId} here={teamState.view?.team.name || teamState.view?.shared_in || 'This Team'} initialKind={catchUp.users?.length ? 'others' : 'me'} initialPeople={catchUp.users} onClose={() => setCatchUp(null)}
       teams={[{ name: teamState.view?.team.name || teamState.view?.shared_in || 'This Team', people: (teamState.view?.people || []).filter(p => p.note !== 'invited') }]}
       isShared={tab => teamCanReadChat(teamState, tab)} sharedWith={teamState.view?.team.name} />}
-    {handover && <HandoverSheet projectId={projectId} people={handoverPeople(teamState.view)} initialPerson={handover.to} tracker={teamState.view?.trackers?.[0]?.name} onClose={() => setHandover(null)} />}
   </div>
 }
