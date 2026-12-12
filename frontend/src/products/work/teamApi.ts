@@ -743,7 +743,7 @@ export function crewSharePage(target: TeamTarget): Promise<CrewSharePage> {
 /** Start, update, join, or stop a standalone Pair session (#5108, #6031). Never changes Share. */
 export async function crewPairManage(
   target: TeamTarget,
-  body: { agent_id?: string; agent_key?: string; action: 'start' | 'stop' | 'add' | 'remove' | 'join'; scope?: 'chosen' | 'whole_team'; people?: string[]; keep_open?: boolean },
+  body: { agent_id?: string; agent_key?: string; action: 'view' | 'participate' | 'revoke' | 'stop_chat' | 'start' | 'stop' | 'add' | 'remove' | 'join'; scope?: 'chosen' | 'whole_team'; people?: string[]; keep_open?: boolean },
 ): Promise<{ ok: boolean; agent_id: string; pair?: TeamPairState | null }> {
   const res = await teamRequest<{ ok: boolean; agent_id: string; pair?: TeamPairState | null }>(teamBaseTarget(target), '/pair', 'POST', body)
   changed(target.localProject || target.project)

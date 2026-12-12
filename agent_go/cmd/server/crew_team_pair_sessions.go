@@ -168,26 +168,23 @@ func (t crewTeam) linkedProjectPair(agentID string, now time.Time) (crewTeam, st
 }
 
 func (t crewTeam) pairAllowsByOwnerTab(person, tab, viewer string, now time.Time) bool {
-	if len(t.Pairs) == 0 || strings.TrimSpace(viewer) == "" || viewer == person {
+	if strings.TrimSpace(viewer) == "" || viewer == person {
 		return false
 	}
 	reg, ok := t.registeredAgent(person, tab)
 	if !ok || reg.ID == "" {
 		return false
 	}
-	return t.pairAllows(reg.ID, viewer, now)
+	return t.chatInvite(reg.ID, viewer, now)
 }
 
 func (t crewTeam) hasActivePairForOwnerTab(person, tab string, now time.Time) bool {
-	if len(t.Pairs) == 0 {
-		return false
-	}
 	reg, ok := t.registeredAgent(person, tab)
 	if !ok || reg.ID == "" {
 		return false
 	}
 	_, active := t.activePairForAgent(reg.ID, now)
-	return active
+	return active || reg.ChatTeam || len(reg.ChatPeople) > 0
 }
 
 func (t crewTeam) pairAllowsByOwnerKey(ctx context.Context, person, key, viewer string, now time.Time) bool {
@@ -195,12 +192,12 @@ func (t crewTeam) pairAllowsByOwnerKey(ctx context.Context, person, key, viewer 
 	if strings.TrimSpace(viewer) == "" || viewer == person {
 		return false
 	}
-	if len(t.Pairs) > 0 {
+	if len(t.Agents) > 0 {
 		id := key
 		if reg, ok := t.registeredAgent(person, crewTeamRuleKey(ctx, t, person, key)); ok && reg.ID != "" {
 			id = reg.ID
 		}
-		if t.pairAllows(id, viewer, now) {
+		if t.chatInvite(id, viewer, now) {
 			return true
 		}
 	}
@@ -211,10 +208,10 @@ func (t crewTeam) pairAllowsByOwnerKey(ctx context.Context, person, key, viewer 
 // Mac app, or a teammate's request there) is saved on that Team's record (#6799).
 func crewJoinedTeamPairAllows(project, maker, chatKey, viewer string, now time.Time) bool {
 	for _, t := range crewTeamsJoinedBy(project) {
-		if len(t.Pairs) == 0 {
+		if len(t.Agents) == 0 {
 			continue
 		}
-		if reg, ok := t.registeredAgent(crewTeamProjectMakerID(project, maker), chatKey); ok && reg.ID != "" && t.pairAllows(reg.ID, viewer, now) {
+		if reg, ok := t.registeredAgent(crewTeamProjectMakerID(project, maker), chatKey); ok && reg.ID != "" && t.chatInvite(reg.ID, viewer, now) {
 			return true
 		}
 	}
@@ -581,7 +578,7 @@ func setCrewTeamPairSession(ctx context.Context, project, owner, agentKey, actio
 	if action == "" {
 		action = "start"
 	}
-	if action != "start" && action != "stop" && action != "add" && action != "remove" {
+	if action != "view" && action != "participate" && action != "revoke" && action != "stop_chat" && action != "start" && action != "stop" && action != "add" && action != "remove" {
 		return crewTeam{}, "", nil, errors.New("action must be start, stop, add, remove, or join")
 	}
 
@@ -609,6 +606,10 @@ func setCrewTeamPairSession(ctx context.Context, project, owner, agentKey, actio
 		}
 
 		switch action {
+		case "view", "participate", "revoke", "stop_chat":
+			if err := t.editChatAccess(agentID, owner, action, scope, people, now); err != nil {
+				return false, err
+			}
 		case "stop":
 			delete(t.Pairs, agentID)
 			log.Printf("[CREW_PAIR] project=%s event=pair_stop agent=%s owner=%s", project, agentID, logUsernameForUserID(owner))
@@ -799,7 +800,7 @@ func mutateCrewTeamPairRequest(ctx context.Context, project, caller string, in c
 			agentID := strings.TrimSpace(in.AgentID)
 			a, ok := t.Agents[agentID]
 			a = t.withProjectRecord(a) // an online project's chat is shared as its own record says (#6102)
-			if !ok || a.ID == "" || !a.InTeam {
+			if !ok || a.ID == "" || (!a.InTeam && !t.chatInvite(agentID, caller, now)) {
 				return false, errCrewPairNotVisible
 			}
 			if a.Kind == "terminal" {
@@ -892,57 +893,13 @@ func mutateCrewTeamPairRequest(ctx context.Context, project, caller string, in c
 			if t.Pairs == nil {
 				t.Pairs = map[string]crewTeamPairSession{}
 			}
-			prev, had := t.activePairForAgent(req.AgentID, now)
-			startedAt := now
-			keep := false
-			var joinedBy []string
-			if had {
-				startedAt = prev.StartedAt
-				keep = prev.KeepOpen
-				joinedBy = prev.JoinedBy
-			}
+			scope, people := crewTeamAudienceChosen, []string{req.RequesterID}
 			if action == "approve_everyone" {
-				t.Pairs[req.AgentID] = crewTeamPairSession{
-					AgentID:        req.AgentID,
-					OwnerID:        caller,
-					Scope:          crewTeamAudienceWholeTeam,
-					KeepOpen:       keep,
-					JoinedBy:       filterJoinedBy(joinedBy, crewTeamAudienceWholeTeam, nil),
-					StartedAt:      startedAt,
-					LastActivityAt: now,
-				}
-			} else {
-				people := []string{}
-				if had && prev.Scope == crewTeamAudienceChosen {
-					people = append(people, prev.People...)
-				}
-				if !slices.Contains(people, req.RequesterID) {
-					people = append(people, req.RequesterID)
-				}
-				scope := crewTeamAudienceChosen
-				if had && prev.Scope == crewTeamAudienceWholeTeam {
-					scope = crewTeamAudienceWholeTeam
-					people = nil
-				}
-				t.Pairs[req.AgentID] = crewTeamPairSession{
-					AgentID:        req.AgentID,
-					OwnerID:        caller,
-					Scope:          scope,
-					People:         people,
-					KeepOpen:       keep,
-					JoinedBy:       filterJoinedBy(joinedBy, scope, people),
-					StartedAt:      startedAt,
-					LastActivityAt: now,
-				}
+				scope, people = crewTeamAudienceWholeTeam, nil
 			}
-			kept := t.PairRequests[:0]
-			for _, r := range t.PairRequests {
-				if r.AgentID == req.AgentID && (action == "approve_everyone" || r.RequesterID == req.RequesterID) {
-					continue
-				}
-				kept = append(kept, r)
+			if err := t.editChatAccess(req.AgentID, caller, "participate", scope, people, now); err != nil {
+				return false, err
 			}
-			t.PairRequests = kept
 			outPair = t.pairViewFor(req.AgentID, now)
 			log.Printf("[CREW_PAIR] project=%s event=pair_request_approved action=%s agent=%s requester=%s owner=%s", project, action, req.AgentID, logUsernameForUserID(req.RequesterID), logUsernameForUserID(caller))
 			return true, nil

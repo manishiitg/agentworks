@@ -62,7 +62,7 @@ func crewTeamOnlineTeammateTabs(ctx context.Context, t crewTeam, person string) 
 	now := time.Now().UTC()
 	for _, a := range t.Agents {
 		maker := crewTeamProjectMaker(a.OwnerID)
-		if maker == "" || !crewTeamReachRow(t, person, a) && !t.pairAllows(a.ID, person, now) {
+		if maker == "" || !crewTeamReachRow(t, person, a) && !t.chatInvite(a.ID, person, now) {
 			continue
 		}
 		record, ok, err := defaultProductConversationRegistryStore().lookupEntry(ctx, maker, crewProfileID, a.ChatKey)

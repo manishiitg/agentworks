@@ -788,9 +788,9 @@ func crewMacTeamWatchAllowed(r *http.Request, project string) bool {
 	share := t.agentChatShareFor(r.Context(), watch.viewer.UserID, person, tab)
 	if watch.paired {
 		// Pair ended or expired: keep stream open only if Share itself allows reading this chat.
-		return t.agentInTeam(person, tab) && share != crewChatShareAgent
+		return t.agentInTeam(person, tab) && crewChatShareReadable(share)
 	}
-	return t.agentInTeam(person, tab) && share == watch.share && share != crewChatShareAgent
+	return t.agentInTeam(person, tab) && share == watch.share && crewChatShareReadable(share)
 }
 
 func (api *StreamingAPI) crewMacTeamWatchContext(r *http.Request, project, conversation string) (*http.Request, bool) {
@@ -850,7 +850,7 @@ func crewMemberMacAgentFor(ctx context.Context, project, key, caller string, own
 		return "", crewMacTeamTab{}, false
 	}
 	t, err := readCrewTeam(project)
-	if err != nil || !crewTeamMemberCurrent(t, caller) || caller == person && !t.agentInTeam(person, tab) {
+	if err != nil || !crewTeamMemberCurrent(t, caller) || !t.agentInTeam(person, tab) {
 		return "", crewMacTeamTab{}, false
 	}
 	for _, t := range crewMacTabsFor(ctx, person, project, caller) {

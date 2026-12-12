@@ -26,7 +26,7 @@ type crewTeamAgent struct {
 	lastMessage   crewTeamMessagePreview
 	WorkContext   *crewTeamWorkContext `json:"work_context,omitempty"`
 	workFiles     []crewTeamWorkFileSet
-	Tab           string               `json:"tab"`
+	Tab           string   `json:"tab"`
 	Name          string   `json:"name"`
 	Purpose       string   `json:"purpose,omitempty"`
 	Examples      []string `json:"examples,omitempty"`
@@ -107,10 +107,10 @@ func crewTeamAgentAddressIn(t crewTeam, id string) string {
 }
 
 type crewTeamAgentsPerson struct {
-	UserID string `json:"user_id"`
-	Name   string `json:"name"`
-	You    bool   `json:"you,omitempty"`
-	Owner  bool   `json:"owner,omitempty"`
+	UserID      string `json:"user_id"`
+	Name        string `json:"name"`
+	You         bool   `json:"you,omitempty"`
+	Owner       bool   `json:"owner,omitempty"`
 	MacOn       bool   `json:"mac_on"`
 	MachineKind string `json:"machine_kind,omitempty"`
 	MachineName string `json:"machine_name,omitempty"`
@@ -296,7 +296,7 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 		}
 		var missing []crewTeamRegisteredAgent
 		for _, a := range t.Agents {
-			if a.OwnerID == out[i].UserID && !seen[a.ID] && (a.InTeam || a.OwnerID == caller || t.pairAllows(a.ID, caller, pairNow)) && !crewFunctionTabKey(a.ChatKey) && !deletedOnline[a.ID] {
+			if a.OwnerID == out[i].UserID && !seen[a.ID] && (a.InTeam || a.OwnerID == caller || t.chatInvite(a.ID, caller, pairNow)) && !crewFunctionTabKey(a.ChatKey) && !deletedOnline[a.ID] {
 				missing = append(missing, a)
 				if !useSharedLookup && a.Kind == "terminal" {
 					preloadTerminals = append(preloadTerminals, a)
@@ -385,7 +385,7 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 		if out[i].UserID != caller && !crewTeamProjectOwnedBy(t, out[i].UserID, caller) {
 			pairNow := now.UTC()
 			out[i].Agents = slices.DeleteFunc(out[i].Agents, func(a crewTeamAgent) bool {
-				if t.pairAllows(a.ID, caller, pairNow) {
+				if t.chatInvite(a.ID, caller, pairNow) {
 					return false
 				}
 				return !a.InTeam

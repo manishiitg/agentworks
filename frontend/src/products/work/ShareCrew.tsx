@@ -1,3 +1,4 @@
+import { ChatAccess } from './ChatAccess'
 import { ForkTeammateAgent } from './ForkTeammateAgent'
 import { PROJECT_PAGE_BODY, ProjectPageHeader } from '../../components/workspace/ProjectPageHeader'
 import { WorkContextChip } from './WorkContextChip'
@@ -201,7 +202,6 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
   // Two settings (owner, 1 Dec; layout #5126, Summaries only #5143): who can ask it (Private / Team; Private is Only me, 10 Dec #6898) and, under Team,
   // what teammates see of the chat (Whole chat / Summaries only = agent-rule chat_level).
   const share = (value: string) => run('ask', async () => { await teamRequest(where, '/agent-rule', 'POST', { agent_key: key, share: value }); updated() })
-  const setChatLevel = (value: 'whole' | 'summaries' | 'private') => run('level', async () => { await teamRequest(where, '/agent-rule', 'POST', { agent_key: key, chat_level: value }); updated() })
   const ask = agent.ask
   // The rule editor (When others ask) stays one click away, on the viewer's own agent.
   const row = agent.row || view?.agents.find(item => item.key === agent.key && item.mine)
@@ -227,23 +227,6 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
   // Team page (owner, 18 Nov mock, #3084): one line per agent with its switch; the settings open from the row, one line
   // each. The header keeps the summary visible and groups the controls under Sharing.
   const rowLine = agent.line || ''
-  // Sharing menu (owner, 12 Dec, shared-agent-card mockup): Private | Team is the one choice. Team means the whole Team
-  // ("People I pick" was removed); under it, the agent card exactly as teammates see it, then one switch for the whole
-  // chat (off is Summaries only). Every line is the server's.
-  const chatChoice = ask?.chat_level || (ask?.chat_share === 'summaries' ? 'summaries' : ask?.chat_private ? 'private' : 'whole')
-  const wholeOption = ask?.chat_options?.find(option => option.value === 'whole')
-  const summariesOption = ask?.chat_options?.find(option => option.value === 'summaries')
-  const wholeChat = chatChoice === 'whole'
-  const chatSwitch = ask && wholeOption && summariesOption ? <div className="space-y-1">
-    <button type="button" role="switch" aria-checked={wholeChat} data-testid={TID.AGENT_SHARING_OPTION} data-id="whole" data-selected={wholeChat ? 'true' : undefined} disabled={!ask.can_change || busy}
-      onClick={() => void setChatLevel(wholeChat ? 'summaries' : 'whole')}
-      className="flex w-full items-start gap-2.5 text-left disabled:cursor-not-allowed disabled:opacity-60">
-      <span aria-hidden className={`mt-0.5 inline-flex h-4 w-7 shrink-0 items-center rounded-full p-0.5 transition-colors ${wholeChat ? 'bg-primary' : 'bg-muted-foreground/30'}`}><span className={`h-3 w-3 rounded-full bg-background transition-transform ${wholeChat ? 'translate-x-3' : ''}`} /></span>
-      <span className="min-w-0 flex-1"><span className="flex items-center gap-2 text-xs font-medium text-foreground">Teammates can read the whole chat<Saving on={pending === 'level'}>{null}</Saving></span>
-        <span className="block text-[11px] leading-snug text-muted-foreground">{(wholeChat ? wholeOption : summariesOption).line}</span></span>
-    </button>
-    {ask.copy_line && <p className="pl-9 text-[11px] text-muted-foreground">{ask.copy_line}</p>}
-  </div> : null
   const shareChoice = ask && <div className="w-full space-y-1.5">
     <div className="flex items-center gap-2 text-xs text-muted-foreground">{ask.title}<Saving on={pending === 'ask'}>{null}</Saving></div>
     <div role="radiogroup" data-testid={TID.AGENT_SHARING_SELECT} aria-label={ask.title} title={ask.fixed || undefined} className="flex w-full overflow-hidden rounded-lg border border-border">
@@ -269,7 +252,9 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
       <AgentCardPreview card={{ name: agent.name, purpose: ask.purpose, limits: ask.limits, examples: row?.examples, workContext: row?.work_context }} className="rounded-lg border border-border px-2.5 py-2" />
       {ask.change_ask && <button type="button" disabled={busy} className="text-[11px] text-primary hover:underline" onClick={() => inChat(ask.change_ask)}>{ask.needs_setup ? 'Set up in chat' : 'Change in chat'}</button>}
     </section>}
-    {ask?.can_edit && ask.on && chatSwitch && <div className="mt-3">{chatSwitch}</div>}
+    {row?.mine && row.kind !== 'terminal' && ask?.can_change && <div className="mt-3">
+      <ChatAccess key={key} target={where} agent={row} people={agent.members || view?.people || []} requests={view?.pair_requests} />
+    </div>}
     {!ask && status}
   </>
   const failure = error && <p role="alert" className="mt-1.5 text-xs text-destructive">{error}</p>

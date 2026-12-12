@@ -408,6 +408,7 @@ func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabR
 			if mine {
 				row.NeedsSetup = a.InTeam && crewTeamAgentSetupMissing(a.Purpose, rule.WhenOthersAsk) != ""
 				if registered, ok := t.Agents[a.ID]; ok && registered.Kind != "terminal" {
+					row.ChatAccess = t.ownerChatAccess(a.ID, pairNow)
 					row.Pair = t.pairViewFor(a.ID, pairNow)
 					row.CanPairWrite = row.Pair != nil
 					if row.CanPairWrite {
@@ -416,6 +417,10 @@ func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabR
 				}
 			} else {
 				paired := t.pairAllows(a.ID, viewer, pairNow)
+				row.ChatInvited = t.chatInvite(a.ID, viewer, pairNow)
+				if row.ChatInvited {
+					row.ChatShare = crewChatShareLive
+				}
 				if !crewChatShareReadable(row.ChatShare) && !paired {
 					if crewChatShareSummariesOnly(row.ChatShare) {
 						row.ChatPrivateLine = crewChatSummariesOnlyLine(p.UserID)
@@ -429,7 +434,7 @@ func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabR
 					if row.CanPairWrite {
 						row.Pair = t.pairViewForViewer(a.ID, viewer, pairNow)
 						row.PresenceCount = len(crewChatPresence.snapshotFor(t.ProjectID, a.ID, viewer))
-					} else if a.InTeam && registered.Kind != "terminal" {
+					} else if (a.InTeam || row.ChatInvited) && registered.Kind != "terminal" {
 						row.PairRequest = t.pairRequestForTeammate(a.ID, viewer, pairNow)
 					}
 				}
@@ -784,5 +789,5 @@ func crewTeamJoinedSharing(ctx context.Context, t crewTeam, viewer string, rows 
 // crewTeamTabListsPaired: a teammate's chat that isn't a reach row (not in the Team for this viewer) is still listed
 // while its owner is pairing it with this viewer, so the paired viewer's chat view has its pair (#6095).
 func crewTeamTabListsPaired(t crewTeam, viewer, agentID string, now time.Time) bool {
-	return t.pairAllows(agentID, viewer, now)
+	return t.chatInvite(agentID, viewer, now)
 }

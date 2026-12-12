@@ -64,7 +64,7 @@ describe('OwnerPairButton on phones (#6909)', () => {
 
       const btn = host.querySelector('[data-testid="chat-pair-button"]') as HTMLButtonElement | null
       expect(btn).toBeTruthy()
-      expect(btn!.textContent).toContain('Pair')
+      expect(btn!.textContent).toContain('Share chat')
 
       await act(async () => {
         btn!.click()
@@ -73,7 +73,7 @@ describe('OwnerPairButton on phones (#6909)', () => {
       const sheet = document.body.querySelector('[data-testid="mobile-pair-sheet"]')
       expect(sheet).toBeTruthy()
       expect(sheet!.closest('[data-mobile-sheet]')).not.toBeNull()
-      expect(sheet!.textContent).toContain('Everyone on Team')
+      expect(sheet!.textContent).toContain('Everyone on the Team')
       expect(sheet!.textContent).toContain('Alex Chen')
     } finally {
       await act(async () => root.unmount())

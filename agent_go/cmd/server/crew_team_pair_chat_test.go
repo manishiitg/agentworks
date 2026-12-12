@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -114,9 +115,42 @@ func TestCrewTeamPairChatAdmissionAndOwnQueueCancel(t *testing.T) {
 	if _, status, code, _ := admitCrewPairChat(reqAs("priya", "priya", true), "pair-proj", "team-agent-pair"); status != 403 || code != "chat_signin_required" {
 		t.Fatalf("expected token refused, got %d %s", status, code)
 	}
+	// #7216: a view invite to a private chat never grants Pair writes or agent reach.
+	if _, err := updateCrewTeam("pair-proj", func(t *crewTeam) (bool, error) {
+		return true, t.editChatAccess("team-agent-pair", "owner", "view", "chosen", []string{"sam"}, now)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := readCrewTeam("pair-proj")
+	if err != nil || !fresh.chatInvite("team-agent-pair", "sam", now) || fresh.Agents["team-agent-pair"].InTeam || !fresh.pairAllows("team-agent-pair", "priya", now) {
+		t.Fatal("view must stay separate from agent sharing and existing participants", err)
+	}
 	// Non-chosen teammate refused.
 	if _, status, code, _ := admitCrewPairChat(reqAs("sam", "sam", false), "pair-proj", "team-agent-pair"); status != 403 || code != "pair_ended_private" {
 		t.Fatalf("expected non-chosen refused, got %d %s", status, code)
+	}
+	// Removing a personal grant keeps Team access. Stopping sharing ends both.
+	fresh.Agents = maps.Clone(fresh.Agents)
+	fresh.Pairs = maps.Clone(fresh.Pairs)
+	if err := fresh.editChatAccess("team-agent-pair", "sam", "participate", "chosen", []string{"priya"}, now); err != errCrewPairForbidden {
+		t.Fatal("recipient changed access", err)
+	}
+	for _, step := range []struct {
+		action, scope string
+		people        []string
+		read, write   bool
+	}{
+		{"view", "whole_team", nil, true, false},
+		{"participate", "chosen", []string{"sam"}, true, true},
+		{"revoke", "chosen", []string{"sam"}, true, false},
+		{"stop_chat", "", nil, false, false},
+	} {
+		if err := fresh.editChatAccess("team-agent-pair", "owner", step.action, step.scope, step.people, now); err != nil {
+			t.Fatal(err)
+		}
+		if fresh.chatInvite("team-agent-pair", "sam", now) != step.read || fresh.pairAllows("team-agent-pair", "sam", now) != step.write {
+			t.Fatal(step.action)
+		}
 	}
 	// Shared agent without active Pair refused for direct write with pair_ended_shared.
 	if _, status, code, _ := admitCrewPairChat(reqAs("priya", "priya", false), "pair-proj", "team-agent-full"); status != 403 || code != "pair_ended_shared" {

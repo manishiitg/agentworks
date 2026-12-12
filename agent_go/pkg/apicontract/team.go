@@ -758,7 +758,9 @@ type TeamTabSetup struct {
 
 // TeamTabAgent is one agent row in TeamTabView.
 type TeamTabAgent struct {
-	Kind string `json:"kind,omitempty"`
+	ChatAccess  map[string]string `json:"chat_access,omitempty"`
+	ChatInvited bool              `json:"chat_invited,omitempty"`
+	Kind        string            `json:"kind,omitempty"`
 	TeamPanelRuntime
 	UserAvatarFields
 	SidebarMessagePreview
