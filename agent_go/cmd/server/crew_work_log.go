@@ -140,6 +140,19 @@ func crewWorkBrief(ctx context.Context, scope crewWorkScope, person string, agen
 func crewWorkVisible(team crewTeam, viewer string) func(private bool, agentID, ownerID string) bool {
 	active := map[string]bool{}
 	return func(private bool, agentID, ownerID string) bool {
+		// A joined project's registry owner includes its maker. Only the
+		// maker sees private work. Shared work follows the same current
+		// project rule and viewer checks as the agent itself.
+		if maker := crewTeamProjectMaker(ownerID); maker != "" {
+			agent, ok := team.Agents[agentID]
+			if !ok || agent.OwnerID != ownerID || !crewTeamReachOpen(team, viewer) || !crewTeamMemberCurrent(team, ownerID) {
+				return false
+			}
+			if viewer == maker {
+				return true
+			}
+			return !private && crewTeamReachRow(team, viewer, agent)
+		}
 		if private {
 			return team.On && viewer != "" && viewer == ownerID && team.member(viewer) && crewTeamAccountActive(viewer)
 		}

@@ -46,7 +46,7 @@ vi.mock('../../utils/desktopConnection', () => ({
   getRawActiveWorkspaceId: () => 'local',
 }))
 
-import { forgetOnlineProjects, isSteadyTeamRefusal, onlineAgentSideChats, teamChanged, teamFailure, teamRequest, useTeamTab } from './teamApi'
+import { forgetOnlineProjects, isSteadyTeamRefusal, onlineAgentSideChats, teamChanged, teamFailure, teamRequest, useChatTeam, useTeamTab } from './teamApi'
 import { invalidateChatIdentity } from '../../utils/chatIdentity'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
@@ -221,4 +221,32 @@ it('stops onlineAgentSideChats /tab reads on steady 403 not_team_project until f
   fetchMock.mockResolvedValueOnce(remoteFetchResponse(200, { online_projects: [] }))
   expect(await onlineAgentSideChats('work', 'local-p', 'local')).toEqual([])
   expect(fetchMock).toHaveBeenCalledTimes(2)
+})
+
+// #7449: the chat and its Team live under different IDs on the same server.
+it('uses the joined Team for an online tab and clears it on a switch to an unlinked chat', async () => {
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    const route = String(input)
+    if (route.endsWith('/connections/conn-1/api/crew-teams/online/chat-team?key=mine')) {
+      return remoteFetchResponse(200, { project: 'joined', agent: 'agent-1' })
+    }
+    if (route.endsWith('/connections/conn-1/api/crew-teams/joined/tab')) {
+      return remoteFetchResponse(200, { team: { on: true, folder: { id: 'f' } }, agents: [{ mine: true, id: 'agent-1' }], handovers_need_me: 2 })
+    }
+    return remoteFetchResponse(200, {})
+  })
+  function Probe({ chat }: { chat: string }) {
+    const { state, agent } = useChatTeam('online', chat, 'conn-1')
+    return React.createElement('span', null, agent ? [state.target?.project, agent.id, state.view?.handovers_need_me].join('/') : '')
+  }
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  try {
+    await act(async () => { root.render(React.createElement(Probe, { chat: 'mine' })) })
+    expect(host.textContent).toBe('joined/agent-1/2')
+    await act(async () => { root.render(React.createElement(Probe, { chat: 'other' })) })
+    expect(host.textContent).toBe('')
+  } finally {
+    await act(async () => { root.unmount() })
+  }
 })

@@ -29,7 +29,7 @@ import { compactOwnerChatName, ownerShortName } from './chatTabName'
 import { ProjectWorkspaceTitle } from './ProjectWorkspaceTitle'
 import { MobileWorkspaceNavigationContext } from '../workspace/MobileWorkspaceNavigation'
 import { openCrewAccess, openCrewAskThread, useCrewAsking, useCrewLivesOnMac, useYourComputerSummary, type CloudState } from '../../products/work/YourComputerPanel'
-import { agentSetupForTab, teamAgentForTab, useTeamTab } from '../../products/work/teamApi'
+import { agentSetupForTab, teamAgentForTab, useChatTeam, useTeamTab } from '../../products/work/teamApi'
 import { replaceEmptyChat as replaceEmptyChatTab } from '../../products/work/AgentPlaces'
 import type { ChatTabPillProps } from './ChatTabPill'
 import { AgentHeaderLine, useCrewAgentsStore, useOpenAgentStore, type CrewAgentActions, type CrewAgentRow, type CrewClosedAgent } from './AgentCard'
@@ -461,13 +461,17 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
   const openInfo = openTab ? agentFace(openTab)?.info : undefined
   // The person's own online agent (#4121) is theirs to type into, though grouped under its project.
   const watchingOther = !!openTab && tabOwnerId(openTab) !== '' && !openTab.metadata?.agentProfileOnlineProject
-  const ownTeamRow = surface === 'work' && !nativeHeader && !watchingOther && openTab
-    ? teamAgentForTab(teamState, openTab.metadata?.agentProfileConversationKey, openTab.tabId === canonicalTabId, true)
-    : undefined
-  // The Team box (owner, 12 Dec, #7449) replaces the separate Hand off button and the Team sharing pill: one place in
-  // an own chat's top bar for handing off, catching up, asking a teammate and whether this chat is Team or Private.
-  const chatAccess = surface === 'work' && !nativeHeader && !watchingOther && openTab && placeProject && teamState.target && team?.team.on
-    ? <TeamBox key={openTab.tabId} state={teamState} agent={ownTeamRow && canControl(openTab) && isAgentTab(openTab) ? ownTeamRow : undefined} projectId={placeProject} tabId={openTab.tabId} sessionId={openTab.sessionId ?? undefined} />
+  const ownChat = surface === 'work' && !nativeHeader && openTab && canControl(openTab) && isAgentTab(openTab) ? openTab : undefined
+  const chatKey = ownChat?.metadata?.agentProfileConversationKey
+  const elsewhere = ownChat?.metadata?.agentProfileOnlineProject
+  const embedded = elsewhere && (!elsewhere.kind || elsewhere.kind === 'online') ? elsewhere : undefined
+  const direct = ownChat && team?.team.on ? teamAgentForTab(teamState, chatKey, ownChat.tabId === canonicalTabId, true) : undefined
+  const joinedProject = embedded?.id ?? (onlineProject && !elsewhere && !team?.team.on && (team || teamState.error) ? placeProject : undefined)
+  const joined = useChatTeam(joinedProject, chatKey, embedded?.connection || remoteProjectConnection(placeProject))
+  const chatTeam = joinedProject ? joined.state : teamState
+  const ownTeamRow = joinedProject ? joined.agent : direct
+  const chatAccess = ownChat && placeProject && chatTeam.target && chatTeam.view?.team.on && (!joinedProject || ownTeamRow)
+    ? <TeamBox key={ownChat.tabId} state={chatTeam} agent={ownTeamRow} projectId={placeProject} tabId={ownChat.tabId} sessionId={ownChat.sessionId ?? undefined} />
     : null
   const openAgent = crewAgents.find(agent => agent.tabId === openTab?.tabId)
   // An agent running elsewhere has the same header (owner, 9 Dec, #6765): its own name, then one pill saying where.
@@ -794,9 +798,9 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
       {/* Work overlaps remain separate from Team presence. */}
       <div className="ml-auto flex shrink-0 items-center gap-1.5">
         {ownTeamRow && openTab && (() => {
-          const showOverlap = Boolean(teamState.target && ownTeamRow.overlaps?.length)
+          const showOverlap = Boolean(chatTeam.target && ownTeamRow.overlaps?.length)
           return <>
-            {showOverlap && teamState.target && <OverlapChip overlaps={ownTeamRow.overlaps} interactive target={teamState.target} team={teamState} projectId={openTab.metadata?.agentProfileProjectId} myBranch={ownTeamRow.work_context?.branch} />}
+            {showOverlap && chatTeam.target && <OverlapChip overlaps={ownTeamRow.overlaps} interactive target={chatTeam.target} team={chatTeam} projectId={openTab.metadata?.agentProfileProjectId} myBranch={ownTeamRow.work_context?.branch} />}
           </>
         })()}
       </div>

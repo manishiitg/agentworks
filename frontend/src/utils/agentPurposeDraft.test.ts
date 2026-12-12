@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { fillAskFromMyAgentDraft, fillOwnAgentDraft, fillOwnTabDraft } from './agentPurposeDraft'
+import { ownWritableTabs, fillAskFromMyAgentDraft, fillOwnAgentDraft, fillOwnTabDraft } from './agentPurposeDraft'
 const f=vi.hoisted(()=>({tabs:{} as Record<string,unknown>,configs:{} as Record<string,{inputText:string;autoRun?:boolean}>,set:vi.fn(),activate:vi.fn(),queue:vi.fn()}))
 vi.mock('../stores/useChatStore',()=>({useChatStore:{getState:()=>({chatTabs:f.tabs,getTabConfig:(id:string)=>f.configs[id],setTabConfig:f.set})}}))
 vi.mock('../stores/useAuthStore',()=>({useAuthStore:{getState:()=>({user:{id:'owner'}})}}))
@@ -56,4 +56,22 @@ it('drafts settings in the exact own agent only, without sending',()=>{
  expect(fillOwnTabDraft('own','Explain')).toBe(true)
  expect(f.set).toHaveBeenCalledWith('own',{inputText:'Explain',autoRun:false})
  expect(f.activate).toHaveBeenCalledWith('own')
+})
+
+vi.mock('../stores/useConnectedWorkStore', () => ({
+  useConnectedWorkStore: { getState: () => ({ connections: [{ id: 'server', user: { id: 'maker' } }] }) },
+}))
+vi.mock('./remoteSessions', () => ({ remoteProjectConnection: (id: string) => id === 'remote' ? 'server' : undefined }))
+
+it('offers only the signed-in maker’s writable online chats for handover and catch up', () => {
+  const online = { id: 'remote', connection: 'server' }
+  f.tabs = {
+    remote: tab('remote', 'remote', { agentProfileTabOwnerID: 'maker' }),
+    wrongAccount: tab('wrongAccount', 'remote'),
+    embedded: tab('embedded', 'crew', { agentProfileOnlineProject: online, agentProfileTabOwnerID: 'project:remote' }),
+    watched: tab('watched', 'crew', { agentProfileOnlineProject: online, agentProfileTabOwnerID: 'project:remote', agentProfileTabCanWrite: false }),
+    peer: tab('peer', 'crew', { agentProfileOnlineProject: online, agentProfileTabOwnerID: 'project:remote/peer' }),
+  }
+  expect(ownWritableTabs('remote').map(t => t.tabId)).toEqual(['remote'])
+  expect(ownWritableTabs('crew').map(t => t.tabId)).toEqual(['embedded'])
 })

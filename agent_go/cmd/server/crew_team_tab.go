@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gorilla/mux"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
@@ -188,6 +189,37 @@ var crewTeamAskPrompts = map[string]string{
 	"mac":    "Check this project's Phone: is my Mac online now, when was it last seen, and does it stay on because the Team is on. Explain what works while my Mac is off and what is kept on the server, in plain words, and give me the link to open this project in a browser or on my phone. Change it when I say so.",
 	// An agent card's Automations…, sent to that agent's own chat (crew_tab_setup.go).
 	"automations": "Show this agent's schedules, watchers and webhooks and help me change them.",
+}
+
+// An online chat can belong to a Team outside its project. Resolve exactly
+// the sender used for a handover. The regular Team routes still authorize
+// each read and write, including when membership changes after this lookup.
+func (api *StreamingAPI) handleChatTeam(w http.ResponseWriter, r *http.Request) {
+	project := mux.Vars(r)["project"]
+	claims := GetUserFromContext(r.Context())
+	w.Header().Set("Cache-Control", "no-store")
+	if !crewTeamClaims(claims, project, false) {
+		log.Printf("[TEAM_ONLINE] event=chat_team project=%s reason=project_scope", project)
+		externalError(w, http.StatusForbidden, "team_forbidden", "Open this project with your own account.")
+		return
+	}
+	user := claims.UserID
+	t, row, found := messageCallerTeam(user, project, r.URL.Query().Get("key"))
+	out := map[string]string{}
+	reason := "no_own_agent"
+	if found {
+		switch {
+		case !crewTeamClaims(claims, t.ProjectID, false):
+			reason = "team_scope"
+		case !teamRequestSender(t, row, user) || !crewTeamReachOpen(t, user):
+			reason = "not_current_member"
+		default:
+			out["project"], out["agent"] = t.ProjectID, row.ID
+			reason = "registered_chat"
+		}
+	}
+	logOnChange("chat_team|"+project+"|"+user+"|"+row.ID, "[TEAM_ONLINE] event=chat_team project=%s user=%s team=%s agent=%s reason=%s", project, user, out["project"], row.ID, reason)
+	externalJSON(w, out)
 }
 
 func (api *StreamingAPI) handleCrewTeamTab(w http.ResponseWriter, r *http.Request) {

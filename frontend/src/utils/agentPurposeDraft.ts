@@ -2,6 +2,8 @@ import type { PollingEvent } from '../services/api-types'
 import { getTypedEventData } from '../generated/event-types'
 import { useChatStore, type ChatTab } from '../stores/useChatStore'
 import { useAuthStore } from '../stores/useAuthStore'
+import { useConnectedWorkStore } from '../stores/useConnectedWorkStore'
+import { remoteProjectConnection } from './remoteSessions'
 import { activateTab } from './activateTab'
 import { CHAT_FOCUS_COMPOSER_EVENT, sendWorkspacePaneMessageToChat } from './workspacePaneChat'
 import { ownerShortName } from '../components/chat/chatTabName'
@@ -128,6 +130,20 @@ export function fillLastAgentDraft(projectId: string, prompt: string): boolean {
 }
 
 /** The person's own writable agent tabs in this Crew, most recently used first (never a teammate's or watched tab). */
+// A server tab belongs to the account on that connection. Inside a Mac
+// project, onlineAgentSideChats groups the maker's writable rows under
+// project:<id>. A teammate's row has its own maker and cannot be used.
+function ownsTab(tab: ChatTab, viewer: string) {
+  const meta = tab.metadata
+  const owner = meta?.agentProfileTabOwnerID
+  if (!owner) return true
+  const online = meta?.agentProfileOnlineProject
+  if (online && owner === `project:${online.id}`) return meta?.agentProfileTabCanWrite === true
+  const connection = online?.connection || remoteProjectConnection(meta?.agentProfileProjectId)
+  if (!connection || connection === 'local') return owner === viewer
+  return owner === useConnectedWorkStore.getState().connections.find(item => item.id === connection)?.user?.id
+}
+
 export function ownWritableTabs(projectId?: string) {
   const viewer = useAuthStore.getState().user?.id
   if (!viewer) return []
@@ -136,7 +152,7 @@ export function ownWritableTabs(projectId?: string) {
     // agentProfileBuilder marks the setup editor; ordinary own chats carry false (WorkSurface).
     return Boolean(meta?.agentProfileProjectId) && (projectId ? meta?.agentProfileProjectId === projectId : meta?.agentProfileId === 'work') && !meta?.isViewOnly && meta?.agentProfileTabCanWrite !== false && meta?.agentProfileBuilder !== true
       && !meta?.isScheduledRun && !meta?.isBotRun && !meta?.isExecutionRun
-      && (!meta?.agentProfileTabOwnerID || meta.agentProfileTabOwnerID === viewer)
+      && ownsTab(tab, viewer)
   }).sort((a,b) => (b.lastAccessedAt || b.createdAt || 0) - (a.lastAccessedAt || a.createdAt || 0))
 }
 
