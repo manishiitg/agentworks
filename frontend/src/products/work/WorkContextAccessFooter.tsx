@@ -1,15 +1,11 @@
-import { ScopedBriefing } from './BriefingButton'
-import { useState } from 'react'
+import { draftCatchUp } from './catchUpDraft'
 import { FolderSync, Globe, LayoutDashboard, Link2, TriangleAlert, Users, type LucideIcon } from 'lucide-react'
 import { PendingAgentForks } from '../../components/chat/PendingAgentForks'
 import { SetupPrompt } from '../../components/workspace/SetupPrompt'
 import { WorkspaceContextRow as Row } from '../../components/workspace/WorkspaceContextCard'
-import { openAgentTab } from '../../utils/openAgentTab'
-import { openChatTeamAgent, teamAgentChatTab } from './AgentSharingRow'
+import { openChatTeamAgent } from './AgentSharingRow'
 import { CrewTeamPanel } from './CrewTeamPanel'
 import { openCrewAccess } from './MacSharedAgents'
-import { openTeammateAgent } from './openTeammateAgent'
-import { TeamCatchUpModal } from './TeamCatchUp'
 import type { TeamPanelView } from './TeamPanel'
 import { TeamPanelHeader } from './TeamPanelHeader'
 import type { CrewMenuItem } from './crewProjectMenu'
@@ -73,8 +69,6 @@ export function WorkContextAccessFooter({
   onOpenTeamPane: (view: TeamPanelView, agent?: string) => void
   onHideTeam: () => void
 }) {
-  const [briefing,setBriefing] = useState(false)
-  const [catchUp, setCatchUp] = useState<{ users?: string[] } | null>(null)
   // Remote Control and Artifacts live in WorkContextToolsStrip (#5754); this footer owns Team rows.
   const visibleItems = accessItems.filter(item => item.id !== 'mcp:online' && item.id !== 'mcp:artifacts')
   if (visibleItems.length === 0) return null
@@ -113,8 +107,13 @@ export function WorkContextAccessFooter({
   const teamActive = Boolean(teamState.view?.team.on || teamState.view?.shared_in)
   // Catch me up reads a Team that is on; an online project's own people have none, so no button that only refuses.
   const canCatchUp = Boolean(teamState.target && teamState.view?.team.on)
-  const catchUpMembers = (teamState.view?.people || []).filter(p => p.note !== 'invited').map(p => ({ user_id: p.user_id, name: p.name, you: p.you }))
-  const renderAccessRow = (item: CrewMenuItem) => item.id === 'mcp:team' && teamActive ? <div key={item.id}><TeamPanelHeader onName={() => openCrewAccess(projectId, '', 'team', 'today')} view={teamState.view} connection={teamState.target?.connection} selectedPerson={selectedPerson} onPersonSelect={onSelectPerson} expanded={showTeam} onToggle={onToggleTeamCollapsed} onCatchUp={canCatchUp ? () => setBriefing(true) : undefined} needsCount={needsCount} /><PendingAgentForks state={teamState} place="menu" /></div>
+  // Catch up drafts a request in the person's own open agent (#7405); a person's Catch up names them in it.
+  const startCatchUp = (users?: string[]) => {
+    const team = `the ${teamState.view?.team.name || 'this'} Team`
+    const names = (teamState.view?.people || []).filter(p => users?.includes(p.user_id)).map(p => p.name).join(' and ')
+    draftCatchUp(names ? `${names}'s work in ${team}` : team, { projectId, sharedChat: openChatTeamAgent(teamState, projectId)?.in_team })
+  }
+  const renderAccessRow = (item: CrewMenuItem) => item.id === 'mcp:team' && teamActive ? <div key={item.id}><TeamPanelHeader onName={() => openCrewAccess(projectId, '', 'team', 'today')} view={teamState.view} connection={teamState.target?.connection} selectedPerson={selectedPerson} onPersonSelect={onSelectPerson} expanded={showTeam} onToggle={onToggleTeamCollapsed} onCatchUp={canCatchUp ? () => startCatchUp()  : undefined} needsCount={needsCount} /><PendingAgentForks state={teamState} place="menu" /></div>
     : noTeamYet && item.id === 'mcp:team' ? (teamHidden ? null : <div key={item.id}>
       {/* No Team yet (owner, 18 Nov; ⓘ card and Hide into Connections, #3780). */}
       <SetupPrompt icon={item.icon} testId={TID.CONTEXT_TEAM} actionTestId={TID.TEAM_START} title={crewTeamTitle(accessTree, item)} line={TEAM_SETUP_LINE} action="Start a Team" onAction={() => onOpen(item)} onHide={onHideTeam}
@@ -123,31 +122,12 @@ export function WorkContextAccessFooter({
     </div>)
     : <Row key={item.id} icon={item.icon} testId={item.id === 'mcp:team' ? TID.CONTEXT_TEAM : undefined} detail={item.id === 'mcp:team' && access?.co_owners ? accessTree.find(line => line.kind === 'team')?.detail : undefined} onClick={() => onOpen(item)}>{item.id === 'mcp:team' ? crewTeamTitle(accessTree, item) : item.label}</Row>
 
-  const teamTree = (teamLines.length > 0 || teamActive || !!teamState.error) && <div role="list" aria-label="Team details" className={showTeam ? 'pt-1 pb-0.5' : undefined}><CrewTeamPanel projectId={projectId} scope={scope} team={teamState} collapsed={!showTeam} selectedPerson={selectedPerson} onPersonSelect={onSelectPerson} onPanelView={onOpenTeamPane} onCatchUp={canCatchUp ? users => setCatchUp({ users }) : undefined} setupsToDo={!access?.co_owners ? setupsToDo : undefined} />{!teamActive && renderTreeLines(teamLines)}</div>
+  const teamTree = (teamLines.length > 0 || teamActive || !!teamState.error) && <div role="list" aria-label="Team details" className={showTeam ? 'pt-1 pb-0.5' : undefined}><CrewTeamPanel projectId={projectId} scope={scope} team={teamState} collapsed={!showTeam} selectedPerson={selectedPerson} onPersonSelect={onSelectPerson} onPanelView={onOpenTeamPane} onCatchUp={canCatchUp ? users => startCatchUp(users) : undefined} setupsToDo={!access?.co_owners ? setupsToDo : undefined} />{!teamActive && renderTreeLines(teamLines)}</div>
 
   return <div className="space-y-0.5">
     {visibleItems.map(item => <div key={item.id}>
       {renderAccessRow(item)}
       {item.id === 'mcp:team' ? (teamActive ? <>{teamTree}{renderTreeLines(teamLines.filter(line => line.kind === 'in_team'))}</> : access?.co_owners ? renderTreeLines(teamLines) : teamTree) : null}
     </div>)}
-    {briefing && teamState.target && <ScopedBriefing key={projectId} target={teamState.target}
-      name={teamState.view?.team.name || 'This Team'} onClose={()=>setBriefing(false)}
-      onDeep={()=>{setBriefing(false);setCatchUp({})}}/>}
-    {catchUp && teamState.target && (
-      <TeamCatchUpModal
-        target={teamState.target}
-        currentWriter={openChatTeamAgent(teamState, projectId)?.address}
-        teamName={teamState.view?.team.name || teamState.view?.shared_in}
-        members={catchUpMembers}
-        initialUsers={catchUp.users}
-        onClose={() => setCatchUp(null)}
-        onOpenAgents={() => openCrewAccess(projectId, '', 'team', 'agents')}
-        onOpenWriterChat={(writerId, writerTab) => {
-          const own = teamState.view?.agents.find(a => a.mine && ((writerId && (a.id === writerId || a.key === writerId)) || (writerTab && a.tab === writerTab)))
-          const tab = own && teamAgentChatTab(teamState, projectId, own.key)
-          if (tab) openAgentTab(tab.tabId)
-        }}
-      />
-    )}
   </div>
 }
