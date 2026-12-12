@@ -146,33 +146,53 @@ esac
 	}
 }
 
-// `agy models` output: a status line, then "<id>\t<name>" per model the
-// signed-in account may run. The fixed catalog missed models a plan offered.
+// `agy models` output: a status line, then "<id>\t<name>" (piped) or
+// space-aligned columns (TTY) per model the signed-in account may run.
 func TestAgyPickerReadsAccountModelList(t *testing.T) {
-	models := parseAgyModelList("Fetching available models...\ngemini-4-neon-high\tGemini 4 Neon (High)\ngemini-pro-orchestrator-neon\tOrchestrator (Neon)\nclaude-opus-5-5-low\tClaude Opus 5.5 (Low)\n")
+	models := parseAgyModelList(
+		"Fetching available models...\n" +
+			"gemini-4-neon-high\tGemini 4 Neon (High)\n" +
+			"gemini-pro-orchestrator-neon\tOrchestrator (Neon)\n" +
+			"\r⠙ Fetching available models...\rclaude-opus-5-5-low            Claude Opus 5.5 (Low)\n" +
+			"claude-sonnet-5-5-high         Claude Sonnet 5.5 (High)\n",
+	)
 	var got []string
 	for _, m := range models {
 		got = append(got, m.ModelID+"|"+m.Family+"|"+m.Variant+"|"+m.Group)
 	}
-	want := []string{"gemini-4-neon-high|Gemini 4 Neon|High|Google", "gemini-pro-orchestrator-neon|Orchestrator|Neon|Google", "claude-opus-5-5-low|Claude Opus 5.5|Low|Anthropic"}
+	want := []string{
+		"gemini-4-neon-high|Gemini 4 Neon|High|Google",
+		"gemini-pro-orchestrator-neon|Orchestrator|Neon|Google",
+		"claude-opus-5-5-low|Claude Opus 5.5|Low|Anthropic",
+		"claude-sonnet-5-5-high|Claude Sonnet 5.5|High|Anthropic",
+	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("agy models parsed as %v", got)
 	}
 }
 
 // #6808 parity: both fallback and live `agy models` entries (including Claude
-// and Orchestrator slugs outside the static list, plus unknown future slugs)
-// carry pricing, context windows, groups, and family/variant metadata.
+// and Orchestrator slugs, plus unknown future slugs) carry pricing, context
+// windows, groups, and family/variant metadata.
 func TestAgyPickerEnrichesLiveAndFallbackModels(t *testing.T) {
 	lister := accountModelListers["agy-cli"]
 	fallback := lister.fallbackModels("agy-cli")
 	if len(fallback) == 0 {
 		t.Fatal("agy fallback models empty")
 	}
+	groups := map[string]int{}
 	for _, m := range fallback {
-		if m.Group != "Google" || m.Family == "" || m.Variant == "" || !m.SupportsTools || m.ContextWindow <= 0 || m.CostInput <= 0 || m.CostOutput <= 0 {
-			t.Fatalf("fallback model missing enriched fields: %+v", m)
+		wantGroup := "Google"
+		if strings.HasPrefix(m.ModelID, "claude-") {
+			wantGroup = "Anthropic"
 		}
+		if m.Group != wantGroup || m.Family == "" || m.Variant == "" || !m.SupportsTools || m.ContextWindow <= 0 || m.CostInput <= 0 || m.CostOutput <= 0 {
+			t.Fatalf("fallback model missing enriched fields or wrong group (want %s): %+v", wantGroup, m)
+		}
+		groups[m.Group]++
+	}
+	if groups["Google"] == 0 || groups["Anthropic"] == 0 {
+		t.Fatalf("expected both Google and Anthropic models in agy fallback, got groups=%v", groups)
 	}
 
 	raw := "Fetching available models...\n" +

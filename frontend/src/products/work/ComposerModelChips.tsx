@@ -608,7 +608,13 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
   const accountChoices = isAccountListedProvider(selectedOption.provider, sources.providerManifest) && !accountSelectionDisabled
     ? accountModels.filter(model => models.some(choice => choice.id === model.model_id)) : []
   const separator = <Menu.Separator className="my-1 h-px bg-border" />
-  const subContentClass = (accountChoices.length > 1 || canManageByok) ? `${contentClass} w-[min(340px,calc(100vw-24px))]` : contentClass
+  // AccountModelPicker has its own scrollable list; give the submenu extra height so multi-maker lists
+  // (e.g. Antigravity's Google + Anthropic sections) stay visible together without clipping below 360px.
+  const subContentClass = accountChoices.length > 1
+    ? 'z-[100] max-h-[min(540px,var(--radix-dropdown-menu-content-available-height))] w-[min(340px,calc(100vw-24px))] overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-lg'
+    : canManageByok
+      ? `${contentClass} w-[min(340px,calc(100vw-24px))]`
+      : contentClass
   const byokModal = byokBrowseModal && canManageByok && inUseAccount && keyService ? (
     <ComposerByokModal
       account={inUseAccount}
@@ -1063,7 +1069,12 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
                 <span className="min-w-0 flex-1 truncate text-muted-foreground">Loading models…</span>
               </Menu.Item>
               : group.models.length > 0
-                ? <ChoiceItems itemTestId={TID.MODEL_OPTION} choices={group.models} value={group.current ? currentModel : ''} onPick={modelId => { pickModel(group.option, modelId) }} keepOpenOnPick={Boolean(switchNote)} />
+                ? <>
+                  {group.current && accountModelsLoading && isAccountListedProvider(selectedOption.provider, sources.providerManifest) && (
+                    <p className="px-2.5 pb-1 text-[11px] text-muted-foreground">Loading all account models…</p>
+                  )}
+                  <ChoiceItems itemTestId={TID.MODEL_OPTION} choices={group.models} value={group.current ? currentModel : ''} onPick={modelId => { pickModel(group.option, modelId) }} keepOpenOnPick={Boolean(switchNote)} />
+                </>
                 : <Menu.Item data-testid={TID.MODEL_OPTION} data-id={currentModel} data-selected={group.current ? 'true' : undefined} className={rowClass} disabled={group.current} onSelect={event => { if (pickModel(group.option)) event.preventDefault() }}>
                   <span className="min-w-0 flex-1 truncate">{group.current ? modelLabel : `Use ${group.option.label || group.option.provider}`}</span>
                   {group.current && <Check className="h-3.5 w-3.5" aria-hidden="true" />}

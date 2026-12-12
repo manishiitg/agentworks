@@ -21,8 +21,10 @@ type knownAgyModel struct {
 	base string
 }
 
-// The agy slugs listed by Antigravity's `agy models` docs (2026-11-13): the
-// Gemini 4 family and Gemini 3.8 Flash (owner, 2026-11-13: "add all models").
+// The agy slugs listed by Antigravity's `agy models` (2026-12-12): Google
+// Gemini 4 / Orchestrator, Anthropic Claude 5.5, and legacy Gemini 3.8 Flash.
+// Live `agy models` remains authoritative per account when available; this
+// catalog backs manifest/fallback views and pricing/context metadata.
 var knownAgyCLIModels = []knownAgyModel{
 	{id: "gemini-4-neon-xhigh", name: "Gemini 4 Neon (Extra High)", base: vertex.ModelGemini4Neon},
 	{id: "gemini-4-neon-high", name: "Gemini 4 Neon (High)", base: vertex.ModelGemini4Neon},
@@ -38,6 +40,15 @@ var knownAgyCLIModels = []knownAgyModel{
 	{id: "gemini-4-carbon-high", name: "Gemini 4 Carbon (High)", base: vertex.ModelGemini4Carbon},
 	{id: "gemini-4-carbon-medium", name: "Gemini 4 Carbon (Medium)", base: vertex.ModelGemini4Carbon},
 	{id: "gemini-4-carbon-low", name: "Gemini 4 Carbon (Low)", base: vertex.ModelGemini4Carbon},
+	{id: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)", base: vertex.ModelGemini4Neon},
+	{id: "gemini-pro-orchestrator", name: "Orchestrator (Carbon)", base: vertex.ModelGemini4Carbon},
+	{id: "gemini-pro-orchestrator-argon", name: "Orchestrator (Argon)", base: vertex.ModelGemini4Argon},
+	{id: "claude-opus-5-5-high", name: "Claude Opus 5.5 (High)", base: anthropic.ModelClaudeOpus55},
+	{id: "claude-opus-5-5-medium", name: "Claude Opus 5.5 (Medium)", base: anthropic.ModelClaudeOpus55},
+	{id: "claude-opus-5-5-low", name: "Claude Opus 5.5 (Low)", base: anthropic.ModelClaudeOpus55},
+	{id: "claude-sonnet-5-5-high", name: "Claude Sonnet 5.5 (High)", base: "claude-sonnet-5-5"},
+	{id: "claude-sonnet-5-5-medium", name: "Claude Sonnet 5.5 (Medium)", base: "claude-sonnet-5-5"},
+	{id: "claude-sonnet-5-5-low", name: "Claude Sonnet 5.5 (Low)", base: "claude-sonnet-5-5"},
 	{id: "gemini-3.8-flash-high", name: "Gemini 3.8 Flash (High)", base: vertex.ModelGemini38Flash},
 	{id: "gemini-3.8-flash-medium", name: "Gemini 3.8 Flash (Medium)", base: vertex.ModelGemini38Flash},
 	{id: "gemini-3.8-flash-low", name: "Gemini 3.8 Flash (Low)", base: vertex.ModelGemini38Flash},

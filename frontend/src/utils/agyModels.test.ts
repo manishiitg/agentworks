@@ -35,4 +35,18 @@ describe('Antigravity models in the composer', () => {
     expect(agyModelId(listed, 'gemini-3.8-flash', 'xhigh')).toBe('gemini-3.8-flash-high')
     expect(agyModelId(listed, 'gemini-4-neon', 'medium')).toBe('gemini-4-neon-medium')
   })
+  it('handles Anthropic Claude and Orchestrator slugs offered by Antigravity', () => {
+    const withClaude = [
+      ...listed,
+      { id: 'gemini-pro-orchestrator-neon', label: 'Orchestrator (Neon)' },
+      { id: 'claude-opus-5-5-low', label: 'Claude Opus 5.5 (Low)' },
+      { id: 'claude-opus-5-5-medium', label: 'Claude Opus 5.5 (Medium)' },
+      { id: 'claude-opus-5-5-high', label: 'Claude Opus 5.5 (High)' },
+    ]
+    expect(agyModelParts('claude-opus-5-5-high')).toEqual({ base: 'claude-opus-5-5', effort: 'high' })
+    expect(agyModelName('claude-opus-5-5-high', 'Claude Opus 5.5 (High)')).toBe('Claude Opus 5.5')
+    expect(agyEffortChoices(withClaude, 'claude-opus-5-5-high').map(choice => choice.id)).toEqual(['low', 'medium', 'high'])
+    expect(agyModelId(withClaude, 'claude-opus-5-5', 'xhigh')).toBe('claude-opus-5-5-high')
+    expect(agyModelParts('gemini-pro-orchestrator-neon')).toEqual({ base: 'gemini-pro-orchestrator-neon', effort: '' })
+  })
 })

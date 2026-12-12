@@ -45,7 +45,23 @@ const dangerBtnClass = 'inline-flex items-center gap-1 rounded-md border border-
 
 const DOT_COLORS = ['bg-primary', 'bg-emerald-500', 'bg-sky-500', 'bg-violet-500']
 
-type ListedModel = { model_id: string; model_name?: string }
+type ListedModel = { model_id: string; model_name?: string; group?: string }
+
+function renderGroupedDiscussOptions(models: { id: string; name: string; group?: string }[]) {
+  const groups = new Map<string, { id: string; name: string }[]>()
+  for (const model of models) {
+    const key = model.group?.trim() || ''
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key)!.push(model)
+  }
+  const named = [...groups.keys()].filter(Boolean)
+  if (named.length < 2) {
+    return models.map(m => <option key={m.id} value={m.id}>{m.name}</option>)
+  }
+  return [...groups.entries()].map(([group, entries]) => group
+    ? <optgroup key={group} label={group}>{entries.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</optgroup>
+    : entries.map(m => <option key={m.id} value={m.id}>{m.name}</option>))
+}
 const listedModelCache = new Map<string, ListedModel[] | Promise<ListedModel[]>>()
 onChatIdentityInvalidate(() => { listedModelCache.clear() })
 
@@ -85,7 +101,11 @@ export const DiscussPanel: React.FC<{
       const provider = (option.provider || option.id || '').trim()
       if (!provider || seen.has(provider)) continue
       if (!isAccountListedProvider(provider, sources.providerManifest)) continue
-      const usable = sources.accounts.find(a => a.provider === provider && a.usable !== false && a.configured !== false)
+      const usableAccounts = sources.accounts.filter(a => a.provider === provider && a.usable !== false && a.configured !== false)
+      const own = usableAccounts
+        .filter(a => (a.relation ?? (a.scope === 'global' ? 'server' : 'own')) === 'own')
+        .sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')))
+      const usable = own.find(a => !a.via_connection) || own[0] || usableAccounts[0]
       if (!usable) continue
       seen.add(provider)
       pairs.push(`${provider}|${usable.id || `global:${provider}`}`)
@@ -497,7 +517,7 @@ const DiscussSetupView: React.FC<{
                       onChange={e => handleModelChange(choice.key, e.target.value)}
                       className="max-w-[11rem] rounded-md border border-border bg-background px-1.5 py-0.5 text-[11px] text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
-                      {choice.models.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
+                      {renderGroupedDiscussOptions(choice.models)}
                     </select>
                   )}
                 </div>
