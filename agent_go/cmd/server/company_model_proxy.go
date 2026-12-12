@@ -900,12 +900,19 @@ func (api *StreamingAPI) syncCompanyAccounts(ctx context.Context, owner string) 
 			colors[c.ID] = map[string]string{}
 			ownColors[c.ID] = map[string]string{}
 			for _, view := range views {
+				// Only propagate explicitly picked colours from the company server; auto-assigned
+				// multi-account defaults are decided locally per place so a single-account Mac or
+				// SSH machine does not inherit an unnecessary dot.
+				pickedColor := view.AccentColor
+				if view.AccentColorDefault {
+					pickedColor = ""
+				}
 				if view.Relation == "server" {
 					models[c.ID][view.Provider] = view.AllowedModels
-					colors[c.ID][view.Provider] = view.AccentColor
+					colors[c.ID][view.Provider] = pickedColor
 					setSyncedAccountHealth(c.ID, view.Provider, false, view.Health, view.LastWorkedAt)
 				} else if view.Relation == "own" && view.AuthMethod == providerAuthServerLogin {
-					ownColors[c.ID][view.Provider] = view.AccentColor
+					ownColors[c.ID][view.Provider] = pickedColor
 					setSyncedAccountHealth(c.ID, view.Provider, true, view.Health, view.LastWorkedAt)
 				}
 			}

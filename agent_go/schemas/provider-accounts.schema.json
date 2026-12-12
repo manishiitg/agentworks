@@ -652,6 +652,9 @@
         "accent_color": {
           "type": "string"
         },
+        "accent_color_default": {
+          "type": "boolean"
+        },
         "allowed_models": {
           "items": {
             "type": "string"

@@ -494,10 +494,11 @@ export function MachineAITools({
     setActionError('')
     try {
       await api.updateAccount(accountId, { accent_color: hex })
-      setAccounts(current => current.map(item => item.id === accountId ? { ...item, accent_color: hex || undefined } : item))
+      setAccounts(current => current.map(item => item.id === accountId ? { ...item, accent_color: hex || undefined, accent_color_default: false } : item))
       setEditingColorAccountId(null)
       window.dispatchEvent(new Event('provider-connections-changed'))
       onChangedRef.current?.()
+      void reload(true)
     } catch (cause) {
       setActionError(providerApiErrorText(cause, 'Could not save account colour.'))
     } finally {
@@ -505,11 +506,12 @@ export function MachineAITools({
     }
   }
 
-  const renderAccountColorSwatches = (accountId: string, currentHex: string) => (
+  const renderAccountColorSwatches = (accountId: string, pickedHex: string, autoHex = '') => (
     <div className="mt-2 flex flex-wrap items-center gap-1.5 pl-9" data-testid={`machine-account-color-picker-${accountId}`}>
       <span className="text-[11px] text-muted-foreground">Colour:</span>
       {ACCOUNT_ACCENT_COLORS.map(hex => {
-        const selected = currentHex.toLowerCase() === hex.toLowerCase()
+        const selected = pickedHex.toLowerCase() === hex.toLowerCase()
+        const isAuto = !pickedHex && autoHex.toLowerCase() === hex.toLowerCase()
         return (
           <button
             key={hex}
@@ -518,14 +520,14 @@ export function MachineAITools({
             aria-label={`Set colour ${hex}`}
             aria-pressed={selected}
             onClick={() => void saveAccountColor(accountId, selected ? '' : hex)}
-            className={`flex h-5 w-5 items-center justify-center rounded-full border transition-transform hover:scale-110 disabled:opacity-50 ${selected ? 'border-foreground ring-2 ring-foreground/25' : 'border-transparent'}`}
+            className={`flex h-5 w-5 items-center justify-center rounded-full border transition-transform hover:scale-110 disabled:opacity-50 ${selected ? 'border-foreground ring-2 ring-foreground/25' : isAuto ? 'border-foreground/50 ring-2 ring-foreground/15' : 'border-transparent'}`}
             style={{ backgroundColor: hex }}
           >
             {selected && <Check className="h-3 w-3 text-primary-foreground" aria-hidden="true" />}
           </button>
         )
       })}
-      {currentHex && (
+      {pickedHex && (
         <button
           type="button"
           disabled={savingAccountColorId === accountId}
@@ -535,6 +537,7 @@ export function MachineAITools({
           Clear
         </button>
       )}
+      {!pickedHex && autoHex && <span className="text-[11px] text-muted-foreground">Auto</span>}
     </div>
   )
 
@@ -832,7 +835,11 @@ export function MachineAITools({
                         )}
                       </div>
                     </div>
-                    {editingColorAccountId === defaultId && renderAccountColorSwatches(defaultId, defaultRecord?.accent_color || '')}
+                    {editingColorAccountId === defaultId && renderAccountColorSwatches(
+                      defaultId,
+                      defaultRecord?.accent_color_default ? '' : (defaultRecord?.accent_color || ''),
+                      defaultRecord?.accent_color_default ? (defaultRecord?.accent_color || '') : '',
+                    )}
                     {tool.signedIn && renderUsage(tool.id, defaultId)}
                     {isSigningDefault && (
                       <ServerSignIn server={server} provider={tool.id} accountId="" onDone={() => finishSignIn(tool.id, '')} />
@@ -925,7 +932,11 @@ export function MachineAITools({
                             )}
                           </div>
                         </div>
-                        {editingColorAccountId === record.id && renderAccountColorSwatches(record.id, record.accent_color || '')}
+                        {editingColorAccountId === record.id && renderAccountColorSwatches(
+                          record.id,
+                          record.accent_color_default ? '' : (record.accent_color || ''),
+                          record.accent_color_default ? (record.accent_color || '') : '',
+                        )}
                         {record.configured !== false && renderUsage(tool.id, record.id)}
                         {isSigningThis && (
                           <ServerSignIn server={server} provider={tool.id} accountId={record.id} onDone={() => finishSignIn(tool.id, record.id)} />
