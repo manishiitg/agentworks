@@ -14,7 +14,7 @@ const levels = <><option value="view">View</option><option value="participate">P
 export function ChatAccess({ projectId, target, agent, people, requests = [], close }: {
   projectId?: string; target: TeamTarget; agent: TeamTabAgent; people: TeamTabPerson[]; requests?: TeamPairRequest[]; close: () => void
 }) {
-  const [mode, setMode] = useState<'access' | 'invite'>('access')
+  const [mode, setMode] = useState<'access' | 'manage' | 'invite'>('access')
   const [query, setQuery] = useState('')
   const [person, setPerson] = useState('')
   const [level, setLevel] = useState<Level>('view')
@@ -51,16 +51,24 @@ export function ChatAccess({ projectId, target, agent, people, requests = [], cl
     agent_id: agent.id || agent.key, action, scope: id === '*' ? 'whole_team' : 'chosen', people: id === '*' ? [] : [id],
   }), done)
   return <section className="space-y-2 text-xs">
-    <h2 className="pr-7 text-sm font-semibold">{mode === 'access' ? 'Team' : person === '*' ? 'Share with team?' : person ? 'Invite to this chat' : 'Invite someone'}</h2>
+    <h2 className="pr-7 text-sm font-semibold">{mode === 'access' ? 'Team' : mode === 'manage' ? 'Manage this chat' : person === '*' ? 'Share with team?' : person ? 'Invite to this chat' : 'Invite someone'}</h2>
     {mode === 'access' ? <>
       {projectId && <HeaderAgentSharing projectId={projectId} agentKey={agent.key} bare onSetup={close} />}
       <div className="flex items-center justify-between gap-2 border-t border-border pt-3">
-        <h3 className="font-semibold">Conversation access</h3>
-        <span className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-1 text-[11px]">
-          {grants['*'] ? 'Whole team' : ids.length ? ids.length + ' invited' : <><Lock aria-hidden className="h-3 w-3" />Private</>}
-        </span>
+        <h3 className="font-semibold">This chat</h3>
+        <button type="button" className={control+' border border-border'} onClick={() => {setError('');setMode('manage')}}>
+          {ids.length ? 'Manage access' : 'Share chat'}
+        </button>
       </div>
-      <p className="text-muted-foreground">{ids.length ? 'Includes past and future messages.' : 'Only you can read this chat.'}</p>
+      <div className="space-y-1 break-words text-muted-foreground">
+        {!ids.length && <p className="flex items-center gap-1"><Lock aria-hidden className="h-3 w-3" />Only you can read this chat.</p>}
+        {grants['*'] && <p>{grants['*'] === 'participate' ? 'Everyone on the team can pair.' : 'Everyone on the team can view.'}</p>}
+        {(['view','participate'] as const).map(value => {
+          if (grants['*'] === 'participate' || grants['*'] === value) return null
+          const list = ids.filter(id => id !== '*' && grants[id] === value)
+          return list.length ? <p key={value}>{value === 'view' ? 'Can view' : 'Can pair'}: {list.slice(0,2).map(name).join(', ')}{list.length > 2 && ` +${list.length-2}`}</p> : null
+        })}
+      </div>
       {requests.filter(r => r.agent_id === agent.id && r.status === 'pending').map(r =>
         <div key={r.id} className="space-y-2 rounded-lg bg-muted p-2">
           <p>{r.requester_name || 'A teammate'} wants to pair.</p>
@@ -68,6 +76,8 @@ export function ChatAccess({ projectId, target, agent, people, requests = [], cl
             <button key={action} type="button" disabled={busy} className={action === 'approve' ? button : control}
               onClick={() => void run(() => crewPairRequest(target,{action, request_id:r.id}))}>{action === 'approve' ? 'Allow' : 'Decline'}</button>)}</div>
         </div>)}
+    </> : mode === 'manage' ? <>
+      <p className="text-muted-foreground">Access includes the full history and new messages.</p>
       {ids.map(id => <div key={id}>
         <div className="flex items-center gap-2">
           {identity(id)}
@@ -87,6 +97,7 @@ export function ChatAccess({ projectId, target, agent, people, requests = [], cl
         {!!ids.length && <button type="button" className="py-2 text-muted-foreground hover:text-destructive" disabled={busy}
           onClick={() => void grant('*','stop_chat',true)}>Stop sharing chat</button>}
       </div>
+      <button type="button" className={control} disabled={busy} onClick={() => {setError('');setMode('access')}}>Back</button>
     </> : <>
       {!person ? <>
         <input autoFocus type="search" aria-label="Search teammates" placeholder="Search teammates…" value={query}
@@ -112,7 +123,7 @@ export function ChatAccess({ projectId, target, agent, people, requests = [], cl
         <button type="button" className={control} disabled={busy} onClick={() => {
           setError('')
           if (person && person !== '*') setPerson('')
-          else { setPerson(''); setQuery(''); setMode('access') }
+          else { setPerson(''); setQuery(''); setMode('manage') }
         }}>Back</button>
         {!!person && <button type="button" disabled={busy || !valid} className={button} onClick={() => void grant(person,level,true)}>
           {busy ? 'Saving…' : person === '*' ? 'Share with everyone' : 'Send invite'}
