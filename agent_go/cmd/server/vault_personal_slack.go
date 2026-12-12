@@ -354,7 +354,7 @@ func (api *StreamingAPI) selectVaultServer(ctx context.Context, person, workspac
 
 }
 
-func (api *StreamingAPI) personalSlackAccounts(r *http.Request, workspace string) (slackAccountsResponse, error) {
+func (api *StreamingAPI) personalSlackAccounts(r *http.Request, workspace, sessionID string) (slackAccountsResponse, error) {
 	out := slackAccountsResponse{Accounts: []slackAccountRow{}, Notice: slackAccountNotice}
 	ctx := r.Context()
 	actor := personalConnectionActor(ctx)
@@ -421,6 +421,17 @@ func (api *StreamingAPI) personalSlackAccounts(r *http.Request, workspace string
 			}
 		}
 	}
+	// The asked-about chat's own workspace (#7326), only for the chat's owner and only one of their own accounts.
+	if sessionID = strings.TrimSpace(sessionID); sessionID != "" {
+		if _, chatID, found := chatSlackConnectionFor(ctx, productWorkspaceUserID(ctx), sessionID); found && chatID != "" {
+			for i := range out.Accounts {
+				if out.Accounts[i].Mine && out.Accounts[i].ID == chatID {
+					out.Accounts[i].ChatSelected = true
+					out.ChatConnectionID = chatID
+				}
+			}
+		}
+	}
 	return out, nil
 }
 
@@ -450,8 +461,16 @@ func (api *StreamingAPI) personalSlackOperation(r *http.Request, workspace strin
 		return nil, fmt.Errorf("Sign in to manage your Slack accounts in your project's Vault panel or in chat.")
 	}
 	action, _ := args["action"].(string)
+	sessionID, _ := args["session_id"].(string)
 	if action == "list_saved" {
-		return api.personalSlackAccounts(r, workspace)
+		return api.personalSlackAccounts(r, workspace, sessionID)
+	}
+	if scope, _ := args["scope"].(string); scope == "chat" {
+		if action != "attach" && action != "detach" {
+			return nil, fmt.Errorf("Choose attach or detach to pick this chat's Slack workspace.")
+		}
+		id, _ := args["connection_id"].(string)
+		return api.setChatSlackAccount(r, sessionID, id, action == "attach")
 	}
 	if action != "detach" && (workspace == "" || action == "connect") {
 		if err := personalAccountManagementScope(r, workspace, action == "connect"); err != nil {

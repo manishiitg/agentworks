@@ -238,6 +238,7 @@ export interface ChatContextView {
   parts?: ChatContextPart[];
   replies?: ChatRepliesView;
   session_id: string;
+  slack_workspace?: string;
   switch_note?: string;
   total_only?: boolean;
   used_tokens?: number;

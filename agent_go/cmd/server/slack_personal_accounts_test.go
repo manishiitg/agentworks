@@ -37,7 +37,7 @@ func TestPersonalSlackIsTheConnectionInAVaultThePersonOwns(t *testing.T) {
 	t.Setenv("CAPLAYER_SERVICE_URL", gateway.URL)
 	api := &StreamingAPI{mcpConfigPath: filepath.Join("..", "..", "configs", "mcp_servers_clean.json"), logger: loggerv2.NewNoop()}
 	r := httptest.NewRequest(http.MethodGet, "/api/integrations/slack/accounts", nil).WithContext(personContext("alice"))
-	out, err := api.personalSlackAccounts(r, "")
+	out, err := api.personalSlackAccounts(r, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +150,7 @@ func TestPersonalSlackMultipleWorkspacesListedActiveFirstAndConnectCreatesSecond
 
 	// Listing accounts returns both workspaces (active first) and includes redirect_uri for non-admin custom app setup.
 	reqList := httptest.NewRequest(http.MethodGet, "https://example.com/api/integrations/slack/accounts", nil).WithContext(personContext("alice"))
-	listed, err := api.personalSlackAccounts(reqList, "")
+	listed, err := api.personalSlackAccounts(reqList, "", "")
 	if err != nil {
 		t.Fatalf("list failed: %v", err)
 	}

@@ -15,6 +15,10 @@ vi.mock('../../stores/useAuthStore', () => ({
   useAuthStore: (selector: (s: { user?: { is_admin?: boolean } }) => unknown) => selector({ user: { is_admin: true } }),
 }))
 
+vi.mock('../../stores/useChatStore', () => ({
+  useChatStore: (selector: (s: { chatTabs: Record<string, { sessionId: string }> }) => unknown) => selector({ chatTabs: { 'tab-1': { sessionId: 'sess-1' } } }),
+}))
+
 import SlackAccountsPanel from './SlackAccountsPanel'
 
 type Row = Record<string, unknown>
@@ -33,11 +37,11 @@ const button = (host: HTMLElement, text: string) => Array.from(host.querySelecto
 
 let host: HTMLDivElement
 let root: Root
-async function render(onStatus?: (status: string) => void) {
+async function render(onStatus?: (status: string) => void, tabId?: string) {
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
-  await act(async () => { root.render(<SlackAccountsPanel workspacePath="Crew/demo" onStatus={onStatus} />) })
+  await act(async () => { root.render(<SlackAccountsPanel workspacePath="Crew/demo" tabId={tabId} onStatus={onStatus} />) })
 }
 
 beforeEach(() => {
@@ -149,4 +153,31 @@ it('tells people to ask their admin when Slack sign-in is not set up, and still 
   expect(button(host, 'Set it up')).toBeTruthy()
   expect(button(host, 'Use your own Slack app…')).toBeTruthy()
   expect(button(host, 'Sign in with Slack')).toBeUndefined()
+})
+
+it('lets one chat use another of your own workspaces, and only shows the choice with two or more', async () => {
+  apiGet.mockImplementation((_url: string, options: { params: Record<string, string> }) => Promise.resolve(accounts([
+    account({ id: 'c-1111aaaa', team_name: 'Acme Corp', selected: true, can_add: false, can_detach: true }),
+    account({ id: 'c-2222bbbb', team_name: 'Acme Design' }),
+  ], options.params.session_id ? { chat_connection_id: '' } : {})))
+  apiPost.mockResolvedValueOnce({ data: { connection_id: 'c-2222bbbb', chat_selected: true, scope: 'chat' } })
+  await render(undefined, 'tab-1')
+
+  expect(apiGet).toHaveBeenCalledWith('/api/integrations/slack/accounts', { params: { workspace_path: 'Crew/demo', session_id: 'sess-1' }, connection: undefined })
+  const picker = host.querySelector('select[aria-label="Slack workspace for this chat"]') as HTMLSelectElement
+  expect(picker).toBeTruthy()
+  expect(Array.from(picker.options).map(option => option.textContent)).toEqual(['Same as project (Acme Corp)', 'Acme Design'])
+
+  await act(async () => {
+    picker.value = 'c-2222bbbb'
+    picker.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  expect(apiPost).toHaveBeenCalledWith('/api/integrations/slack/accounts', { action: 'attach', scope: 'chat', session_id: 'sess-1', connection_id: 'c-2222bbbb' }, { connection: undefined })
+  expect(host.textContent).toContain('This chat now uses Acme Design. Other chats, schedules and Watchers keep Acme Corp.')
+})
+
+it('hides the chat choice with only one workspace', async () => {
+  apiGet.mockResolvedValue(accounts([account({ team_name: 'Acme Corp', selected: true, can_add: false })]))
+  await render(undefined, 'tab-1')
+  expect(host.querySelector('select[aria-label="Slack workspace for this chat"]')).toBeNull()
 })

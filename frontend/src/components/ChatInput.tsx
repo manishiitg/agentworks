@@ -662,7 +662,10 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   const tabSessionId = activeTab?.sessionId ?? null
   const phone = useMobileViewport()
   // Limit for each message (#4897): the chat's own is in the Mode menu; ⌥↵ sends one message with its own limit.
-  const messageLimit = useChatContextView(agentProfileId === 'work' ? tabSessionId || '' : '', isTurnInFlight)?.message_limit
+  const chatContextView = useChatContextView(agentProfileId === 'work' ? tabSessionId || '' : '', isTurnInFlight)
+  const messageLimit = chatContextView?.message_limit
+  // The personal Slack workspace this chat uses instead of the project's (#7326); empty when it follows the project.
+  const chatSlackWorkspace = chatContextView?.slack_workspace
   // ⌥↵: the picker for this message's own limit; picking one sets it on the server and sends the message.
   const [limitPickOpen, setLimitPickOpen] = useState(false)
   // Another person's chat with a shared agent is read here; the viewer's own one keeps its chat box.
@@ -3931,6 +3934,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                     ? () => openReviewPicker(activeTabId, { target: 'reply' })
                     : undefined} />}
                 {developerMode && agentProfileId === 'work' && tabSessionId && <ContextRing sessionId={tabSessionId} busy={isTurnInFlight} />}
+                {agentProfileId === 'work' && chatSlackWorkspace && <span data-testid="chat-slack-chip" className="inline-flex max-w-40 items-center rounded px-1 py-0.5 text-[11px] text-muted-foreground" title={`This chat uses your ${chatSlackWorkspace} Slack instead of the project's. Change it in the project's Slack settings.`}><span className="truncate">Slack: {chatSlackWorkspace}</span></span>}
                 {agentProfileId === 'work' && !phone && <CodeChatConnectionStatus sessionId={activeTab?.sessionId || ''} />}
                 {/* A Code/Crew tab names its account: global:<provider> (or empty: the selected provider's server account) is a shared account with its own limit; anything else is the person's own. */}
                 <SharedTokenUsageChip accountProvider={sharedAccountProvider(activeTab?.metadata?.agentProfileConnectionID

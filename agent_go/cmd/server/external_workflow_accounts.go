@@ -14,7 +14,7 @@ func externalWorkflowAccountDefinitions(add func(string, string, bool, bool, map
 	if err := api.registerPersonalGoogleAccountTool(reg, ""); err != nil {
 		return err
 	}
-	if err := api.registerPersonalSlackAccountTool(reg, ""); err != nil {
+	if err := api.registerPersonalSlackAccountTool(reg, "", ""); err != nil {
 		return err
 	}
 	for _, provider := range []string{"google", "slack"} {

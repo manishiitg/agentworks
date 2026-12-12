@@ -561,6 +561,9 @@
         "session_id": {
           "type": "string"
         },
+        "slack_workspace": {
+          "type": "string"
+        },
         "switch_note": {
           "type": "string"
         },

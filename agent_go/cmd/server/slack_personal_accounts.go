@@ -27,7 +27,9 @@ type slackAccountRow struct {
 	TeamDomain string `json:"team_domain,omitempty"`
 	UserName   string `json:"user_name,omitempty"`
 	Selected   bool   `json:"selected"`
-	Connected  bool   `json:"connected"`
+	// ChatSelected marks the workspace the asked-about chat uses instead of the project's (#7326).
+	ChatSelected bool `json:"chat_selected,omitempty"`
+	Connected    bool `json:"connected"`
 	// Mine marks the caller's own account; others appear only when added here.
 	Mine bool `json:"mine"`
 	// Problem is why the account last failed to connect, in Slack's own words; empty once it connects again.
@@ -42,6 +44,8 @@ type slackAccountsResponse struct {
 	SignInReady bool `json:"sign_in_ready"`
 	// RedirectURI is the OAuth callback URL needed when connecting a workspace with its own Slack app.
 	RedirectURI string `json:"redirect_uri,omitempty"`
+	// ChatConnectionID is the asked-about chat's own Slack workspace (#7326); "" means the chat follows the project.
+	ChatConnectionID string `json:"chat_connection_id,omitempty"`
 }
 
 func personalSlackServer(owner, id string) (placeMCPServer, error) {
@@ -78,6 +82,9 @@ func (api *StreamingAPI) handlePersonalSlackAccounts(w http.ResponseWriter, r *h
 	}
 	args := map[string]interface{}{"action": "list_saved"}
 	workspace := r.URL.Query().Get("workspace_path")
+	if session := strings.TrimSpace(r.URL.Query().Get("session_id")); session != "" {
+		args["session_id"] = session
+	}
 	if r.Method == http.MethodPost {
 		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10)).Decode(&args) != nil {
 			writeAgentProfileError(w, 400, "Choose a Slack account and action.")
@@ -93,14 +100,20 @@ func (api *StreamingAPI) handlePersonalSlackAccounts(w http.ResponseWriter, r *h
 	writeAgentProfileJSON(w, 200, result)
 }
 
-func (api *StreamingAPI) registerPersonalSlackAccountTool(reg definitionToolRegistrar, workspace string) error {
-	return reg.RegisterCustomTool("manage_slack_account", "Manage personal Slack workspaces saved in your Vault, separate from the item’s bot. You can connect multiple personal Slack workspaces; each project uses at most one at a time. Without an item, connect saves the workspace without selecting it anywhere. list_saved: saved workspaces and the one added here, with current permissions. connect: connect a new workspace (and select it here if none is active yet), returning a sign-in link. attach/detach: select or switch this item to a saved workspace, or remove it only here. reconnect: sign in again. disconnect: remove the saved workspace everywhere. Current Builders, including workflow editors, can add their own workspace. Only the account owner signs in or reconnects; account owners or administrators can disconnect the saved connection. Shared runs use this item's selected account, with the caller's existing access. "+slackAccountNotice, map[string]interface{}{"type": "object", "additionalProperties": false, "required": []string{"action"}, "properties": map[string]interface{}{
+func (api *StreamingAPI) registerPersonalSlackAccountTool(reg definitionToolRegistrar, workspace, sessionID string) error {
+	return reg.RegisterCustomTool("manage_slack_account", "Manage personal Slack workspaces saved in your Vault, separate from the item’s bot. You can connect multiple personal Slack workspaces; each project uses at most one at a time, and one chat can use another of your own (attach/detach with scope chat: only the turns you type in this chat; schedules and Watchers keep the project's). Without an item, connect saves the workspace without selecting it anywhere. list_saved: saved workspaces and the one added here, with current permissions. connect: connect a new workspace (and select it here if none is active yet), returning a sign-in link. attach/detach: select or switch this item to a saved workspace, or remove it only here. reconnect: sign in again. disconnect: remove the saved workspace everywhere. Current Builders, including workflow editors, can add their own workspace. Only the account owner signs in or reconnects; account owners or administrators can disconnect the saved connection. Shared runs use this item's selected account, with the caller's existing access. "+slackAccountNotice, map[string]interface{}{"type": "object", "additionalProperties": false, "required": []string{"action"}, "properties": map[string]interface{}{
 		"action":           map[string]interface{}{"type": "string", "enum": []string{"list_saved", "connect", "attach", "detach", "reconnect", "disconnect"}},
 		"connection_id":    map[string]interface{}{"type": "string", "description": "Exact saved account ID returned by list_saved."},
 		"connection_owner": map[string]interface{}{"type": "string", "description": "Owner returned by list_saved; omit for your own account."},
 		"label":            map[string]interface{}{"type": "string", "description": "Name for a new Slack account, for example Work Slack."},
+		"scope":            map[string]interface{}{"type": "string", "enum": []string{"project", "chat"}, "description": "attach/detach only: project (default) or chat, for this chat only."},
 	}}, func(ctx context.Context, args map[string]interface{}) (string, error) {
 		r := httptest.NewRequest(http.MethodPost, "/", nil).WithContext(ctx)
+		// The chat is always the one this tool runs in, never one named in the arguments.
+		delete(args, "session_id")
+		if strings.TrimSpace(sessionID) != "" {
+			args["session_id"] = sessionID
+		}
 		result, err := api.personalSlackOperation(r, workspace, args)
 		if err != nil {
 			return "", err
