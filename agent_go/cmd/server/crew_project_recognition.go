@@ -118,6 +118,49 @@ func localNativeSessionKey(source localNativeSource, native string) string {
 	return hex.EncodeToString(h[:16])
 }
 
+// claudeLocalProjectsRoots returns Claude Code's projects directories on this machine:
+// $CLAUDE_CONFIG_DIR/projects (if set), ~/.claude/projects, and any sibling ~/.claude-*/projects
+// profile directories (regular non-symlink directories only) (#7236).
+func claudeLocalProjectsRoots(home string) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	add := func(configDir string) {
+		configDir = strings.TrimSpace(configDir)
+		if configDir == "" {
+			return
+		}
+		projectsDir := filepath.Clean(filepath.Join(configDir, "projects"))
+		if seen[projectsDir] {
+			return
+		}
+		seen[projectsDir] = true
+		out = append(out, projectsDir)
+	}
+	if envDir := strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR")); envDir != "" {
+		add(envDir)
+	}
+	add(filepath.Join(home, ".claude"))
+	if entries, err := os.ReadDir(home); err == nil {
+		for _, entry := range entries {
+			name := entry.Name()
+			if !strings.HasPrefix(name, ".claude-") || len(name) <= len(".claude-") {
+				continue
+			}
+			candidate := filepath.Join(home, name)
+			info, err := os.Lstat(candidate)
+			if err != nil || !info.IsDir() {
+				continue
+			}
+			projInfo, err := os.Lstat(filepath.Join(candidate, "projects"))
+			if err != nil || !projInfo.IsDir() {
+				continue
+			}
+			add(candidate)
+		}
+	}
+	return out
+}
+
 // Admission to USE a shared account does not grant its owner's private chats.
 func (api *StreamingAPI) localNativeSources(ctx context.Context, user, workspace string) ([]localNativeSource, error) {
 	if !localDesktopImportAllowed() {
@@ -133,25 +176,30 @@ func (api *StreamingAPI) localNativeSources(ctx context.Context, user, workspace
 		if _, err := api.admitProviderAccount(ctx, scope, provider, "global:"+provider); err != nil {
 			continue
 		}
-		root := filepath.Join(home, ".claude", "projects")
+		if provider == "claude-code" {
+			// Chats kept in another Claude folder the person chose, such as a second login's (#7241).
+			if dir, _ := ctx.Value(claudeChatsDirKey{}).(string); dir != "" {
+				sources = append(sources, localNativeSource{provider, "global:" + provider, "Claude in " + filepath.Base(dir), filepath.Join(dir, "projects")})
+				continue
+			}
+			roots := claudeLocalProjectsRoots(home)
+			logOnChange("local_claude_config_roots", "[LOCAL_PROJECT] event=claude_config_roots count=%d", len(roots))
+			for _, root := range roots {
+				sources = append(sources, localNativeSource{provider, "global:" + provider, "Your local login", root})
+			}
+			continue
+		}
+		root := ""
 		if provider == "codex-cli" {
 			root, err = codexSessionsRoot()
 			if err != nil {
 				return nil, err
 			}
 		}
-		if provider == "claude-code" && os.Getenv("CLAUDE_CONFIG_DIR") != "" {
-			root = filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "projects")
-		}
-		label := "Your local login"
-		// Chats kept in another Claude folder the person chose, such as a second login's (#7241).
-		if dir, _ := ctx.Value(claudeChatsDirKey{}).(string); provider == "claude-code" && dir != "" {
-			root, label = filepath.Join(dir, "projects"), "Claude in "+filepath.Base(dir)
-		}
 		if provider == "cursor-cli" {
 			root = firstNonEmptyTrimmed(os.Getenv("CURSOR_CONFIG_DIR"), filepath.Join(home, ".cursor"))
 		}
-		sources = append(sources, localNativeSource{provider, "global:" + provider, label, root})
+		sources = append(sources, localNativeSource{provider, "global:" + provider, "Your local login", root})
 	}
 	records, err := loadProviderConnections(ctx)
 	if err != nil {
@@ -285,6 +333,7 @@ func localNativeSessionAt(path, project string, source localNativeSource) (local
 
 func listLocalNativeSessions(ctx context.Context, project string, sources []localNativeSource, excluded map[string]bool) ([]localProjectNativeSession, bool) {
 	out := []localProjectNativeSession{}
+	seen := map[string]bool{}
 	partial, visited := false, 0
 	for _, source := range sources {
 		if source.Provider == "cursor-cli" {
@@ -331,7 +380,8 @@ func listLocalNativeSessions(ctx context.Context, project string, sources []loca
 			if source.Provider == "codex-cli" && !strings.HasPrefix(entry.Name(), "rollout-") {
 				return nil
 			}
-			if session, ok := localNativeSessionAt(path, project, source); ok && !excluded[session.ID] {
+			if session, ok := localNativeSessionAt(path, project, source); ok && !excluded[session.ID] && !seen[session.ID] {
+				seen[session.ID] = true
 				out = append(out, session)
 			}
 			return nil
@@ -492,7 +542,8 @@ func (api *StreamingAPI) handleLocalProject(w http.ResponseWriter, r *http.Reque
 		out.Sessions = sessions
 		out.Partial = out.Partial || partial
 	}
-	log.Printf("[LOCAL_PROJECT] project=%s action=recognize instructions=%d skills=%d sessions=%d partial=%t", roots.ID, len(out.Instructions), len(out.Skills), len(out.Sessions), out.Partial)
+	fromOther := strings.TrimSpace(r.URL.Query().Get("from")) != ""
+	log.Printf("[LOCAL_PROJECT] project=%s action=recognize instructions=%d skills=%d sessions=%d partial=%t from_other=%t", roots.ID, len(out.Instructions), len(out.Skills), len(out.Sessions), out.Partial, fromOther)
 	writeAgentProfileJSON(w, 200, out)
 }
 

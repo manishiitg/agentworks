@@ -196,6 +196,12 @@
         "effective": {
           "$ref": "#/$defs/ChatAccessMode"
         },
+        "machine_kind": {
+          "type": "string"
+        },
+        "machine_name": {
+          "type": "string"
+        },
         "mode": {
           "$ref": "#/$defs/ChatAccessMode"
         },

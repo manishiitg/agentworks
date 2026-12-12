@@ -291,12 +291,12 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
       onNewAgent={(currentCrew ? canAddAgent : openForAction) ? fromCrew('new') : undefined}
       onAddTerminalTab={here && crew && project.mode === 'builder' && project.owned_by_caller !== false ? () => { expand?.(); useSidebarToolTabsStore.getState().addTerminalTab(project.id) } : undefined}
       onAddPreviewTab={here && crew && project.mode === 'builder' && project.owned_by_caller !== false ? () => { expand?.(); setAddingPreviewProjectId(project.id) } : undefined}
-      onImportLocalChat={(currentCrew ? canImportChat : openForAction && localMode && !sshProject && project.owned_by_caller !== false) ? fromCrew('chat') : undefined}
+      onImportLocalChat={(currentCrew ? canImportChat : openForAction && localMode && project.owned_by_caller !== false) ? fromCrew('chat') : undefined}
       onDiscoverSkills={(currentCrew ? canDiscoverSkills : openForAction) ? fromCrew('skills') : undefined}
       onSettings={(here && crew && project.mode === 'builder') ? fromCrew('settings') : undefined}
       onDeleteProject={(here && crew && project.mode === 'builder' && project.owned_by_caller !== false && !(!desktop && where === 'mac')) ? fromCrew('delete') : undefined}
       onRemoveOnlineCopy={!desktop && crew && where === 'mac' && project.owned_by_caller !== false ? () => removeOnlineCopy(project) : undefined}
-      stateLine={where === 'mac' ? macCrewStateText(crewState) : undefined} offline={(where === 'mac' && mac?.online === false) || unreachable(connection)} onMac={where === 'mac' ? (mac?.online ? 'on' : 'off') : undefined}
+      stateLine={where === 'mac' ? macCrewStateText(crewState) : undefined} offline={(where === 'mac' && mac?.online === false) || unreachable(connection)} onMac={where === 'mac' ? (mac?.online ? 'on' : 'off') : undefined} machineKind={where === 'mac' ? mac?.machine_kind : undefined} machineName={where === 'mac' ? mac?.name : undefined}
       onOpen={() => {
         // Opening a project shows its agents here too, wherever it lives (owner, 10 Nov).
         expand?.()

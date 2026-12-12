@@ -572,9 +572,13 @@ func parseClaudeTranscriptLine(line []byte) (builderConversationMessage, time.Ti
 	if entry.Type == "user" && ((entry.Origin != nil && entry.Origin.Kind == "task-notification") || entry.TurnOrigin == "task_notification") {
 		return builderConversationMessage{}, time.Time{}, false
 	}
-	ts, err := time.Parse(time.RFC3339Nano, entry.Timestamp)
-	if err != nil {
-		return builderConversationMessage{}, time.Time{}, false
+	var ts time.Time
+	if rawTS := strings.TrimSpace(entry.Timestamp); rawTS != "" {
+		parsed, err := time.Parse(time.RFC3339Nano, rawTS)
+		if err != nil {
+			return builderConversationMessage{}, time.Time{}, false
+		}
+		ts = parsed
 	}
 
 	role := "ai"

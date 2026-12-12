@@ -87,12 +87,19 @@ type chatAccessView struct {
 	Mode      string             `json:"mode"`
 	Effective string             `json:"effective"`
 	Options   []chatAccessOption `json:"options"`
-	// OnServer: the chat runs on a server, where Auto-review is not offered yet.
+	// OnServer: the chat runs on a server (or personal Linux machine), where Mac Auto-review and Mac folder grants do not apply.
 	OnServer bool `json:"on_server,omitempty"`
+	// MachineKind and MachineName identify a personal remote/Linux machine when the chat does not run on a Mac.
+	MachineKind string `json:"machine_kind,omitempty"`
+	MachineName string `json:"machine_name,omitempty"`
 }
 
 func chatAccessViewFor(saved, provider string, personalMac bool) *chatAccessView {
 	view := &chatAccessView{Mode: "project", Effective: "project", OnServer: !personalMac}
+	if !personalMac && cliPersonalLinux() {
+		view.MachineKind = "linux"
+		view.MachineName = desktopMachineDisplayName()
+	}
 	if saved == chatAccessAutoReview {
 		view.Mode = chatAccessAutoReview
 	}

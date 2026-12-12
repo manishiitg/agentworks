@@ -143,6 +143,13 @@ func readNativeTranscriptWindow(path, provider string, since time.Time, display 
 		end := bytes.LastIndexByte(raw, '\n') + 1
 		consumed := end
 		rowOffset := start
+		var trailingLine []byte
+		if end < len(raw) {
+			if candidate := bytes.TrimSpace(raw[end:]); len(candidate) > 0 && len(candidate) <= 4<<20 && json.Valid(candidate) {
+				trailingLine = candidate
+				consumed = len(raw)
+			}
+		}
 		if reset && start > 0 {
 			first := bytes.IndexByte(raw[:end], '\n') + 1
 			rowOffset += int64(first)
@@ -150,17 +157,27 @@ func readNativeTranscriptWindow(path, provider string, since time.Time, display 
 		} else {
 			raw = raw[:end]
 		}
-		for len(raw) > 0 {
+		trailingOffset := start + int64(end)
+		for len(raw) > 0 || len(trailingLine) > 0 {
 			if err := ctx.Err(); err != nil {
 				return nil, time.Time{}, err
 			}
-			next := bytes.IndexByte(raw, '\n')
-			line := raw[:next]
-			identity := fmt.Sprintf("%s:%d:%x", provider, rowOffset, sha256.Sum256(line))
-			rowOffset += int64(next + 1)
-			raw = raw[next+1:]
+			var line []byte
+			var lineOffset int64
+			if len(raw) > 0 {
+				next := bytes.IndexByte(raw, '\n')
+				line = raw[:next]
+				lineOffset = rowOffset
+				rowOffset += int64(next + 1)
+				raw = raw[next+1:]
+			} else {
+				line = trailingLine
+				lineOffset = trailingOffset
+				trailingLine = nil
+			}
+			identity := fmt.Sprintf("%s:%d:%x", provider, lineOffset, sha256.Sum256(line))
 			// Large tool/image rows are not visible prose; skip before JSON decoding.
-			if len(line) > 1<<20 || !json.Valid(line) {
+			if len(line) > 4<<20 || !json.Valid(line) {
 				complete = false
 				continue
 			}

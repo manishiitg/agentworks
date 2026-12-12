@@ -854,17 +854,22 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
   // A project in a folder AgentWorks made has no chats of its own, but can bring one in from another folder (#6267).
   const [otherChatsProject, setOtherChatsProject] = useState('')
   const [projectFolder, setProjectFolder] = useState('')
+  const projectConnId = remoteProjectConnection(projectId)
+  const projectSSHConnection = useConnectedWorkStore(state =>
+    projectConnId ? state.connections.find(item => item.id === projectConnId && item.kind === 'ssh') : undefined,
+  )
+  const sshImportConnection = projectSSHConnection?.id
   useEffect(() => {
     const abort = new AbortController()
     setMcpImportProject('')
     if (allowSideChats && profileId === 'work') {
       setLocalImportProject(null)
-      void api.get('/api/agent-profiles/work/local-project', { params: { project_id: projectId, availability: true }, signal: abort.signal })
+      void api.get('/api/agent-profiles/work/local-project', { params: { project_id: projectId, availability: true }, connection: sshImportConnection, signal: abort.signal })
         .then(({ data }) => { if (!abort.signal.aborted) { setLocalImportProject(data.can_import_local_chats ? projectId : ''); setMcpImportProject(data.can_import_mcp ? projectId : ''); setOtherChatsProject(data.can_import_other_chats ? projectId : ''); setProjectFolder(typeof data.folder === 'string' ? data.folder : '') } })
         .catch(() => { if (!abort.signal.aborted) setLocalImportProject('') })
     } else setLocalImportProject('')
     return () => abort.abort()
-  }, [allowSideChats, profileId, projectId])
+  }, [allowSideChats, profileId, projectId, sshImportConnection])
   useEffect(() => {
     onImportAvailabilityChange?.({ projectId, chats: localImportProject === projectId, otherChats: otherChatsProject === projectId, mcp: mcpImportProject === projectId, folder: projectFolder || undefined })
     return () => onImportAvailabilityChange?.(null)
@@ -1319,7 +1324,7 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
       const tab = Object.values(state.chatTabs).find(item => matchesWorkConversation(item, profileId, projectId, key))
       if (tab) state.setTabMetadata(tab.tabId, { agentProfileTabPinned: saved.pinned })
     }} />
-    {importLocalChat && <LocalChatPicker key={projectId} projectId={projectId} otherOnly={localImportProject !== projectId} onClose={() => setImportLocalChat(false)} onImported={openImportedChat} />}
+    {importLocalChat && <LocalChatPicker key={projectId} projectId={projectId} connection={sshImportConnection} machineLabel={projectSSHConnection?.name} otherOnly={localImportProject !== projectId} onClose={() => setImportLocalChat(false)} onImported={openImportedChat} />}
     {discoverSkills && <DiscoverSkillsDialog key={projectSession.workspacePath} workspacePath={projectSession.workspacePath} close={() => setDiscoverSkills(false)} />}
   </>
 }

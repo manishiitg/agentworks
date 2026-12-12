@@ -83,8 +83,9 @@ type desktopConnection struct {
 	ID        string            `json:"id"`
 	Name      string            `json:"name"`
 	Server    string            `json:"server"`
-	Kind      string            `json:"kind,omitempty"` // "" / "server" (online) or "ssh" (personal Linux remote machine)
+	Kind          string            `json:"kind,omitempty"` // "" / "server" (online) or "ssh" (personal Linux remote machine)
 	MachineID     string            `json:"machine_id,omitempty"`
+	RelayDeviceID string            `json:"relay_device_id,omitempty"` // Remote machine's desktopMachineID(), used to skip duplicate server relay twins (#7236)
 	Transport     string            `json:"transport,omitempty"` // "ssh" (direct SSH tunnel) or "server" (outbound server relay)
 	RelayServerID string            `json:"relay_server_id,omitempty"`
 	RemoteTunnel  bool              `json:"remote_tunnel,omitempty"` // On a Linux remote box: keep an outbound WSS tunnel to this server (#6756)
@@ -1604,14 +1605,16 @@ func (api *StreamingAPI) fetchDesktopConnectionInventory(ctx context.Context, id
 			}
 			var inventory struct {
 				Workspaces []struct {
-					TeamLive      *apicontract.TeamLiveView      `json:"team_live"`
-					OwnedByCaller *bool                          `json:"owned_by_caller"`
-					OwnerName     string                         `json:"owner_name"`
-					SharedLine    string                         `json:"shared_line"`
-					ID            string                         `json:"id"`
-					Name          string                         `json:"name"`
-					Mode          apicontract.SidebarProjectMode `json:"mode"`
-					Role          string                         `json:"role"`
+					TeamLive      *apicontract.TeamLiveView          `json:"team_live"`
+					OwnedByCaller *bool                              `json:"owned_by_caller"`
+					OwnerName     string                             `json:"owner_name"`
+					SharedLine    string                             `json:"shared_line"`
+					ID            string                             `json:"id"`
+					Name          string                             `json:"name"`
+					Mode          apicontract.SidebarProjectMode     `json:"mode"`
+					Location      apicontract.SidebarProjectLocation `json:"location"`
+					Mac           *apicontract.SidebarMacInfo        `json:"mac"`
+					Role          string                             `json:"role"`
 				} `json:"workspaces"`
 				Workflows []struct {
 					Manifest struct {
@@ -1630,6 +1633,10 @@ func (api *StreamingAPI) fetchDesktopConnectionInventory(ctx context.Context, id
 			projects := []desktopProject{}
 			// A Team's online projects list their agents in this person's own copy of the Team's project (#6751).
 			listedIn := map[string]string{}
+			var sshRelayDevices []sshRelayDeviceRef
+			if id != "local" && selfConnection.Kind != desktopConnectionKindSSH {
+				sshRelayDevices = savedSSHRelayDevices(user)
+			}
 			for _, p := range inventory.Workspaces {
 				if id != "local" {
 					if local := desktopMemberCrew(user, id, p.ID); local != "" {
@@ -1650,10 +1657,21 @@ func (api *StreamingAPI) fetchDesktopConnectionInventory(ctx context.Context, id
 						}
 					}
 				}
+				// One row per Crew for SSH machines too (#7236): when a saved SSH machine pairs its project to
+				// this company server, skip the server's relay twin so the Mac opens the direct SSH project
+				// instead of a paired-mac relay shell.
+				if len(sshRelayDevices) > 0 && p.Location == apicontract.SidebarProjectLocationMac && p.Mac != nil {
+					if sshConnID := matchSSHRelayDevice(sshRelayDevices, p.Mac.DeviceID); sshConnID != "" {
+						logOnChange("desktop_ssh_twin_skipped|"+id+"|"+p.ID,
+							"[CREW_CONNECTION] event=inventory_skipped_ssh_twin connection=%s project=%s ssh_connection=%s device=%s",
+							id, p.ID, sshConnID, p.Mac.DeviceID)
+						continue
+					}
+				}
 				if id != "local" {
 					crewTeamLiveLocalSelfWire(p.TeamLive, selfConnection)
 				}
-				projects = append(projects, desktopProject{TeamLive: p.TeamLive, ID: p.ID, Name: p.Name, Kind: "crew", Mode: p.Mode, Role: p.Role, OwnedByCaller: p.OwnedByCaller, OwnerName: p.OwnerName, SharedLine: p.SharedLine})
+				projects = append(projects, desktopProject{TeamLive: p.TeamLive, ID: p.ID, Name: p.Name, Kind: "crew", Mode: p.Mode, Location: p.Location, Mac: p.Mac, Role: p.Role, OwnedByCaller: p.OwnedByCaller, OwnerName: p.OwnerName, SharedLine: p.SharedLine})
 			}
 			for i := range projects {
 				projects[i].ListedIn = listedIn[projects[i].ID]
