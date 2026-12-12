@@ -124,8 +124,8 @@ profile:
       - id: codex-cli
         label: Codex
         provider: codex-cli
-        model_id: gpt-6.2-astra
-        reasoning_efforts: [low, medium, high, xhigh, max, ultra]
+        model_id: gpt-6.3-astra
+        reasoning_efforts: [low, medium, high, xhigh, max, ultra, persistent]
         options:
           reasoning_effort: medium
       - id: cursor-cli

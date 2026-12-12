@@ -469,7 +469,7 @@ func TestCompanyAccountMaxEffort(t *testing.T) {
 	if w := callTool("alice", map[string]any{"action": "set_limits", "account_id": "global:codex-cli", "max_effort": "medium"}); w.Code != http.StatusForbidden {
 		t.Fatalf("non-admin set_limits max_effort: got %d, want 403 (%s)", w.Code, w.Body.String())
 	}
-	if w := callTool("admin", map[string]any{"action": "set_limits", "account_id": "global:codex-cli", "max_effort": "ultra"}); w.Code != http.StatusBadRequest {
+	if w := callTool("admin", map[string]any{"action": "set_limits", "account_id": "global:codex-cli", "max_effort": "turbo"}); w.Code != http.StatusBadRequest {
 		t.Fatalf("invalid max_effort: got %d, want 400 (%s)", w.Code, w.Body.String())
 	}
 	if w := callTool("admin", map[string]any{"action": "set_limits", "account_id": "global:codex-cli", "max_effort": "medium"}); w.Code != http.StatusOK {
@@ -496,19 +496,28 @@ func TestCompanyAccountMaxEffort(t *testing.T) {
 	if got, changed := clampReasoningEffort("low", "medium"); changed || got != "low" {
 		t.Fatalf("clamp low->low: got (%q, %v)", got, changed)
 	}
-
-	rewritten, orig, changed := withProxyMaxEffort([]byte(`{"model":"gpt-6.1-sol","reasoning":{"effort":"high"}}`), "codex-cli", "medium")
-	if !changed || orig != "high" || !strings.Contains(string(rewritten), `"effort":"medium"`) {
-		t.Fatalf("withProxyMaxEffort high: got (%s, %q, %v)", rewritten, orig, changed)
+	if got, changed := clampReasoningEffort("persistent", "ultra"); !changed || got != "ultra" {
+		t.Fatalf("clamp persistent->ultra: got (%q, %v)", got, changed)
 	}
-	_, _, changed = withProxyMaxEffort([]byte(`{"model":"gpt-6.1-sol","reasoning":{"effort":"low"}}`), "codex-cli", "medium")
+	if got, changed := clampReasoningEffort("ultra", "max"); !changed || got != "max" {
+		t.Fatalf("clamp ultra->max: got (%q, %v)", got, changed)
+	}
+	if got, changed := clampReasoningEffort("ultra", "persistent"); changed || got != "ultra" {
+		t.Fatalf("clamp ultra->persistent: got (%q, %v)", got, changed)
+	}
+
+	rewritten, orig, changed := withProxyMaxEffort([]byte(`{"model":"gpt-6.3-astra","reasoning":{"effort":"persistent"}}`), "codex-cli", "medium")
+	if !changed || orig != "persistent" || !strings.Contains(string(rewritten), `"effort":"medium"`) {
+		t.Fatalf("withProxyMaxEffort persistent: got (%s, %q, %v)", rewritten, orig, changed)
+	}
+	_, _, changed = withProxyMaxEffort([]byte(`{"model":"gpt-6.3-astra","reasoning":{"effort":"low"}}`), "codex-cli", "medium")
 	if changed {
 		t.Fatal("withProxyMaxEffort low should not change")
 	}
 
-	filtered := filterReasoningEfforts([]string{"low", "medium", "high", "xhigh"}, "medium")
-	if len(filtered) != 2 || filtered[0] != "low" || filtered[1] != "medium" {
-		t.Fatalf("filterReasoningEfforts: got %v, want [low medium]", filtered)
+	filtered := filterReasoningEfforts([]string{"low", "medium", "high", "xhigh", "max", "ultra", "persistent"}, "max")
+	if len(filtered) != 5 || filtered[4] != "max" {
+		t.Fatalf("filterReasoningEfforts(max): got %v, want [low medium high xhigh max]", filtered)
 	}
 }
 

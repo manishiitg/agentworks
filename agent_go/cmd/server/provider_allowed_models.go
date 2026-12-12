@@ -531,12 +531,14 @@ func limitProfileModelsToAccount(ctx context.Context, person string, profile age
 
 // reasoningEffortRank orders supported reasoning effort levels from lowest to highest.
 var reasoningEffortRank = map[string]int{
-	"minimal": 1,
-	"low":     2,
-	"medium":  3,
-	"high":    4,
-	"xhigh":   5,
-	"max":     6,
+	"minimal":    1,
+	"low":        2,
+	"medium":     3,
+	"high":       4,
+	"xhigh":      5,
+	"max":        6,
+	"ultra":      7,
+	"persistent": 8,
 }
 
 // normalizeMaxEffort validates and normalizes a company account's max_effort setting.
@@ -547,7 +549,7 @@ func normalizeMaxEffort(raw string) (string, error) {
 		return "", nil
 	}
 	if _, ok := reasoningEffortRank[trimmed]; !ok {
-		return "", fmt.Errorf("max_effort must be one of minimal, low, medium, high, xhigh, max (or empty to clear)")
+		return "", fmt.Errorf("max_effort must be one of minimal, low, medium, high, xhigh, max, ultra, persistent (or empty to clear)")
 	}
 	return trimmed, nil
 }
