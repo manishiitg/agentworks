@@ -217,145 +217,10 @@ func TestTeamDigestSummariesOnlyBoundaryAndRun(t *testing.T) {
 	}
 }
 
-// Protects #5143 Part 3: Ask the team puts digests first, lists ONLY Whole-chat
-// addresses (excludes Summaries-only, Private, Only-me), queues viewer's writer, and persists answer.
-func TestTeamAskTeamReadsDigestsFirstAndOnlyWholeChats(t *testing.T) {
-	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
-	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
-	t.Setenv("MULTI_USER_MODE", "true")
-	withMemoryUserDirectory(t, `{"users":[
-		{"id":"viewer","username":"viewer","role":"creator","products":["work"]},
-		{"id":"u-asha","username":"asha","role":"creator","products":["work"]},
-		{"id":"u-ravi","username":"ravi","role":"creator","products":["work"]},
-		{"id":"u-dev","username":"dev","role":"creator","products":["work"]}
-	]}`)
-	const project = "proj-digest-part3-test"
-	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: project, OwnerID: "viewer", ProjectID: project}); err != nil {
-		t.Fatal(err)
-	}
-
-	now := time.Now().UTC()
-	digestAt := now.Add(-2 * time.Hour).Truncate(time.Second)
-	todayStr := now.Format("2006-01-02")
-
-	team := crewTeam{
-		On:        true,
-		ProjectID: project,
-		Name:      "Core Team",
-		OwnerID:   "viewer",
-		People: []crewTeamPerson{
-			{UserID: "u-asha"},
-			{UserID: "u-ravi"},
-			{UserID: "u-dev"},
-		},
-		Agents: map[string]crewTeamRegisteredAgent{
-			"own-writer":   {ID: "own-writer", OwnerID: "viewer", ChatKey: project + ":side:writer", InTeam: true, Rule: crewTeamAgentRule{ChatShare: crewChatShareLive}},
-			"asha-whole":   {ID: "asha-whole", OwnerID: "u-asha", ChatKey: project + ":side:whole", InTeam: true, Rule: crewTeamAgentRule{ChatShare: crewChatShareLive}},
-			"ravi-summary": {ID: "ravi-summary", OwnerID: "u-ravi", ChatKey: project + ":side:sum", InTeam: true, Rule: crewTeamAgentRule{ChatShare: crewChatShareSummaries}},
-			"dev-private":  {ID: "dev-private", OwnerID: "u-dev", ChatKey: project + ":side:priv", InTeam: true, Rule: crewTeamAgentRule{ChatShare: crewChatShareAgent}},
-			"asha-only-me": {ID: "asha-only-me", OwnerID: "u-asha", ChatKey: project + ":side:mine", InTeam: false, Rule: crewTeamAgentRule{ChatShare: crewChatShareLive}},
-		},
-	}
-
-	people := []crewTeamAgentsPerson{
-		{
-			UserID: "viewer", Name: "Viewer", Owner: true, MacOn: true,
-			Agents: []crewTeamAgent{
-				{ID: "own-writer", Name: "My Helper", Tab: "writer", ChatKey: project + ":side:writer", Place: "mac", InTeam: true, Address: "agent:viewer/writer"},
-			},
-		},
-		{
-			UserID: "u-asha", Name: "Asha", MacOn: true,
-			Agents: []crewTeamAgent{
-				{ID: "asha-whole", Name: "Reviewer", Tab: "whole", ChatKey: project + ":side:whole", Place: "mac", InTeam: true, Address: "agent:asha/whole", lastWorkedAt: now.Add(-15 * time.Minute)},
-				{ID: "asha-only-me", Name: "Secret Draft", Tab: "mine", ChatKey: project + ":side:mine", Place: "mac", InTeam: false, Address: "agent:asha/onlyme", lastWorkedAt: now.Add(-10 * time.Minute)},
-			},
-		},
-		{
-			UserID: "u-ravi", Name: "Ravi", MacOn: true,
-			Agents: []crewTeamAgent{
-				{ID: "ravi-summary", Name: "Builder", Tab: "sum", ChatKey: project + ":side:sum", Place: "mac", InTeam: true, Address: "agent:ravi/sum", lastWorkedAt: now.Add(-15 * time.Minute)},
-			},
-		},
-		{
-			UserID: "u-dev", Name: "Dev", MacOn: true,
-			Agents: []crewTeamAgent{
-				{ID: "dev-private", Name: "QA Private", Tab: "priv", ChatKey: project + ":side:priv", Place: "mac", InTeam: true, Address: "agent:dev/priv", lastWorkedAt: now.Add(-15 * time.Minute)},
-			},
-		},
-	}
-
-	origDigests := crewTeamAskDigestsFn
-	origMail := crewTeamAgentMailFn
-	t.Cleanup(func() {
-		crewTeamAskDigestsFn = origDigests
-		crewTeamAgentMailFn = origMail
-	})
-
-	crewTeamAskDigestsFn = func(proj string, since time.Time, maxDays int) []committedTeamDigestItem {
-		return []committedTeamDigestItem{
-			{
-				Date:       todayStr,
-				Path:       "team/digests/" + todayStr + ".md",
-				ModifiedAt: digestAt.Format(time.RFC3339),
-				Content:    "## Highlights\n- Pair popover fix shipped [PR #511](https://example.com/pr/511)\n## Ravi (Summaries only)\n- **Done:** Faster project switching [PR #505](https://example.com/pr/505)",
-			},
-		}
-	}
-
-	var lastPrompt string
-	crewTeamAgentMailFn = func(api *StreamingAPI, ctx context.Context, claims *UserClaims, args map[string]any) (map[string]any, error) {
-		switch fmt.Sprint(args["action"]) {
-		case "queue":
-			lastPrompt = fmt.Sprint(args["message"])
-			return map[string]any{"inbox_id": "inbox-ask-1", "message_id": "msg-ask-1"}, nil
-		case "read":
-			return map[string]any{
-				"next_cursor": 1,
-				"messages":    []map[string]any{{"message": "Pair popover was fixed in PR #511."}},
-			}, nil
-		case "stop":
-			return map[string]any{"stopped": true}, nil
-		}
-		return nil, fmt.Errorf("unexpected mail action")
-	}
-
-	api := &StreamingAPI{}
-	claims := &UserClaims{UserID: "viewer", Username: "viewer"}
-	ctx := context.WithValue(context.Background(), UserContextKey, claims)
-
-	askReady := api.startCrewTeamAskTeamRun(ctx, claims, team, people, "What happened with Pair?", "")
-	<-askReady
-
-	var askRun *crewTeamAskTeamRun
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		askRun = readCrewTeamAskViewer(project, "viewer").Ask
-		if askRun != nil && askRun.Status == "done" {
-			break
-		}
-		time.Sleep(15 * time.Millisecond)
-	}
-	if askRun == nil || askRun.Status != "done" || !strings.Contains(askRun.Answer, "PR #511") {
-		t.Fatalf("expected completed Ask the team answer, got %+v", askRun)
-	}
-	if askRun.DigestsIncluded != 1 || askRun.WholeChatAgents != 1 || askRun.SummariesOnlyCount != 1 || askRun.PrivateCount != 1 {
-		t.Fatalf("unexpected Ask the team admission counts: %+v", askRun)
-	}
-	if strings.Contains(lastPrompt, "agent:ravi/sum") || strings.Contains(lastPrompt, "agent:dev/priv") || strings.Contains(lastPrompt, "agent:asha/onlyme") {
-		t.Fatalf("Ask the team prompt MUST NOT expose Summaries-only, Private, or Only-me agent addresses")
-	}
-	// The Ask the team view surfaces the persisted Ask run.
-	askView := api.buildCrewTeamAskTeamView(team, people, "viewer")
-	if askView.Ask == nil || askView.Ask.ID != askRun.ID {
-		t.Fatalf("expected Ask the team view to include persisted Ask run")
-	}
-}
-
 // Protects #5183: optional team/DIGEST.md custom digest instructions.
 // - Always-shared Team file (crewTeamSetupPath)
 // - Bounded at 4 KB with truncation note
-// - Appended after fixed Strict rules with safety-rules-always-win clause in Digest and Ask the team prompts
+// - Appended after fixed Strict rules with safety-rules-always-win clause in the Digest prompt
 // - Reported on team_sync action=digest view (Instructions.Exists / Bytes / Truncated)
 func TestTeamDigestCustomInstructions(t *testing.T) {
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
@@ -384,7 +249,7 @@ func TestTeamDigestCustomInstructions(t *testing.T) {
 		t.Fatal("absent team/DIGEST.md must not add custom instructions section")
 	}
 
-	// 2. Oversized (> 4 KB) file -> bounded, Truncated=true, included AFTER Strict rules in both prompts.
+	// 2. Oversized (> 4 KB) file -> bounded, Truncated=true, included AFTER Strict rules in the digest prompt.
 	oversized := "Focus on customer blockers and release risks.\n" + strings.Repeat("x", crewTeamDigestInstructionsMaxBytes+250)
 	crewTeamDigestInstructionsFn = func(project string) (string, bool) { return oversized, true }
 
@@ -394,24 +259,17 @@ func TestTeamDigestCustomInstructions(t *testing.T) {
 			view.Instructions.Exists, view.Instructions.Truncated, view.Instructions.Bytes, len(view.Instructions.Content))
 	}
 
-	digestPrompt := buildCrewTeamDigestPrompt(team, "2026-12-01", now.Add(-24*time.Hour), now, nil)
-	askPrompt := buildAskTeamPrompt(team, "Any blockers?", nil, nil)
-
-	for name, p := range map[string]string{
-		"digest":   digestPrompt,
-		"ask_team": askPrompt,
-	} {
-		strictIdx := strings.Index(p, "Strict rules:")
-		customIdx := strings.Index(p, "This team's own digest instructions")
-		if strictIdx < 0 || customIdx <= strictIdx {
-			t.Fatalf("%s prompt must place custom instructions AFTER Strict rules (strict=%d custom=%d)", name, strictIdx, customIdx)
-		}
-		if !strings.Contains(p, "Strict rules ALWAYS win") {
-			t.Fatalf("%s prompt must state that Strict rules always win on conflict", name)
-		}
-		if !strings.Contains(p, "Focus on customer blockers and release risks.") || !strings.Contains(p, "[truncated at 4 KB") {
-			t.Fatalf("%s prompt missing custom instructions body or truncation note", name)
-		}
+	p := buildCrewTeamDigestPrompt(team, "2026-12-01", now.Add(-24*time.Hour), now, nil)
+	strictIdx := strings.Index(p, "Strict rules:")
+	customIdx := strings.Index(p, "This team's own digest instructions")
+	if strictIdx < 0 || customIdx <= strictIdx {
+		t.Fatalf("digest prompt must place custom instructions AFTER Strict rules (strict=%d custom=%d)", strictIdx, customIdx)
+	}
+	if !strings.Contains(p, "Strict rules ALWAYS win") {
+		t.Fatal("digest prompt must state that Strict rules always win on conflict")
+	}
+	if !strings.Contains(p, "Focus on customer blockers and release risks.") || !strings.Contains(p, "[truncated at 4 KB") {
+		t.Fatal("digest prompt missing custom instructions body or truncation note")
 	}
 }
 

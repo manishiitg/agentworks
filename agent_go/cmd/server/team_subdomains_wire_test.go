@@ -15,7 +15,6 @@ import (
 // CrewPeopleReply preserves explicit `"changed": false` vs omitted `changed`.
 func TestTeamSubdomainsWireContractsMatch(t *testing.T) {
 	assertWireStructFieldParity(t, "crewTeamWriterAgent", reflect.TypeOf(crewTeamWriterAgent{}), "apicontract.TeamWriterAgent", reflect.TypeOf(apicontract.TeamWriterAgent{}))
-	assertWireStructFieldParity(t, "crewTeamAskTeamView", reflect.TypeOf(crewTeamAskTeamView{}), "apicontract.TeamAskTeamView", reflect.TypeOf(apicontract.TeamAskTeamView{}))
 	assertWireStructFieldParity(t, "crewTeamDigestView", reflect.TypeOf(crewTeamDigestView{}), "apicontract.TeamDigestView", reflect.TypeOf(apicontract.TeamDigestView{}))
 	assertWireStructFieldParity(t, "crewTeamSearchLiveAgent", reflect.TypeOf(crewTeamSearchLiveAgent{}), "apicontract.TeamSearchLiveAgent", reflect.TypeOf(apicontract.TeamSearchLiveAgent{}))
 	assertWireStructFieldParity(t, "crewTeamSearchDocHit", reflect.TypeOf(crewTeamSearchDocHit{}), "apicontract.TeamSearchDocHit", reflect.TypeOf(apicontract.TeamSearchDocHit{}))

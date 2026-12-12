@@ -147,17 +147,13 @@ func readCrewTeamDigestInstructions(project string) crewTeamDigestInstructionsVi
 	return out
 }
 
-func appendCrewTeamDigestInstructions(b *strings.Builder, inst crewTeamDigestInstructionsView, forDigest bool) {
+func appendCrewTeamDigestInstructions(b *strings.Builder, inst crewTeamDigestInstructionsView) {
 	if !inst.Exists || strings.TrimSpace(inst.Content) == "" {
 		return
 	}
 	b.WriteString("### This team's own digest instructions (`team/DIGEST.md`)\n")
-	if forDigest {
-		b.WriteString("Follow the team's preferences below for focus, layout/sections, what counts as a decision or knowledge entry, length, and tone.\n")
-		b.WriteString("If anything below conflicts with the Strict rules above (only verified Team data, no Private or Only-me chats, follow owner_guidance, never quote Summaries-only chats, no secrets, and the 3 output files), the Strict rules ALWAYS win.\n\n")
-	} else {
-		b.WriteString("Match this team's focus, length, and tone preferences below. If anything below conflicts with the Strict rules above (only verified Team data, no Private/Only-me/Summaries-only raw chats, follow owner_guidance, no secrets), the Strict rules ALWAYS win.\n\n")
-	}
+	b.WriteString("Follow the team's preferences below for focus, layout/sections, what counts as a decision or knowledge entry, length, and tone.\n")
+	b.WriteString("If anything below conflicts with the Strict rules above (only verified Team data, no Private or Only-me chats, follow owner_guidance, never quote Summaries-only chats, no secrets, and the 3 output files), the Strict rules ALWAYS win.\n\n")
 	b.WriteString(strings.TrimSpace(inst.Content))
 	if inst.Truncated {
 		b.WriteString("\n\n[truncated at 4 KB — trim team/DIGEST.md to keep everything in the prompt]")
@@ -420,13 +416,6 @@ func listCrewTeamDigestEntries(project string) []crewTeamDigestEntry {
 	return entries
 }
 
-type committedTeamDigestItem struct {
-	Date       string
-	Path       string
-	ModifiedAt string
-	Content    string
-}
-
 func committedTeamFileHash(project, rel string) string {
 	state, err := readCrewTeamCurrentState(project)
 	if err != nil {
@@ -437,36 +426,6 @@ func committedTeamFileHash(project, rel string) string {
 		return ""
 	}
 	return v.File.Hash
-}
-
-// committedTeamDigestsSince returns committed digest contents on or after the date of `since` (newest first, capped).
-func committedTeamDigestsSince(project string, since time.Time, maxDays int) []committedTeamDigestItem {
-	if maxDays <= 0 {
-		maxDays = 7
-	}
-	sinceDate := ""
-	if !since.IsZero() {
-		sinceDate = since.UTC().Format("2006-01-02")
-	}
-	entries := listCrewTeamDigestEntries(project)
-	var out []committedTeamDigestItem
-	for _, e := range entries {
-		if len(out) >= maxDays {
-			break
-		}
-		if sinceDate != "" && e.Date < sinceDate {
-			continue
-		}
-		if content, ok := committedTeamFile(project, e.Path); ok && strings.TrimSpace(content) != "" {
-			out = append(out, committedTeamDigestItem{
-				Date:       e.Date,
-				Path:       e.Path,
-				ModifiedAt: e.ModifiedAt,
-				Content:    content,
-			})
-		}
-	}
-	return out
 }
 
 func sanitizeDigestLinks(links []apicontract.TeamDigestLink) []apicontract.TeamDigestLink {
@@ -1022,7 +981,7 @@ func buildCrewTeamDigestPrompt(
 	b.WriteString("End your final reply with one concise summary line: `Digest complete`.\n\n")
 
 	customInst := readCrewTeamDigestInstructions(t.ProjectID)
-	appendCrewTeamDigestInstructions(&b, customInst, true)
+	appendCrewTeamDigestInstructions(&b, customInst)
 	logOnChange(
 		"team_digest_prompt|"+t.ProjectID,
 		"[TEAM_DIGEST] project=%s event=prompt_built custom_instructions=%t bytes=%d truncated=%t",
@@ -1197,7 +1156,7 @@ func (api *StreamingAPI) executeCrewTeamDigestRun(
 	runnerReason, runnerLastWorked := "online_project", "-"
 	if runnerAddr == "" {
 		own := crewTeamWriterAgentsOf(t, people, claims.UserID)
-		picked, reason := crewTeamPickWriter(own, "", "")
+		picked, reason := crewTeamPickWriter(own)
 		if picked == nil {
 			durMs := time.Since(started).Milliseconds()
 			_, _ = updateCrewTeamDigestConfig(t.ProjectID, func(c *crewTeamDigestConfig) {
@@ -1343,7 +1302,7 @@ func (api *StreamingAPI) executeCrewTeamDigestRun(
 	}
 }
 
-// --- The viewer's own writer agent: shared by the digest and Ask the team ---
+// --- The viewer's own writer agent for the digest ---
 
 const (
 	crewTeamDigestAskedCap = 300
@@ -1351,7 +1310,7 @@ const (
 	crewTeamWriterPollWait = 8 * time.Second
 )
 
-// crewTeamWriterAgent is one of the viewer's own Team agents that can write a digest or an Ask the team answer.
+// crewTeamWriterAgent is one of the viewer's own Team agents that can write a digest.
 type crewTeamWriterAgent struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
@@ -1440,37 +1399,11 @@ func crewTeamWriterAgentsOf(t crewTeam, people []crewTeamAgentsPerson, viewer st
 	return out
 }
 
-// crewTeamPickWriter picks the viewer's writer agent:
-// 1. Explicit writer chosen in the request (must be one of the viewer's own Team agents).
-// 2. The viewer's last chosen agent (preferred).
-// 3. The most recently used idle agent (preferring online).
-// 4. Busy/offline fallback if all own agents are busy or offline.
-func crewTeamPickWriter(own []crewTeamWriterAgent, explicit, preferred string) (*crewTeamWriterAgent, string) {
+// crewTeamPickWriter picks the viewer's writer agent: the most recently used idle agent (preferring online), else a
+// busy or offline one when all own agents are busy or offline.
+func crewTeamPickWriter(own []crewTeamWriterAgent) (*crewTeamWriterAgent, string) {
 	if len(own) == 0 {
 		return nil, "no_own_agent"
-	}
-	match := func(want string) *crewTeamWriterAgent {
-		want = strings.TrimSpace(want)
-		if want == "" {
-			return nil
-		}
-		for i := range own {
-			if strings.EqualFold(own[i].Address, want) || strings.EqualFold(own[i].ID, want) || strings.EqualFold(own[i].Name, want) {
-				cp := own[i]
-				return &cp
-			}
-		}
-		return nil
-	}
-	if explicit != "" {
-		if picked := match(explicit); picked != nil {
-			return picked, "explicit"
-		}
-	}
-	if preferred != "" {
-		if picked := match(preferred); picked != nil {
-			return picked, "last_chosen"
-		}
 	}
 	// Among idle agents, the most recently used first: live 1 Dec, the first-listed idle agent was a Mac default chat
 	// that had never been used and could not take the message ("unavailable"), so the run wrote nothing.
