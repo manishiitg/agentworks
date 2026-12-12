@@ -106,6 +106,10 @@ function ownWritableTabs(projectId?: string) {
   }).sort((a,b) => (b.lastAccessedAt || b.createdAt || 0) - (a.lastAccessedAt || a.createdAt || 0))
 }
 
+export function isOwnAppearanceChat(tabId: string): boolean {
+  return ownWritableTabs().some(tab => tab.tabId === tabId)
+}
+
 /** Global personal settings reuse an existing own chat; never send or create one. */
 export function fillOwnAgentDraft(prompt: string): boolean {
   if (!prompt.trim()) return false

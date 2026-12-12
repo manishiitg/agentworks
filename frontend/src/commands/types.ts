@@ -42,6 +42,7 @@ export interface CommandContext {
   isStreaming: boolean
   onSubmit: (msg: string) => void
   setInputText: (text: string) => void
+  openTheme?: (idea: string) => void
   openDialog: (name: DialogName) => void
   setTabConfig: ReturnType<typeof useChatStore.getState>['setTabConfig']
   addToast: (msg: string, type: 'success' | 'error' | 'info') => void
