@@ -270,7 +270,7 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 		// A joined online project's Builder turn also lists the Team agents it may ask as the project (#3664).
 		if viewer := crewTeamViewer(ctx, claims.UserID); viewer != claims.UserID {
 			vReaches, vOwn := crewTeamReachAndOwnProjectRows(ctx, viewer, getTeam)
-			viewerBridgeItems = crewTeamBridgeDirectoryItemsFrom(vReaches, vOwn)
+			viewerBridgeItems = crewTeamBridgeDirectoryItemsWithLoader(vReaches, vOwn, getTeam)
 		}
 		teamBridgeMS = time.Since(tTeamBridge).Milliseconds()
 	}()
@@ -521,7 +521,7 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 			agents = append(agents, row)
 		}
 	}
-	agents = append(agents, crewTeamBridgeDirectoryItemsFrom(callerReaches, callerOwn)...)
+	agents = append(agents, crewTeamBridgeDirectoryItemsWithLoader(callerReaches, callerOwn, getTeam)...)
 	if len(viewerBridgeItems) > 0 {
 		agents = append(agents, viewerBridgeItems...)
 	}
@@ -847,7 +847,7 @@ func filterAgentDirectory(directory map[string]any, query string) {
 				filtered = append(filtered, row)
 				continue
 			}
-			for _, field := range []string{"agent_name", "name", "label", "purpose", "description", "display", "id", "target", "team_name", "crew_name", "owner", "group", "parent"} {
+			for _, field := range []string{"agent_name", "name", "label", "purpose", "features", "responsibilities", "when_others_ask", "description", "display", "id", "target", "team_name", "crew_name", "owner", "group", "parent"} {
 				value, _ := row[field].(string)
 				if field == "purpose" {
 					if row["examples"] != nil {

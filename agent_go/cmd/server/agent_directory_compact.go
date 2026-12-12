@@ -29,8 +29,10 @@ func compactAgentDirectory(ctx context.Context, user string, directory map[strin
 			rows = append(rows, row)
 		}
 	}
+	you := agentDirectoryYouLabel(user)
 	counts := map[string]int{}
 	teams := map[string]int{}
+	owners := map[string]int{}
 	for _, row := range rows {
 		kind := stringField(row["kind"])
 		switch kind {
@@ -41,6 +43,13 @@ func compactAgentDirectory(ctx context.Context, user string, directory map[strin
 		counts[kind]++
 		if team := stringField(row["team_name"]); team != "" {
 			teams[team]++
+		}
+		owner := strings.TrimSpace(stringField(row["owner"]))
+		if owner == "" && row["yours"] == true {
+			owner = you
+		}
+		if owner != "" {
+			owners[owner]++
 		}
 	}
 	total := len(rows)
@@ -69,8 +78,8 @@ func compactAgentDirectory(ctx context.Context, user string, directory map[strin
 	rows = rows[offset:]
 	out := map[string]any{
 		"agents": []map[string]any{}, "total": total, "matched": matched,
-		"counts_by_kind": counts, "teams": []map[string]any{},
-		"hint": "More agents: call again with offset=next_offset, or use query=<agent name or Team>. Copy the exact target from a returned row; never shorten or guess it. Product IDs are not peer addresses.",
+		"counts_by_kind": counts, "teams": []map[string]any{}, "owners": []map[string]any{},
+		"hint": "More agents: call again with offset=next_offset, or use query=<agent name, owner, feature, or Team> (filtered queries also include examples, responsibilities, and when_others_ask). Copy the exact target from a returned row; never shorten or guess it. Product IDs are not peer addresses.",
 	}
 	projects := []map[string]any{}
 	for _, row := range projectRows {
@@ -113,12 +122,29 @@ func compactAgentDirectory(ctx context.Context, user string, directory map[strin
 		groups = append(groups, map[string]any{"name": directoryText(name, 80), "count": teams[name]})
 	}
 	out["teams"], out["team_count"] = groups, len(names)
+	ownerNames := make([]string, 0, len(owners))
+	for name := range owners {
+		ownerNames = append(ownerNames, name)
+	}
+	sort.Slice(ownerNames, func(i, j int) bool {
+		if owners[ownerNames[i]] != owners[ownerNames[j]] {
+			return owners[ownerNames[i]] > owners[ownerNames[j]]
+		}
+		return ownerNames[i] < ownerNames[j]
+	})
+	ownerSummary := []map[string]any{}
+	for _, name := range ownerNames {
+		if len(ownerSummary) == agentDirectoryMaxRows {
+			break
+		}
+		ownerSummary = append(ownerSummary, map[string]any{"name": directoryText(name, 80), "count": owners[name]})
+	}
+	out["owners"], out["owner_count"] = ownerSummary, len(ownerNames)
 	if directory["network_error"] != nil {
 		out["network_error"] = "Some network agents could not be loaded. Try again."
 	}
 	// #3666: your own agents carried no owner, so an agent read the owners it saw as the only people and missed
 	// its own person's agents. Name them, and say which account "you" is.
-	you := agentDirectoryYouLabel(user)
 	out["you"] = you
 	out["hint"] = stringField(out["hint"]) + " Rows with yours=true belong to your own person (" + you + "); every other owner is a separate person. parent/children show nested hierarchy (a child is a sub-agent under its parent supervisor, both yours and admitted across Teams), worker=true marks a worker whose questions go to its parent on parent-started turns, workers lists its child workers, and group is a left-menu group (siblings with the same parent or same group are working equals); layout only, not access. Before asking an agent what it already did or decided, use agent_status (for yours=true or can_read_chat=true) or read_agent_chat / messages action=history (for can_read_chat=true) to read without interrupting it."
 	kept := []map[string]any{}
@@ -161,6 +187,20 @@ func compactAgentDirectory(ctx context.Context, user string, directory map[strin
 		}
 		if purpose := stringField(row["purpose"]); purpose != "" {
 			item["purpose"] = directoryText(purpose, 240)
+		}
+		if features := stringField(row["features"]); features != "" {
+			item["features"] = directoryText(features, 240)
+		}
+		if strings.TrimSpace(query) != "" {
+			if responsibilities := stringField(row["responsibilities"]); responsibilities != "" {
+				item["responsibilities"] = directoryText(responsibilities, 360)
+			}
+			if examples := agentDirectoryBoundedStrings(row["examples"], 6, 120); len(examples) > 0 {
+				item["examples"] = examples
+			}
+			if limits := stringField(row["when_others_ask"]); limits != "" {
+				item["when_others_ask"] = directoryText(limits, 240)
+			}
 		}
 		out["agents"] = append(kept, item)
 		out["returned"], out["truncated"], out["next_offset"] = len(kept)+1, true, matched

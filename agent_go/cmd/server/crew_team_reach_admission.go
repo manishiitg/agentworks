@@ -230,16 +230,55 @@ func crewTeamReachAndOwnProjectRows(ctx context.Context, viewer string, loadTeam
 // crewTeamBridgeDirectoryItemsFrom formats already-resolved reachable and own-project Team rows
 // without re-scanning team-folders (#6901).
 func crewTeamBridgeDirectoryItemsFrom(reaches, own []crewTeamReachableAgent) []map[string]interface{} {
+	return crewTeamBridgeDirectoryItemsWithLoader(reaches, own, readCrewTeam)
+}
+
+// crewTeamBridgeDirectoryItemsWithLoader formats Team rows and attaches the agent card fields
+// (features, responsibilities, teammate-facing when_others_ask) from the Team record (#7368).
+func crewTeamBridgeDirectoryItemsWithLoader(reaches, own []crewTeamReachableAgent, loadTeam func(string) (crewTeam, error)) []map[string]interface{} {
 	items := make([]map[string]interface{}, 0, len(reaches)+len(own))
 	rows := make([]crewTeamReachableAgent, 0, len(reaches)+len(own))
 	rows = append(rows, reaches...)
 	rows = append(rows, own...)
+	teamCache := map[string]crewTeam{}
+	teamSeen := map[string]bool{}
+	ruleFor := func(teamID, agentID string) crewTeamAgentRule {
+		if loadTeam == nil || teamID == "" || agentID == "" {
+			return crewTeamAgentRule{}
+		}
+		if !teamSeen[teamID] {
+			teamSeen[teamID] = true
+			if loaded, err := loadTeam(teamID); err == nil {
+				teamCache[teamID] = loaded
+			}
+		}
+		t, ok := teamCache[teamID]
+		if !ok {
+			return crewTeamAgentRule{}
+		}
+		registered, ok := t.Agents[agentID]
+		if !ok {
+			return crewTeamAgentRule{}
+		}
+		return t.withProjectRecord(registered).Rule
+	}
 	for i, row := range rows {
 		presence := "Offline"
 		if row.Online {
 			presence = "Online"
 		}
 		item := map[string]interface{}{"agent_name": row.Address, "name": row.Name, "purpose": row.Purpose, "examples": row.Examples, "label": row.Name, "id": row.Address, "target": row.Address, "agent_id": row.ID, "team_project_id": row.Team, "team_name": row.TeamName, "owner": row.Person, "kind": "team_agent", "type": "In-team agent", "shared": true, "place": row.Place, "terminal": row.Terminal, "online": row.Online, "presence": presence, "reach": "Ask or send through AgentBridge; replies stay in the original inbox."}
+		if rule := ruleFor(row.Team, row.ID); !rule.empty() {
+			if rule.Features != "" {
+				item["features"] = rule.Features
+			}
+			if rule.Responsibilities != "" {
+				item["responsibilities"] = rule.Responsibilities
+			}
+			if rule.WhenOthersAsk != "" {
+				item["when_others_ask"] = rule.WhenOthersAsk
+			}
+		}
 		if row.ChatReadable {
 			item["can_read_chat"] = true
 		}
