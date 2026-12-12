@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -349,6 +350,38 @@ func TestCrewTeamOnlineProjectAgentReach(t *testing.T) {
 	}
 	if got := messageCallerTeamAgentID("ann", triggerLinkCaller{Stamp: triggerCaller{Type: triggerCallerCrew, ID: "srv"}, Chat: chat}); got != ownID {
 		t.Fatalf("with the project's own Team record present, its chat is Team agent %q, want its row in the joined Team", got)
+	}
+	// #7449: a joined chat keeps its own endpoint, even for private
+	// requests to its maker. Sharing adds the stable ID for progress.
+	api := &StreamingAPI{}
+	caller := triggerLinkCaller{Stamp: triggerCaller{Type: triggerCallerCrew, ID: "srv"}, Chat: chat}
+	joined, sender, endpoint, err := api.agentTeamOfCaller(t.Context(), "ann", caller)
+	if err != nil || joined.ProjectID != "mac" || sender.ID != ownID || endpoint.ID != "srv" || endpoint.TeamAgentID != "" {
+		t.Fatalf("private online caller team=%s agent=%s err=%v", joined.ProjectID, sender.ID, err)
+	}
+	if got, ok := agentTeamAskerRow(joined, endpoint); !ok || got.ID != ownID {
+		t.Fatal("private request did not resolve its maker's online chat")
+	}
+	if _, err := api.sendAgentTeamRequest(t.Context(), "ann", caller, "person:owner", "Request", "", nil); err == nil || !strings.Contains(err.Error(), "only ask its own person") {
+		t.Fatalf("expected private agent refusal, got %v", err)
+	}
+	sender.InTeam = true
+	joined.Agents[ownID] = sender
+	if err := writeCrewTeamAgentFixture(joined); err != nil {
+		t.Fatal(err)
+	}
+	joined, _, endpoint, err = api.agentTeamOfCaller(t.Context(), "ann", caller)
+	if got, ok := agentTeamAskerRow(joined, endpoint); err != nil || !ok || got.ID != ownID || endpoint.TeamAgentID != ownID || endpoint.TeamProjectID != "mac" {
+		t.Fatalf("handover did not resolve its online sender: %v", err)
+	}
+	wrong := endpoint
+	wrong.ID = "other"
+	if _, ok := agentTeamAskerRow(joined, wrong); ok {
+		t.Fatal("accepted a matching agent ID from a different project")
+	}
+	joined.People = nil
+	if _, ok := agentTeamAskerRow(joined, endpoint); ok {
+		t.Fatal("accepted a former member as the handover sender")
 	}
 	if dir, err := crewTeamDir("srv"); err != nil || os.RemoveAll(dir) != nil {
 		t.Fatal("could not remove the online project's own Team record")
