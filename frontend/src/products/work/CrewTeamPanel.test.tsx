@@ -21,7 +21,7 @@ vi.mock('../../utils/agentPurposeDraft',()=>({fillAskFromMyAgentDraft:vi.fn(),fi
 vi.mock('../../components/chat/chatTabName',()=>({ownerShortName:(v:string)=>v}))
 vi.mock('../../services/api',()=>({default:{post:vi.fn()},getAuthToken:()=>'',getApiBaseUrl:()=>'',getDesktopApiBaseUrl:()=>'',onAuthTokenChange:()=>()=>{}}))
 vi.mock('./teamApi',()=>({useTeamTab:()=>({}),teamAgentFor:vi.fn()}))
-vi.mock('./TeamPanel',()=>({TeamPanel:({agents,onAsk,selectedPerson}:any)=><>{agents.map((row:any)=><button key={row.id} onClick={()=>onAsk(row)}>{row.name}</button>)}</>}))
+vi.mock('./TeamPanel',()=>({TeamPanel:({agents,onAsk,sharedChats}:any)=><>{sharedChats}{agents.map((row:any)=><button key={row.id} onClick={()=>onAsk(row)}>{row.name}</button>)}</>}))
 // #3426: a teammate agent with a hidden chat opens in the main chat like any agent (its notice and Ask there), never
 // its refused transcript and never a side view.
 it('opens a hidden-chat teammate agent in the main chat',async()=>{
@@ -63,3 +63,20 @@ it('renders the Team panel for a server project with shared_in when team.on is f
  } finally {await act(async()=>root.unmount())}
 })
 
+
+it('groups invites by owner ID, preserving different chat permissions and destinations (#7386)',async()=>{
+ const invite={chat_invited:true,owner_id:'first',owner_name:'Colleague',can_pair_write:true}
+ const agents=[{...invite,id:'a',name:'Design'},{...invite,id:'b',name:'Review',watch_key:'review',can_pair_write:false},{...invite,id:'c',name:'QA',owner_id:'second'}]
+ const team:any={target:{project:'crew',connection:'server'},view:{team:{on:true},agents}}
+ const host=document.createElement('div');const root=createRoot(host)
+ try {
+  await act(async()=>root.render(<CrewTeamPanel scope="groups" projectId="crew" team={team} onPanelView={f.view}/>))
+  const groups=host.querySelectorAll('[role="group"]')
+  expect(groups).toHaveLength(2)
+  const chats=groups[0].querySelectorAll('button')
+  expect(chats[0].textContent).toContain('Can pair')
+  expect(chats[1].textContent).toContain('Can view')
+  await act(async()=>chats[1].click())
+  expect(openTeammateAgent).toHaveBeenCalledWith('crew','review','first')
+ } finally {await act(async()=>root.unmount())}
+})

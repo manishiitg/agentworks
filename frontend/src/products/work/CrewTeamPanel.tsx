@@ -1,3 +1,4 @@
+import { Avatar } from '../../components/ui/Avatar'
 import { useState } from 'react'
 import { openOwnOnlineAgent } from './openOwnOnlineAgent'
 import { openTerminalConversation } from './terminalConversationSelection'
@@ -71,21 +72,40 @@ export function CrewTeamPanel({ scope, projectId, team, panelView='live', onPane
  const openShared=(row:TeamPanelShared)=>{openCrewAccess(projectId,'','team','agents');window.setTimeout(()=>document.getElementById(`team-agent-card-${row.key}`)?.scrollIntoView({block:'center'}),300)}
  const catchUpMembers = (team.view.people||[]).filter(p => p.note !== 'invited').map(p => ({ user_id: p.user_id, name: p.name, you: p.you }))
  const invitedChats=team.view.agents.filter(a=>!a.mine&&a.chat_invited)
+ const current=activeTab ? openChatTeamAgent(team,projectId) : undefined
+ const byOwner=new Map<string,typeof invitedChats>()
+ for(const chat of invitedChats){
+  const group=byOwner.get(chat.owner_id)
+  if(group)group.push(chat)
+  else byOwner.set(chat.owner_id,[chat])
+ }
  const sharedChats=invitedChats.length>0 && <details key={scope} className="group/chats border-t border-border/60 pt-1">
    <summary className="flex cursor-pointer list-none items-center gap-2 rounded-md px-1.5 py-2 text-xs hover:bg-background/40 [&::-webkit-details-marker]:hidden">
     <span className="flex-1">Shared chats</span><span className="text-muted-foreground">{invitedChats.length}</span>
     <span aria-hidden className="text-muted-foreground group-open/chats:rotate-90">›</span>
    </summary>
-   {invitedChats.map(a=><button type="button" key={a.id} onClick={()=>openTeammateAgent(projectId,a.watch_key||a.key,a.owner_id)} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted">
-     <span className="min-w-0 flex-1 truncate">{a.owner_name} · {a.name}</span><span className="shrink-0 text-[10px] text-muted-foreground">{a.can_pair_write?'Can pair':'Can view'}</span>
-   </button>)}
+   {Array.from(byOwner,([owner,chats])=>{
+     const person=team.view!.people?.find(p=>p.user_id===owner)
+     const label=person?.name||chats[0].owner_name
+     const mixed=chats.some(chat=>!!chat.can_pair_write!==!!chats[0].can_pair_write)
+     const mode=(pair?:boolean)=><span className="shrink-0 text-[10px] text-muted-foreground">{pair?'Can pair':'Can view'}</span>
+     return <div key={owner} role="group" aria-label={label} className="mt-2 px-1.5">
+       <div className="flex items-center gap-2">
+         <Avatar {...person} name={label} connection={target?.connection} className="h-4 w-4 shrink-0 text-[8px]"/>
+         <span className="flex-1 truncate font-medium">{label}</span>{!mixed&&mode(chats[0].can_pair_write)}
+       </div>
+       {chats.map(a=><button type="button" key={a.id} onClick={()=>openTeammateAgent(projectId,a.watch_key||a.key,a.owner_id)} className="flex w-full items-center gap-2 rounded-md py-1.5 pl-6 text-left text-xs hover:bg-muted">
+         <span className="min-w-0 flex-1 break-words">{a.name}</span>{mixed&&mode(a.can_pair_write)}
+       </button>)}
+     </div>
+   })}
   </details>
  return <>
-  <TeamPanel sharedChats={sharedChats} connection={target?.connection} target={target||undefined} onlineProjects={team.view.online_projects} onOpenProject={openProject} onCatchUp={triggerCatchUp} files={(team.view.team.folder_access || (setupsToDo ?? 0) > 0) ? <TeamFilesRow projectId={projectId} target={target||undefined} sync={team.view.sync} enabled={!!team.view.team.folder_access} folder={team.view.team.folder.folders?.find(item=>!item.file)?.path} setupsToDo={setupsToDo}/> : undefined} selectedPerson={selectedPerson} onPersonSelect={onPersonSelect} people={team.view.people} view={panelView} onNavigate={onPanelView} shared={shared} onShared={openShared} scope={scope} agents={rows} onAsk={ask}/>
+  <TeamPanel overlaps={current?.overlaps} sharedChats={sharedChats} connection={target?.connection} target={target||undefined} onlineProjects={team.view.online_projects} onOpenProject={openProject} onCatchUp={triggerCatchUp} files={(team.view.team.folder_access || (setupsToDo ?? 0) > 0) ? <TeamFilesRow projectId={projectId} target={target||undefined} sync={team.view.sync} enabled={!!team.view.team.folder_access} folder={team.view.team.folder.folders?.find(item=>!item.file)?.path} setupsToDo={setupsToDo}/> : undefined} selectedPerson={selectedPerson} onPersonSelect={onPersonSelect} people={team.view.people} view={panelView} onNavigate={onPanelView} shared={shared} onShared={openShared} scope={scope} agents={rows} onAsk={ask}/>
   {!onCatchUp && catchUp && target && (
    <TeamCatchUpModal
     target={target}
-    currentWriter={openChatTeamAgent(team, projectId)?.address}
+    currentWriter={current?.address}
     teamName={team.view.team.name || team.view.shared_in}
     members={catchUpMembers}
     initialUsers={catchUp.users}

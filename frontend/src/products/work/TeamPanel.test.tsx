@@ -43,7 +43,6 @@ it('keeps agents behind the person row and excludes helpers from the count',asyn
  await draw('person-1')
  const view=host.querySelector('[aria-label="Colleague\'s agents"]')!
  expect(view.textContent).toContain('Review');expect(view.textContent).not.toContain('Small helper')
- expect(view.querySelector('[role="img"][aria-label="Claude Code"] img')?.getAttribute('src')).toBe('/provider-icons/claude.ico')
  const hover=view.querySelector('[aria-label="Open Colleague\'s Review"]')?.getAttribute('title')
  expect(hover).toContain('Explain a failure');expect(hover).toContain('Update needed')
  expect(view.querySelector('[aria-label="Open Colleague\'s Measurements"]')?.getAttribute('title')).toContain('Shared doing line')
@@ -102,11 +101,8 @@ it('shows a selected person in place, working first and idle dimmed, and clears 
  expect(buttons[0].textContent).toContain('worktracker')
  expect(buttons[0].querySelector('.font-medium')?.classList.contains('flex-1')).toBe(true)
  expect(buttons[1].classList.contains('opacity-65')).toBe(true)
- expect(list.textContent).toContain('Idle')
+ expect(list.querySelector('input[type=search]')).toBeTruthy()
  expect(list.querySelectorAll('button')).toHaveLength(3) // Back and two compact rows; an agent row opens its chat or ask.
- expect(buttons[0].querySelector('[role="img"][aria-label="Claude Code"]')).not.toBeNull()
- // An agent with no known coding program shows no program icon (CodingCliIcon renders nothing).
- expect(buttons[1].querySelector('[role="img"][aria-label="terminal"]')).toBeNull()
  expect(list.textContent).not.toContain('To talk to')
  await act(async()=>root.render(<TeamPanel scope="one" people={[selected]} selectedPerson="person-1" onPersonSelect={select} agents={[]} onAsk={ask} onNavigate={navigate}/>))
  expect(host.textContent).toContain("Colleague hasn't added an agent to this Team yet.")
@@ -159,7 +155,7 @@ it('lists an online project and opens an online project view like a teammate',as
  expect(projectBtns[3].textContent).toContain('my-private-bot')
  expect(projectBtns[3].textContent).toContain('Only you')
  expect(projectBtns[1].classList.contains('opacity-65')).toBe(true)
- expect(list.textContent).toContain('Idle')
+ expect(list.querySelector('input[type=search]')).toBeTruthy()
  await click('Open ↗');expect(openProject).toHaveBeenCalledWith('project:proj-online')
  await click('Back to people');expect(select).toHaveBeenCalledWith(undefined)
 })
@@ -174,6 +170,7 @@ it('renders compact Ask, Pair and Fork actions on teammate rows when target is s
    <TeamPanel scope="sidebar-actions" target={{project:'team-proj',connection:'srv-1'}} people={[{user_id:'u2',name:'Colleague',active:true,can_remove:false,you:false}]} selectedPerson="u2" agents={[sharedRow,privateRow,pairedRow].map(row=>({...row,person_id:'u2'}))} view="live" onNavigate={navigate} onAsk={ask}/>
   </WorkspaceContextCard>,
  ))
+ await act(async()=>host.querySelector<HTMLElement>('summary[aria-label="More options for Tunnel POC"]')!.click())
  const sharedActions=host.querySelector('[aria-label="Actions for Tunnel POC"]')!
  expect(sharedActions.querySelector('button[aria-label="Ask Tunnel POC"]')).toBeTruthy()
  expect(sharedActions.querySelector('button[aria-label="Ask Colleague to pair"]')).toBeTruthy()
@@ -201,4 +198,17 @@ it('renders compact Ask, Pair and Fork actions on teammate rows when target is s
  const personActions=host.querySelector('[aria-label="Actions for Live debug"]')!
  expect(personActions.querySelector('[aria-label="In chat with Live debug"]')).toBeTruthy()
  expect(personActions.querySelector('button[aria-label="Join pair in Live debug"]')).toBeNull()
+})
+
+it('only links reachable peers with evidence from the open agent, once per peer (#7386)',async()=>{
+ const overlap={kind:'file',files:['src/main.ts'],repo:'app',peer_id:'peer',peer_name:'Review',peer_owner:'Colleague',peer_owner_id:'person-1'}
+ const draw=(rows:TeamPanelAgent[])=>act(async()=>root.render(<TeamPanel scope="related" agents={rows} overlaps={[overlap,overlap]} onAsk={ask} onNavigate={navigate}/>))
+ await draw(agents)
+ const links=host.querySelectorAll('button')
+ expect(links).toHaveLength(1)
+ expect(links[0].textContent).toContain('main.ts')
+ await act(async()=>links[0].click())
+ expect(ask).toHaveBeenCalledWith(agents[1])
+ await draw(agents.filter(a=>a.id!=='peer'))
+ expect(host.querySelector('button')).toBeNull()
 })
