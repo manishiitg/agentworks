@@ -6,7 +6,7 @@ import { formatTokens } from '../../utils/formatTokens'
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import * as Menu from '@radix-ui/react-dropdown-menu'
-import { ArrowRight, BarChart3, Check, ChevronDown, ChevronLeft, ChevronRight, Laptop, LogIn, Plus, Server, Settings2, Terminal, X } from 'lucide-react'
+import { ArrowRight, BarChart3, Check, ChevronDown, ChevronLeft, ChevronRight, Laptop, LogIn, Plus, RefreshCw, Server, Settings2, Terminal, X } from 'lucide-react'
 import { useMobileViewport } from '../../hooks/useMobileViewport'
 import { useQueryClient } from '@tanstack/react-query'
 import { agentApi } from '../../services/api'
@@ -264,6 +264,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
   const { projectId, serverConnection, sshMachine, sourceConnection } = useChatMachinePlace(meta)
   const [machineAccountsModal, setMachineAccountsModal] = useState<{ addProvider?: string } | null>(null)
   const [byokBrowseModal, setByokBrowseModal] = useState<{ initialSearch: string } | null>(null)
+  const [refreshingAccounts, setRefreshingAccounts] = useState(false)
   const macProject = meta?.agentProfileChatLocation === 'mac' && !sourceConnection && projectId ? projectId : undefined
   const effectiveWorkspacePath = sourceConnection || macProject ? '' : workspacePath
   const key = meta?.agentProfileConversationKey
@@ -328,6 +329,31 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
     void queryClient.invalidateQueries({ queryKey: workChatModelsQueryKey(profileId, projectId) })
   }
   const openMachineAccounts = (addProvider?: string) => setMachineAccountsModal({ addProvider })
+  const refreshAccountsNow = async () => {
+    if (refreshingAccounts || macProject) return
+    setRefreshingAccounts(true)
+    try {
+      await sources.refresh({ force: true })
+    } catch {
+      // ignore transient refresh failure; user can retry
+    } finally {
+      setRefreshingAccounts(false)
+    }
+  }
+  const refreshAccountsButton = !macProject ? (
+    <button
+      type="button"
+      data-testid="composer-refresh-accounts"
+      aria-label="Refresh accounts"
+      title="Sync & refresh accounts"
+      disabled={refreshingAccounts}
+      onPointerDown={event => event.stopPropagation()}
+      onClick={event => { event.preventDefault(); event.stopPropagation(); void refreshAccountsNow() }}
+      className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+    >
+      <RefreshCw className={`h-3 w-3 ${refreshingAccounts ? 'animate-spin' : ''}`} aria-hidden="true" />
+    </button>
+  ) : null
   const closeMachineAccounts = () => {
     setMachineAccountsModal(null)
     refreshMachineSources()
@@ -672,9 +698,24 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
               ) : (
                 <span className="text-sm font-semibold text-foreground">{mobileSheetTitle}</span>
               )}
-              <button type="button" aria-label="Close" onClick={() => onMenuOpen(false)} className="inline-flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground">
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
+              <div className="flex items-center gap-1">
+                {!macProject && !pendingSwitch && (
+                  <button
+                    type="button"
+                    data-testid="composer-refresh-accounts"
+                    aria-label="Refresh accounts"
+                    title="Sync & refresh accounts"
+                    disabled={refreshingAccounts}
+                    onClick={() => void refreshAccountsNow()}
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${refreshingAccounts ? 'animate-spin' : ''}`} aria-hidden="true" />
+                  </button>
+                )}
+                <button type="button" aria-label="Close" onClick={() => onMenuOpen(false)} className="inline-flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground">
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
             </div>
 
             {pendingSwitch ? (
@@ -907,7 +948,10 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
         </Menu.Item>
       </>}
     </div>}
-    <Menu.Label className={labelClass}>Model setup</Menu.Label>
+    <div className="flex items-center justify-between gap-2 pr-1">
+      <Menu.Label className={labelClass}>Model setup</Menu.Label>
+      {refreshAccountsButton}
+    </div>
     <Menu.Sub>
       {subRow('Model', modelLabel, TID.MODEL_SETUP_MODEL)}
       <Menu.Portal><Menu.SubContent sideOffset={6} collisionPadding={12} className={subContentClass}>
@@ -975,7 +1019,10 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
             <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           </Menu.SubTrigger>
           <Menu.Portal><Menu.SubContent sideOffset={6} collisionPadding={12} className={contentClass}>
-            <Menu.Label className={labelClass}>Account</Menu.Label>
+            <div className="flex items-center justify-between gap-2 pr-1">
+              <Menu.Label className={labelClass}>Account</Menu.Label>
+              {refreshAccountsButton}
+            </div>
             {accounts.map(account => {
               const available = accountUsable(account) && accountConfigured(account)
               const current = option.id === selectedOption.id && account.id === currentAccountId
@@ -1002,6 +1049,10 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
     {currentAccounts.length > 0 && <Menu.Sub>
       {subRow('Account', inUseAccountChoice ? accountChoiceLabel(inUseAccountChoice) : NO_LONGER_AVAILABLE, TID.MODEL_SETUP_ACCOUNT)}
       <Menu.Portal><Menu.SubContent sideOffset={6} collisionPadding={12} className={contentClass}>
+        <div className="flex items-center justify-between gap-2 pr-1">
+          <Menu.Label className={labelClass}>Account</Menu.Label>
+          {refreshAccountsButton}
+        </div>
         {currentAccounts.map(account => {
           const available = accountUsable(account) && accountConfigured(account)
           const status = accountStatusMeta(account, available)

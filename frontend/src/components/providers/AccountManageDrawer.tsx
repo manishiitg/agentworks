@@ -597,11 +597,15 @@ export default function AccountManageDrawer({
       setMacApp(next)
       if (action === 'finish') setCallbackUrl('')
       if (action === 'sign_out') {
+        window.dispatchEvent(new CustomEvent('provider-connections-changed', { detail: { refresh: true } }))
         onChanged({ refreshRemote: isViaServer })
         if (isViaServer) {
           onClose()
           return
         }
+      } else if (next.signed_in_as) {
+        window.dispatchEvent(new CustomEvent('provider-connections-changed', { detail: { refresh: true } }))
+        onChanged({ refreshRemote: isViaServer })
       }
     } catch (err) {
       setError(providerApiErrorText(err, 'Could not update desktop app sharing.'))
