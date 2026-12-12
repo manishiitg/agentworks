@@ -50,11 +50,11 @@ export default function BuilderModelChips({ workspacePath, sessionId, label, fal
   })))
   const llmConfig = useWorkflowManifestStore(state => state.getWorkflowByPath(workspacePath)?.manifest?.capabilities?.llm_config)
   const [accounts, setAccounts] = useState<ProviderConnection[] | null>(null)
-  const [cursorModels, setCursorModels] = useState<DynamicModelEntry[]>([])
-  const [cursorOpen, setCursorOpen] = useState(false)
+  const [accountModels, setAccountModels] = useState<DynamicModelEntry[]>([])
+  const [accountPickerOpen, setAccountPickerOpen] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
-  const usesCursorPicker = useRef(false)
-  useOpenFromStatusBar(sessionId, () => (usesCursorPicker.current ? setCursorOpen : setMenuOpen)(true))
+  const usesAccountPicker = useRef(false)
+  useOpenFromStatusBar(sessionId, () => (usesAccountPicker.current ? setAccountPickerOpen : setMenuOpen)(true))
   const [saving, setSaving] = useState(false)
 
   useEffect(() => { if (!providerManifestLoaded) void loadProviderManifest() }, [providerManifestLoaded, loadProviderManifest])
@@ -73,18 +73,19 @@ export default function BuilderModelChips({ workspacePath, sessionId, label, fal
   const builder = useMemo(() => workflowBuilderLLM(llmConfig, providerManifest), [llmConfig, providerManifest])
   const provider = builder?.provider
   const accountId = builder?.connection_id || (provider ? `global:${provider}` : '')
-  // Cursor's models come from the account itself, as on the Models page (PLAT-872).
-  const cursorAccountId = provider === 'cursor-cli' ? accountId : ''
+  // Cursor and Antigravity list runnable models from the selected account (e.g. Gemini + Claude on Antigravity).
+  const isAccountListed = provider === 'cursor-cli' || provider === 'agy-cli'
+  const listedAccountId = isAccountListed ? accountId : ''
   useEffect(() => {
     let cancelled = false
-    setCursorModels([])
-    if (cursorAccountId) {
-      void llmConfigService.getProviderModels('cursor-cli', false, false, { connection_id: cursorAccountId, workspace_path: workspacePath, product: '' }).then(result => {
-        if (!cancelled) setCursorModels(result.selection_disabled ? [] : result.models || [])
+    setAccountModels([])
+    if (provider && listedAccountId) {
+      void llmConfigService.getProviderModels(provider, false, false, { connection_id: listedAccountId, workspace_path: workspacePath, product: '' }).then(result => {
+        if (!cancelled) setAccountModels(result.selection_disabled ? [] : result.models || [])
       }).catch(() => undefined)
     }
     return () => { cancelled = true }
-  }, [cursorAccountId, workspacePath])
+  }, [provider, listedAccountId, workspacePath])
 
   const allowed = accounts?.find(account => account.id === accountId)?.allowed_models
   const options = useMemo(() => {
@@ -153,18 +154,18 @@ export default function BuilderModelChips({ workspacePath, sessionId, label, fal
       <Settings2 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />Change model or account…
     </Menu.Item>
   </> : null
-  const cursorChoices = provider === 'cursor-cli'
-    ? cursorModels.filter(model => !hasModelLimit(allowed) || isModelAllowed(model.model_id, allowed)) : []
-  usesCursorPicker.current = provider === 'cursor-cli'
-  if (provider === 'cursor-cli') {
-    const cursorLabel = cursorChoices.find(model => model.model_id === builder.model_id)?.model_name || label
-    if (cursorChoices.length < 2) return <>{fallback}</>
-    return <Chip label={cursorLabel} ariaLabel={`Model: ${cursorLabel}`} disabled={saving} open={cursorOpen} onOpenChange={setCursorOpen} wide>
+  const accountChoices = isAccountListed
+    ? accountModels.filter(model => !hasModelLimit(allowed) || isModelAllowed(model.model_id, allowed)) : []
+  usesAccountPicker.current = isAccountListed
+  if (isAccountListed) {
+    const accountLabel = accountChoices.find(model => model.model_id === builder.model_id)?.model_name || label
+    if (accountChoices.length < 2) return <>{fallback}</>
+    return <Chip label={accountLabel} ariaLabel={`Model: ${accountLabel}`} disabled={saving} open={accountPickerOpen} onOpenChange={setAccountPickerOpen} wide>
       {/* The menu's type-to-jump would take the search box's keys. */}
       <div onKeyDown={event => event.stopPropagation()}>
-        <AccountModelPicker models={cursorChoices} selectedModelId={builder.model_id} onSelect={modelId => {
-          setCursorOpen(false)
-          if (modelId !== builder.model_id) void save({ provider: 'cursor-cli' as LLMProvider, model_id: modelId })
+        <AccountModelPicker models={accountChoices} selectedModelId={builder.model_id} onSelect={modelId => {
+          setAccountPickerOpen(false)
+          if (modelId !== builder.model_id) void save({ provider: provider as LLMProvider, model_id: modelId })
         }} />
       </div>
       {contextItems}

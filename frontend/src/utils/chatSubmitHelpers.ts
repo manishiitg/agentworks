@@ -10,6 +10,7 @@ import type { ChatTab } from '../stores/useChatStore'
 import type { ModeCategory } from '../stores/useModeStore'
 import { useChatStore } from '../stores/useChatStore'
 import { useWorkflowStore } from '../stores/useWorkflowStore'
+import { agyModelParts } from './agyModels'
 import { logger } from './logger'
 import type { AgentProfileProviderOption } from './agentProfileCapabilities'
 
@@ -240,7 +241,7 @@ export function offeredProfileReasoningEffort(
   if (!engine) return effort
   const option = options.find(candidate => candidate.id === engine)
   if (option?.provider === 'agy-cli') {
-    const modelEffort = modelId?.match(/-(low|medium|high)$/)?.[1]
+    const modelEffort = agyModelParts(modelId || '').effort
     if (modelEffort && option.reasoning_efforts?.includes(modelEffort)) return modelEffort
   }
   if (!effort) return effort

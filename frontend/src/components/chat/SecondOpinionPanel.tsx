@@ -51,7 +51,7 @@ function severityBadgeClass(severity: ReviewSeverity): string {
  * clean ("No blockers found") state, error/limit fallback, and "Open as tab".
  */
 
-type ListedModel = { model_id: string; model_name?: string }
+type ListedModel = { model_id: string; model_name?: string; group?: string }
 // Listed models per provider account, kept for the app session (or the listing in progress).
 const listedModelCache = new Map<string, ListedModel[] | Promise<ListedModel[]>>()
 onChatIdentityInvalidate(() => { listedModelCache.clear() })
@@ -204,6 +204,22 @@ function selectedFindingsCount(item: ReviewItem): number {
   return item.findings.filter(f => f.checked).length
 }
 
+function renderGroupedSelectOptions(models: { id: string; name: string; group?: string }[]) {
+  const groups = new Map<string, { id: string; name: string }[]>()
+  for (const model of models) {
+    const key = model.group?.trim() || ''
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key)!.push(model)
+  }
+  const named = [...groups.keys()].filter(Boolean)
+  if (named.length < 2) {
+    return models.map(model => <option key={model.id} value={model.id}>{model.name}</option>)
+  }
+  return [...groups.entries()].map(([group, entries]) => group
+    ? <optgroup key={group} label={group}>{entries.map(model => <option key={model.id} value={model.id}>{model.name}</option>)}</optgroup>
+    : entries.map(model => <option key={model.id} value={model.id}>{model.name}</option>))
+}
+
 const SecondOpinionPicker: React.FC<{
   tabId: string
   picker: ReviewPickerRequest
@@ -342,15 +358,20 @@ const SecondOpinionPicker: React.FC<{
                 </span>
               )}
               {option.models.length > 1 && (
-                <select
-                  aria-label={`Model for ${option.providerLabel}`}
-                  data-testid="second-opinion-model"
-                  value={option.modelId}
-                  onChange={event => setPickedModels(current => ({ ...current, [option.id]: event.target.value }))}
-                  className="max-w-[11rem] shrink-0 rounded-md border border-border bg-background px-1.5 py-1 text-[11px] text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  {option.models.map(model => <option key={model.id} value={model.id}>{model.name}</option>)}
-                </select>
+                <div className="flex shrink-0 items-center gap-1">
+                  {loadingModels.includes(option.provider) && (
+                    <Loader2 className="h-3 w-3 shrink-0 animate-spin text-muted-foreground" aria-label="Refreshing models" />
+                  )}
+                  <select
+                    aria-label={`Model for ${option.providerLabel}`}
+                    data-testid="second-opinion-model"
+                    value={option.modelId}
+                    onChange={event => setPickedModels(current => ({ ...current, [option.id]: event.target.value }))}
+                    className="max-w-[11rem] shrink-0 rounded-md border border-border bg-background px-1.5 py-1 text-[11px] text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    {renderGroupedSelectOptions(option.models)}
+                  </select>
+                </div>
               )}
             </div>
           ))}

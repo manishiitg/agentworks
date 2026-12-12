@@ -30,3 +30,24 @@ func TestAgyPricesSlugsFromTheAccountList(t *testing.T) {
 		t.Fatalf("a model with no known rate must stay unpriced, got %+v", meta)
 	}
 }
+
+func TestGetAllAgyCLIModelsIncludesClaudeAndOrchestrator(t *testing.T) {
+	byID := map[string]*llmtypes.ModelMetadata{}
+	for _, m := range GetAllAgyCLIModels() {
+		byID[m.ModelID] = m
+	}
+	for _, id := range []string{
+		"gemini-4-neon-high",
+		"gemini-pro-orchestrator-neon",
+		"claude-opus-5-5-high",
+		"claude-sonnet-5-5-high",
+	} {
+		meta, ok := byID[id]
+		if !ok {
+			t.Fatalf("GetAllAgyCLIModels missing %s", id)
+		}
+		if meta.InputCostPer1MTokens <= 0 || meta.OutputCostPer1MTokens <= 0 || meta.ContextWindow <= 0 {
+			t.Fatalf("GetAllAgyCLIModels %s missing pricing/context: %+v", id, meta)
+		}
+	}
+}

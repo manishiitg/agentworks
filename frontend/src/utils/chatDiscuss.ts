@@ -181,7 +181,7 @@ export interface DiscussSelectableModel {
   connectionId?: string
   label: string
   providerLabel: string
-  models: { id: string; name: string }[]
+  models: { id: string; name: string; group?: string }[]
   usageCount: number
 }
 
@@ -227,11 +227,12 @@ function defaultProviderRank(provider: string): number {
 }
 
 function ownDefaultConnection(accounts: ProviderConnection[] | null, provider: string): string | undefined {
-  return accounts
+  const usableOwn = accounts
     ?.filter(account => account.provider === provider
       && (account.relation ?? (account.scope === 'global' ? 'server' : 'own')) === 'own'
       && account.usable !== false && account.configured !== false)
-    .sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')))[0]?.id
+    .sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')))
+  return usableOwn?.find(account => !account.via_connection)?.id || usableOwn?.[0]?.id
 }
 
 /**
@@ -243,7 +244,7 @@ export function buildDiscussModelChoices(params: {
   profileOptions: AgentProfileProviderOption[]
   accounts: ProviderConnection[] | null
   providerManifest: ProviderManifestEntry[]
-  listedModels?: Record<string, Array<{ model_id: string; model_name?: string }>>
+  listedModels?: Record<string, Array<{ model_id: string; model_name?: string; group?: string }>>
   preferredModels?: DiscussPreferredModel[]
   includeSecondSameProvider?: boolean
 }): { choices: DiscussSelectableModel[]; providerCount: number } {
@@ -288,19 +289,17 @@ export function buildDiscussModelChoices(params: {
     const connectionId = pref?.connection_id || ownDefaultConnection(accounts, provider)
     const allowed = accounts?.find(account => account.id === (connectionId || `global:${provider}`))?.allowed_models
 
-    const rawModels: { id: string; name: string }[] = filterAllowedModels(manifestEntry?.models ?? [], allowed)
-      .map(model => ({ id: model.model_id, name: formatDiscussModelName(model.model_id, model.model_name) }))
-
-    for (const listed of listedModels[provider] ?? []) {
-      if (!listed.model_id) continue
-      const existing = rawModels.find(m => m.id === listed.model_id)
-      const formatted = formatDiscussModelName(listed.model_id, listed.model_name)
-      if (existing) {
-        if (listed.model_name) existing.name = formatted
-      } else if (!allowed?.length || allowed.includes(listed.model_id)) {
-        rawModels.push({ id: listed.model_id, name: formatted })
-      }
-    }
+    const liveListed = listedModels[provider] ?? []
+    const rawModels: { id: string; name: string; group?: string }[] = liveListed.length > 0
+      ? liveListed
+          .filter(listed => listed.model_id && (!allowed?.length || allowed.includes(listed.model_id)))
+          .map(listed => ({
+            id: listed.model_id,
+            name: formatDiscussModelName(listed.model_id, listed.model_name),
+            ...(listed.group ? { group: listed.group } : {}),
+          }))
+      : filterAllowedModels(manifestEntry?.models ?? [], allowed)
+          .map(model => ({ id: model.model_id, name: formatDiscussModelName(model.model_id, model.model_name) }))
 
     const tierDefault = (manifestEntry as { default_tier_models?: { main?: { model_id?: string } } } | undefined)
       ?.default_tier_models?.main?.model_id?.trim()
@@ -319,7 +318,7 @@ export function buildDiscussModelChoices(params: {
       chosenModelId = pref.model_id
     } else if (tierDefault && isAllowed(tierDefault) && (rawModels.length === 0 || rawModels.some(m => m.id === tierDefault))) {
       chosenModelId = tierDefault
-    } else if (option.model_id && isAllowed(option.model_id)) {
+    } else if (option.model_id && isAllowed(option.model_id) && (rawModels.length === 0 || rawModels.some(m => m.id === option.model_id))) {
       chosenModelId = option.model_id
     } else if (rawModels[0]?.id) {
       chosenModelId = rawModels[0].id

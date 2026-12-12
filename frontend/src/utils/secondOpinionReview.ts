@@ -51,7 +51,7 @@ export interface ReviewModelOption {
   /** Provider name without the model ("Claude Code"), for relabelling when another model is picked. */
   providerLabel: string
   /** The provider's models this account allows; the reviewer may pick any of them. */
-  models: { id: string; name: string }[]
+  models: { id: string; name: string; group?: string }[]
   subtitle: string
   isDifferentProvider: boolean
   recommended: boolean
@@ -214,11 +214,12 @@ function providerShortLabel(option: AgentProfileProviderOption, manifestEntry?: 
 }
 
 function ownDefaultConnection(accounts: ProviderConnection[] | null, provider: string): string | undefined {
-  return accounts
+  const usableOwn = accounts
     ?.filter(account => account.provider === provider
       && (account.relation ?? (account.scope === 'global' ? 'server' : 'own')) === 'own'
       && account.usable !== false && account.configured !== false)
-    .sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')))[0]?.id
+    .sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')))
+  return usableOwn?.find(account => !account.via_connection)?.id || usableOwn?.[0]?.id
 }
 
 function preferredProviderRank(provider: string, currentProvider: string | undefined): number {
@@ -357,27 +358,52 @@ export function buildReviewModelOptions(
 }
 
 /**
- * Antigravity and Cursor list their models per account (the manifest has only a default), so the picker loads them
- * like the composer does and puts them in each row's model menu; the row's current model stays first (#5573).
+ * Antigravity and Cursor list their models per account (including non-Gemini models like Claude on Antigravity),
+ * so once the live list loads it replaces the static manifest fallback rather than burying new models beneath
+ * stale manifest entries; the row's current model stays first when offered (#5573).
  */
-export function withListedModels(options: ReviewModelOption[], listed: Record<string, Array<{ model_id: string; model_name?: string }>>): ReviewModelOption[] {
+export function withListedModels(
+  options: ReviewModelOption[],
+  listed: Record<string, Array<{ model_id: string; model_name?: string; group?: string }>>,
+): ReviewModelOption[] {
   return options.map(option => {
     const models = listed[option.provider]
     if (!models?.length) return option
-    const merged = option.models.map(entry => {
-      const match = models.find(model => model.model_id === entry.id)
-      return match?.model_name ? { ...entry, name: match.model_name } : entry
-    })
+    const live: { id: string; name: string; group?: string }[] = []
+    const seen = new Set<string>()
     for (const model of models) {
-      if (model.model_id && !merged.some(entry => entry.id === model.model_id)) merged.push({ id: model.model_id, name: model.model_name || model.model_id })
+      if (!model.model_id || seen.has(model.model_id)) continue
+      seen.add(model.model_id)
+      live.push({ id: model.model_id, name: model.model_name || model.model_id, ...(model.group ? { group: model.group } : {}) })
     }
-    const chosenName = merged.find(entry => entry.id === option.modelId)?.name || option.modelId
-    const baseLabel = reviewOptionLabel(option.providerLabel, chosenName)
-    const nextLabel = option.isDifferentProvider ? baseLabel : `${baseLabel} (fresh chat)`
-    const changed = merged.length !== option.models.length
+    if (!live.length) return option
+    const currentIndex = live.findIndex(entry => entry.id === option.modelId)
+    let nextModelId = option.modelId
+    let nextLabel = option.label
+    if (currentIndex > 0) {
+      const [current] = live.splice(currentIndex, 1)
+      live.unshift(current)
+      const label = reviewOptionLabel(option.providerLabel, current.name)
+      nextLabel = option.isDifferentProvider ? label : `${label} (fresh chat)`
+    } else if (currentIndex === 0) {
+      const label = reviewOptionLabel(option.providerLabel, live[0].name)
+      nextLabel = option.isDifferentProvider ? label : `${label} (fresh chat)`
+    } else if (!option.isDifferentProvider && option.modelId) {
+      const fallbackName = option.models.find(entry => entry.id === option.modelId)?.name || option.modelId
+      live.unshift({ id: option.modelId, name: fallbackName })
+    } else {
+      nextModelId = live[0].id
+      const label = reviewOptionLabel(option.providerLabel, live[0].name)
+      nextLabel = option.isDifferentProvider ? label : `${label} (fresh chat)`
+    }
+    const changed = nextModelId !== option.modelId
       || nextLabel !== option.label
-      || merged.some((entry, idx) => entry.name !== option.models[idx]?.name)
-    return changed ? { ...option, models: merged, label: nextLabel } : option
+      || live.length !== option.models.length
+      || live.some((entry, idx) =>
+        entry.id !== option.models[idx]?.id
+        || entry.name !== option.models[idx]?.name
+        || entry.group !== option.models[idx]?.group)
+    return changed ? { ...option, modelId: nextModelId, label: nextLabel, models: live } : option
   })
 }
 

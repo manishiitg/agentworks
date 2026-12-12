@@ -973,23 +973,47 @@ func splitAgyModelName(name string) (family, variant string) {
 	return family, ""
 }
 
-// parseAgyModelList reads `agy models`: one "<id>\t<name>" line per model the
-// signed-in account may run, e.g. "gemini-4-neon-high\tGemini 4 Neon (High)".
+var (
+	agyColumnSplitRe = regexp.MustCompile(`\s{2,}`)
+	agyANSIEscapeRe  = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)
+)
+
+func agyModelGroup(family string) string {
+	if strings.EqualFold(strings.SplitN(family, " ", 2)[0], "orchestrator") {
+		return "Google"
+	}
+	return cursorModelMaker(family)
+}
+
+// parseAgyModelList reads `agy models`: one "<id>\t<name>" (piped) or
+// "<id>   <name>" (TTY) line per model the signed-in account may run, e.g.
+// "gemini-4-neon-high\tGemini 4 Neon (High)" or "claude-opus-5-5-high\tClaude Opus 5.5 (High)".
 // The name's parenthesis is the variant, so the picker shows one row per model
 // with its levels as chips, under the company that makes it.
 func parseAgyModelList(output string) []dynamicModelEntry {
 	var models []dynamicModelEntry
-	for _, line := range strings.Split(output, "\n") {
-		id, name, ok := strings.Cut(strings.TrimSpace(line), "\t")
+	for _, rawLine := range strings.Split(output, "\n") {
+		// Strip spinner updates overwritten with \r on TTY output.
+		if cr := strings.LastIndexByte(rawLine, '\r'); cr >= 0 {
+			rawLine = rawLine[cr+1:]
+		}
+		line := strings.TrimSpace(agyANSIEscapeRe.ReplaceAllString(rawLine, ""))
+		if line == "" {
+			continue
+		}
+		id, name, ok := strings.Cut(line, "\t")
+		if !ok {
+			parts := agyColumnSplitRe.Split(line, 2)
+			if len(parts) == 2 {
+				id, name, ok = parts[0], parts[1], true
+			}
+		}
 		id, name = strings.TrimSpace(id), strings.TrimSpace(name)
 		if !ok || id == "" || name == "" || strings.ContainsAny(id, " /") {
 			continue
 		}
 		family, variant := splitAgyModelName(name)
-		group := cursorModelMaker(family)
-		if strings.EqualFold(strings.SplitN(family, " ", 2)[0], "orchestrator") {
-			group = "Google"
-		}
+		group := agyModelGroup(family)
 		models = append(models, dynamicModelEntry{ModelID: id, ModelName: name, Family: family, Variant: variant, Group: group})
 	}
 	return models
@@ -1001,7 +1025,7 @@ func agyFallbackModels() []dynamicModelEntry {
 	var models []dynamicModelEntry
 	for _, m := range agycli.GetAllAgyCLIModels() {
 		family, variant := splitAgyModelName(m.ModelName)
-		models = append(models, dynamicModelEntry{ModelID: m.ModelID, ModelName: m.ModelName, Family: family, Variant: variant, Group: "Google"})
+		models = append(models, dynamicModelEntry{ModelID: m.ModelID, ModelName: m.ModelName, Family: family, Variant: variant, Group: agyModelGroup(family)})
 	}
 	return models
 }

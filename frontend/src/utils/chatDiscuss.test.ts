@@ -97,6 +97,27 @@ describe('chatDiscuss', () => {
     expect(choices[2].modelName).toBe('Gemini 4 Neon (High)')
   })
 
+  it('replaces static manifest entries with live account-listed Antigravity models including Claude', () => {
+    const { choices } = buildDiscussModelChoices({
+      profileOptions: [sampleOptions[2]],
+      accounts: [sampleAccounts[2]],
+      providerManifest: sampleManifest,
+      listedModels: {
+        'agy-cli': [
+          { model_id: 'gemini-4-neon-high', model_name: 'Gemini 4 Neon (High)', group: 'Google' },
+          { model_id: 'claude-opus-5-5-high', model_name: 'Claude Opus 5.5 (High)', group: 'Anthropic' },
+          { model_id: 'claude-sonnet-5-5-medium', model_name: 'Claude Sonnet 5.5 (Medium)', group: 'Anthropic' },
+        ],
+      },
+    })
+    expect(choices).toHaveLength(1)
+    expect(choices[0].models).toEqual([
+      { id: 'gemini-4-neon-high', name: 'Gemini 4 Neon (High)', group: 'Google' },
+      { id: 'claude-opus-5-5-high', name: 'Claude Opus 5.5 (High)', group: 'Anthropic' },
+      { id: 'claude-sonnet-5-5-medium', name: 'Claude Sonnet 5.5 (Medium)', group: 'Anthropic' },
+    ])
+  })
+
   it('exposes a second model from the same provider only when opted into single-provider compare', () => {
     const oneOpt = [sampleOptions[0]]
     const oneAcc = [sampleAccounts[0]]
