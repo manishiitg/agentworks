@@ -50,6 +50,8 @@ type ProviderInfo struct {
 	Name    string `json:"name"`
 	Type    string `json:"type"` // "credentials" or "oauth"
 	AuthURL string `json:"auth_url,omitempty"`
+	// Label is the button text for a provider whose name the sign-in page does not know (OIDC_DISPLAY_NAME).
+	Label string `json:"label,omitempty"`
 }
 
 // --- Provider Registry ---
@@ -93,6 +95,9 @@ func GetProviderInfoList(baseURL string) []ProviderInfo {
 		info := ProviderInfo{
 			Name: p.Name(),
 			Type: p.Type(),
+		}
+		if labeled, ok := p.(interface{ DisplayLabel() string }); ok {
+			info.Label = labeled.DisplayLabel()
 		}
 		// For OAuth providers, the frontend will initiate the flow
 		// We don't pre-generate auth URLs here since they need state parameter
@@ -151,6 +156,10 @@ func initializeProviders() map[string]AuthProvider {
 	providers[supabaseGoogle.Name()] = supabaseGoogle
 	supabaseGitHub := NewSupabaseGitHubProvider()
 	providers[supabaseGitHub.Name()] = supabaseGitHub
+
+	// Any OpenID Connect identity provider (#7299)
+	oidc := NewOIDCProvider()
+	providers[oidc.Name()] = oidc
 
 	return providers
 }
@@ -786,6 +795,7 @@ var supabaseSocialHTTPClient = &http.Client{Timeout: 30 * time.Second}
 
 type supabasePKCEEntry struct {
 	Verifier  string
+	Nonce     string // OIDC only: the nonce the ID token must carry back
 	CreatedAt time.Time
 }
 
@@ -807,7 +817,14 @@ func newSupabasePKCEPair() (verifier, challenge string) {
 	return verifier, challenge
 }
 
-func storeSupabasePKCEVerifier(state, verifier string) {
+func storeSupabasePKCEVerifier(state, verifier string) { storePKCEFlow(state, verifier, "") }
+
+func consumeSupabasePKCEVerifier(state string) (string, bool) {
+	verifier, _, ok := consumePKCEFlow(state)
+	return verifier, ok
+}
+
+func storePKCEFlow(state, verifier, nonce string) {
 	supabasePKCEMu.Lock()
 	defer supabasePKCEMu.Unlock()
 	// Opportunistic sweep so abandoned flows don't accumulate.
@@ -817,19 +834,20 @@ func storeSupabasePKCEVerifier(state, verifier string) {
 			delete(supabasePKCEVerifiers, s)
 		}
 	}
-	supabasePKCEVerifiers[state] = &supabasePKCEEntry{Verifier: verifier, CreatedAt: now}
+	supabasePKCEVerifiers[state] = &supabasePKCEEntry{Verifier: verifier, Nonce: nonce, CreatedAt: now}
 }
 
-func consumeSupabasePKCEVerifier(state string) (string, bool) {
+// consumePKCEFlow returns the flow's verifier and nonce once; a used or expired state returns ok=false.
+func consumePKCEFlow(state string) (verifier, nonce string, ok bool) {
 	supabasePKCEMu.Lock()
 	defer supabasePKCEMu.Unlock()
-	entry, ok := supabasePKCEVerifiers[state]
-	if !ok {
-		return "", false
+	entry, found := supabasePKCEVerifiers[state]
+	if !found {
+		return "", "", false
 	}
 	delete(supabasePKCEVerifiers, state)
 	if time.Since(entry.CreatedAt) > stateExpiration {
-		return "", false
+		return "", "", false
 	}
-	return entry.Verifier, true
+	return entry.Verifier, entry.Nonce, true
 }
