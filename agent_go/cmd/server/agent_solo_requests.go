@@ -148,7 +148,7 @@ func (api *StreamingAPI) sendAgentSoloRequest(ctx context.Context, userID string
 		publishCrewPanelChanged(projectID)
 	}
 	livefeed.Default.PublishToUser(livefeed.NeedsYou, userID, "")
-	go notifyTeamNeedCreated(userID, projectID, firstNonEmptyTrimmed(asker.Label, "An agent"))
+	go notifyTeamNeedCreated(userID, projectID, m.ID, firstNonEmptyTrimmed(asker.Label, "An agent"))
 	out := agentMessageReceipt(c.ID, m)
 	out["expires_at"] = m.ExpiresAt.Format(time.RFC3339)
 	out["next"] = fmt.Sprintf("This is pinned in Needs you at the top of the app with your buttons (auto-dismisses after %s if unanswered). Their answer comes back to you in this inbox as a reply; carry on with other work until then. If they answer directly in chat or this becomes moot, withdraw the card with send inbox_id=%s status=done.", formatPersonNeedTTL(ttl), c.ID)
@@ -426,6 +426,7 @@ func (api *StreamingAPI) answerAgentSoloRequest(ctx context.Context, person, mes
 	}
 	after, _ := agentTaskState(conversation, request, now)
 	logAgentTask(conversation, request, before, after, reply)
+	notifyCancelPhoneFallback(person, notifyTeamNeedSession(projectID, request.ID), "answered")
 	log.Printf("[NEEDS_YOU] event=answered mode=solo inbox=%s request=%s button=%q note_chars=%d person=%s", conversation.ID, request.ID, choice, len([]rune(comment)), person)
 	if projectID != "" {
 		publishCrewPanelChanged(projectID)

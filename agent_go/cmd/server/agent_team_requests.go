@@ -167,7 +167,7 @@ func (api *StreamingAPI) sendAgentTeamRequest(ctx context.Context, userID string
 	}
 	log.Printf("[AGENT_TASK] inbox=%s request=%s reply= state=new->open title=%q ref=%q to=%s team=%s asker_agent_id=%s", c.ID, m.ID, m.Title, m.Ref, dest.Kind, t.ProjectID, row.ID)
 	agentTeamRequestChanged(t)
-	go notifyTeamNeedCreated(forID, t.ProjectID, firstNonEmptyTrimmed(row.Name, asker.Label, "An agent"))
+	go notifyTeamNeedCreated(forID, t.ProjectID, m.ID, firstNonEmptyTrimmed(row.Name, asker.Label, "An agent"))
 	out := agentMessageReceipt(c.ID, m)
 	out["expires_at"] = m.ExpiresAt.Format(time.RFC3339)
 	out["next"] = fmt.Sprintf("%s sees this pinned in the Team panel with your buttons (auto-dismisses after %s if unanswered). Their answer comes back to you in this inbox as a reply; carry on with other work until then. If they answer directly in chat or this becomes moot, withdraw the card with send inbox_id=%s status=done.", firstNonEmptyTrimmed(dest.Label, "They"), formatPersonNeedTTL(ttl), c.ID)
@@ -249,6 +249,7 @@ func (api *StreamingAPI) withdrawAgentPersonRequest(ctx context.Context, userID 
 	}
 	after, _ := agentTaskState(conversation, request, now)
 	logAgentTask(conversation, request, before, after, reply)
+	notifyCancelPhoneFallback(dest.UserID, notifyTeamNeedSession(dest.ID, request.ID), "withdrawn")
 	mode := "team"
 	if dest.Kind == agentSoloPersonKind {
 		mode = "solo"
@@ -482,6 +483,7 @@ func (api *StreamingAPI) answerAgentPersonRequest(ctx context.Context, t crewTea
 	}
 	after, _ := agentTaskState(conversation, request, now)
 	logAgentTask(conversation, request, before, after, reply)
+	notifyCancelPhoneFallback(person, notifyTeamNeedSession(t.ProjectID, request.ID), "answered")
 	action, outcome := "answer", "queued"
 	out := map[string]any{"answer": firstNonEmptyTrimmed(choice, "note"), "delivered": true, "note": "Your answer is on its way to " + c.Endpoints[0].Label + "."}
 	if helper != nil {

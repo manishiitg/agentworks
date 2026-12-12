@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { useChatStore } from '../stores'
+import { useMobileChatVisibilityStore } from '../stores/useMobileChatVisibilityStore'
 import { reportNotifyFocus } from '../services/notifications'
 import { liveFeed } from '../services/liveFeed'
 import {
@@ -18,16 +19,18 @@ import {
  */
 export function useNotifyFocus() {
   const session = useChatStore(state => (state.activeTabId ? state.chatTabs[state.activeTabId]?.sessionId : null) || null)
+  const mobileChatHidden = useMobileChatVisibilityStore(state => state.mounted && state.tab !== 'chat')
+  const visibleSession = mobileChatHidden ? null : session
 
   useEffect(() => {
     const nativeWindow = window.electronAPI
     const report = () => {
       const focused = nativeWindow?.isNotificationWindowActive ? nativeWindow.isNotificationWindowActive() : document.hasFocus()
-      reportNotifyFocus((nativeWindow?.isNotificationWindowActive ? focused : document.visibilityState === 'visible' && focused) ? session : null)
+      reportNotifyFocus((nativeWindow?.isNotificationWindowActive ? focused : document.visibilityState === 'visible' && focused) ? visibleSession : null)
     }
     // Only website blur clears the report; a Mac window remains visible across monitors.
     const blur = () => nativeWindow?.isNotificationWindowActive ? report() : reportNotifyFocus(null)
-    const stopNativeFocus = nativeWindow?.onNotificationWindowActiveChanged?.(focused => reportNotifyFocus(focused ? session : null))
+    const stopNativeFocus = nativeWindow?.onNotificationWindowActiveChanged?.(focused => reportNotifyFocus(focused ? visibleSession : null))
     const heartbeat = () => {
       if (document.visibilityState === 'hidden') return
       report()
@@ -44,7 +47,7 @@ export function useNotifyFocus() {
       document.removeEventListener('visibilitychange', report)
       window.clearInterval(timer)
     }
-  }, [session])
+  }, [visibleSession])
 
   // Unlock AudioContext on first gesture and keep Electron's system-sound flag in sync.
   useEffect(() => {

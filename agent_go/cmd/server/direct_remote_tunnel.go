@@ -226,15 +226,44 @@ func validDirectRemoteProjectID(id string) bool {
 	return !strings.ContainsAny(id, "/\\\r\n\t ")
 }
 
-func (m *directRemoteManager) allowedProjectsListLocked() []string {
-	out := make([]string, 0, len(m.allowedProjects))
-	for id := range m.allowedProjects {
+func directRemoteAllowedList(allowed map[string]struct{}) []string {
+	out := make([]string, 0, len(allowed))
+	for id := range allowed {
 		if validDirectRemoteProjectID(id) {
 			out = append(out, id)
 		}
 	}
 	sort.Strings(out)
 	return out
+}
+
+func directRemoteCopyAllowed(src map[string]struct{}) map[string]struct{} {
+	dst := make(map[string]struct{}, len(src))
+	for id := range src {
+		dst[id] = struct{}{}
+	}
+	return dst
+}
+
+func directRemoteIsRestriction(prevScope string, prevAllowed map[string]struct{}, nextScope string, nextAllowed map[string]struct{}, autoStopped bool) bool {
+	if autoStopped {
+		return true
+	}
+	if prevScope == directRemoteScopeAll && nextScope == directRemoteScopeSelected {
+		return true
+	}
+	if prevScope == directRemoteScopeSelected && nextScope == directRemoteScopeSelected {
+		for id := range prevAllowed {
+			if _, ok := nextAllowed[id]; !ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (m *directRemoteManager) allowedProjectsListLocked() []string {
+	return directRemoteAllowedList(m.allowedProjects)
 }
 
 func (m *directRemoteManager) AllowedProjects() []string {
@@ -351,10 +380,11 @@ func (m *directRemoteManager) SetAllowedProjects(req directRemoteProjectsRequest
 	m.mu.Lock()
 	m.loadConfigLocked()
 
+	prevScope := m.effectiveScopeLocked()
+	nextScope := prevScope
 	if scopeReq := strings.TrimSpace(req.Scope); scopeReq != "" {
 		if !validDirectRemoteScope(scopeReq) {
 			allowed := m.allowedProjectsListLocked()
-			scope := m.effectiveScopeLocked()
 			m.mu.Unlock()
 			return directRemoteStatusResponse{
 				Status:          directRemoteStatusError,
@@ -362,10 +392,10 @@ func (m *directRemoteManager) SetAllowedProjects(req directRemoteProjectsRequest
 				Error:           "Invalid Remote Control scope.",
 				Devices:         []directRemoteDevice{},
 				AllowedProjects: allowed,
-				Scope:           scope,
+				Scope:           prevScope,
 			}, http.StatusBadRequest
 		}
-		m.scope = scopeReq
+		nextScope = scopeReq
 	}
 
 	next := make(map[string]struct{}, len(m.allowedProjects))
@@ -374,7 +404,6 @@ func (m *directRemoteManager) SetAllowedProjects(req directRemoteProjectsRequest
 			id := strings.TrimSpace(raw)
 			if !validDirectRemoteProjectID(id) {
 				allowed := m.allowedProjectsListLocked()
-				scope := m.effectiveScopeLocked()
 				m.mu.Unlock()
 				return directRemoteStatusResponse{
 					Status:          directRemoteStatusError,
@@ -382,7 +411,7 @@ func (m *directRemoteManager) SetAllowedProjects(req directRemoteProjectsRequest
 					Error:           "Invalid project ID.",
 					Devices:         []directRemoteDevice{},
 					AllowedProjects: allowed,
-					Scope:           scope,
+					Scope:           prevScope,
 				}, http.StatusBadRequest
 			}
 			next[id] = struct{}{}
@@ -396,7 +425,6 @@ func (m *directRemoteManager) SetAllowedProjects(req directRemoteProjectsRequest
 	if addID := strings.TrimSpace(req.AddProjectID); addID != "" {
 		if !validDirectRemoteProjectID(addID) {
 			allowed := m.allowedProjectsListLocked()
-			scope := m.effectiveScopeLocked()
 			m.mu.Unlock()
 			return directRemoteStatusResponse{
 				Status:          directRemoteStatusError,
@@ -404,7 +432,7 @@ func (m *directRemoteManager) SetAllowedProjects(req directRemoteProjectsRequest
 				Error:           "Invalid project ID.",
 				Devices:         []directRemoteDevice{},
 				AllowedProjects: allowed,
-				Scope:           scope,
+				Scope:           prevScope,
 			}, http.StatusBadRequest
 		}
 		next[addID] = struct{}{}
@@ -414,16 +442,38 @@ func (m *directRemoteManager) SetAllowedProjects(req directRemoteProjectsRequest
 		delete(next, removeID)
 	}
 
-	m.allowedProjects = next
 	autoStopped := false
 	explicitProjectChange := req.AllowedProjects != nil || strings.TrimSpace(req.RemoveProjectID) != ""
-	if m.effectiveScopeLocked() != directRemoteScopeAll && explicitProjectChange && len(m.allowedProjects) == 0 && (m.status != directRemoteStatusOff || m.autoStart) {
-		m.autoStart = false
-		m.stopResourcesLocked()
+	if nextScope != directRemoteScopeAll && explicitProjectChange && len(next) == 0 && (m.status != directRemoteStatusOff || m.autoStart) {
 		autoStopped = true
 	}
-	if err := m.saveConfigLocked(); err != nil {
-		log.Printf("[DIRECT_TUNNEL] event=config_save_warning err=%v", err)
+	nextAutoStart := m.autoStart
+	if autoStopped {
+		nextAutoStart = false
+	}
+	isRestriction := directRemoteIsRestriction(prevScope, m.allowedProjects, nextScope, next, autoStopped)
+
+	if err := m.saveConfigCandidateLocked(nextAutoStart, m.method, m.domainURL, m.domainToken, nextScope, next); err != nil {
+		log.Printf("[DIRECT_TUNNEL] event=config_save_failed scope=%s restricting=%t err=%v", nextScope, isRestriction, err)
+		if isRestriction {
+			m.preventStaleAutoStartLocked(nextScope, next)
+			snap := m.snapshotLocked()
+			snap.Error = "Could not save Remote Control permissions. Remote Control was stopped so stale access won't stay on."
+			m.mu.Unlock()
+			notifyDirectRemoteStateChanged()
+			return snap, http.StatusInternalServerError
+		}
+		snap := m.snapshotLocked()
+		snap.Error = "Could not save Remote Control settings. Try again."
+		m.mu.Unlock()
+		return snap, http.StatusInternalServerError
+	}
+
+	m.scope = nextScope
+	m.allowedProjects = next
+	if autoStopped {
+		m.autoStart = false
+		m.stopResourcesLocked()
 	}
 	count := len(m.allowedProjects)
 	scope := m.effectiveScopeLocked()
@@ -559,10 +609,18 @@ func (m *directRemoteManager) loadConfigLocked() {
 	}
 	if validDirectRemoteScope(cfg.Scope) {
 		m.scope = cfg.Scope
+	} else if len(cfg.AllowedProjects) > 0 {
+		// Legacy config persisted an explicit allowlist before Scope existed:
+		// preserve restricted selected-project access rather than silently widening to "all".
+		m.scope = directRemoteScopeSelected
 	}
 }
 
 func (m *directRemoteManager) saveConfigLocked() error {
+	return m.saveConfigCandidateLocked(m.autoStart, m.method, m.domainURL, m.domainToken, m.effectiveScopeLocked(), m.allowedProjects)
+}
+
+func (m *directRemoteManager) saveConfigCandidateLocked(enabled bool, method, domainURL, domainToken, scope string, allowed map[string]struct{}) error {
 	cfgPath, err := directRemoteConfigPath()
 	if err != nil {
 		return err
@@ -570,7 +628,7 @@ func (m *directRemoteManager) saveConfigLocked() error {
 	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o700); err != nil {
 		return err
 	}
-	enc, err := encryptDirectRemoteSecret(m.domainToken)
+	enc, err := encryptDirectRemoteSecret(domainToken)
 	if err != nil {
 		return err
 	}
@@ -588,14 +646,17 @@ func (m *directRemoteManager) saveConfigLocked() error {
 		}
 		return devices[i].ID < devices[j].ID
 	})
+	if !validDirectRemoteScope(scope) {
+		scope = directRemoteScopeAll
+	}
 	data, err := json.MarshalIndent(directRemotePersistedConfig{
-		Enabled:         m.autoStart,
-		Method:          m.method,
-		DomainURL:       m.domainURL,
+		Enabled:         enabled,
+		Method:          method,
+		DomainURL:       domainURL,
 		DomainTokenEnc:  enc,
 		Devices:         devices,
-		AllowedProjects: m.allowedProjectsListLocked(),
-		Scope:           m.effectiveScopeLocked(),
+		AllowedProjects: directRemoteAllowedList(allowed),
+		Scope:           scope,
 	}, "", "  ")
 	if err != nil {
 		return err
@@ -605,6 +666,27 @@ func (m *directRemoteManager) saveConfigLocked() error {
 		return err
 	}
 	return os.Rename(tmp, cfgPath)
+}
+
+// preventStaleAutoStartLocked stops live tunnel access and clears any stale persisted
+// auto-start configuration when a permission restriction cannot be saved.
+func (m *directRemoteManager) preventStaleAutoStartLocked(nextScope string, nextAllowed map[string]struct{}) {
+	m.scope = nextScope
+	m.allowedProjects = nextAllowed
+	m.autoStart = false
+	m.stopResourcesLocked()
+	// Try persisting disabled state without secret encryption first; if disk writes
+	// still fail (e.g. blocked temp path), remove the stale config file so restart
+	// cannot auto-start with older wider permissions.
+	if err := m.saveConfigCandidateLocked(false, m.method, m.domainURL, "", nextScope, nextAllowed); err != nil {
+		removed := false
+		if cfgPath, pathErr := directRemoteConfigPath(); pathErr == nil && cfgPath != "" {
+			if rmErr := os.Remove(cfgPath); rmErr == nil {
+				removed = true
+			}
+		}
+		log.Printf("[DIRECT_TUNNEL] event=restriction_save_failed scope=%s removed_stale_config=%t err=%v", nextScope, removed, err)
+	}
 }
 
 func (m *directRemoteManager) recordDevice(sessionID, userAgent, method string, pwa ...bool) {
@@ -920,36 +1002,74 @@ func (m *directRemoteManager) Start(ctx context.Context, req directRemoteStartRe
 		return directRemoteStatusResponse{Status: directRemoteStatusError, Method: m.method, Error: "Choose Instant link, Tailscale, or Your own domain.", Devices: []directRemoteDevice{}, AllowedProjects: allowed}, http.StatusBadRequest
 	}
 
+	prevScope := m.effectiveScopeLocked()
+	nextScope := prevScope
 	if scopeReq := strings.TrimSpace(req.Scope); scopeReq != "" {
 		if !validDirectRemoteScope(scopeReq) {
 			allowed := m.allowedProjectsListLocked()
-			scope := m.effectiveScopeLocked()
 			m.mu.Unlock()
-			return directRemoteStatusResponse{Status: directRemoteStatusError, Method: m.method, Error: "Invalid Remote Control scope.", Devices: []directRemoteDevice{}, AllowedProjects: allowed, Scope: scope}, http.StatusBadRequest
+			return directRemoteStatusResponse{Status: directRemoteStatusError, Method: m.method, Error: "Invalid Remote Control scope.", Devices: []directRemoteDevice{}, AllowedProjects: allowed, Scope: prevScope}, http.StatusBadRequest
 		}
-		m.scope = scopeReq
+		nextScope = scopeReq
 	}
 
+	nextAllowed := directRemoteCopyAllowed(m.allowedProjects)
 	if pid := strings.TrimSpace(req.ProjectID); pid != "" {
 		if !validDirectRemoteProjectID(pid) {
 			allowed := m.allowedProjectsListLocked()
-			scope := m.effectiveScopeLocked()
 			m.mu.Unlock()
-			return directRemoteStatusResponse{Status: directRemoteStatusError, Method: m.method, Error: "Invalid project ID.", Devices: []directRemoteDevice{}, AllowedProjects: allowed, Scope: scope}, http.StatusBadRequest
+			return directRemoteStatusResponse{Status: directRemoteStatusError, Method: m.method, Error: "Invalid project ID.", Devices: []directRemoteDevice{}, AllowedProjects: allowed, Scope: prevScope}, http.StatusBadRequest
 		}
-		m.allowedProjects[pid] = struct{}{}
+		nextAllowed[pid] = struct{}{}
 	}
+
+	nextDomainURL := m.domainURL
+	nextDomainToken := m.domainToken
+	if method == directRemoteMethodDomain {
+		if rawURL := strings.TrimSpace(req.DomainURL); rawURL != "" {
+			parsed, err := url.Parse(rawURL)
+			if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Host == "" {
+				allowed := m.allowedProjectsListLocked()
+				m.mu.Unlock()
+				return directRemoteStatusResponse{Status: directRemoteStatusError, Method: method, Error: "Enter a valid public URL such as https://mac.example.com.", Devices: []directRemoteDevice{}, AllowedProjects: allowed, Scope: prevScope}, http.StatusBadRequest
+			}
+			nextDomainURL = strings.TrimRight(rawURL, "/")
+		}
+		if tok := strings.TrimSpace(req.DomainToken); tok != "" {
+			nextDomainToken = tok
+		}
+		if nextDomainURL == "" || nextDomainToken == "" {
+			allowed := m.allowedProjectsListLocked()
+			m.mu.Unlock()
+			return directRemoteStatusResponse{Status: directRemoteStatusError, Method: method, Error: "Enter both your public URL and your Cloudflare tunnel token.", Devices: []directRemoteDevice{}, AllowedProjects: allowed, Scope: prevScope}, http.StatusBadRequest
+		}
+	}
+
+	isRestriction := directRemoteIsRestriction(prevScope, m.allowedProjects, nextScope, nextAllowed, false)
 
 	if strings.TrimSpace(req.ProjectID) != "" || strings.TrimSpace(req.Scope) != "" {
 		// If the tunnel is already running with the same method and no domain change,
 		// admit this project or update scope in place without tearing down the live link.
 		sameDomain := method != directRemoteMethodDomain ||
-			((strings.TrimSpace(req.DomainURL) == "" || strings.TrimRight(strings.TrimSpace(req.DomainURL), "/") == m.domainURL) &&
-				strings.TrimSpace(req.DomainToken) == "")
+			(nextDomainURL == m.domainURL && strings.TrimSpace(req.DomainToken) == "")
 		if m.status == directRemoteStatusOn && m.method == method && sameDomain {
-			if err := m.saveConfigLocked(); err != nil {
-				log.Printf("[DIRECT_TUNNEL] event=config_save_warning err=%v", err)
+			if err := m.saveConfigCandidateLocked(m.autoStart, m.method, nextDomainURL, nextDomainToken, nextScope, nextAllowed); err != nil {
+				log.Printf("[DIRECT_TUNNEL] event=config_save_failed scope=%s restricting=%t err=%v", nextScope, isRestriction, err)
+				if isRestriction {
+					m.preventStaleAutoStartLocked(nextScope, nextAllowed)
+					snap := m.snapshotLocked()
+					snap.Error = "Could not save Remote Control permissions. Remote Control was stopped so stale access won't stay on."
+					m.mu.Unlock()
+					notifyDirectRemoteStateChanged()
+					return snap, http.StatusInternalServerError
+				}
+				snap := m.snapshotLocked()
+				snap.Error = "Could not save Remote Control settings. Try again."
+				m.mu.Unlock()
+				return snap, http.StatusInternalServerError
 			}
+			m.scope = nextScope
+			m.allowedProjects = nextAllowed
 			count := len(m.allowedProjects)
 			scope := m.effectiveScopeLocked()
 			snap := m.snapshotLocked()
@@ -960,46 +1080,48 @@ func (m *directRemoteManager) Start(ctx context.Context, req directRemoteStartRe
 		}
 	}
 
-	if method == directRemoteMethodDomain {
-		if rawURL := strings.TrimSpace(req.DomainURL); rawURL != "" {
-			parsed, err := url.Parse(rawURL)
-			if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Host == "" {
-				m.mu.Unlock()
-				return directRemoteStatusResponse{Status: directRemoteStatusError, Method: method, Error: "Enter a valid public URL such as https://mac.example.com.", Devices: []directRemoteDevice{}}, http.StatusBadRequest
-			}
-			m.domainURL = strings.TrimRight(rawURL, "/")
-		}
-		if tok := strings.TrimSpace(req.DomainToken); tok != "" {
-			m.domainToken = tok
-		}
-		if m.domainURL == "" || m.domainToken == "" {
-			m.mu.Unlock()
-			return directRemoteStatusResponse{Status: directRemoteStatusError, Method: method, Error: "Enter both your public URL and your Cloudflare tunnel token.", Devices: []directRemoteDevice{}}, http.StatusBadRequest
-		}
-	}
-
 	// On headless Unix-socket SSH hosts (no local dev frontend server), Direct Remote
 	// Control requires the bundled static frontend so phones can load the web UI.
 	if strings.TrimSpace(os.Getenv("AGENTWORKS_LISTEN_UNIX")) != "" && strings.TrimSpace(os.Getenv("AGENTWORKS_CLI_BROWSER_URL")) == "" {
 		staticDir := staticFrontendDir()
 		if _, err := os.Stat(filepath.Join(staticDir, "index.html")); err != nil {
+			allowed := m.allowedProjectsListLocked()
 			m.mu.Unlock()
 			log.Printf("[DIRECT_TUNNEL] event=start_refused method=%s reason=static_frontend_missing static_dir=%s", method, staticDir)
 			return directRemoteStatusResponse{
-				Status:  directRemoteStatusError,
-				Method:  method,
-				Error:   "Web UI assets are not installed on this machine yet. Update AgentWorks on the machine to enable Remote Control.",
-				Devices: []directRemoteDevice{},
+				Status:          directRemoteStatusError,
+				Method:          method,
+				Error:           "Web UI assets are not installed on this machine yet. Update AgentWorks on the machine to enable Remote Control.",
+				Devices:         []directRemoteDevice{},
+				AllowedProjects: allowed,
+				Scope:           prevScope,
 			}, http.StatusConflict
 		}
 	}
 
+	if err := m.saveConfigCandidateLocked(m.autoStart, method, nextDomainURL, nextDomainToken, nextScope, nextAllowed); err != nil {
+		log.Printf("[DIRECT_TUNNEL] event=config_save_failed scope=%s restricting=%t err=%v", nextScope, isRestriction, err)
+		if isRestriction {
+			m.preventStaleAutoStartLocked(nextScope, nextAllowed)
+			snap := m.snapshotLocked()
+			snap.Error = "Could not save Remote Control permissions. Remote Control was stopped so stale access won't stay on."
+			m.mu.Unlock()
+			notifyDirectRemoteStateChanged()
+			return snap, http.StatusInternalServerError
+		}
+		snap := m.snapshotLocked()
+		snap.Error = "Could not save Remote Control settings. Try again."
+		m.mu.Unlock()
+		return snap, http.StatusInternalServerError
+	}
+
 	// Cleanly stop any prior tunnel before starting/switching methods.
+	m.scope = nextScope
+	m.allowedProjects = nextAllowed
+	m.domainURL = nextDomainURL
+	m.domainToken = nextDomainToken
 	m.stopResourcesLocked()
 	m.method = method
-	if err := m.saveConfigLocked(); err != nil {
-		log.Printf("[DIRECT_TUNNEL] event=config_save_warning err=%v", err)
-	}
 	gen := m.runGen
 
 	// Resolve required helper binary before starting the loopback listener.

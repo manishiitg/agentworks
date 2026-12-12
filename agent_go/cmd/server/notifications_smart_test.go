@@ -15,7 +15,9 @@ import (
 
 func setupSmartNotifyEnv(t *testing.T, user string, prefs notifyPrefs, devices []notifyDevice) (*StreamingAPI, func() []notifyMessage) {
 	t.Helper()
-	t.Setenv("AGENTWORKS_DATA_DIR", t.TempDir())
+	dir := t.TempDir()
+	t.Setenv("AGENTWORKS_DATA_DIR", dir)
+	t.Setenv("AGENTWORKS_STATE_ROOT", dir)
 	t.Setenv("AGENTWORKS_LOCAL_MODE", "0")
 	resetNotifySmartStateForTest()
 	t.Cleanup(resetNotifySmartStateForTest)
@@ -172,8 +174,8 @@ func TestNotifySmartPhoneActiveMutesMac(t *testing.T) {
 	ch, unlisten := notifyStreamListen("mac-dev-1")
 	defer unlisten()
 
-	// Phone device is actively focused on a chat -> Mac native banner is muted.
-	notifyFocus.Store("phone-focus-1", notifyFocusEntry{user: "u-phone-active", session: "chat-a", at: time.Now(), isMac: false})
+	// Mobile phone device is actively focused on a chat -> Mac native banner is muted.
+	notifyFocus.Store("phone-focus-1", notifyFocusEntry{user: "u-phone-active", session: "chat-a", at: time.Now(), isMac: false, isMobile: true})
 	t.Cleanup(func() { notifyFocus.Delete("phone-focus-1") })
 
 	api.notifyDeliver(context.Background(), "u-phone-active", macDev, notifyJob{event: notifyEventFinished, session: "chat-b"}, notifyMessage{
@@ -188,6 +190,27 @@ func TestNotifySmartPhoneActiveMutesMac(t *testing.T) {
 		t.Fatalf("expected Mac banner to be muted while phone is active, got %+v", msg)
 	default:
 	}
+
+	// Desktop browser tab focus (isMobile=false) must NOT mute Mac native banners.
+	notifyFocus.Store("phone-focus-1", notifyFocusEntry{user: "u-phone-active", session: "chat-a", at: time.Now(), isMac: false, isMobile: false})
+	api.notifyDeliver(context.Background(), "u-phone-active", macDev, notifyJob{event: notifyEventFinished, session: "chat-b"}, notifyMessage{
+		Title:   "Desktop tab open",
+		Body:    "Still reaches Mac",
+		Route:   "/projects/p1",
+		Session: "chat-b",
+		Event:   notifyEventFinished,
+	})
+	select {
+	case msg := <-ch:
+		if msg.Title != "Desktop tab open" {
+			t.Fatalf("unexpected desktop-tab message: %+v", msg)
+		}
+	default:
+		t.Fatal("expected desktop browser focus not to mute Mac native banner")
+	}
+
+	// Restore mobile focus for urgent bypass check.
+	notifyFocus.Store("phone-focus-1", notifyFocusEntry{user: "u-phone-active", session: "chat-a", at: time.Now(), isMac: false, isMobile: true})
 
 	// Urgent messages still reach Mac even when phone is active.
 	api.notifyDeliver(context.Background(), "u-phone-active", macDev, notifyJob{event: notifyEventNeedsYou, session: "chat-b"}, notifyMessage{
@@ -255,6 +278,325 @@ func TestNotifySmartFinishedBurstCoalescing(t *testing.T) {
 	}
 	if sent[1].Title != "2 agents finished" || !strings.Contains(sent[1].Body, "Beta") || !strings.Contains(sent[1].Body, "Gamma") {
 		t.Fatalf("unexpected coalesced summary payload: %+v", sent[1])
+	}
+}
+
+func TestNotifySmartSingleRoutingDecisionNoMutualSuppression(t *testing.T) {
+	macDev := notifyDevice{ID: "mac-route-1", Kind: notifyKindMac, Label: "This Mac app", Sound: true}
+	webDev := notifyDevice{ID: "phone-route-1", Kind: notifyKindWeb, Label: "iPhone · Safari", Sound: true}
+	api, getSent := setupSmartNotifyEnv(t, "u-route", notifyPrefs{}, []notifyDevice{macDev, webDev})
+
+	macCh, unlisten := notifyStreamListen("mac-route-1")
+	defer unlisten()
+
+	// 1. Both Mac active AND real mobile phone active on another chat -> Mac muted, phone STILL receives alert immediately.
+	notifyFocus.Store("phone-route-1", notifyFocusEntry{user: "u-route", session: "chat-a", at: time.Now(), isMac: false, isMobile: true})
+	t.Cleanup(func() { notifyFocus.Delete("phone-route-1") })
+
+	macTrue := true
+	api.notifySend(context.Background(), notifyJob{
+		event:     notifyEventFinished,
+		session:   "chat-b",
+		owner:     "u-route",
+		macActive: &macTrue,
+		direct: []notifyDirect{{
+			user: "u-route",
+			msg:  notifyMessage{Title: "Builder finished", Body: "Done", Route: "/projects/p1", Session: "chat-b"},
+		}},
+	})
+	select {
+	case msg := <-macCh:
+		t.Fatalf("expected Mac to be muted while mobile phone is active, got %+v", msg)
+	default:
+	}
+	if sent := getSent(); len(sent) != 1 || sent[0].Title != "Builder finished" {
+		t.Fatalf("expected phone to receive alert instead of mutual suppression, got %+v", sent)
+	}
+
+	// 2. Mobile phone active, but phone is ineligible (approvals_only on finished event) -> Mac MUST receive alert.
+	if _, err := updateNotifyRecord("u-route", func(rec *notifyRecord) error {
+		rec.Prefs.PhoneMode = string(apicontract.NotifyPhoneModeApprovalsOnly)
+		return nil
+	}); err != nil {
+		t.Fatalf("updateNotifyRecord: %v", err)
+	}
+	api.notifySend(context.Background(), notifyJob{
+		event:     notifyEventFinished,
+		session:   "chat-c",
+		owner:     "u-route",
+		macActive: &macTrue,
+		direct: []notifyDirect{{
+			user: "u-route",
+			msg:  notifyMessage{Title: "QA finished", Body: "All green", Route: "/projects/p1", Session: "chat-c"},
+		}},
+	})
+	select {
+	case msg := <-macCh:
+		if msg.Title != "QA finished" {
+			t.Fatalf("unexpected Mac message: %+v", msg)
+		}
+	default:
+		t.Fatal("expected Mac to deliver when phone is ineligible under approvals_only")
+	}
+	if len(getSent()) != 1 {
+		t.Fatalf("expected phone not to receive finished under approvals_only, got %d", len(getSent()))
+	}
+
+	// 3. Mac active, no phone active, but Mac stream is OFFLINE -> phone receives alert instead of dropping both.
+	notifyFocus.Delete("phone-route-1")
+	unlisten() // Mac stream now offline
+	if _, err := updateNotifyRecord("u-route", func(rec *notifyRecord) error {
+		rec.Prefs.PhoneMode = string(apicontract.NotifyPhoneModeAwayOnly)
+		return nil
+	}); err != nil {
+		t.Fatalf("updateNotifyRecord: %v", err)
+	}
+	api.notifySend(context.Background(), notifyJob{
+		event:     notifyEventNeedsYou,
+		session:   "chat-d",
+		owner:     "u-route",
+		macActive: &macTrue,
+		direct: []notifyDirect{{
+			user: "u-route",
+			msg:  notifyMessage{Title: "Needs approval", Body: "Run deploy?", Route: "/projects/p1", Session: "chat-d"},
+		}},
+	})
+	if sent := getSent(); len(sent) != 2 || sent[1].Title != "Needs approval" {
+		t.Fatalf("expected offline Mac to fall through to phone immediately, got %+v", sent)
+	}
+}
+
+func TestNotifyFocusDistinguishesMobileFromDesktopBrowser(t *testing.T) {
+	webDev := notifyDevice{ID: "desk-browser-1", Kind: notifyKindWeb, Label: "Chrome on macOS", Sound: true}
+	api, _ := setupSmartNotifyEnv(t, "u-focus-kind", notifyPrefs{}, []notifyDevice{webDev})
+	t.Cleanup(func() {
+		notifyFocus.Delete("desk-browser-1")
+		notifyFocus.Delete("mobile-browser-1")
+	})
+
+	postFocus := func(device, session, clientHeader, ua string) {
+		t.Helper()
+		body, _ := json.Marshal(apicontract.NotifyFocusRequest{Device: device, Session: session})
+		req := httptest.NewRequest(http.MethodPost, "/api/notifications/focus", strings.NewReader(string(body)))
+		req = req.WithContext(context.WithValue(req.Context(), UserContextKey, &UserClaims{UserID: "u-focus-kind", Username: "u-focus-kind"}))
+		if clientHeader != "" {
+			req.Header.Set("X-AgentWorks-Client", clientHeader)
+		}
+		if ua != "" {
+			req.Header.Set("User-Agent", ua)
+		}
+		rec := httptest.NewRecorder()
+		api.handleNotifyFocus(rec, req)
+		if rec.Code != http.StatusNoContent {
+			t.Fatalf("handleNotifyFocus(%s) status=%d", device, rec.Code)
+		}
+	}
+
+	postFocus("desk-browser-1", "sess-1", "desktop", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/130.0")
+	if notifyUserActiveOnPhone("u-focus-kind") {
+		t.Fatal("desktop browser focus must not mark user active on phone")
+	}
+
+	postFocus("mobile-browser-1", "sess-1", "mobile", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile/15E148")
+	if !notifyUserActiveOnPhone("u-focus-kind") {
+		t.Fatal("mobile client focus must mark user active on phone")
+	}
+}
+
+func TestNotifySmartDelayedNotificationsRecheckAccess(t *testing.T) {
+	origDelay := notifyPhoneFallbackDelay
+	origGap := notifyFinishedCoalesceGap
+	origWin := notifyFinishedCoalesceWindow
+	notifyPhoneFallbackDelay = 40 * time.Millisecond
+	notifyFinishedCoalesceGap = 5 * time.Second
+	notifyFinishedCoalesceWindow = 40 * time.Millisecond
+	t.Cleanup(func() {
+		notifyPhoneFallbackDelay = origDelay
+		notifyFinishedCoalesceGap = origGap
+		notifyFinishedCoalesceWindow = origWin
+	})
+
+	webDev := notifyDevice{ID: "phone-revoked", Kind: notifyKindWeb, Label: "iPhone · Safari", Sound: true}
+	api, getSent := setupSmartNotifyEnv(t, "teammate-1", notifyPrefs{Chats: "all"}, []notifyDevice{webDev})
+
+	// 1. Delayed fallback for another user's chat whose access is revoked (notifyCanSee=false) must NOT deliver.
+	notifySchedulePhoneFallback(
+		api,
+		"teammate-1",
+		"sess-revoked-fallback",
+		notifyEventNeedsYou,
+		notifyMessage{Title: "Secret Agent needs you", Body: "Private prompt", Route: "/projects/p-secret", Session: "sess-revoked-fallback"},
+		notifyChatScope{chatScoped: true, chatOwner: "owner-1"},
+	)
+	time.Sleep(100 * time.Millisecond)
+	if sent := getSent(); len(sent) != 0 {
+		t.Fatalf("expected revoked delayed fallback to be skipped, got %+v", sent)
+	}
+
+	// 2. Coalesced finished batch containing one revoked chat and one own chat must omit the revoked chat.
+	// Prime lastSentAt with an initial finished item so subsequent items enter the coalesce batch.
+	macFalse := false
+	api.notifySend(context.Background(), notifyJob{
+		event:     notifyEventFinished,
+		session:   "sess-prime",
+		owner:     "teammate-1",
+		macActive: &macFalse,
+		direct: []notifyDirect{{
+			user:    "teammate-1",
+			webOnly: true,
+			msg:     notifyMessage{Title: "Prime finished", Body: "Done", Route: "/projects/p1", Session: "sess-prime"},
+		}},
+	})
+	if len(getSent()) != 1 {
+		t.Fatalf("expected priming finished push, got %d", len(getSent()))
+	}
+
+	if !notifyTryCoalesceWebFinished(
+		api,
+		"teammate-1",
+		notifyJob{event: notifyEventFinished, session: "sess-revoked-batch", owner: "owner-1"},
+		notifyMessage{Title: "Revoked Secret Agent finished", Body: "Confidential", Route: "/projects/p-secret", Session: "sess-revoked-batch"},
+		notifyChatScope{chatScoped: true, chatOwner: "owner-1"},
+	) {
+		t.Fatal("expected revoked item to enter coalesce batch")
+	}
+	if !notifyTryCoalesceWebFinished(
+		api,
+		"teammate-1",
+		notifyJob{event: notifyEventFinished, session: "sess-own-batch", owner: "teammate-1"},
+		notifyMessage{Title: "My Own Agent finished", Body: "All done", Route: "/projects/p-own", Session: "sess-own-batch"},
+		notifyChatScope{chatScoped: true, chatOwner: "teammate-1"},
+	) {
+		t.Fatal("expected own item to enter coalesce batch")
+	}
+
+	time.Sleep(100 * time.Millisecond)
+	sent := getSent()
+	if len(sent) != 2 {
+		t.Fatalf("expected 1 filtered batch push (2 total), got %d: %+v", len(sent), sent)
+	}
+	if strings.Contains(sent[1].Title, "Revoked") || strings.Contains(sent[1].Body, "Revoked") || strings.Contains(sent[1].Title, "2 agents") {
+		t.Fatalf("revoked chat leaked into delayed summary: %+v", sent[1])
+	}
+	if sent[1].Title != "My Own Agent finished" {
+		t.Fatalf("expected only still-accessible own chat to be sent, got %+v", sent[1])
+	}
+}
+
+func TestNotifySmartTeamNeedPerRequestCancelAndPendingCheck(t *testing.T) {
+	origDelay := notifyPhoneFallbackDelay
+	notifyPhoneFallbackDelay = 60 * time.Millisecond
+	t.Cleanup(func() { notifyPhoneFallbackDelay = origDelay })
+
+	webDev := notifyDevice{ID: "phone-need", Kind: notifyKindWeb, Label: "iPhone · Safari", Sound: true}
+	macDev := notifyDevice{ID: "mac-need", Kind: notifyKindMac, Label: "This Mac app", Sound: true}
+	api, getSent := setupSmartNotifyEnv(t, "u-need", notifyPrefs{}, []notifyDevice{macDev, webDev})
+
+	// Keep Mac stream online so macActive defers phone fallback.
+	_, unlisten := notifyStreamListen("mac-need")
+	defer unlisten()
+
+	// Seed two open solo Needs-you requests in the same project in the message store.
+	now := time.Now().UTC()
+	makeConv := func(inboxID, reqID, title string, answered bool) agentConversation {
+		msgs := []agentMessage{{
+			ID:          reqID,
+			Sequence:    1,
+			From:        0,
+			SentAt:      now,
+			DeliveredAt: now,
+			MessageType: "request",
+			Delivery:    "delivered",
+			TeamRequest: true,
+			Title:       title,
+			Text:        "Please approve",
+			Buttons:     []string{"Approve", "Decline"},
+			ExpiresAt:   now.Add(time.Hour),
+		}}
+		if answered {
+			msgs = append(msgs, agentMessage{
+				ID:          "reply-" + reqID,
+				Sequence:    2,
+				From:        1,
+				SentAt:      now,
+				DeliveredAt: now,
+				MessageType: "notification",
+				Delivery:    "delivered",
+				ReplyStatus: "done",
+				TaskReplyTo: reqID,
+				Text:        "Approved",
+			})
+		}
+		return agentConversation{
+			ID: inboxID,
+			Endpoints: [2]agentMessageEndpoint{
+				{Kind: triggerCallerCrew, ID: "proj-1", UserID: "u-need", Label: "Builder"},
+				{Kind: agentSoloPersonKind, ID: "proj-1", UserID: "u-need", Label: "Owner"},
+			},
+			Messages: msgs,
+			Next:     len(msgs),
+		}
+	}
+	store := agentMessageStore{
+		Conversations: []agentConversation{
+			makeConv("inbox-1", "req-open", "Deploy prod?", false),
+			makeConv("inbox-2", "req-answered", "Run migration?", true),
+		},
+	}
+	if err := saveAgentMessageStore(context.Background(), store); err != nil {
+		t.Fatalf("saveAgentMessageStore: %v", err)
+	}
+
+	macTrue := true
+	// Schedule fallbacks for BOTH requests in the same project — distinct per-request keys!
+	api.notifySend(context.Background(), notifyJob{
+		event:      notifyEventNeedsYou,
+		session:    notifyTeamNeedSession("proj-1", "req-open"),
+		owner:      "u-need",
+		macActive:  &macTrue,
+		teamNeedID: "req-open",
+		direct: []notifyDirect{{
+			user: "u-need",
+			msg:  notifyMessage{Title: "Open request", Body: "Tap", Route: "/projects/proj-1?mobile_tab=needs", Session: notifyTeamNeedSession("proj-1", "req-open")},
+		}},
+	})
+	api.notifySend(context.Background(), notifyJob{
+		event:      notifyEventNeedsYou,
+		session:    notifyTeamNeedSession("proj-1", "req-answered"),
+		owner:      "u-need",
+		macActive:  &macTrue,
+		teamNeedID: "req-answered",
+		direct: []notifyDirect{{
+			user: "u-need",
+			msg:  notifyMessage{Title: "Already answered request", Body: "Tap", Route: "/projects/proj-1?mobile_tab=needs", Session: notifyTeamNeedSession("proj-1", "req-answered")},
+		}},
+	})
+
+	// Even without cancelling req-answered's timer, delivery-time pending check must skip it while req-open still fires.
+	time.Sleep(130 * time.Millisecond)
+	sent := getSent()
+	if len(sent) != 1 || sent[0].Title != "Open request" {
+		t.Fatalf("expected only still-open request to fire delayed alert, got %+v", sent)
+	}
+
+	// Answering via answerAgentSoloRequest cancels the timer immediately so 0 delayed alerts fire.
+	api.notifySend(context.Background(), notifyJob{
+		event:      notifyEventNeedsYou,
+		session:    notifyTeamNeedSession("proj-1", "req-open"),
+		owner:      "u-need",
+		macActive:  &macTrue,
+		teamNeedID: "req-open",
+		direct: []notifyDirect{{
+			user: "u-need",
+			msg:  notifyMessage{Title: "Will be answered", Body: "Tap", Route: "/projects/proj-1?mobile_tab=needs", Session: notifyTeamNeedSession("proj-1", "req-open")},
+		}},
+	})
+	if _, err := api.answerAgentSoloRequest(context.Background(), "u-need", "req-open", "Approve", ""); err != nil {
+		t.Fatalf("answerAgentSoloRequest: %v", err)
+	}
+	time.Sleep(120 * time.Millisecond)
+	if len(getSent()) != 1 {
+		t.Fatalf("expected answered solo request not to trigger delayed phone alert, got %+v", getSent())
 	}
 }
 
