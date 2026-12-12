@@ -90,6 +90,7 @@ export const TID = {
   ADD_AGENT_DIALOG: 'add-agent-dialog',
   AGENT_PLACES: 'agent-places',
   AGENT_PLACE: 'agent-place',
+  AGENT_PLACES_CHANGE: 'agent-places-change',
   USE_MINE_CARD: 'use-mine-card',
   AGENT_START_NAME: 'agent-start-name',
   AGENT_START_FORK: 'agent-start-fork',

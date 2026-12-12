@@ -158,6 +158,8 @@ export function AgentPlaces({ tabId, projectId, projectName, current }: { tabId:
   const [picked, setPicked] = useState<string>()
   const [busy, setBusy] = useState<string>()
   const [adding, setAdding] = useState(false)
+  // Starts where the project lives; the other places show only after Change (owner, 12 Dec, #7277).
+  const [changing, setChanging] = useState(false)
   if (places.length === 0) return null
   const here = current?.kind === 'ssh' ? `ssh:${current.connection}` : current?.kind === 'mac' ? 'mac' : !current && !onlineHost ? mac.ownPlaceId : current ? `online:${current.id}` : 'online'
   const chosen = picked ?? here
@@ -199,8 +201,12 @@ export function AgentPlaces({ tabId, projectId, projectName, current }: { tabId:
   const at = places.find(item => item.id === chosen)
   const hasFolder = Boolean(at?.machine || (onlineHost && at?.kind === 'mac'))
   const folder = chosen !== here ? null : current?.folder ?? (at?.kind === 'mac' ? 'new' : null)
+  const herePlace = places.find(item => item.id === here)
+  if (!changing && !picked && !busy && !adding) return <div className="w-full max-w-xl text-center text-xs text-muted-foreground" data-testid={TID.AGENT_PLACES}>
+    Runs on <b className="font-medium text-foreground">{herePlace?.name || current?.name || desktopLabels().ThisComputer}</b> · <button type="button" data-testid={TID.AGENT_PLACES_CHANGE} onClick={() => setChanging(true)} className="rounded text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Change</button>
+  </div>
   return <div className="w-full max-w-xl" data-testid={TID.AGENT_PLACES}>
-    <p className="mb-1.5 text-xs text-muted-foreground">Runs on</p>
+    <p className="mb-1.5 flex justify-between text-xs text-muted-foreground">Runs on<button type="button" onClick={() => { setChanging(false); setPicked(undefined) }} className="rounded text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Done</button></p>
     <PlaceCards places={places} value={chosen} busy={busy} onPick={pick} />
     <div className="mt-2 flex min-h-7 flex-wrap items-center gap-2 text-xs text-muted-foreground">
       {at && hasFolder && !busy && <><span>Folder on {at.machine ? at.name : desktopLabels().thisComputer}</span>

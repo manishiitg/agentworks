@@ -43,6 +43,8 @@ async function newChat(context, place) {
   await seen(page, 'agent-new').click()
   await newChatOpened(page, before)
   if (place === places[0]) return
+  // The chat starts where the project lives; other places show after Change (#7277).
+  await seen(page, 'agent-places-change').click()
   const card = seen(page, 'agent-places').locator(`[data-testid="agent-place"][data-id${place.ssh ? `="ssh:${place.connection}"` : '^="online:"'}]`)
   await card.waitFor()
   const local = await seen(page, 'breadcrumb-agent').getAttribute('data-id')

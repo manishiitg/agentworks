@@ -88,7 +88,10 @@ describe('AgentPlaces SSH and relay twin identity (#7236)', () => {
       root!.render(<AgentPlaces tabId="t1" projectId="ssh-proj-1" projectName="Devbox Repo" />)
     })
 
-    expect(host.textContent).toContain('devbox')
+    // Starts on the machine; Online shows only after Change (#7277).
+    expect(host.textContent).toContain('Runs on devbox')
+    expect(host.textContent).not.toContain('Online')
+    await act(async () => { (host.querySelector('[data-testid="agent-places-change"]') as HTMLButtonElement).click() })
     expect(host.textContent).toContain('Online')
     expect(host.textContent).not.toContain('This Mac')
   })
