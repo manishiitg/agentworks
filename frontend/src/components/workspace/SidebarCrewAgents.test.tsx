@@ -342,7 +342,7 @@ it('keeps groups, forks, worker wrenches, watches and activity states for a proj
    await act(async () => root.render(<SidebarCrewAgents projectId="crew" loaded={{ local, closed: [], agents: [{ tabId: 'h', key: 'h', name: 'Helper', isDefault: false, sessionId: 'unopened', remote: !local, session: picking }] }} />))
    expect(host.querySelector('[data-testid="sidebar-next-pick"]')?.textContent).toBe('Pick')
    // #7344: dismissing the current next-steps reply hides the left-menu Pick badge immediately.
-   f.tabEvents = { unopened: [{ id: 'ev-pick', type: 'unified_completion', data: { content: 'Done.\n```next\n{"summary":"Done","question":"Deploy?","options":["Yes","No"]}\n```' } }] }
+   f.tabEvents = { unopened: [{ id: 'ev-pick', type: 'unified_completion', data: { data: { final_result: 'Done.\n```next\n{"summary":"Done","question":"Deploy?","options":["Yes","No"]}\n```' } } }] }
    resetDismissedNextStepsForTest()
    window.localStorage.setItem('agentworks-dismissed-next-steps-v1', JSON.stringify({ unopened: { id: 'ev-pick', sig: 'Done\0Deploy?\0Yes||\0No||' } }))
    await act(async () => root.render(<SidebarCrewAgents projectId="crew" loaded={{ local, closed: [], agents: [{ tabId: 'h', key: 'h', name: 'Helper', isDefault: false, sessionId: 'unopened', remote: !local, session: picking }] }} />))
