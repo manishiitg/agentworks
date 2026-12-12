@@ -269,6 +269,11 @@ export interface TeamTabAgent {
   examples?: string[];
   features?: string;
   fixed?: string;
+  forked_from_address?: string;
+  forked_from_agent_id?: string;
+  forked_from_name?: string;
+  forked_from_owner_id?: string;
+  forked_from_owner_name?: string;
   has_rule: boolean;
   id?: string;
   in_team: boolean;
@@ -815,6 +820,7 @@ export interface TeamTabView {
   new_team?: boolean;
   online_projects?: TeamOnlineProject[];
   pair_requests?: TeamPairRequest[];
+  pending_forks?: TeamPendingFork[];
   people: TeamTabPerson[];
   reachable: TeamPanelReachableAgent[];
   shared_in?: string;
@@ -849,6 +855,19 @@ export interface TeamConfirm {
   happens: string[];
   stays: string[];
   title: string;
+}
+export interface TeamPendingFork {
+  created_at?: string;
+  id: string;
+  note?: string;
+  pair_with_sender?: boolean;
+  recipient_id: string;
+  recipient_name?: string;
+  self_fork?: boolean;
+  sender_id: string;
+  sender_name?: string;
+  source_agent_id: string;
+  source_name: string;
 }
 export interface Team {
   can_manage: boolean;

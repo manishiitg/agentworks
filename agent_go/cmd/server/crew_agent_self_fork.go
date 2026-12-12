@@ -67,7 +67,7 @@ func (api *StreamingAPI) selfForkCrewAgent(t crewTeam, viewer, agentID string, n
 	if !crewAgentForkRunsOnMac(t, viewer) {
 		return crewAgentFork{}, crewAgentCopyRefusal("Connect your own Mac to this project before forking an agent.")
 	}
-	offer, err := api.forkCrewAgentFromSyncedCopy(t, a, viewer, true, now)
+	offer, err := api.forkCrewAgentFromSyncedCopy(t, a, viewer, true, false, "", now)
 	if err == nil {
 		supersedePendingSelfForks(t.ProjectID, viewer, a.ID, offer.ID)
 	}
@@ -80,7 +80,7 @@ func (api *StreamingAPI) selfForkCrewAgent(t crewTeam, viewer, agentID string, n
 }
 
 // sendCrewAgentFromSyncedCopy is the maker's Send a copy: the same synced copy, offered to a teammate it is shared with.
-func (api *StreamingAPI) sendCrewAgentFromSyncedCopy(t crewTeam, maker, recipient, agentID string, now time.Time) (crewAgentFork, error) {
+func (api *StreamingAPI) sendCrewAgentFromSyncedCopy(t crewTeam, maker, recipient, agentID string, pairWithSender bool, note string, now time.Time) (crewAgentFork, error) {
 	a, ok := t.Agents[agentID]
 	if !ok || a.OwnerID != maker {
 		return crewAgentFork{}, crewAgentCopyRefusal("Choose one of your own agents to send.")
@@ -91,10 +91,10 @@ func (api *StreamingAPI) sendCrewAgentFromSyncedCopy(t crewTeam, maker, recipien
 	if _, synced := crewOfflineRowBinding(t, a); !synced || !crewTeamSourceRowAdmits(t, recipient, a) {
 		return crewAgentFork{}, crewAgentCopyRefusal("Share this agent with " + crewPersonShortName(recipient) + " in Team first, then send the copy.")
 	}
-	return api.forkCrewAgentFromSyncedCopy(t, a, recipient, false, now)
+	return api.forkCrewAgentFromSyncedCopy(t, a, recipient, false, pairWithSender, note, now)
 }
 
-func (api *StreamingAPI) forkCrewAgentFromSyncedCopy(t crewTeam, a crewTeamRegisteredAgent, recipient string, self bool, now time.Time) (offer crewAgentFork, err error) {
+func (api *StreamingAPI) forkCrewAgentFromSyncedCopy(t crewTeam, a crewTeamRegisteredAgent, recipient string, self, pairWithSender bool, note string, now time.Time) (offer crewAgentFork, err error) {
 	binding, ok := crewOfflineRowBinding(t, a)
 	if !ok {
 		who := crewPersonShortName(a.OwnerID)
@@ -128,6 +128,10 @@ func (api *StreamingAPI) forkCrewAgentFromSyncedCopy(t crewTeam, a crewTeamRegis
 	// native attachment or Mac pair. Revalidation reads the current source row.
 	offer.Agent = crewTeamRegisteredAgent{ID: a.ID, OwnerID: a.OwnerID, Tab: a.Tab, ChatKey: a.ChatKey, Name: a.Name, Purpose: a.Purpose, Place: a.Place}
 	offer.SelfFork = self
+	if !self {
+		offer.PairWithSender = pairWithSender
+		offer.Note = trimCrewForkNote(note)
+	}
 	if recipient != a.OwnerID {
 		offer.Guidance = strings.TrimSpace(a.Rule.WhenOthersAsk)
 	}

@@ -95,6 +95,7 @@ import {
 import { activateTab } from '../utils/activateTab'
 import { TeamAgentWatchingStatus } from './chat/TeamAgentWatchingStatus'
 import { OwnChatOverlapBanner } from '../products/work/OwnChatOverlapBanner'
+import { OwnChatForkParentBar } from '../products/work/OwnChatForkParentBar'
 import { usePairCardAnswer } from '../products/work/usePairCardAnswer'
 import { usePairTasks } from '../products/work/usePairTasks'
 import { buildCleanConversationItems } from '../utils/cleanConversation'
@@ -3878,12 +3879,21 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
         <ComposerReviewChip key={`${activeTab.tabId}:${activeSessionId}`} tabId={activeTab.tabId} sessionId={activeSessionId} workspacePath={activeTabProfileWorkspace || activeWorkflowPreset?.selectedFolder?.filepath || ''} canSend={!activeTab.metadata?.isViewOnly && !isReadOnlyRunView} />
       )}
       {!hideInput && !observingOwnerTab && activeTab?.metadata?.agentProfileId === 'work' && activeTab?.metadata?.agentProfileProjectId && (
-        <OwnChatOverlapBanner
-          key={`${activeTab.metadata.agentProfileProjectId}:${activeTab.metadata.agentProfileConversationKey || activeSessionId || ''}`}
-          projectId={activeTab.metadata.agentProfileProjectId}
-          chatKey={activeTab.metadata.agentProfileConversationKey || activeSessionId || undefined}
-          isDefault={activeTab.metadata.agentProfileIsDefaultAgent === true}
-        />
+        <>
+          <OwnChatForkParentBar
+            key={`fork-parent:${activeTab.metadata.agentProfileProjectId}:${activeTab.metadata.agentProfileConversationKey || activeSessionId || ''}`}
+            projectId={activeTab.metadata.agentProfileProjectId}
+            tabId={activeTab.tabId}
+            chatKey={activeTab.metadata.agentProfileConversationKey || activeSessionId || undefined}
+            isDefault={activeTab.metadata.agentProfileIsDefaultAgent === true}
+          />
+          <OwnChatOverlapBanner
+            key={`${activeTab.metadata.agentProfileProjectId}:${activeTab.metadata.agentProfileConversationKey || activeSessionId || ''}`}
+            projectId={activeTab.metadata.agentProfileProjectId}
+            chatKey={activeTab.metadata.agentProfileConversationKey || activeSessionId || undefined}
+            isDefault={activeTab.metadata.agentProfileIsDefaultAgent === true}
+          />
+        </>
       )}
       {!hideInput && !observingOwnerTab && activeTab?.metadata?.agentProfileId === 'work' && activeTab.metadata.agentProfileConversationKey && !activeTab.metadata.isViewOnly && !isReadOnlyRunView && (
         <UseMineCard key={`use-mine:${activeTab.tabId}`} tab={activeTab} empty={transcriptEvents.length === 0 && !activeHistoryPending && !historyRestore.error} />

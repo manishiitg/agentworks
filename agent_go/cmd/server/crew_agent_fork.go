@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -17,8 +18,23 @@ import (
 
 const crewAgentForkLifetime = 7 * 24 * time.Hour
 
+const crewAgentForkNoteMaxRunes = 280
+
+func trimCrewForkNote(note string) string {
+	note = strings.TrimSpace(note)
+	runes := []rune(note)
+	if len(runes) > crewAgentForkNoteMaxRunes {
+		return strings.TrimSpace(string(runes[:crewAgentForkNoteMaxRunes]))
+	}
+	return note
+}
+
 type crewAgentFork struct {
 	SelfFork bool `json:"self_fork,omitempty"`
+	// PairWithSender (#7525): when true, accepting this fork makes the recipient the owner of the new chat
+	// (Team-visible) and opens a KeepOpen Pair session for Sender so Sender can read live and jump in.
+	PairWithSender bool   `json:"pair_with_sender,omitempty"`
+	Note           string `json:"note,omitempty"`
 	// Guidance is the maker's "When others ask" text when a teammate takes the copy (owner, 1 Dec): the copy's first
 	// turn follows it as the owner's guidance for this chat.
 	Guidance      string                  `json:"guidance,omitempty"`
@@ -156,6 +172,39 @@ func completeCrewAgentFork(team crewTeam, offer crewAgentFork, person string, no
 	}
 	if offer.SelfFork {
 		supersedePendingSelfForks(offer.Project, person, offer.Agent.ID, offer.ID)
+	}
+	if offer.PairWithSender && offer.Sender != "" && offer.Sender != person && team.member(offer.Sender) {
+		copy.InTeam = true
+		if copy.ForkedFromAgentID == "" {
+			copy.ForkedFromAgentID = offer.Agent.ID
+			copy.ForkedFromOwnerID = offer.Sender
+			copy.ForkedFromName = offer.Agent.Name
+		}
+		if team.Agents == nil {
+			team.Agents = map[string]crewTeamRegisteredAgent{}
+		}
+		team.Agents[copy.ID] = copy
+		if team.Pairs == nil {
+			team.Pairs = map[string]crewTeamPairSession{}
+		}
+		team.Pairs[copy.ID] = crewTeamPairSession{
+			AgentID:        copy.ID,
+			OwnerID:        person,
+			Scope:          crewTeamAudienceChosen,
+			People:         []string{offer.Sender},
+			KeepOpen:       true,
+			JoinedBy:       []string{offer.Sender},
+			StartedAt:      now,
+			LastActivityAt: now,
+		}
+		dir, err := crewTeamDir(team.ProjectID)
+		if err != nil {
+			return err
+		}
+		if err = writeCrewTeamFileAtomic(dir, team); err != nil {
+			return err
+		}
+		log.Printf("[AGENT_FORK] project=%s fork=%s source=%s copy=%s sender=%s recipient=%s paired=true event=auto_paired", offer.Project, offer.ID, offer.Agent.ID, copy.ID, offer.Sender, person)
 	}
 	log.Printf("[AGENT_FORK] project=%s fork=%s source=%s copy=%s actor=%s event=accepted", offer.Project, offer.ID, offer.Agent.ID, copy.ID, person)
 	return nil

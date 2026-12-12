@@ -69,9 +69,11 @@ func (api *StreamingAPI) handleCrewAgentFork(w http.ResponseWriter, r *http.Requ
 	macSource := crewAgentForkRunsOnMac(team, claims.UserID)
 	if id == "" {
 		var in struct {
-			AgentID   string `json:"agent_id"`
-			Recipient string `json:"recipient_id"`
-			Operation string `json:"operation"`
+			AgentID        string `json:"agent_id"`
+			Recipient      string `json:"recipient_id"`
+			Operation      string `json:"operation"`
+			PairWithSender bool   `json:"pair_with_sender"`
+			Note           string `json:"note"`
 		}
 		if json.NewDecoder(io.LimitReader(r.Body, 8192)).Decode(&in) != nil {
 			fail(400, "Choose an agent and teammate.")
@@ -102,7 +104,7 @@ func (api *StreamingAPI) handleCrewAgentFork(w http.ResponseWriter, r *http.Requ
 				return
 			}
 			// A Mac agent's copy comes from the chat the server already keeps for it once it is shared (#3218).
-			offer, err := api.sendCrewAgentFromSyncedCopy(team, claims.UserID, in.Recipient, in.AgentID, now)
+			offer, err := api.sendCrewAgentFromSyncedCopy(team, claims.UserID, in.Recipient, in.AgentID, in.PairWithSender, in.Note, now)
 			if err != nil {
 				var refusal crewAgentCopyRefusal
 				if errors.As(err, &refusal) {
@@ -113,6 +115,8 @@ func (api *StreamingAPI) handleCrewAgentFork(w http.ResponseWriter, r *http.Requ
 				}
 				return
 			}
+			publishCrewPanelChanged(project)
+			go pushCrewTeamRecordChangedForce(team)
 			externalJSON(w, publicCrewAgentFork(offer))
 			return
 		}
@@ -125,11 +129,13 @@ func (api *StreamingAPI) handleCrewAgentFork(w http.ResponseWriter, r *http.Requ
 			fail(403, err.Error())
 			return
 		}
+		offer.PairWithSender = in.PairWithSender
+		offer.Note = trimCrewForkNote(in.Note)
 		if err = saveCrewAgentFork(offer); err != nil {
 			fail(409, "Could not save this fork.")
 			return
 		}
-		log.Printf("[AGENT_FORK] project=%s fork=%s source=%s copy=%s event=created", project, offer.ID, offer.Agent.ID, offer.CopyAgentID)
+		log.Printf("[AGENT_FORK] project=%s fork=%s source=%s copy=%s recipient=%s pair_with_sender=%t event=created", project, offer.ID, offer.Agent.ID, offer.CopyAgentID, offer.Recipient, offer.PairWithSender)
 		if !macSource {
 			// Native export may be slow. Do not hold the membership lock during
 			// capture; recheck current admission when committing the snapshot.
@@ -212,10 +218,13 @@ func (api *StreamingAPI) handleCrewAgentFork(w http.ResponseWriter, r *http.Requ
 				fail(409, "Could not finish your private copy. Try accepting again.")
 				return
 			}
+			if refreshed, rerr := readCrewTeam(project); rerr == nil {
+				current = refreshed
+			}
 			api.noteForkCopyAnswered(r.Context(), offer, "accepted")
 			publishCrewPanelChanged(project)
 			go pushCrewTeamRecordChangedForce(current)
-			externalJSON(w, map[string]any{"accepted": true, "copy": copy, "conversation_key": destination.ConversationKey, "session_id": destination.SessionID})
+			externalJSON(w, map[string]any{"accepted": true, "copy": copy, "conversation_key": destination.ConversationKey, "session_id": destination.SessionID, "paired": offer.PairWithSender})
 			return
 		}
 		externalJSON(w, map[string]any{"copy": copy, "fork_id": id})
@@ -227,10 +236,13 @@ func (api *StreamingAPI) handleCrewAgentFork(w http.ResponseWriter, r *http.Requ
 			fail(409, "Finish importing your own private copy before accepting this fork.")
 			return
 		}
+		if refreshed, rerr := readCrewTeam(project); rerr == nil {
+			team = refreshed
+		}
 		api.noteForkCopyAnswered(r.Context(), offer, "accepted")
 		publishCrewPanelChanged(project)
 		go pushCrewTeamRecordChangedForce(team)
-		externalJSON(w, map[string]bool{"accepted": true})
+		externalJSON(w, map[string]bool{"accepted": true, "paired": offer.PairWithSender})
 		return
 	}
 	if op == "cancel" {

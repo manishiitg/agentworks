@@ -40,6 +40,19 @@ func forkCopyFirstTurnNote(agentName, maker, guidance string) string {
 	return note
 }
 
+// forkCopyFirstTurnNoteForOffer adds #7525 paired-fork context and the sender's optional note when present.
+// No auto-reporting: the copy works normally for its owner and only asks the parent agent when the owner asks.
+func forkCopyFirstTurnNoteForOffer(offer crewAgentFork, maker string) string {
+	note := forkCopyFirstTurnNote(offer.Agent.Name, maker, offer.Guidance)
+	if offer.PairWithSender {
+		note += fmt.Sprintf("\n[%s is paired on this chat so they can follow along and help; the owner can stop pairing anytime. Work normally for the owner here — do not send automatic status reports back to %s's %q unless the owner asks you to check with it.]", maker, maker, offer.Agent.Name)
+	}
+	if offer.Note != "" {
+		note += fmt.Sprintf("\n[Note from %s: %s]", maker, offer.Note)
+	}
+	return note
+}
+
 // helperFirstTurnNote is what a fresh helper agent reads on its first turn. It has no copy of the opener's
 // conversation: the task it is sent is all it knows.
 // ownAgentFirstTurnNote is helperFirstTurnNote for a new agent opened as its own (place=own or a group, owner

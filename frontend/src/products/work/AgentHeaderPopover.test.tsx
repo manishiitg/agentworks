@@ -131,16 +131,16 @@ it('opens an owned agent copy confirmation and sends only to the selected teamma
   const popover=document.querySelector('[role="dialog"]')!
   await act(async()=>[...popover.querySelectorAll('button')].find(button=>button.textContent==='Send a copy to a teammate…')!.click())
   const dialog=document.querySelector('[role="dialog"]')!
-  expect(dialog.textContent).toContain('Send a copy of Helper')
+  expect(dialog.textContent).toContain('Fork Helper to a teammate')
   expect(teamRequest).not.toHaveBeenCalled()
   const select=dialog.querySelector('select')!
   expect([...select.options].map(option=>option.value)).toEqual(['','peer'])
-  expect([...dialog.querySelectorAll('button')].find(button=>button.textContent==='Send copy')!.disabled).toBe(true)
+  expect([...dialog.querySelectorAll('button')].find(button=>button.textContent==='Send fork')!.disabled).toBe(true)
   await act(async()=>{select.value='peer';select.dispatchEvent(new Event('change',{bubbles:true}))})
-  await act(async()=>[...dialog.querySelectorAll('button')].find(button=>button.textContent==='Send copy')!.click())
+  await act(async()=>[...dialog.querySelectorAll('button')].find(button=>button.textContent==='Send fork')!.click())
   expect(teamRequest).toHaveBeenCalledOnce()
-  expect(teamRequest).toHaveBeenCalledWith({project:'local-crew'},'/agent-fork-local','POST',{operation:'send',agent_id:'own-agent',recipient_id:'peer'})
-  expect(dialog.textContent).toContain('Your agent keeps running unchanged.')
+  expect(teamRequest).toHaveBeenCalledWith({project:'local-crew'},'/agent-fork-local','POST',{operation:'send',agent_id:'own-agent',recipient_id:'peer',pair_with_sender:true,note:undefined})
+  expect(dialog.textContent).toContain('Fork sent')
   await act(async()=>[...dialog.querySelectorAll('button')].find(button=>button.textContent==='Done')!.click())
   expect(document.querySelector('[role="dialog"]')).toBeNull()
  } finally {await act(async()=>root.unmount());host.remove()}

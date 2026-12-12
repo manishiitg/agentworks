@@ -41,11 +41,13 @@ func (api *StreamingAPI) handleCrewAgentForkLocal(w http.ResponseWriter, r *http
 		return
 	}
 	var in struct {
-		Operation string `json:"operation"`
-		Agent     string `json:"agent_id"`
-		Recipient string `json:"recipient_id"`
-		Fork      string `json:"fork_id"`
-		Name      string `json:"name"`
+		Operation      string `json:"operation"`
+		Agent          string `json:"agent_id"`
+		Recipient      string `json:"recipient_id"`
+		Fork           string `json:"fork_id"`
+		Name           string `json:"name"`
+		PairWithSender bool   `json:"pair_with_sender"`
+		Note           string `json:"note"`
 	}
 	if json.NewDecoder(io.LimitReader(r.Body, 8192)).Decode(&in) != nil {
 		externalError(w, 400, "agent_fork_unavailable", "Choose a teammate or pending copy.")
@@ -65,12 +67,12 @@ func (api *StreamingAPI) handleCrewAgentForkLocal(w http.ResponseWriter, r *http
 			log.Printf("[AGENT_FORK] project=%s event=send_sync_failed agent=%s reason=%s error_type=%T", project, in.Agent, crewOfflineErrorReason(err), err)
 		}
 		var offer crewAgentFork
-		err = crewTeamRemoteJSON(context.WithValue(r.Context(), crewTeamTimeoutKey{}, crewForkTransferTimeout), claims.UserID, connection, http.MethodPost, base+query, map[string]string{"agent_id": in.Agent, "recipient_id": in.Recipient}, &offer)
+		err = crewTeamRemoteJSON(context.WithValue(r.Context(), crewTeamTimeoutKey{}, crewForkTransferTimeout), claims.UserID, connection, http.MethodPost, base+query, map[string]any{"agent_id": in.Agent, "recipient_id": in.Recipient, "pair_with_sender": in.PairWithSender, "note": in.Note}, &offer)
 		// Owner decision (6 Dec, #5914): sending a copy works on Private / Only me chats too,
 		// uploading a one-off snapshot directly from the Mac without changing Share settings.
 		var remote *crewRemoteHTTPError
 		if err != nil && errors.As(err, &remote) && (remote.Status == http.StatusForbidden || remote.Status == http.StatusConflict) {
-			offer, err = api.sendCrewAgentForkDirectFromMac(r.Context(), claims, project, connection, binding.PeerProjectID, base, query, in.Agent, in.Recipient)
+			offer, err = api.sendCrewAgentForkDirectFromMac(r.Context(), claims, project, connection, binding.PeerProjectID, base, query, in.Agent, in.Recipient, in.PairWithSender, in.Note)
 		}
 		if err == nil && (offer.Project != binding.PeerProjectID || offer.Sender != connection.User.ID || !offer.Ready) {
 			err = fmt.Errorf("the copy on the server changed; send it again")
@@ -231,10 +233,10 @@ func (api *StreamingAPI) acceptCrewAgentForkOnMac(r *http.Request, project strin
 
 // sendCrewAgentForkDirectFromMac uploads a one-off copy directly from this Mac so the maker can
 // send Private / Only me chats without turning on Team sharing (#5914).
-func (api *StreamingAPI) sendCrewAgentForkDirectFromMac(ctx context.Context, claims *UserClaims, localProject string, connection desktopConnection, remoteProject, base, query, agentID, recipientID string) (crewAgentFork, error) {
+func (api *StreamingAPI) sendCrewAgentForkDirectFromMac(ctx context.Context, claims *UserClaims, localProject string, connection desktopConnection, remoteProject, base, query, agentID, recipientID string, pairWithSender bool, note string) (crewAgentFork, error) {
 	transferCtx := context.WithValue(ctx, crewTeamTimeoutKey{}, crewForkTransferTimeout)
 	var offer crewAgentFork
-	if err := crewTeamRemoteJSON(transferCtx, claims.UserID, connection, http.MethodPost, base+query, map[string]string{"operation": "upload", "agent_id": agentID, "recipient_id": recipientID}, &offer); err != nil {
+	if err := crewTeamRemoteJSON(transferCtx, claims.UserID, connection, http.MethodPost, base+query, map[string]any{"operation": "upload", "agent_id": agentID, "recipient_id": recipientID, "pair_with_sender": pairWithSender, "note": note}, &offer); err != nil {
 		return crewAgentFork{}, err
 	}
 	if offer.ID == "" || offer.Project != remoteProject || offer.Sender != connection.User.ID {

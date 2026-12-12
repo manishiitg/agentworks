@@ -30,6 +30,7 @@ import { compactOwnerChatName, ownerShortName } from './chatTabName'
 import { ProjectWorkspaceTitle } from './ProjectWorkspaceTitle'
 import { MobileWorkspaceNavigationContext } from '../workspace/MobileWorkspaceNavigation'
 import { openCrewAccess, openCrewAskThread, useCrewAsking, useCrewLivesOnMac, useYourComputerSummary, type CloudState } from '../../products/work/YourComputerPanel'
+import { openTeammateAgent } from '../../products/work/openTeammateAgent'
 import { agentSetupForTab, teamAgentForTab, useTeamTab } from '../../products/work/teamApi'
 import { replaceEmptyChat as replaceEmptyChatTab } from '../../products/work/AgentPlaces'
 import type { ChatTabPillProps } from './ChatTabPill'
@@ -443,6 +444,62 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
       activity: tab.tabId === canonicalTabId ? projectActivity : mine ? undefined : serverActivity(tab), actions: agentActions(tab),
     }
   }) : []
+  // #7525: nest teammate forks (accepted + pending waiting-to-open) under their sender's parent chat in the left menu.
+  if (surface === 'work' && placeProject && teamState.view?.team.on) {
+    const ownKeyByTeamAgentId = new Map<string, string>()
+    for (const tab of menuOrder) {
+      if (!canControl(tab)) continue
+      const key = tab.metadata?.agentProfileConversationKey
+      if (!key) continue
+      const row = teamAgentForTab(teamState, key, tab.tabId === canonicalTabId, true)
+      if (row?.id) ownKeyByTeamAgentId.set(row.id, key)
+    }
+    const existingKeys = new Set(crewAgents.map(row => row.key).filter((k): k is string => Boolean(k)))
+    for (const item of teamState.view.agents || []) {
+      if (item.mine || !item.forked_from_agent_id) continue
+      const parentKey = ownKeyByTeamAgentId.get(item.forked_from_agent_id)
+      if (!parentKey) continue
+      const targetKey = item.watch_key || item.key
+      const openExisting = crewAgents.find(row => row.key === targetKey)
+      if (openExisting) {
+        if (!openExisting.forkedFrom) openExisting.forkedFrom = parentKey
+        continue
+      }
+      if (existingKeys.has(targetKey)) continue
+      existingKeys.add(targetKey)
+      const owner = ownerShortName(item.owner_name || 'Teammate')
+      crewAgents.push({
+        tabId: `team-fork:${item.id || item.key}`,
+        key: targetKey,
+        forkedFrom: parentKey,
+        name: `${owner} · ${item.name}`,
+        isDefault: false,
+        ownerId: item.owner_id,
+        owner,
+        activity: item.activity === 'running' ? 'running' : undefined,
+        onOpen: () => openTeammateAgent(placeProject, targetKey, item.owner_id),
+      })
+    }
+    const meTeamId = teamState.view.people.find(person => person.you)?.user_id || localMe
+    for (const pending of teamState.view.pending_forks || []) {
+      if (!pending.pair_with_sender || pending.sender_id !== meTeamId) continue
+      const parentKey = ownKeyByTeamAgentId.get(pending.source_agent_id)
+      if (!parentKey) continue
+      const waitKey = `pending-fork:${pending.id}`
+      if (existingKeys.has(waitKey)) continue
+      existingKeys.add(waitKey)
+      const who = ownerShortName(pending.recipient_name || 'Teammate')
+      crewAgents.push({
+        tabId: waitKey,
+        key: waitKey,
+        forkedFrom: parentKey,
+        name: `${who} · Waiting to open`,
+        isDefault: false,
+        owner: who,
+        onOpen: () => useChatStore.getState().addToast(`Waiting for ${pending.recipient_name || 'your teammate'} to open "${pending.source_name}".`, 'info'),
+      })
+    }
+  }
   // Listed agents without a tab keep the same saved hiding and position when they open.
   const openListedSet = new Set(tabs.map(listedFor).filter((chat): chat is AgentProfileSideChat => Boolean(chat)))
   const closedListed = surface === 'work' && placeProject ? listed.filter(chat => !openListedSet.has(chat)) : []
