@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowUp, Cloud, Folder, Laptop, Loader2, Plus, Server, Sparkles, Trash2 } from 'lucide-react'
+import { ArrowUp, ChevronDown, Cloud, Folder, Laptop, Loader2, Plus, Server, Sparkles, Trash2 } from 'lucide-react'
 import { FolderChoice, folderName, type FolderProject, type FolderChoiceValue } from './FolderChoice'
 import { NewProjectModelChip } from './NewProjectModelChip'
 import type { RunsOnSelection } from './RunsOnPicker'
@@ -103,6 +103,10 @@ export function StartPage({ projects, onThread, mode, place, projectId, projectF
   // New project on this Mac (or an SSH machine): the model and login the person picked (#6225).
   const [runsOn, setRunsOn] = useState<RunsOnSelection>()
   const [model, setModel] = useState<{ display_label?: string; reasoning_effort?: string }>()
+  const projectCount = projects?.length
+  useEffect(() => {
+    if (mode === 'new' && projectCount !== undefined) console.info('[CREW_PLACE]', { event: 'new_picker', projects: projectCount, machines: servers.length })
+  }, [mode, projectCount, servers.length])
   const under = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   useEffect(() => { input.current?.focus() }, [])
@@ -203,7 +207,7 @@ export function StartPage({ projects, onThread, mode, place, projectId, projectF
       onClose={() => setConnectSSHOpen(false)}
     />}
     {setupResults && setupResults.length > 0 && !summaryClosed && <FolderSetupSummary folder={setupFolder || 'the folder'} results={setupResults} onClose={() => setSummaryClosed(true)} />}
-    {/* Simplified start page (#7310): one centered message box and two quiet lines under it. */}
+    {/* Simplified start page (#7310): one centered message box and two compact selectors under it. */}
     <h1 className="text-center text-xl font-medium text-foreground">What should we work on?</h1>
     <div className="w-full max-w-2xl">
       <form data-chat-composer-card="" onSubmit={event => { event.preventDefault(); send() }} className="rounded-2xl border border-border bg-card px-3.5 pb-2.5 pt-3 shadow-sm focus-within:border-primary/55">
@@ -220,10 +224,10 @@ export function StartPage({ projects, onThread, mode, place, projectId, projectF
             className="h-8 w-8 shrink-0 rounded-full">{submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}</ChatComposerSendButton>
         </div>
       </form>
-      <div ref={under} className="mt-2.5 space-y-1.5 px-1 text-sm">
+      <div className="relative mt-2.5 flex flex-wrap items-center gap-1.5 px-1 text-sm">
         {mode === 'project' ? projectFolder && <div className="flex items-center gap-1.5 text-muted-foreground" data-testid={TID.NEW_PROJECT_FOLDER} title="This project's folder">
           <Folder className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /><span className="truncate">{projectFolder}</span>
-        </div> : (supportsFolderAndImport || projects) && <div className="flex flex-wrap items-center gap-1.5 text-muted-foreground">
+        </div> : (supportsFolderAndImport || projects) && <div className="min-w-0 max-w-full text-muted-foreground" onClickCapture={() => setMenu(false)}>
           <FolderChoice value={choice} projects={projects} selectedProject={target} managed={!supportsFolderAndImport} disabled={submitting}
             onProject={project => {
               const next = project.connection ? servers.find(entry => entry.id === project.connection) : undefined
@@ -241,30 +245,29 @@ export function StartPage({ projects, onThread, mode, place, projectId, projectF
               setSheet(Boolean(onBringInSetup && next && next !== 'new'))
               input.current?.focus()
             }} />
-          {target ? <span className="text-xs">{targetAvailable ? 'New thread' : 'Project unavailable. Choose another.'}</span>
-            : choice === 'new' && <span className="text-xs text-muted-foreground">(named from your first message)</span>}
+          {target && !targetAvailable && <span role="alert" className="text-xs">Project unavailable. Choose another.</span>}
         </div>}
-        <button type="button" disabled={!choosesPlace || submitting} aria-expanded={menu === 'place'}
+        <div ref={under} className="min-w-0 max-w-full">
+        <button type="button" aria-label={`Runs on ${activePlaceName}`} disabled={!choosesPlace || submitting} aria-expanded={menu === 'place'}
           onClick={() => setMenu(menu === 'place' ? false : 'place')} data-testid={TID.NEW_PROJECT_LOCATION}
           className="inline-flex max-w-full items-center gap-1.5 rounded-md px-2 py-1 text-sm text-muted-foreground enabled:hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring">
           {liveServer ? (isSSH ? <Server className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> : <Cloud className="h-3.5 w-3.5 shrink-0 text-sky-500" aria-hidden="true" />)
             : (place === 'This Mac' ? <Laptop className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> : <Server className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />)}
-          <span className="shrink-0">Runs on</span>
-          <span className="max-w-xs truncate font-medium text-foreground" title={activePlaceName}>{activePlaceName}</span>
-          {choosesPlace && <span className="shrink-0 text-xs text-primary">{menu === 'place' ? 'Done' : 'Change'}</span>}
+          <span className="min-w-0 max-w-xs truncate font-medium text-foreground" title={activePlaceName}>{activePlaceName}</span>
+          {choosesPlace && <ChevronDown aria-hidden="true" className="h-3 w-3 shrink-0" />}
         </button>
-        {menu === 'place' && <div role="region" aria-label="Choose where this project runs" className="mt-2 rounded-xl border border-border bg-card p-3 shadow-md">
-          <p className="mb-2 text-xs text-muted-foreground">Choose where this project runs</p>
-          <PlaceCards places={placeCards} value={liveServer?.id ?? 'mac'} onPick={id => pickPlace(placeServers.find(entry => entry.id === id))} />
+        {menu === 'place' && <div role="region" aria-label="Choose where this project runs" className="absolute bottom-full left-0 z-30 mb-1.5 max-h-[min(40vh,22rem)] w-[min(24rem,80vw)] overflow-y-auto rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-xl [overflow-wrap:anywhere]">
+          <p className="mb-2 text-xs text-muted-foreground">Runs on</p>
+          <PlaceCards compact places={placeCards} value={liveServer?.id ?? 'mac'} onPick={id => pickPlace(placeServers.find(entry => entry.id === id))} />
           {(canChooseFolder || sshServers.length > 0) && <div className="mt-2.5 border-t border-border pt-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               {canChooseFolder && <button type="button" className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-primary hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => { setMenu(false); setConnectSSHOpen(true) }}>
                 <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />Add SSH machine…
               </button>}
-              <span className="text-xs text-muted-foreground">{target ? 'Changing place starts a new project' : 'Switching machine resets the folder'}</span>
+              {(target || folder) && <span className="text-xs text-muted-foreground">{target ? 'Changing place starts a new project' : 'Switching machine resets the folder'}</span>}
             </div>
-            {sshServers.length > 0 && <div className="mt-2 space-y-1">
-              <p className="px-1 text-[11px] font-medium text-muted-foreground">Other machines</p>
+            {sshServers.length > 0 && <details className="mt-2 space-y-1">
+              <summary className="cursor-pointer px-2 text-xs text-muted-foreground">Manage SSH machines</summary>
               {sshServers.map(entry => <div key={entry.id} className="rounded-lg px-1 py-0.5">
                 <div className="flex items-center justify-between gap-2 text-xs">
                   <span className="min-w-0 truncate text-muted-foreground">{entry.name}{!entry.online ? ' · offline' : ''}</span>
@@ -282,12 +285,13 @@ export function StartPage({ projects, onThread, mode, place, projectId, projectF
                   </div>
                 </div>}
               </div>)}
-            </div>}
+            </details>}
             {keyError && <p role="alert" className="mt-1 px-1 text-xs text-destructive">{keyError}</p>}
           </div>}
         </div>}
 
-        {placeOffline && liveServer && <div role="alert" className="mt-2 rounded-xl border border-destructive/40 bg-destructive/5 p-3 text-xs">
+        </div>
+        {placeOffline && liveServer && <div role="alert" className="w-full mt-2 rounded-xl border border-destructive/40 bg-destructive/5 p-3 text-xs">
           <p className="font-medium text-foreground">Can&apos;t reach {liveServer.name}{liveServer.sshError ? ` — ${liveServer.sshError}` : ''}.</p>
           <div className="mt-2 flex flex-wrap gap-2">
             {liveServer.sshKeyFile && window.electronAPI?.pickSSHKeyFile && <button type="button" className="rounded-md border border-border bg-card px-2.5 py-1 font-medium hover:bg-muted" onClick={() => void chooseSSHKey(liveServer.id)}>Choose key file…</button>}

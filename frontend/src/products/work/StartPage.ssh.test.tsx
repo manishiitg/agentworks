@@ -100,7 +100,7 @@ describe('StartPage SSH machine flow', () => {
       await act(async () => { finishBtn.click() })
       expect(host.textContent).toContain('gpu-box')
       expect(host.querySelector('[data-testid="mock-model-chip"]')?.getAttribute('data-connection')).toBe('aabbccdd11223344aabbccdd11223344')
-      // Place cards stay collapsed behind "Change" (#7288, #7310) and reflect the connected machine when expanded.
+      // Machine choices stay behind the selector (#7288, #7310) and reflect the connected machine when expanded.
       expect(host.querySelector(`[data-testid="${TID.AGENT_PLACE}"]`)).toBeNull()
       await act(async () => { (host.querySelector(`[data-testid="${TID.NEW_PROJECT_LOCATION}"]`) as HTMLButtonElement).click() })
       expect(host.querySelector(`[data-testid="${TID.AGENT_PLACE}"][aria-checked="true"]`)?.textContent).toContain('gpu-box')
@@ -119,11 +119,22 @@ describe('StartPage SSH machine flow', () => {
     const project = { id: 'x', name: 'Example', connection: 'lab', place: 'Lab' }
     try {
       await act(async () => {
-        root.render(<StartPage mode="new" place="This Mac" canChooseFolder projects={[project]}
+        root.render(<StartPage mode="new" place="This Mac" canChooseFolder projects={[
+          ...Array.from({ length: 5 }, (_, index) => ({ id: String(index), name: 'Sample', place: 'This Mac', folder: '/work/' + index })), project,
+        ]}
           servers={[{ id: 'lab', name: 'Lab', kind: 'ssh', online: true }]} onSend={onSend} onThread={onThread} />)
       })
       const click = (id: string) => act(async () => { host.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)!.click() })
       await click(TID.NEW_PROJECT_FOLDER)
+      expect(host.textContent).toContain('Projects · 6')
+      expect(host.textContent).toContain('/work/4')
+      expect(host.textContent).not.toContain('named from your first message')
+      const search = host.querySelector<HTMLInputElement>('input[type="search"]')!
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, 'LAB')
+        search.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      expect(host.textContent).not.toContain('/work/4')
       expect(host.querySelector('[role="menuitem"]')?.textContent).toContain('Example')
       await act(async () => { findButtonByText(host, 'Example').click() })
       expect(host.querySelector(`[data-testid="${TID.NEW_PROJECT_LOCATION}"]`)?.textContent).toContain('Lab')
@@ -157,7 +168,7 @@ describe('StartPage SSH machine flow', () => {
         root.render(<StartPage mode="new" place="This Mac" canChooseFolder servers={servers} onSend={onSend} />)
       })
 
-      // Place cards are hidden until Change is clicked (#7288, #7310), and Send works immediately with default new folder.
+      // Machine choices are hidden until the selector opens (#7288, #7310), and Send works immediately with default new folder.
       expect(host.querySelector(`[data-testid="${TID.AGENT_PLACE}"]`)).toBeNull()
       const input = host.querySelector(`[data-testid="${TID.NEW_PROJECT_INPUT}"]`) as HTMLTextAreaElement
       await act(async () => { setTextareaValue(input, 'Fix the worker queue') })
@@ -167,7 +178,7 @@ describe('StartPage SSH machine flow', () => {
       await act(async () => { sendBtn.click() })
       expect(onSend).toHaveBeenLastCalledWith('Fix the worker queue', undefined, undefined, undefined, true)
 
-      // Switch to SSH machine via Change -> Send stays enabled (new_folder: true), and choosing an existing remote folder sends it.
+      // Switch to SSH machine via the machine selector -> Send stays enabled (new_folder: true), and choosing an existing remote folder sends it.
       await act(async () => { (host.querySelector(`[data-testid="${TID.NEW_PROJECT_LOCATION}"]`) as HTMLButtonElement).click() })
       await act(async () => { findButtonByText(host, 'devbox').click() })
       expect(sendBtn.disabled).toBe(false)
