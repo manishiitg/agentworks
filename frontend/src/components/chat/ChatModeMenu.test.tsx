@@ -105,17 +105,20 @@ it('gives the whole Mac from the menu', async () => {
   expect(workFolderApi.addWorkFolder).toHaveBeenCalledWith({ path: '/Users/me', alias: 'mac', access: 'read_write' })
 })
 
-// #5766: global Replies settings live on the Replies tab so This chat stays compact.
-it('turns the summary and next-steps card off from the Replies tab', async () => {
+// #5766, #7519: global Replies settings open first by default when available; This chat is the second tab.
+it('opens on the Replies tab first and turns the summary and next-steps card off', async () => {
   view = { ...codexView('project'), replies: { style: 'default', styles: ['default', 'concise', 'explanatory', 'learning', 'proactive'], next_steps: true, unrelated_task: 'ask', unrelated_tasks: ['ask', 'new_tab', 'here'], goal_plan: false, track_steps: false } }
   await openMenu(<ChatModeMenu sessionId="s1" onPlanToggle={() => {}} />)
-  expect(document.querySelector('[data-testid="chat-next-steps"]')).toBeNull()
-  await openRepliesTab()
+  const tabs = Array.from(document.querySelectorAll('[role="tab"]')).map(el => el.getAttribute('data-testid'))
+  expect(tabs).toEqual(['chat-mode-tab-replies', 'chat-mode-tab-chat'])
+  expect(document.querySelector('[data-testid="chat-mode-project"]')).toBeNull()
   expect(document.querySelector('[data-testid="chat-reply-style"]')?.textContent).toContain('Default')
   const card = document.querySelector('[data-testid="chat-next-steps"]') as HTMLElement
   expect(card.getAttribute('aria-checked')).toBe('true')
   await act(async () => { card.click() })
   expect(changeChatContext).toHaveBeenCalledWith('s1', { next_steps: false })
+  await act(async () => { (document.querySelector('[data-testid="chat-mode-tab-chat"]') as HTMLElement).click() })
+  expect(document.querySelector('[data-testid="chat-mode-project"]')).not.toBeNull()
 })
 
 // Owner, 29 Nov: the Replies settings are the person's for all their chats, with Suggest Goal or Plan first.
@@ -380,6 +383,14 @@ it('#6607: Standard mode shows Just do it / Plan first and hides developer-only 
     </DeveloperModeContext.Provider>,
   )
   expect(trigger.textContent).toContain('Just do it')
+  // Opens on Replies first (#7519), hiding developer-only reply options.
+  expect(document.querySelector('[data-testid="chat-reply-style-concise"]')).not.toBeNull()
+  expect(document.querySelector('[data-testid="chat-reply-style-explanatory"]')).toBeNull()
+  expect(document.querySelector('[data-testid="chat-reply-style-learning"]')).toBeNull()
+  expect(document.querySelector('[data-testid="chat-goal-plan"]')).toBeNull()
+  expect(document.querySelector('[data-testid="chat-track-steps"]')).toBeNull()
+
+  await act(async () => { (document.querySelector('[data-testid="chat-mode-tab-chat"]') as HTMLElement).click() })
   expect(document.querySelector('[data-testid="chat-mode-project"]')?.textContent).toContain('Just do it')
   expect(document.querySelector('[data-testid="chat-mode-plan"]')?.textContent).toContain('Plan first')
   expect(document.querySelector('[data-testid="chat-mode-auto_review"]')).toBeNull()
@@ -388,11 +399,4 @@ it('#6607: Standard mode shows Just do it / Plan first and hides developer-only 
   expect(document.querySelector('[data-testid="chat-mode-review-with"]')).toBeNull()
   expect(document.querySelector('[data-testid="chat-message-limit"]')).toBeNull()
   expect(document.querySelector('[data-testid="chat-mode-whole-mac"]')).toBeNull()
-
-  await act(async () => { (document.querySelector('[data-testid="chat-mode-tab-replies"]') as HTMLElement).click() })
-  expect(document.querySelector('[data-testid="chat-reply-style-concise"]')).not.toBeNull()
-  expect(document.querySelector('[data-testid="chat-reply-style-explanatory"]')).toBeNull()
-  expect(document.querySelector('[data-testid="chat-reply-style-learning"]')).toBeNull()
-  expect(document.querySelector('[data-testid="chat-goal-plan"]')).toBeNull()
-  expect(document.querySelector('[data-testid="chat-track-steps"]')).toBeNull()
 })
