@@ -91,8 +91,8 @@ type UserRecord struct {
 	// Vault product. Vault managers are admins with Vault.
 	VaultReader bool `json:"vault_reader,omitempty"`
 	Disabled    bool `json:"disabled,omitempty"`
-	// ExperienceMode is the account's default UI experience: "standard" (non-developer),
-	// "developer", or "" (auto / per-project default). Settable by admins or the user (#6607).
+	// ExperienceMode is the account's default UI experience: "basic" (simpler workspace)
+	// or "expert" (full workspace). Empty defaults to expert. Settable by admins or the user (#6607).
 	ExperienceMode string `json:"experience_mode,omitempty"`
 	// TokenLimits caps this person's tokens per UTC day and Monday-start
 	// week on the shared server accounts (token_limits.go). Nil is unlimited.
@@ -836,11 +836,12 @@ func viewOf(rec UserRecord) userAdminView {
 		products = []string{}
 	}
 	acc := accessForRecord(&rec)
+	expMode, _ := normalizeExperienceMode(rec.ExperienceMode)
 	return userAdminView{userAvatarFields: avatarFieldsFor(rec.ID, ""),
 		ID: rec.ID, Username: rec.Username, Email: rec.Email, Provider: provider,
 		HasPassword: rec.PasswordHash != "", Admin: acc.Admin, CanCreate: acc.CanCreate, CanEdit: acc.CanEdit,
 		Role:     roleForRecord(&rec),
-		Products: products, CreateProducts: rec.CreateProducts, CrewReviewer: rec.CrewReviewer, VaultReader: rec.VaultReader, Disabled: rec.Disabled, ExperienceMode: rec.ExperienceMode, CreatedAt: rec.CreatedAt, UpdatedAt: rec.UpdatedAt,
+		Products: products, CreateProducts: rec.CreateProducts, CrewReviewer: rec.CrewReviewer, VaultReader: rec.VaultReader, Disabled: rec.Disabled, ExperienceMode: expMode, CreatedAt: rec.CreatedAt, UpdatedAt: rec.UpdatedAt,
 		Invited:              rec.PasswordHash == "" && rec.SSO == nil && rec.Email != "",
 		TokenLimits:          rec.TokenLimits.normalized(),
 		AccountTokenLimits:   normalizedAccountTokenLimits(rec.AccountTokenLimits),
@@ -1126,7 +1127,7 @@ func (api *StreamingAPI) handleAdminUpdateUser(w http.ResponseWriter, r *http.Re
 	if req.ExperienceMode != nil {
 		mode, ok := normalizeExperienceMode(*req.ExperienceMode)
 		if !ok {
-			writeUsersError(w, http.StatusBadRequest, "experience_mode must be one of standard, developer, or auto")
+			writeUsersError(w, http.StatusBadRequest, "experience_mode must be basic or expert")
 			return
 		}
 		rec.ExperienceMode = mode

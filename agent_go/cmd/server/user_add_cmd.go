@@ -28,7 +28,7 @@ func init() {
 	addUserCmd.Flags().String("username", "", "Username (defaults to the email address)")
 	addUserCmd.Flags().String("role", "editor", "admin, creator, editor or viewer")
 	addUserCmd.Flags().String("products", "work", "Comma-separated products the account may use")
-	addUserCmd.Flags().String("experience-mode", "", "Default UI profile: standard (non-developer), developer, or empty for auto")
+	addUserCmd.Flags().String("experience-mode", "", "Default UI profile: basic or expert (default: expert)")
 }
 
 // addDirectoryUser appends a new account to dir, or returns the existing one for that email.
@@ -73,7 +73,7 @@ func runAddUser(cmd *cobra.Command, _ []string) error {
 	rawMode, _ := cmd.Flags().GetString("experience-mode")
 	experienceMode, ok := normalizeExperienceMode(rawMode)
 	if !ok {
-		return fmt.Errorf("experience-mode must be one of standard, developer, or auto")
+		return fmt.Errorf("experience-mode must be basic or expert")
 	}
 	var products []string
 	for _, p := range strings.Split(productList, ",") {

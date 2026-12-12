@@ -109,7 +109,7 @@ export function WorkContextSubmenu({
         {items.map(renderItem)}
         {title === 'Files & data' && developerToolsHidden && (
           <p className="px-2 py-1.5 text-[11px] leading-snug text-muted-foreground" data-testid="full-menu-dev-tools-hint">
-            Developer tools (Terminal, Git, Workflows, Database, MCPs) are hidden in Standard mode.{' '}
+            Expert tools (Terminal, Git, Workflows, Database, MCPs) are hidden in Basic mode.{' '}
             {onOpenDeveloperToolsSettings && (
               <button
                 type="button"

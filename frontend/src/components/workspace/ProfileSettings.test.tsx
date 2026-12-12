@@ -8,6 +8,8 @@ const state = vi.hoisted(() => ({
   get: vi.fn(),
   put: vi.fn(),
   set: vi.fn(),
+  setExperienceMode: vi.fn(),
+  experienceMode: '' as '' | 'basic' | 'expert',
   multiUser: true,
   username: 'Example',
   connections: [] as Array<{ id: string; name: string; server: string; user?: { id?: string; username?: string; email?: string } }>,
@@ -22,8 +24,20 @@ vi.mock('../../services/api', () => ({
 }))
 vi.mock('../../stores/useAuthStore', () => ({
   useAuthStore: Object.assign(
-    (select: (s: unknown) => unknown) => select({ user: { id: 'owner', username: state.username }, isMultiUserMode: state.multiUser }),
-    { setState: state.set },
+    (select: (s: unknown) => unknown) => select({
+      user: { id: 'owner', username: state.username, experience_mode: state.experienceMode },
+      experienceMode: state.experienceMode,
+      isMultiUserMode: state.multiUser,
+      setExperienceMode: state.setExperienceMode,
+    }),
+    {
+      setState: state.set,
+      getState: () => ({
+        user: { id: 'owner', username: state.username, experience_mode: state.experienceMode },
+        experienceMode: state.experienceMode,
+        setExperienceMode: state.setExperienceMode,
+      }),
+    },
   ),
 }))
 vi.mock('../../stores/useConnectedWorkStore', () => ({
@@ -47,6 +61,7 @@ afterEach(() => {
   host?.remove()
   vi.clearAllMocks()
   state.multiUser = true
+  state.experienceMode = ''
   state.username = 'Example'
   state.connections = []
   state.activeWorkspaceId = 'local'
@@ -92,15 +107,17 @@ it('shows the connected server display name and avatar fallback in local single-
   fetchSpy.mockRestore()
 })
 
-it('saves user workspace experience mode (standard/developer/auto) via /api/account/profile', async () => {
+it('saves user workspace mode (basic/expert, no auto) via /api/account/profile', async () => {
   state.get.mockResolvedValue({ data: { experience_mode: '' } })
-  state.put.mockResolvedValue({ data: { experience_mode: 'standard' } })
+  state.put.mockResolvedValue({ data: { experience_mode: 'basic' } })
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
   await act(async () => root.render(<ProfileSettings />))
-  const stdBtn = host.querySelector<HTMLButtonElement>('[data-testid="profile-experience-mode-standard"]')!
-  expect(stdBtn).toBeTruthy()
-  await act(async () => stdBtn.click())
-  expect(state.put).toHaveBeenCalledWith('/api/account/profile', { experience_mode: 'standard' }, { skipSessionContext: true })
-  expect(stdBtn.getAttribute('aria-checked')).toBe('true')
-  expect(state.set).toHaveBeenCalled()
+  const expertBtn = host.querySelector<HTMLButtonElement>('[data-testid="profile-experience-mode-expert"]')!
+  const basicBtn = host.querySelector<HTMLButtonElement>('[data-testid="profile-experience-mode-basic"]')!
+  expect(expertBtn.getAttribute('aria-checked')).toBe('true')
+  expect(host.querySelector('[data-testid="profile-experience-mode-auto"]')).toBeNull()
+  await act(async () => basicBtn.click())
+  expect(state.put).toHaveBeenCalledWith('/api/account/profile', { experience_mode: 'basic' }, { skipSessionContext: true })
+  expect(basicBtn.getAttribute('aria-checked')).toBe('true')
+  expect(state.setExperienceMode).toHaveBeenCalledWith('basic')
 })

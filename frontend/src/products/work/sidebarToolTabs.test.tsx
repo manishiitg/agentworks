@@ -238,7 +238,7 @@ describe('SidebarToolTabCanvas and SidebarToolTabHeader (#6512)', () => {
         />,
       )
     })
-    expect(host.querySelector('[data-testid="sidebar-terminal-refusal"]')?.textContent).toContain('Terminal is off in Standard mode')
+    expect(host.querySelector('[data-testid="sidebar-terminal-refusal"]')?.textContent).toContain('Terminal is off in Basic mode')
     const btn = host.querySelector('button') as HTMLButtonElement
     await act(async () => btn.click())
     expect(onEnable).toHaveBeenCalledTimes(1)

@@ -6,14 +6,10 @@ import type { DeveloperToolsMode } from '../../services/api-types'
 import { openWorkspaceSettings } from '../../utils/workspaceSettingsNavigation'
 import type { DeveloperToolsState } from './useDeveloperTools'
 
-const MODE_OPTIONS: Array<{ value: 'off' | 'on'; label: string; description: string }> = [
-  { value: 'off', label: 'Standard', description: 'Simpler workspace (hides Git, Terminal, Preview, Workflows, DB & MCPs)' },
-  { value: 'on', label: 'Developer', description: 'Full coding workspace (Terminal, Preview, Git/PRs, Workflows, DB & MCPs)' },
-]
-
 /**
- * Per-project mode control (workflow.json capabilities.developer_tools).
- * Defaults automatically from Git / linked code folders until the owner picks Standard or Developer (#4970).
+ * Per-project mode override (workflow.json capabilities.developer_tools).
+ * Follows the user's global Basic / Expert profile by default ('auto'), or overrides
+ * this specific project to Basic ('off') or Expert ('on') (#6607).
  */
 export function DeveloperToolsSetting({
   state,
@@ -24,11 +20,11 @@ export function DeveloperToolsSetting({
   onChange?: (mode: DeveloperToolsMode) => Promise<unknown>
   shared?: boolean
 }) {
-  const [savingMode, setSavingMode] = useState<'on' | 'off' | null>(null)
-  const [failedMode, setFailedMode] = useState<'on' | 'off' | null>(null)
+  const [savingMode, setSavingMode] = useState<DeveloperToolsMode | null>(null)
+  const [failedMode, setFailedMode] = useState<DeveloperToolsMode | null>(null)
   const [error, setError] = useState('')
 
-  const save = async (next: 'on' | 'off') => {
+  const save = async (next: DeveloperToolsMode) => {
     if (!onChange || savingMode) return
     setSavingMode(next)
     setError('')
@@ -43,35 +39,37 @@ export function DeveloperToolsSetting({
     }
   }
 
-  const profileStandard = state.profileMode === 'standard'
-  const disabled = !onChange || shared || profileStandard || savingMode !== null || state.loading
-  const detectedReason = state.status?.reason || 'No Git repository or code project files detected'
-  const effectiveValue: 'on' | 'off' = state.active ? 'on' : 'off'
+  const profileLabel = state.profileMode === 'basic' ? 'Basic' : 'Expert'
+  const options: Array<{ value: DeveloperToolsMode; label: string; description: string }> = [
+    { value: 'auto', label: `Follow profile (${profileLabel})`, description: 'Uses your global account mode.' },
+    { value: 'off', label: 'Basic', description: 'Simpler workspace for this project only.' },
+    { value: 'on', label: 'Expert', description: 'Full workspace (Git, Terminal, Preview, Workflows, DB & MCPs) for this project.' },
+  ]
+  const disabled = !onChange || shared || savingMode !== null
+  const activeLabel = state.active ? 'Expert' : 'Basic'
 
   return (
     <SettingsCard
       icon={<Wrench aria-hidden="true" className="h-4 w-4 text-primary" />}
       title="Project mode"
-      description="Choose Standard for docs and everyday work, or Developer for coding tools like Terminal, Preview, and Repositories."
+      description="Follows your global profile mode by default. Override it here for this project only."
       ariaLabel="Project mode"
       actions={
         <span
           data-testid="developer-tools-status-badge"
           className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium ${
-            state.loading
-              ? 'border-border bg-muted text-muted-foreground'
-              : state.active
-                ? 'border-success/30 bg-success/10 text-success'
-                : 'border-border bg-muted text-muted-foreground'
+            state.active
+              ? 'border-success/30 bg-success/10 text-success'
+              : 'border-border bg-muted text-muted-foreground'
           }`}
         >
-          {state.loading ? 'Checking…' : state.active ? 'Developer' : 'Standard'}
+          {activeLabel}
         </span>
       }
     >
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Project mode">
-        {MODE_OPTIONS.map(option => {
-          const selected = effectiveValue === option.value
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Project mode">
+        {options.map(option => {
+          const selected = state.mode === option.value
           const busy = savingMode === option.value
           return (
             <button
@@ -102,20 +100,7 @@ export function DeveloperToolsSetting({
         })}
       </div>
 
-      {profileStandard ? (
-        <div role="note" data-testid="developer-tools-profile-note" className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs">
-          <span className="text-muted-foreground">
-            Your <strong className="font-medium text-foreground">Profile</strong> is set to <strong className="font-medium text-foreground">Standard (Non-developer)</strong> across all projects.
-          </span>
-          <Button size="sm" variant="outline" onClick={() => openWorkspaceSettings('connections', 'profile')}>
-            Change in Profile
-          </Button>
-        </div>
-      ) : state.loading ? (
-        <div className="rounded-md border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
-          Checking project folder…
-        </div>
-      ) : error ? (
+      {error ? (
         <div role="alert" className="flex items-start justify-between gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
           <div>
             <p className="font-medium">Could not save project mode.</p>
@@ -130,26 +115,31 @@ export function DeveloperToolsSetting({
       ) : shared || !onChange ? (
         <div role="note" className="rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-xs">
           <p className="font-medium text-foreground">Only the project owner can change Project mode.</p>
-          <p className="mt-0.5 text-muted-foreground">Ask the project owner if you need Terminal or Preview turned on here.</p>
+          <p className="mt-0.5 text-muted-foreground">Ask the project owner to change this project, or update your global mode in Profile.</p>
         </div>
       ) : (
         <div
           data-testid="developer-tools-reason"
-          className={`rounded-md border px-3 py-2 text-xs ${
+          className={`flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-xs ${
             state.active
               ? 'border-success/30 bg-success/10 text-foreground'
               : 'border-border bg-muted/30 text-muted-foreground'
           }`}
         >
-          {state.mode === 'auto' ? (
-            <>
-              Defaulted to <strong className="font-semibold text-foreground">{state.active ? 'Developer' : 'Standard'}</strong>: {detectedReason}.
-            </>
-          ) : (
-            <>
-              Set to <strong className="font-semibold text-foreground">{state.mode === 'on' ? 'Developer' : 'Standard'}</strong> for this project.
-            </>
-          )}
+          <span>
+            {state.mode === 'auto' ? (
+              <>
+                Following your <strong className="font-semibold text-foreground">{profileLabel}</strong> profile.
+              </>
+            ) : (
+              <>
+                Overridden to <strong className="font-semibold text-foreground">{activeLabel}</strong> for this project only.
+              </>
+            )}
+          </span>
+          <Button size="sm" variant="outline" onClick={() => openWorkspaceSettings('connections', 'profile')}>
+            Change global default
+          </Button>
         </div>
       )}
 
