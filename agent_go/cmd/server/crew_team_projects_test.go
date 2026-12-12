@@ -329,10 +329,10 @@ func TestCrewTeamOnlineProjectAgentReach(t *testing.T) {
 	// The online agent answers in that inbox as itself: its chat is the Team row, found through the Team that joined the
 	// project (live 2 Dec: the reply was refused with "conversation unavailable").
 	// #5411: it also sends under that row's name; its caller label was the project's title.
-	if got, _ := onlineProjectTeamAgent("ann", "srv", "srv"+codeChatSideMarker+"t2"); got.ID != ownID || got.Name != "Helper" {
+	if _, got, _ := onlineProjectTeamAgent("ann", "srv", "srv"+codeChatSideMarker+"t2"); got.ID != ownID || got.Name != "Helper" {
 		t.Fatalf("the online agent's chat is Team agent %q named %q, want its own row", got.ID, got.Name)
 	}
-	if got, ok := onlineProjectTeamAgent("carl", "srv", "srv"+codeChatSideMarker+"t2"); ok {
+	if _, got, ok := onlineProjectTeamAgent("carl", "srv", "srv"+codeChatSideMarker+"t2"); ok {
 		t.Fatalf("someone else's chat claimed the maker's online agent: %q", got.ID)
 	}
 	// Live 2 Dec: the online project also had a Team record of its own (off), which hid the joined Team's row.
@@ -340,6 +340,13 @@ func TestCrewTeamOnlineProjectAgentReach(t *testing.T) {
 		t.Fatal(err)
 	}
 	chat := &codeChat{Key: "srv" + codeChatSideMarker + "t2"}
+	// #7449: handovers need the containing Team as well as the stable inbox identity.
+	if joined, agent, ok := messageCallerTeam("ann", "srv", chat.Key); !ok || joined.ProjectID != "mac" || agent.ID != ownID {
+		t.Fatalf("joined Team %q, agent %q, found %v", joined.ProjectID, agent.ID, ok)
+	}
+	if _, _, ok := messageCallerTeam("ann", "other", chat.Key); ok {
+		t.Fatal("the same chat key on a different project resolved the joined agent")
+	}
 	if got := messageCallerTeamAgentID("ann", triggerLinkCaller{Stamp: triggerCaller{Type: triggerCallerCrew, ID: "srv"}, Chat: chat}); got != ownID {
 		t.Fatalf("with the project's own Team record present, its chat is Team agent %q, want its row in the joined Team", got)
 	}
