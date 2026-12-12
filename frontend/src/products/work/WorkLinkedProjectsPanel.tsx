@@ -268,8 +268,16 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
 
   const [data, setData] = useState<CrewLinkedProjectsResponse | null>(null)
   const [localMacAvailable, setLocalMacAvailable] = useState<CrewLinkedProjectItem[]>([])
+  const [localMacDeviceId, setLocalMacDeviceId] = useState('')
   const [currentSshIdentity, setCurrentSshIdentity] = useState<SshMachineIdentity | null>(null)
   const [siblingSshMachines, setSiblingSshMachines] = useState<SiblingSshMachine[]>([])
+  const [pendingPeerSync, setPendingPeerSync] = useState<Array<{
+    key: string
+    kind: 'link' | 'unlink'
+    item: CrewLinkedProjectItem
+    error: string
+  }>>([])
+  const [retryingSync, setRetryingSync] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [busyPath, setBusyPath] = useState<string | null>(null)
@@ -316,6 +324,7 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
           const [connRes, wsRes] = macResult
           const macDeviceId = (connRes.data?.device_id || '').trim()
           const macName = (connRes.data?.machine_name || '').trim() || 'This Mac'
+          setLocalMacDeviceId(macDeviceId)
           if (macDeviceId) {
             for (const w of wsRes.data?.workspaces || []) {
               const id = (w.id || '').trim()
@@ -334,6 +343,8 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
               })
             }
           }
+        } else {
+          setLocalMacDeviceId('')
         }
         if (siblingResult.siblings.length > 0) {
           const siblingWorkspaces = await Promise.all(
@@ -373,6 +384,7 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
         }
         setLocalMacAvailable(extraItems)
       } else {
+        setLocalMacDeviceId('')
         setCurrentSshIdentity(null)
         setSiblingSshMachines([])
         setLocalMacAvailable([])
@@ -433,6 +445,111 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
     setChooserAgents([])
   }, [])
 
+  const resolveDevicePeerRoute = useCallback(
+    (item: CrewLinkedProjectItem): { kind: 'ssh'; connectionId: string; companyServer?: string } | { kind: 'mac' } | { kind: 'unavailable' } => {
+      const sibling = item.device_id
+        ? siblingSshMachines.find(s => s.deviceId === item.device_id)
+        : undefined
+      const peerConnId = item.connection_id || sibling?.connectionId || ''
+      if (peerConnId) {
+        return { kind: 'ssh', connectionId: peerConnId, companyServer: item.company_server || sibling?.companyServer }
+      }
+      if (localMacDeviceId && item.device_id && item.device_id === localMacDeviceId) {
+        return { kind: 'mac' }
+      }
+      return { kind: 'unavailable' }
+    },
+    [siblingSshMachines, localMacDeviceId],
+  )
+
+  const syncPeerLinkSide = useCallback(
+    async (kind: 'link' | 'unlink', item: CrewLinkedProjectItem, sourceResp?: CrewLinkedProjectsResponse | null): Promise<string | null> => {
+      if (!sshConnId || !item.device_id) return null
+      const route = resolveDevicePeerRoute(item)
+      const peerLabel = item.machine_name || item.name || 'the other machine'
+      if (route.kind === 'unavailable') {
+        return `${peerLabel} is unavailable right now — reconnect it and retry to finish ${kind === 'link' ? 'linking' : 'unlinking'} both sides.`
+      }
+      try {
+        if (route.kind === 'ssh') {
+          const currentDeviceId = currentSshIdentity?.deviceId || sourceResp?.device_id || data?.device_id || ''
+          if (!currentDeviceId) {
+            return `Could not determine this machine's ID to update ${peerLabel}.`
+          }
+          if (kind === 'link') {
+            const backPayload: Record<string, unknown> = {
+              workspace_path: `machine:device:${currentDeviceId}:${projectId}`,
+              machine_name: currentSshIdentity?.machineName || sourceResp?.machine_name || data?.machine_name || remoteConn?.name || 'SSH machine',
+              project_name: sourceResp?.project_name || data?.project_name || projectId,
+              merge_agents: true,
+              skip_link_back: true,
+            }
+            if (route.companyServer) backPayload.company_server = route.companyServer
+            await api.post(
+              `/api/crews/${encodeURIComponent(item.id)}/linked-projects`,
+              backPayload,
+              { connection: route.connectionId, skipSessionContext: true },
+            )
+          } else {
+            await api.delete(
+              `/api/crews/${encodeURIComponent(item.id)}/linked-projects`,
+              {
+                connection: route.connectionId,
+                params: { workspace_path: `machine:device:${currentDeviceId}:${projectId}`, skip_link_back: '1' },
+                skipSessionContext: true,
+              },
+            )
+          }
+        } else {
+          if (kind === 'link') {
+            await api.post(
+              `/api/crews/${encodeURIComponent(item.id)}/linked-projects`,
+              {
+                workspace_path: `machine:ssh:${sshConnId}:${projectId}`,
+                merge_agents: true,
+                skip_link_back: true,
+              },
+              { connection: '', skipSessionContext: true },
+            )
+          } else {
+            await api.delete(
+              `/api/crews/${encodeURIComponent(item.id)}/linked-projects`,
+              {
+                connection: '',
+                params: { workspace_path: `machine:ssh:${sshConnId}:${projectId}`, skip_link_back: '1' },
+                skipSessionContext: true,
+              },
+            )
+          }
+        }
+        return null
+      } catch (cause) {
+        return `${peerLabel}: ${errorMessage(cause, `could not ${kind} the reverse link`)}`
+      }
+    },
+    [sshConnId, resolveDevicePeerRoute, currentSshIdentity, data, projectId, remoteConn?.name],
+  )
+
+  const retryPendingPeerSync = async () => {
+    if (retryingSync || pendingPeerSync.length === 0) return
+    setRetryingSync(true)
+    setError(null)
+    const remaining: typeof pendingPeerSync = []
+    for (const entry of pendingPeerSync) {
+      const syncErr = await syncPeerLinkSide(entry.kind, entry.item, data)
+      if (syncErr) {
+        remaining.push({ ...entry, error: syncErr })
+      } else if (entry.item.id) {
+        notifyLinkedProjectsChanged(entry.item.id)
+      }
+    }
+    setPendingPeerSync(remaining)
+    if (remaining.length > 0) {
+      setError(`Could not finish syncing ${remaining.length === 1 ? remaining[0].item.name : `${remaining.length} links`}: ${remaining[0].error}`)
+    }
+    setRetryingSync(false)
+  }
+
   const openChooser = useCallback(async (item: CrewLinkedProjectItem, isAdding: boolean) => {
     if (chooserTarget?.item.workspace_path === item.workspace_path && chooserTarget.isAdding === isAdding) {
       closeChooser()
@@ -459,8 +576,12 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
       if (item.connection_id) {
         dirConfig.connection = item.connection_id
       } else if (item.device_id && sshConnId) {
-        const sibling = siblingSshMachines.find(s => s.deviceId === item.device_id)
-        dirConfig.connection = sibling ? sibling.connectionId : ''
+        const route = resolveDevicePeerRoute(item)
+        if (route.kind === 'unavailable') {
+          setChooserError(`${item.machine_name || 'This peer machine'} is unavailable right now — reconnect it to browse or edit agents.`)
+          return
+        }
+        dirConfig.connection = route.kind === 'ssh' ? route.connectionId : ''
       }
       const { data: dir } = await api.get<{ agents?: DirectoryAgentRow[]; has_remote?: boolean }>('/api/agent-directory', dirConfig)
       if (chooserRequestSeq.current !== reqSeq) return
@@ -500,7 +621,7 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
         setChooserLoading(false)
       }
     }
-  }, [chooserTarget, closeChooser, sshConnId, siblingSshMachines])
+  }, [chooserTarget, closeChooser, sshConnId, resolveDevicePeerRoute])
 
   const saveChooser = async () => {
     if (!effectiveCanEdit || !chooserTarget || busyPath) return
@@ -524,43 +645,18 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
         payload,
         { skipSessionContext: true },
       )
-      if (sshConnId && item.device_id) {
-        const sibling = siblingSshMachines.find(s => s.deviceId === item.device_id)
-        const peerConnId = item.connection_id || sibling?.connectionId || ''
-        if (peerConnId) {
-          const currentDeviceId = currentSshIdentity?.deviceId || resp?.device_id || data?.device_id || ''
-          if (currentDeviceId) {
-            const backPayload: Record<string, unknown> = {
-              workspace_path: `machine:device:${currentDeviceId}:${projectId}`,
-              machine_name: currentSshIdentity?.machineName || resp?.machine_name || data?.machine_name || remoteConn?.name || 'SSH machine',
-              project_name: resp?.project_name || data?.project_name || projectId,
-              merge_agents: true,
-              skip_link_back: true,
-            }
-            const sharedServer = item.company_server || sibling?.companyServer
-            if (sharedServer) backPayload.company_server = sharedServer
-            await api.post(
-              `/api/crews/${encodeURIComponent(item.id)}/linked-projects`,
-              backPayload,
-              { connection: peerConnId, skipSessionContext: true },
-            ).catch(() => undefined)
-          }
-        } else {
-          await api.post(
-            `/api/crews/${encodeURIComponent(item.id)}/linked-projects`,
-            {
-              workspace_path: `machine:ssh:${sshConnId}:${projectId}`,
-              merge_agents: true,
-              skip_link_back: true,
-            },
-            { connection: '', skipSessionContext: true },
-          ).catch(() => undefined)
-        }
-      }
+      const syncErr = await syncPeerLinkSide('link', item, resp)
       setData(resp)
       notifyLinkedProjectsChanged(projectId, resp)
-      if (item.id) {
+      if (!syncErr && item.id) {
         notifyLinkedProjectsChanged(item.id)
+      }
+      if (syncErr) {
+        const syncKey = `link:${item.workspace_path}`
+        setPendingPeerSync(prev => [...prev.filter(e => e.key !== syncKey), { key: syncKey, kind: 'link', item, error: syncErr }])
+        setError(`Saved on this machine, but the other side did not update (${syncErr}).`)
+      } else {
+        setPendingPeerSync(prev => prev.filter(e => e.item.workspace_path !== item.workspace_path))
       }
       closeChooser()
     } catch (cause) {
@@ -579,36 +675,18 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
         `/api/crews/${encodeURIComponent(projectId)}/linked-projects`,
         { params: { workspace_path: item.workspace_path }, skipSessionContext: true },
       )
-      if (sshConnId && item.device_id) {
-        const sibling = siblingSshMachines.find(s => s.deviceId === item.device_id)
-        const peerConnId = item.connection_id || sibling?.connectionId || ''
-        if (peerConnId) {
-          const currentDeviceId = currentSshIdentity?.deviceId || resp?.device_id || data?.device_id || ''
-          if (currentDeviceId) {
-            await api.delete(
-              `/api/crews/${encodeURIComponent(item.id)}/linked-projects`,
-              {
-                connection: peerConnId,
-                params: { workspace_path: `machine:device:${currentDeviceId}:${projectId}`, skip_link_back: '1' },
-                skipSessionContext: true,
-              },
-            ).catch(() => undefined)
-          }
-        } else {
-          await api.delete(
-            `/api/crews/${encodeURIComponent(item.id)}/linked-projects`,
-            {
-              connection: '',
-              params: { workspace_path: `machine:ssh:${sshConnId}:${projectId}`, skip_link_back: '1' },
-              skipSessionContext: true,
-            },
-          ).catch(() => undefined)
-        }
-      }
+      const syncErr = await syncPeerLinkSide('unlink', item, resp)
       setData(resp)
       notifyLinkedProjectsChanged(projectId, resp)
-      if (item.id) {
+      if (!syncErr && item.id) {
         notifyLinkedProjectsChanged(item.id)
+      }
+      if (syncErr) {
+        const syncKey = `unlink:${item.workspace_path}`
+        setPendingPeerSync(prev => [...prev.filter(e => e.key !== syncKey), { key: syncKey, kind: 'unlink', item, error: syncErr }])
+        setError(`Removed on this machine, but the other side may still have access (${syncErr}).`)
+      } else {
+        setPendingPeerSync(prev => prev.filter(e => e.item.workspace_path !== item.workspace_path))
       }
       if (chooserTarget?.item.workspace_path === item.workspace_path) {
         closeChooser()
@@ -769,7 +847,25 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
 
   return (
     <div className="space-y-4">
-      {error && <StatusBanner tone="error">{error}</StatusBanner>}
+      {error && (
+        <StatusBanner tone="error">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>{error}</span>
+            {pendingPeerSync.length > 0 && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 px-2.5 text-xs"
+                disabled={retryingSync}
+                onClick={() => void retryPendingPeerSync()}
+              >
+                {retryingSync ? 'Retrying…' : 'Retry sync'}
+              </Button>
+            )}
+          </div>
+        </StatusBanner>
+      )}
 
       <SettingsCard
         icon={<Link2 aria-hidden="true" className="h-4 w-4 text-primary" />}

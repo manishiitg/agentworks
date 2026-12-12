@@ -109,6 +109,8 @@ describe('sectionProjectLinking', () => {
       sourceProjectId: 'proj-a',
       sourceConnection: undefined,
       workspacePath: 'Crew/proj-b',
+      sourceKey: 'local:proj-a',
+      targetKey: 'local:proj-b',
     })
     expect(candidates[1].operation).toEqual({
       targetId: 'proj-ssh',
@@ -116,6 +118,8 @@ describe('sectionProjectLinking', () => {
       sourceProjectId: 'proj-a',
       sourceConnection: undefined,
       workspacePath: 'machine:ssh:ssh-1:proj-ssh',
+      sourceKey: 'local:proj-a',
+      targetKey: 'ssh-1:proj-ssh',
     })
     expect(candidates[2].operation).toBeUndefined()
     expect(candidates[2].disabledReason).toContain('Not owned by you')
@@ -131,11 +135,13 @@ describe('sectionProjectLinking', () => {
     const candidates = await prepareSectionLinkCandidates(sshProj, [macA], 'local')
     expect(candidates).toHaveLength(1)
     expect(candidates[0].operation).toEqual({
-      targetId: 'proj-a',
+      targetId: 'proj-ssh',
       targetName: 'Web app',
       sourceProjectId: 'proj-a',
       sourceConnection: undefined,
       workspacePath: 'machine:ssh:ssh-1:proj-ssh',
+      sourceKey: 'local:proj-a',
+      targetKey: 'ssh-1:proj-ssh',
     })
   })
 
@@ -195,5 +201,73 @@ describe('sectionProjectLinking', () => {
     mockApi.delete.mockResolvedValueOnce({ data: { can_edit: true, linked_projects: [], available_projects: [] } })
     const unlinked = await unlinkAllProjectsInSection([macA, macB], 'local')
     expect(unlinked.succeeded).toHaveLength(1)
+  })
+
+  it('unlinks both SSH and Mac sides when removing an SSH project from a section with a Mac project', async () => {
+    mockApi.get.mockResolvedValueOnce({
+      data: {
+        can_edit: true,
+        linked_projects: [
+          { id: 'proj-a', name: 'Core app', workspace_path: 'machine:device:mac-dev-1:proj-a', device_id: 'mac-dev-1' },
+        ],
+        available_projects: [],
+      },
+    })
+    const candidates = await prepareSectionUnlinkCandidates(sshProj, [macA], 'local')
+    expect(candidates).toHaveLength(1)
+    expect(candidates[0].operation?.peerUnlink).toEqual({
+      projectId: 'proj-a',
+      connection: undefined,
+      workspacePath: 'machine:ssh:ssh-1:proj-ssh',
+    })
+
+    // Succeeds only when both deletes succeed.
+    mockApi.delete
+      .mockResolvedValueOnce({ data: { can_edit: true, linked_projects: [], available_projects: [] } })
+      .mockRejectedValueOnce(new Error('Mac unlink failed'))
+    const failedRes = await executeSectionLinkOperations('unlink', [candidates[0].operation!])
+    expect(failedRes.succeeded).toHaveLength(0)
+    expect(failedRes.failed).toHaveLength(1)
+    expect(failedRes.failed[0].message).toContain('Mac unlink failed')
+
+    mockApi.delete
+      .mockResolvedValueOnce({ data: { can_edit: true, linked_projects: [], available_projects: [] } })
+      .mockResolvedValueOnce({ data: { can_edit: true, linked_projects: [], available_projects: [] } })
+    const okRes = await executeSectionLinkOperations('unlink', [candidates[0].operation!])
+    expect(okRes.succeeded).toHaveLength(1)
+    expect(okRes.failed).toHaveLength(0)
+    expect(mockApi.delete).toHaveBeenCalledWith(
+      '/api/crews/proj-a/linked-projects',
+      expect.objectContaining({ params: { workspace_path: 'machine:ssh:ssh-1:proj-ssh', skip_link_back: '1' } }),
+    )
+  })
+
+  it('deduplicates link-all pairs by connection-qualified identity and reports skipped lookups', async () => {
+    const sshSameId: SectionProjectRef = {
+      id: 'proj-a',
+      name: 'Core app (SSH)',
+      connectionId: 'ssh-1',
+      connectionKind: 'ssh',
+      connectionName: 'GPU Box',
+      ownedByCaller: true,
+      offline: false,
+    }
+    mockApi.get.mockRejectedValueOnce(new Error('lookup timeout'))
+    const failedLookup = await linkAllProjectsInSection([macA, sshSameId], 'local')
+    expect(failedLookup.succeeded).toHaveLength(0)
+    expect(failedLookup.skipped).toHaveLength(1)
+    expect(failedLookup.skipped?.[0].reason).toContain('lookup timeout')
+
+    mockApi.get.mockResolvedValueOnce({
+      data: {
+        can_edit: true,
+        linked_projects: [],
+        available_projects: [],
+      },
+    })
+    mockApi.post.mockResolvedValueOnce({ data: { can_edit: true, linked_projects: [], available_projects: [] } })
+    const res = await linkAllProjectsInSection([macA, sshSameId], 'local')
+    expect(res.succeeded).toHaveLength(1)
+    expect(res.succeeded[0].workspacePath).toBe('machine:ssh:ssh-1:proj-a')
   })
 })

@@ -424,3 +424,100 @@ it('links and unlinks sibling SSH machines on the same company server bidirectio
     },
   )
 })
+
+it('marks unavailable SSH peers unavailable instead of routing to local Mac, and supports retrying failed peer unlink', async () => {
+  vi.spyOn(remoteSessions, 'remoteProjectConnection').mockImplementation(id => (id === 'proj-a' ? 'ssh-conn-a' : ''))
+  useConnectedWorkStore.setState({
+    connections: [
+      { id: 'ssh-conn-a', name: 'GPU Box A', server: 'ssh://dev@box-a', kind: 'ssh' },
+      { id: 'ssh-conn-b', name: 'GPU Box B', server: 'ssh://dev@box-b', kind: 'ssh' },
+    ],
+  })
+
+  const offlinePeerRef = 'machine:device:dev-offline-peer:proj-off'
+  const onlinePeerRef = 'machine:device:dev-ssh-b:proj-b'
+  const sshInitial = {
+    project_id: 'proj-a',
+    project_name: 'Service A',
+    workspace_path: 'Crew/proj-a',
+    device_id: 'dev-ssh-a',
+    machine_name: 'GPU Box A',
+    can_edit: true,
+    linked_projects: [
+      {
+        id: 'proj-off',
+        name: 'Offline Service',
+        workspace_path: offlinePeerRef,
+        owner: 'Offline Box',
+        access: 'owner',
+        device_id: 'dev-offline-peer',
+        machine_name: 'Offline Box',
+        agent_mode: 'all',
+        linked_back: true,
+      },
+      {
+        id: 'proj-b',
+        name: 'Service B',
+        workspace_path: onlinePeerRef,
+        owner: 'GPU Box B',
+        access: 'owner',
+        device_id: 'dev-ssh-b',
+        machine_name: 'GPU Box B',
+        company_server: 'acme.example.com',
+        agent_mode: 'all',
+        linked_back: true,
+      },
+    ],
+    available_projects: [],
+  }
+
+  const getSpy = vi.spyOn(api, 'get').mockImplementation(async (url: string, config?: { connection?: string }) => {
+    if (url === '/api/crews/proj-a/linked-projects') return { data: sshInitial } as never
+    if (url === '/api/desktop-connections') {
+      if (config?.connection === '') return { data: { device_id: 'mac-dev-real', machine_name: 'Work Mac' } } as never
+      if (config?.connection === 'ssh-conn-a') {
+        return { data: { device_id: 'dev-ssh-a', machine_name: 'GPU Box A', connections: [{ kind: '', server: 'https://acme.example.com' }] } } as never
+      }
+      if (config?.connection === 'ssh-conn-b') {
+        return { data: { device_id: 'dev-ssh-b', machine_name: 'GPU Box B', connections: [{ kind: '', server: 'https://acme.example.com' }] } } as never
+      }
+    }
+    return { data: {} } as never
+  })
+  vi.spyOn(api, 'post').mockResolvedValue({ data: { workspaces: [] } } as never)
+
+  let peerDeleteAttempts = 0
+  const deleteSpy = vi.spyOn(api, 'delete').mockImplementation(async (url: string, config?: { connection?: string }) => {
+    if (url === '/api/crews/proj-a/linked-projects') {
+      return { data: { ...sshInitial, linked_projects: sshInitial.linked_projects.slice(0, 1) } } as never
+    }
+    if (url === '/api/crews/proj-b/linked-projects' && config?.connection === 'ssh-conn-b') {
+      peerDeleteAttempts += 1
+      if (peerDeleteAttempts === 1) {
+        throw new Error('peer timeout')
+      }
+      return { data: {} } as never
+    }
+    return { data: {} } as never
+  })
+
+  await act(async () => root.render(<WorkLinkedProjectsPanel projectId="proj-a" canEdit />))
+
+  // 1. Clicking Choose agents on an unavailable SSH peer must NOT query local Mac (connection: '').
+  const editBtns = [...host.querySelectorAll('button')].filter(btn => btn.textContent?.includes('Choose agents'))
+  await act(async () => { editBtns[0]!.click() })
+  expect(host.textContent).toContain('unavailable right now')
+  expect(getSpy).not.toHaveBeenCalledWith('/api/agent-directory', expect.objectContaining({ connection: '' }))
+
+  // 2. Unlinking online peer when peer DELETE fails surfaces error + Retry sync; retrying clears it.
+  const removeB = host.querySelector<HTMLButtonElement>('button[aria-label="Remove Service B"]')
+  await act(async () => { removeB!.click() })
+  expect(host.textContent).toContain('the other side may still have access')
+  expect(host.textContent).toContain('Retry sync')
+  expect(deleteSpy).not.toHaveBeenCalledWith('/api/crews/proj-b/linked-projects', expect.objectContaining({ connection: '' }))
+
+  const retryBtn = [...host.querySelectorAll('button')].find(btn => btn.textContent?.trim() === 'Retry sync')
+  await act(async () => { retryBtn!.click() })
+  expect(peerDeleteAttempts).toBe(2)
+  expect(host.textContent).not.toContain('Retry sync')
+})

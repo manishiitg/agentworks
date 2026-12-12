@@ -132,7 +132,15 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
   const { pinned, recent, sections, canPin, setPinned, movePinned, createSection, renameSection, deleteSection, toggleSectionCollapsed, moveSection, assignProjectToSection } = useWorkHistory()
   const [creatingSection, setCreatingSection] = useState<{ assignKey?: string } | null>(null)
   const [newSectionName, setNewSectionName] = useState('')
-  const [sectionLinkPrompt, setSectionLinkPrompt] = useState<SectionLinkPromptState | null>(null)
+  const [sectionLinkPromptQueue, setSectionLinkPromptQueue] = useState<SectionLinkPromptState[]>([])
+  const sectionLinkPrompt = sectionLinkPromptQueue[0] ?? null
+  const enqueueSectionLinkPrompts = (prompts: SectionLinkPromptState[]) => {
+    if (prompts.length === 0) return
+    setSectionLinkPromptQueue(prev => [...prev, ...prompts])
+  }
+  const dismissSectionLinkPrompt = () => {
+    setSectionLinkPromptQueue(prev => prev.slice(1))
+  }
   const [addingPreviewProjectId, setAddingPreviewProjectId] = useState<string | null>(null)
   const [pinnedDragOver, setPinnedDragOver] = useState(false)
   const [moreDragOver, setMoreDragOver] = useState(false)
@@ -235,7 +243,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
     void prepareSectionUnlinkCandidates(subjectRef, remaining, active)
       .then(candidates => {
         if (candidates.length > 0) {
-          setSectionLinkPrompt({ kind: 'unlink', sectionName: prevSec.name, subject: subjectRef, candidates })
+          enqueueSectionLinkPrompts([{ kind: 'unlink', sectionName: prevSec.name, subject: subjectRef, candidates }])
         }
       })
       .catch(() => undefined)
@@ -245,26 +253,33 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
     const subjectRow = rowsByKey.get(projectKey)
     assignProjectToSection(projectKey, nextSectionId)
     if (!subjectRow || subjectRow.kind !== 'crew' || prevSectionId === nextSectionId) return
-    if (nextSectionId) {
-      const targetSec = resolvedSections.find(sec => sec.id === nextSectionId)
-      if (!targetSec) return
-      const siblings = targetSec.projects
-        .filter(p => p.kind === 'crew' && keyFor(p) !== projectKey)
-        .map(toSectionProjectRef)
-      if (siblings.length === 0) return
-      const subjectRef = toSectionProjectRef(subjectRow)
-      void prepareSectionLinkCandidates(subjectRef, siblings, active)
-        .then(candidates => {
-          if (candidates.length > 0) {
-            setSectionLinkPrompt({ kind: 'link', sectionName: targetSec.name, subject: subjectRef, candidates })
-          }
-        })
-        .catch(() => undefined)
-      return
-    }
-    if (prevSectionId) {
-      promptMoveOutOfSection(subjectRow, prevSectionId)
-    }
+    const subjectRef = toSectionProjectRef(subjectRow)
+    const prevSec = prevSectionId ? resolvedSections.find(sec => sec.id === prevSectionId) : undefined
+    const nextSec = nextSectionId ? resolvedSections.find(sec => sec.id === nextSectionId) : undefined
+    const prevSiblings = prevSec
+      ? prevSec.projects.filter(p => p.kind === 'crew' && keyFor(p) !== projectKey).map(toSectionProjectRef)
+      : []
+    const nextSiblings = nextSec
+      ? nextSec.projects.filter(p => p.kind === 'crew' && keyFor(p) !== projectKey).map(toSectionProjectRef)
+      : []
+    if (prevSiblings.length === 0 && nextSiblings.length === 0) return
+    void Promise.all([
+      prevSec && prevSiblings.length > 0
+        ? prepareSectionUnlinkCandidates(subjectRef, prevSiblings, active).catch(() => [])
+        : Promise.resolve([]),
+      nextSec && nextSiblings.length > 0
+        ? prepareSectionLinkCandidates(subjectRef, nextSiblings, active).catch(() => [])
+        : Promise.resolve([]),
+    ]).then(([unlinkCandidates, linkCandidates]) => {
+      const nextPrompts: SectionLinkPromptState[] = []
+      if (prevSec && unlinkCandidates.length > 0) {
+        nextPrompts.push({ kind: 'unlink', sectionName: prevSec.name, subject: subjectRef, candidates: unlinkCandidates })
+      }
+      if (nextSec && linkCandidates.length > 0) {
+        nextPrompts.push({ kind: 'link', sectionName: nextSec.name, subject: subjectRef, candidates: linkCandidates })
+      }
+      enqueueSectionLinkPrompts(nextPrompts)
+    })
   }
   const setPinnedWithLinkPrompt = (projectKey: string, nextPinned: boolean) => {
     const prevSectionId = nextPinned ? (sectionByProjectKey.get(projectKey) ?? null) : null
@@ -277,7 +292,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
   const requestDeleteSection = (section: typeof resolvedSections[number]) => {
     const crewProjects = section.projects.filter(p => p.kind === 'crew').map(toSectionProjectRef)
     if (crewProjects.length >= 2) {
-      setSectionLinkPrompt({ kind: 'delete', sectionId: section.id, sectionName: section.name, projects: crewProjects })
+      enqueueSectionLinkPrompts([{ kind: 'delete', sectionId: section.id, sectionName: section.name, projects: crewProjects }])
       return
     }
     deleteSection(section.id)
@@ -286,12 +301,18 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
     const crewProjects = section.projects.filter(p => p.kind === 'crew').map(toSectionProjectRef)
     if (crewProjects.length < 2) return
     void linkAllProjectsInSection(crewProjects, active).then(res => {
-      if (res.succeeded.length > 0 && res.failed.length === 0) {
+      const skippedCount = res.skipped?.length ?? 0
+      if (res.succeeded.length > 0 && res.failed.length === 0 && skippedCount === 0) {
         useChatStore.getState().addToast(`Linked ${res.succeeded.length} ${res.succeeded.length === 1 ? 'project pair' : 'project pairs'} in “${section.name}”.`, 'success')
-      } else if (res.succeeded.length > 0 && res.failed.length > 0) {
-        useChatStore.getState().addToast(`Linked ${res.succeeded.length} in “${section.name}”; ${res.failed.length} could not be linked.`, 'error')
+      } else if (res.succeeded.length > 0 && (res.failed.length > 0 || skippedCount > 0)) {
+        const parts: string[] = []
+        if (res.failed.length > 0) parts.push(`${res.failed.length} failed`)
+        if (skippedCount > 0) parts.push(`${skippedCount} skipped`)
+        useChatStore.getState().addToast(`Linked ${res.succeeded.length} in “${section.name}” (${parts.join(', ')}).`, 'error')
       } else if (res.failed.length > 0) {
         useChatStore.getState().addToast(`Could not link projects in “${section.name}”.`, 'error')
+      } else if (skippedCount > 0) {
+        useChatStore.getState().addToast(`Skipped ${skippedCount} ${skippedCount === 1 ? 'project' : 'projects'} in “${section.name}” (${res.skipped![0].reason}).`, 'error')
       } else {
         useChatStore.getState().addToast(`Projects in “${section.name}” are already linked.`, 'success')
       }
@@ -625,7 +646,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
       {sectionLinkPrompt && (
         <SectionLinkPromptDialog
           prompt={sectionLinkPrompt}
-          onClose={() => setSectionLinkPrompt(null)}
+          onClose={dismissSectionLinkPrompt}
           onConfirmLink={async ops => {
             const res = await executeSectionLinkOperations('link', ops)
             if (res.succeeded.length > 0 && res.failed.length === 0) {
