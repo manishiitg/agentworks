@@ -6,7 +6,6 @@ import { isAccountListedProvider, useWorkModelSources } from '../../products/wor
 import { llmConfigService } from '../../services/llm-config-api'
 import { openWorkspaceSettings } from '../../utils/workspaceSettingsNavigation'
 import { captureChatIdentity, isChatIdentityCurrent, onChatIdentityInvalidate } from '../../utils/chatIdentity'
-import { buildReviewModelOptions, withListedModels } from '../../utils/secondOpinionReview'
 import { TID } from '../../testids'
 import {
   DISCUSS_MODES,
@@ -16,6 +15,7 @@ import {
   discussSolveRoleFor,
   dismissDiscussion,
   estimateDiscussCost,
+  formatDiscussModelName,
   formatDiscussionForChat,
   loadRememberedDiscussGroup,
   openPanelistAsTab,
@@ -34,6 +34,7 @@ import {
   useDiscussView,
   type ChatDiscussion,
   type DiscussMode,
+  type DiscussPreferredModel,
   type DiscussSelectableModel,
 } from '../../utils/chatDiscuss'
 
@@ -52,8 +53,8 @@ onChatIdentityInvalidate(() => { listedModelCache.clear() })
 
 /**
  * Inline multi-LLM discussion panel above the composer (/discuss, #7219).
- * Supports Second opinion, Debate, and Solve together modes with 2-4 models across
- * connected providers, adaptive rounds, mid-discussion steering, and preserved minority views.
+ * Three agentic modes (Review, Debate, Solve together) across 2-4 connected models,
+ * pre-populated from the person's most-used providers and last-used models.
  */
 export const DiscussPanel: React.FC<{
   tabId: string
@@ -62,6 +63,7 @@ export const DiscussPanel: React.FC<{
 }> = ({ tabId, workspacePath, onAddToChat }) => {
   const view = useDiscussView(tabId)
   const meta = useChatStore(state => state.chatTabs[tabId]?.metadata)
+  const preferredModels = useDiscussStore(state => state.byTab[tabId]?.preferredModels ?? [])
   const active = Boolean(view)
   const activeRun = view?.kind === 'discussion' && (view.discussion.status === 'running' || view.discussion.status === 'synthesizing')
     ? view.discussion
@@ -75,22 +77,25 @@ export const DiscussPanel: React.FC<{
     enabled: active && view?.kind === 'setup',
   })
 
-  const currentProvider = meta?.agentProfileChatProvider
-    || sources.options.find(opt => opt.id === meta?.agentProfileEngine)?.provider
-    || meta?.agentProfileEngine
-  const currentModelId = meta?.agentProfileModelID
-
-  const { options: builtOptions } = useMemo(
-    () => buildReviewModelOptions(sources.options, sources.accounts, currentProvider, currentModelId, sources.providerManifest),
-    [sources.options, sources.accounts, currentProvider, currentModelId, sources.providerManifest],
-  )
   const modelsLoaded = sources.accounts !== null
 
   const [listedModels, setListedModels] = useState<Record<string, ListedModel[]>>({})
-  const listedAccounts = modelsLoaded ? builtOptions
-    .filter(option => isAccountListedProvider(option.provider, sources.providerManifest))
-    .map(option => `${option.provider}|${option.connectionId || `global:${option.provider}`}`)
-    .join(',') : ''
+  const listedAccounts = useMemo(() => {
+    if (!modelsLoaded || !sources.accounts) return ''
+    const seen = new Set<string>()
+    const pairs: string[] = []
+    for (const option of sources.options) {
+      const provider = (option.provider || option.id || '').trim()
+      if (!provider || seen.has(provider)) continue
+      if (!isAccountListedProvider(provider, sources.providerManifest)) continue
+      const usable = sources.accounts.find(a => a.provider === provider && a.usable !== false && a.configured !== false)
+      if (!usable) continue
+      seen.add(provider)
+      pairs.push(`${provider}|${usable.id || `global:${provider}`}`)
+    }
+    return pairs.join(',')
+  }, [modelsLoaded, sources.accounts, sources.options, sources.providerManifest])
+
   const accountProduct = meta?.agentProfileId || 'work'
 
   useEffect(() => {
@@ -122,12 +127,10 @@ export const DiscussPanel: React.FC<{
     return () => { cancelled = true }
   }, [active, view?.kind, listedAccounts, workspacePath, accountProduct])
 
-  const modelOptions = useMemo(() => withListedModels(builtOptions, listedModels), [builtOptions, listedModels])
-
-  // Sync persisted discussions for this tab on mount / tab change.
+  // Sync persisted discussions + user's preferred models on mount / tab change / setup open.
   useEffect(() => {
     void syncDiscussions(tabId).catch(() => undefined)
-  }, [tabId])
+  }, [tabId, view?.kind === 'setup' ? view.nonce : 0]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Poll while a discussion is running or synthesizing.
   useEffect(() => {
@@ -202,11 +205,14 @@ export const DiscussPanel: React.FC<{
       <DiscussSetupView
         tabId={tabId}
         initialQuestion={view.initialQuestion}
+        initialMode={view.initialMode}
         nonce={view.nonce}
         starting={view.starting}
         error={view.error}
         modelsLoaded={modelsLoaded}
-        modelOptions={modelOptions}
+        sources={sources}
+        listedModels={listedModels}
+        preferredModels={preferredModels}
       />
     )
   }
@@ -224,38 +230,46 @@ export const DiscussPanel: React.FC<{
 const DiscussSetupView: React.FC<{
   tabId: string
   initialQuestion: string
+  initialMode?: DiscussMode
   nonce: number
   starting: boolean
   error?: string
   modelsLoaded: boolean
-  modelOptions: ReturnType<typeof withListedModels>
-}> = ({ tabId, initialQuestion, nonce, starting, error, modelsLoaded, modelOptions }) => {
-  const [mode, setMode] = useState<DiscussMode>('debate')
-  const [maxRounds, setMaxRounds] = useState<number>(3)
+  sources: ReturnType<typeof useWorkModelSources>
+  listedModels: Record<string, ListedModel[]>
+  preferredModels: DiscussPreferredModel[]
+}> = ({ tabId, initialQuestion, initialMode, nonce, starting, error, modelsLoaded, sources, listedModels, preferredModels }) => {
+  const [mode, setMode] = useState<DiscussMode>(initialMode || 'debate')
   const [question, setQuestion] = useState<string>(initialQuestion)
   const [sameProviderCompare, setSameProviderCompare] = useState<boolean>(false)
-  const [pickedModels, setPickedModels] = useState<Record<string, string>>({})
+  const [pickedModels, setPickedModels] = useState<Record<string, string>>(() => loadRememberedDiscussGroup().modelsByKey)
   const [remember, setRemember] = useState<boolean>(() => loadRememberedDiscussGroup().remember)
   const [selectedKeys, setSelectedKeys] = useState<string[]>([])
   const recentItems = useDiscussStore(state => state.byTab[tabId]?.items ?? [])
-  const initializedRef = useRef<boolean>(false)
+  const userTouchedSelectionRef = useRef<boolean>(false)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
 
   const { choices, providerCount } = useMemo(
-    () => buildDiscussModelChoices(modelOptions, sameProviderCompare),
-    [modelOptions, sameProviderCompare],
+    () => buildDiscussModelChoices({
+      profileOptions: sources.options,
+      accounts: sources.accounts,
+      providerManifest: sources.providerManifest,
+      listedModels,
+      preferredModels,
+      includeSecondSameProvider: sameProviderCompare,
+    }),
+    [sources.options, sources.accounts, sources.providerManifest, listedModels, preferredModels, sameProviderCompare],
   )
 
   useEffect(() => {
     setQuestion(initialQuestion)
+    if (initialMode) setMode(initialMode)
     textareaRef.current?.focus()
-  }, [nonce, initialQuestion])
+  }, [nonce, initialQuestion, initialMode])
 
-  // Initialize selected models once loaded (honoring remembered group if available).
+  // Select the user's remembered group or top 3 most-used providers until the user manually clicks.
   useEffect(() => {
-    if (!modelsLoaded || choices.length === 0) return
-    if (initializedRef.current && selectedKeys.some(k => choices.some(c => c.key === k))) return
-    initializedRef.current = true
+    if (!modelsLoaded || choices.length === 0 || userTouchedSelectionRef.current) return
     const saved = loadRememberedDiscussGroup()
     if (saved.remember && saved.engines.length > 0) {
       const matched = choices.filter(c => saved.engines.includes(c.engine) || saved.engines.includes(c.key)).map(c => c.key).slice(0, 4)
@@ -265,14 +279,20 @@ const DiscussSetupView: React.FC<{
       }
     }
     setSelectedKeys(choices.slice(0, Math.min(3, choices.length)).map(c => c.key))
-  }, [modelsLoaded, choices]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [modelsLoaded, choices])
 
   const selectedChoices = useMemo(
     () => choices.filter(c => selectedKeys.includes(c.key)),
     [choices, selectedKeys],
   )
 
+  const persistGroupIfNeeded = (nextKeys: string[], nextPicked: Record<string, string>, nextRemember = remember) => {
+    const engines = choices.filter(c => nextKeys.includes(c.key)).map(c => c.engine)
+    saveRememberedDiscussGroup(nextRemember, engines, nextPicked)
+  }
+
   const toggleChoice = (choice: DiscussSelectableModel) => {
+    userTouchedSelectionRef.current = true
     setSelectedKeys(prev => {
       const exists = prev.includes(choice.key)
       let next: string[]
@@ -285,31 +305,35 @@ const DiscussSetupView: React.FC<{
         }
         next = [...prev, choice.key]
       }
-      if (remember) {
-        const engines = choices.filter(c => next.includes(c.key)).map(c => c.engine)
-        saveRememberedDiscussGroup(true, engines)
-      }
+      if (remember) persistGroupIfNeeded(next, pickedModels, true)
       return next
     })
   }
 
+  const handleModelChange = (choiceKey: string, modelId: string) => {
+    const nextPicked = { ...pickedModels, [choiceKey]: modelId }
+    setPickedModels(nextPicked)
+    if (remember) persistGroupIfNeeded(selectedKeys, nextPicked, true)
+  }
+
   const handleRememberChange = (checked: boolean) => {
     setRemember(checked)
-    saveRememberedDiscussGroup(checked, selectedChoices.map(c => c.engine))
+    persistGroupIfNeeded(selectedKeys, pickedModels, checked)
   }
 
   const meta = discussModeMeta(mode)
-  const estimate = estimateDiscussCost(mode, selectedChoices.length, maxRounds)
-  const canSubmit = !starting && selectedChoices.length >= 2 && selectedChoices.length <= 4 && question.trim().length > 0
+  const estimate = estimateDiscussCost(mode, selectedChoices.length)
+  const hasQuestion = question.trim().length > 0 || Boolean(meta.questionOptional)
+  const canSubmit = !starting && selectedChoices.length >= 2 && selectedChoices.length <= 4 && hasQuestion
 
   const handleStart = () => {
     if (!canSubmit) return
     const specs = selectedChoices.map(choice => {
       const chosenModelId = pickedModels[choice.key] || choice.modelId
-      const modelName = choice.models.find(m => m.id === chosenModelId)?.name || chosenModelId
+      const modelName = choice.models.find(m => m.id === chosenModelId)?.name || formatDiscussModelName(chosenModelId)
       const label = modelName && !choice.providerLabel.toLowerCase().includes(modelName.toLowerCase())
         ? `${choice.providerLabel} · ${modelName}`
-        : choice.label
+        : choice.providerLabel
       return {
         engine: choice.engine,
         model_id: chosenModelId || undefined,
@@ -318,7 +342,7 @@ const DiscussSetupView: React.FC<{
         provider: choice.provider,
       }
     })
-    void startDiscussion(tabId, { mode, question, maxRounds, models: specs })
+    void startDiscussion(tabId, { mode, question, models: specs })
   }
 
   const singleProvider = modelsLoaded && providerCount <= 1 && !sameProviderCompare
@@ -406,7 +430,7 @@ const DiscussSetupView: React.FC<{
                 className={btnClass}
                 onClick={() => {
                   setSameProviderCompare(true)
-                  initializedRef.current = false
+                  userTouchedSelectionRef.current = false
                 }}
               >
                 Compare 2 {choices[0].providerLabel} models instead
@@ -417,7 +441,12 @@ const DiscussSetupView: React.FC<{
       ) : (
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-            <span className="font-semibold text-foreground">Models · {selectedChoices.length} of 4 (pick 2–4)</span>
+            <span className="font-semibold text-foreground">
+              Models · {selectedChoices.length} of 4 (pick 2–4)
+              {preferredModels.length > 0 && !remember && (
+                <span className="ml-1 font-normal text-muted-foreground">· defaulted to your recent models</span>
+              )}
+            </span>
             <label className="inline-flex cursor-pointer items-center gap-1.5 text-muted-foreground">
               <input
                 type="checkbox"
@@ -431,7 +460,11 @@ const DiscussSetupView: React.FC<{
           <div className="flex flex-wrap gap-1.5">
             {choices.map((choice, idx) => {
               const selected = selectedKeys.includes(choice.key)
-              const currentModel = pickedModels[choice.key] || choice.modelId
+              const currentModel = (pickedModels[choice.key] && choice.models.some(m => m.id === pickedModels[choice.key]))
+                ? pickedModels[choice.key]
+                : choice.modelId
+              const showDropdown = selected && choice.models.length > 1
+              const pillText = showDropdown ? choice.providerLabel : choice.label
               const dotClass = DOT_COLORS[idx % DOT_COLORS.length]
               return (
                 <div key={choice.key} className="inline-flex max-w-full items-center gap-1">
@@ -448,15 +481,15 @@ const DiscussSetupView: React.FC<{
                     }`}
                   >
                     <span className={`h-2 w-2 shrink-0 rounded-full ${dotClass}`} />
-                    <span className="max-w-[200px] truncate" title={choice.label}>{choice.label}</span>
+                    <span className="max-w-[200px] truncate" title={choice.label}>{pillText}</span>
                     {selected && <Check className="h-3 w-3 shrink-0 text-primary" aria-hidden="true" />}
                   </button>
-                  {selected && choice.models.length > 1 && (
+                  {showDropdown && (
                     <select
                       aria-label={`Model for ${choice.providerLabel}`}
                       value={currentModel}
-                      onChange={e => setPickedModels(cur => ({ ...cur, [choice.key]: e.target.value }))}
-                      className="max-w-[9rem] rounded-md border border-border bg-background px-1.5 py-0.5 text-[11px] text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      onChange={e => handleModelChange(choice.key, e.target.value)}
+                      className="max-w-[11rem] rounded-md border border-border bg-background px-1.5 py-0.5 text-[11px] text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       {choice.models.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
                     </select>
@@ -468,33 +501,15 @@ const DiscussSetupView: React.FC<{
         </div>
       )}
 
-      {/* Rounds + Estimated cost + Solve-together track preview */}
+      {/* Mode hint + estimated cost + Solve-together track preview (no manual Max rounds knob) */}
       {!singleProvider && (
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
-            {mode === 'second_opinion' ? (
-              <span>One independent check per model</span>
-            ) : (
-              <div className="inline-flex items-center gap-2">
-                <span>Max rounds</span>
-                <span className="inline-flex overflow-hidden rounded-md border border-border bg-background" role="group" aria-label="Max rounds">
-                  {[2, 3].map(n => (
-                    <button
-                      key={n}
-                      type="button"
-                      aria-pressed={maxRounds === n}
-                      onClick={() => setMaxRounds(n)}
-                      className={`px-2 py-0.5 text-[11px] ${maxRounds === n ? 'bg-muted font-semibold text-foreground' : 'text-muted-foreground hover:bg-muted/60'}`}
-                    >
-                      {n}
-                    </button>
-                  ))}
-                </span>
-              </div>
+            <span>{meta.hint}</span>
+            {selectedChoices.length >= 2 && (
+              <span className="shrink-0">Est. ${estimate.min.toFixed(2)}–${estimate.max.toFixed(2)}</span>
             )}
-            <span>Est. ${estimate.min.toFixed(2)}–${estimate.max.toFixed(2)}</span>
           </div>
-          <div className="text-[11px] text-muted-foreground">{meta.hint}</div>
 
           {mode === 'solve_together' && selectedChoices.length >= 2 && (
             <div className="rounded-lg border border-border bg-background px-2.5 py-1.5 text-[11px]">
@@ -509,7 +524,7 @@ const DiscussSetupView: React.FC<{
         </div>
       )}
 
-      {/* Question textarea */}
+      {/* Question / focus textarea */}
       {!singleProvider && (
         <>
           <textarea
@@ -525,7 +540,7 @@ const DiscussSetupView: React.FC<{
                 handleStart()
               }
             }}
-            placeholder="What hard problem, decision, or answer should the models investigate and critique?"
+            placeholder={meta.placeholder}
             className="w-full resize-y rounded-md border border-border bg-background px-2.5 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
 
@@ -578,7 +593,6 @@ const DiscussRunView: React.FC<{
   const failedPanelists = discussion.panelists.filter(p => p.status === 'failed')
   const modeMeta = discussModeMeta(discussion.mode)
 
-  // Reset tab to summary when discussion finishes.
   useEffect(() => {
     if (isDone) setActiveTab('summary')
   }, [isDone, discussion.id])
@@ -604,7 +618,7 @@ const DiscussRunView: React.FC<{
   }
 
   const statusBadge = isRunning
-    ? (discussion.status === 'synthesizing' ? 'Synthesizing…' : `Round ${discussion.current_round} of ${discussion.max_rounds} · ${discussion.phase_label}`)
+    ? (discussion.status === 'synthesizing' ? 'Synthesizing…' : `Round ${discussion.current_round} · ${discussion.phase_label}`)
     : isPaused
       ? `Stopped · Round ${discussion.current_round}`
       : isFailed
@@ -634,6 +648,9 @@ const DiscussRunView: React.FC<{
             <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
           )}
           <span className="truncate font-semibold text-foreground">{modeMeta.title}</span>
+          {discussion.review_guidelines_applied && (
+            <span className="rounded-full border border-border bg-background px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">REVIEW.md</span>
+          )}
           <span className="truncate text-muted-foreground">· {statusBadge} · {discussion.panelists.length} models</span>
         </div>
         <div className="flex items-center gap-1.5">
@@ -696,7 +713,6 @@ const DiscussRunView: React.FC<{
 
       {/* Body */}
       <div className="max-h-[420px] space-y-2.5 overflow-y-auto p-3 text-xs">
-        {/* Recorded steering notes */}
         {discussion.steering_notes && discussion.steering_notes.length > 0 && (
           <div className="space-y-1">
             {discussion.steering_notes.map(note => (
@@ -707,7 +723,6 @@ const DiscussRunView: React.FC<{
           </div>
         )}
 
-        {/* Partial error banner */}
         {failedPanelists.length > 0 && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/45 bg-amber-500/10 px-2.5 py-2 text-xs">
             <span className="text-foreground">
@@ -728,7 +743,6 @@ const DiscussRunView: React.FC<{
           </div>
         )}
 
-        {/* Completed Summary tab */}
         {isDone && activeTab === 'summary' && discussion.synthesis ? (
           <div className="space-y-2.5">
             <div className="rounded-lg border border-primary/35 bg-primary/5 p-2.5">
@@ -764,7 +778,7 @@ const DiscussRunView: React.FC<{
 
             {(discussion.synthesis.minority_view || discussion.synthesis.still_open) && (
               <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-2 text-xs text-foreground">
-                <b>{discussion.mode === 'debate' ? 'Minority view' : 'Still open'}</b>
+                <b>{discussion.mode === 'debate' ? 'Minority view' : discussion.mode === 'review' ? 'Minority catch' : 'Still open'}</b>
                 {' · '}
                 {discussion.synthesis.minority_view || discussion.synthesis.still_open}
               </div>
@@ -772,7 +786,11 @@ const DiscussRunView: React.FC<{
 
             <div className="text-[11px] text-muted-foreground">
               {roundsRun} {roundsRun === 1 ? 'round' : 'rounds'}
-              {discussion.stopped_early ? ' · No further conflicts found · stopped early' : discussion.mode === 'second_opinion' ? ' · Independent checks finished' : ' · Round limit reached'}
+              {discussion.stop_reason === 'clean_review'
+                ? ' · All reviewers agreed clean · stopped early'
+                : discussion.stopped_early
+                  ? ' · Converged · stopped early'
+                  : ''}
               {costText ? ` · ${costText}` : ''}
             </div>
 
@@ -835,7 +853,6 @@ const DiscussRunView: React.FC<{
             ))}
           </div>
         ) : (
-          /* In-progress OR specific Round N tab */
           <div className="space-y-2">
             <div className="text-[11px] text-muted-foreground">
               {isRunning
@@ -843,7 +860,9 @@ const DiscussRunView: React.FC<{
                   ? 'Each model is inspecting the workspace independently without seeing peers.'
                   : discussion.mode === 'solve_together'
                     ? 'Models are sharing track findings and combining into one solution.'
-                    : 'Models are critiquing peers’ anonymized proposals (Proposal A/B/C/D).')
+                    : discussion.mode === 'review'
+                      ? 'Reviewers are cross-checking each other’s findings against the code.'
+                      : 'Models are critiquing peers’ anonymized proposals (Proposal A/B/C/D).')
                 : isPaused
                   ? 'Partial findings saved below. Resume anytime or steer with new constraints.'
                   : `Showing Round ${typeof activeTab === 'number' ? activeTab : discussion.current_round} responses.`}

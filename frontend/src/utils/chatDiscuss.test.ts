@@ -15,6 +15,7 @@ import {
   discussSolveRoleFor,
   discussView,
   estimateDiscussCost,
+  formatDiscussModelName,
   formatDiscussionForChat,
   loadRememberedDiscussGroup,
   openDiscussSetup,
@@ -22,7 +23,53 @@ import {
   useDiscussStore,
   type ChatDiscussion,
 } from './chatDiscuss'
-import type { ReviewModelOption } from './secondOpinionReview'
+import type { AgentProfileProviderOption } from './agentProfileCapabilities'
+import type { ProviderConnection, ProviderManifestEntry } from '../services/llm-config-api'
+
+const sampleManifest: ProviderManifestEntry[] = [
+  {
+    id: 'claude-code',
+    display_name: 'Claude Code',
+    integration_kind: 'coding_agent',
+    runtime_available: true,
+    usable: true,
+    models: [
+      { model_id: 'claude-sonnet-5-5', model_name: 'Sonnet 5.5' },
+      { model_id: 'claude-opus-4-8', model_name: 'Opus 4.8' },
+    ],
+  },
+  {
+    id: 'codex-cli',
+    display_name: 'Codex',
+    integration_kind: 'coding_agent',
+    runtime_available: true,
+    usable: true,
+    models: [{ model_id: 'gpt-6.3', model_name: 'GPT-6.3' }],
+  },
+  {
+    id: 'agy-cli',
+    display_name: 'Antigravity',
+    integration_kind: 'coding_agent',
+    runtime_available: true,
+    usable: true,
+    models: [
+      { model_id: 'gemini-4-hydrogen-high', model_name: 'Gemini 4 Hydrogen (High)' },
+      { model_id: 'gemini-4-neon-high', model_name: 'Gemini 4 Neon (High)' },
+    ],
+  },
+] as unknown as ProviderManifestEntry[]
+
+const sampleOptions: AgentProfileProviderOption[] = [
+  { id: 'claude-code', provider: 'claude-code', label: 'Claude Code', model_id: 'claude-sonnet-5-5' },
+  { id: 'codex-cli', provider: 'codex-cli', label: 'Codex', model_id: 'gpt-6.3' },
+  { id: 'agy-cli', provider: 'agy-cli', label: 'Antigravity', model_id: 'gemini-4-hydrogen-high' },
+] as unknown as AgentProfileProviderOption[]
+
+const sampleAccounts: ProviderConnection[] = [
+  { id: 'own:claude', provider: 'claude-code', scope: 'user', usable: true, configured: true, relation: 'own' },
+  { id: 'own:codex', provider: 'codex-cli', scope: 'user', usable: true, configured: true, relation: 'own' },
+  { id: 'own:agy', provider: 'agy-cli', scope: 'user', usable: true, configured: true, relation: 'own' },
+] as unknown as ProviderConnection[]
 
 describe('chatDiscuss', () => {
   afterEach(() => {
@@ -31,46 +78,72 @@ describe('chatDiscuss', () => {
     for (const k of Object.keys(mockTabs)) delete mockTabs[k]
   })
 
-  it('exposes a second model from the same provider only when opted into single-provider compare', () => {
-    const oneProvider: ReviewModelOption[] = [{
-      id: 'claude-code:fresh',
-      engine: 'claude-code',
-      provider: 'claude-code',
-      modelId: 'claude-opus-4-6',
-      label: 'Claude Code · Opus (fresh chat)',
-      providerLabel: 'Claude Code',
-      models: [
-        { id: 'claude-opus-4-6', name: 'Opus' },
-        { id: 'claude-sonnet-4-6', name: 'Sonnet' },
+  it('picks user last-used model per provider and ranks providers by usage without cross-provider leaks', () => {
+    const { choices, providerCount } = buildDiscussModelChoices({
+      profileOptions: sampleOptions,
+      accounts: sampleAccounts,
+      providerManifest: sampleManifest,
+      preferredModels: [
+        { engine: 'codex-cli', provider: 'codex-cli', model_id: 'gpt-6.3', chat_count: 14, last_used_at: '2026-12-12T10:00:00Z' },
+        { engine: 'claude-code', provider: 'claude-code', model_id: 'claude-opus-4-8', chat_count: 10, last_used_at: '2026-12-12T09:00:00Z' },
+        { engine: 'agy-cli', provider: 'agy-cli', model_id: 'gemini-4-neon-high', chat_count: 8, last_used_at: '2026-12-12T08:00:00Z' },
       ],
-      subtitle: '',
-      isDifferentProvider: false,
-      recommended: false,
-    }]
+    })
 
-    const initial = buildDiscussModelChoices(oneProvider, false)
+    expect(providerCount).toBe(3)
+    expect(choices.map(c => c.provider)).toEqual(['codex-cli', 'claude-code', 'agy-cli'])
+    expect(choices[0].modelId).toBe('gpt-6.3')
+    expect(choices[1].modelId).toBe('claude-opus-4-8')
+    expect(choices[2].modelId).toBe('gemini-4-neon-high')
+    expect(choices[2].modelName).toBe('Gemini 4 Neon (High)')
+  })
+
+  it('exposes a second model from the same provider only when opted into single-provider compare', () => {
+    const oneOpt = [sampleOptions[0]]
+    const oneAcc = [sampleAccounts[0]]
+    const initial = buildDiscussModelChoices({
+      profileOptions: oneOpt,
+      accounts: oneAcc,
+      providerManifest: sampleManifest,
+      includeSecondSameProvider: false,
+    })
     expect(initial.providerCount).toBe(1)
     expect(initial.choices).toHaveLength(1)
 
-    const compare = buildDiscussModelChoices(oneProvider, true)
+    const compare = buildDiscussModelChoices({
+      profileOptions: oneOpt,
+      accounts: oneAcc,
+      providerManifest: sampleManifest,
+      includeSecondSameProvider: true,
+    })
     expect(compare.choices).toHaveLength(2)
-    expect(compare.choices[1].modelId).toBe('claude-sonnet-4-6')
+    expect(compare.choices[1].modelId).toBe('claude-opus-4-8')
   })
 
-  it('persists and clears remembered model groups in localStorage', () => {
-    saveRememberedDiscussGroup(true, ['claude-code', 'codex-cli', 'agy-cli'])
-    expect(loadRememberedDiscussGroup()).toEqual({ remember: true, engines: ['claude-code', 'codex-cli', 'agy-cli'] })
+  it('formats raw slug model IDs into readable names', () => {
+    expect(formatDiscussModelName('gemini-4-neon-high')).toBe('Gemini 4 Neon (High)')
+    expect(formatDiscussModelName('claude-opus-4-8')).toBe('Claude Opus 4.8')
+    expect(formatDiscussModelName('gemini-4-neon-high', 'Gemini 4 Neon (High)')).toBe('Gemini 4 Neon (High)')
+  })
+
+  it('persists and clears remembered model groups including per-provider model selections', () => {
+    saveRememberedDiscussGroup(true, ['claude-code', 'codex-cli'], { 'claude-code': 'claude-opus-4-8' })
+    expect(loadRememberedDiscussGroup()).toEqual({
+      remember: true,
+      engines: ['claude-code', 'codex-cli'],
+      modelsByKey: { 'claude-code': 'claude-opus-4-8' },
+    })
 
     saveRememberedDiscussGroup(false, [])
-    expect(loadRememberedDiscussGroup()).toEqual({ remember: false, engines: [] })
+    expect(loadRememberedDiscussGroup()).toEqual({ remember: false, engines: [], modelsByKey: {} })
   })
 
-  it('computes distinct solve roles and scales cost estimate by mode and rounds', () => {
+  it('computes distinct solve roles and scales agentic cost estimate by mode', () => {
     expect(discussSolveRoleFor(1, 2)).toContain('recovery')
     expect(discussSolveRoleFor(2, 3)).toContain('Verify recovery')
-    const single = estimateDiscussCost('second_opinion', 3, 3)
-    const debate = estimateDiscussCost('debate', 3, 3)
-    expect(debate.max).toBeGreaterThan(single.max)
+    const review = estimateDiscussCost('review', 3)
+    const debate = estimateDiscussCost('debate', 3)
+    expect(debate.max).toBeGreaterThan(review.max)
   })
 
   it('opens refused view on shared read-only chats and setup view on own chats', () => {
@@ -79,10 +152,13 @@ describe('chatDiscuss', () => {
     expect(discussView(useDiscussStore.getState().byTab['shared-tab'])?.kind).toBe('refused')
 
     mockTabs['own-tab'] = { metadata: { agentProfileId: 'work', agentProfileConversationKey: 'proj:chat:b', agentProfileTabCanWrite: true } }
-    openDiscussSetup('own-tab', 'Fix webhook retries')
+    openDiscussSetup('own-tab', 'Check retry safety', 'review')
     const view = discussView(useDiscussStore.getState().byTab['own-tab'])
     expect(view?.kind).toBe('setup')
-    if (view?.kind === 'setup') expect(view.initialQuestion).toBe('Fix webhook retries')
+    if (view?.kind === 'setup') {
+      expect(view.initialQuestion).toBe('Check retry safety')
+      expect(view.initialMode).toBe('review')
+    }
   })
 
   it('preserves minority view and agreed points when formatting discussion for chat', () => {
