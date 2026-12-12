@@ -264,8 +264,14 @@ export function WorkIdentityPanel({ workspacePath, projectId, shared, projectTit
   const activeTab = visibleTabs.some(option => option.value === tab) ? tab : (settingsView === 'memory' ? visibleTabs.find(option => option.value === 'memory' || option.value === 'skills') : undefined)?.value ?? visibleTabs[0].value
   useWorkspaceViewTarget('identity', target => { if (visibleTabs.some(option => option.value === target)) setTab(target as WorkIdentityTab) })
   useWorkspaceViewTarget('memory', target => { if ((target === 'memory' || target === 'skills') && visibleTabs.some(option => option.value === target)) setTab(target) })
-  const settingsTabs = visibleTabs.filter(option => option.value === 'general' || option.value === 'skills' || option.value === 'memory' || option.value === 'repositories')
-  const isSettingsTab = activeTab === 'general' || activeTab === 'skills' || activeTab === 'memory' || activeTab === 'repositories'
+  // Skills and Git still open their own panels through explicit targets, not
+  // as extra tabs in the project settings header.
+  const settingsTabs = visibleTabs.filter(option => option.value === 'general' || option.value === 'memory')
+  const isSettingsTab = activeTab === 'general' || activeTab === 'memory'
+  const panelTitle = visibleTabs.find(option => option.value === activeTab)?.label ?? 'Settings'
+  useEffect(() => {
+    console.info('[PROJECT_SETTINGS] event=panel_shown', { project: projectId, panel: activeTab })
+  }, [projectId, activeTab])
   // Every tab loads on mount, so Refresh always remounts.
   const [tabNonce, setTabNonce] = useState(0)
 
@@ -273,11 +279,11 @@ export function WorkIdentityPanel({ workspacePath, projectId, shared, projectTit
     <div className="flex h-full min-h-0 flex-col bg-background">
       <WorkspaceViewHeader
         icon={product.hasIdentity ? Fingerprint : Settings}
-        title={activeTab === 'location' ? 'Laptop access' : 'Settings'}
+        title={isSettingsTab ? 'Settings' : panelTitle}
         actions={(
           <WorkspaceViewActions
             onRefresh={() => setTabNonce(nonce => nonce + 1)}
-            refreshLabel={`Refresh ${visibleTabs.find(option => option.value === activeTab)?.label ?? 'view'}`}
+            refreshLabel={`Refresh ${panelTitle}`}
           />
         )}
         tabs={isSettingsTab ? {
@@ -285,9 +291,9 @@ export function WorkIdentityPanel({ workspacePath, projectId, shared, projectTit
           options: settingsTabs,
           ariaLabel: 'Project settings',
           onChange: value => {
-            if (value !== 'general' && value !== 'skills' && value !== 'memory' && value !== 'repositories') return
+            if (value !== 'general' && value !== 'memory') return
             setTab(value)
-            if (value !== 'repositories') onSettingsTabChange?.(value)
+            onSettingsTabChange?.(value)
           },
         } : undefined}
       />
