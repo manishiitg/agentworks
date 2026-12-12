@@ -7,14 +7,99 @@ import { TID } from '../../testids'
 
 // Summary and next steps (owner, 26 Nov, like Claude Desktop): the agent's last reply ended with a short summary, one
 // question and two or three answers. Shown after that reply in the chat, scrolling with it like Claude Desktop's (owner,
-// 26 Nov: not pinned to the message box), until the person sends a message or dismisses it; never saved. While the box is empty the first answer also goes with Cmd+Enter (ChatInput); typing only drops that shortcut.
+// 26 Nov: not pinned to the message box), until the person sends a message or dismisses it. Dismissals persist per
+// session in localStorage so switching chats or reloading never brings a dismissed card back (#7338). While the box is empty the first answer also goes with Cmd+Enter (ChatInput); typing only drops that shortcut.
+
+const DISMISSED_STORAGE_KEY = 'agentworks-dismissed-next-steps-v1'
+const DISMISSED_MAX_SESSIONS = 200
+
+type DismissedEntry = { id?: string; sig: string }
+
+let dismissedMap: Record<string, DismissedEntry> | null = null
+const dismissedListeners = new Set<() => void>()
+
+function loadDismissedMap(): Record<string, DismissedEntry> {
+  if (dismissedMap) return dismissedMap
+  dismissedMap = {}
+  try {
+    const raw = typeof window !== 'undefined' ? window.localStorage.getItem(DISMISSED_STORAGE_KEY) : null
+    if (raw) {
+      const parsed = JSON.parse(raw) as unknown
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        for (const [session, entry] of Object.entries(parsed as Record<string, unknown>)) {
+          if (entry && typeof entry === 'object' && typeof (entry as DismissedEntry).sig === 'string') {
+            dismissedMap[session] = {
+              id: typeof (entry as DismissedEntry).id === 'string' ? (entry as DismissedEntry).id : undefined,
+              sig: (entry as DismissedEntry).sig,
+            }
+          }
+        }
+      }
+    }
+  } catch {
+    dismissedMap = {}
+  }
+  return dismissedMap
+}
+
+function saveDismissedMap(next: Record<string, DismissedEntry>): void {
+  const keys = Object.keys(next)
+  if (keys.length > DISMISSED_MAX_SESSIONS) {
+    const trimmed: Record<string, DismissedEntry> = {}
+    for (const key of keys.slice(keys.length - DISMISSED_MAX_SESSIONS)) {
+      trimmed[key] = next[key]
+    }
+    dismissedMap = trimmed
+  } else {
+    dismissedMap = next
+  }
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(DISMISSED_STORAGE_KEY, JSON.stringify(dismissedMap))
+    }
+  } catch {
+    // Storage full or unavailable; in-memory map still prevents reappearing on chat switch.
+  }
+  dismissedListeners.forEach(listener => listener())
+}
+
+function subscribeDismissed(listener: () => void): () => void {
+  dismissedListeners.add(listener)
+  return () => { dismissedListeners.delete(listener) }
+}
+
+function nextStepsSignature(steps: NextSteps): string {
+  return `${steps.summary}\0${steps.question}\0${steps.options.map(o => `${o.text}|${o.goal || ''}|${o.plan || ''}`).join('\0')}`
+}
+
+/** Test helper to reset persisted next-steps dismissals. */
+export function resetDismissedNextStepsForTest(): void {
+  dismissedMap = {}
+  try {
+    if (typeof window !== 'undefined') window.localStorage.removeItem(DISMISSED_STORAGE_KEY)
+  } catch {
+    // Ignore in non-browser environments.
+  }
+  dismissedListeners.forEach(listener => listener())
+}
 
 export function useNextSteps(session: string | null, available: boolean) {
   const event = useChatStore(state => session ? currentNextStepsEvent(state.tabEvents[session]) : undefined)
   const steps = useMemo(() => nextStepsOf(event), [event])
-  const [dismissed, setDismissed] = useState<string>()
-  const shown = available && event && steps && event.id !== dismissed ? steps : undefined
-  return { steps: shown, dismiss: () => setDismissed(event?.id) }
+  const dismissed = useSyncExternalStore(
+    subscribeDismissed,
+    () => (session ? loadDismissedMap()[session] : undefined),
+    () => undefined,
+  )
+  const sig = useMemo(() => (steps ? nextStepsSignature(steps) : ''), [steps])
+  const isDismissed = Boolean(dismissed && event && steps && (dismissed.id === event.id || dismissed.sig === sig))
+  const shown = available && event && steps && !isDismissed ? steps : undefined
+  const dismiss = useCallback(() => {
+    if (!session || !event || !steps) return
+    const current = loadDismissedMap()
+    saveDismissedMap({ ...current, [session]: { id: event.id, sig: nextStepsSignature(steps) } })
+  }, [session, event, steps])
+  return { steps: shown, dismiss }
 }
 
 // Where each chat's card goes: the transcript's footer, inside the scroller, after the last reply.

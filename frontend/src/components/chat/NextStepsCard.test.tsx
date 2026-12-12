@@ -2,7 +2,8 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it } from 'vitest'
-import { NextStepsCard, NextStepsSlot, NextStepsSlotHost } from './NextStepsCard'
+import { useChatStore } from '../../stores/useChatStore'
+import { NextStepsCard, NextStepsSlot, NextStepsSlotHost, resetDismissedNextStepsForTest, useNextSteps } from './NextStepsCard'
 import type { NextOption } from '../../utils/nextSteps'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -51,4 +52,57 @@ it('shows goal and plan answers as plain answers in an app without them', () => 
   expect(goal.dataset.mode).toBeUndefined()
   expect(goal.textContent).toContain('Fix and rerun until green')
   expect(goal.textContent).not.toContain('Start as goal')
+})
+
+it('persists dismissal across switching chats and history rehydration until a newer reply arrives (#7338)', () => {
+  resetDismissedNextStepsForTest()
+  const blockA = 'Done.\n```next\n{"summary":"Merged PR","question":"Deploy now?","options":["Yes","No"]}\n```'
+  const blockB = 'Deployed.\n```next\n{"summary":"Live","question":"Check logs?","options":["Check","Done"]}\n```'
+  useChatStore.setState({
+    tabEvents: {
+      'sess-a': [{ id: 'ev-1', type: 'unified_completion', timestamp: '2026-12-12T10:00:00Z', data: { content: blockA } }],
+      'sess-b': [{ id: 'ev-b', type: 'unified_completion', timestamp: '2026-12-12T10:00:00Z', data: { content: blockB } }],
+    },
+  })
+
+  function Harness({ session }: { session: string }) {
+    const { steps, dismiss } = useNextSteps(session, true)
+    return steps ? <NextStepsCard steps={steps} onPick={() => {}} onDismiss={dismiss} /> : <div data-testid="empty" />
+  }
+
+  const { el, render } = mount(<Harness session="sess-a" />)
+  expect(el.querySelector('[data-testid="next-steps-card"]')).not.toBeNull()
+
+  const closeBtn = el.querySelector<HTMLButtonElement>('button[aria-label="Dismiss"]')!
+  act(() => closeBtn.click())
+  expect(el.querySelector('[data-testid="next-steps-card"]')).toBeNull()
+
+  // Switch to another chat and come back: dismissed card must stay gone.
+  render(<Harness session="sess-b" />)
+  expect(el.querySelector('[data-testid="next-steps-card"]')).not.toBeNull()
+  render(<Harness session="sess-a" />)
+  expect(el.querySelector('[data-testid="next-steps-card"]')).toBeNull()
+
+  // Rehydrating the same reply with a new synthetic event id still stays dismissed.
+  act(() => {
+    useChatStore.setState({
+      tabEvents: {
+        ...useChatStore.getState().tabEvents,
+        'sess-a': [{ id: 'ev-rehydrated', type: 'unified_completion', timestamp: '2026-12-12T10:00:00Z', data: { content: blockA } }],
+      },
+    })
+  })
+  expect(el.querySelector('[data-testid="next-steps-card"]')).toBeNull()
+
+  // A newer reply with new next steps shows up again.
+  act(() => {
+    useChatStore.setState({
+      tabEvents: {
+        ...useChatStore.getState().tabEvents,
+        'sess-a': [{ id: 'ev-2', type: 'unified_completion', timestamp: '2026-12-12T10:01:00Z', data: { content: blockB } }],
+      },
+    })
+  })
+  expect(el.querySelector('[data-testid="next-steps-card"]')?.textContent).toContain('Check logs?')
+  resetDismissedNextStepsForTest()
 })
