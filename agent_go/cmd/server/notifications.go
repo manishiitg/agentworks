@@ -209,6 +209,7 @@ type notifyFocusEntry struct {
 	user, session string
 	at            time.Time
 	isMac         bool
+	isMobile      bool
 }
 
 var notifyFocus sync.Map // device id -> notifyFocusEntry
@@ -219,7 +220,33 @@ func notifyFocused(device, user, session string, mac bool) bool {
 		return false
 	}
 	entry := value.(notifyFocusEntry)
-	return entry.user == user && entry.session != "" && (mac || entry.session == session) && time.Since(entry.at) < notifyFocusTTL
+	return entry.user == user && entry.session != "" && (mac || entry.session == session) && notifyNowFn().Sub(entry.at) < notifyFocusTTL
+}
+
+func notifyUserAgentIsMobile(ua string) bool {
+	lower := strings.ToLower(strings.TrimSpace(ua))
+	if lower == "" {
+		return false
+	}
+	for _, token := range []string{"iphone", "ipad", "ipod", "android", "mobile"} {
+		if strings.Contains(lower, token) {
+			return true
+		}
+	}
+	return false
+}
+
+func notifyDeviceLabelIsMobile(label string) bool {
+	lower := strings.ToLower(strings.TrimSpace(label))
+	if lower == "" {
+		return false
+	}
+	for _, token := range []string{"iphone", "ipad", "ipod", "android", "mobile", "phone"} {
+		if strings.Contains(lower, token) {
+			return true
+		}
+	}
+	return false
 }
 
 // Mac app streams: device id -> listeners.
@@ -447,17 +474,31 @@ func (api *StreamingAPI) handleNotifyFocus(w http.ResponseWriter, r *http.Reques
 		notifyFocus.Delete(in.Device)
 	} else {
 		isMac := in.Device == notifyMacAppDevice || strings.TrimSpace(r.Header.Get("X-AgentWorks-Desktop")) != ""
-		if !isMac {
-			if rec, err := readNotifyRecord(user); err == nil {
-				for _, d := range rec.Devices {
-					if d.ID == in.Device && d.Kind == notifyKindMac {
+		var deviceLabel string
+		if rec, err := readNotifyRecord(user); err == nil {
+			for _, d := range rec.Devices {
+				if d.ID == in.Device {
+					deviceLabel = d.Label
+					if d.Kind == notifyKindMac {
 						isMac = true
-						break
 					}
+					break
 				}
 			}
 		}
-		notifyFocus.Store(in.Device, notifyFocusEntry{user: user, session: in.Session, at: notifyNowFn(), isMac: isMac})
+		isMobile := false
+		if !isMac {
+			clientHint := strings.ToLower(strings.TrimSpace(r.Header.Get("X-AgentWorks-Client")))
+			switch clientHint {
+			case "mobile":
+				isMobile = true
+			case "desktop":
+				isMobile = false
+			default:
+				isMobile = requestHasStandaloneDisplay(r) || notifyUserAgentIsMobile(r.UserAgent()) || notifyDeviceLabelIsMobile(deviceLabel)
+			}
+		}
+		notifyFocus.Store(in.Device, notifyFocusEntry{user: user, session: in.Session, at: notifyNowFn(), isMac: isMac, isMobile: isMobile})
 		notifyCancelPhoneFallback(user, in.Session, "focused")
 	}
 	log.Printf("[NOTIFY_FOCUS] user=%s device=%.8s focused=%t session=%s", logUsernameForUserID(user), in.Device, in.Session != "", in.Session)

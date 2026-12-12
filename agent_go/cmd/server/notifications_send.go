@@ -31,7 +31,8 @@ type notifyJob struct {
 	snippet      string // cleaned 1-line preview of the reply, next-step question, or approval prompt (#6892)
 	hasNextSteps bool
 	turnCount    int
-	macActive    *bool // optional Mac presence override from relay turn metadata (#6972)
+	macActive    *bool  // optional Mac presence override from relay turn metadata (#6972)
+	teamNeedID   string // original Team/solo Needs-you request ID for pending-state recheck
 	// direct: a message for named people, not about a chat (a Team clash): each gets their own text on their devices.
 	direct []notifyDirect
 }
@@ -314,7 +315,7 @@ func (api *StreamingAPI) notifySend(ctx context.Context, job notifyJob) {
 			}
 			msg := d.msg
 			msg.Event = job.event
-			api.notifyDeliverUser(ctx, rec, job, msg, d.webOnly)
+			api.notifyDeliverUser(ctx, rec, job, msg, d.webOnly, notifyChatScope{teamNeedID: job.teamNeedID})
 		}
 		return
 	}
@@ -349,72 +350,132 @@ func (api *StreamingAPI) notifySend(ctx context.Context, job notifyJob) {
 			log.Printf("[NOTIFY] user=%s event=%s session=%s result=skipped reason=recent_duplicate", logUsernameForUserID(user), job.event, job.session)
 			continue
 		}
-		api.notifyDeliverUser(ctx, rec, job, notifyMessage{Title: title, Body: body, Route: chat.route, Session: job.session, Event: job.event}, false)
+		api.notifyDeliverUser(ctx, rec, job, notifyMessage{Title: title, Body: body, Route: chat.route, Session: job.session, Event: job.event}, false, notifyChatScope{chatScoped: true, chatOwner: chat.owner})
 	}
 }
 
-// notifyDeliverUser applies smart Mac-vs-Phone routing per user (phone_mode, quiet hours,
-// Mac active with 45s fallback for approvals/failures, phone-active Mac mute, and finished burst coalescing).
-func (api *StreamingAPI) notifyDeliverUser(ctx context.Context, rec notifyRecord, job notifyJob, baseMsg notifyMessage, webOnly bool) {
+// notifyDeliverUser applies a single coherent Mac-vs-Phone routing decision per user
+// (phone_mode, quiet hours, mobile-active Mac mute, Mac-active with 45s fallback, and
+// finished burst coalescing) so a required alert is never suppressed on both destinations.
+func (api *StreamingAPI) notifyDeliverUser(ctx context.Context, rec notifyRecord, job notifyJob, baseMsg notifyMessage, webOnly bool, scope notifyChatScope) {
 	user := rec.UserID
+	var macDevices []notifyDevice
 	var webDevices []notifyDevice
 	for _, device := range rec.Devices {
 		if device.Kind == notifyKindWeb {
 			webDevices = append(webDevices, device)
-			continue
+		} else if !webOnly {
+			macDevices = append(macDevices, device)
 		}
-		if webOnly {
-			continue
+	}
+
+	inQuietHours := !baseMsg.Urgent && notifyInQuietHours(rec.Prefs, notifyNowFn())
+	phoneMode := notifyNormalizePhoneMode(rec.Prefs.PhoneMode)
+	phoneBlockedByPrefs := !baseMsg.Urgent && (inQuietHours || (phoneMode == apicontract.NotifyPhoneModeApprovalsOnly && job.event == notifyEventFinished))
+	phoneEligible := len(webDevices) > 0 && !phoneBlockedByPrefs
+
+	phoneActive := !baseMsg.Urgent && notifyUserActiveOnPhone(user)
+	phoneFocusedHere := !baseMsg.Urgent && notifyPhoneFocusedOnSession(user, job.session)
+	activeOnMac := notifyUserActiveOnMac(ctx, user)
+	if job.macActive != nil {
+		activeOnMac = *job.macActive
+	}
+	macFocusedHere := !baseMsg.Urgent && notifyAnyMacFocusedOnSession(user, job.session)
+
+	// 1. User is actively on a mobile device and phone can handle this alert (or is focused on
+	//    this exact chat): mute Mac and route directly to phone without mac_active suppression.
+	if phoneActive && (phoneEligible || phoneFocusedHere) {
+		for _, device := range macDevices {
+			m := baseMsg
+			m.Sound = device.Sound
+			api.notifyDeliverMac(ctx, user, device, job, m, true)
 		}
+		if !phoneEligible {
+			return
+		}
+		if !baseMsg.Urgent && notifyTryCoalesceWebFinished(api, user, job, baseMsg, scope) {
+			return
+		}
+		for _, device := range webDevices {
+			m := baseMsg
+			m.Sound = device.Sound
+			api.notifyDeliverWebWithReason(ctx, user, device, job, m, "")
+		}
+		return
+	}
+
+	// 2. Deliver to Mac devices first and observe whether Mac actually handled the alert.
+	macSentAny := false
+	macFocusedAny := false
+	for _, device := range macDevices {
 		m := baseMsg
 		m.Sound = device.Sound
-		api.notifyDeliver(ctx, user, device, job, m)
+		outcome := api.notifyDeliverMac(ctx, user, device, job, m, false)
+		if outcome == "sent" {
+			macSentAny = true
+		} else if outcome == "focused" {
+			macFocusedAny = true
+		}
 	}
+
 	if len(webDevices) == 0 {
 		return
 	}
+
+	// 3. Evaluate web/phone delivery.
+	webSentReason := ""
 	if !baseMsg.Urgent {
-		if notifyInQuietHours(rec.Prefs, notifyNowFn()) {
+		if inQuietHours {
 			log.Printf("[NOTIFY] user=%s event=%s session=%s result=skipped reason=quiet_hours", logUsernameForUserID(user), job.event, job.session)
 			return
 		}
-		phoneMode := notifyNormalizePhoneMode(rec.Prefs.PhoneMode)
 		if phoneMode == apicontract.NotifyPhoneModeApprovalsOnly && job.event == notifyEventFinished {
 			log.Printf("[NOTIFY] user=%s event=%s session=%s result=skipped reason=approvals_only", logUsernameForUserID(user), job.event, job.session)
 			return
 		}
-		activeOnMac := notifyUserActiveOnMac(ctx, user)
-		if job.macActive != nil {
-			activeOnMac = *job.macActive
-		}
+		// webOnly jobs come from the Mac relay where the local Mac app already handles its own desktop alert.
+		macHandled := webOnly || macSentAny || macFocusedAny || macFocusedHere
 		if phoneMode != apicontract.NotifyPhoneModeAlways && activeOnMac {
-			if job.event == notifyEventNeedsYou || job.event == notifyEventFailed {
-				notifySchedulePhoneFallback(api, user, job.session, job.event, baseMsg)
-			} else {
-				log.Printf("[NOTIFY] user=%s event=%s session=%s result=skipped reason=mac_active", logUsernameForUserID(user), job.event, job.session)
+			if macHandled {
+				if job.event == notifyEventNeedsYou || job.event == notifyEventFailed {
+					if macFocusedAny || macFocusedHere {
+						log.Printf("[NOTIFY] user=%s event=%s session=%s result=skipped reason=mac_focused", logUsernameForUserID(user), job.event, job.session)
+					} else {
+						notifySchedulePhoneFallback(api, user, job.session, job.event, baseMsg, scope)
+					}
+				} else {
+					log.Printf("[NOTIFY] user=%s event=%s session=%s result=skipped reason=mac_active", logUsernameForUserID(user), job.event, job.session)
+				}
+				return
 			}
-			return
+			// No Mac device was online to receive the alert — fall through to phone instead of dropping both.
+			webSentReason = "mac_offline_fallback"
 		}
-		if notifyTryCoalesceWebFinished(api, user, job, baseMsg) {
+		if notifyTryCoalesceWebFinished(api, user, job, baseMsg, scope) {
 			return
 		}
 	}
 	for _, device := range webDevices {
 		m := baseMsg
 		m.Sound = device.Sound
-		api.notifyDeliverWebWithReason(ctx, user, device, job, m, "")
+		api.notifyDeliverWebWithReason(ctx, user, device, job, m, webSentReason)
 	}
 }
 
 func (api *StreamingAPI) notifyDeliver(ctx context.Context, user string, device notifyDevice, job notifyJob, msg notifyMessage) {
 	if device.Kind == notifyKindWeb {
-		if !msg.Urgent && notifyUserActiveOnMac(ctx, user) {
+		if !msg.Urgent && notifyUserActiveOnMac(ctx, user) && !notifyUserActiveOnPhone(user) {
 			log.Printf("[NOTIFY] user=%s device=%.8s kind=%s event=%s session=%s result=skipped reason=mac_active", logUsernameForUserID(user), device.ID, device.Kind, job.event, job.session)
 			return
 		}
 		api.notifyDeliverWebWithReason(ctx, user, device, job, msg, "")
 		return
 	}
+	muteForPhone := !msg.Urgent && notifyUserActiveOnPhone(user)
+	api.notifyDeliverMac(ctx, user, device, job, msg, muteForPhone)
+}
+
+func (api *StreamingAPI) notifyDeliverMac(ctx context.Context, user string, device notifyDevice, job notifyJob, msg notifyMessage, muteForPhone bool) string {
 	result, reason := "sent", ""
 	defer func() {
 		log.Printf("[NOTIFY] user=%s device=%.8s kind=%s event=%s session=%s result=%s reason=%s", logUsernameForUserID(user), device.ID, device.Kind, job.event, job.session, result, firstNonEmptyTrimmed(reason, "-"))
@@ -429,11 +490,11 @@ func (api *StreamingAPI) notifyDeliver(ctx context.Context, user string, device 
 	}()
 	if !msg.Urgent && notifyFocused(device.ID, user, job.session, true) {
 		result, reason = "skipped", "focused"
-		return
+		return "focused"
 	}
-	if !msg.Urgent && notifyUserActiveOnPhone(user) {
+	if !msg.Urgent && muteForPhone {
 		result, reason = "skipped", "phone_active"
-		return
+		return "phone_active"
 	}
 	target := device.ID
 	if IsLocalMode() {
@@ -441,7 +502,9 @@ func (api *StreamingAPI) notifyDeliver(ctx context.Context, user string, device 
 	}
 	if !notifyStreamSend(target, msg) {
 		result, reason = "skipped", "offline"
+		return "offline"
 	}
+	return "sent"
 }
 
 func (api *StreamingAPI) notifyDeliverWebWithReason(ctx context.Context, user string, device notifyDevice, job notifyJob, msg notifyMessage, sentReason string) {
@@ -862,8 +925,8 @@ func notifyMacRelayTurn(owner, project, conversation, prevState, nextState strin
 	})
 }
 
-// notifyTeamNeedCreated sends a privacy-safe Needs-you notification when an agent posts a Team Needs-you card for a person.
-func notifyTeamNeedCreated(forUserID, projectID, agentName string) {
+// notifyTeamNeedCreated sends a privacy-safe Needs-you notification when an agent posts a Team or solo Needs-you card for a person.
+func notifyTeamNeedCreated(forUserID, projectID, requestID, agentName string) {
 	if forUserID == "" || projectID == "" {
 		return
 	}
@@ -873,13 +936,15 @@ func notifyTeamNeedCreated(forUserID, projectID, agentName string) {
 		title += " · " + projectName
 	}
 	route := "/projects/" + url.PathEscape(projectID) + "?mobile_tab=needs"
+	needSession := notifyTeamNeedSession(projectID, requestID)
 	notifyEnqueue(notifyJob{
-		event:   notifyEventNeedsYou,
-		session: "team-need:" + projectID,
-		owner:   forUserID,
+		event:      notifyEventNeedsYou,
+		session:    needSession,
+		owner:      forUserID,
+		teamNeedID: strings.TrimSpace(requestID),
 		direct: []notifyDirect{{
 			user: forUserID,
-			msg:  notifyMessage{Title: title, Body: "Tap to review and answer.", Route: route, Session: "team-need:" + projectID},
+			msg:  notifyMessage{Title: title, Body: "Tap to review and answer.", Route: route, Session: needSession},
 		}},
 	})
 }

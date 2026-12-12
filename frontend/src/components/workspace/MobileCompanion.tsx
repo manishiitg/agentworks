@@ -1,5 +1,5 @@
 import { ChatShareButton } from '../../products/work/PairButton'
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   AlertCircle,
   ArrowLeft,
@@ -38,6 +38,7 @@ import {
   type NotifySettings,
 } from '../../services/notifications'
 import { useChatStore, type ChatTab } from '../../stores/useChatStore'
+import { useMobileChatVisibilityStore } from '../../stores/useMobileChatVisibilityStore'
 import { PhoneAgentSlack, useCrewAgentsStore } from '../chat/AgentCard'
 
 import { AgentPlaceMark } from '../chat/AgentIcon'
@@ -418,6 +419,17 @@ export function MobileCompanion({
 }: MobileCompanionProps) {
   const [tab, setTab] = useState<MobileCompanionTab>(() => mobileCompanionTabFromSearch(window.location.search) || 'chat')
   const [prevHomeTab, setPrevHomeTab] = useState<'needs' | 'chats'>('needs')
+  const tabRef = useRef<MobileCompanionTab>(tab)
+  tabRef.current = tab
+
+  useLayoutEffect(() => {
+    useMobileChatVisibilityStore.getState().setMobileCompanionTab(tab)
+  }, [tab])
+  useLayoutEffect(() => {
+    return () => {
+      useMobileChatVisibilityStore.getState().clearMobileCompanion()
+    }
+  }, [])
   const [chatsSearch, setChatsSearch] = useState('')
   const [refreshing, setRefreshing] = useState(false)
   const [showAllRecent, setShowAllRecent] = useState(false)
@@ -479,11 +491,22 @@ export function MobileCompanion({
   useEffect(() => {
     const syncFromUrl = () => {
       const requested = mobileCompanionTabFromSearch(window.location.search)
-      if (requested) setTab(requested)
+      if (requested) {
+        if (requested === 'chat' && tabRef.current !== 'chat') {
+          setPrevHomeTab(tabRef.current)
+        }
+        tabRef.current = requested
+        setTab(requested)
+      }
     }
     const onOpenAgentChat = () => {
+      if (tabRef.current !== 'chat') {
+        setPrevHomeTab(tabRef.current)
+      }
+      tabRef.current = 'chat'
       setTab('chat')
       setSwitcherOpen(false)
+      setMoreOpen(false)
     }
     window.addEventListener('popstate', syncFromUrl)
     window.addEventListener('agentworks:open-agent-chat', onOpenAgentChat)
@@ -1080,15 +1103,17 @@ export function MobileCompanion({
             Object.values(liveTabs).find(t => t.sessionId === targetSessionId)
           : undefined)
       if (matchedTab) {
+        const homeBeforeOpen = tabRef.current
+        if (homeBeforeOpen !== 'chat') {
+          setPrevHomeTab(homeBeforeOpen)
+        }
+        tabRef.current = 'chat'
         if (matchedTab.metadata?.agentProfileId === 'work') {
           openAgentTab(matchedTab.tabId)
         } else {
           openGlobalTab(matchedTab.tabId)
         }
-        setTab(prev => {
-          if (prev !== 'chat') setPrevHomeTab(prev)
-          return 'chat'
-        })
+        setTab('chat')
         setSwitcherOpen(false)
         setMoreOpen(false)
         return
@@ -1097,11 +1122,13 @@ export function MobileCompanion({
         opts.session ||
         (targetSessionId ? activeSessionsCache.find(s => s.session_id === targetSessionId) : undefined)
       if (session) {
+        const homeBeforeOpen = tabRef.current
+        if (homeBeforeOpen !== 'chat') {
+          setPrevHomeTab(homeBeforeOpen)
+        }
         await openGlobalActivitySession(session)
-        setTab(prev => {
-          if (prev !== 'chat') setPrevHomeTab(prev)
-          return 'chat'
-        })
+        tabRef.current = 'chat'
+        setTab('chat')
         setSwitcherOpen(false)
         setMoreOpen(false)
         return

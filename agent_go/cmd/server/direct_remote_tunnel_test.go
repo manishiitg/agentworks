@@ -1477,3 +1477,181 @@ func TestDirectRemoteDevicePWADetection(t *testing.T) {
 		}
 	}
 }
+
+func TestDirectRemoteLegacyConfigPreservesSelectedScope(t *testing.T) {
+	_, _, _ = setupDirectRemoteTestRouter(t)
+
+	// 1. Genuinely new configuration (no direct-remote.json yet) defaults to "all".
+	fresh := newDirectRemoteManager()
+	if st := fresh.Status(); st.Scope != directRemoteScopeAll {
+		t.Fatalf("expected fresh config scope=%q, got %q", directRemoteScopeAll, st.Scope)
+	}
+	if !fresh.AllowsProject("proj-b") {
+		t.Fatalf("expected fresh config to allow all projects")
+	}
+
+	// 2. Legacy direct-remote.json containing allowed_projects without a scope field must
+	// preserve restricted selected-project access rather than silently exposing all projects.
+	cfgPath, err := directRemoteConfigPath()
+	if err != nil {
+		t.Fatalf("directRemoteConfigPath: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o700); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	legacyJSON := `{"enabled":true,"method":"instant","allowed_projects":["proj-a"]}`
+	if err := os.WriteFile(cfgPath, []byte(legacyJSON), 0o600); err != nil {
+		t.Fatalf("WriteFile legacy config: %v", err)
+	}
+
+	upgraded := newDirectRemoteManager()
+	st := upgraded.Status()
+	if st.Scope != directRemoteScopeSelected {
+		t.Fatalf("expected legacy allowlist config to preserve scope=%q, got %q", directRemoteScopeSelected, st.Scope)
+	}
+	if !upgraded.AllowsProject("proj-a") {
+		t.Fatalf("expected proj-a to remain allowed after upgrade")
+	}
+	if upgraded.AllowsProject("proj-b") {
+		t.Fatalf("expected proj-b to remain blocked after upgrade from legacy allowlist config")
+	}
+}
+
+func TestDirectRemoteRejectedRequestsPreserveAccess(t *testing.T) {
+	_, mgr, _ := setupDirectRemoteTestRouter(t)
+
+	// Start in restricted selected scope with only proj-a allowed.
+	allowA := []string{"proj-a"}
+	if _, code := mgr.SetAllowedProjects(directRemoteProjectsRequest{
+		Scope:           directRemoteScopeSelected,
+		AllowedProjects: &allowA,
+	}); code != http.StatusOK {
+		t.Fatalf("setup SetAllowedProjects failed with %d", code)
+	}
+
+	// 1. SetAllowedProjects with scope=all + invalid add_project_id must reject AND keep scope=selected.
+	if _, code := mgr.SetAllowedProjects(directRemoteProjectsRequest{
+		Scope:        directRemoteScopeAll,
+		AddProjectID: "../escape",
+	}); code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid add_project_id, got %d", code)
+	}
+	if st := mgr.Status(); st.Scope != directRemoteScopeSelected || mgr.AllowsProject("proj-b") {
+		t.Fatalf("rejected SetAllowedProjects widened access: scope=%q allowed=%v", st.Scope, st.AllowedProjects)
+	}
+
+	// 2. SetAllowedProjects with scope=all + invalid allowed_projects entry must reject AND keep scope=selected.
+	badList := []string{"proj-a", "bad/id"}
+	if _, code := mgr.SetAllowedProjects(directRemoteProjectsRequest{
+		Scope:           directRemoteScopeAll,
+		AllowedProjects: &badList,
+	}); code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid allowed_projects entry, got %d", code)
+	}
+	if st := mgr.Status(); st.Scope != directRemoteScopeSelected || mgr.AllowsProject("proj-b") {
+		t.Fatalf("rejected SetAllowedProjects(allowed_projects) widened access: scope=%q allowed=%v", st.Scope, st.AllowedProjects)
+	}
+
+	// 3. Start with scope=all + invalid project_id must reject AND keep scope=selected.
+	if _, code := mgr.Start(context.Background(), directRemoteStartRequest{
+		Method:    directRemoteMethodInstant,
+		Scope:     directRemoteScopeAll,
+		ProjectID: "../escape",
+	}); code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid Start project_id, got %d", code)
+	}
+	if st := mgr.Status(); st.Scope != directRemoteScopeSelected || mgr.AllowsProject("proj-b") {
+		t.Fatalf("rejected Start(invalid project_id) widened access: scope=%q allowed=%v", st.Scope, st.AllowedProjects)
+	}
+
+	// 4. Start with method=domain + scope=all + valid project_id + invalid domain_url must reject AND keep scope=selected + original allowlist.
+	if _, code := mgr.Start(context.Background(), directRemoteStartRequest{
+		Method:    directRemoteMethodDomain,
+		Scope:     directRemoteScopeAll,
+		ProjectID: "proj-b",
+		DomainURL: "not-a-url",
+	}); code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid domain_url, got %d", code)
+	}
+	if st := mgr.Status(); st.Scope != directRemoteScopeSelected || mgr.AllowsProject("proj-b") || len(st.AllowedProjects) != 1 || st.AllowedProjects[0] != "proj-a" {
+		t.Fatalf("rejected Start(invalid domain_url) widened access: scope=%q allowed=%v", st.Scope, st.AllowedProjects)
+	}
+}
+
+func TestDirectRemoteFailedSaveReturnsErrorAndPreventsStaleAutoStart(t *testing.T) {
+	_, mgr, _ := setupDirectRemoteTestRouter(t)
+
+	cfgPath, err := directRemoteConfigPath()
+	if err != nil {
+		t.Fatalf("directRemoteConfigPath: %v", err)
+	}
+
+	// Block temp-file writes deterministically (even when tests run as root) by placing
+	// a non-empty directory at direct-remote.json.tmp.
+	blockSaves := func() func() {
+		tmpDir := cfgPath + ".tmp"
+		if err := os.MkdirAll(filepath.Join(tmpDir, "blocker"), 0o700); err != nil {
+			t.Fatalf("create save blocker dir: %v", err)
+		}
+		return func() { _ = os.RemoveAll(tmpDir) }
+	}
+
+	// 1. Widening fails visibly with 500 and keeps restricted scope unchanged.
+	allowA := []string{"proj-a"}
+	if _, code := mgr.SetAllowedProjects(directRemoteProjectsRequest{
+		Scope:           directRemoteScopeSelected,
+		AllowedProjects: &allowA,
+	}); code != http.StatusOK {
+		t.Fatalf("setup selected scope failed: %d", code)
+	}
+	unblock := blockSaves()
+	resp, code := mgr.SetAllowedProjects(directRemoteProjectsRequest{Scope: directRemoteScopeAll})
+	unblock()
+	if code != http.StatusInternalServerError || resp.Error == "" {
+		t.Fatalf("expected 500 with visible error on failed widening save, got code=%d err=%q", code, resp.Error)
+	}
+	if mgr.Status().Scope != directRemoteScopeSelected || mgr.AllowsProject("proj-b") {
+		t.Fatalf("failed widening save must not widen live access: scope=%q", mgr.Status().Scope)
+	}
+
+	// 2. Restriction failure while live with autoStart=true persisted on disk:
+	//    must return 500, immediately stop live tunnel, apply stricter in-memory scope,
+	//    and neutralize stale on-disk auto-start so restart cannot reopen wider access.
+	mgr.mu.Lock()
+	mgr.scope = directRemoteScopeAll
+	mgr.status = directRemoteStatusOn
+	mgr.autoStart = true
+	mgr.method = directRemoteMethodInstant
+	mgr.url = "https://stale-guard.trycloudflare.com"
+	if err := mgr.saveConfigLocked(); err != nil {
+		mgr.mu.Unlock()
+		t.Fatalf("saveConfigLocked setup: %v", err)
+	}
+	mgr.mu.Unlock()
+
+	unblock = blockSaves()
+	resp, code = mgr.SetAllowedProjects(directRemoteProjectsRequest{
+		Scope:           directRemoteScopeSelected,
+		AllowedProjects: &allowA,
+	})
+	unblock()
+
+	if code != http.StatusInternalServerError || resp.Error == "" {
+		t.Fatalf("expected 500 with visible error on failed restriction save, got code=%d err=%q", code, resp.Error)
+	}
+	if resp.Status != directRemoteStatusOff {
+		t.Fatalf("expected live tunnel to stop when restriction save fails, got status=%q", resp.Status)
+	}
+	if mgr.AllowsProject("proj-b") {
+		t.Fatalf("expected proj-b to be blocked in memory after failed restriction save")
+	}
+
+	reloaded := newDirectRemoteManager()
+	reloaded.mu.Lock()
+	reloaded.loadConfigLocked()
+	reloadedAutoStart := reloaded.autoStart
+	reloaded.mu.Unlock()
+	if reloadedAutoStart {
+		t.Fatalf("expected stale autoStart=true on disk to be neutralized when restriction save fails")
+	}
+}

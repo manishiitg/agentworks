@@ -45,11 +45,11 @@ export function notifyDeviceId(): string {
   return id
 }
 
-async function call<T>(base: string, path: string, method = 'GET', body?: unknown): Promise<T> {
+async function call<T>(base: string, path: string, method = 'GET', body?: unknown, extraHeaders?: Record<string, string>): Promise<T> {
   const token = getAuthToken()
   const response = await fetch(`${base}${path}`, {
     method,
-    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(extraHeaders || {}) },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
   if (!response.ok) {
@@ -187,6 +187,19 @@ export async function clearLocalNotificationsForSession(session: string): Promis
   }
 }
 
+function notifyClientKind(): 'mobile' | 'desktop' {
+  if (typeof window === 'undefined') return 'desktop'
+  const standalone =
+    window.matchMedia?.('(display-mode: standalone)').matches ||
+    (navigator as Navigator & { standalone?: boolean }).standalone === true
+  if (standalone) return 'mobile'
+  if (typeof navigator !== 'undefined' && /iPhone|iPad|iPod|Android|Mobile/i.test(navigator.userAgent || '')) {
+    return 'mobile'
+  }
+  if (window.matchMedia?.('(max-width: 767px)').matches) return 'mobile'
+  return 'desktop'
+}
+
 export function reportNotifyFocus(session: string | null) {
   if (session) {
     void clearLocalNotificationsForSession(session)
@@ -196,5 +209,6 @@ export function reportNotifyFocus(session: string | null) {
   lastFocus = key
   lastFocusAt = Date.now()
   const payload: NotifyFocusRequest = { device: notifyDeviceId(), session: session || '' }
-  void call(getApiBaseUrl(), '/api/notifications/focus', 'POST', payload).catch(() => { lastFocus = '' })
+  const headers = isMacApp() ? undefined : { 'X-AgentWorks-Client': notifyClientKind() }
+  void call(getApiBaseUrl(), '/api/notifications/focus', 'POST', payload, headers).catch(() => { lastFocus = '' })
 }

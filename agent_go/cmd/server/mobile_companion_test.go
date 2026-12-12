@@ -249,11 +249,14 @@ func TestNotifyTeamNeedCreated(t *testing.T) {
 	drainNotifyQueue()
 	t.Cleanup(drainNotifyQueue)
 
-	notifyTeamNeedCreated("person-2", "crew-beta", "Release Helper")
+	notifyTeamNeedCreated("person-2", "crew-beta", "msg-need-1", "Release Helper")
 	select {
 	case job := <-notifyQueue:
 		if job.event != notifyEventNeedsYou {
 			t.Fatalf("event = %q, want %q", job.event, notifyEventNeedsYou)
+		}
+		if job.session != "team-need:crew-beta:msg-need-1" || job.teamNeedID != "msg-need-1" {
+			t.Fatalf("unexpected team need session/id: session=%q id=%q", job.session, job.teamNeedID)
 		}
 		if len(job.direct) != 1 || job.direct[0].user != "person-2" || job.direct[0].webOnly {
 			t.Fatalf("unexpected direct target: %+v", job.direct)

@@ -103,7 +103,8 @@ func notifyUserActiveOnMac(ctx context.Context, user string) bool {
 	return crewUserActiveOnMac(user)
 }
 
-// notifyUserActiveOnPhone reports whether user recently focused a chat on a non-Mac web/phone device.
+// notifyUserActiveOnPhone reports whether user recently focused a chat on an actual mobile device
+// (not a desktop browser tab or the Mac app).
 func notifyUserActiveOnPhone(user string) bool {
 	if user == "" {
 		return false
@@ -115,13 +116,33 @@ func notifyUserActiveOnPhone(user string) bool {
 		if !ok {
 			return true
 		}
-		if entry.user == user && !entry.isMac && entry.session != "" && now.Sub(entry.at) < notifyFocusTTL {
+		if entry.user == user && !entry.isMac && entry.isMobile && entry.session != "" && now.Sub(entry.at) < notifyFocusTTL {
 			active = true
 			return false
 		}
 		return true
 	})
 	return active
+}
+
+func notifyPhoneFocusedOnSession(user, session string) bool {
+	if user == "" || session == "" {
+		return false
+	}
+	now := notifyNowFn()
+	focused := false
+	notifyFocus.Range(func(_, value any) bool {
+		entry, ok := value.(notifyFocusEntry)
+		if !ok {
+			return true
+		}
+		if entry.user == user && !entry.isMac && entry.isMobile && entry.session == session && now.Sub(entry.at) < notifyFocusTTL {
+			focused = true
+			return false
+		}
+		return true
+	})
+	return focused
 }
 
 func notifyAnyMacFocusedOnSession(user, session string) bool {
@@ -146,6 +167,79 @@ func notifyAnyMacFocusedOnSession(user, session string) bool {
 
 // --- Slack-style delayed phone fallback for unanswered Needs-you / Failed alerts ---
 
+// notifyChatScope carries original chat/request identity across delayed notification paths
+// so access and pending state are re-verified right before delivery.
+type notifyChatScope struct {
+	chatScoped bool
+	chatOwner  string
+	teamNeedID string
+}
+
+func notifyTeamNeedSession(projectID, requestID string) string {
+	projectID = strings.TrimSpace(projectID)
+	requestID = strings.TrimSpace(requestID)
+	if requestID == "" {
+		return "team-need:" + projectID
+	}
+	return "team-need:" + projectID + ":" + requestID
+}
+
+func notifyTeamNeedStillPending(ctx context.Context, userID, requestID string) bool {
+	userID = strings.TrimSpace(userID)
+	requestID = strings.TrimSpace(requestID)
+	if userID == "" || requestID == "" {
+		return false
+	}
+	store, err := readAgentMessageSnapshot(ctx)
+	if err != nil {
+		return false
+	}
+	now := notifyNowFn().UTC()
+	for _, c := range store.Conversations {
+		if len(c.Messages) == 0 || c.Messages[0].ID != requestID {
+			continue
+		}
+		dest := c.Endpoints[1]
+		if !agentTeamEndpoint(dest) || dest.UserID != userID {
+			return false
+		}
+		state, _ := agentTaskState(c, c.Messages[0], now)
+		if state != "open" {
+			return false
+		}
+		if dest.Kind == agentTeamPersonKind {
+			t, teamErr := readCrewTeam(dest.ID)
+			if teamErr != nil || !t.On || !t.member(userID) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+func (api *StreamingAPI) notifyRecipientStillAllowed(ctx context.Context, rec notifyRecord, session string, scope notifyChatScope) (bool, string) {
+	if scope.teamNeedID != "" {
+		if !notifyTeamNeedStillPending(ctx, rec.UserID, scope.teamNeedID) {
+			return false, "need_resolved"
+		}
+	}
+	if !scope.chatScoped {
+		return true, ""
+	}
+	chat := api.notifyChatFor(ctx, notifyJob{session: session, owner: scope.chatOwner})
+	if chat.owner == "" {
+		chat.owner = scope.chatOwner
+	}
+	if rec.UserID != chat.owner && rec.Prefs.Chats != "all" {
+		return false, "chats_mine"
+	}
+	if !api.notifyCanSee(ctx, rec.UserID, chat, session) {
+		return false, "no_access"
+	}
+	return true, ""
+}
+
 type notifyPendingFallback struct {
 	gen   uint64
 	timer *time.Timer
@@ -163,7 +257,7 @@ func notifyFallbackKey(user, session string) string {
 
 // notifySchedulePhoneFallback defers a needs_you or failed phone push while the user is
 // active on Mac; if unanswered and unfocused after notifyPhoneFallbackDelay, it escalates to phone.
-func notifySchedulePhoneFallback(api *StreamingAPI, user, session, event string, msg notifyMessage) {
+func notifySchedulePhoneFallback(api *StreamingAPI, user, session, event string, msg notifyMessage, scope notifyChatScope) {
 	if api == nil || user == "" || session == "" {
 		return
 	}
@@ -188,7 +282,7 @@ func notifySchedulePhoneFallback(api *StreamingAPI, user, session, event string,
 		}
 		delete(notifyFallbackEntries, key)
 		notifyFallbackMu.Unlock()
-		api.notifyFirePhoneFallback(user, session, event, msg)
+		api.notifyFirePhoneFallback(user, session, event, msg, scope)
 	})
 	notifyFallbackEntries[key] = &notifyPendingFallback{gen: gen, timer: timer}
 	notifyFallbackMu.Unlock()
@@ -215,7 +309,7 @@ func notifyCancelPhoneFallback(user, session, reason string) bool {
 	return ok
 }
 
-func (api *StreamingAPI) notifyFirePhoneFallback(user, session, event string, msg notifyMessage) {
+func (api *StreamingAPI) notifyFirePhoneFallback(user, session, event string, msg notifyMessage, scope notifyChatScope) {
 	rec, err := readNotifyRecord(user)
 	if err != nil {
 		return
@@ -234,7 +328,11 @@ func (api *StreamingAPI) notifyFirePhoneFallback(user, session, event string, ms
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	job := notifyJob{event: event, session: session, owner: user}
+	if allowed, skipReason := api.notifyRecipientStillAllowed(ctx, rec, session, scope); !allowed {
+		log.Printf("[NOTIFY] user=%s event=%s session=%s result=skipped reason=%s", logUsernameForUserID(user), event, session, skipReason)
+		return
+	}
+	job := notifyJob{event: event, session: session, owner: firstNonEmptyTrimmed(scope.chatOwner, user)}
 	for _, device := range rec.Devices {
 		if device.Kind != notifyKindWeb {
 			continue
@@ -252,6 +350,7 @@ type notifyFinishedBatchItem struct {
 	session    string
 	agentLabel string
 	msg        notifyMessage
+	scope      notifyChatScope
 }
 
 type notifyFinishedBatch struct {
@@ -302,7 +401,7 @@ func notifyFinishedBatchBody(items []notifyFinishedBatchItem) string {
 
 // notifyTryCoalesceWebFinished sends the first finished push in a quiet window immediately
 // and coalesces additional finished turns within notifyFinishedCoalesceGap into a single summary push.
-func notifyTryCoalesceWebFinished(api *StreamingAPI, user string, job notifyJob, msg notifyMessage) bool {
+func notifyTryCoalesceWebFinished(api *StreamingAPI, user string, job notifyJob, msg notifyMessage, scope notifyChatScope) bool {
 	if api == nil || user == "" || msg.Urgent || job.event != notifyEventFinished {
 		return false
 	}
@@ -325,6 +424,7 @@ func notifyTryCoalesceWebFinished(api *StreamingAPI, user string, job notifyJob,
 		session:    job.session,
 		agentLabel: notifyBatchAgentLabel(msg.Title),
 		msg:        msg,
+		scope:      scope,
 	}
 	replaced := false
 	for i := range batch.items {
@@ -375,26 +475,40 @@ func (api *StreamingAPI) notifyFlushFinishedBatch(user string, gen uint64) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	if notifyNormalizePhoneMode(rec.Prefs.PhoneMode) != apicontract.NotifyPhoneModeAlways && notifyUserActiveOnMac(ctx, user) {
+	if notifyNormalizePhoneMode(rec.Prefs.PhoneMode) != apicontract.NotifyPhoneModeAlways && notifyUserActiveOnMac(ctx, user) && !notifyUserActiveOnPhone(user) {
+		return
+	}
+	allowed := make([]notifyFinishedBatchItem, 0, len(items))
+	for _, it := range items {
+		if ok, skipReason := api.notifyRecipientStillAllowed(ctx, rec, it.session, it.scope); !ok {
+			log.Printf("[NOTIFY] user=%s event=finished session=%s result=skipped reason=%s", logUsernameForUserID(user), it.session, skipReason)
+			continue
+		}
+		allowed = append(allowed, it)
+	}
+	if len(allowed) == 0 {
 		return
 	}
 	var outMsg notifyMessage
 	var reason string
-	if len(items) == 1 {
-		outMsg = items[0].msg
+	var jobOwner string
+	if len(allowed) == 1 {
+		outMsg = allowed[0].msg
 		outMsg.Event = notifyEventFinished
 		reason = "finished_batch_single"
+		jobOwner = firstNonEmptyTrimmed(allowed[0].scope.chatOwner, user)
 	} else {
 		outMsg = notifyMessage{
-			Title:   fmt.Sprintf("%d agents finished", len(items)),
-			Body:    notifyFinishedBatchBody(items),
+			Title:   fmt.Sprintf("%d agents finished", len(allowed)),
+			Body:    notifyFinishedBatchBody(allowed),
 			Route:   "/?mobile_tab=needs",
 			Session: "aw:finished-batch",
 			Event:   notifyEventFinished,
 		}
 		reason = "finished_batch"
+		jobOwner = user
 	}
-	job := notifyJob{event: notifyEventFinished, session: outMsg.Session, owner: user}
+	job := notifyJob{event: notifyEventFinished, session: outMsg.Session, owner: jobOwner}
 	for _, device := range rec.Devices {
 		if device.Kind != notifyKindWeb {
 			continue

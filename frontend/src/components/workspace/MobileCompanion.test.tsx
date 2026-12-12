@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ActiveSessionInfo, PollingEvent } from '../../services/api-types'
 import type { ChatTab } from '../../stores/useChatStore'
+import { useMobileChatVisibilityStore } from '../../stores/useMobileChatVisibilityStore'
 
 const mocks = vi.hoisted(() => ({
   chatTabs: {} as Record<string, ChatTab>,
@@ -733,5 +734,93 @@ describe('MobileCompanion Needs-you cards (#6387)', () => {
       await act(async () => root.unmount())
       host.remove()
     }
+  })
+
+  it('returns to Chats on Back even when openAgentTab dispatches the real open-agent-chat event synchronously', async () => {
+    window.history.replaceState({}, '', '/projects/proj-1?mobile_tab=needs')
+    mocks.chatTabs = {
+      'tab-a': {
+        tabId: 'tab-a',
+        name: 'API Helper',
+        sessionId: 'sess-a',
+        isStreaming: false,
+        metadata: {
+          agentProfileId: 'work',
+          agentProfileProjectId: 'proj-1',
+          agentProfileConversationKey: 'proj-1:chat:agent-a',
+        },
+        createdAt: 1,
+        lastAccessedAt: 1,
+      } as ChatTab,
+    }
+    mocks.activeSessionsCache = [
+      {
+        session_id: 'sess-a',
+        status: 'completed',
+        title: 'API Helper',
+        workspace_path: 'Crew/proj-1',
+        last_activity: new Date().toISOString(),
+      } as ActiveSessionInfo,
+    ]
+    mocks.openAgentTab.mockImplementationOnce(() => {
+      window.dispatchEvent(new Event('agentworks:open-agent-chat'))
+      return true
+    })
+
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(
+          <MobileCompanion
+            projectId="proj-1"
+            projectName="Billing API"
+            activeTabId="tab-a"
+            activeSessionId="sess-a"
+            chatOnly={false}
+            chat={<div data-testid="chat-slot">Chat</div>}
+          />,
+        )
+      })
+
+      // Starts on Needs you: mobile chat visibility store reports hidden chat.
+      expect(useMobileChatVisibilityStore.getState()).toMatchObject({ mounted: true, tab: 'needs' })
+
+      // Switch to Chats tab.
+      const chatsTabBtn = host.querySelector('[data-testid="mobile-tab-chats"]') as HTMLButtonElement | null
+      expect(chatsTabBtn).toBeTruthy()
+      await act(async () => {
+        chatsTabBtn!.click()
+      })
+      expect(host.querySelector('[data-testid="mobile-chats-tab"]')).toBeTruthy()
+      expect(useMobileChatVisibilityStore.getState()).toMatchObject({ mounted: true, tab: 'chats' })
+
+      // Tap the chat row inside Chats (which triggers real agentworks:open-agent-chat synchronously).
+      const rowBtn = Array.from(host.querySelectorAll('[data-testid="mobile-chats-tab"] button')).find(btn =>
+        btn.textContent?.includes('API Helper'),
+      ) as HTMLButtonElement | undefined
+      expect(rowBtn).toBeTruthy()
+      await act(async () => {
+        rowBtn!.click()
+      })
+
+      expect(host.querySelector('[data-testid="mobile-chats-tab"]')).toBeNull()
+      expect(host.querySelector('[data-testid="mobile-chat-back-button"]')).toBeTruthy()
+      expect(useMobileChatVisibilityStore.getState()).toMatchObject({ mounted: true, tab: 'chat' })
+
+      // Tap Back -> must return to Chats, not Needs you.
+      const backBtn = host.querySelector('[data-testid="mobile-chat-back-button"]') as HTMLButtonElement
+      await act(async () => {
+        backBtn.click()
+      })
+      expect(host.querySelector('[data-testid="mobile-chats-tab"]')).toBeTruthy()
+      expect(host.querySelector('[data-testid="mobile-needs-tab"]')).toBeNull()
+      expect(useMobileChatVisibilityStore.getState()).toMatchObject({ mounted: true, tab: 'chats' })
+    } finally {
+      await act(async () => root.unmount())
+      host.remove()
+    }
+    expect(useMobileChatVisibilityStore.getState()).toMatchObject({ mounted: false, tab: null })
   })
 })
