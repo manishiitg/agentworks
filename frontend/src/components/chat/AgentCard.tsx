@@ -384,9 +384,9 @@ export function AgentHoverCard({ info, children, chatAccess, side = 'below', cli
           {automationsOpen && <AgentAutomationList items={info.setup?.automations ?? []} empty="Nothing starts this agent on its own yet." explain />}
           {addAutomation}
         </div>)}
-      {((!shareShortcut && actions?.forkTo) || actions?.continueOnline || actions?.terminal || onRename || (clickToOpen && (info.onWatchUpdates || info.onWatchSlack || actions?.fork || actions?.forkToProject || actions?.rename || actions?.setSidebarHidden || info.onRemove)) || (!info.sharing && info.onSharing)) && (() => {
+      {(((!shareShortcut || chatAccess) && actions?.forkTo) || actions?.continueOnline || actions?.terminal || onRename || (clickToOpen && (info.onWatchUpdates || info.onWatchSlack || actions?.fork || actions?.forkToProject || actions?.rename || actions?.setSidebarHidden || info.onRemove)) || (!info.sharing && info.onSharing)) && (() => {
         const menuRow = 'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-foreground/90 hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-wait disabled:opacity-70 max-md:min-h-10 max-md:text-sm'
-        const hasUpperAction = Boolean((!shareShortcut && actions?.forkTo) || actions?.continueOnline || (clickToOpen && (info.onWatchUpdates || info.onWatchSlack || actions?.fork || actions?.forkToProject)) || actions?.terminal || onRename || (clickToOpen && actions?.rename) || (clickToOpen && actions?.setSidebarHidden) || (!info.sharing && info.onSharing))
+        const hasUpperAction = Boolean(((!shareShortcut || chatAccess) && actions?.forkTo) || actions?.continueOnline || (clickToOpen && (info.onWatchUpdates || info.onWatchSlack || actions?.fork || actions?.forkToProject)) || actions?.terminal || onRename || (clickToOpen && actions?.rename) || (clickToOpen && actions?.setSidebarHidden) || (!info.sharing && info.onSharing))
         return <div className={clickToOpen ? 'mt-1 flex flex-col gap-0.5 border-t border-border pt-1.5' : 'flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border pt-2 max-md:[&>button]:min-h-10'}>
         {renameDraft !== null ? <input autoFocus aria-label={`New name for ${info.name}`} value={renameDraft} onChange={event => setRenameDraft(event.target.value)}
           onKeyDown={event => {
@@ -397,7 +397,7 @@ export function AgentHoverCard({ info, children, chatAccess, side = 'below', cli
           {clickToOpen && (info.onWatchUpdates || info.onWatchSlack) && <button type="button" data-testid="agent-header-watch-slack" onClick={() => finish((info.onWatchUpdates ?? info.onWatchSlack)!)} className={menuRow}>
             <Eye aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />Watch updates…
           </button>}
-          {!shareShortcut && actions?.forkTo && <button type="button" onClick={() => finish(actions.forkTo!)} className={clickToOpen ? menuRow : 'inline-flex items-center gap-1.5 rounded-md py-1 text-left hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'}><GitFork aria-hidden className={`h-3.5 w-3.5 shrink-0 ${clickToOpen ? 'text-muted-foreground' : ''}`} />Send a copy to a teammate…</button>}
+          {(!shareShortcut || chatAccess) && actions?.forkTo && <button type="button" onClick={() => finish(actions.forkTo!)} className={clickToOpen ? menuRow : 'inline-flex items-center gap-1.5 rounded-md py-1 text-left hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'}><GitFork aria-hidden className={`h-3.5 w-3.5 shrink-0 ${clickToOpen ? 'text-muted-foreground' : ''}`} />Send a copy to a teammate…</button>}
           {clickToOpen && actions?.fork && <button type="button" disabled={forking} aria-busy={forking} onClick={async () => {
             if (forking) return
             setForking(true)
@@ -465,7 +465,7 @@ export function AgentHeaderLine({ agent: row, chatAccess, workerFor, crewName, p
   const info = row?.info
   const name = row?.name
   const canRename = Boolean(row?.actions?.rename && name)
-  const accessByName = Boolean(info?.sharing && !info.owner)
+  const accessByName = Boolean(!chatAccess && info?.sharing && !info.owner)
   const [headerRename, setHeaderRename] = useState<string | null>(null)
   const skipRenameBlur = useRef(false)
   useEffect(() => { setHeaderRename(null) }, [row?.tabId])

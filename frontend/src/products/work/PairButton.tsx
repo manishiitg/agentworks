@@ -1,7 +1,7 @@
 import { ChatAccess } from './ChatAccess'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Users, UserPlus, X } from 'lucide-react'
+import { Users, X } from 'lucide-react'
 import { Avatar } from '../../components/ui/Avatar'
 import { useChatStore } from '../../stores/useChatStore'
 import { openCrewAccess } from './MacSharedAgents'
@@ -69,26 +69,27 @@ export function ChatShareButton({ state, agent, projectId }: {
   const invited = people.filter(p => !p.you && p.user_id !== agent.owner_id && p.note !== 'invited' && (grants['*'] || grants[p.user_id]))
   const pending = view?.pair_requests?.filter(r => r.agent_id === agent.id && r.status === 'pending').length || 0
   const limit = 2
-  const label = invited.length ? 'Manage chat access' : 'Share this chat'
+  const label = 'Team · ' + (grants['*'] ? 'Chat shared with team' : invited.length ? 'Chat shared with ' + invited.length : 'Private chat')
   const close = () => { setOpen(false); trigger.current?.focus() }
   return <>
     <button ref={trigger} type="button" data-testid="chat-share-button" aria-haspopup="dialog" aria-expanded={open}
-      aria-label={pending ? label + ', ' + pending + ' participation requests' : label} title={label}
-      onClick={() => setOpen(value => !value)} className="inline-flex h-8 min-w-8 shrink-0 items-center justify-center gap-1 rounded-lg px-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground max-md:h-10 max-md:min-w-10">
-      {invited.length > 0 ? <span className="flex items-center -space-x-1.5">
+      aria-label={pending ? label + ', ' + pending + ' pair requests' : label} title={label}
+      onClick={() => setOpen(value => !value)} className="inline-flex h-7 border border-border shrink-0 items-center justify-center gap-1 rounded-lg px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground max-md:h-10 max-md:min-w-10">
+      <Users aria-hidden className="h-3.5 w-3.5" />Team
+      {invited.length > 0 && <span className="flex items-center -space-x-1.5">
         {invited.slice(0, limit).map(p => <span key={p.user_id} title={p.name} className="rounded-full ring-2 ring-background">
-          <Avatar {...p} connection={target.connection} className="h-[22px] w-[22px] text-[10px]" />
+          <Avatar {...p} connection={target.connection} className="h-4 w-4 text-[8px]" />
         </span>)}
         {invited.length > limit && <span className="rounded-full bg-muted px-1 py-0.5 text-[10px]">+{invited.length-limit}</span>}
-      </span> : <UserPlus aria-hidden className="h-4 w-4" />}
+      </span>}
       {pending > 0 && <span className="rounded-full bg-primary px-1.5 text-[10px] text-primary-foreground">{pending}</span>}
     </button>
     {open && createPortal(
-      <div ref={panel} role="dialog" tabIndex={-1} aria-label="Chat access" data-workspace-collapse-ignore="true"
-        className="fixed z-[110] w-[338px] max-w-[calc(100vw-24px)] overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-xl outline-none">
+      <div ref={panel} role="dialog" tabIndex={-1} aria-label="Team" data-workspace-collapse-ignore="true"
+        className="fixed z-[110] w-[364px] max-w-[calc(100vw-24px)] overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-xl outline-none">
         <button type="button" className="absolute right-2 top-2 rounded-md p-2 text-muted-foreground hover:bg-muted" aria-label="Close chat access" onClick={close}><X className="h-4 w-4" /></button>
           {view?.team?.on || view?.shared_in
-            ? <ChatAccess target={target} agent={agent} people={people} requests={view?.pair_requests} close={close} />
+            ? <ChatAccess projectId={projectId} target={target} agent={agent} people={people} requests={view?.pair_requests} close={close} />
             : <p className="pr-7 text-xs">{view?.team?.change_on_mac ? 'Turn on Team on your Mac to share this chat.' : 'Turn on Team to invite someone.'}
               {!view?.team?.change_on_mac && projectId && <button type="button" className="ml-2 text-primary" onClick={()=>{close();openCrewAccess(projectId,'','team','people')}}>Open Team</button>}</p>}
       </div>, document.body)}
