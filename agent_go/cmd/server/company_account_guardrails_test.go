@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -121,10 +122,36 @@ func TestWithProxyMaxEffortClaudeAndPiEnforcement(t *testing.T) {
 		t.Fatal("claude low effort within medium cap should not be modified")
 	}
 
-	// 4. Pi Chat Completions reasoning_effort must be clamped.
+	// 4. Pi Chat Completions reasoning_effort must be lowered when present, and never injected when absent.
 	out, _, changed = withProxyMaxEffort([]byte(`{"model":"gpt-6-luna","reasoning_effort":"high"}`), "pi-cli", "low")
 	if !changed || !strings.Contains(string(out), `"reasoning_effort":"low"`) {
 		t.Fatalf("pi-cli clamp: got (%s, changed=%v)", string(out), changed)
+	}
+	if _, _, changed = withProxyMaxEffort([]byte(`{"model":"gpt-6-luna","messages":[]}`), "pi-cli", "medium"); changed {
+		t.Fatal("pi-cli request without reasoning_effort must not have reasoning_effort injected")
+	}
+
+	// 4b. Claude background/small models (e.g. Haiku) must never have output_config.effort added when omitted.
+	if _, _, changed = withProxyMaxEffort([]byte(`{"model":"claude-haiku-4-5-20251001","max_tokens":512}`), "claude-code", "medium"); changed {
+		t.Fatal("claude haiku request without output_config must not have output_config.effort added")
+	}
+
+	// 4c. Provider-specific cap translation avoids invalid upstream effort strings.
+	out, _, changed = withProxyMaxEffort([]byte(`{"model":"claude-opus-5","output_config":{"effort":"high"}}`), "claude-code", "minimal")
+	if !changed || !strings.Contains(string(out), `"effort":"low"`) {
+		t.Fatalf("claude minimal cap must translate to low: got (%s, changed=%v)", string(out), changed)
+	}
+	out, _, changed = withProxyMaxEffort([]byte(`{"model":"claude-opus-5","output_config":{"effort":"persistent"}}`), "claude-code", "ultra")
+	if !changed || !strings.Contains(string(out), `"effort":"max"`) {
+		t.Fatalf("claude ultra cap must translate to max: got (%s, changed=%v)", string(out), changed)
+	}
+	out, _, changed = withProxyMaxEffort([]byte(`{"model":"gpt-5.4","reasoning":{"effort":"persistent"}}`), "codex-cli", "max")
+	if !changed || !strings.Contains(string(out), `"effort":"xhigh"`) {
+		t.Fatalf("codex gpt-5.4 max cap must translate to xhigh: got (%s, changed=%v)", string(out), changed)
+	}
+	out, _, changed = withProxyMaxEffort([]byte(`{"model":"gpt-5.2-thinking","reasoning":{"effort":"persistent"}}`), "codex-cli", "ultra")
+	if !changed || !strings.Contains(string(out), `"effort":"high"`) {
+		t.Fatalf("codex gpt-5.2-thinking ultra cap must translate to high: got (%s, changed=%v)", string(out), changed)
 	}
 
 	// 5. Generation path guard must skip Anthropic count_tokens so output_config is never injected there.
@@ -141,5 +168,103 @@ func TestWithProxyMaxEffortClaudeAndPiEnforcement(t *testing.T) {
 	}
 	if got := serverAccountOnMacName("Acme", "claude-code", false, adminManagedProviderAccountName); got != "Acme · Claude Code (company)" {
 		t.Fatalf("default company label = %q, want 'Acme · Claude Code (company)'", got)
+	}
+}
+
+func TestSyncCompanyAccountPreservesCustomLabelAndClearedColor(t *testing.T) {
+	env := newProviderAccountsEnv(t, "")
+	t.Setenv("MULTI_USER_MODE", "false")
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+	t.Setenv("SUPPORTED_LLM_PROVIDERS", "claude-code")
+
+	oldBootstrapHost := desktopBootstrapHost
+	desktopBootstrapHost = ""
+	setLocalModelProxyHost("127.0.0.1:18080")
+	t.Cleanup(func() {
+		desktopBootstrapHost = oldBootstrapHost
+		setLocalModelProxyHost("")
+		forgetCompanySync("default")
+	})
+	forgetCompanySync("default")
+
+	viewsUnreachable := false
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/provider-connections":
+			if viewsUnreachable {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"connections": []map[string]any{
+					{
+						"provider":     "claude-code",
+						"relation":     "server",
+						"display_name": "Engineering Claude",
+						"accent_color": "#3b82f6",
+					},
+				},
+			})
+		case "/api/model-proxy/claude-code/v1/models":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":[{"id":"claude-sonnet-4-6"}]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer remote.Close()
+
+	if err := writeDesktopConnections("default", []desktopConnection{{
+		ID:     "srv-acme",
+		Name:   "Acme",
+		Server: remote.URL,
+		Token:  "company-jwt",
+		User:   UserInfo{ID: "u1", Username: "alex"},
+	}}); err != nil {
+		t.Fatalf("writeDesktopConnections: %v", err)
+	}
+
+	// Initial sync loads custom label and server colour.
+	env.api.syncCompanyAccounts(context.Background(), "default")
+	findSynced := func() *storedProviderConnection {
+		records, err := loadProviderConnections(context.Background())
+		if err != nil {
+			t.Fatalf("loadProviderConnections: %v", err)
+		}
+		for i := range records {
+			if records[i].ViaConnection == "srv-acme" && records[i].Provider == "claude-code" {
+				return &records[i]
+			}
+		}
+		t.Fatalf("synced claude-code record not found")
+		return nil
+	}
+	synced := findSynced()
+	if synced.DisplayName != "Acme · Engineering Claude" || synced.AccentColor != "#3b82f6" {
+		t.Fatalf("initial sync = (name=%q color=%q), want ('Acme · Engineering Claude', '#3b82f6')", synced.DisplayName, synced.AccentColor)
+	}
+
+	// Clearing the colour locally via PATCH must persist AccentColorOverride so a later sync does not refill it.
+	patch := env.do(t, env.api.handleProviderConnection, http.MethodPatch, "/api/provider-connections/"+synced.ID, "default", map[string]any{
+		"accent_color": "",
+	}, map[string]string{"connectionID": synced.ID})
+	if patch.Code != http.StatusNoContent {
+		t.Fatalf("clear synced colour PATCH: status=%d body=%s", patch.Code, patch.Body.String())
+	}
+
+	// Re-sync while server still sends #3b82f6: cleared colour must stick.
+	env.api.syncCompanyAccounts(context.Background(), "default")
+	synced = findSynced()
+	if synced.AccentColor != "" || !synced.AccentColorOverride {
+		t.Fatalf("after clear+resync: color=%q override=%v, want empty+true", synced.AccentColor, synced.AccentColorOverride)
+	}
+
+	// Re-sync while /api/provider-connections is briefly unreachable: custom label must NOT flip back to '(company)'.
+	viewsUnreachable = true
+	env.api.syncCompanyAccounts(context.Background(), "default")
+	synced = findSynced()
+	if synced.DisplayName != "Acme · Engineering Claude" {
+		t.Fatalf("during transient views failure: DisplayName=%q, want 'Acme · Engineering Claude'", synced.DisplayName)
 	}
 }

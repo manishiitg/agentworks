@@ -34,6 +34,32 @@ export function filterReasoningLevelsByMaxEffort<T extends { id: string }>(level
   return kept.length > 0 ? kept : levels
 }
 
+/** Pick the effective reasoning effort for the allowed levels; if a requested effort was
+ *  filtered out above the cap, clamp to the highest remaining level rather than dropping to the lowest. */
+export function resolveEffortForLevels<T extends { id: string }>(
+  levels: T[],
+  requested: string | undefined,
+  fallbackDefault?: string,
+): string | undefined {
+  if (levels.length === 0) return undefined
+  const highest = levels[levels.length - 1]?.id
+  const lowest = levels[0]?.id
+  if (requested) {
+    if (levels.some(level => level.id === requested)) return requested
+    const reqRank = REASONING_EFFORT_RANK[requested.trim().toLowerCase()]
+    const lowRank = lowest ? REASONING_EFFORT_RANK[lowest.trim().toLowerCase()] : undefined
+    if (reqRank && lowRank && reqRank < lowRank && lowest) return lowest
+    if (highest) return highest
+  }
+  if (fallbackDefault) {
+    if (levels.some(level => level.id === fallbackDefault)) return fallbackDefault
+    const defRank = REASONING_EFFORT_RANK[fallbackDefault.trim().toLowerCase()]
+    const highRank = highest ? REASONING_EFFORT_RANK[highest.trim().toLowerCase()] : undefined
+    if (defRank && highRank && defRank > highRank && highest) return highest
+  }
+  return lowest
+}
+
 interface CachedAccountModels {
   models: DynamicModelEntry[]
   error: string
@@ -467,8 +493,7 @@ export function useWorkModelChoices({ options, accounts, providerManifest }: Ret
   }
   const effortForModel = (modelId: string, requested: string | undefined, option = selectedOption) => {
     const levels = levelsForModel(modelId, option)
-    return [requested, defaultForOption(option).reasoningEffort, levels[0]?.id]
-      .find(effort => effort && levels.some(level => level.id === effort))
+    return resolveEffortForLevels(levels, requested, defaultForOption(option).reasoningEffort)
   }
   // The reasoning level saved with a newly picked model; Antigravity encodes it in the model id.
   const effortForPick = (modelId: string, requested: string | undefined, option = selectedOption) => option?.provider === 'agy-cli'

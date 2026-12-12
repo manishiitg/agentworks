@@ -993,11 +993,15 @@ func (api *StreamingAPI) syncCompanyAccounts(ctx context.Context, owner string) 
 				continue
 			}
 			have[record.ViaConnection+"/"+record.Provider] = true
+			ownChanged := false
 			if own := owned[record.ViaConnection][record.Provider]; known && record.OwnOnServer != own {
-				record.OwnOnServer, changed = own, true
+				record.OwnOnServer, ownChanged, changed = own, true, true
 			}
-			if name := serverAccountOnMacName(names[record.ViaConnection], record.Provider, record.OwnOnServer, companyLabels[record.ViaConnection][record.Provider]); names[record.ViaConnection] != "" && record.DisplayName != name {
-				record.DisplayName, changed = name, true
+			labels, viewsLoaded := companyLabels[record.ViaConnection]
+			if names[record.ViaConnection] != "" && (record.OwnOnServer || viewsLoaded || ownChanged) {
+				if name := serverAccountOnMacName(names[record.ViaConnection], record.Provider, record.OwnOnServer, labels[record.Provider]); record.DisplayName != name {
+					record.DisplayName, changed = name, true
+				}
 			}
 			if allowed, known := models[record.ViaConnection][record.Provider]; known && strings.Join(allowed, ",") != strings.Join(record.AllowedModels, ",") {
 				record.AllowedModels, changed = allowed, true
@@ -1019,10 +1023,12 @@ func (api *StreamingAPI) syncCompanyAccounts(ctx context.Context, owner string) 
 			if record.OwnOnServer {
 				colorMap = ownColors[record.ViaConnection]
 			}
-			// Preserve any colour the person explicitly picked locally on this machine; only apply a
-			// company-picked colour when the synced account does not yet have a local pick.
-			if accent, known := colorMap[record.Provider]; known && accent != "" && record.AccentColor == "" {
-				record.AccentColor, changed = accent, true
+			// Preserve any colour the person explicitly picked or cleared locally on this machine;
+			// only apply a company-picked colour when no local override has been saved yet.
+			if !record.AccentColorOverride {
+				if accent, known := colorMap[record.Provider]; known && accent != "" && record.AccentColor == "" {
+					record.AccentColor, changed = accent, true
+				}
 			}
 			if !record.OwnOnServer {
 				if effort, known := maxEfforts[record.ViaConnection][record.Provider]; known && record.MaxEffort != effort {
@@ -1310,8 +1316,17 @@ func isProxyGenerationPath(path string) bool {
 	return true
 }
 
-// withProxyMaxEffort clamps the reasoning effort in a proxied JSON model request when it is missing
-// or exceeds maxEffort. Returns the rewritten body, the originally requested effort, and whether it changed.
+func proxyRequestModel(payload map[string]json.RawMessage) string {
+	var model string
+	if raw, ok := payload["model"]; ok && len(raw) > 0 {
+		_ = json.Unmarshal(raw, &model)
+	}
+	return strings.TrimSpace(model)
+}
+
+// withProxyMaxEffort clamps the reasoning effort in a proxied JSON model request so it never
+// exceeds maxEffort, translating the cap into a value accepted by the target provider/model.
+// Returns the rewritten body, the originally requested effort, and whether it changed.
 func withProxyMaxEffort(body []byte, provider, maxEffort string) ([]byte, string, bool) {
 	if maxEffort == "" || len(body) == 0 {
 		return body, "", false
@@ -1320,6 +1335,7 @@ func withProxyMaxEffort(body []byte, provider, maxEffort string) ([]byte, string
 	if json.Unmarshal(body, &payload) != nil {
 		return body, "", false
 	}
+	model := proxyRequestModel(payload)
 	switch provider {
 	case "codex-cli":
 		reasoning := map[string]any{}
@@ -1327,7 +1343,7 @@ func withProxyMaxEffort(body []byte, provider, maxEffort string) ([]byte, string
 			_ = json.Unmarshal(raw, &reasoning)
 		}
 		requested, _ := reasoning["effort"].(string)
-		clamped, changed := clampReasoningEffort(requested, maxEffort)
+		clamped, changed := clampProviderReasoningEffort(provider, model, requested, maxEffort, true)
 		if !changed {
 			return body, requested, false
 		}
@@ -1343,15 +1359,18 @@ func withProxyMaxEffort(body []byte, provider, maxEffort string) ([]byte, string
 		}
 		return out, requested, true
 	case "claude-code":
-		// Enforce maxEffort across both Anthropic's output_config.effort (injecting maxEffort when
-		// omitted so Anthropic's default "high" cannot bypass a lower cap) and classic extended
-		// thinking budget_tokens.
+		// Enforce maxEffort across both Anthropic's output_config.effort and classic extended
+		// thinking budget_tokens. Only inject output_config.effort when omitted on models known
+		// to accept it and when the cap is below Anthropic's default "high", so small/background
+		// models (e.g. Haiku) never get an unsupported output_config field added.
 		cfg := map[string]any{}
 		if raw, ok := payload["output_config"]; ok && len(raw) > 0 {
 			_ = json.Unmarshal(raw, &cfg)
 		}
 		requested, _ := cfg["effort"].(string)
-		clampedEffort, effortChanged := clampReasoningEffort(requested, maxEffort)
+		effectiveCap := providerEffortForCap(provider, model, maxEffort)
+		allowInject := claudeModelSupportsEffort(model) && reasoningEffortRank[effectiveCap] < reasoningEffortRank["high"]
+		clampedEffort, effortChanged := clampProviderReasoningEffort(provider, model, requested, maxEffort, allowInject)
 		changed := false
 		if effortChanged {
 			cfg["effort"] = clampedEffort
@@ -1386,11 +1405,12 @@ func withProxyMaxEffort(body []byte, provider, maxEffort string) ([]byte, string
 		}
 		return out, requested, true
 	case "pi-cli":
+		// Only lower reasoning_effort when the request already specifies it; never add it.
 		var requested string
 		if raw, ok := payload["reasoning_effort"]; ok && len(raw) > 0 {
 			_ = json.Unmarshal(raw, &requested)
 		}
-		clamped, changed := clampReasoningEffort(requested, maxEffort)
+		clamped, changed := clampProviderReasoningEffort(provider, model, requested, maxEffort, false)
 		if !changed {
 			return body, requested, false
 		}

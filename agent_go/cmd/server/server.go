@@ -4318,7 +4318,10 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 		}
 		if maxEffort := accountMaxEffort(streamCtx, finalProvider, resolvedConnectionID); maxEffort != "" {
 			requestedEffort, _ := resolvedPrimaryOptions["reasoning_effort"].(string)
-			if clamped, effortChanged := clampReasoningEffort(requestedEffort, maxEffort); effortChanged {
+			effectiveCap := providerEffortForCap(finalProvider, finalModelID, maxEffort)
+			allowInject := finalProvider != "pi-cli" &&
+				(finalProvider != "claude-code" || (claudeModelSupportsEffort(finalModelID) && reasoningEffortRank[effectiveCap] < reasoningEffortRank["high"]))
+			if clamped, effortChanged := clampProviderReasoningEffort(finalProvider, finalModelID, requestedEffort, maxEffort, allowInject); effortChanged {
 				if resolvedPrimaryOptions == nil {
 					resolvedPrimaryOptions = map[string]interface{}{}
 				}

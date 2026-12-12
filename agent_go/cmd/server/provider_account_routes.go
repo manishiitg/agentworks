@@ -635,6 +635,9 @@ func (api *StreamingAPI) handleProviderConnection(w http.ResponseWriter, r *http
 					return
 				}
 				record.AccentColor = accent
+				if record.ViaConnection != "" {
+					record.AccentColorOverride = true
+				}
 			}
 			if request.Paused != nil {
 				record.Paused = *request.Paused
