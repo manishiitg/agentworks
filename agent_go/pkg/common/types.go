@@ -921,6 +921,26 @@ var SessionWorkflowCapabilityResolver func(workflowPath string, kbRead bool) (re
 // SessionKnowledgebaseBlockedPaths resolves legacy archives denied after explicit cutover.
 var SessionKnowledgebaseBlockedPaths func(workspace string) []string
 
+// ActiveSessionWorkingDirs returns every non-empty WorkingDir currently
+// registered in live session shell configs.
+func ActiveSessionWorkingDirs() []string {
+	sessionShellConfigsMu.RLock()
+	defer sessionShellConfigsMu.RUnlock()
+	if len(sessionShellConfigs) == 0 {
+		return nil
+	}
+	dirs := make([]string, 0, len(sessionShellConfigs))
+	for _, cfg := range sessionShellConfigs {
+		if cfg == nil {
+			continue
+		}
+		if wd := strings.TrimSpace(cfg.WorkingDir); wd != "" {
+			dirs = append(dirs, filepath.Clean(wd))
+		}
+	}
+	return dirs
+}
+
 func GetSessionShellConfig(sessionID string) *SessionShellConfig {
 	if strings.TrimSpace(sessionID) == "" {
 		return nil

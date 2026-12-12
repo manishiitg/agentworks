@@ -255,3 +255,81 @@ func TestSweepAutoPprofDirs(t *testing.T) {
 	}
 }
 
+func TestSweepIdleChatRuntimes(t *testing.T) {
+	stateRoot := t.TempDir()
+	v1 := filepath.Join(stateRoot, "cli-runtimes", "v1")
+	if err := os.MkdirAll(v1, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 12, 15, 0, 0, 0, time.UTC)
+
+	makeRuntime := func(name string, size int, age time.Duration) string {
+		t.Helper()
+		dir := filepath.Join(v1, name)
+		sub := filepath.Join(dir, ".sandbox-cache", "cli-home")
+		if err := os.MkdirAll(sub, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		f := filepath.Join(sub, "state.bin")
+		if err := os.WriteFile(f, bytes.Repeat([]byte("r"), size), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ts := now.Add(-age)
+		_ = os.Chtimes(f, ts, ts)
+		_ = os.Chtimes(sub, ts, ts)
+		_ = os.Chtimes(dir, ts, ts)
+		return dir
+	}
+
+	idleOld := makeRuntime(strings.Repeat("a", 64), 400, 31*24*time.Hour)
+	recent29d := makeRuntime(strings.Repeat("b", 64), 300, 29*24*time.Hour)
+	liveOld := makeRuntime(strings.Repeat("c", 64), 500, 45*24*time.Hour)
+	tombstone := makeRuntime(".deleted-"+strings.Repeat("d", 64)+"-1797000000000", 250, 1*time.Hour)
+	nonDigest := makeRuntime("not-a-digest", 150, 60*24*time.Hour)
+
+	// Symlinked digest dir pointing outside stateRoot must never be deleted or followed.
+	outside := t.TempDir()
+	outsideFile := filepath.Join(outside, "keep.txt")
+	if err := os.WriteFile(outsideFile, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	symDigest := filepath.Join(v1, strings.Repeat("e", 64))
+	if err := os.Symlink(outside, symDigest); err != nil {
+		t.Fatal(err)
+	}
+
+	liveDirs := map[string]bool{
+		filepath.Join(liveOld, ".sandbox-cache"): true,
+	}
+
+	var buf bytes.Buffer
+	prevOut := log.Writer()
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(prevOut) })
+
+	remDel, remIdle, keptInUse, keptRecent, freed := sweepIdleChatRuntimes(stateRoot, liveDirs, now, 30*24*time.Hour)
+	if remDel != 1 || remIdle != 1 || keptInUse != 1 || keptRecent != 1 || freed != 650 {
+		t.Fatalf("got remDel=%d remIdle=%d keptInUse=%d keptRecent=%d freed=%d, want 1/1/1/1/650",
+			remDel, remIdle, keptInUse, keptRecent, freed)
+	}
+	for _, gone := range []string{idleOld, tombstone} {
+		if _, err := os.Lstat(gone); !os.IsNotExist(err) {
+			t.Fatalf("expected %s deleted, err=%v", gone, err)
+		}
+	}
+	// Ensure no leftover tombstone for idleOld remained.
+	if matches, _ := filepath.Glob(filepath.Join(v1, ".deleted-"+strings.Repeat("a", 64)+"-*")); len(matches) != 0 {
+		t.Fatalf("expected tombstone removed for idleOld, found %v", matches)
+	}
+	for _, present := range []string{recent29d, liveOld, nonDigest, outsideFile, symDigest} {
+		if _, err := os.Lstat(present); err != nil {
+			t.Fatalf("expected %s preserved, err=%v", present, err)
+		}
+	}
+	wantLog := "[DISK_CLEANUP] kind=cli_runtimes removed=2 removed_deleted=1 removed_idle=1 kept_in_use=1 kept_recent=1 bytes_freed=650 idle_days=30"
+	if !strings.Contains(buf.String(), wantLog) {
+		t.Fatalf("expected log containing %q, got:\n%s", wantLog, buf.String())
+	}
+}
+
+

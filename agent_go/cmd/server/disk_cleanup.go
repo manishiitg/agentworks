@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -9,7 +10,10 @@ import (
 	"strings"
 	"time"
 
+	agent "github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentwrapper"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/common"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
+	mcpagent "github.com/manishiitg/mcpagent/agent"
 )
 
 const (
@@ -22,10 +26,14 @@ const (
 	autoPprofKeepNewest               = 10
 	autoPprofMaxAge                   = 7 * 24 * time.Hour
 	autoPprofActiveGrace              = 2 * time.Minute
+	chatRuntimeIdleMaxAge             = 30 * 24 * time.Hour // matches deploy/common/disk-maintenance.py RUNTIME_IDLE_DAYS (#7108)
 	envDisableDiskCleanup             = "AGENTWORKS_DISABLE_DISK_CLEANUP"
 )
 
-var autoPprofDirPattern = regexp.MustCompile(`^[0-9]{8}-[0-9]{6}$`)
+var (
+	autoPprofDirPattern       = regexp.MustCompile(`^[0-9]{8}-[0-9]{6}$`)
+	deletedChatRuntimePattern = regexp.MustCompile(`^\.deleted-[0-9a-f]{64}-[0-9]+$`)
+)
 
 // runDiskCleanupLoop runs bounded, ownership-safe disk sweeps at startup and
 // every diskCleanupInterval. Every sweep uses os.Lstat (never following
@@ -52,6 +60,11 @@ func (api *StreamingAPI) runDiskCleanupPass(now time.Time) {
 	}
 	if pprofDir != "" {
 		sweepAutoPprofDirs(pprofDir, now, autoPprofKeepNewest, autoPprofMaxAge)
+	}
+	if IsLocalMode() {
+		if stateRoot, err := workflowCLIStateRoot(); err == nil && stateRoot != "" {
+			sweepIdleChatRuntimes(stateRoot, api.liveChatRuntimeDirs(), now, chatRuntimeIdleMaxAge)
+		}
 	}
 }
 
@@ -328,3 +341,148 @@ func sweepAutoPprofDirs(pprofDir string, now time.Time, keepNewest int, maxAge t
 		removed, bytesFreed, kept, time.Since(started).Milliseconds())
 	return removed, bytesFreed, kept
 }
+
+// liveChatRuntimeDirs returns every runtime path referenced by a live session
+// agent or active session shell config so idle-runtime pruning never removes a
+// directory in use.
+func (api *StreamingAPI) liveChatRuntimeDirs() map[string]bool {
+	live := map[string]bool{}
+	add := func(dir string) {
+		dir = strings.TrimSpace(dir)
+		if dir == "" {
+			return
+		}
+		cleaned := filepath.Clean(dir)
+		live[cleaned] = true
+		if resolved, err := filepath.EvalSymlinks(cleaned); err == nil && resolved != "" {
+			live[filepath.Clean(resolved)] = true
+		}
+	}
+	for _, wd := range common.ActiveSessionWorkingDirs() {
+		add(wd)
+	}
+	if api == nil {
+		return live
+	}
+	api.sessionAgentsMux.RLock()
+	wrappers := make([]*agent.LLMAgentWrapper, 0, len(api.sessionAgents))
+	for _, w := range api.sessionAgents {
+		if w != nil {
+			wrappers = append(wrappers, w)
+		}
+	}
+	api.sessionAgentsMux.RUnlock()
+	for _, wrapper := range wrappers {
+		if underlying := wrapper.GetUnderlyingAgent(); underlying != nil {
+			if handle := mcpagent.SnapshotAgentSession(underlying); handle != nil {
+				add(handle.Provider.WorkingDir)
+				add(handle.Provider.ProjectDirID)
+			}
+		}
+	}
+	for _, sess := range api.getAllActiveSessions() {
+		if sess == nil || strings.TrimSpace(sess.SessionID) == "" {
+			continue
+		}
+		if cfg := common.GetSessionShellConfig(sess.SessionID); cfg != nil {
+			add(cfg.WorkingDir)
+		}
+	}
+	return live
+}
+
+func isPathInLiveRuntimeSet(dir string, live map[string]bool) bool {
+	if len(live) == 0 {
+		return false
+	}
+	candidates := []string{filepath.Clean(dir)}
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil && resolved != "" {
+		candidates = append(candidates, filepath.Clean(resolved))
+	}
+	for _, c := range candidates {
+		prefix := c + string(os.PathSeparator)
+		for l := range live {
+			if l == c || strings.HasPrefix(l, prefix) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// sweepIdleChatRuntimes enforces the #7108 runtime retention rule on local/Mac
+// hosts (matching deploy/common/disk-maintenance.py on Linux servers):
+//   - `.deleted-<64hex>-<time>` tombstones are removed immediately unless live.
+//   - `<64hex>` runtime folders unused for more than idleAge (30 days) and not
+//     referenced by any live/running session are renamed to a `.deleted-`
+//     tombstone first and then removed.
+//
+// Symlinks and non-digest entries are never touched.
+func sweepIdleChatRuntimes(stateRoot string, liveDirs map[string]bool, now time.Time, idleAge time.Duration) (removedDeleted, removedIdle, keptInUse, keptRecent int, bytesFreed int64) {
+	started := time.Now()
+	if strings.TrimSpace(stateRoot) == "" {
+		return 0, 0, 0, 0, 0
+	}
+	cliRuntimesDir := filepath.Join(stateRoot, "cli-runtimes")
+	if !isRealDirNoSymlink(cliRuntimesDir) {
+		return 0, 0, 0, 0, 0
+	}
+	v1Dir := filepath.Join(cliRuntimesDir, "v1")
+	if !isRealDirNoSymlink(v1Dir) {
+		return 0, 0, 0, 0, 0
+	}
+	entries, err := os.ReadDir(v1Dir)
+	if err != nil {
+		return 0, 0, 0, 0, 0
+	}
+	for _, entry := range entries {
+		if entry.Type()&os.ModeSymlink != 0 || !entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		isDeleted := deletedChatRuntimePattern.MatchString(name)
+		isDigest := !isDeleted && chatRuntimeDigest.MatchString(name)
+		if !isDeleted && !isDigest {
+			continue
+		}
+		full := filepath.Join(v1Dir, name)
+		if !isRealDirNoSymlink(full) {
+			continue
+		}
+		if isPathInLiveRuntimeSet(full, liveDirs) {
+			keptInUse++
+			continue
+		}
+		sz, newest := dirSizeAndNewestNoSymlink(full)
+		if isDeleted {
+			if err := os.RemoveAll(full); err != nil {
+				log.Printf("[DISK_CLEANUP] kind=cli_runtimes event=error dir=%q reason=%q", name, err.Error())
+				continue
+			}
+			removedDeleted++
+			bytesFreed += sz
+			continue
+		}
+		if now.Sub(newest) <= idleAge {
+			keptRecent++
+			continue
+		}
+		// Match #7108 tombstone flow: rename out of the live digest name first.
+		tomb := filepath.Join(v1Dir, fmt.Sprintf("%s%s-%d", deletedChatRuntimePrefix, name, now.UnixNano()))
+		if err := os.Rename(full, tomb); err != nil {
+			log.Printf("[DISK_CLEANUP] kind=cli_runtimes event=error dir=%q reason=rename_failed err=%q", name[:12], err.Error())
+			continue
+		}
+		if err := os.RemoveAll(tomb); err != nil {
+			log.Printf("[DISK_CLEANUP] kind=cli_runtimes event=error dir=%q reason=remove_failed err=%q", name[:12], err.Error())
+			continue
+		}
+		removedIdle++
+		bytesFreed += sz
+	}
+	idleDays := int(idleAge / (24 * time.Hour))
+	log.Printf("[DISK_CLEANUP] kind=cli_runtimes removed=%d removed_deleted=%d removed_idle=%d kept_in_use=%d kept_recent=%d bytes_freed=%d idle_days=%d elapsed_ms=%d",
+		removedDeleted+removedIdle, removedDeleted, removedIdle, keptInUse, keptRecent, bytesFreed, idleDays, time.Since(started).Milliseconds())
+	return removedDeleted, removedIdle, keptInUse, keptRecent, bytesFreed
+}
+
