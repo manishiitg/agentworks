@@ -147,7 +147,7 @@ func TestCodingAgentModesContract(t *testing.T) {
 }
 
 // Full mode edits natively; the bridge edit tool is offered only when native
-// tools are off (and to Pi, which never has them).
+// tools are off. Pi follows the same rule (it has native edits in Full).
 func TestBridgeEditToolOnlyWithoutNativeTools(t *testing.T) {
 	for _, tc := range []struct {
 		provider llm.Provider
@@ -159,7 +159,7 @@ func TestBridgeEditToolOnlyWithoutNativeTools(t *testing.T) {
 		{llm.ProviderCursorCLI, codingAgentToolsFull, false},
 		{llm.ProviderMuseCLI, codingAgentToolsFull, false},
 		{llm.ProviderClaudeCode, codingAgentToolsMCPOnly, true},
-		{llm.ProviderPiCLI, codingAgentToolsFull, true},
+		{llm.ProviderPiCLI, codingAgentToolsFull, false},
 	} {
 		a := &Agent{provider: tc.provider, codingAgentToolsMode: tc.mode, cliSecurityPolicy: confinedTestPolicy()}
 		if got := a.admitsCoreBridgeTool("diff_patch_workspace_file"); got != tc.want {

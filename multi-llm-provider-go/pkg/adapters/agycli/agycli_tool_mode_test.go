@@ -6,12 +6,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/nativeshell"
 )
 
@@ -169,28 +167,6 @@ func TestAgyFullModeBlocksClashingNativeTools(t *testing.T) {
 }
 
 func TestAgyFullNativeToolsLaunchPolicy(t *testing.T) {
-	for _, mode := range []string{"mcp_only"} {
-		opts := &llmtypes.CallOptions{}
-		WithNativeToolsMode(mode)(opts)
-		if got, err := agyToolModeForLaunch(opts); err != nil || got != mode {
-			t.Fatalf("mode %s: got %s, %v", mode, got, err)
-		}
-	}
-	opts := &llmtypes.CallOptions{}
-	WithNativeToolsMode("full")(opts)
-	if _, err := agyToolModeForLaunch(opts); err == nil {
-		t.Fatal("full launched without confinement")
-	}
-	opts.CLISecurity = &llmtypes.CLISecurityPolicy{Mode: llmtypes.CLISecurityModeIsolated, LandlockRunner: "/bin/true", PrivateHome: t.TempDir()}
-	_, err := agyToolModeForLaunch(opts)
-	if (err == nil) != (runtime.GOOS == "linux") {
-		t.Fatalf("full confinement on %s: %v", runtime.GOOS, err)
-	}
-	// #7327: personal machines run unconfined; Full must still launch there.
-	opts.CLISecurity = &llmtypes.CLISecurityPolicy{Mode: llmtypes.CLISecurityModeCompatibility, ApprovedCapabilities: []string{llmtypes.PersonalHostCapability}}
-	if got, err := agyToolModeForLaunch(opts); err != nil || got != "full" {
-		t.Fatalf("full on a personal machine: got %q, %v", got, err)
-	}
 	for _, mode := range []string{"full"} {
 		cmd := exec.CommandContext(context.Background(), "sh", "-c", agyToolModeHookCommand("python3", mode))
 		cmd.Stdin = strings.NewReader("{")
@@ -444,20 +420,6 @@ func TestAgyWorkspaceHookAcceptsExactManagedAncestor(t *testing.T) {
 }
 
 func TestAgyToolModeValidationAndFingerprint(t *testing.T) {
-	for _, mode := range []string{"mcp_only", "full"} {
-		if got, err := agyToolMode(mode); err != nil || got != mode {
-			t.Fatalf("mode %q = %q, %v", mode, got, err)
-		}
-	}
-	if _, err := agyToolMode("hybrid"); err == nil {
-		t.Fatal("the retired hybrid mode was accepted")
-	}
-	if _, err := agyToolMode("full_unconfined"); err == nil {
-		t.Fatal("full_unconfined is gone: Full CLI always runs confined")
-	}
-	if _, err := agyToolMode("native_everything"); err == nil {
-		t.Fatal("unknown tool mode accepted")
-	}
 	if agyToolModeFingerprint("{}", "mcp_only") == agyToolModeFingerprint("{}", "full") {
 		t.Fatal("different tool policies reused the same mount fingerprint")
 	}

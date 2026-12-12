@@ -80,7 +80,7 @@ func applyCLILandlock(llmAgent *agent.LLMAgentWrapper, sessionID, personID, prov
 	}
 	resolved, decision, why := cliConfinementHost().Policy(sessionID, provider, workingDir, base, runtimeDir...)
 	switch decision {
-	case cliRunPersonalHost, cliRunPersonalWindows:
+	case cliRunPersonalHost:
 		policy := *resolved
 		if err := llmAgent.SetCLISecurityPolicy(&policy); err != nil {
 			failClosedToBridgeOnly(llmAgent, sessionID, "personal host launch policy could not be attached")
@@ -140,11 +140,10 @@ func cliNativeHomeEnvironment(provider, runtimeDir string) map[string]string {
 type cliRunDecision = clisecurity.Decision
 
 const (
-	cliRunPersonalHost    = clisecurity.PersonalHost
-	cliRunPersonalWindows = clisecurity.PersonalWindows
-	cliRunConfined        = clisecurity.Confined
-	cliRunBridgeOnly      = clisecurity.BridgeOnly
-	cliRunSeatbelt        = clisecurity.Seatbelt
+	cliRunPersonalHost = clisecurity.PersonalHost
+	cliRunConfined     = clisecurity.Confined
+	cliRunBridgeOnly   = clisecurity.BridgeOnly
+	cliRunSeatbelt     = clisecurity.Seatbelt
 )
 
 // cliSeatbeltAvailable reports whether macOS sandbox-exec is present (a variable for tests).

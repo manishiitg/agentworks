@@ -40,7 +40,7 @@ func (api *StreamingAPI) resolveWorkflowCLIPolicy(ctx context.Context, sessionID
 		log.Printf("[WORKFLOW_CLI] session=%s provider=%s native=false reason=%q", sessionID, provider, why)
 		return nil, nil
 	}
-	if decision == cliRunPersonalHost || decision == cliRunPersonalWindows {
+	if decision == cliRunPersonalHost {
 		log.Printf("[WORKFLOW_CLI] session=%s provider=%s confinement=%s native=true sandbox=none run_as=app", sessionID, provider, decision)
 		return resolved, nil
 	}

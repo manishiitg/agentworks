@@ -496,7 +496,7 @@ func askWithHistory(a *Agent, ctx context.Context, messages []llmtypes.MessageCo
 		// The bridge-only shell disable belongs to mcp_only. In Full CLI the Codex
 		// integration options keep the shell on; disabling it here as well made the
 		// adapter union both lists, so native mode never got its shell or subagents.
-		if a.provider == "codex-cli" && !a.nativeCodingToolsEnabled() {
+		if a.provider == "codex-cli" && !a.fullCLIEnabled() {
 			opts = append(opts, codexcli.WithDisableShellTool())
 		}
 		opts = a.appendCodingAgentInteractiveOptions(opts)

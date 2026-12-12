@@ -239,20 +239,9 @@ func (s *session) closeNow() {
 	}
 }
 
-// toolMode validates the chat's native tools setting. "full" needs a confined
-// launch (hosted servers) or a personal machine, like the other coding agents.
+// toolMode applies the shared native-tools gate (llmtypes.CodingCLIToolsMode).
 func toolMode(opts *llmtypes.CallOptions) (string, error) {
-	mode := strings.ToLower(stringMetadata(opts, MetadataKeyNativeToolsMode))
-	switch mode {
-	case "", "mcp_only":
-	case "full":
-		if opts == nil || !opts.CLISecurity.NativeToolsAllowed() {
-			return "", fmt.Errorf("ACP full native tools need a sandboxed server launch or a personal machine")
-		}
-	default:
-		return "", fmt.Errorf("ACP native tools mode %q: want mcp_only or full", mode)
-	}
-	return mode, nil
+	return llmtypes.CodingCLIToolsMode(stringMetadata(opts, MetadataKeyNativeToolsMode), opts)
 }
 
 // startAgent spawns the agent's ACP server; tests replace it with in-process pipes.

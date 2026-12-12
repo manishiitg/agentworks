@@ -41,7 +41,7 @@ func (p *PiCLIAdapter) GenerateContent(ctx context.Context, messages []llmtypes.
 	}
 	// Pi starts under the Landlock launcher
 	// when the policy confines the CLI.
-	if err := llmtypes.ValidateCLISecurityLaunch(opts, llmtypes.ConfinedModes(opts)...); err != nil {
+	if err := llmtypes.ValidateCodingCLILaunch(opts); err != nil {
 		return nil, err
 	}
 

@@ -94,7 +94,7 @@ func Generate(ctx context.Context, agentID, model string, messages []llmtypes.Me
 }
 
 func generate(ctx context.Context, agent Agent, model string, messages []llmtypes.MessageContent, opts *llmtypes.CallOptions) (*llmtypes.ContentResponse, error) {
-	if err := llmtypes.ValidateCLISecurityLaunch(opts, llmtypes.ConfinedModes(opts)...); err != nil {
+	if err := llmtypes.ValidateCodingCLILaunch(opts); err != nil {
 		return nil, err
 	}
 	owner := stringMetadata(opts, MetadataKeyInteractiveSessionID)

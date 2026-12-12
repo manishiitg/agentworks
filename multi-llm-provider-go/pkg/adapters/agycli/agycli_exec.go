@@ -290,7 +290,7 @@ const agyLoginRequiredMarker = "Authentication required"
 // never closed here. Wire usage lands on the response (token_usage); the
 // CLI-native conversation id is attached as the session handle for resume.
 func (a *AgyCLIAdapter) generateContentExec(ctx context.Context, messages []llmtypes.MessageContent, opts *llmtypes.CallOptions) (*llmtypes.ContentResponse, error) {
-	if err := llmtypes.ValidateCLISecurityLaunch(opts, llmtypes.ConfinedModes(opts)...); err != nil {
+	if err := llmtypes.ValidateCodingCLILaunch(opts); err != nil {
 		return nil, err
 	}
 	prompt, err := agyBuildExecPrompt(messages, llmtypes.CodingProviderLaunchSystemPromptFromOptions(opts))

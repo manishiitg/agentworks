@@ -20,33 +20,13 @@ import (
 
 const agyToolModeHookName = "agentworks-native-tool-mode"
 
-// agyToolMode validates the optional product setting. An absent setting
-// retains the adapter's legacy behavior for direct SDK callers.
-func agyToolMode(raw string) (string, error) {
-	switch mode := strings.ToLower(strings.TrimSpace(raw)); mode {
-	case "", "mcp_only", "full":
-		return mode, nil
-	default:
-		return "", fmt.Errorf("agy native tools mode %q: want mcp_only or full", raw)
-	}
-}
-
 func agyFullNativeToolsMode(mode string) bool {
-	return mode == "full"
+	return mode == llmtypes.CodingCLIToolsFull
 }
 
-// Full CLI runs either confined (hosted servers) or on a personal machine
-// that the app marked as unconfined (#7327).
+// agyToolModeForLaunch applies the shared native-tools gate (llmtypes.CodingCLIToolsMode).
 func agyToolModeForLaunch(opts *llmtypes.CallOptions) (string, error) {
-	mode, err := agyToolMode(agyStringMetadata(opts, MetadataKeyNativeToolsMode))
-	if err != nil {
-		return "", err
-	}
-	if mode == "full" && (opts == nil || !opts.CLISecurity.NativeToolsAllowed()) {
-		log.Printf("[AGY_TOOLS] event=full_refused reason=not_confined_and_not_personal_host")
-		return "", fmt.Errorf("agy full native tools need a sandboxed server launch or a personal machine")
-	}
-	return mode, nil
+	return llmtypes.CodingCLIToolsMode(agyStringMetadata(opts, MetadataKeyNativeToolsMode), opts)
 }
 
 func agyToolModeFingerprint(mcpJSON, mode string) string {

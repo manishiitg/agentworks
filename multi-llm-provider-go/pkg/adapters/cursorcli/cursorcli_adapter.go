@@ -84,7 +84,7 @@ func (c *CursorCLIAdapter) GenerateContent(ctx context.Context, messages []llmty
 		opt(opts)
 	}
 	// Cursor runs inside the configured CLI confinement.
-	if err := llmtypes.ValidateCLISecurityLaunch(opts, llmtypes.ConfinedModes(opts)...); err != nil {
+	if err := llmtypes.ValidateCodingCLILaunch(opts); err != nil {
 		return nil, err
 	}
 

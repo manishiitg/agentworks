@@ -1,6 +1,8 @@
 package llmtypes
 
 import (
+	"fmt"
+	"log"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -142,7 +144,7 @@ func (p *CLISecurityPolicy) PersonalHostUnconfined() bool {
 		return false
 	}
 	for _, capability := range p.ApprovedCapabilities {
-		if capability == PersonalHostCapability || capability == "personal_windows" {
+		if capability == PersonalHostCapability {
 			return true
 		}
 	}
@@ -154,6 +156,46 @@ func (p *CLISecurityPolicy) PersonalHostUnconfined() bool {
 // this launch as a single-user personal machine that runs unconfined.
 func (p *CLISecurityPolicy) NativeToolsAllowed() bool {
 	return p.Confined() || p.PersonalHostUnconfined()
+}
+
+// Native tools modes every coding CLI accepts: bridge tools only, or the CLI's
+// own tools next to the bridge. An empty mode keeps the adapter's default.
+const (
+	CodingCLIToolsMCPOnly = "mcp_only"
+	CodingCLIToolsFull    = "full"
+)
+
+// CodingCLIToolsMode is the one launch gate for a CLI's native tools mode,
+// shared by every adapter: it parses the requested mode and admits "full"
+// only where NativeToolsAllowed holds. Change the rule here, not per CLI.
+func CodingCLIToolsMode(raw string, opts *CallOptions) (string, error) {
+	mode := strings.ToLower(strings.TrimSpace(raw))
+	switch mode {
+	case "", CodingCLIToolsMCPOnly:
+		return mode, nil
+	case CodingCLIToolsFull:
+		if opts == nil || !opts.CLISecurity.NativeToolsAllowed() {
+			log.Printf("[CLI_TOOLS] event=full_refused provider=%s reason=not_confined_and_not_personal_host", cliPolicyProvider(opts))
+			return "", fmt.Errorf("full native tools need a sandboxed server launch or a personal machine")
+		}
+		return mode, nil
+	default:
+		return "", fmt.Errorf("native tools mode %q: want %s or %s", raw, CodingCLIToolsMCPOnly, CodingCLIToolsFull)
+	}
+}
+
+func cliPolicyProvider(opts *CallOptions) string {
+	if opts == nil || opts.CLISecurity == nil {
+		return ""
+	}
+	return opts.CLISecurity.Provider
+}
+
+// ValidateCodingCLILaunch is the one pre-launch policy check for coding CLIs
+// that AgentWorks confines from outside: the policy's mode must be one this
+// host actually enforces (or compatibility).
+func ValidateCodingCLILaunch(opts *CallOptions) error {
+	return ValidateCLISecurityLaunch(opts, ConfinedModes(opts)...)
 }
 
 // SeatbeltEnforced reports whether this policy confines the CLI with macOS
