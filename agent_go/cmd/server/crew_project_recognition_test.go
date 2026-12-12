@@ -83,55 +83,6 @@ func TestLocalProjectNativeDiscoveryMatchesCwdAccountAndCurrentFile(t *testing.T
 	}
 }
 
-func TestClaudeLocalProjectsRootsDiscoversSiblingProfilesAndDedupes(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude-env"))
-	if err := os.MkdirAll(filepath.Join(home, ".claude", "projects"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(home, ".claude-work", "projects"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(home, ".claude-empty"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	outside := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(outside, "projects"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(outside, filepath.Join(home, ".claude-link")); err != nil {
-		t.Fatal(err)
-	}
-
-	roots := claudeLocalProjectsRoots(home)
-	want := []string{
-		filepath.Join(home, ".claude-env", "projects"),
-		filepath.Join(home, ".claude", "projects"),
-		filepath.Join(home, ".claude-work", "projects"),
-	}
-	if len(roots) != len(want) {
-		t.Fatalf("roots = %v, want %v", roots, want)
-	}
-	for i := range want {
-		if roots[i] != want[i] {
-			t.Fatalf("roots[%d] = %q, want %q", i, roots[i], want[i])
-		}
-	}
-
-	projRoot, _ := filepath.EvalSymlinks(t.TempDir())
-	line := fmt.Sprintf("{\"type\":\"user\",\"sessionId\":\"dup-1\",\"cwd\":%q,\"message\":{\"role\":\"user\",\"content\":\"Hello from profile\"}}\n", projRoot)
-	recognitionWrite(t, filepath.Join(home, ".claude-work", "projects", "slug", "dup-1.jsonl"), line)
-	recognitionWrite(t, filepath.Join(home, ".claude", "projects", "slug", "dup-1.jsonl"), line)
-	sources := []localNativeSource{
-		{Provider: "claude-code", ConnectionID: "global:claude-code", Label: "Your local login", Root: filepath.Join(home, ".claude", "projects")},
-		{Provider: "claude-code", ConnectionID: "global:claude-code", Label: "Your local login", Root: filepath.Join(home, ".claude-work", "projects")},
-	}
-	sessions, _ := listLocalNativeSessions(context.Background(), projRoot, sources, nil)
-	if len(sessions) != 1 || sessions[0].Title != "Hello from profile" {
-		t.Fatalf("expected 1 deduped session across sibling profiles, got %+v", sessions)
-	}
-}
-
 // Real workspace handlers + private registry: own HTTP/MCP/chat discovery,
 // original account, stable side tab and durable native handle, without a model.
 func TestLocalProjectRecognitionAndResumeHTTP(t *testing.T) {

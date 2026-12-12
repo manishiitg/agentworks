@@ -370,4 +370,58 @@ describe('MachineAITools', () => {
       [],
     )).toBe(false)
   })
+
+  it('reloads with refresh=true after browser sign-in so the added account shows Signed in immediately (#7273)', async () => {
+    const newRecord = {
+      id: 'acc-fresh',
+      provider: 'codex-cli',
+      display_name: 'Fresh Codex',
+      scope: 'user',
+      relation: 'own',
+      auth_method: 'cli_login',
+      configured: false,
+    }
+    mocks.add.mockResolvedValue(newRecord)
+    mocks.listAll.mockImplementation(async (refresh?: boolean) => {
+      if (refresh) {
+        return [
+          { id: 'global:codex-cli', provider: 'codex-cli', display_name: 'Admin-managed account', scope: 'global', relation: 'server', configured: true, personal_accounts_allowed: true },
+          { ...newRecord, configured: true },
+        ]
+      }
+      return [
+        { id: 'global:codex-cli', provider: 'codex-cli', display_name: 'Admin-managed account', scope: 'global', relation: 'server', configured: true, personal_accounts_allowed: true },
+        newRecord,
+      ]
+    })
+
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    await act(async () => { root!.render(<MachineAITools server={devbox} />) })
+    await flush()
+
+    // Open Add account form and save a browser-login account.
+    const addBtn = host.querySelector('[data-testid="machine-add-account-btn"]') as HTMLButtonElement
+    await act(async () => { addBtn.click() })
+    await flush()
+    const submitBtn = host.querySelector('[data-testid="machine-add-account-submit"]') as HTMLButtonElement
+    await act(async () => { submitBtn.click() })
+    await flush()
+
+    // Initially before sign-in finishes, the account row shows Not signed in and ServerSignIn is open.
+    const row = host.querySelector('[data-testid="machine-account-acc-fresh"]') as HTMLElement
+    expect(row).not.toBeNull()
+    expect(row.textContent).toContain('Not signed in')
+
+    // Finish sign-in -> must reload with refresh=true and show Signed in without manual refresh.
+    const finishBtn = host.querySelector('[data-testid="mock-server-sign-in"] button') as HTMLButtonElement
+    expect(finishBtn).not.toBeNull()
+    await act(async () => { finishBtn.click() })
+    await flush()
+
+    expect(mocks.listAll).toHaveBeenCalledWith(true)
+    expect(host.querySelector('[data-testid="machine-account-acc-fresh"]')?.textContent).toContain('Signed in')
+    expect(host.querySelector('[data-testid="machine-account-acc-fresh"]')?.textContent).not.toContain('Not signed in')
+  })
 })

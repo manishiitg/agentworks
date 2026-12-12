@@ -181,7 +181,7 @@ export function MachineAITools({
     || PRIMARY_INSTALL_CHOICES.find(tool => tool.id === provider)?.label
     || provider
 
-  const reload = useCallback(async (notifyChanged = false) => {
+  const reload = useCallback(async (notifyChanged = false, forceRefresh = false) => {
     try {
       const asked = compact ? fetchAiPlaces(server.id).catch(() => []) : undefined
       const nextTools = await loadMachineTools(server.id)
@@ -197,7 +197,7 @@ export function MachineAITools({
         if (notifyChanged) onChangedRef.current?.()
         return { tools: nextTools, accounts: [] as ProviderConnection[], placeTools: nextPlaceTools }
       }
-      const nextAccounts = await api.listAll().catch(() => [] as ProviderConnection[])
+      const nextAccounts = await api.listAll(forceRefresh).catch(() => [] as ProviderConnection[])
       setAccounts(nextAccounts)
       onReadyChangeRef.current?.(machineReady(nextTools, nextAccounts))
       if (notifyChanged) onChangedRef.current?.()
@@ -207,6 +207,29 @@ export function MachineAITools({
       return null
     }
   }, [api, compact, server.id, server.name])
+
+  const finishSignIn = useCallback((providerId: string, accountId: string) => {
+    const targetId = accountId || `global:${providerId}`
+    setSigningIn(null)
+    setStatuses(current => {
+      if (!(targetId in current)) return current
+      const next = { ...current }
+      delete next[targetId]
+      return next
+    })
+    void reload(true, true).then(result => {
+      const account = result?.accounts.find(record => record.id === targetId)
+      const tool = result?.tools.find(item => item.id === providerId)
+      console.info('[MACHINE_AI_ACCOUNTS]', {
+        event: 'post_signin_status',
+        connection: server.id,
+        provider: providerId,
+        account: targetId,
+        configured: account?.configured ?? null,
+        signed_in: tool?.signedIn ?? null,
+      })
+    })
+  }, [reload, server.id])
 
   useEffect(() => { void reload(false) }, [reload])
 
@@ -314,7 +337,7 @@ export function MachineAITools({
       setAdding(false)
       setAddName('')
       setAddCredential('')
-      await reload(true)
+      await reload(true, addHow === 'key')
       if (addHow === 'browser') {
         setSigningIn({ provider: addProvider, accountId: record.id })
       }
@@ -567,8 +590,9 @@ export function MachineAITools({
               disabled={refreshing}
               onClick={() => {
                 setRefreshing(true)
+                setStatuses({})
                 refreshAccountHealth()
-                void reload(false).finally(() => setRefreshing(false))
+                void reload(false, true).finally(() => setRefreshing(false))
               }}
               className="inline-flex items-center justify-center rounded-lg border border-border p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
             >
@@ -777,7 +801,7 @@ export function MachineAITools({
                             Colour
                           </button>
                         )}
-                        <AiPlaceToolAction place={server.id} tool={placeTool} autoStart={bringing === tool.id} onDone={() => { setBringing(''); void reload(true) }} />
+                        <AiPlaceToolAction place={server.id} tool={placeTool} autoStart={bringing === tool.id} onDone={() => { setBringing(''); void reload(true, true) }} />
                         {!tool.signedIn && tool.canSignIn && !isSigningDefault && !placeTool?.method && placeTool?.state !== 'not_allowed' && !(compact && ownAccounts.length > 0) && (
                           <button type="button" onClick={() => { setConfirming(null); setSigningIn({ provider: tool.id, accountId: '' }) }} className={subtleButtonClass}>
                             <LogIn className="h-3 w-3" aria-hidden="true" />Sign in
@@ -811,7 +835,7 @@ export function MachineAITools({
                     {editingColorAccountId === defaultId && renderAccountColorSwatches(defaultId, defaultRecord?.accent_color || '')}
                     {tool.signedIn && renderUsage(tool.id, defaultId)}
                     {isSigningDefault && (
-                      <ServerSignIn server={server} provider={tool.id} accountId="" onDone={() => { setSigningIn(null); void reload(true) }} />
+                      <ServerSignIn server={server} provider={tool.id} accountId="" onDone={() => finishSignIn(tool.id, '')} />
                     )}
                   </li>
 
@@ -904,7 +928,7 @@ export function MachineAITools({
                         {editingColorAccountId === record.id && renderAccountColorSwatches(record.id, record.accent_color || '')}
                         {record.configured !== false && renderUsage(tool.id, record.id)}
                         {isSigningThis && (
-                          <ServerSignIn server={server} provider={tool.id} accountId={record.id} onDone={() => { setSigningIn(null); void reload(true) }} />
+                          <ServerSignIn server={server} provider={tool.id} accountId={record.id} onDone={() => finishSignIn(tool.id, record.id)} />
                         )}
                       </li>
                     )

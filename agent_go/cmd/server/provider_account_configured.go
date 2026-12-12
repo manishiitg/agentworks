@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"log"
 	"strings"
 	"sync"
 	"time"
@@ -147,6 +148,7 @@ func (api *StreamingAPI) fillProviderAccountConfigured(ctx context.Context, view
 		byID[records[i].ID] = &records[i]
 	}
 	keys := MergedProviderAPIKeys(ctx)
+	forceRefresh := providerAccountConfiguredShouldWait(ctx)
 	var wg sync.WaitGroup
 	pending := map[int]string{}
 	for i := range views {
@@ -157,10 +159,10 @@ func (api *StreamingAPI) fillProviderAccountConfigured(ctx context.Context, view
 			// Whose login it is, from the same status check as the
 			// Status button (a key has no identity to show).
 			if configured {
-				if entry, fresh, stale := lookupProviderAccountEntry(view.ID); fresh {
+				if entry, fresh, stale := lookupProviderAccountEntry(view.ID); fresh && !forceRefresh {
 					view.Identity = entry.identity
 				} else {
-					if stale {
+					if fresh || stale {
 						view.Identity = entry.identity
 					}
 					pending[i] = view.ID
@@ -183,10 +185,10 @@ func (api *StreamingAPI) fillProviderAccountConfigured(ctx context.Context, view
 			view.Configured = &configured
 			continue
 		}
-		if entry, fresh, stale := lookupProviderAccountEntry(view.ID); fresh {
+		if entry, fresh, stale := lookupProviderAccountEntry(view.ID); fresh && !forceRefresh {
 			view.Configured, view.Identity = entry.configured, entry.identity
 			continue
-		} else if stale {
+		} else if fresh || stale {
 			view.Configured, view.Identity = entry.configured, entry.identity
 		}
 		pending[i] = view.ID
@@ -219,7 +221,7 @@ func (api *StreamingAPI) fillProviderAccountConfigured(ctx context.Context, view
 			}
 		}(id)
 	}
-	if !providerAccountConfiguredShouldWait(ctx) {
+	if !forceRefresh {
 		return
 	}
 	done := make(chan struct{})
@@ -229,9 +231,11 @@ func (api *StreamingAPI) fillProviderAccountConfigured(ctx context.Context, view
 	case <-time.After(providerAccountConfiguredWait):
 	case <-ctx.Done():
 	}
+	signedIn, signedOut, unknown := 0, 0, 0
 	for i, id := range pending {
 		entry, ok := cachedProviderAccountEntry(id)
 		if !ok {
+			unknown++
 			continue
 		}
 		views[i].Identity = entry.identity
@@ -239,5 +243,13 @@ func (api *StreamingAPI) fillProviderAccountConfigured(ctx context.Context, view
 		if views[i].Relation != "server" {
 			views[i].Configured = entry.configured
 		}
+		if views[i].Configured == nil {
+			unknown++
+		} else if *views[i].Configured {
+			signedIn++
+		} else {
+			signedOut++
+		}
 	}
+	log.Printf("[PROVIDER_ACCOUNT] event=list_refreshed checked=%d signed_in=%d signed_out=%d unknown=%d", len(pending), signedIn, signedOut, unknown)
 }

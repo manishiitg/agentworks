@@ -308,6 +308,8 @@ func (s *providerSetupSession) finish(err error) {
 		delete(s.subscribers, subscriber)
 	}
 	provider := s.provider
+	action := s.action
+	bindingID := s.bindingID
 	log.Printf("[PROVIDER_SETUP] session=%s provider=%s action=%s finished status=%s exit_code=%d", s.id, s.provider, s.action, s.status, code)
 	if err != nil {
 		reason := fmt.Sprintf("exit_%d", code)
@@ -322,6 +324,14 @@ func (s *providerSetupSession) finish(err error) {
 	}
 	s.mu.Unlock()
 	invalidateProviderAuthProbe(provider)
+	if action == "authenticate" {
+		accountID := bindingID
+		if accountID == "" || accountID == provider {
+			accountID = "global:" + provider
+		}
+		forgetProviderAccountStatus(accountID)
+		log.Printf("[PROVIDER_ACCOUNT] event=auth_cache_cleared account=%s provider=%s exit_code=%d", accountID, provider, code)
+	}
 }
 
 func (s *providerSetupSession) subscribe() ([]byte, <-chan []byte, func()) {
