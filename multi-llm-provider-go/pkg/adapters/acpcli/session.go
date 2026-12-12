@@ -240,14 +240,14 @@ func (s *session) closeNow() {
 }
 
 // toolMode validates the chat's native tools setting. "full" needs a confined
-// launch, exactly like the other coding agents.
+// launch (hosted servers) or a personal machine, like the other coding agents.
 func toolMode(opts *llmtypes.CallOptions) (string, error) {
 	mode := strings.ToLower(stringMetadata(opts, MetadataKeyNativeToolsMode))
 	switch mode {
 	case "", "mcp_only":
 	case "full":
-		if opts == nil || !opts.CLISecurity.Confined() {
-			return "", fmt.Errorf("ACP full native tools require a confined launch (Landlock on Linux, Seatbelt on a Mac)")
+		if opts == nil || !opts.CLISecurity.NativeToolsAllowed() {
+			return "", fmt.Errorf("ACP full native tools need a sandboxed server launch or a personal machine")
 		}
 	default:
 		return "", fmt.Errorf("ACP native tools mode %q: want mcp_only or full", mode)
