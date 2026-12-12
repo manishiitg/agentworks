@@ -162,7 +162,7 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
   const view = useChatContextView(sessionId || '')
   const access = view?.access
   const [open, setOpen] = useState(false)
-  const [tab, setTab] = useState<'chat' | 'replies'>('chat')
+  const [tab, setTab] = useState<'chat' | 'replies'>('replies')
   const [subView, setSubView] = useState<'main' | 'limit'>('main')
   const [workerDetails, setWorkerDetails] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -175,7 +175,7 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setOpen(false)
-        setTab('chat')
+        setTab('replies')
         setSubView('main')
         setWorkerDetails(false)
       }
@@ -226,7 +226,7 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
   const handleOpenChange = (next: boolean) => {
     setOpen(next)
     if (!next) {
-      setTab('chat')
+      setTab('replies')
       setSubView('main')
       setWorkerDetails(false)
     }
@@ -311,16 +311,16 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
 
   const menuBody = <>
         {replies && <div role="tablist" aria-label="Chat settings sections" className="grid grid-cols-2 gap-1 border-b border-border bg-muted/35 p-1.5">
-          <button type="button" role="tab" aria-selected={activeTab === 'chat'} data-testid="chat-mode-tab-chat"
-            onClick={() => { setTab('chat'); setSubView('main') }}
-            className={`flex items-center justify-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${activeTab === 'chat' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>
-            This chat
-          </button>
           <button type="button" role="tab" aria-selected={activeTab === 'replies'} data-testid="chat-mode-tab-replies"
             onClick={() => { setTab('replies'); setSubView('main') }}
             className={`flex items-center justify-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${activeTab === 'replies' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>
             <span>Replies</span>
             <span className="rounded-full bg-muted px-1.5 text-[10px] font-normal text-muted-foreground">All</span>
+          </button>
+          <button type="button" role="tab" aria-selected={activeTab === 'chat'} data-testid="chat-mode-tab-chat"
+            onClick={() => { setTab('chat'); setSubView('main') }}
+            className={`flex items-center justify-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${activeTab === 'chat' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>
+            This chat
           </button>
         </div>}
 
