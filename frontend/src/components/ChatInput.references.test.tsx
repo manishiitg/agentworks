@@ -481,3 +481,37 @@ it('hides Connected CLIs on empty #, collapses unnamed duplicate CLI sessions to
   await edit('#analyst')
   expect(options().map(el => el.getAttribute('aria-label'))).toEqual(['Billing Analyst'])
 })
+
+it('shows a non-layout-shifting drop overlay across the full composer card without flickering on child dragleave (#7225)', async () => {
+  const card = host.querySelector<HTMLElement>('[data-chat-composer-card]')!
+  expect(card).not.toBeNull()
+  expect(card.className).toContain('relative')
+
+  const makeDragEvent = (type: string, relatedTarget: Node | null = null) => {
+    const event = new Event(type, { bubbles: true, cancelable: true })
+    Object.defineProperty(event, 'dataTransfer', { value: { types: ['Files'], files: [], dropEffect: 'none' } })
+    if (relatedTarget !== undefined) Object.defineProperty(event, 'relatedTarget', { value: relatedTarget })
+    return event
+  }
+
+  // Enter the composer card with a file drag -> overlay mounts with pointer-events-none + absolute (0px layout shift).
+  await act(async () => { card.dispatchEvent(makeDragEvent('dragenter')) })
+  const overlay = host.querySelector<HTMLElement>('[data-testid="chat-input-drop-overlay"]')
+  expect(overlay).not.toBeNull()
+  expect(overlay!.className).toContain('pointer-events-none')
+  expect(overlay!.className).toContain('absolute')
+
+  // Moving across child elements inside the card (e.g. textarea -> controls) must NOT flicker/dismiss the overlay.
+  await act(async () => { input.dispatchEvent(makeDragEvent('dragleave', card)) })
+  expect(host.querySelector('[data-testid="chat-input-drop-overlay"]')).not.toBeNull()
+
+  // Leaving the card entirely clears the overlay.
+  await act(async () => { card.dispatchEvent(makeDragEvent('dragleave', document.body)) })
+  expect(host.querySelector('[data-testid="chat-input-drop-overlay"]')).toBeNull()
+
+  // Re-entering and cancelling the drag via window dragend also clears the overlay.
+  await act(async () => { card.dispatchEvent(makeDragEvent('dragover')) })
+  expect(host.querySelector('[data-testid="chat-input-drop-overlay"]')).not.toBeNull()
+  await act(async () => { window.dispatchEvent(new Event('dragend')) })
+  expect(host.querySelector('[data-testid="chat-input-drop-overlay"]')).toBeNull()
+})

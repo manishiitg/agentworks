@@ -9,7 +9,7 @@ import { TID } from '../../testids'
 
 /** Shared composer presentation. Crew and Code use the default variant. */
 export const PRODUCT_COMPOSER_BAND_CLASS = 'border-t border-border bg-background py-1.5 shadow-[0_-8px_24px_rgba(15,23,42,0.08)]'
-export const PRODUCT_COMPOSER_CARD_CLASS = 'space-y-0.5 rounded-2xl border border-border bg-surface-composer px-1.5 py-0.5 shadow-sm transition-colors duration-150 focus-within:border-ring'
+export const PRODUCT_COMPOSER_CARD_CLASS = 'relative space-y-0.5 rounded-2xl border border-border bg-surface-composer px-1.5 py-0.5 shadow-sm transition-colors duration-150 focus-within:border-ring'
 
 export function ChatComposerBand({ product = false, className, ...props }: HTMLAttributes<HTMLDivElement> & { product?: boolean }) {
   return <div
@@ -35,7 +35,7 @@ export function ChatComposerCard({ product = false, className, ...props }: HTMLA
     data-chat-composer-card
     className={cn(product
       ? PRODUCT_COMPOSER_CARD_CLASS
-      : 'space-y-1 rounded-xl border border-border bg-surface-composer p-1.5 shadow-sm transition focus-within:border-ring', className)}
+      : 'relative space-y-1 rounded-xl border border-border bg-surface-composer p-1.5 shadow-sm transition focus-within:border-ring', className)}
     {...props}
   />
 }
@@ -124,16 +124,17 @@ export function resizeChatComposerTextarea(
 }
 
 /** One form/card/textarea layout shared by the full ChatInput and API adapters. */
-export function ChatComposerForm({ product = false, className, onSubmit, aboveCard, children }: {
+export function ChatComposerForm({ product = false, className, onSubmit, aboveCard, cardProps, children }: {
   product?: boolean
   className?: string
   onSubmit: FormEventHandler<HTMLFormElement>
   aboveCard?: ReactNode
+  cardProps?: HTMLAttributes<HTMLDivElement>
   children: ReactNode
 }) {
   return <form onSubmit={onSubmit} autoComplete="off" className={cn(product ? 'relative' : 'relative space-y-1', className)}>
     {aboveCard}
-    <ChatComposerCard product={product}>{children}</ChatComposerCard>
+    <ChatComposerCard product={product} {...cardProps}>{children}</ChatComposerCard>
   </form>
 }
 
