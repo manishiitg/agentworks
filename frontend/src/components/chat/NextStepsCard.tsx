@@ -4,6 +4,7 @@ import { ListChecks, X } from 'lucide-react'
 import { useChatStore } from '../../stores/useChatStore'
 import { agentApi } from '../../services/api'
 import { currentNextStepsEvent, nextStepsOf, type NextOption, type NextSteps } from '../../utils/nextSteps'
+import { recordNextCardDiagnostic } from '../../utils/chatDeliveryTelemetry'
 import { TID } from '../../testids'
 
 // Summary and next steps (owner, 26 Nov, like Claude Desktop): the agent's last reply ended with a short summary, one
@@ -141,7 +142,7 @@ export function useNextSteps(session: string | null, available: boolean) {
     clearSessionNextCardWaiting(session)
     void agentApi.forwardWorkerQuestion(session, 'next-card', 'dismiss').catch(() => {})
   }, [session, event, steps])
-  return { steps: shown, dismiss }
+  return { steps: shown, dismiss, dismissed: isDismissed }
 }
 
 // Where each chat's card goes: the transcript's footer, inside the scroller, after the last reply.
@@ -161,10 +162,40 @@ export function NextStepsSlotHost({ slotId }: { slotId: string }) {
   return <div ref={register} data-next-steps-slot={slotId} className="px-3 empty:hidden" />
 }
 
-/** Shows the card after the last reply (the transcript's slot for this chat); with no slot on screen, above the message box. */
-export function NextStepsSlot({ tabId, children }: { tabId: string; children: ReactNode }) {
-  const host = useSyncExternalStore(subscribeSlots, () => slots.get(tabId) ?? null)
-  return host ? createPortal(children, host) : <>{children}</>
+/** Shows the card after the last reply (the transcript's slot for this chat); with no connected slot on screen, above the message box. */
+export function NextStepsSlot({ tabId, sessionId, children }: { tabId: string; sessionId?: string | null; children: ReactNode }) {
+  const host = useSyncExternalStore(subscribeSlots, () => {
+    const el = slots.get(tabId) ?? null
+    return el && el.isConnected ? el : null
+  })
+  useEffect(() => {
+    const raw = slots.get(tabId) ?? null
+    if (raw && !raw.isConnected) {
+      slots.delete(tabId)
+      notifySlots()
+      if (sessionId) recordNextCardDiagnostic(sessionId, tabId, 'slot_issue', 'detached_slot', 'fallback=inline')
+      return
+    }
+    if (!sessionId || typeof window === 'undefined') return
+    if (!host) {
+      recordNextCardDiagnostic(sessionId, tabId, 'slot_issue', 'no_slot_host', 'fallback=inline')
+      return
+    }
+    const raf = window.requestAnimationFrame(() => {
+      if (!host.isConnected) {
+        recordNextCardDiagnostic(sessionId, tabId, 'slot_issue', 'detached_after_mount', 'connected=false')
+        return
+      }
+      const rect = host.getBoundingClientRect()
+      if (rect.height <= 0) {
+        recordNextCardDiagnostic(sessionId, tabId, 'slot_issue', 'zero_height', `w=${Math.round(rect.width)} h=${Math.round(rect.height)} top=${Math.round(rect.top)}`)
+      } else if (rect.top >= window.innerHeight) {
+        recordNextCardDiagnostic(sessionId, tabId, 'slot_issue', 'below_fold', `top=${Math.round(rect.top)} vh=${Math.round(window.innerHeight)} h=${Math.round(rect.height)}`)
+      }
+    })
+    return () => window.cancelAnimationFrame(raf)
+  }, [tabId, sessionId, host])
+  return host && host.isConnected ? createPortal(children, host) : <>{children}</>
 }
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '')

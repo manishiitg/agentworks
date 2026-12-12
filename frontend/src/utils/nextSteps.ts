@@ -89,3 +89,46 @@ export function currentNextStepsEvent(events: PollingEvent[] | undefined): Polli
 export function nextStepsOf(event: PollingEvent | undefined): NextSteps | undefined {
   return event ? parseNextSteps(completionText(event)) : undefined
 }
+
+export type NextStepsDiagnosis = {
+  reason: 'no_events' | 'provisional_user' | 'user_after_reply' | 'no_next_block' | 'empty_completion' | 'no_completion' | 'matched'
+  eventId?: string
+  detail: string
+}
+
+/** Explains why currentNextStepsEvent matched or returned undefined, using content-free metadata only. */
+export function diagnoseNextSteps(events: PollingEvent[] | undefined): NextStepsDiagnosis {
+  if (!events || events.length === 0) return { reason: 'no_events', detail: 'count=0' }
+  const tail = events.slice(-8).map(e => e.type || '?').join(',')
+  let candidate: PollingEvent | undefined
+  let sawEmptyCompletion = false
+  for (let i = events.length - 1; i >= 0; i--) {
+    const event = events[i]
+    if (event.type === 'user_message') {
+      if (isProvisionalUserMessage(event)) {
+        return { reason: 'provisional_user', eventId: event.id, detail: `idx=${i}/${events.length} tail=${tail}` }
+      }
+      if (!candidate) {
+        return { reason: 'user_after_reply', eventId: event.id, detail: `idx=${i}/${events.length} tail=${tail}` }
+      }
+      return { reason: 'matched', eventId: candidate.id, detail: `count=${events.length} tail=${tail}` }
+    }
+    if (candidate) continue
+    if (event.type !== 'unified_completion' && event.type !== 'llm_generation_end') continue
+    const text = completionText(event)
+    if (!text) {
+      sawEmptyCompletion = true
+      continue
+    }
+    if (!parseNextSteps(text)) {
+      return {
+        reason: 'no_next_block',
+        eventId: event.id,
+        detail: `type=${event.type} len=${text.length} fence=${text.includes('```next')} idx=${i}/${events.length} tail=${tail}`,
+      }
+    }
+    candidate = event
+  }
+  if (candidate) return { reason: 'matched', eventId: candidate.id, detail: `count=${events.length} tail=${tail}` }
+  return { reason: sawEmptyCompletion ? 'empty_completion' : 'no_completion', detail: `count=${events.length} tail=${tail}` }
+}
