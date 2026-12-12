@@ -80,7 +80,7 @@ describe('StartPage SSH machine flow', () => {
     vi.clearAllMocks()
   })
 
-  it('offers Connect SSH machine even when no servers are connected yet', async () => {
+  it('offers Add SSH machine even when no servers are connected yet', async () => {
     const host = document.createElement('div')
     document.body.appendChild(host)
     const root = createRoot(host)
@@ -91,9 +91,9 @@ describe('StartPage SSH machine flow', () => {
 
       const locBtn = host.querySelector(`[data-testid="${TID.NEW_PROJECT_LOCATION}"]`) as HTMLButtonElement
       await act(async () => { locBtn.click() })
-      expect(host.textContent).toContain('Connect SSH machine…')
+      expect(host.textContent).toContain('Add SSH machine…')
 
-      await act(async () => { findButtonByText(host, 'Connect SSH machine…').click() })
+      await act(async () => { findButtonByText(host, 'Add SSH machine…').click() })
       const finishBtn = document.body.querySelector('[data-testid="finish-ssh"]') as HTMLButtonElement
       expect(finishBtn).not.toBeNull()
 
@@ -104,6 +104,38 @@ describe('StartPage SSH machine flow', () => {
       expect(host.querySelector(`[data-testid="${TID.AGENT_PLACE}"]`)).toBeNull()
       await act(async () => { (host.querySelector(`[data-testid="${TID.NEW_PROJECT_LOCATION}"]`) as HTMLButtonElement).click() })
       expect(host.querySelector(`[data-testid="${TID.AGENT_PLACE}"][aria-checked="true"]`)?.textContent).toContain('gpu-box')
+    } finally {
+      await act(async () => root.unmount())
+      host.remove()
+    }
+  })
+
+  it('routes a project selection to a thread on its machine, then resets to new project when changing place', async () => {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    const onSend = vi.fn()
+    const onThread = vi.fn()
+    const project = { id: 'x', name: 'Example', connection: 'lab', place: 'Lab' }
+    try {
+      await act(async () => {
+        root.render(<StartPage mode="new" place="This Mac" canChooseFolder projects={[project]}
+          servers={[{ id: 'lab', name: 'Lab', kind: 'ssh', online: true }]} onSend={onSend} onThread={onThread} />)
+      })
+      const click = (id: string) => act(async () => { host.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)!.click() })
+      await click(TID.NEW_PROJECT_FOLDER)
+      expect(host.querySelector('[role="menuitem"]')?.textContent).toContain('Example')
+      await act(async () => { findButtonByText(host, 'Example').click() })
+      expect(host.querySelector(`[data-testid="${TID.NEW_PROJECT_LOCATION}"]`)?.textContent).toContain('Lab')
+      await act(async () => { setTextareaValue(host.querySelector('textarea')!, 'Review draft') })
+      await click(TID.NEW_PROJECT_SEND)
+      expect(onThread).toHaveBeenCalledWith('Review draft', project)
+      expect(onSend).not.toHaveBeenCalled()
+      await click(TID.NEW_PROJECT_LOCATION)
+      await act(async () => { host.querySelector<HTMLButtonElement>('[data-id="mac"]')!.click() })
+      await click(TID.NEW_PROJECT_SEND)
+      expect(onSend).toHaveBeenCalledWith('Review draft', undefined, undefined, undefined, true)
+      expect(onThread).toHaveBeenCalledTimes(1)
     } finally {
       await act(async () => root.unmount())
       host.remove()

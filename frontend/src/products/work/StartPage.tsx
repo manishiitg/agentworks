@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowUp, Cloud, Folder, Laptop, Loader2, Plus, Server, Sparkles, Trash2 } from 'lucide-react'
-import { FolderChoice, folderName, type FolderChoiceValue } from './FolderChoice'
+import { FolderChoice, folderName, type FolderProject, type FolderChoiceValue } from './FolderChoice'
 import { NewProjectModelChip } from './NewProjectModelChip'
 import type { RunsOnSelection } from './RunsOnPicker'
 import api, { agentApi } from '../../services/api'
@@ -38,7 +38,9 @@ export type StartServer = {
   sshKeyFile?: string
 }
 
-export function StartPage({ mode, place, projectId, projectFolder, canChooseFolder, servers = [], submitting = false, error, onSend, onBringInSetup, onChatImported, setupResults }: {
+export function StartPage({ projects, onThread, mode, place, projectId, projectFolder, canChooseFolder, servers = [], submitting = false, error, onSend, onBringInSetup, onChatImported, setupResults }: {
+  projects?: FolderProject[]
+  onThread?: (text: string, project: FolderProject) => void
   mode: 'new' | 'project'
   /** Where it runs, as the server says: This Mac, or the server's name. */
   place: string
@@ -73,7 +75,7 @@ export function StartPage({ mode, place, projectId, projectFolder, canChooseFold
     try {
       await desktopRequest(`/${encodeURIComponent(connectionId)}`, 'DELETE')
       setRemoving(null)
-      if (server?.id === connectionId) setServer(undefined)
+      if (server?.id === connectionId) pickPlace(undefined)
       await useConnectedWorkStore.getState().refresh(true)
     } catch (cause) {
       setKeyError(cause instanceof Error ? cause.message : 'Could not remove that machine.')
@@ -93,6 +95,7 @@ export function StartPage({ mode, place, projectId, projectFolder, canChooseFold
   const [summaryClosed, setSummaryClosed] = useState(false)
   // Default to a new folder on this Mac and SSH machines so Send works immediately (#7310);
   // the request carries no folder and the server creates and names it from the first message.
+  const [target, setTarget] = useState<FolderProject>()
   const [choice, setChoice] = useState<FolderChoiceValue>('new')
   const folder: StartFolder = choice && choice !== 'new' ? choice : undefined
   const [menu, setMenu] = useState<'place' | false>(false)
@@ -110,11 +113,13 @@ export function StartPage({ mode, place, projectId, projectFolder, canChooseFold
   // The server says which CLI and model the first chat starts on.
   useEffect(() => {
     let active = true
-    if (mode === 'project' && projectId) void agentApi.getAgentProfileChatModelState('work', projectId).then(data => { if (active) setModel(data.new_chat_model) }).catch(() => {})
+    setModel(undefined)
+    if (target) void agentApi.getAgentProfileChatModelState('work', target.id, target.connection).then(data => { if (active) setModel(data.new_chat_model) }).catch(() => {})
+    else if (mode === 'project' && projectId) void agentApi.getAgentProfileChatModelState('work', projectId).then(data => { if (active) setModel(data.new_chat_model) }).catch(() => {})
     // New project: the model a new project starts on.
-    else if (mode === 'new') { setModel(undefined); void api.get('/api/agent-profiles/work/chat-models', { connection: liveServer?.id }).then(({ data }) => { if (active) setModel(data?.new_chat_model) }).catch(() => {}) }
+    else if (mode === 'new') { void api.get('/api/agent-profiles/work/chat-models', { connection: liveServer?.id }).then(({ data }) => { if (active) setModel(data?.new_chat_model) }).catch(() => {}) }
     return () => { active = false }
-  }, [mode, projectId, liveServer?.id])
+  }, [mode, projectId, liveServer?.id, target])
   useEffect(() => {
     if (!menu) return
     const close = (event: MouseEvent) => { if (!under.current?.contains(event.target as Node)) setMenu(false) }
@@ -133,15 +138,22 @@ export function StartPage({ mode, place, projectId, projectFolder, canChooseFold
   const newMacSchedules = useMacSchedules(sheet && isSSH && folder ? folder : undefined, isSSH ? liveServer?.name : undefined)
   const newChats = useFolderChats(sheet && folder ? { root_path: folder, ...(claude.claudeDir ? { claude_dir: claude.claudeDir } : {}) } : null, isSSH ? liveServer?.id : undefined)
   const setupFolder = mode === 'new' ? (folder ? folderName(folder) : '') : projectFolder || ''
+  const targetAvailable = !target || projects?.some(p => p.id === target.id && p.connection === target.connection)
   const placeOffline = Boolean(liveServer && !liveServer.online)
   const send = () => {
     if (text.trim() && !submitting && !placeOffline) {
+      if (target) {
+        if (targetAvailable) onThread?.(text.trim(), target)
+        return
+      }
       const makeNewFolder = supportsFolderAndImport && choice === 'new'
       onSend(text.trim(), supportsFolderAndImport ? folder : undefined, liveServer, supportsFolderAndImport ? runsOn : undefined, makeNewFolder || undefined)
     }
   }
   const pickPlace = (next?: StartServer) => {
     if (next?.id !== server?.id) {
+      setTarget(undefined)
+      setSheet(false)
       setChoice('new')
       setRunsOn(undefined)
     }
@@ -155,7 +167,7 @@ export function StartPage({ mode, place, projectId, projectFolder, canChooseFold
   const machine = desktopLabels()
   const displayPlace = place === 'This Mac' ? machine.ThisComputer : place
   const activePlaceName = liveServer?.name || displayPlace
-  // Where it runs (#7288, #7310): one quiet "Runs on <place> · Change" line; place cards appear only after Change.
+  // The project sets the place. Changing it switches back to creating a project.
   const choosesPlace = mode === 'new' && (servers.length > 0 || canChooseFolder)
   // A machine connected a moment ago may not be in the list yet.
   const placeServers = liveServer && !servers.some(entry => entry.id === liveServer.id) ? [liveServer, ...servers] : servers
@@ -165,7 +177,7 @@ export function StartPage({ mode, place, projectId, projectFolder, canChooseFold
     ...placeServers.map(entry => ({
       id: entry.id,
       kind: entry.kind === 'ssh' ? 'ssh' as const : 'online' as const,
-      name: entry.name,
+      name: entry.kind === 'ssh' ? entry.name : `Online · ${entry.name}`,
       line: entry.online
         ? (entry.kind === 'ssh' && entry.sshUser && entry.sshTarget ? `${entry.sshUser} · always on over SSH` : awayLine)
         : (entry.sshError ? `Can’t connect: ${entry.sshError}` : entry.sshState === 'reconnecting' ? 'Reconnecting SSH tunnel…' : 'Can’t be reached right now'),
@@ -199,50 +211,60 @@ export function StartPage({ mode, place, projectId, projectFolder, canChooseFold
           onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); send() } }}
           placeholder="Describe a task or ask a question" aria-label="Your first message" data-testid={TID.NEW_PROJECT_INPUT}
           className="max-h-60 min-h-11 w-full resize-none bg-transparent text-[15px] text-foreground outline-none [field-sizing:content] placeholder:text-muted-foreground disabled:opacity-60" />
-        <div className="mt-1.5 flex items-center justify-between gap-2">
+        <div className="mt-1.5 flex items-center justify-end gap-2">
           <div className="min-w-0">
-            {supportsFolderAndImport ? <NewProjectModelChip fallbackLabel={model?.display_label} connection={isSSH ? liveServer?.id : undefined} machineLabel={isSSH ? liveServer?.name : undefined} onChange={setRunsOn} />
+            {supportsFolderAndImport && !target ? <NewProjectModelChip fallbackLabel={model?.display_label} connection={isSSH ? liveServer?.id : undefined} machineLabel={isSSH ? liveServer?.name : undefined} onChange={setRunsOn} />
               : model?.display_label && <span className={pill} title="The model a new chat starts on; change it in the chat's message box">{model.display_label}{model.reasoning_effort && <span className="capitalize">{model.reasoning_effort}</span>}</span>}
           </div>
-          <ChatComposerSendButton type="submit" data-testid={TID.NEW_PROJECT_SEND} aria-label="Send" disabled={!text.trim() || submitting || placeOffline}
+          <ChatComposerSendButton type="submit" data-testid={TID.NEW_PROJECT_SEND} aria-label="Send" disabled={!text.trim() || submitting || placeOffline || !targetAvailable}
             className="h-8 w-8 shrink-0 rounded-full">{submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}</ChatComposerSendButton>
         </div>
       </form>
       <div ref={under} className="mt-2.5 space-y-1.5 px-1 text-sm">
-        <div className="flex flex-wrap items-center gap-1.5 text-muted-foreground">
-          {liveServer ? (isSSH ? <Server className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> : <Cloud className="h-3.5 w-3.5 shrink-0 text-sky-500" aria-hidden="true" />)
-            : (place === 'This Mac' ? <Laptop className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> : <Server className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />)}
-          <span>Runs on</span>
-          <span className="max-w-xs truncate font-medium text-foreground" title={activePlaceName}>{activePlaceName}</span>
-          {choosesPlace ? <>
-            <span aria-hidden="true">·</span>
-            <button type="button" aria-expanded={menu === 'place'} onClick={() => setMenu(menu === 'place' ? false : 'place')} data-testid={TID.NEW_PROJECT_LOCATION}
-              className="rounded-md px-1.5 py-0.5 text-sm font-medium text-primary hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-              {menu === 'place' ? 'Done' : (placeServers.length > 0 ? 'Change' : 'Add a machine')}
-            </button>
-          </> : <span data-testid={TID.NEW_PROJECT_LOCATION} className="sr-only">{displayPlace}</span>}
-        </div>
         {mode === 'project' ? projectFolder && <div className="flex items-center gap-1.5 text-muted-foreground" data-testid={TID.NEW_PROJECT_FOLDER} title="This project's folder">
           <Folder className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /><span className="truncate">{projectFolder}</span>
-        </div> : supportsFolderAndImport ? <div className="flex flex-wrap items-center gap-1.5 text-muted-foreground">
-          <FolderChoice value={choice} connection={isSSH ? liveServer?.id : undefined} machineName={isSSH ? liveServer?.name : undefined} onChange={next => { setChoice(next); input.current?.focus() }} />
-          {choice === 'new' && <span className="text-xs text-muted-foreground">(named from your first message)</span>}
-        </div> : liveServer && !isSSH && <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          <span>Managed on {liveServer.name} — no local folder needed</span>
+        </div> : (supportsFolderAndImport || projects) && <div className="flex flex-wrap items-center gap-1.5 text-muted-foreground">
+          <FolderChoice value={choice} projects={projects} selectedProject={target} managed={!supportsFolderAndImport} disabled={submitting}
+            onProject={project => {
+              const next = project.connection ? servers.find(entry => entry.id === project.connection) : undefined
+              if (project.connection && !next) return
+              pickPlace(next)
+              setTarget(project)
+              setSheet(false)
+              setChoice('new')
+              setRunsOn(undefined)
+            }}
+            connection={isSSH ? liveServer?.id : undefined} machineName={isSSH ? liveServer?.name : undefined}
+            onChange={next => {
+              setTarget(undefined)
+              setChoice(next)
+              setSheet(Boolean(onBringInSetup && next && next !== 'new'))
+              input.current?.focus()
+            }} />
+          {target ? <span className="text-xs">{targetAvailable ? 'New thread' : 'Project unavailable. Choose another.'}</span>
+            : choice === 'new' && <span className="text-xs text-muted-foreground">(named from your first message)</span>}
         </div>}
-
+        <button type="button" disabled={!choosesPlace || submitting} aria-expanded={menu === 'place'}
+          onClick={() => setMenu(menu === 'place' ? false : 'place')} data-testid={TID.NEW_PROJECT_LOCATION}
+          className="inline-flex max-w-full items-center gap-1.5 rounded-md px-2 py-1 text-sm text-muted-foreground enabled:hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring">
+          {liveServer ? (isSSH ? <Server className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> : <Cloud className="h-3.5 w-3.5 shrink-0 text-sky-500" aria-hidden="true" />)
+            : (place === 'This Mac' ? <Laptop className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> : <Server className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />)}
+          <span className="shrink-0">Runs on</span>
+          <span className="max-w-xs truncate font-medium text-foreground" title={activePlaceName}>{activePlaceName}</span>
+          {choosesPlace && <span className="shrink-0 text-xs text-primary">{menu === 'place' ? 'Done' : 'Change'}</span>}
+        </button>
         {menu === 'place' && <div role="region" aria-label="Choose where this project runs" className="mt-2 rounded-xl border border-border bg-card p-3 shadow-md">
           <p className="mb-2 text-xs text-muted-foreground">Choose where this project runs</p>
           <PlaceCards places={placeCards} value={liveServer?.id ?? 'mac'} onPick={id => pickPlace(placeServers.find(entry => entry.id === id))} />
           {(canChooseFolder || sshServers.length > 0) && <div className="mt-2.5 border-t border-border pt-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               {canChooseFolder && <button type="button" className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-primary hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => { setMenu(false); setConnectSSHOpen(true) }}>
-                <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />Connect SSH machine…
+                <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />Add SSH machine…
               </button>}
-              <span className="text-xs text-muted-foreground">Switching machine resets the folder</span>
+              <span className="text-xs text-muted-foreground">{target ? 'Changing place starts a new project' : 'Switching machine resets the folder'}</span>
             </div>
             {sshServers.length > 0 && <div className="mt-2 space-y-1">
-              <p className="px-1 text-[11px] font-medium text-muted-foreground">SSH machines</p>
+              <p className="px-1 text-[11px] font-medium text-muted-foreground">Other machines</p>
               {sshServers.map(entry => <div key={entry.id} className="rounded-lg px-1 py-0.5">
                 <div className="flex items-center justify-between gap-2 text-xs">
                   <span className="min-w-0 truncate text-muted-foreground">{entry.name}{!entry.online ? ' · offline' : ''}</span>

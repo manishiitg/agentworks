@@ -706,6 +706,9 @@ func (api *StreamingAPI) handleResolveAgentProfileConversation(w http.ResponseWr
 		}
 	}
 	ownerID, ownerName, canWrite := crewConversationTabAccess(r.Context(), productWorkspaceUserID(r.Context()), profile, conversation)
+	if trigger == "new_target" && profile.ID == crewProfileID && isSideChatConversationKey(conversation.ConversationKey) {
+		logNewTarget("project", crewResourceProjectID(conversation.ConversationKey), "selected_project")
+	}
 	writeAgentProfileJSON(w, http.StatusOK, AgentProfileConversationResponse{
 		TabOwnerID: ownerID, TabOwnerName: ownerName, CanWrite: canWrite,
 		IsDefaultAgent:  conversation.IsDefaultAgent,
