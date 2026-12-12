@@ -395,6 +395,7 @@ type apiSchemaTarget struct {
 
 func apiSchemaTargets() []apiSchemaTarget {
 	return []apiSchemaTarget{
+		{name: "bullpen.schema.json", schema: apicontract.BullpenSchema{}},
 		{name: "chat-queue.schema.json", schema: apicontract.ChatQueueSchema{}},
 		{name: "chat-submit.schema.json", schema: apicontract.ChatSubmitSchema{}},
 		{name: "commands.schema.json", schema: apicontract.CommandsSchema{}},

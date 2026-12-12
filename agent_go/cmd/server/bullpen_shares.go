@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 // A share lets one other person's agents chat with one of the owner's named
@@ -494,7 +495,7 @@ func (s agentMessageStore) sharedAgentItems(userID string, now time.Time) []map[
 
 // incomingShareActivity tells an owner which people's agents messaged their
 // agents through a grant: counts and times only, never message text.
-func (s agentMessageStore) incomingShareActivity(ownerID string, label func(string) string) []map[string]interface{} {
+func (s agentMessageStore) incomingShareActivity(ownerID string, label func(string) string) []apicontract.BullpenIncomingShare {
 	type key struct{ person, sender, agent string }
 	type tally struct {
 		count int
@@ -523,11 +524,17 @@ func (s agentMessageStore) incomingShareActivity(ownerID string, label func(stri
 			}
 		}
 	}
-	out := []map[string]interface{}{}
+	out := []apicontract.BullpenIncomingShare{}
 	for k, t := range tallies {
-		out = append(out, map[string]interface{}{"person": k.person, "sender_agent": k.sender, "agent_name": k.agent, "messages": t.count, "last_at": t.last})
+		out = append(out, apicontract.BullpenIncomingShare{
+			Person:      k.person,
+			SenderAgent: k.sender,
+			AgentName:   k.agent,
+			Messages:    t.count,
+			LastAt:      t.last,
+		})
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i]["last_at"].(time.Time).After(out[j]["last_at"].(time.Time)) })
+	sort.Slice(out, func(i, j int) bool { return out[i].LastAt.After(out[j].LastAt) })
 	return out
 }
 
@@ -564,6 +571,13 @@ func (api *StreamingAPI) bullpenShareClaims(w http.ResponseWriter, r *http.Reque
 	return bullpenBrowserClaims(w, r, mutate)
 }
 
+type bullpenSharesResponse struct {
+	Shares       []apicontract.BullpenShare         `json:"shares"`
+	Blocks       []apicontract.BullpenBlock         `json:"blocks"`
+	SharedWithMe []map[string]interface{}           `json:"shared_with_me"`
+	Incoming     []apicontract.BullpenIncomingShare `json:"incoming"`
+}
+
 func (api *StreamingAPI) handleBullpenShares(w http.ResponseWriter, r *http.Request) {
 	claims := api.bullpenShareClaims(w, r, false)
 	if claims == nil {
@@ -576,7 +590,7 @@ func (api *StreamingAPI) handleBullpenShares(w http.ResponseWriter, r *http.Requ
 	}
 	now := time.Now().UTC()
 	label := shareOwnerLabeler()
-	shares, blocks := []map[string]interface{}{}, []map[string]interface{}{}
+	shares, blocks := []apicontract.BullpenShare{}, []apicontract.BullpenBlock{}
 	for _, sh := range s.Shares {
 		if sh.OwnerUserID != claims.UserID {
 			continue
@@ -587,30 +601,52 @@ func (api *StreamingAPI) handleBullpenShares(w http.ResponseWriter, r *http.Requ
 				name = a.Name
 			}
 		}
-		state := "active"
+		state := apicontract.BullpenShareStateActive
 		if !sh.RevokedAt.IsZero() {
-			state = "revoked"
+			state = apicontract.BullpenShareStateRevoked
 		} else if !sh.live(now) {
-			state = "expired"
+			state = apicontract.BullpenShareStateExpired
 		}
-		row := map[string]interface{}{"share_id": sh.ID, "agent_name": name, "agent_id": sh.AgentID, "person": label(sh.SubjectUserID), "capability": sh.Capability, "created_at": sh.CreatedAt, "scope": map[bool]string{true: "everyone", false: "person"}[sh.serverScope()], "state": state}
+		scope := apicontract.BullpenShareScopePerson
+		if sh.serverScope() {
+			scope = apicontract.BullpenShareScopeEveryone
+		}
+		row := apicontract.BullpenShare{
+			ShareID:    sh.ID,
+			AgentName:  name,
+			AgentID:    sh.AgentID,
+			Person:     label(sh.SubjectUserID),
+			Capability: sh.Capability,
+			CreatedAt:  sh.CreatedAt,
+			Scope:      scope,
+			State:      state,
+		}
 		if !sh.serverScope() {
-			row["expires_at"] = sh.ExpiresAt // a share with everyone has no expiry
+			exp := sh.ExpiresAt
+			row.ExpiresAt = &exp // a share with everyone has no expiry
 		}
 		shares = append(shares, row)
 	}
 	for _, b := range s.Blocks {
 		if b.OwnerUserID == claims.UserID {
-			blocks = append(blocks, map[string]interface{}{"person": label(b.BlockedUserID), "blocked_at": b.At})
+			blocks = append(blocks, apicontract.BullpenBlock{
+				Person:    label(b.BlockedUserID),
+				BlockedAt: b.At,
+			})
 		}
 	}
 	sort.Slice(shares, func(i, j int) bool {
-		return shares[i]["created_at"].(time.Time).After(shares[j]["created_at"].(time.Time))
+		return shares[i].CreatedAt.After(shares[j].CreatedAt)
 	})
 	w.Header().Set("Cache-Control", "no-store")
 	sharedAgents := s.sharedAgentItems(claims.UserID, now)
 	projectAgentLabels(sharedAgents)
-	externalJSON(w, map[string]interface{}{"shares": shares, "blocks": blocks, "shared_with_me": sharedAgents, "incoming": s.incomingShareActivity(claims.UserID, label)})
+	externalJSON(w, bullpenSharesResponse{
+		Shares:       shares,
+		Blocks:       blocks,
+		SharedWithMe: sharedAgents,
+		Incoming:     s.incomingShareActivity(claims.UserID, label),
+	})
 }
 
 func (api *StreamingAPI) createShare(ctx context.Context, owner, agentName, subject string, ttl time.Duration) (map[string]interface{}, int, string, string) {

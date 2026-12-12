@@ -17,6 +17,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/productpolicy"
 )
 
@@ -407,15 +408,20 @@ func (api *StreamingAPI) handleBullpenNotices(w http.ResponseWriter, r *http.Req
 		externalError(w, http.StatusServiceUnavailable, "unavailable", "Notices are unavailable. Try again.")
 		return
 	}
-	items := []map[string]interface{}{}
+	items := []apicontract.BullpenNotice{}
 	for _, n := range s.Notices {
 		if n.OwnerUserID == claims.UserID {
-			items = append(items, map[string]interface{}{"notice_id": n.ID, "agent_name": n.AgentName, "text": n.Text, "at": n.At})
+			items = append(items, apicontract.BullpenNotice{
+				NoticeID:  n.ID,
+				AgentName: n.AgentName,
+				Text:      n.Text,
+				At:        n.At,
+			})
 		}
 	}
 	stampBullpenTiming(w, start, storeTime, "notices", time.Since(start)-storeTime)
 	w.Header().Set("Cache-Control", "no-store")
-	externalJSON(w, map[string]interface{}{"notices": items})
+	externalJSON(w, apicontract.BullpenNoticesResponse{Notices: items})
 }
 
 func (api *StreamingAPI) handleBullpenNoticeDismiss(w http.ResponseWriter, r *http.Request) {

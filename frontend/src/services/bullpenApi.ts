@@ -1,116 +1,72 @@
 import api from './api'
+import type {
+  BullpenAdminAgent,
+  BullpenAdminAuditResponse,
+  BullpenAdminAuditRow,
+  BullpenAdminPage,
+  BullpenAdminPerson,
+  BullpenAgent,
+  BullpenAgentsResponse,
+  BullpenAgentUsageResponse,
+  BullpenAgentUsageRow,
+  BullpenBlock,
+  BullpenIncomingShare,
+  BullpenNotice,
+  BullpenNoticesResponse,
+  BullpenShare,
+  BullpenShareScope,
+  BullpenShareState,
+  BullpenSharing,
+  BullpenUsage,
+  UsageCounters,
+  UsageHistory,
+  UsageReading,
+  UsageSession,
+} from '../generated/bullpen'
 
-export interface BullpenAgent {
-  usage?: BullpenUsage
-  usage_unavailable?: boolean
-  agent_id: string
-  agent_name: string
-  label?: string
-  target: string
-  examples?: string[]; purpose?: string
-  provider?: string
-  online: boolean
-  visibility_label: string
-  availability_label: string
-  presence?: string
-  repository?: string
-  branch?: string
-  activity?: string
-  activity_at?: string
-  type?: string
-  delivery_mode?: string
-  last_seen_at?: string
-  last_delivered_at?: string
-  update_needed?: boolean // the running helper's reported build differs from the one this server offers
-  owner?: string
-  shared?: boolean
-  published?: boolean // your own agent is published to the network
-  scope?: 'everyone' | 'person' // for an agent shared with you
+export type {
+  BullpenAdminAgent,
+  BullpenAdminAuditResponse,
+  BullpenAdminAuditRow,
+  BullpenAdminPage,
+  BullpenAdminPerson,
+  BullpenAgent,
+  BullpenAgentsResponse,
+  BullpenAgentUsageResponse,
+  BullpenAgentUsageRow,
+  BullpenBlock,
+  BullpenIncomingShare,
+  BullpenNotice,
+  BullpenNoticesResponse,
+  BullpenShare,
+  BullpenShareScope,
+  BullpenShareState,
+  BullpenSharing,
+  BullpenUsage,
+  UsageCounters,
+  UsageHistory,
+  UsageReading,
+  UsageSession,
 }
-
-export interface BullpenShare {
-  share_id: string
-  agent_name: string
-  person: string
-  expires_at?: string
-  scope?: 'everyone' | 'person'
-  state: 'active' | 'revoked' | 'expired'
-}
-
-export interface BullpenSharing {
-  shares: BullpenShare[]
-  blocks: { person: string; blocked_at: string }[]
-  shared_with_me: BullpenAgent[]
-  incoming: { person: string; sender_agent: string; agent_name: string; messages: number; last_at: string }[]
-}
-
-export interface BullpenNotice {
-  notice_id: string
-  agent_name: string
-  text: string
-  at: string
-}
-
-export interface BullpenAdminAgent {
-  agent_id: string
-  agent_name: string
-  label?: string
-  examples?: string[]; purpose?: string
-  provider?: string
-  online: boolean
-  presence?: string
-  created_at: string
-  attached: boolean
-  attachment_handle?: string
-  published?: boolean
-}
-
-export interface BullpenAdminPerson {
-  username: string
-  role: string
-  disabled: boolean
-  agents: BullpenAdminAgent[]
-}
-
-export interface BullpenAdminPage {
-  people: BullpenAdminPerson[]
-  total: number
-  next_cursor?: string
-}
-
-export interface BullpenAdminAuditRow {
-  at: string
-  admin: string
-  event: string
-  person: string
-  agent_id?: string
-  reason: string
-  result: string
-}
-
-export interface UsageCounters { input_tokens: number; output_tokens: number; cached_tokens: number }
-export interface UsageReading { reading_id: string; agent_id: string; observed_at: string; window_start: string; session: UsageCounters & { model?: string; source: string; skipped_records?: number; turn_count?: number; model_call_count?: number }; delta: UsageCounters; baseline: boolean; discontinuity?: boolean }
-export interface BullpenUsage extends UsageReading { reporting: boolean; available: boolean; reason?: string; today: UsageCounters; today_timezone: string }
-export interface UsageHistory { readings: UsageReading[]; before: number; has_more: boolean; retention_days: number; row_cap: number }
 
 export const bullpenApi = {
   usage: async (before?: number): Promise<UsageHistory> => (await api.get<UsageHistory>('/api/bullpen/usage', { params: { before } })).data,
   deleteUsage: async (): Promise<void> => { await api.delete('/api/bullpen/usage') },
   agents: async (signal?: AbortSignal): Promise<BullpenAgent[]> =>
-    (await api.get<{ agents: BullpenAgent[] | null }>('/api/bullpen/agents', { signal, params: { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone } })).data.agents ?? [],
-  agentUsage: async (signal?: AbortSignal): Promise<Pick<BullpenAgent, 'agent_id' | 'usage' | 'usage_unavailable'>[]> =>
-    (await api.get<{ agents: Pick<BullpenAgent, 'agent_id' | 'usage' | 'usage_unavailable'>[] | null }>('/api/bullpen/agents/usage', { signal, params: { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone } })).data.agents ?? [],
+    (await api.get<BullpenAgentsResponse>('/api/bullpen/agents', { signal, params: { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone } })).data.agents ?? [],
+  agentUsage: async (signal?: AbortSignal): Promise<BullpenAgentUsageRow[]> =>
+    (await api.get<BullpenAgentUsageResponse>('/api/bullpen/agents/usage', { signal, params: { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone } })).data.agents ?? [],
   sharing: async (signal?: AbortSignal): Promise<BullpenSharing> =>
     ((data: BullpenSharing) => ({ shares: data.shares ?? [], blocks: data.blocks ?? [], shared_with_me: data.shared_with_me ?? [], incoming: data.incoming ?? [] }))((await api.get<BullpenSharing>('/api/bullpen/shares', { signal })).data),
   notices: async (signal?: AbortSignal): Promise<BullpenNotice[]> =>
-    (await api.get<{ notices: BullpenNotice[] | null }>('/api/bullpen/notices', { signal })).data.notices ?? [],
+    (await api.get<BullpenNoticesResponse>('/api/bullpen/notices', { signal })).data.notices ?? [],
   dismissNotice: async (id: string): Promise<void> => {
     await api.delete('/api/bullpen/notices/' + encodeURIComponent(id))
   },
   adminAgents: async (q: string, cursor: string, signal?: AbortSignal): Promise<BullpenAdminPage> =>
     ((data: BullpenAdminPage) => ({ ...data, people: (data.people ?? []).map(person => ({ ...person, agents: person.agents ?? [] })) }))((await api.get<BullpenAdminPage>('/api/bullpen/admin/agents', { params: { q, cursor }, signal })).data),
   adminAudit: async (signal?: AbortSignal): Promise<BullpenAdminAuditRow[]> =>
-    (await api.get<{ audit: BullpenAdminAuditRow[] | null }>('/api/bullpen/admin/audit', { signal })).data.audit ?? [],
+    (await api.get<BullpenAdminAuditResponse>('/api/bullpen/admin/audit', { signal })).data.audit ?? [],
 }
 
 export function bullpenError(error: unknown): string {

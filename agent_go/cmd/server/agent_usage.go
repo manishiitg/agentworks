@@ -424,7 +424,21 @@ func (api *StreamingAPI) handleBullpenUsage(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	externalJSON(w, map[string]any{"readings": items, "before": next, "has_more": more, "retention_days": 90, "row_cap": agentUsageOwnerCap})
+	externalJSON(w, bullpenUsageHistoryResponse{
+		Readings:      items,
+		Before:        next,
+		HasMore:       more,
+		RetentionDays: 90,
+		RowCap:        agentUsageOwnerCap,
+	})
+}
+
+type bullpenUsageHistoryResponse struct {
+	Readings      []agentusage.Reading `json:"readings"`
+	Before        int64                `json:"before"`
+	HasMore       bool                 `json:"has_more"`
+	RetentionDays int                  `json:"retention_days"`
+	RowCap        int                  `json:"row_cap"`
 }
 
 type agentUsageTimezoneKey struct{}

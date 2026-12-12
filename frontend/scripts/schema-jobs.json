@@ -12,6 +12,12 @@
     "outputPath": "src/generated/events-bridge.ts"
   },
   {
+    "name": "bullpen",
+    "kind": "api",
+    "schemaPath": "../agent_go/schemas/bullpen.schema.json",
+    "outputPath": "src/generated/bullpen.ts"
+  },
+  {
     "name": "chat-queue",
     "kind": "api",
     "schemaPath": "../agent_go/schemas/chat-queue.schema.json",
