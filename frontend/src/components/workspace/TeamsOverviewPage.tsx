@@ -174,6 +174,6 @@ export default function TeamsOverviewPage({ embedded = false }: { embedded?: boo
         </div>
       </div>
     </div>
-    {catchUp && <CatchUpSheet teams={catchUpTeams} initialTeams={catchUp.teams} initialPeople={catchUp.users} onClose={() => setCatchUp(null)} />}
+    {catchUp && <CatchUpSheet teams={catchUpTeams} initialKind={catchUp.teams || catchUp.users ? 'others' : 'me'} initialTeams={catchUp.users ? undefined : catchUp.teams} initialPeople={catchUp.users} onClose={() => setCatchUp(null)} />}
   </section>
 }
