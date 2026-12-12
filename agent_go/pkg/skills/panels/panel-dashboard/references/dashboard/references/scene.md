@@ -8,6 +8,14 @@ license and version. Never assume an npm installer, CDN or network access.
 Artifacts need one self-contained HTML document with inline code and embedded
 assets. Keep live data in dashboards. Never embed private data in shared art.
 
+## Compose a readable scene
+
+Use depth when it explains a spatial relationship. For a warehouse layout, frame the whole floor first, highlight the selected bay and keep the aisle labels anchored as the camera moves. Give the reader a way back to the overview. For comparing quantities alone, use aligned bars.
+
+Fit the subject to the available viewport on resize, with space for controls. Keep the horizon stable and avoid moving the camera and the subject together unless needed. Use a key light and soft fill for solid meshes. Check silhouettes against both themes. Keep labels in a readable overlay and hide overlapping secondary labels before shrinking type.
+
+For Three.js or raw WebGL, size the drawing buffer to the displayed area and limit pixel density when needed. Reuse geometry and materials. Redraw after resize, selection and each seek, even while paused. Check the canvas itself in captured frames. A working toolbar can sit over a blank scene.
+
 ## Camera and controls
 
 This working starter draws a selectable layout. In an Artifact use the
