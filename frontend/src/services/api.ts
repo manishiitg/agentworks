@@ -2701,6 +2701,16 @@ export interface DirectRemoteDevice {
 
 export type DirectRemoteScope = 'selected' | 'all'
 
+export interface DirectRemotePlace {
+  id: string
+  name: string
+  kind: 'local' | 'ssh'
+  online: boolean
+  project_count: number
+  relayed_count?: number
+  server_signed_in?: boolean
+}
+
 export interface DirectRemoteStatusResponse {
   status: DirectRemoteState
   method: DirectRemoteMethod
@@ -2716,6 +2726,16 @@ export interface DirectRemoteStatusResponse {
   devices: DirectRemoteDevice[]
   allowed_projects?: string[]
   scope?: DirectRemoteScope
+  server_relay_enabled?: boolean
+  server_connection_id?: string
+  server_relay_syncing?: boolean
+  server_relay_error?: string
+  places?: DirectRemotePlace[]
+}
+
+export interface DirectRemoteServerRelayInput {
+  enabled: boolean
+  connection_id?: string
 }
 
 export interface DirectRemoteStartInput {
@@ -2735,10 +2755,18 @@ export interface DirectRemoteProjectsInput {
 }
 
 export const directRemoteApi = {
-  getStatus: async (connection?: string): Promise<DirectRemoteStatusResponse> => {
-    const response = await api.get('/api/direct-remote/status', {
+  getStatus: async (connection?: string, opts?: { refresh?: boolean }): Promise<DirectRemoteStatusResponse> => {
+    const path = opts?.refresh ? '/api/direct-remote/status?refresh=true' : '/api/direct-remote/status'
+    const response = await api.get(path, {
       skipSessionContext: true,
       ...(connection ? { connection } : {}),
+    })
+    return response.data
+  },
+  setServerRelay: async (input: DirectRemoteServerRelayInput): Promise<DirectRemoteStatusResponse> => {
+    const response = await api.post('/api/direct-remote/server-relay', input, {
+      skipSessionContext: true,
+      timeout: 60000,
     })
     return response.data
   },

@@ -2,7 +2,7 @@
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
-import { Files, Globe, Zap } from 'lucide-react'
+import { Files, Globe, Settings, Zap } from 'lucide-react'
 import type { ProductPanel } from '../productPanels'
 import type { WorkWorkspaceView } from './WorkWorkspacePane'
 
@@ -71,6 +71,7 @@ const root = createRoot(host)
 const panels: ProductPanel<WorkWorkspaceView>[] = [
   { id: 'files', label: 'Files', icon: Files },
   { id: 'mcp', label: 'Connections', icon: Globe },
+  { id: 'identity', label: 'Settings', icon: Settings },
 ]
 
 afterEach(async () => {
@@ -131,7 +132,7 @@ it('hides the bottom footer and ⋯ button, placing project tools inside ← Con
   }
 })
 
-it('renders Connections, Automations, Remote Control, and Artifacts as a compact 4-icon strip (#5754)', async () => {
+it('renders Connections, Automations, Project Settings, and Artifacts on own Mac projects without project-level Remote Control (#5754, #7423)', async () => {
   const runtimeWindow = window as Window & { __APP_RUNTIME_CONFIG__?: { deploymentMode?: string } }
   const previous = runtimeWindow.__APP_RUNTIME_CONFIG__
   runtimeWindow.__APP_RUNTIME_CONFIG__ = { deploymentMode: 'local' }
@@ -156,63 +157,35 @@ it('renders Connections, Automations, Remote Control, and Artifacts as a compact
     expect(strip).toBeTruthy()
     const conn = strip.querySelector<HTMLButtonElement>('[data-testid="context-connections"]')!
     const auto = strip.querySelector<HTMLButtonElement>('[data-testid="context-automations"]')!
-    const rc = strip.querySelector<HTMLButtonElement>('[data-testid="context-remote"]')!
+    const settingsBtn = strip.querySelector<HTMLButtonElement>('[data-testid="context-settings"]')!
     const art = strip.querySelector<HTMLButtonElement>('[data-testid="context-artifacts"]')!
+    expect(strip.querySelector('[data-testid="context-remote"]')).toBeNull()
     expect(conn.textContent).toBe('1')
     // Only active schedules (2) + active watchers (1) are counted; paused & completed rows are excluded (#7017).
     expect(auto.textContent).toBe('3')
     expect(auto.getAttribute('aria-label')).toContain('2 active schedules · 1 active watcher')
+    expect(settingsBtn.getAttribute('aria-label')).toBe('Project settings')
     expect(art.textContent).toBe('7')
-    expect(rc.dataset.status).toBe('on')
-    expect(rc.getAttribute('aria-label')).toContain('Remote Control · On')
 
     await act(async () => auto.click())
     expect(f.opened).toHaveBeenCalledWith('schedules')
 
-    await act(async () => rc.click())
-    expect(f.opened).toHaveBeenCalledWith('mcp')
+    await act(async () => settingsBtn.click())
+    expect(f.opened).toHaveBeenCalledWith('identity')
 
     await act(async () => art.click())
     expect(f.opened).toHaveBeenLastCalledWith('mcp')
 
     await act(async () => conn.click())
     expect(host.textContent).toContain('Connections')
-
-    // Mac offline shows amber warning dot and inline status note; Off shows no dot.
-    f.panelData = {
-      ...f.panelData,
-      sections: [
-        { id: 'connections', rows: [] },
-        { id: 'access', rows: [], access: { place: 'mac_off', tree: [] } },
-      ],
-    }
-    await act(async () => root.render(null))
-    await act(async () => root.render(
-      <WorkContextPanel workspacePath="Crew/demo" projectId="demo" panels={fullPanels} onOpen={f.opened} />,
-    ))
-    const rcOffline = host.querySelector<HTMLButtonElement>('[data-testid="context-remote"]')!
-    expect(rcOffline.dataset.status).toBe('warn')
-    expect(host.textContent).toContain('Remote Control · Mac offline')
-
-    f.panelData = {
-      ...f.panelData,
-      sections: [
-        { id: 'connections', rows: [] },
-        { id: 'access', rows: [], access: { place: 'offline', tree: [] } },
-      ],
-    }
-    await act(async () => root.render(
-      <WorkContextPanel workspacePath="Crew/demo" projectId="demo" panels={fullPanels} onOpen={f.opened} />,
-    ))
-    const rcOff = host.querySelector<HTMLButtonElement>('[data-testid="context-remote"]')!
-    expect(rcOff.dataset.status).toBe('idle')
-    expect(host.textContent).not.toContain('Remote Control · Mac offline')
+    // Settings is already in the tool strip, so Connections submenu does not duplicate it.
+    expect(host.textContent).not.toContain('Settings')
   } finally {
     runtimeWindow.__APP_RUNTIME_CONFIG__ = previous
   }
 })
 
-it('shows Remote Control in the right tool strip on online server projects (#6906)', async () => {
+it('shows Project Settings on own online projects and keeps Sharing icon on teammate-shared projects (#7423)', async () => {
   const runtimeWindow = window as Window & { __APP_RUNTIME_CONFIG__?: { deploymentMode?: string } }
   const previous = runtimeWindow.__APP_RUNTIME_CONFIG__
   runtimeWindow.__APP_RUNTIME_CONFIG__ = { deploymentMode: 'server' }
@@ -227,11 +200,31 @@ it('shows Remote Control in the right tool strip on online server projects (#690
     await act(async () => root.render(
       <WorkContextPanel workspacePath="Crew/demo" projectId="demo" panels={panels} onOpen={f.opened} />,
     ))
-    const rc = host.querySelector<HTMLButtonElement>('[data-testid="context-remote"]')!
-    expect(rc).toBeTruthy()
-    expect(rc.dataset.status).toBe('on')
-    expect(rc.getAttribute('aria-label')).toContain('Remote Control · On — click for QR & phone link')
-    await act(async () => rc.click())
+    expect(host.querySelector('[data-testid="context-remote"]')).toBeNull()
+    const ownSettings = host.querySelector<HTMLButtonElement>('[data-testid="context-settings"]')!
+    expect(ownSettings).toBeTruthy()
+    await act(async () => ownSettings.click())
+    expect(f.opened).toHaveBeenCalledWith('identity')
+
+    // Teammate-shared projects keep the Sharing icon (and mac_off warning note when offline).
+    f.panelData = {
+      sections: [
+        { id: 'connections', rows: [] },
+        { id: 'access', rows: [], access: { place: 'mac_off', role: 'member', tree: [] } },
+      ],
+      details: {},
+    }
+    await act(async () => root.render(null))
+    await act(async () => root.render(
+      <WorkContextPanel workspacePath="Crew/demo" projectId="demo" panels={panels} onOpen={f.opened} />,
+    ))
+    const sharedBtn = host.querySelector<HTMLButtonElement>('[data-testid="context-remote"]')!
+    expect(sharedBtn).toBeTruthy()
+    expect(sharedBtn.dataset.status).toBe('warn')
+    expect(sharedBtn.getAttribute('aria-label')).toContain('Shared project · Mac offline')
+    expect(host.textContent).toContain('Shared project · Mac offline')
+    expect(host.querySelector('[data-testid="context-settings"]')).toBeNull()
+    await act(async () => sharedBtn.click())
     expect(f.opened).toHaveBeenCalledWith('mcp')
   } finally {
     runtimeWindow.__APP_RUNTIME_CONFIG__ = previous

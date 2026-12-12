@@ -1,28 +1,30 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Check, Cloud, Copy, Laptop, Smartphone } from 'lucide-react'
 import {
-  agentApi,
   directRemoteApi,
   type DirectRemoteMethod,
-  type DirectRemoteScope,
   type DirectRemoteStatusResponse,
 } from '../../services/api'
+import { startSSHServerSignIn } from '../../services/desktopConnections'
 import { Button } from '../ui/Button'
 import { Switch } from '../ui/Switch'
 import { desktopLabels } from '../../utils/desktopPlatform'
 import {
-  DirectAllowedProjectsSection,
   DirectLinkRouteRow,
   DirectLocalStatusAlerts,
   DirectMethodPicker,
   DirectSignedInDevices,
-  type DirectRemoteProjectChoice,
 } from '../../products/work/DirectRemoteLocalSection'
 import { RemoteServerRouteRow } from '../../products/work/DirectRemoteServerSection'
 import { RemoteControlPhoneQr } from '../../products/work/RemoteControlPhoneQr'
 import { DirectRemotePwaTip } from '../../products/work/DirectRemotePwaTip'
 import { DIRECT_REMOTE_CHANGED_EVENT, notifyDirectRemoteChanged } from '../../products/work/useCrewPanel'
 import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
+import {
+  formatRemoteScopeSummary,
+  RemoteControlScopeBar,
+  useResolvedRemotePlaces,
+} from './RemoteControlScopeBar'
 
 function hostOf(rawUrl?: string): string {
   if (!rawUrl) return ''
@@ -30,9 +32,10 @@ function hostOf(rawUrl?: string): string {
 }
 
 function extractErrorMessage(cause: unknown, fallback: string): string {
-  const data = (cause as { response?: { data?: { error?: string } | string } } | null | undefined)?.response?.data
-  if (typeof data === 'object' && data && typeof data.error === 'string' && data.error.trim()) {
-    return data.error.trim()
+  const data = (cause as { response?: { data?: { error?: string; server_relay_error?: string } | string } } | null | undefined)?.response?.data
+  if (typeof data === 'object' && data) {
+    if (typeof data.server_relay_error === 'string' && data.server_relay_error.trim()) return data.server_relay_error.trim()
+    if (typeof data.error === 'string' && data.error.trim()) return data.error.trim()
   }
   if (typeof data === 'string' && data.trim() && !data.trim().startsWith('<')) {
     return data.trim()
@@ -43,6 +46,7 @@ function extractErrorMessage(cause: unknown, fallback: string): string {
 
 export default function MacRemoteControlSettings() {
   const labels = desktopLabels()
+  const computerLabel = labels.platform === 'darwin' ? 'This Mac' : 'This computer'
   const allConnections = useConnectedWorkStore(state => state.connections)
   const serverConnections = useMemo(
     () => allConnections.filter(item => item.id !== 'local' && item.kind !== 'ssh' && Boolean(item.server)),
@@ -56,15 +60,16 @@ export default function MacRemoteControlSettings() {
   const [userPickedMode, setUserPickedMode] = useState(false)
   const [selectedServerId, setSelectedServerId] = useState('')
   const [copiedServerLink, setCopiedServerLink] = useState(false)
-  const [projects, setProjects] = useState<DirectRemoteProjectChoice[]>([])
   const [selectedMethod, setSelectedMethod] = useState<DirectRemoteMethod>('instant')
   const [domainUrl, setDomainUrl] = useState('')
   const [domainToken, setDomainToken] = useState('')
   const [showOptions, setShowOptions] = useState(false)
-  const [manageProjectsOpen, setManageProjectsOpen] = useState(true)
   const [busy, setBusy] = useState(false)
+  const [signingInMachineId, setSigningInMachineId] = useState('')
   const [localError, setLocalError] = useState('')
   const ignoreOwnBroadcastRef = useRef(false)
+
+  const resolvedPlaces = useResolvedRemotePlaces(remote?.places)
 
   useEffect(() => {
     if (!hasServers) {
@@ -75,9 +80,12 @@ export default function MacRemoteControlSettings() {
       setMode('server')
     }
     if (!selectedServerId || !serverConnections.some(c => c.id === selectedServerId)) {
-      setSelectedServerId(serverConnections[0]?.id || '')
+      const preferred = remote?.server_connection_id && serverConnections.some(c => c.id === remote.server_connection_id)
+        ? remote.server_connection_id
+        : serverConnections[0]?.id || ''
+      setSelectedServerId(preferred)
     }
-  }, [hasServers, selectedServerId, serverConnections, userPickedMode])
+  }, [hasServers, remote?.server_connection_id, selectedServerId, serverConnections, userPickedMode])
 
   const broadcastChange = useCallback(() => {
     ignoreOwnBroadcastRef.current = true
@@ -85,9 +93,9 @@ export default function MacRemoteControlSettings() {
     ignoreOwnBroadcastRef.current = false
   }, [])
 
-  const refreshStatus = useCallback(async () => {
+  const refreshStatus = useCallback(async (forceRefresh = false) => {
     try {
-      const data = await directRemoteApi.getStatus()
+      const data = await directRemoteApi.getStatus(undefined, forceRefresh ? { refresh: true } : undefined)
       setRemote(data)
       setLoadDenied(false)
       setSelectedMethod(prev => (data.status === 'on' || prev === 'instant' ? data.method : prev))
@@ -98,7 +106,7 @@ export default function MacRemoteControlSettings() {
   }, [])
 
   useEffect(() => {
-    void refreshStatus()
+    void refreshStatus(true)
     const onChanged = () => {
       if (ignoreOwnBroadcastRef.current) return
       void refreshStatus()
@@ -106,19 +114,6 @@ export default function MacRemoteControlSettings() {
     window.addEventListener(DIRECT_REMOTE_CHANGED_EVENT, onChanged)
     return () => window.removeEventListener(DIRECT_REMOTE_CHANGED_EVENT, onChanged)
   }, [refreshStatus])
-
-  useEffect(() => {
-    let active = true
-    void agentApi.listOwnSharedProjects('work').then(res => {
-      if (!active) return
-      const rows = (res?.projects ?? [])
-        .filter(p => Boolean(p?.id))
-        .map(p => ({ id: p.id, title: (p.title || '').trim() || p.id }))
-        .sort((a, b) => a.title.localeCompare(b.title))
-      setProjects(rows)
-    }).catch(() => {})
-    return () => { active = false }
-  }, [])
 
   const directStatus = remote?.status || 'off'
   const shouldPoll = directStatus === 'starting' || directStatus === 'installing' || directStatus === 'on'
@@ -141,21 +136,46 @@ export default function MacRemoteControlSettings() {
   const isDirectOn = directStatus === 'on'
   const isDirectStarting = directStatus === 'starting' || directStatus === 'installing'
   const isDirectRefused = directStatus === 'refused'
-  // Default scope is all projects ("all") unless explicitly narrowed to "selected" (#6938).
-  const scope: DirectRemoteScope = remote?.scope === 'selected' ? 'selected' : 'all'
-  const allowedProjects = remote?.allowed_projects ?? []
+  const isServerRelayOn = Boolean(remote?.server_relay_enabled)
+  const isServerSyncing = Boolean(remote?.server_relay_syncing)
   const devices = remote?.devices ?? []
   const macName = remote?.mac_name || labels.thisComputer
   const activeMethod: DirectRemoteMethod = isDirectOn && remote ? remote.method : selectedMethod
   const reachHost = remote?.host || hostOf(remote?.url)
-  const isStarting = isDirectStarting || busy
+  const summaryLine = formatRemoteScopeSummary(resolvedPlaces, computerLabel)
+
+  const activeServer = hasServers
+    ? (serverConnections.find(c => c.id === selectedServerId) || serverConnections[0])
+    : undefined
+  const isServerMode = hasServers && mode === 'server' && Boolean(activeServer)
+  const activeServerUrl = activeServer?.server ? activeServer.server.replace(/\/+$/, '') : ''
+  const activeServerHost = hostOf(activeServerUrl) || activeServer?.name || ''
+  const isStarting = (isServerMode ? isServerSyncing : isDirectStarting) || busy
+
+  const toggleServerRelay = async (enabled: boolean, connectionIdOverride?: string) => {
+    const connId = connectionIdOverride || activeServer?.id
+    if (enabled && !connId) return
+    setBusy(true)
+    setLocalError('')
+    setShowOptions(false)
+    try {
+      const res = await directRemoteApi.setServerRelay({ enabled, connection_id: connId })
+      setRemote(res)
+      if (res.server_relay_error) setLocalError(res.server_relay_error)
+      broadcastChange()
+    } catch (cause) {
+      setLocalError(extractErrorMessage(cause, "Couldn't update Remote Control. Try again."))
+      await refreshStatus()
+    } finally {
+      setBusy(false)
+    }
+  }
 
   const startDirect = async (
     methodOverride?: DirectRemoteMethod,
-    opts?: { domainUrl?: string; domainToken?: string; scope?: DirectRemoteScope },
+    opts?: { domainUrl?: string; domainToken?: string },
   ) => {
     const method = methodOverride || selectedMethod
-    const targetScope: DirectRemoteScope = opts?.scope ?? (remote?.scope === 'selected' ? 'selected' : 'all')
     setBusy(true)
     setLocalError('')
     setShowOptions(false)
@@ -165,7 +185,7 @@ export default function MacRemoteControlSettings() {
         domain_url: method === 'domain' ? (opts?.domainUrl ?? domainUrl).trim() : undefined,
         domain_token: method === 'domain' && (opts?.domainToken ?? domainToken).trim() ? (opts?.domainToken ?? domainToken).trim() : undefined,
         auto_install: true,
-        scope: targetScope,
+        scope: 'all',
       })
       setRemote(res)
       setSelectedMethod(res.method || method)
@@ -179,46 +199,15 @@ export default function MacRemoteControlSettings() {
     }
   }
 
-  const stopDirect = async (clearProjects = false) => {
+  const stopDirect = async () => {
     setBusy(true)
     setLocalError('')
     try {
-      const res = clearProjects ? await directRemoteApi.stop(undefined, true) : await directRemoteApi.stop()
+      const res = await directRemoteApi.stop()
       setRemote(res)
       broadcastChange()
     } catch (cause) {
       setLocalError(extractErrorMessage(cause, "Couldn't stop Remote Control. Try again."))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const setScope = async (nextScope: DirectRemoteScope) => {
-    if (nextScope === scope) return
-    setBusy(true)
-    setLocalError('')
-    try {
-      const res = await directRemoteApi.setProjects({ scope: nextScope })
-      setRemote(res)
-      broadcastChange()
-    } catch (cause) {
-      setLocalError(extractErrorMessage(cause, 'Could not update Remote Control scope. Try again.'))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const toggleProject = async (targetProjectId: string, allow: boolean) => {
-    setBusy(true)
-    setLocalError('')
-    try {
-      const res = await directRemoteApi.setProjects(
-        allow ? { add_project_id: targetProjectId } : { remove_project_id: targetProjectId },
-      )
-      setRemote(res)
-      broadcastChange()
-    } catch (cause) {
-      setLocalError(extractErrorMessage(cause, 'Could not update allowed projects. Try again.'))
     } finally {
       setBusy(false)
     }
@@ -234,18 +223,25 @@ export default function MacRemoteControlSettings() {
       setRemote(res)
       broadcastChange()
     } catch (cause) {
-      setLocalError(extractErrorMessage(cause, 'Could not sign out device.'))
+      setLocalError(extractErrorMessage(cause, "Couldn't sign out that device. Try again."))
     } finally {
       setBusy(false)
     }
   }
 
-  const activeServer = hasServers
-    ? (serverConnections.find(c => c.id === selectedServerId) || serverConnections[0])
-    : undefined
-  const isServerMode = hasServers && mode === 'server' && Boolean(activeServer)
-  const activeServerUrl = activeServer?.server ? activeServer.server.replace(/\/+$/, '') : ''
-  const activeServerHost = hostOf(activeServerUrl) || activeServer?.name || ''
+  const signInSSHMachine = async (machineId: string) => {
+    if (!activeServerUrl) return
+    setSigningInMachineId(machineId)
+    setLocalError('')
+    try {
+      const res = await startSSHServerSignIn(machineId, activeServerUrl)
+      if (res?.url) window.open(res.url, '_blank', 'noopener,noreferrer')
+    } catch (cause) {
+      setLocalError(extractErrorMessage(cause, "Couldn't open server sign-in for that machine."))
+    } finally {
+      setSigningInMachineId('')
+    }
+  }
 
   const copyServerLink = () => {
     if (!activeServerUrl) return
@@ -255,22 +251,31 @@ export default function MacRemoteControlSettings() {
     }).catch(() => {})
   }
 
-  let statusTitle = `Only on ${macName}`
+  let statusTitle = `Remote Control · Off`
   let dotClass = 'bg-muted-foreground/60'
   if (isServerMode) {
-    statusTitle = `Online · ${activeServerHost}`
-    dotClass = 'bg-emerald-500 ring-2 ring-emerald-500/20'
+    if (isServerSyncing || busy) {
+      statusTitle = 'Syncing projects…'
+      dotClass = 'bg-warning ring-2 ring-warning/20 animate-pulse'
+    } else if (isServerRelayOn) {
+      statusTitle = `Online · ${activeServerHost}`
+      dotClass = 'bg-success ring-2 ring-success/20'
+    } else {
+      statusTitle = 'Remote Control · Off'
+      dotClass = 'bg-muted-foreground/60'
+    }
   } else if (isDirectOn) {
     statusTitle = `Online · ${macName}`
-    dotClass = 'bg-emerald-500 ring-2 ring-emerald-500/20'
+    dotClass = 'bg-success ring-2 ring-success/20'
   } else if (directStatus === 'installing') {
     statusTitle = 'Installing helper…'
-    dotClass = 'bg-amber-500 ring-2 ring-amber-500/20 animate-pulse'
+    dotClass = 'bg-warning ring-2 ring-warning/20 animate-pulse'
   } else if (isStarting) {
     statusTitle = 'Connecting…'
-    dotClass = 'bg-amber-500 ring-2 ring-amber-500/20 animate-pulse'
+    dotClass = 'bg-warning ring-2 ring-warning/20 animate-pulse'
   } else if (isDirectRefused) {
-    statusTitle = 'Remote Control disabled'
+    statusTitle = 'Direct link disabled'
+    dotClass = 'bg-warning ring-2 ring-warning/20'
   } else if (directStatus === 'needs_helper') {
     statusTitle = 'Helper needed'
   } else if (directStatus === 'error') {
@@ -283,23 +288,24 @@ export default function MacRemoteControlSettings() {
         <div className="flex items-center gap-2.5">
           <span aria-hidden="true" className={`h-2.5 w-2.5 shrink-0 rounded-full ${dotClass}`} />
           <span className="min-w-0 flex-1 truncate text-base font-semibold text-foreground">{statusTitle}</span>
-          {!isServerMode && (
-            <Switch
-              aria-label="Full Mac app Remote Control"
-              checked={isDirectOn || isDirectStarting}
-              disabled={isStarting || isDirectRefused}
-              onCheckedChange={checked => {
-                if (checked) void startDirect(selectedMethod)
-                else void stopDirect(false)
-              }}
-            />
-          )}
+          <Switch
+            aria-label="Full Mac app Remote Control"
+            checked={isServerMode ? isServerRelayOn : (isDirectOn || isDirectStarting)}
+            disabled={isStarting || (!isServerMode && isDirectRefused)}
+            onCheckedChange={checked => {
+              if (isServerMode) void toggleServerRelay(checked)
+              else if (checked) void startDirect(selectedMethod)
+              else void stopDirect()
+            }}
+          />
         </div>
 
         <p className="text-xs text-muted-foreground">
           {isServerMode
-            ? `Use your signed-in server (${activeServerHost}) as your permanent phone & Home Screen app link. Switch to Just ${labels.thisComputer} to reach local-only projects directly.`
-            : `Open AgentWorks from your phone with one QR scan — no server needed while ${labels.thisComputer} is awake.`}
+            ? (isServerRelayOn
+                ? `Every project in your left menu syncs via ${activeServerHost}. Private projects stay visible only to you unless shared with a Team.`
+                : `Turn on once to reach ${summaryLine} from your phone via ${activeServerHost} while ${labels.thisComputer} is awake.`)
+            : `Open AgentWorks from your phone with one QR scan — covers ${summaryLine} while ${labels.thisComputer} is awake.`}
         </p>
 
         {hasServers && (
@@ -331,6 +337,16 @@ export default function MacRemoteControlSettings() {
           </div>
         )}
 
+        {(isServerMode || !isDirectRefused) && (
+          <RemoteControlScopeBar
+            places={resolvedPlaces}
+            mode={isServerMode ? 'server' : 'local'}
+            expanded
+            onSignInMachine={isServerMode ? (id => { void signInSSHMachine(id) }) : undefined}
+            signingInMachineId={signingInMachineId}
+          />
+        )}
+
         {isServerMode && activeServer ? (
           <>
             <RemoteServerRouteRow
@@ -353,6 +369,9 @@ export default function MacRemoteControlSettings() {
                       onClick={() => {
                         setSelectedServerId(item.id)
                         setShowOptions(false)
+                        if (isServerRelayOn && item.id !== activeServer.id) {
+                          void toggleServerRelay(true, item.id)
+                        }
                       }}
                       className={`flex w-full items-center gap-2.5 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors ${
                         selected ? 'border-primary bg-primary/5 font-semibold text-foreground' : 'border-border bg-card text-foreground hover:bg-muted/50'
@@ -368,7 +387,18 @@ export default function MacRemoteControlSettings() {
               </div>
             )}
 
-            {activeServerUrl && (
+            {!isServerRelayOn && !isStarting && (
+              <Button
+                type="button"
+                className="h-9 w-full rounded-lg text-xs font-medium"
+                onClick={() => { void toggleServerRelay(true) }}
+              >
+                <Smartphone className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+                Turn on Remote Control
+              </Button>
+            )}
+
+            {isServerRelayOn && activeServerUrl && (
               <div className="space-y-3 border-t border-border pt-4">
                 <div className="flex flex-wrap items-center gap-2 text-xs">
                   <div className="min-w-0 flex-1">
@@ -395,7 +425,7 @@ export default function MacRemoteControlSettings() {
                       className="h-7 rounded-full px-2.5 text-xs"
                       onClick={copyServerLink}
                     >
-                      {copiedServerLink ? <Check className="h-3.5 w-3.5 text-emerald-500" aria-hidden="true" /> : <Copy className="h-3.5 w-3.5" aria-hidden="true" />}
+                      {copiedServerLink ? <Check className="h-3.5 w-3.5 text-success" aria-hidden="true" /> : <Copy className="h-3.5 w-3.5" aria-hidden="true" />}
                     </Button>
                   </div>
                 </div>
@@ -411,58 +441,6 @@ export default function MacRemoteControlSettings() {
           </>
         ) : (
           <>
-            {!isDirectRefused && (
-              <div role="radiogroup" aria-label="Phone access scope" className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={scope === 'all'}
-                  disabled={busy}
-                  onClick={() => { void setScope('all') }}
-                  className={`flex flex-col gap-1 rounded-xl border p-3 text-left transition-colors ${
-                    scope === 'all'
-                      ? 'border-primary bg-primary/10 text-foreground'
-                      : 'border-border bg-muted/25 text-foreground hover:bg-muted/50'
-                  }`}
-                >
-                  <span className="flex items-center justify-between gap-2 text-xs font-semibold">
-                    <span>Full {labels.platform === 'darwin' ? 'Mac' : 'desktop'} app</span>
-                    <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                      scope === 'all' ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : 'bg-muted text-muted-foreground'
-                    }`}>
-                      {projects.length > 0 ? `All ${projects.length} projects` : 'All projects'}
-                    </span>
-                  </span>
-                  <span className="text-[11.5px] text-muted-foreground">
-                    Every local project and Needs-you home opens on your phone.
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={scope === 'selected'}
-                  disabled={busy}
-                  onClick={() => { void setScope('selected') }}
-                  className={`flex flex-col gap-1 rounded-xl border p-3 text-left transition-colors ${
-                    scope === 'selected'
-                      ? 'border-primary bg-primary/10 text-foreground'
-                      : 'border-border bg-muted/25 text-foreground hover:bg-muted/50'
-                  }`}
-                >
-                  <span className="flex items-center justify-between gap-2 text-xs font-semibold">
-                    <span>Selected projects only</span>
-                    <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
-                      {allowedProjects.length} picked
-                    </span>
-                  </span>
-                  <span className="text-[11.5px] text-muted-foreground">
-                    Other local projects stay hidden and blocked on your phone.
-                  </span>
-                </button>
-              </div>
-            )}
-
             {!isStarting && directStatus !== 'needs_helper' && !isDirectRefused && (
               <DirectLinkRouteRow
                 isDirectOn={isDirectOn}
@@ -490,19 +468,6 @@ export default function MacRemoteControlSettings() {
               />
             )}
 
-            {!isDirectRefused && scope === 'selected' && (
-              <DirectAllowedProjectsSection
-                currentProjectId=""
-                allowedIds={allowedProjects}
-                projects={projects}
-                manageOpen={manageProjectsOpen}
-                busy={busy}
-                onToggleManage={() => setManageProjectsOpen(v => !v)}
-                onToggleProject={(id, nextAllowed) => { void toggleProject(id, nextAllowed) }}
-                onStopAll={() => { void stopDirect(true) }}
-              />
-            )}
-
             <DirectLocalStatusAlerts
               directStatus={directStatus}
               remote={remote}
@@ -511,7 +476,7 @@ export default function MacRemoteControlSettings() {
               busy={busy}
               hasServers={hasServers}
               onStartDirect={method => { void startDirect(method) }}
-              onStopDirect={() => { void stopDirect(false) }}
+              onStopDirect={() => { void stopDirect() }}
               onSelectTailscale={() => { setSelectedMethod('tailscale'); void startDirect('tailscale') }}
               onSwitchToServerMode={() => { setMode('server'); setUserPickedMode(true) }}
             />
@@ -548,8 +513,10 @@ export default function MacRemoteControlSettings() {
           </>
         )}
 
-        {localError && (
-          <p role="alert" className="text-xs text-destructive">{localError}</p>
+        {(localError || (isServerMode && remote?.server_relay_error)) && (
+          <p role="alert" className="text-xs text-destructive">
+            {localError || remote?.server_relay_error}
+          </p>
         )}
       </section>
 

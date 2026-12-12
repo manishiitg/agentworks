@@ -41,6 +41,7 @@ func (api *StreamingAPI) startDesktopCrewChats() context.CancelFunc {
 		}()
 		for {
 			followSavedConnections(GetDefaultUserID())
+			api.syncMacRemoteServerRelayPeriodic(ctx, GetDefaultUserID())
 			live := map[string]bool{}
 			for _, crew := range desktopRelayCrews("") {
 				live[crew.connection] = true

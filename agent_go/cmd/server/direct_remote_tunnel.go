@@ -93,6 +93,11 @@ type directRemoteStatusResponse struct {
 	Devices            []directRemoteDevice `json:"devices"`
 	AllowedProjects    []string             `json:"allowed_projects"`
 	Scope              string               `json:"scope"`
+	ServerRelayEnabled bool                 `json:"server_relay_enabled"`
+	ServerConnectionID string               `json:"server_connection_id,omitempty"`
+	ServerRelaySyncing bool                 `json:"server_relay_syncing,omitempty"`
+	ServerRelayError   string               `json:"server_relay_error,omitempty"`
+	Places             []directRemotePlace  `json:"places,omitempty"`
 }
 
 type directRemoteStartRequest struct {
@@ -120,9 +125,11 @@ type directRemotePersistedConfig struct {
 	Method          string               `json:"method,omitempty"`
 	DomainURL       string               `json:"domain_url,omitempty"`
 	DomainTokenEnc  string               `json:"domain_token_enc,omitempty"`
-	Devices         []directRemoteDevice `json:"devices,omitempty"`
-	AllowedProjects []string             `json:"allowed_projects,omitempty"`
-	Scope           string               `json:"scope,omitempty"`
+	Devices            []directRemoteDevice `json:"devices,omitempty"`
+	AllowedProjects    []string             `json:"allowed_projects,omitempty"`
+	Scope              string               `json:"scope,omitempty"`
+	ServerRelayEnabled *bool                `json:"server_relay_enabled,omitempty"`
+	ServerConnectionID string               `json:"server_connection_id,omitempty"`
 }
 
 type directRemoteManager struct {
@@ -156,6 +163,16 @@ type directRemoteManager struct {
 	// Projects explicitly enabled for Direct Remote Control (default-deny when scope == "selected").
 	allowedProjects map[string]struct{}
 	scope           string
+	// Mac-level Via server Remote Control preference and coverage cache (#7423).
+	serverRelayConfigured bool
+	serverRelayEnabled    bool
+	serverConnectionID    string
+	serverRelaySyncing    bool
+	serverRelayErr        string
+	lastServerSyncAt      time.Time
+	cachedPlaces          []directRemotePlace
+	cachedPlacesAt        time.Time
+	lastScopeLog          string
 	// Pending QR code IDs minted for direct remote so Stop() revokes them.
 	pendingCodeIDs map[string]string // codeID -> userID
 
@@ -614,6 +631,13 @@ func (m *directRemoteManager) loadConfigLocked() {
 		// preserve restricted selected-project access rather than silently widening to "all".
 		m.scope = directRemoteScopeSelected
 	}
+	if cfg.ServerRelayEnabled != nil {
+		m.serverRelayConfigured = true
+		m.serverRelayEnabled = *cfg.ServerRelayEnabled
+	}
+	if strings.TrimSpace(cfg.ServerConnectionID) != "" {
+		m.serverConnectionID = strings.TrimSpace(cfg.ServerConnectionID)
+	}
 }
 
 func (m *directRemoteManager) saveConfigLocked() error {
@@ -621,6 +645,15 @@ func (m *directRemoteManager) saveConfigLocked() error {
 }
 
 func (m *directRemoteManager) saveConfigCandidateLocked(enabled bool, method, domainURL, domainToken, scope string, allowed map[string]struct{}) error {
+	var relayPtr *bool
+	if m.serverRelayConfigured {
+		v := m.serverRelayEnabled
+		relayPtr = &v
+	}
+	return m.saveConfigFullCandidateLocked(enabled, method, domainURL, domainToken, scope, allowed, relayPtr, m.serverConnectionID)
+}
+
+func (m *directRemoteManager) saveConfigFullCandidateLocked(enabled bool, method, domainURL, domainToken, scope string, allowed map[string]struct{}, serverRelayEnabled *bool, serverConnectionID string) error {
 	cfgPath, err := directRemoteConfigPath()
 	if err != nil {
 		return err
@@ -650,13 +683,15 @@ func (m *directRemoteManager) saveConfigCandidateLocked(enabled bool, method, do
 		scope = directRemoteScopeAll
 	}
 	data, err := json.MarshalIndent(directRemotePersistedConfig{
-		Enabled:         enabled,
-		Method:          method,
-		DomainURL:       domainURL,
-		DomainTokenEnc:  enc,
-		Devices:         devices,
-		AllowedProjects: directRemoteAllowedList(allowed),
-		Scope:           scope,
+		Enabled:            enabled,
+		Method:             method,
+		DomainURL:          domainURL,
+		DomainTokenEnc:     enc,
+		Devices:            devices,
+		AllowedProjects:    directRemoteAllowedList(allowed),
+		Scope:              scope,
+		ServerRelayEnabled: serverRelayEnabled,
+		ServerConnectionID: strings.TrimSpace(serverConnectionID),
 	}, "", "  ")
 	if err != nil {
 		return err
@@ -792,6 +827,12 @@ func (m *directRemoteManager) snapshotLocked() directRemoteStatusResponse {
 		devices = append(devices, *d)
 	}
 
+	relayEnabled, relayConnID := m.effectiveServerRelayLocked()
+	var places []directRemotePlace
+	if len(m.cachedPlaces) > 0 {
+		places = append([]directRemotePlace(nil), m.cachedPlaces...)
+	}
+
 	return directRemoteStatusResponse{
 		Status:             status,
 		Method:             m.method,
@@ -807,6 +848,11 @@ func (m *directRemoteManager) snapshotLocked() directRemoteStatusResponse {
 		Devices:            devices,
 		AllowedProjects:    m.allowedProjectsListLocked(),
 		Scope:              m.effectiveScopeLocked(),
+		ServerRelayEnabled: relayEnabled,
+		ServerConnectionID: relayConnID,
+		ServerRelaySyncing: m.serverRelaySyncing,
+		ServerRelayError:   m.serverRelayErr,
+		Places:             places,
 	}
 }
 
@@ -920,6 +966,7 @@ func (m *directRemoteManager) StopWithOptions(clearProjects bool) directRemoteSt
 	}
 	if wasOn || (clearProjects && hadProjects) {
 		log.Printf("[DIRECT_TUNNEL] event=stopped method=%s clear_projects=%t", m.method, clearProjects)
+		m.logRemoteControlScopeLocked("local", false, "", m.cachedPlaces, true)
 	}
 	snap := m.snapshotLocked()
 	m.mu.Unlock()
@@ -1222,6 +1269,7 @@ func (m *directRemoteManager) Start(ctx context.Context, req directRemoteStartRe
 		log.Printf("[DIRECT_TUNNEL] event=config_save_warning err=%v", err)
 	}
 	log.Printf("[DIRECT_TUNNEL] event=started method=%s host=%s loopback_port=%d", method, hostOfURL(m.url), port)
+	m.logRemoteControlScopeLocked("local", true, "", m.cachedPlaces, true)
 	snap := m.snapshotLocked()
 	m.mu.Unlock()
 	notifyDirectRemoteStateChanged()

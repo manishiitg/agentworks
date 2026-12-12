@@ -5,6 +5,7 @@ import {
   type DirectRemoteMethod,
   type DirectRemoteStatusResponse,
 } from '../../services/api'
+import { startSSHServerSignIn } from '../../services/desktopConnections'
 import { isLocalDeployment } from '../../products/productSurfaceConfig'
 import { openWorkspaceSettings } from '../../utils/workspaceSettingsNavigation'
 import {
@@ -20,6 +21,11 @@ import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import { Switch } from '../ui/Switch'
 import { Button } from '../ui/Button'
 import { desktopLabels } from '../../utils/desktopPlatform'
+import {
+  formatRemoteScopeSummary,
+  RemoteControlScopeBar,
+  useResolvedRemotePlaces,
+} from './RemoteControlScopeBar'
 
 function hostOf(rawUrl?: string): string {
   if (!rawUrl) return ''
@@ -27,9 +33,10 @@ function hostOf(rawUrl?: string): string {
 }
 
 function extractErrorMessage(cause: unknown, fallback: string): string {
-  const data = (cause as { response?: { data?: { error?: string } | string } } | null | undefined)?.response?.data
-  if (typeof data === 'object' && data && typeof data.error === 'string' && data.error.trim()) {
-    return data.error.trim()
+  const data = (cause as { response?: { data?: { error?: string; server_relay_error?: string } | string } } | null | undefined)?.response?.data
+  if (typeof data === 'object' && data) {
+    if (typeof data.server_relay_error === 'string' && data.server_relay_error.trim()) return data.server_relay_error.trim()
+    if (typeof data.error === 'string' && data.error.trim()) return data.error.trim()
   }
   if (typeof data === 'string' && data.trim() && !data.trim().startsWith('<')) {
     return data.trim()
@@ -40,14 +47,14 @@ function extractErrorMessage(cause: unknown, fallback: string): string {
 
 /**
  * Compact inline QR icon button placed on the same footer row as the account
- * trigger in the local Mac app (#6929, #6938, #6945). Clicking opens a Remote
- * Control popover matching the project Remote Control card (title, link row,
- * method switcher, Website & phone Open/Copy/QR controls, and Settings link).
- * Auto-hides on server deployments, phone screens, or remote tunnel sessions.
+ * trigger in the local Mac app (#6929, #6938, #6945, #7423).
+ * Mac-level Remote Control is the single place to turn phone access on/off for
+ * This Mac + all connected SSH machines across both Via server and Just this Mac.
  */
 export function MacRemoteControlSidebarButton() {
   const local = isLocalDeployment()
   const labels = desktopLabels()
+  const computerLabel = labels.platform === 'darwin' ? 'This Mac' : 'This computer'
   const allConnections = useConnectedWorkStore(state => state.connections)
   const serverConnections = useMemo(
     () => allConnections.filter(item => item.id !== 'local' && item.kind !== 'ssh' && Boolean(item.server)),
@@ -64,12 +71,16 @@ export function MacRemoteControlSidebarButton() {
   const [domainUrl, setDomainUrl] = useState('')
   const [domainToken, setDomainToken] = useState('')
   const [showOptions, setShowOptions] = useState(false)
+  const [showPlaces, setShowPlaces] = useState(false)
   const [showQr, setShowQr] = useState(true)
   const [copiedLink, setCopiedLink] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [signingInMachineId, setSigningInMachineId] = useState('')
   const [error, setError] = useState('')
   const rootRef = useRef<HTMLDivElement>(null)
   const ignoreOwnBroadcastRef = useRef(false)
+
+  const resolvedPlaces = useResolvedRemotePlaces(remote?.places)
 
   useEffect(() => {
     if (!hasServers) {
@@ -80,9 +91,12 @@ export function MacRemoteControlSidebarButton() {
       setMode('server')
     }
     if (!selectedServerId || !serverConnections.some(c => c.id === selectedServerId)) {
-      setSelectedServerId(serverConnections[0]?.id || '')
+      const preferred = remote?.server_connection_id && serverConnections.some(c => c.id === remote.server_connection_id)
+        ? remote.server_connection_id
+        : serverConnections[0]?.id || ''
+      setSelectedServerId(preferred)
     }
-  }, [hasServers, selectedServerId, serverConnections, userPickedMode])
+  }, [hasServers, remote?.server_connection_id, selectedServerId, serverConnections, userPickedMode])
 
   const broadcastChange = useCallback(() => {
     ignoreOwnBroadcastRef.current = true
@@ -90,11 +104,11 @@ export function MacRemoteControlSidebarButton() {
     ignoreOwnBroadcastRef.current = false
   }, [])
 
-  const refreshStatus = useCallback(async () => {
+  const refreshStatus = useCallback(async (forceRefresh = false) => {
     if (!local) return
     if (typeof window !== 'undefined' && window.matchMedia?.('(max-width: 767px)').matches) return
     try {
-      const data = await directRemoteApi.getStatus()
+      const data = await directRemoteApi.getStatus(undefined, forceRefresh ? { refresh: true } : undefined)
       if (data && typeof data.status === 'string') {
         setRemote(data)
         setSelectedMethod(prev => (data.status === 'on' || prev === 'instant' ? data.method : prev))
@@ -143,33 +157,38 @@ export function MacRemoteControlSidebarButton() {
   const directStatus = remote?.status || 'off'
   const isDirectOn = directStatus === 'on'
   const isDirectStarting = directStatus === 'starting' || directStatus === 'installing'
-  const isStarting = isDirectStarting || busy
+  const isServerRelayOn = Boolean(remote?.server_relay_enabled)
+  const isServerSyncing = Boolean(remote?.server_relay_syncing)
+  const isStarting = (isServerMode ? isServerSyncing : isDirectStarting) || busy
   const isRefused = directStatus === 'refused'
-  // Default scope is all projects ("all") unless the user explicitly narrowed to "selected" (#6938).
-  const isAll = remote?.scope !== 'selected'
-  const allowedCount = remote?.allowed_projects?.length ?? 0
   const devicesCount = remote?.devices?.length ?? 0
   const activeMethod: DirectRemoteMethod = isDirectOn && remote ? remote.method : selectedMethod
   const reachLink = isServerMode ? activeServerUrl : (isDirectOn && remote?.url ? remote.url : '')
   const reachHost = isServerMode ? activeServerHost : (remote?.host || hostOf(remote?.url))
-  const isOnline = isServerMode ? true : isDirectOn
-  const anyOnline = hasServers || isDirectOn
+  const isOnline = isServerMode ? isServerRelayOn : (isDirectOn && !isRefused)
+  const anyOnline = (hasServers && isServerRelayOn) || isDirectOn
+  const summaryLine = formatRemoteScopeSummary(resolvedPlaces, computerLabel)
 
-  const appScopeLabel = labels.platform === 'darwin' ? 'Full Mac app' : 'Full desktop app'
   const statusLabel = isServerMode
-    ? `Remote Control · Online via ${activeServerHost}`
+    ? (isServerRelayOn
+        ? `Remote Control · Online via ${activeServerHost} (${summaryLine})`
+        : 'Remote Control · Off (click to turn on)')
     : isRefused
       ? 'Remote Control · Disabled by policy'
       : isDirectOn
-        ? (isAll ? `Remote Control · On (${appScopeLabel})` : `Remote Control · On (${allowedCount} ${allowedCount === 1 ? 'project' : 'projects'})`)
+        ? `Remote Control · On (${summaryLine})`
         : isStarting
           ? 'Remote Control · Connecting…'
           : 'Remote Control · Off (click for phone QR)'
 
   const popoverTitle = isServerMode
-    ? 'Remote Control · Online'
+    ? (isServerSyncing || busy
+        ? 'Remote Control · Syncing…'
+        : isServerRelayOn
+          ? 'Remote Control · Online'
+          : 'Remote Control')
     : isRefused
-      ? 'Remote Control disabled'
+      ? 'Direct link disabled'
       : isDirectOn
         ? 'Remote Control · Online'
         : directStatus === 'installing'
@@ -177,6 +196,26 @@ export function MacRemoteControlSidebarButton() {
           : isStarting
             ? 'Remote Control · Connecting…'
             : 'Remote Control'
+
+  const toggleServerRelay = async (enabled: boolean, connectionIdOverride?: string) => {
+    const connId = connectionIdOverride || activeServer?.id
+    if (enabled && !connId) return
+    setBusy(true)
+    setError('')
+    setShowOptions(false)
+    try {
+      const res = await directRemoteApi.setServerRelay({ enabled, connection_id: connId })
+      setRemote(res)
+      if (enabled) setShowQr(true)
+      if (res.server_relay_error) setError(res.server_relay_error)
+      broadcastChange()
+    } catch (cause) {
+      setError(extractErrorMessage(cause, "Couldn't update Remote Control. Try again."))
+      await refreshStatus()
+    } finally {
+      setBusy(false)
+    }
+  }
 
   const startDirect = async (
     methodOverride?: DirectRemoteMethod,
@@ -196,7 +235,7 @@ export function MacRemoteControlSidebarButton() {
         domain_url: method === 'domain' ? (opts?.domainUrl ?? domainUrl).trim() : undefined,
         domain_token: method === 'domain' && (opts?.domainToken ?? domainToken).trim() ? (opts?.domainToken ?? domainToken).trim() : undefined,
         auto_install: true,
-        scope: remote?.scope === 'selected' ? 'selected' : 'all',
+        scope: 'all',
       })
       setRemote(res)
       setSelectedMethod(res.method || method)
@@ -227,6 +266,20 @@ export function MacRemoteControlSidebarButton() {
     }
   }
 
+  const signInSSHMachine = async (machineId: string) => {
+    if (!activeServerUrl) return
+    setSigningInMachineId(machineId)
+    setError('')
+    try {
+      const res = await startSSHServerSignIn(machineId, activeServerUrl)
+      if (res?.url) window.open(res.url, '_blank', 'noopener,noreferrer')
+    } catch (cause) {
+      setError(extractErrorMessage(cause, "Couldn't open server sign-in for that machine."))
+    } finally {
+      setSigningInMachineId('')
+    }
+  }
+
   const copyReachLink = () => {
     if (!reachLink) return
     void navigator.clipboard?.writeText(reachLink).then(() => {
@@ -244,8 +297,9 @@ export function MacRemoteControlSidebarButton() {
         title={statusLabel}
         aria-expanded={open}
         onClick={() => {
-          setOpen(v => !v)
-          if (!open) void refreshStatus()
+          const next = !open
+          setOpen(next)
+          if (next) void refreshStatus(true)
         }}
         className={`relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
           open
@@ -259,7 +313,7 @@ export function MacRemoteControlSidebarButton() {
             aria-hidden="true"
             data-remote-status={anyOnline ? 'on' : 'starting'}
             className={`absolute right-1.5 top-1.5 h-2 w-2 rounded-full ring-2 ring-background ${
-              anyOnline ? 'bg-emerald-500' : 'bg-amber-500 animate-pulse'
+              anyOnline ? 'bg-success' : 'bg-warning animate-pulse'
             }`}
           />
         )}
@@ -270,40 +324,39 @@ export function MacRemoteControlSidebarButton() {
           role="dialog"
           aria-label="Remote Control"
           data-testid="sidebar-remote-control-popover"
-          className="absolute bottom-full left-0 z-50 mb-2 max-h-[calc(100dvh-5rem)] w-[360px] max-w-[calc(100vw-2rem)] space-y-2.5 overflow-y-auto rounded-xl border border-border bg-surface-popover p-3.5 text-foreground shadow-2xl"
+          className="absolute bottom-full left-0 z-50 mb-2 max-h-[calc(100dvh-5rem)] w-[368px] max-w-[calc(100vw-2rem)] space-y-2.5 overflow-y-auto rounded-xl border border-border bg-surface-popover p-3.5 text-foreground shadow-2xl"
         >
           <div className="flex items-center gap-2">
             <span
               aria-hidden="true"
               className={`h-2 w-2 shrink-0 rounded-full ${
-                isOnline ? 'bg-emerald-500 ring-2 ring-emerald-500/20' : isStarting ? 'bg-amber-500 animate-pulse' : 'bg-muted-foreground/60'
+                isRefused && !isServerMode
+                  ? 'bg-warning ring-2 ring-warning/20'
+                  : isOnline
+                    ? 'bg-success ring-2 ring-success/20'
+                    : isStarting
+                      ? 'bg-warning animate-pulse'
+                      : 'bg-muted-foreground/60'
               }`}
             />
             <span className="min-w-0 flex-1 truncate text-sm font-semibold">{popoverTitle}</span>
-            {!isServerMode && (
-              <Switch
-                aria-label="Remote Control"
-                checked={isDirectOn || isDirectStarting}
-                disabled={isStarting || isRefused}
-                onCheckedChange={checked => {
-                  if (checked) void startDirect(selectedMethod)
-                  else void stopDirect()
-                }}
-              />
-            )}
+            <Switch
+              aria-label="Remote Control"
+              checked={isServerMode ? isServerRelayOn : (isDirectOn || isDirectStarting)}
+              disabled={isStarting || (!isServerMode && isRefused)}
+              onCheckedChange={checked => {
+                if (isServerMode) void toggleServerRelay(checked)
+                else if (checked) void startDirect(selectedMethod)
+                else void stopDirect()
+              }}
+            />
           </div>
 
-          <p className="text-xs text-muted-foreground">
-            {isServerMode
-              ? `Permanent link via ${activeServerHost} — scan once to sign in to your phone Home Screen app.`
-              : isRefused
-                ? (remote?.refusal_reason || 'Direct links are disabled by workspace policy.')
-                : isDirectOn
-                  ? (isAll
-                      ? `${appScopeLabel} — all local projects are reachable on your phone.`
-                      : `${allowedCount} selected ${allowedCount === 1 ? 'project is' : 'projects are'} reachable on your phone.`)
-                  : `No server needed. Opens a QR-only link while ${labels.thisComputer} is awake.`}
-          </p>
+          {!isOnline && !(isRefused && !isServerMode) && (
+            <p className="text-xs text-muted-foreground">
+              Turn on once to reach <span className="font-medium text-foreground">{summaryLine}</span> from your phone while {labels.thisComputer} is awake.
+            </p>
+          )}
 
           {hasServers && (
             <div role="group" aria-label="Connection mode" className="grid grid-cols-2 gap-1 rounded-lg border border-border bg-muted/40 p-0.5 text-xs">
@@ -334,6 +387,24 @@ export function MacRemoteControlSidebarButton() {
             </div>
           )}
 
+          {(isServerMode || !isRefused) && (
+            <RemoteControlScopeBar
+              places={resolvedPlaces}
+              mode={isServerMode ? 'server' : 'local'}
+              expandable
+              expanded={showPlaces}
+              onToggleExpanded={() => {
+                setShowPlaces(prev => {
+                  const next = !prev
+                  if (next) setShowQr(false)
+                  return next
+                })
+              }}
+              onSignInMachine={isServerMode ? (id => { void signInSSHMachine(id) }) : undefined}
+              signingInMachineId={signingInMachineId}
+            />
+          )}
+
           {isServerMode && activeServer ? (
             <>
               <RemoteServerRouteRow
@@ -356,6 +427,9 @@ export function MacRemoteControlSidebarButton() {
                         onClick={() => {
                           setSelectedServerId(item.id)
                           setShowOptions(false)
+                          if (isServerRelayOn && item.id !== activeServer.id) {
+                            void toggleServerRelay(true, item.id)
+                          }
                         }}
                         className={`flex w-full items-center gap-2.5 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors ${
                           selected ? 'border-primary bg-primary/5 font-semibold text-foreground' : 'border-border bg-card text-foreground hover:bg-muted/50'
@@ -369,6 +443,18 @@ export function MacRemoteControlSidebarButton() {
                     )
                   })}
                 </div>
+              )}
+
+              {!isServerRelayOn && !isStarting && (
+                <Button
+                  type="button"
+                  size="sm"
+                  className="h-8 w-full rounded-lg text-xs"
+                  onClick={() => { void toggleServerRelay(true) }}
+                >
+                  <Smartphone className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+                  Turn on Remote Control
+                </Button>
               )}
             </>
           ) : (
@@ -467,7 +553,7 @@ export function MacRemoteControlSidebarButton() {
                     className="h-7 rounded-full px-2 text-xs"
                     onClick={copyReachLink}
                   >
-                    {copiedLink ? <Check className="h-3.5 w-3.5 text-emerald-500" aria-hidden="true" /> : <Copy className="h-3.5 w-3.5" aria-hidden="true" />}
+                    {copiedLink ? <Check className="h-3.5 w-3.5 text-success" aria-hidden="true" /> : <Copy className="h-3.5 w-3.5" aria-hidden="true" />}
                   </Button>
                   <Button
                     type="button"
@@ -504,19 +590,23 @@ export function MacRemoteControlSidebarButton() {
             </div>
           )}
 
-          {error && <p role="alert" className="text-[11.5px] text-destructive">{error}</p>}
+          {(error || (isServerMode && remote?.server_relay_error)) && (
+            <p role="alert" className="text-[11.5px] text-destructive">
+              {error || remote?.server_relay_error}
+            </p>
+          )}
 
           <div className="flex items-center justify-between gap-2 border-t border-border pt-2 text-[11.5px]">
             <span className="text-muted-foreground">
               {isServerMode ? (
-                isDirectOn ? 'Permanent server · Direct tunnel also on' : 'Permanent server link'
+                'Private projects stay visible only to you'
               ) : (
                 <>
                   {devicesCount} signed-in {devicesCount === 1 ? 'device' : 'devices'}
                   {hasDirectRemotePwaDevice(remote?.devices) && (
                     <>
                       {' · '}
-                      <span className="font-medium text-emerald-600 dark:text-emerald-400">Home Screen app</span>
+                      <span className="font-medium text-success">Home Screen app</span>
                     </>
                   )}
                 </>
@@ -530,7 +620,7 @@ export function MacRemoteControlSidebarButton() {
               }}
               className="font-medium text-primary hover:underline"
             >
-              {isServerMode ? 'Settings →' : 'Change scope or devices →'}
+              Settings →
             </button>
           </div>
         </div>
