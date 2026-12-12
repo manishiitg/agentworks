@@ -1,0 +1,795 @@
+{
+  "$defs": {
+    "BullpenAdminAgent": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_id": {
+          "type": "string"
+        },
+        "agent_name": {
+          "type": "string"
+        },
+        "attached": {
+          "type": "boolean"
+        },
+        "attachment_handle": {
+          "type": "string"
+        },
+        "created_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "examples": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "label": {
+          "type": "string"
+        },
+        "online": {
+          "type": "boolean"
+        },
+        "presence": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "published": {
+          "type": "boolean"
+        },
+        "purpose": {
+          "type": "string"
+        },
+        "update_needed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "agent_id",
+        "agent_name",
+        "online",
+        "created_at",
+        "attached"
+      ],
+      "type": "object"
+    },
+    "BullpenAdminAuditResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "audit": {
+          "items": {
+            "$ref": "#/$defs/BullpenAdminAuditRow"
+          },
+          "type": "array"
+        },
+        "retention_days": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "audit",
+        "retention_days"
+      ],
+      "type": "object"
+    },
+    "BullpenAdminAuditRow": {
+      "additionalProperties": false,
+      "properties": {
+        "admin": {
+          "type": "string"
+        },
+        "agent_id": {
+          "type": "string"
+        },
+        "at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "event": {
+          "type": "string"
+        },
+        "person": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "result": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "admin",
+        "event",
+        "person",
+        "reason",
+        "result"
+      ],
+      "type": "object"
+    },
+    "BullpenAdminPage": {
+      "additionalProperties": false,
+      "properties": {
+        "next_cursor": {
+          "type": "string"
+        },
+        "people": {
+          "items": {
+            "$ref": "#/$defs/BullpenAdminPerson"
+          },
+          "type": "array"
+        },
+        "total": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "people",
+        "total"
+      ],
+      "type": "object"
+    },
+    "BullpenAdminPerson": {
+      "additionalProperties": false,
+      "properties": {
+        "agents": {
+          "items": {
+            "$ref": "#/$defs/BullpenAdminAgent"
+          },
+          "type": "array"
+        },
+        "disabled": {
+          "type": "boolean"
+        },
+        "role": {
+          "type": "string"
+        },
+        "username": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "username",
+        "role",
+        "disabled",
+        "agents"
+      ],
+      "type": "object"
+    },
+    "BullpenAgent": {
+      "additionalProperties": false,
+      "properties": {
+        "activity": {
+          "type": "string"
+        },
+        "activity_at": {
+          "type": "string"
+        },
+        "agent_id": {
+          "type": "string"
+        },
+        "agent_name": {
+          "type": "string"
+        },
+        "availability_label": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "delivery_mode": {
+          "type": "string"
+        },
+        "examples": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "label": {
+          "type": "string"
+        },
+        "last_delivered_at": {
+          "type": "string"
+        },
+        "last_seen_at": {
+          "type": "string"
+        },
+        "online": {
+          "type": "boolean"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "presence": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "published": {
+          "type": "boolean"
+        },
+        "purpose": {
+          "type": "string"
+        },
+        "repository": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/BullpenShareScope"
+        },
+        "shared": {
+          "type": "boolean"
+        },
+        "target": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "update_needed": {
+          "type": "boolean"
+        },
+        "usage": {
+          "$ref": "#/$defs/BullpenUsage"
+        },
+        "usage_unavailable": {
+          "type": "boolean"
+        },
+        "visibility_label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent_id",
+        "agent_name",
+        "target",
+        "online"
+      ],
+      "type": "object"
+    },
+    "BullpenAgentUsageResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "agents": {
+          "items": {
+            "$ref": "#/$defs/BullpenAgentUsageRow"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "agents"
+      ],
+      "type": "object"
+    },
+    "BullpenAgentUsageRow": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_id": {
+          "type": "string"
+        },
+        "usage": {
+          "$ref": "#/$defs/BullpenUsage"
+        },
+        "usage_unavailable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "agent_id"
+      ],
+      "type": "object"
+    },
+    "BullpenAgentsResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "agents": {
+          "items": {
+            "$ref": "#/$defs/BullpenAgent"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "agents"
+      ],
+      "type": "object"
+    },
+    "BullpenBlock": {
+      "additionalProperties": false,
+      "properties": {
+        "blocked_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "person": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "person",
+        "blocked_at"
+      ],
+      "type": "object"
+    },
+    "BullpenIncomingShare": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_name": {
+          "type": "string"
+        },
+        "last_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "messages": {
+          "type": "integer"
+        },
+        "person": {
+          "type": "string"
+        },
+        "sender_agent": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "person",
+        "sender_agent",
+        "agent_name",
+        "messages",
+        "last_at"
+      ],
+      "type": "object"
+    },
+    "BullpenNotice": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_name": {
+          "type": "string"
+        },
+        "at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "notice_id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "notice_id",
+        "agent_name",
+        "text",
+        "at"
+      ],
+      "type": "object"
+    },
+    "BullpenNoticesResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "notices": {
+          "items": {
+            "$ref": "#/$defs/BullpenNotice"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "notices"
+      ],
+      "type": "object"
+    },
+    "BullpenShare": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_id": {
+          "type": "string"
+        },
+        "agent_name": {
+          "type": "string"
+        },
+        "capability": {
+          "type": "string"
+        },
+        "created_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "expires_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "person": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/BullpenShareScope"
+        },
+        "share_id": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/BullpenShareState"
+        }
+      },
+      "required": [
+        "share_id",
+        "agent_name",
+        "agent_id",
+        "person",
+        "created_at",
+        "state"
+      ],
+      "type": "object"
+    },
+    "BullpenShareScope": {
+      "enum": [
+        "everyone",
+        "person"
+      ],
+      "title": "BullpenShareScope",
+      "type": "string"
+    },
+    "BullpenShareState": {
+      "enum": [
+        "active",
+        "revoked",
+        "expired"
+      ],
+      "title": "BullpenShareState",
+      "type": "string"
+    },
+    "BullpenSharing": {
+      "additionalProperties": false,
+      "properties": {
+        "blocks": {
+          "items": {
+            "$ref": "#/$defs/BullpenBlock"
+          },
+          "type": "array"
+        },
+        "incoming": {
+          "items": {
+            "$ref": "#/$defs/BullpenIncomingShare"
+          },
+          "type": "array"
+        },
+        "shared_with_me": {
+          "items": {
+            "$ref": "#/$defs/BullpenAgent"
+          },
+          "type": "array"
+        },
+        "shares": {
+          "items": {
+            "$ref": "#/$defs/BullpenShare"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "shares",
+        "blocks",
+        "shared_with_me",
+        "incoming"
+      ],
+      "type": "object"
+    },
+    "BullpenUsage": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_id": {
+          "type": "string"
+        },
+        "attachment_id": {
+          "type": "string"
+        },
+        "available": {
+          "type": "boolean"
+        },
+        "baseline": {
+          "type": "boolean"
+        },
+        "delta": {
+          "$ref": "#/$defs/UsageCounters"
+        },
+        "discontinuity": {
+          "type": "boolean"
+        },
+        "generation": {
+          "type": "string"
+        },
+        "observed_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "reading_id": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "reporting": {
+          "type": "boolean"
+        },
+        "sequence": {
+          "type": "integer"
+        },
+        "session": {
+          "$ref": "#/$defs/UsageSession"
+        },
+        "today": {
+          "$ref": "#/$defs/UsageCounters"
+        },
+        "today_timezone": {
+          "type": "string"
+        },
+        "window_start": {
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "reading_id",
+        "agent_id",
+        "attachment_id",
+        "generation",
+        "sequence",
+        "observed_at",
+        "window_start",
+        "session",
+        "delta",
+        "baseline",
+        "reporting",
+        "available",
+        "today",
+        "today_timezone"
+      ],
+      "type": "object"
+    },
+    "UsageCounters": {
+      "additionalProperties": false,
+      "properties": {
+        "cached_tokens": {
+          "type": "integer"
+        },
+        "input_tokens": {
+          "type": "integer"
+        },
+        "output_tokens": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "input_tokens",
+        "output_tokens",
+        "cached_tokens"
+      ],
+      "type": "object"
+    },
+    "UsageHistory": {
+      "additionalProperties": false,
+      "properties": {
+        "before": {
+          "type": "integer"
+        },
+        "has_more": {
+          "type": "boolean"
+        },
+        "readings": {
+          "items": {
+            "$ref": "#/$defs/UsageReading"
+          },
+          "type": "array"
+        },
+        "retention_days": {
+          "type": "integer"
+        },
+        "row_cap": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "readings",
+        "before",
+        "has_more",
+        "retention_days",
+        "row_cap"
+      ],
+      "type": "object"
+    },
+    "UsageReading": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_id": {
+          "type": "string"
+        },
+        "attachment_id": {
+          "type": "string"
+        },
+        "baseline": {
+          "type": "boolean"
+        },
+        "delta": {
+          "$ref": "#/$defs/UsageCounters"
+        },
+        "discontinuity": {
+          "type": "boolean"
+        },
+        "generation": {
+          "type": "string"
+        },
+        "observed_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "reading_id": {
+          "type": "string"
+        },
+        "sequence": {
+          "type": "integer"
+        },
+        "session": {
+          "$ref": "#/$defs/UsageSession"
+        },
+        "window_start": {
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "reading_id",
+        "agent_id",
+        "attachment_id",
+        "generation",
+        "sequence",
+        "observed_at",
+        "window_start",
+        "session",
+        "delta",
+        "baseline"
+      ],
+      "type": "object"
+    },
+    "UsageSession": {
+      "additionalProperties": false,
+      "properties": {
+        "cached_tokens": {
+          "type": "integer"
+        },
+        "input_tokens": {
+          "type": "integer"
+        },
+        "model": {
+          "type": "string"
+        },
+        "model_call_count": {
+          "type": "integer"
+        },
+        "output_tokens": {
+          "type": "integer"
+        },
+        "skipped_records": {
+          "type": "integer"
+        },
+        "source": {
+          "type": "string"
+        },
+        "turn_count": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "input_tokens",
+        "output_tokens",
+        "cached_tokens",
+        "source"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "admin_agent": {
+      "$ref": "#/$defs/BullpenAdminAgent"
+    },
+    "admin_audit_response": {
+      "$ref": "#/$defs/BullpenAdminAuditResponse"
+    },
+    "admin_audit_row": {
+      "$ref": "#/$defs/BullpenAdminAuditRow"
+    },
+    "admin_page": {
+      "$ref": "#/$defs/BullpenAdminPage"
+    },
+    "admin_person": {
+      "$ref": "#/$defs/BullpenAdminPerson"
+    },
+    "agent": {
+      "$ref": "#/$defs/BullpenAgent"
+    },
+    "agent_usage_response": {
+      "$ref": "#/$defs/BullpenAgentUsageResponse"
+    },
+    "agent_usage_row": {
+      "$ref": "#/$defs/BullpenAgentUsageRow"
+    },
+    "agents_response": {
+      "$ref": "#/$defs/BullpenAgentsResponse"
+    },
+    "block": {
+      "$ref": "#/$defs/BullpenBlock"
+    },
+    "bullpen_usage": {
+      "$ref": "#/$defs/BullpenUsage"
+    },
+    "incoming_share": {
+      "$ref": "#/$defs/BullpenIncomingShare"
+    },
+    "notice": {
+      "$ref": "#/$defs/BullpenNotice"
+    },
+    "notices_response": {
+      "$ref": "#/$defs/BullpenNoticesResponse"
+    },
+    "share": {
+      "$ref": "#/$defs/BullpenShare"
+    },
+    "share_scope": {
+      "$ref": "#/$defs/BullpenShareScope"
+    },
+    "share_state": {
+      "$ref": "#/$defs/BullpenShareState"
+    },
+    "sharing": {
+      "$ref": "#/$defs/BullpenSharing"
+    },
+    "usage_counters": {
+      "$ref": "#/$defs/UsageCounters"
+    },
+    "usage_history": {
+      "$ref": "#/$defs/UsageHistory"
+    },
+    "usage_reading": {
+      "$ref": "#/$defs/UsageReading"
+    },
+    "usage_session": {
+      "$ref": "#/$defs/UsageSession"
+    }
+  },
+  "required": [
+    "share_scope",
+    "share_state",
+    "usage_counters",
+    "usage_session",
+    "usage_reading",
+    "bullpen_usage",
+    "usage_history",
+    "agent",
+    "agents_response",
+    "agent_usage_row",
+    "agent_usage_response",
+    "share",
+    "block",
+    "incoming_share",
+    "sharing",
+    "notice",
+    "notices_response",
+    "admin_agent",
+    "admin_person",
+    "admin_page",
+    "admin_audit_row",
+    "admin_audit_response"
+  ],
+  "title": "BullpenSchema",
+  "type": "object"
+}
