@@ -32,14 +32,17 @@ export function appearanceControlCSS(theme: AppearanceTheme, profile: Appearance
       ? { ...theme.borders?.panel, ...theme.borders?.card }
       : theme.borders?.[surface] ?? {}
     const color = colors[`${surface}_border`] ?? (surface === 'card' ? colors.panel_border : undefined)
+    // Sidebar agent rows have no default border; only draw a box when the theme explicitly sets a positive width (#7199).
+    const isAgentRow = surface === 'selected_agent' || surface === 'running_agent'
+    const hasBorder = !isAgentRow || (border.width_px ?? 0) > 0
     const declarations: string[] = []
     if (border.width_px !== undefined) {
       declarations.push(`border-width:${border.width_px}px`)
       if (border.width_px > 0 && !border.style) declarations.push('border-style:solid')
-    } else if (color && (surface === 'selected_agent' || surface === 'running_agent')) declarations.push('border-width:1px', 'border-style:solid')
+    }
     if (border.radius_px !== undefined) declarations.push(`border-radius:${border.radius_px}px`)
-    if (border.style) declarations.push(`border-style:${border.style}`)
-    if (color) declarations.push(`border-color:${color}`)
+    if (border.style && hasBorder) declarations.push(`border-style:${border.style}`)
+    if (color && hasBorder) declarations.push(`border-color:${color}`)
     if (declarations.length) rules.push(`${scope(target)}{${declarations.join(';')}}`)
   }
   const density = theme.layout?.density
