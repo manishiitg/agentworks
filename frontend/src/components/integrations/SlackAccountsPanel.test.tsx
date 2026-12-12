@@ -181,3 +181,12 @@ it('hides the chat choice with only one workspace', async () => {
   await render(undefined, 'tab-1')
   expect(host.querySelector('select[aria-label="Slack workspace for this chat"]')).toBeNull()
 })
+
+it('offers Refresh on a workspace with a problem and shows when it works again', async () => {
+  apiGet.mockResolvedValue(accounts([account({ team_name: 'Acme Corp', selected: true, can_add: false, problem: 'signed in to Slack, but Slack has not allowed this app to use its tools yet' })]))
+  apiPost.mockResolvedValueOnce({ data: { connection_id: 'c-1', refreshed: true, message: 'Slack is working now.' } })
+  await render()
+  await act(async () => { button(host, 'Refresh')!.click() })
+  expect(apiPost).toHaveBeenCalledWith('/api/integrations/slack/accounts', { action: 'refresh', workspace_path: '', connection_id: 'c-1', connection_owner: 'default' }, { connection: undefined })
+  expect(host.textContent).toContain('Slack is working now.')
+})

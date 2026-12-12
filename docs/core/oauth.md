@@ -326,7 +326,11 @@ browser, and an open sign-in link sits inside the card of the workspace it
 signs in to, named, with Copy sign-in link as its main button for people
 signed in to Slack in another browser. The panel header never says
 "Using …" while a sign-in link is open. The card checks every few seconds
-(at most ten minutes) while a sign-in is open, so it updates by itself.
+(at most ten minutes) while a sign-in is open, so it updates by itself. A card with a problem (for example "Slack has not
+allowed this app to use its tools yet") has a Refresh button: it loads the
+workspace's tools again without a new sign-in (`manage_slack_account`
+`refresh`, the same Vault sync as the end of a sign-in) and clears the
+problem once it works (`[SLACK_ACCOUNTS] event=refresh ok=`).
 
 **One chat's own Slack workspace (#7326).** Someone with two or more
 connected Slack workspaces of their own sees a "This chat" picker on the card

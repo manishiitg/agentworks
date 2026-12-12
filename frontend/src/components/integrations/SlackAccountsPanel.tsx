@@ -160,7 +160,7 @@ export default function SlackAccountsPanel({ workspacePath, noun = 'Project', ta
      {primary.connected && here(primary)?.can_add && !here(primary)?.selected && <Button size="xs" variant="outline" disabled={busy} onClick={() => void act('attach', primary)}>Use in this {lower}</Button>}
      {menuFor(primary)}
     </div>
-    {primary.problem && <p role="alert" className="mt-2 break-words text-xs text-destructive">{primary.problem}</p>}
+    {primary.problem && <p role="alert" className="mt-2 break-words text-xs text-destructive">{primary.problem} {primary.can_reconnect && <Button size="xs" variant="outline" className="ml-1" disabled={busy} onClick={() => void act('refresh', primary)}>Refresh</Button>}</p>}
     {sessionId && used?.connected && used.mine && !!chatChoices.length && <label className="mt-3 flex flex-wrap items-center gap-2 border-t border-border pt-2.5 text-xs">
      <span className="text-muted-foreground">This chat</span>
      <select aria-label="Slack workspace for this chat" className="min-w-0 flex-1 rounded-md border border-input bg-background px-2 py-1 text-xs" value={chatID} disabled={busy} onChange={event => void chooseForChat(event.target.value)}>
@@ -181,7 +181,7 @@ export default function SlackAccountsPanel({ workspacePath, noun = 'Project', ta
         {!signing && !account.connected && account.can_reconnect && <Button size="xs" variant="outline" disabled={busy} onClick={() => void act('reconnect', account)}>Sign in again</Button>}
         {menuFor(account)}
        </div>
-       {account.problem && <p role="alert" className="break-words text-xs text-destructive">{account.problem}</p>}
+       {account.problem && <p role="alert" className="break-words text-xs text-destructive">{account.problem} {account.can_reconnect && <Button size="xs" variant="outline" className="ml-1" disabled={busy} onClick={() => void act('refresh', account)}>Refresh</Button>}</p>}
        {signing && wait(account.team_name || pending?.workspace || '', true)}
       </div>
      })}
