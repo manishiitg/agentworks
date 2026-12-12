@@ -238,8 +238,12 @@ func workerNextCardText(workerName, address string, card *workerNextCard, via st
 	return strings.Join(lines, "\n") + "\n\nPick one, or tell it \"Nothing for now\" when it should stop. " + fmt.Sprintf(workerForwardRules, address)
 }
 
-// workerNextCardAction runs the card's Send to parent now (now) and Keep for me (keep).
+// workerNextCardAction runs the card's Send to parent now (now), Keep for me (keep), and Dismiss (dismiss).
 func (api *StreamingAPI) workerNextCardAction(sessionID, action string) error {
+	if action == "dismiss" {
+		api.dropWorkerNextCard(sessionID, "dismissed")
+		return nil
+	}
 	workerNextCardsMu.Lock()
 	card := workerNextCards[sessionID]
 	workerNextCardsMu.Unlock()
@@ -257,5 +261,5 @@ func (api *StreamingAPI) workerNextCardAction(sessionID, action string) error {
 		}
 		return nil
 	}
-	return fmt.Errorf("action is now or keep")
+	return fmt.Errorf("action is now, keep, or dismiss")
 }
