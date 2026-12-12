@@ -113,6 +113,11 @@ type LaunchSpec struct {
 	Confine func(cmd *exec.Cmd) (func(), error)
 	// Release runs once the process has exited.
 	Release func()
+	// CrashSummary, when set, returns a one-line summary of any crash dump
+	// written outside stderr (e.g. agy's crashes/crash_*.log). Called on
+	// non-zero exit before Release deletes the private home when stderr has no
+	// error line.
+	CrashSummary func() string
 	// AutoApprove answers every permission request allowed (the agent's own
 	// hook decides what may run).
 	AutoApprove bool

@@ -150,7 +150,14 @@ func agyIsolatedHomeIn(servers []agyMCPServer, conversationHome string, login ag
 	if err != nil {
 		return "", nil, err
 	}
-	cleanup := func() { _ = os.RemoveAll(home) }
+	destHome := conversationHome
+	if destHome == "" {
+		destHome = base
+	}
+	cleanup := func() {
+		agyPreserveCrashLogs(home, destHome)
+		_ = os.RemoveAll(home)
+	}
 	if err := os.Chmod(home, mode); err != nil {
 		cleanup()
 		return "", nil, err

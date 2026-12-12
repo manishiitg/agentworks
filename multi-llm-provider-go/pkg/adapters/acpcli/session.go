@@ -328,7 +328,11 @@ func startAgentProcess(agent Agent, opts *llmtypes.CallOptions, owner, workdir s
 		if life.Err() != nil {
 			reason = "stopped"
 		} else if err != nil {
-			log.Printf("[CLI_EXIT] session=%s provider=%s agent=%s transport=acp action=failed exit_code=%d last_error=%q", owner, agent.providerID(), agent.ID, cmd.ProcessState.ExitCode(), stderrLine(stderr.String(), cmd.Env))
+			lastErr := stderrLine(stderr.String(), cmd.Env)
+			if lastErr == "" && spec != nil && spec.CrashSummary != nil {
+				lastErr = stderrLine(spec.CrashSummary(), cmd.Env)
+			}
+			log.Printf("[CLI_EXIT] session=%s provider=%s agent=%s transport=acp action=failed exit_code=%d last_error=%q", owner, agent.providerID(), agent.ID, cmd.ProcessState.ExitCode(), lastErr)
 		}
 		if c.process != nil {
 			c.process.Exited(nil, reason)
