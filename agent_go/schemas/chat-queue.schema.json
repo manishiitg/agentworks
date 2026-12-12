@@ -21,6 +21,9 @@
     "GetEventsEnvelope": {
       "additionalProperties": false,
       "properties": {
+        "can_background_command": {
+          "type": "boolean"
+        },
         "can_steer": {
           "type": "boolean"
         },
@@ -398,6 +401,9 @@
     "SSEEventEnvelope": {
       "additionalProperties": false,
       "properties": {
+        "can_background_command": {
+          "type": "boolean"
+        },
         "can_steer": {
           "type": "boolean"
         },

@@ -69,6 +69,7 @@ export interface UsageLimitFallbackAccount {
   same_provider?: boolean;
 }
 export interface GetEventsEnvelope {
+  can_background_command?: boolean;
   can_steer?: boolean;
   display_status?: SessionDisplayStatusValue;
   events: unknown[];
@@ -138,6 +139,7 @@ export interface RuntimeTerminalSnapshot {
   updated_at: string;
 }
 export interface SSEEventEnvelope {
+  can_background_command?: boolean;
   can_steer?: boolean;
   display_status?: SessionDisplayStatusValue;
   events: unknown[];

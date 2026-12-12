@@ -1,4 +1,17 @@
 import { getApiBaseUrl, getAuthToken } from './api';
+import type {
+  MCPConfigResponse,
+  MCPConfigStatus,
+  ServerLogEntry,
+  ServerLogsResponse,
+} from '../generated/mcp-config';
+
+export type {
+  MCPConfigResponse,
+  MCPConfigStatus,
+  ServerLogEntry,
+  ServerLogsResponse,
+};
 
 // Helper to get auth headers
 function getAuthHeaders(): HeadersInit {
@@ -8,37 +21,6 @@ function getAuthHeaders(): HeadersInit {
     headers['Authorization'] = `Bearer ${token}`;
   }
   return headers;
-}
-
-export interface MCPConfigResponse {
-  status: string;
-  message?: string;
-  servers?: number;
-}
-
-export interface ServerLogEntry {
-  timestamp: string;
-  level: string;  // "info" | "error" | "warn" | "debug"
-  message: string;
-}
-
-export interface ServerLogsResponse {
-  logs: Record<string, ServerLogEntry[]>;
-}
-
-export interface MCPConfigStatus {
-  config_path: string;
-  total_servers: number;
-  base_servers: number;
-  base_server_names?: string[];
-  discovered_servers: number;
-  discovery_running: boolean;
-  last_discovery: string;
-  cache_stats: {
-    total_entries: number;
-    hit_rate: number;
-  };
-  mcp_config_locked?: boolean;
 }
 
 export class MCPConfigApi {

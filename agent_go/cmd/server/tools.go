@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/mcpagent/mcpcache"
 	"github.com/manishiitg/mcpagent/mcpclient"
 
@@ -23,11 +24,7 @@ import (
 // --- SERVER LOG TYPES ---
 
 // ServerLogEntry represents a single log entry for an MCP server
-type ServerLogEntry struct {
-	Timestamp time.Time `json:"timestamp"`
-	Level     string    `json:"level"` // "info", "error", "warn", "debug"
-	Message   string    `json:"message"`
-}
+type ServerLogEntry = apicontract.ServerLogEntry
 
 // maxServerLogEntries is the maximum number of log entries kept per server
 const maxServerLogEntries = 100

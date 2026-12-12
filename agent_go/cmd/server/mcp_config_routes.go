@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/mcpagent/mcpcache"
 	"github.com/manishiitg/mcpagent/mcpclient"
 )
@@ -24,11 +25,7 @@ type MCPConfigRequest struct {
 }
 
 // MCPConfigResponse represents the response for config operations
-type MCPConfigResponse struct {
-	Status  string `json:"status"`
-	Message string `json:"message,omitempty"`
-	Servers int    `json:"servers,omitempty"`
-}
+type MCPConfigResponse = apicontract.MCPConfigResponse
 
 // customServers returns the overlay entries that the user actually authored:
 // everything in the user config whose name is NOT in the base catalog.
@@ -428,18 +425,22 @@ func (api *StreamingAPI) handleGetMCPConfigStatus(w http.ResponseWriter, r *http
 	}
 	sort.Strings(baseServerNames)
 
-	status := map[string]interface{}{
-		"config_path":        api.mcpConfigPath,
-		"user_config_path":   userConfigPath,
-		"base_servers":       len(base.MCPServers),
-		"base_server_names":  baseServerNames,
-		"user_servers":       len(userConfig.MCPServers),
-		"total_servers":      len(base.MCPServers) + len(userConfig.MCPServers),
-		"discovered_servers": discoveredCount,
-		"discovery_running":  isDiscoveryRunning,
-		"last_discovery":     lastDiscovery.Format(time.RFC3339),
-		"cache_stats":        cacheStats,
-		"mcp_config_locked":  isMCPConfigLocked(),
+	if cacheStats == nil {
+		cacheStats = map[string]any{}
+	}
+
+	status := apicontract.MCPConfigStatus{
+		ConfigPath:        api.mcpConfigPath,
+		UserConfigPath:    userConfigPath,
+		BaseServers:       len(base.MCPServers),
+		BaseServerNames:   baseServerNames,
+		UserServers:       len(userConfig.MCPServers),
+		TotalServers:      len(base.MCPServers) + len(userConfig.MCPServers),
+		DiscoveredServers: discoveredCount,
+		DiscoveryRunning:  isDiscoveryRunning,
+		LastDiscovery:     lastDiscovery.Format(time.RFC3339),
+		CacheStats:        cacheStats,
+		MCPConfigLocked:   isMCPConfigLocked(),
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -470,8 +471,8 @@ func (api *StreamingAPI) handleGetServerLogs(w http.ResponseWriter, r *http.Requ
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]interface{}{
-		"logs": result,
+	json.NewEncoder(w).Encode(apicontract.ServerLogsResponse{
+		Logs: result,
 	})
 }
 

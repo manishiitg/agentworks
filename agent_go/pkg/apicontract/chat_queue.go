@@ -150,6 +150,7 @@ type SSEEventEnvelope struct {
 	HasRunningBackgroundAgents bool                      `json:"has_running_background_agents,omitempty"`
 	IsSyntheticTurn            bool                      `json:"is_synthetic_turn,omitempty"`
 	CanSteer                   bool                      `json:"can_steer,omitempty"`
+	CanBackgroundCommand       bool                      `json:"can_background_command,omitempty"`
 	RuntimeState               *RuntimeSnapshot          `json:"runtime_state,omitempty"`
 }
 
@@ -165,6 +166,7 @@ type GetEventsEnvelope struct {
 	HasRunningBackgroundAgents bool                      `json:"has_running_background_agents,omitempty"`
 	IsSyntheticTurn            bool                      `json:"is_synthetic_turn,omitempty"`
 	CanSteer                   bool                      `json:"can_steer,omitempty"`
+	CanBackgroundCommand       bool                      `json:"can_background_command,omitempty"`
 	RuntimeState               *RuntimeSnapshot          `json:"runtime_state,omitempty"`
 	OldestSequence             int64                     `json:"oldest_sequence,omitempty"`
 	LatestSequence             int64                     `json:"latest_sequence,omitempty"`
