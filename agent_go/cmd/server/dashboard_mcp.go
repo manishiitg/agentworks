@@ -367,7 +367,11 @@ func (api *StreamingAPI) listAccessibleDashboards(w http.ResponseWriter, r *http
 		return strings.Compare(rows[i]["workspace"].(string)+"/"+rows[i]["dashboard_id"].(string), rows[j]["workspace"].(string)+"/"+rows[j]["dashboard_id"].(string)) < 0
 	})
 	start, end := dashboardPageBounds(rows, limit, offset)
-	externalJSON(w, map[string]any{"dashboards": rows[start:end], "total": len(rows), "next_offset": end, "has_more": end < len(rows), "unavailable_projects": failed, "authentication": "Sign in with current project access; URLs grant no access.", "note": "Dashboards of an unshared project stay owner-only. For HTML pages use document_path with validation/preview/link."})
+	out := map[string]any{"dashboards": rows[start:end], "total": len(rows), "next_offset": end, "has_more": end < len(rows), "unavailable_projects": failed, "authentication": "Sign in with current project access; URLs grant no access.", "note": "Dashboards of an unshared project stay owner-only. For HTML pages use document_path with validation/preview/link."}
+	if look := dashboardPageLook(r.Context(), ""); look != nil {
+		out["page_look"] = look
+	}
+	externalJSON(w, out)
 }
 
 func dashboardDiscoveryRow(target dashboardTarget, d dashboards.Dashboard) map[string]any {
@@ -401,7 +405,11 @@ func dashboardPageBounds(rows []map[string]any, limit, offset int) (int, int) {
 	start := min(offset, len(rows))
 	return start, min(start+limit, len(rows))
 }
-func writeDashboardPage(w http.ResponseWriter, rows []map[string]any, limit, offset int) {
+func writeDashboardPage(w http.ResponseWriter, rows []map[string]any, limit, offset int, pageLook map[string]any) {
 	start, end := dashboardPageBounds(rows, limit, offset)
-	externalJSON(w, map[string]any{"dashboards": rows[start:end], "total": len(rows), "next_offset": end, "has_more": end < len(rows)})
+	out := map[string]any{"dashboards": rows[start:end], "total": len(rows), "next_offset": end, "has_more": end < len(rows)}
+	if pageLook != nil {
+		out["page_look"] = pageLook
+	}
+	externalJSON(w, out)
 }

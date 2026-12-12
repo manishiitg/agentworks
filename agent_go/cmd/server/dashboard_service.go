@@ -693,7 +693,11 @@ func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request
 		if !args.SkipQuestionResources {
 			addDashboardQuestionResources(r.Context(), resources)
 		}
-		writeDashboardPage(w, rows, args.Limit, args.Offset)
+		var look map[string]any
+		if !args.SkipQuestionResources {
+			look = dashboardPageLook(r.Context(), target.Root)
+		}
+		writeDashboardPage(w, rows, args.Limit, args.Offset, look)
 		return
 	}
 	if args.Action == "get" && result.Dashboard != nil && result.Dashboard.Managed {
