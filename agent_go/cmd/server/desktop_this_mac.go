@@ -145,6 +145,8 @@ func mintThisMacToken(ctx context.Context, owner string, c desktopConnection) (s
 	return out.Token, nil
 }
 
+var errThisMacUnsupportedSSH = errors.New("folders on this computer are not mounted on SSH machines")
+
 // ensureThisMac connects this Mac to one saved server as the person's computer, asking for the connection first when
 // it has none. It returns at once; the connection keeps itself open in the background.
 func (api *StreamingAPI) ensureThisMac(ctx context.Context, owner, connection string) (string, error) {
@@ -158,6 +160,10 @@ func (api *StreamingAPI) ensureThisMac(ctx context.Context, owner, connection st
 	c, err := desktopConnectionFor(owner, connection)
 	if err != nil {
 		return "", err
+	}
+	if c.Kind == desktopConnectionKindSSH {
+		logOnChange("this_mac_ssh|"+c.ID, "[CREW_THIS_MAC] event=connect_skipped connection=%s reason=ssh_connection", c.ID)
+		return "", errThisMacUnsupportedSSH
 	}
 	if c.DeviceToken == "" {
 		token, err := mintThisMacToken(ctx, owner, c)
@@ -175,6 +181,10 @@ func (api *StreamingAPI) ensureThisMac(ctx context.Context, owner, connection st
 }
 
 func (api *StreamingAPI) startThisMac(owner string, c desktopConnection, device string) {
+	if c.Kind == desktopConnectionKindSSH {
+		logOnChange("this_mac_ssh|"+c.ID, "[CREW_THIS_MAC] event=start_skipped connection=%s reason=ssh_connection", c.ID)
+		return
+	}
 	thisMacRuns.Lock()
 	if thisMacRuns.m[c.ID] != nil {
 		thisMacRuns.Unlock()
@@ -249,28 +259,41 @@ func (api *StreamingAPI) startThisMacConnections() context.CancelFunc {
 	if !IsLocalMode() {
 		return func() {}
 	}
-	go func() {
-		owner := GetDefaultUserID()
-		records, err := readDesktopConnections(owner)
-		if err != nil {
-			return
-		}
-		device, err := thisMacDeviceID()
-		if err != nil {
-			return
-		}
-		for _, c := range records {
-			if c.DeviceToken != "" {
-				api.startThisMac(owner, c, device)
-			}
-		}
-	}()
+	go api.reconnectSavedThisMacConnections(GetDefaultUserID())
 	return func() {
 		thisMacRuns.Lock()
 		defer thisMacRuns.Unlock()
 		for id, run := range thisMacRuns.m {
 			run.cancel()
 			delete(thisMacRuns.m, id)
+		}
+	}
+}
+
+func (api *StreamingAPI) reconnectSavedThisMacConnections(owner string) {
+	records, err := readDesktopConnections(owner)
+	if err != nil {
+		return
+	}
+	device, err := thisMacDeviceID()
+	if err != nil {
+		return
+	}
+	for _, c := range records {
+		if c.Kind == desktopConnectionKindSSH {
+			// Clear any stale DeviceToken saved on an SSH connection by an older build
+			// so restarts never retry agentworksclient.New against ssh-<id>.agentworks.invalid (#7412).
+			if c.DeviceToken != "" {
+				if clearErr := saveThisMacToken(owner, c.ID, ""); clearErr != nil {
+					log.Printf("[CREW_THIS_MAC] event=stale_token_clear_failed connection=%s reason=ssh_connection err=%v", c.ID, clearErr)
+				} else {
+					log.Printf("[CREW_THIS_MAC] event=stale_token_cleared connection=%s reason=ssh_connection", c.ID)
+				}
+			}
+			continue
+		}
+		if c.DeviceToken != "" {
+			api.startThisMac(owner, c, device)
 		}
 	}
 }
@@ -292,8 +315,13 @@ func (api *StreamingAPI) handleThisMac(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 		defer cancel()
 		if device, err = api.ensureThisMac(ctx, owner, connection); err != nil {
-			log.Printf("[CREW_THIS_MAC] event=connect_failed connection=%s err=%v", connection, err)
 			w.Header().Set("Content-Type", "application/json")
+			if errors.Is(err, errThisMacUnsupportedSSH) {
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+				return
+			}
+			log.Printf("[CREW_THIS_MAC] event=connect_failed connection=%s err=%v", connection, err)
 			w.WriteHeader(http.StatusBadGateway)
 			_ = json.NewEncoder(w).Encode(map[string]string{"error": "This Mac could not connect to that server: " + err.Error()})
 			return
@@ -352,6 +380,11 @@ func (api *StreamingAPI) linkThisMacDownloads(ctx context.Context, owner, connec
 	c, err := desktopConnectionFor(owner, connection)
 	if err != nil {
 		return false, err
+	}
+	if c.Kind == desktopConnectionKindSSH {
+		// SSH machine projects run on the SSH machine and do not mount this Mac's folders (#6394, #7412).
+		logOnChange("this_mac_dl|"+connection+"|"+project, "[CREW_THIS_MAC] event=downloads_skipped connection=%s project=%s reason=ssh_connection", connection, project)
+		return false, nil
 	}
 	settingsURL := strings.TrimRight(c.Server, "/") + "/api/agent-profiles/work/projects/" + url.PathEscape(project) + "/laptop"
 	call := func(method string, body any) (*crewLaptopSettings, int, error) {
