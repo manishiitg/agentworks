@@ -100,6 +100,8 @@ export default function VoiceSettings() {
   const setVoiceTranscriptMode = useChatDisplayStore(state => state.setVoiceTranscriptMode)
   const voiceHoldSpaceEmpty = useChatDisplayStore(state => state.voiceHoldSpaceEmpty)
   const setVoiceHoldSpaceEmpty = useChatDisplayStore(state => state.setVoiceHoldSpaceEmpty)
+  const voiceAutoSendHold = useChatDisplayStore(state => state.voiceAutoSendHold)
+  const setVoiceAutoSendHold = useChatDisplayStore(state => state.setVoiceAutoSendHold)
   const voiceAutoSendPhone = useChatDisplayStore(state => state.voiceAutoSendPhone)
   const setVoiceAutoSendPhone = useChatDisplayStore(state => state.setVoiceAutoSendPhone)
 
@@ -514,7 +516,9 @@ export default function VoiceSettings() {
 
         <dl className="space-y-2 text-xs">
           <div className="flex items-center justify-between gap-3">
-            <dt className="text-muted-foreground">Push-to-talk (hold to speak, release to finish)</dt>
+            <dt className="text-muted-foreground">
+              Push-to-talk (hold to speak, release to {voiceAutoSendHold ? 'send' : 'insert'})
+            </dt>
             <dd><kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-sans text-[11px] font-medium text-foreground">Hold ⌥</kbd></dd>
           </div>
           <div className="flex items-center justify-between gap-3">
@@ -534,6 +538,35 @@ export default function VoiceSettings() {
             <dd><kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-sans text-[11px] font-medium text-foreground">Esc</kbd></dd>
           </div>
         </dl>
+
+        <div className="border-t border-border" />
+
+        <div className="flex items-start justify-between gap-4">
+          <div className="min-w-0">
+            <h4 className="text-xs font-semibold text-foreground">Send automatically on hold release</h4>
+            <p className="mt-1 text-xs text-muted-foreground">
+              When on, releasing Hold ⌥ or Hold Space submits immediately. Tap ⌥ and clicking the mic still let you edit first.
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={available && voiceAutoSendHold}
+            aria-label="Send automatically on hold release"
+            disabled={!available}
+            onClick={() => setVoiceAutoSendHold(!voiceAutoSendHold)}
+            className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border border-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-45 ${
+              available && voiceAutoSendHold ? 'bg-primary' : 'bg-muted'
+            }`}
+          >
+            <span
+              aria-hidden="true"
+              className={`pointer-events-none block h-4 w-4 rounded-full bg-background shadow-sm transition-transform ${
+                available && voiceAutoSendHold ? 'translate-x-4' : 'translate-x-0.5'
+              }`}
+            />
+          </button>
+        </div>
 
         <div className="border-t border-border" />
 

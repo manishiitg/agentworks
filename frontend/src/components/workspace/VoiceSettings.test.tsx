@@ -64,6 +64,7 @@ beforeEach(() => {
     voiceLanguage: 'auto',
     voiceTranscriptMode: 'clean',
     voiceHoldSpaceEmpty: false,
+    voiceAutoSendHold: true,
     voiceAutoSendPhone: true,
   })
   useCapabilitiesStore.setState({
@@ -114,6 +115,13 @@ it('syncs the microphone toggle with useChatDisplayStore and persists language/c
   const verbatimBtn = [...host.querySelectorAll('button')].find(b => b.textContent === 'Verbatim')!
   await act(async () => verbatimBtn.click())
   expect(useChatDisplayStore.getState().voiceTranscriptMode).toBe('verbatim')
+
+  const autoSendHoldSwitch = host.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Send automatically on hold release"]')!
+  expect(autoSendHoldSwitch.getAttribute('aria-checked')).toBe('true')
+  expect(host.textContent).toContain('release to send')
+  await act(async () => autoSendHoldSwitch.click())
+  expect(useChatDisplayStore.getState().voiceAutoSendHold).toBe(false)
+  expect(host.textContent).toContain('release to insert')
 
   const holdSpaceSwitch = host.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Hold Space to talk when box is empty"]')!
   expect(holdSpaceSwitch.getAttribute('aria-checked')).toBe('false')

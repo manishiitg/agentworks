@@ -74,6 +74,7 @@ beforeEach(() => {
     showMicrophone: true,
     voiceShortcutTipDismissed: false,
     voiceHoldSpaceEmpty: false,
+    voiceAutoSendHold: true,
     voiceAutoSendPhone: true,
   })
   useCapabilitiesStore.setState({
@@ -176,7 +177,29 @@ it('supports Hold ⌥ push-to-talk (auto-dismissing tip), Esc cancel without ins
   expect(fixture.start).toHaveBeenCalledTimes(1)
   expect(useChatDisplayStore.getState().voiceShortcutTipDismissed).toBe(true)
 
-  // Transition mock to listening, then release Alt -> finishes and delivers text.
+  // Transition mock to listening, then release Alt -> auto-sends by default.
+  fixture.dictationState = 'listening'
+  await rerender()
+  expect(bannerHost.textContent).toContain('Release ⌥ to send')
+
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt', bubbles: true }))
+  })
+  expect(fixture.stop).toHaveBeenCalledTimes(1)
+  expect(onText).toHaveBeenCalledWith('spoken text', true)
+
+  // Turning off voiceAutoSendHold switches Hold ⌥ back to insert-only (autoSubmit=false).
+  fixture.dictationState = 'idle'
+  fixture.start.mockClear()
+  fixture.stop.mockClear()
+  onText.mockClear()
+  useChatDisplayStore.setState({ voiceAutoSendHold: false })
+  await rerender()
+
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt', bubbles: true }))
+    vi.advanceTimersByTime(320)
+  })
   fixture.dictationState = 'listening'
   await rerender()
   expect(bannerHost.textContent).toContain('Release ⌥ to finish')
@@ -184,7 +207,30 @@ it('supports Hold ⌥ push-to-talk (auto-dismissing tip), Esc cancel without ins
   await act(async () => {
     window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt', bubbles: true }))
   })
-  expect(fixture.stop).toHaveBeenCalledTimes(1)
+  expect(onText).toHaveBeenCalledWith('spoken text', false)
+
+  // Hands-free Tap ⌥ never auto-sends on desktop even when voiceAutoSendHold is true.
+  fixture.dictationState = 'idle'
+  fixture.start.mockClear()
+  fixture.stop.mockClear()
+  onText.mockClear()
+  useChatDisplayStore.setState({ voiceAutoSendHold: true })
+  await rerender()
+
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt', bubbles: true }))
+    vi.advanceTimersByTime(80)
+    window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt', bubbles: true }))
+  })
+  expect(fixture.start).toHaveBeenCalledTimes(1)
+
+  fixture.dictationState = 'listening'
+  await rerender()
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt', bubbles: true }))
+    vi.advanceTimersByTime(80)
+    window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt', bubbles: true }))
+  })
   expect(onText).toHaveBeenCalledWith('spoken text', false)
 
   // Pressing Esc while listening cancels without delivering text.
@@ -195,10 +241,12 @@ it('supports Hold ⌥ push-to-talk (auto-dismissing tip), Esc cancel without ins
   expect(fixture.cancel).toHaveBeenCalledTimes(1)
   expect(onText).not.toHaveBeenCalled()
 
-  // Optional Hold Space triggers only when enabled and canHoldSpace() returns true.
+  // Optional Hold Space triggers only when enabled and canHoldSpace() returns true, and auto-sends on release.
   fixture.dictationState = 'idle'
   fixture.start.mockClear()
-  useChatDisplayStore.setState({ voiceHoldSpaceEmpty: true })
+  fixture.stop.mockClear()
+  onText.mockClear()
+  useChatDisplayStore.setState({ voiceHoldSpaceEmpty: true, voiceAutoSendHold: true })
   await rerender(() => true)
 
   await act(async () => {
@@ -206,6 +254,15 @@ it('supports Hold ⌥ push-to-talk (auto-dismissing tip), Esc cancel without ins
     vi.advanceTimersByTime(300)
   })
   expect(fixture.start).toHaveBeenCalledTimes(1)
+
+  fixture.dictationState = 'listening'
+  await rerender(() => true)
+  expect(bannerHost.textContent).toContain('Release Space to send')
+
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent('keyup', { key: ' ', code: 'Space', bubbles: true, cancelable: true }))
+  })
+  expect(onText).toHaveBeenCalledWith('spoken text', true)
 })
 
 function stubCompactTouch(matches: boolean) {
