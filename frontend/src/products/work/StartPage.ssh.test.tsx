@@ -166,7 +166,9 @@ describe('StartPage SSH machine flow', () => {
       await act(async () => {
         root.render(<StartPage mode="project" place="This Mac" projectId="ssh-project-1" projectFolder="app" canChooseFolder={false} onSend={vi.fn()} onBringInSetup={vi.fn()} />)
       })
-      await act(async () => { findButtonByText(host, 'Bring in setup from another folder').click() })
+      // One Bring in this folder step (#7241); its sheet chooses another folder.
+      await act(async () => { findButtonByText(host, 'Bring in this folder').click() })
+      await act(async () => { findButtonByText(document.body, 'Choose another folder…').click() })
       const pickBtn = document.body.querySelector('[data-testid="pick-remote-repo"]') as HTMLButtonElement
       expect(pickBtn).not.toBeNull()
       expect(macPicker).not.toHaveBeenCalled()

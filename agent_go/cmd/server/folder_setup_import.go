@@ -46,6 +46,8 @@ type folderSetupScan struct {
 	// Native lists the instruction files every coding app here already reads from the folder.
 	Native  []string `json:"native,omitempty"`
 	Summary string   `json:"summary,omitempty"`
+	// SchedulesNote says why no schedules were found, when none were.
+	SchedulesNote string `json:"schedules_note,omitempty"`
 }
 
 type folderSetupPayload struct {
@@ -305,7 +307,12 @@ func (api *StreamingAPI) scanFolderSetup(folder string) (folderSetupScan, map[st
 	}
 	// Scheduled jobs for this folder become project schedules with the same timetable: Claude desktop's scheduled
 	// tasks (#6211), and on Linux crontab lines and systemd user timers that run a coding agent here (#6273).
-	for _, task := range append(claudeDesktopSchedules(folder), linuxAgentSchedules(folder)...) {
+	claudeTasks, claudeSeen := scanClaudeDesktopSchedules(folder)
+	schedules := append(claudeTasks, linuxAgentSchedules(folder)...)
+	if len(schedules) == 0 {
+		scan.SchedulesNote = schedulesNote(claudeSeen)
+	}
+	for _, task := range schedules {
 		add(folderSetupItem{ID: "schedule:" + task.ID, Kind: "schedule", Name: task.Name, Detail: scheduleDetail(task.Cron), Source: task.From, Checked: task.Enabled, Note: task.Note}, folderSetupPayload{schedule: task})
 	}
 	if files := markdownFiles(claudeMemoryDir(folder)); len(files) > 0 {

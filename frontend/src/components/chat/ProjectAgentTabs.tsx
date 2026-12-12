@@ -17,7 +17,7 @@ import { forkChatTab } from '../../utils/forkChatTab'
 import { createPortal } from 'react-dom'
 import { Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, ChevronDown, GripVertical, Info, Loader2, MoreHorizontal, Pencil, Plus, X } from 'lucide-react'
-import type { AgentProfileSideChat, OnlineProjectRef } from '../../services/api-types'
+import type { AgentProfileSideChat } from '../../services/api-types'
 import { useChatStore, type ChatTab } from '../../stores/useChatStore'
 import { useProductSurfaceStore } from '../../stores/useProductSurfaceStore'
 import { isLocalDeployment, type ProductSurface } from '../../products/productSurfaceConfig'
@@ -57,7 +57,7 @@ function AgentMenuStateWord({ tabId, workspaceActivity }: { tabId: string; works
 
 /** One tab-management view; each product supplies its existing server operations. */
 export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalTabId, projectName, allowSideChats, opening, surface,
-  onImportLocalChat, onImportPlaceChat, canImportMcp = false, checkingLocalImport = false, projectActionReady = true, onDiscoverSkills, onOpenIdentity, onOrder, onForkParent, onSetWorker, onSetSidebarHidden, onRename, onOpen, onReopen, onCloseTab, onDiscardEmptyTab, onSelectTab, projectActivity, renderAfterTab, isTabActive, onMakeInteractive, hideAddAgent = false, startChat = false, importMcpRequested = false, onRequestHandled, projectId, nativeHeader,
+  onImportLocalChat, canImportMcp = false, checkingLocalImport = false, projectActionReady = true, onDiscoverSkills, onOpenIdentity, onOrder, onForkParent, onSetWorker, onSetSidebarHidden, onRename, onOpen, onReopen, onCloseTab, onDiscardEmptyTab, onSelectTab, projectActivity, renderAfterTab, isTabActive, onMakeInteractive, hideAddAgent = false, startChat = false, importMcpRequested = false, onRequestHandled, projectId, nativeHeader,
 }: {
   tabs: ChatTab[]; listed: AgentProfileSideChat[]; listedLoaded?: boolean; canonicalTabId: string; projectName: string
   /** The person's own default agent's purpose; undefined when it is not theirs. */
@@ -83,8 +83,6 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
   /** Opens a listed agent that has no tab here again and switches to it; without it, onOpen by name. */
   onReopen?: (chat: AgentProfileSideChat) => Promise<void>
   onImportLocalChat?: () => void
-  /** Import a chat into the project a chat on a machine runs in (#6764). */
-  onImportPlaceChat?: (place: OnlineProjectRef, otherOnly: boolean) => void
   /** This Mac's MCP servers can be imported; needs no project folder, unlike chats. */
   canImportMcp?: boolean
   checkingLocalImport?: boolean
@@ -204,18 +202,12 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
     return () => window.removeEventListener('crew-new-agent', add)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [surface, placeProject, sideChatsHere, opening, ownedListed.length])
-  // A new agent's empty chat (#6198): Give it a name and Fork open their dialogs and replace that chat; Import a chat
-  // opens the existing picker.
+  // A new agent's empty chat (#6198): Give it a name and Fork open their dialogs and replace that chat.
   useEffect(() => {
     const start = (event: Event) => {
       const request = (event as CustomEvent<AgentStartOption>).detail
       if (surface !== 'work' || !request || request.projectId !== placeProject) return
       if (opening) { request.done?.(); return }
-      if (request.option === 'chat') {
-        if (request.place) onImportPlaceChat?.(request.place, !!request.otherOnly)
-        else onImportLocalChat?.()
-        return
-      }
       if (request.option === 'mac') {
         // This empty chat was elsewhere: the one just opened on this Mac takes its place (#6841).
         void startBlankChat().then(opened => { if (opened) replaceEmptyChatTab(request.tabId, tab => Boolean(tab.key?.startsWith(`${placeProject}:`))) }).finally(request.done)
@@ -227,7 +219,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
     }
     window.addEventListener(AGENT_START_OPTION_EVENT, start)
     return () => window.removeEventListener(AGENT_START_OPTION_EVENT, start)
-  }, [surface, placeProject, opening, onImportLocalChat, onImportPlaceChat])
+  }, [surface, placeProject, opening])
 
   const canImportChat = !!onImportLocalChat && !opening
   const canDiscoverSkills = !!onDiscoverSkills && !opening

@@ -53,7 +53,7 @@ import LlmModalHost from '../../components/topbar/LlmModalHost'
 import { TopBarEntitySelector } from '../../components/topbar/TopBarEntitySelector'
 import { UpdateProgressToast } from '../../components/UpdateProgressToast'
 import api, { agentApi } from '../../services/api'
-import type { AgentProfileSideChat, OnlineProjectRef, PollingEvent } from '../../services/api-types'
+import type { AgentProfileSideChat, PollingEvent } from '../../services/api-types'
 import { agentIdentitySaved } from '../../utils/agentPurposeDraft'
 import { clearSideChatListCache, listProjectSideChats, peekProjectSideChats } from './sideChatListCache'
 import { useWorkChatModels } from './useWorkChatModels'
@@ -65,7 +65,8 @@ import { activateTab } from '../../utils/activateTab'
 import { loadWorkProductCommands } from './workData'
 import { CREW_PRODUCT, ProjectProductProvider, type ProjectProductConfig } from './projectProduct'
 import { workProjectActivity } from './workProjectPresentation'
-import { importFolderSetup, type FolderSetupResult } from './FolderSetup'
+import { importFolderChats, importFolderSetup, type FolderSetupResult } from './FolderSetup'
+import { FOLDER_CHAT_IMPORTED_EVENT, type ImportedFolderChat } from './agentStartOption'
 import { StartPage, type StartFolder, type StartServer } from './StartPage'
 import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import { prepareCrewOnboarding } from './crewOnboarding'
@@ -842,7 +843,6 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
   const projectSeed = workProjectChatSeed(projectSession, profileId)
   const [importLocalChat, setImportLocalChat] = useState(false)
   // Import a chat for a chat on a machine (#6764): the project there, and whether its folder has no chats of its own.
-  const [importPlace, setImportPlace] = useState<{ place: OnlineProjectRef; otherOnly: boolean } | null>(null)
   const [discoverSkills, setDiscoverSkills] = useState(false)
   const mine = request?.projectId === projectId ? request.kind : undefined
   useEffect(() => {
@@ -1271,9 +1271,26 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
     }
     void syncRef.current()
   }
+  // A chat brought in from the Bring in a folder sheet (#7241). On a machine or online (#6764) the machine's own list
+  // gives the tab its place, and it opens as New agent there does.
+  const openImportedChatRef = useRef(openImportedChat)
+  openImportedChatRef.current = openImportedChat
+  useEffect(() => {
+    const opened = (event: Event) => {
+      const { projectId: target, place, chat } = (event as CustomEvent<ImportedFolderChat>).detail || {}
+      if (target !== projectId || !chat) return
+      if (!place) { void openImportedChatRef.current(chat).catch(err => console.error('[LOCAL_PROJECT] imported chat open failed', err)); return }
+      if (place.connection) registerRemoteSession(chat.session_id, place.connection)
+      void keepOnlinePlaceChat(projectId, place.id, chat.conversation_key).then(() => {
+        window.dispatchEvent(new CustomEvent('agentworks:open-team-agent', { detail: { projectId, key: chat.conversation_key } }))
+      })
+    }
+    window.addEventListener(FOLDER_CHAT_IMPORTED_EVENT, opened)
+    return () => window.removeEventListener(FOLDER_CHAT_IMPORTED_EVENT, opened)
+  }, [projectId])
   return <><AgentRemovalDialog projectId={projectId} /><ProjectAgentTabs nativeHeader={nativeHeader} tabs={tabs} listed={listed || []} listedLoaded={listed !== null} canonicalTabId={canonicalTabId} projectName={projectName} hideAddAgent={hideAddAgent} startChat={mine === 'start'} importMcpRequested={mine === 'importMcp'} onRequestHandled={onRequestHandled} projectId={projectId}
     allowSideChats={allowSideChats} opening={opening} surface="work" onOpenIdentity={onOpenIdentity}
-    onImportLocalChat={localImportProject === projectId || otherChatsProject === projectId ? () => setImportLocalChat(true) : undefined} onImportPlaceChat={(place, otherOnly) => setImportPlace({ place, otherOnly })} canImportMcp={mcpImportProject === projectId} checkingLocalImport={localImportProject === null} projectActionReady={projectActionReady} projectActivity={projectActivity}
+    onImportLocalChat={localImportProject === projectId || otherChatsProject === projectId ? () => setImportLocalChat(true) : undefined} canImportMcp={mcpImportProject === projectId} checkingLocalImport={localImportProject === null} projectActionReady={projectActionReady} projectActivity={projectActivity}
     onDiscoverSkills={allowSideChats ? () => setDiscoverSkills(true) : undefined}
     onSelectTab={selectTab} onCloseTab={closeProjectTab} onDiscardEmptyTab={discardEmptyProjectTab} onRename={renameSideChat} onOpen={openSideChat}
     onReopen={async chat => {
@@ -1303,13 +1320,6 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
       if (tab) state.setTabMetadata(tab.tabId, { agentProfileTabPinned: saved.pinned })
     }} />
     {importLocalChat && <LocalChatPicker key={projectId} projectId={projectId} otherOnly={localImportProject !== projectId} onClose={() => setImportLocalChat(false)} onImported={openImportedChat} />}
-    {importPlace && <LocalChatPicker key={importPlace.place.id} projectId={importPlace.place.id} connection={importPlace.place.connection || undefined} machineLabel={importPlace.place.kind === 'mac' ? undefined : importPlace.place.machineName || importPlace.place.name} otherOnly={importPlace.otherOnly}
-      onClose={() => setImportPlace(null)} onImported={async chat => {
-        // The machine's own list gives the tab its place; it opens as New agent there does.
-        if (importPlace.place.connection) registerRemoteSession(chat.session_id, importPlace.place.connection)
-        await keepOnlinePlaceChat(projectId, importPlace.place.id, chat.conversation_key)
-        window.dispatchEvent(new CustomEvent('agentworks:open-team-agent', { detail: { projectId, key: chat.conversation_key } }))
-      }} />}
     {discoverSkills && <DiscoverSkillsDialog key={projectSession.workspacePath} workspacePath={projectSession.workspacePath} close={() => setDiscoverSkills(false)} />}
   </>
 }
@@ -1492,7 +1502,6 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
   const [createOpen, setCreateOpen] = useState(false)
   const [setupDone, setSetupDone] = useState<{ projectId: string; results: FolderSetupResult[] } | null>(null)
   // New project: Import a chat lists the chosen folder's chats (owner, 28 Nov: only after a folder is chosen).
-  const [pickingStartChat, setPickingStartChat] = useState<{ folder: string; connection?: string; machineLabel?: string } | false>(false)
   const startWorkspace = useWorkspaceConnectionStore(state => state.profiles.find(profile => profile.id === state.activeWorkspaceId))
   // An existing folder can be chosen only in the app on this computer; elsewhere the server makes the folder.
   const startCanChooseFolder = isLocalDeployment() && getActiveWorkspaceProfile().type === 'local'
@@ -2296,7 +2305,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
   }, [setSplitRatio])
   const resetDashboardPaneWidth = useCallback(() => setSplitRatio(0.5, true), [setSplitRatio])
 
-  const createProject = useCallback(async (title: string, description: string, icon?: string, runsOn?: RunsOnSelection, onboarding?: CrewOnboarding, rootPath?: string, localChat?: LocalChat, firstMessage?: string, connection?: string, setupIds?: string[]) => {
+  const createProject = useCallback(async (title: string, description: string, icon?: string, runsOn?: RunsOnSelection, onboarding?: CrewOnboarding, rootPath?: string, localChats?: { chats: LocalChat[]; claudeDir?: string }, firstMessage?: string, connection?: string, setupIds?: string[]) => {
     if (creating) return
     const user = useAuthStore.getState().user
     const server = useWorkspaceConnectionStore.getState().activeWorkspaceId
@@ -2308,30 +2317,26 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
       const created = await create(title, description, icon, runsOn, rootPath, firstMessage, connection)
       if (!isCurrent()) return
       if (created.creationWarnings?.length) useChatStore.getState().addToast(created.creationWarnings.join(' '), 'warning')
+      // Bring in the folder's setup (#6160) and its chosen chats (#7241): the new project gets them, and its page
+      // shows what came in. A chat that can't be copied leaves the project as it is, rather than a failed Create.
       let imported: ImportedLocalChat | undefined
-      if (localChat && rootPath) {
-        try {
-          const { data } = await api.post<ImportedLocalChat>('/api/agent-profiles/work/local-project', { project_id: created.id, id: localChat.id, recent_only: !!localChat.recent_only }, { connection })
-          if (!isCurrent()) return
-          imported = data
-        } catch {
-          if (!isCurrent()) return
-          // Creation succeeded. Keep that project rather than presenting a
-          // failed Create action that would make the person create it twice.
-          useChatStore.getState().addToast('Your project is ready, but the previous chat could not be copied. Use Continue a local chat from the agent menu to try again.', 'warning')
-        }
-      }
-      // Bring in the folder's setup (#6160): the new project gets it, and its page shows what came in.
+      const results: FolderSetupResult[] = []
       if (setupIds?.length && rootPath) {
         try {
-          const results = await importFolderSetup(created.id, setupIds, undefined, connection)
+          results.push(...await importFolderSetup(created.id, setupIds, undefined, connection))
           if (!isCurrent()) return
-          setSetupDone({ projectId: created.id, results })
         } catch {
           if (!isCurrent()) return
           useChatStore.getState().addToast('Your project is ready, but its folder setup could not be brought in. Try again from the project’s start page.', 'warning')
         }
       }
+      if (localChats?.chats.length && rootPath) {
+        const done = await importFolderChats(localChats.chats, { project_id: created.id, ...(localChats.claudeDir ? { claude_dir: localChats.claudeDir } : {}) }, connection)
+        if (!isCurrent()) return
+        results.push(...done.results)
+        imported = done.imported[0]
+      }
+      if (results.length) setSetupDone({ projectId: created.id, results })
       if (onboarding) {
         const next = await prepareCrewOnboarding({
           scope: projectMenuHistoryScope(server || 'local', user?.id || 'pending', product.profileId, created.id),
@@ -2426,7 +2431,6 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
         reduced
         activityMonitorInWorkspace={Boolean(selected) && !showProviders && !showSchedulesOverview && !adminPage}
       />
-      {pickingStartChat && <LocalChatPicker folder={pickingStartChat.folder} connection={pickingStartChat.connection} machineLabel={pickingStartChat.machineLabel} onClose={() => setPickingStartChat(false)} onSelected={chat => { void createProject('', '', undefined, undefined, undefined, pickingStartChat.folder, chat, undefined, pickingStartChat.connection) }} />}
       <ConfirmationDialog
         isOpen={deleteCandidate !== null}
         onClose={() => { if (!deletingProjectId) setDeleteCandidate(null) }}
@@ -2462,8 +2466,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                 <StartPage mode="new" place={startPlace} canChooseFolder={startCanChooseFolder} submitting={creating} error={createError}
                   servers={startServers}
                   onSend={(text: string, folder: StartFolder, server?: StartServer, runsOn?: RunsOnSelection) => { void createProject('', '', undefined, runsOn, undefined, folder, undefined, text, server?.id) }}
-                  onImportChat={startCanChooseFolder ? (folder?: string, server?: StartServer) => { if (folder) setPickingStartChat({ folder, connection: server?.id, machineLabel: server?.name }) } : undefined}
-                  onBringInSetup={startCanChooseFolder ? async (ids: string[], folder?: string, server?: StartServer) => { if (folder) await createProject('', '', undefined, undefined, undefined, folder, undefined, undefined, server?.id, ids) } : undefined} />
+                  onBringInSetup={startCanChooseFolder ? async (ids: string[], folder?: string, server?: StartServer, chats?: { chats: LocalChat[]; claudeDir?: string }) => { if (folder) await createProject('', '', undefined, undefined, undefined, folder, chats, undefined, server?.id, ids) } : undefined} />
               </div>
             </div>
           ) : !selected ? (
@@ -2564,8 +2567,14 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                   <div className={projectReady && !welcome ? 'h-full' : 'grid h-full place-items-center p-6 text-center text-sm text-muted-foreground'}>
                     {projectReady && welcome ? <div className="w-full self-start"><ProjectWelcome page={welcome} onStart={text => { pendingStart.current = text; requestFor('start') }} /><div className="mx-auto max-w-2xl px-6 text-left"><button type="button" className="rounded-md bg-primary px-4 py-2 text-primary-foreground" onClick={() => requestFor('start')}>Start a chat</button></div></div> : projectReady ? <StartPage mode="project" place={startSSHMachine?.name || startPlace} projectId={selected?.id} projectFolder={importAvailability?.projectId === selected?.id ? importAvailability.folder : undefined} canChooseFolder={false}
                       onSend={text => { pendingSend.current = text; requestFor('start') }}
-                      onImportChat={importAvailability?.projectId === selected?.id && importAvailability.chats ? () => requestFor('importChat') : undefined}
                       onBringInSetup={importAvailability?.projectId === selected?.id && importAvailability.chats ? (ids: string[]) => importFolderSetup(selected.id, ids) : undefined}
+                      onChatImported={chat => {
+                        // Each chat brought in from the start page opens as an agent, with its history (#7241).
+                        openAppProduct({ surface: 'work', id: selected.id, agent: chat.conversation_key.split(':chat:')[1] })
+                        window.dispatchEvent(new CustomEvent('crew-agents-refresh', { detail: { projectId: selected.id } }))
+                        void hydrateTabEvents(chat.session_id, { workspacePath: selected.workspacePath, preferChatHistory: true, fallbackToChatHistory: true })
+                          .catch(err => console.error('[LOCAL_PROJECT] imported chat history load failed', err))
+                      }}
                       setupResults={setupDone?.projectId === selected?.id ? setupDone.results : undefined} /> : <span><Loader2 className="mr-2 inline h-4 w-4 animate-spin" />Opening project…</span>}
                   </div>
                 )}

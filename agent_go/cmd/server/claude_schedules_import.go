@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 )
@@ -25,22 +26,31 @@ type folderSchedule struct {
 }
 
 // claudeDesktopSchedules lists Claude desktop's scheduled tasks that run in this folder, by name.
-func claudeDesktopSchedules(folder string) (out []folderSchedule) {
+func claudeDesktopSchedules(folder string) []folderSchedule {
+	out, _ := scanClaudeDesktopSchedules(folder)
+	return out
+}
+
+// claudeScheduleSeen is what the Claude desktop scan saw, so the sheet can say why it found no schedules (#7241).
+type claudeScheduleSeen struct{ files, tasks, otherFolder int }
+
+func scanClaudeDesktopSchedules(folder string) (out []folderSchedule, seen claudeScheduleSeen) {
 	var files []string
 	out = []folderSchedule{}
 	home, _ := os.UserHomeDir()
 	if home == "" || folder == "" {
-		return nil
+		return nil, seen
 	}
 	// What the scan saw, so "found nothing" can be told apart from "not read" (#7249): on a Linux machine there is no
 	// Claude desktop, and a task whose folder is another one is not this folder's.
 	tasks, otherFolder, unreadable := 0, 0, 0
 	defer func() {
+		seen = claudeScheduleSeen{files: len(files), tasks: tasks, otherFolder: otherFolder}
 		logOnChange("claude_schedules|"+folder, "[FOLDER_SETUP] event=schedules_scanned source=claude_desktop folder=%q files=%d tasks=%d matched=%d other_folder=%d unreadable=%d", filepath.Base(folder), len(files), tasks, len(out), otherFolder, unreadable)
 	}()
 	files, _ = filepath.Glob(filepath.Join(home, "Library", "Application Support", "Claude", "claude-code-sessions", "*", "*", "scheduled-tasks.json"))
 	want := filepath.Clean(folder)
-	seen := map[string]bool{}
+	seenIDs := map[string]bool{}
 	for _, file := range files {
 		info, err := os.Stat(file)
 		if err != nil || info.Size() > 4<<20 {
@@ -65,7 +75,7 @@ func claudeDesktopSchedules(folder string) (out []folderSchedule) {
 		}
 		for _, task := range doc.ScheduledTasks {
 			tasks++
-			if task.ID == "" || seen[task.ID] || strings.TrimSpace(task.Cron) == "" || task.Cwd == "" {
+			if task.ID == "" || seenIDs[task.ID] || strings.TrimSpace(task.Cron) == "" || task.Cwd == "" {
 				continue
 			}
 			if filepath.Clean(task.Cwd) != want {
@@ -82,12 +92,26 @@ func claudeDesktopSchedules(folder string) (out []folderSchedule) {
 				unreadable++
 				continue
 			}
-			seen[task.ID] = true
+			seenIDs[task.ID] = true
 			out = append(out, folderSchedule{ID: task.ID, ScheduleID: "claude-" + setupSlug(task.ID), From: "Claude desktop", Name: firstNonEmptyTrimmed(task.DisplayName, task.ID), Cron: strings.TrimSpace(task.Cron), Enabled: task.Enabled, Prompt: strings.TrimSpace(body), Note: "Turn it off in Claude afterwards so it doesn't run twice."})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	return out
+	return out, seen
+}
+
+// schedulesNote says in plain words why a folder has no schedules to bring in (#7241, bug 11), so an empty
+// Schedules section is never a silent blank.
+func schedulesNote(seen claudeScheduleSeen) string {
+	switch {
+	case seen.files == 0 && runtime.GOOS != "darwin":
+		return "No Claude desktop on this machine, so there are no Claude scheduled tasks here. Claude Code itself keeps no schedules, and no cron job or timer runs a coding agent in this folder."
+	case seen.files == 0:
+		return "Claude desktop has no scheduled tasks on this Mac. Claude Code itself keeps no schedules."
+	case seen.otherFolder > 0:
+		return fmt.Sprintf("Claude desktop has %d scheduled tasks, none set to run in this folder.", seen.otherFolder)
+	}
+	return "No scheduled tasks found for this folder."
 }
 
 // scheduleDetail says the timetable in words when it is a plain daily or weekly time, else the cron line.
