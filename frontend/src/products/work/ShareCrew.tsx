@@ -229,7 +229,7 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
   // each. The Team menu shows the preview inline.
   const rowLine = agent.line || ''
   const shareChoice = ask && <div className={bare ? 'flex flex-wrap items-center justify-between gap-2' : 'w-full space-y-1.5'}>
-    <div className="flex items-center gap-2 text-xs text-muted-foreground">{bare ? 'Agent access' : ask.title}<Saving on={pending === 'ask'}>{null}</Saving></div>
+    <div className="flex items-center gap-2 text-xs text-muted-foreground">{bare ? 'Who can ask this agent?' : ask.title}<Saving on={pending === 'ask'}>{null}</Saving></div>
     <div role="radiogroup" data-testid={TID.AGENT_SHARING_SELECT} aria-label={ask.title} title={ask.fixed || undefined} className={`flex overflow-hidden rounded-lg border border-border ${bare ? "" : "w-full"}`}>
       {ask.share_options.map(option => <button key={option.value} type="button" role="radio" data-testid={TID.AGENT_SHARING_OPTION} data-id={option.value} data-selected={ask.share === option.value ? 'true' : undefined} aria-checked={ask.share === option.value} disabled={!ask.can_change || busy}
         onClick={() => choose(option.value)}
@@ -243,7 +243,7 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
             <li key={person.user_id} className="flex items-center gap-2 py-1"><Avatar {...person} connection={target.connection} className="h-5 w-5" /><span className="break-all">{person.name}</span></li>)}</ul>
         </details> : 'Teammates can ask in separate chats.'}
       </> : 'Only you can ask in a separate chat.'}
-      <p>Sharing the agent doesn’t share this chat.</p>
+      <p>Chat access is separate.</p>
     </div> : choice?.line && <p className="text-[11px] leading-snug text-muted-foreground">{choice.line}</p>}
     {setupOption && <div role="group" aria-label="Set up before sharing" className="rounded-lg border border-primary/40 bg-primary/5 p-2.5">
       <p className="text-xs font-medium text-foreground">First, tell teammates what it's for</p>
@@ -255,10 +255,18 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
     </div>}
   </div>
   const summary = ask?.summary && <p role="note" className={`${compact ? "mb-2 px-1" : "my-2"} text-xs leading-relaxed text-muted-foreground`}>{ask.summary}</p>
-  const preview = ask?.can_edit && ask.on && <>
-      <AgentCardPreview card={{ name: agent.name, purpose: ask.purpose, limits: ask.limits, features: row?.features, responsibilities: row?.responsibilities, examples: row?.examples, workContext: row?.work_context }} className="rounded-lg border border-border px-2.5 py-2" />
-      {ask.change_ask && <button type="button" disabled={busy} className="text-[11px] text-primary hover:underline" onClick={() => inChat(ask.change_ask)}>{ask.needs_setup ? 'Set up in chat' : bare ? 'Edit in chat' : 'Change in chat'}</button>}
-  </>
+  const preview = ask?.can_edit && (ask.on || (bare && ask.purpose)) && <div className="space-y-1.5 rounded-lg border border-border bg-muted/30 p-3">
+    <div className="flex items-center justify-between gap-2">
+      <strong className="text-xs">Agent card</strong>
+      {ask.change_ask && <button type="button" disabled={busy} className="rounded-md border border-border bg-background px-2 py-1.5 text-xs hover:bg-muted" onClick={() => inChat(ask.change_ask)}>{ask.needs_setup ? 'Set up agent card' : 'Edit agent card'}</button>}
+    </div>
+    {ask.purpose && <p className="break-words text-xs">{ask.purpose}</p>}
+    {ask.change_ask && <p className="text-[11px] text-muted-foreground">Editing opens a guided review in this chat.</p>}
+    <details>
+      <summary className="cursor-pointer py-1 text-xs text-primary">Preview as a teammate</summary>
+      <AgentCardPreview card={{ name: agent.name, purpose: ask.purpose, limits: ask.limits, features: row?.features, responsibilities: row?.responsibilities, examples: row?.examples, workContext: row?.work_context }} className="mt-1 rounded-lg border border-border bg-background px-2.5 py-2" />
+    </details>
+  </div>
   const settings = <>
     {ask && (ask.note || (!ask.can_change && ask.fixed)) && <p className="mt-1.5 text-xs text-amber-600 dark:text-amber-400">{ask.note || ask.fixed}</p>}
     {preview && (bare ? <div className="mt-2 space-y-1.5">{preview}</div> : <section aria-label="What teammates see" className="mt-3 min-w-0 space-y-1.5">

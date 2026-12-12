@@ -43,7 +43,7 @@ it('uses the same admitted agent-rule payloads in the header and right panel', a
    expect(teamRequest).toHaveBeenLastCalledWith({project:'crew',connection:undefined},'/agent-rule','POST',{agent_key:'agent-1',share:'only_me'})
    // #4715: purpose and limits are changed in the agent's own chat, never typed on the card.
    expect(host.querySelector('textarea')).toBeNull()
-   await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Change in chat')!.click())
+   await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Edit agent card')!.click())
    expect(sendAgentSetup).toHaveBeenLastCalledWith('exact-own-agent', 'CHANGE IN CHAT')
   }
   // #7292: the Team switch must never send a conversation grant.

@@ -67,6 +67,8 @@ describe('ChatShareButton on phones (#6909)', () => {
         await act(async () => { button.click() })
       }
       expect(box.querySelector('input')).toBeNull()
+      await click(level === 'participate' ? 'Manage access' : 'Share chat')
+      expect(crewPairManage).not.toHaveBeenCalled()
       await click(action)
       expect(box.querySelector('[aria-label="Owner"]')).toBeNull()
       if (level === 'participate') expect(box.querySelector('[aria-label="Everyone on the Team"]')).toBeNull()
