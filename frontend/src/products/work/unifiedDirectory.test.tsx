@@ -268,9 +268,11 @@ describe('unifiedDirectory SWR client & Slice 4 wiring (#7456)', () => {
     await act(async () =>
       root.render(
         <CrewReferencePicker
+          ref={null}
           isOpen
           onClose={() => {}}
           onSelectCrew={ref => picked.push(ref)}
+          onActiveOptionChange={() => {}}
           listId="test-unified-picker"
           searchQuery="backend/"
           position={{ bottom: 0, left: 0 }}

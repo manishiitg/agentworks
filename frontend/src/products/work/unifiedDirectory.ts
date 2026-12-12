@@ -286,9 +286,11 @@ export async function fetchUnifiedDirectory(options: {
 
       const ms = Date.now() - startedAt
       if (response.status === 304 && cached?.data) {
+        const cachedData = cached.data
         const nextEtag = readHeader(response.headers, 'etag') || cached.etag
         const updated: CacheEntry = {
           ...cached,
+          data: cachedData,
           etag: nextEtag,
           fetchedAt: Date.now(),
           unavailableUntil: undefined,
@@ -296,9 +298,9 @@ export async function fetchUnifiedDirectory(options: {
         persistEntry(scopeKey, updated)
         if (typeof console !== 'undefined' && console.debug) {
           console.debug('[DIRECTORY_SYNC] event=client_read reason=not_modified version=%d projects=%d agents=%d links=%d ms=%d',
-            updated.version, updated.data.projects.length, updated.data.agents.length, updated.data.links.length, ms)
+            updated.version, cachedData.projects.length, cachedData.agents.length, cachedData.links.length, ms)
         }
-        return updated.data
+        return cachedData
       }
 
       const payload = response.data
