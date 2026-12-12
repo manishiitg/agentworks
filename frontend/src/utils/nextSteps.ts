@@ -66,24 +66,52 @@ function completionText(event: PollingEvent): string {
   return ''
 }
 
+function eventMetadata(event: PollingEvent): Record<string, unknown> | undefined {
+  const outer = event.data as Record<string, unknown> | undefined
+  const data = ((outer?.data as Record<string, unknown> | undefined) || outer) as Record<string, unknown> | undefined
+  const meta = data?.metadata
+  return meta && typeof meta === 'object' && !Array.isArray(meta) ? (meta as Record<string, unknown>) : undefined
+}
+
+function isNonPersonUserMessageEvent(event: PollingEvent): boolean {
+  if (event.type !== 'user_message') return false
+  const meta = eventMetadata(event)
+  if (!meta) return false
+  if (meta.source === 'agent_message' || meta.source === 'app_restart') return true
+  if (meta.source === 'queued_batch') return meta.combined_person_input !== true
+  return typeof meta.system_notice_kind === 'string' && meta.system_notice_kind.trim().length > 0
+}
+
+function precedingUserMessageIsNonPerson(events: PollingEvent[], idx: number): boolean {
+  for (let j = idx - 1; j >= 0; j--) {
+    const ev = events[j]
+    if (ev.type === 'user_message') return isNonPersonUserMessageEvent(ev)
+    if ((ev.type === 'unified_completion' || ev.type === 'llm_generation_end') && completionText(ev)) return false
+  }
+  return false
+}
+
 /** Compatibility fallback scanner when backend runtime_state.next_card is absent (older Mac / offline relay). */
 export function currentNextStepsEvent(events: PollingEvent[] | undefined): PollingEvent | undefined {
   if (!events) return
-  let candidate: PollingEvent | undefined
   for (let i = events.length - 1; i >= 0; i--) {
     const event = events[i]
     if (event.type === 'user_message') {
       if (isProvisionalUserMessage(event)) return undefined
-      return candidate
+      if (isNonPersonUserMessageEvent(event)) continue
+      return undefined
     }
-    if (candidate) continue
     if (event.type !== 'unified_completion' && event.type !== 'llm_generation_end') continue
     const text = completionText(event)
     if (!text) continue
-    if (!parseNextSteps(text)) return undefined
-    candidate = event
+    if (parseNextSteps(text)) return event
+    const replyToAgent = typeof (event as { reply_to_agent_message_id?: unknown }).reply_to_agent_message_id === 'string'
+      ? (event as { reply_to_agent_message_id?: string }).reply_to_agent_message_id!.trim()
+      : ''
+    if (replyToAgent || precedingUserMessageIsNonPerson(events, i)) continue
+    return undefined
   }
-  return candidate
+  return undefined
 }
 
 export function nextStepsOf(event: PollingEvent | undefined): NextSteps | undefined {

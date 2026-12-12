@@ -156,14 +156,15 @@ func (b *desktopRelayBusy) report(ctx context.Context, id string, heartbeat bool
 			}
 		}
 		if b.send(crewRelayMessage{
-			Type:         "running",
-			Project:      chat.project,
-			Conversation: chat.conversation,
-			TabID:        chat.tabID,
-			State:        state,
-			AgentName:    chat.title,
-			Prompt:       prompt,
-			MacActive:    macActive,
+			Type:                 "running",
+			Project:              chat.project,
+			Conversation:         chat.conversation,
+			TabID:                chat.tabID,
+			State:                state,
+			AgentName:            chat.title,
+			Prompt:               prompt,
+			MacActive:            macActive,
+			AgentMessageOnlyTurn: b.shouldSkipFinishedNotify(id),
 		}) == nil {
 			b.told[key] = state
 		}

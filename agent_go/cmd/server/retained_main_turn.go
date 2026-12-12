@@ -1263,6 +1263,20 @@ func (api *StreamingAPI) recordAttributedRetainedLiveInput(attribution map[strin
 		request.Query = message
 	}
 	api.lastQueryMu.RUnlock()
+	if isAgentMessageAttribution(attribution) {
+		request.TriggeredBy = "agent_message"
+		if inbox, _ := attribution["agent_message_inbox"].(string); strings.TrimSpace(inbox) != "" {
+			request.AgentMessageInbox = strings.TrimSpace(inbox)
+		}
+		if msgID, _ := attribution["message_id"].(string); strings.TrimSpace(msgID) != "" {
+			request.AgentMessageID = strings.TrimSpace(msgID)
+		}
+	} else {
+		request.TriggeredBy = "interactive"
+		request.AgentMessageInbox = ""
+		request.AgentMessageID = ""
+		request.IsAutoNotification = false
+	}
 	api.trackConversationTurnStart(executionID, sessionID, request)
 	api.watchCrewTurnSnapshot(executionID)
 	api.recordAttributedCodingAgentUserMessage(sessionID, message, provider, messageID, "sent_to_cli", clientMessageID, attribution)

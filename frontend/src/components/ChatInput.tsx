@@ -2403,11 +2403,14 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   // A plan reply is waiting to be started: PlanReadyBar lets the user read, revise, exit, or start.
   const planReady = planOn && tabConfig?.planAwaitingStart === true && !isTurnInFlight && !pendingNativeChoice && planNeedsStartButton(effectiveProviderForSteer)
   const composerIdle = !isTurnInFlight && !inputText.length && !requestedSkillId && !showNativeSkillPicker && !isViewOnly && !pendingNativeChoice && !micActive && !isUploadingFiles && !chatFileContext.length && !pendingComposerAttachments.length && !showCommandDialog && !showFileDialog && !showCrewReferences && !showSkillPopup && !showServerPopup
+  const sessionRuntimeState = useChatStore(state => chatSessionRuntime(state, tabSessionId))
   // The summary and next-steps card replaces the grey suggestion while it shows, as in Claude Desktop.
   // Like Claude Desktop: the card stays while the person types and goes when they send; typing only drops its Cmd+Enter shortcut.
+  // Keep the card visible during pure agent-to-agent / compaction silent turns (silent_completion=true) so another agent
+  // messaging this chat in real time does not hide the person's unanswered Next steps card (#7512).
   // Hide while a plan approval surface or blocking choice card is active so two Approve bars never compete.
-  const nextSteps = useNextSteps(tabSessionId, !isTurnInFlight && !isViewOnly && !planReady && !pendingNativeChoice && !typedAnswer?.plan)
-  const sessionRuntimeState = useChatStore(state => chatSessionRuntime(state, tabSessionId))
+  const silentTurnRunning = isTurnInFlight && sessionRuntimeState?.silent_completion === true
+  const nextSteps = useNextSteps(tabSessionId, (!isTurnInFlight || silentTurnRunning) && !isViewOnly && !planReady && !pendingNativeChoice && !typedAnswer?.plan)
   // A card answer may be a goal or a plan (owner, 28 Nov); where this chat's app has neither, its plain text is sent.
   const developerMode = useDeveloperMode()
   const nextModes = useMemo(() => ({ goal: developerMode && nativeGoalSupported && !isViewOnly, plan: nativePlanSupported }), [developerMode, nativeGoalSupported, isViewOnly, nativePlanSupported])
@@ -2455,8 +2458,8 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       return
     }
 
-    // Cmd+Enter (Ctrl+Enter) in an empty box sends the card's first answer.
-    if (nextSteps.steps && !latestInputTextRef.current && e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey) {
+    // Cmd+Enter (Ctrl+Enter) in an empty box sends the card's first answer (only when idle so it doesn't compete with queue).
+    if (nextSteps.steps && !isTurnInFlight && !latestInputTextRef.current && e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey) {
       e.preventDefault()
       e.stopPropagation()
       pickNextOption(nextSteps.steps.options[0])

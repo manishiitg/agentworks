@@ -12,6 +12,7 @@ import (
 	storeevents "github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
+	unifiedevents "github.com/manishiitg/mcpagent/events"
 )
 
 // Backend single source of truth for Summary & next steps cards (#7443):
@@ -174,9 +175,79 @@ func completionEventText(event storeevents.Event) string {
 	return ""
 }
 
-// lastReplyNextCard returns the structured next card on the chat's latest reply,
-// only when that reply came after the last user_message.
-func lastReplyNextCard(rows []storeevents.Event) *apicontract.RuntimeNextCard {
+func userMessageEventMetadata(event storeevents.Event) map[string]interface{} {
+	if event.Data == nil || event.Data.Data == nil {
+		return nil
+	}
+	if v, ok := event.Data.Data.(*unifiedevents.UserMessageEvent); ok {
+		if v != nil {
+			return v.Metadata
+		}
+		return nil
+	}
+	raw, err := json.Marshal(event.Data.Data)
+	if err != nil {
+		return nil
+	}
+	var payload struct {
+		Metadata map[string]interface{} `json:"metadata"`
+	}
+	if json.Unmarshal(raw, &payload) != nil {
+		return nil
+	}
+	return payload.Metadata
+}
+
+// isNonPersonUserMessageEvent reports whether a user_message event came from another agent,
+// a pure agent-message batch, an app-restart continuation, or a system notice rather than a person typing.
+func isNonPersonUserMessageEvent(event storeevents.Event) bool {
+	if event.Type != "user_message" {
+		return false
+	}
+	meta := userMessageEventMetadata(event)
+	if len(meta) == 0 {
+		return false
+	}
+	if isAgentMessageAttribution(meta) {
+		return true
+	}
+	if src, _ := meta["source"].(string); src == "app_restart" {
+		return true
+	}
+	if notice, _ := meta["system_notice_kind"].(string); strings.TrimSpace(notice) != "" {
+		return true
+	}
+	return false
+}
+
+func (api *StreamingAPI) isSilentCompletionSession(sessionID string) bool {
+	if api == nil || strings.TrimSpace(sessionID) == "" {
+		return false
+	}
+	active, ok := api.getActiveSession(strings.TrimSpace(sessionID))
+	return ok && active != nil && active.isSilentCompletionTurn()
+}
+
+// precedingUserMessageIsNonPerson checks whether the nearest user_message before index idx
+// (within the same turn, before an earlier non-empty completion) is a non-person message.
+func precedingUserMessageIsNonPerson(rows []storeevents.Event, idx int) bool {
+	for j := idx - 1; j >= 0; j-- {
+		switch rows[j].Type {
+		case "user_message":
+			return isNonPersonUserMessageEvent(rows[j])
+		case "unified_completion", "llm_generation_end":
+			if completionEventText(rows[j]) != "" {
+				return false
+			}
+		}
+	}
+	return false
+}
+
+// latestTurnNextCard returns the next card only if the most recent reply itself ended with one
+// (never reaching past a cardless reply). Used to decide whether the just-finished turn should start
+// a worker-forward countdown.
+func latestTurnNextCard(rows []storeevents.Event) *apicontract.RuntimeNextCard {
 	for i := len(rows) - 1; i >= 0; i-- {
 		switch rows[i].Type {
 		case "user_message":
@@ -191,6 +262,36 @@ func lastReplyNextCard(rows []storeevents.Event) *apicontract.RuntimeNextCard {
 				card.EventID = rows[i].ID
 			}
 			return card
+		}
+	}
+	return nil
+}
+
+// lastReplyNextCard returns the structured next card on the chat's latest person-facing reply,
+// walking past intervening pure agent-to-agent / non-person turns so another agent messaging
+// the chat never hides the person's unanswered Next steps card.
+func lastReplyNextCard(rows []storeevents.Event) *apicontract.RuntimeNextCard {
+	for i := len(rows) - 1; i >= 0; i-- {
+		switch rows[i].Type {
+		case "user_message":
+			if isNonPersonUserMessageEvent(rows[i]) {
+				continue
+			}
+			return nil
+		case "unified_completion", "llm_generation_end":
+			text := completionEventText(rows[i])
+			if text == "" {
+				continue
+			}
+			card := parseNextCard(text)
+			if card != nil {
+				card.EventID = rows[i].ID
+				return card
+			}
+			if strings.TrimSpace(rows[i].ReplyToAgentMessageID) != "" || precedingUserMessageIsNonPerson(rows, i) {
+				continue
+			}
+			return nil
 		}
 	}
 	return nil
@@ -268,12 +369,20 @@ func setActiveNextCard(sessionID string, card *apicontract.RuntimeNextCard, reas
 
 // observeNextCardEvent updates the session's active next card immediately as main-turn completions and
 // user messages are recorded (no 2s settle lag), then publishes the updated runtime snapshot.
+// Pure agent-to-agent and compaction-only turns preserve any active card (the prompt explicitly suppresses
+// ```next on non-person turns, so an incoming agent message must not hide the person's unanswered card).
 func (api *StreamingAPI) observeNextCardEvent(sessionID string, event storeevents.Event) {
 	if api == nil || strings.TrimSpace(sessionID) == "" {
 		return
 	}
 	switch event.Type {
 	case "user_message":
+		if isNonPersonUserMessageEvent(event) || api.isSilentCompletionSession(sessionID) {
+			if existing := api.activeNextCard(sessionID); existing != nil {
+				log.Printf("[NEXT_CARD] event=preserved session=%s reason=non_person_message event_id=%s", sessionID, existing.EventID)
+			}
+			return
+		}
 		if setActiveNextCard(sessionID, nil, "user_message") {
 			go func() {
 				api.observeRuntimeSnapshot(sessionID)
@@ -290,6 +399,12 @@ func (api *StreamingAPI) observeNextCardEvent(sessionID string, event storeevent
 			return
 		}
 		card := parseNextCard(text)
+		if card == nil && (strings.TrimSpace(event.ReplyToAgentMessageID) != "" || api.isSilentCompletionSession(sessionID)) {
+			if existing := api.activeNextCard(sessionID); existing != nil {
+				log.Printf("[NEXT_CARD] event=preserved session=%s reason=silent_completion event_id=%s", sessionID, existing.EventID)
+			}
+			return
+		}
 		reason := "completion_no_card"
 		if card != nil {
 			card.EventID = event.ID

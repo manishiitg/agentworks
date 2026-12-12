@@ -630,7 +630,17 @@ func (api *StreamingAPI) deliverQueryAsLiveInputNow(w http.ResponseWriter, r *ht
 	// there is no double message.
 	api.noteTurnInputOrigin(sessionID, isAgentMessageAttribution(attribution), !hasActiveForegroundTurn)
 	if !hasActiveForegroundTurn {
-		api.trackConversationTurnStart(queryID, sessionID, QueryRequest{Query: message, TriggeredBy: "interactive"})
+		liveReq := QueryRequest{Query: message, TriggeredBy: "interactive"}
+		if isAgentMessageAttribution(attribution) {
+			liveReq.TriggeredBy = "agent_message"
+			if inbox, _ := attribution["agent_message_inbox"].(string); strings.TrimSpace(inbox) != "" {
+				liveReq.AgentMessageInbox = strings.TrimSpace(inbox)
+			}
+			if msgID, _ := attribution["message_id"].(string); strings.TrimSpace(msgID) != "" {
+				liveReq.AgentMessageID = strings.TrimSpace(msgID)
+			}
+		}
+		api.trackConversationTurnStart(queryID, sessionID, liveReq)
 		api.watchCrewTurnSnapshot(queryID)
 		api.setSessionBusy(sessionID, false)
 		api.markRetainedMainCodingTurnRunning(sessionID, queryID)
@@ -1282,7 +1292,7 @@ func (api *StreamingAPI) recordAttributedCodingAgentUserMessageAt(at time.Time, 
 		"delivery_status": deliveryStatus,
 	}
 	// Display-only fields from admitted delivery; queue IDs/status remain authoritative.
-	for _, key := range []string{"source", "sender_label", "sender_kind", "sender_agent", "sender_channel", "sender_user_id", "display_content", "display_content_truncated", "agent_message_inbox", "agent_message_instructions", "shared_message_id", "system_notice_kind", "combined_client_message_ids"} {
+	for _, key := range []string{"source", "sender_label", "sender_kind", "sender_agent", "sender_channel", "sender_user_id", "display_content", "display_content_truncated", "agent_message_inbox", "agent_message_instructions", "shared_message_id", "system_notice_kind", "combined_client_message_ids", "combined_person_input"} {
 		if value, ok := attribution[key]; ok {
 			eventData.Metadata[key] = value
 		}
