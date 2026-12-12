@@ -399,7 +399,15 @@ func TestManagedClaudeDoesNotAttachOrDrain(t *testing.T) {
 	t.Setenv("AGENTWORKS_MANAGED_CLAUDE", "1")
 	for _, event := range []string{"SessionStart", "UserPromptSubmit", "PostToolUse", "Stop", "SessionEnd"} {
 		var stdout, stderr bytes.Buffer
-		input := `{"session_id":"928b88ae-2bc6-437c-95dc-9551fbb35d81","hook_event_name":"` + event + `","prompt":"/agentworks attach name \\"Unclosed"}`
+		payload, err := json.Marshal(map[string]string{
+			"session_id":      "928b88ae-2bc6-437c-95dc-9551fbb35d81",
+			"hook_event_name": event,
+			"prompt":          `/agentworks attach name "Unclosed`,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		input := string(payload)
 		if code := run(context.Background(), []string{"plugin", "hook", "claude"}, strings.NewReader(input), &stdout, &stderr, os.Getenv); code != 0 || stdout.Len() != 0 || stderr.Len() != 0 {
 			t.Fatalf("%s ran terminal hook: %d %s %s", event, code, stdout.String(), stderr.String())
 		}
