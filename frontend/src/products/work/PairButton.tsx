@@ -3,7 +3,6 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Users, UserPlus, X } from 'lucide-react'
 import { Avatar } from '../../components/ui/Avatar'
-import { useMobileViewport } from '../../hooks/useMobileViewport'
 import { useChatStore } from '../../stores/useChatStore'
 import { openCrewAccess } from './MacSharedAgents'
 import {
@@ -20,12 +19,48 @@ export function ChatShareButton({ state, agent, projectId }: {
   agent: TeamTabAgent
   projectId?: string
 }) {
-  const phone = useMobileViewport()
   const [open, setOpen] = useState(false)
-  const dialog = useRef<HTMLDialogElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const panel = useRef<HTMLDivElement>(null)
   const { target, view } = state
-  useEffect(() => {
-    if (open) dialog.current?.showModal()
+  useLayoutEffect(() => {
+    const anchor = trigger.current
+    const box = panel.current
+    if (!open || !anchor || !box) return
+    const place = () => {
+      const rect = anchor.getBoundingClientRect()
+      const top = rect.bottom + 6
+      box.style.left = Math.max(12, Math.min(rect.left - 10, window.innerWidth - box.offsetWidth - 12)) + 'px'
+      box.style.top = top + 'px'
+      box.style.maxHeight = `min(72dvh, calc(100dvh - ${top + 12}px))`
+    }
+    const outside = (event: Event) => {
+      const node = event.target as Node
+      if (!box.contains(node) && !anchor.contains(node)) setOpen(false)
+    }
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        setOpen(false)
+        anchor.focus()
+      }
+    }
+    place()
+    box.focus({ preventScroll: true })
+    const observer = new ResizeObserver(place)
+    observer.observe(anchor)
+    window.addEventListener('resize', place)
+    document.addEventListener('pointerdown', outside)
+    document.addEventListener('focusin', outside)
+    document.addEventListener('keydown', escape, true)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', place)
+      document.removeEventListener('pointerdown', outside)
+      document.removeEventListener('focusin', outside)
+      document.removeEventListener('keydown', escape, true)
+    }
   }, [open])
   if (!target || !agent.mine || agent.kind === 'terminal') return null
 
@@ -35,11 +70,11 @@ export function ChatShareButton({ state, agent, projectId }: {
   const pending = view?.pair_requests?.filter(r => r.agent_id === agent.id && r.status === 'pending').length || 0
   const limit = 2
   const label = invited.length ? 'Manage chat access' : 'Share this chat'
-  const close = () => setOpen(false)
+  const close = () => { setOpen(false); trigger.current?.focus() }
   return <>
-    <button type="button" data-testid="chat-share-button" aria-haspopup="dialog" aria-expanded={open}
+    <button ref={trigger} type="button" data-testid="chat-share-button" aria-haspopup="dialog" aria-expanded={open}
       aria-label={pending ? label + ', ' + pending + ' participation requests' : label} title={label}
-      onClick={() => setOpen(true)} className="inline-flex h-8 min-w-8 shrink-0 items-center justify-center gap-1 rounded-lg px-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground max-md:h-10 max-md:min-w-10">
+      onClick={() => setOpen(value => !value)} className="inline-flex h-8 min-w-8 shrink-0 items-center justify-center gap-1 rounded-lg px-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground max-md:h-10 max-md:min-w-10">
       {invited.length > 0 ? <span className="flex items-center -space-x-1.5">
         {invited.slice(0, limit).map(p => <span key={p.user_id} title={p.name} className="rounded-full ring-2 ring-background">
           <Avatar {...p} connection={target.connection} className="h-[22px] w-[22px] text-[10px]" />
@@ -49,21 +84,14 @@ export function ChatShareButton({ state, agent, projectId }: {
       {pending > 0 && <span className="rounded-full bg-primary px-1.5 text-[10px] text-primary-foreground">{pending}</span>}
     </button>
     {open && createPortal(
-      <dialog ref={dialog} aria-label="Share chat" data-mobile-sheet={phone ? '' : undefined}
-        data-workspace-collapse-ignore="true" onClose={close} onClick={e => { if (e.target === e.currentTarget) close() }}
-        className={'fixed max-h-[85dvh] overflow-y-auto border border-border bg-popover text-popover-foreground shadow-xl backdrop:bg-overlay/60 '+
-          (phone ? 'inset-x-0 bottom-0 top-auto m-0 w-full max-w-full rounded-t-2xl' : 'inset-0 m-auto w-[26rem] max-w-[calc(100vw-24px)] rounded-xl')}>
-        <div className="p-5" data-testid={phone ? 'mobile-share-sheet' : undefined}>
-          <div className="mb-3 flex items-center justify-between gap-3">
-            <strong className="truncate text-sm">Share “{agent.name}”</strong>
-            <button type="button" aria-label="Close sharing" onClick={close}><X className="h-4 w-4"/></button>
-          </div>
+      <div ref={panel} role="dialog" tabIndex={-1} aria-label="Chat access" data-workspace-collapse-ignore="true"
+        className="fixed z-[110] w-[338px] max-w-[calc(100vw-24px)] overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-xl outline-none">
+        <button type="button" className="absolute right-2 top-2 rounded-md p-2 text-muted-foreground hover:bg-muted" aria-label="Close chat access" onClick={close}><X className="h-4 w-4" /></button>
           {view?.team?.on || view?.shared_in
             ? <ChatAccess target={target} agent={agent} people={people} requests={view?.pair_requests} close={close} />
-            : <p className="text-xs">{view?.team?.change_on_mac ? 'Turn on Team on your Mac to share this chat.' : 'Turn on Team to invite someone.'}
+            : <p className="pr-7 text-xs">{view?.team?.change_on_mac ? 'Turn on Team on your Mac to share this chat.' : 'Turn on Team to invite someone.'}
               {!view?.team?.change_on_mac && projectId && <button type="button" className="ml-2 text-primary" onClick={()=>{close();openCrewAccess(projectId,'','team','people')}}>Open Team</button>}</p>}
-        </div>
-      </dialog>, document.body)}
+      </div>, document.body)}
   </>
 }
 
@@ -139,7 +167,7 @@ export function AskToPairButton({
     try {
       const res = await crewPairRequest(target, { agent_id: agentId, action: 'request' })
       setLocalReq(res.request ?? { id: 'pending', agent_id: agentId, owner_id: '', requester_id: '', status: 'pending' })
-      useChatStore.getState?.()?.addToast?.(`Asked ${ownerName} to participate in this chat.`, 'info')
+      useChatStore.getState?.()?.addToast?.(`Asked ${ownerName} to pair in this chat.`, 'info')
     } catch (cause) {
       useChatStore.getState?.()?.addToast?.(teamError(cause), 'error')
     } finally {
@@ -170,13 +198,13 @@ export function AskToPairButton({
         disabled={busy}
         aria-expanded={isPending ? open : undefined}
         aria-haspopup={isPending ? 'dialog' : undefined}
-        aria-label={isPending ? `Participation requested with ${ownerName}` : `Ask ${ownerName} to pair`}
-        title={isPending ? `Waiting for ${ownerName} to approve your request` : `Request to participate in this chat`}
+        aria-label={isPending ? `Pairing requested with ${ownerName}` : `Ask ${ownerName} to pair`}
+        title={isPending ? `Waiting for ${ownerName} to approve your request` : `Ask to pair in this chat`}
         className={compact
-          ? `inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+          ? `inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
               isPending
                 ? 'bg-amber-500/10 text-amber-700 hover:bg-amber-500/15 dark:text-amber-300'
-                : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+                : 'bg-primary/10 text-primary hover:bg-primary/15'
             }`
           : `inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
               isPending
@@ -185,7 +213,7 @@ export function AskToPairButton({
             }`}
       >
         <Users aria-hidden="true" className="h-3 w-3 shrink-0" />
-        <span>{isPending ? 'Participation requested' : isDeclined && !compact ? 'Ask again' : 'Request to participate'}</span>
+        <span>{isPending ? 'Pairing requested' : isDeclined && !compact ? 'Ask again' : 'Ask to pair'}</span>
       </button>
 
       {open && isPending && createPortal(
@@ -200,7 +228,7 @@ export function AskToPairButton({
             <>
               <p className="font-semibold text-foreground">Waiting for {ownerName}</p>
               <p className="mt-1 text-[11px] leading-snug text-muted-foreground">
-                Your participation request was sent. Once {ownerName} approves, you can message directly in this chat.
+                Your pairing request was sent. Once {ownerName} approves, you can message directly in this chat.
               </p>
               {effectiveReq?.note && <p className="mt-1.5 rounded bg-muted/60 px-2 py-1 text-[11px] text-foreground">“{effectiveReq.note}”</p>}
               <div className="mt-3 flex items-center justify-end gap-2">
