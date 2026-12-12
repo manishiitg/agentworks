@@ -115,7 +115,7 @@ func extractWorkflowContextFolders(paths []string) []string {
 
 	for _, raw := range paths {
 		p := strings.TrimSpace(raw)
-		if p == "" {
+		if p == "" || isLinkedMachineTarget(p) {
 			continue
 		}
 

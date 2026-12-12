@@ -78,7 +78,29 @@ func (api *StreamingAPI) admitTurnAgentRefs(ctx context.Context, req *QueryReque
 		viaProjectDrill := false
 		refProjectID := strings.TrimSpace(ref.ProjectID)
 		if !ok && refProjectID != "" {
-			if !projectAccessDenied[refProjectID] {
+			if connID, _, isNet := splitDesktopAgentNetworkAddress(requested); isNet && IsLocalMode() {
+				remoteKey := connID + ":" + refProjectID
+				if !projectAccessDenied[remoteKey] {
+					projIndex, loaded := projectIndexes[remoteKey]
+					if !loaded {
+						conn, connErr := desktopConnectionFor(claims.UserID, connID)
+						if connErr != nil {
+							projectAccessDenied[remoteKey] = true
+							log.Printf("[AGENT_REF] event=refused project=%s target_conn=%s target_project=%s user=%s target=%s reason=remote_connection_no_access", projectID, connID, refProjectID, sanitizeUserIDForPath(claims.UserID), requested)
+						} else if remoteRows, remoteOK := desktopAgentNetworkRowsForConnection(ctx, claims.UserID, conn); remoteOK {
+							projIndex = indexProjectAgentDirectoryRows(map[string]interface{}{"agents": remoteRows}, refProjectID)
+							projectIndexes[remoteKey] = projIndex
+						}
+					}
+					if projIndex != nil {
+						if matchedRow, found := projIndex[key]; found {
+							row = matchedRow
+							ok = true
+							viaProjectDrill = true
+						}
+					}
+				}
+			} else if !projectAccessDenied[refProjectID] {
 				projIndex, loaded := projectIndexes[refProjectID]
 				if !loaded {
 					root, allowed := turnRefProjectRoot(ctx, claims, refProjectID)

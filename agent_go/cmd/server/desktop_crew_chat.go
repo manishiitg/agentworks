@@ -424,7 +424,21 @@ func (api *StreamingAPI) runLocalCrewChat(ctx context.Context, claims *UserClaim
 		if strings.TrimSpace(call.Message) == "" && len(call.PendingAttachments) == 0 && call.RequestedSkillID == "" {
 			return fail(400, "Write a message first.")
 		}
-		body, _ = json.Marshal(AgentProfileChatRequest{Message: call.Message, DeliveryMode: apicontract.ChatDeliveryMode(call.DeliveryMode), RequestedSkillID: call.RequestedSkillID, PlanMode: call.PlanMode, PendingAttachments: call.PendingAttachments, ConversationKey: conversation.ConversationKey})
+		agentRefs := crewPairMacAgentRefs(call.AgentContextRefs, connection.ID)
+		for i, ref := range agentRefs {
+			log.Printf("[CREW_CHAT_RELAY] local project=%s operation=send event=agent_ref target=%s routed=%s", project, call.AgentContextRefs[i].Target, ref.Target)
+		}
+		body, _ = json.Marshal(AgentProfileChatRequest{
+			Message:              call.Message,
+			DeliveryMode:         apicontract.ChatDeliveryMode(call.DeliveryMode),
+			RequestedSkillID:     call.RequestedSkillID,
+			PlanMode:             call.PlanMode,
+			PendingAttachments:   call.PendingAttachments,
+			ConversationKey:      conversation.ConversationKey,
+			WorkflowContextPaths: crewPairRefPaths(call.WorkflowContextRefs),
+			WorkflowContextRefs:  call.WorkflowContextRefs,
+			AgentContextRefs:     agentRefs,
+		})
 		method, path, handler = http.MethodPost, "/api/agent-profiles/work/query", api.handleAgentProfileChatQuery
 	case "upload":
 		if len(call.PairAttachments) != 1 {

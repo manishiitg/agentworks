@@ -11,6 +11,9 @@ import { AGENTWORKS_SUBTITLE, AgentWorksIcon, agentWorksFirst, isOwnAgentWorks }
 import { isPlainPickerKey } from '../utils/composerReferences'
 import { normalizeWorkspacePath } from '../utils/workspacePathUtils'
 import { LINKED_PROJECTS_CHANGED_EVENT } from '../products/work/WorkLinkedProjectsPanel'
+import { remoteProjectConnection } from '../utils/remoteSessions'
+import { useConnectedWorkStore } from '../stores/useConnectedWorkStore'
+import { isLocalDeployment } from '../products/productSurfaceConfig'
 
 type ReferenceSectionKey = 'this_project' | 'team' | 'cli' | 'linked' | 'projects'
 
@@ -24,6 +27,10 @@ export interface CrewReference {
   projectId?: string
   /** Display name of the drilled project. */
   projectName?: string
+  /** SSH/remote connection ID when this project lives on a connected SSH machine. */
+  connectionId?: string
+  /** Display name of the SSH machine when this project lives on one. */
+  machineName?: string
   /** Stable agent identifier (chat_id / target) for saving a specific-agent link. */
   agentId?: string
   /** Conversation key for filtering out the current chat at render time. */
@@ -603,8 +610,9 @@ export function clearCrewReferenceCache() {
   notifyReferenceCacheListeners()
 }
 
-function referenceStorageKey(workspaceID: string, userID?: string): string {
-  return `${REFERENCE_STORAGE_PREFIX}${workspaceID}:${userID ?? ''}`
+function referenceStorageKey(workspaceID: string, userID?: string, remoteConnId?: string): string {
+  const scope = remoteConnId ? `${workspaceID}:conn:${remoteConnId}` : workspaceID
+  return `${REFERENCE_STORAGE_PREFIX}${scope}:${userID ?? ''}`
 }
 
 function hydrateGlobalCache(globalScopeKey: string, storageKey: string, allowStorage: boolean): GlobalReferenceCache | null {
@@ -685,15 +693,17 @@ async function refreshGlobalReferences(
   includeAgents: boolean,
   force = false,
   includeRemote = true,
+  connection?: string,
 ): Promise<boolean> {
   const identity = captureChatIdentity()
+  const connOpt = connection ? { connection } : {}
 
   const runProjects = (): Promise<boolean> => {
     if (!force) {
       const existing = inFlightProjectsRefresh.get(globalScopeKey)
       if (existing) return existing
     }
-    const p = loadProductProjects(WORK_PROJECTS_ROOT, WORK_PROFILE_ID, { includeOwnSharedProjects: true })
+    const p = loadProductProjects(WORK_PROJECTS_ROOT, WORK_PROFILE_ID, { includeOwnSharedProjects: true, ...(connection ? { connection } : {}) })
       .then(crews => {
         if (!isChatIdentityCurrent(identity)) return false
         const entry = getOrCreateCacheEntry(globalScopeKey)
@@ -728,6 +738,7 @@ async function refreshGlobalReferences(
       .get<{ agents?: DirectoryAgentRow[] }>('/api/agent-directory/remote', {
         skipSessionContext: true,
         params: { view: 'message' },
+        ...connOpt,
       })
       .then(res => {
         if (!isChatIdentityCurrent(identity)) return
@@ -760,6 +771,7 @@ async function refreshGlobalReferences(
       .get<{ agents?: DirectoryAgentRow[]; this_crew?: string; has_remote?: boolean }>('/api/agent-directory', {
         skipSessionContext: true,
         params: { view: 'message', scope: 'local' },
+        ...connOpt,
       })
       .then(res => {
         if (!isChatIdentityCurrent(identity)) return false
@@ -811,15 +823,16 @@ export function useWarmCrewReferences(projectId?: string) {
   const userID = useAuthStore(state => state.user?.id)
   const workspaceID = useWorkspaceConnectionStore(state => state.activeWorkspaceId)
   const trimmedProjectId = (projectId || '').trim()
-  const globalScopeKey = `${captureChatIdentity()}:${workspaceID}:${userID ?? ''}`
-  const storageKey = referenceStorageKey(workspaceID, userID)
+  const remoteConnId = trimmedProjectId ? (remoteProjectConnection(trimmedProjectId) || '') : ''
+  const globalScopeKey = `${captureChatIdentity()}:${workspaceID}:${remoteConnId}:${userID ?? ''}`
+  const storageKey = referenceStorageKey(workspaceID, userID, remoteConnId || undefined)
 
   useEffect(() => {
     if (!trimmedProjectId) return
 
     const existingEntry = hydrateGlobalCache(globalScopeKey, storageKey, true)
     if (!existingEntry || !existingEntry.hasAgents || Date.now() - existingEntry.updatedAt >= REFERENCE_BG_REFRESH_MS / 2) {
-      void refreshGlobalReferences(globalScopeKey, storageKey, true, false)
+      void refreshGlobalReferences(globalScopeKey, storageKey, true, false, true, remoteConnId || undefined)
     }
 
     const active = activeWarmersByScope.get(globalScopeKey)
@@ -829,7 +842,7 @@ export function useWarmCrewReferences(projectId?: string) {
       const triggerIfStale = (minAgeMs: number, force = false, includeRemote = true) => {
         const cur = globalReferenceCache.get(globalScopeKey)
         if (force || !cur || !cur.hasAgents || Date.now() - cur.updatedAt >= minAgeMs) {
-          void refreshGlobalReferences(globalScopeKey, storageKey, true, force, includeRemote)
+          void refreshGlobalReferences(globalScopeKey, storageKey, true, force, includeRemote, remoteConnId || undefined)
         }
       }
 
@@ -876,7 +889,7 @@ export function useWarmCrewReferences(projectId?: string) {
         activeWarmersByScope.delete(globalScopeKey)
       }
     }
-  }, [globalScopeKey, storageKey, trimmedProjectId])
+  }, [globalScopeKey, storageKey, trimmedProjectId, remoteConnId])
 }
 
 function projectGlobalCacheForView(
@@ -941,8 +954,11 @@ function buildDrilledProjectAgents(
     if (row.hidden === true) continue
     if (!matchIds.has((row.crew_id || '').trim()) && !matchIds.has((row.team_project_id || '').trim())) continue
 
-    const target = (row.target || row.id || '').trim()
-    if (!target) continue
+    const rawTarget = (row.target || row.id || '').trim()
+    if (!rawTarget) continue
+    const target = project.connectionId && !rawTarget.startsWith('network:')
+      ? `network:${project.connectionId}:${rawTarget}`
+      : rawTarget
     const key = target.toLowerCase()
     if (seenTargets.has(key)) continue
     seenTargets.add(key)
@@ -1001,9 +1017,12 @@ export function CrewReferencePicker({
   const listRef = useRef<HTMLDivElement>(null)
   const userID = useAuthStore(state => state.user?.id)
   const workspaceID = useWorkspaceConnectionStore(state => state.activeWorkspaceId)
+  const connectedConnections = useConnectedWorkStore(state => state.connections)
+  const connectedInventory = useConnectedWorkStore(state => state.inventory)
   const trimmedProjectId = (projectId || '').trim()
-  const globalScopeKey = `${captureChatIdentity()}:${workspaceID}:${userID ?? ''}`
-  const storageKey = referenceStorageKey(workspaceID, userID)
+  const remoteConnId = trimmedProjectId ? (remoteProjectConnection(trimmedProjectId) || '') : ''
+  const globalScopeKey = `${captureChatIdentity()}:${workspaceID}:${remoteConnId}:${userID ?? ''}`
+  const storageKey = referenceStorageKey(workspaceID, userID, remoteConnId || undefined)
   const scopeKey = `${globalScopeKey}:${trimmedProjectId}:${currentConversationKey ?? ''}`
 
   useLayoutEffect(() => {
@@ -1034,11 +1053,11 @@ export function CrewReferencePicker({
     const needsAgents = Boolean(trimmedProjectId) && !cached?.hasAgents
     const isStale = !cached || needsAgents || Date.now() - cached.updatedAt >= REFERENCE_OPEN_STALE_MS
     if (!trimmedProjectId) {
-      void refreshGlobalReferences(globalScopeKey, storageKey, false, true)
+      void refreshGlobalReferences(globalScopeKey, storageKey, false, true, true, remoteConnId || undefined)
     } else if (isStale) {
-      void refreshGlobalReferences(globalScopeKey, storageKey, true, false)
+      void refreshGlobalReferences(globalScopeKey, storageKey, true, false, true, remoteConnId || undefined)
     }
-  }, [isOpen, globalScopeKey, storageKey, trimmedProjectId, source])
+  }, [isOpen, globalScopeKey, storageKey, trimmedProjectId, remoteConnId, source])
 
   const excludedPath = normalizeWorkspacePath(excludeWorkspacePath || '')
   const { allAgents, allProjects, cacheStatus } = useMemo(() => {
@@ -1072,9 +1091,34 @@ export function CrewReferencePicker({
       }
     }
     const projected = projectGlobalCacheForView(entry, trimmedProjectId)
+    const sshProjects: CrewReference[] = []
+    if (isLocalDeployment() && !remoteConnId) {
+      for (const conn of connectedConnections || []) {
+        if (conn.kind !== 'ssh') continue
+        const inv = connectedInventory?.[conn.id]
+        if (!inv || !Array.isArray(inv.projects)) continue
+        const machineLabel = (conn.name || 'SSH machine').trim()
+        for (const p of inv.projects) {
+          if (p.kind !== 'crew' || !p.id) continue
+          sshProjects.push({
+            presetId: `crew:ssh:${conn.id}:${p.id}`,
+            projectId: p.id,
+            label: (p.name || p.id).trim(),
+            workspacePath: `machine:ssh:${conn.id}:${p.id}`,
+            connectionId: conn.id,
+            machineName: machineLabel,
+            secondaryLabel: machineLabel,
+            matchAliases: [machineLabel],
+            kind: 'project',
+            section: 'projects',
+          })
+        }
+      }
+    }
+    const mergedProjects = sshProjects.length > 0 ? [...projected.projects, ...sshProjects] : projected.projects
     const visibleProjects = excludedPath
-      ? projected.projects.filter(item => normalizeWorkspacePath(item.workspacePath) !== excludedPath)
-      : projected.projects
+      ? mergedProjects.filter(item => normalizeWorkspacePath(item.workspacePath) !== excludedPath)
+      : mergedProjects
     const visibleAgents = currentConversationKey
       ? projected.agents.filter(item => !(item.chatId === currentConversationKey && (!trimmedProjectId || !item.ownerCrewId || item.ownerCrewId === trimmedProjectId)))
       : projected.agents
@@ -1083,7 +1127,7 @@ export function CrewReferencePicker({
       allProjects: agentWorksFirst(visibleProjects, item => !!item.agentWorks),
       cacheStatus: 'ready' as const,
     }
-  }, [isOpen, cacheVersion, globalScopeKey, storageKey, excludedPath, currentConversationKey, trimmedProjectId, source])
+  }, [isOpen, cacheVersion, globalScopeKey, storageKey, excludedPath, currentConversationKey, trimmedProjectId, remoteConnId, connectedConnections, connectedInventory, source])
 
   const hasAnyAgents = allAgents.length > 0
   const query = searchQuery.toLowerCase().trim()
@@ -1109,7 +1153,7 @@ export function CrewReferencePicker({
 
   const effectiveDrillProject = drillProject || slashDrill?.project || null
   const effectiveDrillProjectId = effectiveDrillProject
-    ? effectiveDrillProject.presetId.replace(/^crew:/, '')
+    ? (effectiveDrillProject.projectId || effectiveDrillProject.presetId.replace(/^crew:/, ''))
     : ''
   const effectiveDrillQuery = drillStateMeta
     ? (query.includes('/')
@@ -1142,10 +1186,13 @@ export function CrewReferencePicker({
     }
     let cancelled = false
     const identity = captureChatIdentity()
+    const drillConnId = effectiveDrillProject.connectionId || remoteConnId || undefined
+    const drillConnOpt = drillConnId ? { connection: drillConnId } : {}
     void api
       .get<{ agents?: DirectoryAgentRow[]; this_project_ids?: string[]; has_remote?: boolean }>('/api/agent-directory', {
         skipSessionContext: true,
         params: { view: 'message', crew: effectiveDrillProjectId, scope: 'local' },
+        ...drillConnOpt,
       })
       .then(res => {
         if (cancelled || !isChatIdentityCurrent(identity)) return
@@ -1165,6 +1212,7 @@ export function CrewReferencePicker({
             .get<{ agents?: DirectoryAgentRow[]; this_project_ids?: string[] }>('/api/agent-directory/remote', {
               skipSessionContext: true,
               params: { view: 'message', crew: effectiveDrillProjectId },
+              ...drillConnOpt,
             })
             .then(remoteRes => {
               if (cancelled || !isChatIdentityCurrent(identity)) return
