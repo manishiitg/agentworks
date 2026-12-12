@@ -21,6 +21,9 @@ export interface BtwItem {
   conversationKey?: string
   sessionId?: string
   name?: string
+  // Set for teammate side-check (/btw) copies (#7215) so the owner sees who asked.
+  askedBy?: string
+  askedByName?: string
 }
 export interface BtwTab { items: BtwItem[]; open: string | null }
 export type BtwView = { kind: 'item'; item: BtwItem } | { kind: 'history'; items: BtwItem[] } | { kind: 'compose'; items: BtwItem[] } | null
@@ -114,6 +117,8 @@ export interface ServerBtwItem {
   answer?: string
   error?: string
   asked_at: string
+  asked_by?: string
+  asked_by_name?: string
 }
 
 /** Puts the server's side questions into this chat's panel: those asked here take the server's state, and those the
@@ -125,11 +130,12 @@ export function mergeBtwItems(tab: BtwTab, server: ServerBtwItem[]): BtwTab {
     const entry = byKey.get(item.conversationKey)
     byKey.delete(item.conversationKey)
     if (!entry) return item.status === 'answering' ? { ...item, status: 'failed', error: 'This side question’s copy was removed.' } : item
-    return { ...item, status: entry.status, answer: entry.answer ?? '', error: entry.error, sessionId: entry.session_id, name: entry.name }
+    return { ...item, status: entry.status, answer: entry.answer ?? '', error: entry.error, sessionId: entry.session_id, name: entry.name, askedBy: entry.asked_by ?? item.askedBy, askedByName: entry.asked_by_name ?? item.askedByName }
   })
   const added = [...byKey.values()].map((entry): BtwItem => ({
     id: entry.conversation_key, question: entry.question, status: entry.status, answer: entry.answer ?? '', error: entry.error,
     at: Date.parse(entry.asked_at) || Date.now(), conversationKey: entry.conversation_key, sessionId: entry.session_id, name: entry.name,
+    askedBy: entry.asked_by, askedByName: entry.asked_by_name,
   }))
   const merged = [...items, ...added].sort((a, b) => b.at - a.at).slice(0, MAX_KEPT)
   return JSON.stringify(merged) === JSON.stringify(tab.items) ? tab : { ...tab, items: merged }

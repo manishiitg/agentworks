@@ -31,6 +31,10 @@ const (
 // Never settable from HTTP JSON or caller arguments.
 type teammateBtwTurnKey struct{}
 
+type teammateBtwTurnInfo struct {
+	AskerID string
+}
+
 type crewTeamBtwArgError struct{ msg string }
 
 func (e crewTeamBtwArgError) Error() string { return e.msg }
@@ -117,7 +121,7 @@ func (api *StreamingAPI) crewTeamBtw(ctx context.Context, viewer, target string,
 	}
 	askerName := firstNonEmptyTrimmed(crewPersonShortName(viewer), shareOwnerLabel(viewer), "a teammate")
 	pair, hasMac := crewMacPairFor(a.OwnerID, t.ProjectID)
-	isMac := hasMac && (strings.EqualFold(a.Place, "mac") || crewRelayTwin(t.ProjectID))
+	isMac := hasMac && (strings.EqualFold(a.Place, "mac") || (strings.TrimSpace(a.Place) == "" && crewRelayTwin(t.ProjectID)))
 
 	var item btwQuestion
 	if isMac {
@@ -311,7 +315,7 @@ func (api *StreamingAPI) runTeammateBtwLocal(ctx context.Context, ownerID, proje
 		return btwQuestion{}, err
 	}
 
-	btwReq := req.WithContext(context.WithValue(ownerCtx, teammateBtwTurnKey{}, true))
+	btwReq := req.WithContext(context.WithValue(ownerCtx, teammateBtwTurnKey{}, teammateBtwTurnInfo{AskerID: askedBy}))
 	if err := api.startBtwTurn(btwReq, profile.ID, key, question); err != nil {
 		log.Printf("[TEAMMATE_BTW] event=start_failed project=%s source=%s session=%s asker=%s reason=%q", project, source.Record.SessionID, destination.SessionID, askerID, err.Error())
 		return btwQuestion{}, err

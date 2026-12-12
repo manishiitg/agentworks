@@ -147,3 +147,50 @@ it('ignores Cmd+; inside dialogs and supports Ask another from an answered side 
   await act(async () => root.unmount())
   host.remove()
 })
+
+// #7215: teammate side-check (/btw) shows who asked and clarifies that only this exchange is visible, not their private chat.
+it('shows teammate requester header and privacy note for teammate side threads', async () => {
+  setReadyTab('tab')
+  useBtwStore.setState({
+    byTab: {
+      tab: {
+        items: [{
+          id: 'q-team',
+          question: 'Did PR #42 merge?',
+          status: 'done',
+          answer: 'Yes, merged at 10:15.',
+          at: Date.now(),
+          askedBy: 'u-priya',
+          askedByName: 'Priya',
+        }],
+        open: 'q-team',
+      },
+    },
+  })
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const root = createRoot(host)
+  await act(async () => root.render(<BtwPanel tabId="tab" onAddToChat={async () => true} />))
+
+  expect(host.textContent).toContain('Side thread · Priya')
+  expect(host.textContent).not.toContain('read-only')
+  expect(host.querySelector('[data-testid="btw-teammate-privacy-note"]')?.textContent).toContain("Only this exchange is visible here, not Priya's private chat.")
+
+  // Without a display name, fall back to "a teammate" — never expose a raw user ID.
+  await act(async () => {
+    useBtwStore.setState({
+      byTab: {
+        tab: {
+          items: [{ id: 'q-raw', question: 'Status?', status: 'done', answer: 'Good.', at: Date.now(), askedBy: 'user-raw-id-99' }],
+          open: 'q-raw',
+        },
+      },
+    })
+  })
+  expect(host.textContent).toContain('Side thread · a teammate')
+  expect(host.textContent).not.toContain('user-raw-id-99')
+  expect(host.querySelector('[data-testid="btw-teammate-privacy-note"]')?.textContent).toContain('Only this exchange is visible here, not their private chat.')
+
+  await act(async () => root.unmount())
+  host.remove()
+})

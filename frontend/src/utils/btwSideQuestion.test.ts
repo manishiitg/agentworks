@@ -18,6 +18,17 @@ describe('/btw side questions', () => {
     expect(mergeBtwItems({ items: [asked], open: null }, []).items[0]).toMatchObject({ status: 'failed' })
   })
 
+  it('preserves teammate requester attribution (asked_by / asked_by_name) from server items', () => {
+    const server: ServerBtwItem[] = [
+      { conversation_key: 'p::btw-team', session_id: 's2', name: 'btw: merged?', question: 'merged?', status: 'done', answer: 'Yes.', asked_at: '2026-12-12T10:00:00Z', asked_by: 'u-priya', asked_by_name: 'Priya' },
+    ]
+    expect(mergeBtwItems({ items: [], open: null }, server).items[0]).toMatchObject({
+      id: 'p::btw-team',
+      askedBy: 'u-priya',
+      askedByName: 'Priya',
+    })
+  })
+
   it('adds the question and answer to the chat as quoted text', () => {
     expect(btwChatNote({ question: 'why?', answer: 'because\nof this' })).toBe('By the way, I asked this on the side:\n> why?\n\nThe answer was:\n> because\n> of this')
   })
