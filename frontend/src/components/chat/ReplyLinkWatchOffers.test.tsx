@@ -43,20 +43,16 @@ afterEach(async () => {
   vi.clearAllMocks()
 })
 
-it('parses Slack, GitHub Issue, Google Docs/Sheets, Linear, and Notion links and ignores GitHub PRs and unrelated URLs (#7088)', () => {
+it('parses Slack, Google Docs/Sheets, Linear, and Notion links and ignores GitHub PRs/Issues and unrelated URLs (#7088)', () => {
   expect(parseWatchableLinkUrl('https://acme.slack.com/archives/C0REL00001/p1796284443679519')).toMatchObject({
     kind: 'slack',
     native: true,
     slackChannelId: 'C0REL00001',
     slackThreadTs: '1796284443.679519',
   })
-  // GitHub PRs already have native PRWatcherControls Watch & fix on PR cards
+  // GitHub PRs use PRWatcherControls on the PR/Files bar and GitHub Issues stay in the header Watch menu
   expect(parseWatchableLinkUrl('https://github.com/acme/web-app/pull/418')).toBeNull()
-  expect(parseWatchableLinkUrl('https://github.com/acme/web-app/issues/912')).toMatchObject({
-    kind: 'github_issue',
-    native: false,
-    title: 'acme/web-app#912',
-  })
+  expect(parseWatchableLinkUrl('https://github.com/acme/web-app/issues/912')).toBeNull()
   expect(parseWatchableLinkUrl('https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQr/edit')).toMatchObject({
     kind: 'google_doc',
     badge: 'Google Doc',
@@ -77,7 +73,7 @@ it('parses Slack, GitHub Issue, Google Docs/Sheets, Linear, and Notion links and
   expect(parseWatchableLinkUrl('https://example.com/blog/post')).toBeNull()
 })
 
-it('linkWatchOffersByReply extracts links from user/agent turns, skips already-watched links, and suppresses setup prompts', () => {
+it('linkWatchOffersByReply only attaches to the latest reply, skips already-watched links, and suppresses setup prompts', () => {
   const events: PollingEvent[] = [
     {
       id: 'u1',
@@ -87,30 +83,40 @@ it('linkWatchOffersByReply extracts links from user/agent turns, skips already-w
       data: { data: { content: 'Check https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQr/edit please' } },
     } as unknown as PollingEvent,
     { id: 'r1', session_id: 'chat-1', type: 'agent_message', timestamp: '2026-12-10T10:00:05Z', data: { data: { content: 'Done!' } } } as unknown as PollingEvent,
-    // Watcher setup prompt should NOT recursively offer another Watch chip
     {
       id: 'u2',
       session_id: 'chat-1',
       type: 'user_message',
       timestamp: '2026-12-10T10:01:00Z',
-      data: { data: { content: 'Set up a scheduled Watcher attached to this chat for https://linear.app/acme/issue/ENG-412/fix' } },
+      data: { data: { content: 'Review https://linear.app/acme/issue/ENG-412/fix please' } },
     } as unknown as PollingEvent,
-    { id: 'r2', session_id: 'chat-1', type: 'agent_message', timestamp: '2026-12-10T10:01:05Z', data: { data: { content: 'Watcher created.' } } } as unknown as PollingEvent,
-    // Already watched GitHub issue should be skipped
+    { id: 'r2', session_id: 'chat-1', type: 'agent_message', timestamp: '2026-12-10T10:01:05Z', data: { data: { content: 'Reviewed.' } } } as unknown as PollingEvent,
+  ]
+
+  // Only latest reply (r2) gets an offer; older turn (r1) stays clean.
+  const latestMap = linkWatchOffersByReply(events, new Set(['r1', 'r2']), [], 'chat-1')
+  expect(latestMap.has('r1')).toBe(false)
+  expect(latestMap.get('r2')?.[0].kind).toBe('linear')
+
+  // When the latest turn is a Watcher setup prompt, nothing is shown on any turn.
+  const withSetupPrompt: PollingEvent[] = [
+    ...events,
     {
       id: 'u3',
       session_id: 'chat-1',
       type: 'user_message',
       timestamp: '2026-12-10T10:02:00Z',
-      data: { data: { content: 'Check https://github.com/acme/web-app/issues/912' } },
+      data: { data: { content: 'Set up a scheduled Watcher attached to this chat for https://linear.app/acme/issue/ENG-412/fix' } },
     } as unknown as PollingEvent,
-    { id: 'r3', session_id: 'chat-1', type: 'agent_message', timestamp: '2026-12-10T10:02:05Z', data: { data: { content: 'Looks good.' } } } as unknown as PollingEvent,
+    { id: 'r3', session_id: 'chat-1', type: 'agent_message', timestamp: '2026-12-10T10:02:05Z', data: { data: { content: 'Watcher created.' } } } as unknown as PollingEvent,
   ]
+  expect(linkWatchOffersByReply(withSetupPrompt, new Set(['r1', 'r2', 'r3']), [], 'chat-1').size).toBe(0)
 
+  // Already-watched Linear link on latest turn is suppressed.
   const existing: ConditionTrigger[] = [
     {
-      id: 'cond-issue-912',
-      name: 'GitHub issue #912',
+      id: 'cond-linear',
+      name: 'Linear ENG-412',
       enabled: true,
       cron_expression: '* * * * *',
       timezone: '',
@@ -118,14 +124,9 @@ it('linkWatchOffersByReply extracts links from user/agent turns, skips already-w
       sha256: '',
       revision: 'rev-1',
       target: { kind: 'agent', chat_id: 'c1' },
-      reply_wait: { source: 'github_issue', target_id: 'acme/web-app#912', session_id: 'chat-1' },
     },
   ]
-
-  const map = linkWatchOffersByReply(events, new Set(['r1', 'r2', 'r3']), existing, 'chat-1')
-  expect(map.get('r1')?.[0].kind).toBe('google_doc')
-  expect(map.has('r2')).toBe(false)
-  expect(map.has('r3')).toBe(false)
+  expect(linkWatchOffersByReply(events, new Set(['r1', 'r2']), existing, 'chat-1').size).toBe(0)
 })
 
 it('mounts Watch offers with the real chat store and starts a Watcher from the reply', async () => {

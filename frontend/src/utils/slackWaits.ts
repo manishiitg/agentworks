@@ -582,7 +582,7 @@ export function summarizeProjectWatcherNudgeState(
   }
 }
 
-export type WatchableLinkKind = 'slack' | 'github_issue' | 'google_doc' | 'linear' | 'notion'
+export type WatchableLinkKind = 'slack' | 'google_doc' | 'linear' | 'notion'
 
 export interface ReplyLinkWatchOffer {
   kind: WatchableLinkKind
@@ -595,8 +595,6 @@ export interface ReplyLinkWatchOffer {
   slackChannelId?: string
   slackThreadTs?: string
   slackIsDirect?: boolean
-  githubRepo?: string
-  githubNumber?: number
   // Action labels
   primaryLabel: string
   secondaryLabel?: string
@@ -605,8 +603,9 @@ export interface ReplyLinkWatchOffer {
 const GENERIC_HTTPS_URL_RE = /https:\/\/[^\s<>)\]"']+/gi
 
 /**
- * Parse one Slack, GitHub Issue, Google Doc/Sheet/Slides, Linear ticket, or Notion page URL (#6993, #7088).
- * GitHub PR URLs are intentionally excluded here because PRWatcherControls already provides Watch & fix on PR cards.
+ * Parse one Slack, Google Doc/Sheet/Slides, Linear ticket, or Notion page URL (#6993, #7088).
+ * GitHub PRs (handled inline by PRWatcherControls on the PR/Files bar) and GitHub Issues
+ * (available in the header Watch menu) are intentionally excluded so developer chats stay quiet.
  * Pure client-side parse — zero network calls.
  */
 export function parseWatchableLinkUrl(rawInput: string): ReplyLinkWatchOffer | null {
@@ -640,24 +639,6 @@ export function parseWatchableLinkUrl(rawInput: string): ReplyLinkWatchOffer | n
   }
   const host = u.hostname.toLowerCase()
   const parts = u.pathname.replace(/^\/+|\/+$/g, '').split('/').filter(Boolean)
-
-  // GitHub Issue (PRs already have native Watch & fix controls via PRWatcherControls, #7088)
-  if (host === 'github.com' && parts.length >= 4 && parts[2] === 'issues' && /^[0-9]+$/.test(parts[3])) {
-    const repo = `${parts[0]}/${parts[1]}`
-    const num = Number(parts[3])
-    const canonical = `https://github.com/${repo}/issues/${num}`
-    return {
-      kind: 'github_issue',
-      key: `link:github:${repo}#${num}`,
-      url: canonical,
-      badge: 'GitHub Issue',
-      title: `${repo}#${num}`,
-      native: false,
-      githubRepo: repo,
-      githubNumber: num,
-      primaryLabel: 'Watch replies',
-    }
-  }
 
   // Google Docs / Sheets / Slides
   if (
@@ -765,15 +746,6 @@ function isLinkAlreadyWatched(offer: ReplyLinkWatchOffer, triggers: ConditionTri
         return true
       }
     }
-    if (offer.kind === 'github_issue' && t.reply_wait?.source === 'github_issue' && offer.githubRepo && offer.githubNumber) {
-      const target = t.reply_wait.target_id.toLowerCase()
-      if (
-        target === `${offer.githubRepo}#${offer.githubNumber}`.toLowerCase() ||
-        (target === offer.githubRepo.toLowerCase() && String(t.reply_wait.thread_id || '') === String(offer.githubNumber))
-      ) {
-        return true
-      }
-    }
     // Check name/message/target URL match for scripted MCP/Google Watchers
     const hay = `${t.name || ''} ${t.target?.message || ''}`.toLowerCase()
     if (offer.kind === 'linear' && hay.includes(offer.title.toLowerCase())) return true
@@ -784,14 +756,15 @@ function isLinkAlreadyWatched(offer: ReplyLinkWatchOffer, triggers: ConditionTri
 }
 
 /**
- * Find watchable URLs (Slack, GitHub PR/Issue, Google Docs/Sheets, Linear, Notion) mentioned
- * in each turn's user message or assistant reply so ChatArea can show one quiet inline Watch
- * chip right below that reply (#6993).
+ * Find watchable URLs (Slack, Google Docs/Sheets, Linear, Notion) mentioned in the latest
+ * turn so ChatArea can show one quiet inline Watch chip below the latest reply only (#6993).
  *
  * Anti-noise rules:
+ * - Excludes GitHub PRs and Issues (PRs use the existing PR/Files bar; Issues stay in the header Watch menu).
+ * - Only attaches to the latest reply in the transcript (never stacks across older turns).
  * - Skips watcher-setup prompts and incoming watcher deliveries (no recursive nudges).
  * - Skips links already covered by an active project Watcher.
- * - Caps at 1 offer per reply turn.
+ * - Caps at 1 offer.
  */
 export function linkWatchOffersByReply(
   events: PollingEvent[],
@@ -804,6 +777,8 @@ export function linkWatchOffersByReply(
   const normalized = normalizeTranscriptChunkEvents(events)
   let pending = new Map<string, ReplyLinkWatchOffer>()
   let skipTurn = false
+  let latestReplyId = ''
+  let latestOffers: ReplyLinkWatchOffer[] = []
 
   const collect = (text: string) => {
     for (const offer of extractWatchableLinks(text)) {
@@ -822,14 +797,19 @@ export function linkWatchOffersByReply(
       if (!skipTurn) collect(text)
       continue
     }
-    if (skipTurn) continue
     if (event.id && replyIds.has(event.id)) {
-      collect(extractMessageEventText(event))
-      if (pending.size > 0) {
-        result.set(event.id, [...pending.values()].slice(0, 1))
-        pending = new Map()
+      latestReplyId = event.id
+      if (!skipTurn) {
+        collect(extractMessageEventText(event))
+        latestOffers = [...pending.values()].slice(0, 1)
+      } else {
+        latestOffers = []
       }
+      pending = new Map()
     }
+  }
+  if (latestReplyId && latestOffers.length > 0) {
+    result.set(latestReplyId, latestOffers)
   }
   return result
 }
