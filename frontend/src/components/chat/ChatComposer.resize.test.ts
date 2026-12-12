@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
+import { act, createElement } from 'react'
+import { createRoot } from 'react-dom/client'
 import { describe, expect, it } from 'vitest'
-import { resizeChatComposerTextarea } from './ChatComposer'
+import { ChatComposerTextarea, resizeChatComposerTextarea } from './ChatComposer'
 import { sameTabOutsideDraft } from '../../utils/chatTabDraftStability'
 import type { ChatTab } from '../../stores/useChatStore'
 
@@ -146,5 +148,24 @@ describe('sameTabOutsideDraft (#7023)', () => {
     expect(sameTabOutsideDraft(baseTab, { ...baseTab, config: { ...baseTab.config, queuedMessages: ['next'] } })).toBe(false)
     expect(sameTabOutsideDraft(baseTab, { ...baseTab, config: { ...baseTab.config, planMode: true } })).toBe(false)
     expect(sameTabOutsideDraft(baseTab, undefined)).toBe(false)
+  })
+})
+
+describe('ChatComposerTextarea theme hooks (#7199)', () => {
+  it('omits data-theme-control and suppresses focus-visible outline so only the outer composer card shows focus', () => {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    try {
+      act(() => root.render(createElement(ChatComposerTextarea, { product: true })))
+      const textarea = host.querySelector('textarea')
+      expect(textarea).not.toBeNull()
+      expect(textarea?.hasAttribute('data-theme-control')).toBe(false)
+      expect(textarea?.className).toContain('focus-visible:!outline-none')
+    } finally {
+      act(() => root.unmount())
+      host.remove()
+    }
   })
 })

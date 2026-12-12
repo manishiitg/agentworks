@@ -44,7 +44,8 @@ export const ChatComposerTextarea = forwardRef<HTMLTextAreaElement, React.Compon
   ({ product = false, className, ...props }, ref) => <Textarea
     ref={ref}
     data-testid={TID.COMPOSER_INPUT}
-    data-theme-control="composer-input"
+    // Outer [data-chat-composer-card] owns composer borders and :focus-within styling; omit data-theme-control so theme [data-theme-control]:focus-visible rules never outline the inner textarea (#7199).
+    data-theme-control={undefined}
     name={props.name ?? 'composer-input'}
     aria-label={props['aria-label'] ?? 'Message'}
     rows={1}
@@ -52,7 +53,7 @@ export const ChatComposerTextarea = forwardRef<HTMLTextAreaElement, React.Compon
     autoComplete="off"
     autoCorrect="on"
     enterKeyHint="send"
-    className={cn('!text-base placeholder:!text-base md:!text-sm md:placeholder:!text-sm', product ? '!min-h-[32px] max-h-[100px] !border-0 !bg-transparent !px-1.5 !py-1 text-sm text-foreground !shadow-none focus-visible:!ring-0 placeholder:text-sm placeholder:text-muted-foreground resize-none overflow-y-auto leading-[1.3]' : '!min-h-[36px] max-h-[100px] !border-0 !bg-transparent !py-1.5 !px-2 text-xs !shadow-none focus-visible:!ring-0 placeholder:text-xs resize-none overflow-y-auto leading-[1.3]', className)}
+    className={cn('!text-base placeholder:!text-base md:!text-sm md:placeholder:!text-sm', product ? '!min-h-[32px] max-h-[100px] !border-0 !bg-transparent !px-1.5 !py-1 text-sm text-foreground !shadow-none focus-visible:!outline-none focus-visible:!ring-0 placeholder:text-sm placeholder:text-muted-foreground resize-none overflow-y-auto leading-[1.3]' : '!min-h-[36px] max-h-[100px] !border-0 !bg-transparent !py-1.5 !px-2 text-xs !shadow-none focus-visible:!outline-none focus-visible:!ring-0 placeholder:text-xs resize-none overflow-y-auto leading-[1.3]', className)}
     {...props}
   />,
 )

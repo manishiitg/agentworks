@@ -147,3 +147,19 @@ it('excludes sticky headers from backdrop .bg-background transparency override',
   expect(backdropRule).toBeDefined()
   expect(backdropRule).toContain(':not(:where(.sticky,')
 })
+
+// #7199: sidebar agent row border colours must not implicitly box rows without an explicit positive width_px.
+it('does not synthesize sidebar row borders from selected/running_agent_border colors alone', () => {
+  const colorOnly = defaultAppearance()
+  colorOnly.colors.dark = { selected_agent_border: '#d3ff54', running_agent_border: '#60dafa' }
+  expect(appearanceControlCSS(colorOnly, 'dark')).toBe('')
+
+  const explicitWidth = defaultAppearance()
+  explicitWidth.colors.dark = { selected_agent_border: '#d3ff54' }
+  explicitWidth.borders = { selected_agent: { width_px: 1, radius_px: 6 } }
+  const css = appearanceControlCSS(explicitWidth, 'dark')
+  expect(css).toContain('border-width:1px')
+  expect(css).toContain('border-style:solid')
+  expect(css).toContain('border-radius:6px')
+  expect(css).toContain('border-color:#d3ff54')
+})

@@ -64,8 +64,8 @@ you just applied; an old report describes an earlier look.
 | `materials` | `page`, `panel`, `popover`, `sidebar`, `composer`: background `opacity` 0–1 (default 1); non-page `blur` 0–24px. Text stays opaque. |
 | `loader` | `style` ring/dots/pulse/orbit/bar; `duration_ms` 400–4000 (lower is faster). Null clears. |
 | `icons` | Existing Lucide outline glyphs: `style` round/square, `stroke_width` 0.75–3, `scale` 0.75–1.5. Colour is the `icon` role. Null clears. |
-| `borders` | `panel/card/composer/input/selected_agent/running_agent`: `width_px` 0–4, `radius_px` 0–9999 (9999 is a pill), `style` solid/dashed/dotted. Running wins over selected. Null clears. |
-| `chat` | `user_style`/`assistant_style` bubble/plain/card; `spacing_px` 0–32; `reading_width_px` 480–1600 (a maximum). Null clears. |
+| `borders` | `panel/card/composer/input/selected_agent/running_agent`: `width_px` 0–4, `radius_px` 0–9999 (9999 is a pill), `style` solid/dashed/dotted. Running wins over selected. Sidebar rows (`selected_agent`/`running_agent`) only draw a border when `width_px > 0` is explicitly set — leave them unboxed and use a subtle background tint or `::before` left edge strip instead. Null clears. |
+| `chat` | `user_style`/`assistant_style` bubble/plain/card; `spacing_px` 0–32; `reading_width_px` 480–1600 (a maximum — **omit unless the person explicitly asks** for a narrower column; capping it leaves wide empty left/right gutters). Null clears. |
 | `layout` | `density` compact/normal/roomy; `sidebar_width_px` 220–360; `right_panel_open` true/false (a default, never a lock). Null clears. |
 | `decorations` | Inert div tree `[{id,children:[…]}]`, up to 64 nodes, depth 6, unique ids `[a-z][a-z0-9_-]{0,31}`. Style `[data-theme-decoration="id"]`. No HTML, events or scripts. |
 | `background_image` | Own `asset_id`, `fit` cover/contain/tile, `position_x`/`position_y` 0–100, `brightness` 0.25–1.5. |
@@ -131,8 +131,8 @@ Use these, not generated class names; `guide.hook_guide` is the inventory.
 | `[data-theme-message-role="user"]`, `"assistant"`, `"system"` | Renderer role, NOT proof of who sent a message. |
 | `[data-theme-surface="tool"]`, `[data-theme-tool-state]` | Tool card `running/ok/error`; a historical card is not live work. |
 | `[data-theme-surface="code"]`, `"terminal"` | Code and terminal frames; CSS cannot recolour terminal canvas text. |
-| `[data-theme-surface="composer"]`, `"composer-band"`, `[data-theme-composer-controls]`, `[data-theme-action]` | Composer and its send/stop/attach/microphone/composer-menu actions. Never hide or cover them. |
-| `[data-theme-control]` | Shared button/input/textarea/select. Native `:disabled`, `:focus-visible`, `aria-*` keep their meaning. |
+| `[data-theme-surface="composer"]`, `"composer-band"`, `[data-theme-composer-controls]`, `[data-theme-action]` | Composer and its send/stop/attach/microphone/composer-menu actions. Style composer borders and `:focus-within` on `[data-chat-composer-card]`; never put an inner outline or border on the composer `<textarea>`. Never hide or cover actions. |
+| `[data-theme-control]` | Shared standalone button/input/textarea/select (excludes the borderless chat composer textarea). Native `:disabled`, `:focus-visible`, `aria-*` keep their meaning. |
 | `[data-theme-surface="dialog"]`, `"menu"`, `"popover"`, `[role="dialog"]`, `[role="menu"]` | Shared and legacy dialogs/menus; rows are `role="menuitem"`. |
 | `[data-theme-agent-state]`, `[data-theme-agent-selected]` | `running/waiting/failed/done/quiet`, selected `true/false`. Quiet is not proof of idle. Every agent row in the left menu (open project, other projects, terminal agents and Threads) carries both on the row; status dots also carry the state. |
 | `[data-theme-turn-live]`, `[data-theme-tools-running]`, `[data-theme-team-working]`, `[data-theme-team-waiting]` | Existing live booleans. Absence (unmounted rows) is unknown. |
@@ -309,6 +309,12 @@ style those hooks.
 - Reduced motion: nothing moves with `prefers-reduced-motion: reduce`.
 - Art clear of text, the composer and the right-hand menu, with the menu open
   and closed, on a chat with messages and an empty one.
+- Sidebar selected/running rows have no unwanted box border (prefer a subtle
+  tint or thin `::before` edge strip).
+- Composer shows a single clean focus state on `[data-chat-composer-card]:focus-within`
+  — no inner outline/border around the typing textarea.
+- Chat stays full width (`chat.reading_width_px` omitted) unless the person
+  explicitly asked for a narrower reading column.
 - Send and Stop visible and readable.
 - `last_report.dropped` empty for the theme you just applied.
 
