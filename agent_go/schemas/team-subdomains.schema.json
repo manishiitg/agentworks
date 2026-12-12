@@ -140,154 +140,6 @@
       ],
       "type": "object"
     },
-    "TeamAskTeamPostRequest": {
-      "additionalProperties": false,
-      "properties": {
-        "action": {
-          "enum": [
-            "ask",
-            "cancel"
-          ],
-          "type": "string"
-        },
-        "compact": {
-          "type": "boolean"
-        },
-        "question": {
-          "type": "string"
-        },
-        "writer": {
-          "type": "string"
-        }
-      },
-      "type": "object"
-    },
-    "TeamAskTeamRun": {
-      "additionalProperties": false,
-      "properties": {
-        "answer": {
-          "type": "string"
-        },
-        "completed_at": {
-          "type": "string"
-        },
-        "digest_dates": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "digests_included": {
-          "type": "integer"
-        },
-        "duration_ms": {
-          "type": "integer"
-        },
-        "error": {
-          "type": "string"
-        },
-        "id": {
-          "type": "string"
-        },
-        "inbox_id": {
-          "type": "string"
-        },
-        "message_id": {
-          "type": "string"
-        },
-        "private_count": {
-          "type": "integer"
-        },
-        "prompt": {
-          "type": "string"
-        },
-        "question": {
-          "type": "string"
-        },
-        "refusal_reason": {
-          "type": "string"
-        },
-        "started_at": {
-          "type": "string"
-        },
-        "status": {
-          "type": "string"
-        },
-        "summaries_only_count": {
-          "type": "integer"
-        },
-        "whole_chat_agents": {
-          "type": "integer"
-        },
-        "writer_address": {
-          "type": "string"
-        },
-        "writer_busy": {
-          "type": "boolean"
-        },
-        "writer_id": {
-          "type": "string"
-        },
-        "writer_name": {
-          "type": "string"
-        },
-        "writer_online": {
-          "type": "boolean"
-        },
-        "writer_reason": {
-          "type": "string"
-        },
-        "writer_tab": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "id",
-        "status",
-        "question",
-        "started_at",
-        "digests_included",
-        "whole_chat_agents",
-        "summaries_only_count",
-        "private_count"
-      ],
-      "type": "object"
-    },
-    "TeamAskTeamView": {
-      "additionalProperties": false,
-      "properties": {
-        "ask": {
-          "$ref": "#/$defs/TeamAskTeamRun"
-        },
-        "generated_at": {
-          "type": "string"
-        },
-        "next": {
-          "type": "string"
-        },
-        "own_agents": {
-          "items": {
-            "$ref": "#/$defs/TeamWriterAgent"
-          },
-          "type": "array"
-        },
-        "preferred_writer": {
-          "type": "string"
-        },
-        "project_id": {
-          "type": "string"
-        },
-        "team_name": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "project_id",
-        "team_name",
-        "generated_at"
-      ],
-      "type": "object"
-    },
     "TeamConfirm": {
       "additionalProperties": false,
       "properties": {
@@ -1705,15 +1557,6 @@
     "crew_people_view": {
       "$ref": "#/$defs/CrewPeopleView"
     },
-    "team_ask_team_post_request": {
-      "$ref": "#/$defs/TeamAskTeamPostRequest"
-    },
-    "team_ask_team_run": {
-      "$ref": "#/$defs/TeamAskTeamRun"
-    },
-    "team_ask_team_view": {
-      "$ref": "#/$defs/TeamAskTeamView"
-    },
     "team_confirm": {
       "$ref": "#/$defs/TeamConfirm"
     },
@@ -1812,9 +1655,6 @@
     "team_digest_cadence",
     "crew_people_move_level",
     "team_writer_agent",
-    "team_ask_team_run",
-    "team_ask_team_view",
-    "team_ask_team_post_request",
     "team_digest_config",
     "team_digest_placement",
     "team_digest_counts",

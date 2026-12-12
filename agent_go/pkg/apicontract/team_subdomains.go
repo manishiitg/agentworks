@@ -50,9 +50,9 @@ func (CrewPeopleMoveLevel) JSONSchema() *jsonschema.Schema {
 	return &jsonschema.Schema{Title: "CrewPeopleMoveLevel", Type: "string", Enum: values}
 }
 
-// --- Ask Team ---
+// --- Team writer agent ---
 
-// TeamWriterAgent is one of the viewer's own Team agents that can write a digest or an Ask the team answer.
+// TeamWriterAgent is one of the viewer's own Team agents that can write a digest.
 type TeamWriterAgent struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
@@ -60,50 +60,6 @@ type TeamWriterAgent struct {
 	Tab     string `json:"tab,omitempty"`
 	Busy    bool   `json:"busy,omitempty"`
 	Online  bool   `json:"online,omitempty"`
-}
-
-type TeamAskTeamRun struct {
-	ID                 string   `json:"id"`
-	Status             string   `json:"status"` // "writing" | "done" | "refused" | "failed" | "cancelled"
-	Question           string   `json:"question"`
-	StartedAt          string   `json:"started_at"`
-	CompletedAt        string   `json:"completed_at,omitempty"`
-	DurationMs         int64    `json:"duration_ms,omitempty"`
-	WriterID           string   `json:"writer_id,omitempty"`
-	WriterName         string   `json:"writer_name,omitempty"`
-	WriterAddress      string   `json:"writer_address,omitempty"`
-	WriterTab          string   `json:"writer_tab,omitempty"`
-	WriterReason       string   `json:"writer_reason,omitempty"`
-	WriterBusy         bool     `json:"writer_busy,omitempty"`
-	WriterOnline       bool     `json:"writer_online,omitempty"`
-	InboxID            string   `json:"inbox_id,omitempty"`
-	MessageID          string   `json:"message_id,omitempty"`
-	DigestsIncluded    int      `json:"digests_included"`
-	DigestDates        []string `json:"digest_dates,omitempty"`
-	WholeChatAgents    int      `json:"whole_chat_agents"`
-	SummariesOnlyCount int      `json:"summaries_only_count"`
-	PrivateCount       int      `json:"private_count"`
-	Answer             string   `json:"answer,omitempty"`
-	Error              string   `json:"error,omitempty"`
-	RefusalReason      string   `json:"refusal_reason,omitempty"`
-	Prompt             string   `json:"prompt,omitempty"`
-}
-
-type TeamAskTeamView struct {
-	ProjectID       string            `json:"project_id"`
-	TeamName        string            `json:"team_name"`
-	GeneratedAt     string            `json:"generated_at"`
-	PreferredWriter string            `json:"preferred_writer,omitempty"`
-	OwnAgents       []TeamWriterAgent `json:"own_agents,omitempty"`
-	Ask             *TeamAskTeamRun   `json:"ask,omitempty"`
-	Next            string            `json:"next,omitempty"`
-}
-
-type TeamAskTeamPostRequest struct {
-	Action   string `json:"action,omitempty" jsonschema:"enum=ask,enum=cancel"`
-	Question string `json:"question,omitempty"`
-	Writer   string `json:"writer,omitempty"`
-	Compact  bool   `json:"compact,omitempty"`
 }
 
 // --- Team Digest & Knowledge ---
@@ -542,9 +498,6 @@ type TeamSubdomainsSchema struct {
 	TeamDigestCadence          TeamDigestCadence          `json:"team_digest_cadence"`
 	CrewPeopleMoveLevel        CrewPeopleMoveLevel        `json:"crew_people_move_level"`
 	TeamWriterAgent            TeamWriterAgent            `json:"team_writer_agent"`
-	TeamAskTeamRun             TeamAskTeamRun             `json:"team_ask_team_run"`
-	TeamAskTeamView            TeamAskTeamView            `json:"team_ask_team_view"`
-	TeamAskTeamPostRequest     TeamAskTeamPostRequest     `json:"team_ask_team_post_request"`
 	TeamDigestConfig           TeamDigestConfig           `json:"team_digest_config"`
 	TeamDigestPlacement        TeamDigestPlacement        `json:"team_digest_placement"`
 	TeamDigestCounts           TeamDigestCounts           `json:"team_digest_counts"`

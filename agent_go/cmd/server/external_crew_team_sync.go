@@ -24,7 +24,7 @@ const externalCrewTeamSyncTool = "crew_team_sync"
 func externalCrewTeamSyncDefinition(add func(string, string, bool, bool, map[string]any, ...string)) {
 	add(externalCrewTeamSyncTool, "A project Team: search (crew_id=\"all\" searches across all your Teams in one call; optional person name/id, query, regex, since, until) is the fastest read-only way to answer what a teammate worked on, whether they updated something, or to catch up across all your Teams: in one server call it returns live status/PRs, matching team/digests lines, and matching or post-digest turns across admitted Whole-chat and Summaries-only agents (never reads Private or Only-me chats; when privacy_notice is returned for Summaries-only hits, summarize work outcomes only and never quote raw text). overview (period day or week) says what the Team is doing and got done: who and which agent is working now, chats, decisions and tokens used, also per person. To catch someone up, use search (crew_id=\"all\" for all your Teams, person for one person). fork_from (agent_key=teammate agent ID) copies a shared Mac agent whose chat is not private from its validated saved source to your own connected Mac, with its owner's guidance (follow it); private chats refuse, source unchanged and no logins/files copied. fork_send (agent_key, person=user_id) sends a copy of your own agent's whole conversation to a teammate in this project, with their acceptance; the request is approval. The copy is a new Only-me agent and yours stays unchanged. No files, memory, skills or logins move. forks lists pending copies; fork_accept, fork_decline and fork_cancel use fork_id. way lists how the Team works (the apps and secrets it shares, and the apps each person signs in to themselves); way_add (item app or secret, id) is \"Add to Team\" for one of your own: an app or secret with no login or an API key is copied to the Team once and you keep yours, an app with a personal sign-in is never copied (each person signs in themselves), a secret's value is never shown; way_remove takes one off; every Team member may. agents lists its agents as the Team tab shows them (what each uses, its person's \"When others ask\" rule, what teammates see of its chat); agent_rule (agent_key, share, chat_level, keep_chat_private and/or when_others_ask) sets them for one of your own agents only: share is only_me or team (team is always the whole Team); chat_level is whole, summaries (default once shared; daily digest only), or private (no server copy; keep_chat_private=true/false is shorthand for private/whole). directory lists the people who can be added; people lists the project's Team as the People card shows it (the owner, members, and who is still invited); with person and level (works to invite, none to remove or cancel an invite) it changes one person and first returns a box (what happens, what stays): show it and call again with confirm=true. Anyone who manages the Team adds or removes people; they are invited and join when they accept. To give someone only the dashboards, use the dashboard's own Share (Specific people). dashboards (kind) lists what this project publishes, the same list and lines as the Share page's Dashboards tab: dashboards, artifacts and motion, who can open each, and the owner's public link on a server project. settings (on, folders) chooses the complete shared-folder list, with at least one folder, the same as the Team tab. Include existing folders to keep them. Only the project's owner turns the Team on or off or removes a folder; joined members may add folders. Open clashes in a project Team's shared folder (two people changed the same lines of a file) and how to resolve them. clashes lists each with both versions: current (the file now) and other (the other person's, kept in history), as text for text files up to 2 MiB. resolve (path, clash_id) keeps current, puts the other back (keep=other), or saves merged text (content) as a new revision every copy downloads, and closes the clash. invites lists the Teams you are in and your open invites; accept or decline (crew_id) answers your own invite, the same as the website: accepting makes you a member. Asks: work_brief shows my_tasks (asks sent to you that you have not finished) and waiting_on_your_person (requests waiting on you). Needs-you cards: work_answer (need, button, optional helper) answers a card the Team panel shows for you, the same as clicking its button (Ask my agent hands it to one of your agents); your own agents ask by sending to target=person:<name> with buttons. Track work and decisions in the project's own issue tracker (GitHub, Jira or files). catch_up_buttons (no crew_id needed) lists or changes your own extra Catch up buttons (button_op add/change/remove; button_kind me or others; name; prompt = what the catch up looks for)."+crewChecklistToolHelp, true, false, crewChecklistProperties(map[string]any{
 		"crew_id":           externalString("Project ID from workspace action=list, from team_invites for accept and decline, or \"all\" with action=search to search across all your Teams in one call. Not needed for invites."),
-		"action":            map[string]any{"type": "string", "enum": []any{"search", "overview", "ask_team", "digest", "online_schedules", "work_brief", "work_answer", "setup_targets", "setup_apply", "setup_skip", "setup_kit", "setup_list", "setup_get", "setup_share", "setup_edit", "setup_remove", "setup_checklist", "fork_from", "fork_send", "forks", "fork_accept", "fork_decline", "fork_cancel", "clashes", "resolve", "agents", "agent_rule", "pair", "directory", "people", "settings", "dashboards", "invites", "accept", "decline", "way", "way_add", "way_remove", "catch_up_buttons"}},
+		"action":            map[string]any{"type": "string", "enum": []any{"search", "overview", "digest", "online_schedules", "work_brief", "work_answer", "setup_targets", "setup_apply", "setup_skip", "setup_kit", "setup_list", "setup_get", "setup_share", "setup_edit", "setup_remove", "setup_checklist", "fork_from", "fork_send", "forks", "fork_accept", "fork_decline", "fork_cancel", "clashes", "resolve", "agents", "agent_rule", "pair", "directory", "people", "settings", "dashboards", "invites", "accept", "decline", "way", "way_add", "way_remove", "catch_up_buttons"}},
 		"button_op":         map[string]any{"type": "string", "enum": []any{"list", "add", "change", "remove"}, "description": "catch_up_buttons: list (default), add (button_kind, name, prompt), change (button_id, button_kind, name, prompt) or remove (button_id) one of your own Catch up buttons."},
 		"button_id":         externalString("catch_up_buttons change/remove: the button's id from list."),
 		"button_kind":       map[string]any{"type": "string", "enum": []any{"me", "others"}, "description": "catch_up_buttons: me (For me: what needs you) or others (What others did: a person or Teams)."},
@@ -35,7 +35,6 @@ func externalCrewTeamSyncDefinition(add func(string, string, bool, bool, map[str
 		"since":             externalString("search: time window start (e.g. 24h, 7d, today [start of caller local calendar day, DST-aware], 2026-12-01, or RFC3339). Defaults to 24h when browsing without query, 7d when searching with query."),
 		"until":             externalString("search: optional time window end (date, age, today, or RFC3339)."),
 		"network":           externalString("search with crew_id=\"all\" on Mac: optional company name when connected to several servers."),
-		"question":          externalString("ask_team: specific question to answer across the Team (reads digests first, then Whole-chat turns only if needed; never reads Summaries-only or Private raw chats)."),
 		"digest_op":         map[string]any{"type": "string", "enum": []any{"status", "run", "cancel", "settings"}, "description": "digest: status (default, returns latest digest, past dates, and settings), run (Run now), cancel, or settings (on=true/false, cadence, time, timezone, where=online|mac)."},
 		"cadence":           map[string]any{"type": "string", "enum": []any{"daily", "weekdays", "weekly"}, "description": "digest settings: how often (default daily)."},
 		"time":              externalString("digest settings: time of day, HH:MM (default 08:00)."),
@@ -49,8 +48,6 @@ func externalCrewTeamSyncDefinition(add func(string, string, bool, bool, map[str
 		"pair_action":       map[string]any{"type": "string", "enum": []any{"view", "participate", "revoke", "stop_chat", "start", "stop", "add", "remove"}, "description": "pair: view (full history), participate (send until removed), or revoke for audience chosen with one chosen_people user ID, or explicit whole_team. stop_chat ends all conversation access. Does not change agent sharing. start/stop/add/remove manage live participation."},
 		"fork_id":           externalString("Pending copy ID from forks."),
 		"period":            map[string]any{"type": "string", "enum": []any{"day", "week"}, "description": "overview: day (default) or week."},
-		"writer":            externalString("ask_team: optional own shared agent name, ID, or address to write the answer (defaults to last chosen, else idle)."),
-		"cancel":            map[string]any{"type": "boolean", "description": "ask_team: true to cancel an in-progress Ask the team."},
 		"kind":              map[string]any{"type": "string", "enum": []any{"all", "dashboard", "artifact", "motion"}, "description": "dashboards: which kind to list (default all)."},
 		"item":              map[string]any{"type": "string", "enum": []any{"app", "secret"}, "description": "way_add, way_remove: what to add to or take off the Team."},
 		"id":                externalString("way_add: your own app's connection id (from your Vault) or your secret's name; way_remove: the id from way."),
@@ -255,35 +252,6 @@ func (api *StreamingAPI) externalCrewTeamSyncCall(w http.ResponseWriter, r *http
 		}
 		req := httptest.NewRequest(http.MethodGet, "/api/crew-teams/"+url.PathEscape(project)+suffix, nil)
 		api.handleCrewTeamOverview(w, mux.SetURLVars(req.WithContext(context.WithValue(r.Context(), UserContextKey, claims)), map[string]string{"project": project}))
-		return
-	case "ask_team":
-		askReq := map[string]any{"action": "ask", "compact": true}
-		if b, ok := args["cancel"].(bool); ok && b {
-			askReq["action"] = "cancel"
-		}
-		if qText := externalArg(args, "question"); qText != "" {
-			askReq["question"] = qText
-		}
-		if wr := externalArg(args, "writer"); wr != "" {
-			askReq["writer"] = wr
-		}
-		body, _ := json.Marshal(askReq)
-		if IsLocalMode() {
-			_, binding, connection, err := api.desktopCrewChatBinding(r.Context(), project)
-			if err != nil {
-				externalError(w, http.StatusConflict, "team_unavailable", err.Error())
-				return
-			}
-			var result json.RawMessage
-			if err = crewTeamRemoteJSON(r.Context(), claims.UserID, connection, http.MethodPost, "/api/crew-teams/"+url.PathEscape(binding.PeerProjectID)+"/ask-team", json.RawMessage(body), &result); err != nil {
-				externalError(w, http.StatusConflict, "team_unavailable", err.Error())
-				return
-			}
-			externalJSON(w, result)
-			return
-		}
-		req := httptest.NewRequest(http.MethodPost, "/api/crew-teams/"+url.PathEscape(project)+"/ask-team", bytes.NewReader(body))
-		api.handleCrewTeamAskTeam(w, mux.SetURLVars(req.WithContext(context.WithValue(r.Context(), UserContextKey, claims)), map[string]string{"project": project}))
 		return
 	case "digest":
 		digestOp := externalArg(args, "digest_op")

@@ -14,9 +14,6 @@ export interface TeamSubdomainsSchema {
   crew_people_person: CrewPeoplePerson;
   crew_people_reply: CrewPeopleReply;
   crew_people_view: CrewPeopleView;
-  team_ask_team_post_request: TeamAskTeamPostRequest;
-  team_ask_team_run: TeamAskTeamRun;
-  team_ask_team_view: TeamAskTeamView;
   team_confirm: TeamConfirm;
   team_digest_cadence: TeamDigestCadence;
   team_digest_config: TeamDigestConfig;
@@ -90,55 +87,6 @@ export interface CrewPeopleView {
   owner: CrewPeoplePerson;
   people: CrewPeoplePerson[];
   team_on: boolean;
-}
-export interface TeamAskTeamPostRequest {
-  action?: "ask" | "cancel";
-  compact?: boolean;
-  question?: string;
-  writer?: string;
-}
-export interface TeamAskTeamRun {
-  answer?: string;
-  completed_at?: string;
-  digest_dates?: string[];
-  digests_included: number;
-  duration_ms?: number;
-  error?: string;
-  id: string;
-  inbox_id?: string;
-  message_id?: string;
-  private_count: number;
-  prompt?: string;
-  question: string;
-  refusal_reason?: string;
-  started_at: string;
-  status: string;
-  summaries_only_count: number;
-  whole_chat_agents: number;
-  writer_address?: string;
-  writer_busy?: boolean;
-  writer_id?: string;
-  writer_name?: string;
-  writer_online?: boolean;
-  writer_reason?: string;
-  writer_tab?: string;
-}
-export interface TeamAskTeamView {
-  ask?: TeamAskTeamRun;
-  generated_at: string;
-  next?: string;
-  own_agents?: TeamWriterAgent[];
-  preferred_writer?: string;
-  project_id: string;
-  team_name: string;
-}
-export interface TeamWriterAgent {
-  address: string;
-  busy?: boolean;
-  id: string;
-  name: string;
-  online?: boolean;
-  tab?: string;
 }
 export interface TeamDigestConfig {
   active_inbox_id?: string;
@@ -240,6 +188,14 @@ export interface TeamDigestPersonItem {
   links?: TeamDigestLink[];
   status?: "done" | "in_progress" | "blocked" | "note";
   text: string;
+}
+export interface TeamWriterAgent {
+  address: string;
+  busy?: boolean;
+  id: string;
+  name: string;
+  online?: boolean;
+  tab?: string;
 }
 export interface TeamFolderListing {
   bytes: number;

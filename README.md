@@ -45,14 +45,14 @@ https://github.com/user-attachments/assets/58dac251-ed83-417d-9130-555dab3603d5
 
 https://github.com/user-attachments/assets/dbf80a43-7e77-4f7f-8b8b-d9558a1bc369
 
-> **Multiplayer AI & Teams Walkthrough (48s · 1080p)** — unified team workspace (skills, MCP tools, Vault, Brain ready on join), deep context & decisions from shared agents (`Only me`, `Agent only`, `Full chat`, live `Chat together`), cross-team handoffs & 24/7 server Bots (`Continue online`), and `Catch me up` / `Ask the team` with spend visibility.
+> **Multiplayer AI & Teams Walkthrough (48s · 1080p)** — unified team workspace (skills, MCP tools, Vault, Brain ready on join), deep context & decisions from shared agents (`Only me`, `Agent only`, `Full chat`, live `Chat together`), cross-team handoffs & 24/7 server Bots (`Continue online`), and `Catch me up` with spend visibility.
 
 | | |
 |---|---|
 | **Unified team workspace** | Every team gets one shared workspace where relevant **skills, MCP tools, Vault access, and shared Brain memory** are already configured and immediately available the moment a teammate joins — no per-laptop re-setup. |
 | **Deep context & decisions from shared agents** | Share any working agent as `Only me`, `Agent only`, `Full chat`, or live multiplayer **`Chat together`**. Teammates and their agents pull exact reasoning, history, and past decisions straight from each other's shared sessions without interrupting them, while approvals and secrets stay owner-only. |
 | **Faster cross-team handoffs & 24/7 Bots** | Engineering, QA, product, and business teams delegate tasks with structured status (`ask`, `queue`, `send`). Move any local session to your server with **Continue online**, publish company **Bots** anyone can ask without joining a project, and share live Dashboards and Artifacts by link. |
-| **Visibility without meetings & controlled spend** | Daily **Catch me up** digests and **Ask the team** replace status pings across scattered private tabs. Track who ran what and what it cost across every project and provider, route routine jobs to lower-cost models, and save repeatable work as versioned Python **Workflows** with schedules, Watchers, and Webhooks ([First workflow](docs/getting-started/first-workflow.md)). |
+| **Visibility without meetings & controlled spend** | Daily **Catch me up** digests replace status pings across scattered private tabs. Track who ran what and what it cost across every project and provider, route routine jobs to lower-cost models, and save repeatable work as versioned Python **Workflows** with schedules, Watchers, and Webhooks ([First workflow](docs/getting-started/first-workflow.md)). |
 
 Everyone works at their own level: developers get multi-repo worktrees, pull requests, terminals, and coding CLIs; PMs, QA, ops, and business teams reach the same work through plain chat, Slack, WhatsApp, and dashboards.
 
