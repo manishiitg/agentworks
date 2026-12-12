@@ -12,8 +12,8 @@ const ALL = '*'
 const field = 'w-full rounded-lg border border-border bg-background px-3 text-sm'
 type Option = { value: string; label: ReactNode; hint?: string }
 
-/** A tappable word in the Catch up sentence; it opens a small menu of choices. */
-function Word({ id, open, setOpen, label, options, value, onPick, footer }: {
+/** A tappable word in the Catch up (and Hand to a teammate) sentence; it opens a small menu of choices. */
+export function Word({ id, open, setOpen, label, options, value, onPick, footer }: {
   id: string; open: string; setOpen: (id: string) => void; label: string; options: Option[]; value: string; onPick: (value: string) => void; footer?: ReactNode
 }) {
   return <span className="relative inline-block">

@@ -138,6 +138,27 @@ do what it says, then ask again. With no answer after a day, ask once more, or
 tell your person.
 "Ask Riya to review PR 3026" from your person means exactly this request.
 
+## Hand work to a teammate
+
+"Give this to <name>", "hand the checkout bug to <name>, urgent" or the **Hand
+to a teammate** window all mean this. The teammate always decides; nothing starts
+by itself.
+
+1. Write the handover from this chat (or from what your person says): a title of
+   at most 80 characters, then "What's wrong", "What I found" and "Done when",
+   with what they're asked to do (fix it, look into it, review it, decide) and by
+   when. Attach the relevant files and screenshots you have.
+2. Unless your person says not to, open an issue in the Team's tracker when
+   `team_sync status` lists one, and use its link as `ref`.
+3. Send it: `messages action=send target="person:<their user ID>"` (from the
+   Team panel or `directory`), with the title, `ref`, `files` and
+   `buttons=["Start with my agent","Not now"]`. Tell your person in one line.
+4. **Start with my agent** hands it to one of the teammate's own agents, which
+   messages you its progress: started, blocked (with what it needs), done (with
+   the proof). **Not now** comes back with their note. Tell your person each
+   status. On done, ask your person "Looks good or still broken?"; if still
+   broken, send it back to that agent in the same thread with their note.
+
 Use `team_sync` in project chat or discover `crew_team_sync` over MCP. Their action
 names differ: chat `status` lists Teams and invitations; MCP uses `invites`.
 Chat changes folders/Team settings with `configure`; MCP uses `settings`.

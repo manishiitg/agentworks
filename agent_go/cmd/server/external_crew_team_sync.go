@@ -72,7 +72,7 @@ func externalCrewTeamSyncDefinition(add func(string, string, bool, bool, map[str
 		"content":           map[string]any{"type": "string", "maxLength": crewTeamMergeMaxBytes, "description": "resolve: merged text to save instead of keep. online_schedules change: what it does."},
 		"need":              externalString("work_answer: the request's id."),
 		"button":            externalString("work_answer: the button you choose."),
-		"helper":            externalString("work_answer with Ask my agent: which of your agents handles it (id or name)."),
+		"helper":            externalString("work_answer with Ask my agent or Start with my agent: which of your agents handles it (id or name)."),
 	}, true), "action")
 }
 
