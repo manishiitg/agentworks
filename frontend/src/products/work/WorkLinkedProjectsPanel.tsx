@@ -9,8 +9,19 @@ import { EntityIdentityIcon } from '../../components/ui/EntityIdentityIcon'
 import { normalizeWorkspacePath } from '../../utils/workspacePathUtils'
 import { remoteProjectConnection } from '../../utils/remoteSessions'
 import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
+import { useAuthStore } from '../../stores/useAuthStore'
 import { isLocalDeployment } from '../productSurfaceConfig'
 import { fetchSiblingSshMachines, type SiblingSshMachine, type SshMachineIdentity } from './siblingSshMachines'
+import {
+  deleteUnifiedLink,
+  parseUnifiedNodeFromWorkspacePath,
+  resolveUnifiedHubRoute,
+  unifiedNodeKey,
+  unifiedProjectWorkspacePath,
+  upsertUnifiedLink,
+  useUnifiedDirectory,
+  type UnifiedLinkNode,
+} from './unifiedDirectory'
 
 export interface CrewLinkedProjectItem {
   id: string
@@ -260,11 +271,20 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
 }) {
   const remoteConnId = remoteProjectConnection(projectId)
   const connections = useConnectedWorkStore(state => state.connections)
+  const userId = useAuthStore(state => state.user?.id)
   const remoteConn = useMemo(
     () => (remoteConnId ? connections?.find(c => c.id === remoteConnId) : undefined),
     [connections, remoteConnId],
   )
   const sshConnId = isLocalDeployment() && remoteConn?.kind === 'ssh' ? remoteConn.id : ''
+  const hubRoute = useMemo(
+    () => resolveUnifiedHubRoute(connections, remoteConnId),
+    [connections, remoteConnId],
+  )
+  const unifiedDir = useUnifiedDirectory({
+    enabled: Boolean(projectId),
+    route: hubRoute,
+  })
 
   const [data, setData] = useState<CrewLinkedProjectsResponse | null>(null)
   const [localMacAvailable, setLocalMacAvailable] = useState<CrewLinkedProjectItem[]>([])
@@ -302,7 +322,8 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
         { skipSessionContext: true },
       )
       setData(resp)
-      if (sshConnId) {
+      // When the company-server unified directory is active, skip the Mac-only parallel SSH fan-out (#7456).
+      if (sshConnId && !unifiedDir.data) {
         const extraItems: CrewLinkedProjectItem[] = []
         const [macResult, siblingResult] = await Promise.all([
           Promise.all([
@@ -394,7 +415,7 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
     } finally {
       setLoading(false)
     }
-  }, [projectId, sshConnId, connections])
+  }, [projectId, sshConnId, connections, unifiedDir.data])
 
   useEffect(() => {
     void load()
@@ -415,15 +436,126 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
   }, [projectId, load])
 
   const effectiveCanEdit = canEdit && data?.can_edit !== false
-  const linked = useMemo(() => data?.linked_projects || [], [data?.linked_projects])
-  const allAvailable = useMemo(() => {
-    const base = data?.available_projects || []
-    if (!sshConnId || localMacAvailable.length === 0) return base
-    const linkedPaths = new Set(linked.map(item => item.workspace_path))
-    const existingPaths = new Set(base.map(item => item.workspace_path))
-    const extras = localMacAvailable.filter(item => !linkedPaths.has(item.workspace_path) && !existingPaths.has(item.workspace_path))
-    return [...base, ...extras]
-  }, [data?.available_projects, sshConnId, localMacAvailable, linked])
+
+  const currentNode = useMemo<UnifiedLinkNode | null>(() => {
+    if (!projectId) return null
+    if (!isLocalDeployment() || (remoteConnId && !sshConnId)) {
+      return { host_kind: 'server', project_id: projectId }
+    }
+    const devId = (data?.device_id || currentSshIdentity?.deviceId || localMacDeviceId || '').trim()
+    if (devId) {
+      return { host_kind: 'device', device_id: devId, project_id: projectId }
+    }
+    return null
+  }, [projectId, remoteConnId, sshConnId, data?.device_id, currentSshIdentity?.deviceId, localMacDeviceId])
+
+  const { linked, allAvailable } = useMemo(() => {
+    const baseLinked = data?.linked_projects || []
+    const baseAvailable = data?.available_projects || []
+    if (!unifiedDir.data) {
+      if (!sshConnId || localMacAvailable.length === 0) {
+        return { linked: baseLinked, allAvailable: baseAvailable }
+      }
+      const linkedPaths = new Set(baseLinked.map(item => item.workspace_path))
+      const existingPaths = new Set(baseAvailable.map(item => item.workspace_path))
+      const extras = localMacAvailable.filter(item => !linkedPaths.has(item.workspace_path) && !existingPaths.has(item.workspace_path))
+      return { linked: baseLinked, allAvailable: [...baseAvailable, ...extras] }
+    }
+
+    const devicesById = new Map(unifiedDir.data.devices.map(d => [d.device_id, d]))
+    const projectsByKey = new Map(unifiedDir.data.projects.map(p => [unifiedNodeKey(p), p]))
+    const agentNameByKey = new Map<string, Map<string, string>>()
+    for (const ag of unifiedDir.data.agents) {
+      const pKey = unifiedNodeKey({ host_kind: ag.host_kind, device_id: ag.device_id, project_id: ag.project_id })
+      let map = agentNameByKey.get(pKey)
+      if (!map) {
+        map = new Map()
+        agentNameByKey.set(pKey, map)
+      }
+      if (ag.agent_id) map.set(ag.agent_id, ag.name)
+      if (ag.conversation_id) map.set(ag.conversation_id, ag.name)
+      if (ag.target) map.set(ag.target, ag.name)
+    }
+
+    const currentKey = currentNode ? unifiedNodeKey(currentNode) : ''
+    const mergedLinkedMap = new Map<string, CrewLinkedProjectItem>()
+    for (const item of baseLinked) {
+      mergedLinkedMap.set(item.workspace_path, item)
+    }
+
+    if (currentKey) {
+      for (const edge of unifiedDir.data.links) {
+        const fromKey = unifiedNodeKey(edge.from)
+        const toKey = unifiedNodeKey(edge.to)
+        if (fromKey !== currentKey && toKey !== currentKey) continue
+        const peerNode = fromKey === currentKey ? edge.to : edge.from
+        const peerKey = unifiedNodeKey(peerNode)
+        const peerProj = projectsByKey.get(peerKey)
+        const peerDevice = peerNode.device_id ? devicesById.get(peerNode.device_id) : undefined
+        const wsPath = unifiedProjectWorkspacePath({
+          host_kind: peerNode.host_kind,
+          device_id: peerNode.device_id,
+          project_id: peerNode.project_id,
+          workspace_path: peerProj?.workspace_path,
+        })
+        const existing = mergedLinkedMap.get(wsPath)
+        const selectedAgents = edge.agents && edge.agents.length > 0 ? edge.agents : undefined
+        const nameMap = agentNameByKey.get(peerKey)
+        const selectedNames = selectedAgents
+          ? selectedAgents.map(id => nameMap?.get(id) || id)
+          : undefined
+        const machineName = peerProj?.machine_name || peerDevice?.machine_name || existing?.machine_name
+        mergedLinkedMap.set(wsPath, {
+          ...existing,
+          id: peerNode.project_id,
+          name: peerProj?.name || existing?.name || peerNode.project_id,
+          workspace_path: wsPath,
+          owner: machineName || existing?.owner || 'Online',
+          access: existing?.access || 'owner',
+          agent_mode: selectedAgents ? 'specific' : 'all',
+          selected_agents: selectedAgents,
+          selected_agent_names: selectedNames,
+          agent_count: peerProj?.agent_count ?? existing?.agent_count,
+          device_id: peerNode.device_id || existing?.device_id,
+          machine_name: machineName,
+          machine_offline: peerNode.host_kind === 'device' && peerDevice ? !peerDevice.online : existing?.machine_offline,
+          company_server: edge.company_server || peerProj?.company_server || existing?.company_server,
+          linked_back: true,
+          can_link_back: true,
+        })
+      }
+    }
+
+    const linkedList = Array.from(mergedLinkedMap.values())
+    const linkedPaths = new Set(linkedList.map(item => item.workspace_path))
+    const availableMap = new Map<string, CrewLinkedProjectItem>()
+    for (const item of baseAvailable) {
+      if (!linkedPaths.has(item.workspace_path)) {
+        availableMap.set(item.workspace_path, item)
+      }
+    }
+    for (const proj of unifiedDir.data.projects) {
+      const pKey = unifiedNodeKey(proj)
+      if (currentKey && pKey === currentKey) continue
+      const wsPath = unifiedProjectWorkspacePath(proj)
+      if (linkedPaths.has(wsPath) || availableMap.has(wsPath)) continue
+      const peerDevice = proj.device_id ? devicesById.get(proj.device_id) : undefined
+      availableMap.set(wsPath, {
+        id: proj.project_id,
+        name: proj.name || proj.project_id,
+        workspace_path: wsPath,
+        owner: proj.machine_name || peerDevice?.machine_name || 'Online',
+        access: 'owner',
+        device_id: proj.device_id,
+        machine_name: proj.machine_name || peerDevice?.machine_name,
+        machine_offline: proj.host_kind === 'device' && peerDevice ? !peerDevice.online : false,
+        company_server: proj.company_server,
+        agent_count: proj.agent_count,
+        can_link_back: true,
+      })
+    }
+    return { linked: linkedList, allAvailable: Array.from(availableMap.values()) }
+  }, [data?.linked_projects, data?.available_projects, unifiedDir.data, currentNode, sshConnId, localMacAvailable])
   const available = useMemo(() => {
     const q = query.trim().toLowerCase()
     if (!q) return allAvailable
@@ -569,6 +701,34 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
     setChooserAgents([])
     setChooserLoading(true)
     try {
+      // Serve agents directly from the versioned unified directory when available (0ms, works with Mac/peer asleep, #7456).
+      const targetNode = parseUnifiedNodeFromWorkspacePath(item.workspace_path, item.id, item.device_id)
+      if (unifiedDir.data && targetNode) {
+        const targetKey = unifiedNodeKey(targetNode)
+        const unifiedAgents: SelectableProjectAgent[] = unifiedDir.data.agents
+          .filter(ag => unifiedNodeKey({ host_kind: ag.host_kind, device_id: ag.device_id, project_id: ag.project_id }) === targetKey)
+          .map(ag => ({
+            id: (ag.conversation_id || ag.agent_id || ag.target).trim(),
+            name: (ag.name || ag.agent_id).trim(),
+            purpose: ag.purpose,
+            online: ag.online,
+          }))
+          .filter(ag => Boolean(ag.id))
+        const projectInUnified = unifiedDir.data.projects.some(p => unifiedNodeKey(p) === targetKey)
+        if (unifiedAgents.length > 0 || (projectInUnified && targetNode.host_kind === 'device')) {
+          unifiedAgents.sort((a, b) => {
+            if (Boolean(a.online) !== Boolean(b.online)) return a.online ? -1 : 1
+            return a.name.localeCompare(b.name)
+          })
+          setChooserAgents(unifiedAgents)
+          if (isAdding && unifiedAgents.length > 0) {
+            setChooserSelected(new Set([unifiedAgents[0].id]))
+          } else if (!isAdding && initialMode === 'all') {
+            setChooserSelected(new Set(unifiedAgents.map(a => a.id)))
+          }
+          return
+        }
+      }
       const dirConfig: { skipSessionContext: true; params: { view: string; crew: string; scope: string }; connection?: string } = {
         skipSessionContext: true,
         params: { view: 'message', crew: item.id, scope: 'local' },
@@ -621,7 +781,7 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
         setChooserLoading(false)
       }
     }
-  }, [chooserTarget, closeChooser, sshConnId, resolveDevicePeerRoute])
+  }, [chooserTarget, closeChooser, sshConnId, resolveDevicePeerRoute, unifiedDir.data])
 
   const saveChooser = async () => {
     if (!effectiveCanEdit || !chooserTarget || busyPath) return
@@ -630,9 +790,34 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
     setBusyPath(item.workspace_path)
     setError(null)
     try {
+      const agentsList = chooserMode === 'specific' ? Array.from(chooserSelected) : []
+      const targetNode = parseUnifiedNodeFromWorkspacePath(item.workspace_path, item.id, item.device_id)
+      const useCanonicalUnified = Boolean(
+        hubRoute &&
+        unifiedDir.data &&
+        currentNode &&
+        targetNode &&
+        (currentNode.host_kind === 'device' || targetNode.host_kind === 'device'),
+      )
+      if (useCanonicalUnified && hubRoute && currentNode && targetNode) {
+        await upsertUnifiedLink({
+          userId,
+          connectionId: hubRoute.connectionId,
+          from: currentNode,
+          to: targetNode,
+          agents: agentsList,
+        })
+        notifyLinkedProjectsChanged(projectId)
+        if (item.id) {
+          notifyLinkedProjectsChanged(item.id)
+        }
+        setPendingPeerSync(prev => prev.filter(e => e.item.workspace_path !== item.workspace_path))
+        closeChooser()
+        return
+      }
       const payload: Record<string, unknown> = {
         workspace_path: item.workspace_path,
-        agents: chooserMode === 'specific' ? Array.from(chooserSelected) : [],
+        agents: agentsList,
       }
       if (item.device_id) {
         if (item.machine_name) payload.machine_name = item.machine_name
@@ -671,6 +856,40 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
     setBusyPath(item.workspace_path)
     setError(null)
     try {
+      const targetNode = parseUnifiedNodeFromWorkspacePath(item.workspace_path, item.id, item.device_id)
+      const useCanonicalUnified = Boolean(
+        hubRoute &&
+        unifiedDir.data &&
+        currentNode &&
+        targetNode &&
+        (currentNode.host_kind === 'device' || targetNode.host_kind === 'device'),
+      )
+      if (useCanonicalUnified && hubRoute && currentNode && targetNode) {
+        await deleteUnifiedLink({
+          userId,
+          connectionId: hubRoute.connectionId,
+          from: currentNode,
+          to: targetNode,
+        })
+        // Best-effort cleanup if a legacy local linked-projects entry also existed for this workspace_path.
+        if (data?.linked_projects?.some(l => l.workspace_path === item.workspace_path)) {
+          await api
+            .delete(`/api/crews/${encodeURIComponent(projectId)}/linked-projects`, {
+              params: { workspace_path: item.workspace_path, skip_link_back: '1' },
+              skipSessionContext: true,
+            })
+            .catch(() => undefined)
+        }
+        notifyLinkedProjectsChanged(projectId)
+        if (item.id) {
+          notifyLinkedProjectsChanged(item.id)
+        }
+        setPendingPeerSync(prev => prev.filter(e => e.item.workspace_path !== item.workspace_path))
+        if (chooserTarget?.item.workspace_path === item.workspace_path) {
+          closeChooser()
+        }
+        return
+      }
       const { data: resp } = await api.delete<CrewLinkedProjectsResponse>(
         `/api/crews/${encodeURIComponent(projectId)}/linked-projects`,
         { params: { workspace_path: item.workspace_path }, skipSessionContext: true },
