@@ -54,6 +54,17 @@ var cursorCLIStatusJSON = func(ctx context.Context) ([]byte, error) {
 	return cmd.Output()
 }
 
+// agyCLILoginStatusCommand checks local OAuth sign-in state without a network
+// round-trip (~0.3s on agy 1.5.28+). Falls back to agyCLIModelsCommand when
+// GEMINI_API_KEY/GOOGLE_API_KEY is set or on older agy lacking `login --status`.
+var agyCLILoginStatusCommand = func(ctx context.Context) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "agy", "login", "--status")
+	cmd.Env = agyCLIProbeEnv()
+	return cmd.CombinedOutput()
+}
+
+var agyCLIAuthLookPath = exec.LookPath
+
 // agyCLIModelsCommand lists models without starting a model turn, so it is
 // cheap enough to poll from the manifest. It is auth-gated but not
 // quota-gated: a quota-exhausted login still lists models.
@@ -319,61 +330,70 @@ func providerRuntime(provider string) string {
 }
 
 func providerAuthConfigured(provider string, keys *llm.ProviderAPIKeys) (bool, string) {
+	configured, _, source := providerAuthConfiguredState(provider, keys)
+	return configured, source
+}
+
+// providerAuthConfiguredState reports whether a provider's host-level login or
+// key is configured AND whether a CLI auth probe was conclusive. Callers that
+// distinguish "conclusively signed out" from "probe timed out / unknown"
+// (such as fillProviderAccountConfigured -> /api/ai-places) check conclusive.
+func providerAuthConfiguredState(provider string, keys *llm.ProviderAPIKeys) (configured, conclusive bool, source string) {
 	if keys == nil {
 		keys = &llm.ProviderAPIKeys{}
 	}
 	switch normalizeManagedProvider(provider) {
 	case string(llm.ProviderClaudeCode):
 		if modelProxySignedInAs(string(llm.ProviderClaudeCode)) != "" {
-			return true, "Company model proxy login"
+			return true, true, "Company model proxy login"
 		}
 		if keys.ClaudeCodeOAuthToken != nil && strings.TrimSpace(*keys.ClaudeCodeOAuthToken) != "" {
-			return true, "Workflow Claude Code OAuth token"
+			return true, true, "Workflow Claude Code OAuth token"
 		}
-		configured, _ := claudeCLILocalAuthState()
-		return configured, "Claude Code CLI login"
+		auth, ok := claudeCLILocalAuthState()
+		return auth, ok, "Claude Code CLI login"
 	case string(llm.ProviderCodexCLI):
 		if modelProxySignedInAs(string(llm.ProviderCodexCLI)) != "" {
-			return true, "Company model proxy login"
+			return true, true, "Company model proxy login"
 		}
 		if keys.CodexCLI != nil && strings.TrimSpace(*keys.CodexCLI) != "" {
-			return true, "CODEX_API_KEY or workspace provider auth"
+			return true, true, "CODEX_API_KEY or workspace provider auth"
 		}
-		configured, _ := codexCLILocalAuthState()
-		return configured, "Codex CLI login or CODEX_API_KEY/workspace provider auth"
+		auth, ok := codexCLILocalAuthState()
+		return auth, ok, "Codex CLI login or CODEX_API_KEY/workspace provider auth"
 	case string(llm.ProviderCursorCLI):
 		if keys.CursorCLI != nil && strings.TrimSpace(*keys.CursorCLI) != "" {
-			return true, "CURSOR_API_KEY or workspace provider auth"
+			return true, true, "CURSOR_API_KEY or workspace provider auth"
 		}
-		configured, _ := cursorCLILocalAuthState()
-		return configured, "Cursor browser login or configured API key"
+		auth, ok := cursorCLILocalAuthState()
+		return auth, ok, "Cursor browser login or configured API key"
 	case string(llm.ProviderPiCLI):
 		if piProviderAuthConfigured(keys) {
-			return true, "Provider-specific Pi API key or workspace provider auth"
+			return true, true, "Provider-specific Pi API key or workspace provider auth"
 		}
 		if deploymentPiKeyConfigured() {
-			return true, "Deployment Pi provider key (PI_CLI_AGENT_TEMPLATE_DIR)"
+			return true, true, "Deployment Pi provider key (PI_CLI_AGENT_TEMPLATE_DIR)"
 		}
-		configured, _ := piCLILocalAuthState()
-		return configured, "Pi provider login or workspace provider auth"
+		auth, ok := piCLILocalAuthState()
+		return auth, ok, "Pi provider login or workspace provider auth"
 	case string(llm.ProviderMuseCLI):
 		if modelProxySignedInAs(string(llm.ProviderMuseCLI)) != "" {
-			return true, "Company model proxy login"
+			return true, true, "Company model proxy login"
 		}
 		if keys.MuseCLI != nil && strings.TrimSpace(*keys.MuseCLI) != "" {
-			return true, "META_API_KEY or workspace provider auth"
+			return true, true, "META_API_KEY or workspace provider auth"
 		}
-		configured, _ := museCLILocalAuthState()
-		return configured, "Muse CLI login or META_API_KEY/workspace provider auth"
+		auth, ok := museCLILocalAuthState()
+		return auth, ok, "Muse CLI login or META_API_KEY/workspace provider auth"
 	case string(llm.ProviderAgyCLI):
 		// No managed-key shortcut: GEMINI_API_KEY alone does not
 		// authenticate agy (API-key mode also needs modelProvider in the
-		// CLI settings). The models probe reports true for a stored Google
-		// login and for a fully configured API-key mode alike.
-		configured, _ := agyCLILocalAuthState()
-		return configured, "Antigravity CLI login or API-key mode"
+		// CLI settings). agyCLILocalAuthState checks fast local `agy login --status`
+		// first and falls back to `agy models` for API-key mode or older agy.
+		auth, ok := agyCLILocalAuthState()
+		return auth, ok, "Antigravity CLI login or API-key mode"
 	default:
-		return false, "unknown provider"
+		return false, true, "unknown provider"
 	}
 }
 
@@ -410,7 +430,40 @@ func codexCLILocalAuthState() (authenticated, conclusive bool) {
 }
 
 func agyCLILocalAuthState() (authenticated, conclusive bool) {
-	return cachedCLIAuthState("agy", &agyCLIAuthProbeCache, agyCLIModelsCommand, agyCLIAuthStatus)
+	if _, err := agyCLIAuthLookPath("agy"); err != nil {
+		return false, false
+	}
+	return agyCLIAuthProbeCache.serve(func() (bool, bool, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		return agyCLIAuthProbe(ctx)
+	}, true)
+}
+
+// agyCLIAuthProbe checks fast local `agy login --status` first (~0.3s, no
+// network) and falls back to `agy models` only when GEMINI_API_KEY/GOOGLE_API_KEY
+// is configured in the probe environment or on older agy lacking `login --status`.
+func agyCLIAuthProbe(ctx context.Context) (authenticated, conclusive bool, err error) {
+	probeEnv := agyCLIProbeEnv()
+	if envValue(probeEnv, "GEMINI_API_KEY") != "" || envValue(probeEnv, "GOOGLE_API_KEY") != "" {
+		out, mErr := agyCLIModelsCommand(ctx)
+		a, k := agyCLIAuthStatus(out)
+		return a, k, mErr
+	}
+	out, statusErr := agyCLILoginStatusCommand(ctx)
+	if statusErr == nil {
+		return true, true, nil
+	}
+	lower := strings.ToLower(string(out))
+	if isAgyLoginStatusUnsupported(lower) {
+		mOut, mErr := agyCLIModelsCommand(ctx)
+		a, k := agyCLIAuthStatus(mOut)
+		return a, k, mErr
+	}
+	if strings.Contains(lower, "not signed in") || strings.Contains(lower, "not logged") || strings.Contains(lower, "please sign in") {
+		return false, true, nil
+	}
+	return false, false, statusErr
 }
 
 // agyCLIAuthStatus parses `agy models` output. Exit code is useless here:

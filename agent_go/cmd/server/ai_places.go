@@ -278,6 +278,7 @@ func evaluateAIPlaceTool(
 	// 2. Partition accounts for this provider on this place.
 	var ownReady, ownExpired, companyReady *providerAccountView
 	personalLocked := false
+	ownViews, ownCfgNil, ownCfgFalse, ownPaused, ownUnusable := 0, 0, 0, 0, 0
 	for i := range views {
 		v := &views[i]
 		if v.Provider != provider {
@@ -305,6 +306,18 @@ func evaluateAIPlaceTool(
 		}
 		configured := v.Configured == nil || *v.Configured
 		if isOwn {
+			ownViews++
+			if v.Configured == nil {
+				ownCfgNil++
+			} else if !*v.Configured {
+				ownCfgFalse++
+			}
+			if v.Paused {
+				ownPaused++
+			}
+			if !v.Usable {
+				ownUnusable++
+			}
 			if v.Health == "sign_in_needed" {
 				if ownExpired == nil {
 					ownExpired = v
@@ -370,6 +383,10 @@ func evaluateAIPlaceTool(
 		tool.State = "missing"
 		tool.Method = method
 		tool.Note = note
+	}
+	if tool.State == "missing" || tool.State == "expired" {
+		log.Printf("[AI_PLACE] event=tool_state place=%s kind=%s provider=%s state=%s method=%s own_views=%d cfg_nil=%d cfg_false=%d paused=%d unusable=%d",
+			placeID, kind, provider, tool.State, tool.Method, ownViews, ownCfgNil, ownCfgFalse, ownPaused, ownUnusable)
 	}
 	return tool
 }

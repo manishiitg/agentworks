@@ -154,8 +154,17 @@ func (api *StreamingAPI) fillProviderAccountConfigured(ctx context.Context, view
 	for i := range views {
 		view := &views[i]
 		if view.Relation == "server" {
-			configured, _ := providerAuthConfigured(view.Provider, keys)
-			view.Configured = &configured
+			configured, conclusive, _ := providerAuthConfiguredState(view.Provider, keys)
+			if conclusive {
+				view.Configured = &configured
+			} else if _, _, err := detectProviderRuntime(view.Provider); err != nil {
+				// Runtime isn't installed on this host: conclusively unconfigured.
+				no := false
+				view.Configured = &no
+			}
+			// When the runtime is installed but the auth probe was inconclusive
+			// (e.g. cold-start timeout after restart), leave view.Configured nil
+			// (unknown) so /api/ai-places never falsely flags "isn't on This Mac yet".
 			// Whose login it is, from the same status check as the
 			// Status button (a key has no identity to show).
 			if configured {
