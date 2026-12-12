@@ -198,8 +198,9 @@ func claudeLandlockCmd(opts *llmtypes.CallOptions, cmd *exec.Cmd, workingDir str
 	return clisandbox.LandlockCmd(opts.CLISecurity, cmd, workingDir, claudeLandlockReads(cmd.Args, workingDir), nil)
 }
 
-// claudeSeatbeltAddDirs are the chat's granted folders as --add-dir flags, for
-// a launch under Seatbelt (see clisandbox.SeatbeltGrantedDirs). Without them
+// claudeSeatbeltAddDirs are the chat's granted folders as --add-dir flags (see
+// clisandbox.GrantedDirs: the home folder on a personal machine, the grants
+// under Seatbelt). Without them
 // Claude, in dontAsk mode, refuses every edit through the workflow linked as
 // project/ before the sandbox decides (owner test 2026-10-04).
 func claudeSeatbeltAddDirs(opts *llmtypes.CallOptions, workingDir string) []string {
@@ -207,7 +208,7 @@ func claudeSeatbeltAddDirs(opts *llmtypes.CallOptions, workingDir string) []stri
 		return nil
 	}
 	var args []string
-	for _, dir := range clisandbox.SeatbeltGrantedDirs(opts.CLISecurity, workingDir) {
+	for _, dir := range clisandbox.GrantedDirs(opts.CLISecurity, workingDir) {
 		args = append(args, "--add-dir", dir)
 	}
 	return args
