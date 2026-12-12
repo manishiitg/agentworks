@@ -3076,7 +3076,7 @@ func (a *Agent) codingAgentProviderRoutingPreamble() string {
 
 func (a *Agent) codingAgentProviderRoutingPreambleForContext(ctx context.Context) string {
 	var preamble string
-	if a.nativeCodingToolsEnabled() {
+	if a.fullCLIEnabled() {
 		preamble = "IMPORTANT: " + a.fullCLIToolsSentence() + " " + a.fullCLIBoundarySentence() +
 			" Protected files (a workflow's planning/, its raw database, instruction files) are refused even inside granted folders: change plans and the workflow database only through their bridge tools." +
 			" Use the declared MCP bridge tools for platform actions, integrations, the workflow database, notifications and anything outside your folders. Call only exact declared bridge tool names; never invent alternate prefixes or namespaces."
@@ -3087,7 +3087,7 @@ func (a *Agent) codingAgentProviderRoutingPreambleForContext(ctx context.Context
 	}
 	for _, name := range []string{"execute_shell_command", "diff_patch_workspace_file"} {
 		if a.admitsCoreBridgeTool(name) && a.isToolAllowedForContext(ctx, name) {
-			if a.nativeCodingToolsEnabled() {
+			if a.fullCLIEnabled() {
 				preamble += " Native writes follow the granted folders and protected-file restrictions above. AgentWorks bridge tools independently enforce their own grants; report actual permission or availability errors."
 			} else {
 				preamble += " Provider-native sandbox restrictions, including sandbox_mode: read-only, apply to native tools. AgentWorks bridge tools enforce their own grants. Use permitted bridge tools for authorized writes; do not infer a bridge write denial from the native sandbox, and report actual permission or availability errors."

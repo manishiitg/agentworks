@@ -301,7 +301,7 @@ func (a *Agent) appendCursorCLIIntegrationOptions(opts []llmtypes.CallOption) ([
 	// shell, reads, edits and deletes run (shell approved by the hook, never
 	// --force); subagents, cloud/background agents and computer use stay
 	// denied (TestCursorCLIRealFullNativeP0).
-	if a.nativeCodingToolsEnabled() {
+	if a.fullCLIEnabled() {
 		opts = append(opts, llm.WithCursorFullNativeTools())
 	} else {
 		opts = append(opts, llm.WithCursorDenyBuiltinTools(true))
@@ -338,7 +338,7 @@ func (a *Agent) appendMuseCLIIntegrationOptions(opts []llmtypes.CallOption) ([]l
 	// agent tools"): no allowlist at all, so Muse keeps its whole native
 	// toolset (files, shell, subagents) inside AgentWorks' confinement. MCP
 	// discovery and concrete MCP server tools mount separately in both modes.
-	if !a.nativeCodingToolsEnabled() {
+	if !a.fullCLIEnabled() {
 		opts = append(opts, llm.WithMuseToolAllowlist([]string{"web_search"}))
 	}
 	if a.museWaitsForUserChoice() {

@@ -22,11 +22,10 @@ var ResolveWorkflowPolicy func(context.Context, string, string, string) (*llmtyp
 type Decision string
 
 const (
-	PersonalHost    Decision = "personal_host"
-	PersonalWindows Decision = "personal_windows"
-	Confined        Decision = "confined"
-	BridgeOnly      Decision = "bridge_only"
-	Seatbelt        Decision = "seatbelt"
+	PersonalHost Decision = "personal_host"
+	Confined     Decision = "confined"
+	BridgeOnly   Decision = "bridge_only"
+	Seatbelt     Decision = "seatbelt"
 )
 
 // Host supplies machine paths; policy decisions and guard translation are shared
@@ -89,7 +88,7 @@ func (h Host) Policy(sessionID, provider, workingDir string, base *llmtypes.CLIS
 	if decision == BridgeOnly {
 		return nil, decision, why
 	}
-	if decision == PersonalHost || decision == PersonalWindows {
+	if decision == PersonalHost {
 		return &llmtypes.CLISecurityPolicy{
 			Provider:             provider,
 			Mode:                 llmtypes.CLISecurityModeCompatibility,

@@ -110,7 +110,7 @@ func (a *Agent) admitsBridgeTool(name, toolType string) bool {
 	// With its own tools on, the CLI edits files natively inside the sandbox,
 	// which refuses protected files; a second, bridge edit tool only splits the
 	// model's choice. mcp_only chats, Pi and workflow step agents keep it.
-	if name == "diff_patch_workspace_file" && a.nativeCodingToolsEnabled() {
+	if name == "diff_patch_workspace_file" && a.fullCLIEnabled() {
 		return false
 	}
 	if a.bridgeToolAdmit == nil {

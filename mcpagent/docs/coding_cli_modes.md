@@ -16,19 +16,29 @@ gate.
 
 | File | Contents |
 |---|---|
-| `agent/coding_agent_integrations.go` | Mode constants, `fullCLIEnabled()`, `nativeCodingToolsEnabled()`, per-CLI option builders |
+| `agent/coding_agent_integrations.go` | Mode constants, `fullCLIEnabled()` (the one Full-mode rule for every CLI), per-CLI option builders |
 | `agent/agent.go` | Per-CLI routing preambles and Full-mode tool wording |
 | `agent/coding_agent_modes_contract_test.go` | `TestCodingAgentModesContract`: prompt-vs-launch-options per CLI per mode |
 
 ## How the mode is decided
 
 ```text
-requested mode == "full" AND policy.Confined()  →  full (native tools + bridge)
-otherwise                                       →  mcp_only (bridge only)
+requested mode == "full" AND (policy.Confined() OR personal machine)  →  full (native tools + bridge)
+otherwise                                                             →  mcp_only (bridge only)
 ```
 
-`Confined()` means the Landlock launcher on Linux or Seatbelt on a Mac. Pi has
-no confined full mode and stays bridge-only in both modes.
+`Confined()` means the Landlock launcher on a hosted server. A personal
+machine (Mac, Linux or Windows desktop, user-added SSH machine) runs the CLI
+unconfined with the person's real home (`PersonalHostUnconfined()`); the agent
+layer additionally refuses that on multi-user or server deployments.
+
+The rule lives in one place per layer, shared by every CLI:
+- Agent layer: `fullCLIEnabled()`. The prompts and every CLI's launch options
+  read it; there is no per-CLI copy.
+- Provider library: `llmtypes.CodingCLIToolsMode()` is the launch gate for an
+  adapter's native-tools mode, and `llmtypes.ValidateCodingCLILaunch()` is the
+  pre-launch policy check. Adapters call these instead of checking
+  `Confined()` themselves, so a new host kind is added once in `llmtypes`.
 
 Full mode does not enable the CLI's own shell by default (PLAT-491). The
 provider library's `nativeshell.Enabled()` is the shared switch used by both
@@ -47,7 +57,7 @@ shell for native file operations, so those also use the bridge while it is off.
 | Cursor | Native file tools via `WithCursorFullNativeTools`; its Delete tool stays denied; commands and deletion use the bridge unless native Shell is opted in; granted folders passed as `--add-dir` |
 | Muse | Native file, search and subagent tools under the provider's Full-mode policy; native Bash, stdin and monitor require the shell opt-in |
 | Agy | Native non-shell tools; native shell requires the shell opt-in; never copies the person's statusLine into the private home |
-| Pi | Bridge-only (no full mode yet) |
+| Pi | Native tools, shell included (`WithPiBridgeOnlyTools(false)`) |
 
 The routing preamble names each CLI's real tools, the sandbox boundary, and
 the protected files. The contract test fails if prompts and launch options

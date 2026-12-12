@@ -64,12 +64,12 @@ var codingAgentIntegrationAppenders = map[llmproviders.Provider]codingAgentInteg
 }
 
 const (
-	codingAgentToolsMCPOnly = "mcp_only"
+	codingAgentToolsMCPOnly = llmtypes.CodingCLIToolsMCPOnly
 	// codingAgentToolsFull is the CLI's own toolset (reads, shell, edits,
 	// subagents) alongside the bridge (PLAT-364 Full CLI). It takes effect only
-	// when the CLI is confined or explicitly admitted as personal Windows.
-	// Other unconfined requests run as mcp_only.
-	codingAgentToolsFull     = "full"
+	// where fullCLIEnabled admits it (confined, or a personal machine); other
+	// requests run as mcp_only. Every CLI, Pi included, follows this one rule.
+	codingAgentToolsFull     = llmtypes.CodingCLIToolsFull
 	codingAgentApprovalsAuto = "provider_auto"
 	codingAgentApprovalsAll  = "approve_all"
 )
@@ -131,14 +131,6 @@ func (a *Agent) agyNativeToolsMode() string {
 	return codingAgentToolsMCPOnly
 }
 
-// nativeCodingToolsEnabled reports whether this CLI runs with its own tools:
-// only in Full CLI that actually applies. There is no
-// reads-only middle state: anything else is
-// mcp_only. Pi stays bridge-only until it has a confined full mode.
-func (a *Agent) nativeCodingToolsEnabled() bool {
-	return a.provider != llmproviders.ProviderPiCLI && a.fullCLIEnabled()
-}
-
 func (a *Agent) appendClaudeCodeIntegrationOptions(opts []llmtypes.CallOption, model LLMModel) ([]llmtypes.CallOption, error) {
 	claudeHTTPHooksEnabled := claudeHTTPRoutingHooksEnabled()
 	contract, _ := llm.GetCodingAgentProviderContractForTransport(llm.ProviderClaudeCode, model.ModelID, a.claudeCodeTransport)
@@ -151,7 +143,7 @@ func (a *Agent) appendClaudeCodeIntegrationOptions(opts []llmtypes.CallOption, m
 	// hardcoded 4-tool literal, which silently rejected any additional tool a
 	// caller had registered.
 	nativeTools := "WebSearch"
-	if a.nativeCodingToolsEnabled() {
+	if a.fullCLIEnabled() {
 		nativeTools = claudeFullCLINativeToolsFor(runtime.GOOS)
 	}
 	bridgeConfig, err := a.buildBridgeMCPConfig()
@@ -187,12 +179,12 @@ func (a *Agent) appendClaudeCodeIntegrationOptions(opts []llmtypes.CallOption, m
 	// ExitPlanMode: without the approval card Claude could never leave plan mode.
 	if sdk && nativeQuestions {
 		nativeTools += ",ExitPlanMode"
-		if a.nativeCodingToolsEnabled() {
+		if a.fullCLIEnabled() {
 			nativeTools += ",EnterPlanMode"
 		}
 	}
 
-	if a.nativeCodingToolsEnabled() {
+	if a.fullCLIEnabled() {
 		// Full CLI: Claude's own reads, shell, edits, skills, todos, subagents
 		// and web tools run natively. The sandbox is the boundary, so Claude
 		// must not stop the turn to ask about a command or a read (live on server A
@@ -290,7 +282,7 @@ func (a *Agent) appendCodexCLIIntegrationOptions(opts []llmtypes.CallOption, mod
 	// workspace-write sandbox, inside AgentWorks' own confinement
 	// (TestCodexCLIRealNativeToolsP0). mcp_only keeps the shell disabled and
 	// the sandbox read-only.
-	native := a.nativeCodingToolsEnabled()
+	native := a.fullCLIEnabled()
 	if native {
 		// Shell and subagents only; browser/computer use, apps, plugins,
 		// hooks, image generation etc. stay disabled.

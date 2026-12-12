@@ -14,13 +14,13 @@ import (
 // mcp_only, never with native tools. A stored "hybrid" reads as "full".
 func TestFullCLIRequiresConfinement(t *testing.T) {
 	a := &Agent{codingAgentToolsMode: codingAgentToolsFull, provider: "claude-code", logger: loggerv2.NewDefault()}
-	if a.fullCLIEnabled() || a.nativeCodingToolsEnabled() {
+	if a.fullCLIEnabled() {
 		t.Fatal("native tools applied without a confining policy")
 	}
 	a.cliSecurityPolicy = &llmtypes.CLISecurityPolicy{Mode: llmtypes.CLISecurityModeIsolated, LandlockRunner: "/bin/true", PrivateHome: t.TempDir()}
 	want := runtime.GOOS == "linux"
-	if a.fullCLIEnabled() != want || a.nativeCodingToolsEnabled() != want {
-		t.Fatalf("confined Full CLI on %s: enabled=%v native=%v", runtime.GOOS, a.fullCLIEnabled(), a.nativeCodingToolsEnabled())
+	if a.fullCLIEnabled() != want {
+		t.Fatalf("confined Full CLI on %s: enabled=%v", runtime.GOOS, a.fullCLIEnabled())
 	}
 	// Personal single-user machines (Mac, Linux desktop, Windows, SSH machines)
 	// allow native tools without OS confinement when running in local mode, but
@@ -56,7 +56,7 @@ func TestFullCLIRequiresConfinement(t *testing.T) {
 	if a.fullCLIEnabled() {
 		t.Fatal("personal host capability bypassed an isolated policy")
 	}
-	if got := (&Agent{codingAgentToolsMode: codingAgentToolsFull, provider: "claude-code", cliSecurityPolicy: confinedTestPolicy()}).nativeCodingToolsEnabled(); got != (runtime.GOOS == "linux" || runtime.GOOS == "darwin") {
+	if got := (&Agent{codingAgentToolsMode: codingAgentToolsFull, provider: "claude-code", cliSecurityPolicy: confinedTestPolicy()}).fullCLIEnabled(); got != (runtime.GOOS == "linux" || runtime.GOOS == "darwin") {
 		t.Fatal("confined full must run with native tools")
 	}
 }
