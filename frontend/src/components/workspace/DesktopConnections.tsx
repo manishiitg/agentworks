@@ -225,6 +225,18 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
     }))
     .filter(sec => !captureMode || sec.projects.length > 0)
   const { pinnedRows, recentRows } = sidebarProjectShortcuts(rows, keyFor, pinned ?? [], recent ?? [], isOpenProject, sectionedKeys)
+  // WorkspaceProjectsProvider records local visits. An SSH or online project
+  // opened in this window belongs to its own inventory, not the local list.
+  const openRow = rows.find(isOpenProject)
+  const remoteVisit = !directory && !captureMode && openRow && openRow.connection.id !== active
+    ? keyFor(openRow) : undefined
+  useEffect(() => {
+    if (remoteVisit && historyScope) useProjectMenuHistoryStore.getState().visit(historyScope, remoteVisit)
+  }, [historyScope, remoteVisit])
+  const recentKeys = recentRows.map(keyFor).join(',')
+  useEffect(() => {
+    if (!directory && !captureMode) console.info('[LEFT_MENU] event=recent_projects', { projects: recentKeys, pinned: pinnedRows.length })
+  }, [directory, captureMode, recentKeys, pinnedRows.length])
   const pinnedKeys = new Set(pinned ?? [])
   const toSectionProjectRef = (row: typeof rows[number]): SectionProjectRef => ({
     id: row.id,
@@ -437,7 +449,6 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
       else if (runtimeNeedsUserInput(session)) waitingProjectIds.add(session.crew_project_id)
     }
     const sectionedRows = resolvedSections.flatMap(sec => sec.projects)
-    const openRow = rows.find(isOpenProject)
     const threadProjects = [
       ...(openRow ? [openRow] : []),
       ...pinnedRows,
@@ -467,11 +478,8 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
       if (projectsInSection.some(project => waitingProjectIds.has(project.id))) return 'waiting'
       return undefined
     }
-    // Design A — Pinned + current (#7253): show the open project at the top when it isn't already in Pinned or a Section,
-    // keep Pinned and custom Sections calm, and put everything else behind the unified searchable All projects view.
-    const allMoreRows = rows.filter(project => !pinnedRows.includes(project) && !sectionedKeys.has(keyFor(project)))
-    const openUnpinnedRow = allMoreRows.find(isOpenProject)
-    const hiddenMoreRows = openUnpinnedRow ? allMoreRows.filter(project => project !== openUnpinnedRow) : allMoreRows
+    // Only activity outside the visible shortcuts belongs on All projects.
+    const hiddenMoreRows = rows.filter(project => !pinnedRows.includes(project) && !sectionedKeys.has(keyFor(project)) && !recentRows.includes(project))
     const moreActivity = sectionActivity(hiddenMoreRows)
     return <div className="flex min-h-0 flex-1 flex-col" aria-label="Connected work">
       <div className="no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-3" data-sidebar-project-scroll onPointerDownCapture={() => markSidebarInteraction()}>
@@ -479,16 +487,6 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
         {!isMobile && sidebarMode === 'threads' ? (
           <SidebarThreadsView projects={threadProjects} scope={historyScope} switchControl={switchToProjects} />
         ) : <>
-          {openUnpinnedRow && <section aria-label="Current project" className="mb-2.5 shrink-0 space-y-1">
-            <div className="flex items-center justify-between px-2 pb-1 pt-2">
-              <h2 className="text-xs font-medium text-muted-foreground">Current</h2>
-              {pinnedRows.length === 0 && resolvedSections.length === 0 && headerControls}
-            </div>
-            <div className="space-y-1">
-              {renderProject(openUnpinnedRow, false)}
-            </div>
-          </section>}
-
           {pinnedRows.length > 0 && <section
             aria-label="Pinned projects"
             onDragOver={event => {
@@ -516,7 +514,17 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
             </div>
           </section>}
 
-          {!openUnpinnedRow && pinnedRows.length === 0 && resolvedSections.length > 0 && headerControls && <div className="flex justify-end px-2 pb-1 pt-2">{headerControls}</div>}
+          {recentRows.length > 0 && <section aria-label="Recent projects" className="mb-2.5 shrink-0 space-y-1">
+            <div className="flex items-center justify-between px-2 pb-1 pt-2">
+              <h2 className="text-xs font-medium text-muted-foreground">Recent</h2>
+              {pinnedRows.length === 0 && headerControls}
+            </div>
+            <div className="space-y-1">
+              {recentRows.map(project => renderProject(project, false))}
+            </div>
+          </section>}
+
+          {recentRows.length === 0 && pinnedRows.length === 0 && resolvedSections.length > 0 && headerControls && <div className="flex justify-end px-2 pb-1 pt-2">{headerControls}</div>}
 
           {resolvedSections.map((section, index) => (
             <SidebarSectionBlock
@@ -633,7 +641,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
                   />
                 )}
               </button>
-              {!openUnpinnedRow && pinnedRows.length === 0 && resolvedSections.length === 0 && headerControls}
+              {recentRows.length === 0 && pinnedRows.length === 0 && resolvedSections.length === 0 && headerControls}
             </div>
           </section>}
 
