@@ -26,6 +26,8 @@ func (api *StreamingAPI) resumeLocalProjectSession(w http.ResponseWriter, r *htt
 		RecentOnly bool   `json:"recent_only"`
 		// From: another folder on this Mac whose chat to bring in, instead of the project's own (#6258).
 		From string `json:"from"`
+		// ClaudeDir: another Claude folder to read Claude chats from, such as a second login's (#7241).
+		ClaudeDir string `json:"claude_dir"`
 	}
 	decoder := json.NewDecoder(io.LimitReader(r.Body, maxAgentProfileRequestBytes))
 	decoder.DisallowUnknownFields()
@@ -35,6 +37,9 @@ func (api *StreamingAPI) resumeLocalProjectSession(w http.ResponseWriter, r *htt
 	}
 	crew, roots, ok := api.localProjectAccessFor(w, r, input.ProjectID, true, strings.TrimSpace(input.From) != "")
 	if !ok {
+		return
+	}
+	if r, ok = withClaudeChatsDir(w, r, input.ProjectID, input.ClaudeDir); !ok {
 		return
 	}
 	folder, ok := chatImportFolder(w, r, input.ProjectID, roots.Files, input.From)
@@ -206,6 +211,10 @@ func (api *StreamingAPI) resumeLocalProjectSession(w http.ResponseWriter, r *htt
 // Preview uses the same owner/account/folder admission as importing. The caller
 // supplies an opaque list key, never a native path or another user's identity.
 func (api *StreamingAPI) previewLocalProjectSession(w http.ResponseWriter, r *http.Request, crew crewProjectBinding, roots crewroot.Roots) {
+	r, ok := withClaudeChatsDir(w, r, crew.Binding.ResourceID, r.URL.Query().Get("claude_dir"))
+	if !ok {
+		return
+	}
 	folder, ok := chatImportFolder(w, r, crew.Binding.ResourceID, roots.Files, r.URL.Query().Get("from"))
 	if !ok {
 		return
@@ -375,4 +384,36 @@ func (api *StreamingAPI) chatImportSessions(r *http.Request, crew crewProjectBin
 		}
 	}
 	return kept, partial, nil
+}
+
+// claudeChatsDirKey carries another Claude folder (its config folder, holding projects/) to read Claude chats from.
+type claudeChatsDirKey struct{}
+
+// withClaudeChatsDir lets the person read Claude chats from another Claude folder on this machine, such as a second
+// login's (#7241). "~" is this machine's home, so on an SSH machine it is that machine's. The folder itself or its
+// projects/ folder may be given. Same rule as another project folder: the person in the app, never an agent token.
+func withClaudeChatsDir(w http.ResponseWriter, r *http.Request, projectID, dir string) (*http.Request, bool) {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return r, true
+	}
+	if dir == "~" || strings.HasPrefix(dir, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			dir = filepath.Join(home, strings.TrimPrefix(dir, "~"))
+		}
+	}
+	dir = filepath.Clean(dir)
+	if filepath.Base(dir) == "projects" {
+		dir = filepath.Dir(dir)
+	}
+	if !otherFolderAllowed(w, GetUserFromContext(r.Context()), "LOCAL_PROJECT", projectID, dir, "Reading chats from another Claude folder is done in the AgentWorks app: Import a chat, then Another Claude folder.") {
+		return r, false
+	}
+	if info, err := os.Stat(filepath.Join(dir, "projects")); err != nil || !info.IsDir() {
+		log.Printf("[LOCAL_PROJECT] event=refused project=%s reason=no_claude_chats folder=%s", projectID, filepath.Base(dir))
+		externalError(w, 404, "no_claude_chats", "That folder has no Claude chats. Pick the Claude folder itself, such as ~/.claude-work, which holds a projects folder.")
+		return r, false
+	}
+	logOnChange("claude_dir|"+projectID+"|"+dir, "[LOCAL_PROJECT] event=claude_folder project=%s folder=%s", projectID, filepath.Base(dir))
+	return r.WithContext(context.WithValue(r.Context(), claudeChatsDirKey{}, dir)), true
 }
