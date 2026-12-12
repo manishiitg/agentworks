@@ -24,6 +24,12 @@ try {
     <div data-app-main><div data-app-layer><div data-theme-decorations></div></div>
       <div><div id="composer" data-chat-composer-card>Chat</div>
         <div role="menu"><div id="inside" class="bg-background">Item</div></div>
+        <section id="pane" data-workspace-view="mcp" class="bg-background">
+          <div id="heading" class="project-page-header sticky bg-background">Apps</div>
+          <div class="workspace-choice-grid" style="display:grid;gap:0.5rem">
+            <span>A</span><span>B</span><span>C</span><span>D</span>
+          </div>
+        </section>
         <div id="dialog" role="dialog" class="bg-surface-panel" hidden>Dialog</div>
       </div>
     </div>
@@ -48,6 +54,20 @@ try {
       }, theme)
       assert.equal(await hit(), 'popup', theme)
       assert.equal(await page.locator('#inside').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(10, 20, 30)')
+      if (theme !== 'default') {
+        for (const [id, alpha] of [['pane', '0.8'], ['heading', '0.9']]) {
+          const color = await page.locator('#' + id).evaluate(el => getComputedStyle(el).backgroundColor)
+          assert.ok(color.endsWith(', ' + alpha + ')'), theme + ': ' + id + ' ' + color)
+        }
+      }
+      // Resizing the pane, not the window, determines the column count.
+      for (const [size, count] of [[200, 1], [408, 1], [540, 2], [1080, 3]]) {
+        const columns = await page.locator('.workspace-choice-grid').evaluate((el, size) => {
+          el.style.width = size + 'px'
+          return getComputedStyle(el).gridTemplateColumns.split(' ').length
+        }, size)
+        assert.equal(columns, count, theme + ': ' + size)
+      }
       for (const id of ['dialog', 'portal']) {
         await page.locator('#' + id).evaluate(el => { el.hidden = false })
         assert.equal(await hit(), id, theme)

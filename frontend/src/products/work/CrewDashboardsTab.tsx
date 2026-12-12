@@ -118,10 +118,10 @@ export function CrewDashboardsTab({ projectId }: { projectId: string }) {
   return <div className="space-y-3">
     <section aria-label="Artifacts" className={teamCard}>
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="text-sm font-semibold">Artifacts {tab && <span className="font-normal text-muted-foreground">{items.length}</span>}</h2>
-        {items.length > 0 && <label className="ml-auto flex items-center gap-1.5 rounded-md border border-border px-2 py-1 text-xs">
+        {tab && <span className="text-xs tabular-nums text-muted-foreground">{items.length} total</span>}
+        {items.length > 0 && <label className="ml-auto flex min-w-0 max-w-full items-center gap-1.5 rounded-md border border-border px-2 py-1 text-xs">
           <Search aria-hidden="true" className="h-3.5 w-3.5 text-muted-foreground" />
-          <input aria-label="Search artifacts" placeholder="Search" value={query} onChange={event => setQuery(event.target.value)} className="w-40 bg-transparent outline-none" />
+          <input aria-label="Search artifacts" placeholder="Search" value={query} onChange={event => setQuery(event.target.value)} className="w-40 min-w-0 bg-transparent outline-none" />
         </label>}
       </div>
       {filters.length > 1 && <div role="group" aria-label="Show" className="flex flex-wrap gap-1.5">

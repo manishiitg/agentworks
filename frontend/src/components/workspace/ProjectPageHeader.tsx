@@ -11,7 +11,7 @@ import { ArrowLeft } from 'lucide-react'
 // uses the full width with the same padding.
 
 // Borderless, 40px tall, pinned at the top of the scroll pane (#5602).
-export const PROJECT_PAGE_HEADER = 'sticky top-0 z-20 flex min-h-10 items-center gap-1.5 bg-background px-2.5'
+export const PROJECT_PAGE_HEADER = 'project-page-header sticky top-0 z-20 flex min-h-10 items-center gap-1.5 bg-background px-2.5'
 export const PROJECT_PAGE_TITLE = 'min-w-0 truncate text-sm font-semibold text-foreground'
 export const PROJECT_PAGE_BODY = 'space-y-3 px-4 pb-6 pt-3'
 

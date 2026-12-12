@@ -374,7 +374,7 @@ export const WorkWorkspacePane = memo(function WorkWorkspacePane({ workspacePath
 
   return (
     <WorkspacePanelNavigationProvider workspacePath={workspacePath} view={view} chatTarget={{ tabId }} onOpenChat={onOpenChat}>
-    <div className="relative flex h-full min-h-0 flex-col bg-background">
+    <div data-workspace-view={view} className="relative flex h-full min-h-0 flex-col bg-background">
       {/* The Access page has its own back arrow and tab bar, the same in the Mac app and on the website (owner, 5 Nov). */}
       {paneTab && (
         <CodePaneTabs

@@ -95,6 +95,12 @@
 .bg-surface-page {
   background-color: hsl(var(--background) / clamp(0, var(--aw-page-opacity, 1), 1));
 }
+/* Fit up to three choices to the pane, not the viewport. Account for
+   two half-rem gaps and permit one track even below the preferred width. */
+.workspace-choice-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(15rem, (100% - 1rem) / 3)), 1fr));
+}
+
 .bg-surface-panel {
   background-color: hsl(var(--card) / clamp(0, var(--aw-panel-opacity, 1), 1));
   backdrop-filter: var(--aw-panel-backdrop, none);

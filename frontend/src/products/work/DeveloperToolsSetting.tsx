@@ -67,7 +67,7 @@ export function DeveloperToolsSetting({
         </span>
       }
     >
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Project mode">
+      <div className="workspace-choice-grid grid gap-2" role="radiogroup" aria-label="Project mode">
         {options.map(option => {
           const selected = state.mode === option.value
           const busy = savingMode === option.value
