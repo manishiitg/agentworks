@@ -6,6 +6,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ChatInput } from './ChatInput'
 import { clearCrewReferenceCache } from './CrewReferencePicker'
 import { useChatStore, type ChatTab } from '../stores/useChatStore'
+import { useCapabilitiesStore } from '../stores/useCapabilitiesStore'
+import { useChatDisplayStore } from '../stores/useChatDisplayStore'
 import { useLLMStore } from '../stores/useLLMStore'
 import { useWorkspaceStore } from '../stores/useWorkspaceStore'
 import { useModeStore } from '../stores/useModeStore'
@@ -514,4 +516,34 @@ it('shows a non-layout-shifting drop overlay across the full composer card witho
   expect(host.querySelector('[data-testid="chat-input-drop-overlay"]')).not.toBeNull()
   await act(async () => { window.dispatchEvent(new Event('dragend')) })
   expect(host.querySelector('[data-testid="chat-input-drop-overlay"]')).toBeNull()
+})
+
+it('keeps the microphone beside Steer for a draft during a turn and respects the hidden mic setting', async () => {
+  const { capabilities } = useCapabilitiesStore.getState()
+  const { showMicrophone } = useChatDisplayStore.getState()
+  const mic = () => host.querySelector('[data-testid="chat-input-mic-button"]')
+  try {
+    await act(async () => {
+      useChatDisplayStore.setState({ showMicrophone: true })
+      useCapabilitiesStore.setState({ capabilities: { voice: { available: true, installed: true, ready: true } } as never })
+    })
+    expect(mic()).not.toBeNull()
+    await edit('Also check')
+    expect(mic()).toBeNull()
+    await act(async () => {
+      useChatStore.setState(state => ({
+        chatTabs: { ...state.chatTabs, [tab.tabId]: { ...state.chatTabs[tab.tabId], isStreaming: true } },
+      }))
+    })
+    expect(mic()).not.toBeNull()
+    expect(host.querySelector('[data-testid="composer-send"]')).not.toBeNull()
+    expect(input.value).toBe('Also check')
+    await act(async () => { useChatDisplayStore.setState({ showMicrophone: false }) })
+    expect(mic()).toBeNull()
+  } finally {
+    await act(async () => {
+      useCapabilitiesStore.setState({ capabilities })
+      useChatDisplayStore.setState({ showMicrophone })
+    })
+  }
 })

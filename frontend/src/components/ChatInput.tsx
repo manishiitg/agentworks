@@ -3228,7 +3228,8 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   // Shared controls are defined once and placed in the appropriate composer
   // group. The mic always stays with the right-hand send actions.
   const micMounted = voiceCapabilityEnabled && (showMicrophone || micActive)
-  // Compact chat box: the mic holds the send corner until there is something to send (or while dictating).
+  // The compact mic owns the send slot when empty or recording. During a turn
+  // it also stays available beside Steer so a draft can be extended by voice.
   const micInSendSlot = compactComposerActions && micMounted && (!hasValidQuery || micActive)
   const canHoldSpaceForVoice = useCallback(
     () => document.activeElement === textareaRef.current && !latestInputTextRef.current.trim(),
@@ -3242,7 +3243,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       onStateChange={handleMicStateChange}
       bannerHost={micBannerHost}
       shortcutEnabled
-      hideButton={compactComposerActions && !micInSendSlot}
+      hideButton={compactComposerActions && !micInSendSlot && !isTurnInFlight}
       canHoldSpace={canHoldSpaceForVoice}
     />
   )
@@ -3943,7 +3944,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                       {micMounted && (
                         <span
                           data-send-slot={micInSendSlot ? '' : undefined}
-                          className={!compactComposerActions && showStopButton && foregroundTurnActive ? 'max-md:hidden' : 'contents'}
+                          className="contents"
                         >
                           {micEl}
                         </span>
