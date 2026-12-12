@@ -1222,9 +1222,24 @@ export function CrewReferencePicker({
       setDrillState({ status: 'ready', agents: allAgents.filter(agent => agent.projectId === effectiveDrillProjectId) })
       return
     }
-    const cacheKey = `${scopeKey}:${effectiveDrillProjectId}`
+    const drillConnId = effectiveDrillProject.connectionId || remoteConnId || undefined
+    const drillWorkspace = (effectiveDrillProject.workspacePath || '').trim()
+    const cacheKey = `${scopeKey}:${drillConnId || ''}:${drillWorkspace}:${effectiveDrillProjectId}`
     const cached = projectAgentsCache.get(cacheKey)
-    const preloaded = allAgents.filter(a => a.projectId === effectiveDrillProjectId)
+    const isCrossMachineDrill = drillWorkspace.startsWith('machine:')
+    const preloaded = allAgents.filter(a => {
+      if (a.projectId !== effectiveDrillProjectId) return false
+      if (isCrossMachineDrill) {
+        if (a.workspacePath && a.workspacePath === drillWorkspace) return true
+        if (drillWorkspace.startsWith('machine:ssh:') && effectiveDrillProject.connectionId) {
+          return Boolean(a.target?.startsWith(`network:${effectiveDrillProject.connectionId}:`))
+        }
+        return false
+      }
+      if (a.workspacePath?.startsWith('machine:')) return false
+      if (a.connectionId && a.connectionId !== (remoteConnId || '')) return false
+      return true
+    })
     if (cached && cached.status === 'ready') {
       setDrillState(cached)
     } else if (preloaded.length > 0) {
@@ -1234,7 +1249,6 @@ export function CrewReferencePicker({
     }
     let cancelled = false
     const identity = captureChatIdentity()
-    const drillConnId = effectiveDrillProject.connectionId || remoteConnId || undefined
     const drillConnOpt = drillConnId ? { connection: drillConnId } : {}
     void api
       .get<{ agents?: DirectoryAgentRow[]; this_project_ids?: string[]; has_remote?: boolean }>('/api/agent-directory', {

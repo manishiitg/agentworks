@@ -941,6 +941,22 @@ func TestSSHToSSHCompanyServerLinkingAndTurnRefs(t *testing.T) {
 		t.Fatal("expected different company server link to be refused")
 	}
 
+	// 2b. Spoofing the valid companyHost for a device/project NOT in the authenticated directory is refused.
+	spoofedRef := formatLinkedMachineTarget(linkedMachineSideDevice, "other-company-device", "proj-secret")
+	if _, _, err := saveLinkedMachineProject(ctx, owner, "ssh-proj-a", projAPath, spoofedRef, linkedMachineSaveMeta{
+		MachineName:   "Spoofed Box",
+		ProjectName:   "Secret",
+		CompanyServer: companyHost,
+	}, nil, false); err == nil {
+		t.Fatal("expected unverified target not in company-server directory to be refused")
+	}
+	if _, _, err := saveLinkedMachineProject(ctx, owner, "ssh-proj-a", projAPath, spoofedRef, linkedMachineSaveMeta{
+		MachineName: "Spoofed Box",
+		ProjectName: "Secret",
+	}, nil, false); err == nil {
+		t.Fatal("expected omitting company_server for an unverified non-Mac device to be refused")
+	}
+
 	// 3. Linking on the same company server succeeds and grants agents-only reach.
 	savedItem, _, err := saveLinkedMachineProject(ctx, owner, "ssh-proj-a", projAPath, peerRef, linkedMachineSaveMeta{
 		MachineName:   "GPU Box B",
@@ -1040,5 +1056,189 @@ func TestSSHToSSHCompanyServerLinkingAndTurnRefs(t *testing.T) {
 	}
 	if len(req.authorizedTurnAgentTargets) == 0 {
 		t.Fatalf("expected authorizedTurnAgentTargets populated for sibling drill-down, got %v", req.authorizedTurnAgentTargets)
+	}
+}
+
+// #7426: End-to-end two-machine integration test via shared company server with no Mac present:
+// verifies saved-link delivery + reply, unlink revocation, and one-turn # reach expiry.
+func TestSSHToSSHMacOffEndToEndMessaging(t *testing.T) {
+	f := newMultiUserFixture(t, sharedIdentityLayout())
+	t.Setenv("MULTI_USER_MODE", "false")
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+	t.Setenv("AGENTWORKS_STATE_DIR", f.State)
+	resetDesktopAgentNetworkCacheForTest()
+	t.Cleanup(resetDesktopAgentNetworkCacheForTest)
+
+	owner := fixtureUserA
+	projAPath := f.Layout.CrewPhysical(owner, "ssh-proj-a")
+	f.put(projAPath+"/product.json", `{"schema_version":1,"product":"work","id":"ssh-proj-a","title":"Service A","session_id":"work:project:ssh-proj-a","owner_id":"`+owner+`"}`)
+	f.put(projAPath+"/workflow.json", `{"schema_version":1,"id":"ssh-proj-a","label":"Service A","capabilities":{}}`)
+	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: "ssh-proj-a", OwnerID: owner, ProjectID: "ssh-proj-a"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Register an open local chat on Machine A (no Mac present).
+	chatKeyA := crewAgentTabKey("ssh-proj-a", "worker-a")
+	convIDA := "conv-a-1"
+	sessIDA := "sess-a-1"
+	regPath := productConversationRegistryPath(owner)
+	if err := defaultProductConversationRegistryStore().writeDocument(t.Context(), regPath, productConversationRegistryDocument{
+		Version: 1,
+		Entries: map[string]ProductConversationRecord{
+			productConversationRegistryEntryKey(crewProfileID, chatKeyA): {
+				ProfileID:       crewProfileID,
+				ResourceID:      "ssh-proj-a",
+				WorkspacePath:   projAPath,
+				ConversationKey: chatKeyA,
+				ConversationID:  convIDA,
+				SessionID:       sessIDA,
+				Title:           "Worker A",
+			},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.API.lastQueryMu.Lock()
+	if f.API.lastQueryRequests == nil {
+		f.API.lastQueryRequests = map[string]QueryRequest{}
+	}
+	f.API.lastQueryRequests[sessIDA] = QueryRequest{SelectedFolder: projAPath}
+	f.API.lastQueryMu.Unlock()
+
+	// Shared company server hosting both Machine A and Machine B (no Mac connection exists).
+	var (
+		mu       sync.Mutex
+		inboxes  = map[string][]map[string]any{}
+		sentMsgs []string
+	)
+	companyMux := http.NewServeMux()
+	companyMux.HandleFunc("/api/agent-directory", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"agents": []map[string]any{
+				{
+					"kind":            "connected_agent",
+					"agent_id":        "agent-b-1",
+					"target":          "agent:app-ssh-device-b-conv1",
+					"yours":           true,
+					"device_id":       "ssh-device-b",
+					"machine_name":    "GPU Box B",
+					"crew_id":         "proj-b",
+					"crew_name":       "Service B",
+					"device_tab":      "worker-b",
+					"conversation_id": "conv-b-1",
+					"chat_id":         "proj-b:chat:worker-b",
+					"name":            "Worker B",
+				},
+			},
+		})
+	})
+	companyMux.HandleFunc("/api/external/v1/agents/app", func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		action := stringField(body["action"])
+		mu.Lock()
+		defer mu.Unlock()
+		switch action {
+		case "register":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"agent_id":       "agent-a-reg",
+				"agent_name":     stringField(body["agent_name"]),
+				"attachment_id":  "attach-a-1",
+				"delivery_route": appAgentDeliveryRoute,
+			})
+		case "send", "ask":
+			msg := stringField(body["message"])
+			sentMsgs = append(sentMsgs, msg)
+			inboxID := "inbox-ab-1"
+			// Simulate Machine B receiving the message over the company server and replying in the same inbox.
+			inboxes[inboxID] = append(inboxes[inboxID],
+				map[string]any{"sender": "Worker A", "message": msg},
+				map[string]any{"sender": "Worker B", "message": "pong from machine B"},
+			)
+			_ = json.NewEncoder(w).Encode(map[string]any{"inbox_id": inboxID, "status": "delivered"})
+		case "read":
+			inboxID := stringField(body["inbox_id"])
+			_ = json.NewEncoder(w).Encode(map[string]any{"inbox_id": inboxID, "messages": inboxes[inboxID]})
+		default:
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	})
+	companySrv := httptest.NewServer(companyMux)
+	defer companySrv.Close()
+
+	srvConnID := "srvconnmacoff1122334455667788"
+	companyHost := normalizeCompanyServerHost(companySrv.URL)
+	if err := writeDesktopConnections(owner, []desktopConnection{
+		{
+			ID:     srvConnID,
+			Name:   "Company Server",
+			Server: companySrv.URL,
+			User:   UserInfo{ID: owner, Username: "dev"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := f.Ctx(owner)
+	peerRef := formatLinkedMachineTarget(linkedMachineSideDevice, "ssh-device-b", "proj-b")
+	targetAddr := "network:" + srvConnID + ":agent:app-ssh-device-b-conv1"
+	caller := triggerLinkCaller{
+		Stamp: triggerCaller{Type: triggerCallerCrew, ID: "ssh-proj-a", ProfileID: crewProfileID},
+		Path:  projAPath,
+		Chat: &codeChat{
+			OwnerID:   owner,
+			Key:       chatKeyA,
+			ID:        "worker-a",
+			Name:      "Worker A",
+			SessionID: sessIDA,
+		},
+	}
+
+	// 1. Before linking: sending to Machine B is refused.
+	if _, err := f.API.desktopAgentNetworkMessage(ctx, owner, caller, targetAddr, desktopAgentNetworkRequest{Message: "blocked"}); err == nil {
+		t.Fatal("expected unlinked send to Machine B to be refused")
+	}
+
+	// 2. Link on shared company server: send from Machine A -> company server -> Machine B reply -> read on Machine A.
+	if _, _, err := saveLinkedMachineProject(ctx, owner, "ssh-proj-a", projAPath, peerRef, linkedMachineSaveMeta{
+		MachineName:   "GPU Box B",
+		ProjectName:   "Service B",
+		CompanyServer: companyHost,
+	}, nil, false); err != nil {
+		t.Fatalf("saveLinkedMachineProject: %v", err)
+	}
+	sendResp, err := f.API.desktopAgentNetworkMessage(ctx, owner, caller, targetAddr, desktopAgentNetworkRequest{Message: "ping from machine A"})
+	if err != nil {
+		t.Fatalf("linked send to Machine B failed: %v", err)
+	}
+	inboxID := stringField(sendResp["inbox_id"])
+	wantInbox := "network:" + srvConnID + ":inbox-ab-1"
+	if inboxID != wantInbox {
+		t.Fatalf("expected %s, got %+v", wantInbox, sendResp)
+	}
+	readResp, err := f.API.desktopAgentNetworkMessage(ctx, owner, caller, inboxID, desktopAgentNetworkRequest{Read: true, Limit: 10})
+	if err != nil {
+		t.Fatalf("read reply from Machine B failed: %v", err)
+	}
+	msgs, _ := readResp["messages"].([]any)
+	if len(msgs) != 2 {
+		t.Fatalf("expected request + Machine B reply in inbox, got %+v", readResp)
+	}
+
+	// 3. Unlinking revokes access immediately.
+	if _, err := removeLinkedMachineProject(ctx, owner, "ssh-proj-a", projAPath, peerRef, true); err != nil {
+		t.Fatalf("removeLinkedMachineProject: %v", err)
+	}
+	if _, err := f.API.desktopAgentNetworkMessage(ctx, owner, caller, targetAddr, desktopAgentNetworkRequest{Message: "after unlink"}); err == nil {
+		t.Fatal("expected send after unlink to be refused")
+	}
+
+	// 4. One-turn # reach works on the tagged turn and expires on the next untagged turn.
+	turnCtx := withTurnReachReferences(ctx, []string{peerRef})
+	if _, err := f.API.desktopAgentNetworkMessage(turnCtx, owner, caller, targetAddr, desktopAgentNetworkRequest{Message: "one-turn ping"}); err != nil {
+		t.Fatalf("expected one-turn # send to succeed, got %v", err)
+	}
+	if _, err := f.API.desktopAgentNetworkMessage(ctx, owner, caller, targetAddr, desktopAgentNetworkRequest{Message: "expired turn ping"}); err == nil {
+		t.Fatal("expected next untagged turn to be refused after one-turn expiry")
 	}
 }

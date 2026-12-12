@@ -480,15 +480,34 @@ func saveLinkedMachineProject(ctx context.Context, userID, sourceProjectID, sour
 			return crewLinkedProjectItem{}, false, errors.New("cannot cross-machine link a project to the same machine")
 		}
 		wantServer := normalizeCompanyServerHost(meta.CompanyServer)
+		verifiedMachineName := ""
+		verifiedProjectName := ""
 		if wantServer != "" {
 			localServers := localCompanyServerHosts(userID)
 			if !slices.Contains(localServers, wantServer) {
 				log.Printf("[CREW_LINK] event=refused action=link_machine side=device source=%s target=%s by=%s reason=different_company_server want_server=%q local_servers=%q", canonicalCrewWorkspaceRoot(sourceWorkspace), targetRef, sanitizeUserIDForPath(userID), wantServer, localServers)
 				return crewLinkedProjectItem{}, false, errors.New("both machines must be signed in to the same company server")
 			}
+			vHost, vMachine, vProject, verified := verifyCompanyServerDeviceProject(ctx, userID, scopeID, targetProjectID, wantServer)
+			if !verified {
+				log.Printf("[CREW_LINK] event=refused action=link_machine side=device source=%s target=%s by=%s reason=different_company_server want_server=%q verified_in_directory=false", canonicalCrewWorkspaceRoot(sourceWorkspace), targetRef, sanitizeUserIDForPath(userID), wantServer)
+				return crewLinkedProjectItem{}, false, errors.New("target project was not found on the shared company server")
+			}
+			wantServer = vHost
+			verifiedMachineName = vMachine
+			verifiedProjectName = vProject
+		} else if !meta.SkipLinkBack && len(localCompanyServerConnections(userID)) > 0 && !isDirectLocalMacDevice(ctx, userID, scopeID) {
+			vHost, vMachine, vProject, verified := verifyCompanyServerDeviceProject(ctx, userID, scopeID, targetProjectID, "")
+			if !verified {
+				log.Printf("[CREW_LINK] event=refused action=link_machine side=device source=%s target=%s by=%s reason=different_company_server verified_in_directory=false", canonicalCrewWorkspaceRoot(sourceWorkspace), targetRef, sanitizeUserIDForPath(userID))
+				return crewLinkedProjectItem{}, false, errors.New("target project was not found on the shared company server")
+			}
+			wantServer = vHost
+			verifiedMachineName = vMachine
+			verifiedProjectName = vProject
 		}
-		machineName := firstNonEmptyTrimmed(cleanAgentLabel(meta.MachineName), "Mac")
-		projectName := firstNonEmptyTrimmed(cleanAgentLabel(meta.ProjectName), targetProjectID)
+		machineName := firstNonEmptyTrimmed(cleanAgentLabel(meta.MachineName), cleanAgentLabel(verifiedMachineName), "Mac")
+		projectName := firstNonEmptyTrimmed(cleanAgentLabel(meta.ProjectName), cleanAgentLabel(verifiedProjectName), targetProjectID)
 		entry = savedLinkedMachineProject{
 			Side:          linkedMachineSideDevice,
 			DeviceID:      scopeID,
@@ -1160,6 +1179,51 @@ func localCompanyServerHosts(userID string) []string {
 		}
 	}
 	return out
+}
+
+func isDirectLocalMacDevice(ctx context.Context, userID, deviceID string) bool {
+	if deviceID == "" {
+		return false
+	}
+	if connected, err := listNamedMessageAgents(ctx, userID); err == nil {
+		if rows, ok := connected["agents"].([]map[string]interface{}); ok {
+			for _, row := range rows {
+				if row["yours"] == true && stringField(row["device_id"]) == deviceID {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// verifyCompanyServerDeviceProject resolves (deviceID, projectID) through this machine's
+// authenticated company-server directory and verifies that the caller owns it (`yours=true`),
+// the device and project match, and the company server matches wantServer (when specified).
+func verifyCompanyServerDeviceProject(ctx context.Context, userID, deviceID, projectID, wantServer string) (verifiedHost, machineName, projectName string, ok bool) {
+	if deviceID == "" || projectID == "" {
+		return "", "", "", false
+	}
+	wantServer = normalizeCompanyServerHost(wantServer)
+	for _, srvConn := range localCompanyServerConnections(userID) {
+		srvHost := normalizeCompanyServerHost(srvConn.Server)
+		if srvHost == "" || (wantServer != "" && srvHost != wantServer) {
+			continue
+		}
+		rows, fetched := desktopAgentNetworkRowsForConnection(ctx, userID, srvConn)
+		if !fetched {
+			continue
+		}
+		for _, row := range rows {
+			if row["yours"] != true || row["hidden"] == true {
+				continue
+			}
+			if stringField(row["device_id"]) == deviceID && stringField(row["crew_id"]) == projectID {
+				return srvHost, firstNonEmptyTrimmed(stringField(row["device_name"]), stringField(row["machine_name"])), stringField(row["crew_name"]), true
+			}
+		}
+	}
+	return "", "", "", false
 }
 
 // deviceReachableForTurnRef checks whether a remote device_id is reachable from this machine,

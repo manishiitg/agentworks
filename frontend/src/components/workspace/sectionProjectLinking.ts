@@ -21,6 +21,15 @@ export interface SectionLinkOperation {
   sourceProjectId: string
   sourceConnection?: string
   workspacePath: string
+  /** Connection-qualified identities used for pair deduplication across machines. */
+  sourceKey?: string
+  targetKey?: string
+  /** Optional reverse unlink on the peer machine (e.g. SSH -> Mac) so neither side keeps access. */
+  peerUnlink?: {
+    projectId: string
+    connection?: string
+    workspacePath: string
+  }
 }
 
 export interface SectionLinkCandidate {
@@ -32,6 +41,17 @@ export interface SectionLinkCandidate {
 export interface SectionLinkBatchResult {
   succeeded: SectionLinkOperation[]
   failed: Array<{ operation: SectionLinkOperation; message: string }>
+  skipped?: Array<{ projectId: string; projectName: string; reason: string }>
+}
+
+function projectIdentityKey(ref: Pick<SectionProjectRef, 'connectionId' | 'id'>): string {
+  return `${ref.connectionId || 'local'}:${ref.id}`
+}
+
+function operationPairKey(op: SectionLinkOperation): string {
+  const a = op.sourceKey || `${op.sourceConnection ?? 'active'}:${op.sourceProjectId}`
+  const b = op.targetKey || `${op.workspacePath}:${op.targetId}`
+  return [a, b].sort().join('\x00')
 }
 
 function apiConnectionArg(connectionId: string, activeConnectionId: string): string | undefined {
@@ -107,6 +127,8 @@ export async function prepareSectionLinkCandidates(
           sourceProjectId: subject.id,
           sourceConnection: subjectConn,
           workspacePath: avail.workspace_path,
+          sourceKey: projectIdentityKey(subject),
+          targetKey: projectIdentityKey(sibling),
         },
       })
       continue
@@ -118,11 +140,13 @@ export async function prepareSectionLinkCandidates(
       candidates.push({
         project: sibling,
         operation: {
-          targetId: sibling.id,
+          targetId: subject.id,
           targetName: sibling.name,
           sourceProjectId: sibling.id,
           sourceConnection: apiConnectionArg('local', activeConnectionId),
           workspacePath: `machine:ssh:${subject.connectionId}:${subject.id}`,
+          sourceKey: projectIdentityKey(sibling),
+          targetKey: projectIdentityKey(subject),
         },
       })
       continue
@@ -138,6 +162,8 @@ export async function prepareSectionLinkCandidates(
           sourceProjectId: subject.id,
           sourceConnection: subjectConn,
           workspacePath: `machine:ssh:${sibling.connectionId}:${sibling.id}`,
+          sourceKey: projectIdentityKey(subject),
+          targetKey: projectIdentityKey(sibling),
         },
       })
       continue
@@ -179,6 +205,13 @@ export async function prepareSectionUnlinkCandidates(
     if (sibling.id === subject.id && sibling.connectionId === subject.connectionId) continue
     const match = matchLinkedItem(linked, sibling, subject)
     if (!match?.workspace_path) continue
+    const peerUnlink = subject.connectionKind === 'ssh' && sibling.connectionId === 'local'
+      ? {
+          projectId: sibling.id,
+          connection: apiConnectionArg('local', activeConnectionId),
+          workspacePath: `machine:ssh:${subject.connectionId}:${subject.id}`,
+        }
+      : undefined
     candidates.push({
       project: sibling,
       operation: {
@@ -187,6 +220,9 @@ export async function prepareSectionUnlinkCandidates(
         sourceProjectId: subject.id,
         sourceConnection: subjectConn,
         workspacePath: match.workspace_path,
+        sourceKey: projectIdentityKey(subject),
+        targetKey: projectIdentityKey(sibling),
+        ...(peerUnlink ? { peerUnlink } : {}),
       },
     })
   }
@@ -221,6 +257,17 @@ export async function executeSectionLinkOperations(
           `/api/crews/${encodeURIComponent(op.sourceProjectId)}/linked-projects`,
           { skipSessionContext: true, params: { workspace_path: op.workspacePath }, ...connCfg },
         )
+        if (op.peerUnlink) {
+          const peerConnCfg = op.peerUnlink.connection !== undefined ? { connection: op.peerUnlink.connection } : {}
+          await api.delete<CrewLinkedProjectsResponse>(
+            `/api/crews/${encodeURIComponent(op.peerUnlink.projectId)}/linked-projects`,
+            {
+              skipSessionContext: true,
+              params: { workspace_path: op.peerUnlink.workspacePath, skip_link_back: '1' },
+              ...peerConnCfg,
+            },
+          )
+        }
         notifyLinkedProjectsChanged(op.sourceProjectId, data)
       }
       notifyLinkedProjectsChanged(op.targetId)
@@ -246,33 +293,49 @@ export async function linkAllProjectsInSection(
 ): Promise<SectionLinkBatchResult> {
   const succeeded: SectionLinkOperation[] = []
   const failed: Array<{ operation: SectionLinkOperation; message: string }> = []
+  const skipped: Array<{ projectId: string; projectName: string; reason: string }> = []
   const seenPairs = new Set<string>()
 
   for (let i = 0; i < projects.length; i++) {
     const subject = projects[i]
     const rest = projects.slice(i + 1)
-    if (rest.length === 0 || !subject.ownedByCaller || subject.offline) continue
+    if (rest.length === 0) continue
+    if (!subject.ownedByCaller) {
+      skipped.push({ projectId: subject.id, projectName: subject.name, reason: 'Not owned by you' })
+      continue
+    }
+    if (subject.offline) {
+      skipped.push({ projectId: subject.id, projectName: subject.name, reason: `${subject.connectionName} is offline` })
+      continue
+    }
     try {
       const candidates = await prepareSectionLinkCandidates(subject, rest, activeConnectionId)
-      const ops = candidates
-        .map(c => c.operation)
-        .filter((op): op is SectionLinkOperation => {
-          if (!op) return false
-          const pairKey = [op.sourceProjectId, op.targetId].sort().join(':')
-          if (seenPairs.has(pairKey)) return false
-          seenPairs.add(pairKey)
-          return true
-        })
+      const ops: SectionLinkOperation[] = []
+      for (const c of candidates) {
+        if (c.disabledReason) {
+          skipped.push({ projectId: c.project.id, projectName: c.project.name, reason: c.disabledReason })
+          continue
+        }
+        if (!c.operation) continue
+        const pairKey = operationPairKey(c.operation)
+        if (seenPairs.has(pairKey)) continue
+        seenPairs.add(pairKey)
+        ops.push(c.operation)
+      }
       if (ops.length === 0) continue
       const res = await executeSectionLinkOperations('link', ops)
       succeeded.push(...res.succeeded)
       failed.push(...res.failed)
-    } catch {
-      // Ignore unreachable project when linking remaining pairs.
+    } catch (cause) {
+      skipped.push({
+        projectId: subject.id,
+        projectName: subject.name,
+        reason: errorMessage(cause, `Could not inspect links for ${subject.name}.`),
+      })
     }
   }
 
-  return { succeeded, failed }
+  return { succeeded, failed, skipped }
 }
 
 /**
@@ -284,19 +347,28 @@ export async function unlinkAllProjectsInSection(
 ): Promise<SectionLinkBatchResult> {
   const succeeded: SectionLinkOperation[] = []
   const failed: Array<{ operation: SectionLinkOperation; message: string }> = []
+  const skipped: Array<{ projectId: string; projectName: string; reason: string }> = []
   const seenPairs = new Set<string>()
 
   for (let i = 0; i < projects.length; i++) {
     const subject = projects[i]
     const rest = projects.slice(i + 1)
-    if (rest.length === 0 || !subject.ownedByCaller || subject.offline) continue
+    if (rest.length === 0) continue
+    if (!subject.ownedByCaller) {
+      skipped.push({ projectId: subject.id, projectName: subject.name, reason: 'Not owned by you' })
+      continue
+    }
+    if (subject.offline) {
+      skipped.push({ projectId: subject.id, projectName: subject.name, reason: `${subject.connectionName} is offline` })
+      continue
+    }
     try {
       const candidates = await prepareSectionUnlinkCandidates(subject, rest, activeConnectionId)
       const ops = candidates
         .map(c => c.operation)
         .filter((op): op is SectionLinkOperation => {
           if (!op) return false
-          const pairKey = [op.sourceProjectId, op.targetId].sort().join(':')
+          const pairKey = operationPairKey(op)
           if (seenPairs.has(pairKey)) return false
           seenPairs.add(pairKey)
           return true
@@ -305,10 +377,14 @@ export async function unlinkAllProjectsInSection(
       const res = await executeSectionLinkOperations('unlink', ops)
       succeeded.push(...res.succeeded)
       failed.push(...res.failed)
-    } catch {
-      // Ignore unreachable project when unlinking remaining pairs.
+    } catch (cause) {
+      skipped.push({
+        projectId: subject.id,
+        projectName: subject.name,
+        reason: errorMessage(cause, `Could not inspect links for ${subject.name}.`),
+      })
     }
   }
 
-  return { succeeded, failed }
+  return { succeeded, failed, skipped }
 }
