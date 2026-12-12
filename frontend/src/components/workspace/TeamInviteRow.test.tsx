@@ -13,6 +13,7 @@ vi.mock('../../services/clientEvents',()=>({reportClientEvent:vi.fn()}))
 let listed:TeamInvite[]=[],mac=true,person='first'
 vi.mock('../../products/work/teamApi',()=>({answerTeamInvite:vi.fn(),useTeamInvites:()=>listed}))
 vi.mock('./SidebarServerGroup',()=>({openSidebarProject:vi.fn()}))
+vi.mock('./JoinWelcome',()=>({JoinWelcome:({info}:{info:{project:string;existing?:string}})=><p data-welcome={info.project}>{info.existing}</p>}))
 const ws=vi.hoisted(()=>({id:'local'}))
 vi.mock('../../stores/useConnectedWorkStore',()=>({hasDesktopConnections:()=>mac}))
 vi.mock('../../stores/useAuthStore',()=>({useAuthStore:(select:any)=>select({user:{id:person}})}))
@@ -40,6 +41,7 @@ it('joins in one tap on the Mac: new folder, pinned and opened',async()=>{
  expect(useProjectMenuHistoryStore.getState().pinned[connectedWorkHistoryScope()]).toEqual([JSON.stringify(['local','crew','local-copy'])])
  expect(openSidebarProject).toHaveBeenCalledWith('crew','local-copy')
  expect(host.querySelector('[aria-label^="Team invite:"]')).toBeNull()
+ expect(host.querySelector('[data-welcome="local-copy"]')).not.toBeNull()
 })
 // Online projects and the website have no folder: only Join (the server's /invite accept), and Not now hides the bar.
 it('joins online invites on the server and hides one on Not now',async()=>{
@@ -66,4 +68,5 @@ it('joins into a project the server lists, never one that has its own Team',asyn
  await click('website')
  expect(desktopRequest).toHaveBeenLastCalledWith('/saved/crew-teams/one/join','POST',{local_project:'site'})
  expect(openSidebarProject).toHaveBeenCalledWith('crew','site')
+ expect(host.querySelector('[data-welcome="site"]')?.textContent).toBe('website')
 })
