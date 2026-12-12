@@ -62,6 +62,11 @@ vi.mock('../chat/AgentCard', () => ({
   PhoneAgentSlack: () => null,
   useCrewAgentsStore: () => mocks.crewAgentsState,
 }))
+// AgentPlaceMark reads machine colours. This fixture has no connected machines or live feed.
+vi.mock('../../stores/useConnectedWorkStore', () => ({
+  useConnectedWorkStore: (select: (state: { connections: never[] }) => unknown) => select({ connections: [] }),
+}))
+
 vi.mock('../../stores/useProductNavigationToolbarStore', () => ({
   useProductNavigationToolbarStore: {
     getState: () => ({ leadingTarget: null }),

@@ -1228,7 +1228,7 @@ export function MobileCompanion({
                   : 'bg-muted-foreground/40'
             }`}
           />
-          <span className="min-w-0 flex-1">
+          <span className="min-w-0">
             <span className="block truncate text-[13px] font-semibold leading-tight text-foreground">
               {canOpenAgentAccess ? <button type="button" data-testid="mobile-header-share-button"
                 aria-label={`Who can ask ${currentAgentName}`} aria-haspopup="dialog" aria-expanded={shareSheetOpen}
@@ -1246,10 +1246,10 @@ export function MobileCompanion({
               )}
             </span>
           </span>
+          {tab === 'chat' && activeTeamRow && currentTab && !currentTab.metadata?.isScheduledRun && !currentTab.metadata?.isBotRun &&
+            <ChatShareButton key={activeTeamRow.id || activeTeamRow.key} state={teamState} agent={activeTeamRow} projectId={projectId} />}
         </div>
 
-        {tab === 'chat' && activeTeamRow && currentTab && !currentTab.metadata?.isScheduledRun && !currentTab.metadata?.isBotRun &&
-          <ChatShareButton key={activeTeamRow.id || activeTeamRow.key} state={teamState} agent={activeTeamRow} projectId={projectId} />}
         {tab === 'chat' && <PhoneAgentSlack tabId={activeTabId} />}
 
         {/* Phone alerts bell */}

@@ -458,6 +458,12 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
   const openInfo = openTab ? agentFace(openTab)?.info : undefined
   // The person's own online agent (#4121) is theirs to type into, though grouped under its project.
   const watchingOther = !!openTab && tabOwnerId(openTab) !== '' && !openTab.metadata?.agentProfileOnlineProject
+  const ownTeamRow = surface === 'work' && !nativeHeader && !watchingOther && openTab
+    ? teamAgentForTab(teamState, openTab.metadata?.agentProfileConversationKey, openTab.tabId === canonicalTabId, true)
+    : undefined
+  const chatAccess = ownTeamRow && openTab && canControl(openTab) && isAgentTab(openTab)
+    ? <ChatShareButton key={ownTeamRow.id || ownTeamRow.key} state={teamState} agent={ownTeamRow} projectId={placeProject} />
+    : null
   const openAgent = crewAgents.find(agent => agent.tabId === openTab?.tabId)
   // An agent running elsewhere has the same header (owner, 9 Dec, #6765): its own name, then one pill saying where.
   const headerAgent = openAgent && openTab?.metadata?.agentProfileOnlineProject
@@ -777,19 +783,16 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
       {forkToProject && placeProject && <ForkToProjectDialog tabId={forkToProject.tabId} sourceProjectId={placeProject} name={forkToProject.name} close={() => setForkToProject(null)} />}
       {/* Crew always uses the same current-agent header. Other products keep their tabs. */}
       {!phone && surface !== 'work' && <ProjectWorkspaceTitle name={projectName} surface={surface} />}
-      {surface === 'work' && (nativeHeader ? nativeHeader.node  : watchingOther ? <TeammateChatIdentity tabId={openTab?.tabId} /> : <AgentHeaderLine agent={headerAgent} workerFor={headerAgent?.worker ? crewAgents.find(agent => agent.key && agent.key === headerAgent.forkedFrom)?.name || 'its parent chat' : undefined} crewName={projectName} projectId={placeProject} onOpenIdentity={onOpenIdentity} />)}
+      {surface === 'work' && (nativeHeader ? nativeHeader.node  : watchingOther ? <TeammateChatIdentity tabId={openTab?.tabId} /> : <AgentHeaderLine agent={headerAgent} chatAccess={chatAccess} workerFor={headerAgent?.worker ? crewAgents.find(agent => agent.key && agent.key === headerAgent.forkedFrom)?.name || 'its parent chat' : undefined} crewName={projectName} projectId={placeProject} onOpenIdentity={onOpenIdentity} />)}
       {surface === 'work' && !nativeHeader && openTab?.metadata?.agentProfileOnlineProject && <AgentPlacePill tab={openTab} />}
       {/* New agent lives in the left-menu + icon (#7274); crew-new-agent event and ⌥⇧T shortcut remain active. */}
       {/* Agent copies waiting for you and live teammates here sit at the header's right end (#4863). */}
       <div className="ml-auto flex shrink-0 items-center gap-1.5">
-        {surface === 'work' && !nativeHeader && !watchingOther && openTab && (() => {
-          const ownTeamRow = teamAgentForTab(teamState, openTab.metadata?.agentProfileConversationKey, openTab.tabId === canonicalTabId, true)
-          if (!ownTeamRow) return null
+        {ownTeamRow && openTab && (() => {
           // Conversation invites are independent of agent sharing (#7216).
           const showPresence = Boolean(teamState.target && (Object.keys(ownTeamRow.chat_access || {}).length || (ownTeamRow.in_team && ownTeamRow.chat_share !== 'agent')))
           const showOverlap = Boolean(teamState.target && ownTeamRow.overlaps?.length)
           return <>
-            {canControl(openTab) && isAgentTab(openTab) && <ChatShareButton key={ownTeamRow.id || ownTeamRow.key} state={teamState} agent={ownTeamRow} projectId={placeProject} />}
             {showOverlap && teamState.target && <OverlapChip overlaps={ownTeamRow.overlaps} interactive target={teamState.target} team={teamState} projectId={openTab.metadata?.agentProfileProjectId} myBranch={ownTeamRow.work_context?.branch} />}
             {showPresence && teamState.target && <ChatPresencePills target={teamState.target} agentId={ownTeamRow.id} sessionId={openTab.sessionId ?? undefined} isOwner chatTogether={Boolean(ownTeamRow.can_pair_write)} />}
           </>

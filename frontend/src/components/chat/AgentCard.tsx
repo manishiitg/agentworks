@@ -136,7 +136,7 @@ export function PhoneAgentSlack({ tabId }: { tabId: string | null }) {
   return watching && info ? <AgentHoverCard info={info} clickToOpen phoneHeader /> : null
 }
 
-export function AgentHoverCard({ info, children, side = 'below', clickToOpen = false, actions, sidebarHidden, shortcut, onRename, automationShortcut = false, shareShortcut = false, phoneHeader = false }: { info?: AgentCardInfo; children?: ReactNode | ((detailsOpen: boolean, sharingOpen: boolean) => ReactNode); side?: 'below' | 'right'; clickToOpen?: boolean; actions?: CrewAgentActions; sidebarHidden?: boolean; shortcut?: number; onRename?: () => void; automationShortcut?: boolean; shareShortcut?: boolean; /** The phone's header (#6909): only the Slack watch, as an icon. */ phoneHeader?: boolean }) {
+export function AgentHoverCard({ info, children, chatAccess, side = 'below', clickToOpen = false, actions, sidebarHidden, shortcut, onRename, automationShortcut = false, shareShortcut = false, phoneHeader = false }: { info?: AgentCardInfo; chatAccess?: ReactNode; children?: ReactNode | ((detailsOpen: boolean, sharingOpen: boolean) => ReactNode); side?: 'below' | 'right'; clickToOpen?: boolean; actions?: CrewAgentActions; sidebarHidden?: boolean; shortcut?: number; onRename?: () => void; automationShortcut?: boolean; shareShortcut?: boolean; /** The phone's header (#6909): only the Slack watch, as an icon. */ phoneHeader?: boolean }) {
   const [automationsOpen, setAutomationsOpen] = useState(false)
   const [renameDraft, setRenameDraft] = useState<string | null>(null)
   const [forking, setForking] = useState(false)
@@ -247,6 +247,11 @@ export function AgentHoverCard({ info, children, side = 'below', clickToOpen = f
         if (at?.view === view) dismiss(); else open(view)
       } : undefined}>
       {content}
+      {/* The invitation dialog is portalled. Its clicks must not toggle the agent menu. */}
+      {chatAccess && <span className="inline-flex shrink-0" onClick={event => {
+        event.stopPropagation()
+        if (at) dismiss()
+      }}>{chatAccess}</span>}
       {(automationShortcut || phoneHeader) && manageableWatches.length > 0 && info.slackWatchSession && (() => {
         const hasError = activeWatches.some(w => w.last_status === 'error')
         const hasOngoing = activeWatches.some(w => Boolean(w.github_pr) || w.reply_wait?.ongoing || (!w.reply_wait && !w.github_pr))
@@ -448,7 +453,7 @@ function AgentAutomationList({ items, empty, explain = false }: { items: TeamTab
 }
 
 /** The Crew header shows only the current agent; switching and ordering stay in the sidebar. */
-export function AgentHeaderLine({ agent: row, workerFor, crewName, projectId, onOpenIdentity, onReturn }: { agent?: CrewAgentRow; /** A worker chat: the chat its questions go to. */ workerFor?: string; crewName: string; projectId?: string; onOpenIdentity?: () => void; onReturn?: () => void }) {
+export function AgentHeaderLine({ agent: row, chatAccess, workerFor, crewName, projectId, onOpenIdentity, onReturn }: { agent?: CrewAgentRow; chatAccess?: ReactNode; /** A worker chat: the chat its questions go to. */ workerFor?: string; crewName: string; projectId?: string; onOpenIdentity?: () => void; onReturn?: () => void }) {
   // Other mounted Crews also project the sidebar/open-agent stores. The header
   // must use this pane's own row and actions, not whichever projection ran last.
   const info = row?.info
@@ -475,7 +480,7 @@ export function AgentHeaderLine({ agent: row, workerFor, crewName, projectId, on
       {/* Watching a teammate's agent: your own agent's name takes you back to it. */}
       {onReturn ? <button type="button" data-testid={TID.BREADCRUMB_AGENT} data-id={agentRowId} onClick={onReturn} title={`Back to your ${name}`} aria-label={`Back to your ${name}`}
         className="block min-w-0 max-w-48 sm:max-w-xs md:max-w-[28rem] lg:max-w-[36rem] truncate rounded-sm font-semibold text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{name}</button>
-      : info ? <AgentHoverCard info={info} clickToOpen automationShortcut shareShortcut shortcut={row?.shortcut} actions={row?.actions} sidebarHidden={row?.sidebarHidden}>
+      : info ? <AgentHoverCard info={info} chatAccess={chatAccess} clickToOpen automationShortcut shareShortcut shortcut={row?.shortcut} actions={row?.actions} sidebarHidden={row?.sidebarHidden}>
         {(open, sharingOpen) => canRename || accessByName ? <span className="inline-flex min-w-0 items-center gap-0.5">
           {accessByName ? <button type="button" data-testid={TID.BREADCRUMB_AGENT} data-id={agentRowId} data-agent-access
             aria-label={`Who can ask ${name}`} title={`Who can ask ${name}`} aria-expanded={sharingOpen} aria-haspopup="dialog"
@@ -507,6 +512,7 @@ export function AgentHeaderLine({ agent: row, workerFor, crewName, projectId, on
       </AgentHoverCard> : <span data-testid={TID.BREADCRUMB_AGENT} data-id={agentRowId} title={name} className="min-w-0 max-w-48 sm:max-w-xs md:max-w-[28rem] lg:max-w-[36rem] truncate font-semibold">{name}</span>}
       {workerFor && <HeaderWorkerBadge workerFor={workerFor} onStop={row?.actions?.setWorker ? () => row.actions!.setWorker!(false) : undefined} />}
     </>}
+    {(!name || !info) && chatAccess}
   </div>
 }
 

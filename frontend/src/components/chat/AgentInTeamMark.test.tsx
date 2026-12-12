@@ -98,7 +98,7 @@ describe('AgentHeaderLine agent access', () => {
       },
     }
     try {
-      await act(async () => root.render(<AgentHeaderLine crewName="ai-work" agent={privateRow} />))
+      await act(async () => root.render(<AgentHeaderLine crewName="ai-work" agent={privateRow} chatAccess={<button data-invite>Invite</button>} />))
       expect(host.textContent).not.toContain('Only you')
       expect(host.textContent).not.toContain('Team')
 
@@ -108,7 +108,9 @@ describe('AgentHeaderLine agent access', () => {
       expect(privateSharing).not.toBeNull()
       expect(privateSharing?.querySelector('[data-testid="header-sharing"]')?.getAttribute('data-bare')).toBe('true')
 
-      await act(async () => privateTrigger!.click())
+      // A chat invite dismisses the open agent popup without opening the options menu.
+      await act(async () => host.querySelector<HTMLButtonElement>('[data-invite]')!.click())
+      expect(document.body.querySelector('[role="dialog"]')).toBeNull()
       await act(async () => root.render(<AgentHeaderLine crewName="ai-work" agent={sharedRow} />))
       // Clicking the header caret opens the details menu with stacked action rows.
       const sharedTrigger = host.querySelector<HTMLButtonElement>('button[aria-label="About Design"]')
