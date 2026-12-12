@@ -736,8 +736,8 @@ export function OwnerPairButton({
   )
 }
 
-/** Teammate's header Ask to pair control (#5108): lets a teammate viewing a shared agent request
- * a Pair session with an optional short note, or cancel a pending request. */
+/** Teammate's Ask to pair control (#5108): one click sends the request (owner, 12 Dec: no note); while it waits, a
+ * click shows it with Cancel request. */
 export function AskToPairButton({
   target,
   agentId,
@@ -752,7 +752,6 @@ export function AskToPairButton({
   compact?: boolean
 }) {
   const [open, setOpen] = useState(false)
-  const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
   const [localReq, setLocalReq] = useState<TeamPairRequest | null | undefined>(undefined)
   const [position, setPosition] = useState({ left: 0, top: 0 })
@@ -807,10 +806,9 @@ export function AskToPairButton({
     if (busy) return
     setBusy(true)
     try {
-      const res = await crewPairRequest(target, { agent_id: agentId, action: 'request', note: note.trim() || undefined })
-      setLocalReq(res.request ?? { id: 'pending', agent_id: agentId, owner_id: '', requester_id: '', note: note.trim() || undefined, status: 'pending' })
-      setNote('')
-      setOpen(false)
+      const res = await crewPairRequest(target, { agent_id: agentId, action: 'request' })
+      setLocalReq(res.request ?? { id: 'pending', agent_id: agentId, owner_id: '', requester_id: '', status: 'pending' })
+      useChatStore.getState?.()?.addToast?.(`Asked ${ownerName} to pair.`, 'info')
     } catch (cause) {
       useChatStore.getState?.()?.addToast?.(teamError(cause), 'error')
     } finally {
@@ -837,9 +835,10 @@ export function AskToPairButton({
       <button
         ref={btnRef}
         type="button"
-        onClick={() => setOpen(v => !v)}
-        aria-expanded={open}
-        aria-haspopup="dialog"
+        onClick={() => isPending ? setOpen(v => !v) : void sendRequest()}
+        disabled={busy}
+        aria-expanded={isPending ? open : undefined}
+        aria-haspopup={isPending ? 'dialog' : undefined}
         aria-label={isPending ? `Pair requested with ${ownerName}` : `Ask ${ownerName} to pair`}
         title={isPending ? `Waiting for ${ownerName} to approve Pair` : `Ask ${ownerName} to pair in this chat`}
         className={compact
@@ -858,7 +857,7 @@ export function AskToPairButton({
         <span>{isPending ? 'Pair requested' : isDeclined && !compact ? 'Ask again' : 'Pair'}</span>
       </button>
 
-      {open && createPortal(
+      {open && isPending && createPortal(
         <div
           ref={panelRef}
           role="dialog"
@@ -867,7 +866,6 @@ export function AskToPairButton({
           style={position}
           className="fixed z-50 w-72 max-w-[calc(100vw-1.5rem)] rounded-xl border border-border bg-popover p-3 text-xs text-popover-foreground shadow-xl"
         >
-          {isPending ? (
             <>
               <p className="font-semibold text-foreground">Waiting for {ownerName}</p>
               <p className="mt-1 text-[11px] leading-snug text-muted-foreground">
@@ -881,28 +879,6 @@ export function AskToPairButton({
                 </button>
               </div>
             </>
-          ) : (
-            <form onSubmit={event => { event.preventDefault(); void sendRequest() }}>
-              <p className="font-semibold text-foreground">Ask {ownerName} to pair</p>
-              <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
-                {isDeclined ? `${ownerName} chose not now earlier. You can send a new request anytime.` : `${ownerName} can start Pair for you with one click.`}
-              </p>
-              <input
-                type="text"
-                maxLength={240}
-                value={note}
-                onChange={event => setNote(event.target.value)}
-                placeholder="Optional note (e.g. help debug checkout)"
-                className="mt-2.5 w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
-              />
-              <div className="mt-2.5 flex items-center justify-end gap-2">
-                <button type="button" onClick={() => setOpen(false)} className="rounded-md px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted">Cancel</button>
-                <button type="submit" disabled={busy} className="rounded-md bg-primary px-2.5 py-1 text-[11px] font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50">
-                  {busy ? 'Sending…' : 'Send request'}
-                </button>
-              </div>
-            </form>
-          )}
         </div>,
         document.body,
       )}
