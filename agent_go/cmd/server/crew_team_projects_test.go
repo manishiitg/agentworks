@@ -2,9 +2,11 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gorilla/mux"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewsync"
 )
 
@@ -373,6 +376,25 @@ func TestCrewTeamOnlineProjectAgentReach(t *testing.T) {
 	joined, _, endpoint, err = api.agentTeamOfCaller(t.Context(), "ann", caller)
 	if got, ok := agentTeamAskerRow(joined, endpoint); err != nil || !ok || got.ID != ownID || endpoint.TeamAgentID != ownID || endpoint.TeamProjectID != "mac" {
 		t.Fatalf("handover did not resolve its online sender: %v", err)
+	}
+	// The header and Catch up must agree on the joined agent. A matching
+	// project name or co-owner label alone never grants member access.
+	if !crewWorkVisible(joined, "owner")(false, ownID, sender.OwnerID) || crewWorkVisible(joined, "owner")(true, ownID, sender.OwnerID) || !crewWorkVisible(joined, "ann")(true, ownID, sender.OwnerID) {
+		t.Fatal("online activity visibility did not respect the maker and sharing")
+	}
+	resolve := func(user string) string {
+		req := httptest.NewRequest(http.MethodGet, "/?key="+url.QueryEscape(chat.Key), nil)
+		req = mux.SetURLVars(req, map[string]string{"project": "srv"})
+		rec := httptest.NewRecorder()
+		api.handleChatTeam(rec, req.WithContext(context.WithValue(req.Context(), UserContextKey, &UserClaims{UserID: user})))
+		var result map[string]string
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &result) != nil {
+			t.Fatalf("chat team response status %d", rec.Code)
+		}
+		return result["project"]
+	}
+	if resolve("ann") != "mac" || resolve("bob") != "" {
+		t.Fatal("joined chat resolved for the wrong maker")
 	}
 	wrong := endpoint
 	wrong.ID = "other"

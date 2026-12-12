@@ -56,16 +56,16 @@ func crewTeamTasks(ctx context.Context, t crewTeam, viewer string, store agentMe
 	now := time.Now().UTC()
 	transport := map[string]bool{}
 	who := func(task *crewTeamTask, row crewTeamRegisteredAgent) {
-		task.Agent, task.AgentKey, task.Person, task.Mine = firstNonEmptyTrimmed(row.Name, row.Tab), row.ID, labels[row.OwnerID], row.OwnerID == viewer
+		task.Agent, task.AgentKey, task.Person, task.Mine = firstNonEmptyTrimmed(row.Name, row.Tab), row.ID, labels[crewTeamRowRunsAs(row.OwnerID)], crewTeamRowRunsAs(row.OwnerID) == viewer
 		if row.Terminal != nil {
 			task.CLI = providerAccountProductName(row.Terminal.Provider)
 		}
 	}
 	asked := func(row crewTeamRegisteredAgent) string {
-		if row.OwnerID == viewer {
+		if crewTeamRowRunsAs(row.OwnerID) == viewer {
 			return "your " + firstNonEmptyTrimmed(row.Name, row.Tab)
 		}
-		return labels[row.OwnerID] + "'s " + firstNonEmptyTrimmed(row.Name, row.Tab)
+		return labels[crewTeamRowRunsAs(row.OwnerID)] + "'s " + firstNonEmptyTrimmed(row.Name, row.Tab)
 	}
 	for _, c := range store.Conversations {
 		if len(c.Messages) == 0 {

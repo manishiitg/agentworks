@@ -544,6 +544,39 @@ export function useTeamTab(project?: string, connection?: string): TeamTabState 
   return { ...(loaded?.key === key ? loaded.state : { error: '' }), retry }
 }
 
+// A joined project's Team is the one used by the sending chat. Resolve
+// its stable IDs on the server, then reuse the normal live Team view.
+export function useChatTeam(project: string | undefined, chat: string | undefined, connection?: string) {
+  const workspace = useWorkspaceConnectionStore(s => s.activeWorkspaceId)
+  const user = useAuthStore(s => s.user?.id)
+  const key = JSON.stringify([workspace, connection, user, project, chat])
+  const [route, setRoute] = useState<{ key: string; project?: string; agent?: string }>()
+  useEffect(() => {
+    if (!project || !chat || !user) return
+    const controller = new AbortController()
+    const identity = captureChatIdentity()
+    let revision = 0
+    const resolve = () => {
+      const request = ++revision
+      void teamRequest<{ project?: string; agent?: string }>({ project, connection },
+        '/chat-team?key=' + encodeURIComponent(chat), 'GET', undefined, false, controller.signal)
+        .then(data => {
+          if (request === revision && !controller.signal.aborted && isChatIdentityCurrent(identity)) setRoute({ key, project: data.project, agent: data.agent })
+        })
+        .catch(() => {
+          if (request === revision && !controller.signal.aborted) setRoute({ key })
+        })
+    }
+    resolve()
+    const stop = liveFeed.subscribe(['crew_panel'], null, resolve, project)
+    return () => { controller.abort(); stop() }
+  }, [key, project, chat, user, connection])
+  const current = route?.key === key ? route : undefined
+  const state = useTeamTab(current?.project, connection)
+  const agent = state.view?.agents?.find(row => row.mine && row.id === current?.agent)
+  return { state, agent }
+}
+
 /** Shares the same cached Team tab subscription across a list of projects (e.g. Threads sidebar). */
 export function useTeamTabs(projects: ReadonlyArray<{ id: string; connectionId?: string }>): Record<string, TeamTabState> {
   const workspace = useWorkspaceConnectionStore(s => s.activeWorkspaceId)
