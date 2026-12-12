@@ -544,6 +544,8 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
       && !isProviderMissing(group.option.provider)
       && group.accounts.some(account => accountUsable(account) && accountConfigured(account)))
     : []
+  const accountAccentColor = (account?: ProviderConnection) => account?.accent_color || (sshMachine && (!account || !account.via_connection) ? sshMachine.accent_color : undefined)
+  const chipAccentColor = inUseAccountChoice?.accent_color || inUseAccount?.accent_color || sshMachine?.accent_color
   const chipLabel = missingOnMachine ? (readyMachineOptions.length > 0 ? 'Pick AI tool' : 'No AI tool') : modelLabel
   const shownEffortLabel = agyModel ? agyEffortChoices(models, currentModel).find(choice => choice.id === agyModel.effort)?.label : effortLabel
   const agyEfforts = agyModel?.effort ? agyEffortChoices(models, currentModel) : []
@@ -618,8 +620,8 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
         aria-expanded={menuOpen}
         onClick={() => onMenuOpen(!menuOpen)}
         className="inline-flex min-w-0 shrink max-w-[180px] items-center gap-0.5 rounded px-1 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
-        {(inUseAccountChoice?.accent_color || inUseAccount?.accent_color) && (
-          <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: inUseAccountChoice?.accent_color || inUseAccount?.accent_color }} aria-hidden="true" />
+        {chipAccentColor && (
+          <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: chipAccentColor }} aria-hidden="true" />
         )}
         <span className="min-w-0 truncate">{mobileEffortChoices.length > 1 && mobileEffortDisplay ? `${chipLabel} · ${mobileEffortDisplay}` : chipLabel}</span>
         <ChevronDown className="h-3 w-3 shrink-0" aria-hidden="true" />
@@ -765,11 +767,12 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
                 {currentAccounts.map(account => {
                   const available = accountUsable(account) && accountConfigured(account)
                   const status = accountStatusMeta(account, available)
+                  const dotColor = accountAccentColor(account)
                   return (
                     <button key={account.id} type="button" disabled={saving || !available}
                       data-testid={TID.ACCOUNT_OPTION} data-id={account.id} data-selected={account.id === currentAccountId ? 'true' : undefined}
                       onClick={() => { if (!pickModel(selectedOption, undefined, account.id)) onMenuOpen(false) }} className={mobileRowClass}>
-                      {account.accent_color && <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: account.accent_color }} aria-hidden="true" />}
+                      {dotColor && <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: dotColor }} aria-hidden="true" />}
                       <span className="min-w-0 flex-1 truncate font-medium">{accountChoiceLabel(account)}{!available ? ` · ${NO_LONGER_AVAILABLE}` : ''}</span>
                       {renderStatusHint(status)}
                       {account.id === currentAccountId && <Check className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />}
@@ -780,6 +783,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
             ) : (
               <div className="space-y-0.5 p-2">
                 {sourceText && <div className="flex items-center gap-1.5 px-3 pb-1.5 pt-1 text-xs text-muted-foreground">
+                  {sshMachine?.accent_color && <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: sshMachine.accent_color }} aria-hidden="true" />}
                   {sshMachine ? <Terminal className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> : sourceTag === machine.shortName ? <Laptop className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> : <Server className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
                   <span className="min-w-0 truncate">{sourceText}</span>
                 </div>}
@@ -829,7 +833,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
   return <>{attach}<Chip label={chipLabel} ariaLabel={`Model: ${chipLabel}${shownEffortLabel ? `, effort ${shownEffortLabel}` : ''}${sourceText ? `. ${sourceText}` : ''}`} disabled={saving} open={menuOpen} onOpenChange={onMenuOpen} onCloseAutoFocus={onMenuClose}
     testId={TID.COMPOSER_MODEL_CHIP} menuTestId={TID.MODEL_SETUP_MENU}
     triggerData={{ 'data-cli': selectedOption.provider || selectedOption.id, 'data-model': currentModel, 'data-account-kind': accountKind }}
-    triggerExtra={triggerExtra} wide tag={sourceTag ? (sourceTag === machine.shortName ? 'mac' : 'server') : undefined} accentColor={inUseAccountChoice?.accent_color || inUseAccount?.accent_color}>
+    triggerExtra={triggerExtra} wide tag={sourceTag ? (sourceTag === machine.shortName ? 'mac' : 'server') : undefined} accentColor={chipAccentColor}>
     {pendingSwitch ? <div className="min-w-0 p-2.5" aria-label="Finish changing the model" data-testid={TID.MODEL_SWITCH_PANEL} data-target-cli={pendingSwitch.option.provider || pendingSwitch.option.id} data-target-model={pendingModelID} onKeyDown={event => event.stopPropagation()}>
       <Menu.Label className="mb-1 text-base font-semibold leading-snug">Switch to {changesCLI ? pendingCLI : pendingModelLabel}?</Menu.Label>
       <p className="mb-4 text-xs text-muted-foreground">{changesCLI ? 'Continue in this tab' : currentCLI}{pendingAccountLabel ? ` · ${pendingAccountLabel}` : ''}</p>
@@ -875,6 +879,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
       <button type="button" data-testid={TID.MODEL_SWITCH_CANCEL} className="ml-auto mt-3 block w-fit cursor-pointer rounded px-1 py-0.5 text-xs text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" onClick={() => setPendingSwitch(null)}>Cancel</button>
     </div> : <div className="min-w-0">
     {sourceText && <div className="flex items-center gap-1.5 px-2.5 pb-1 pt-0.5 text-[11px] text-muted-foreground">
+      {sshMachine?.accent_color && <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: sshMachine.accent_color }} aria-hidden="true" />}
       {sshMachine ? <Terminal className="h-3 w-3 shrink-0" aria-hidden="true" /> : sourceTag === machine.shortName ? <Laptop className="h-3 w-3 shrink-0" aria-hidden="true" /> : <Server className="h-3 w-3 shrink-0" aria-hidden="true" />}
       <span className="min-w-0 truncate" title={sourceText}>{sourceText}</span>
     </div>}
@@ -975,8 +980,9 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
               const available = accountUsable(account) && accountConfigured(account)
               const current = option.id === selectedOption.id && account.id === currentAccountId
               const status = accountStatusMeta(account, available)
+              const dotColor = accountAccentColor(account)
               return <Menu.Item key={account.id} data-testid={TID.ACCOUNT_OPTION} data-id={account.id} data-selected={current ? 'true' : undefined} data-disabled={saving || !available ? 'true' : undefined} className={rowClass} disabled={saving || !available} onSelect={event => { if (pickModel(option, undefined, account.id)) event.preventDefault() }}>
-                {account.accent_color && <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: account.accent_color }} aria-hidden="true" />}
+                {dotColor && <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: dotColor }} aria-hidden="true" />}
                 <span className="min-w-0 flex-1 truncate">{account.via_connection ? account.display_name : sshMachine ? (accountRelation(account) === 'server' ? sshMachine.name : account.display_name) : onThisMac && accountRelation(account) === 'server' ? machine.ThisComputer : accountOptionLabel(account)}{!available ? ` · ${NO_LONGER_AVAILABLE}` : ''}</span>
                 {renderStatusHint(status)}
                 {current && <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
@@ -999,8 +1005,9 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
         {currentAccounts.map(account => {
           const available = accountUsable(account) && accountConfigured(account)
           const status = accountStatusMeta(account, available)
+          const dotColor = accountAccentColor(account)
           return <Menu.Item key={account.id} data-testid={TID.ACCOUNT_OPTION} data-id={account.id} data-selected={account.id === currentAccountId ? 'true' : undefined} data-disabled={saving || !available ? 'true' : undefined} className={rowClass} disabled={saving || !available} onSelect={event => { if (pickModel(selectedOption, undefined, account.id)) event.preventDefault() }}>
-            {account.accent_color && <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: account.accent_color }} aria-hidden="true" />}
+            {dotColor && <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: dotColor }} aria-hidden="true" />}
             <span className="min-w-0 flex-1 truncate">{accountChoiceLabel(account)}{!available ? ` · ${NO_LONGER_AVAILABLE}` : ''}</span>
             {accountReach(account) && <span className="shrink-0 rounded-full border border-border px-1.5 text-[10px] text-muted-foreground">{accountReach(account)}</span>}
             {renderStatusHint(status)}

@@ -1,6 +1,7 @@
 import { LoadingIndicator } from '../ui/LoadingIndicator'
 import { Clock, Cloud, Laptop, Server, Users } from 'lucide-react'
 import { desktopLabels } from '../../utils/desktopPlatform'
+import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import type { AgentMenuState } from './agentMenuState'
 import type { TeamTabPresence, TeamTabSetup } from '../../products/work/teamApi'
 
@@ -29,7 +30,13 @@ export function AgentSetupMark({ setup, className = 'inline-flex' }: { setup?: T
 /** Where an agent runs, from the server's row (owner, 15 Nov): a cloud for an agent on the server; nothing on a Mac,
  * except an online project's agent on your own computer ('laptop', #6952).
  * The left menu and the chat header use this one mark. */
-export function AgentPlaceMark({ place, label }: { place?: 'mac' | 'server' | 'ssh' | 'laptop'; label?: string }) {
+export function AgentPlaceMark({ place, label, accentColor }: { place?: 'mac' | 'server' | 'ssh' | 'laptop'; label?: string; accentColor?: string }) {
+  const sshColor = useConnectedWorkStore(state => {
+    if (place !== 'ssh' || accentColor) return undefined
+    const target = label?.trim()
+    if (!target) return undefined
+    return state.connections.find(item => item.kind === 'ssh' && (item.name === target || item.id === target))?.accent_color
+  })
   if (place === 'server') {
     return <span title="Runs on the server, always available" aria-label="Runs on the server, always available" role="img" className="shrink-0"><Cloud aria-hidden="true" className="h-3 w-3 text-sky-500" /></span>
   }
@@ -39,12 +46,14 @@ export function AgentPlaceMark({ place, label }: { place?: 'mac' | 'server' | 's
   }
   if (place === 'ssh') {
     const machine = label?.trim() || 'SSH machine'
+    const dotColor = accentColor || sshColor
     return (
       <span
         title={`Runs on ${machine}`}
         aria-label={`Runs on ${machine}`}
         className="inline-flex max-w-20 shrink-0 items-center gap-0.5 rounded bg-muted px-1 py-0.5 text-[10px] font-normal leading-none text-muted-foreground"
       >
+        {dotColor && <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: dotColor }} aria-hidden="true" />}
         <Server aria-hidden="true" className="h-2.5 w-2.5 shrink-0" />
         {label?.trim() && <span className="truncate">{label.trim()}</span>}
       </span>

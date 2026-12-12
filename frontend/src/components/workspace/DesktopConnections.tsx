@@ -263,7 +263,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
       onMoveUp={pinnedShortcut && canPin && pinnedIndex > 0 ? () => move(-1) : undefined} onMoveDown={pinnedShortcut && canPin && pinnedIndex >= 0 && pinnedIndex < pinnedRows.length - 1 ? () => move(1) : undefined}
       selected={isOpenProject(project)}
       onPrefetch={crew && connection.id !== active && !unreachable(connection) ? (onPrefetchDefault ?? (() => { void warmRemoteWorkSession(CREW_PRODUCT, project.id, 'hover') })) : undefined}
-      location={desktop && connection.id !== 'local' ? connection.name : undefined} remote={desktop && connection.id !== 'local'} remoteKind={connection.kind} showLocation={desktop} serverLine={desktop && connection.id !== 'local' ? serverLineFor(project, connection) : undefined}
+      location={desktop && connection.id !== 'local' ? connection.name : undefined} remote={desktop && connection.id !== 'local'} remoteKind={connection.kind} serverColor={connection.accent_color} showLocation={desktop} serverLine={desktop && connection.id !== 'local' ? serverLineFor(project, connection) : undefined}
       pinned={pinnedKeys.has(key)} onTogglePin={canPin && crew ? () => setPinned(key, !pinnedKeys.has(key)) : undefined}
       sections={canPin && crew ? sectionMenuOptions : undefined}
       currentSectionId={sectionByProjectKey.get(key) ?? null}
@@ -340,6 +340,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
         name: connection.id === 'local' ? desktopLabels().ThisComputer : (connection.name || 'Server'),
         isLocal: connection.id === 'local',
         isMachine: connection.kind === 'ssh',
+        accentColor: connection.accent_color,
         projects: allMoreRows.filter(project => project.connection.id === connection.id),
       }))
       .filter(group => group.projects.length > 0)
@@ -503,7 +504,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
                     {group.isLocal
                       ? <Laptop className="h-3 w-3 shrink-0 text-muted-foreground/80" aria-hidden="true" />
                       : group.isMachine
-                        ? <Server className="h-3 w-3 shrink-0 text-muted-foreground/80" aria-hidden="true" />
+                        ? <>{group.accentColor && <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: group.accentColor }} aria-hidden="true" />}<Server className="h-3 w-3 shrink-0 text-muted-foreground/80" aria-hidden="true" /></>
                         : <Cloud className="h-3 w-3 shrink-0 text-primary/80" aria-hidden="true" />}
                     <span className="truncate">{group.name}</span>
                     <span className="shrink-0 text-[11px] tabular-nums opacity-70">{group.projects.length}</span>
@@ -656,7 +657,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
             <button type="button" title={project.name} onClick={() => open(project)} className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
               <span className={`flex min-w-[35%] flex-1 items-center gap-1.5 text-sm font-medium ${cloud && unreachable(project.connection) ? 'opacity-60' : ''}`}>
                 <span className="truncate">{project.name}</span>
-                {cloud && (project.connection.kind === 'ssh' ? <span title={cloud} aria-label={cloud} className="inline-flex max-w-28 shrink-0 items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted-foreground"><Server className="h-3 w-3 shrink-0" aria-hidden="true" /><span className="truncate">{project.connection.name}</span></span> : <span role="img" aria-label={cloud} title={cloud} className="inline-flex shrink-0 text-primary/80"><Cloud className="h-3.5 w-3.5" aria-hidden="true" /></span>)}
+                {cloud && (project.connection.kind === 'ssh' ? <span title={cloud} aria-label={cloud} className="inline-flex max-w-28 shrink-0 items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted-foreground">{project.connection.accent_color && <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: project.connection.accent_color }} aria-hidden="true" />}<Server className="h-3 w-3 shrink-0" aria-hidden="true" /><span className="truncate">{project.connection.name}</span></span> : <span role="img" aria-label={cloud} title={cloud} className="inline-flex shrink-0 text-primary/80"><Cloud className="h-3.5 w-3.5" aria-hidden="true" /></span>)}
               </span>
               {detail && <span title={[detail, macStatus].filter(Boolean).join(' · ')} className="min-w-0 max-w-[45%] shrink truncate text-xs text-muted-foreground">{detail}</span>}
               {by && <span title={by === 'yours' ? 'Yours' : `From ${by}`} className="flex min-w-0 max-w-[40%] shrink items-center gap-1.5 text-xs text-muted-foreground">

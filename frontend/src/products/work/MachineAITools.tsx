@@ -2,8 +2,9 @@
 // (machine default login + additional browser logins or API keys kept on that machine — never laptop
 // accounts). Everything runs against the machine's own routes through the SSH tunnel (serverAccounts.ts).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { CheckCircle2, CircleAlert, KeyRound, Loader2, LogIn, LogOut, Plus, RefreshCw, Terminal, Trash2, UserRound, Users, X } from 'lucide-react'
+import { Check, CheckCircle2, CircleAlert, KeyRound, Loader2, LogIn, LogOut, Plus, RefreshCw, Terminal, Trash2, UserRound, Users, X } from 'lucide-react'
 import GuidedProviderTerminal from '../../components/providers/GuidedProviderTerminal'
+import { ACCOUNT_ACCENT_COLORS } from '../../components/providers/AccountManageDrawer'
 import { formatResetWhen, nestedServerLimitsPlace, refreshAccountHealth, useAccountLimits } from '../../components/providers/AccountHealth'
 import { SharedAccountUsageLine } from '../../components/providers/SharedTokenUsageNotice'
 import { accountRelation, accountStatusText } from '../../components/providers/ProviderAccounts'
@@ -20,7 +21,8 @@ import llmConfigService, {
   type ProviderSetupSession,
 } from '../../services/llm-config-api'
 import { serverAccounts } from '../../services/serverAccounts'
-import type { DesktopConnection } from '../../services/desktopConnections'
+import { updateDesktopConnection, type DesktopConnection } from '../../services/desktopConnections'
+import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import { desktopLabels } from '../../utils/desktopPlatform'
 
 /** The tools offered first when a machine has none: Claude Code first, Codex next; any other installable CLI follows. */
@@ -140,6 +142,14 @@ export function MachineAITools({
   const [signingIn, setSigningIn] = useState<SigningInTarget | null>(null)
   const [confirming, setConfirming] = useState<ConfirmAction | null>(null)
   const [refreshing, setRefreshing] = useState(false)
+  const liveMachineColor = useConnectedWorkStore(state => state.connections.find(c => c.id === server.id)?.accent_color)
+  const [machineColor, setMachineColor] = useState(server.accent_color || '')
+  const [savingMachineColor, setSavingMachineColor] = useState(false)
+  const [editingColorAccountId, setEditingColorAccountId] = useState<string | null>(null)
+  const [savingAccountColorId, setSavingAccountColorId] = useState<string | null>(null)
+  useEffect(() => {
+    setMachineColor(liveMachineColor ?? server.accent_color ?? '')
+  }, [liveMachineColor, server.accent_color])
   const companyViaIds = useMemo(
     () => Array.from(new Set(accounts.map(record => record.via_connection).filter((id): id is string => Boolean(id)))),
     [accounts],
@@ -439,8 +449,111 @@ export function MachineAITools({
     )
   }
 
+  const saveMachineColor = async (hex: string) => {
+    const previous = machineColor
+    setMachineColor(hex)
+    setSavingMachineColor(true)
+    setActionError('')
+    try {
+      await updateDesktopConnection(server.id, { accent_color: hex })
+      await useConnectedWorkStore.getState().refresh()
+      onChangedRef.current?.()
+    } catch (cause) {
+      setMachineColor(previous)
+      setActionError(cause instanceof Error ? cause.message : 'Could not save machine colour.')
+    } finally {
+      setSavingMachineColor(false)
+    }
+  }
+
+  const saveAccountColor = async (accountId: string, hex: string) => {
+    setSavingAccountColorId(accountId)
+    setActionError('')
+    try {
+      await api.updateAccount(accountId, { accent_color: hex })
+      setAccounts(current => current.map(item => item.id === accountId ? { ...item, accent_color: hex || undefined } : item))
+      setEditingColorAccountId(null)
+      window.dispatchEvent(new Event('provider-connections-changed'))
+      onChangedRef.current?.()
+    } catch (cause) {
+      setActionError(providerApiErrorText(cause, 'Could not save account colour.'))
+    } finally {
+      setSavingAccountColorId(null)
+    }
+  }
+
+  const renderAccountColorSwatches = (accountId: string, currentHex: string) => (
+    <div className="mt-2 flex flex-wrap items-center gap-1.5 pl-9" data-testid={`machine-account-color-picker-${accountId}`}>
+      <span className="text-[11px] text-muted-foreground">Colour:</span>
+      {ACCOUNT_ACCENT_COLORS.map(hex => {
+        const selected = currentHex.toLowerCase() === hex.toLowerCase()
+        return (
+          <button
+            key={hex}
+            type="button"
+            disabled={savingAccountColorId === accountId}
+            aria-label={`Set colour ${hex}`}
+            aria-pressed={selected}
+            onClick={() => void saveAccountColor(accountId, selected ? '' : hex)}
+            className={`flex h-5 w-5 items-center justify-center rounded-full border transition-transform hover:scale-110 disabled:opacity-50 ${selected ? 'border-foreground ring-2 ring-foreground/25' : 'border-transparent'}`}
+            style={{ backgroundColor: hex }}
+          >
+            {selected && <Check className="h-3 w-3 text-primary-foreground" aria-hidden="true" />}
+          </button>
+        )
+      })}
+      {currentHex && (
+        <button
+          type="button"
+          disabled={savingAccountColorId === accountId}
+          onClick={() => void saveAccountColor(accountId, '')}
+          className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+        >
+          Clear
+        </button>
+      )}
+    </div>
+  )
+
   return (
     <div className="mt-3 space-y-3" data-testid="machine-ai-tools">
+      {!compact && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/25 px-3 py-2" data-testid="machine-color-bar">
+          <div className="flex items-center gap-2 text-xs">
+            <span className="font-medium text-foreground">Machine colour</span>
+            <span className="text-muted-foreground">Shown in the left menu, chat chip, and account lists</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            {ACCOUNT_ACCENT_COLORS.map(hex => {
+              const selected = machineColor.toLowerCase() === hex.toLowerCase()
+              return (
+                <button
+                  key={hex}
+                  type="button"
+                  disabled={savingMachineColor}
+                  aria-label={`Set ${server.name} colour ${hex}`}
+                  aria-pressed={selected}
+                  onClick={() => void saveMachineColor(selected ? '' : hex)}
+                  className={`flex h-5 w-5 items-center justify-center rounded-full border transition-transform hover:scale-110 disabled:opacity-50 ${selected ? 'border-foreground ring-2 ring-foreground/25' : 'border-transparent'}`}
+                  style={{ backgroundColor: hex }}
+                >
+                  {selected && <Check className="h-3 w-3 text-primary-foreground" aria-hidden="true" />}
+                </button>
+              )
+            })}
+            {machineColor && (
+              <button
+                type="button"
+                disabled={savingMachineColor}
+                onClick={() => void saveMachineColor('')}
+                className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+              >
+                None
+              </button>
+            )}
+          </div>
+        </div>
+      )}
       {!compact && shown.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-xs text-muted-foreground">
@@ -628,8 +741,15 @@ export function MachineAITools({
                   {/* Machine default CLI login (e.g. ~/.codex, ~/.claude, ~/.gemini on the SSH host). */}
                   <li className="px-3 py-2.5">
                     <div className="flex flex-wrap items-center gap-2">
-                      <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+                      <div className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
                         <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
+                        {(defaultRecord?.accent_color || machineColor) && (
+                          <span
+                            className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-card"
+                            style={{ backgroundColor: defaultRecord?.accent_color || machineColor }}
+                            aria-hidden="true"
+                          />
+                        )}
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-1.5">
@@ -641,6 +761,22 @@ export function MachineAITools({
                         {placeTool?.state === 'not_allowed' && <p className="mt-0.5 text-xs text-muted-foreground">{placeTool.reason}</p>}
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5">
+                        {!compact && !confirmingDefault && (
+                          <button
+                            type="button"
+                            data-testid={`machine-account-color-btn-${defaultId}`}
+                            onClick={() => setEditingColorAccountId(current => current === defaultId ? null : defaultId)}
+                            className={subtleButtonClass}
+                            title="Set colour for this account"
+                          >
+                            <span
+                              className="h-2.5 w-2.5 rounded-full border border-border"
+                              style={{ backgroundColor: defaultRecord?.accent_color || machineColor || 'transparent' }}
+                              aria-hidden="true"
+                            />
+                            Colour
+                          </button>
+                        )}
                         <AiPlaceToolAction place={server.id} tool={placeTool} autoStart={bringing === tool.id} onDone={() => { setBringing(''); void reload(true) }} />
                         {!tool.signedIn && tool.canSignIn && !isSigningDefault && !placeTool?.method && placeTool?.state !== 'not_allowed' && !(compact && ownAccounts.length > 0) && (
                           <button type="button" onClick={() => { setConfirming(null); setSigningIn({ provider: tool.id, accountId: '' }) }} className={subtleButtonClass}>
@@ -672,6 +808,7 @@ export function MachineAITools({
                         )}
                       </div>
                     </div>
+                    {editingColorAccountId === defaultId && renderAccountColorSwatches(defaultId, defaultRecord?.accent_color || '')}
                     {tool.signedIn && renderUsage(tool.id, defaultId)}
                     {isSigningDefault && (
                       <ServerSignIn server={server} provider={tool.id} accountId="" onDone={() => { setSigningIn(null); void reload(true) }} />
@@ -688,8 +825,15 @@ export function MachineAITools({
                     return (
                       <li key={record.id} data-testid={`machine-account-${record.id}`} className="px-3 py-2.5">
                         <div className="flex flex-wrap items-center gap-2">
-                          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+                          <div className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
                             {isKey ? <KeyRound className="h-3.5 w-3.5" aria-hidden="true" /> : <UserRound className="h-3.5 w-3.5" aria-hidden="true" />}
+                            {(record.accent_color || machineColor) && (
+                              <span
+                                className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-card"
+                                style={{ backgroundColor: record.accent_color || machineColor }}
+                                aria-hidden="true"
+                              />
+                            )}
                           </div>
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-1.5">
@@ -699,6 +843,22 @@ export function MachineAITools({
                             <div className="mt-0.5">{renderStatus(record.id, record.configured !== false, isKey)}</div>
                           </div>
                           <div className="flex flex-wrap items-center gap-1.5">
+                            {!compact && !isConfirmingThis && (
+                              <button
+                                type="button"
+                                data-testid={`machine-account-color-btn-${record.id}`}
+                                onClick={() => setEditingColorAccountId(current => current === record.id ? null : record.id)}
+                                className={subtleButtonClass}
+                                title="Set colour for this account"
+                              >
+                                <span
+                                  className="h-2.5 w-2.5 rounded-full border border-border"
+                                  style={{ backgroundColor: record.accent_color || machineColor || 'transparent' }}
+                                  aria-hidden="true"
+                                />
+                                Colour
+                              </button>
+                            )}
                             {!isConfirmingThis && record.auth_method === 'cli_login' && !isSigningThis && (
                               <button type="button" onClick={() => { setConfirming(null); setSigningIn({ provider: tool.id, accountId: record.id }) }} className={subtleButtonClass}>
                                 <LogIn className="h-3 w-3" aria-hidden="true" />{record.configured === false ? 'Sign in' : 'Sign in again'}
@@ -741,6 +901,7 @@ export function MachineAITools({
                             )}
                           </div>
                         </div>
+                        {editingColorAccountId === record.id && renderAccountColorSwatches(record.id, record.accent_color || '')}
                         {record.configured !== false && renderUsage(tool.id, record.id)}
                         {isSigningThis && (
                           <ServerSignIn server={server} provider={tool.id} accountId={record.id} onDone={() => { setSigningIn(null); void reload(true) }} />
@@ -756,10 +917,17 @@ export function MachineAITools({
                     return (
                       <li key={record.id} data-testid={`machine-company-account-${record.id}`} className="px-3 py-2.5">
                         <div className="flex flex-wrap items-center gap-2">
-                          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+                          <div className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
                             {record.own_on_server
                               ? <UserRound className="h-3.5 w-3.5" aria-hidden="true" />
                               : <Users className="h-3.5 w-3.5" aria-hidden="true" />}
+                            {record.accent_color && (
+                              <span
+                                className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-card"
+                                style={{ backgroundColor: record.accent_color }}
+                                aria-hidden="true"
+                              />
+                            )}
                           </div>
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-1.5">
@@ -864,6 +1032,7 @@ export function MachineAIAccountsModal({
   onClose: () => void
   onChanged?: () => void
 }) {
+  const liveColor = useConnectedWorkStore(state => state.connections.find(c => c.id === server.id)?.accent_color) ?? server.accent_color
   return (
     <ModalPortal>
       <div
@@ -879,8 +1048,11 @@ export function MachineAIAccountsModal({
           className="max-h-[85vh] w-full max-w-3xl overflow-y-auto rounded-xl border border-border bg-background p-5 shadow-xl"
         >
           <div className="flex items-start gap-2.5">
-            <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border bg-muted/60">
+            <div className="relative mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border bg-muted/60">
               <Terminal className="h-4 w-4 text-foreground" aria-hidden="true" />
+              {liveColor && (
+                <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-background" style={{ backgroundColor: liveColor }} aria-hidden="true" />
+              )}
             </div>
             <div className="min-w-0 flex-1">
               <h2 className="text-base font-semibold text-foreground">AI accounts on {server.name}</h2>

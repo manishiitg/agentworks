@@ -20,6 +20,7 @@ type OverviewPlace = {
   kind?: 'server' | 'ssh' | string
   target?: string
   signed_in_as?: string
+  accent_color?: string
   reachable: boolean
   sandbox?: SSHSandboxStatus
 }
@@ -120,7 +121,12 @@ export function ServersOverview({ providers }: { providers: ProviderManifestEntr
           return (
             <section key={server.id} className="rounded-xl border border-border p-4">
               <div className="flex flex-wrap items-center gap-3">
-                <span className="grid h-9 w-9 place-items-center rounded-lg bg-muted text-muted-foreground"><Server className="h-4 w-4" /></span>
+                <span className="relative grid h-9 w-9 place-items-center rounded-lg bg-muted text-muted-foreground">
+                  <Server className="h-4 w-4" />
+                  {server.accent_color && (
+                    <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-background" style={{ backgroundColor: server.accent_color }} aria-hidden="true" />
+                  )}
+                </span>
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <p className="font-semibold text-foreground">{server.name}</p>

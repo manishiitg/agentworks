@@ -9,6 +9,9 @@ const mocks = vi.hoisted(() => ({
   getProviderManifest: vi.fn(),
   listAll: vi.fn(),
   add: vi.fn(),
+  updateAccount: vi.fn(),
+  updateDesktopConnection: vi.fn(),
+  refreshConnections: vi.fn(),
   remove: vi.fn(),
   signOut: vi.fn(),
   getStatus: vi.fn(),
@@ -46,6 +49,7 @@ vi.mock('../../services/serverAccounts', () => ({
   serverAccounts: () => ({
     listAll: (...args: unknown[]) => mocks.listAll(...args),
     add: (...args: unknown[]) => mocks.add(...args),
+    updateAccount: (...args: unknown[]) => mocks.updateAccount(...args),
     remove: (...args: unknown[]) => mocks.remove(...args),
     signOut: (...args: unknown[]) => mocks.signOut(...args),
     getStatus: (...args: unknown[]) => mocks.getStatus(...args),
@@ -53,6 +57,17 @@ vi.mock('../../services/serverAccounts', () => ({
     cancelSignIn: vi.fn(),
     signInStreamUrl: (id: string) => `ws://example.invalid/${id}`,
   }),
+}))
+
+vi.mock('../../services/desktopConnections', () => ({
+  updateDesktopConnection: (...args: unknown[]) => mocks.updateDesktopConnection(...args),
+}))
+
+vi.mock('../../stores/useConnectedWorkStore', () => ({
+  useConnectedWorkStore: Object.assign(
+    (select: (s: { connections: Array<{ id: string; accent_color?: string }> }) => unknown) => select({ connections: [] }),
+    { getState: () => ({ refresh: (...args: unknown[]) => mocks.refreshConnections(...args) }) },
+  ),
 }))
 
 vi.mock('../../components/providers/ServerAccounts', () => ({
@@ -308,6 +323,41 @@ describe('MachineAITools', () => {
       serverConnection: 'srv-company-1',
       hostConnection: devbox.id,
     })
+  })
+
+  it('lets the user set accent colours on the SSH machine and on individual machine accounts (#7240)', async () => {
+    mocks.updateDesktopConnection.mockResolvedValue({ ...devbox, accent_color: '#2563eb' })
+    mocks.refreshConnections.mockResolvedValue(undefined)
+    mocks.updateAccount.mockResolvedValue(undefined)
+    mocks.listAll.mockResolvedValue([
+      { id: 'global:codex-cli', provider: 'codex-cli', display_name: 'Admin-managed account', scope: 'global', relation: 'server', configured: true, personal_accounts_allowed: true },
+      { id: 'acc-work', provider: 'codex-cli', display_name: 'Work Codex', scope: 'user', relation: 'own', auth_method: 'cli_login', configured: true },
+    ])
+    const onChanged = vi.fn()
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    await act(async () => { root!.render(<MachineAITools server={devbox} onChanged={onChanged} />) })
+    await flush()
+
+    // Set machine colour
+    const machineSwatch = host.querySelector('[data-testid="machine-color-bar"] button[aria-label="Set devbox colour #2563eb"]') as HTMLButtonElement
+    expect(machineSwatch).not.toBeNull()
+    await act(async () => { machineSwatch.click() })
+    await flush()
+    expect(mocks.updateDesktopConnection).toHaveBeenCalledWith(devbox.id, { accent_color: '#2563eb' })
+    expect(mocks.refreshConnections).toHaveBeenCalled()
+
+    // Set individual account colour
+    const accountColorBtn = host.querySelector('[data-testid="machine-account-color-btn-acc-work"]') as HTMLButtonElement
+    expect(accountColorBtn).not.toBeNull()
+    await act(async () => { accountColorBtn.click() })
+    await flush()
+    const acctSwatch = host.querySelector('[data-testid="machine-account-color-picker-acc-work"] button[aria-label="Set colour #7c5cd6"]') as HTMLButtonElement
+    expect(acctSwatch).not.toBeNull()
+    await act(async () => { acctSwatch.click() })
+    await flush()
+    expect(mocks.updateAccount).toHaveBeenCalledWith('acc-work', { accent_color: '#7c5cd6' })
   })
 
   it('marks a machine ready when an added account is configured even if the machine default is not', () => {

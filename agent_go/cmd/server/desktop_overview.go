@@ -33,6 +33,7 @@ type overviewPlace struct {
 	RelayServerID string            `json:"relay_server_id,omitempty"`
 	Target        string            `json:"target,omitempty"`
 	SignedInAs    string            `json:"signed_in_as,omitempty"`
+	AccentColor   string            `json:"accent_color,omitempty"`
 	Reachable     bool              `json:"reachable"`
 	Sandbox       *sshSandboxStatus `json:"sandbox,omitempty"`
 }
@@ -88,11 +89,12 @@ func (api *StreamingAPI) handleDesktopOverview(w http.ResponseWriter, r *http.Re
 				Transport:     desktopConnectionTransport(c),
 				RelayServerID: c.RelayServerID,
 				Target:        target,
+				AccentColor:   c.AccentColor,
 				Sandbox:       c.Sandbox,
 			})
 			continue
 		}
-		places = append(places, overviewPlace{ID: c.ID, Name: friendlyServerName(c.Name, c.Server), SignedInAs: firstNonEmptyTrimmed(c.User.Email, c.User.Username)})
+		places = append(places, overviewPlace{ID: c.ID, Name: friendlyServerName(c.Name, c.Server), SignedInAs: firstNonEmptyTrimmed(c.User.Email, c.User.Username), AccentColor: c.AccentColor})
 	}
 	for index, c := range connections {
 		wg.Add(1)
