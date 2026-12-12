@@ -99,6 +99,7 @@ export interface ChatDiscussion {
   owner_id: string
   mode: DiscussMode | 'second_opinion'
   question: string
+  auto_topic?: boolean
   last_answer?: string
   review_guidelines_applied?: boolean
   max_rounds: number
@@ -112,8 +113,6 @@ export interface ChatDiscussion {
   steering_notes?: DiscussSteeringNote[]
   synthesis?: DiscussSynthesis
   total_cost_usd?: number
-  estimated_cost_min_usd?: number
-  estimated_cost_max_usd?: number
   created_at: string
   updated_at: string
   completed_at?: string
@@ -126,7 +125,6 @@ export interface DiscussModeMeta {
   startLabel: string
   hint: string
   placeholder: string
-  questionOptional?: boolean
 }
 
 export const DISCUSS_MODES: DiscussModeMeta[] = [
@@ -137,23 +135,22 @@ export const DISCUSS_MODES: DiscussModeMeta[] = [
     startLabel: 'Start review',
     hint: 'Audits actual diffs, files, and latest answer in parallel — cross-checks findings only if issues are raised.',
     placeholder: 'Optional focus (e.g. edge cases, rollback safety, missing tests)…',
-    questionOptional: true,
   },
   {
     id: 'debate',
     title: 'Debate',
     subtitle: 'Compare alternatives and challenge assumptions.',
     startLabel: 'Start debate',
-    hint: 'Blind proposals, then anonymous critique — models converge and stop automatically.',
-    placeholder: 'What decision, architecture trade-off, or hard bug should the models debate?',
+    hint: 'Picks up from this chat automatically: blind proposals, then anonymous critique until converged.',
+    placeholder: 'Optional focus (leave blank to pick up from this chat)…',
   },
   {
     id: 'solve_together',
     title: 'Solve together',
     subtitle: 'Split the work and combine findings.',
     startLabel: 'Divide & solve',
-    hint: 'Models investigate distinct tracks in parallel, share findings, and stop once gaps are closed.',
-    placeholder: 'What hard problem should the models split up and solve together?',
+    hint: 'Picks up from this chat automatically: parallel investigation tracks, shared findings, stops once gaps close.',
+    placeholder: 'Optional focus (leave blank to pick up from this chat)…',
   },
 ]
 
@@ -173,15 +170,6 @@ export function discussSolveRoleFor(index: number, total: number): string {
 export function discussModeMeta(mode: DiscussMode | 'second_opinion'): DiscussModeMeta {
   if (mode === 'second_opinion') return DISCUSS_MODES[0]
   return DISCUSS_MODES.find(m => m.id === mode) ?? DISCUSS_MODES[1]
-}
-
-export function estimateDiscussCost(mode: DiscussMode, modelCount: number): { min: number; max: number } {
-  if (modelCount < 1) return { min: 0, max: 0 }
-  const rounds = mode === 'review' ? 2 : 3
-  return {
-    min: Number((modelCount * 0.04).toFixed(2)),
-    max: Number(((modelCount * rounds + 1) * 0.09).toFixed(2)),
-  }
 }
 
 export interface DiscussSelectableModel {

@@ -14,7 +14,6 @@ import {
   discussModeMeta,
   discussSolveRoleFor,
   dismissDiscussion,
-  estimateDiscussCost,
   formatDiscussModelName,
   formatDiscussionForChat,
   loadRememberedDiscussGroup,
@@ -237,6 +236,7 @@ const DiscussSetupView: React.FC<{
 }> = ({ tabId, initialQuestion, initialMode, nonce, starting, error, modelsLoaded, sources, listedModels }) => {
   const [mode, setMode] = useState<DiscussMode>(initialMode || 'debate')
   const [question, setQuestion] = useState<string>(initialQuestion)
+  const [showFocus, setShowFocus] = useState<boolean>(() => initialQuestion.trim().length > 0)
   const [sameProviderCompare, setSameProviderCompare] = useState<boolean>(false)
   const [pickedModels, setPickedModels] = useState<Record<string, string>>(() => loadRememberedDiscussGroup().modelsByKey)
   const [remember, setRemember] = useState<boolean>(() => loadRememberedDiscussGroup().remember)
@@ -244,7 +244,7 @@ const DiscussSetupView: React.FC<{
   const recentItems = useDiscussStore(state => state.byTab[tabId]?.items)
   const preferredModels = useDiscussStore(state => state.byTab[tabId]?.preferredModels)
   const userTouchedSelectionRef = useRef<boolean>(false)
-  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const focusInputRef = useRef<HTMLInputElement>(null)
 
   const { choices, providerCount } = useMemo(
     () => buildDiscussModelChoices({
@@ -260,9 +260,20 @@ const DiscussSetupView: React.FC<{
 
   useEffect(() => {
     setQuestion(initialQuestion)
+    const hasInitial = initialQuestion.trim().length > 0
+    setShowFocus(hasInitial)
     if (initialMode) setMode(initialMode)
-    textareaRef.current?.focus()
+    if (hasInitial) {
+      window.setTimeout(() => focusInputRef.current?.focus(), 0)
+    }
   }, [nonce, initialQuestion, initialMode])
+
+  useEffect(() => {
+    if (error && /no messages|focus|question/i.test(error)) {
+      setShowFocus(true)
+      window.setTimeout(() => focusInputRef.current?.focus(), 0)
+    }
+  }, [error])
 
   // Select the user's remembered group or top 3 most-used providers until the user manually clicks.
   useEffect(() => {
@@ -319,9 +330,7 @@ const DiscussSetupView: React.FC<{
   }
 
   const meta = discussModeMeta(mode)
-  const estimate = estimateDiscussCost(mode, selectedChoices.length)
-  const hasQuestion = question.trim().length > 0 || Boolean(meta.questionOptional)
-  const canSubmit = !starting && selectedChoices.length >= 2 && selectedChoices.length <= 4 && hasQuestion
+  const canSubmit = !starting && selectedChoices.length >= 2 && selectedChoices.length <= 4
 
   const handleStart = () => {
     if (!canSubmit) return
@@ -498,15 +507,10 @@ const DiscussSetupView: React.FC<{
         </div>
       )}
 
-      {/* Mode hint + estimated cost + Solve-together track preview (no manual Max rounds knob) */}
+      {/* Mode hint + Solve-together track preview */}
       {!singleProvider && (
         <div className="space-y-1.5">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
-            <span>{meta.hint}</span>
-            {selectedChoices.length >= 2 && (
-              <span className="shrink-0">Est. ${estimate.min.toFixed(2)}–${estimate.max.toFixed(2)}</span>
-            )}
-          </div>
+          <div className="text-[11px] text-muted-foreground">{meta.hint}</div>
 
           {mode === 'solve_together' && selectedChoices.length >= 2 && (
             <div className="rounded-lg border border-border bg-background px-2.5 py-1.5 text-[11px]">
@@ -521,25 +525,37 @@ const DiscussSetupView: React.FC<{
         </div>
       )}
 
-      {/* Question / focus textarea */}
+      {/* Optional focus input (panelists pick up from this chat automatically when omitted) */}
       {!singleProvider && (
         <>
-          <textarea
-            ref={textareaRef}
-            rows={2}
-            data-testid={TID.DISCUSS_QUESTION}
-            aria-label="Discussion question"
-            value={question}
-            onChange={e => setQuestion(e.target.value)}
-            onKeyDown={e => {
-              if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && canSubmit) {
-                e.preventDefault()
-                handleStart()
-              }
-            }}
-            placeholder={meta.placeholder}
-            className="w-full resize-y rounded-md border border-border bg-background px-2.5 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          />
+          {showFocus && (
+            <div className="flex items-center gap-1.5">
+              <input
+                ref={focusInputRef}
+                type="text"
+                data-testid={TID.DISCUSS_QUESTION}
+                aria-label="Optional discussion focus"
+                value={question}
+                onChange={e => setQuestion(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === 'Enter' && canSubmit) {
+                    e.preventDefault()
+                    handleStart()
+                  }
+                }}
+                placeholder={meta.placeholder}
+                className="w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              />
+              <button
+                type="button"
+                aria-label="Clear optional focus"
+                className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                onClick={() => { setQuestion(''); setShowFocus(false) }}
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
 
           {error && (
             <div className="rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive">
@@ -548,11 +564,25 @@ const DiscussSetupView: React.FC<{
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
-            <span>
-              {selectedChoices.length < 2
-                ? 'Choose at least 2 models to start.'
-                : 'Panelists run read-only · 0 files modified'}
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span>
+                {selectedChoices.length < 2
+                  ? 'Choose at least 2 models to start.'
+                  : 'Panelists run read-only · 0 files modified'}
+              </span>
+              {!showFocus && (
+                <button
+                  type="button"
+                  className="text-primary hover:underline"
+                  onClick={() => {
+                    setShowFocus(true)
+                    window.setTimeout(() => focusInputRef.current?.focus(), 0)
+                  }}
+                >
+                  + Add focus (optional)
+                </button>
+              )}
+            </div>
             <div className="flex items-center gap-1.5">
               <button type="button" className={ghostBtnClass} onClick={() => closeDiscussPanel(tabId)}>Cancel</button>
               <button
@@ -624,9 +654,7 @@ const DiscussRunView: React.FC<{
 
   const costText = discussion.total_cost_usd && discussion.total_cost_usd > 0
     ? `$${discussion.total_cost_usd.toFixed(2)}`
-    : discussion.estimated_cost_min_usd
-      ? `est. $${discussion.estimated_cost_min_usd.toFixed(2)}–$${(discussion.estimated_cost_max_usd ?? 0).toFixed(2)}`
-      : ''
+    : ''
 
   return (
     <div

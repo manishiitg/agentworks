@@ -212,6 +212,7 @@ type chatDiscussion struct {
 	OwnerID               string                `json:"owner_id"`
 	Mode                  string                `json:"mode"`
 	Question              string                `json:"question"`
+	AutoTopic             bool                  `json:"auto_topic,omitempty"`
 	LastAnswer            string                `json:"last_answer,omitempty"`
 	ReviewWork            string                `json:"review_work,omitempty"`
 	ReviewGuidelines      string                `json:"-"`
@@ -227,8 +228,6 @@ type chatDiscussion struct {
 	SteeringNotes         []discussSteeringNote `json:"steering_notes,omitempty"`
 	Synthesis             *discussSynthesis     `json:"synthesis,omitempty"`
 	TotalCostUSD          float64               `json:"total_cost_usd,omitempty"`
-	EstimatedCostMinUSD   float64               `json:"estimated_cost_min_usd,omitempty"`
-	EstimatedCostMaxUSD   float64               `json:"estimated_cost_max_usd,omitempty"`
 	CreatedAt             time.Time             `json:"created_at"`
 	UpdatedAt             time.Time             `json:"updated_at"`
 	CompletedAt           *time.Time            `json:"completed_at,omitempty"`
@@ -456,21 +455,15 @@ func (s *discussStore) remove(id string) *chatDiscussion {
 	return cloneDiscussion(d)
 }
 
-func estimateDiscussCostRange(mode string, modelCount, maxRounds int) (float64, float64) {
-	if modelCount < 1 {
-		return 0, 0
+func defaultDiscussQuestion(mode string) string {
+	switch mode {
+	case discussModeReview, discussModeSecondOpinion:
+		return "Review this chat's work, changed code, and latest answer for bugs, regressions, edge cases, and missing checks."
+	case discussModeSolveTogether:
+		return "Pick up the active problem from this chat's conversation, split the investigation across tracks, and converge on a solution."
+	default:
+		return "Pick up the active decision, trade-off, or problem from this chat's conversation and debate the best approach."
 	}
-	rounds := maxRounds
-	if rounds < 1 {
-		if mode == discussModeReview || mode == discussModeSecondOpinion {
-			rounds = discussReviewAutoMaxRound
-		} else {
-			rounds = discussDefaultMaxRounds
-		}
-	}
-	minUSD := float64(modelCount) * 0.04
-	maxUSD := float64(modelCount*rounds+1) * 0.09
-	return minUSD, maxUSD
 }
 
 // Prompt builders (read-only confinement, blind Round 1, anonymized critique, adaptive convergence signal).
@@ -493,14 +486,16 @@ func discussPanelistForkNote(mode, parentName, alias, role, reviewGuidelines str
 	return fmt.Sprintf(`[Multi-model discussion (/discuss, mode=%s). This is a hidden read-only copy of %q. %s You may read files, git history, diffs, and logs in the workspace to verify facts, but NEVER edit files, write files, or run commands that change anything. Keep answers sharp, concrete, and grounded in code or evidence.%s]`, mode, parentName, roleLine, guidelinesSection)
 }
 
-func discussRound1Prompt(mode, question, role, lastAnswer, reviewWork string) string {
+func discussRound1Prompt(mode, question, role, lastAnswer, reviewWork string, autoTopic bool) string {
 	var b strings.Builder
 	b.WriteString("[Discussion · Round 1 (Blind)]\n")
 	switch mode {
 	case discussModeReview, discussModeSecondOpinion:
-		b.WriteString("Independently review this chat's work: inspect the actual changed code/diffs (not only the reply summary), plus the latest answer or plan. Flag concrete bugs, regressions, edge cases, broken assumptions, or missing tests — or confirm if everything is solid.\n\n")
-		b.WriteString("Review focus:\n")
-		b.WriteString(question)
+		b.WriteString("Independently review this chat's work: inspect the actual changed code/diffs (not only the reply summary), plus the latest answer or plan. Flag concrete bugs, regressions, edge cases, broken assumptions, or missing tests — or confirm if everything is solid.\n")
+		if !autoTopic && strings.TrimSpace(question) != "" {
+			b.WriteString("\nReview focus:\n")
+			b.WriteString(question)
+		}
 		if trimmed := strings.TrimSpace(reviewWork); trimmed != "" {
 			b.WriteString("\n\n")
 			b.WriteString(trimmed)
@@ -514,16 +509,26 @@ func discussRound1Prompt(mode, question, role, lastAnswer, reviewWork string) st
 		b.WriteString(`{"stance":"Clean | Found issues","resolved":true,"remaining_split":"Set resolved=false and summarize the key issue(s) if you found any must-fix or risk; set resolved=true with empty remaining_split only if no real blockers were found."}`)
 		b.WriteString("\n```")
 	case discussModeSolveTogether:
-		b.WriteString("You are working in parallel with other models to solve a hard problem. Focus specifically on your assigned investigation track so the team covers distinct ground.\n\n")
+		if autoTopic {
+			b.WriteString("Read this chat's conversation above to identify the active problem we are working on — no separate prompt was supplied. You are working in parallel with other models to solve it; focus specifically on your assigned investigation track so the team covers distinct ground.\n\n")
+		} else {
+			b.WriteString("You are working in parallel with other models to solve a hard problem. Focus specifically on your assigned investigation track so the team covers distinct ground.\n\n")
+		}
 		b.WriteString("Assigned track: ")
 		b.WriteString(role)
-		b.WriteString("\n\nProblem:\n")
-		b.WriteString(question)
+		if !autoTopic && strings.TrimSpace(question) != "" {
+			b.WriteString("\n\nProblem:\n")
+			b.WriteString(question)
+		}
 		b.WriteString("\n\nReturn concrete findings, file/code evidence, risks, and your recommended piece of the solution.")
 	default:
-		b.WriteString("Give your independent diagnosis and recommended solution WITHOUT knowing what other models think. State key assumptions and trade-offs concisely.\n\n")
-		b.WriteString("Problem:\n")
-		b.WriteString(question)
+		if autoTopic {
+			b.WriteString("Read this chat's conversation above to identify the active decision, architecture trade-off, or problem we are working on — no separate prompt was supplied. Give your independent diagnosis and recommended solution WITHOUT knowing what other models think. State key assumptions and trade-offs concisely.")
+		} else {
+			b.WriteString("Give your independent diagnosis and recommended solution WITHOUT knowing what other models think. State key assumptions and trade-offs concisely.\n\n")
+			b.WriteString("Problem:\n")
+			b.WriteString(question)
+		}
 	}
 	return b.String()
 }
@@ -591,9 +596,13 @@ func discussSynthesisPrompt(d *chatDiscussion) string {
 	b.WriteString(fmt.Sprintf("[Multi-model discussion synthesis · mode=%s]\n", d.Mode))
 	b.WriteString("Synthesize the multi-model discussion below into a crisp, actionable decision. ")
 	b.WriteString("CRITICAL: Preserve genuine minority opinions and unresolved risks honestly — never smooth over real disagreements.\n\n")
-	b.WriteString("Original question:\n")
-	b.WriteString(d.Question)
-	b.WriteString("\n\n")
+	if d.AutoTopic {
+		b.WriteString("Topic:\nPicked up automatically from this chat's conversation.\n\n")
+	} else {
+		b.WriteString("Original question:\n")
+		b.WriteString(d.Question)
+		b.WriteString("\n\n")
+	}
 	if len(d.SteeringNotes) > 0 {
 		b.WriteString("User steering notes:\n")
 		for _, n := range d.SteeringNotes {
@@ -1052,13 +1061,7 @@ func (api *StreamingAPI) handleStartChatDiscussion(w http.ResponseWriter, r *htt
 		return
 	}
 	question := strings.TrimSpace(input.Question)
-	if question == "" && mode == discussModeReview {
-		question = "Review this chat's work, changed code, and latest answer for bugs, regressions, edge cases, and missing checks."
-	}
-	if question == "" {
-		externalError(w, http.StatusBadRequest, "invalid_request", "Describe the question or problem to discuss.")
-		return
-	}
+	autoTopic := question == ""
 	if len([]rune(question)) > discussQuestionMaxRunes {
 		externalError(w, http.StatusBadRequest, "invalid_request", "Keep the discussion question under 4,000 characters.")
 		return
@@ -1163,8 +1166,16 @@ func (api *StreamingAPI) handleStartChatDiscussion(w http.ResponseWriter, r *htt
 		}
 	}
 
+	if autoTopic {
+		if mode != discussModeReview && len(history) == 0 {
+			log.Printf("[CHAT_DISCUSS] event=refused project=%s user=%s mode=%s reason=empty_chat_no_question", project, user, mode)
+			externalError(w, http.StatusBadRequest, "empty_chat_no_question", "This chat has no messages yet — add a short focus or question to discuss.")
+			return
+		}
+		question = defaultDiscussQuestion(mode)
+	}
+
 	discussionID := "disc-" + uuid.NewString()[:12]
-	estMin, estMax := estimateDiscussCostRange(mode, len(resolved), maxRounds)
 	panelists := make([]discussPanelist, len(resolved))
 	for i, item := range resolved {
 		alias := fmt.Sprintf("Proposal %c", 'A'+i)
@@ -1199,6 +1210,7 @@ func (api *StreamingAPI) handleStartChatDiscussion(w http.ResponseWriter, r *htt
 		OwnerID:               user,
 		Mode:                  mode,
 		Question:              question,
+		AutoTopic:             autoTopic,
 		LastAnswer:            lastAnswer,
 		ReviewWork:            reviewWork,
 		ReviewGuidelines:      reviewGuidelines.Content,
@@ -1208,15 +1220,13 @@ func (api *StreamingAPI) handleStartChatDiscussion(w http.ResponseWriter, r *htt
 		PhaseLabel:            discussPhaseLabel(mode, 1),
 		Status:                "running",
 		Panelists:             panelists,
-		EstimatedCostMinUSD:   estMin,
-		EstimatedCostMaxUSD:   estMax,
 		CreatedAt:             now,
 		UpdatedAt:             now,
 	}
 	defaultDiscussStore.put(d)
 
-	log.Printf("[CHAT_DISCUSS] event=started project=%s source=%s discussion=%s user=%s mode=%s models=%d max_rounds=%d",
-		project, source.Record.SessionID, d.ID, user, mode, len(panelists), maxRounds)
+	log.Printf("[CHAT_DISCUSS] event=started project=%s source=%s discussion=%s user=%s mode=%s models=%d max_rounds=%d auto_topic=%t",
+		project, source.Record.SessionID, d.ID, user, mode, len(panelists), maxRounds, autoTopic)
 
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(r.Context()))
 	defaultDiscussStore.setCancel(d.ID, cancel)
@@ -1651,7 +1661,7 @@ func (api *StreamingAPI) runSinglePanelistRound(
 
 	var prompt string
 	if round <= 1 {
-		prompt = discussRound1Prompt(snapshot.Mode, snapshot.Question, panelist.Role, snapshot.LastAnswer, snapshot.ReviewWork)
+		prompt = discussRound1Prompt(snapshot.Mode, snapshot.Question, panelist.Role, snapshot.LastAnswer, snapshot.ReviewWork, snapshot.AutoTopic)
 	} else {
 		latest := defaultDiscussStore.get(snapshot.ID)
 		if latest == nil {
@@ -2077,7 +2087,7 @@ func (api *StreamingAPI) registerDiscussTool(registrar definitionToolRegistrar, 
 			"question": map[string]interface{}{
 				"type":        "string",
 				"maxLength":   discussQuestionMaxRunes,
-				"description": "For action=start: the hard problem, decision, or review focus (optional in review mode).",
+				"description": "For action=start: optional focus or question — leave empty so panelists pick up the active topic from this chat automatically.",
 			},
 			"models": map[string]interface{}{
 				"type":        "array",

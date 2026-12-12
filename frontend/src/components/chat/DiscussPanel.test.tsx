@@ -35,9 +35,15 @@ it('opens a chat with no stored discussion and renders its first /discuss setup'
     })
     expect(panel()).toBeNull()
 
+    await act(async () => openDiscussSetup(tabId))
+    expect(panel()?.getAttribute('data-state')).toBe('setup')
+    expect(host.querySelector(`[data-testid="${TID.DISCUSS_QUESTION}"]`)).toBeNull()
+    expect(panel()?.textContent).not.toContain('Est. $')
+
     await act(async () => openDiscussSetup(tabId, 'Review this draft'))
     expect(panel()?.getAttribute('data-state')).toBe('setup')
-    expect(host.querySelector('textarea')?.value).toBe('Review this draft')
+    const focusInput = host.querySelector(`[data-testid="${TID.DISCUSS_QUESTION}"]`) as HTMLInputElement | null
+    expect(focusInput?.value).toBe('Review this draft')
   } finally {
     await act(async () => root.unmount())
     host.remove()

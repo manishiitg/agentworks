@@ -91,6 +91,16 @@ func TestDiscussHiddenCopyAndAnonymizedPrompts(t *testing.T) {
 	if stop, _ := shouldStopEarlyAfterRound(reviewClean, 1, 0); stop {
 		t.Fatal("review with flagged issues must proceed to round 2 cross-check")
 	}
+
+	// Auto-topic Round 1 prompts instruct panelists to read the chat history above directly.
+	autoDebate := discussRound1Prompt(discussModeDebate, defaultDiscussQuestion(discussModeDebate), "", "", "", true)
+	if !strings.Contains(autoDebate, "conversation above") || strings.Contains(autoDebate, "Problem:\n") {
+		t.Fatalf("expected auto-topic debate prompt to rely on chat history, got: %s", autoDebate)
+	}
+	autoSolve := discussRound1Prompt(discussModeSolveTogether, defaultDiscussQuestion(discussModeSolveTogether), "Trace & investigate", "", "", true)
+	if !strings.Contains(autoSolve, "conversation above") || !strings.Contains(autoSolve, "Trace & investigate") {
+		t.Fatalf("expected auto-topic solve prompt to keep assigned track and rely on chat history, got: %s", autoSolve)
+	}
 }
 
 func TestDiscussHTTPValidationAndOwnerAccess(t *testing.T) {
@@ -146,15 +156,15 @@ func TestDiscussHTTPValidationAndOwnerAccess(t *testing.T) {
 		t.Fatalf("expected 400 invalid_models for 1 model, got %d %s", status, body)
 	}
 
-	// 3. Refuse unknown engine with 422 model_unavailable.
+	// 3. Refuse unknown engine with 422 model_unavailable — also proves empty question is allowed in debate/solve_together when chat has history.
 	status, body = scheduleHandler(ownerReq, f.api.handleChatDiscussions, http.MethodPost, "/api/agent-profiles/work/conversation/discuss", vars, nil, map[string]any{
 		"conversation_key": parent.ConversationKey,
 		"mode":             "solve_together",
-		"question":         "Fix double charges",
+		"question":         "",
 		"models":           []map[string]any{{"engine": "nonexistent-engine"}, {"engine": "claude-code"}},
 	})
 	if status != http.StatusUnprocessableEntity || !strings.Contains(string(body), "model_unavailable") {
-		t.Fatalf("expected 422 model_unavailable, got %d %s", status, body)
+		t.Fatalf("expected 422 model_unavailable (empty question allowed), got %d %s", status, body)
 	}
 
 	// 4. Seed a discussion and verify steer, stop, round-cap refusal, list, and delete work for owner while refusing non-owner mutations.
