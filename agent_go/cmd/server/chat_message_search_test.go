@@ -95,8 +95,8 @@ func TestChatMessageSearchRechecksPrivateAndHiddenChats(t *testing.T) {
 	if w = call(f.api.handleChatMessageOpen, "other", input); w.Code != 200 || !strings.Contains(w.Body.String(), "needle shared text") {
 		t.Fatalf("admitted link = %d %s", w.Code, w.Body.String())
 	}
-	off := crewChatShareAgent
-	if _, err = setCrewTeamAgentRule(t.Context(), "team", "owner", macDefaultTab, nil, &off); err != nil {
+	// #7509: Private (not In team) hides the chat from teammates' search and links.
+	if err = setCrewTeamAgentChoice(t.Context(), "team", "owner", macDefaultTab, false); err != nil {
 		t.Fatal(err)
 	}
 	if w = search("other"); w.Code != 200 || strings.Contains(w.Body.String(), "needle shared text") || !strings.Contains(w.Body.String(), "needle own text") {

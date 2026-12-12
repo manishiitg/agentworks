@@ -12,7 +12,7 @@ import (
 // Sharing all of one's agents in an online project at once, and how one's new agents there start (owner, 26 Nov):
 // "can we easy toggle to like make all of them whole team" and "there should be a default settings for new agents".
 // Both are the maker's own, per online project and Team, and never touch anyone else's agents. A new agent starts
-// Private unless its maker chose Whole Team here (owner, 12 Dec, #7404).
+// Team unless its maker chose Private here (owner, 12 Dec, #7509).
 
 var errCrewTeamOnlineAgentsChoice = errors.New("choose only_me or whole_team")
 
@@ -35,11 +35,11 @@ func setCrewTeamOnlineAgentsSharing(ctx context.Context, team, project, maker, n
 		return 0, errCrewTeamAgentNotYours
 	}
 	owner := crewTeamProjectMakerID(project, maker)
-	// New agents start Private (owner, 12 Dec, #7404); only a Whole Team choice is saved.
+	// New agents start Team (owner, 12 Dec, #7509); only a Private (only_me) choice is saved.
 	if newAgents != "" {
 		value := ""
-		if newAgents == crewTeamAudienceWholeTeam {
-			value = crewTeamAudienceWholeTeam
+		if newAgents == crewShareOnlyMe {
+			value = crewShareOnlyMe
 		}
 		if err = setCrewTeamProjectAgentDefault(project, maker, value); err != nil {
 			return 0, err
@@ -59,9 +59,6 @@ func setCrewTeamOnlineAgentsSharing(ctx context.Context, team, project, maker, n
 			}
 			if current.InTeam == share {
 				continue
-			}
-			if share && !current.InTeam && crewTeamAgentSetupMissing(current.Purpose, current.Rule.WhenOthersAsk) != "" {
-				continue // sharing needs a purpose and limits, set up in the agent's own chat (#4715)
 			}
 			if err := updateCrewTeamRegisteredAgent(target, person, key, func(a *crewTeamRegisteredAgent) {
 				a.InTeam = share

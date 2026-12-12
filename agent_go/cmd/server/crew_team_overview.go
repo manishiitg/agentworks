@@ -51,10 +51,10 @@ type crewTeamOverviewTokens struct {
 type crewTeamOverviewPerson = apicontract.TeamOverviewPerson
 
 type crewTeamOverview struct {
-	Period    apicontract.TeamOverviewPeriod `json:"period"`
-	Label     string                         `json:"label"`
-	Now       []crewTeamOverviewNow          `json:"now"`
-	NowMore   int                            `json:"now_more,omitempty"`
+	Period  apicontract.TeamOverviewPeriod `json:"period"`
+	Label   string                         `json:"label"`
+	Now     []crewTeamOverviewNow          `json:"now"`
+	NowMore int                            `json:"now_more,omitempty"`
 	// Quiet: nobody is working and nothing was done in the period; the menu folds quiet Teams into one line.
 	Quiet     bool                     `json:"quiet,omitempty"`
 	Counts    crewTeamOverviewCounts   `json:"counts"`
@@ -410,13 +410,13 @@ func crewTeamOverviewChats(ctx context.Context, t crewTeam, live crewTeamLiveVie
 	return out
 }
 
-// A chat title is shared when its agent is the viewer's own or shares its chat Live with the Team.
+// A chat title is shared when its agent is the viewer's own or a Team agent (its chat is readable, #7509).
 func crewTeamOverviewTitleShared(t crewTeam, row crewTeamLiveAgent) bool {
 	if row.You {
 		return true
 	}
 	registered, ok := t.Agents[row.ID]
-	return ok && registered.InTeam && registered.Kind != "terminal" && crewChatShareReadable(registered.Rule.ChatShare)
+	return ok && registered.InTeam && registered.Kind != "terminal"
 }
 
 type crewTeamChatSession struct {

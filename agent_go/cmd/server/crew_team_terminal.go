@@ -292,7 +292,7 @@ func (api *StreamingAPI) externalTeamTerminalSync(w http.ResponseWriter, r *http
 	if team.On {
 		notice += " Team keys stay on the server."
 	}
-	externalJSON(w, map[string]any{"project": project, "agent_id": id, "copy": copy, "folders": folders, "team_on": team.On, "instructions": instructions, "outcome": action, "in_team": registered.InTeam && team.On, "chat_share": registered.Rule.ChatShare, "chat_share_label": crewChatShareName(registered.Rule.ChatShare), "notice": notice})
+	externalJSON(w, map[string]any{"project": project, "agent_id": id, "copy": copy, "folders": folders, "team_on": team.On, "instructions": instructions, "outcome": action, "in_team": registered.InTeam && team.On, "notice": notice})
 }
 
 // Reasons are fixed codes; neither provider text nor a caller's post enters logs.
@@ -931,8 +931,7 @@ func crewTeamTerminalRebind(project string, a crewTeamRegisteredAgent, previous,
 	log.Printf("[TEAM_TERMINAL_AGENT] project=%s agent=%s session=%s event=%s old=%s new=%s", project, a.ID, a.ChatKey, outcome, previous, next)
 }
 
-// A chat its person tells to join the Team is In team (owner, 10 Dec: "a chat you join yourself starts as Team"); that
-// explicit join is the share. Agents made in the app start Private (#7404).
+// A chat its person tells to join the Team is In team, like every new chat in a Team project (owner, 12 Dec, #7509).
 func newCrewTeamTerminalAgent(id, owner string, named namedMessageAgent) crewTeamRegisteredAgent {
 	return crewTeamRegisteredAgent{ID: id, OwnerID: owner, Tab: "terminal-" + uuid.NewString(), ChatKey: named.Attachment.SessionID, Name: firstNonEmptyTrimmed(named.Label, named.Name), Place: "mac", Kind: "terminal", InTeam: true, Rule: crewTeamDefaultRule()}
 }

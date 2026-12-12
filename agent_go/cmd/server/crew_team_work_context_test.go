@@ -137,15 +137,15 @@ func TestWorkContextTeamAdmissionAndExpiry(t *testing.T) {
 		Agents: map[string]crewTeamRegisteredAgent{
 			"a-only-me": {
 				ID: "a-only-me", OwnerID: "owner", ChatKey: "proj-1:side:only", InTeam: false,
-				Rule: crewTeamAgentRule{ChatShare: crewChatShareAgent},
+				Rule: crewTeamAgentRule{},
 			},
 			"a-agent-only": {
 				ID: "a-agent-only", OwnerID: "owner", ChatKey: "proj-1:side:agent", InTeam: true,
-				Rule: crewTeamAgentRule{ChatShare: crewChatShareAgent},
+				Rule: crewTeamAgentRule{},
 			},
 			"a-full": {
 				ID: "a-full", OwnerID: "owner", ChatKey: "proj-1:side:full", InTeam: true,
-				Rule: crewTeamAgentRule{ChatShare: crewChatShareLive},
+				Rule: crewTeamAgentRule{},
 			},
 		},
 	}

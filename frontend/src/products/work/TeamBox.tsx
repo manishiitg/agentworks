@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowLeft, ArrowUpRight, ChevronDown, Hash, Plus, Sun, Users } from 'lucide-react'
+import { ArrowUpRight, ChevronDown, Hash, Plus, Sun, Users } from 'lucide-react'
 import { Avatar } from '../../components/ui/Avatar'
 import { CHAT_INSERT_QUOTE_EVENT, withInsert, type InsertQuoteDetail } from '../../components/chat/ReplyQuote'
 import { useChatStore } from '../../stores/useChatStore'
@@ -54,7 +54,7 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId }: {
 }) {
   const { view, target } = state
   const [open, setOpen] = useState(false)
-  const [page, setPage] = useState<'menu' | 'access' | 'nudge'>('menu')
+  const [page, setPage] = useState<'menu' | 'nudge'>('menu')
   const [sheet, setSheet] = useState<'handover' | 'catchup' | null>(null)
   const [card, setCard] = useState<CrewShareAgent>()
   const [cardRead, setCardRead] = useState(false)
@@ -70,9 +70,8 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId }: {
   const teamName = view?.team?.name || view?.shared_in || 'This Team'
   const mine = Boolean(agent?.mine && agent.kind !== 'terminal')
   const inTeam = Boolean(agent?.in_team)
-  const pending = mine ? view?.pair_requests?.filter(request => request.agent_id === agent?.id && request.status === 'pending').length || 0 : 0
   // Who is reading this chat now (#4863): their faces come first, with a dot.
-  const chatShared = Boolean(agent && (Object.keys(agent.chat_access || {}).length > 0 || (agent.in_team && agent.chat_share !== 'agent')))
+  const chatShared = Boolean(agent && (Object.keys(agent.chat_access || {}).length > 0 || agent.in_team))
   const live = useChatPresence(chatShared && mine ? target : undefined, agent?.id, sessionId)
   const here = new Set(live.filter(person => person.user_id !== me?.user_id).map(person => person.user_id))
   const faces = [...teammates.filter(person => here.has(person.user_id)), ...teammates.filter(person => !here.has(person.user_id))]
@@ -170,9 +169,9 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId }: {
     useChatStore.getState().addToast(`Open ${agent?.name || 'this agent'}'s own chat and ask it to set up its purpose and limits.`, 'info')
   }
   const canChange = card?.ask ? card.ask.can_change : Boolean(agent?.can_change)
-  const summaries = agent?.chat_share === 'summaries' || agent?.chat_share === 'summaries_only'
+  // A purpose line gates live asks (#7509): without one teammates read the chat but can't ask its agent.
   const shareLine = inTeam
-    ? summaries ? 'Teammates can ask its agent and see summaries, not the whole chat.' : 'Teammates can read this chat and ask its agent.'
+    ? agent?.purpose?.trim() ? 'Teammates can read this chat and ask its agent.' : 'Teammates can read this chat. Add a purpose so teammates can ask it.'
     : 'Only you see this chat. A handoff still shares what you write in it.'
 
   const label = `Team${needMe ? `, ${needMe} ${needMe === 1 ? 'handoff needs' : 'handoffs need'} you` : ''}${mine && !inTeam ? ', this chat is Private' : ''}`
@@ -243,10 +242,9 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId }: {
         <p className="px-2.5 pb-1 pt-1 text-xs text-muted-foreground">{shareLine}</p>
       </>}
       {error && <p role="alert" className="px-2.5 pb-1 text-xs text-destructive">{error}</p>}
-      <button type="button" className={`${item} py-1.5 text-xs text-muted-foreground`} onClick={() => setPage('access')}>
-        <span className="flex-1">More sharing options</span>
-        {pending > 0 && <span className="rounded-full bg-primary px-1.5 text-[10px] text-primary-foreground">{pending} asking to pair</span>}
-      </button>
+      {target && <div className="px-2.5 pb-1.5 pt-1">
+        <ChatAccess projectId={projectId} target={target} agent={agent} people={view?.people || []} requests={view?.pair_requests} close={close} embedded />
+      </div>}
     </>}
   </>
 
@@ -269,10 +267,6 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId }: {
       <div ref={panel} role="dialog" tabIndex={-1} aria-label="Team" data-workspace-collapse-ignore="true"
         className="fixed z-[110] w-[340px] max-w-[calc(100vw-32px)] overflow-y-auto overscroll-contain rounded-2xl border border-border bg-popover p-2 text-popover-foreground shadow-xl outline-none">
         {page === 'nudge' && me ? <div className="p-2"><Suspense fallback={null}><ProfileNudge key={scope} connection={target?.connection} user={me.user_id} close={close} /></Suspense></div>
-          : page === 'access' && target && agent ? <div className="p-2">
-            <button type="button" className="mb-2 inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-muted" onClick={() => setPage('menu')}><ArrowLeft aria-hidden="true" className="h-3.5 w-3.5" />Back</button>
-            <ChatAccess projectId={projectId} target={target} agent={agent} people={view?.people || []} requests={view?.pair_requests} close={close} />
-          </div>
           : menu}
       </div>, document.body)}
     {sheet === 'handover' && <HandoverSheet projectId={projectId} people={handoverPeople(view)} tracker={view?.trackers?.[0]?.name} onClose={() => setSheet(null)} />}

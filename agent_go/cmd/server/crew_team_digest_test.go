@@ -15,13 +15,12 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/productschedule"
 )
 
-// Protects #5143 third chat level (Summaries only) and Daily team digest job:
-// - Summaries only: refused on teammate history read and fork; STILL copied to server (crewOfflineAppWanted=true)
-// - Private: no server copy (crewOfflineAppWanted=false) and skipped by Daily team digest
-// - Only me: excluded from Daily team digest
-// - Daily team digest reads ONLY new turns since last_run_at across Whole chat + Summaries only, carries owner_guidance,
-//   spends zero turns when nothing is new, prefers online project runner, and advances last_run_at on completion.
-func TestTeamDigestSummariesOnlyBoundaryAndRun(t *testing.T) {
+// Protects the Daily team digest job (#5143) and the Team | Private boundary (#7509):
+//   - Team chat: copied to server (crewOfflineAppWanted=true) and read by the digest
+//   - Private: no server copy (crewOfflineAppWanted=false) and skipped by Daily team digest
+//   - Daily team digest reads ONLY new turns since last_run_at across Team chats, carries owner_guidance,
+//     spends zero turns when nothing is new, prefers online project runner, and advances last_run_at on completion.
+func TestTeamDigestPrivateBoundaryAndRun(t *testing.T) {
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	t.Setenv("MULTI_USER_MODE", "true")
@@ -44,17 +43,6 @@ func TestTeamDigestSummariesOnlyBoundaryAndRun(t *testing.T) {
 		t.Fatal("personal root MEMORY.md must never be always-shared")
 	}
 
-	// 2. Chat level mapping and synced-copy admission: Whole chat + Summaries only sync; Private does not.
-	if mapped, ok := crewChatShareFromLevel("summaries"); !ok || mapped != crewChatShareSummaries {
-		t.Fatalf("expected summaries -> %q, got %q ok=%v", crewChatShareSummaries, mapped, ok)
-	}
-	if crewChatShareReadable(crewChatShareSummaries) {
-		t.Fatal("Summaries only must NOT be readable by teammates")
-	}
-	if !crewChatShareDigestible(crewChatShareSummaries) || crewChatShareDigestible(crewChatShareAgent) {
-		t.Fatal("Summaries only must be digestible; Private must NOT be digestible")
-	}
-
 	now := time.Now().UTC()
 	recentTurnAt := now.Add(-15 * time.Minute)
 	oldTurnAt := now.Add(-36 * time.Hour)
@@ -70,38 +58,19 @@ func TestTeamDigestSummariesOnlyBoundaryAndRun(t *testing.T) {
 			{UserID: "u-dev"},
 		},
 		Agents: map[string]crewTeamRegisteredAgent{
-			"own-helper":    {ID: "own-helper", OwnerID: "owner", ChatKey: project + ":side:helper", InTeam: true, Rule: crewTeamAgentRule{ChatShare: crewChatShareLive}},
-			"asha-whole":    {ID: "asha-whole", OwnerID: "u-asha", ChatKey: project + ":side:whole", InTeam: true, Rule: crewTeamAgentRule{ChatShare: crewChatShareLive, WhenOthersAsk: "Keep summaries concise."}},
-			"ravi-summary":  {ID: "ravi-summary", OwnerID: "u-ravi", ChatKey: project + ":side:sum", InTeam: true, Rule: crewTeamAgentRule{ChatShare: crewChatShareSummaries, WhenOthersAsk: "Never mention internal draft codes."}},
-			"dev-private":   {ID: "dev-private", OwnerID: "u-dev", ChatKey: project + ":side:priv", InTeam: true, Rule: crewTeamAgentRule{ChatShare: crewChatShareAgent}},
-			"asha-only-me":  {ID: "asha-only-me", OwnerID: "u-asha", ChatKey: project + ":side:mine", InTeam: false, Rule: crewTeamAgentRule{ChatShare: crewChatShareLive}},
+			"own-helper":   {ID: "own-helper", OwnerID: "owner", ChatKey: project + ":side:helper", InTeam: true, Rule: crewTeamAgentRule{}},
+			"asha-whole":   {ID: "asha-whole", OwnerID: "u-asha", ChatKey: project + ":side:whole", InTeam: true, Rule: crewTeamAgentRule{WhenOthersAsk: "Keep summaries concise."}},
+			"ravi-summary": {ID: "ravi-summary", OwnerID: "u-ravi", ChatKey: project + ":side:sum", InTeam: true, Rule: crewTeamAgentRule{WhenOthersAsk: "Never mention internal draft codes."}},
+			"dev-private":  {ID: "dev-private", OwnerID: "u-dev", ChatKey: project + ":side:priv", InTeam: false, Rule: crewTeamAgentRule{}},
 		},
 	}
 
-	// Verify crewOfflineAppWanted: Whole chat & Summaries only = true; Private & Only-me = false.
+	// Verify crewOfflineAppWanted: a Team chat syncs; a Private one does not.
 	if wanted, err := crewOfflineAppWanted(team, team.Agents["ravi-summary"]); err != nil || !wanted {
-		t.Fatalf("Summaries only must stay synced for the digest job, got wanted=%v err=%v", wanted, err)
+		t.Fatalf("a Team chat must stay synced for the digest job, got wanted=%v err=%v", wanted, err)
 	}
 	if wanted, err := crewOfflineAppWanted(team, team.Agents["dev-private"]); err != nil || wanted {
 		t.Fatalf("Private must NEVER be synced to server, got wanted=%v err=%v", wanted, err)
-	}
-	if wanted, err := crewOfflineAppWanted(team, team.Agents["asha-only-me"]); err != nil || wanted {
-		t.Fatalf("Only-me must NEVER be synced to server, got wanted=%v err=%v", wanted, err)
-	}
-
-	// Verify Fork refuses Summaries only.
-	if err := crewAgentSelfForkAdmit(team, "owner", team.Agents["ravi-summary"]); err == nil || !strings.Contains(strings.ToLower(err.Error()), "summaries only") {
-		t.Fatalf("expected Summaries only fork refusal, got %v", err)
-	}
-
-	// Verify Share card options show both levels and warn when no online project exists.
-	optsNoOnline := crewShareChatOptions(true, false)
-	if len(optsNoOnline) != 2 || optsNoOnline[1].Value != "summaries" || !strings.Contains(optsNoOnline[1].Line, "owner's agent") {
-		t.Fatalf("expected 2 Share options with owner-Mac warning, got %+v", optsNoOnline)
-	}
-	optsWithOnline := crewShareChatOptions(true, true)
-	if strings.Contains(optsWithOnline[1].Line, "owner's agent") {
-		t.Fatalf("expected no owner-Mac warning when online project exists, got %q", optsWithOnline[1].Line)
 	}
 
 	// 3. Test digest turn collection and end-to-end server run.
@@ -116,7 +85,6 @@ func TestTeamDigestSummariesOnlyBoundaryAndRun(t *testing.T) {
 			UserID: "u-asha", Name: "Asha", MacOn: true,
 			Agents: []crewTeamAgent{
 				{ID: "asha-whole", Name: "Reviewer", Tab: "whole", ChatKey: project + ":side:whole", Place: "mac", InTeam: true, Address: "agent:asha/whole", lastWorkedAt: recentTurnAt},
-				{ID: "asha-only-me", Name: "Personal Draft", Tab: "mine", ChatKey: project + ":side:mine", Place: "mac", InTeam: false, lastWorkedAt: recentTurnAt},
 			},
 		},
 		{
@@ -128,7 +96,7 @@ func TestTeamDigestSummariesOnlyBoundaryAndRun(t *testing.T) {
 		{
 			UserID: "u-dev", Name: "Dev", MacOn: true,
 			Agents: []crewTeamAgent{
-				{ID: "dev-private", Name: "QA Private", Tab: "priv", ChatKey: project + ":side:priv", Place: "mac", InTeam: true, Address: "agent:dev/priv", lastWorkedAt: recentTurnAt},
+				{ID: "dev-private", Name: "QA Private", Tab: "priv", ChatKey: project + ":side:priv", Place: "mac", InTeam: false, Address: "agent:dev/priv", lastWorkedAt: recentTurnAt},
 			},
 		},
 	}
@@ -153,8 +121,6 @@ func TestTeamDigestSummariesOnlyBoundaryAndRun(t *testing.T) {
 			}}, nil
 		case "dev-private":
 			t.Fatalf("digest MUST NEVER read Private agent dev-private")
-		case "asha-only-me":
-			t.Fatalf("digest MUST NEVER read Only-me agent asha-only-me")
 		}
 		return crewTeamChatLines{}, errCrewTeamNoSyncedChat
 	}
@@ -198,13 +164,13 @@ func TestTeamDigestSummariesOnlyBoundaryAndRun(t *testing.T) {
 		t.Fatalf("expected done digest with 2 agents, 2 turns, got %+v", cfg)
 	}
 	if !strings.Contains(queuedPrompt, "Ship pair polish") || !strings.Contains(queuedPrompt, "Speed up project switch") {
-		t.Fatalf("expected both Whole-chat and Summaries-only new turns in digest prompt")
+		t.Fatalf("expected both Team chats' new turns in digest prompt")
 	}
 	if strings.Contains(queuedPrompt, "OLD_TURN_OUTSIDE_WINDOW") {
 		t.Fatalf("old turn outside digest window leaked into digest prompt")
 	}
-	if !strings.Contains(queuedPrompt, "Never mention internal draft codes.") || !strings.Contains(queuedPrompt, "Summaries only") {
-		t.Fatalf("expected owner_guidance and Summaries-only guard in digest prompt")
+	if !strings.Contains(queuedPrompt, "Never mention internal draft codes.") {
+		t.Fatalf("expected owner_guidance in digest prompt")
 	}
 
 	// Second run immediately after: nothing new -> zero turns spent!
@@ -395,8 +361,8 @@ func TestTeamDigestAgentLimitedToPickedPeopleBecomesPrivate(t *testing.T) {
 			{UserID: "u-ravi"},
 		},
 		Agents: map[string]crewTeamRegisteredAgent{
-			"asha-whole":  {ID: "asha-whole", OwnerID: "u-asha", Tab: "t1", ChatKey: project + ":chat:t1", Name: "Public helper", Place: "mac", InTeam: true, Rule: crewTeamAgentRule{ChatShare: crewChatShareLive}},
-			"ravi-chosen": {ID: "ravi-chosen", OwnerID: "u-ravi", Tab: "t2", ChatKey: project + ":chat:t2", Name: "Chosen only", Place: "mac", InTeam: true, Rule: crewTeamAgentRule{Audience: crewTeamAudienceChosen, People: []string{"owner"}, ChatShare: crewChatShareLive}},
+			"asha-whole":  {ID: "asha-whole", OwnerID: "u-asha", Tab: "t1", ChatKey: project + ":chat:t1", Name: "Public helper", Place: "mac", InTeam: true, Rule: crewTeamAgentRule{}},
+			"ravi-chosen": {ID: "ravi-chosen", OwnerID: "u-ravi", Tab: "t2", ChatKey: project + ":chat:t2", Name: "Chosen only", Place: "mac", InTeam: true, Rule: crewTeamAgentRule{Audience: crewTeamAudienceChosen, People: []string{"owner"}}},
 		},
 	}
 	if err := writeCrewTeam(team); err != nil {
@@ -406,14 +372,14 @@ func TestTeamDigestAgentLimitedToPickedPeopleBecomesPrivate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a := team.Agents["ravi-chosen"]; a.InTeam || a.Rule.Audience != "" || len(a.Rule.People) != 0 || a.Rule.ChatShare != crewChatShareLive {
-		t.Fatalf("agent limited to picked people must read as Private with its chat choice kept: %+v", a)
+	if a := team.Agents["ravi-chosen"]; a.InTeam || a.Rule.Audience != "" || len(a.Rule.People) != 0 {
+		t.Fatalf("agent limited to picked people must read as Private: %+v", a)
 	}
 	if a := team.Agents["asha-whole"]; !a.InTeam {
 		t.Fatalf("a whole-Team agent must stay shared: %+v", a)
 	}
 	counts := crewTeamDigestCountsOf(team)
-	if counts.WholeChat != 1 || counts.SummariesOnly != 0 || counts.Private != 0 {
+	if counts.WholeChat != 1 || counts.Private != 0 {
 		t.Fatalf("chosen-audience agent must not be counted in whole-Team digest: %+v", counts)
 	}
 

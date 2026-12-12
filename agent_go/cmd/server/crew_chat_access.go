@@ -26,7 +26,7 @@ func (t crewTeam) ownerChatAccess(id string, now time.Time) map[string]string {
 		return nil
 	}
 	out := map[string]string{}
-	if a.ChatTeam || (a.InTeam && crewChatShareReadable(a.Rule.ChatShare)) {
+	if a.ChatTeam || a.InTeam {
 		out["*"] = "view"
 	}
 	for _, user := range a.ChatPeople {
@@ -69,11 +69,6 @@ func (t *crewTeam) editChatAccess(id, owner, action, scope string, people []stri
 				return errCrewTeamAudiencePerson
 			}
 		}
-	}
-	// A personal invite must leave an existing Whole chat rule unchanged.
-	// Only replacing or removing the Team grant supersedes that rule.
-	if (whole || action == "stop_chat") && crewChatShareReadable(a.Rule.ChatShare) {
-		a.Rule.ChatShare = crewChatShareSummaries
 	}
 	p, active := t.activePairForAgent(id, now)
 	if !active {

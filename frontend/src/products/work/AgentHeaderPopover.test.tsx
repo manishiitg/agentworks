@@ -19,7 +19,7 @@ vi.mock('./openTeammateAgent', () => ({ openTeammateAgent: vi.fn() }))
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 afterEach(() => vi.clearAllMocks())
 
-const agent: any = { key: 'agent-1', name: 'Reviewer', ask: { on: true, can_change: true, can_edit: true, title: 'Share with the team', summary:'SERVER CURRENT CHOICES', setup_ask:'Explain these saved choices, and offer changes.', chat_share: 'agent', share: 'team', chat_private: true, chat_options: [{ value: 'whole', label: 'Whole chat', line: 'Read it.' }, { value: 'summaries', label: 'Summaries only', line: 'Ask only.' }], share_options: [{ value: 'only_me', label: 'Only me', line: 'Nobody else.' }, { value: 'team', label: 'Team', line: 'Ask it.' }], line: 'Only you', purpose: 'Reviews layouts.', limits: 'Answer theme questions.', needs_setup: false, change_ask: 'CHANGE IN CHAT' } }
+const agent: any = { key: 'agent-1', name: 'Reviewer', ask: { on: true, can_change: true, can_edit: true, title: 'Share with the team', summary:'SERVER CURRENT CHOICES', setup_ask:'Explain these saved choices, and offer changes.', share: 'team', share_options: [{ value: 'only_me', label: 'Only me', line: 'Nobody else.' }, { value: 'team', label: 'Team', line: 'Ask it.' }], line: 'Only you', purpose: 'Reviews layouts.', limits: 'Answer theme questions.', needs_setup: false, change_ask: 'CHANGE IN CHAT' } }
 
 it('uses the same admitted agent-rule payloads in the header and right panel', async () => {
  const host = document.createElement('div'); document.body.append(host); const root = createRoot(host)

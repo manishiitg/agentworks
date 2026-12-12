@@ -435,7 +435,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
       placeLabel: tab.metadata?.agentProfileOnlineProject?.kind === 'ssh' ? tab.metadata.agentProfileOnlineProject.machineName : chat?.machine_name,
       ownerId: mine ? undefined : tabOwnerId(tab), owner: mine ? undefined : personName(tabOwnerId(tab)),
       // A teammate's agent with a private chat can be asked, not added to your groups (owner, 28 Nov).
-      messageOnly: !mine && teamAgentForTab(teamState, tab.metadata?.agentProfileConversationKey, false, false)?.chat_share === 'agent' || undefined,
+      messageOnly: !mine && !!teamAgentForTab(teamState, tab.metadata?.agentProfileConversationKey, false, false)?.chat_private_line || undefined,
       // Hiding only affects the sidebar, never the tab, keyboard order or agent's work.
       sidebarHidden: mine && chat?.can_write !== false && chat?.pinned === false,
       sidebarOrder: chat ? sidebarOrder.get(chat.conversation_key) : undefined,

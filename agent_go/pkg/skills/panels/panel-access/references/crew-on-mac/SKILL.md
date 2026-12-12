@@ -23,7 +23,7 @@ From chat, inspect `manage_crew_sync action=status` first (it returns both any s
 - `reach_off` turns off Remote Control (stops an active direct tunnel or removes the server online copy). It is refused while Team is on: explain that dependency and ask whether the owner wants the Team off, rather than claiming it was disabled automatically.
 
 Other people and their agents reach this project's agents only through its
-Team (`Private`, only you, or `Team` — teammates can ask it; its chat is **Whole chat** or **Summaries only** [default for new agents; daily digest only]).
+Team (`Team`, the default for new chats: teammates see it, read its chat and ask it once it has a purpose line; or `Private`, only you).
 
 ## Keep work running while the Mac is off
 
@@ -55,7 +55,7 @@ installed packages, Git internals and caches; do not promise a complete disk cop
 The owner can use `manage_crew_sync team` for the Mac's Team switch. With several
 networks, choose the requested connection before turning it on. Use its admitted
 `share`/`unshare` actions for an own agent, respecting default-agent/last-shared-agent
-rules. Use `team_sync agent_rule` for sharing (`share`: `only_me`/`team`; `chat_level`: `whole`/`summaries`; `team` is the whole Team), and its limits when teammates ask (or `team_sync agent_visibility` with `in_team` for a quick Shared with team / Only me toggle).
+rules. Use `team_sync agent_rule` for sharing (`share`: `only_me`/`team`; `team` is the whole Team), and its limits when teammates ask (or `team_sync agent_visibility` with `in_team` for a quick Shared with team / Only me toggle).
 There is no `team_all` action in this tool; do not invent one.
 
 In a project everyone uses their own Vault (personal and shared vaults), the owner

@@ -88,8 +88,8 @@ export function saveCatchUpChoice(kind: CatchUpKind, since: CatchUpSince, button
   } catch { /* private window: not kept */ }
 }
 
-/** Whether teammates can read this own agent's chat (shared, chat not Summaries-only or private): the Catch up warning. */
+/** Whether teammates can read this own agent's chat (Team, #7509): the Catch up warning. */
 export function teamCanReadChat(state: TeamTabState, tab: ChatTab) {
   const agent = teamAgentForTab(state, tab.metadata?.agentProfileConversationKey, tab.metadata?.agentProfileIsDefaultAgent === true, true)
-  return Boolean(agent?.in_team && (agent.chat_share === '' || agent.chat_share === 'write'))
+  return Boolean(agent?.in_team)
 }

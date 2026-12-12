@@ -43,7 +43,6 @@ func TestCrewTeamHeaderStreamParityAndEarlyStop(t *testing.T) {
 			Place:   "mac",
 			InTeam:  i%2 == 0,
 			Rule: crewTeamAgentRule{
-				ChatShare:     crewChatShareSummaries,
 				WhenOthersAsk: "Summarize recent changes and cite exact files and commit SHAs.",
 			},
 		}

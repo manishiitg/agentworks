@@ -81,8 +81,8 @@ func (t crewTeam) withProjectRecords() crewTeam {
 			agents = maps.Clone(t.Agents)
 		}
 		agents[id] = row
-		logOnChange("team_project_record_row|"+t.ProjectID+"|"+id, "[CREW_TEAM] project=%s event=project_record_row agent=%s online_project=%s team_copy_in_team=%t in_team=%t chat_share=%q reason=%q",
-			t.ProjectID, id, crewTeamRowProject(t, a.OwnerID), a.InTeam, row.InTeam, row.Rule.ChatShare, "the project's own record differs from the Team's copy")
+		logOnChange("team_project_record_row|"+t.ProjectID+"|"+id, "[CREW_TEAM] project=%s event=project_record_row agent=%s online_project=%s team_copy_in_team=%t in_team=%t reason=%q",
+			t.ProjectID, id, crewTeamRowProject(t, a.OwnerID), a.InTeam, row.InTeam, "the project's own record differs from the Team's copy")
 	}
 	if agents != nil {
 		t.Agents = agents
@@ -129,7 +129,7 @@ func crewTeamProjectRecordTarget(ctx context.Context, project, person, key strin
 		_ = updateCrewTeamRegisteredAgent(online, maker, id, func(a *crewTeamRegisteredAgent) {
 			a.InTeam, a.Rule = reg.InTeam, reg.Rule
 		})
-		log.Printf("[CREW_TEAM] project=%s event=project_record_seeded agent=%s online_project=%s project_agent=%s user=%s in_team=%t chat_share=%q", project, reg.ID, online, id, logUsernameForUserID(maker), reg.InTeam, reg.Rule.ChatShare)
+		log.Printf("[CREW_TEAM] project=%s event=project_record_seeded agent=%s online_project=%s project_agent=%s user=%s in_team=%t", project, reg.ID, online, id, logUsernameForUserID(maker), reg.InTeam)
 	}
 	log.Printf("[CREW_TEAM] project=%s event=project_record_target agent=%s online_project=%s user=%s outcome=moved", project, reg.ID, online, logUsernameForUserID(maker))
 	return online, maker, reg.ChatKey

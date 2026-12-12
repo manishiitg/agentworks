@@ -121,7 +121,7 @@ it('does not apply my working-copy move gate to a teammate I am watching or my l
 // fork it now. A chat hidden after the list was read is still refused by the server without touching the watched tab.
 it('offers Fork only when the server allows it and shows a later Hidden refusal without touching the watched chat',async()=>{
  f.tabs.watch={name:'Peer agent',metadata:{agentProfileProjectId:'crew',agentProfileTabCanWrite:false,agentProfileTabOwnerID:'peer',agentProfileConversationKey:'peer-chat'}}
- f.team={target:{project:'remote-crew',connection:'saved',localProject:'crew'},view:{agents:[{id:'peer',name:'Peer agent',owner_name:'Colleague',place:'mac',in_team:true,chat_share:'agent'}]}}
+ f.team={target:{project:'remote-crew',connection:'saved',localProject:'crew'},view:{agents:[{id:'peer',name:'Peer agent',owner_name:'Colleague',place:'mac',in_team:true}]}}
  const request=vi.fn().mockResolvedValue({ok:false,json:async()=>({error:{message:"This chat is hidden. You can't fork it."}})})
  vi.stubGlobal('fetch',request)
  // Fork sits at the box, never in the header (#6071).
@@ -161,13 +161,13 @@ it('shows a server-project co-owner chat when team.on is false and backend admit
 // Owner, 7 Dec: an Only-me chat its owner is pairing with you (not in the Team) shows its chat, not a blank view.
 it('shows the chat of an Only-me agent its owner is pairing with you',async()=>{
  f.tabs.watch={name:'Paired agent',metadata:{agentProfileProjectId:'crew',agentProfileTabCanWrite:false,agentProfileTabOwnerID:'colleague',agentProfileConversationKey:'crew:chat:paired'}}
- f.team={target:{project:'crew'},view:{team:{on:true},agents:[{id:'peer',name:'Paired agent',owner_name:'Colleague',place:'mac',in_team:false,can_pair_write:true,chat_share:'agent',chat_private_line:'Colleague keeps this chat private.'}],reachable:[]}}
+ f.team={target:{project:'crew'},view:{team:{on:true},agents:[{id:'peer',name:'Paired agent',owner_name:'Colleague',place:'mac',in_team:false,can_pair_write:true,chat_private_line:'Colleague keeps this chat private.'}],reachable:[]}}
  function Probe(){const lines=useChatShareLines('watch');return <span data-testid="private">{lines.private||'visible'}</span>}
  await act(async()=>root.render(<Probe/>))
  expect(host.querySelector('[data-testid="private"]')?.textContent).toBe('visible')
  // #7216: a personal view invite survives a downgrade from participation.
  const peer=f.team.view.agents[0]
- f.team.view.agents=[{...peer,can_pair_write:false,chat_invited:true,chat_share:'',chat_private_line:''}]
+ f.team.view.agents=[{...peer,can_pair_write:false,chat_invited:true,chat_private_line:''}]
  await act(async()=>root.render(<Probe/>))
  expect(host.querySelector('[data-testid="private"]')?.textContent).toBe('visible')
  f.team.view.agents=[]

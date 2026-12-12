@@ -101,9 +101,10 @@ func (api *StreamingAPI) admitTurnAgentRefs(ctx context.Context, req *QueryReque
 					continue
 				}
 				n := firstNonEmptyTrimmed(stringField(m["name"]), stringField(m["label"]), "Agent")
-				access := "Summaries only"
-				if canRead, _ := m["can_read_chat"].(bool); canRead {
-					access = "Whole chat, btw allowed"
+				// A Team chat is readable; a live ask (ask, btw) needs its purpose line (#7509).
+				access := "chat readable, btw and ask allowed"
+				if strings.TrimSpace(stringField(m["purpose"])) == "" {
+					access = "chat readable, no purpose yet so it can't be asked: ask the person instead"
 				}
 				presence := "offline"
 				if online, _ := m["online"].(bool); online {
@@ -229,7 +230,7 @@ func (api *StreamingAPI) admitTurnAgentRefs(ctx context.Context, req *QueryReque
 		notes = append(notes, "Referenced agents for this turn (verified reachable; use messages action=btw/ask/send, agent_status, or read_agent_chat with the exact target, do not substitute another agent):\n"+strings.Join(lines, "\n"))
 	}
 	if len(personLines) > 0 {
-		notes = append(notes, "Referenced teammates for this turn (verified in your Team; do not widen access): check saved work first with team_sync action=search (person=<name>, since=\"today\" with your timezone for today); if current verification is needed on a Whole-chat agent, use non-interrupting messages action=btw (or ask_agent_btw); use live messages action=ask only when live work is needed and allowed; if they have no shared agents, ask them directly with messages send target=\"person:<id>\" (a question card in their Needs you; the answer comes back to this chat):\n"+strings.Join(personLines, "\n"))
+		notes = append(notes, "Referenced teammates for this turn (verified in your Team; do not widen access): check saved work first with team_sync action=search (person=<name>, since=\"today\" with your timezone for today); if current verification is needed on an agent that can be asked, use non-interrupting messages action=btw (or ask_agent_btw); use live messages action=ask only when live work is needed and allowed; if they have no shared agents, ask them directly with messages send target=\"person:<id>\" (a question card in their Needs you; the answer comes back to this chat):\n"+strings.Join(personLines, "\n"))
 	}
 	if refusedCount == 1 {
 		notes = append(notes, "Note: 1 referenced agent is not reachable from this project, its Team, or a linked project and was left out.")

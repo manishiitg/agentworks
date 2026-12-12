@@ -632,17 +632,56 @@ func crewTeamAskTarget(ctx context.Context, viewer string, target triggerTarget,
 	if offline != "" && offline != crewTeamOfflineWait {
 		return target, admissionRefused(`offline can only be "wait". To read the agent's chat instead, use messages action=history.`)
 	}
-	endpoint := targetMessageEndpoint(viewer, target)
-	address, err := crewTeamEndpointAddress(ctx, endpoint)
-	if err != nil {
-		return target, err
-	}
-	row, t, err := crewTeamAdmitAddress(ctx, viewer, address)
+	row, t, err := crewTeamAdmitLiveAsk(ctx, viewer, target, "ask")
 	if err != nil {
 		return target, err
 	}
 	askCtx := context.WithValue(ctx, UserContextKey, &UserClaims{UserID: viewer})
 	return target, crewTeamRouteAsk(askCtx, t, row, offline)
+}
+
+// crewTeamAdmitLiveAsk admits a new message that wakes a teammate's Team agent (ask, queue or send): the same Team row an
+// ask uses, plus its purpose line. A target that is not a Team agent passes unchanged.
+func crewTeamAdmitLiveAsk(ctx context.Context, viewer string, target triggerTarget, kind string) (crewTeamReachableAgent, crewTeam, error) {
+	if target.TeamAgentID == "" {
+		return crewTeamReachableAgent{}, crewTeam{}, nil
+	}
+	address, err := crewTeamEndpointAddress(ctx, targetMessageEndpoint(viewer, target))
+	if err != nil {
+		return crewTeamReachableAgent{}, crewTeam{}, err
+	}
+	row, t, err := crewTeamAdmitAddress(ctx, viewer, address)
+	if err != nil {
+		return crewTeamReachableAgent{}, crewTeam{}, err
+	}
+	return row, t, crewTeamLiveAskRefusal(t, row, viewer, kind)
+}
+
+// crewTeamLiveAskRefusal refuses a live ask (ask, queue, btw: waking a teammate's agent to work) to a Team agent with no
+// purpose line (owner, 12 Dec, #7509). The agent stays listed and readable; the refusal names its person to ask instead.
+// The caller's own agents are never refused here.
+func crewTeamLiveAskRefusal(t crewTeam, row crewTeamReachableAgent, viewer, kind string) error {
+	registered, ok := t.Agents[row.ID]
+	if !ok {
+		return nil
+	}
+	owner := firstNonEmptyTrimmed(crewTeamProjectMaker(registered.OwnerID), registered.OwnerID)
+	if owner == viewer || !crewTeamAgentNeedsPurpose(firstNonEmptyTrimmed(row.Purpose, t.withProjectRecord(registered).Purpose)) {
+		return nil
+	}
+	log.Printf("[TEAM_AGENT_REACH] project=%s agent=%s caller=%s event=%s outcome=refused reason=no_purpose", t.ProjectID, row.ID, viewer, kind)
+	return agentAdmissionRefusal{err: crewTeamNoPurposeError{line: crewTeamNoPurposeLine(owner)}}
+}
+
+// crewTeamNoPurposeError is a live ask refused because the agent has no purpose line; a screen gets code no_purpose.
+type crewTeamNoPurposeError struct{ line string }
+
+func (e crewTeamNoPurposeError) Error() string { return e.line }
+
+// crewTeamNoPurposeLine is the plain way out of a refused live ask to an agent with no purpose line.
+func crewTeamNoPurposeLine(owner string) string {
+	person := firstNonEmptyTrimmed(crewPersonShortName(owner), "its person")
+	return fmt.Sprintf("This agent has no purpose line yet, so it can't be asked. Ask %s instead (#%s). You can still read its chat (messages action=%s).", person, person, crewTeamChatReadAction)
 }
 
 // Team asks reuse the publication mechanism (into the agent's one chat, #3469), but

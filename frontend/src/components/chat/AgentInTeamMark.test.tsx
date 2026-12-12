@@ -14,13 +14,18 @@ vi.mock('../../products/work/ShareCrew', () => ({
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
 describe('AgentInTeamMark and describeAgentShare', () => {
-  it('returns null for private agents and renders nothing', async () => {
+  // #7509: one switch, Team or Private. Team is listed and readable; Private shows nothing.
+  it('shows one Team state and nothing for Private agents', async () => {
     expect(describeAgentShare(undefined)).toBeNull()
-    expect(describeAgentShare({ inTeam: false, chatShare: 'live' })).toBeNull()
-    expect(agentTeamShareFromRow({ mine: true, in_team: false, chat_share: 'live' })).toBeUndefined()
-    expect(agentTeamShareFromRow({ mine: true, in_team: true })).toEqual({
-      inTeam: true,
-      chatShare: 'live',
+    expect(describeAgentShare({ inTeam: false })).toBeNull()
+    expect(agentTeamShareFromRow({ mine: true, in_team: false })).toBeUndefined()
+    expect(agentTeamShareFromRow({ mine: true, in_team: true })).toEqual({ inTeam: true })
+    expect(describeAgentShare({ inTeam: true })).toEqual({
+      headerLabel: 'Team',
+      shortLabel: 'Team',
+      tooltip: 'Team: everyone on the Team can read its chat and ask it',
+      tone: 'team-visible',
+      hidden: false,
     })
 
     const host = document.createElement('div')
@@ -29,42 +34,11 @@ describe('AgentInTeamMark and describeAgentShare', () => {
       await act(async () => root.render(<AgentInTeamMark on={false} />))
       expect(host.innerHTML).toBe('')
 
-      await act(async () => root.render(<AgentInTeamMark on share={{ inTeam: true, chatShare: 'agent' }} />))
-      expect(host.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Private chat: everyone on the Team can ask it and hand it work, not read its chat')
-
-      await act(async () => root.render(<AgentInTeamMark on share={{ inTeam: true, chatShare: 'summaries' }} />))
-      expect(host.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Summaries only: everyone on the Team can ask it and see summaries, not the full chat')
-
-      await act(async () => root.render(<AgentInTeamMark on share={{ inTeam: true, chatShare: 'live' }} />))
-      expect(host.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Team: everyone on the Team can ask it, hand it work and read its chat')
+      await act(async () => root.render(<AgentInTeamMark on share={{ inTeam: true }} />))
+      expect(host.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Team: everyone on the Team can read its chat and ask it')
     } finally {
       await act(async () => root.unmount())
     }
-  })
-
-  it('distinguishes chat visible vs hidden', () => {
-    expect(describeAgentShare({ inTeam: true, chatShare: 'live' })).toEqual({
-      headerLabel: 'Team',
-      shortLabel: 'Team',
-      tooltip: 'Team: everyone on the Team can ask it, hand it work and read its chat',
-      tone: 'team-visible',
-      hidden: false,
-    })
-    expect(describeAgentShare({ inTeam: true, chatShare: 'agent' })).toEqual({
-      headerLabel: 'Team · Private chat',
-      shortLabel: 'Private chat',
-      tooltip: 'Private chat: everyone on the Team can ask it and hand it work, not read its chat',
-      tone: 'team-hidden',
-      hidden: true,
-    })
-    expect(describeAgentShare({ inTeam: true, chatShare: 'summaries' })).toEqual({
-      headerLabel: 'Team · Summaries only',
-      shortLabel: 'Summaries only',
-      tooltip: 'Summaries only: everyone on the Team can ask it and see summaries, not the full chat',
-      tone: 'team-hidden',
-      hidden: true,
-      summaries: true,
-    })
   })
 })
 
@@ -88,12 +62,12 @@ describe('AgentHeaderLine agent access', () => {
       name: 'Design',
       isDefault: false,
       inTeam: true,
-      teamShare: { inTeam: true, chatShare: 'agent' },
+      teamShare: { inTeam: true },
       actions: { forkTo, fork, rename, setSidebarHidden },
       info: {
         name: 'Design',
         sharing: { projectId: 'crew', agentKey: 'design' },
-        teamShare: { inTeam: true, chatShare: 'agent' },
+        teamShare: { inTeam: true },
         onRemove,
       },
     }

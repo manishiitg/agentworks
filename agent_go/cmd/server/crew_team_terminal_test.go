@@ -21,12 +21,12 @@ import (
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
-// A chat told to join starts in the Team (the join is the share, owner 10 Dec) with its chat Summaries only; no limits.
-func TestTerminalTeamJoinStartsSummariesOnlyAndKeepsNativeSessionIdentity(t *testing.T) {
+// A chat told to join starts Team (listed and readable, owner 12 Dec, #7509) with no limits.
+func TestTerminalTeamJoinStartsTeamAndKeepsNativeSessionIdentity(t *testing.T) {
 	named := namedMessageAgent{ID: "named-agent", UserID: "owner", Name: "session-label", Attachment: &namedAgentAttachment{ID: "lease", SessionID: "exact-native-session", Provider: "claude"}}
 	a := newCrewTeamTerminalAgent(crewTeamAgentIDPrefix+"11111111-1111-4111-8111-111111111111", "owner", named)
-	if !a.InTeam || a.Rule.ChatShare != crewChatShareSummaries || a.Rule.WhenOthersAsk != "" {
-		t.Fatal("joining must start the agent in the Team with its chat Summaries only and no limits")
+	if !a.InTeam || !a.Rule.empty() {
+		t.Fatal("joining must start the agent in the Team with no limits")
 	}
 	if a.ChatKey != named.Attachment.SessionID || a.OwnerID != named.UserID || a.Kind != "terminal" {
 		t.Fatal("terminal identity must come from the admitted native attachment")
@@ -334,35 +334,38 @@ func TestTerminalTeamJoinUsesAttachedIdentityAndPairedCopy(t *testing.T) {
 			}
 			id, _ := out["agent_id"].(string)
 			row := saved.Agents[id]
-			// An explicit join is In team with a Summaries-only chat (owner, 10 Dec; newCrewTeamTerminalAgent).
-			if row.ID == "" || !row.InTeam || row.Rule.ChatShare != crewChatShareSummaries || row.Terminal == nil || row.Terminal.NamedAgentID != attached.AgentID || row.ChatKey != attached.SessionID {
-				t.Fatal("join did not preserve exact native identity and the In team / Summaries only defaults")
+			// An explicit join is In team (owner, 12 Dec, #7509; newCrewTeamTerminalAgent).
+			if row.ID == "" || !row.InTeam || !row.Rule.empty() || row.Terminal == nil || row.Terminal.NamedAgentID != attached.AgentID || row.ChatKey != attached.SessionID {
+				t.Fatal("join did not preserve exact native identity and the In team default")
 			}
 			// #6242: the joined chat sets its own sharing from its Team tool, through the app's agent-rule checks (on the
 			// owner's Mac Crew too, from the row's proven Mac pair). It never names another agent, and another person's
 			// session cannot reach this row.
-			extra = map[string]any{"chat_level": "whole"}
-			if status, out := request(token, attached, "agent_rule"); status != 200 || out["chat_level"] != "whole" {
+			extra = map[string]any{"share": "only_me"}
+			if status, out := request(token, attached, "agent_rule"); status != 200 || out["share"] != "only_me" {
 				t.Fatalf("own chat could not set its sharing: %d %v", status, out)
 			}
-			if saved, _ = readCrewTeam("alpha"); saved.Agents[id].Rule.ChatShare != crewChatShareLive {
+			if saved, _ = readCrewTeam("alpha"); saved.Agents[id].InTeam {
 				t.Fatal("own agent rule was not saved on the session's row")
 			}
-			extra = map[string]any{"chat_level": "whole", "agent_key": "teammate-agent"}
+			extra = map[string]any{"share": "team", "agent_key": "teammate-agent"}
 			if status, _ := request(token, attached, "agent_rule"); status != 403 || !strings.Contains(logs.String(), "event=agent_rule") || !strings.Contains(logs.String(), "reason=agent_not_this_session") {
 				t.Fatalf("a chat changed another agent's sharing: %d", status)
 			}
-			extra = map[string]any{"chat_level": "whole", "agent_key": id}
+			extra = map[string]any{"share": "team", "agent_key": id}
 			if status, _ := request(memberToken, invited, "agent_rule"); status != 403 {
 				t.Fatalf("another person's session changed this chat's sharing: %d", status)
 			}
-			extra = map[string]any{"chat_level": "whole"}
+			if saved, _ = readCrewTeam("alpha"); saved.Agents[id].InTeam {
+				t.Fatal("a refused change altered the session's row")
+			}
+			extra = map[string]any{"share": "team"}
 			if status, _ := request(token, attached, "agent_rule"); status != 200 {
 				t.Fatalf("own chat could not restore its sharing: %d", status)
 			}
 			extra = nil
-			if saved, _ = readCrewTeam("alpha"); saved.Agents[id].Rule.ChatShare != crewChatShareLive {
-				t.Fatal("a refused change altered the session's row")
+			if saved, _ = readCrewTeam("alpha"); !saved.Agents[id].InTeam {
+				t.Fatal("own chat's Team choice was not saved")
 			}
 			row = saved.Agents[id]
 			// The rest of this fixture is the person sharing the agent (Live, so its chat syncs; hidden further down).
@@ -574,7 +577,7 @@ func TestTerminalTeamJoinUsesAttachedIdentityAndPairedCopy(t *testing.T) {
 			// The actual Live handler must refuse before any Mac/native read unless
 			// the person chose Live and both people remain in this Team.
 			saved.People[0].Invited = false
-			row.InTeam, row.Rule.ChatShare = true, crewChatShareAgent
+			row.InTeam = false // Private (#7509)
 			saved.Agents[id] = row
 			if e = writeCrewTeamAgentFixture(saved); e != nil {
 				t.Fatal(e)
@@ -601,25 +604,22 @@ func TestTerminalTeamJoinUsesAttachedIdentityAndPairedCopy(t *testing.T) {
 				t.Fatal("a scoped caller borrowed the person's private transcript access")
 			}
 			if res := liveRead(); res.Code != 403 || calls != before {
-				t.Fatal("a hidden chat reached the native journal", res.Code)
-			}
-			if res := liveRead("owner"); res.Code != 200 || !strings.Contains(res.Body.String(), "Live-only fixture") {
-				t.Fatal("owner could not read their own hidden-chat terminal", res.Code, res.Body.String())
-			}
-			if output := logs.String(); !strings.Contains(output, "[NATIVE_CONVERSATION] project=alpha agent="+id+" action=loaded reason=ok status=200 ms=") || strings.Contains(output, "Live-only fixture") {
-				t.Fatal("native load lacks IDs/timing receipt or logs transcript text")
+				t.Fatal("a Private chat reached the native journal", res.Code)
 			}
 			// Native conversations no longer have a direct composer: the person
 			// replies in the terminal. The authenticated Bridge exchange below
 			// covers current inbox delivery and the original-thread reply.
 			before = calls
-			row.Rule.ChatShare = crewChatShareLive
+			row.InTeam = true
 			saved.Agents[id] = row
 			if e = writeCrewTeamAgentFixture(saved); e != nil {
 				t.Fatal(e)
 			}
 			if res := liveRead(); res.Code != 200 || calls != before+1 || !strings.Contains(res.Body.String(), "Live-only fixture") {
 				t.Fatal("admitted Live read failed", res.Code, res.Body.String())
+			}
+			if output := logs.String(); !strings.Contains(output, "[NATIVE_CONVERSATION] project=alpha agent="+id+" action=loaded reason=ok status=200 ms=") || strings.Contains(output, "Live-only fixture") {
+				t.Fatal("native load lacks IDs/timing receipt or logs transcript text")
 			}
 			saved.People[0].Invited = true
 			if e = writeCrewTeamAgentFixture(saved); e != nil {
@@ -652,6 +652,15 @@ func TestTerminalTeamJoinUsesAttachedIdentityAndPairedCopy(t *testing.T) {
 					t.Fatal(err)
 				}
 				return out
+			}
+			// #7509 (owner, 12 Dec): without a purpose line, a Team terminal agent is readable (above) but live mail is refused.
+			if _, err := sender.Call(t.Context(), "messages", map[string]any{"agent_name": "member-terminal", "action": "send", "target": "agent:owner/terminal", "message": "Team fixture question", "submission_id": "team-question-no-purpose"}); err == nil || !strings.Contains(err.Error(), "no_purpose") {
+				t.Fatalf("a live send to a purpose-less terminal agent was not refused with no_purpose: %v", err)
+			}
+			row.Purpose = "Answers team terminal questions"
+			saved.Agents[id] = row
+			if e = writeCrewTeamAgentFixture(saved); e != nil {
+				t.Fatal(e)
 			}
 			receipt := mail(sender, map[string]any{"action": "send", "target": "agent:owner/terminal", "message": "Team fixture question", "submission_id": "team-question"})
 			inbox, _ := receipt["inbox_id"].(string)
@@ -794,7 +803,7 @@ func TestTerminalTeamJoinUsesAttachedIdentityAndPairedCopy(t *testing.T) {
 				t.Fatal("rebound terminal accepted Team mail before explicit rejoin")
 			}
 			attached = replacement // the Mac now proves the explicitly rejoined lease
-			if status, out := request(token, attached); status != 200 || out["agent_id"] != id || out["in_team"] != true || out["chat_share"] != crewChatShareLive {
+			if status, out := request(token, attached); status != 200 || out["agent_id"] != id || out["in_team"] != true {
 				t.Fatalf("explicit rejoin lost stable identity/choices: %d %v", status, out)
 			}
 			// #3357: the pane lists the person's own agent, and opens only agents it lists.
@@ -865,11 +874,6 @@ func TestTerminalTeamJoinUsesAttachedIdentityAndPairedCopy(t *testing.T) {
 			if wantedErr != nil || !wanted {
 				t.Fatal("private joined terminal required Put online", wantedErr)
 			}
-			hiddenRow := privateRow
-			hiddenRow.Rule.ChatShare = crewChatShareAgent
-			if wanted, _ = crewOfflineAppWanted(beta, hiddenRow); wanted {
-				t.Fatal("a joined terminal's Hidden chat was still copied to the server (owner, 28 Nov)")
-			}
 			if _, bound := crewOfflineRowBinding(beta, privateRow); !bound {
 				t.Fatal("private joined terminal lost its source binding")
 			}
@@ -877,7 +881,7 @@ func TestTerminalTeamJoinUsesAttachedIdentityAndPairedCopy(t *testing.T) {
 				t.Fatal("native join turned Team on")
 			}
 
-			if a := beta.Agents[betaID]; !a.InTeam || a.Rule.ChatShare != crewChatShareSummaries || a.Rule.WhenOthersAsk != "" {
+			if a := beta.Agents[betaID]; !a.InTeam || !a.Rule.empty() {
 				t.Fatal("off-Team join lost the future sharing defaults")
 			}
 			crewProject = "alpha"
@@ -1074,7 +1078,7 @@ func TestAgentTeamSettingsSentenceAndNextTurnNotice(t *testing.T) {
 		want []string
 	}{
 		{"whole team live", team(crewTeamAgentRule{}, true), []string{"Your owner changed your Team settings", "Anyone on your team can ask Ada", "helps them as it helps you", "read your chat"}},
-		{"hidden with the owner's rule", team(crewTeamAgentRule{ChatShare: crewChatShareAgent, WhenOthersAsk: "No budget talk."}, true), []string{"following your limits", "Your chat is private", "No budget talk."}},
+		{"with the owner's rule", team(crewTeamAgentRule{WhenOthersAsk: "No budget talk."}, true), []string{"following your limits", "read your chat", "No budget talk."}},
 		{"only me", team(crewTeamAgentRule{}, false), []string{"Only you and your agents can reach Ada"}},
 	} {
 		sentence := crewTeamAgentSettingsSentence(tc.t, "owner", "agent-a", "Ada")

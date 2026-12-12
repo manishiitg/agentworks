@@ -49,7 +49,7 @@ describe('Calm left menu (#4797)', () => {
     await act(async () => root.render(
       <AgentRowLine
         name="chat & coding agents"
-        inTeam={{ on: true, share: { inTeam: true, chatShare: 'live' as const } }}
+        inTeam={{ on: true, share: { inTeam: true } }}
         setup={{ reach: 'team' as const, starts_on_own: true, automations: [{ tab: 'main', kind: 'Schedule', name: 'Daily', line: '9 AM', on: true }] }}
         lastAt={recentIso}
         provider="claude-code"
@@ -83,21 +83,6 @@ describe('Calm left menu (#4797)', () => {
 
     const doneMark = host.querySelector('[data-theme-agent-state="done"]')!
     expect(doneMark.className).not.toContain('hidden')
-
-    // Summaries-only sharing renders its own hover mark and tooltip text.
-    await act(async () => root.render(
-      <AgentRowLine
-        name="Digest agent"
-        inTeam={{ on: true, share: { inTeam: true, chatShare: 'summaries' as const } }}
-        state={null}
-        onClick={() => {}}
-      />
-    ))
-    const summariesRow = host.querySelector('button')!
-    const summariesMark = summariesRow.querySelector('[aria-label*="Summaries only"]')!
-    expect(summariesMark.className).toContain('hidden')
-    expect(summariesMark.className).toContain('group-hover:inline-flex')
-    expect(summariesRow.getAttribute('title')).toContain('Summaries only')
   })
 
   it('AgentRowLine keeps one clean left text spine and quiets nested sub-chats (#6103)', async () => {

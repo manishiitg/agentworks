@@ -115,30 +115,19 @@ it('shows sharing marks only on shared agents and leaves private agents clean', 
  const host = document.createElement('div'), root = createRoot(host)
  f.extra = Array.from({ length: 5 }, (_, index) => ({
   tabId: `shared-${index}`, name: `Shared agent ${index}`, inTeam: true,
-  teamShare: index === 0
-   ? { inTeam: true, chatShare: 'agent' }
-   : index === 1
-   ? { inTeam: true, chatShare: 'summaries' }
-   : index === 2
-   ? { inTeam: true, chatShare: 'summaries' }
-   : { inTeam: true, chatShare: 'live' },
+  teamShare: { inTeam: true },
  }))
  try {
   await act(async () => root.render(<SidebarCrewAgents projectId="crew" />))
   // Only-me agents stay clean in the left menu (owner, 26 Nov); shared agents reveal their sharing mark on hover/focus
   // and include it in the row tooltip (owner, 9 Dec).
   expect(host.querySelector('[aria-current="page"] [aria-label="Only you"]')).toBeNull()
-  const privateMark = host.querySelector('button[role="listitem"] [aria-label*="Private chat"]')
-  expect(privateMark?.className).toContain('hidden')
-  expect(privateMark?.className).toContain('group-hover:inline-flex')
-  const summariesMark = host.querySelector('button[role="listitem"] [aria-label*="Summaries only"]')
-  expect(summariesMark?.className).toContain('hidden')
-  expect(summariesMark?.className).toContain('group-hover:inline-flex')
+  const teamMark = host.querySelector('button[role="listitem"] [aria-label^="Team:"]')
+  expect(teamMark?.className).toContain('hidden')
+  expect(teamMark?.className).toContain('group-hover:inline-flex')
   const tips = [...host.querySelectorAll('button[role="listitem"]')].map(row => row.getAttribute('title') || '')
   expect(tips.some(tip => tip.includes('Only you'))).toBe(false)
-  expect(tips.some(tip => tip.includes('Private chat'))).toBe(true)
-  expect(tips.some(tip => tip.includes('Summaries only'))).toBe(true)
-  expect(tips.some(tip => tip.includes('Team: everyone on the Team can ask it, hand it work and read its chat'))).toBe(true)
+  expect(tips.some(tip => tip.includes('Team: everyone on the Team can read its chat and ask it'))).toBe(true)
   expect(host.textContent).not.toMatch(/In team unless marked with a lock|All in team/)
  } finally { f.extra = []; await act(async () => root.unmount()) }
 })
