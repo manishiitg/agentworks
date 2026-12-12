@@ -1,7 +1,7 @@
 import { OwnTerminalAgents } from '../../products/work/OwnTerminalAgents'
 import { Fragment, useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronRight, Cog, Eye, FileText, Globe, LayoutDashboard, ListChecks, MoreHorizontal, PanelRight, PinOff, Rocket, Terminal as TerminalIcon, Users, Workflow, X } from 'lucide-react'
+import { ChevronRight, Cog, FileText, Globe, LayoutDashboard, ListChecks, MoreHorizontal, PanelRight, PinOff, Rocket, Terminal as TerminalIcon, Users, Workflow, X } from 'lucide-react'
 import { AgentActionsMenu, useCrewAgentsStore, type CrewAgentRow, type CrewClosedAgent } from '../chat/AgentCard'
 import { AgentMark, latestTime } from '../chat/AgentIcon'
 import { agentTeamShareFromRow } from '../chat/AgentInTeamMark'
@@ -659,7 +659,6 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
       onNestGroup={editable && agent.key ? groupName => { requestNestGroupUnder(groupName, agent) } : undefined}
       nestTargets={nestTargets}
       onNestUnder={editable ? target => { requestNestUnder(agent, target) } : undefined}
-      onWatchSlack={editable && !agent.ownerId && agent.actions?.watchSlack ? () => { agent.actions?.watchSlack?.(); closeDrawer() } : undefined}
       onSelect={agent.onOpen ? () => agent.onOpen?.() : agent.ownerId && agent.key ? () => {
         openTeammateAgent(projectId, agent.key!, agent.ownerId)
         closeDrawer()
@@ -1059,7 +1058,7 @@ function DropInsertionLine({ edge, indented = false, label }: { edge: 'seam' | '
   )
 }
 
-function AgentRow({ projectId, editable, agent, workerFor, status, pairJoin, teamProvider, watches, pendingDrafts, active, containsActive, nested, trailing, dragging, onDrag, draggingGroup, onDragGroupEnd, topDropSlot, localReorder, onTopDropChange, onDropAtTop, popup, reordering, onSelect, person, groupMenu, canNest, onNest, canNestGroup, onNestGroup, nestTargets, onNestUnder, onWatchSlack }: { projectId: string; editable: boolean; popup: boolean; reordering: boolean; onSelect: (tabId: string) => void; agent: CrewAgentRow; workerFor?: string; status: string; pairJoin?: 'live' | 'joined' | 'offline' | 'hosting'; teamProvider?: string; watches?: SessionActiveWatches; pendingDrafts?: SessionPendingDrafts; active: boolean; containsActive?: boolean; nested?: boolean; trailing?: ReactNode; dragging: string | null; onDrag: (key: string | null) => void; draggingGroup: string | null; onDragGroupEnd: () => void; topDropSlot?: TopDropSlot; localReorder?: LocalReorderSlot; onTopDropChange?: (next: { before: string | null } | null) => void; onDropAtTop?: (beforeId: string | null) => void; person?: string; groupMenu?: (done: () => void) => ReactNode; canNest?: (fromKey: string) => NestCheck; onNest?: (fromKey: string) => void; canNestGroup?: (groupName: string) => NestCheck; onNestGroup?: (groupName: string) => void; nestTargets?: CrewAgentRow[]; onNestUnder?: (target: CrewAgentRow) => void; onWatchSlack?: () => void }) {
+function AgentRow({ projectId, editable, agent, workerFor, status, pairJoin, teamProvider, watches, pendingDrafts, active, containsActive, nested, trailing, dragging, onDrag, draggingGroup, onDragGroupEnd, topDropSlot, localReorder, onTopDropChange, onDropAtTop, popup, reordering, onSelect, person, groupMenu, canNest, onNest, canNestGroup, onNestGroup, nestTargets, onNestUnder }: { projectId: string; editable: boolean; popup: boolean; reordering: boolean; onSelect: (tabId: string) => void; agent: CrewAgentRow; workerFor?: string; status: string; pairJoin?: 'live' | 'joined' | 'offline' | 'hosting'; teamProvider?: string; watches?: SessionActiveWatches; pendingDrafts?: SessionPendingDrafts; active: boolean; containsActive?: boolean; nested?: boolean; trailing?: ReactNode; dragging: string | null; onDrag: (key: string | null) => void; draggingGroup: string | null; onDragGroupEnd: () => void; topDropSlot?: TopDropSlot; localReorder?: LocalReorderSlot; onTopDropChange?: (next: { before: string | null } | null) => void; onDropAtTop?: (beforeId: string | null) => void; person?: string; groupMenu?: (done: () => void) => ReactNode; canNest?: (fromKey: string) => NestCheck; onNest?: (fromKey: string) => void; canNestGroup?: (groupName: string) => NestCheck; onNestGroup?: (groupName: string) => void; nestTargets?: CrewAgentRow[]; onNestUnder?: (target: CrewAgentRow) => void }) {
   const baseState = useSidebarAgentState(projectId, agent)
   const state: AgentMenuState = pendingDrafts && pendingDrafts.count > 0 ? 'waiting' : baseState
   // An idle row shows when it was last active, from the active-session list the app already holds (nothing new is read).
@@ -1111,7 +1110,7 @@ function AgentRow({ projectId, editable, agent, workerFor, status, pairJoin, tea
   const canDropGroup = Boolean(editable && draggingGroup && targetKey && (canReorderBefore || canReorderAfter || groupNestCheck.ok || groupNestCheck.reason))
   const canDrop = canDropAgent || canDropGroup
   const hasNestMenu = Boolean(editable && nestTargets?.length && onNestUnder)
-  const hasActions = editable && (canMarkUnread || Boolean(groupMenu) || hasNestMenu || Boolean(onWatchSlack) || Boolean(agent.info?.onRemove) || Boolean(actions && (actions.fork || actions.forkToProject || actions.rename || actions.moveUp || actions.moveDown || actions.setSidebarHidden)))
+  const hasActions = editable && (canMarkUnread || Boolean(groupMenu) || hasNestMenu || Boolean(agent.info?.onRemove) || Boolean(actions && (actions.fork || actions.forkToProject || actions.rename || actions.moveUp || actions.moveDown || actions.setSidebarHidden)))
   const activeDrag = Boolean((dragging && dragging !== targetKey) || draggingGroup)
   const isBeingDragged = Boolean(dragKey && dragging === dragKey)
   const dropClass = !activeDrag || !dropState.mode ? ''
@@ -1213,12 +1212,6 @@ function AgentRow({ projectId, editable, agent, workerFor, status, pairJoin, tea
         {hasNestMenu && <div className="mb-0.5 border-b border-border pb-0.5">
           <button type="button" role="menuitem" className={`${menuItem} justify-between`} onClick={() => setPickingParent(true)}>
             <span>Move under…</span><ChevronRight aria-hidden="true" className="h-3 w-3 shrink-0 text-muted-foreground" />
-          </button>
-        </div>}
-        {onWatchSlack && <div className="mb-0.5 border-b border-border pb-0.5">
-          <button type="button" role="menuitem" data-testid="sidebar-watch-slack" className={menuItem} onClick={() => { setMenu(false); onWatchSlack() }}>
-            <Eye aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-            <span>Watch updates…</span>
           </button>
         </div>}
         <AgentActionsMenu name={agent.name} actions={actions || {}} sidebarHidden={agent.sidebarHidden} onMarkUnread={canMarkUnread ? () => markUnread(agent.tabId) : undefined} onRemove={agent.info?.onRemove} onDone={() => setMenu(false)} />

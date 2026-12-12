@@ -5,7 +5,7 @@ import { openConnectedServers } from './ConnectedServersMenuItem'
 import { openProductWorkspace } from '../../utils/productWorkspaceNavigation'
 import { openAppProduct } from '../../utils/appNavigation'
 import { unregisterRemoteProject } from '../../utils/remoteSessions'
-import { ChevronRight, Cloud, Folder, FolderOpen, LayoutDashboard, Laptop, Server } from 'lucide-react'
+import { ChevronRight, Cloud, Folder, FolderOpen, LayoutDashboard, Laptop, Plus, Server } from 'lucide-react'
 import { ProductSurfaceIcon } from '../ProductSurfaceIcon'
 import { EntityIdentityIcon } from '../ui/EntityIdentityIcon'
 import { TID } from '../../testids'
@@ -52,6 +52,11 @@ export function SidebarProjectRow({ id, name, kind, icon, selected, location, re
     </span>}
     {/* Row actions show on hover, open Crew included (owner, 10 Nov). */}
     {(onMoveUp || onMoveDown || onNewAgent || onAddTerminalTab || onAddPreviewTab || onImportLocalChat || onDiscoverSkills || onSettings || onDeleteProject || onRemoveOnlineCopy || onTogglePin || onMoveToSection || onCreateSectionForProject) && <PinnedCrewOrderMenu projectId={id} name={name} pinned={pinned} onTogglePin={onTogglePin} onMoveUp={onMoveUp} onMoveDown={onMoveDown} onNewAgent={onNewAgent} onAddTerminalTab={onAddTerminalTab} onAddPreviewTab={onAddPreviewTab} onImportLocalChat={onImportLocalChat} onDiscoverSkills={onDiscoverSkills} onSettings={onSettings} onDeleteProject={onDeleteProject} onRemoveOnlineCopy={onRemoveOnlineCopy} sections={sections} currentSectionId={currentSectionId} onMoveToSection={onMoveToSection} onCreateSectionForProject={onCreateSectionForProject} />}
+    {/* Simple + icon in the left menu for New agent (#7274): visible on the open project, hover/focus on others. */}
+    {onNewAgent && <button type="button" data-testid={TID.AGENT_NEW} data-id={id} aria-label={`New agent in ${name}`} title="New agent" onClick={onNewAgent}
+      className={`mr-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-8 max-md:w-7 ${selected ? '' : 'md:opacity-0 md:group-hover/crew:opacity-100 md:group-focus-within/crew:opacity-100'}`}>
+      <Plus aria-hidden="true" className="h-3.5 w-3.5" />
+    </button>}
     {!showLocation && remote && serverId && <button type="button" aria-label={`Server: ${location || 'Connected server'}`} title={location || 'Connected server'}
       onClick={() => openConnectedServers('', serverId)} className="mr-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-md hover:bg-foreground/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
       <ServerIdentityIcon connectionId={serverId} hidden className={`h-3 w-3 ${serverColor || 'text-slate-500/75 dark:text-slate-400/75'}`} />
