@@ -9,8 +9,8 @@ import (
 )
 
 const (
-	experienceModeStandard  = "standard"
-	experienceModeDeveloper = "developer"
+	experienceModeBasic  = "basic"
+	experienceModeExpert = "expert"
 )
 
 type userProfileView struct {
@@ -22,15 +22,16 @@ type userProfileUpdateRequest struct {
 }
 
 // normalizeExperienceMode validates an account's UI experience profile (#6607).
-// Empty or "auto" clears the profile override so per-project defaults apply.
+// Empty defaults to Expert. Legacy "standard" and "developer"/"auto" aliases map
+// cleanly to "basic" and "expert" for backwards compatibility.
 func normalizeExperienceMode(raw string) (string, bool) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "", "auto":
+	case "":
 		return "", true
-	case experienceModeStandard:
-		return experienceModeStandard, true
-	case experienceModeDeveloper:
-		return experienceModeDeveloper, true
+	case experienceModeBasic, "standard":
+		return experienceModeBasic, true
+	case experienceModeExpert, "developer", "auto":
+		return experienceModeExpert, true
 	default:
 		return "", false
 	}
@@ -118,13 +119,13 @@ func (api *StreamingAPI) handleUserProfile(w http.ResponseWriter, r *http.Reques
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil || req.ExperienceMode == nil {
 		log.Printf("[PROFILE_MODE] event=refused user=%q reason=invalid_body", claims.UserID)
-		http.Error(w, "Send experience_mode: standard, developer, or auto.", http.StatusBadRequest)
+		http.Error(w, "Send experience_mode: basic or expert.", http.StatusBadRequest)
 		return
 	}
 	mode, ok := normalizeExperienceMode(*req.ExperienceMode)
 	if !ok {
 		log.Printf("[PROFILE_MODE] event=refused user=%q reason=invalid_mode mode=%q", claims.UserID, *req.ExperienceMode)
-		http.Error(w, "experience_mode must be one of standard, developer, or auto.", http.StatusBadRequest)
+		http.Error(w, "experience_mode must be basic or expert.", http.StatusBadRequest)
 		return
 	}
 	if status, msg := saveOwnExperienceMode(claims.UserID, claims.Username, claims.Email, mode); status != 0 {

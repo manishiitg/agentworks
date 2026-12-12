@@ -2475,8 +2475,8 @@ export interface AuthUser {
   is_bot_manager?: boolean
   /** Standardized account role. Absent on older servers; derive from flags. */
   role?: 'admin' | 'creator' | 'editor' | 'viewer'
-  /** Account UI experience profile: standard (non-developer), developer, or empty for auto (#6607). */
-  experience_mode?: '' | 'standard' | 'developer'
+  /** Account UI profile: basic (simpler workspace) or expert (full workspace; default) (#6607). */
+  experience_mode?: '' | 'basic' | 'expert' | 'standard' | 'developer'
   workflow_access?: 'read' | 'write' | 'owner'
   can_run_workflows?: boolean
   can_write_workflows?: boolean
@@ -2525,8 +2525,8 @@ export interface AdminUser {
   /** A permission on top of the role: reads Vault, changes nothing. */
   vault_reader?: boolean
   disabled: boolean
-  /** Account UI experience profile: standard (non-developer), developer, or empty for auto (#6607). */
-  experience_mode?: '' | 'standard' | 'developer'
+  /** Account UI profile: basic (simpler workspace) or expert (full workspace; default) (#6607). */
+  experience_mode?: '' | 'basic' | 'expert' | 'standard' | 'developer'
   /** Added by email, no password, and not signed in with SSO yet. */
   invited?: boolean
   /** Tokens per UTC day / Monday-start week on the shared server accounts; absent = unlimited. */
@@ -2593,8 +2593,8 @@ export interface AdminUserWrite {
   crew_reviewer?: boolean
   vault_reader?: boolean
   disabled?: boolean
-  /** Account UI experience profile: standard (non-developer), developer, or auto to clear (#6607). */
-  experience_mode?: '' | 'standard' | 'developer' | 'auto'
+  /** Account UI profile: basic (simpler workspace) or expert (full workspace) (#6607). */
+  experience_mode?: '' | 'basic' | 'expert'
   /** Replaces both limits; 0 is unlimited. */
   token_limits?: TokenLimits
   /** Sets the override of each named shared account (both fields); no limit removes it. */
@@ -2899,12 +2899,12 @@ export const authApi = {
     return response.data
   },
 
-  getAccountProfile: async (): Promise<{ experience_mode: '' | 'standard' | 'developer' }> => {
+  getAccountProfile: async (): Promise<{ experience_mode: '' | 'basic' | 'expert' | 'standard' | 'developer' }> => {
     const response = await api.get('/api/account/profile', { skipSessionContext: true })
     return response.data
   },
 
-  updateAccountProfile: async (experience_mode: 'standard' | 'developer' | 'auto'): Promise<{ experience_mode: '' | 'standard' | 'developer' }> => {
+  updateAccountProfile: async (experience_mode: 'basic' | 'expert'): Promise<{ experience_mode: '' | 'basic' | 'expert' }> => {
     const response = await api.put('/api/account/profile', { experience_mode }, { skipSessionContext: true })
     return response.data
   },

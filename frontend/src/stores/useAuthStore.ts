@@ -62,6 +62,9 @@ interface AuthState {
   clearError: () => void
 }
 
+const normalizeStoredExperienceMode = (raw: unknown): UserExperienceMode =>
+  raw === 'basic' || raw === 'standard' ? 'basic' : raw === 'expert' || raw === 'developer' ? 'expert' : ''
+
 // Helper to get redirect URI for OAuth
 function getOAuthRedirectUri(): string {
   return `${window.location.origin}/auth/callback`
@@ -134,8 +137,7 @@ export const useAuthStore = create<AuthState>()(
             if (!multi) {
               void authApi.getAccountProfile()
                 .then(profile => {
-                  const next: UserExperienceMode = profile.experience_mode === 'standard' || profile.experience_mode === 'developer' ? profile.experience_mode : ''
-                  set({ experienceMode: next })
+                  set({ experienceMode: normalizeStoredExperienceMode(profile.experience_mode) })
                 })
                 .catch(() => { /* Keep persisted local profile mode if offline. */ })
             }
@@ -163,7 +165,7 @@ export const useAuthStore = create<AuthState>()(
             setAuthToken(response.token)
             set({
               user: response.user,
-              experienceMode: response.user.experience_mode === 'standard' || response.user.experience_mode === 'developer' ? response.user.experience_mode : '',
+              experienceMode: normalizeStoredExperienceMode(response.user.experience_mode),
               isAuthenticated: true,
               isLoading: false,
               error: null
@@ -219,7 +221,7 @@ export const useAuthStore = create<AuthState>()(
             setAuthToken(response.token)
             set({
               user: response.user,
-              experienceMode: response.user.experience_mode === 'standard' || response.user.experience_mode === 'developer' ? response.user.experience_mode : '',
+              experienceMode: normalizeStoredExperienceMode(response.user.experience_mode),
               isAuthenticated: true,
               isLoading: false,
               error: null
@@ -245,7 +247,7 @@ export const useAuthStore = create<AuthState>()(
             setAuthToken(response.token)
             set({
               user: response.user,
-              experienceMode: response.user.experience_mode === 'standard' || response.user.experience_mode === 'developer' ? response.user.experience_mode : '',
+              experienceMode: normalizeStoredExperienceMode(response.user.experience_mode),
               isAuthenticated: true,
               isLoading: false,
               error: null
@@ -299,7 +301,7 @@ export const useAuthStore = create<AuthState>()(
             switchChatAccount(user.id)
             set({
               user,
-              experienceMode: user.experience_mode === 'standard' || user.experience_mode === 'developer' ? user.experience_mode : '',
+              experienceMode: normalizeStoredExperienceMode(user.experience_mode),
               isAuthenticated: true,
               isLoading: false
             })

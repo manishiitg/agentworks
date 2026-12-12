@@ -26,14 +26,13 @@ const ROLES: { value: Role; label: string; hint: string }[] = [
   { value: 'creator', label: 'Creator', hint: 'Create and own workflows and projects.' },
   { value: 'admin', label: 'Admin', hint: 'Manage users, products and all workflows.' },
 ]
-type ExperienceModeChoice = 'auto' | 'standard' | 'developer'
+type ExperienceModeChoice = 'basic' | 'expert'
 const EXPERIENCE_MODES: { value: ExperienceModeChoice; label: string; hint: string }[] = [
-  { value: 'auto', label: 'Automatic', hint: 'Follows each project (Developer on Git/code projects, Standard on docs).' },
-  { value: 'standard', label: 'Standard (Non-developer)', hint: 'Simpler UI across all projects; hides Git, Terminal, Workflows, Database, and MCPs.' },
-  { value: 'developer', label: 'Developer', hint: 'Full coding workspace with Git/PRs, Terminal, Preview, Workflows, Database, and MCPs.' },
+  { value: 'expert', label: 'Expert', hint: 'Full workspace with Git/PRs, Terminal, Preview, Workflows, Database, and MCPs (default).' },
+  { value: 'basic', label: 'Basic', hint: 'Simpler workspace across all projects; hides Git, Terminal, Workflows, Database, and MCPs.' },
 ]
 const experienceModeOf = (u: AdminUser): ExperienceModeChoice => (
-  u.experience_mode === 'standard' || u.experience_mode === 'developer' ? u.experience_mode : 'auto'
+  u.experience_mode === 'basic' || u.experience_mode === 'standard' ? 'basic' : 'expert'
 )
 function ExperienceModePicker({ value, onChange, label, disabled }: {
   value: ExperienceModeChoice; onChange: (mode: ExperienceModeChoice) => void; label: string; disabled?: boolean
@@ -164,8 +163,8 @@ const UsersAdminPanel: React.FC<{ vaultOnly?: boolean }> = ({ vaultOnly = false 
                 <Avatar name={u.username} {...u} className="h-7 w-7 text-xs" /><span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{u.username}{isMe && <span className="ml-1 text-[11px] text-muted-foreground">(you)</span>}</span><span className="block truncate text-xs text-muted-foreground">{u.email || signInLabel(u)}</span></span>
                 <span className="hidden max-w-[35%] truncate text-xs text-muted-foreground sm:block">{role === 'admin' || role === 'creator' && !u.products.length ? 'All products' : apps.filter(p => products.includes(p)).map(productLabel).join(', ') || 'No additional products'}</span>
                 <Badge variant="secondary">{ROLES.find(r => r.value === role)?.label}</Badge>
-                {u.experience_mode === 'standard' && <Badge variant="outline" className="hidden sm:inline-flex">Standard</Badge>}
-                {u.experience_mode === 'developer' && <Badge variant="outline" className="hidden sm:inline-flex">Developer</Badge>}
+                {(u.experience_mode === 'basic' || u.experience_mode === 'standard') && <Badge variant="outline" className="hidden sm:inline-flex">Basic</Badge>}
+                {(u.experience_mode === 'expert' || u.experience_mode === 'developer') && <Badge variant="outline" className="hidden sm:inline-flex">Expert</Badge>}
                 {u.disabled ? <Badge variant="outline" className="text-destructive"><Ban className="mr-1 h-3 w-3" />Off</Badge> : u.invited ? <span className="hidden text-xs text-muted-foreground sm:inline">Not signed in</span> : null}
               </Button>
               {open && <div className="space-y-4 border-t border-border bg-muted/10 p-4">

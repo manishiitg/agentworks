@@ -4,6 +4,7 @@ import { openSubscriptionLimits } from '../../utils/subscriptionLimitsNavigation
 import { connectedLocations, useConnectedWorkPolling, useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import { useWorkspaceConnectionStore } from '../../stores/useWorkspaceConnectionStore'
 import AppearanceControl from './AppearanceControl'
+import ExperienceModeControl from './ExperienceModeControl'
 import { GetApp } from './GetApp'
 import { AlertCircle, Download, RotateCw, Settings, Smartphone } from 'lucide-react'
 import { ProductSettingsMenu } from './ProductSettingsMenu'
@@ -193,6 +194,7 @@ export function WorkspaceAccountMenu() {
       <button type="button" role="menuitem" data-product-navigation-action onClick={() => openWorkspaceSettings('connections')}><Settings className="h-4 w-4" aria-hidden="true" /><span>Settings</span></button>
       <GetApp />
       <NotificationsControl />
+      <ExperienceModeControl compact />
       <AppearanceControl compact />
     </AccountControl>
   </ProductSettingsMenu>

@@ -958,9 +958,9 @@ export function SidebarToolTabCanvas({
       return (
         <div className="flex h-full min-h-0 flex-1 items-center justify-center p-6" data-testid="sidebar-terminal-refusal">
           <div className="w-full max-w-md rounded-xl border border-border bg-card p-5 text-left shadow-sm">
-            <h3 className="text-sm font-semibold text-foreground">Terminal is off in Standard mode</h3>
+            <h3 className="text-sm font-semibold text-foreground">Terminal is off in Basic mode</h3>
             <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
-              This project uses Standard mode (Files and version history only). Turn on Developer tools to open interactive terminals in the left menu.
+              This project uses Basic mode (Files and history only). Switch to Expert mode to open interactive terminals in the left menu.
             </p>
             {onEnableDeveloperTools && (
               <button
@@ -972,7 +972,7 @@ export function SidebarToolTabCanvas({
                 }}
                 className="mt-3 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
               >
-                {enablingDev ? 'Turning on…' : 'Turn on Developer tools'}
+                {enablingDev ? 'Switching…' : 'Switch to Expert mode'}
               </button>
             )}
           </div>

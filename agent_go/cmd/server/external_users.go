@@ -27,7 +27,7 @@ func externalUsersDefinition(add func(string, string, bool, bool, map[string]any
 		"products": products, "create_products": products,
 		"clear_create_products": map[string]any{"type": "boolean"},
 		"disabled":              map[string]any{"type": "boolean"},
-		"experience_mode":       map[string]any{"type": "string", "enum": []any{"standard", "developer", "auto"}, "description": "Default UI experience profile: standard (non-developer), developer, or auto (per project)."},
+		"experience_mode":       map[string]any{"type": "string", "enum": []any{"basic", "expert"}, "description": "Default UI profile: basic (simpler workspace) or expert (full workspace; default)."},
 		"crew_reviewer":         map[string]any{"type": "boolean", "description": "May inspect projects through the existing audited review access."},
 		"vault_reader":          map[string]any{"type": "boolean", "description": "May inspect Vault through its existing access rules."},
 		"password":              map[string]any{"type": "string", "minLength": 8, "description": "For update: a new password supplied by the person. Never repeat or log it; only its hash is stored."},

@@ -8,30 +8,27 @@ import { resolveDeveloperToolsActive, type DeveloperToolsState } from './useDeve
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 describe('resolveDeveloperToolsActive', () => {
-  it('resolves auto from backend detection and respects explicit overrides', () => {
-    expect(resolveDeveloperToolsActive('auto', false)).toBe(false)
-    expect(resolveDeveloperToolsActive('auto', true)).toBe(true)
-    expect(resolveDeveloperToolsActive('auto', undefined)).toBe(false)
+  it('defaults to Expert when profile is unset and lets per-project override win (#6607)', () => {
+    expect(resolveDeveloperToolsActive('auto', false)).toBe(true)
+    expect(resolveDeveloperToolsActive('auto', undefined)).toBe(true)
     expect(resolveDeveloperToolsActive('on', false)).toBe(true)
     expect(resolveDeveloperToolsActive('off', true)).toBe(false)
   })
 
-  it('respects user profile experience mode across projects (#6607)', () => {
-    // Non-developer profile stays in Standard mode even on shared Git repos.
-    expect(resolveDeveloperToolsActive('auto', true, 'standard')).toBe(false)
-    expect(resolveDeveloperToolsActive('on', true, 'standard')).toBe(false)
-    // Developer profile enables dev tools everywhere unless project explicitly sets off.
-    expect(resolveDeveloperToolsActive('auto', false, 'developer')).toBe(true)
-    expect(resolveDeveloperToolsActive('on', false, 'developer')).toBe(true)
-    expect(resolveDeveloperToolsActive('off', true, 'developer')).toBe(false)
+  it('follows user Basic/Expert profile when project is Follow profile, and respects per-project overrides', () => {
+    expect(resolveDeveloperToolsActive('auto', true, 'basic')).toBe(false)
+    expect(resolveDeveloperToolsActive('on', false, 'basic')).toBe(true)
+    expect(resolveDeveloperToolsActive('off', true, 'basic')).toBe(false)
+    expect(resolveDeveloperToolsActive('auto', false, 'expert')).toBe(true)
+    expect(resolveDeveloperToolsActive('off', true, 'expert')).toBe(false)
   })
 })
 
 function makeState(overrides: Partial<DeveloperToolsState> = {}): DeveloperToolsState {
   return {
     mode: 'auto',
-    profileMode: '',
-    active: false,
+    profileMode: 'expert',
+    active: true,
     loading: false,
     status: {
       detected: false,
@@ -45,29 +42,29 @@ function makeState(overrides: Partial<DeveloperToolsState> = {}): DeveloperTools
 }
 
 describe('DeveloperToolsSetting', () => {
-  it('displays Standard by default on non-code projects and lets owner switch to Developer', async () => {
+  it('follows Expert profile by default and lets owner override project to Basic', async () => {
     const host = document.createElement('div')
     const root = createRoot(host)
     const onChange = vi.fn().mockResolvedValue(undefined)
     act(() => root.render(<DeveloperToolsSetting state={makeState()} onChange={onChange} />))
 
-    expect(host.querySelector('[data-testid="developer-tools-status-badge"]')?.textContent).toBe('Standard')
-    expect(host.querySelector('[data-testid="developer-tools-reason"]')?.textContent).toContain('Defaulted to Standard')
+    expect(host.querySelector('[data-testid="developer-tools-status-badge"]')?.textContent).toBe('Expert')
+    expect(host.querySelector('[data-testid="developer-tools-reason"]')?.textContent).toContain('Following your Expert profile.')
 
-    const devBtn = host.querySelector('[data-testid="developer-tools-mode-on"]') as HTMLButtonElement
-    await act(async () => { devBtn.click() })
-    expect(onChange).toHaveBeenCalledWith('on')
+    const basicBtn = host.querySelector('[data-testid="developer-tools-mode-off"]') as HTMLButtonElement
+    await act(async () => { basicBtn.click() })
+    expect(onChange).toHaveBeenCalledWith('off')
     act(() => root.unmount())
   })
 
-  it('shows refusal note and disables the two radio controls for shared non-owners', () => {
+  it('shows refusal note and disables the three radio controls for shared non-owners', () => {
     const host = document.createElement('div')
     const root = createRoot(host)
     act(() => root.render(<DeveloperToolsSetting state={makeState()} shared />))
 
     expect(host.textContent).toContain('Only the project owner can change Project mode.')
     const buttons = Array.from(host.querySelectorAll('button[role="radio"]')) as HTMLButtonElement[]
-    expect(buttons.length).toBe(2)
+    expect(buttons.length).toBe(3)
     expect(buttons.every(b => b.disabled)).toBe(true)
     act(() => root.unmount())
   })
@@ -80,8 +77,8 @@ describe('DeveloperToolsSetting', () => {
       .mockResolvedValueOnce(undefined)
     act(() => root.render(<DeveloperToolsSetting state={makeState()} onChange={onChange} />))
 
-    const devBtn = host.querySelector('[data-testid="developer-tools-mode-on"]') as HTMLButtonElement
-    await act(async () => { devBtn.click() })
+    const basicBtn = host.querySelector('[data-testid="developer-tools-mode-off"]') as HTMLButtonElement
+    await act(async () => { basicBtn.click() })
     expect(host.textContent).toContain('Could not save project mode.')
     expect(host.textContent).toContain('Disk full')
 
@@ -93,13 +90,17 @@ describe('DeveloperToolsSetting', () => {
     act(() => root.unmount())
   })
 
-  it('shows profile override note when user profile is Standard (Non-developer)', () => {
+  it('allows overriding a single project to Expert even when global profile is Basic', async () => {
     const host = document.createElement('div')
     const root = createRoot(host)
-    act(() => root.render(<DeveloperToolsSetting state={makeState({ profileMode: 'standard', active: false })} onChange={vi.fn()} />))
-    expect(host.querySelector('[data-testid="developer-tools-profile-note"]')?.textContent).toContain('Standard (Non-developer)')
-    const radios = Array.from(host.querySelectorAll('button[role="radio"]')) as HTMLButtonElement[]
-    expect(radios.every(b => b.disabled)).toBe(true)
+    const onChange = vi.fn().mockResolvedValue(undefined)
+    act(() => root.render(<DeveloperToolsSetting state={makeState({ profileMode: 'basic', mode: 'auto', active: false })} onChange={onChange} />))
+    expect(host.querySelector('[data-testid="developer-tools-status-badge"]')?.textContent).toBe('Basic')
+    expect(host.querySelector('[data-testid="developer-tools-reason"]')?.textContent).toContain('Following your Basic profile.')
+    const expertBtn = host.querySelector('[data-testid="developer-tools-mode-on"]') as HTMLButtonElement
+    expect(expertBtn.disabled).toBe(false)
+    await act(async () => { expertBtn.click() })
+    expect(onChange).toHaveBeenCalledWith('on')
     act(() => root.unmount())
   })
 })

@@ -23,10 +23,10 @@ vi.mock('../../utils/productWorkspaceNavigation', () => ({ openProductWorkspace:
 vi.mock('../../stores/useAuthStore', async importOriginal => ({
   ...await importOriginal<typeof import('../../stores/useAuthStore')>(),
   useAuthStore: Object.assign((select?: (state: unknown) => unknown) => {
-    const state = { user: f.user, isMultiUserMode: false, providers: [], logout: vi.fn() }
+    const state = { user: f.user, experienceMode: '', setExperienceMode: vi.fn(), isMultiUserMode: false, providers: [], logout: vi.fn() }
     return select ? select(state) : state
   }, {
-    getState: () => ({ user: f.user, isMultiUserMode: false, providers: [], logout: vi.fn() }),
+    getState: () => ({ user: f.user, experienceMode: '', setExperienceMode: vi.fn(), isMultiUserMode: false, providers: [], logout: vi.fn() }),
     subscribe: () => () => {},
   }),
 }))
@@ -71,6 +71,8 @@ it('shows the sign-in alert on the sidebar Account & settings trigger and menu i
     await act(async () => trigger.click())
     const item = [...footer.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(b => b.textContent?.includes('2 accounts need sign-in'))
     expect(item).toBeTruthy()
+    expect(footer.querySelector('[data-testid="account-experience-mode"]')).toBeTruthy()
+    expect(footer.querySelector('[data-testid="account-mode-expert"]')?.getAttribute('aria-checked')).toBe('true')
     await act(async () => item!.click())
     expect(f.openLimits).toHaveBeenCalledOnce()
   } finally {
