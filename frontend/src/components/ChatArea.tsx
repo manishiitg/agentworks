@@ -17,6 +17,7 @@ import { rememberIfVoice } from '../voice/voiceMessages'
 import { intermediateUpdateFromTranscriptChunk, normalizeTranscriptChunkEvents } from '../utils/transcriptChunkUpdates'
 import { applyLiveInputConfirmations, readLiveInputConfirmation, resolveLiveInputConfirmations, stampLiveInputIdentity, withLiveInputReceipt, withPendingProvider } from '../utils/liveInputReceipt'
 import { useRenderLogger, useMemoLogger } from '../utils/renderLogger'
+import { PerfProfiler } from '../utils/frontendPerf'
 import { hasChatSubmissionContent, submittedChatAttachmentReferences, acquireBuilderSubmission, isConfirmedUndeliveredSubmission, type ChatSubmissionOptions } from '../utils/chatSubmissionTarget'
 import { isTurnRunningConflict } from '../services/turnRunningRetry'
 import { configureChatQueueController } from '../utils/chatQueueController'
@@ -3725,6 +3726,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
 
             {/* Workflow runs use the same event-backed conversation as chats. */}
             {visibleWorkflowSurface === 'active' && activeTab?.sessionId && (<>
+              <PerfProfiler id="message_list">
               <TerminalEventTranscript
                     searchable
                     scrollKey={transcriptReadingKey(activeTab.tabId, activeSessionId)}
@@ -3757,6 +3759,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
                     onLoadOlder={historyPagination?.hasMore ? loadOlderConversationPage : undefined}
                     onRetry={historyRestore.error ? historyRestore.retry : loadOlderConversationPage}
                   />
+              </PerfProfiler>
               <ReplyQuote tabId={activeTab.tabId} disabled={hideInput || !!activeTab?.metadata?.isViewOnly || observingOwnerTab || isReadOnlyRunView} />
               </>
             )}
@@ -3798,6 +3801,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
 
             {/* The app chat is always event-backed. */}
             {multiAgentSurface === 'active' && activeTab?.sessionId && (<>
+              <PerfProfiler id="message_list">
               <TerminalEventTranscript
                     searchable
                     scrollKey={transcriptReadingKey(activeTab.tabId, activeSessionId)}
@@ -3830,6 +3834,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
                     onLoadOlder={historyPagination?.hasMore ? loadOlderConversationPage : undefined}
                     onRetry={historyRestore.error ? historyRestore.retry : loadOlderConversationPage}
                   />
+              </PerfProfiler>
               <ReplyQuote tabId={activeTab.tabId} disabled={hideInput || !!activeTab?.metadata?.isViewOnly || observingOwnerTab || isReadOnlyRunView} />
               </>
             )}
@@ -3881,6 +3886,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
         <UseMineCard key={`use-mine:${activeTab.tabId}`} tab={activeTab} empty={transcriptEvents.length === 0 && !activeHistoryPending && !historyRestore.error} />
       )}
       {!hideInput && !observingOwnerTab && (
+        <PerfProfiler id="chat_input">
         <ChatInput
           // The composer owns tab-local draft, paste, upload and submit state.
           // Remount only this boundary when switching chats. Remounting the
@@ -3903,6 +3909,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
           chatGoal={chatGoal}
           onGoalCommand={activeTab?.metadata?.isViewOnly || observingOwnerTab || isReadOnlyRunView ? undefined : resendProductMessage}
         />
+        </PerfProfiler>
       )}
       {/* A schedule's own chat takes replies from its owner (owner, 22 Nov); the next run continues it. */}
       {!hideInput && !observingOwnerTab && scheduleOwnChat && <p className="px-4 pb-2 text-xs text-muted-foreground">
@@ -3937,7 +3944,7 @@ ChatAreaInner.displayName = 'ChatAreaInner'
 const ChatArea = forwardRef<ChatAreaRef, ChatAreaProps>((props, ref) => {
  const activeTabId = useChatStore(state => state.activeTabId)
  const tabId = props.tabId === undefined ? activeTabId : props.tabId
- return <StepInspectionTabs tabId={tabId ?? null} navigation={props.inspectionNavigation}><ChatAreaInner {...props} ref={ref} /></StepInspectionTabs>
+ return <PerfProfiler id="chat_area"><StepInspectionTabs tabId={tabId ?? null} navigation={props.inspectionNavigation}><ChatAreaInner {...props} ref={ref} /></StepInspectionTabs></PerfProfiler>
 })
 
 ChatArea.displayName = 'ChatArea'

@@ -1,4 +1,5 @@
 import { randomUUID } from '../../utils/randomUUID'
+import { PerfProfiler } from '../../utils/frontendPerf'
 // Pinnable left-menu pages (#6619).
 import './pinnedPages'
 import { registerRemoteProject, registerRemoteSession, remoteProjectConnection, setRemoteActivePaneProject } from '../../utils/remoteSessions'
@@ -2511,11 +2512,13 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
     <div className="flex h-full min-h-0 bg-background">
       <UpdateProgressToast />
       <GlobalHumanFeedbackPrompt />
-      <ModePresetBar
-        productControl={topBarControl}
-        reduced
-        activityMonitorInWorkspace={Boolean(selected) && !showProviders && !showSchedulesOverview && !adminPage}
-      />
+      <PerfProfiler id="left_menu">
+        <ModePresetBar
+          productControl={topBarControl}
+          reduced
+          activityMonitorInWorkspace={Boolean(selected) && !showProviders && !showSchedulesOverview && !adminPage}
+        />
+      </PerfProfiler>
       <DeleteProjectDialog
         project={deleteCandidate}
         noun={product.noun}

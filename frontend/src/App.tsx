@@ -20,6 +20,7 @@ import { AuthWrapper } from "./components/AuthWrapper";
 import { Loader2 } from "lucide-react";
 import { ProductTopBar, ProductTopBarMain } from './components/workspace/ProductTopBar'
 import { ModePresetBar } from "./components/ModePresetBar";
+import { PerfProfiler } from './utils/frontendPerf';
 import { useAppStore, useMCPStore, useGlobalPresetStore, useChatStore } from "./stores";
 import { useModeStore } from "./stores/useModeStore";
 import { useProductSurfaceStore } from "./stores/useProductSurfaceStore";
@@ -659,7 +660,7 @@ function AppWorkspace() {
           {/* All workspace products reuse the same global navigation. */}
           <div className="flex-1 flex min-w-0 min-h-0 relative z-10 overflow-hidden">
             {/* Global Mode & Preset Bar - only above middle content area, not sidebars */}
-            <ModePresetBar />
+            <PerfProfiler id="left_menu"><ModePresetBar /></PerfProfiler>
             
             <div className="flex-1 min-w-0 min-h-0 overflow-hidden relative">
                 {hasOpenedSchedulesOverview && (

@@ -34,6 +34,27 @@ start_log_keeping_previous() {
     : > "$path"
 }
 
+# Local-dev-only frontend render/perf NDJSON logger (#7420). Active only when
+# running Vite dev + Electron via ./run_agentworks (disabled with --no-frontend-perf
+# or --build; never active in packaged desktop releases or production web builds).
+configure_frontend_perf_logging() {
+    local log_dir="$1"
+    if [ "$FRONTEND_PERF_LOG" = true ] && [ "$FRONTEND_BUILD_MODE" != true ]; then
+        mkdir -p "$log_dir"
+        local abs_log_dir
+        abs_log_dir="$(cd "$log_dir" && pwd)"
+        FRONTEND_PERF_LOG_PATH="${abs_log_dir}/frontend_perf.jsonl"
+        start_log_keeping_previous "$FRONTEND_PERF_LOG_PATH"
+        export AGENTWORKS_FRONTEND_PERF_LOG="$FRONTEND_PERF_LOG_PATH"
+        export VITE_FRONTEND_PERF_LOG=1
+        dev_detail "✅ Frontend perf log started fresh: $FRONTEND_PERF_LOG_PATH"
+    else
+        FRONTEND_PERF_LOG_PATH=""
+        unset AGENTWORKS_FRONTEND_PERF_LOG
+        unset VITE_FRONTEND_PERF_LOG
+    fi
+}
+
 configure_desktop_socket() {
     AGENTWORKS_DESKTOP_SOCKET="$(node -e 'const p = require(process.argv[1]); console.log(p.developmentSocketPath(process.argv[2], process.argv[3]))' \
         "${SCRIPT_DIR}/../desktop/lib/devConnection.js" "${SCRIPT_DIR}/.." "$MCP_AGENT_SERVER_URL")" || return 1
@@ -118,6 +139,8 @@ FRONTEND_BUILD_MODE=false
 WITHOUT_ELECTRON=false
 ENABLE_CHAT_TERMINAL_DEBUGS=false
 DEBUG_MEMORY=false
+FRONTEND_PERF_LOG=true
+FRONTEND_PERF_LOG_PATH=""
 MCP_SERVER_API_TOKEN_ARG=""
 MCP_SERVER_API_TOKEN_ARG_SET=false
 EXPECT_MCP_SERVER_API_TOKEN_VALUE=false
@@ -140,6 +163,7 @@ print_usage() {
     printf '%s\n' '  --build                       Build and serve the frontend (use with --only-frontend).'
     printf '%s\n' '  --without-electron            Do not launch Electron.'
     printf '%s\n' '  --debug-memory                Electron with heap-snapshot port + RSS sampler.'
+    printf '%s\n' '  --no-frontend-perf            Disable local-dev frontend render perf logging (frontend_perf.jsonl).'
     printf '%s\n' '  --enable-chat-terminal-debugs Enable the developer terminal/step diagnostics rail.'
     printf '%s\n' '  --background, -b              Run services in the background.'
     printf '%s\n' '  --test-connections, -t [file] Test an MCP config file.'
@@ -184,6 +208,9 @@ for arg in "$@"; do
             ;;
         --debug-memory)
             DEBUG_MEMORY=true
+            ;;
+        --no-frontend-perf)
+            FRONTEND_PERF_LOG=false
             ;;
         --enable-chat-terminal-debugs)
             ENABLE_CHAT_TERMINAL_DEBUGS=true
@@ -765,6 +792,7 @@ EOF
     ELECTRON_LOG_PATH="${LOG_DIR}/electron_debug.log"
     start_log_keeping_previous "$FRONTEND_LOG_PATH"
     start_log_keeping_previous "$ELECTRON_LOG_PATH"
+    configure_frontend_perf_logging "$LOG_DIR"
 
     if [ ! -f "${FRONTEND_DIR}/package.json" ]; then
         echo "❌ Error: frontend package.json not found: ${FRONTEND_DIR}/package.json"
@@ -1579,6 +1607,7 @@ if [ "$WITH_FRONTEND" = true ]; then
     ELECTRON_LOG_PATH="${LOG_DIR}/electron_debug.log"
     start_log_keeping_previous "$FRONTEND_LOG_PATH"
     start_log_keeping_previous "$ELECTRON_LOG_PATH"
+    configure_frontend_perf_logging "$LOG_DIR"
     dev_detail "✅ Frontend log file truncated: $FRONTEND_LOG_PATH"
     dev_detail "✅ Electron log file truncated: $ELECTRON_LOG_PATH"
 fi

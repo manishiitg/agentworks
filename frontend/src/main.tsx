@@ -22,6 +22,13 @@ applyRuntimeBranding(window.__APP_RUNTIME_CONFIG__ as Parameters<typeof applyRun
 const chatVisualImage = window.location.pathname === CHAT_VISUAL_IMAGE_PATH
 if (!chatVisualImage) void useCapabilitiesStore.getState().fetchCapabilities()
 
+// Local-dev-only frontend render/perf NDJSON logger (#7420): tree-shaken out
+// of production builds (import.meta.env.DEV is statically false) and active
+// only when ./run_agentworks sets VITE_FRONTEND_PERF_LOG=1.
+if (import.meta.env.DEV && import.meta.env.VITE_FRONTEND_PERF_LOG === '1' && !chatVisualImage) {
+  void import('./utils/frontendPerf').then(m => m.startFrontendPerfLogger())
+}
+
 // "ResizeObserver loop completed with undelivered notifications." is a
 // Chromium-only diagnostic, not a real failure: it fires whenever a
 // ResizeObserver callback itself triggers another layout change within the

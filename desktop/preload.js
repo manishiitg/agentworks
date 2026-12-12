@@ -9,6 +9,11 @@ try {
 }
 
 const desktopConnection = ipcRenderer.sendSync('get-desktop-connection');
+// Local-dev-only render perf bridge (#7420): exposed only when the dev launcher
+// exports AGENTWORKS_FRONTEND_PERF_LOG (never set in packaged releases).
+const frontendPerfLogEnabled = Boolean(
+  typeof process !== 'undefined' && process.env && process.env.AGENTWORKS_FRONTEND_PERF_LOG
+);
 
 contextBridge.exposeInMainWorld('electronAPI', {
   platform: process.platform,
@@ -71,6 +76,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Forward uncaught renderer errors to the main process so they land in the
   // main log file even when DevTools can't be opened (blank-screen post-mortem).
   logRendererError: (payload) => ipcRenderer.send('renderer-error', payload),
+  ...(frontendPerfLogEnabled
+    ? { flushFrontendPerf: (entries) => ipcRenderer.send('frontend-perf-flush', entries) }
+    : {}),
 
   // Auto-update: read current update state, subscribe to progress/availability,
   // start a background download, or restart to install.

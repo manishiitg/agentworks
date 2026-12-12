@@ -183,6 +183,8 @@ const AGENT_PROMPT_LOG_MAX_SESSIONS = parseNonNegativeIntegerEnv(
   parseNonNegativeIntegerEnv('LOG_AGENT_PROMPTS_MAX_SESSIONS', DEFAULT_AGENT_PROMPT_LOG_MAX_SESSIONS)
 );
 
+const { installDevFrontendPerfLogger } = require('./lib/frontendPerfLog');
+
 let workspaceProcess = null;
 let agentProcess = null;
 let vaultProcess = null;
@@ -193,6 +195,7 @@ let mainWindow = null;
 let settingsWindow = null;
 let tray = null;
 let agentPromptLogPruneInterval = null;
+let frontendPerfLogger = null;
 let baseDockIcon = null;
 let dockActivityFrameTimer = null;
 let dockActivityFrameIndex = 0;
@@ -2233,6 +2236,13 @@ function createWindow(initialUrl) {
 }
 
 app.whenReady().then(async () => {
+  if (!app.isPackaged && process.env.AGENTWORKS_FRONTEND_PERF_LOG) {
+    frontendPerfLogger = installDevFrontendPerfLogger({
+      app,
+      ipcMain,
+      getWindow: () => mainWindow,
+    });
+  }
   migrateLegacyUserData();
   applyAppIcon();
   createMenu();
@@ -2392,6 +2402,10 @@ app.on('show', updateDockActivityAnimation);
 app.on('before-quit', () => {
   console.log('[main] before-quit');
   appQuitting = true;
+  if (frontendPerfLogger) {
+    try { frontendPerfLogger.stop(); } catch (_) {}
+    frontendPerfLogger = null;
+  }
   stopDockActivityAnimation();
   if (tray) {
     try { tray.destroy(); } catch (_) {}
