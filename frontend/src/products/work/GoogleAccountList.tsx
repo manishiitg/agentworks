@@ -54,7 +54,7 @@ export function GoogleAccountList({ connections, activeId, busyId, readOnly, can
           return requested !== 'off' && (actual === 'off' || (requested === 'write' && actual !== 'write'))
         })
         return (
-          <li key={conn.id} className="min-w-0 rounded-xl border border-border bg-card p-3.5">
+          <li key={conn.id} className="min-w-0 rounded-xl border border-border p-3.5">
             <div className="flex flex-wrap items-center gap-2.5">
               <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-muted">
                 <ConnectionIcon icon="google" name="Google" size="sm" />
@@ -88,7 +88,7 @@ export function GoogleAccountList({ connections, activeId, busyId, readOnly, can
             <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-border/65 pt-2.5" aria-label="Saved AgentWorks access">
               {enabledServices.length > 0 ? enabledServices.map(service => {
                 const level = service.key === 'gmail' ? access.gmail : access.levels[service.key] ?? 'off'
-                return <span key={service.key} title={`${service.label}: ${googleAccessLabel(service.key, level)}`} className="inline-flex items-center gap-1 rounded-md bg-muted/70 px-1.5 py-0.5 text-[11px] text-foreground/90">
+                return <span key={service.key} title={`${service.label}: ${googleAccessLabel(service.key, level)}`} className="inline-flex items-center gap-1 py-0.5 pr-2 text-[11px] text-foreground/90">
                   <ConnectionIcon icon={service.icon} name={service.label} size="xs" />
                   <span>{service.label}</span>
                   <span className="text-[10px] text-muted-foreground">· {googleAccessShortLabel(service.key, level)}</span>
