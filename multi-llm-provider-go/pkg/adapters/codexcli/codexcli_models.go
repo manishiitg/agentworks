@@ -11,13 +11,13 @@ var knownCodexCLIModels = []string{
 	"high",
 	"medium",
 	"low",
+	"gpt-6.3-astra",
 	"gpt-6.2-sol",
-	"gpt-6.2-astra",
 	"gpt-6.1-terra",
 	"gpt-6-luna",
 }
 
-// Superseded versions (gpt-6.1-sol, gpt-6-sol, gpt-6-astra) and
+// Superseded versions (gpt-6.2-astra, gpt-6.1-sol, gpt-6-sol, gpt-6-astra) and
 // gpt-5.3-codex-spark (refused on ChatGPT accounts) are omitted from the
 // picker on purpose. Their pricing/metadata stay in GetModelMetadata so
 // saved selections still resolve.
@@ -42,10 +42,10 @@ func GetAllCodexCLIModels() []*llmtypes.ModelMetadata {
 			meta.ModelName = "Medium (GPT-6.1 Terra)"
 		case "low":
 			meta.ModelName = "Low (GPT-6 Luna)"
+		case "gpt-6.3-astra":
+			meta.ModelName = "GPT-6.3 Astra"
 		case "gpt-6.2-sol":
 			meta.ModelName = "GPT-6.2 Sol"
-		case "gpt-6.2-astra":
-			meta.ModelName = "GPT-6.2 Astra"
 		case "gpt-6.1-terra":
 			meta.ModelName = "GPT-6.1 Terra"
 		case "gpt-6-luna":
