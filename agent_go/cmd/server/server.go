@@ -1433,6 +1433,7 @@ func runServer(cmd *cobra.Command, args []string) {
 	// Start background cleanup goroutine to mark inactive sessions (10 minute timeout)
 	goSafe("cleanup_inactive_sessions", api.cleanupInactiveSessions)
 	goSafe("idle_compaction_sweeper", api.runIdleCompactionSweeper)
+	goSafe("disk_cleanup", api.runDiskCleanupLoop)
 	musecli.SetMuseMSPReplyHandler(api.recordMuseWakeReply)
 	goSafe("schedule_summary_live_feed", api.watchScheduleSummaryForLiveFeed)
 	goSafe("warm_llm_config_caches", api.warmLLMConfigCaches)
