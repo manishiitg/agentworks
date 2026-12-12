@@ -949,4 +949,53 @@ describe('mobileCompanion utilities', () => {
     expect(recent[1].summary).toBe('Updated spacing.')
     expect(recent[1].isCurrent).toBe(true)
   })
+
+  it('keeps a pending Next-step choice visible while a silent agent-message turn streams (#7512)', () => {
+    const tabSilent: ChatTab = {
+      tabId: 'tab-silent',
+      name: 'Chat Agent',
+      sessionId: 'sess-silent',
+      isStreaming: true,
+      metadata: { agentProfileProjectId: 'proj-a' },
+      createdAt: 1,
+      lastAccessedAt: 1,
+    } as ChatTab
+    const tabPerson: ChatTab = {
+      tabId: 'tab-person',
+      name: 'Busy Agent',
+      sessionId: 'sess-person',
+      isStreaming: true,
+      metadata: { agentProfileProjectId: 'proj-a' },
+      createdAt: 1,
+      lastAccessedAt: 1,
+    } as ChatTab
+    const card = { event_id: 'reply-1', summary: 'PR ready.', question: 'What next?', options: [{ text: 'Merge' }, { text: 'Wait' }] }
+    const needs = collectUnifiedNeeds({
+      chatTabs: { 'tab-silent': tabSilent, 'tab-person': tabPerson },
+      tabEvents: {},
+      activeSessions: [
+        {
+          session_id: 'sess-silent',
+          crew_project_id: 'proj-a',
+          preset_name: 'Project Alpha',
+          title: 'Chat Agent',
+          status: 'running',
+          runtime_state: { phase: 'running', silent_completion: true, next_card: card, next_card_waiting: true },
+        } as ActiveSessionInfo,
+        {
+          session_id: 'sess-person',
+          crew_project_id: 'proj-a',
+          preset_name: 'Project Alpha',
+          title: 'Busy Agent',
+          status: 'running',
+          runtime_state: { phase: 'running', silent_completion: false, next_card: card, next_card_waiting: true },
+        } as ActiveSessionInfo,
+      ],
+      teamNeeds: [],
+      currentProjectId: 'proj-a',
+      defaultProjectName: 'Project Alpha',
+    })
+    expect(needs.map(n => (n.kind === 'choice' ? n.sessionId : n.kind))).toEqual(['sess-silent'])
+    expect(needs[0].kind).toBe('choice')
+  })
 })

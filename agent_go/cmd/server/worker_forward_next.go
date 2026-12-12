@@ -65,7 +65,8 @@ func (api *StreamingAPI) workerNextCardAfterTurn(sessionID, trigger string, pers
 	if api == nil || api.eventStore == nil || strings.TrimSpace(sessionID) == "" || api.sessionTurnRunning(sessionID) {
 		return
 	}
-	parsed := lastReplyNextCard(api.eventStore.LastEventsRaw(sessionID, 120))
+	rows := api.eventStore.LastEventsRaw(sessionID, 120)
+	parsed := lastReplyNextCard(rows)
 	if parsed == nil {
 		return
 	}
@@ -73,8 +74,9 @@ func (api *StreamingAPI) workerNextCardAfterTurn(sessionID, trigger string, pers
 		api.observeRuntimeSnapshot(sessionID)
 		api.publishSessionChanged(sessionID)
 	}
-	// If the card was already dismissed (or cleared), never start a worker forward countdown for it.
-	if api.activeNextCard(sessionID) == nil {
+	// If the card was already dismissed (or cleared), or came from an earlier turn preserved across a
+	// silent/agent-message turn, never start a new worker-forward countdown for it.
+	if api.activeNextCard(sessionID) == nil || latestTurnNextCard(rows) == nil {
 		return
 	}
 	options := make([]string, 0, len(parsed.Options))

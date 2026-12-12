@@ -659,9 +659,10 @@ type crewRelayStream struct {
 	lastLine        string
 	turnCount       int
 	costUSD         float64
-	hasNextSteps    bool
-	nextCard        *apicontract.RuntimeNextCard
-	subs            map[chan crewRelayBatch]struct{}
+	hasNextSteps     bool
+	nextCard         *apicontract.RuntimeNextCard
+	silentCompletion bool
+	subs             map[chan crewRelayBatch]struct{}
 }
 
 type crewRelayTurnMeta struct {
@@ -761,15 +762,19 @@ func (s *crewRelayStreamSet) setTurnStateWithMeta(owner, project, conversation, 
 	if running || waiting {
 		stream.finishedAt = time.Time{}
 		stream.finishedOutcome = ""
-		if running {
+		stream.silentCompletion = meta.agentMessageOnlyTurn
+		if running && !meta.agentMessageOnlyTurn {
 			stream.hasNextSteps = false
 			stream.nextCard = nil
 		}
 	} else if state == "idle" && (prevState == "running" || prevState == "waiting") {
 		stream.finishedAt = now
 		stream.finishedOutcome = normalizeCrewRelayOutcome(meta.outcome)
-		stream.nextCard = cloneNextCard(meta.nextCard)
-		stream.hasNextSteps = meta.hasNextSteps || meta.nextCard != nil
+		stream.silentCompletion = meta.agentMessageOnlyTurn
+		if meta.nextCard != nil || !meta.agentMessageOnlyTurn {
+			stream.nextCard = cloneNextCard(meta.nextCard)
+			stream.hasNextSteps = meta.hasNextSteps || meta.nextCard != nil
+		}
 	}
 	if changed {
 		stream.running, stream.waiting, stream.since = running, waiting, now
@@ -836,8 +841,9 @@ type crewRelayActiveTurn struct {
 	lastLine        string
 	turnCount       int
 	costUSD         float64
-	hasNextSteps    bool
-	nextCard        *apicontract.RuntimeNextCard
+	hasNextSteps     bool
+	nextCard         *apicontract.RuntimeNextCard
+	silentCompletion bool
 }
 
 // activeForOwner returns live running/waiting and recently finished (24h) relayed Mac turns belonging strictly to owner,
@@ -878,8 +884,9 @@ func (s *crewRelayStreamSet) activeForOwner(owner string) []crewRelayActiveTurn 
 			lastLine:        stream.lastLine,
 			turnCount:       stream.turnCount,
 			costUSD:         stream.costUSD,
-			hasNextSteps:    stream.hasNextSteps,
-			nextCard:        cloneNextCard(stream.nextCard),
+			hasNextSteps:     stream.hasNextSteps,
+			nextCard:         cloneNextCard(stream.nextCard),
+			silentCompletion: stream.silentCompletion,
 		})
 	}
 	return out

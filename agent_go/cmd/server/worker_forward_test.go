@@ -299,3 +299,175 @@ func TestWorkerForwardNextCard(t *testing.T) {
 		t.Fatalf("expected cleared relay next_card, got %+v", active)
 	}
 }
+
+func TestNextCardPreservedAcrossAgentMessageTurns(t *testing.T) {
+	dismissedFile := filepath.Join(t.TempDir(), "next-card-dismissed.json")
+	restorePath := nextCardDismissedPath
+	nextCardDismissedPath = func() (string, error) { return dismissedFile, nil }
+	t.Cleanup(func() {
+		nextCardDismissedPath = restorePath
+		nextCardsWaitingMu.Lock()
+		nextCards, nextCardDismissed = map[string]nextCardEntry{}, nil
+		nextCardsWaitingMu.Unlock()
+	})
+	resetCards := func() {
+		nextCardsWaitingMu.Lock()
+		nextCards, nextCardDismissed = map[string]nextCardEntry{}, nil
+		nextCardsWaitingMu.Unlock()
+	}
+	resetCards()
+
+	api := &StreamingAPI{
+		eventStore:     events.NewEventStore(100),
+		activeSessions: map[string]*ActiveSessionInfo{},
+	}
+	chat := "chat-next-card-agent-msg"
+	replyWithCard := "Done.\n\n```next\n{\"summary\":\"Ready to merge\",\"question\":\"What next?\",\"options\":[\"Merge\",\"Hold\"]}\n```"
+
+	// 1. Person asks -> agent finishes with a next card.
+	personEv := events.Event{
+		ID:        "u-person-1",
+		Type:      "user_message",
+		Timestamp: time.Now(),
+		SessionID: chat,
+		Data:      unifiedevents.NewAgentEvent(unifiedevents.NewUserMessageEvent(0, "Check PR", "user")),
+	}
+	api.eventStore.AddEvent(chat, personEv)
+	api.observeNextCardEvent(chat, personEv)
+
+	cardComp := unifiedevents.NewUnifiedCompletionEvent("coding_agent", "retained", "", replyWithCard, "success", 0, 1)
+	cardCompEv := events.Event{
+		ID:        "reply-1",
+		Type:      "unified_completion",
+		Timestamp: time.Now(),
+		SessionID: chat,
+		Data:      unifiedevents.NewAgentEvent(cardComp),
+	}
+	api.eventStore.AddEvent(chat, cardCompEv)
+	api.observeNextCardEvent(chat, cardCompEv)
+	if got := api.activeNextCard(chat); got == nil || got.EventID != "reply-1" {
+		t.Fatalf("expected initial next card reply-1, got %+v", got)
+	}
+
+	// 2. Another agent messages this chat in real time (agent_message_only turn).
+	api.trackActiveSessionWithTurnFlags(chat, "chat", "FYI update", "user", "", "agent_message", "Chat", "", "", true, false)
+	api.trackConversationTurnStart("q-agent-1", chat, QueryRequest{
+		Query:             "FYI update",
+		TriggeredBy:       "agent_message",
+		AgentMessageInbox: "inbox-1",
+		AgentMessageID:    "msg-agent-1",
+	})
+	if got := api.activeNextCard(chat); got == nil || got.EventID != "reply-1" {
+		t.Fatalf("trackConversationTurnStart for agent_message cleared active next card: %+v", got)
+	}
+	snapRunning := api.collectRuntimeSnapshot(chat)
+	if !snapRunning.SilentCompletion || snapRunning.NextCard == nil || snapRunning.NextCard.EventID != "reply-1" {
+		t.Fatalf("expected silent_completion=true and preserved next_card while agent_message turn runs, got silent=%t card=%+v", snapRunning.SilentCompletion, snapRunning.NextCard)
+	}
+
+	// Agent message user_message event must not clear the card.
+	agentUM := unifiedevents.NewUserMessageEvent(0, "FYI update", "user")
+	agentUM.Metadata = map[string]interface{}{"source": "agent_message", "message_id": "msg-agent-1"}
+	agentUMEv := events.Event{
+		ID:        "u-agent-1",
+		Type:      "user_message",
+		Timestamp: time.Now(),
+		SessionID: chat,
+		Data:      unifiedevents.NewAgentEvent(agentUM),
+	}
+	api.eventStore.AddEvent(chat, agentUMEv)
+	api.observeNextCardEvent(chat, agentUMEv)
+	if got := api.activeNextCard(chat); got == nil || got.EventID != "reply-1" {
+		t.Fatalf("agent_message user_message cleared active next card: %+v", got)
+	}
+
+	// Agent replies to the other agent without a ```next block (as instructed by chat_reply_style.go).
+	agentReply := unifiedevents.NewUnifiedCompletionEvent("coding_agent", "retained", "", "Got it, thanks.", "success", 0, 1)
+	agentReplyEv := events.Event{
+		ID:                    "reply-agent-1",
+		Type:                  "unified_completion",
+		Timestamp:             time.Now(),
+		SessionID:             chat,
+		ReplyToAgentMessageID: "msg-agent-1",
+		Data:                  unifiedevents.NewAgentEvent(agentReply),
+	}
+	api.eventStore.AddEvent(chat, agentReplyEv)
+	api.observeNextCardEvent(chat, agentReplyEv)
+	if got := api.activeNextCard(chat); got == nil || got.EventID != "reply-1" {
+		t.Fatalf("agent_message cardless completion cleared active next card: %+v", got)
+	}
+
+	// latestTurnNextCard must be nil so workerNextCardAfterTurn won't start a countdown for the older card.
+	if latest := latestTurnNextCard(api.eventStore.LastEventsRaw(chat, 120)); latest != nil {
+		t.Fatalf("expected latestTurnNextCard=nil after cardless agent reply, got %+v", latest)
+	}
+
+	// Also verify a second agent_message completion WITHOUT ReplyToAgentMessageID (relying on preceding user_message).
+	agentUM2 := unifiedevents.NewUserMessageEvent(0, "Second FYI", "user")
+	agentUM2.Metadata = map[string]interface{}{"source": "queued_batch", "combined_person_input": false}
+	agentUM2Ev := events.Event{ID: "u-agent-2", Type: "user_message", Timestamp: time.Now(), SessionID: chat, Data: unifiedevents.NewAgentEvent(agentUM2)}
+	api.eventStore.AddEvent(chat, agentUM2Ev)
+	api.observeNextCardEvent(chat, agentUM2Ev)
+	agentReply2 := unifiedevents.NewUnifiedCompletionEvent("coding_agent", "retained", "", "Noted.", "success", 0, 1)
+	agentReply2Ev := events.Event{ID: "reply-agent-2", Type: "unified_completion", Timestamp: time.Now(), SessionID: chat, Data: unifiedevents.NewAgentEvent(agentReply2)}
+	api.eventStore.AddEvent(chat, agentReply2Ev)
+	api.observeNextCardEvent(chat, agentReply2Ev)
+
+	// 3. Server restart rebuild must walk past both agent-message turns and restore reply-1.
+	resetCards()
+	if rebuilt := api.activeNextCard(chat); rebuilt == nil || rebuilt.EventID != "reply-1" {
+		t.Fatalf("after restart, expected reply-1 to survive intervening agent_message turns, got %+v", rebuilt)
+	}
+
+	// 4. Dismissing reply-1 before another agent message must stay dismissed across the agent message and restart.
+	api.dismissNextCard(chat)
+	api.trackConversationTurnStart("q-agent-3", chat, QueryRequest{Query: "Third FYI", TriggeredBy: "agent_message"})
+	resetCards()
+	if got := api.activeNextCard(chat); got != nil {
+		t.Fatalf("dismissed card must stay dismissed after an agent_message turn and restart, got %+v", got)
+	}
+
+	// 5. A real person message (or mixed queued_batch with combined_person_input=true) clears the active card.
+	chat2 := "chat-next-card-person-clears"
+	api.eventStore.AddEvent(chat2, events.Event{ID: "reply-p1", Type: "unified_completion", Timestamp: time.Now(), SessionID: chat2, Data: unifiedevents.NewAgentEvent(cardComp)})
+	api.observeNextCardEvent(chat2, events.Event{ID: "reply-p1", Type: "unified_completion", Timestamp: time.Now(), SessionID: chat2, Data: unifiedevents.NewAgentEvent(cardComp)})
+	api.trackActiveSessionWithTurnFlags(chat2, "chat", "FYI", "user", "", "agent_message", "Chat", "", "", true, false)
+	api.noteTurnInputOrigin(chat2, false, false) // person steers input -> upgrades turn to user-facing
+	mixedUM := unifiedevents.NewUserMessageEvent(0, "Actually hold on", "user")
+	mixedUM.Metadata = map[string]interface{}{"source": "queued_batch", "combined_person_input": true}
+	mixedUMEv := events.Event{ID: "u-mixed", Type: "user_message", Timestamp: time.Now(), SessionID: chat2, Data: unifiedevents.NewAgentEvent(mixedUM)}
+	api.eventStore.AddEvent(chat2, mixedUMEv)
+	api.observeNextCardEvent(chat2, mixedUMEv)
+	if got := api.activeNextCard(chat2); got != nil {
+		t.Fatalf("mixed person+agent message must clear active next card, got %+v", got)
+	}
+	resetCards()
+	if got := api.activeNextCard(chat2); got != nil {
+		t.Fatalf("after restart, mixed person+agent message must keep next card cleared, got %+v", got)
+	}
+
+	// 6. Mac relay preserves next_card and marks silent_completion during & after an agent_message_only turn,
+	// and clears it when a normal person turn starts.
+	relayStreams := &crewRelayStreamSet{streams: map[string]*crewRelayStream{}}
+	relayCard := &apicontract.RuntimeNextCard{EventID: "ev-mac-1", Summary: "Done", Question: "Next?", Options: []apicontract.RuntimeNextCardOption{{Text: "Ship"}}}
+	relayStreams.setTurnStateWithMeta("owner", "proj", "conv-silent", "running", crewRelayTurnMeta{agentName: "Mac agent"})
+	relayStreams.setTurnStateWithMeta("owner", "proj", "conv-silent", "idle", crewRelayTurnMeta{agentName: "Mac agent", hasNextSteps: true, nextCard: relayCard})
+
+	// Silent agent-message turn runs and finishes with no new card -> existing card must stay!
+	relayStreams.setTurnStateWithMeta("owner", "proj", "conv-silent", "running", crewRelayTurnMeta{agentName: "Mac agent", agentMessageOnlyTurn: true})
+	active := relayStreams.activeForOwner("owner")
+	if len(active) != 1 || !active[0].silentCompletion || active[0].nextCard == nil || active[0].nextCard.EventID != "ev-mac-1" {
+		t.Fatalf("relay should preserve next_card and set silentCompletion during silent turn, got %+v", active)
+	}
+	relayStreams.setTurnStateWithMeta("owner", "proj", "conv-silent", "idle", crewRelayTurnMeta{agentName: "Mac agent", agentMessageOnlyTurn: true})
+	active = relayStreams.activeForOwner("owner")
+	if len(active) != 1 || active[0].nextCard == nil || active[0].nextCard.EventID != "ev-mac-1" {
+		t.Fatalf("relay should preserve next_card after cardless silent turn, got %+v", active)
+	}
+	// Normal person turn starts -> clears cached relay card.
+	relayStreams.setTurnStateWithMeta("owner", "proj", "conv-silent", "running", crewRelayTurnMeta{agentName: "Mac agent"})
+	active = relayStreams.activeForOwner("owner")
+	if len(active) != 1 || active[0].nextCard != nil || active[0].hasNextSteps || active[0].silentCompletion {
+		t.Fatalf("normal person turn should clear relay next_card and silentCompletion, got %+v", active)
+	}
+}
