@@ -332,6 +332,9 @@ func cloneRuntimeSnapshot(snapshot RuntimeSnapshot) RuntimeSnapshot {
 		completedAt := *snapshot.LastNotifiableCompletedAt
 		copy.LastNotifiableCompletedAt = &completedAt
 	}
+	if snapshot.NextCard != nil {
+		copy.NextCard = cloneNextCard(snapshot.NextCard)
+	}
 	for i := range copy.ChildExecutions {
 		if snapshot.ChildExecutions[i].CompletedAt != nil {
 			completedAt := *snapshot.ChildExecutions[i].CompletedAt
@@ -463,7 +466,8 @@ func (api *StreamingAPI) collectRuntimeSnapshot(sessionID string) RuntimeSnapsho
 		// agent worked on plan changes, and nothing said which record kept it on).
 		logOnChange("user_input|"+sessionID, "[USER_INPUT] event=state session=%s waiting=%t source=%s", sessionID, waiting, firstNonEmptyTrimmed(source, "none"))
 	}
-	snapshot.NextCardWaiting = api.nextCardWaiting(sessionID)
+	snapshot.NextCard = api.activeNextCard(sessionID)
+	snapshot.NextCardWaiting = snapshot.NextCard != nil
 	if !snapshot.WaitingForUser {
 		snapshot.AwaitingFrom = api.workerAwaitingParent(sessionID)
 		snapshot.ForwardAt, snapshot.ForwardParent = workerNextCardDue(sessionID)

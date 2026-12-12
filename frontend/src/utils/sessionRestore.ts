@@ -336,6 +336,9 @@ async function loadTabEvents(
           canSteer: runtime.can_steer,
         }
       }
+      if (runtime.runtime_state) {
+        useChatStore.getState().setSessionRuntimeState(sessionId, runtime.runtime_state)
+      }
       const added = runtime.events?.length ?? 0
       if (added > 0) {
         appendRestoredLiveTail(sessionId, runtime.events)
@@ -382,6 +385,9 @@ async function loadTabEvents(
       isSyntheticTurn: response.is_synthetic_turn,
       canSteer: response.can_steer,
     }
+  }
+  if (response.runtime_state) {
+    useChatStore.getState().setSessionRuntimeState(sessionId, response.runtime_state)
   }
   const currentStore = useChatStore.getState()
   const eventsNow = currentStore.getTabEvents(sessionId)

@@ -247,6 +247,49 @@
       ],
       "type": "object"
     },
+    "RuntimeNextCard": {
+      "additionalProperties": false,
+      "properties": {
+        "event_id": {
+          "type": "string"
+        },
+        "options": {
+          "items": {
+            "$ref": "#/$defs/RuntimeNextCardOption"
+          },
+          "type": "array"
+        },
+        "question": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "question",
+        "options"
+      ],
+      "type": "object"
+    },
+    "RuntimeNextCardOption": {
+      "additionalProperties": false,
+      "properties": {
+        "goal": {
+          "type": "string"
+        },
+        "plan": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "type": "object"
+    },
     "RuntimePhase": {
       "enum": [
         "canceled",
@@ -305,6 +348,9 @@
         "last_progress_at": {
           "format": "date-time",
           "type": "string"
+        },
+        "next_card": {
+          "$ref": "#/$defs/RuntimeNextCard"
         },
         "next_card_waiting": {
           "type": "boolean"

@@ -1587,6 +1587,9 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
       ? undefined
       : activity.status
     if (actualSessionId) {
+      if (response.runtime_state) {
+        chatStore.setSessionRuntimeState(actualSessionId, response.runtime_state)
+      }
       if (typeof response.can_background_command === 'boolean') {
         const nextCanBg = response.can_background_command
         setCanBackgroundBySession(prev => prev[actualSessionId] === nextCanBg ? prev : { ...prev, [actualSessionId]: nextCanBg })

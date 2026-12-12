@@ -2,15 +2,11 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
-
-	storeevents "github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
 )
 
 // Worker forward for next cards (#6139, owner 7 Dec: "what about if there next cards to select?"): a worker chat's
@@ -45,71 +41,51 @@ var (
 	workerNextCards   = map[string]*workerNextCard{}
 )
 
-var trailingNextBlock = regexp.MustCompile("(?s)```next[ \\t]*\\r?\\n(.*?)\\r?\\n?```\\s*$")
-
-// parseWorkerNextCard reads a reply's trailing next card; nil without one (the same rules as the app's card).
+// parseWorkerNextCard reads a reply's trailing next card into the worker-forwarding representation.
 func parseWorkerNextCard(text string) *workerNextCard {
-	match := trailingNextBlock.FindStringSubmatch(strings.TrimSpace(text))
-	if match == nil {
+	parsed := parseNextCard(text)
+	if parsed == nil {
 		return nil
 	}
-	var raw struct {
-		Summary  string            `json:"summary"`
-		Question string            `json:"question"`
-		Options  []json.RawMessage `json:"options"`
+	options := make([]string, 0, len(parsed.Options))
+	for _, opt := range parsed.Options {
+		options = append(options, opt.Text)
 	}
-	if json.Unmarshal([]byte(strings.TrimSpace(match[1])), &raw) != nil {
-		return nil
+	return &workerNextCard{
+		EventID:  parsed.EventID,
+		Summary:  parsed.Summary,
+		Question: parsed.Question,
+		Options:  options,
 	}
-	card := &workerNextCard{Summary: strings.TrimSpace(raw.Summary), Question: strings.TrimSpace(raw.Question)}
-	for _, item := range raw.Options {
-		var text string
-		if json.Unmarshal(item, &text) != nil {
-			var object struct{ Label, Goal, Plan string }
-			if json.Unmarshal(item, &object) != nil {
-				continue
-			}
-			text = firstNonEmptyTrimmed(object.Label, object.Goal, object.Plan)
-		}
-		if text = strings.TrimSpace(text); text != "" && len(card.Options) < 3 {
-			card.Options = append(card.Options, text)
-		}
-	}
-	if card.Question == "" || len(card.Options) == 0 {
-		return nil
-	}
-	return card
 }
 
-// lastReplyNextCard is the next card on the chat's last reply, when that reply came after the last message to it.
-func lastReplyNextCard(rows []storeevents.Event) *workerNextCard {
-	for i := len(rows) - 1; i >= 0; i-- {
-		switch rows[i].Type {
-		case "user_message":
-			return nil
-		case "unified_completion":
-			card := parseWorkerNextCard(chatRulesReplyText(rows[i]))
-			if card != nil {
-				card.EventID = rows[i].ID
-			}
-			return card
-		}
-	}
-	return nil
-}
-
-// workerNextCardAfterTurn starts a worker chat's next-card countdown once a turn ends with one.
+// workerNextCardAfterTurn ensures the session's active next card is populated and starts a worker chat's
+// next-card countdown once a turn ends with one.
 func (api *StreamingAPI) workerNextCardAfterTurn(sessionID, trigger string, personTurn bool) {
 	if api == nil || api.eventStore == nil || strings.TrimSpace(sessionID) == "" || api.sessionTurnRunning(sessionID) {
 		return
 	}
-	card := lastReplyNextCard(api.eventStore.LastEventsRaw(sessionID, 80))
-	if card == nil {
+	parsed := lastReplyNextCard(api.eventStore.LastEventsRaw(sessionID, 120))
+	if parsed == nil {
 		return
 	}
-	if setNextCardWaiting(sessionID, true, "turn_end") {
+	if setActiveNextCard(sessionID, parsed, "turn_end") {
 		api.observeRuntimeSnapshot(sessionID)
 		api.publishSessionChanged(sessionID)
+	}
+	// If the card was already dismissed (or cleared), never start a worker forward countdown for it.
+	if api.activeNextCard(sessionID) == nil {
+		return
+	}
+	options := make([]string, 0, len(parsed.Options))
+	for _, opt := range parsed.Options {
+		options = append(options, opt.Text)
+	}
+	card := &workerNextCard{
+		EventID:  parsed.EventID,
+		Summary:  parsed.Summary,
+		Question: parsed.Question,
+		Options:  options,
 	}
 	owner := api.eventStore.GetSessionOwner(sessionID)
 	if owner == "" {
@@ -157,7 +133,7 @@ func workerNextCardDue(sessionID string) (*time.Time, string) {
 
 // dropWorkerNextCard stops a countdown: reason is new_turn, person_message or keep_for_me.
 func (api *StreamingAPI) dropWorkerNextCard(sessionID, reason string) bool {
-	cleared := reason != "keep_for_me" && setNextCardWaiting(sessionID, false, reason)
+	cleared := reason != "keep_for_me" && setActiveNextCard(sessionID, nil, reason)
 	workerNextCardsMu.Lock()
 	card := workerNextCards[sessionID]
 	delete(workerNextCards, sessionID)
@@ -190,7 +166,7 @@ func (api *StreamingAPI) forwardNextCardToParent(sessionID string, card *workerN
 	if card.timer != nil {
 		card.timer.Stop()
 	}
-	setNextCardWaiting(sessionID, false, "forwarded")
+	setActiveNextCard(sessionID, nil, "forwarded")
 	workerForwardsOut.Store(sessionID, workerForwardOut{PromptID: workerNextCardPromptID, Parent: card.Parent, ParentKey: card.ParentKey, Owner: card.Owner})
 	log.Printf("[WORKER_FORWARD] event=forwarded session=%s prompt=%s parent=%s via=%s minutes=%d kind=next_card", sessionID, workerNextCardPromptID, card.ParentKey, via, card.Minutes)
 	api.observeRuntimeSnapshot(sessionID)
