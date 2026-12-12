@@ -25,16 +25,16 @@ export function useTeammateChatIdentity(tabId?:string|null) {
  if(!watching)return null
  const person=teamAgentPerson(agent?.owner_name,agent?.online_project)||ownerShortName(tab?.metadata?.agentProfileTabOwnerName||'another person')
  return {runtime:{cli:reach?.cli||agent?.cli,engine:reach?.engine||agent?.engine,model_id:reach?.model_id||agent?.model_id,reasoning_effort:reach?.reasoning_effort||agent?.reasoning_effort},avatar:{avatar_url:agent?.avatar_url,avatar_icon:agent?.avatar_icon,avatar_color:agent?.avatar_color} as AvatarFields,connection:team.target?.connection,fork:agent?.can_fork&&agent.id&&team.target?{target:team.target,agent:agent.id}:undefined,name:agent?.name||tab?.name||'Agent',projectName:team.view?.team?.name||team.view?.shared_in||undefined,purpose:agent?.purpose,person,place:agent?.place==='mac'?`${person}'s Mac`:agent?.place==='server'?'the server':'another computer',online:reach?.online??agent?.online,working:agent?.activity==='running',hidden:!agent?.can_pair_write&&(agent?.chat_share==='agent'||!!agent?.chat_private_line),
-  inTeam:Boolean(agent?.in_team),
+  inTeam:Boolean(agent?.in_team), invited:Boolean(agent?.chat_invited),
   chatShare:agent?.chat_share,
   terminal:agent?.kind==='terminal',
   canPairWrite:Boolean(agent?.can_pair_write),
   pair:agent?.pair,
   pairRequest:agent?.pair_request,
   sessionId:tab?.sessionId ?? undefined,
-  ask:{target:team.target,address:reach?.address,enabled:!!reach&&!!team.target&&(Boolean(team.view?.team?.on)||Boolean(agent?.in_team))&&!team.error},
+  ask:{target:team.target,address:reach?.address||(agent?.chat_invited?agent.address:undefined),enabled:Boolean(reach||agent?.chat_invited)&&!!team.target&&(Boolean(team.view?.team?.on)||Boolean(agent?.in_team))&&!team.error},
   // The chat backup (#3577): the agent's ID for its server copy, and whether that copy may be read (Live chat, synced).
-  agentId:agent?.id,readable:!!reach?.chat_readable||Boolean(agent?.can_pair_write),project:tab?.metadata?.agentProfileProjectId,
+  agentId:agent?.id,readable:!!agent?.chat_invited||!!reach?.chat_readable||Boolean(agent?.can_pair_write),project:tab?.metadata?.agentProfileProjectId,
   workContext:reach?.work_context||agent?.work_context,
   overlaps:reach?.overlaps||agent?.overlaps,
   teamState:team,
@@ -114,7 +114,7 @@ export function TeammateBoxActions({tabId,identity}:{tabId:string;identity:Teamm
 
 /** Ask to pair beside Send in a teammate's chat (#6014, #6065). */
 export function TeammateComposerActions({identity}:{identity:TeammateChatIdentityData}) {
- const canPair=!identity.canPairWrite&&identity.inTeam&&!identity.terminal&&Boolean(identity.ask.target)&&Boolean(identity.agentId)
+ const canPair=!identity.canPairWrite&&(identity.inTeam||identity.invited)&&!identity.terminal&&Boolean(identity.ask.target)&&Boolean(identity.agentId)
  if(!canPair||!identity.ask.target||!identity.agentId)return null
  return <AskToPairButton compact target={identity.ask.target} agentId={identity.agentId} ownerName={identity.person} request={identity.pairRequest}/>
 }

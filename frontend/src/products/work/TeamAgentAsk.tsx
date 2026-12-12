@@ -602,7 +602,7 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
   if (identity && wasPairScopeRef.current === pairScope) {
    wasPairScopeRef.current = ''
    const owner = identity.person || 'The owner'
-   const isPrivate = !identity.inTeam
+   const isPrivate = !identity.inTeam && !identity.readable
    const message = isPrivate
     ? `${owner} stopped pairing. This chat is private again.`
     : identity.readable
@@ -662,7 +662,7 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
 
  if(!identity)return null
  const {name,person,place,online,working,ask,runtime,readable,own,canPairWrite,agentId,sessionId}=identity
- const hasComposerActions = Boolean(!canPairWrite && identity.inTeam && !identity.terminal && ask.target && agentId)
+ const hasComposerActions = Boolean(!canPairWrite && (identity.inTeam || identity.invited) && !identity.terminal && ask.target && agentId)
  const composerActions = hasComposerActions ? <TeammateComposerActions identity={identity} /> : undefined
  const todoBar = sessionId ? <TodoBar key={sessionId} sessionId={sessionId} busy={Boolean(working)} /> : undefined
  // Summarize · Fork at the box (#6071): in the box when not paired, on the Pairing row when paired.
@@ -687,7 +687,7 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
    <TeamPairComposer tabId={tabId} sessionId={sessionId} target={ask.target} agentId={agentId} name={name} person={person} place={place} working={Boolean(working)} runtime={runtime} joined={Boolean(identity.pair?.joined)} startedAt={identity.pair?.started_at} actions={boxActions}
     onPairEnded={(message, code) => {
      wasPairScopeRef.current = ''
-     const isPrivate = code === 'pair_ended_private' || !identity.inTeam
+     const isPrivate = !identity.readable && (code === 'pair_ended_private' || !identity.inTeam)
      setPairEnded({ scope: pairScope, message: message || (isPrivate ? `${person || 'The owner'} stopped pairing. This chat is private again.` : `${person || 'The owner'} stopped pairing — teammates can still ask and read this chat.`), revoked: true, isPrivate })
     }} />
   </>
@@ -775,7 +775,7 @@ function TeammateChatAskAbout({target,address,name,person,online,enabled,canAsk,
   :openAnswer?<QuickAnswerPanel target={target} read={teamAgentMail} name={name} item={openAnswer} earlier={answers.length} onDismiss={dismiss} onEarlier={()=>setEarlierOpen(true)}/>:undefined
  if(!helper){
   // Nothing to ask with: you need one of your agents in this Team.
-  return <>{above}<div className="mx-3 my-3"><ModeStrip mode="ask" title="You're asking, not pairing." actions={<>
+  return <>{above}<div className="mx-3 my-3"><ModeStrip mode="ask" title="Can view · Ask your own agent privately" actions={<>
    {project&&<button type="button" onClick={()=>openAppProduct({surface:'work',id:project})} className="shrink-0 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium hover:bg-muted">Go to my agents</button>}
    {boxActions}
    {pairAction}
@@ -783,7 +783,7 @@ function TeammateChatAskAbout({target,address,name,person,online,enabled,canAsk,
  }
  const earlierButton=!above&&answers.length>0?<button type="button" className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline" onClick={()=>setEarlierOpen(true)}>Earlier answers ({answers.length})</button>:undefined
  // Ask mode (owner, 7 Dec): blue strip; answers come from what the agent already said, so it isn't interrupted.
- const top=<>{todoBar}{earlierButton&&<div className="mb-1 flex justify-end px-0.5">{earlierButton}</div>}<ModeStrip mode="ask" title="You're asking, not pairing." actions={<>{boxActions}{pairAction}</>}>Answers come from what {name} has already said. {name} isn't interrupted and doesn't see your question.</ModeStrip></>
+ const top=<>{todoBar}{earlierButton&&<div className="mb-1 flex justify-end px-0.5">{earlierButton}</div>}<ModeStrip mode="ask" title="Can view · Ask your own agent privately" actions={<>{boxActions}{pairAction}</>}>Answers come from what {name} has already said. {name} isn't interrupted and doesn't see your question.</ModeStrip></>
  return <AgentAskThread target={target} address={helper.address} label={`Ask about ${name}'s work`} scope={scope} thread={`quick:${helper.address}`} enabled={enabled} sender={helper.name}
   top={top} chip={<></>} mode="ask" sendLabel="Ask" placeholder={online===false?`Ask about ${name}'s work… (answered from the saved copy)`:`Ask about ${name}'s work…`}
   wrap={question=>buildAskAboutPrompt(person,name,address||'',question)} note={note} onSent={sent} above={above}/>

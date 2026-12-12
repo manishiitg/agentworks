@@ -196,7 +196,7 @@ func crewTeamLiveDetailedFrom(ctx context.Context, t crewTeam, people []crewTeam
 				post = doing[agent.ChatKey]
 			}
 			pairedForViewer := !ownRows && t.pairAllows(agent.ID, viewer, pairNow)
-			if !ownRows && !pairedForViewer && (!agent.InTeam || !reach[agent.ID]) {
+			if !ownRows && !t.chatInvite(agent.ID, viewer, pairNow) && (!agent.InTeam || !reach[agent.ID]) {
 				continue
 			}
 			row := crewTeamLiveAgent{Purpose: agent.Purpose, Examples: agent.Examples, You: ownRows, Device: face.Device, MacName: firstNonEmptyTrimmed(face.MacName, agent.MachineName), MachineKind: firstNonEmptyTrimmed(agent.MachineKind, face.MachineKind), CLI: labels[agent.ID].CLI, Engine: labels[agent.ID].Engine, UserAvatarFields: avatarFieldsFor(person.UserID, project), Private: post.Private, ID: agent.ID, OwnerID: person.UserID, Tab: agent.Tab, ChatKey: agent.ChatKey, Name: agent.Name, Person: face.Name, Activity: agent.Activity}
@@ -208,7 +208,7 @@ func crewTeamLiveDetailedFrom(ctx context.Context, t crewTeam, people []crewTeam
 					row.CanFork = crewAgentSelfForkAdmit(t, viewer, registered) == nil
 					if rRow, ok := reachByID[agent.ID]; ok {
 						row.Online, row.Place = rRow.Online, rRow.Place
-					} else if pairedForViewer {
+					} else if t.chatInvite(agent.ID, viewer, pairNow) {
 						row.Place = agent.Place
 						row.Online = agent.Place != "mac" || person.MacOn
 					}

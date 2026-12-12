@@ -19,6 +19,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/redaction"
+	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/claudecode"
 	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/codexcli"
@@ -214,10 +215,10 @@ func crewTeamSyncedChatBackupTail(t crewTeam, a crewTeamRegisteredAgent, maxLine
 	started := time.Now()
 	totalBytes := crewOfflineBatchesBytes(h)
 	var (
-		lines         []chatHistoryLine
-		stats         crewOfflineTailStats
-		older         bool
-		dropped       bool
+		lines   []chatHistoryLine
+		stats   crewOfflineTailStats
+		older   bool
+		dropped bool
 	)
 	for _, limit := range crewTeamChatBackupTailSteps {
 		history, _, s, rerr := readCrewOfflineTailMessages(dir, b, h, limit)
@@ -695,6 +696,32 @@ func readCrewTeamAppJournal(path string) ([]llmtypes.MessageContent, []time.Time
 	return out, times, scanner.Err()
 }
 
+// Only history may resolve a chat invite without a message address in reach.
+func invitedChatHistory(viewer, target string) (crewTeamReachableAgent, crewTeam, bool) {
+	_, id, ok := strings.Cut(target, "/")
+	if ok && strings.HasPrefix(id, crewTeamAgentIDPrefix) && crewTeamAskerActive(viewer) {
+		root, err := crewroot.StateRoot()
+		if err == nil {
+			entries, _ := os.ReadDir(filepath.Join(root, "team-folders"))
+			for _, entry := range entries {
+				if !entry.IsDir() {
+					continue
+				}
+				t, err := readCrewTeam(entry.Name())
+				if err != nil || !crewTeamReachOpen(t, viewer) {
+					continue
+				}
+				a, found := t.Agents[id]
+				if !found || a.ID != id || a.Kind == "terminal" || !crewTeamMemberCurrent(t, a.OwnerID) || !t.chatInvite(id, viewer, time.Now()) || crewTeamAgentBridgeAddress(a.OwnerID, id) != target {
+					continue
+				}
+				return crewTeamReachableAgent{ID: id, Kind: "agent", Team: t.ProjectID, Name: a.Name, Person: crewPersonShortName(a.OwnerID), Address: target}, t, true
+			}
+		}
+	}
+	return crewTeamReachableAgent{}, crewTeam{}, false
+}
+
 // crewTeamReadChat is the history action: the viewer's agent reads one teammate agent's synced chat. Admission is the
 // same Team row an ask uses, rechecked now, plus the agent's own Teammates see choice; online or offline.
 func crewTeamReadChat(ctx context.Context, viewer, target string, args map[string]any) (map[string]any, error) {
@@ -702,7 +729,11 @@ func crewTeamReadChat(ctx context.Context, viewer, target string, args map[strin
 	if !strings.HasPrefix(target, "agent:") {
 		return nil, admissionRefused("Give target: the teammate's agent address from list_agents.")
 	}
-	row, t, err := crewTeamAdmitAddress(ctx, viewer, target)
+	row, t, invited := invitedChatHistory(viewer, target)
+	var err error
+	if !invited {
+		row, t, err = crewTeamAdmitAddress(ctx, viewer, target)
+	}
 	if err != nil {
 		if reason := crewTeamReachReason(err); reason != "crew_joined" && reason != "binding_changed" {
 			if ownerName, agentName, ok := strings.Cut(strings.TrimPrefix(target, "agent:"), "/"); ok && strings.HasPrefix(agentName, "chat-") && strings.EqualFold(ownerName, shareOwnerLabel(viewer)) {
@@ -720,7 +751,7 @@ func crewTeamReadChat(ctx context.Context, viewer, target string, args map[strin
 		log.Printf("[TEAM_CHAT_READ] project=%s agent=%s caller=%s event=refused reason=%s", t.ProjectID, a.ID, viewer, reason)
 		return nil, admissionRefused(text)
 	}
-	if !crewChatShareReadable(a.Rule.ChatShare) {
+	if !invited && !crewChatShareReadable(a.Rule.ChatShare) {
 		if crewChatShareSummariesOnly(a.Rule.ChatShare) && a.OwnerID != viewer {
 			return fail("summaries_only", crewChatSummariesOnlyLine(a.OwnerID))
 		}
@@ -739,7 +770,9 @@ func crewTeamReadChat(ctx context.Context, viewer, target string, args map[strin
 		return nil, fmt.Errorf("%s's chat could not be read now. Try again in a minute.", row.Name)
 	}
 	status, off := "online", time.Duration(0)
-	if !row.Online {
+	if invited {
+		status = "shared chat"
+	} else if !row.Online {
 		off = time.Since(row.OfflineSince)
 		status = "offline for " + crewTeamOfflineFor(off)
 	}

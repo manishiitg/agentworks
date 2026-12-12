@@ -2484,6 +2484,15 @@
         "can_set_purpose": {
           "type": "boolean"
         },
+        "chat_access": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "chat_invited": {
+          "type": "boolean"
+        },
         "chat_private_line": {
           "type": "string"
         },

@@ -319,7 +319,13 @@ func setCrewTeamAgentChoice(ctx context.Context, project, person, key string, in
 			}
 		}
 	}
-	if err = updateCrewTeamRegisteredAgent(project, person, stored, func(a *crewTeamRegisteredAgent) { a.InTeam = inTeam }); err != nil {
+	if err = updateCrewTeamRegisteredAgent(project, person, stored, func(a *crewTeamRegisteredAgent) {
+		if a.InTeam != inTeam && crewChatShareReadable(a.Rule.ChatShare) {
+			a.ChatTeam = a.ChatTeam || a.InTeam
+			a.Rule.ChatShare = crewChatShareSummaries
+		}
+		a.InTeam = inTeam
+	}); err != nil {
 		return err
 	}
 	if was != inTeam {

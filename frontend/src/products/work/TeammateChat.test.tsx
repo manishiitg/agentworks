@@ -165,6 +165,14 @@ it('shows the chat of an Only-me agent its owner is pairing with you',async()=>{
  function Probe(){const lines=useChatShareLines('watch');return <span data-testid="private">{lines.private||'visible'}</span>}
  await act(async()=>root.render(<Probe/>))
  expect(host.querySelector('[data-testid="private"]')?.textContent).toBe('visible')
+ // #7216: a personal view invite survives a downgrade from participation.
+ const peer=f.team.view.agents[0]
+ f.team.view.agents=[{...peer,can_pair_write:false,chat_invited:true,chat_share:'',chat_private_line:''}]
+ await act(async()=>root.render(<Probe/>))
+ expect(host.querySelector('[data-testid="private"]')?.textContent).toBe('visible')
+ f.team.view.agents=[]
+ await act(async()=>root.render(<Probe/>))
+ expect(host.querySelector('[data-testid="private"]')?.textContent).not.toBe('visible')
 })
 
 // #4976 & #5108: Pairing (online) hides Quick answer / Use my agent, shows the live box,

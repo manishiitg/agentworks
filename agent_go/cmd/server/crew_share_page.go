@@ -365,6 +365,13 @@ func (api *StreamingAPI) handleCrewSharePage(w http.ResponseWriter, r *http.Requ
 
 // One plain description of the existing server choices; never an admission rule.
 func crewShareAgentSummary(teamOn bool, a crewTeamTabAgent) string {
+	if len(a.ChatAccess) > 0 {
+		who := "Only you can start other chats with " + a.Name + "."
+		if a.InTeam {
+			who = "Your team can ask " + a.Name + " separately."
+		}
+		return who + " This conversation is shared."
+	}
 	if !teamOn || !a.InTeam {
 		return "Only you and your agents can reach " + a.Name + "."
 	}

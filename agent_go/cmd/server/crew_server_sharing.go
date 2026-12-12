@@ -288,6 +288,7 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 		}
 		pairNow := time.Now().UTC()
 		if reg.Kind != "terminal" {
+			row.ChatAccess = t.ownerChatAccess(id, pairNow)
 			row.Pair = t.pairViewFor(id, pairNow)
 			row.CanPairWrite = row.Pair != nil
 			if row.CanPairWrite {
@@ -316,13 +317,14 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 		}
 		admitted, rule := crewServerCoOwnerAdmits(t.ProjectID, tab.OwnerID, tab.Record.ConversationKey, viewer)
 		paired := t.pairAllows(id, viewer, pairNow)
-		if !admitted && !paired {
+		invited := t.chatInvite(id, viewer, pairNow)
+		if !admitted && !invited {
 			continue
 		}
 		ownerName := crewPersonShortName(tab.OwnerID)
 		name := crewDirectoryChatName(tab)
 		chatShare := rule.ChatShare
-		if chatShare == "" {
+		if invited || chatShare == "" {
 			chatShare = crewChatShareLive
 		}
 		address := bridgeChatAddress(tab.OwnerID, crewProfileID, t.ProjectID, tab.Record.ConversationKey)
@@ -353,6 +355,7 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 			Purpose:          tab.Identity.Purpose,
 			Examples:         tab.Identity.Examples,
 			ChatShare:        chatShare,
+			ChatInvited:      invited,
 			CanPairWrite:     paired && reg.Kind != "terminal",
 			Activity:         apicontract.TeamActivityStatus(activity),
 			PlaceLabel:       crewServerAgentPlaceLabel,

@@ -61,7 +61,9 @@ func crewOfflineAppWanted(t crewTeam, a crewTeamRegisteredAgent, _ ...crewOfflin
 	if a.Kind == "terminal" && a.Terminal != nil {
 		return true, nil
 	}
-	return t.On && a.InTeam, nil
+	// Explicit full-chat shares also need a copy for the invitee's own agent.
+	// This does not add the source to Team search, digests or messaging.
+	return t.On && (a.InTeam || a.ChatTeam || len(a.ChatPeople) > 0), nil
 }
 
 func (api *StreamingAPI) handleCrewOfflineAppStatus(w http.ResponseWriter, r *http.Request) {

@@ -261,6 +261,10 @@ export interface TeamTabAgent {
   can_fork?: boolean;
   can_pair_write?: boolean;
   can_set_purpose: boolean;
+  chat_access?: {
+    [k: string]: string;
+  };
+  chat_invited?: boolean;
   chat_private_line?: string;
   chat_share: string;
   cli?: string;
