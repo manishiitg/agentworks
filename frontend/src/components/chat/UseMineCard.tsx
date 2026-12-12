@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { UseMineButton, fetchAiPlaces } from '../providers/UseMineButton'
 import { agentApi } from '../../services/api'
 import { useChatStore, type ChatTab } from '../../stores/useChatStore'
+import { useChatRuntimeActivity } from '../../hooks/useChatRuntimeActivity'
 import { useChatMachinePlace } from '../../products/work/chatMachinePlace'
 import { workChatModelsQueryKey } from '../../products/work/useWorkChatModels'
 import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
@@ -26,7 +27,11 @@ export function UseMineCard({ tab, empty }: { tab: ChatTab; empty: boolean }) {
   const provider = meta?.agentProfileEngine || meta?.agentProfileChatProvider
   // A Mac chat opened on the phone or another computer: that Mac's accounts are set up on that Mac.
   const here = meta?.agentProfileChatLocation !== 'mac' || Boolean(sourceConnection)
-  const enabled = Boolean(provider && here && !tab.isStreaming)
+  // Hide while a turn is active on the backend too (e.g. post-restart "Almost there..."
+  // before tab.isStreaming catches up with activeSessionsCache).
+  const runtimeActivity = useChatRuntimeActivity(tab.tabId)
+  const busy = Boolean(tab.isStreaming || tab.hasRunningBgAgents || runtimeActivity.state !== 'ready')
+  const enabled = Boolean(provider && here && !busy)
   const queryKey = ['ai-place', place]
   const { data } = useQuery({ queryKey, queryFn: () => fetchAiPlaces(place), enabled, staleTime: 60_000, retry: false })
   useEffect(() => {

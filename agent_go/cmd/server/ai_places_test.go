@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -136,5 +137,96 @@ func TestReadPiAuthExpiryFromHome(t *testing.T) {
 	got := readPiAuthExpiryFromHome(home)
 	if got == nil || !got.Equal(want) {
 		t.Fatalf("readPiAuthExpiryFromHome() = %v, want %v", got, want)
+	}
+}
+
+// Protects local agy auth detection on restart: fast `agy login --status` avoids
+// network timeouts, and an inconclusive cold-start probe leaves Configured nil
+// so /api/ai-places does not falsely show "Your Antigravity isn't on This Mac yet".
+func TestAgyLocalAuthProbeAndInconclusiveConfigured(t *testing.T) {
+	binDir := t.TempDir()
+	fakeAgy := filepath.Join(binDir, "agy")
+	if err := os.WriteFile(fakeAgy, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("GEMINI_API_KEY", "")
+	t.Setenv("GOOGLE_API_KEY", "")
+
+	oldLoginStatus, oldModels, oldLookPath := agyCLILoginStatusCommand, agyCLIModelsCommand, agyCLIAuthLookPath
+	t.Cleanup(func() {
+		agyCLILoginStatusCommand = oldLoginStatus
+		agyCLIModelsCommand = oldModels
+		agyCLIAuthLookPath = oldLookPath
+		invalidateProviderAuthProbe("agy-cli")
+	})
+	agyCLIAuthLookPath = func(string) (string, error) { return fakeAgy, nil }
+
+	// 1. Fast `agy login --status` succeeds -> authenticated without running `agy models`.
+	invalidateProviderAuthProbe("agy-cli")
+	modelsCalled := 0
+	agyCLILoginStatusCommand = func(context.Context) ([]byte, error) {
+		return []byte("Signed in as user@example.com (Google OAuth).\n"), nil
+	}
+	agyCLIModelsCommand = func(context.Context) ([]byte, error) {
+		modelsCalled++
+		return []byte("Fetching available models...\ngemini-4-neon-medium\tGemini 4 Neon\n"), nil
+	}
+	if auth, conclusive := agyCLILocalAuthState(); !auth || !conclusive {
+		t.Fatalf("login --status signed in = (%t, %t), want (true, true)", auth, conclusive)
+	}
+	if modelsCalled != 0 {
+		t.Fatalf("expected agy models skipped when login --status succeeds, called %d times", modelsCalled)
+	}
+
+	// 2. Older agy lacking `login --status` falls back to `agy models`.
+	invalidateProviderAuthProbe("agy-cli")
+	agyCLILoginStatusCommand = func(context.Context) ([]byte, error) {
+		return []byte("Error: unknown flag: --status\n"), errors.New("exit status 1")
+	}
+	if auth, conclusive := agyCLILocalAuthState(); !auth || !conclusive {
+		t.Fatalf("unsupported login --status fallback = (%t, %t), want (true, true)", auth, conclusive)
+	}
+	if modelsCalled != 1 {
+		t.Fatalf("expected agy models fallback called once, got %d", modelsCalled)
+	}
+
+	// 3. Cold-start timeout/error is inconclusive: fillProviderAccountConfigured leaves
+	// Configured nil (unknown) and evaluateAIPlaceTool keeps state="yours", not "missing".
+	invalidateProviderAuthProbe("agy-cli")
+	agyCLILoginStatusCommand = func(context.Context) ([]byte, error) {
+		return nil, context.DeadlineExceeded
+	}
+	if auth, conclusive := agyCLILocalAuthState(); auth || conclusive {
+		t.Fatalf("timeout probe = (%t, %t), want (false, false)", auth, conclusive)
+	}
+	env := newProviderAccountsEnv(t, "")
+	views := []providerAccountView{
+		{ProviderConnection: ProviderConnection{ID: "global:agy-cli", Provider: "agy-cli"}, Relation: "server", Usable: true},
+	}
+	env.api.fillProviderAccountConfigured(context.Background(), views, nil)
+	if views[0].Configured != nil {
+		t.Fatalf("inconclusive cold-start agy probe set Configured=%v, want nil", *views[0].Configured)
+	}
+	tool := evaluateAIPlaceTool(context.Background(), "mac", "mac", "This Mac", "agy-cli", views, nil, nil, true)
+	if tool.State != "yours" {
+		t.Fatalf("inconclusive cold-start agy probe produced ai-place state=%q, want yours", tool.State)
+	}
+
+	// 4. Explicit "not signed in" is conclusive: Configured=&false and state="missing".
+	invalidateProviderAuthProbe("agy-cli")
+	agyCLILoginStatusCommand = func(context.Context) ([]byte, error) {
+		return []byte("Error: not signed in; run 'agy login' to sign in\n"), errors.New("exit status 1")
+	}
+	viewsSignedOut := []providerAccountView{
+		{ProviderConnection: ProviderConnection{ID: "global:agy-cli", Provider: "agy-cli"}, Relation: "server", Usable: true},
+	}
+	env.api.fillProviderAccountConfigured(context.Background(), viewsSignedOut, nil)
+	if viewsSignedOut[0].Configured == nil || *viewsSignedOut[0].Configured {
+		t.Fatalf("conclusive signed-out agy probe set Configured=%v, want &false", viewsSignedOut[0].Configured)
+	}
+	toolMissing := evaluateAIPlaceTool(context.Background(), "mac", "mac", "This Mac", "agy-cli", viewsSignedOut, nil, nil, true)
+	if toolMissing.State != "missing" {
+		t.Fatalf("conclusive signed-out agy probe produced ai-place state=%q, want missing", toolMissing.State)
 	}
 }
