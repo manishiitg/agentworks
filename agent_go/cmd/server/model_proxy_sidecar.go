@@ -460,8 +460,9 @@ func (api *StreamingAPI) handleModelProxyMacApp(w http.ResponseWriter, r *http.R
 		_ = json.Unmarshal(raw, &input)
 		switch input.Action {
 		case "sign_in":
+			actor := GetUserFromContext(r.Context()).UserID
 			if direct != "" {
-				// A key or the server's Cursor account: nothing to sign in; check it works, then turn it on.
+				// A key, Pi gateway, or the server's Cursor account: nothing to sign in; check it works, then turn it on.
 				if direct == "cursor" {
 					if _, err := serverCursorSession(r.Context()); err != nil {
 						desktopJSONError(w, 502, err.Error())
@@ -472,8 +473,31 @@ func (api *StreamingAPI) handleModelProxyMacApp(w http.ResponseWriter, r *http.R
 					desktopJSONError(w, 500, "Could not turn it on.")
 					return
 				}
-				log.Printf("[MODEL_PROXY] %s turned on for the Mac app by %s (%s)", provider, GetUserFromContext(r.Context()).UserID, direct)
+				log.Printf("[MODEL_PROXY] event=lending_enabled provider=%s by=%s source=%s", provider, actor, direct)
 				break
+			}
+			// Already held in companyProxy (e.g. promoted or previously adopted login): 1-click re-enable.
+			if existing := companyProxy.signedInAs(provider); existing != "" {
+				if err := os.WriteFile(lendFile(provider), []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o600); err != nil {
+					desktopJSONError(w, 500, "Could not turn it on.")
+					return
+				}
+				companyProxy.upstream()
+				log.Printf("[MODEL_PROXY] event=lending_enabled provider=%s by=%s source=company_proxy identity=%q", provider, actor, safeIdentity(existing))
+				break
+			}
+			// Adopt the server's existing CLI browser login (Claude Code / Codex) into companyProxy so
+			// enabling desktop sharing is 1-click without a second OAuth login or callback URL.
+			if adopted, identity, reason := adoptServerCLILoginIntoCompanyProxy(provider); adopted {
+				if err := os.WriteFile(lendFile(provider), []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o600); err != nil {
+					desktopJSONError(w, 500, "Could not turn it on.")
+					return
+				}
+				rememberProviderAccountStatus("global:"+provider, providerAccountStatus{State: "signed_in", Identity: safeIdentity(identity), CheckedAt: time.Now().UTC()})
+				log.Printf("[MODEL_PROXY] event=lending_enabled provider=%s by=%s source=adopted_server_login identity=%q", provider, actor, safeIdentity(identity))
+				break
+			} else {
+				log.Printf("[MODEL_PROXY] event=interactive_signin_fallback provider=%s by=%s reason=%s", provider, actor, reason)
 			}
 			if _, err := startModelProxySignIn(provider); err != nil {
 				desktopJSONError(w, 502, err.Error())
@@ -485,10 +509,12 @@ func (api *StreamingAPI) handleModelProxyMacApp(w http.ResponseWriter, r *http.R
 				return
 			}
 		case "sign_out":
-			// A sign-in still waiting for approval is ended first, so approving its link later signs nothing in.
+			// Stop lending to desktop/SSH apps and cancel any pending sign-in, while preserving an already
+			// saved companyProxy login so the server's own company account stays signed in. Full account
+			// sign-out/disconnect uses handleProviderAccountSignOut -> companyProxy.signOut.
 			_ = os.Remove(lendFile(provider))
-			companyProxy.signOut(provider)
-			log.Printf("[MODEL_PROXY] %s signed out by %s", provider, GetUserFromContext(r.Context()).UserID)
+			companyProxy.cancelSignIn(provider)
+			log.Printf("[MODEL_PROXY] event=lending_disabled provider=%s by=%s", provider, GetUserFromContext(r.Context()).UserID)
 		case "finish":
 			// The address the Claude sign-in ended on, typed into the waiting sign-in.
 			var finish struct {
@@ -526,9 +552,8 @@ func (api *StreamingAPI) handleModelProxyMacApp(w http.ResponseWriter, r *http.R
 	desktopJSON(w, status)
 }
 
-// signOut ends a sign-in still waiting for approval (so approving its link later signs nothing in) and removes this
-// proxy's saved logins for the program.
-func (p *modelProxyInstance) signOut(provider string) {
+// cancelSignIn ends a sign-in still waiting for approval without deleting an already saved login.
+func (p *modelProxyInstance) cancelSignIn(provider string) {
 	p.Lock()
 	if signIn := p.signIns[provider]; signIn != nil {
 		if signIn.cmd.Process != nil && running(signIn.exited) {
@@ -537,6 +562,12 @@ func (p *modelProxyInstance) signOut(provider string) {
 		delete(p.signIns, provider)
 	}
 	p.Unlock()
+}
+
+// signOut ends a sign-in still waiting for approval (so approving its link later signs nothing in) and removes this
+// proxy's saved logins for the program.
+func (p *modelProxyInstance) signOut(provider string) {
+	p.cancelSignIn(provider)
 	if dir, err := p.dir(); err == nil {
 		for _, file := range modelProxyLoginFiles(dir, provider) {
 			_ = os.Remove(file)
