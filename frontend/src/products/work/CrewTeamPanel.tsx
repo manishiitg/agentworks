@@ -8,8 +8,6 @@ import type { TeamTabState } from './teamApi'
 import { openTeammateAgent } from './openTeammateAgent'
 import { CatchUpSheet } from './CatchUpSheet'
 import { teamCanReadChat } from './catchUpDraft'
-import { HandoverSheet } from './HandoverSheet'
-import { handoverPeople } from './handoverDraft'
 import { openChatTeamAgent, teamAgentChatTab } from './AgentSharingRow'
 import { openAgentTab } from '../../utils/openAgentTab'
 import { openCrewAccess } from './MacSharedAgents'
@@ -18,11 +16,9 @@ import { useChatStore } from '../../stores/useChatStore'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { useWorkspaceConnectionStore } from '../../stores/useWorkspaceConnectionStore'
 
-export function CrewTeamPanel({ scope, projectId, team, panelView='live', onPanelView, selectedPerson, onPersonSelect, collapsed=false, onCatchUp, onHandover, setupsToDo }: {collapsed?:boolean;selectedPerson?:string;onPersonSelect?:(id?:string)=>void;onCatchUp?:(users?:string[])=>void;onHandover?:(user?:string)=>void;setupsToDo?:number;scope:string; projectId:string; team:TeamTabState; panelView?:TeamPanelView; onPanelView:(view:TeamPanelView,agent?:string)=>void}) {
+export function CrewTeamPanel({ scope, projectId, team, panelView='live', onPanelView, selectedPerson, onPersonSelect, collapsed=false, onCatchUp, setupsToDo }: {collapsed?:boolean;selectedPerson?:string;onPersonSelect?:(id?:string)=>void;onCatchUp?:(users?:string[])=>void;setupsToDo?:number;scope:string; projectId:string; team:TeamTabState; panelView?:TeamPanelView; onPanelView:(view:TeamPanelView,agent?:string)=>void}) {
  const [catchUp, setCatchUp] = useState<{ users?: string[] } | null>(null)
  const triggerCatchUp = team.view?.team.on ? onCatchUp ?? ((users?: string[]) => setCatchUp({ users })) : undefined
- const [handover, setHandover] = useState<{ to?: string } | null>(null)
- const triggerHandover = team.view?.team.on ? onHandover ?? ((to?: string) => setHandover({ to })) : undefined
  const user = useAuthStore(state => state.user?.id)
  const activeTab = useChatStore(state => state.activeTabId ? state.chatTabs[state.activeTabId] : undefined)
  const server = useWorkspaceConnectionStore(state => state.activeWorkspaceId)
@@ -105,10 +101,9 @@ export function CrewTeamPanel({ scope, projectId, team, panelView='live', onPane
    })}
   </details>
  return <>
-  <TeamPanel overlaps={current?.overlaps} sharedChats={sharedChats} connection={target?.connection} target={target||undefined} onlineProjects={team.view.online_projects} onOpenProject={openProject} onCatchUp={triggerCatchUp} onHandover={triggerHandover} files={(team.view.team.folder_access || (setupsToDo ?? 0) > 0) ? <TeamFilesRow projectId={projectId} target={target||undefined} sync={team.view.sync} enabled={!!team.view.team.folder_access} folder={team.view.team.folder.folders?.find(item=>!item.file)?.path} setupsToDo={setupsToDo}/> : undefined} selectedPerson={selectedPerson} onPersonSelect={onPersonSelect} people={team.view.people} view={panelView} onNavigate={onPanelView} shared={shared} onShared={openShared} scope={scope} agents={rows} onAsk={ask}/>
+  <TeamPanel overlaps={current?.overlaps} sharedChats={sharedChats} connection={target?.connection} target={target||undefined} onlineProjects={team.view.online_projects} onOpenProject={openProject} onCatchUp={triggerCatchUp} files={(team.view.team.folder_access || (setupsToDo ?? 0) > 0) ? <TeamFilesRow projectId={projectId} target={target||undefined} sync={team.view.sync} enabled={!!team.view.team.folder_access} folder={team.view.team.folder.folders?.find(item=>!item.file)?.path} setupsToDo={setupsToDo}/> : undefined} selectedPerson={selectedPerson} onPersonSelect={onPersonSelect} people={team.view.people} view={panelView} onNavigate={onPanelView} shared={shared} onShared={openShared} scope={scope} agents={rows} onAsk={ask}/>
   {!onCatchUp && catchUp && <CatchUpSheet projectId={projectId} here={team.view.team.name || team.view.shared_in || 'This Team'} initialKind={catchUp.users?.length ? 'others' : 'me'} initialPeople={catchUp.users} onClose={() => setCatchUp(null)}
    teams={[{ name: team.view.team.name || team.view.shared_in || 'This Team', people: (team.view.people || []).filter(p => p.note !== 'invited') }]}
    isShared={tab => teamCanReadChat(team, tab)} sharedWith={team.view.team.name} />}
-  {!onHandover && handover && <HandoverSheet projectId={projectId} people={handoverPeople(team.view)} initialPerson={handover.to} tracker={team.view.trackers?.[0]?.name} onClose={() => setHandover(null)} />}
  </>
 }

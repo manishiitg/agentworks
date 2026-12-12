@@ -37,7 +37,7 @@ const status = (row:TeamPanelAgent) => row.task_state==='needs_you' ? 'needs you
 const runtime = (row:TeamPanelAgent, includeHelper=false) => [person(row),row.place==='mac'?'Mac':'Server',row.cli||row.engine,includeHelper&&row.client_build&&`AgentWorks ${row.client_build}${row.update_needed?' · Update needed':''}`,row.model_id,row.reasoning_effort].filter(Boolean).join(' · ')
 
 /** Shared Mac/web live panel; detail views replace the right panel, not inline disclosures. */
-export function TeamPanel({scope,overlaps=[],connection,target,agents,onAsk,people=[],selectedPerson,onPersonSelect,onNavigate,view='live',shared=[],onShared,sharedChats,files,onlineProjects=[],onOpenProject,onCatchUp,onHandover}: {
+export function TeamPanel({scope,overlaps=[],connection,target,agents,onAsk,people=[],selectedPerson,onPersonSelect,onNavigate,view='live',shared=[],onShared,sharedChats,files,onlineProjects=[],onOpenProject,onCatchUp}: {
  connection?:string
  target?:TeamTarget
  overlaps?:TeamOverlap[]
@@ -48,8 +48,6 @@ export function TeamPanel({scope,overlaps=[],connection,target,agents,onAsk,peop
  onOpenProject?:(id:string)=>void
  /** Opens Person / Multi-person / Entire-team Catch me up (#5110). */
  onCatchUp?:(userIds?:string[])=>void
- /** Opens Hand to a teammate with that person picked (#7449). */
- onHandover?:(userId?:string)=>void
  scope:string; agents:TeamPanelAgent[]; onAsk:(row:TeamPanelAgent)=>void
  view?:TeamPanelView; onNavigate:(view:TeamPanelView)=>void; shared?:TeamPanelShared[]; onShared?:(row:TeamPanelShared)=>void
  /** The shared folder's sync row (TeamFilesRow), under the working agents in the live view. */
@@ -148,13 +146,12 @@ export function TeamPanel({scope,overlaps=[],connection,target,agents,onAsk,peop
     {teammates.length>0&&<div role="group" aria-label="Team people" className="space-y-1.5">
      {teammates.map(item=>{
       const count=agents.filter(row=>row.person_id===item.user_id&&!row.worker).length
-      return <div key={item.user_id} className="flex min-w-0 items-center">
+      return <div key={item.user_id}>
        <button type="button" data-testid={TID.TEAM_MEMBER} data-id={item.user_id} aria-label={`Show ${item.name}'s agents`} title={[item.name,item.doing,item.presence?.line].filter(Boolean).join(' · ')} onClick={()=>onPersonSelect?.(item.user_id)} className={personRow}>
         <span className="relative inline-flex shrink-0"><Avatar {...item} name={item.name} connection={avatarConnection} className="h-6 w-6 shrink-0 aspect-square leading-none text-[10px]"/>{item.presence?.online&&<span role="img" aria-label="Mac online" className="absolute -bottom-px -right-px h-2 w-2 rounded-full border border-background bg-emerald-500"/>}</span>
         <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">{item.name}</span>
         {countLabel(count)}{arrow}
        </button>
-       {onHandover&&<button type="button" onClick={()=>onHandover(item.user_id)} title={`Hand work to ${item.name}`} aria-label={`Hand work to ${item.name}`} className="shrink-0 rounded px-1.5 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">↗</button>}
       </div>})}
     </div>}
     {sharedChats}
