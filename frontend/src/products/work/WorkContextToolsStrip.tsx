@@ -4,7 +4,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../../
 import { TID } from '../../testids'
 
 export type WorkContextToolItem = {
-  id: 'connections' | 'automations' | 'remote' | 'settings' | 'artifacts'
+  id: 'connections' | 'automations' | 'remote' | 'artifacts'
   icon: LucideIcon
   hint: string
   count?: number
@@ -14,9 +14,9 @@ export type WorkContextToolItem = {
 }
 
 /**
- * Compact 1-click utility icon strip above Context in the right Project Menu (#5754, #5769, #6657, #7423).
- * Shows Connections, Automations, Project Settings (or Sharing on teammate-shared projects), and Artifacts.
- * Remote Control itself lives at Mac level in the left menu and Settings (#7423).
+ * Compact 1-click utility icon strip above Context in the right Project Menu (#5754, #5769, #6657, #7423, #7507).
+ * Shows Connections (including Database, Costs & usage, and Settings), Automations, Artifacts —
+ * plus Sharing on teammate-shared projects. Remote Control lives at Mac level in the left menu and Settings.
  */
 export function WorkContextToolsStrip({
   items,
