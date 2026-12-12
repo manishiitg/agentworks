@@ -116,3 +116,20 @@ it('#6913: clicking the active Files tab resets back to All files when canResetA
   expect(onSelect).toHaveBeenCalledWith('files')
   act(() => root.unmount())
 })
+
+it('#6607: Standard mode leads with Files and renames Changes to History', () => {
+  const host = document.createElement('div'); document.body.append(host)
+  const root = createRoot(host)
+  act(() => root.render(
+    <CodePaneTabs
+      active="files"
+      showTerminal
+      showPreview
+      projectMode={{ active: false, onChange: async () => {} }}
+      onSelect={() => {}}
+    />,
+  ))
+  const tabs = [...host.querySelectorAll('[role="tab"]')] as HTMLButtonElement[]
+  expect(tabs.map(tab => tab.textContent)).toEqual(['Files', 'History'])
+  act(() => root.unmount())
+})

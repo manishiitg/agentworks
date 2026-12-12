@@ -58,12 +58,18 @@ export function CodePaneTabs({
       setModeBusy(null)
     }
   }
-  const tabs: Array<{ id: CodePaneTab; label: string }> = [
-    { id: 'changes', label: 'Changes' },
-    { id: 'files', label: 'Files' },
-    ...(showTerminal ? [{ id: 'terminal' as const, label: 'Terminal' }] : []),
-    ...(showPreview ? [{ id: 'preview' as const, label: 'Preview' }] : []),
-  ]
+  const standardMode = projectMode !== undefined && !projectMode.active
+  const tabs: Array<{ id: CodePaneTab; label: string }> = standardMode
+    ? [
+        { id: 'files', label: 'Files' },
+        { id: 'changes', label: 'History' },
+      ]
+    : [
+        { id: 'changes', label: 'Changes' },
+        { id: 'files', label: 'Files' },
+        ...(showTerminal ? [{ id: 'terminal' as const, label: 'Terminal' }] : []),
+        ...(showPreview ? [{ id: 'preview' as const, label: 'Preview' }] : []),
+      ]
   const dotClass = previewStatus === 'booting'
     ? 'animate-pulse bg-amber-500'
     : previewStatus === 'failed'

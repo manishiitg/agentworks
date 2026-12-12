@@ -3,11 +3,12 @@ import { Check, Loader2, Wrench } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
 import { SettingsCard } from '../../components/ui/SettingsCard'
 import type { DeveloperToolsMode } from '../../services/api-types'
+import { openWorkspaceSettings } from '../../utils/workspaceSettingsNavigation'
 import type { DeveloperToolsState } from './useDeveloperTools'
 
 const MODE_OPTIONS: Array<{ value: 'off' | 'on'; label: string; description: string }> = [
-  { value: 'off', label: 'Standard', description: 'Simpler workspace (hides Terminal & Preview)' },
-  { value: 'on', label: 'Developer', description: 'Show Terminal, Preview & Repositories' },
+  { value: 'off', label: 'Standard', description: 'Simpler workspace (hides Git, Terminal, Preview, Workflows, DB & MCPs)' },
+  { value: 'on', label: 'Developer', description: 'Full coding workspace (Terminal, Preview, Git/PRs, Workflows, DB & MCPs)' },
 ]
 
 /**
@@ -42,7 +43,8 @@ export function DeveloperToolsSetting({
     }
   }
 
-  const disabled = !onChange || shared || savingMode !== null || state.loading
+  const profileStandard = state.profileMode === 'standard'
+  const disabled = !onChange || shared || profileStandard || savingMode !== null || state.loading
   const detectedReason = state.status?.reason || 'No Git repository or code project files detected'
   const effectiveValue: 'on' | 'off' = state.active ? 'on' : 'off'
 
@@ -59,7 +61,7 @@ export function DeveloperToolsSetting({
             state.loading
               ? 'border-border bg-muted text-muted-foreground'
               : state.active
-                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                ? 'border-success/30 bg-success/10 text-success'
                 : 'border-border bg-muted text-muted-foreground'
           }`}
         >
@@ -100,7 +102,16 @@ export function DeveloperToolsSetting({
         })}
       </div>
 
-      {state.loading ? (
+      {profileStandard ? (
+        <div role="note" data-testid="developer-tools-profile-note" className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs">
+          <span className="text-muted-foreground">
+            Your <strong className="font-medium text-foreground">Profile</strong> is set to <strong className="font-medium text-foreground">Standard (Non-developer)</strong> across all projects.
+          </span>
+          <Button size="sm" variant="outline" onClick={() => openWorkspaceSettings('connections', 'profile')}>
+            Change in Profile
+          </Button>
+        </div>
+      ) : state.loading ? (
         <div className="rounded-md border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
           Checking project folder…
         </div>
@@ -117,7 +128,7 @@ export function DeveloperToolsSetting({
           )}
         </div>
       ) : shared || !onChange ? (
-        <div role="note" className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs">
+        <div role="note" className="rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-xs">
           <p className="font-medium text-foreground">Only the project owner can change Project mode.</p>
           <p className="mt-0.5 text-muted-foreground">Ask the project owner if you need Terminal or Preview turned on here.</p>
         </div>
@@ -126,7 +137,7 @@ export function DeveloperToolsSetting({
           data-testid="developer-tools-reason"
           className={`rounded-md border px-3 py-2 text-xs ${
             state.active
-              ? 'border-emerald-500/30 bg-emerald-500/10 text-foreground'
+              ? 'border-success/30 bg-success/10 text-foreground'
               : 'border-border bg-muted/30 text-muted-foreground'
           }`}
         >
@@ -144,22 +155,22 @@ export function DeveloperToolsSetting({
 
       <ul className="space-y-1.5 text-xs text-muted-foreground">
         <li className="flex items-center gap-2">
-          <span className={`min-w-11 rounded px-1.5 py-0.5 text-center text-[10px] font-semibold ${state.active ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400' : 'bg-muted text-muted-foreground'}`}>
+          <span className={`min-w-11 rounded px-1.5 py-0.5 text-center text-[10px] font-semibold ${state.active ? 'bg-success/15 text-success' : 'bg-muted text-muted-foreground'}`}>
             {state.active ? 'Shown' : 'Hidden'}
           </span>
-          <span><strong className="font-medium text-foreground">Terminal</strong> &amp; <strong className="font-medium text-foreground">Preview</strong> tabs in side pane (and <code className="rounded bg-muted px-1 py-0.5 text-[11px]">Ctrl+`</code>)</span>
+          <span><strong className="font-medium text-foreground">Terminal</strong>, <strong className="font-medium text-foreground">Preview</strong>, <strong className="font-medium text-foreground">Workflows</strong>, <strong className="font-medium text-foreground">Database</strong> &amp; <strong className="font-medium text-foreground">MCPs</strong></span>
         </li>
         <li className="flex items-center gap-2">
-          <span className={`min-w-11 rounded px-1.5 py-0.5 text-center text-[10px] font-semibold ${state.active ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400' : 'bg-muted text-muted-foreground'}`}>
+          <span className={`min-w-11 rounded px-1.5 py-0.5 text-center text-[10px] font-semibold ${state.active ? 'bg-success/15 text-success' : 'bg-muted text-muted-foreground'}`}>
             {state.active ? 'Shown' : 'Hidden'}
           </span>
-          <span><strong className="font-medium text-foreground">Repositories</strong> tab (worktree setup &amp; repo scripts)</span>
+          <span><strong className="font-medium text-foreground">Repositories</strong>, <strong className="font-medium text-foreground">Skills</strong>, coding-CLI &amp; <strong className="font-medium text-foreground">Context tokens</strong></span>
         </li>
         <li className="flex items-center gap-2">
-          <span className="min-w-11 rounded bg-emerald-500/15 px-1.5 py-0.5 text-center text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+          <span className="min-w-11 rounded bg-success/15 px-1.5 py-0.5 text-center text-[10px] font-semibold text-success">
             Always
           </span>
-          <span><strong className="font-medium text-foreground">Changes</strong>, <strong className="font-medium text-foreground">Files</strong>, and <strong className="font-medium text-foreground">Backup &amp; history</strong></span>
+          <span><strong className="font-medium text-foreground">Files</strong>, <strong className="font-medium text-foreground">Saved history</strong>, <strong className="font-medium text-foreground">Apps</strong>, <strong className="font-medium text-foreground">Watchers</strong>, <strong className="font-medium text-foreground">Autopilot</strong> &amp; <strong className="font-medium text-foreground">Team</strong></span>
         </li>
       </ul>
     </SettingsCard>

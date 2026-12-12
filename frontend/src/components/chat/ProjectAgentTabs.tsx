@@ -44,6 +44,7 @@ import { AgentMark, PersonPresenceDot } from './AgentIcon'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { canCloseWorkspaceChatTab } from '../../utils/closeWorkspaceChatTab'
 import { TID } from '../../testids'
+import { useDeveloperMode } from '../../products/work/useDeveloperTools'
 
 
 function AgentMenuActivity({ tabId, workspaceActivity }: { tabId: string; workspaceActivity?: 'running' | 'waiting' | null }) {
@@ -132,6 +133,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
   const ownedListed = listed.filter(chat => chat.can_write !== false)
   const sideChats = tabs.filter(tab => tab.tabId !== canonicalTabId && !tab.metadata?.isViewOnly)
   const phone = useMobileViewport()
+  const developerMode = useDeveloperMode()
   const phoneNavigation = useContext(MobileWorkspaceNavigationContext)
   const selectTab = (tabId: string) => { onSelectTab(tabId); phoneNavigation?.onChange('chat') }
   const closeProjectTab = onCloseTab
@@ -751,10 +753,10 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
               </>}
               </div>
               {sideChatsHere && <button type="button" disabled={opening} onClick={() => { setMoreOpen(false); beginAddAgent() }}
-                className="mt-1 flex min-h-10 shrink-0 items-center gap-2 border-t border-border px-2.5 text-sm text-primary disabled:opacity-40"><Plus className="h-4 w-4" aria-hidden="true" />New agent</button>}
-              {onImportLocalChat && <button type="button" disabled={opening} onClick={() => { setMoreOpen(false); onImportLocalChat() }} className="flex min-h-10 shrink-0 items-center gap-2 px-2.5 text-sm text-muted-foreground hover:text-foreground"><span aria-label="Claude, Codex and Cursor" className="flex shrink-0 -space-x-1">{['claude.ico', 'codex.png', 'cursor.svg'].map(icon => <span key={icon} className="grid h-5 w-5 place-items-center rounded-full bg-popover ring-2 ring-popover"><img alt="" src={`/provider-icons/${icon}`} className="h-4 w-4 object-contain" /></span>)}</span>Import local chat…</button>}
-              {canImportMcp && placeProject && <button type="button" data-testid="import-mcp-servers" disabled={opening} onClick={() => { setMoreOpen(false); setImportMcp(true) }} className="flex min-h-10 shrink-0 items-center gap-2 px-2.5 text-sm text-muted-foreground hover:text-foreground">Import MCP servers…</button>}
-              {onDiscoverSkills && <button type="button" disabled={opening} onClick={() => { setMoreOpen(false); onDiscoverSkills() }} className="flex min-h-10 shrink-0 items-center gap-2 px-2.5 text-sm text-muted-foreground hover:text-foreground">Discover &amp; import skills…</button>}
+                className="mt-1 flex min-h-10 shrink-0 items-center gap-2 border-t border-border px-2.5 text-sm text-primary disabled:opacity-40"><Plus className="h-4 w-4" aria-hidden="true" />{developerMode ? 'New agent' : 'New chat'}</button>}
+              {developerMode && onImportLocalChat && <button type="button" disabled={opening} onClick={() => { setMoreOpen(false); onImportLocalChat() }} className="flex min-h-10 shrink-0 items-center gap-2 px-2.5 text-sm text-muted-foreground hover:text-foreground"><span aria-label="Claude, Codex and Cursor" className="flex shrink-0 -space-x-1">{['claude.ico', 'codex.png', 'cursor.svg'].map(icon => <span key={icon} className="grid h-5 w-5 place-items-center rounded-full bg-popover ring-2 ring-popover"><img alt="" src={`/provider-icons/${icon}`} className="h-4 w-4 object-contain" /></span>)}</span>Import local chat…</button>}
+              {developerMode && canImportMcp && placeProject && <button type="button" data-testid="import-mcp-servers" disabled={opening} onClick={() => { setMoreOpen(false); setImportMcp(true) }} className="flex min-h-10 shrink-0 items-center gap-2 px-2.5 text-sm text-muted-foreground hover:text-foreground">Import MCP servers…</button>}
+              {developerMode && onDiscoverSkills && <button type="button" disabled={opening} onClick={() => { setMoreOpen(false); onDiscoverSkills() }} className="flex min-h-10 shrink-0 items-center gap-2 px-2.5 text-sm text-muted-foreground hover:text-foreground">Discover &amp; import skills…</button>}
             </div>, document.body
           )}
         </div>
@@ -766,13 +768,13 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
       onClick={beginAddAgent}
       disabled={opening}
       className={`${surface === 'work' ? 'px-2 text-muted-foreground hover:bg-muted hover:text-foreground max-md:h-10 max-md:min-w-10' : 'ml-0.5 text-primary hover:bg-primary/10 hover:text-primary max-md:hidden'} inline-flex h-7 shrink-0 items-center justify-center gap-1 rounded-md text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40 ${surface === 'work' ? '' : sideChats.length === 0 ? 'px-2' : 'w-7'}`}
-      aria-label="New agent"
-      title={surface === 'work' ? 'New agent: an empty chat, named from your first message (⌥⇧T on Mac, Alt+Shift+T on Windows)' : 'Add agent (⌥⇧T on Mac, Alt+Shift+T on Windows)'}
+      aria-label={developerMode ? 'New agent' : 'New chat'}
+      title={surface === 'work' ? `${developerMode ? 'New agent' : 'New chat'}: an empty chat, named from your first message (⌥⇧T on Mac, Alt+Shift+T on Windows)` : 'Add agent (⌥⇧T on Mac, Alt+Shift+T on Windows)'}
       data-testid={TID.AGENT_NEW}
     >
       {opening ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
       {/* The Crew keeps a label at desktop widths; other products retain their existing tab controls. */}
-      {(surface === 'work' || sideChats.length === 0) && <span className="hidden sm:inline">New agent</span>}
+      {(surface === 'work' || sideChats.length === 0) && <span className="hidden sm:inline">{developerMode ? 'New agent' : 'New chat'}</span>}
     </button>
   </span>)
 

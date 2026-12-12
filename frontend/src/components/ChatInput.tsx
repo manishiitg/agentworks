@@ -170,6 +170,7 @@ import { TodoBar } from './chat/TodoBar'
 import { TODO_CONTINUE_MESSAGE } from '../utils/todoBar'
 import { useChatContextView } from '../products/work/useChatContextView'
 import { ContextRing } from './chat/ContextRing'
+import { useDeveloperMode } from '../products/work/useDeveloperTools'
 import { PhoneComposerOptions } from './chat/PhoneComposerOptions'
 import { TID } from '../testids'
 
@@ -2401,7 +2402,8 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   // Hide while a plan approval surface or blocking choice card is active so two Approve bars never compete.
   const nextSteps = useNextSteps(tabSessionId, !isTurnInFlight && !isViewOnly && !planReady && !pendingNativeChoice && !typedAnswer?.plan)
   // A card answer may be a goal or a plan (owner, 28 Nov); where this chat's app has neither, its plain text is sent.
-  const nextModes = useMemo(() => ({ goal: nativeGoalSupported && !isViewOnly, plan: nativePlanSupported }), [nativeGoalSupported, isViewOnly, nativePlanSupported])
+  const developerMode = useDeveloperMode()
+  const nextModes = useMemo(() => ({ goal: developerMode && nativeGoalSupported && !isViewOnly, plan: nativePlanSupported }), [developerMode, nativeGoalSupported, isViewOnly, nativePlanSupported])
   const pickNextOption = useCallback((option: NextOption) => {
     nextSteps.dismiss()
     const mode = nextOptionMode(option, nextModes)
@@ -3913,7 +3915,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                 {/* The connected laptop is named after the model, so the line reads: model, then where commands run. */}
                 {/* Like Claude Code's status line: model · effort, then the mode (Auto / Plan; Shift+Tab switches) and how full the context is (#3711). */}
                 {/* The mode menu (#3885): Auto / Auto-review / Plan, and what the chat can reach with Change. */}
-                {messageLimit && tabSessionId && <SendWithLimitMenu open={limitPickOpen} onOpenChange={setLimitPickOpen} stepsOnly={messageLimit.steps_only}
+                {developerMode && messageLimit && tabSessionId && <SendWithLimitMenu open={limitPickOpen} onOpenChange={setLimitPickOpen} stepsOnly={messageLimit.steps_only}
                   onClosed={() => textareaRef.current?.focus()}
                   onPick={limit => { void (async () => {
                     const query = latestInputTextRef.current
@@ -3921,14 +3923,14 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                     // While work runs it goes as its own queued message, so the limit is that message's alone.
                     await routeSubmit(query, isTurnInFlight ? 'queue' : undefined)
                   })() }} />}
-                {(nativePlanSupported || (nativeGoalSupported && !isViewOnly) || (agentProfileId === 'work' && tabSessionId)) && <ChatModeMenu key={tabSessionId || activeTabId || 'chat-mode'} sessionId={agentProfileId === 'work' ? tabSessionId || undefined : undefined} projectId={agentProfileId === 'work' ? agentProfileProjectId || undefined : undefined}
+                {(nativePlanSupported || (developerMode && nativeGoalSupported && !isViewOnly) || (agentProfileId === 'work' && tabSessionId)) && <ChatModeMenu key={tabSessionId || activeTabId || 'chat-mode'} sessionId={agentProfileId === 'work' ? tabSessionId || undefined : undefined} projectId={agentProfileId === 'work' ? agentProfileProjectId || undefined : undefined}
                   plan={nativePlanSupported ? { on: planOn } : undefined} planReady={planReady} onPlanToggle={togglePlanMode} onStart={startPlannedWork}
-                  goal={nativeGoalSupported && !isViewOnly ? { on: goalOn, running: chatGoal?.goal?.status === 'active' ? { objective: chatGoal.goal.objective, stopOnly: chatGoal.provider === 'agy-cli' } : undefined } : undefined}
+                  goal={developerMode && nativeGoalSupported && !isViewOnly ? { on: goalOn, running: chatGoal?.goal?.status === 'active' ? { objective: chatGoal.goal.objective, stopOnly: chatGoal.provider === 'agy-cli' } : undefined } : undefined}
                   onGoalToggle={toggleGoalMode} onGoalCommand={onGoalCommand}
-                  onReviewWith={agentProfileId === 'work' && activeTabId && tabSessionId && !isViewOnly && activeTab?.metadata?.agentProfileTabCanWrite !== false && activeTab?.metadata?.agentProfileConversationKey && !activeTab.metadata.isScheduledRun && !activeTab.metadata.isBotRun
+                  onReviewWith={developerMode && agentProfileId === 'work' && activeTabId && tabSessionId && !isViewOnly && activeTab?.metadata?.agentProfileTabCanWrite !== false && activeTab?.metadata?.agentProfileConversationKey && !activeTab.metadata.isScheduledRun && !activeTab.metadata.isBotRun
                     ? () => openReviewPicker(activeTabId, { target: 'reply' })
                     : undefined} />}
-                {agentProfileId === 'work' && tabSessionId && <ContextRing sessionId={tabSessionId} busy={isTurnInFlight} />}
+                {developerMode && agentProfileId === 'work' && tabSessionId && <ContextRing sessionId={tabSessionId} busy={isTurnInFlight} />}
                 {agentProfileId === 'work' && !phone && <CodeChatConnectionStatus sessionId={activeTab?.sessionId || ''} />}
                 {/* A Code/Crew tab names its account: global:<provider> (or empty: the selected provider's server account) is a shared account with its own limit; anything else is the person's own. */}
                 <SharedTokenUsageChip accountProvider={sharedAccountProvider(activeTab?.metadata?.agentProfileConnectionID

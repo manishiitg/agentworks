@@ -1,10 +1,39 @@
 import { useEffect, useRef, useState } from 'react'
 import api, { getAuthToken, getDesktopApiBaseUrl } from '../../services/api'
+import type { UserExperienceMode } from '../../services/api-types'
+import { DEVELOPER_TOOLS_CHANGED_EVENT } from '../../services/workspaceGit'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { connectedLocations, useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import { useWorkspaceConnectionStore } from '../../stores/useWorkspaceConnectionStore'
 import { Avatar, type AvatarFields } from '../ui/Avatar'
 import LinkedAccounts from './LinkedAccounts'
+
+type ProfileModeResponse = { experience_mode?: '' | 'standard' | 'developer' }
+
+async function profileModeRequest(connection: string | undefined, method: 'GET' | 'PUT', body?: { experience_mode: 'standard' | 'developer' | 'auto' }): Promise<UserExperienceMode> {
+  let data: ProfileModeResponse
+  if (!connection) {
+    data = (method === 'GET'
+      ? await api.get<ProfileModeResponse>('/api/account/profile', { skipSessionContext: true })
+      : await api.put<ProfileModeResponse>('/api/account/profile', body, { skipSessionContext: true })
+    ).data
+  } else {
+    const response = await fetch(`${getDesktopApiBaseUrl()}/api/connections/${encodeURIComponent(connection)}/api/account/profile`, {
+      method,
+      headers: { Authorization: `Bearer ${getAuthToken() || ''}`, 'Content-Type': 'application/json' },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    })
+    if (!response.ok) throw Object.assign(new Error('save failed'), { response: { data: await response.text().catch(() => '') } })
+    data = await response.json() as ProfileModeResponse
+  }
+  return data?.experience_mode === 'standard' || data?.experience_mode === 'developer' ? data.experience_mode : ''
+}
+
+const EXPERIENCE_MODE_OPTIONS: Array<{ value: 'standard' | 'developer' | 'auto'; label: string; description: string }> = [
+  { value: 'standard', label: 'Standard (Non-developer)', description: 'Clean workspace for chats, docs, connected apps, Watchers, Autopilot, and Team. Hides Git, Terminal, Workflows, Database, and MCPs.' },
+  { value: 'developer', label: 'Developer', description: 'Full coding workspace with Git/PR diffs, Terminal, Dev Previews, Python Workflows, Database, and MCP servers.' },
+  { value: 'auto', label: 'Automatic (per project)', description: 'Choose Standard or Developer per project based on whether it has code or Git.' },
+]
 
 /** The caller's own picture on this app's server, or, with `connection`, on the server that hosts a Team (its
  * account is the one teammates see). Same route either way, through the saved-connection proxy. */
@@ -36,8 +65,55 @@ export default function ProfileSettings({ connection }: { connection?: string } 
   const [zoom, setZoom] = useState(1), [x, setX] = useState(.5), [y, setY] = useState(.5)
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('')
   const [loaded, setLoaded] = useState(false)
+  const storedMode = useAuthStore(state => state.user?.experience_mode || state.experienceMode || '')
+  const [experienceMode, setExperienceMode] = useState<UserExperienceMode>(storedMode === 'standard' || storedMode === 'developer' ? storedMode : '')
+  const [modeBusy, setModeBusy] = useState(false)
+  const [modeNotice, setModeNotice] = useState('')
+  const [modeError, setModeError] = useState('')
   const live = useRef(true), read = useRef(0)
   const canvas = useRef<HTMLCanvasElement>(null)
+  useEffect(() => {
+    let active = true
+    void profileModeRequest(connection, 'GET').then(mode => {
+      if (!active) return
+      setExperienceMode(mode)
+      if (!connection) {
+        useAuthStore.setState(state => ({
+          experienceMode: mode,
+          user: state.user ? { ...state.user, experience_mode: mode } : state.user,
+        }))
+      }
+    }).catch(() => { /* Keep cached profile mode if offline or older server. */ })
+    return () => { active = false }
+  }, [connection])
+  const saveExperienceMode = async (next: 'standard' | 'developer' | 'auto') => {
+    setModeBusy(true); setModeError(''); setModeNotice('')
+    try {
+      const savedMode = await profileModeRequest(connection, 'PUT', { experience_mode: next })
+      if (!live.current) return
+      setExperienceMode(savedMode)
+      if (!connection) {
+        useAuthStore.setState(state => ({
+          experienceMode: savedMode,
+          user: state.user ? { ...state.user, experience_mode: savedMode } : state.user,
+        }))
+        window.dispatchEvent(new CustomEvent(DEVELOPER_TOOLS_CHANGED_EVENT))
+      }
+      setModeNotice(
+        savedMode === 'standard'
+          ? 'Saved: Standard (Non-developer) mode. Switching modes never deletes your work.'
+          : savedMode === 'developer'
+            ? 'Saved: Developer mode. All coding tools are shown.'
+            : 'Saved: Automatic mode (follows each project).',
+      )
+    } catch (cause) {
+      if (live.current) {
+        setModeError(typeof (cause as { response?: { data?: unknown } }).response?.data === 'string'
+          ? String((cause as { response: { data: string } }).response.data)
+          : 'Could not save your workspace mode. Try again.')
+      }
+    } finally { if (live.current) setModeBusy(false) }
+  }
   useEffect(() => {
     live.current = true
     void avatarRequest(connection, 'GET').then(async data => {
@@ -117,5 +193,36 @@ export default function ProfileSettings({ connection }: { connection?: string } 
     </fieldset>
     {notice && <p role="status" className="text-sm">{notice}</p>}{error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     <p className="text-xs text-muted-foreground">You can also ask your own agent: “Use the rocket icon for my profile picture”, or “Set my profile picture to this attached image”.</p>
-  </section><LinkedAccounts /></div>
+  </section>
+  <section aria-label="Workspace experience" className="max-w-xl space-y-3 border-t border-border pt-6" data-testid="profile-experience-mode">
+    <div>
+      <h3 className="text-sm font-semibold text-foreground">Workspace experience</h3>
+      <p className="mt-1 text-xs text-muted-foreground">Choose whether you want the simpler non-developer workspace or full developer tools across all your projects (including shared repositories). You can change this anytime.</p>
+    </div>
+    <div className="space-y-2" role="radiogroup" aria-label="Workspace experience">
+      {EXPERIENCE_MODE_OPTIONS.map(option => {
+        const selected = (experienceMode || 'auto') === option.value
+        return (
+          <button
+            key={option.value}
+            type="button"
+            role="radio"
+            aria-checked={selected}
+            disabled={modeBusy}
+            data-testid={`profile-experience-mode-${option.value}`}
+            onClick={() => void saveExperienceMode(option.value)}
+            className={`flex w-full flex-col gap-0.5 rounded-lg border px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60 ${
+              selected ? 'border-primary bg-primary/10 text-foreground' : 'border-border bg-card text-foreground hover:bg-muted/60'
+            }`}
+          >
+            <span className={`text-xs font-semibold ${selected ? 'text-primary' : 'text-foreground'}`}>{option.label}</span>
+            <span className="text-[11px] leading-snug text-muted-foreground">{option.description}</span>
+          </button>
+        )
+      })}
+    </div>
+    {modeNotice && <p role="status" className="text-xs text-foreground">{modeNotice}</p>}
+    {modeError && <p role="alert" className="text-xs text-destructive">{modeError}</p>}
+  </section>
+  <LinkedAccounts /></div>
 }

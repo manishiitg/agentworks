@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowDown, ArrowUp, BookOpen, Check, Globe, Import, Layers, ListPlus, MoreHorizontal, Plus, Pin, PinOff, Settings, Terminal, Trash2 } from 'lucide-react'
 import { TID } from '../../testids'
+import { useDeveloperMode } from '../../products/work/useDeveloperTools'
 
 export interface SectionMenuOption {
   id: string
@@ -12,6 +13,7 @@ export interface SectionMenuOption {
 export function PinnedCrewOrderMenu({ projectId, name, pinned, onTogglePin, onMoveUp, onMoveDown, onNewAgent, onAddTerminalTab, onAddPreviewTab, onImportLocalChat, onDiscoverSkills, onSettings, onDeleteProject, onRemoveOnlineCopy, sections, currentSectionId, onMoveToSection, onCreateSectionForProject }: { projectId?: string; name: string; pinned?: boolean; onTogglePin?: () => void; onMoveUp?: () => void; onMoveDown?: () => void; onNewAgent?: () => void; onAddTerminalTab?: () => void; onAddPreviewTab?: () => void; onImportLocalChat?: () => void; onDiscoverSkills?: () => void; onSettings?: () => void; onDeleteProject?: () => void; onRemoveOnlineCopy?: () => void; sections?: readonly SectionMenuOption[]; currentSectionId?: string | null; onMoveToSection?: (sectionId: string | null) => void; onCreateSectionForProject?: () => void }) {
   const trigger = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDivElement>(null)
+  const developerMode = useDeveloperMode()
   const [position, setPosition] = useState<{ top: number; left: number } | null>(null)
   const [confirmRemove, setConfirmRemove] = useState(false)
   const open = Boolean(position)
@@ -60,11 +62,11 @@ export function PinnedCrewOrderMenu({ projectId, name, pinned, onTogglePin, onMo
       }}><MoreHorizontal aria-hidden="true" className="h-3.5 w-3.5" /></button>
     {position && createPortal(<div ref={panel} role="dialog" aria-label={`Actions for ${name}`} style={position} className="fixed z-[100] w-52 max-h-[calc(100dvh-16px)] overflow-y-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg"
       onBlur={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node) && event.relatedTarget !== trigger.current) setPosition(null) }}>
-      {onNewAgent && <button type="button" onClick={() => { close(); onNewAgent() }} className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"><Plus aria-hidden="true" className="h-3.5 w-3.5" />New agent</button>}
-      {onAddTerminalTab && <button type="button" data-testid="sidebar-add-terminal-tab" onClick={() => { close(); onAddTerminalTab() }} className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"><Terminal aria-hidden="true" className="h-3.5 w-3.5" />Add terminal</button>}
-      {onAddPreviewTab && <button type="button" data-testid="sidebar-add-preview-tab" onClick={() => { close(); onAddPreviewTab() }} className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"><Globe aria-hidden="true" className="h-3.5 w-3.5" />Add preview tab…</button>}
-      {onImportLocalChat && <button type="button" onClick={() => { close(); onImportLocalChat() }} className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"><Import aria-hidden="true" className="h-3.5 w-3.5" />Import local chat…</button>}
-      {onDiscoverSkills && <button type="button" onClick={() => { close(); onDiscoverSkills() }} className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"><BookOpen aria-hidden="true" className="h-3.5 w-3.5" />Discover &amp; import skills…</button>}
+      {onNewAgent && <button type="button" onClick={() => { close(); onNewAgent() }} className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"><Plus aria-hidden="true" className="h-3.5 w-3.5" />{developerMode ? 'New agent' : 'New chat'}</button>}
+      {developerMode && onAddTerminalTab && <button type="button" data-testid="sidebar-add-terminal-tab" onClick={() => { close(); onAddTerminalTab() }} className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"><Terminal aria-hidden="true" className="h-3.5 w-3.5" />Add terminal</button>}
+      {developerMode && onAddPreviewTab && <button type="button" data-testid="sidebar-add-preview-tab" onClick={() => { close(); onAddPreviewTab() }} className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"><Globe aria-hidden="true" className="h-3.5 w-3.5" />Add preview tab…</button>}
+      {developerMode && onImportLocalChat && <button type="button" onClick={() => { close(); onImportLocalChat() }} className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"><Import aria-hidden="true" className="h-3.5 w-3.5" />Import local chat…</button>}
+      {developerMode && onDiscoverSkills && <button type="button" onClick={() => { close(); onDiscoverSkills() }} className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"><BookOpen aria-hidden="true" className="h-3.5 w-3.5" />Discover &amp; import skills…</button>}
       {onTogglePin && <button type="button" onClick={() => { onTogglePin(); close() }} className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring">{pinned ? <PinOff aria-hidden="true" className="h-3.5 w-3.5" /> : <Pin aria-hidden="true" className="h-3.5 w-3.5" />}{pinned ? 'Unpin project' : 'Pin project'}</button>}
       {onSettings && <button type="button" onClick={() => { close(); onSettings() }} className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"><Settings aria-hidden="true" className="h-3.5 w-3.5" />Settings</button>}
       {hasSectionActions && <>

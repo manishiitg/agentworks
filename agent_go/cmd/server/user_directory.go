@@ -91,6 +91,9 @@ type UserRecord struct {
 	// Vault product. Vault managers are admins with Vault.
 	VaultReader bool `json:"vault_reader,omitempty"`
 	Disabled    bool `json:"disabled,omitempty"`
+	// ExperienceMode is the account's default UI experience: "standard" (non-developer),
+	// "developer", or "" (auto / per-project default). Settable by admins or the user (#6607).
+	ExperienceMode string `json:"experience_mode,omitempty"`
 	// TokenLimits caps this person's tokens per UTC day and Monday-start
 	// week on the shared server accounts (token_limits.go). Nil is unlimited.
 	TokenLimits *UserTokenLimits `json:"token_limits,omitempty"`
@@ -811,6 +814,7 @@ type userAdminView struct {
 	CrewReviewer   bool      `json:"crew_reviewer"`
 	VaultReader    bool      `json:"vault_reader"`
 	Disabled       bool      `json:"disabled"`
+	ExperienceMode string    `json:"experience_mode,omitempty"`
 	// Invited: added by email, no password, not signed in with SSO yet.
 	Invited            bool                        `json:"invited"`
 	TokenLimits        *UserTokenLimits            `json:"token_limits,omitempty"`
@@ -836,7 +840,7 @@ func viewOf(rec UserRecord) userAdminView {
 		ID: rec.ID, Username: rec.Username, Email: rec.Email, Provider: provider,
 		HasPassword: rec.PasswordHash != "", Admin: acc.Admin, CanCreate: acc.CanCreate, CanEdit: acc.CanEdit,
 		Role:     roleForRecord(&rec),
-		Products: products, CreateProducts: rec.CreateProducts, CrewReviewer: rec.CrewReviewer, VaultReader: rec.VaultReader, Disabled: rec.Disabled, CreatedAt: rec.CreatedAt, UpdatedAt: rec.UpdatedAt,
+		Products: products, CreateProducts: rec.CreateProducts, CrewReviewer: rec.CrewReviewer, VaultReader: rec.VaultReader, Disabled: rec.Disabled, ExperienceMode: rec.ExperienceMode, CreatedAt: rec.CreatedAt, UpdatedAt: rec.UpdatedAt,
 		Invited:              rec.PasswordHash == "" && rec.SSO == nil && rec.Email != "",
 		TokenLimits:          rec.TokenLimits.normalized(),
 		AccountTokenLimits:   normalizedAccountTokenLimits(rec.AccountTokenLimits),
@@ -941,6 +945,7 @@ type userWriteRequest struct {
 	CrewReviewer        *bool     `json:"crew_reviewer"`
 	VaultReader         *bool     `json:"vault_reader"`
 	Disabled            *bool     `json:"disabled"`
+	ExperienceMode      *string   `json:"experience_mode"`
 	// TokenLimits replaces both limits when present; zero is unlimited.
 	TokenLimits *UserTokenLimits `json:"token_limits"`
 	// AccountTokenLimits sets this person's override for each named shared
@@ -1118,6 +1123,14 @@ func (api *StreamingAPI) handleAdminUpdateUser(w http.ResponseWriter, r *http.Re
 	if req.Disabled != nil {
 		rec.Disabled = *req.Disabled
 	}
+	if req.ExperienceMode != nil {
+		mode, ok := normalizeExperienceMode(*req.ExperienceMode)
+		if !ok {
+			writeUsersError(w, http.StatusBadRequest, "experience_mode must be one of standard, developer, or auto")
+			return
+		}
+		rec.ExperienceMode = mode
+	}
 	if wasActiveAdmin && !activeDirectoryAdmin(rec) && !directoryHasActiveAdmin(dir) {
 		writeUsersError(w, http.StatusBadRequest, "the last active administrator cannot be removed or disabled")
 		return
@@ -1160,7 +1173,7 @@ func (api *StreamingAPI) handleAdminUpdateUser(w http.ResponseWriter, r *http.Re
 	// Saving sorts the backing slice; the earlier pointer may now identify
 	// another account. Resolve the target again for the response and log.
 	rec = dir.byID(id)
-	log.Printf("[USERS] %s updated user %s (role=%s products=%v crew_reviewer=%v vault_reader=%v disabled=%v token_limits=%+v account_token_limits=%s account_allowed_models=%s)", callerID, rec.Username, roleForRecord(rec), rec.Products, rec.CrewReviewer, rec.VaultReader, rec.Disabled, rec.TokenLimits.normalized(), accountTokenLimitsSummary(rec.AccountTokenLimits), accountAllowedModelsSummary(rec.AccountAllowedModels))
+	log.Printf("[USERS] %s updated user %s (role=%s products=%v crew_reviewer=%v vault_reader=%v disabled=%v experience_mode=%q token_limits=%+v account_token_limits=%s account_allowed_models=%s)", callerID, rec.Username, roleForRecord(rec), rec.Products, rec.CrewReviewer, rec.VaultReader, rec.Disabled, rec.ExperienceMode, rec.TokenLimits.normalized(), accountTokenLimitsSummary(rec.AccountTokenLimits), accountAllowedModelsSummary(rec.AccountAllowedModels))
 	writeUsersJSON(w, http.StatusOK, viewOf(*rec))
 }
 

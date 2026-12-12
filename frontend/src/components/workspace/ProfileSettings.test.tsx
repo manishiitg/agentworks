@@ -91,3 +91,16 @@ it('shows the connected server display name and avatar fallback in local single-
   expect(state.avatarProps?.connection).toBe('srv-1')
   fetchSpy.mockRestore()
 })
+
+it('saves user workspace experience mode (standard/developer/auto) via /api/account/profile', async () => {
+  state.get.mockResolvedValue({ data: { experience_mode: '' } })
+  state.put.mockResolvedValue({ data: { experience_mode: 'standard' } })
+  host = document.createElement('div'); document.body.append(host); root = createRoot(host)
+  await act(async () => root.render(<ProfileSettings />))
+  const stdBtn = host.querySelector<HTMLButtonElement>('[data-testid="profile-experience-mode-standard"]')!
+  expect(stdBtn).toBeTruthy()
+  await act(async () => stdBtn.click())
+  expect(state.put).toHaveBeenCalledWith('/api/account/profile', { experience_mode: 'standard' }, { skipSessionContext: true })
+  expect(stdBtn.getAttribute('aria-checked')).toBe('true')
+  expect(state.set).toHaveBeenCalled()
+})

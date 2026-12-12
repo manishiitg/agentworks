@@ -2677,6 +2677,7 @@ export interface WorkflowCapabilities {
 }
 
 export type DeveloperToolsMode = 'auto' | 'on' | 'off'
+export type UserExperienceMode = '' | 'standard' | 'developer'
 
 export interface WorkflowOwnership {
   employee_id: string | null

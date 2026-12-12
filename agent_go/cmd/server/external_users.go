@@ -27,6 +27,7 @@ func externalUsersDefinition(add func(string, string, bool, bool, map[string]any
 		"products": products, "create_products": products,
 		"clear_create_products": map[string]any{"type": "boolean"},
 		"disabled":              map[string]any{"type": "boolean"},
+		"experience_mode":       map[string]any{"type": "string", "enum": []any{"standard", "developer", "auto"}, "description": "Default UI experience profile: standard (non-developer), developer, or auto (per project)."},
 		"crew_reviewer":         map[string]any{"type": "boolean", "description": "May inspect projects through the existing audited review access."},
 		"vault_reader":          map[string]any{"type": "boolean", "description": "May inspect Vault through its existing access rules."},
 		"password":              map[string]any{"type": "string", "minLength": 8, "description": "For update: a new password supplied by the person. Never repeat or log it; only its hash is stored."},
@@ -45,6 +46,7 @@ type externalUserView struct {
 	Products       []string  `json:"products"`
 	CreateProducts *[]string `json:"create_products"`
 	Disabled       bool      `json:"disabled"`
+	ExperienceMode string    `json:"experience_mode,omitempty"`
 	CrewReviewer   bool      `json:"crew_reviewer"`
 	VaultReader    bool      `json:"vault_reader"`
 }
@@ -62,7 +64,7 @@ func externalSignInMethod(v userAdminView) string {
 }
 
 func externalUserOf(v userAdminView) externalUserView {
-	return externalUserView{v.ID, v.Username, v.Email, externalSignInMethod(v), v.Role, v.Products, v.CreateProducts, v.Disabled, v.CrewReviewer, v.VaultReader}
+	return externalUserView{v.ID, v.Username, v.Email, externalSignInMethod(v), v.Role, v.Products, v.CreateProducts, v.Disabled, v.ExperienceMode, v.CrewReviewer, v.VaultReader}
 }
 
 func userAccessHash(value any) string {
@@ -135,7 +137,7 @@ func (api *StreamingAPI) externalUsersCall(w http.ResponseWriter, r *http.Reques
 	}
 	payload := map[string]any{}
 	fields := []string{}
-	for _, field := range []string{"role", "products", "create_products", "clear_create_products", "disabled", "crew_reviewer", "vault_reader", "password"} {
+	for _, field := range []string{"role", "products", "create_products", "clear_create_products", "disabled", "experience_mode", "crew_reviewer", "vault_reader", "password"} {
 		if value, exists := args[field]; exists {
 			payload[field] = value
 			fields = append(fields, field)
