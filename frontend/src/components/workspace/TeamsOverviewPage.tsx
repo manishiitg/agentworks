@@ -1,3 +1,4 @@
+import { ownWritableTabs } from '../../utils/agentPurposeDraft'
 import { CatchUpSheet } from '../../products/work/CatchUpSheet'
 import { useState } from 'react'
 import { Sparkles, Users } from 'lucide-react'
@@ -126,6 +127,9 @@ export default function TeamsOverviewPage({ embedded = false }: { embedded?: boo
   const company = sources.filter(s => s.company?.length)
   const hasCompany = sources.some(s => s.hasCompany || s.company?.length)
   const [lead, ...rest] = summary.split(' · ')
+  // The Team project Catch up delivers into (#7405 live check): the card it opened from, else the newest Team project where
+  // the person has their own agents, so the agent list is that project's and "a new private chat" is offered.
+  const catchUpCard = (team?: string) => cards.find(c => (!team || c.live.name === team) && ownWritableTabs(c.crewId).length > 0)
   const catchUpTeams = [...new Map(cards.map(c => [c.live.name || 'Team', { name: c.live.name || 'Team', people: c.live.people || [] }])).values()]
   const catchUpForPerson = (p: TeamOverviewPerson): (() => void) | undefined => {
     const match = cards.find(c =>
@@ -174,6 +178,6 @@ export default function TeamsOverviewPage({ embedded = false }: { embedded?: boo
         </div>
       </div>
     </div>
-    {catchUp && <CatchUpSheet teams={catchUpTeams} initialKind={catchUp.teams || catchUp.users ? 'others' : 'me'} initialTeams={catchUp.users ? undefined : catchUp.teams} initialPeople={catchUp.users} onClose={() => setCatchUp(null)} />}
+    {catchUp && <CatchUpSheet teams={catchUpTeams} projectId={catchUpCard(catchUp.teams?.[0])?.crewId} initialKind={catchUp.teams || catchUp.users ? 'others' : 'me'} initialTeams={catchUp.users ? undefined : catchUp.teams} initialPeople={catchUp.users} onClose={() => setCatchUp(null)} />}
   </section>
 }

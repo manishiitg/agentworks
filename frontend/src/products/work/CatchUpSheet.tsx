@@ -66,7 +66,8 @@ export function CatchUpSheet({ teams, here, initialKind = 'me', initialTeams, in
   const [editing, setEditing] = useState<{ id?: string; name: string; prompt: string } | null>(null)
   const agents = useMemo(() => ownWritableTabs(projectId), [projectId])
   const active = useChatStore(state => state.activeTabId)
-  const [to, setTo] = useState(() => agents.find(tab => tab.tabId === active)?.tabId || agents[0]?.tabId || (projectId ? NEW_CHAT : ''))
+  // Without a project (Teams overview) nothing is picked for the person: the open chat may be any project's (#7405 live check).
+  const [to, setTo] = useState(() => projectId ? agents.find(tab => tab.tabId === active)?.tabId || agents[0]?.tabId || NEW_CHAT : '')
 
   useEffect(() => {
     void api.get<{ buttons?: CatchUpButton[] }>('/api/catch-up-buttons').then(({ data }) => setMine((data.buttons || []).map(b => ({ ...b, custom: true })))).catch(() => {})
@@ -155,7 +156,7 @@ export function CatchUpSheet({ teams, here, initialKind = 'me', initialTeams, in
           label={scope === ALL ? 'all my Teams' : here && scope === here ? 'this Team' : scope}
           options={[...(here ? [{ value: here, label: `this Team (${here})` }] : teams.map(t => ({ value: t.name, label: t.name }))), ...(teams.length > 1 || !here ? [{ value: ALL, label: 'all my Teams' }] : [])]} /> <span className="whitespace-nowrap">since {sinceWord}</span></>
           : <>What did <Word id="who" open={open} setOpen={setOpen} value={who} onPick={setWho} label={whoName || 'pick someone'}
-            options={[...people.map(([id, name]) => ({ value: `p:${id}`, label: name })), ...teams.map(t => ({ value: `t:${t.name}`, label: `the ${t.name} Team` }))]} /> do <span className="whitespace-nowrap">since {sinceWord}?</span> Show me {askWord}</>}
+            options={[...people.map(([id, name]) => ({ value: `p:${id}`, label: name.startsWith('Project: ') ? `${name.slice(9)} (online project)` : name })), ...teams.map(t => ({ value: `t:${t.name}`, label: `the ${t.name} Team` }))]} /> do <span className="whitespace-nowrap">since {sinceWord}?</span> Show me {askWord}</>}
       </div>
 
       <div className="flex flex-wrap items-center gap-1.5 px-5 pt-2.5 text-xs sm:px-6">
@@ -186,7 +187,7 @@ export function CatchUpSheet({ teams, here, initialKind = 'me', initialTeams, in
         <p className="text-sm"><span className="font-semibold">Repeat this</span><span className="text-muted-foreground"> · say when, any way you like. Your agent sets it up and you can change it by asking.</span></p>
         <input aria-label="When should it repeat" value={repeat} onChange={event => setRepeat(event.target.value)} placeholder="every weekday at 9 · three times a day · every other day" className={`${field} mt-2 h-9`} />
       </div>}
-      {!to && <p role="alert" className="px-6 pt-2.5 text-xs text-destructive">Open one of your agents first, then Catch up.</p>}
+      {!to && <p role="alert" className="px-6 pt-2.5 text-xs text-destructive">{agents.length ? 'Pick which of your agents gets it (below).' : 'Open one of your agents first, then Catch up.'}</p>}
       {shared && <p className="mx-5 mt-2.5 text-xs text-warning sm:mx-6">This chat is shared{sharedWith ? ` with ${sharedWith}` : ' with the Team'}, so teammates may see this.
         {projectId && <button type="button" onClick={() => setTo(NEW_CHAT)} className="ml-1 font-medium text-primary hover:underline">Use a private chat</button>}</p>}
       {message && <details className="mx-5 mt-2.5 text-xs sm:mx-6"><summary className="cursor-pointer text-primary">See exactly what your agent gets</summary>
@@ -195,6 +196,7 @@ export function CatchUpSheet({ teams, here, initialKind = 'me', initialTeams, in
       <div className="flex flex-wrap items-center gap-2 px-5 pb-5 pt-4 sm:px-6">
         <label className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border bg-background py-1 pl-3 pr-1 text-sm"><Bot className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
           <select aria-label="Send to" value={to} onChange={event => setTo(event.target.value)} className="max-w-[14rem] truncate bg-transparent py-1 pr-1 text-sm outline-none">
+            {!to && <option value="" disabled>Pick an agent</option>}
             {agents.map(tab => <option key={tab.tabId} value={tab.tabId}>{tab.name}{tab.tabId === active ? ' (open now)' : ''}{isShared?.(tab) ? ' · chat shared' : ''}</option>)}
             {projectId && <option value={NEW_CHAT}>a new private chat</option>}
           </select></label>
