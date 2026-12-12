@@ -1,8 +1,9 @@
-import { Gauge, GitFork, Layers, ListChecks, MessageCircleQuestion, Sparkles } from 'lucide-react'
+import { Gauge, GitFork, Layers, ListChecks, MessageCircleQuestion, MessagesSquare, Sparkles } from 'lucide-react'
 import { forkChatTab } from '../utils/forkChatTab'
 import { askBtw, btwUnavailableReason, openBtwCompose } from '../utils/btwSideQuestion'
 import { openLimitsPanel } from '../utils/chatLimitsPanel'
 import { openReviewPicker, reviewUnavailableReason } from '../utils/secondOpinionReview'
+import { discussUnavailableReason, openDiscussSetup } from '../utils/chatDiscuss'
 import { useChatStore } from '../stores/useChatStore'
 import type { CommandDefinition } from './types'
 import { changeChatContext } from '../products/work/ChatContextItems'
@@ -72,5 +73,17 @@ export const sessionCommands: CommandDefinition[] = [{
   execute: ctx => {
     const focus = ctx.beforeSlash.trim()
     openReviewPicker(ctx.activeTabId, { target: 'reply', initialFocus: focus || undefined })
+  },
+}, {
+  // Multi-model inline discussion across 2-4 connected providers (chatDiscuss.ts, #7219).
+  command: 'discuss',
+  description: 'Discuss, debate, or solve a problem across multiple models',
+  icon: <MessagesSquare className="h-4 w-4" />,
+  modes: ['multi-agent'],
+  source: 'builtin',
+  validate: ctx => discussUnavailableReason(ctx.activeTabId),
+  execute: ctx => {
+    const question = ctx.beforeSlash.trim()
+    openDiscussSetup(ctx.activeTabId, question || undefined)
   },
 }]

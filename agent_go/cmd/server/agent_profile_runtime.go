@@ -1328,6 +1328,10 @@ func (api *StreamingAPI) registerAgentProfileTools(registrar definitionToolRegis
 		if err := api.registerHandOffTool(registrar, gate, userID, sessionID, workspacePath); err != nil {
 			return err
 		}
+		// Multi-model inline discussion (/discuss, #7219).
+		if err := api.registerDiscussTool(registrar, gate, userID, sessionID, workspacePath); err != nil {
+			return err
+		}
 	}
 
 	// The existing Ask read tool also resolves captured published dashboard
