@@ -534,24 +534,38 @@ type TeamSearchVisibility struct {
 	WarmingAgents       int      `json:"warming_agents,omitempty"`
 }
 
+type TeamSearchCoverage struct {
+	SourcesChecked []string `json:"sources_checked"`
+	Partial        bool     `json:"partial"`
+	OfflineAgents  int      `json:"offline_agents,omitempty"`
+	FreshnessNote  string   `json:"freshness_note,omitempty"`
+}
+
 type TeamSearchReply struct {
-	ProjectID     string                `json:"project_id"`
-	TeamName      string                `json:"team_name"`
-	GeneratedAt   string                `json:"generated_at"`
-	Mode          string                `json:"mode" jsonschema:"enum=browse,enum=search"`
-	Person        string                `json:"person,omitempty"`
-	Query         string                `json:"query,omitempty"`
-	Since         string                `json:"since"`
-	Until         string                `json:"until,omitempty"`
-	MatchedPeople []string              `json:"matched_people,omitempty"`
-	Live          []TeamSearchLiveAgent `json:"live,omitempty"`
-	Digests       []TeamSearchDocHit    `json:"digests,omitempty"`
-	Chats         []TeamSearchChatHit   `json:"chats,omitempty"`
-	Visibility    TeamSearchVisibility  `json:"visibility"`
-	PrivacyNotice string                `json:"privacy_notice,omitempty"`
-	Truncated     bool                  `json:"truncated,omitempty"`
-	TotalMatches  int                   `json:"total_matches,omitempty"`
-	Note          string                `json:"note,omitempty"`
+	ProjectID        string                `json:"project_id"`
+	TeamName         string                `json:"team_name"`
+	GeneratedAt      string                `json:"generated_at"`
+	CheckedAt        string                `json:"checked_at,omitempty"`
+	EvidenceMode     string                `json:"evidence_mode,omitempty" jsonschema:"enum=saved"`
+	LatestEvidenceAt string                `json:"latest_evidence_at,omitempty"`
+	WindowStart      string                `json:"window_start,omitempty"`
+	WindowEnd        string                `json:"window_end,omitempty"`
+	WindowTZ         string                `json:"window_tz,omitempty"`
+	Mode             string                `json:"mode" jsonschema:"enum=browse,enum=search"`
+	Person           string                `json:"person,omitempty"`
+	Query            string                `json:"query,omitempty"`
+	Since            string                `json:"since"`
+	Until            string                `json:"until,omitempty"`
+	MatchedPeople    []string              `json:"matched_people,omitempty"`
+	Live             []TeamSearchLiveAgent `json:"live,omitempty"`
+	Digests          []TeamSearchDocHit    `json:"digests,omitempty"`
+	Chats            []TeamSearchChatHit   `json:"chats,omitempty"`
+	Visibility       TeamSearchVisibility  `json:"visibility"`
+	Coverage         *TeamSearchCoverage   `json:"coverage,omitempty"`
+	PrivacyNotice    string                `json:"privacy_notice,omitempty"`
+	Truncated        bool                  `json:"truncated,omitempty"`
+	TotalMatches     int                   `json:"total_matches,omitempty"`
+	Note             string                `json:"note,omitempty"`
 }
 
 type TeamSearchAllTeam struct {
@@ -567,20 +581,27 @@ type TeamSearchAllTeam struct {
 }
 
 type TeamSearchAllReply struct {
-	ProjectID     string              `json:"project_id"`
-	GeneratedAt   string              `json:"generated_at"`
-	Mode          string              `json:"mode" jsonschema:"enum=browse,enum=search"`
-	Person        string              `json:"person,omitempty"`
-	Query         string              `json:"query,omitempty"`
-	Since         string              `json:"since"`
-	Until         string              `json:"until,omitempty"`
-	TeamsChecked  int                 `json:"teams_checked"`
-	ActiveTeams   []TeamSearchAllTeam `json:"active_teams,omitempty"`
-	QuietTeams    []string            `json:"quiet_teams,omitempty"`
-	PrivacyNotice string              `json:"privacy_notice,omitempty"`
-	Truncated     bool                `json:"truncated,omitempty"`
-	TotalMatches  int                 `json:"total_matches,omitempty"`
-	Note          string              `json:"note,omitempty"`
+	ProjectID        string              `json:"project_id"`
+	GeneratedAt      string              `json:"generated_at"`
+	CheckedAt        string              `json:"checked_at,omitempty"`
+	EvidenceMode     string              `json:"evidence_mode,omitempty" jsonschema:"enum=saved"`
+	LatestEvidenceAt string              `json:"latest_evidence_at,omitempty"`
+	WindowStart      string              `json:"window_start,omitempty"`
+	WindowEnd        string              `json:"window_end,omitempty"`
+	WindowTZ         string              `json:"window_tz,omitempty"`
+	Mode             string              `json:"mode" jsonschema:"enum=browse,enum=search"`
+	Person           string              `json:"person,omitempty"`
+	Query            string              `json:"query,omitempty"`
+	Since            string              `json:"since"`
+	Until            string              `json:"until,omitempty"`
+	TeamsChecked     int                 `json:"teams_checked"`
+	ActiveTeams      []TeamSearchAllTeam `json:"active_teams,omitempty"`
+	QuietTeams       []string            `json:"quiet_teams,omitempty"`
+	Coverage         *TeamSearchCoverage `json:"coverage,omitempty"`
+	PrivacyNotice    string              `json:"privacy_notice,omitempty"`
+	Truncated        bool                `json:"truncated,omitempty"`
+	TotalMatches     int                 `json:"total_matches,omitempty"`
+	Note             string              `json:"note,omitempty"`
 }
 
 // TeamOnlineSchedule is one schedule belonging to an online project linked to a Team (#6041).
