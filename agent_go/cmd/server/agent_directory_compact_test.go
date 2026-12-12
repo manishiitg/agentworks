@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 )
@@ -28,8 +29,13 @@ func TestAgentDirectoryToolOutputIsBoundedAndSearchable(t *testing.T) {
 			t.Fatalf("query=%q rows=%d", query, len(got))
 		}
 		for _, row := range got {
-			if row["examples"] != nil || row["chats"] != nil {
+			if row["chats"] != nil || (query == "" && row["examples"] != nil) {
 				t.Fatal("nested inventory leaked into tool output")
+			}
+			if query != "" {
+				if ex, ok := row["examples"].([]string); !ok || len(ex) != 1 || len([]rune(ex[0])) > 121 {
+					t.Fatalf("filtered examples not bounded: %v", row["examples"])
+				}
 			}
 		}
 		if strings.Contains(query, "109") && (len(got) != 1 || got[0]["target"] != rows[109]["target"] || got[0]["can_read_chat"] != true) {
@@ -93,5 +99,79 @@ func TestAgentDirectoryRanksOnlyCallersContacts(t *testing.T) {
 	counts := agentDirectoryContactFrequency(store, "owner")
 	if counts["frequent"] != 2 || counts["private"] != 0 {
 		t.Fatalf("ranking used another person's traffic: %v", counts)
+	}
+}
+
+// #7368: list_agents exposes shared agent card fields (purpose + features in compact results;
+// examples, responsibilities, and teammate-facing when_others_ask on filtered/detail results),
+// searches across all of them before pagination, and reports visible totals by owner and Team.
+func TestCompactAgentDirectoryCardFieldsAndOwnerTotals(t *testing.T) {
+	team := crewTeam{
+		ProjectID: "team-1",
+		Name:      "Core",
+		Agents: map[string]crewTeamRegisteredAgent{
+			"team-agent-1": {
+				ID:      "team-agent-1",
+				OwnerID: "teammate",
+				Rule: crewTeamAgentRule{
+					Features:         "Billing, Invoices",
+					Responsibilities: "Answer invoice reconciliation questions",
+					WhenOthersAsk:    "Read-only; do not issue refunds",
+				},
+			},
+		},
+	}
+	reaches := []crewTeamReachableAgent{{
+		Team:         "team-1",
+		TeamName:     "Core",
+		ID:           "team-agent-1",
+		Name:         "Billing Helper",
+		Person:       "Saurabh",
+		Address:      "agent:saurabh/team-agent-1",
+		Purpose:      "Billing support",
+		Examples:     []string{"Check invoice status for Acme"},
+		Online:       true,
+		ChatReadable: true,
+	}}
+	items := crewTeamBridgeDirectoryItemsWithLoader(reaches, nil, func(id string) (crewTeam, error) {
+		if id == "team-1" {
+			return team, nil
+		}
+		return crewTeam{}, os.ErrNotExist
+	})
+	if len(items) != 1 || items[0]["features"] != "Billing, Invoices" || items[0]["responsibilities"] != "Answer invoice reconciliation questions" || items[0]["when_others_ask"] != "Read-only; do not issue refunds" {
+		t.Fatalf("team bridge item missing card fields: %+v", items)
+	}
+	all := append(items,
+		map[string]any{"agent_id": "own-1", "kind": "connected_agent", "name": "Mine 1", "yours": true},
+		map[string]any{"agent_id": "own-2", "kind": "connected_agent", "name": "Mine 2", "yours": true},
+	)
+	compact := compactAgentDirectory(t.Context(), "owner", map[string]any{"agents": all}, "", 0)
+	if compact["owner_count"] != 2 {
+		t.Fatalf("owner_count=%v want 2 (owners=%v)", compact["owner_count"], compact["owners"])
+	}
+	var billingRow map[string]any
+	for _, row := range compact["agents"].([]map[string]any) {
+		if row["agent_id"] == "team-agent-1" {
+			billingRow = row
+		}
+	}
+	if billingRow == nil || billingRow["purpose"] != "Billing support" || billingRow["features"] != "Billing, Invoices" {
+		t.Fatalf("compact row missing purpose/features: %+v", billingRow)
+	}
+	if billingRow["examples"] != nil || billingRow["responsibilities"] != nil || billingRow["when_others_ask"] != nil {
+		t.Fatalf("compact row must omit detail-only fields: %+v", billingRow)
+	}
+
+	// Search by responsibilities, examples, and when_others_ask must match and include detail fields.
+	for _, q := range []string{"reconciliation", "Acme", "refunds", "Invoices"} {
+		filtered := compactAgentDirectory(t.Context(), "owner", map[string]any{"agents": all}, q, 0)
+		got := filtered["agents"].([]map[string]any)
+		if len(got) != 1 || got[0]["agent_id"] != "team-agent-1" {
+			t.Fatalf("query %q did not match team-agent-1: %+v", q, got)
+		}
+		if got[0]["responsibilities"] != "Answer invoice reconciliation questions" || got[0]["when_others_ask"] != "Read-only; do not issue refunds" || len(got[0]["examples"].([]string)) != 1 {
+			t.Fatalf("filtered query %q missing detail fields: %+v", q, got[0])
+		}
 	}
 }
