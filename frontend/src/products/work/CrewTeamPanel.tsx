@@ -102,7 +102,7 @@ export function CrewTeamPanel({ scope, projectId, team, panelView='live', onPane
   </details>
  return <>
   <TeamPanel overlaps={current?.overlaps} sharedChats={sharedChats} connection={target?.connection} target={target||undefined} onlineProjects={team.view.online_projects} onOpenProject={openProject} onCatchUp={triggerCatchUp} files={(team.view.team.folder_access || (setupsToDo ?? 0) > 0) ? <TeamFilesRow projectId={projectId} target={target||undefined} sync={team.view.sync} enabled={!!team.view.team.folder_access} folder={team.view.team.folder.folders?.find(item=>!item.file)?.path} setupsToDo={setupsToDo}/> : undefined} selectedPerson={selectedPerson} onPersonSelect={onPersonSelect} people={team.view.people} view={panelView} onNavigate={onPanelView} shared={shared} onShared={openShared} scope={scope} agents={rows} onAsk={ask}/>
-  {!onCatchUp && catchUp && <CatchUpSheet projectId={projectId} initialPeople={catchUp.users} onClose={() => setCatchUp(null)}
+  {!onCatchUp && catchUp && <CatchUpSheet projectId={projectId} here={team.view.team.name || team.view.shared_in || 'This Team'} initialKind={catchUp.users?.length ? 'others' : 'me'} initialPeople={catchUp.users} onClose={() => setCatchUp(null)}
    teams={[{ name: team.view.team.name || team.view.shared_in || 'This Team', people: (team.view.people || []).filter(p => p.note !== 'invited') }]}
    isShared={tab => teamCanReadChat(team, tab)} sharedWith={team.view.team.name} />}
  </>

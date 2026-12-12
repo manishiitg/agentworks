@@ -128,7 +128,7 @@ export function WorkContextAccessFooter({
       {renderAccessRow(item)}
       {item.id === 'mcp:team' ? (teamActive ? <>{teamTree}{renderTreeLines(teamLines.filter(line => line.kind === 'in_team'))}</> : access?.co_owners ? renderTreeLines(teamLines) : teamTree) : null}
     </div>)}
-    {catchUp && <CatchUpSheet projectId={projectId} initialPeople={catchUp.users} onClose={() => setCatchUp(null)}
+    {catchUp && <CatchUpSheet projectId={projectId} here={teamState.view?.team.name || teamState.view?.shared_in || 'This Team'} initialKind={catchUp.users?.length ? 'others' : 'me'} initialPeople={catchUp.users} onClose={() => setCatchUp(null)}
       teams={[{ name: teamState.view?.team.name || teamState.view?.shared_in || 'This Team', people: (teamState.view?.people || []).filter(p => p.note !== 'invited') }]}
       isShared={tab => teamCanReadChat(teamState, tab)} sharedWith={teamState.view?.team.name} />}
   </div>

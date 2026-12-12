@@ -1,30 +1,40 @@
 import type { ChatTab } from '../../stores/useChatStore'
 import { teamAgentForTab, type TeamTabState } from './teamApi'
 
-// Catch up asks a few things, then sends one plain request to the person's own agent (owner, 12 Dec, #7405): which
-// Teams, who, since when and what to focus on. The agent answers in its chat from the Team's search; nothing here
-// reads Team work itself.
+// Catch up is one window with two kinds (owner, 12 Dec, #7405): For me (what needs me, what blocks me, updates on my
+// work, across this Team or all my Teams) and What others did (a person or Teams). It sends one plain request to the
+// person's own agent, which answers in its chat from the Team's search. Each person may add their own buttons: a name
+// and the prompt that says what exactly they want back (saved on the server, /api/catch-up-buttons).
+
+export type CatchUpKind = 'me' | 'others'
+export type CatchUpButton = { id: string; kind: CatchUpKind; name: string; prompt: string; custom?: boolean }
 
 export const CATCH_UP_SINCE = [
   ['since_last', 'Since my last catch up'],
   ['today', 'Today'],
   ['week', 'This week'],
 ] as const
-export const CATCH_UP_FOCUS = [
-  ['needs_me', 'What needs me'],
-  ['everything', 'Everything'],
-  ['blockers', 'Blockers'],
-  ['decisions', 'Decisions'],
-] as const
 export type CatchUpSince = typeof CATCH_UP_SINCE[number][0]
-export type CatchUpFocus = typeof CATCH_UP_FOCUS[number][0]
+
+export const CATCH_UP_BUILT_IN: CatchUpButton[] = [
+  { id: 'needs_me', kind: 'me', name: 'What needs me', prompt: 'what needs my attention or a decision from me, and what changed in my work' },
+  { id: 'blocked', kind: 'me', name: 'Blocked for me', prompt: 'what is blocking me or my work, who can unblock it and what is still unknown' },
+  { id: 'my_updates', kind: 'me', name: 'Updates on my work', prompt: 'updates from others on things I own, asked for or am waiting on' },
+  { id: 'did', kind: 'others', name: 'What they did', prompt: 'what they finished and what is still in progress' },
+  { id: 'now', kind: 'others', name: 'Doing now', prompt: 'what they are working on right now and how far along it is' },
+  { id: 'blockers', kind: 'others', name: 'Blockers', prompt: 'what is blocked, who can unblock it and what is still unknown' },
+  { id: 'decisions', kind: 'others', name: 'Decisions', prompt: 'the decisions made, who made them and why' },
+]
 
 export type CatchUpChoice = {
+  kind: CatchUpKind
+  /** For me: the Teams to look at. What others did: the Teams picked as a whole. */
   teams: string[]
   allTeams: boolean
+  /** What others did: the people picked (names). */
   people: string[]
   since: CatchUpSince
-  focus: CatchUpFocus
+  button: CatchUpButton
   extra: string
 }
 
@@ -33,37 +43,39 @@ const sinceWords: Record<CatchUpSince, string> = {
   today: 'today (my local day)',
   week: 'this week',
 }
-const focusWords: Record<CatchUpFocus, string> = {
-  needs_me: "what needs my attention, what changed and what's next",
-  everything: 'everything that happened, grouped by Team',
-  blockers: 'what is blocked, who can unblock it and what is still unknown',
-  decisions: 'the decisions made, who made them and why',
-}
 
 const names = (list: string[]) => list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`
+const teamWords = (teams: string[]) => `the ${names(teams)} Team${teams.length > 1 ? 's' : ''}`
 
-/** The message the agent gets; the sheet shows it before sending. */
+/** The message the agent gets; the window shows it before sending. */
 export function catchUpPrompt(c: CatchUpChoice) {
-  const teams = c.allTeams ? 'all my Teams' : `the ${names(c.teams)} Team${c.teams.length > 1 ? 's' : ''}`
-  const scope = c.people.length ? `${names(c.people)}'s work in ${teams}` : teams
   const extra = c.extra.trim() ? ` ${c.extra.trim().replace(/([^.!?])$/, '$1.')}` : ''
-  return `Catch me up on ${scope}, ${sinceWords[c.since]}: ${focusWords[c.focus]}.${extra}\n` +
-    "Use the Team's shared work (team_sync search), give each point its source and time, and say what you couldn't check."
+  const ask = `${c.button.prompt.trim().replace(/[.!?]$/, '')}.${extra}`
+  if (c.kind === 'me') {
+    const scope = c.allTeams ? 'all my Teams' : teamWords(c.teams)
+    return `Catch me up on what matters to me in ${scope}, ${sinceWords[c.since]}: ${ask}\n` +
+      `Use the Team's shared work (team_sync search${c.allTeams ? ' with project="all"' : ''}), give each point its source and time, and say what you couldn't check.`
+  }
+  const who = [...c.people, ...(c.teams.length ? [teamWords(c.teams)] : [])]
+  const person = c.people.length ? ' (project="all", person set to each person, so their work in every Team counts)' : ''
+  return `What did ${names(who)} do, ${sinceWords[c.since]}? Tell me ${ask}\n` +
+    `Use team_sync search${person}, give each point its Team, source and time, and say what you couldn't check.`
 }
 
-// Since and focus are kept for next time, per viewer in this browser; Teams and people follow where Catch up opened.
-const KEY = 'agentworks.catchUp.v1'
-export function savedCatchUpChoice(): Pick<CatchUpChoice, 'since' | 'focus'> {
+// Since and the button are kept for next time, per kind, in this browser; Teams and people follow where it opened.
+const KEY = 'agentworks.catchUp.v2'
+type Kept = Partial<Record<CatchUpKind, { since?: string; button?: string }>>
+export function savedCatchUpChoice(kind: CatchUpKind): { since: CatchUpSince; button?: string } {
   try {
-    const raw = JSON.parse(localStorage.getItem(KEY) || '{}')
-    return {
-      since: CATCH_UP_SINCE.some(([v]) => v === raw.since) ? raw.since : 'since_last',
-      focus: CATCH_UP_FOCUS.some(([v]) => v === raw.focus) ? raw.focus : 'needs_me',
-    }
-  } catch { return { since: 'since_last', focus: 'needs_me' } }
+    const kept = (JSON.parse(localStorage.getItem(KEY) || '{}') as Kept)[kind] || {}
+    return { since: CATCH_UP_SINCE.some(([v]) => v === kept.since) ? kept.since as CatchUpSince : 'since_last', button: kept.button }
+  } catch { return { since: 'since_last' } }
 }
-export function saveCatchUpChoice(c: Pick<CatchUpChoice, 'since' | 'focus'>) {
-  try { localStorage.setItem(KEY, JSON.stringify({ since: c.since, focus: c.focus })) } catch { /* private window: not kept */ }
+export function saveCatchUpChoice(kind: CatchUpKind, since: CatchUpSince, button: string) {
+  try {
+    const kept = JSON.parse(localStorage.getItem(KEY) || '{}') as Kept
+    localStorage.setItem(KEY, JSON.stringify({ ...kept, [kind]: { since, button } }))
+  } catch { /* private window: not kept */ }
 }
 
 /** Whether teammates can read this own agent's chat (shared, chat not Summaries-only or private): the Catch up warning. */
