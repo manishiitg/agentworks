@@ -10,20 +10,20 @@ export type CatchUpKind = 'me' | 'others'
 export type CatchUpButton = { id: string; kind: CatchUpKind; name: string; prompt: string; custom?: boolean }
 
 export const CATCH_UP_SINCE = [
-  ['since_last', 'Since my last catch up'],
-  ['today', 'Today'],
-  ['week', 'This week'],
+  ['since_last', 'my last catch up'],
+  ['today', 'today'],
+  ['week', 'this week'],
 ] as const
 export type CatchUpSince = typeof CATCH_UP_SINCE[number][0]
 
 export const CATCH_UP_BUILT_IN: CatchUpButton[] = [
-  { id: 'needs_me', kind: 'me', name: 'What needs me', prompt: 'what needs my attention or a decision from me, and what changed in my work' },
-  { id: 'blocked', kind: 'me', name: 'Blocked for me', prompt: 'what is blocking me or my work, who can unblock it and what is still unknown' },
-  { id: 'my_updates', kind: 'me', name: 'Updates on my work', prompt: 'updates from others on things I own, asked for or am waiting on' },
-  { id: 'did', kind: 'others', name: 'What they did', prompt: 'what they finished and what is still in progress' },
-  { id: 'now', kind: 'others', name: 'Doing now', prompt: 'what they are working on right now and how far along it is' },
-  { id: 'blockers', kind: 'others', name: 'Blockers', prompt: 'what is blocked, who can unblock it and what is still unknown' },
-  { id: 'decisions', kind: 'others', name: 'Decisions', prompt: 'the decisions made, who made them and why' },
+  { id: 'needs_me', kind: 'me', name: 'what needs me', prompt: 'what needs my attention or a decision from me, and what changed in my work' },
+  { id: 'blocked', kind: 'me', name: 'what’s blocking me', prompt: 'what is blocking me or my work, who can unblock it and what is still unknown' },
+  { id: 'my_updates', kind: 'me', name: 'updates on my work', prompt: 'updates from others on things I own, asked for or am waiting on' },
+  { id: 'did', kind: 'others', name: 'what they did', prompt: 'what they finished and what is still in progress' },
+  { id: 'now', kind: 'others', name: 'what they’re doing now', prompt: 'what they are working on right now and how far along it is' },
+  { id: 'blockers', kind: 'others', name: 'what’s blocked', prompt: 'what is blocked, who can unblock it and what is still unknown' },
+  { id: 'decisions', kind: 'others', name: 'the decisions made', prompt: 'the decisions made, who made them and why' },
 ]
 
 export type CatchUpChoice = {
