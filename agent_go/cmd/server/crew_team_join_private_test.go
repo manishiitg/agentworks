@@ -236,9 +236,9 @@ func TestTeamAgentDefaultKeepsExplicitOnlyMe(t *testing.T) {
 			t.Fatal("explicit choice overwritten")
 		}
 	}
-	// #7404 (owner, 12 Dec): a new agent starts Private; sharing it later gives a Summaries-only chat.
-	if crewTeamDefaultInTeam(nil) || crewTeamDefaultRule().ChatShare != crewChatShareSummaries {
-		t.Fatal("new agent must start Private with a Summaries-only chat rule")
+	// #7509 (owner, 12 Dec): a new chat in a Team project starts Team, with no limits.
+	if !crewTeamDefaultInTeam(nil) || !crewTeamDefaultRule().empty() {
+		t.Fatal("a new chat must start Team with an empty rule")
 	}
 }
 

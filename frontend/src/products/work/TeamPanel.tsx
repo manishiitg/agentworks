@@ -14,7 +14,9 @@ import { formatRelativeIso } from '../../utils/relativeTime'
 import { TID } from '../../testids'
 import { revealHandover } from './handoverDraft'
 
-const teamAgentSharing = (row: TeamPanelAgent) => row.can_pair_write ? 'chat-together' : row.chat_share === 'agent' ? 'agent-only' : row.chat_share === 'summaries' ? 'summaries' : 'full-chat'
+const teamAgentSharing = (row: TeamPanelAgent) => row.can_pair_write ? 'chat-together' : 'full-chat'
+/** A purpose line gates live asks (owner, 12 Dec, #7509): your own shared agent without one says so. */
+const needsPurpose = (row: TeamPanelAgent) => row.mine && row.in_team !== false && !row.purpose?.trim()
 
 /** All rows and live lines are already admitted/filtered by the server. */
 export type TeamPanelAgent = AvatarFields & {
@@ -23,7 +25,7 @@ export type TeamPanelAgent = AvatarFields & {
  address?: string; in_team?: boolean; terminal?: boolean; can_fork?: boolean; pair_request?: TeamPairRequest; pair_joined?: boolean; in_chat?: boolean
  client_build?:string; update_needed?:boolean; cli?: string; engine?: string; model_id?: string; reasoning_effort?: string
  online: boolean; place: string; activity?: string; last_message?: string; last_message_at?: string; typing?: boolean
- task_state?: string; chat_readable?: boolean; offline_line?: string; chat_share?: string; can_pair_write?: boolean; presence_count?: number; worker?: boolean
+ task_state?: string; chat_readable?: boolean; offline_line?: string; can_pair_write?: boolean; presence_count?: number; worker?: boolean
  work_context?: WorkContext
  overlaps?: TeamOverlap[]
 }
@@ -70,7 +72,7 @@ export function TeamPanel({scope,overlaps=[],connection,target,agents,onAsk,peop
    :[]
  const globeBadge=<span className="relative inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-900 dark:text-emerald-300"><Globe aria-hidden="true" className="h-2.5 w-2.5"/><span className="absolute -bottom-px -right-px h-1.5 w-1.5 rounded-full border border-background bg-emerald-500"/></span>
  const button='flex w-full min-w-0 items-start gap-2 rounded-md px-1 py-1.5 text-left hover:bg-background/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
- const agent=(row:TeamPanelAgent)=><button key={row.id} type="button" data-testid={TID.TEAM_AGENT} aria-description={status(row)} data-id={row.id} data-sharing={teamAgentSharing(row)} aria-label={`Open ${row.person}'s ${row.name}`} onClick={()=>onAsk(row)} className={button} title={agentPurposeTooltip(row,[runtime(row,true),!row.mine&&MODE_WORD[teammateChatMode({canPairWrite:row.can_pair_write,chatShare:row.chat_share})]].filter(Boolean).join(' · '))}>
+ const agent=(row:TeamPanelAgent)=><button key={row.id} type="button" data-testid={TID.TEAM_AGENT} aria-description={status(row)} data-id={row.id} data-sharing={teamAgentSharing(row)} aria-label={`Open ${row.person}'s ${row.name}`} onClick={()=>onAsk(row)} className={button} title={agentPurposeTooltip(row,[runtime(row,true),!row.mine&&MODE_WORD[teammateChatMode({canPairWrite:row.can_pair_write})]].filter(Boolean).join(' · '))}>
   <Avatar {...row} name={person(row)} className="mt-0.5 h-6 w-6 shrink-0 text-[10px]"/><AgentPlaceMark place={row.place==='server'?'server':'mac'}/>
   <span className="min-w-0 flex-1"><span className="flex min-w-0 items-center gap-1.5"><span className="truncate text-xs font-medium">{name(row)}{row.update_needed&&<span> · Update needed</span>}</span></span>
    {(row.work_context?.team_issue || !!row.overlaps?.length) && <span className="mt-0.5 flex flex-wrap items-center gap-1">{row.work_context && <WorkContextChip workContext={row.work_context} compact />}{!!row.overlaps?.length && <OverlapChip overlaps={row.overlaps} compact />}</span>}
@@ -86,13 +88,14 @@ export function TeamPanel({scope,overlaps=[],connection,target,agents,onAsk,peop
  const personRow='flex w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left hover:bg-background/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
  const compactAgent=(row:TeamPanelAgent)=>{
   const state=row.activity==='waiting'?'waiting':working(row)?'running':'idle'
-  const rowButton=<button key={row.id} type="button" data-testid={TID.TEAM_AGENT} aria-description={status(row)} data-id={row.id} data-sharing={teamAgentSharing(row)} aria-label={`Open ${row.person}'s ${row.name}`} onClick={()=>onAsk(row)} title={target&&!row.mine?undefined:agentPurposeTooltip(row,[runtime(row,true),status(row),!row.mine&&MODE_WORD[teammateChatMode({canPairWrite:row.can_pair_write,chatShare:row.chat_share})],row.update_needed&&'Update needed',row.last_message].filter(Boolean).join(' · '))} className={`group flex w-full min-w-0 flex-col gap-0.5 rounded-md px-1.5 py-1 text-left hover:bg-background/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${state==='idle'?'opacity-65':''}`}>
+  const rowButton=<button key={row.id} type="button" data-testid={TID.TEAM_AGENT} aria-description={status(row)} data-id={row.id} data-sharing={teamAgentSharing(row)} aria-label={`Open ${row.person}'s ${row.name}`} onClick={()=>onAsk(row)} title={target&&!row.mine?undefined:agentPurposeTooltip(row,[runtime(row,true),status(row),!row.mine&&MODE_WORD[teammateChatMode({canPairWrite:row.can_pair_write})],row.update_needed&&'Update needed',row.last_message].filter(Boolean).join(' · '))} className={`group flex w-full min-w-0 flex-col gap-0.5 rounded-md px-1.5 py-1 text-left hover:bg-background/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${state==='idle'?'opacity-65':''}`}>
    <span className="flex w-full min-w-0 items-center gap-1.5">
     <span aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${state==='waiting'?'bg-amber-500':state==='running'?'bg-emerald-500':'bg-transparent'}`}/>
     <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">{name(row)}</span>
     {row.mine&&row.online_project&&row.in_team===false&&<span className="shrink-0 text-[10px] text-muted-foreground" title="Not shared with the Team">Only you</span>}
 
    </span>
+   {needsPurpose(row)&&<span className="block truncate pl-3 text-[10px] text-muted-foreground">Add a purpose so teammates can ask it</span>}
   </button>
   // Pointing at a teammate's agent opens its card beside the row (owner, 12 Dec).
   const card={name:name(row),owner:row.mine?undefined:row.person,purpose:row.purpose,features:row.features,responsibilities:row.responsibilities,limits:row.when_others_ask,examples:row.examples,workContext:row.work_context}

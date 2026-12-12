@@ -121,8 +121,8 @@ it('bounds the invite confirmation independently of utility sizing and preserves
 it('shows all own online-project agents in Always-on agents, Only-me ones marked (#6057; owner, 9 Dec)', async () => {
   teamViewOverride.online_projects = [{ id: 'project:srv-1', project_id: 'srv-1', name: 'Ops online', line: 'Online 24/7 on the server' }]
   teamViewOverride.agents = [
-    { id: 'own-shared', key: 'own-shared', watch_key: 'srv-1:chat:helper', name: 'Server Helper', mine: true, in_team: true, online: true, online_project: 'srv-1', owner_id: 'project:srv-1/me', owner_name: 'Ops online', place: 'server', purpose: 'Watches deploys', address: 'agent:me/own-shared', chat_share: 'summaries', detail: '', can_change: true, can_edit_rule: true, can_set_purpose: true, has_rule: false },
-    { id: 'own-private', key: 'own-private', name: 'Private Draft', mine: true, in_team: false, online: true, online_project: 'srv-1', owner_id: 'project:srv-1/me', owner_name: 'Ops online', place: 'server', purpose: 'Only me', address: 'agent:me/own-private', chat_share: 'agent', detail: '', can_change: true, can_edit_rule: true, can_set_purpose: true, has_rule: false },
+    { id: 'own-shared', key: 'own-shared', watch_key: 'srv-1:chat:helper', name: 'Server Helper', mine: true, in_team: true, online: true, online_project: 'srv-1', owner_id: 'project:srv-1/me', owner_name: 'Ops online', place: 'server', purpose: 'Watches deploys', address: 'agent:me/own-shared', detail: '', can_change: true, can_edit_rule: true, can_set_purpose: true, has_rule: false },
+    { id: 'own-private', key: 'own-private', name: 'Private Draft', mine: true, in_team: false, online: true, online_project: 'srv-1', owner_id: 'project:srv-1/me', owner_name: 'Ops online', place: 'server', purpose: 'Only me', address: 'agent:me/own-private', detail: '', can_change: true, can_edit_rule: true, can_set_purpose: true, has_rule: false },
   ]
   const host = document.createElement('div')
   document.body.append(host)

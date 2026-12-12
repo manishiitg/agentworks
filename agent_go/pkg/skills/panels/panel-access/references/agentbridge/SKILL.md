@@ -16,7 +16,7 @@ not automatically a project tab or an AgentBridge identity. Do not substitute on
 kind of agent for another.
 
 A project agent has no Discovery setting: other people reach it only through
-its Team (`Private`, only you, or `Team`, whose chat is **Whole chat** or **Summaries only**, the default for new agents) or when shared as a Bot
+its Team (`Team`, the default for new chats: listed and readable by teammates, and askable once it has a purpose line; or `Private`, only you) or when shared as a Bot
 (`references/bots/SKILL.md`). Same-laptop external agents still use the
 existing network route, not a separate local transport. Always rely on the
 backend's reachable directory and returned access result rather than assuming
@@ -55,7 +55,7 @@ Connect or disconnect only the person's own current native chat when they ask;
 do not select or attach someone else's chat. Load `crew-agents` in project or the
 current network guidance for exact own-chat setup, returning the actual setup
 link/instructions from the backend. Keep tool names and wire fields (`share`,
-`unshare`, `only_me`, `team`, `chat_level`, `whole`, `summaries`) as returned.
+`unshare`, `only_me`, `team`) as returned.
 
 Every message to an agent lands in that agent's one chat, marked with who sent
 it. A message does not let its sender type in or control another person's tab,

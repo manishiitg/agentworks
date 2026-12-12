@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,9 +13,9 @@ import (
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
-// PLAT-856-509, access rule: "Teammates see" is the agent's own person's choice. Hidden: the server refuses every read of
-// the chat by anyone else, on the relay and with the Mac off, and for a chat kept on the server. The agent stays listed
-// and askable, unset is Live, and nobody else can change it.
+// PLAT-856-509, #7509 access rule: Team or Private is the agent's own person's choice. Private: the server refuses every
+// read of the chat by anyone else, on the relay and with the Mac off, and for a chat kept on the server, and the agent is
+// not listed for them. Team is listed and readable, and nobody else can change it.
 func TestCrewTeamChatPrivateRefusesTeammatesNotItsPerson(t *testing.T) {
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
 	f, _ := newExternalCrewCommandFixture(t)
@@ -66,7 +65,7 @@ func TestCrewTeamChatPrivateRefusesTeammatesNotItsPerson(t *testing.T) {
 	}
 	macSession := crewChatSessionID("team", conversation)
 	refused := func(w *httptest.ResponseRecorder, secret string) bool {
-		return w.Code == 403 && strings.Contains(w.Body.String(), "chat_private") && strings.Contains(w.Body.String(), "shares this agent, not the chat") && !strings.Contains(w.Body.String(), secret)
+		return w.Code == 403 && strings.Contains(w.Body.String(), "chat_private") && strings.Contains(w.Body.String(), "keeps this chat private") && !strings.Contains(w.Body.String(), secret)
 	}
 
 	// Unset is visible: the member reads the owner's Mac agent (Mac off: the relay's copy), the owner the member's server chat.
@@ -84,23 +83,7 @@ func TestCrewTeamChatPrivateRefusesTeammatesNotItsPerson(t *testing.T) {
 		t.Fatal("the member's watch was not admitted while the chat is visible")
 	}
 
-	off, unknown := crewChatShareAgent, "everything"
-	if _, err := setCrewTeamAgentRule(t.Context(), "team", "owner", macDefaultTab, nil, &unknown); !errors.Is(err, errCrewChatShareUnknown) {
-		t.Fatalf("an unknown choice was saved: %v", err)
-	}
-
-	// Only the agent's own person changes it.
-	if _, err := setCrewTeamAgentRule(t.Context(), "team", "other", crewMacTabRow("team", crewMacTeamTab{Person: "owner", Tab: macDefaultTab}).ConversationKey, nil, &off); !errors.Is(err, errCrewTeamAgentNotYours) {
-		t.Fatalf("a member changed the owner's agent: %v", err)
-	}
-	if _, err := setCrewTeamAgentRule(t.Context(), "team", "owner", serverKey, nil, &off); !errors.Is(err, errCrewTeamAgentNotYours) {
-		t.Fatalf("the Crew's owner changed a member's agent: %v", err)
-	}
-	if w := get("other", macSession, "events"); w.Code != 200 {
-		t.Fatalf("a refused change still took effect: %d", w.Code)
-	}
-	// Owner, 1 Dec: sharing is who can ask (agent-rule share) plus Keep my chat private; a private chat keeps the agent
-	// shared and askable.
+	// #7509 (owner, 12 Dec): one switch, Team or Private (share only_me); only the agent's own person changes it.
 	choose := func(who, key, share string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("POST", "/api/crew-teams/team/agent-rule", strings.NewReader(`{"agent_key":"`+key+`",`+share+`}`))
 		r = r.WithContext(context.WithValue(r.Context(), UserContextKey, &UserClaims{UserID: who, Username: who}))
@@ -111,17 +94,25 @@ func TestCrewTeamChatPrivateRefusesTeammatesNotItsPerson(t *testing.T) {
 	if w := choose("owner", macDefaultTab, `"share":"everything"`); w.Code != 400 {
 		t.Fatalf("an unknown share choice was accepted: %d", w.Code)
 	}
-	// An agent saved with a private chat before #6898 stays shared and askable.
-	if _, err := setCrewTeamAgentRule(t.Context(), "team", "owner", macDefaultTab, nil, &off); err != nil {
-		t.Fatalf("the owner's agent could not keep its chat private: %v", err)
+	if w := choose("other", crewMacTabRow("team", crewMacTeamTab{Person: "owner", Tab: macDefaultTab}).ConversationKey, `"share":"only_me"`); w.Code != 403 {
+		t.Fatalf("a member changed the owner's agent: %d %s", w.Code, w.Body.String())
+	}
+	if w := choose("owner", serverKey, `"share":"only_me"`); w.Code != 403 {
+		t.Fatalf("the Crew's owner changed a member's agent: %d %s", w.Code, w.Body.String())
+	}
+	if w := get("other", macSession, "events"); w.Code != 200 {
+		t.Fatalf("a refused change still took effect: %d", w.Code)
+	}
+	if w := choose("owner", macDefaultTab, `"share":"only_me"`); w.Code != 200 || !strings.Contains(w.Body.String(), `"in_team":false`) {
+		t.Fatalf("the owner could not make their agent Private: %d %s", w.Code, w.Body.String())
+	}
+	if w := choose("other", serverKey, `"share":"only_me"`); w.Code != 200 {
+		t.Fatalf("other could not make their own chat Private: %d %s", w.Code, w.Body.String())
 	}
 	// Saving sharing drops the Mac's tab list cache; the Mac would send it again, the fixture seeds it again.
 	crewMacTeamTabsCache.Store("team\x00owner", crewMacTeamTabsRead{at: time.Now(), tabs: []crewMacTeamTab{{Person: "owner", Tab: macDefaultTab, ConversationID: conversation}}})
-	if _, err := setCrewTeamAgentRule(t.Context(), "team", "other", serverKey, nil, &off); err != nil {
-		t.Fatalf("other could not keep their own chat private: %v", err)
-	}
 
-	// Off: every relay read, including the Mac-off read, is refused to the teammate; the open watch ends.
+	// Private: every relay read, including the Mac-off read, is refused to the teammate; the open watch ends.
 	for _, suffix := range []string{"events", "status", "events/stream", "queued-messages"} {
 		if w := get("other", macSession, suffix); !refused(w, "owner-chat-text") {
 			t.Fatalf("%s reached the teammate: %d %s", suffix, w.Code, w.Body.String())
@@ -158,42 +149,27 @@ func TestCrewTeamChatPrivateRefusesTeammatesNotItsPerson(t *testing.T) {
 	if w := choose("owner", macDefaultTab, `"features":"Billing","responsibilities":"Answer billing questions"`); w.Code != 200 {
 		t.Fatalf("own card: %d", w.Code)
 	}
-	// Still listed with the server's line, and still askable.
+	// A Private agent is not listed for a teammate.
 	saved, err := readCrewTeam("team")
 	if err != nil {
 		t.Fatal(err)
 	}
-	listed := false
 	for _, row := range crewTeamTabFor(t.Context(), saved, "other").Agents {
 		if row.OwnerID == "owner" && row.Tab == macDefaultTab {
-			listed = row.Features == "Billing" && row.Responsibilities == "Answer billing questions" && row.ChatPrivateLine != "" && row.ChatShare == crewChatShareAgent && row.InTeam && row.WatchKey == crewMacTabRow("team", crewMacTeamTab{Person: "owner", Tab: macDefaultTab}).ConversationKey
+			t.Fatal("a Private agent was listed for a teammate")
 		}
 	}
-	if !listed {
-		t.Fatal("the private agent left the teammate's list, or has no line")
-	}
-	if _, reason := macSharedAgentFor("team", macDefaultTab, "other", "owner"); reason != "" {
-		t.Fatalf("a private chat's agent can no longer be asked: %s", reason)
-	}
 
-	// Readable again: only the card fields remain and the teammate reads.
-	if w := choose("owner", macDefaultTab, `"keep_chat_private":false`); w.Code != 200 || !strings.Contains(w.Body.String(), `"share":"team"`) || !strings.Contains(w.Body.String(), `"keep_chat_private":false`) {
-		t.Fatalf("back to a readable chat: %d %s", w.Code, w.Body.String())
+	// Team again: listed and readable, the card kept.
+	if w := choose("owner", macDefaultTab, `"share":"team"`); w.Code != 200 || !strings.Contains(w.Body.String(), `"share":"team"`) {
+		t.Fatalf("back to Team: %d %s", w.Code, w.Body.String())
 	}
 	saved, _ = readCrewTeam("team")
-	if rule := saved.agentRule("owner", macDefaultTab); rule.ChatShare != "" || rule.WhenOthersAsk != "" || rule.Features != "Billing" || rule.Responsibilities != "Answer billing questions" {
-		t.Fatal("reopening the chat must clear chat settings and preserve the card")
+	if rule := saved.agentRule("owner", macDefaultTab); rule.WhenOthersAsk != "" || rule.Features != "Billing" || rule.Responsibilities != "Answer billing questions" {
+		t.Fatal("sharing again must preserve the card")
 	}
 	crewMacTeamTabsCache.Store("team\x00owner", crewMacTeamTabsRead{at: time.Now(), tabs: []crewMacTeamTab{{Person: "owner", Tab: macDefaultTab, ConversationID: conversation}}})
 	if w := get("other", macSession, "events"); w.Code != 200 || !strings.Contains(w.Body.String(), "owner-chat-text") {
-		t.Fatalf("on again must be readable: %d %s", w.Code, w.Body.String())
-	}
-
-	// #6898: Private is Only me, so choosing it stops sharing the agent.
-	if w := choose("owner", macDefaultTab, `"chat_level":"private"`); w.Code != 200 || !strings.Contains(w.Body.String(), `"in_team":false`) {
-		t.Fatalf("Private did not make the agent only its person's: %d %s", w.Code, w.Body.String())
-	}
-	if w := get("other", macSession, "events"); w.Code != 403 || strings.Contains(w.Body.String(), "owner-chat-text") {
-		t.Fatalf("a Private agent's chat reached the teammate: %d %s", w.Code, w.Body.String())
+		t.Fatalf("Team again must be readable: %d %s", w.Code, w.Body.String())
 	}
 }

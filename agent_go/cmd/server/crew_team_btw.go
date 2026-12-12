@@ -16,8 +16,8 @@ import (
 )
 
 // crewTeamBtwAction is the messages tool action for a non-interrupting, strictly read-only teammate side-check (/btw).
-// For v1 (#7215): full-history BTW fork is allowed ONLY for shared Team agents where the caller already has explicit
-// Whole-chat history read authorization (never UI View/Pair alone, never Summaries-only, never Private/Only-me).
+// For v1 (#7215): full-history BTW fork is allowed ONLY for Team agents the caller is admitted to (never UI View/Pair
+// alone, never Private). It wakes a copy of the agent, so like any live ask it needs a purpose line (#7509).
 // Runs in a hidden btw- copy with zero tools (mcp_only + teammateBtwToolGuard + zero MCP servers + zero secrets +
 // no native runtime copy) and rechecks access before delivering the answer.
 const (
@@ -69,10 +69,9 @@ func teammateBtwFirstTurnNote(parentName, askerName, ownerGuidance string) strin
 }
 
 // admitTeammateBtw enforces strict v1 teammate BTW admission:
-// - Caller must be admitted to target via Team membership & sharing (crewTeamAdmitAddress).
+// - Caller must be admitted to target via Team membership & sharing (crewTeamAdmitAddress): a Team chat is readable.
 // - NEVER uses invitedChatHistory (UI View/Pair grants alone do NOT authorize BTW).
-// - Requires explicit Whole-chat history read authorization (crewChatShareReadable) for non-owner callers.
-// - Explicitly refuses Summaries-only (pointing to authorized summary evidence) and Private/Only-me.
+// - It is a live ask, so a purpose-less agent refuses it (crewTeamLiveAskRefusal, reason=no_purpose).
 func admitTeammateBtw(ctx context.Context, viewer, target string) (crewTeamReachableAgent, crewTeam, crewTeamRegisteredAgent, error) {
 	row, t, err := crewTeamAdmitAddress(ctx, viewer, target)
 	if err != nil {
@@ -84,15 +83,8 @@ func admitTeammateBtw(ctx context.Context, viewer, target string) (crewTeamReach
 		log.Printf("[TEAMMATE_BTW] project=%s agent=%s caller=%s event=refused reason=not_agent", t.ProjectID, row.ID, viewer)
 		return crewTeamReachableAgent{}, crewTeam{}, crewTeamRegisteredAgent{}, admissionRefused("Only a teammate's shared agent can answer a side-check (/btw).")
 	}
-	if a.OwnerID != viewer && !crewChatShareReadable(a.Rule.ChatShare) {
-		if crewChatShareSummariesOnly(a.Rule.ChatShare) {
-			log.Printf("[TEAMMATE_BTW] project=%s agent=%s caller=%s event=refused reason=summaries_only", t.ProjectID, a.ID, viewer)
-			return crewTeamReachableAgent{}, crewTeam{}, crewTeamRegisteredAgent{}, admissionRefused(
-				row.Name + " shares Summaries only — full-history side-checks are not allowed. Use team_sync action=search for authorized summary evidence, or messages action=ask if live work is needed.",
-			)
-		}
-		log.Printf("[TEAMMATE_BTW] project=%s agent=%s caller=%s event=refused reason=chat_private", t.ProjectID, a.ID, viewer)
-		return crewTeamReachableAgent{}, crewTeam{}, crewTeamRegisteredAgent{}, admissionRefused(crewChatPrivateLine(a.OwnerID))
+	if err := crewTeamLiveAskRefusal(t, row, viewer, "btw"); err != nil {
+		return crewTeamReachableAgent{}, crewTeam{}, crewTeamRegisteredAgent{}, err
 	}
 	return row, t, a, nil
 }

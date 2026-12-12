@@ -353,17 +353,42 @@ func TestCrewAgentSelfForkSourceAndHiddenBoundary(t *testing.T) {
 			t.Fatalf("the newer messages never became readable: %v %v", read, err)
 		}
 	}
+	// #7509 (owner, 12 Dec): a Team agent with no purpose line is readable (above) but a live ask or /btw to it is
+	// refused with reason no_purpose, naming its person to ask instead.
+	noPurpose := saved
+	noPurpose.Agents = maps.Clone(saved.Agents)
+	noPurposeAgent := noPurpose.Agents[source.ID]
+	noPurposeAgent.Purpose = ""
+	noPurpose.Agents[source.ID] = noPurposeAgent
+	if err := writeCrewTeamAgentFixture(noPurpose); err != nil {
+		t.Fatal(err)
+	}
+	askTarget, err := crewTeamBridgeTarget(otherCtx, "other", address)
+	if err != nil {
+		t.Fatalf("a purpose-less Team agent must still be reachable to read: %v", err)
+	}
+	if _, err := crewTeamAskTarget(otherCtx, "other", askTarget, ""); !errors.As(err, new(crewTeamNoPurposeError)) || !strings.Contains(err.Error(), "no purpose line yet") {
+		t.Fatalf("a live ask to a purpose-less agent was not refused with no_purpose: %v", err)
+	}
+	if _, _, _, err := admitTeammateBtw(otherCtx, "other", address); !errors.As(err, new(crewTeamNoPurposeError)) {
+		t.Fatalf("a /btw to a purpose-less agent was not refused with no_purpose: %v", err)
+	}
+	// A Private chat (#7509: the one other choice) is neither listed nor readable for a teammate.
 	hidden := saved
 	hidden.Agents = maps.Clone(saved.Agents)
 	hiddenAgent := hidden.Agents[source.ID]
-	hiddenAgent.Rule.ChatShare = crewChatShareAgent
+	hiddenAgent.InTeam = false
 	hidden.Agents[source.ID] = hiddenAgent
 	if err = fsutil.WriteJSONAtomic(filepath.Join(teamDir, "team.json"), hidden, 0600); err != nil {
 		t.Fatal(err)
 	}
-	// Refused by the Hidden (Agent only) rule itself: the same line the Team tab shows in place of the chat.
-	if _, err := crewTeamReadChat(otherCtx, "other", address, map[string]any{"query": "source-only"}); err == nil || err.Error() != crewChatPrivateLine("owner") {
-		t.Fatal("a Hidden chat was read", err)
+	if _, err := crewTeamReadChat(otherCtx, "other", address, map[string]any{"query": "source-only"}); err == nil {
+		t.Fatal("a Private chat was read")
+	}
+	for _, row := range crewTeamReachableAgents(otherCtx, "other") {
+		if row.ID == source.ID {
+			t.Fatal("a Private chat was listed for a teammate")
+		}
 	}
 	if err = fsutil.WriteJSONAtomic(filepath.Join(teamDir, "team.json"), saved, 0600); err != nil {
 		t.Fatal(err)
@@ -380,14 +405,12 @@ func TestCrewAgentSelfForkSourceAndHiddenBoundary(t *testing.T) {
 	if offer.Sender != "owner" || offer.Recipient != "other" || offer.CopyAgentID == source.ID || team.Agents[source.ID].OwnerID != "owner" {
 		t.Fatal("self fork transferred source ownership")
 	}
-	for _, change := range []string{"hidden", "only_me", "removed"} {
+	for _, change := range []string{"only_me", "removed"} {
 		t.Run(change, func(t *testing.T) {
 			current := team
 			current.Agents = map[string]crewTeamRegisteredAgent{source.ID: source}
 			a := source
 			switch change {
-			case "hidden":
-				a.Rule.ChatShare = crewChatShareAgent
 			case "only_me":
 				a.InTeam = false
 			case "removed":
@@ -402,11 +425,6 @@ func TestCrewAgentSelfForkSourceAndHiddenBoundary(t *testing.T) {
 			}
 			if err := completeCrewAgentFork(current, offer, "other", time.Now()); err == nil {
 				t.Fatal("completion bypassed new source rule")
-			}
-			if change == "hidden" {
-				if err := crewAgentSelfForkAdmit(current, "other", a); err == nil || !strings.Contains(err.Error(), "chat is private") {
-					t.Fatal("Hidden did not explain why copying is refused")
-				}
 			}
 		})
 	}

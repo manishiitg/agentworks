@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -98,29 +99,29 @@ func TestTeammateBtwAdmissionAndPrivacyBoundaries(t *testing.T) {
 		Agents: map[string]crewTeamRegisteredAgent{
 			idWhole: {
 				ID: idWhole, OwnerID: "owner", Name: "Backend", Tab: "tab-whole",
-				ChatKey: project + codeChatSideMarker + "tab-whole", Place: "online", InTeam: true,
-				Rule: crewTeamAgentRule{ChatShare: crewChatShareLive, WhenOthersAsk: "Share status only, never credentials."},
+				ChatKey: project + codeChatSideMarker + "tab-whole", Place: "online", InTeam: true, Purpose: "Backend status",
+				Rule: crewTeamAgentRule{WhenOthersAsk: "Share status only, never credentials."},
 			},
-			idSum: {
-				ID: idSum, OwnerID: "owner", Name: "DigestOnly", Tab: "tab-sum",
+			idSum: { // #7509: a Team agent with no purpose line is readable but can't be asked
+				ID: idSum, OwnerID: "owner", Name: "NoPurpose", Tab: "tab-sum",
 				ChatKey: project + codeChatSideMarker + "tab-sum", Place: "online", InTeam: true,
-				Rule: crewTeamAgentRule{ChatShare: crewChatShareSummaries},
+				Rule: crewTeamAgentRule{},
 			},
 			idPrivate: {
-				ID: idPrivate, OwnerID: "owner", Name: "SecretAgent", Tab: "tab-priv",
-				ChatKey: project + codeChatSideMarker + "tab-priv", Place: "online", InTeam: true,
-				Rule: crewTeamAgentRule{ChatShare: crewChatShareAgent},
+				ID: idPrivate, OwnerID: "owner", Name: "SecretAgent", Tab: "tab-priv", Purpose: "Secret work",
+				ChatKey: project + codeChatSideMarker + "tab-priv", Place: "online", InTeam: false,
+				Rule: crewTeamAgentRule{},
 			},
 			idOnlyMe: {
 				ID: idOnlyMe, OwnerID: "owner", Name: "OnlyMeAgent", Tab: "tab-onlyme",
 				ChatKey: project + codeChatSideMarker + "tab-onlyme", Place: "online", InTeam: false,
-				Rule: crewTeamAgentRule{ChatShare: crewChatShareLive},
+				Rule: crewTeamAgentRule{},
 			},
 			idViewPair: {
 				ID: idViewPair, OwnerID: "owner", Name: "ViewPairOnly", Tab: "tab-vp",
 				ChatKey: project + codeChatSideMarker + "tab-vp", Place: "online", InTeam: false,
 				ChatPeople: []string{"u-priya"},
-				Rule:       crewTeamAgentRule{ChatShare: crewChatShareAgent},
+				Rule:       crewTeamAgentRule{},
 			},
 		},
 	}
@@ -171,10 +172,10 @@ func TestTeammateBtwAdmissionAndPrivacyBoundaries(t *testing.T) {
 		t.Fatalf("missing owner_guidance: %#v", out)
 	}
 
-	// 2. Summaries-only: refused without running BTW.
+	// 2. No purpose line (#7509): refused without running BTW, with reason no_purpose.
 	sumAddr := crewTeamAgentAddress(project, idSum)
-	if _, err := api.crewTeamBtw(priyaCtx, "u-priya", sumAddr, map[string]any{"question": "Status?"}); err == nil || crewTeamBtwStatus(err) != http.StatusForbidden || !strings.Contains(err.Error(), "Summaries only") {
-		t.Fatalf("expected 403 Summaries only refusal, got %v", err)
+	if _, err := api.crewTeamBtw(priyaCtx, "u-priya", sumAddr, map[string]any{"question": "Status?"}); err == nil || crewTeamBtwStatus(err) != http.StatusForbidden || !errors.As(err, new(crewTeamNoPurposeError)) {
+		t.Fatalf("expected 403 no_purpose refusal, got %v", err)
 	}
 
 	// 3. Private, Only-me, and UI View/Pair-only: refused without running BTW.
@@ -193,11 +194,11 @@ func TestTeammateBtwAdmissionAndPrivacyBoundaries(t *testing.T) {
 		t.Fatalf("refused cases must never execute BTW; hookCalls=%d", hookCalls)
 	}
 
-	// 5. Access downgraded to Summaries-only while BTW runs: answer is withheld before delivery!
+	// 5. Made Private while BTW runs: answer is withheld before delivery!
 	teammateBtwExecHook = func(_ context.Context, ownerID, projectID, tab, question, askerID, askerName, ownerGuidance string) (btwQuestion, error) {
 		updated := team
 		ag := updated.Agents[idWhole]
-		ag.Rule.ChatShare = crewChatShareSummaries
+		ag.InTeam = false
 		updated.Agents[idWhole] = ag
 		if err := writeCrewTeamAgentFixture(updated); err != nil {
 			t.Fatal(err)
@@ -244,8 +245,8 @@ func TestTeammateBtwMacOfflineRefusesWithoutEscalation(t *testing.T) {
 		Agents: map[string]crewTeamRegisteredAgent{
 			idMacWhole: {
 				ID: idMacWhole, OwnerID: "owner", Name: "MacBuilder", Tab: "tab-mac",
-				ChatKey: project + codeChatSideMarker + "tab-mac", Place: "mac", InTeam: true,
-				Rule: crewTeamAgentRule{ChatShare: crewChatShareLive},
+				ChatKey: project + codeChatSideMarker + "tab-mac", Place: "mac", InTeam: true, Purpose: "Mac builds",
+				Rule: crewTeamAgentRule{},
 			},
 		},
 	}

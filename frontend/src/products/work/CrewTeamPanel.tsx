@@ -37,7 +37,7 @@ export function CrewTeamPanel({ scope, projectId, team, panelView='live', onPane
    (!match.owner_id || activeTab.metadata.agentProfileTabOwnerID===match.owner_id) &&
    (activeTab.metadata.agentProfileConversationKey===watchKey || activeTab.metadata.agentProfileConversationKey?.endsWith(`:team:${watchKey}`))
   )
-  return {...row,connection:target?.connection,id:row.agent_id,name:row.name,person:row.person||'Team',mine:false,address:row.address||match?.address,in_team:match?Boolean(match.in_team):true,terminal:Boolean(row.terminal||match?.kind==='terminal'),can_fork:Boolean(match?.can_fork),pair_request:match?.pair_request,pair_joined:Boolean(match?.pair?.joined),in_chat:inChat,online:row.online,place:row.place||'',activity:row.activity,last_message:row.last_message,last_message_at:row.last_message_at,typing:row.typing,cli:row.cli||match?.cli,engine:row.engine||match?.engine,model_id:row.model_id,reasoning_effort:row.reasoning_effort,chat_share:match?.chat_invited?match.chat_share:row.chat_share||match?.chat_share,can_pair_write:Boolean(match?.can_pair_write),presence_count:match?.presence_count,work_context:row.work_context||match?.work_context,overlaps:row.overlaps||match?.overlaps,purpose:row.purpose||match?.purpose,examples:row.examples||match?.examples,features:match?.features,responsibilities:match?.responsibilities,when_others_ask:match?.when_others_ask}
+  return {...row,connection:target?.connection,id:row.agent_id,name:row.name,person:row.person||'Team',mine:false,address:row.address||match?.address,in_team:match?Boolean(match.in_team):true,terminal:Boolean(row.terminal||match?.kind==='terminal'),can_fork:Boolean(match?.can_fork),pair_request:match?.pair_request,pair_joined:Boolean(match?.pair?.joined),in_chat:inChat,online:row.online,place:row.place||'',activity:row.activity,last_message:row.last_message,last_message_at:row.last_message_at,typing:row.typing,cli:row.cli||match?.cli,engine:row.engine||match?.engine,model_id:row.model_id,reasoning_effort:row.reasoning_effort,can_pair_write:Boolean(match?.can_pair_write),presence_count:match?.presence_count,work_context:row.work_context||match?.work_context,overlaps:row.overlaps||match?.overlaps,purpose:row.purpose||match?.purpose,examples:row.examples||match?.examples,features:match?.features,responsibilities:match?.responsibilities,when_others_ask:match?.when_others_ask}
  })
  // Own rows come only from the own-agent Team projection, and remain out of the default teammate list.
  for(const agent of team.view.agents.filter(row=>row.mine)) rows.push({...agent,id:agent.id||agent.key,person_id:agent.owner_id,person:agent.owner_name,mine:true,in_team:Boolean(agent.in_team),online:Boolean(agent.online)||Boolean(agent.online_project)||agent.activity==='running'||agent.activity==='waiting',activity:agent.activity,place:agent.place})
@@ -55,10 +55,9 @@ export function CrewTeamPanel({ scope, projectId, team, panelView='live', onPane
   } else {
    const admitted=team.view!.reachable?.find(agent=>agent.agent_id===row.id)
    const agent=team.view!.agents.find(agent=>!agent.mine&&agent.id===admitted?.agent_id)
-   // Hidden chat is not a transcript destination (native or app agent).
-   // Keep the read-only view selected by admitted ID even when its compact row goes idle.
-   // A hidden chat opens in the main chat like any agent (owner, 20 Nov: "ux should be same always"), with its notice and Ask.
-   if(!agent?.chat_invited && admitted?.address && target && (admitted.chat_share==='agent' || admitted.chat_share==='summaries' || agent?.chat_share==='agent' || agent?.chat_share==='summaries' || agent?.chat_private_line)) {
+   // A Private chat is not a transcript destination (native or app agent): it opens in the main chat like any agent
+   // (owner, 20 Nov: "ux should be same always"), with its notice and Ask.
+   if(!agent?.chat_invited && admitted?.address && target && agent?.chat_private_line) {
     openTerminalConversation(projectId,target,{id:admitted.agent_id,name:admitted.name,address:admitted.address},false,'app');return
    }
    if(agent) {clickLog(row.id,'chat_opened');openTeammateAgent(projectId,agent.watch_key||agent.key,agent.owner_id);return}

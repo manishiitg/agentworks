@@ -93,7 +93,7 @@ func TestCrewTeamSyncedChatBackupTailSkipsOldChunksAndBypassesCache(t *testing.T
 		OwnerID: "owner-1",
 		Kind:    "app",
 		InTeam:  true,
-		Rule:    crewTeamAgentRule{ChatShare: crewChatShareLive},
+		Rule:    crewTeamAgentRule{},
 	}
 	key := team.ProjectID + "\x00" + agent.ID
 	crewTeamChatLineCache.Delete(key)
@@ -174,7 +174,7 @@ func TestCrewTeamSyncedChatDigestWindowStopsEarlyExpandsAndBypassesCache(t *test
 		OwnerID: "owner-1",
 		Kind:    "app",
 		InTeam:  true,
-		Rule:    crewTeamAgentRule{ChatShare: crewChatShareLive},
+		Rule:    crewTeamAgentRule{},
 	}
 	key := team.ProjectID + "\x00" + agent.ID
 	crewTeamChatLineCache.Delete(key)
@@ -266,7 +266,7 @@ func TestCrewTeamSyncedChatTailReusesWarmCacheReadOnly(t *testing.T) {
 		OwnerID: "owner-1",
 		Kind:    "app",
 		InTeam:  true,
-		Rule:    crewTeamAgentRule{ChatShare: crewChatShareLive},
+		Rule:    crewTeamAgentRule{},
 	}
 	key := team.ProjectID + "\x00" + agent.ID
 	t.Cleanup(func() { crewTeamChatLineCache.Delete(key) })
@@ -336,7 +336,7 @@ func TestCrewTeamSyncedChatSearchWindowStopsEarlyRedactsInWindowAndBypassesCache
 		OwnerID: "owner-1",
 		Kind:    "app",
 		InTeam:  true,
-		Rule:    crewTeamAgentRule{ChatShare: crewChatShareLive},
+		Rule:    crewTeamAgentRule{},
 	}
 	key := team.ProjectID + "\x00" + agent.ID
 	crewTeamChatLineCache.Delete(key)

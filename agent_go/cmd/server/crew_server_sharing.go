@@ -11,8 +11,8 @@ import (
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
-// Canonical agent sharing for server projects (updated 1 Dec: Only me or Team, with chat visibility Whole chat,
-// Summaries only, or Private + Who + purpose & limits). Stored in the server project's own team.json, keyed by
+// Canonical agent sharing for server projects (updated 12 Dec, #7509: Team or Private; a Team chat is listed and
+// readable, and a purpose line lets teammates ask it). Stored in the server project's own team.json, keyed by
 // (maker, ChatKey). That one rule governs both co-owners of the project and any linked Mac Teams that have the project
 // in their Users.
 
@@ -83,12 +83,12 @@ func crewServerProjectRule(project, maker, chatKey string) (inTeam bool, rule cr
 }
 
 // crewServerCoOwnerRule returns the effective rule for co-owners of a server project:
-// saved canonical rule if registered, else Full chat (preserving visibility for existing unconfigured agents).
+// saved canonical rule if registered, else Team with no rule (preserving visibility for existing unconfigured agents).
 func crewServerCoOwnerRule(project, maker, chatKey string) (bool, crewTeamAgentRule) {
 	if inTeam, rule, registered := crewServerProjectRule(project, maker, chatKey); registered {
 		return inTeam, rule
 	}
-	return true, crewTeamAgentRule{ChatShare: crewChatShareLive}
+	return true, crewTeamAgentRule{}
 }
 
 // crewServerCoOwnerAdmits says whether viewer (an active builder of project) may see/reach maker's agent chatKey.
@@ -125,7 +125,7 @@ func crewServerProjectSharedInLabel(project string) string {
 }
 
 // crewServerRegisterNewAgent registers a newly created agent tab on a server project in team.json with the new-agent default
-// so new server-project agents follow the same default as Mac Teams (owner, 1 Dec: Team, Summaries only).
+// so new server-project agents follow the same default as Mac Teams (owner, 12 Dec, #7509: Team).
 func crewServerRegisterNewAgent(ctx context.Context, project, maker, chatKey, name string) {
 	if IsLocalMode() || project == "" || maker == "" || chatKey == "" || !crewLivesOnServer(project) {
 		return
@@ -144,7 +144,7 @@ func crewServerRegisterNewAgent(ctx context.Context, project, maker, chatKey, na
 	if _, exists := t.registeredAgent(maker, chatKey); exists {
 		return
 	}
-	// No initial choice: a new agent starts Private unless its maker chose Whole Team for new agents (owner, 12 Dec).
+	// No initial choice: a new agent starts Team unless its maker chose Private for new agents (owner, 12 Dec, #7509).
 	tab := crewAgentKeyTab(chatKey)
 	if tab == "" {
 		tab = macDefaultTab
@@ -243,15 +243,11 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 		reg, registered := t.registeredAgent(viewer, a.ChatKey)
 		id := a.ChatKey
 		inTeam := true
-		rule := crewTeamAgentRule{ChatShare: crewChatShareLive}
+		rule := crewTeamAgentRule{}
 		if registered {
 			id = reg.ID
 			inTeam = reg.InTeam
 			rule = reg.Rule
-		}
-		chatShare := rule.ChatShare
-		if chatShare == "" {
-			chatShare = crewChatShareLive
 		}
 		row := crewTeamTabAgent{
 			UserAvatarFields: avatarFieldsFor(viewer, t.ProjectID),
@@ -277,8 +273,7 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 			Purpose:          a.Purpose,
 			Examples:         a.Examples,
 			CanSetPurpose:    true,
-			ChatShare:        chatShare,
-			NeedsSetup:       inTeam && crewTeamAgentSetupMissing(a.Purpose, rule.WhenOthersAsk) != "",
+			NeedsSetup:       inTeam && crewTeamAgentNeedsPurpose(a.Purpose),
 			Activity:         apicontract.TeamActivityStatus(a.Activity),
 			StatusLabel:      a.StatusLabel,
 			PlaceLabel:       crewServerAgentPlaceLabel,
@@ -323,10 +318,6 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 		}
 		ownerName := crewPersonShortName(tab.OwnerID)
 		name := crewDirectoryChatName(tab)
-		chatShare := rule.ChatShare
-		if invited || chatShare == "" {
-			chatShare = crewChatShareLive
-		}
 		address := bridgeChatAddress(tab.OwnerID, crewProfileID, t.ProjectID, tab.Record.ConversationKey)
 		activity := ""
 		if crewServerChatRunning(tab.Record.SessionID) {
@@ -355,7 +346,6 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 			WhenOthersLine:   crewTeamWhenOthersLine(rule, ownerName, false),
 			Purpose:          tab.Identity.Purpose,
 			Examples:         tab.Identity.Examples,
-			ChatShare:        chatShare,
 			ChatInvited:      invited,
 			CanPairWrite:     paired && reg.Kind != "terminal",
 			Activity:         apicontract.TeamActivityStatus(activity),
@@ -366,9 +356,6 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 			row.PresenceCount = len(crewChatPresence.snapshotFor(t.ProjectID, id, viewer))
 		} else if admitted && reg.Kind != "terminal" {
 			row.PairRequest = t.pairRequestForTeammate(id, viewer, pairNow)
-		}
-		if chatShare == crewChatShareAgent && !paired {
-			row.ChatPrivateLine = crewChatPrivateLine(tab.OwnerID)
 		}
 		out.Agents = append(out.Agents, row)
 		if admitted {
@@ -386,10 +373,9 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 					Place:            "server",
 					Online:           true,
 					Activity:         activity,
-					ChatShare:        chatShare,
 					Audience:         crewTeamAudienceWholeTeam,
 					Address:          address,
-					ChatReadable:     crewChatShareReadable(chatShare),
+					ChatReadable:     true,
 				},
 			})
 		}

@@ -11,8 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/manishiitg/coding-agent-loop/workspace/crewsync"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
+	"github.com/manishiitg/coding-agent-loop/workspace/crewsync"
 	wf "github.com/manishiitg/coding-agent-loop/workspace/workflowfiles"
 )
 
@@ -311,10 +311,9 @@ func TestDesktopCrewTeamTabMetadataUsesRelayPolicyWithoutHTTPBoomerang(t *testin
 
 	// Active policy runs with 0 HTTP calls.
 	_, _, _ = api.desktopCrewTeamTabMetadataWithPolicy(context.Background(), "owner-1", "local-proj", "srv-proj", conn, rows, &crewTeamTabPolicy{
-		On:           true,
-		Member:       true,
-		InTeamTabs:   []string{"tab-a"},
-		ReadableTabs: []string{"tab-a"},
+		On:         true,
+		Member:     true,
+		InTeamTabs: []string{"tab-a"},
 	})
 	if got := teamGets.Load(); got != 0 {
 		t.Fatalf("expected 0 HTTP boomerang calls with active policy, got %d", got)

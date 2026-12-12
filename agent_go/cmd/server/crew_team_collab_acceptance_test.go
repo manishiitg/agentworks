@@ -12,10 +12,10 @@ import (
 )
 
 // End-to-end acceptance suite for #7215 (Automatic teammate collaboration):
-//   1. Saved work first with optional person filter + caller local-day "today" (never marks empty/stale saved records current).
-//   2. Non-interrupting read-only BTW side-check (Whole-chat allowed with owner-visible asked_by & owner_guidance;
-//      Summaries-only, Private, Only-me, UI View/Pair-only, and offline Mac refused without live escalation).
-//   3. Live task follow-up threading and final result returning in the original chat thread (same inbox_id).
+//  1. Saved work first with optional person filter + caller local-day "today" (never marks empty/stale saved records current).
+//  2. Non-interrupting read-only BTW side-check (Whole-chat allowed with owner-visible asked_by & owner_guidance;
+//     an agent with no purpose line (#7509) and offline Mac refused without live escalation).
+//  3. Live task follow-up threading and final result returning in the original chat thread (same inbox_id).
 func TestTeamCollabSavedToBtwAndBoundariesAcceptance(t *testing.T) {
 	f, _ := newExternalCrewCommandFixture(t)
 	withMemoryUserDirectory(t, `{"users":[
@@ -57,17 +57,18 @@ func TestTeamCollabSavedToBtwAndBoundariesAcceptance(t *testing.T) {
 			idRiyaWhole: {
 				ID: idRiyaWhole, OwnerID: "u-riya", Name: "Riya Backend", Tab: "tab-backend",
 				ChatKey: project + codeChatSideMarker + "tab-backend", Place: "online", InTeam: true,
-				Rule: crewTeamAgentRule{ChatShare: crewChatShareLive, WhenOthersAsk: "Share deploy status only."},
+				Purpose: "Backend deploys",
+				Rule:    crewTeamAgentRule{WhenOthersAsk: "Share deploy status only."},
 			},
 			idRiyaSum: {
 				ID: idRiyaSum, OwnerID: "u-riya", Name: "Riya Notes", Tab: "tab-notes",
 				ChatKey: project + codeChatSideMarker + "tab-notes", Place: "online", InTeam: true,
-				Rule: crewTeamAgentRule{ChatShare: crewChatShareSummaries},
+				Rule: crewTeamAgentRule{},
 			},
 			idRiyaMacOff: {
 				ID: idRiyaMacOff, OwnerID: "u-riya", Name: "Riya Laptop", Tab: "tab-laptop",
 				ChatKey: project + codeChatSideMarker + "tab-laptop", Place: "mac", InTeam: true,
-				Rule: crewTeamAgentRule{ChatShare: crewChatShareLive},
+				Purpose: "Laptop checks",
 			},
 		},
 	}
@@ -92,7 +93,7 @@ func TestTeamCollabSavedToBtwAndBoundariesAcceptance(t *testing.T) {
 	}}
 	reachRows := []crewTeamReachableAgent{{
 		Kind: "agent", ID: idRiyaWhole, Name: "Riya Backend", Person: "riya",
-		ChatShare: crewChatShareLive, ChatReadable: true, Online: true,
+		ChatReadable: true, Online: true,
 		Address: crewTeamAgentAddress(project, idRiyaWhole),
 	}}
 	searchReply, err := f.api.crewTeamSearchForWithOptions(
@@ -110,7 +111,7 @@ func TestTeamCollabSavedToBtwAndBoundariesAcceptance(t *testing.T) {
 	}
 
 	// Stage 2: Non-interrupting read-only BTW verification against Riya's Whole-chat agent,
-	// plus refusal of Summaries-only and offline Mac (no live-ask escalation).
+	// plus refusal of an agent with no purpose line (#7509) and offline Mac (no live-ask escalation).
 	priyaCtx := context.WithValue(context.Background(), UserContextKey, &UserClaims{UserID: "u-priya"})
 	prevHook := teammateBtwExecHook
 	teammateBtwExecHook = func(_ context.Context, ownerID, projectID, tab, question, askerID, askerName, ownerGuidance string) (btwQuestion, error) {
@@ -135,7 +136,7 @@ func TestTeamCollabSavedToBtwAndBoundariesAcceptance(t *testing.T) {
 		t.Fatalf("stage 2 unexpected BTW output: %#v", btwOut)
 	}
 	if _, err := f.api.crewTeamBtw(priyaCtx, "u-priya", crewTeamAgentAddress(project, idRiyaSum), map[string]any{"question": "Status?"}); err == nil || crewTeamBtwStatus(err) != http.StatusForbidden {
-		t.Fatalf("stage 2 Summaries-only must refuse with 403, got %v", err)
+		t.Fatalf("stage 2 an agent with no purpose must refuse with 403, got %v", err)
 	}
 	if _, err := f.api.crewTeamBtw(priyaCtx, "u-priya", crewTeamAgentAddress(project, idRiyaMacOff), map[string]any{"question": "Status?"}); err == nil || crewTeamBtwStatus(err) != http.StatusServiceUnavailable || !strings.Contains(err.Error(), "no live ask was sent") {
 		t.Fatalf("stage 2 offline Mac must refuse with 503 and no-escalation notice, got %v", err)

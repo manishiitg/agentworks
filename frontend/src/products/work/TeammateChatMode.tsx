@@ -10,10 +10,10 @@ import { cn } from '../../lib/utils'
  * - Private: you see its card only; your own agent asks it for you. */
 export type TeammateChatMode = 'pairing' | 'ask' | 'private'
 
-/** Mode from the server's row: can_pair_write wins; an Agent-only, Summaries-only or private chat is Private. */
-export function teammateChatMode(row: { canPairWrite?: boolean; chatShare?: string; privateLine?: boolean }): TeammateChatMode {
+/** Mode from the server's row: can_pair_write wins; a chat the server keeps private (its private line) is Private. */
+export function teammateChatMode(row: { canPairWrite?: boolean; privateLine?: boolean }): TeammateChatMode {
  if (row.canPairWrite) return 'pairing'
- if (row.chatShare === 'agent' || row.chatShare === 'summaries' || row.privateLine) return 'private'
+ if (row.privateLine) return 'private'
  return 'ask'
 }
 

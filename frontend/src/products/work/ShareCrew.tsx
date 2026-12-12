@@ -165,7 +165,8 @@ function ShareAgents({ page, target, projectId }: { page: CrewSharePage; target:
         {person.items.map(item => {
           // The row opens the agent's chat (#4730): its conversation when shared live, else its Ask box; its purpose is under the name.
           const open = item.terminal_agent_id ? () => openTerminalConversation(projectId, target, { id: item.terminal_agent_id!, name: item.name }) : item.key ? () => openTeammateAgent(projectId, item.key!, item.owner_id) : undefined
-          const ask = item.address ? () => toOwnAgent(projectId, `Ask ${person.name}'s ${item.name} (${item.address}): `) : undefined
+          // A purpose line gates live asks (owner, 12 Dec, #7509): an agent without one is opened and read, not asked.
+          const ask = item.address && item.purpose?.trim() ? () => toOwnAgent(projectId, `Ask ${person.name}'s ${item.name} (${item.address}): `) : undefined
           const status = <><span className="font-medium text-foreground">{item.name}</span> <span className={`text-xs ${item.working ? 'text-emerald-600 dark:text-emerald-400' : 'text-muted-foreground'}`}>· {item.line}</span></>
           // Its chat copy on the server (the server's line: copied, size and when, or still copying): what Fork reads.
           const about = <><span className="block truncate">{status}</span>{(item.work_context?.team_issue || !!item.overlaps?.length) && <span className="mt-0.5 flex flex-wrap items-center gap-1">{item.work_context && <WorkContextChip workContext={item.work_context} compact />}{!!item.overlaps?.length && <OverlapChip overlaps={item.overlaps} compact />}</span>}{item.purpose && <span className="block truncate text-xs text-muted-foreground" title={item.purpose}>{item.purpose}</span>}{item.copy_line && <span className="block truncate text-[11px] text-muted-foreground" title={item.copy_line}>{item.copy_line}</span>}</>
@@ -184,7 +185,7 @@ function ShareAgents({ page, target, projectId }: { page: CrewSharePage; target:
   </div>
 }
 
-export function ShareAgentCard({ agent, target, projectId, compact = false, defaultOpen = false, bare = false, onSetup, status }: { agent: CrewShareAgent; target: TeamTarget; projectId: string; compact?: boolean; defaultOpen?: boolean; onSetup?: () => void; bare?: boolean; status?: ReactNode }) {
+export function ShareAgentCard({ agent, target, projectId, compact = false, defaultOpen = false, bare = false, hideShareChoice = false, onSetup, status }: { agent: CrewShareAgent; target: TeamTarget; projectId: string; compact?: boolean; defaultOpen?: boolean; onSetup?: () => void; bare?: boolean; hideShareChoice?: boolean; status?: ReactNode }) {
   const team = useTeamTab(projectId)
   const { view } = team
   const [pending, setPending] = useState('')
@@ -269,6 +270,7 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
   </div>
   const settings = <>
     {ask && (ask.note || (!ask.can_change && ask.fixed)) && <p className="mt-1.5 text-xs text-amber-600 dark:text-amber-400">{ask.note || ask.fixed}</p>}
+    {ask?.on && !ask.purpose?.trim() && <p className="mt-1.5 text-xs text-muted-foreground">Add a purpose so teammates can ask it</p>}
     {preview && (bare ? <div className="mt-2 space-y-1.5">{preview}</div> : <section aria-label="What teammates see" className="mt-3 min-w-0 space-y-1.5">
       <div className="text-xs text-muted-foreground">What teammates see</div>
       {preview}
@@ -276,15 +278,21 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
     {!ask && status}
   </>
   const failure = error && <p role="alert" className="mt-1.5 text-xs text-destructive">{error}</p>
-  if (compact && bare) return <div id={`header-agent-card-${agent.team ? `${agent.team}-` : ''}${agent.key}`} className="border-t border-border pt-2 text-xs">
-    {agent.team_name && <p className="mb-1.5 font-medium text-foreground">{agent.team_name}</p>}
-    {!preview && ask?.purpose && <p className="mb-2 text-muted-foreground">{ask.purpose}</p>}
-    {shareChoice}
-    {settings}
-    {failure}
-  </div>
+  if (compact && bare) {
+    const showPurposeNote = Boolean(ask?.on && !ask.purpose?.trim())
+    const showNote = Boolean(ask && (ask.note || (!ask.can_change && ask.fixed)))
+    const showStandalonePurpose = Boolean(!preview && ask?.purpose)
+    if (hideShareChoice && !preview && !showPurposeNote && !showNote && !showStandalonePurpose && !failure && !(!ask && status)) return null
+    return <div id={`header-agent-card-${agent.team ? `${agent.team}-` : ''}${agent.key}`} className={hideShareChoice ? 'pt-1 text-xs' : 'border-t border-border pt-2 text-xs'}>
+      {!hideShareChoice && agent.team_name && <p className="mb-1.5 font-medium text-foreground">{agent.team_name}</p>}
+      {showStandalonePurpose && <p className="mb-2 text-muted-foreground">{ask?.purpose}</p>}
+      {!hideShareChoice && shareChoice}
+      {settings}
+      {failure}
+    </div>
+  }
   if (compact) return <div id={`header-agent-card-${agent.team ? `${agent.team}-` : ''}${agent.key}`} className="text-xs">
-    <AgentDetailSection title={agent.team_name ? `Sharing · ${agent.team_name}` : 'Sharing'} value={ask?.on && ask.needs_setup ? `${choice?.label} · Needs setup` : choice?.label} summary={summary} defaultOpen={defaultOpen}>
+    <AgentDetailSection title={agent.team_name ? `Sharing · ${agent.team_name}` : 'Sharing'} value={ask?.on && ask.needs_setup ? `${choice?.label} · Needs a purpose` : choice?.label} summary={summary} defaultOpen={defaultOpen}>
       {shareChoice}
       {settings}
     </AgentDetailSection>
@@ -299,7 +307,7 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
         {!!row?.overlaps?.length && <OverlapChip overlaps={row.overlaps} compact />}
         {rowLine && <span title={agent.hint || undefined} className="min-w-0 truncate text-xs text-muted-foreground">{rowLine}</span>}
       </button>
-      {ask?.on && ask.needs_setup && <span title="Shared without a purpose or limits: set them up in its own chat" className="shrink-0 rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-400">Needs setup</span>}
+      {ask?.on && ask.needs_setup && <span title="Add a purpose so teammates can ask it" className="shrink-0 rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-400">Needs a purpose</span>}
       {choice && <span className="shrink-0 rounded-full bg-muted/70 px-2 py-0.5 text-[11px] font-medium text-muted-foreground">{choice.label}</span>}
     </div>
     {open && <div className="mt-1 min-w-0 pl-5 text-xs">{summary}{shareChoice}{settings}</div>}
@@ -313,7 +321,7 @@ const lastSharePages = new Map<string, CrewSharePage>()
 onChatIdentityInvalidate(() => { lastSharePages.clear() })
 
 /** Header and right panel render the very same server-backed agent card. */
-export function HeaderAgentSharing({ projectId, agentKey, status, defaultOpen = false, bare = false, onSetup }: { projectId: string; agentKey: string; status?: ReactNode; defaultOpen?: boolean; onSetup?: () => void; bare?: boolean }) {
+export function HeaderAgentSharing({ projectId, agentKey, status, defaultOpen = false, bare = false, hideShareChoice = false, onSetup }: { projectId: string; agentKey: string; status?: ReactNode; defaultOpen?: boolean; onSetup?: () => void; bare?: boolean; hideShareChoice?: boolean }) {
   const { target } = useTeamTab(projectId)
   const identity = captureChatIdentity()
   const scope = JSON.stringify([identity, projectId, agentKey, target?.project, target?.connection])
@@ -340,5 +348,5 @@ export function HeaderAgentSharing({ projectId, agentKey, status, defaultOpen = 
   }, [identity, pageKey, scope, projectId, agentKey, target?.project, target?.connection])
   // An online project's agent has one card per Team that uses the project, all under the agent's own key.
   const agents = shown ? shown.value.agents.filter(item => item.key === agentKey) : []
-  return <>{target && agents.map((agent, i) => <ShareAgentCard key={`${agent.team || ''}:${agent.key}`} agent={agent} target={target} projectId={projectId} compact defaultOpen={defaultOpen} bare={bare} onSetup={onSetup} status={i === agents.length - 1 ? status : undefined} />)}{!agents.length && status}{target && !shown && !error && <p role="status" className="border-t border-border px-1 py-2 text-xs text-muted-foreground">Loading sharing…</p>}{error && <p role="alert" className="text-xs text-destructive">{error}</p>}</>
+  return <>{target && agents.map((agent, i) => <ShareAgentCard key={`${agent.team || ''}:${agent.key}`} agent={agent} target={target} projectId={projectId} compact defaultOpen={defaultOpen} bare={bare} hideShareChoice={hideShareChoice} onSetup={onSetup} status={i === agents.length - 1 ? status : undefined} />)}{!agents.length && status}{target && !shown && !error && <p role="status" className="border-t border-border px-1 py-2 text-xs text-muted-foreground">Loading sharing…</p>}{error && <p role="alert" className="text-xs text-destructive">{error}</p>}</>
 }

@@ -56,7 +56,7 @@ func (api *StreamingAPI) crewAccessChatAction(ctx context.Context, project, acti
 				agent := shared[at]
 				rule := team.agentRule(team.OwnerID, agent.Tab)
 				item["in_team"] = teamErr == nil && team.On && team.agentInTeam(team.OwnerID, agent.Tab)
-				item["when_others_ask"], item["teammates_see"] = rule.WhenOthersAsk, crewChatShareName(team.agentChatShare(ctx, team.OwnerID, agent.Tab))
+				item["when_others_ask"] = rule.WhenOthersAsk
 				if agent.Address != "" {
 					item["address_for_their_agents"] = "agent:" + agent.Address
 				}
@@ -80,8 +80,8 @@ func (api *StreamingAPI) crewAccessChatAction(ctx context.Context, project, acti
 	if at := slices.IndexFunc(shared, func(agent macSharedAgent) bool { return agent.Tab == tab }); at >= 0 {
 		existing = shared[at]
 	}
-	// share / unshare is In team / Only me (owner, 5 Nov): the owner's own choice in the Team record on the server. A
-	// share carries the agent's purpose and the person's limits in the same change: sharing needs both (#4715).
+	// share / unshare is Team / Private (owner, 5 Nov): the owner's own choice in the Team record on the server. A share
+	// carries the agent's purpose and the person's limits in the same change (a purpose lets teammates ask it, #7509).
 	share := action == "share"
 	change := crewTeamAgentRuleChange{InTeam: &share}
 	if value, ok := args["when_others_ask"].(string); ok && share {

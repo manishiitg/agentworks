@@ -208,22 +208,9 @@ func (api *StreamingAPI) desktopCrewTeamTabMetadataWithPolicy(ctx context.Contex
 		if !policy.On || !policy.Member {
 			return out, workContexts, workFiles
 		}
-		readable := map[string]bool{}
-		for _, tab := range policy.ReadableTabs {
-			readable[tab] = true
-		}
 		agents := make(map[string]crewTeamRegisteredAgent, len(policy.InTeamTabs))
 		for _, tab := range policy.InTeamTabs {
-			share := "private"
-			if readable[tab] {
-				share = "whole"
-			}
-			agents[tab] = crewTeamRegisteredAgent{
-				OwnerID: connection.User.ID,
-				Tab:     tab,
-				InTeam:  true,
-				Rule:    crewTeamAgentRule{ChatShare: share},
-			}
+			agents[tab] = crewTeamRegisteredAgent{OwnerID: connection.User.ID, Tab: tab, InTeam: true}
 		}
 		team = crewTeam{
 			ProjectID: serverProject,
@@ -249,7 +236,7 @@ func (api *StreamingAPI) desktopCrewTeamTabMetadataWithPolicy(ctx context.Contex
 		}
 		allowed := false
 		for _, agent := range team.Agents {
-			if agent.OwnerID == connection.User.ID && agent.Tab == tab && agent.InTeam && crewChatShareReadable(agent.Rule.ChatShare) {
+			if agent.OwnerID == connection.User.ID && agent.Tab == tab && agent.InTeam {
 				allowed = true
 				break
 			}
@@ -277,7 +264,7 @@ func crewTeamMessageTimeAfter(a, b string) bool {
 }
 
 // The same visible assistant stream used by chat, not tools, reasoning, terminal
-// frames or child agents. Call only after the current Team ChatShare gate.
+// frames or child agents. Call only after the current Team gate.
 func crewTeamStreamingPreview(rows []storeEvents.Event) crewTeamMessagePreview {
 	var out crewTeamMessagePreview
 	text := ""
@@ -323,8 +310,7 @@ func crewTeamStreamingPreview(rows []storeEvents.Event) crewTeamMessagePreview {
 }
 
 // Shared projection for Monitor and the reachable-agents panel. Even cached Mac
-// metadata must pass TODAY's registry rule; answers-only returns a Doing post,
-// never a chat excerpt or a typing bit. Unknown rules fail closed.
+// metadata must pass TODAY's registry rule: a Private chat (#7509) shows nothing.
 func crewTeamAgentMessagePreviews(ctx context.Context, team crewTeam, posts crewTeamActivityPosts) func(string, crewTeamAgent) crewTeamMessagePreview {
 	cache := map[string]map[string]crewTeamMessagePreview{}
 	return func(person string, agent crewTeamAgent) crewTeamMessagePreview {
@@ -343,16 +329,6 @@ func crewTeamAgentMessagePreviews(ctx context.Context, team crewTeam, posts crew
 			}
 			return out
 		}
-		if registered.Rule.ChatShare == crewChatShareAgent {
-			post, found := posts.Doing[agent.ID]
-			if !found || post.OwnerID != person || post.AgentID != agent.ID || post.Line == "" {
-				return crewTeamMessagePreview{}
-			}
-			return crewTeamMessagePreview{LastMessage: crewTeamMessageLine(post.Line), LastMessageAt: post.At.UTC().Format(time.RFC3339Nano)}
-		}
-		if !crewChatShareReadable(registered.Rule.ChatShare) {
-			return crewTeamMessagePreview{}
-		}
 		preview := agent.lastMessage
 		if agent.Place != "mac" {
 			if cache[person] == nil {
@@ -370,7 +346,7 @@ func crewTeamAgentMessagePreviews(ctx context.Context, team crewTeam, posts crew
 }
 
 // Existing tab-wide monitor feed only: a notice has IDs, never excerpts. The
-// admitted /tab read applies the current audience and ChatShare every time.
+// admitted /tab read applies the current audience every time.
 func (api *StreamingAPI) noteCrewTeamPreviewEvent(session string, event storeEvents.Event) {
 	if event.Data == nil || event.Data.HierarchyLevel != 0 {
 		return

@@ -384,7 +384,6 @@ func buildCrewTeamTabPolicy(project, person string) *crewTeamTabPolicy {
 		return policy
 	}
 	inTeamSeen := map[string]bool{}
-	readableSeen := map[string]bool{}
 	for _, agent := range t.Agents {
 		if agent.OwnerID != person || !agent.InTeam || agent.Tab == "" {
 			continue
@@ -393,13 +392,8 @@ func buildCrewTeamTabPolicy(project, person string) *crewTeamTabPolicy {
 			inTeamSeen[agent.Tab] = true
 			policy.InTeamTabs = append(policy.InTeamTabs, agent.Tab)
 		}
-		if crewChatShareReadable(agent.Rule.ChatShare) && !readableSeen[agent.Tab] {
-			readableSeen[agent.Tab] = true
-			policy.ReadableTabs = append(policy.ReadableTabs, agent.Tab)
-		}
 	}
 	slices.Sort(policy.InTeamTabs)
-	slices.Sort(policy.ReadableTabs)
 	return policy
 }
 
@@ -758,9 +752,9 @@ func (api *StreamingAPI) routeCrewMemberMacTabs(w http.ResponseWriter, r *http.R
 // keeps the caller's own context.
 type crewMacTeamWatchKey struct{}
 type crewMacTeamWatch struct {
-	viewer                                    *UserClaims
-	project, conversation, person, tab, share string // share: what the person shared when this read began
-	paired                                    bool   // true when an active Pair session admitted this read
+	viewer                             *UserClaims
+	project, conversation, person, tab string
+	paired                             bool // true when an active Pair session admitted this read
 }
 
 // Retain the original viewer for the lifetime of a relay read. Switching the
@@ -785,12 +779,8 @@ func crewMacTeamWatchAllowed(r *http.Request, project string) bool {
 	if t.pairAllowsByOwnerTab(person, tab, watch.viewer.UserID, now) {
 		return true
 	}
-	share := t.agentChatShareFor(r.Context(), watch.viewer.UserID, person, tab)
-	if watch.paired {
-		// Pair ended or expired: keep stream open only if Share itself allows reading this chat.
-		return t.agentInTeam(person, tab) && crewChatShareReadable(share)
-	}
-	return t.agentInTeam(person, tab) && share == watch.share && crewChatShareReadable(share)
+	// Pair ended or expired, or no pair: keep the stream open only while the chat is Team.
+	return t.agentInTeam(person, tab)
 }
 
 func (api *StreamingAPI) crewMacTeamWatchContext(r *http.Request, project, conversation string) (*http.Request, bool) {
@@ -814,7 +804,7 @@ func (api *StreamingAPI) crewMacTeamWatchContext(r *http.Request, project, conve
 	// The teammate view polls these reads; log a watch once per viewer, tab and read, and again when paired changes.
 	read := strings.TrimPrefix(r.URL.Path, "/api/sessions/")
 	logOnChangeEvery("member_watch|"+project+"|"+viewer+"|"+tab+"|"+read, logOnChangeSteady, "[CREW_TEAM] project=%s event=member_watch user=%s of=%s tab=%s paired=%t read=%s", project, logUsernameForUserID(viewer), logUsernameForUserID(person), tab, paired, read)
-	ctx := context.WithValue(r.Context(), crewMacTeamWatchKey{}, crewMacTeamWatch{viewer: claims, project: project, conversation: conversation, person: person, tab: tab, share: t.agentChatShare(r.Context(), person, tab), paired: paired})
+	ctx := context.WithValue(r.Context(), crewMacTeamWatchKey{}, crewMacTeamWatch{viewer: claims, project: project, conversation: conversation, person: person, tab: tab, paired: paired})
 	return r.WithContext(context.WithValue(ctx, UserContextKey, &UserClaims{UserID: person, Username: person})), true
 }
 

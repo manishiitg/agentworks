@@ -366,7 +366,7 @@ func TestCrewMacTeamWatchCredentialsAndLiveRevocation(t *testing.T) {
 			t.Fatalf("%s gained another person's watch: %d %s", name, w.Code, w.Body.String())
 		}
 	}
-	for _, revocation := range []string{"only-me", "removed", "team-off", "chat-private"} {
+	for _, revocation := range []string{"only-me", "removed", "team-off"} {
 		t.Run(revocation, func(t *testing.T) {
 			seed(revocation)
 			session := crewChatSessionID("team", revocation)
@@ -408,13 +408,6 @@ func TestCrewMacTeamWatchCredentialsAndLiveRevocation(t *testing.T) {
 			case "team-off":
 				revoked.On = false
 				err = writeCrewTeam(revoked)
-			case "chat-private":
-				revoked.Agents = crewTeamAgentFixtures(revoked.ProjectID, map[string]map[string]bool{"owner": {macDefaultTab: true}})
-				for id, a := range revoked.Agents {
-					a.Rule.ChatShare = crewChatShareAgent
-					revoked.Agents[id] = a
-				}
-				err = writeCrewTeamAgentFixture(revoked)
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -798,7 +791,7 @@ func TestTeamMemberOnMacRemoteControlAndLeftMenuParity(t *testing.T) {
 		t.Fatal("member crewChatPair accepted owner-pair")
 	}
 	watchReq := memberReq.WithContext(context.WithValue(
-		context.WithValue(memberReq.Context(), crewMacTeamWatchKey{}, crewMacTeamWatch{viewer: member, project: "team", conversation: "owner-conv", person: "owner", tab: macDefaultTab, share: crewChatShareLive}),
+		context.WithValue(memberReq.Context(), crewMacTeamWatchKey{}, crewMacTeamWatch{viewer: member, project: "team", conversation: "owner-conv", person: "owner", tab: macDefaultTab}),
 		UserContextKey, &UserClaims{UserID: "owner", Username: "owner"},
 	))
 	if _, err := f.api.crewChatPair(watchReq, "team", ""); err == nil {
@@ -999,16 +992,16 @@ func TestCrewMacTeamWatchChatAttachmentFileAccess(t *testing.T) {
 	if w := call(&UserClaims{UserID: "other"}, "Crew/some-proj/uploads/shot.png"); w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("Full-chat teammate reading upload got %d %s, want 503 (admitted to relay)", w.Code, w.Body.String())
 	}
-	// Agent-only share is refused even for chat uploads.
+	// A Private chat (#7509) is refused even for chat uploads.
 	for id, a := range team.Agents {
-		a.Rule.ChatShare = crewChatShareAgent
+		a.InTeam = false
 		team.Agents[id] = a
 	}
 	if err := writeCrewTeamAgentFixture(team); err != nil {
 		t.Fatal(err)
 	}
 	if w := call(&UserClaims{UserID: "other"}, "uploads/shot.png"); w.Code != http.StatusForbidden {
-		t.Fatalf("Agent-only teammate reading upload got %d %s, want 403", w.Code, w.Body.String())
+		t.Fatalf("teammate reading a Private chat's upload got %d %s, want 403", w.Code, w.Body.String())
 	}
 
 	// #5968: verify the real apiRouter registers /api/sessions/{session_id}/file so paired-mac

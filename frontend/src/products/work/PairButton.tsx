@@ -89,7 +89,7 @@ export function ChatShareButton({ state, agent, projectId, sessionId }: {
       document.removeEventListener('keydown', escape, true)
     }
   }, [open, phone])
-  const shared = Object.keys(agent.chat_access || {}).length > 0 || (agent.in_team && agent.chat_share !== 'agent')
+  const shared = Object.keys(agent.chat_access || {}).length > 0 || Boolean(agent.in_team)
   const live = useChatPresence(shared && agent.mine && agent.kind !== 'terminal' ? target : undefined, agent.id, sessionId)
   if (!target || !agent.mine || agent.kind === 'terminal') return null
 

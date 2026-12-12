@@ -83,11 +83,8 @@ func sweepCrewTeamChatCache(now time.Time) {
 	})
 }
 
-// crewTeamChatReadable: this agent shows its chat to teammates and some of it is on the server, so it can be read.
+// crewTeamChatReadable: some of this Team agent's chat is on the server, so teammates can read it.
 func crewTeamChatReadable(t crewTeam, a crewTeamRegisteredAgent) bool {
-	if !crewChatShareReadable(a.Rule.ChatShare) {
-		return false
-	}
 	if _, ok := crewOfflineRowBinding(t, a); !ok {
 		return false
 	}
@@ -750,16 +747,6 @@ func crewTeamReadChat(ctx context.Context, viewer, target string, args map[strin
 	fail := func(reason, text string) (map[string]any, error) {
 		log.Printf("[TEAM_CHAT_READ] project=%s agent=%s caller=%s event=refused reason=%s", t.ProjectID, a.ID, viewer, reason)
 		return nil, admissionRefused(text)
-	}
-	if !invited && !crewChatShareReadable(a.Rule.ChatShare) {
-		if crewChatShareSummariesOnly(a.Rule.ChatShare) && a.OwnerID != viewer {
-			return fail("summaries_only", crewChatSummariesOnlyLine(a.OwnerID))
-		}
-		if a.OwnerID == viewer {
-			// A Hidden chat is not copied to the server (owner, 28 Nov); its person reads it where it runs.
-			return fail("chat_hidden_own", "Your chat with "+row.Name+" is hidden from teammates, so the server keeps no copy of it. Open it in the app, or set it to Whole chat to keep a copy.")
-		}
-		return fail("chat_private", crewChatPrivateLine(a.OwnerID))
 	}
 	chat, err := crewTeamSyncedChatLines(t, a)
 	if errors.Is(err, errCrewTeamNoSyncedChat) {

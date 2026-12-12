@@ -33,15 +33,15 @@ func TestCrewTeamAgentIdentitySurvivesDefaultKeyChangeAndSeparatesOwners(t *test
 	if ownerID == "" || memberID == "" || ownerID == memberID {
 		t.Fatal("agents of different owners must have different IDs")
 	}
-	// #7404 (owner, 12 Dec): a discovered agent starts Private; if shared later its chat is Summaries only.
+	// #7509 (owner, 12 Dec; reverses #7404): a new chat in a Team project starts Team (listed and readable), no rule.
 	fresh, err := readCrewTeam(team.ProjectID)
-	if err != nil || fresh.Agents[ownerID].InTeam || fresh.Agents[ownerID].Rule.ChatShare != crewChatShareSummaries || crewChatShareReadable(fresh.Agents[ownerID].Rule.ChatShare) {
-		t.Fatalf("a new agent must start Private with a Summaries-only chat rule: %v", err)
+	if err != nil || !fresh.Agents[ownerID].InTeam || !fresh.Agents[ownerID].Rule.empty() {
+		t.Fatalf("a new chat in a Team project must start Team: %v", err)
 	}
 	// This identity fixture has no account/project-owner grant. Seed the saved
 	// choice directly, as the rest of this fixture does; do not weaken admission.
 	live := fresh.Agents[ownerID]
-	live.Rule.ChatShare = crewChatShareAgent
+	live.InTeam = false
 	fresh.Agents[ownerID] = live
 	fixtureDir, err := crewTeamDir(team.ProjectID)
 	if err != nil {
@@ -61,8 +61,8 @@ func TestCrewTeamAgentIdentitySurvivesDefaultKeyChangeAndSeparatesOwners(t *test
 		t.Fatalf("registry unreadable after an agent without a chat: %v", err)
 	}
 	savedLive, err := readCrewTeam(team.ProjectID)
-	if err != nil || savedLive.Agents[ownerID].Rule.ChatShare != crewChatShareAgent {
-		t.Fatal("discovery replaced saved Hidden choice", err)
+	if err != nil || savedLive.Agents[ownerID].InTeam {
+		t.Fatal("discovery replaced the saved Private choice", err)
 	}
 	people[0].Agents[0] = crewTeamAgent{Tab: macDefaultTab, ChatKey: crewOwnerDefaultChatKey(team.ProjectID, team.OwnerID), Place: "server"}
 	if err := assignCrewTeamAgentIDs(team, people); err != nil {
@@ -98,7 +98,7 @@ func TestCrewTeamAgentIdentitySurvivesDefaultKeyChangeAndSeparatesOwners(t *test
 	}
 	terminal.InTeam = true
 	terminal.Purpose = "Researches open questions."
-	terminal.Rule = crewTeamAgentRule{WhenOthersAsk: "Keep it short.", ChatShare: crewChatShareAgent}
+	terminal.Rule = crewTeamAgentRule{WhenOthersAsk: "Keep it short."}
 	current.Agents[terminal.ID] = terminal
 	named.Attachment.ID, named.Attachment.SessionID = "lease-two", "native-two"
 	named.Label = "Research follow-up"
@@ -176,6 +176,11 @@ func crewTeamAgentFixtures(project string, choices map[string]map[string]bool) m
 				chat = project + codeChatSideMarker + tab
 			}
 			out[id] = crewTeamRegisteredAgent{ID: id, OwnerID: person, Tab: tab, ChatKey: chat, InTeam: inTeam}
+			if inTeam { // a live ask needs a purpose line (#7509)
+				a := out[id]
+				a.Purpose = "Helps with " + tab
+				out[id] = a
+			}
 		}
 	}
 	return out
@@ -225,7 +230,7 @@ func TestCrewTeamImportedDefaultAgentKeepsIdentityAndRejectsDuplicateBindings(t 
 		t.Fatalf("manifest Main not used for identity: %+v", discovered)
 	}
 	mainID := crewTeamAgentIDPrefix + uuid.NewString()
-	main := crewTeamRegisteredAgent{ID: mainID, OwnerID: "owner", Tab: macDefaultTab, ChatKey: key, Place: "server", InTeam: false, Rule: crewTeamAgentRule{ChatShare: crewChatShareAgent}}
+	main := crewTeamRegisteredAgent{ID: mainID, OwnerID: "owner", Tab: macDefaultTab, ChatKey: key, Place: "server", InTeam: false, Rule: crewTeamAgentRule{}}
 	oldBinding := main
 	oldBinding.Tab = "root-example"
 	team.Agents = map[string]crewTeamRegisteredAgent{mainID: oldBinding}
@@ -321,7 +326,7 @@ func TestCrewTeamImportedDefaultAgentKeepsIdentityAndRejectsDuplicateBindings(t 
 	// must retain both IDs and each chat's independent permissions.
 	secondKey := "team:chat:second"
 	secondID := crewTeamAgentIDPrefix + uuid.NewString()
-	second := crewTeamRegisteredAgent{ID: secondID, OwnerID: "owner", Tab: "second", ChatKey: secondKey, Place: "server", InTeam: false, Rule: crewTeamAgentRule{ChatShare: crewChatShareAgent, WhenOthersAsk: "second rule"}}
+	second := crewTeamRegisteredAgent{ID: secondID, OwnerID: "owner", Tab: "second", ChatKey: secondKey, Place: "server", InTeam: false, Rule: crewTeamAgentRule{WhenOthersAsk: "second rule"}}
 	old := afterConflict.Agents[mainID]
 	old.InTeam, old.Rule.WhenOthersAsk = true, "first rule"
 	afterConflict.Agents[mainID], afterConflict.Agents[secondID] = old, second

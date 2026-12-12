@@ -20,17 +20,14 @@ func logCrewTeamShownRows(t crewTeam, viewer string, rows []crewTeamTabAgent) {
 			continue
 		}
 		purposeSet, limitsSet := strings.TrimSpace(row.Purpose) != "", strings.TrimSpace(row.WhenOthersAsk) != ""
-		shown := fmt.Sprintf("in_team=%t chat_share=%q needs_setup=%t purpose_set=%t limits_set=%t can_change=%t place=%s machine_kind=%s",
-			row.InTeam, row.ChatShare, row.NeedsSetup, purposeSet, limitsSet, row.CanChange, row.Place, firstNonEmptyTrimmed(row.MachineKind, "none"))
+		shown := fmt.Sprintf("in_team=%t needs_setup=%t purpose_set=%t limits_set=%t can_change=%t place=%s machine_kind=%s",
+			row.InTeam, row.NeedsSetup, purposeSet, limitsSet, row.CanChange, row.Place, firstNonEmptyTrimmed(row.MachineKind, "none"))
 		saved, mismatch := "saved=none", []string{}
 		if a, ok := t.Agents[row.ID]; ok {
 			savedPurpose := strings.TrimSpace(a.Purpose) != ""
-			saved = fmt.Sprintf("saved_in_team=%t saved_chat_share=%q saved_purpose_set=%t", a.InTeam, a.Rule.ChatShare, savedPurpose)
+			saved = fmt.Sprintf("saved_in_team=%t saved_purpose_set=%t", a.InTeam, savedPurpose)
 			if a.InTeam != row.InTeam {
 				mismatch = append(mismatch, "in_team")
-			}
-			if a.Rule.ChatShare != row.ChatShare {
-				mismatch = append(mismatch, "chat_share")
 			}
 			if savedPurpose != purposeSet {
 				mismatch = append(mismatch, "purpose")

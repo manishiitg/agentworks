@@ -44,8 +44,8 @@ type crewTeamTabReply struct {
 	// applies it when it syncs (crew_team_apply.go). CanSwitch: the Team on/off switch, the Crew's main owner only
 	// (owner, 5 Nov).
 	CanSwitch bool `json:"can_switch"`
-	// AgentsLine is the Agents card's line: new agents start shared with the Team, chat Summaries only (owner, 1 Dec,
-	// #5242), and Always on for the owner of a Mac Crew.
+	// AgentsLine is the Agents card's line: new chats start Team, listed and readable (owner, 12 Dec, #7509), and Always
+	// on for the owner of a Mac Crew.
 	AgentsLine string `json:"agents_line,omitempty"`
 	CanLeave   bool   `json:"can_leave"`
 	// LeaveConfirm and StopConfirm are the boxes shown after Leave this Team (a member) or Stop this Team (the owner,
@@ -444,10 +444,9 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 			row.Features, row.Responsibilities = rule.Features, rule.Responsibilities
 			row.WhenOthersAsk, row.HasRule, row.CanEditRule = rule.WhenOthersAsk, rule.WhenOthersAsk != "", mine
 			row.WhenOthersLine = crewTeamWhenOthersLine(rule, p.Name, mine)
-			row.ChatShare = t.agentChatShareFor(ctx, viewer, p.UserID, a.ChatKey)
 			pairNow := time.Now().UTC()
 			if mine {
-				row.NeedsSetup = a.InTeam && crewTeamAgentSetupMissing(a.Purpose, rule.WhenOthersAsk) != ""
+				row.NeedsSetup = a.InTeam && crewTeamAgentNeedsPurpose(a.Purpose) // listed and readable, not askable yet (#7509)
 				if registered, ok := t.Agents[a.ID]; ok && registered.Kind != "terminal" {
 					row.ChatAccess = t.ownerChatAccess(a.ID, pairNow)
 					row.Pair = t.pairViewFor(a.ID, pairNow)
@@ -459,15 +458,8 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 			} else {
 				paired := t.pairAllows(a.ID, viewer, pairNow)
 				row.ChatInvited = t.chatInvite(a.ID, viewer, pairNow)
-				if row.ChatInvited {
-					row.ChatShare = crewChatShareLive
-				}
-				if !crewChatShareReadable(row.ChatShare) && !paired {
-					if crewChatShareSummariesOnly(row.ChatShare) {
-						row.ChatPrivateLine = crewChatSummariesOnlyLine(p.UserID)
-					} else {
-						row.ChatPrivateLine = crewChatPrivateLine(p.UserID)
-					}
+				if !a.InTeam && !row.ChatInvited && !paired {
+					row.ChatPrivateLine = crewChatPrivateLine(p.UserID)
 				}
 				if registered, ok := t.Agents[a.ID]; ok {
 					row.CanFork = crewAgentSelfForkAdmit(t, viewer, registered) == nil
@@ -660,8 +652,7 @@ func crewTeamSoloAgents(ctx context.Context, t crewTeam, setups crewTabSetupSour
 		rule := t.agentRule(t.OwnerID, crewTeamRuleKey(ctx, t, t.OwnerID, a.ChatKey))
 		row := crewTeamTabAgent{UserAvatarFields: avatarFieldsFor(t.OwnerID, t.ProjectID), ID: a.ID, Kind: t.Agents[a.ID].Kind, Key: a.ID, WatchKey: a.ChatKey, Name: a.Name, Fixed: "Only you", OwnerID: t.OwnerID, OwnerName: name, Mine: true, Place: apicontract.SidebarProjectLocation(a.Place), Tab: a.Tab,
 			Uses: []crewTeamAgentUse{}, Features: rule.Features, Responsibilities: rule.Responsibilities, WhenOthersAsk: rule.WhenOthersAsk, HasRule: rule.WhenOthersAsk != "", CanEditRule: true,
-			WhenOthersLine: crewTeamWhenOthersLine(rule, name, true), Purpose: a.Purpose, Examples: a.Examples, CanSetPurpose: true,
-			ChatShare: t.agentChatShare(ctx, t.OwnerID, a.ChatKey)}
+			WhenOthersLine: crewTeamWhenOthersLine(rule, name, true), Purpose: a.Purpose, Examples: a.Examples, CanSetPurpose: true}
 		row.Setup = setups.setup(t, a, t.OwnerID, t.OwnerID, false)
 		out = append(out, row)
 	}
@@ -804,7 +795,7 @@ func crewTeamCopyState(b crewTeamLocal) (string, bool) {
 }
 
 // New-agent sharing follows the existing Team registry policy.
-const crewTeamAgentsLine = "New agents start Private. Share one from its row: teammates can ask it and see only summaries of its chat."
+const crewTeamAgentsLine = "New chats are shared with the Team: teammates can read them and ask agents that have a purpose. Make one Private in its row."
 
 // crewTeamJoinedSharing gives a server project's own agents (its Team off) the sharing they have in the first Team that
 // has the project in its Users, the same rows that Team's Share card changes, and names that Team. "" when there is none.
@@ -824,7 +815,7 @@ func crewTeamJoinedSharing(ctx context.Context, t crewTeam, viewer string, rows 
 		}
 		for i := range rows {
 			if a, ok := byWatch[rows[i].WatchKey]; ok {
-				rows[i].InTeam, rows[i].ChatShare, rows[i].NeedsSetup = a.InTeam, a.ChatShare, a.NeedsSetup
+				rows[i].InTeam, rows[i].NeedsSetup = a.InTeam, a.NeedsSetup
 				rows[i].Fixed = ""
 			}
 		}

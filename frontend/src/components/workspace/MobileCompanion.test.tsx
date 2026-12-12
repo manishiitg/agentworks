@@ -530,7 +530,7 @@ describe('MobileCompanion Needs-you cards (#6387)', () => {
       } as ChatTab,
     }
     mocks.teamState = { target: { project: 'proj-1' }, view: { team: { on: true } } }
-    mocks.teamAgentRow = { key: 'agent-a', mine: true, in_team: true, chat_share: 'summaries' }
+    mocks.teamAgentRow = { key: 'agent-a', mine: true, in_team: true }
 
     const host = document.createElement('div')
     document.body.appendChild(host)

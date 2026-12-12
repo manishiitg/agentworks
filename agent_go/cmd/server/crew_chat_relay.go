@@ -70,12 +70,11 @@ type crewChatCall struct {
 }
 
 // crewTeamTabPolicy carries the server-owned visibility gate for the relay
-// owner's own tabs on one Team project (in-team membership and chat-readability).
+// owner's own tabs on one Team project (in-team membership; a Team chat is readable, #7509).
 type crewTeamTabPolicy struct {
-	On           bool     `json:"on"`
-	Member       bool     `json:"member"`
-	InTeamTabs   []string `json:"in_team_tabs,omitempty"`
-	ReadableTabs []string `json:"readable_tabs,omitempty"`
+	On         bool     `json:"on"`
+	Member     bool     `json:"member"`
+	InTeamTabs []string `json:"in_team_tabs,omitempty"`
 }
 
 // One rule on both sides for a tab id carried over the relay: the ids the app makes (8 characters of a UUID, or

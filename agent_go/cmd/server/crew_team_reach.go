@@ -176,7 +176,7 @@ func crewTeamReachableFrom(ctx context.Context, t crewTeam, viewer string, peopl
 				since = namedAgentOffSince(named, online)
 			}
 			row := crewTeamReachableAgent{UserAvatarFields: avatarFieldsFor(p.UserID, t.ProjectID), Team: t.ProjectID, TeamName: t.Name, ID: a.ID, Kind: "agent", Purpose: a.Purpose, Examples: a.Examples, Name: firstNonEmptyTrimmed(a.Name, "Agent"), PersonID: p.UserID, Person: p.Name, Place: a.Place, MachineKind: a.MachineKind, MachineName: a.MachineName,
-				Online: online, OfflineSince: since, Activity: a.Activity, ChatShare: registered.Rule.ChatShare, Audience: crewTeamRowAudience(t, registered), Address: address, TaskState: crewAgentRequestState(ctx, registered)}
+				Online: online, OfflineSince: since, Activity: a.Activity, Audience: crewTeamRowAudience(t, registered), Address: address, TaskState: crewAgentRequestState(ctx, registered)}
 			row.ChatReadable = crewTeamChatReadable(t, registered)
 			row.Terminal = registered.Kind == "terminal"
 			if project, isProject := crewTeamMemberProjectID(p.UserID); isProject {
@@ -318,7 +318,7 @@ func crewTeamOwnSourceRows(ctx context.Context, t crewTeam, viewer string) []cre
 			since = namedAgentOffSince(named, online)
 		}
 		row := crewTeamReachableAgent{UserAvatarFields: avatarFieldsFor(viewer, t.ProjectID), Team: t.ProjectID, TeamName: t.Name, ID: id, Kind: "agent", Purpose: a.Purpose, Examples: a.Examples, Name: firstNonEmptyTrimmed(a.Name, registered.Name, "Agent"), PersonID: viewer, Place: registered.Place,
-			Online: online, OfflineSince: since, Activity: a.Activity, ChatShare: registered.Rule.ChatShare, Audience: crewTeamRowAudience(t, registered), Address: address, TaskState: crewAgentRequestState(ctx, registered)}
+			Online: online, OfflineSince: since, Activity: a.Activity, Audience: crewTeamRowAudience(t, registered), Address: address, TaskState: crewAgentRequestState(ctx, registered)}
 		row.ChatReadable = crewTeamChatReadable(t, registered)
 		row.Terminal = registered.Kind == "terminal"
 		if project, isProject := crewTeamMemberProjectID(registered.OwnerID); isProject {

@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -444,23 +443,18 @@ func TestCrewTeamOnlineProjectAgentReach(t *testing.T) {
 	if _, err := setCrewTeamOnlineAgentsSharing(ctx, "mac", "srv", "carl", crewTeamAudienceWholeTeam, ""); err == nil {
 		t.Fatal("someone outside the Team and the project set how agents there start")
 	}
-	// #4715: an agent is shared only with a purpose and limits. Share-all skips one without them and a single share
-	// is refused; the same share passing both in one change goes through, and its limits cannot then be cleared.
-	if n, err := setCrewTeamOnlineAgentsSharing(ctx, "mac", "srv", "bob", crewTeamAudienceWholeTeam, crewTeamAudienceWholeTeam); err != nil || n != 0 {
-		t.Fatalf("share-all shared an agent with no purpose or limits: n=%d err=%v", n, err)
-	}
-	var setup crewTeamNeedsSetupError
-	if err := setCrewTeamAgentChoice(ctx, "mac", made, id, true); !errors.As(err, &setup) {
-		t.Fatalf("an agent with no purpose or limits was shared: %v", err)
+	// #7509 (owner, 12 Dec): sharing needs no purpose or limits; a purpose only gates live asks.
+	if n, err := setCrewTeamOnlineAgentsSharing(ctx, "mac", "srv", "bob", crewTeamAudienceWholeTeam, crewTeamAudienceWholeTeam); err != nil || n != 1 {
+		t.Fatalf("share-all did not share the maker's agent: n=%d err=%v", n, err)
 	}
 	purpose, limits, share, cleared := "Builds the app", "Answer questions only.", crewShareTeam, ""
 	if err := applyCrewTeamAgentRule(ctx, "mac", made, crewTeamAgentRuleChange{Key: id, Purpose: &purpose, WhenOthersAsk: &limits, Share: &share}); err != nil {
 		t.Fatalf("sharing with a purpose and limits in the same change: %v", err)
 	}
-	if err := applyCrewTeamAgentRule(ctx, "mac", made, crewTeamAgentRuleChange{Key: id, WhenOthersAsk: &cleared}); !errors.Is(err, errCrewTeamLimitsNeeded) {
-		t.Fatalf("a shared agent's limits were cleared: %v", err)
+	if err := applyCrewTeamAgentRule(ctx, "mac", made, crewTeamAgentRuleChange{Key: id, WhenOthersAsk: &cleared}); err != nil {
+		t.Fatalf("a Team agent's limits could not be cleared: %v", err)
 	}
-	if saved, err := readCrewTeam("mac"); err != nil || !saved.Agents[id].InTeam || saved.AgentDefaults[made] == crewShareOnlyMe { // new agents start Private by default (owner, 12 Dec): only Whole Team is saved
+	if saved, err := readCrewTeam("mac"); err != nil || !saved.Agents[id].InTeam || saved.AgentDefaults[made] == crewShareOnlyMe { // new chats start Team (owner, 12 Dec, #7509): only Only me is saved
 		t.Fatalf("share-all or the new-agent default was not saved: err=%v", err)
 	}
 	// Live 2 Dec: a teammate's Pair request on an online agent reached no one, as its maker (bob) is not in the Team.

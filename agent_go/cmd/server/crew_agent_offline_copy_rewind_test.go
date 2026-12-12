@@ -69,7 +69,7 @@ func TestCrewOfflineAppBindingSidecarAndBackfill(t *testing.T) {
 		OwnerID: "owner-1",
 		Kind:    "app",
 		InTeam:  true,
-		Rule:    crewTeamAgentRule{ChatShare: crewChatShareLive},
+		Rule:    crewTeamAgentRule{},
 	}
 	teamDir, err := crewTeamDir(team.ProjectID)
 	if err != nil {

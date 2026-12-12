@@ -224,7 +224,7 @@ func (api *StreamingAPI) handleCrewTeamWhere(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	for _, a := range saved {
-		log.Printf("[TEAM_AGENT_DEFAULT] project=%s actor=%s agent=%s tab=%s outcome=saved in_team=false rule=%s reason=linked_existing_project", project, claims.UserID, a.ID, a.Tab, a.Rule.ChatShare)
+		log.Printf("[CREW_TEAM] event=share_default project=%s user=%s agent=%s tab=%s share=only_me reason=linked_existing_project", project, logUsernameForUserID(claims.UserID), a.ID, a.Tab)
 	}
 	log.Printf("[CREW_TEAM] project=%s actor=%s event=where where=%s place=%s machine_kind=%s revision=%d", project, logUsernameForUserID(claims.UserID), in.Where, in.Where, firstNonEmptyTrimmed(machineKind, "none"), t.Revision)
 	if in.Where == "mac" {

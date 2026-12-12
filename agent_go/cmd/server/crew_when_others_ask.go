@@ -28,7 +28,8 @@ type crewTeamAgentRule struct {
 	Features         string `json:"features,omitempty"`
 	Responsibilities string `json:"responsibilities,omitempty"`
 	WhenOthersAsk    string `json:"when_others_ask,omitempty"`
-	// ChatShare: what teammates see of this agent's chat (crew_team_chat_private.go). Unset is Live chat.
+	// ChatShare: one-off migration (owner, 12 Dec, #7509): the old Whole chat / Summaries only / Agent only level, read
+	// only to collapse it to Team (withoutChosenAudience). Delete once every server has moved.
 	ChatShare string `json:"chat_share,omitempty"`
 	// Audience and People: one-off migration (owner, 12 Dec): an agent once limited to picked people ("chosen") is read as
 	// Private (crew_team_agent_audience.go). Delete once every server has moved. Team always means the whole Team.
@@ -71,21 +72,9 @@ func withAgentRuleArgs(ctx context.Context, args map[string]any, project, person
 // errWhenOthersAskTooLong refuses a rule over the limit, with what to do instead.
 var errWhenOthersAskTooLong = fmt.Errorf("keep the rule under %d characters", whenOthersAskMaxRunes)
 
-// errCrewTeamLimitsNeeded: a shared agent keeps its limits (#4715); it is set to Only me before they are cleared.
-var errCrewTeamLimitsNeeded = errors.New("a shared agent needs limits: change them, or make it private first")
-
-// errCrewChatShareUnknown refuses anything but the known choices.
-var errCrewChatShareUnknown = errors.New("choose what teammates see of the chat: whole or summaries")
-
-// setCrewTeamAgentRule saves the person's own rule and/or Teammates see for one of their agents (nil leaves that part
-// as it is). Only the agent's own person may (crewTeamOwnAgent).
-func setCrewTeamAgentRule(ctx context.Context, project, person, key string, text *string, chatShare *string) (crewTeamAgentRule, error) {
-	return saveCrewAgentRule(ctx, project, person, key, text, chatShare, nil, nil)
-}
-func saveCrewAgentRule(ctx context.Context, project, person, key string, text, chatShare, features, responsibilities *string) (crewTeamAgentRule, error) {
-	if chatShare != nil && crewChatShareName(*chatShare) == "" {
-		return crewTeamAgentRule{}, errCrewChatShareUnknown
-	}
+// saveCrewAgentRule saves the person's own card and limits for one of their agents (nil leaves a part as it is). Only
+// the agent's own person may (crewTeamOwnAgent).
+func saveCrewAgentRule(ctx context.Context, project, person, key string, text, features, responsibilities *string) (crewTeamAgentRule, error) {
 	if text != nil {
 		trimmed := strings.TrimSpace(*text)
 		if len([]rune(trimmed)) > whenOthersAskMaxRunes {
@@ -115,21 +104,12 @@ func saveCrewAgentRule(ctx context.Context, project, person, key string, text, c
 		rule.Responsibilities = strings.TrimSpace(*responsibilities)
 	}
 	if text != nil {
-		if *text == "" && rule.WhenOthersAsk != "" && t.agentInTeam(person, stored) {
-			return crewTeamAgentRule{}, errCrewTeamLimitsNeeded
-		}
 		rule.WhenOthersAsk = *text
-	}
-	if chatShare != nil {
-		rule.ChatShare = *chatShare
 	}
 	if err = updateCrewTeamRegisteredAgent(project, person, stored, func(a *crewTeamRegisteredAgent) { a.Rule = rule }); err != nil {
 		return crewTeamAgentRule{}, err
 	}
-	log.Printf("[CREW_TEAM] project=%s event=agent_rule user=%s agent=%s has_features=%t has_responsibilities=%t has_rule=%t chat_share=%q revision=%d", project, logUsernameForUserID(person), stored, rule.Features != "", rule.Responsibilities != "", rule.WhenOthersAsk != "", rule.ChatShare, t.Revision)
-	if chatShare != nil {
-		publishCrewPanelChanged(project) // a teammate's open tab shows the chat, the note or the private line at once
-	}
+	log.Printf("[CREW_TEAM] project=%s event=agent_rule user=%s agent=%s has_features=%t has_responsibilities=%t has_rule=%t revision=%d", project, logUsernameForUserID(person), stored, rule.Features != "", rule.Responsibilities != "", rule.WhenOthersAsk != "", t.Revision)
 	if !reflect.DeepEqual(rule, before) {
 		noteCrewTeamAgentChanged(project, person, stored)
 	}
@@ -137,28 +117,24 @@ func saveCrewAgentRule(ctx context.Context, project, person, key string, text, c
 }
 
 // crewTeamAgentRuleChange is one change to one of the caller's own agents' Team settings, from its Sharing card, a
-// tool or the agent's own chat (POST /crew-teams/{project}/agent-rule). Nil leaves that part as it is. in_team is the
-// Shared with team switch (crew_team_in_team.go), always with the whole Team; purpose is the agent's current purpose, sent by its own chat when it shares itself.
+// tool or the agent's own chat (POST /crew-teams/{project}/agent-rule). Nil leaves that part as it is. Share (only_me
+// is Private, team is the whole Team) and in_team are the one Team | Private switch (crew_team_in_team.go); purpose is
+// the agent's current purpose, sent by its own chat with the change.
 type crewTeamAgentRuleChange struct {
 	Key              string  `json:"agent_key"`
 	InTeam           *bool   `json:"in_team,omitempty"`
 	Features         *string `json:"features,omitempty"`
 	Responsibilities *string `json:"responsibilities,omitempty"`
 	WhenOthersAsk    *string `json:"when_others_ask,omitempty"`
-	ChatShare        *string `json:"chat_share,omitempty"`
-	// Share is only_me (Private) or team; ChatLevel is "whole" or "summaries". Older callers' ChatLevel "private" and
-	// KeepChatPrivate true are share only_me (owner, 10 Dec, #6898); KeepChatPrivate false is whole.
-	Share           *string `json:"share,omitempty"`
-	ChatLevel       *string `json:"chat_level,omitempty"`
-	KeepChatPrivate *bool   `json:"keep_chat_private,omitempty"`
-	Purpose         *string `json:"purpose,omitempty"`
+	Share            *string `json:"share,omitempty"`
+	Purpose          *string `json:"purpose,omitempty"`
 }
 
 func (c crewTeamAgentRuleChange) empty() bool {
-	return c.InTeam == nil && c.Features == nil && c.Responsibilities == nil && c.WhenOthersAsk == nil && c.ChatShare == nil && c.Share == nil && c.ChatLevel == nil && c.KeepChatPrivate == nil && c.Purpose == nil
+	return c.InTeam == nil && c.Features == nil && c.Responsibilities == nil && c.WhenOthersAsk == nil && c.Share == nil && c.Purpose == nil
 }
 
-// sharingOnly reports whether a change is only how the agent is shared: Private or Team, and what they see.
+// sharingOnly reports whether a change is only how the agent is shared: Private or Team.
 func (c crewTeamAgentRuleChange) sharingOnly() bool {
 	return !c.empty() && c.Features == nil && c.Responsibilities == nil && c.WhenOthersAsk == nil && c.Purpose == nil
 }
@@ -166,45 +142,22 @@ func (c crewTeamAgentRuleChange) sharingOnly() bool {
 // errCrewShareUnknown refuses a share other than the two choices.
 var errCrewShareUnknown = errors.New("choose only_me or team")
 
-// applyCrewTeamAgentRule saves one change in a fixed order: the purpose first (sharing checks it), Only me before the
-// limits (a shared agent keeps its limits), whether the chat is private before the agent is shared (Only me -> Team with a
-// private chat never shows the chat, even briefly), then sharing.
+// applyCrewTeamAgentRule saves one change in a fixed order: the purpose first, Private before the limits, then Team.
 func applyCrewTeamAgentRule(ctx context.Context, project, person string, in crewTeamAgentRuleChange) error {
 	if in.Features != nil && len([]rune(*in.Features)) > 200 || in.Responsibilities != nil && len([]rune(*in.Responsibilities)) > 320 {
 		return errors.New("use at most 200 characters for features and 320 for responsibilities")
 	}
 	project, person, in.Key = crewTeamProjectRecordTarget(ctx, project, person, in.Key)
-	// Private is Only me (owner, 10 Dec, #6898).
-	private := in.ChatLevel != nil && *in.ChatLevel == "private" || in.KeepChatPrivate != nil && *in.KeepChatPrivate || in.ChatShare != nil && *in.ChatShare == crewChatShareAgent
-	if private {
-		onlyMe := crewShareOnlyMe
-		in.Share, in.ChatLevel, in.KeepChatPrivate, in.ChatShare = &onlyMe, nil, nil, nil
-	}
 	if in.Share != nil {
 		inTeam := true
 		switch strings.TrimSpace(*in.Share) {
 		case crewShareOnlyMe:
 			inTeam = false
 		case crewShareTeam:
-			// Normalize any legacy "write" value to readable unless the change also asks to keep it private.
-			if t, stored, err := crewTeamOwnAgent(ctx, project, person, in.Key); err == nil && in.KeepChatPrivate == nil && t.Agents[stored].Rule.ChatShare == crewChatShareWrite {
-				live := crewChatShareLive
-				in.ChatShare = &live
-			}
 		default:
 			return errCrewShareUnknown
 		}
 		in.InTeam = &inTeam
-	}
-	if in.ChatLevel != nil {
-		mapped, ok := crewChatShareFromLevel(*in.ChatLevel)
-		if !ok {
-			return errCrewChatShareUnknown
-		}
-		in.ChatShare = &mapped
-	} else if in.KeepChatPrivate != nil {
-		live := crewChatShareLive
-		in.ChatShare = &live
 	}
 	if in.Purpose != nil {
 		if err := setCrewTeamAgentPurpose(ctx, project, person, in.Key, *in.Purpose); err != nil {
@@ -216,8 +169,8 @@ func applyCrewTeamAgentRule(ctx context.Context, project, person string, in crew
 			return err
 		}
 	}
-	if in.Features != nil || in.Responsibilities != nil || in.WhenOthersAsk != nil || in.ChatShare != nil {
-		if _, err := saveCrewAgentRule(ctx, project, person, in.Key, in.WhenOthersAsk, in.ChatShare, in.Features, in.Responsibilities); err != nil {
+	if in.Features != nil || in.Responsibilities != nil || in.WhenOthersAsk != nil {
+		if _, err := saveCrewAgentRule(ctx, project, person, in.Key, in.WhenOthersAsk, in.Features, in.Responsibilities); err != nil {
 			return err
 		}
 	}
@@ -244,20 +197,13 @@ func handleCrewTeamAgentRule(w http.ResponseWriter, r *http.Request, project, pe
 	targetProject, person, key := crewTeamProjectRecordTarget(r.Context(), project, person, in.Key)
 	in.Key = key
 	refuse := func(err error) {
-		var setup crewTeamNeedsSetupError
 		switch {
-		case errors.As(err, &setup):
-			externalError(w, 409, "needs_setup", setup.Error())
 		case errors.Is(err, errCrewTeamAgentNotYours):
 			externalError(w, 403, "agent_not_yours", "Only the agent's own person changes its Team settings. Choose one of your own agents.")
 		case errors.Is(err, errCrewShareUnknown):
 			externalError(w, 400, "invalid_share", "Choose how it is shared: only_me (Private) or team.")
 		case errors.Is(err, errWhenOthersAskTooLong):
 			externalError(w, 400, "rule_too_long", "Keep the limits under 1000 characters.")
-		case errors.Is(err, errCrewTeamLimitsNeeded):
-			externalError(w, 409, "limits_needed", "A shared agent needs limits. Change them, or make it private first.")
-		case errors.Is(err, errCrewChatShareUnknown):
-			externalError(w, 400, "invalid_chat_share", "Choose what teammates see: whole or summaries (chat_level).")
 		default:
 			externalError(w, 409, "agent_update_failed", "It was not saved. Try again.")
 		}
@@ -274,7 +220,7 @@ func handleCrewTeamAgentRule(w http.ResponseWriter, r *http.Request, project, pe
 	reg := t.Agents[stored]
 	rule := reg.Rule
 	inTeam := t.agentInTeam(person, stored)
-	externalJSON(w, map[string]any{"in_team": inTeam, "when_others_ask": rule.WhenOthersAsk, "has_rule": rule.WhenOthersAsk != "", "chat_share": rule.ChatShare, "chat_level": crewChatShareLevel(rule.ChatShare), "share": crewShareMode(inTeam, rule.ChatShare), "keep_chat_private": crewChatSharePrivate(rule.ChatShare), "purpose": reg.Purpose, "tab": reg.Tab})
+	externalJSON(w, map[string]any{"in_team": inTeam, "when_others_ask": rule.WhenOthersAsk, "has_rule": rule.WhenOthersAsk != "", "share": crewShareMode(inTeam), "purpose": reg.Purpose, "tab": reg.Tab})
 }
 
 // setOwnAgentTeam is an agent's own Team settings from its chat (set_my_agent_identity): its purpose, limits and how

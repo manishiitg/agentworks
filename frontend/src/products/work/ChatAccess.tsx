@@ -11,8 +11,8 @@ const permission = 'min-w-0 max-w-[46%] cursor-pointer rounded-md bg-popover py-
 const levels = <><option value="view">View</option><option value="participate">Pair</option></>
 
 // Pairing grants the existing participation level to one named teammate.
-export function ChatAccess({ projectId, target, agent, people, requests = [], close }: {
-  projectId?: string; target: TeamTarget; agent: TeamTabAgent; people: TeamTabPerson[]; requests?: TeamPairRequest[]; close: () => void
+export function ChatAccess({ projectId, target, agent, people, requests = [], close, embedded = false }: {
+  projectId?: string; target: TeamTarget; agent: TeamTabAgent; people: TeamTabPerson[]; requests?: TeamPairRequest[]; close: () => void; embedded?: boolean
 }) {
   const [mode, setMode] = useState<'access' | 'manage' | 'invite'>('access')
   const [query, setQuery] = useState('')
@@ -51,17 +51,19 @@ export function ChatAccess({ projectId, target, agent, people, requests = [], cl
     agent_id: agent.id || agent.key, action, scope: id === '*' ? 'whole_team' : 'chosen', people: id === '*' ? [] : [id],
   }), done)
   return <section className="space-y-2 text-xs">
-    <h2 className="pr-7 text-sm font-semibold">{mode === 'access' ? 'Team' : mode === 'manage' ? 'Manage this chat' : person === '*' ? 'Share with team?' : person ? 'Invite to this chat' : 'Invite someone'}</h2>
+    {(!embedded || mode !== 'access') && <h2 className="pr-7 text-sm font-semibold">{mode === 'access' ? 'Team' : mode === 'manage' ? 'Manage this chat' : person === '*' ? 'Share with team?' : person ? 'Invite to this chat' : 'Invite someone'}</h2>}
     {mode === 'access' ? <>
-      {projectId && <HeaderAgentSharing projectId={projectId} agentKey={agent.key} bare onSetup={close} />}
-      <div className="flex items-center justify-between gap-2 border-t border-border pt-3">
-        <h3 className="font-semibold">This chat</h3>
+      {projectId && <HeaderAgentSharing projectId={projectId} agentKey={agent.key} bare hideShareChoice={embedded} onSetup={close} />}
+      <div className="flex items-center justify-between gap-2 border-t border-border pt-2.5">
+        <h3 className="font-semibold">{embedded ? (agent.in_team ? 'Pairing' : 'Chat access') : 'This chat'}</h3>
         <button type="button" className={control+' border border-border'} onClick={() => {setError('');setMode('manage')}}>
-          {ids.length ? 'Manage access' : 'Share chat'}
+          {ids.length ? 'Manage access' : agent.in_team ? 'Invite to pair' : 'Share chat'}
         </button>
       </div>
       <div className="space-y-1 break-words text-muted-foreground">
-        {!ids.length && <p className="flex items-center gap-1"><Lock aria-hidden className="h-3 w-3" />Only you can read this chat.</p>}
+        {!ids.length && (agent.in_team
+          ? <p>{embedded ? 'No one is pairing right now.' : 'Teammates can read this chat. Pair to let someone send messages here.'}</p>
+          : <p className="flex items-center gap-1"><Lock aria-hidden className="h-3 w-3" />Only you can read this chat.</p>)}
         {grants['*'] && <p>{grants['*'] === 'participate' ? 'Everyone on the team can pair.' : 'Everyone on the team can view.'}</p>}
         {(['view','participate'] as const).map(value => {
           if (grants['*'] === 'participate' || grants['*'] === value) return null
