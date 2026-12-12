@@ -143,10 +143,15 @@ func (api *StreamingAPI) localNativeSources(ctx context.Context, user, workspace
 		if provider == "claude-code" && os.Getenv("CLAUDE_CONFIG_DIR") != "" {
 			root = filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "projects")
 		}
+		label := "Your local login"
+		// Chats kept in another Claude folder the person chose, such as a second login's (#7241).
+		if dir, _ := ctx.Value(claudeChatsDirKey{}).(string); provider == "claude-code" && dir != "" {
+			root, label = filepath.Join(dir, "projects"), "Claude in "+filepath.Base(dir)
+		}
 		if provider == "cursor-cli" {
 			root = firstNonEmptyTrimmed(os.Getenv("CURSOR_CONFIG_DIR"), filepath.Join(home, ".cursor"))
 		}
-		sources = append(sources, localNativeSource{provider, "global:" + provider, "Your local login", root})
+		sources = append(sources, localNativeSource{provider, "global:" + provider, label, root})
 	}
 	records, err := loadProviderConnections(ctx)
 	if err != nil {
@@ -471,6 +476,9 @@ func (api *StreamingAPI) handleLocalProject(w http.ResponseWriter, r *http.Reque
 	out := recognizeLocalProject(r.Context(), roots.Files)
 	out.SessionsAvailable = localDesktopImportAllowed()
 	if r.URL.Query().Get("sessions") == "true" {
+		if r, ok = withClaudeChatsDir(w, r, id, r.URL.Query().Get("claude_dir")); !ok {
+			return
+		}
 		folder, ok := chatImportFolder(w, r, id, roots.Files, r.URL.Query().Get("from"))
 		if !ok {
 			return

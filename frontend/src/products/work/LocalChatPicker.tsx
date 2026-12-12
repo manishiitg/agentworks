@@ -38,8 +38,14 @@ export function LocalChatPicker({ projectId, otherOnly, folder, allFolders, conn
   // Another folder on this Mac (or the project's machine) whose chats to bring into the project (#6258); the person picks it in the app.
   const [from, setFrom] = useState<string>()
   const pickFolder = projectId && !connection ? window.electronAPI?.pickWorkflowFolder : undefined
-  const [browsing, setBrowsing] = useState(false)
-  const pickOther = projectId && connection ? async () => { setBrowsing(true) } : pickFolder ? async () => { const picked = await pickFolder().catch(() => null); if (picked) { setFrom(picked); setSelected(''); setProgram('') } } : undefined
+  const [browsing, setBrowsing] = useState<false | 'from' | 'claude'>(false)
+  // Another Claude folder to read Claude chats from, such as a second login's (#7241): typed or chosen, on this Mac or the machine.
+  const [claudeDir, setClaudeDir] = useState<string>()
+  const [claudeTyping, setClaudeTyping] = useState(false)
+  const [claudeTyped, setClaudeTyped] = useState('')
+  const chooseClaudeDir = (dir?: string) => { setClaudeDir(dir?.trim() || undefined); setClaudeTyping(false); setSelected(''); setProgram('') }
+  const browseClaude = projectId ? connection ? () => setBrowsing('claude') : pickFolder ? async () => { const picked = await pickFolder().catch(() => null); if (picked) chooseClaudeDir(picked) } : undefined : undefined
+  const pickOther = projectId && connection ? async () => { setBrowsing('from') } : pickFolder ? async () => { const picked = await pickFolder().catch(() => null); if (picked) { setFrom(picked); setSelected(''); setProgram('') } } : undefined
   const waitingForFolder = Boolean(otherOnly && !from)
   // No folder of its own: open the folder picker straight away.
   useEffect(() => { if (otherOnly && pickOther) void pickOther() }, [])  // eslint-disable-line react-hooks/exhaustive-deps
@@ -47,7 +53,7 @@ export function LocalChatPicker({ projectId, otherOnly, folder, allFolders, conn
   const mcpOffer = (mcp.servers || []).filter(server => server.importable && !server.in_vault)
   const dialog = useRef<HTMLDivElement>(null)
   const current = chats.find(chat => chat.id === selected)
-  const params = projectId ? { project_id: projectId, ...(from ? { from } : {}) } : allFolders ? { all_folders: true } : { root_path: folder }
+  const params = projectId ? { project_id: projectId, ...(from ? { from } : {}), ...(claudeDir ? { claude_dir: claudeDir } : {}) } : allFolders ? { all_folders: true } : { root_path: folder }
   const message = (cause: unknown) => {
     const response = (cause as { response?: { data?: { error?: string | { message?: string } } } })?.response?.data?.error
     return typeof response === 'string' ? response : response?.message || 'Could not read your local chats. Try refreshing.'
@@ -68,7 +74,7 @@ export function LocalChatPicker({ projectId, otherOnly, folder, allFolders, conn
       setChats(found); setSelected(id => found.some(chat => chat.id === id) ? id : found[0]?.id || ''); setPartial(!!data.partial)
     }).catch(cause => { if (!abort.signal.aborted) setError(message(cause)) }).finally(() => { if (!abort.signal.aborted) setLoading(false) })
     return () => abort.abort()
-  }, [projectId, folder, from, connection, refresh])
+  }, [projectId, folder, from, claudeDir, connection, refresh])
   useEffect(() => {
     if (!selected || loading) return
     const abort = new AbortController()
@@ -77,7 +83,7 @@ export function LocalChatPicker({ projectId, otherOnly, folder, allFolders, conn
       if (!abort.signal.aborted) setPreview(data)
     }).catch(cause => { if (!abort.signal.aborted) setError(message(cause)) }).finally(() => { if (!abort.signal.aborted) setPreviewLoading(false) })
     return () => abort.abort()
-  }, [projectId, folder, from, connection, selected, loading, refresh])
+  }, [projectId, folder, from, claudeDir, connection, selected, loading, refresh])
   const continueChat = async () => {
     if (!selected || importing) return
     if (onSelected && current) { onSelected({ ...current, recent_only: !!preview?.native_copy_unavailable }); onClose(); return }
@@ -103,7 +109,16 @@ export function LocalChatPicker({ projectId, otherOnly, folder, allFolders, conn
       }} className="flex max-h-[90dvh] w-full max-w-5xl flex-col rounded-xl border border-border bg-background p-4 shadow-xl sm:p-6">
       <header className="mb-5 flex items-start justify-between gap-3">
         <div><h2 id="local-chat-title" className="text-xl font-semibold">Continue a local chat</h2><p className="mt-1 text-sm text-muted-foreground">{allFolders ? `Recent Claude and Codex conversations on ${machineLabel || 'this Mac'}. The project uses the chat's folder.` : from ? `Claude and Codex conversations from ${from.replace(/\/+$/, '').split('/').pop()}. The chat comes into this project and carries on here.` : otherOnly ? `This project has no chats of its own yet. Pick a folder on ${machineLabel || 'this Mac'} to bring a Claude or Codex chat in from.` : machineLabel ? `Conversations from this folder on ${machineLabel}` : 'Conversations from this project folder'}
-          {pickOther && <> <button type="button" disabled={importing} onClick={() => void pickOther()} className="text-primary hover:underline disabled:opacity-50">{from ? 'Use another folder…' : otherOnly ? 'Choose a folder…' : 'Chats from another folder…'}</button>{from && !otherOnly && <> · <button type="button" disabled={importing} onClick={() => { setFrom(undefined); setSelected('') }} className="text-primary hover:underline disabled:opacity-50">This project's folder</button></>}</>}</p></div>
+          {pickOther && <> <button type="button" disabled={importing} onClick={() => void pickOther()} className="text-primary hover:underline disabled:opacity-50">{from ? 'Use another folder…' : otherOnly ? 'Choose a folder…' : 'Chats from another folder…'}</button>{from && !otherOnly && <> · <button type="button" disabled={importing} onClick={() => { setFrom(undefined); setSelected('') }} className="text-primary hover:underline disabled:opacity-50">This project's folder</button></>}</>}</p>
+          {projectId && <p className="mt-1 text-xs text-muted-foreground">{claudeDir ? <>Claude chats from {claudeDir.replace(/\/+$/, '').split('/').pop()} · <button type="button" disabled={importing} onClick={() => chooseClaudeDir(undefined)} className="text-primary hover:underline disabled:opacity-50">Default Claude folder</button></> : 'Claude chats from ~/.claude'}
+            {!claudeTyping && <> · <button type="button" disabled={importing} onClick={() => { setClaudeTyped(claudeDir || '~/.claude-'); setClaudeTyping(true) }} className="text-primary hover:underline disabled:opacity-50">Another Claude folder…</button></>}</p>}
+          {claudeTyping && <form className="mt-2 flex flex-wrap items-center gap-2" onSubmit={event => { event.preventDefault(); if (claudeTyped.trim()) chooseClaudeDir(claudeTyped) }}>
+            <input autoFocus value={claudeTyped} onChange={event => setClaudeTyped(event.target.value)} aria-label="Claude folder" placeholder="~/.claude-work" className="min-w-56 flex-1 rounded-md border border-border bg-background px-2.5 py-1.5 text-sm" />
+            <button type="submit" disabled={!claudeTyped.trim()} className="rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground disabled:opacity-50">Use</button>
+            {browseClaude && <button type="button" onClick={() => void browseClaude()} className="rounded-md border border-border px-3 py-1.5 text-sm hover:bg-muted">Choose…</button>}
+            <button type="button" onClick={() => setClaudeTyping(false)} className="text-sm text-muted-foreground hover:underline">Cancel</button>
+            <span className="w-full text-xs text-muted-foreground">The folder a second Claude login keeps its settings in{machineLabel ? ` on ${machineLabel}` : ''}, next to ~/.claude.</span>
+          </form>}</div>
         <div className="flex gap-2"><button type="button" disabled={loading || importing} onClick={() => setRefresh(n => n + 1)} className="inline-flex items-center gap-2 rounded-md border border-border px-3 py-2 text-sm disabled:opacity-50"><RefreshCw className="h-4 w-4" />Refresh</button><button type="button" aria-label="Close local chats" disabled={importing} onClick={onClose} className="rounded-md p-2 hover:bg-muted"><X className="h-4 w-4" /></button></div>
       </header>
       {error && <p role="alert" className="mb-3 text-sm text-destructive">{error}</p>}
@@ -126,7 +141,7 @@ export function LocalChatPicker({ projectId, otherOnly, folder, allFolders, conn
       </div>
       <footer className="mt-5 flex flex-wrap items-center justify-between gap-4"><p className="text-xs text-muted-foreground">{current?.provider === 'cursor-cli' ? `Its recent messages start a new chat${onSelected ? ' after creation' : ''}. The original stays in Cursor.` : `${onSelected ? 'A separate copy opens after creation.' : 'Opens a separate chat tab.'} Your original conversation stays unchanged.`}<br />The project files are shared.</p><div className="flex items-center gap-3">{onStartFresh && <button type="button" disabled={importing} onClick={onStartFresh} className="rounded-lg border border-border px-4 py-2.5 text-sm hover:bg-muted disabled:opacity-50">Start fresh</button>}<button type="button" disabled={!preview?.messages.length || loading || previewLoading || importing} onClick={() => void continueChat()} className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground disabled:opacity-50">{importing ? <Loader2 className="h-4 w-4 animate-spin" /> : null}{preview?.native_copy_unavailable ? 'Import recent messages' : onSelected ? 'Use this chat' : 'Continue in AgentWorks'}<ArrowRight className="h-4 w-4" /></button></div></footer></>}
     </div>
-    {browsing && connection && <RemoteFolderPickerModal connectionId={connection} machineName={machineLabel || 'this machine'} initialPath={from || '~'}
-    onSelect={folder => { setBrowsing(false); setFrom(folder); setSelected(''); setProgram('') }} onClose={() => setBrowsing(false)} />}
+    {browsing && connection && <RemoteFolderPickerModal connectionId={connection} machineName={machineLabel || 'this machine'} initialPath={browsing === 'claude' ? claudeDir || '~' : from || '~'}
+    onSelect={folder => { if (browsing === 'claude') chooseClaudeDir(folder); else { setFrom(folder); setSelected(''); setProgram('') } setBrowsing(false) }} onClose={() => setBrowsing(false)} />}
   </div></ModalPortal>
 }
