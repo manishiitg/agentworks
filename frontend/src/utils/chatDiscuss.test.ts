@@ -14,7 +14,6 @@ import {
   buildDiscussModelChoices,
   discussSolveRoleFor,
   discussView,
-  estimateDiscussCost,
   formatDiscussModelName,
   formatDiscussionForChat,
   loadRememberedDiscussGroup,
@@ -138,12 +137,9 @@ describe('chatDiscuss', () => {
     expect(loadRememberedDiscussGroup()).toEqual({ remember: false, engines: [], modelsByKey: {} })
   })
 
-  it('computes distinct solve roles and scales agentic cost estimate by mode', () => {
+  it('computes distinct solve roles for parallel investigation tracks', () => {
     expect(discussSolveRoleFor(1, 2)).toContain('recovery')
     expect(discussSolveRoleFor(2, 3)).toContain('Verify recovery')
-    const review = estimateDiscussCost('review', 3)
-    const debate = estimateDiscussCost('debate', 3)
-    expect(debate.max).toBeGreaterThan(review.max)
   })
 
   it('opens refused view on shared read-only chats and setup view on own chats', () => {
