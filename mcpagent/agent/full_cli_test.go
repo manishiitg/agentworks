@@ -22,13 +22,15 @@ func TestFullCLIRequiresConfinement(t *testing.T) {
 	if a.fullCLIEnabled() != want || a.nativeCodingToolsEnabled() != want {
 		t.Fatalf("confined Full CLI on %s: enabled=%v native=%v", runtime.GOOS, a.fullCLIEnabled(), a.nativeCodingToolsEnabled())
 	}
-	// PLAT-856-508: only the explicit personal-Windows launch capability can
-	// allow native tools without confinement, and never on Linux/macOS.
-	t.Setenv("LOCAL_MODE", "true")
+	// Personal single-user machines (Mac, Linux desktop, Windows, SSH machines)
+	// allow native tools without OS confinement when running in local mode, but
+	// multi-user and server deployments never gain unconfined native execution.
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+	t.Setenv("LOCAL_MODE", "")
 	t.Setenv("MULTI_USER_MODE", "")
-	a.cliSecurityPolicy = &llmtypes.CLISecurityPolicy{Mode: llmtypes.CLISecurityModeCompatibility, ApprovedCapabilities: []string{"personal_windows"}}
-	if a.fullCLIEnabled() != (runtime.GOOS == "windows") || a.cliSecurityPolicy.Confined() {
-		t.Fatal("personal Windows capability widened to another OS or claimed a sandbox")
+	a.cliSecurityPolicy = &llmtypes.CLISecurityPolicy{Mode: llmtypes.CLISecurityModeCompatibility, ApprovedCapabilities: []string{llmtypes.PersonalHostCapability}}
+	if !a.fullCLIEnabled() || a.cliSecurityPolicy.Confined() {
+		t.Fatal("personal host capability failed to enable unconfined native tools or claimed a sandbox")
 	}
 	t.Setenv("MCP_BRIDGE_BINARY", "mcpbridge")
 	t.Setenv("MCP_API_URL", "http://localhost:8080")
@@ -37,26 +39,22 @@ func TestFullCLIRequiresConfinement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantSandbox := "read-only"
-	if runtime.GOOS == "windows" {
-		wantSandbox = "danger-full-access"
-	}
-	if got := metadataFromCallOptions(opts)[codexcli.MetadataKeySandbox]; got != wantSandbox {
-		t.Fatalf("personal Windows Codex sandbox = %v, want %s", got, wantSandbox)
+	if got := metadataFromCallOptions(opts)[codexcli.MetadataKeySandbox]; got != "danger-full-access" {
+		t.Fatalf("personal host Codex sandbox = %v, want danger-full-access", got)
 	}
 	t.Setenv("MULTI_USER_MODE", "true")
 	if a.fullCLIEnabled() {
-		t.Fatal("multi-user Windows gained unsandboxed native tools")
+		t.Fatal("multi-user host gained unsandboxed native tools")
 	}
 	t.Setenv("MULTI_USER_MODE", "")
-	t.Setenv("LOCAL_MODE", "false")
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	if a.fullCLIEnabled() {
-		t.Fatal("server-mode Windows gained unsandboxed native tools")
+		t.Fatal("server-mode host gained unsandboxed native tools")
 	}
-	t.Setenv("LOCAL_MODE", "true")
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
 	a.cliSecurityPolicy.Mode = llmtypes.CLISecurityModeIsolated
 	if a.fullCLIEnabled() {
-		t.Fatal("personal Windows capability bypassed an isolated policy")
+		t.Fatal("personal host capability bypassed an isolated policy")
 	}
 	if got := (&Agent{codingAgentToolsMode: codingAgentToolsFull, provider: "claude-code", cliSecurityPolicy: confinedTestPolicy()}).nativeCodingToolsEnabled(); got != (runtime.GOOS == "linux" || runtime.GOOS == "darwin") {
 		t.Fatal("confined full must run with native tools")

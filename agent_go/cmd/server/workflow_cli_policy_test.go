@@ -67,12 +67,21 @@ func TestWorkflowChildPolicyUsesDedicatedGuard(t *testing.T) {
 			common.SetSessionFolderGuardBlockedWritePaths(session, []string{workflow + "/planning"})
 			t.Cleanup(func() { common.ClearSessionShellConfig(session) })
 			for _, tc := range []struct {
-				host string
-				lock bool
-				want string
-			}{{"darwin", true, "seatbelt"}, {"linux", true, "landlock"}, {"linux", false, "bridge"}, {"windows", false, "bridge"}} {
-				t.Run(tc.host+"-"+tc.want, func(t *testing.T) {
+				host       string
+				deployMode string
+				lock       bool
+				want       string
+			}{
+				{"darwin", "local", false, "personal_host"},
+				{"linux", "local", false, "personal_host"},
+				{"windows", "local", false, "personal_host"},
+				{"linux", "server", true, "landlock"},
+				{"linux", "server", false, "bridge"},
+				{"windows", "server", false, "bridge"},
+			} {
+				t.Run(tc.host+"-"+tc.deployMode+"-"+tc.want, func(t *testing.T) {
 					cliHostOS = tc.host
+					t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", tc.deployMode)
 					cliSeatbeltAvailable = func() bool { return tc.lock }
 					cliLandlockRunner = func() (string, bool) { return "/launcher", tc.lock }
 					p, err := api.resolveWorkflowCLIPolicy(ctx, session, "codex-cli", codingAgentWorkspaceWorkingDir(workflow))
@@ -81,12 +90,18 @@ func TestWorkflowChildPolicyUsesDedicatedGuard(t *testing.T) {
 					}
 					if tc.want == "bridge" {
 						if p != nil {
-							t.Fatal("unconfined child received native policy")
+							t.Fatal("unconfined server child received native policy")
 						}
 						return
 					}
-					if p.Mode != llmtypes.CLISecurityModeIsolated || p.PrivateHome == "" || (tc.want == "seatbelt") != p.Seatbelt || (tc.want == "landlock" && p.LandlockRunner != "/launcher") {
-						t.Fatalf("missing confinement: %#v", p)
+					if tc.want == "personal_host" {
+						if p == nil || !p.PersonalHostUnconfined() {
+							t.Fatalf("expected personal_host policy, got %#v", p)
+						}
+						return
+					}
+					if p.Mode != llmtypes.CLISecurityModeIsolated || p.PrivateHome == "" || p.LandlockRunner != "/launcher" {
+						t.Fatalf("missing server confinement: %#v", p)
 					}
 					if !slices.Contains(p.WorkspaceWritePaths, codingAgentWorkspaceWorkingDir(output)) || slices.Contains(p.WorkspaceWritePaths, docs) || slices.Contains(p.WorkspaceWritePaths, filepath.Join(docs, workflow)) {
 						t.Fatalf("child write grant widened: %v", p.WorkspaceWritePaths)

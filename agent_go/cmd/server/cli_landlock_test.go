@@ -16,10 +16,10 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/common"
 )
 
-// The platform decides how coding CLIs run; there is no switch to forget.
-// Every CLI runs locked (Seatbelt on a person's own Mac, Landlock elsewhere),
-// and if the lock cannot be applied the chat loses native tools; nothing runs
-// unconfined.
+// Personal single-user machines (Mac, Linux desktop, Windows, SSH machines) run
+// coding CLIs directly as the user without an AgentWorks OS sandbox. Hosted and
+// multi-user servers always require Landlock confinement and fail closed to
+// bridge-only if confinement or ShellWrap is unavailable.
 func TestDecideCLIConfinement(t *testing.T) {
 	origOS, origRunner, origShellWrap, origSeatbelt := cliHostOS, cliLandlockRunner, cliLandlockShellWrapAvailable, cliSeatbeltAvailable
 	t.Cleanup(func() {
@@ -36,36 +36,39 @@ func TestDecideCLIConfinement(t *testing.T) {
 		provider   string
 		os         string
 		multiUser  string
+		deployMode string
 		workingDir string
 		runner     func() (string, bool)
 		want       cliRunDecision
 	}{
-		{"personal local Windows, full CLI", "claude-code", "windows", "", "/w", noLock, cliRunPersonalWindows},
-		{"multi-user Windows stays bridge-only", "claude-code", "windows", "true", "/w", noLock, cliRunBridgeOnly},
-		{"own Mac, Claude: Seatbelt", "claude-code", "darwin", "", "/w", noLock, cliRunSeatbelt},
-		{"own Mac, Codex: Seatbelt", "codex-cli", "darwin", "", "/w", noLock, cliRunSeatbelt},
-		{"own Mac, Cursor: Seatbelt", "cursor-cli", "darwin", "", "/w", noLock, cliRunSeatbelt},
-		{"own Mac, Muse: Seatbelt", "muse-cli", "darwin", "", "/w", noLock, cliRunSeatbelt},
-		{"own Mac, no working folder fails closed", "claude-code", "darwin", "", "", noLock, cliRunBridgeOnly},
-		{"multi-user Mac has no lock, fails closed", "claude-code", "darwin", "true", "/w", noLock, cliRunBridgeOnly},
-		{"Linux server with the lock", "claude-code", "linux", "true", "/w", withLock, cliRunConfined},
-		{"Linux without MULTI_USER_MODE still locks", "codex-cli", "linux", "", "/w", withLock, cliRunConfined},
-		{"Linux whose lock is broken fails closed", "claude-code", "linux", "true", "/w", noLock, cliRunBridgeOnly},
-		{"Linux with no working folder fails closed", "claude-code", "linux", "true", "", withLock, cliRunBridgeOnly},
+		{"personal local Windows, unconfined", "claude-code", "windows", "", "local", "/w", noLock, cliRunPersonalHost},
+		{"multi-user Windows stays bridge-only", "claude-code", "windows", "true", "local", "/w", noLock, cliRunBridgeOnly},
+		{"own Mac, Claude: personal host unconfined", "claude-code", "darwin", "", "local", "/w", noLock, cliRunPersonalHost},
+		{"own Mac, Codex: personal host unconfined", "codex-cli", "darwin", "", "local", "/w", noLock, cliRunPersonalHost},
+		{"own Mac, Cursor: personal host unconfined", "cursor-cli", "darwin", "", "local", "/w", noLock, cliRunPersonalHost},
+		{"own Mac, Muse: personal host unconfined", "muse-cli", "darwin", "", "local", "/w", noLock, cliRunPersonalHost},
+		{"own Mac, no working folder fails closed", "claude-code", "darwin", "", "local", "", noLock, cliRunBridgeOnly},
+		{"multi-user Mac has no lock, fails closed", "claude-code", "darwin", "true", "local", "/w", noLock, cliRunBridgeOnly},
+		{"server-mode Mac has no lock, fails closed", "claude-code", "darwin", "", "server", "/w", noLock, cliRunBridgeOnly},
+		{"personal local Linux / SSH machine: unconfined", "codex-cli", "linux", "", "local", "/w", noLock, cliRunPersonalHost},
+		{"personal local Linux with Landlock still runs unconfined", "claude-code", "linux", "", "local", "/w", withLock, cliRunPersonalHost},
+		{"Linux server (multi-user) with the lock", "claude-code", "linux", "true", "local", "/w", withLock, cliRunConfined},
+		{"Linux server (deployment_mode=server) locks", "codex-cli", "linux", "", "server", "/w", withLock, cliRunConfined},
+		{"Linux with unset deployment_mode locks as server", "codex-cli", "linux", "", "", "/w", withLock, cliRunConfined},
+		{"Linux server whose lock is broken fails closed", "claude-code", "linux", "true", "server", "/w", noLock, cliRunBridgeOnly},
+		{"Linux server with no working folder fails closed", "claude-code", "linux", "true", "server", "", withLock, cliRunBridgeOnly},
 	}
 	for _, tc := range cases {
 		cliHostOS, cliLandlockRunner = tc.os, tc.runner
 		t.Setenv("MULTI_USER_MODE", tc.multiUser)
+		t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", tc.deployMode)
 		got, runner, why := decideCLIConfinement(tc.provider, tc.workingDir)
 		if got != tc.want {
 			t.Errorf("%s: got %s, want %s", tc.name, got, tc.want)
 		}
-		// PLAT-856-442: Mac Codex stores its journals in the launcher's private
-		// CODEX_HOME, even though the person's ordinary HOME remains open.
-		if tc.os == runtime.GOOS && tc.provider == "codex-cli" && tc.want == cliRunSeatbelt {
-			env := cliNativeHomeEnvironment(tc.provider, "/runtime")
-			if env["CODEX_HOME"] != filepath.Join(cliPrivateHome(tc.provider, "/runtime"), ".codex") || env["HOME"] != "" {
-				t.Fatalf("Mac native-store routing diverges from launch: %v", env)
+		if got == cliRunPersonalHost {
+			if env := cliNativeHomeEnvironment(tc.provider, "/runtime"); env != nil {
+				t.Fatalf("%s: personal host overrode native home env: %v", tc.name, env)
 			}
 		}
 		if got == cliRunConfined && runner == "" {
@@ -83,14 +86,20 @@ func TestDecideCLIConfinement(t *testing.T) {
 	}
 }
 
-// A Mac without sandbox-exec runs bridge-only, never unconfined.
+// A personal Mac no longer requires sandbox-exec, while server/multi-user Mac still fails closed.
 func TestDecideCLIConfinementWithoutSandboxExec(t *testing.T) {
-	origOS, origSeatbelt := cliHostOS, cliSeatbeltAvailable
-	t.Cleanup(func() { cliHostOS, cliSeatbeltAvailable = origOS, origSeatbelt })
+	origOS, origSeatbelt, origRunner := cliHostOS, cliSeatbeltAvailable, cliLandlockRunner
+	t.Cleanup(func() { cliHostOS, cliSeatbeltAvailable, cliLandlockRunner = origOS, origSeatbelt, origRunner })
 	cliHostOS, cliSeatbeltAvailable = "darwin", func() bool { return false }
+	cliLandlockRunner = func() (string, bool) { return "", false }
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
 	t.Setenv("MULTI_USER_MODE", "")
+	if got, _, _ := decideCLIConfinement("claude-code", "/w"); got != cliRunPersonalHost {
+		t.Fatalf("personal Mac got %s, want personal_host", got)
+	}
+	t.Setenv("MULTI_USER_MODE", "true")
 	if got, _, why := decideCLIConfinement("claude-code", "/w"); got != cliRunBridgeOnly || why == "" {
-		t.Fatalf("got %s (%q), want bridge_only", got, why)
+		t.Fatalf("multi-user Mac got %s (%q), want bridge_only", got, why)
 	}
 }
 
@@ -181,14 +190,16 @@ func TestLocalDesktopImportSplitPreservesConfinement(t *testing.T) {
 		}
 	}
 
-	// Darwin keeps Seatbelt; personal local Linux keeps Landlock and preserves host grants.
+	// Personal local Mac and Linux/SSH machines run unconfined (personal_host)
+	// and preserve host folder paths; server and multi-user hosts keep strict
+	// Landlock confinement and drop host grants.
 	cliHostOS, cliLandlockRunner = "darwin", withLock
-	if got, _, _ := decideCLIConfinement("claude-code", "/w"); got != cliRunSeatbelt {
-		t.Fatalf("darwin local confinement = %s, want seatbelt", got)
+	if got, _, _ := decideCLIConfinement("claude-code", "/w"); got != cliRunPersonalHost {
+		t.Fatalf("darwin local confinement = %s, want personal_host", got)
 	}
 	cliHostOS, cliLandlockRunner = "linux", withLock
-	if got, _, _ := decideCLIConfinement("claude-code", "/w"); got != cliRunConfined {
-		t.Fatalf("linux local confinement = %s, want confined", got)
+	if got, _, _ := decideCLIConfinement("claude-code", "/w"); got != cliRunPersonalHost {
+		t.Fatalf("linux local confinement = %s, want personal_host", got)
 	}
 	// filepath.IsAbs follows the real host: "/home/someone" is not absolute on a Windows runner.
 	if runtime.GOOS != "windows" {
@@ -250,9 +261,9 @@ func TestCLISandboxPolicyPersonalLinuxPreservesHostAndBlockedPaths(t *testing.T)
 	common.SetSessionFolderGuardBlockedPaths(session, []string{"Crew/p/db/db.sqlite"})
 	common.SetSessionFolderGuardBlockedWritePaths(session, []string{"Crew/p/planning/"})
 
-	decision, runner, _ := decideCLIConfinement("claude-code", "/w/run")
-	if decision != cliRunConfined || runner == "" {
-		t.Fatalf("personal linux confinement = (%s, %q), want confined with runner", decision, runner)
+	decision, _, _ := decideCLIConfinement("claude-code", "/w/run")
+	if decision != cliRunPersonalHost {
+		t.Fatalf("personal linux confinement = %s, want personal_host", decision)
 	}
 	policy := cliLandlockPolicyForSession(session, "claude-code", "/w/run", nil)
 	has := func(list []string, want string) bool {
@@ -298,13 +309,13 @@ func TestDecideCLIConfinementShellWrapDesktopVsServer(t *testing.T) {
 	log.SetOutput(&logs)
 	t.Cleanup(func() { log.SetOutput(origOut) })
 
-	// 1. Personal Linux desktop with userns_restricted -> stays confined and sets AllowSkipShellWrap=true.
+	// 1. Personal Linux desktop / SSH machine -> runs unconfined (personal_host) even when userns is restricted.
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
 	t.Setenv("MULTI_USER_MODE", "")
 	cliLandlockShellWrapAvailable = func(string) (bool, string) { return false, "userns_restricted" }
 	policy, decision, why := cliConfinementHost().Policy("sess-desktop", "claude-code", "/w/run", nil)
-	if decision != cliRunConfined || policy == nil || !policy.AllowSkipShellWrap {
-		t.Fatalf("personal Linux desktop: decision=%s why=%q policy=%+v, want confined with AllowSkipShellWrap=true", decision, why, policy)
+	if decision != cliRunPersonalHost || policy == nil || !policy.PersonalHostUnconfined() {
+		t.Fatalf("personal Linux desktop: decision=%s why=%q policy=%+v, want personal_host unconfined", decision, why, policy)
 	}
 
 	// 2. Multi-user Linux server with userns_restricted -> fails closed to bridge-only + structured log.
@@ -350,10 +361,6 @@ func TestLinuxReducedSandboxCapabilitiesAndLogging(t *testing.T) {
 	t.Cleanup(func() {
 		cliHostOS, cliLandlockRunner, cliLandlockShellWrapAvailable = origOS, origRunner, origShellWrap
 	})
-	reducedSandboxWarningLogged.Range(func(k, _ any) bool { reducedSandboxWarningLogged.Delete(k); return true })
-	t.Cleanup(func() {
-		reducedSandboxWarningLogged.Range(func(k, _ any) bool { reducedSandboxWarningLogged.Delete(k); return true })
-	})
 
 	var logs bytes.Buffer
 	origOut := log.Writer()
@@ -375,7 +382,7 @@ func TestLinuxReducedSandboxCapabilitiesAndLogging(t *testing.T) {
 		return out
 	}
 
-	// 1. Personal Linux AppImage with userns_restricted -> emits linux_sandbox and logs once.
+	// 1. Personal Linux AppImage with userns_restricted -> omitted because personal Linux runs unconfined.
 	cliHostOS = "linux"
 	const appImageRunner = "/tmp/.mount_AgentWorks/resources/bin/video-studio-landlock-runner"
 	cliLandlockRunner = func() (string, bool) { return appImageRunner, true }
@@ -384,19 +391,11 @@ func TestLinuxReducedSandboxCapabilitiesAndLogging(t *testing.T) {
 	t.Setenv("MULTI_USER_MODE", "")
 	t.Setenv("APPIMAGE", "/home/owner/AgentWorks.AppImage")
 
-	caps := fetchCaps()
-	rawSB, ok := caps["linux_sandbox"].(map[string]interface{})
-	if !ok {
-		t.Fatalf("expected linux_sandbox in capabilities, got %+v", caps["linux_sandbox"])
+	if caps := fetchCaps(); caps["linux_sandbox"] != nil {
+		t.Fatalf("personal Linux should omit linux_sandbox, got %+v", caps["linux_sandbox"])
 	}
-	if rawSB["reduced"] != true || rawSB["reason"] != "userns_restricted" || rawSB["package_kind"] != "appimage" || rawSB["fix_url"] != linuxDebReleasesURL {
-		t.Fatalf("unexpected linux_sandbox payload: %+v", rawSB)
-	}
-	// Second poll must not duplicate the warning log line.
-	_ = fetchCaps()
-	wantLog := "[SANDBOX] event=reduced_sandbox_warning reason=userns_restricted package=appimage runner=" + appImageRunner
-	if count := strings.Count(logs.String(), wantLog); count != 1 {
-		t.Fatalf("expected %q once in logs, got %d:\n%s", wantLog, count, logs.String())
+	if logs.Len() != 0 {
+		t.Fatalf("personal Linux should not log reduced_sandbox_warning, got:\n%s", logs.String())
 	}
 
 	// 2. Personal Linux .deb with ShellWrap working -> omitted.

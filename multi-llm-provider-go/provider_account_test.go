@@ -49,3 +49,55 @@ func TestProviderAccountBindingOverridesCallerAndCloneKeepsResolver(t *testing.T
 		t.Fatal("missing authorization resolver was accepted")
 	}
 }
+
+func TestPersonalHostPreservesRealHomeWhileKeepingProviderConfigDirs(t *testing.T) {
+	base := []string{"HOME=/Users/real-dev", "XDG_CONFIG_HOME=/Users/real-dev/.config", "PATH=/usr/bin"}
+	accountEnv := map[string]string{
+		"HOME":                "/Users/real-dev/.local/state/agentworks/provider-connections/acct-1/home",
+		"XDG_CONFIG_HOME":     "/Users/real-dev/.local/state/agentworks/provider-connections/acct-1/home/.config",
+		"CLAUDE_CONFIG_DIR":   "/Users/real-dev/.local/state/agentworks/provider-connections/acct-1/home/.claude",
+		"CODEX_HOME":          "/Users/real-dev/.local/state/agentworks/provider-connections/acct-1/home/.codex",
+		"CURSOR_CONFIG_DIR":   "/Users/real-dev/.local/state/agentworks/provider-connections/acct-1/home/.cursor",
+		"PI_CODING_AGENT_DIR": "/Users/real-dev/.local/state/agentworks/provider-connections/acct-1/home/.pi/agent",
+	}
+	for _, tc := range []struct {
+		provider string
+		wantKey  string
+	}{
+		{"claude-code", "CLAUDE_CONFIG_DIR=" + accountEnv["CLAUDE_CONFIG_DIR"]},
+		{"codex-cli", "CODEX_HOME=" + accountEnv["CODEX_HOME"]},
+		{"cursor-cli", "CURSOR_CONFIG_DIR=" + accountEnv["CURSOR_CONFIG_DIR"]},
+		{"pi-cli", "PI_CODING_AGENT_DIR=" + accountEnv["PI_CODING_AGENT_DIR"]},
+	} {
+		opts := &llmtypes.CallOptions{
+			CLISecurity: &llmtypes.CLISecurityPolicy{
+				Provider:             tc.provider,
+				Mode:                 llmtypes.CLISecurityModeCompatibility,
+				ApprovedCapabilities: []string{llmtypes.PersonalHostCapability},
+			},
+		}
+		llmtypes.WithProviderAccountEnvironment(accountEnv)(opts)
+		merged := llmtypes.MergeCodingAgentSecretEnvironment(base, opts)
+		if !slices.Contains(merged, "HOME=/Users/real-dev") {
+			t.Fatalf("%s personal host overwrote real HOME: %v", tc.provider, merged)
+		}
+		if !slices.Contains(merged, tc.wantKey) {
+			t.Fatalf("%s personal host dropped %s: %v", tc.provider, tc.wantKey, merged)
+		}
+	}
+
+	// Confined/server runs without personal_host still isolate HOME.
+	serverOpts := &llmtypes.CallOptions{
+		CLISecurity: &llmtypes.CLISecurityPolicy{
+			Provider:       "claude-code",
+			Mode:           llmtypes.CLISecurityModeIsolated,
+			PrivateHome:    "/srv/sandbox/home",
+			LandlockRunner: "/usr/lib/agentworks/landlock-run",
+		},
+	}
+	llmtypes.WithProviderAccountEnvironment(accountEnv)(serverOpts)
+	serverMerged := llmtypes.MergeCodingAgentSecretEnvironment(base, serverOpts)
+	if slices.Contains(serverMerged, "HOME=/Users/real-dev") {
+		t.Fatalf("server run leaked real HOME: %v", serverMerged)
+	}
+}

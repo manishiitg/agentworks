@@ -53,7 +53,7 @@ func WithProviderAccountEnvironment(environment map[string]string) CallOption {
 }
 func providerAccountPathKey(key string) bool {
 	switch key {
-	case "HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR", PiAgentTemplateDirKey, MuseBaseURLKey, AnthropicBaseURLKey, CursorBackendURLKey, CodexBaseURLKey:
+	case "HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "CURSOR_CONFIG_DIR", "PI_CODING_AGENT_DIR", PiAgentTemplateDirKey, MuseBaseURLKey, AnthropicBaseURLKey, CursorBackendURLKey, CodexBaseURLKey:
 		return true
 	}
 	return false
@@ -92,6 +92,14 @@ func ProviderAccountEnvironment(opts *CallOptions) map[string]string {
 	}
 	return result
 }
+func providerPreservesRealHomeOnPersonalHost(provider string) bool {
+	switch strings.ToLower(strings.TrimSpace(provider)) {
+	case "claude-code", "codex-cli", "pi-cli", "cursor-cli":
+		return true
+	}
+	return false
+}
+
 func mergeProviderAccountEnvironment(base []string, opts *CallOptions) []string {
 	env := ProviderAccountEnvironment(opts)
 	// Which credentials the CLI receives is decided by the real account alone.
@@ -99,6 +107,21 @@ func mergeProviderAccountEnvironment(base []string, opts *CallOptions) []string 
 	if accountBound {
 		for key, value := range providerAccountCredentials(opts) {
 			env[key] = value
+		}
+	}
+	// On a personal machine (no OS sandbox), preserve the user's real HOME (and
+	// XDG dirs where not needed by the CLI's own login layout) so everything
+	// under ~ works identically to Claude Terminal / Claude Desktop while
+	// per-account AI logins remain separated by their CLI-specific env vars.
+	if opts != nil && opts.CLISecurity.PersonalHostUnconfined() {
+		provider := strings.ToLower(strings.TrimSpace(opts.CLISecurity.Provider))
+		if providerPreservesRealHomeOnPersonalHost(provider) {
+			delete(env, "HOME")
+			delete(env, "XDG_CONFIG_HOME")
+			delete(env, "XDG_DATA_HOME")
+			delete(env, "XDG_STATE_HOME")
+		} else if provider == "muse-cli" {
+			delete(env, "HOME")
 		}
 	}
 	// A confined CLI's home replaces the account's (or server's) paths.

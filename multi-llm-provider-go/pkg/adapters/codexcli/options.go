@@ -422,13 +422,13 @@ func WithStreamTmuxScreen(enabled bool) llmtypes.CallOption {
 }
 
 // codexSandboxUnderConfinement avoids nesting Codex's own sandbox inside the
-// platform's kernel sandbox. macOS refuses nested sandbox-exec; on Linux,
-// Bubblewrap cannot build its mount namespace under the Landlock grants.
-// The outer launcher still enforces workspace limits on every child process.
-// Keep Linux bridge-only sessions read-only as an additional write restriction.
+// platform's kernel sandbox, and disables Codex's workspace-write box on
+// unconfined personal machines so users get native laptop/SSH machine access
+// (ssh, kubectl, sibling folders) matching Claude Code. Keep read-only sessions
+// read-only.
 func codexSandboxUnderConfinement(opts *llmtypes.CallOptions, sandbox string) string {
 	if opts != nil && (opts.CLISecurity.SeatbeltEnforced() ||
-		(sandbox == "workspace-write" && opts.CLISecurity.LandlockEnforced())) {
+		(sandbox == "workspace-write" && (opts.CLISecurity.LandlockEnforced() || opts.CLISecurity.PersonalHostUnconfined()))) {
 		return "danger-full-access"
 	}
 	return sandbox

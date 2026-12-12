@@ -30,6 +30,8 @@ func TestCodexSandboxUnderConfinement(t *testing.T) {
 		{"no options", nil, "workspace-write", "workspace-write"},
 		{"no policy", &llmtypes.CallOptions{}, "workspace-write", "workspace-write"},
 		{"compatibility", &llmtypes.CallOptions{CLISecurity: &llmtypes.CLISecurityPolicy{Mode: llmtypes.CLISecurityModeCompatibility, PrivateHome: policy.PrivateHome, LandlockRunner: policy.LandlockRunner, Seatbelt: true}}, "workspace-write", "workspace-write"},
+		{"personal host unconfined workspace-write", &llmtypes.CallOptions{CLISecurity: &llmtypes.CLISecurityPolicy{Mode: llmtypes.CLISecurityModeCompatibility, ApprovedCapabilities: []string{llmtypes.PersonalHostCapability}}}, "workspace-write", "danger-full-access"},
+		{"personal host unconfined keeps read-only", &llmtypes.CallOptions{CLISecurity: &llmtypes.CLISecurityPolicy{Mode: llmtypes.CLISecurityModeCompatibility, ApprovedCapabilities: []string{llmtypes.PersonalHostCapability}}}, "read-only", "read-only"},
 		{"incomplete policy", &llmtypes.CallOptions{CLISecurity: &llmtypes.CLISecurityPolicy{Mode: llmtypes.CLISecurityModeIsolated, LandlockRunner: policy.LandlockRunner, Seatbelt: true}}, "workspace-write", "workspace-write"},
 	}
 	for _, test := range tests {

@@ -181,15 +181,17 @@ func TestForkAgyACPNativeSkipsWhenTruncatedOrDifferentAccountAndFallsBackOnError
 		t.Fatalf("different-account fork called ACP session/fork %d times, want 0", calls)
 	}
 
-	// 3. Confined Linux per-session private stores differ (sourceStore != destStore), so ACP session/fork is skipped.
+	// 3. Confined Linux server per-session private stores differ (sourceStore != destStore), so ACP session/fork is skipped.
 	cliHostOS = "linux"
 	cliLandlockRunner = func() (string, bool) { return "/usr/lib/agentworks/landlock-run", true }
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	if _, err := f.api.forkCrewNativeRuntimeCut(req, parent, dest, forkCutPoint{}); err == nil {
 		t.Fatal("expected SQLite export error on confined Linux when no .db exists")
 	}
 	if calls != 0 {
 		t.Fatalf("confined Linux fork called ACP session/fork %d times, want 0", calls)
 	}
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
 	cliHostOS, cliLandlockRunner = "darwin", origRunner
 
 	// 4. When ACP session/fork returns an error, it falls back cleanly to SQLite export (which here fails because no .db exists).
