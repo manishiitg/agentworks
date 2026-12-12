@@ -141,7 +141,7 @@ export function SectionLinkPromptDialog({
     ? 'Agents in linked projects can discover and message each other without typing #. Files and databases stay separate.'
     : prompt.kind === 'unlink'
       ? `${prompt.subject.name} is linked with ${prompt.candidates.length} ${prompt.candidates.length === 1 ? 'project' : 'projects'} in this section. Unlinking stops automatic reach between them.`
-      : `Projects stay in More projects. You can keep existing links between the ${prompt.projects.length} projects in this section or unlink them.`
+      : `Projects stay in All projects. You can keep existing links between the ${prompt.projects.length} projects in this section or unlink them.`
 
   return createPortal(
     <div
