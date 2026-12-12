@@ -1107,7 +1107,7 @@ const MarkdownRendererImpl: React.FC<MarkdownRendererProps> = ({
         child.type === 'element' && child.tagName === 'img' || child.type === 'text' && !(child.value ?? '').trim())
       return gallery
         ? <p role="group" aria-label={`Image gallery · ${imageCount} images`} data-image-gallery className={`not-prose my-3 grid max-w-3xl grid-cols-2 items-start gap-3 [&_img]:!my-0 [&_img]:max-h-48 ${imageCount > 2 ? 'sm:grid-cols-3' : ''}`}>{children}</p>
-        : <p className="mb-2 last:mb-0 text-sm leading-6 text-gray-700 dark:text-gray-300 break-words overflow-wrap-anywhere">{children}</p>
+        : <p className="mb-2 last:mb-0 text-sm leading-6 text-foreground/85 break-words overflow-wrap-anywhere">{children}</p>
     },
     code: ({ className, children, inline, ...props }: React.HTMLAttributes<HTMLElement> & { inline?: boolean }) => {
       const match = /language-(\w+)/.exec(className || '')
@@ -1150,10 +1150,11 @@ const MarkdownRendererImpl: React.FC<MarkdownRendererProps> = ({
         )
       }
 
-      // For inline code, use simple styling (break-words keeps short IDs/SHAs intact instead of splitting mid-word, #5805)
+      // For inline code, use simple styling (break-words keeps short IDs/SHAs intact instead of splitting mid-word, #5805).
+      // Keep text-foreground/80 (not text-primary, which carries !important in index.css) so inline code stays quiet and themeable (#7201).
       if (isInline || !match) {
         return (
-          <code className="bg-muted/70 px-1 py-0.5 rounded text-xs font-mono break-words text-primary" {...props}>
+          <code className="bg-muted/70 px-1 py-0.5 rounded text-xs font-mono break-words text-foreground/80" {...props}>
             {children}
           </code>
         )
@@ -1305,19 +1306,19 @@ const MARKDOWN_REMARK_BASE = [[remarkGfm, { singleTilde: false }], remarkImageGa
 const MARKDOWN_REMARK_WITH_FILES = [[remarkGfm, { singleTilde: false }], remarkImageGallery, remarkChatFilePaths] as const
 
 const MARKDOWN_STATIC_COMPONENTS = {
-  h1: ({ children }: { children?: React.ReactNode }) => <h1 className="text-2xl font-bold mb-2 mt-4 first:mt-0 text-gray-900 dark:text-gray-100 break-words overflow-wrap-anywhere border-b border-gray-200 dark:border-gray-700 pb-2">{children}</h1>,
-  h2: ({ children }: { children?: React.ReactNode }) => <h2 className="text-xl font-semibold mb-2 mt-3 first:mt-0 text-gray-900 dark:text-gray-100 break-words overflow-wrap-anywhere">{children}</h2>,
-  h3: ({ children }: { children?: React.ReactNode }) => <h3 className="text-lg font-semibold mb-1.5 mt-2 first:mt-0 text-gray-900 dark:text-gray-100 break-words overflow-wrap-anywhere">{children}</h3>,
-  h4: ({ children }: { children?: React.ReactNode }) => <h4 className="text-base font-semibold mb-1.5 mt-2 first:mt-0 text-gray-900 dark:text-gray-100 break-words overflow-wrap-anywhere">{children}</h4>,
+  h1: ({ children }: { children?: React.ReactNode }) => <h1 className="text-2xl font-bold mb-2 mt-4 first:mt-0 text-foreground break-words overflow-wrap-anywhere border-b border-border pb-2">{children}</h1>,
+  h2: ({ children }: { children?: React.ReactNode }) => <h2 className="text-xl font-semibold mb-2 mt-3 first:mt-0 text-foreground break-words overflow-wrap-anywhere">{children}</h2>,
+  h3: ({ children }: { children?: React.ReactNode }) => <h3 className="text-lg font-semibold mb-1.5 mt-2 first:mt-0 text-foreground break-words overflow-wrap-anywhere">{children}</h3>,
+  h4: ({ children }: { children?: React.ReactNode }) => <h4 className="text-base font-semibold mb-1.5 mt-2 first:mt-0 text-foreground break-words overflow-wrap-anywhere">{children}</h4>,
   ul: ({ children }: { children?: React.ReactNode }) => <ul className="list-disc list-outside mb-2 space-y-1 pl-6 min-w-0">{children}</ul>,
   ol: ({ children }: { children?: React.ReactNode }) => <ol className="list-decimal list-outside mb-2 space-y-1 pl-6 min-w-0">{children}</ol>,
-  li: ({ children }: { children?: React.ReactNode }) => <li className="pl-1 text-sm break-words overflow-wrap-anywhere leading-6 text-gray-700 dark:text-gray-300">{children}</li>,
+  li: ({ children }: { children?: React.ReactNode }) => <li className="pl-1 text-sm break-words overflow-wrap-anywhere leading-6 text-foreground/85">{children}</li>,
   blockquote: ({ children }: { children?: React.ReactNode }) => (
     <blockquote className="border-l-4 border-blue-500 dark:border-blue-400 pl-4 py-1.5 my-2 bg-blue-50 dark:bg-blue-900/20 rounded-r text-sm break-words overflow-wrap-anywhere text-gray-700 dark:text-gray-300 italic">
       {children}
     </blockquote>
   ),
-  strong: ({ children }: { children?: React.ReactNode }) => <strong className="font-semibold break-words overflow-wrap-anywhere text-gray-900 dark:text-gray-100">{children}</strong>,
+  strong: ({ children }: { children?: React.ReactNode }) => <strong className="font-semibold break-words overflow-wrap-anywhere text-foreground">{children}</strong>,
   em: ({ children }: { children?: React.ReactNode }) => <em className="italic break-words overflow-wrap-anywhere">{children}</em>,
   hr: () => <hr className="my-6 border-gray-300 dark:border-gray-600" />,
   table: ({ children }: { children?: React.ReactNode }) => <MarkdownTable>{children}</MarkdownTable>,
