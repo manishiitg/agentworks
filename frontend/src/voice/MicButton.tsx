@@ -63,6 +63,7 @@ const shortcutTakers: object[] = []
 const ALT_HOLD_MS = 300
 const SPACE_HOLD_MS = 280
 const TOUCH_HOLD_MS = 250
+const HOLD_RELEASE_TAIL_MS = 250
 const TOUCH_SLIDE_CANCEL_PX = 72
 const TOUCH_SLIDE_LOCK_PX = 56
 
@@ -246,8 +247,10 @@ export const MicButton = forwardRef(function MicButton({
   const finish = useCallback(async () => {
     finishWhenListeningRef.current = false
     clearTouchPress()
-    const text = (await stop()).trim()
-    const wasKeyboardHold = triggerModeRef.current === 'hold-alt' || triggerModeRef.current === 'hold-space'
+    const trigger = triggerModeRef.current
+    const isHoldTrigger = trigger === 'hold-alt' || trigger === 'hold-space' || trigger === 'hold-touch'
+    const text = (await stop(isHoldTrigger ? { tailMs: HOLD_RELEASE_TAIL_MS } : undefined)).trim()
+    const wasKeyboardHold = trigger === 'hold-alt' || trigger === 'hold-space'
     const shouldAutoSubmit = autoSubmitOnStop
       ? autoSubmitOnStop()
       : (wasKeyboardHold && useChatDisplayStore.getState().voiceAutoSendHold)
@@ -729,19 +732,27 @@ export const MicButton = forwardRef(function MicButton({
       </span>
     ) : (
       <span className="flex flex-col gap-1.5 rounded-xl border border-border bg-card px-3 py-2 text-xs text-foreground shadow-sm" role="status">
-        <span className="flex flex-wrap items-start gap-x-2">
+        <span className="flex items-start gap-2">
           <span className="mt-1.5 h-2 w-2 shrink-0 animate-pulse rounded-full bg-red-500" aria-hidden="true" />
           <span className="sr-only">{recording ? 'Listening' : 'Finishing'}</span>
           <span
-            className={`min-w-40 flex-1 whitespace-pre-wrap break-words leading-5 ${transcriptPreview ? '' : 'italic text-muted-foreground'}`}
+            className={`min-w-0 flex-1 whitespace-pre-wrap break-words leading-5 ${transcriptPreview ? '' : 'italic text-muted-foreground'}`}
             title={transcript || undefined}
           >
-            {transcriptPreview || 'Listening…'}
+            {transcriptPreview || (recording ? 'Listening…' : 'Finishing…')}
           </span>
-          {recording && liveModeHint && (
+          {!transcriptPreview && recording && liveModeHint && (
             <span className="hidden shrink-0 pt-0.5 text-[11px] text-muted-foreground sm:inline">{liveModeHint}</span>
           )}
         </span>
+        {transcriptPreview && liveModeHint && (
+          <span
+            data-testid="voice-live-hint-row"
+            className="hidden pl-4 text-[11px] text-muted-foreground sm:block"
+          >
+            {micState === 'transcribing' ? 'Finishing…' : liveModeHint}
+          </span>
+        )}
         {showFirstClickTip && (
           <span className="flex items-center justify-between gap-2 border-t border-border pt-1.5 text-[11px] text-muted-foreground">
             <span className="flex min-w-0 flex-wrap items-center gap-1">

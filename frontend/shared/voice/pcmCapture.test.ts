@@ -1,0 +1,85 @@
+// @vitest-environment happy-dom
+import { afterEach, expect, it, vi } from 'vitest'
+import { PCM_CHUNK_SAMPLES, PCM_SAMPLE_RATE, startPcmCapture } from './pcmCapture'
+
+function makeFakeAudioEnv() {
+  let portHandler: ((ev: MessageEvent<Float32Array>) => void) | null = null
+  const workletNode = {
+    port: {
+      get onmessage() { return portHandler },
+      set onmessage(fn: ((ev: MessageEvent<Float32Array>) => void) | null) { portHandler = fn },
+    },
+    connect: vi.fn(),
+    disconnect: vi.fn(),
+  }
+  const sourceNode = { connect: vi.fn(), disconnect: vi.fn() }
+  const gainNode = { gain: { value: 1 }, connect: vi.fn(), disconnect: vi.fn() }
+
+  class FakeAudioWorkletNode {
+    constructor() { return workletNode }
+  }
+  vi.stubGlobal('AudioWorkletNode', FakeAudioWorkletNode)
+  vi.stubGlobal('URL', {
+    createObjectURL: vi.fn(() => 'blob:fake-worklet'),
+    revokeObjectURL: vi.fn(),
+  })
+
+  const ctx = {
+    sampleRate: PCM_SAMPLE_RATE,
+    state: 'running',
+    destination: {},
+    audioWorklet: { addModule: vi.fn(async () => {}) },
+    resume: vi.fn(async () => {}),
+    createMediaStreamSource: vi.fn(() => sourceNode),
+    createGain: vi.fn(() => gainNode),
+  } as unknown as AudioContext
+
+  const emitQuantum = (samples: Float32Array) => {
+    portHandler?.({ data: samples } as MessageEvent<Float32Array>)
+  }
+
+  return { ctx, emitQuantum, sourceNode, workletNode, gainNode }
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+it('flushes trailing buffered samples (< 160 ms) on stop() and never double-flushes', async () => {
+  const { ctx, emitQuantum } = makeFakeAudioEnv()
+  const chunks: ArrayBuffer[] = []
+
+  const capture = await startPcmCapture(ctx, {} as MediaStream, (pcm) => {
+    chunks.push(pcm)
+  })
+
+  // Emit 640 samples (40 ms at 16 kHz) — less than one full 2560-sample chunk.
+  const partial = new Float32Array(640).fill(0.5)
+  emitQuantum(partial)
+  expect(chunks).toHaveLength(0)
+
+  // Default stop() flushes the partial tail so those 40 ms aren't dropped.
+  capture.stop()
+  expect(chunks).toHaveLength(1)
+  expect(chunks[0].byteLength).toBe(640 * 2)
+
+  // Calling stop() again is a no-op.
+  capture.stop()
+  expect(chunks).toHaveLength(1)
+})
+
+it('discards buffered samples when stop(false) is called on cancel', async () => {
+  const { ctx, emitQuantum } = makeFakeAudioEnv()
+  const chunks: ArrayBuffer[] = []
+
+  const capture = await startPcmCapture(ctx, {} as MediaStream, (pcm) => {
+    chunks.push(pcm)
+  })
+
+  emitQuantum(new Float32Array(PCM_CHUNK_SAMPLES + 500).fill(0.25))
+  expect(chunks).toHaveLength(1)
+  expect(chunks[0].byteLength).toBe(PCM_CHUNK_SAMPLES * 2)
+
+  capture.stop(false)
+  expect(chunks).toHaveLength(1)
+})

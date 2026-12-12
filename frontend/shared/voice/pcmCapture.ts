@@ -31,7 +31,12 @@ class PcmCollector extends AudioWorkletProcessor {
 registerProcessor('pcm-collector', PcmCollector)
 `
 
-export type PcmCapture = { stop: () => void }
+export type PcmCapture = {
+  /** Stops capturing audio. By default flushes any remaining buffered samples
+   *  (< PCM_CHUNK_SAMPLES) to `onChunk` so the last ~0–160 ms of speech is not
+   *  discarded on stop; pass `false` when cancelling. */
+  stop: (flush?: boolean) => void
+}
 
 // Contexts whose worklet module is already registered, so a capture started
 // after ensurePcmWorklet() does not pay the module load twice.
@@ -95,8 +100,15 @@ export async function startPcmCapture(
   silence.connect(ctx.destination)
 
   return {
-    stop: () => {
+    stop: (flush = true) => {
       node.port.onmessage = null
+      if (flush && pending.length > 0) {
+        const tail = pending
+        pending = []
+        onChunk(floatTo16BitPCM(tail))
+      } else {
+        pending = []
+      }
       try { source.disconnect() } catch { /* already disconnected */ }
       try { node.disconnect() } catch { /* already disconnected */ }
       try { silence.disconnect() } catch { /* already disconnected */ }

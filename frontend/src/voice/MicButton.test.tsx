@@ -186,6 +186,7 @@ it('supports Hold ⌥ push-to-talk (auto-dismissing tip), Esc cancel without ins
     window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt', bubbles: true }))
   })
   expect(fixture.stop).toHaveBeenCalledTimes(1)
+  expect(fixture.stop).toHaveBeenCalledWith({ tailMs: 250 })
   expect(onText).toHaveBeenCalledWith('spoken text', true)
 
   // Turning off voiceAutoSendHold switches Hold ⌥ back to insert-only (autoSubmit=false).
@@ -231,6 +232,7 @@ it('supports Hold ⌥ push-to-talk (auto-dismissing tip), Esc cancel without ins
     vi.advanceTimersByTime(80)
     window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt', bubbles: true }))
   })
+  expect(fixture.stop).toHaveBeenCalledWith(undefined)
   expect(onText).toHaveBeenCalledWith('spoken text', false)
 
   // Pressing Esc while listening cancels without delivering text.
@@ -262,6 +264,7 @@ it('supports Hold ⌥ push-to-talk (auto-dismissing tip), Esc cancel without ins
   await act(async () => {
     window.dispatchEvent(new KeyboardEvent('keyup', { key: ' ', code: 'Space', bubbles: true, cancelable: true }))
   })
+  expect(fixture.stop).toHaveBeenCalledWith({ tailMs: 250 })
   expect(onText).toHaveBeenCalledWith('spoken text', true)
 })
 
@@ -372,6 +375,7 @@ it('supports WhatsApp-style touch hold-to-talk, slide-left to cancel, and Lock t
     micBtn.dispatchEvent(new PointerEvent('pointerup', { pointerId: 2, pointerType: 'touch', clientX: 200, clientY: 500, bubbles: true }))
   })
   expect(fixture.stop).toHaveBeenCalledTimes(1)
+  expect(fixture.stop).toHaveBeenCalledWith({ tailMs: 250 })
   expect(onText).toHaveBeenCalledWith('spoken text', false)
 
   // Third hold: sliding up locks into hands-free mode with Cancel/Send buttons.
@@ -415,4 +419,35 @@ it('gives the voice keys to an open comment box instead of the chat', async () =
   await press('keydown')
   await press('keyup')
   expect(chat).toHaveBeenCalledTimes(1)
+})
+
+it('places the desktop shortcut hint on its own footer row once transcript text arrives', async () => {
+  useCapabilitiesStore.setState({ capabilities: { voice: readyStatus } as never })
+  useChatDisplayStore.setState({ voiceShortcutTipDismissed: true })
+  fixture.dictationState = 'listening'
+  fixture.transcript = ''
+
+  await act(async () => {
+    root.render(<MicButton profileId="work" onText={() => {}} bannerHost={bannerHost} />)
+  })
+  // Empty state keeps the hint inline on the single Listening… line.
+  expect(bannerHost.querySelector('[data-testid="voice-live-hint-row"]')).toBeNull()
+  expect(bannerHost.textContent).toContain('Listening…')
+  expect(bannerHost.textContent).toContain('Esc cancels')
+
+  // Once words arrive, the transcript gets the full row and the hint moves below it.
+  fixture.transcript = 'This is a longer dictated message that wraps across multiple lines without losing right-side width.'
+  await act(async () => {
+    root.render(<MicButton profileId="work" onText={() => {}} bannerHost={bannerHost} />)
+  })
+  const hintRow = bannerHost.querySelector('[data-testid="voice-live-hint-row"]')
+  expect(hintRow).not.toBeNull()
+  expect(hintRow?.textContent).toContain('Esc cancels')
+
+  // During the finishing phase, the footer row reports Finishing…
+  fixture.dictationState = 'finishing'
+  await act(async () => {
+    root.render(<MicButton profileId="work" onText={() => {}} bannerHost={bannerHost} />)
+  })
+  expect(bannerHost.querySelector('[data-testid="voice-live-hint-row"]')?.textContent).toBe('Finishing…')
 })
