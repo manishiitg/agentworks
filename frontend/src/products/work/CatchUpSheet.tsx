@@ -3,7 +3,7 @@ import { Pencil, Plus, X } from 'lucide-react'
 import api from '../../services/api'
 import { useChatStore, type ChatTab } from '../../stores/useChatStore'
 import { fillOwnTabDraft, ownWritableTabs, sendToOwnTab } from '../../utils/agentPurposeDraft'
-import { CATCH_UP_BUILT_IN, CATCH_UP_SINCE, catchUpPrompt, saveCatchUpChoice, savedCatchUpChoice, type CatchUpButton, type CatchUpKind } from './catchUpDraft'
+import { CATCH_UP_BUILT_IN, CATCH_UP_SINCE, catchUpPrompt, catchUpSchedulePrompt, saveCatchUpChoice, savedCatchUpChoice, type CatchUpButton, type CatchUpKind } from './catchUpDraft'
 
 export type CatchUpTeam = { name: string; people: { user_id: string; name: string; you?: boolean }[] }
 
@@ -50,6 +50,7 @@ export function CatchUpSheet({ teams, here, initialKind = 'me', initialTeams, in
   const [teamsPicked, setTeamsPicked] = useState<string[]>(initialTeams || [])
   const [people, setPeople] = useState<string[]>(initialPeople || [])
   const [extra, setExtra] = useState('')
+  const [repeat, setRepeat] = useState<string | null>(null) // null: once now; text: when, in the person's words
   const [editing, setEditing] = useState<{ id?: string; name: string; prompt: string } | null>(null)
   const agents = useMemo(() => ownWritableTabs(projectId), [projectId])
   const active = useChatStore(state => state.activeTabId)
@@ -88,6 +89,7 @@ export function CatchUpSheet({ teams, here, initialKind = 'me', initialTeams, in
     teams: kind === 'me' ? (scope === ALL ? teams.map(t => t.name) : [scope]) : teamsPicked,
     people: everyone.filter(([id]) => people.includes(id)).map(([, name]) => name),
   }) : ''
+  const message = prompt && repeat !== null ? catchUpSchedulePrompt(repeat, prompt) : prompt
   const ready = Boolean(to && picked && (kind === 'me' || teamsPicked.length || people.length))
   const target = agents.find(tab => tab.tabId === to)
   const shared = Boolean(target && isShared?.(target))
@@ -95,9 +97,9 @@ export function CatchUpSheet({ teams, here, initialKind = 'me', initialTeams, in
 
   const go = (send: boolean) => {
     saveCatchUpChoice(kind, since, picked.id)
-    console.info('[TEAM_CATCH_UP] event=' + (send ? 'send' : 'draft'), { project: projectId || 'all', kind, button: picked.custom ? 'own' : picked.id, teams: kind === 'me' ? (allTeams ? 'all' : 1) : teamsPicked.length, people: people.length, since, to: to === NEW_CHAT ? 'new_chat' : to === active ? 'open_chat' : 'other_chat', shared_chat: shared })
+    console.info('[TEAM_CATCH_UP] event=' + (send ? 'send' : 'draft'), { project: projectId || 'all', kind, schedule: repeat !== null, button: picked.custom ? 'own' : picked.id, teams: kind === 'me' ? (allTeams ? 'all' : 1) : teamsPicked.length, people: people.length, since, to: to === NEW_CHAT ? 'new_chat' : to === active ? 'open_chat' : 'other_chat', shared_chat: shared })
     const toast = useChatStore.getState().addToast
-    const deliver = (tabId: string) => (send ? sendToOwnTab(tabId, prompt) : fillOwnTabDraft(tabId, prompt)) || toast('Could not reach that chat. Open it and try Catch up again.', 'error')
+    const deliver = (tabId: string) => (send ? sendToOwnTab(tabId, message) : fillOwnTabDraft(tabId, message)) || toast('Could not reach that chat. Open it and try Catch up again.', 'error')
     if (to === NEW_CHAT && projectId) {
       let done = false
       window.setTimeout(() => { if (!done) toast('Could not open a new chat here. Pick one of your agents instead.', 'error') }, 8000)
@@ -153,6 +155,11 @@ export function CatchUpSheet({ teams, here, initialKind = 'me', initialTeams, in
 
       <label className="mt-3.5 block"><span className="mb-1.5 block text-xs font-medium text-muted-foreground">Anything else? (optional)</span>
         <input value={extra} onChange={event => setExtra(event.target.value)} placeholder="For example: only the release" className={`${field} h-8`} /></label>
+      <label className="mt-3.5 flex items-center gap-2 text-sm"><input type="checkbox" checked={repeat !== null} onChange={event => setRepeat(event.target.checked ? '' : null)} />Repeat on a schedule</label>
+      {repeat !== null && <div className="mt-1.5 pl-6">
+        <input aria-label="When should it repeat" value={repeat} onChange={event => setRepeat(event.target.value)} placeholder="Say it your way: every weekday at 9, three times a day, every other day…" className={`${field} h-8`} />
+        <p className="mt-1 text-[11px] text-muted-foreground">Your agent sets up the schedule and sends you this catch up each time. Leave it blank and it asks you. Change or stop it any time by asking your agent.</p>
+      </div>}
       <label className="mt-3.5 block"><span className="mb-1.5 block text-xs font-medium text-muted-foreground">Send to</span>
         <select value={to} onChange={event => setTo(event.target.value)} className={`${field} h-8 px-2`}>
           {agents.map(tab => <option key={tab.tabId} value={tab.tabId}>{tab.name}{tab.tabId === active ? ' (open now)' : ''}{isShared?.(tab) ? ' · chat shared' : ''}</option>)}
@@ -162,10 +169,10 @@ export function CatchUpSheet({ teams, here, initialKind = 'me', initialTeams, in
       {shared && <p className="mt-3 rounded-md bg-warning/10 px-3 py-2 text-xs text-warning">This chat is shared{sharedWith ? ` with ${sharedWith}` : ' with the Team'}, so teammates may see your request and the report.
         {projectId && <button type="button" onClick={() => setTo(NEW_CHAT)} className="ml-1 font-medium underline">Use a new private chat</button>}</p>}
       {prompt && <details className="mt-3"><summary className="cursor-pointer text-xs text-primary">See the message your agent will get</summary>
-        <p className="mt-1.5 whitespace-pre-wrap rounded-md bg-muted px-3 py-2 text-xs">{prompt}</p></details>}
+        <p className="mt-1.5 whitespace-pre-wrap rounded-md bg-muted px-3 py-2 text-xs">{message}</p></details>}
       <div className="mt-4 flex flex-wrap justify-end gap-2">
         <button type="button" disabled={!ready} onClick={() => go(false)} className="rounded-md border border-border px-3 py-1.5 text-sm hover:bg-muted disabled:opacity-50">Edit in chat first</button>
-        <button type="button" disabled={!ready} onClick={() => go(true)} className="rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50">Send to {toName}</button>
+        <button type="button" disabled={!ready} onClick={() => go(true)} className="rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50">{repeat !== null ? `Schedule with ${toName}` : `Send to ${toName}`}</button>
       </div>
     </div>
   </div>
