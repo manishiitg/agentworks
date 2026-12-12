@@ -884,6 +884,7 @@ func (api *StreamingAPI) syncCompanyAccounts(ctx context.Context, owner string) 
 	ownColors := map[string]map[string]string{}
 	// piCatalogs[connection]: sanitized Pi gateway models.json + settings.json fetched when a server offers pi-cli.
 	piCatalogs := map[string]*piCompanyCatalogPayload{}
+	maxEfforts := map[string]map[string]string{}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	for _, c := range connections {
@@ -899,6 +900,7 @@ func (api *StreamingAPI) syncCompanyAccounts(ctx context.Context, owner string) 
 			models[c.ID] = map[string][]string{}
 			colors[c.ID] = map[string]string{}
 			ownColors[c.ID] = map[string]string{}
+			maxEfforts[c.ID] = map[string]string{}
 			for _, view := range views {
 				// Only propagate explicitly picked colours from the company server; auto-assigned
 				// multi-account defaults are decided locally per place so a single-account Mac or
@@ -910,6 +912,7 @@ func (api *StreamingAPI) syncCompanyAccounts(ctx context.Context, owner string) 
 				if view.Relation == "server" {
 					models[c.ID][view.Provider] = view.AllowedModels
 					colors[c.ID][view.Provider] = pickedColor
+					maxEfforts[c.ID][view.Provider] = view.MaxEffort
 					setSyncedAccountHealth(c.ID, view.Provider, false, view.Health, view.LastWorkedAt)
 				} else if view.Relation == "own" && view.AuthMethod == providerAuthServerLogin {
 					ownColors[c.ID][view.Provider] = pickedColor
@@ -1014,6 +1017,11 @@ func (api *StreamingAPI) syncCompanyAccounts(ctx context.Context, owner string) 
 			if accent, known := colorMap[record.Provider]; known && accent != "" && record.AccentColor == "" {
 				record.AccentColor, changed = accent, true
 			}
+			if !record.OwnOnServer {
+				if effort, known := maxEfforts[record.ViaConnection][record.Provider]; known && record.MaxEffort != effort {
+					record.MaxEffort, changed = effort, true
+				}
+			}
 		}
 		next = append(next, record)
 	}
@@ -1027,11 +1035,13 @@ func (api *StreamingAPI) syncCompanyAccounts(ctx context.Context, owner string) 
 				return
 			}
 			accent := colors[id][provider]
+			maxEffort := maxEfforts[id][provider]
 			if owned[id][provider] {
 				accent = ownColors[id][provider]
+				maxEffort = ""
 			}
 			record := storedProviderConnection{ProviderConnection: ProviderConnection{ID: uuid.NewString(), Provider: provider, DisplayName: serverAccountOnMacName(names[id], provider, owned[id][provider]),
-				OwnerUserID: owner, Scope: "user", AuthMethod: "api_key", UpdatedAt: time.Now().UTC(), ViaConnection: id, OwnOnServer: owned[id][provider], AllowedModels: models[id][provider], AccentColor: accent}, Credential: hex.EncodeToString(secret)}
+				OwnerUserID: owner, Scope: "user", AuthMethod: "api_key", UpdatedAt: time.Now().UTC(), ViaConnection: id, OwnOnServer: owned[id][provider], AllowedModels: models[id][provider], AccentColor: accent, MaxEffort: maxEffort}, Credential: hex.EncodeToString(secret)}
 			switch provider {
 			case "cursor-cli":
 				// Cursor signs in from a login file in the account's home; its key mode needs a real key.
@@ -1304,28 +1314,60 @@ func withProxyMaxEffort(body []byte, provider, maxEffort string) ([]byte, string
 		}
 		return out, requested, true
 	case "claude-code":
-		raw, ok := payload["output_config"]
-		if !ok || len(raw) == 0 {
-			return body, "", false
-		}
+		// Enforce maxEffort across both Anthropic's output_config.effort (injecting maxEffort when
+		// omitted so Anthropic's default "high" cannot bypass a lower cap) and classic extended
+		// thinking budget_tokens.
 		cfg := map[string]any{}
-		if json.Unmarshal(raw, &cfg) != nil {
-			return body, "", false
+		if raw, ok := payload["output_config"]; ok && len(raw) > 0 {
+			_ = json.Unmarshal(raw, &cfg)
 		}
 		requested, _ := cfg["effort"].(string)
-		if requested == "" {
-			return body, "", false
+		clampedEffort, effortChanged := clampReasoningEffort(requested, maxEffort)
+		changed := false
+		if effortChanged {
+			cfg["effort"] = clampedEffort
+			if encoded, err := json.Marshal(cfg); err == nil {
+				payload["output_config"] = encoded
+				changed = true
+			}
+		}
+		if rawThinking, ok := payload["thinking"]; ok && len(rawThinking) > 0 {
+			var thinking map[string]any
+			if json.Unmarshal(rawThinking, &thinking) == nil {
+				if budgetCap, okCap := claudeMaxThinkingBudget(maxEffort); okCap {
+					if cur, okNum := thinking["budget_tokens"].(float64); okNum && int(cur) > budgetCap {
+						thinking["budget_tokens"] = budgetCap
+						if encoded, err := json.Marshal(thinking); err == nil {
+							payload["thinking"] = encoded
+							if requested == "" {
+								requested = fmt.Sprintf("budget:%d", int(cur))
+							}
+							changed = true
+						}
+					}
+				}
+			}
+		}
+		if !changed {
+			return body, requested, false
+		}
+		out, err := json.Marshal(payload)
+		if err != nil {
+			return body, requested, false
+		}
+		return out, requested, true
+	case "pi-cli":
+		var requested string
+		if raw, ok := payload["reasoning_effort"]; ok && len(raw) > 0 {
+			_ = json.Unmarshal(raw, &requested)
 		}
 		clamped, changed := clampReasoningEffort(requested, maxEffort)
 		if !changed {
 			return body, requested, false
 		}
-		cfg["effort"] = clamped
-		encoded, err := json.Marshal(cfg)
-		if err != nil {
-			return body, requested, false
+		if encoded, err := json.Marshal(clamped); err == nil {
+			payload["reasoning_effort"] = encoded
 		}
-		payload["output_config"] = encoded
 		out, err := json.Marshal(payload)
 		if err != nil {
 			return body, requested, false
@@ -1333,5 +1375,22 @@ func withProxyMaxEffort(body []byte, provider, maxEffort string) ([]byte, string
 		return out, requested, true
 	default:
 		return body, "", false
+	}
+}
+
+func claudeMaxThinkingBudget(maxEffort string) (int, bool) {
+	switch strings.ToLower(strings.TrimSpace(maxEffort)) {
+	case "minimal":
+		return 1024, true
+	case "low":
+		return 4000, true
+	case "medium":
+		return 10000, true
+	case "high":
+		return 32000, true
+	case "xhigh":
+		return 64000, true
+	default:
+		return 0, false
 	}
 }

@@ -688,6 +688,9 @@
         "display_name": {
           "type": "string"
         },
+        "duplicate_of": {
+          "type": "string"
+        },
         "health": {
           "type": "string"
         },
@@ -702,6 +705,9 @@
         },
         "last_worked_at": {
           "format": "date-time",
+          "type": "string"
+        },
+        "max_effort": {
           "type": "string"
         },
         "own_on_server": {
@@ -862,6 +868,9 @@
           "type": "string"
         },
         "id": {
+          "type": "string"
+        },
+        "max_effort": {
           "type": "string"
         },
         "own_on_server": {

@@ -297,6 +297,8 @@ type providerAccountSettings struct {
 	Paused map[string]bool `json:"paused,omitempty"`
 	// MaxEffort caps the maximum reasoning effort allowed on a server account (e.g. "medium"); absent means uncapped.
 	MaxEffort map[string]string `json:"max_effort,omitempty"`
+	// DisplayNames holds an optional admin-chosen label per server account (empty falls back to default).
+	DisplayNames map[string]string `json:"display_names,omitempty"`
 }
 
 // The settings are cached in memory like the account registry: loaded once
@@ -369,6 +371,12 @@ func cloneProviderAccountSettings(in providerAccountSettings) providerAccountSet
 		out.MaxEffort = make(map[string]string, len(in.MaxEffort))
 		for key, value := range in.MaxEffort {
 			out.MaxEffort[key] = value
+		}
+	}
+	if in.DisplayNames != nil {
+		out.DisplayNames = make(map[string]string, len(in.DisplayNames))
+		for key, value := range in.DisplayNames {
+			out.DisplayNames[key] = value
 		}
 	}
 	return out

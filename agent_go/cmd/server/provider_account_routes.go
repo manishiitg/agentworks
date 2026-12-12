@@ -57,6 +57,9 @@ type providerAccountView struct {
 	Health             string     `json:"health,omitempty"`
 	LastWorkedAt       *time.Time `json:"last_worked_at,omitempty"`
 	AccentColorDefault bool       `json:"accent_color_default,omitempty"`
+	// DuplicateOf names an earlier configured account for the same provider that is signed in
+	// with the exact same email identity, so the UI can warn about accidental duplicates.
+	DuplicateOf string `json:"duplicate_of,omitempty"`
 }
 
 // serverAccountEnvNames lists the installation variables that carry a
@@ -194,7 +197,18 @@ func (api *StreamingAPI) listProviderAccountViews(ctx context.Context, userID st
 		usable := availability.AvailableTo.admits(userID) && !paused
 		defaultModels := serverAccountModels(accountSettings, provider)
 		view := providerAccountView{
-			ProviderConnection:   ProviderConnection{PersonalAccountsAllowed: &allowed, ID: "global:" + provider, Provider: provider, DisplayName: adminManagedProviderAccountName, Scope: "global", AuthMethod: "server", AllowedModels: effectiveAllowedModels(accountSettings.AllowedModels[provider], personAccountAllowedModels(userID, provider)), AccentColor: accountSettings.AccentColors[provider], Paused: paused},
+			ProviderConnection: ProviderConnection{
+				PersonalAccountsAllowed: &allowed,
+				ID:                      "global:" + provider,
+				Provider:                provider,
+				DisplayName:             firstNonEmptyTrimmed(accountSettings.DisplayNames[provider], adminManagedProviderAccountName),
+				Scope:                   "global",
+				AuthMethod:              "server",
+				AllowedModels:           effectiveAllowedModels(accountSettings.AllowedModels[provider], personAccountAllowedModels(userID, provider)),
+				AccentColor:             accountSettings.AccentColors[provider],
+				Paused:                  paused,
+				MaxEffort:               accountSettings.MaxEffort[provider],
+			},
 			DefaultAllowedModels: &defaultModels,
 			Kind:                 kind, Relation: "server", Source: source, Availability: &availability,
 			TokenLimits:          accountSettings.TokenLimits[provider].normalized(),
@@ -243,7 +257,32 @@ func (api *StreamingAPI) listProviderAccountViews(ctx context.Context, userID st
 	api.fillProviderAccountConfigured(ctx, views, records)
 	fillProviderAccountHealth(views)
 	applyProviderViewAccentColors(userID, views)
+	fillProviderAccountDuplicateIdentities(views)
 	return views, nil
+}
+
+// fillProviderAccountDuplicateIdentities marks secondary accounts that share the exact same
+// email identity with an earlier configured account for the same provider.
+func fillProviderAccountDuplicateIdentities(views []providerAccountView) {
+	firstByProviderEmail := map[string]struct{ id, name string }{}
+	for i := range views {
+		v := &views[i]
+		if v.Configured != nil && !*v.Configured {
+			continue
+		}
+		email := strings.ToLower(strings.TrimSpace(v.Identity))
+		if email == "" || !strings.Contains(email, "@") {
+			continue
+		}
+		key := strings.ToLower(strings.TrimSpace(v.Provider)) + "\x00" + email
+		if first, exists := firstByProviderEmail[key]; exists {
+			v.DuplicateOf = first.name
+			logOnChange("provider_account|dup_identity|"+v.ID+"|"+first.id,
+				"[PROVIDER_ACCOUNT] event=duplicate_identity provider=%s account=%s other=%s", v.Provider, v.ID, first.id)
+		} else {
+			firstByProviderEmail[key] = struct{ id, name string }{id: v.ID, name: firstNonEmptyTrimmed(v.DisplayName, v.ID)}
+		}
+	}
 }
 
 // fillProviderAccountHealth sets each account's server-decided health state
@@ -607,6 +646,9 @@ func (api *StreamingAPI) handleProviderConnection(w http.ResponseWriter, r *http
 			return
 		}
 		if r.Method == http.MethodDelete {
+			// Cancel any in-progress sign-in / setup PTY bound to this account so no orphaned
+			// setup session lingers after removal.
+			api.providerSetupManager().stopForBinding(id, "account_deleted")
 			// Stop the CLIs still running on this account before its HOME
 			// (their login files) goes away.
 			closed := api.closeSessionsOnProviderAccount(id)
@@ -646,12 +688,12 @@ func (api *StreamingAPI) updateServerAccount(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	var request providerConnectionRequest
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536)).Decode(&request) != nil || (len(request.AvailableTo) == 0 && request.AllowedModels == nil && request.TokenLimits == nil && len(request.ModelTokenLimits) == 0 && request.AccentColor == nil && request.Paused == nil && request.MaxEffort == nil) {
-		http.Error(w, "available_to, allowed_models, token_limits, model_token_limits, accent_color, paused or max_effort is required", http.StatusBadRequest)
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536)).Decode(&request) != nil || (len(request.AvailableTo) == 0 && request.AllowedModels == nil && request.TokenLimits == nil && len(request.ModelTokenLimits) == 0 && request.AccentColor == nil && request.Paused == nil && request.MaxEffort == nil && request.DisplayName == nil) {
+		http.Error(w, "available_to, allowed_models, token_limits, model_token_limits, accent_color, paused, max_effort or display_name is required", http.StatusBadRequest)
 		return
 	}
 	if len(request.AvailableTo) == 0 {
-		api.updateServerAccountSettings(w, r, provider, request.AllowedModels, request.TokenLimits, request.ModelTokenLimits, request.AccentColor, request.Paused, request.MaxEffort)
+		api.updateServerAccountSettings(w, r, provider, request.AllowedModels, request.TokenLimits, request.ModelTokenLimits, request.AccentColor, request.Paused, request.MaxEffort, request.DisplayName)
 		return
 	}
 	current, err := effectiveServerAccountAvailability(r.Context(), provider)
@@ -715,6 +757,14 @@ func (api *StreamingAPI) updateServerAccount(w http.ResponseWriter, r *http.Requ
 			return
 		}
 		setServerAccountMaxEffort(&settings, provider, maxEffort)
+	}
+	if request.DisplayName != nil {
+		label, err := validServerAccountDisplayName(request.DisplayName)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		setServerAccountDisplayName(&settings, provider, label)
 	}
 	if err := saveProviderAccountSettings(r.Context(), settings); err != nil {
 		http.Error(w, "cannot save provider settings", http.StatusInternalServerError)
@@ -804,10 +854,35 @@ func setServerAccountMaxEffort(settings *providerAccountSettings, provider, maxE
 	settings.MaxEffort[provider] = maxEffort
 }
 
+func validServerAccountDisplayName(raw *string) (string, error) {
+	if raw == nil {
+		return "", nil
+	}
+	trimmed := strings.TrimSpace(*raw)
+	if trimmed == "" {
+		return "", nil
+	}
+	if len(trimmed) > 120 {
+		return "", fmt.Errorf("display_name is too long")
+	}
+	return trimmed, nil
+}
+
+func setServerAccountDisplayName(settings *providerAccountSettings, provider, name string) {
+	if name == "" {
+		delete(settings.DisplayNames, provider)
+		return
+	}
+	if settings.DisplayNames == nil {
+		settings.DisplayNames = map[string]string{}
+	}
+	settings.DisplayNames[provider] = name
+}
+
 // updateServerAccountSettings sets which models the provider's server
 // account allows (empty means every model), default per-person token limits,
-// accent color, paused state, and/or max reasoning effort (admin only; the caller checked).
-func (api *StreamingAPI) updateServerAccountSettings(w http.ResponseWriter, r *http.Request, provider string, requested *[]string, limits *UserTokenLimits, modelLimits map[string]*UserTokenLimits, accentColor *string, paused *bool, maxEffortPtr *string) {
+// accent color, paused state, max reasoning effort, and/or display label (admin only; the caller checked).
+func (api *StreamingAPI) updateServerAccountSettings(w http.ResponseWriter, r *http.Request, provider string, requested *[]string, limits *UserTokenLimits, modelLimits map[string]*UserTokenLimits, accentColor *string, paused *bool, maxEffortPtr *string, displayNamePtr *string) {
 	var models []string
 	if requested != nil {
 		var err error
@@ -828,6 +903,14 @@ func (api *StreamingAPI) updateServerAccountSettings(w http.ResponseWriter, r *h
 	if maxEffortPtr != nil {
 		var err error
 		if maxEffort, err = normalizeMaxEffort(*maxEffortPtr); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
+	var displayName string
+	if displayNamePtr != nil {
+		var err error
+		if displayName, err = validServerAccountDisplayName(displayNamePtr); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
@@ -859,9 +942,15 @@ func (api *StreamingAPI) updateServerAccountSettings(w http.ResponseWriter, r *h
 	if maxEffortPtr != nil {
 		setServerAccountMaxEffort(&settings, provider, maxEffort)
 	}
+	if displayNamePtr != nil {
+		setServerAccountDisplayName(&settings, provider, displayName)
+	}
 	if err := saveProviderAccountSettings(r.Context(), settings); err != nil {
 		http.Error(w, "cannot save provider settings", http.StatusInternalServerError)
 		return
+	}
+	if displayNamePtr != nil {
+		log.Printf("[PROVIDER_ACCOUNT] event=set_display_name actor=%s provider=%s", GetUserIDFromContext(r.Context()), provider)
 	}
 	if maxEffortPtr != nil {
 		log.Printf("[PROVIDER_ACCOUNT] event=set_max_effort actor=%s provider=%s max_effort=%q", GetUserIDFromContext(r.Context()), provider, maxEffort)

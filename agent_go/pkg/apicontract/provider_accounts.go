@@ -270,6 +270,7 @@ type ProviderConnection struct {
 	OwnOnServer             bool                    `json:"own_on_server,omitempty"`
 	AccentColor             string                  `json:"accent_color,omitempty"`
 	Paused                  bool                    `json:"paused,omitempty"`
+	MaxEffort               string                  `json:"max_effort,omitempty"`
 }
 
 // ProviderAccountView is the enriched account row returned by GET /api/provider-connections.
@@ -290,6 +291,7 @@ type ProviderAccountView struct {
 	Health               string                     `json:"health,omitempty"`
 	LastWorkedAt         *time.Time                 `json:"last_worked_at,omitempty"`
 	AccentColorDefault   bool                       `json:"accent_color_default,omitempty"`
+	DuplicateOf          string                     `json:"duplicate_of,omitempty"`
 }
 
 // ProviderAccountStatus is the response of GET /api/provider-connections/{id}/status.
