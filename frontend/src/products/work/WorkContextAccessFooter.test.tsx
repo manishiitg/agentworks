@@ -6,7 +6,6 @@ import { Globe } from 'lucide-react'
 
 vi.mock('./CrewTeamPanel', () => ({ CrewTeamPanel: () => <div>Team panel</div> }))
 vi.mock('./TeamPanelHeader', () => ({ TeamPanelHeader: () => <div>Team header</div> }))
-vi.mock('./TeamCatchUp', () => ({ TeamCatchUpModal: () => null }))
 vi.mock('../../components/chat/PendingAgentForks', () => ({ PendingAgentForks: () => null }))
 
 import { WorkContextAccessFooter } from './WorkContextAccessFooter'

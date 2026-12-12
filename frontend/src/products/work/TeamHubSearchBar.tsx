@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Loader2, Plus, Search, Sparkles } from 'lucide-react'
+import { Loader2, Plus, Search } from 'lucide-react'
 import { teamFailure, teamRequest, teamSearch, type TeamSearchResult, type TeamTarget } from './teamApi'
 
 const TEAM_SEARCHES_PATH = 'team/searches.json'
@@ -50,13 +50,10 @@ function parseTeamQuickSearches(raw: string): TeamQuickSearchChip[] | null {
 
 export function TeamHubSearchBar({
   target,
-  onOpenCatchUp,
   onAskInChat,
   bare = false,
 }: {
   target: TeamTarget
-  /** Absent when the page shows its own Catch me up button (Team › Catch up hero). */
-  onOpenCatchUp?: () => void
   onAskInChat: (prompt: string) => void
   /** Inside the Catch up hero: no frame of its own, and the box reads as a second way to ask. */
   bare?: boolean
@@ -142,14 +139,6 @@ export function TeamHubSearchBar({
           {searching ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
           Search
         </button>
-        {onOpenCatchUp && <button
-          type="button"
-          onClick={onOpenCatchUp}
-          className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted"
-        >
-          <Sparkles className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-          Catch me up
-        </button>}
       </form>
 
       <div className="flex flex-wrap items-center gap-1.5">

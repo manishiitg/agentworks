@@ -23,7 +23,6 @@ vi.mock('./teamApi', () => ({
   runTeamOnlineSchedule: vi.fn(),
   isSteadyTeamRefusal: () => false,
   teamSearch: vi.fn(() => Promise.resolve({ project_id: 'one', mode: 'browse' })),
-  teamCatchUpGet: vi.fn(() => new Promise(() => {})),
   saveTeamDigestSchedule: vi.fn(),
   teamFailure: (error: Error) => ({ message: error.message }),
   teamKit: vi.fn(() => new Promise(() => {})),

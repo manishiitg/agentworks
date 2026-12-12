@@ -16,7 +16,7 @@ import (
 )
 
 // Protects #5143 third chat level (Summaries only) and Daily team digest job:
-// - Summaries only: refused on teammate history read, fork, and Catch me up; STILL copied to server (crewOfflineAppWanted=true)
+// - Summaries only: refused on teammate history read and fork; STILL copied to server (crewOfflineAppWanted=true)
 // - Private: no server copy (crewOfflineAppWanted=false) and skipped by Daily team digest
 // - Only me: excluded from Daily team digest
 // - Daily team digest reads ONLY new turns since last_run_at across Whole chat + Summaries only, carries owner_guidance,
@@ -134,10 +134,10 @@ func TestTeamDigestSummariesOnlyBoundaryAndRun(t *testing.T) {
 	}
 
 	origSynced := crewTeamDigestSyncedChatFn
-	origMail := crewTeamCatchUpMailFn
+	origMail := crewTeamAgentMailFn
 	t.Cleanup(func() {
 		crewTeamDigestSyncedChatFn = origSynced
-		crewTeamCatchUpMailFn = origMail
+		crewTeamAgentMailFn = origMail
 	})
 
 	crewTeamDigestSyncedChatFn = func(tm crewTeam, a crewTeamRegisteredAgent) (crewTeamChatLines, error) {
@@ -161,7 +161,7 @@ func TestTeamDigestSummariesOnlyBoundaryAndRun(t *testing.T) {
 
 	var queuedPrompt string
 	var queueCalls atomic.Int32
-	crewTeamCatchUpMailFn = func(api *StreamingAPI, ctx context.Context, claims *UserClaims, args map[string]any) (map[string]any, error) {
+	crewTeamAgentMailFn = func(api *StreamingAPI, ctx context.Context, claims *UserClaims, args map[string]any) (map[string]any, error) {
 		switch fmt.Sprint(args["action"]) {
 		case "queue":
 			queueCalls.Add(1)
@@ -217,12 +217,9 @@ func TestTeamDigestSummariesOnlyBoundaryAndRun(t *testing.T) {
 	}
 }
 
-// Protects #5143 Part 3:
-// - Digest-first Catch me up: reads daily digests first, fetches ONLY post-digest Whole-chat turns,
-//   never reads Summaries-only or Private raw chats, and records DigestsRead/TurnsSinceDigest.
-// - Ask the team: puts digests first, lists ONLY Whole-chat
-//   addresses (excludes Summaries-only, Private, Only-me), queues viewer's writer, and persists answer.
-func TestTeamDigestFirstCatchUpAndAskTeam(t *testing.T) {
+// Protects #5143 Part 3: Ask the team puts digests first, lists ONLY Whole-chat
+// addresses (excludes Summaries-only, Private, Only-me), queues viewer's writer, and persists answer.
+func TestTeamAskTeamReadsDigestsFirstAndOnlyWholeChats(t *testing.T) {
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	t.Setenv("MULTI_USER_MODE", "true")
@@ -240,15 +237,6 @@ func TestTeamDigestFirstCatchUpAndAskTeam(t *testing.T) {
 	now := time.Now().UTC()
 	digestAt := now.Add(-2 * time.Hour).Truncate(time.Second)
 	todayStr := now.Format("2006-01-02")
-
-	// Persist digest watermark so Catch me up advances turnSince to digestAt.
-	if _, err := updateCrewTeamDigestConfig(project, func(c *crewTeamDigestConfig) {
-		c.LastRunAt = digestAt.Format(time.RFC3339)
-		c.LastRunDate = todayStr
-		c.LastRunStatus = "done"
-	}); err != nil {
-		t.Fatal(err)
-	}
 
 	team := crewTeam{
 		On:        true,
@@ -297,16 +285,14 @@ func TestTeamDigestFirstCatchUpAndAskTeam(t *testing.T) {
 		},
 	}
 
-	origDigests := crewTeamCatchUpDigestsFn
-	origRead := crewTeamCatchUpReadChatFn
-	origMail := crewTeamCatchUpMailFn
+	origDigests := crewTeamAskDigestsFn
+	origMail := crewTeamAgentMailFn
 	t.Cleanup(func() {
-		crewTeamCatchUpDigestsFn = origDigests
-		crewTeamCatchUpReadChatFn = origRead
-		crewTeamCatchUpMailFn = origMail
+		crewTeamAskDigestsFn = origDigests
+		crewTeamAgentMailFn = origMail
 	})
 
-	crewTeamCatchUpDigestsFn = func(proj string, since time.Time, maxDays int) []committedTeamDigestItem {
+	crewTeamAskDigestsFn = func(proj string, since time.Time, maxDays int) []committedTeamDigestItem {
 		return []committedTeamDigestItem{
 			{
 				Date:       todayStr,
@@ -317,39 +303,16 @@ func TestTeamDigestFirstCatchUpAndAskTeam(t *testing.T) {
 		}
 	}
 
-	var seenReadSince string
-	crewTeamCatchUpReadChatFn = func(ctx context.Context, viewer, target string, args map[string]any) (map[string]any, error) {
-		if strings.Contains(target, "ravi") || strings.Contains(target, "dev") || strings.Contains(target, "onlyme") {
-			t.Fatalf("Catch me up MUST NEVER read raw turns from Summaries-only/Private/Only-me target %q", target)
-		}
-		seenReadSince = fmt.Sprint(args["since"])
-		return map[string]any{
-			"result": []crewTeamChatTurnView{
-				{Turn: 1, At: now.Add(-15 * time.Minute).Format(time.RFC3339), From: "asha", Asked: "Polish digest card", Reply: "Ready for review"},
-			},
-		}, nil
-	}
-
 	var lastPrompt string
-	crewTeamCatchUpMailFn = func(api *StreamingAPI, ctx context.Context, claims *UserClaims, args map[string]any) (map[string]any, error) {
+	crewTeamAgentMailFn = func(api *StreamingAPI, ctx context.Context, claims *UserClaims, args map[string]any) (map[string]any, error) {
 		switch fmt.Sprint(args["action"]) {
 		case "queue":
 			lastPrompt = fmt.Sprint(args["message"])
-			title := fmt.Sprint(args["title"])
-			if strings.Contains(title, "Ask") {
-				return map[string]any{"inbox_id": "inbox-ask-1", "message_id": "msg-ask-1"}, nil
-			}
-			return map[string]any{"inbox_id": "inbox-cu-1", "message_id": "msg-cu-1"}, nil
+			return map[string]any{"inbox_id": "inbox-ask-1", "message_id": "msg-ask-1"}, nil
 		case "read":
-			if fmt.Sprint(args["inbox_id"]) == "inbox-ask-1" {
-				return map[string]any{
-					"next_cursor": 1,
-					"messages":    []map[string]any{{"message": "Pair popover was fixed in PR #511."}},
-				}, nil
-			}
 			return map[string]any{
 				"next_cursor": 1,
-				"messages":    []map[string]any{{"message": "## Asha\n- **Done:** Polish digest card `turn #1`"}},
+				"messages":    []map[string]any{{"message": "Pair popover was fixed in PR #511."}},
 			}, nil
 		case "stop":
 			return map[string]any{"stopped": true}, nil
@@ -361,37 +324,13 @@ func TestTeamDigestFirstCatchUpAndAskTeam(t *testing.T) {
 	claims := &UserClaims{UserID: "viewer", Username: "viewer"}
 	ctx := context.WithValue(context.Background(), UserContextKey, claims)
 
-	// 1. Digest-first Catch me up
-	ready := api.startCrewTeamCatchUpRun(ctx, claims, team, people, crewTeamCatchUpRequest{Action: "start", Period: "day"})
-	<-ready
-
-	var cuRun *crewTeamCatchUpRun
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		cuRun = readCrewTeamCatchUpViewer(project, "viewer").Run
-		if cuRun != nil && cuRun.Status == "done" {
-			break
-		}
-		time.Sleep(15 * time.Millisecond)
-	}
-	if cuRun == nil || cuRun.Status != "done" || cuRun.DigestsRead != 1 || cuRun.TurnsSinceDigest != digestAt.Format(time.RFC3339) {
-		t.Fatalf("expected digest-first done Catch me up run, got %+v", cuRun)
-	}
-	if seenReadSince != digestAt.Format(time.RFC3339) {
-		t.Fatalf("expected Whole-chat readChat since=%s (post-digest), got %s", digestAt.Format(time.RFC3339), seenReadSince)
-	}
-	if !strings.Contains(lastPrompt, "Pair popover fix shipped") || !strings.Contains(lastPrompt, "Polish digest card") {
-		t.Fatalf("expected both digest content and post-digest turn in Catch me up prompt")
-	}
-
-	// 2. Ask the team
 	askReady := api.startCrewTeamAskTeamRun(ctx, claims, team, people, "What happened with Pair?", "")
 	<-askReady
 
 	var askRun *crewTeamAskTeamRun
-	deadline = time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		askRun = readCrewTeamCatchUpViewer(project, "viewer").Ask
+		askRun = readCrewTeamAskViewer(project, "viewer").Ask
 		if askRun != nil && askRun.Status == "done" {
 			break
 		}
@@ -406,17 +345,17 @@ func TestTeamDigestFirstCatchUpAndAskTeam(t *testing.T) {
 	if strings.Contains(lastPrompt, "agent:ravi/sum") || strings.Contains(lastPrompt, "agent:dev/priv") || strings.Contains(lastPrompt, "agent:asha/onlyme") {
 		t.Fatalf("Ask the team prompt MUST NOT expose Summaries-only, Private, or Only-me agent addresses")
 	}
-	// Verify Catch me up view surfaces the persisted Ask run too.
-	cuView := api.buildCrewTeamCatchUpView(ctx, team, people, "viewer", false)
-	if cuView.Ask == nil || cuView.Ask.ID != askRun.ID {
-		t.Fatalf("expected Catch me up view to include persisted Ask run")
+	// The Ask the team view surfaces the persisted Ask run.
+	askView := api.buildCrewTeamAskTeamView(team, people, "viewer")
+	if askView.Ask == nil || askView.Ask.ID != askRun.ID {
+		t.Fatalf("expected Ask the team view to include persisted Ask run")
 	}
 }
 
 // Protects #5183: optional team/DIGEST.md custom digest instructions.
 // - Always-shared Team file (crewTeamSetupPath)
 // - Bounded at 4 KB with truncation note
-// - Appended after fixed Strict rules with safety-rules-always-win clause in Digest, Catch me up, and Ask the team prompts
+// - Appended after fixed Strict rules with safety-rules-always-win clause in Digest and Ask the team prompts
 // - Reported on team_sync action=digest view (Instructions.Exists / Bytes / Truncated)
 func TestTeamDigestCustomInstructions(t *testing.T) {
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
@@ -445,7 +384,7 @@ func TestTeamDigestCustomInstructions(t *testing.T) {
 		t.Fatal("absent team/DIGEST.md must not add custom instructions section")
 	}
 
-	// 2. Oversized (> 4 KB) file -> bounded, Truncated=true, included AFTER Strict rules in all 3 prompts.
+	// 2. Oversized (> 4 KB) file -> bounded, Truncated=true, included AFTER Strict rules in both prompts.
 	oversized := "Focus on customer blockers and release risks.\n" + strings.Repeat("x", crewTeamDigestInstructionsMaxBytes+250)
 	crewTeamDigestInstructionsFn = func(project string) (string, bool) { return oversized, true }
 
@@ -456,12 +395,10 @@ func TestTeamDigestCustomInstructions(t *testing.T) {
 	}
 
 	digestPrompt := buildCrewTeamDigestPrompt(team, "2026-12-01", now.Add(-24*time.Hour), now, nil)
-	catchUpPrompt := buildDeepCatchUpPrompt(team, "Today", "entire team", now.Add(-24*time.Hour), now.Add(-24*time.Hour), now, nil, nil, nil, nil)
 	askPrompt := buildAskTeamPrompt(team, "Any blockers?", nil, nil)
 
 	for name, p := range map[string]string{
 		"digest":   digestPrompt,
-		"catch_up": catchUpPrompt,
 		"ask_team": askPrompt,
 	} {
 		strictIdx := strings.Index(p, "Strict rules:")
@@ -659,7 +596,7 @@ func TestTeamDigestScheduledRunGuard(t *testing.T) {
 	if reason, _ := crewTeamScheduledDigestSkipReason(project, "u-a", "mac", crewTeamDigestConfig{Enabled: true, ScheduleMode: "mac", RunnerUserID: "u-a"}); reason != "" {
 		t.Fatalf("matching enabled Mac owner should be allowed, got %q", reason)
 	}
-	crewTeamDigestCancel.Store(project, crewTeamCatchUpCancelEntry{cancel: func() {}})
+	crewTeamDigestCancel.Store(project, crewTeamRunCancelEntry{cancel: func() {}})
 	t.Cleanup(func() { crewTeamDigestCancel.Delete(project) })
 	if reason, _ := crewTeamScheduledDigestSkipReason(project, "u-a", "mac", crewTeamDigestConfig{Enabled: true, ScheduleMode: "mac", RunnerUserID: "u-a"}); reason != "already_running" {
 		t.Fatalf("concurrent scheduled run should skip with already_running, got %q", reason)

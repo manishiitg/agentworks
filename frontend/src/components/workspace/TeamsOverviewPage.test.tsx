@@ -15,9 +15,6 @@ vi.mock('./WorkspacePageHeader', () => ({
 vi.mock('../../products/work/TeamOverview', () => ({
   TeamOverviewDetails: () => null,
 }))
-vi.mock('../../products/work/TeamCatchUp', () => ({
-  TeamCatchUpModal: () => null,
-}))
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 const host = document.createElement('div')

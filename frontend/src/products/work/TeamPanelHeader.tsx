@@ -1,10 +1,10 @@
-import { ChevronRight, Globe, Loader2 } from 'lucide-react'
+import { ChevronRight, Globe } from 'lucide-react'
 import { useState } from 'react'
 import { Avatar } from '../../components/ui/Avatar'
 import type { TeamTabView, TeamReachableAgent } from './teamApi'
 import { TID } from '../../testids'
 
-type HeaderView = { team: Pick<TeamTabView['team'], 'on' | 'name'>; shared_in?: string; people: TeamTabView['people']; reachable?: Pick<TeamReachableAgent, 'activity' | 'kind'>[]; online_projects?: TeamTabView['online_projects']; catch_up?: TeamTabView['catch_up'] }
+type HeaderView = { team: Pick<TeamTabView['team'], 'on' | 'name'>; shared_in?: string; people: TeamTabView['people']; reachable?: Pick<TeamReachableAgent, 'activity' | 'kind'>[]; online_projects?: TeamTabView['online_projects'] }
 
 /** Metadata from the same admitted Team read as the panel; no second presence count. */
 export function TeamPanelHeader({view,connection,fallback='Team',selectedPerson,onPersonSelect,onOpen,onName,expanded=true,onToggle,onCatchUp,needsCount=0}:{onName?:()=>void;expanded?:boolean;onToggle?:()=>void;onCatchUp?:()=>void;needsCount?:number;view?:HeaderView;connection?:string;fallback?:string;selectedPerson?:string;onPersonSelect?:(id?:string)=>void;onOpen?:()=>void}) {
@@ -12,16 +12,6 @@ export function TeamPanelHeader({view,connection,fallback='Team',selectedPerson,
  if(!view?.team.on && !view?.shared_in) return <span className="min-w-0 truncate">{fallback}</span>
  const people=(view.people||[]).filter(person=>person.note!=='invited'&&!person.you&&person.note!=='you')
  const names=people.map(person=>person.name).join(', ')
- const catchUpBadge=view.catch_up
- const catchUpBusy=catchUpBadge?.run_status==='reading'||catchUpBadge?.run_status==='writing'
- const catchUpCount=catchUpBadge?.new_agents||0
- const catchUpTitle=catchUpBusy
-  ? 'Catch me up is running — click to view progress'
-  : catchUpBadge?.has_summary
-   ? 'Catch me up summary ready'
-   : catchUpCount>0
-    ? `Catch me up · ${catchUpCount} teammate ${catchUpCount===1?'agent':'agents'} worked since your last catch-up`
-    : 'Catch me up on Team activity'
  const toggle=()=>{setMore(false);(onToggle||onOpen)?.()}
  const avatar=(person:HeaderView['people'][number])=><button key={person.user_id} type="button" data-testid={TID.TEAM_MEMBER} data-id={person.user_id} data-selected={selectedPerson===person.user_id?'true':undefined} title={person.presence?.line?`${person.name} · ${person.presence.line}`:person.name} aria-label={`Show ${person.name}'s agents`} aria-pressed={selectedPerson===person.user_id} onClick={()=>onPersonSelect?.(selectedPerson===person.user_id?undefined:person.user_id)} style={{width:20,height:20,minWidth:20,minHeight:20,padding:0}} className={`relative inline-flex shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${selectedPerson===person.user_id?'ring-2 ring-primary':''}`}>
   <Avatar {...person} name={person.name} connection={connection} className="h-4 w-4 shrink-0 aspect-square border border-background leading-none text-[8px]"/>
@@ -41,8 +31,7 @@ export function TeamPanelHeader({view,connection,fallback='Team',selectedPerson,
    </button>)}
   </span>}
   <div className="ml-auto inline-flex shrink-0 items-center gap-1">
-   {onCatchUp&&<button type="button" aria-label="Catch me up" title={catchUpTitle} onClick={onCatchUp} className="inline-flex h-5 items-center justify-center gap-0.5 rounded px-1 text-muted-foreground hover:bg-muted hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-    {catchUpBusy&&<Loader2 aria-hidden="true" className="h-3 w-3 animate-spin text-primary"/>}
+   {onCatchUp&&<button type="button" title="Catch up: what needs you and what others did" onClick={onCatchUp} className="inline-flex h-5 items-center justify-center gap-0.5 rounded px-1 text-muted-foreground hover:bg-muted hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
     <span className="whitespace-nowrap text-xs font-medium text-primary">Catch up</span>
    </button>}
    <button type="button" data-testid={onToggle ? TID.CONTEXT_TEAM : undefined} data-state={expanded?'open':'closed'} aria-label={expanded?'Collapse Team':'Expand Team'} aria-expanded={expanded} onClick={toggle} className="inline-flex shrink-0 items-center gap-1 text-[10px] text-muted-foreground">{needsCount>0&&<span className="text-amber-700 dark:text-amber-300">{needsCount} Needs you</span>}{onToggle&&<ChevronRight aria-hidden="true" className={`h-3 w-3 ${expanded?'rotate-90':''}`}/>}</button>

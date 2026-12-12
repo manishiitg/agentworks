@@ -2,31 +2,6 @@ package apicontract
 
 import "github.com/invopop/jsonschema"
 
-// TeamCatchUpPeriod is the time window for a Team Catch me up run.
-type TeamCatchUpPeriod string
-
-const (
-	TeamCatchUpPeriodSinceLast TeamCatchUpPeriod = "since_last"
-	TeamCatchUpPeriodDay       TeamCatchUpPeriod = "day"
-	TeamCatchUpPeriodWeek      TeamCatchUpPeriod = "week"
-)
-
-func AllTeamCatchUpPeriods() []TeamCatchUpPeriod {
-	return []TeamCatchUpPeriod{
-		TeamCatchUpPeriodSinceLast,
-		TeamCatchUpPeriodDay,
-		TeamCatchUpPeriodWeek,
-	}
-}
-
-func (TeamCatchUpPeriod) JSONSchema() *jsonschema.Schema {
-	values := make([]any, 0, len(AllTeamCatchUpPeriods()))
-	for _, v := range AllTeamCatchUpPeriods() {
-		values = append(values, string(v))
-	}
-	return &jsonschema.Schema{Title: "TeamCatchUpPeriod", Type: "string", Enum: values}
-}
-
 // TeamDigestCadence is the schedule cadence for the Daily team digest.
 type TeamDigestCadence string
 
@@ -75,105 +50,16 @@ func (CrewPeopleMoveLevel) JSONSchema() *jsonschema.Schema {
 	return &jsonschema.Schema{Title: "CrewPeopleMoveLevel", Type: "string", Enum: values}
 }
 
-// --- Team Catch-up & Ask Team ---
+// --- Ask Team ---
 
-type TeamCatchUpOwnAgent struct {
+// TeamWriterAgent is one of the viewer's own Team agents that can write a digest or an Ask the team answer.
+type TeamWriterAgent struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
 	Address string `json:"address"`
 	Tab     string `json:"tab,omitempty"`
 	Busy    bool   `json:"busy,omitempty"`
 	Online  bool   `json:"online,omitempty"`
-}
-
-type TeamCatchUpReadAgent struct {
-	AgentID     string `json:"agent_id"`
-	AgentName   string `json:"agent_name"`
-	OwnerID     string `json:"owner_id"`
-	OwnerName   string `json:"owner_name"`
-	You         bool   `json:"you,omitempty"`
-	Mode        string `json:"mode"`             // "whole_chat" | "private_status" | "skipped"
-	Source      string `json:"source,omitempty"` // "live" | "server_copy" | "status_only"
-	Online      bool   `json:"online,omitempty"`
-	TurnsRead   int    `json:"turns_read,omitempty"`
-	TurnsTotal  int    `json:"turns_total,omitempty"`
-	Capped      bool   `json:"capped,omitempty"`
-	HasGuidance bool   `json:"has_guidance,omitempty"`
-	SkipReason  string `json:"skip_reason,omitempty"`
-	Branch      string `json:"branch,omitempty"`
-	PRNumber    int    `json:"pr_number,omitempty"`
-	PRState     string `json:"pr_state,omitempty"`
-	PRURL       string `json:"pr_url,omitempty"`
-	CIState     string `json:"ci_state,omitempty"`
-	IssueRef    string `json:"issue_ref,omitempty"`
-	IssueURL    string `json:"issue_url,omitempty"`
-	Activity    string `json:"activity,omitempty"`
-	WatchKey    string `json:"watch_key,omitempty"`
-}
-
-type TeamCatchUpRun struct {
-	ID               string                 `json:"id"`
-	Status           string                 `json:"status"` // "reading" | "writing" | "done" | "nothing_new" | "refused" | "failed" | "cancelled"
-	Period           TeamCatchUpPeriod      `json:"period"`
-	WindowLabel      string                 `json:"window_label"`
-	SinceAt          string                 `json:"since_at,omitempty"`
-	UntilAt          string                 `json:"until_at,omitempty"`
-	Users            []string               `json:"users,omitempty"`
-	ScopeLabel       string                 `json:"scope_label"`
-	StartedAt        string                 `json:"started_at"`
-	CompletedAt      string                 `json:"completed_at,omitempty"`
-	DurationMs       int64                  `json:"duration_ms,omitempty"`
-	WriterID         string                 `json:"writer_id,omitempty"`
-	WriterName       string                 `json:"writer_name,omitempty"`
-	WriterAddress    string                 `json:"writer_address,omitempty"`
-	WriterTab        string                 `json:"writer_tab,omitempty"`
-	WriterReason     string                 `json:"writer_reason,omitempty"` // "explicit" | "last_chosen" | "idle" | "busy_fallback" | "offline_fallback"
-	WriterBusy       bool                   `json:"writer_busy,omitempty"`
-	WriterOnline     bool                   `json:"writer_online,omitempty"`
-	InboxID          string                 `json:"inbox_id,omitempty"`
-	MessageID        string                 `json:"message_id,omitempty"`
-	ReadAgents       []TeamCatchUpReadAgent `json:"read_agents,omitempty"`
-	TotalAgentsRead  int                    `json:"total_agents_read"`
-	TotalTurnsRead   int                    `json:"total_turns_read"`
-	DigestsRead      int                    `json:"digests_read,omitempty"`
-	DigestDates      []string               `json:"digest_dates,omitempty"`
-	TurnsSinceDigest string                 `json:"turns_since_digest,omitempty"`
-	QuietPeople      []string               `json:"quiet_people,omitempty"`
-	Summary          string                 `json:"summary,omitempty"`
-	Error            string                 `json:"error,omitempty"`
-	RefusalReason    string                 `json:"refusal_reason,omitempty"`
-	Prompt           string                 `json:"prompt,omitempty"`
-	MarkMoved        bool                   `json:"mark_moved,omitempty"`
-}
-
-type TeamCatchUpRosterPerson struct {
-	UserID string `json:"user_id"`
-	Name   string `json:"name"`
-	You    bool   `json:"you,omitempty"`
-	Online bool   `json:"online,omitempty"`
-}
-
-type TeamCatchUpView struct {
-	ProjectID        string                    `json:"project_id"`
-	TeamName         string                    `json:"team_name"`
-	GeneratedAt      string                    `json:"generated_at"`
-	LastCatchUpAt    string                    `json:"last_catch_up_at,omitempty"`
-	LastCatchUpLabel string                    `json:"last_catch_up_label,omitempty"`
-	NewAgentsCount   int                       `json:"new_agents_count"`
-	PreferredWriter  string                    `json:"preferred_writer,omitempty"`
-	Roster           []TeamCatchUpRosterPerson `json:"roster"`
-	OwnAgents        []TeamCatchUpOwnAgent     `json:"own_agents,omitempty"`
-	Run              *TeamCatchUpRun           `json:"run,omitempty"`
-	Ask              *TeamAskTeamRun           `json:"ask,omitempty"`
-	Next             string                    `json:"next,omitempty"`
-}
-
-type TeamCatchUpPostRequest struct {
-	Action  string            `json:"action,omitempty" jsonschema:"enum=start,enum=cancel,enum=mark_seen,enum=set_writer,enum=chat_catch_up"`
-	Period  TeamCatchUpPeriod `json:"period,omitempty"`
-	Users   []string          `json:"users,omitempty"`
-	Writer  string            `json:"writer,omitempty"`
-	Refresh bool              `json:"refresh,omitempty"`
 }
 
 type TeamAskTeamRun struct {
@@ -204,13 +90,13 @@ type TeamAskTeamRun struct {
 }
 
 type TeamAskTeamView struct {
-	ProjectID       string                `json:"project_id"`
-	TeamName        string                `json:"team_name"`
-	GeneratedAt     string                `json:"generated_at"`
-	PreferredWriter string                `json:"preferred_writer,omitempty"`
-	OwnAgents       []TeamCatchUpOwnAgent `json:"own_agents,omitempty"`
-	Ask             *TeamAskTeamRun       `json:"ask,omitempty"`
-	Next            string                `json:"next,omitempty"`
+	ProjectID       string            `json:"project_id"`
+	TeamName        string            `json:"team_name"`
+	GeneratedAt     string            `json:"generated_at"`
+	PreferredWriter string            `json:"preferred_writer,omitempty"`
+	OwnAgents       []TeamWriterAgent `json:"own_agents,omitempty"`
+	Ask             *TeamAskTeamRun   `json:"ask,omitempty"`
+	Next            string            `json:"next,omitempty"`
 }
 
 type TeamAskTeamPostRequest struct {
@@ -327,7 +213,7 @@ type TeamDigestView struct {
 	DigestBriefing *TeamDigestBriefing        `json:"digest_briefing,omitempty"`
 	AvailableDates []TeamDigestEntry          `json:"available_dates"`
 	Instructions   TeamDigestInstructionsFile `json:"instructions"`
-	OwnAgents      []TeamCatchUpOwnAgent      `json:"own_agents,omitempty"`
+	OwnAgents      []TeamWriterAgent          `json:"own_agents,omitempty"`
 	LastPrompt     string                     `json:"last_prompt,omitempty"`
 	Next           string                     `json:"next,omitempty"`
 
@@ -653,15 +539,9 @@ type TeamOnlineScheduleRunReply struct {
 // TeamSubdomainsSchema is the root container reflected by cmd/schema-gen into
 // agent_go/schemas/team-subdomains.schema.json -> frontend/src/generated/team-subdomains.ts.
 type TeamSubdomainsSchema struct {
-	TeamCatchUpPeriod          TeamCatchUpPeriod          `json:"team_catch_up_period"`
 	TeamDigestCadence          TeamDigestCadence          `json:"team_digest_cadence"`
 	CrewPeopleMoveLevel        CrewPeopleMoveLevel        `json:"crew_people_move_level"`
-	TeamCatchUpOwnAgent        TeamCatchUpOwnAgent        `json:"team_catch_up_own_agent"`
-	TeamCatchUpReadAgent       TeamCatchUpReadAgent       `json:"team_catch_up_read_agent"`
-	TeamCatchUpRun             TeamCatchUpRun             `json:"team_catch_up_run"`
-	TeamCatchUpRosterPerson    TeamCatchUpRosterPerson    `json:"team_catch_up_roster_person"`
-	TeamCatchUpView            TeamCatchUpView            `json:"team_catch_up_view"`
-	TeamCatchUpPostRequest     TeamCatchUpPostRequest     `json:"team_catch_up_post_request"`
+	TeamWriterAgent            TeamWriterAgent            `json:"team_writer_agent"`
 	TeamAskTeamRun             TeamAskTeamRun             `json:"team_ask_team_run"`
 	TeamAskTeamView            TeamAskTeamView            `json:"team_ask_team_view"`
 	TeamAskTeamPostRequest     TeamAskTeamPostRequest     `json:"team_ask_team_post_request"`

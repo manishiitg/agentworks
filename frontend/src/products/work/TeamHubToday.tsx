@@ -1,21 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Sparkles, X } from 'lucide-react'
-import { openAgentTab } from '../../utils/openAgentTab'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Sparkles } from 'lucide-react'
 import { sendToOpenChat } from '../../utils/agentPurposeDraft'
 import { useChatStore } from '../../stores/useChatStore'
-import { type CrewTeamSection } from './MacSharedAgents'
-import { openChatTeamAgent, teamAgentChatTab } from './AgentSharingRow'
-import { TeamCatchUpModal, formatLocalCatchUpTime } from './TeamCatchUp'
+import { CatchUpSheet } from './CatchUpSheet'
+import { teamCanReadChat } from './catchUpDraft'
 import { TeamHubSearchBar } from './TeamHubSearchBar'
 import { TeamHubSummaryCard } from './TeamHubSummaryCard'
 import { formatDigestDateLabel } from './teamDigestDates'
 import { openTeamSummarySchedule, teamSummaryWhen } from './teamSummarySchedule'
 import './TeamHubToday.css'
 import {
-  teamCatchUpGet,
   teamFailure,
   teamRequest,
-  type TeamCatchUpView,
   type TeamDigestView,
   type TeamTabState,
   type TeamTabView,
@@ -23,10 +19,9 @@ import {
 } from './teamApi'
 
 /**
- * Team › Catch up (was Today; #5666, #5703, #6041; owner 8 Dec, `team-tabs-naming-mockup` v2; owner 9 Dec,
- * `team-catchup-live-mockup`): nothing prefilled. A hero asks "What has the Team been doing?" with the server's count of
- * teammate agents that worked since the viewer's last catch-up, one Catch me up button that runs the server's live
- * catch-up in the page, and the Team search with its quick questions. Stored daily summaries sit behind a quiet
+ * Team › Catch up (was Today; #5666, #5703, #6041; owner 8 Dec, `team-tabs-naming-mockup` v2): nothing prefilled. A hero
+ * asks "What has the Team been doing?" with one Catch up button that opens the one Catch up window (CatchUpSheet; owner,
+ * 12 Dec, #7405), and the Team search with its quick questions. Stored daily summaries sit behind a quiet
  * "Past summaries" line; their schedule is under Always-on agents (owner, 10 Dec). Always-on agents have their own tab (TeamAlwaysOnAgents).
  */
 export function TeamHubToday({
@@ -35,40 +30,23 @@ export function TeamHubToday({
   teamState,
   view,
   showSummary = false,
-  onSelectTab,
 }: {
   target: TeamTarget
   projectId: string
   teamState: TeamTabState
   view: TeamTabView
   showSummary?: boolean
-  onSelectTab: (tab: CrewTeamSection) => void
 }) {
   const [digest, setDigest] = useState<TeamDigestView | null>(null)
   const [digestLoading, setDigestLoading] = useState(true)
   const [digestError, setDigestError] = useState('')
   const [selectedDate, setSelectedDate] = useState('')
   const [catchUpOpen, setCatchUpOpen] = useState(false)
-  const [catchUpAuto, setCatchUpAuto] = useState(false)
   const [pastOpen, setPastOpen] = useState(showSummary)
-  const [since, setSince] = useState<TeamCatchUpView | null>(null)
-  const [refusalNote, setRefusalNote] = useState('')
 
-  // What is new since the viewer's last catch-up (a read; it starts nothing and marks nothing seen). A run already in
-  // progress shows in the page at once.
   useEffect(() => {
-    setSince(null)
     setCatchUpOpen(false)
     setPastOpen(showSummary)
-    const abort = new AbortController()
-    void teamCatchUpGet(target, false, abort.signal)
-      .then(view => {
-        if (abort.signal.aborted) return
-        setSince(view)
-        if (view.run?.status === 'reading' || view.run?.status === 'writing') { setCatchUpAuto(false); setCatchUpOpen(true) }
-      })
-      .catch(() => { /* the hero still offers Catch me up */ })
-    return () => abort.abort()
   }, [target.project, target.connection]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const digestSeqRef = useRef(0)
@@ -130,56 +108,37 @@ export function TeamHubToday({
     }
   }, [projectId])
 
-  const catchUpMembers = useMemo(
-    () => view.people.filter(p => p.note !== 'invited').map(p => ({ user_id: p.user_id, name: p.name, you: p.you })),
-    [view.people],
-  )
+  const teamName = view.team.name || view.shared_in || 'This Team'
 
   return (
     <section aria-label="Catch up" className="team-hub-today space-y-4">
-      {refusalNote && (
-        <div role="status" className="flex items-start justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-foreground">
-          <span>{refusalNote}</span>
-          <button type="button" aria-label="Dismiss notice" onClick={() => setRefusalNote('')} className="shrink-0 text-muted-foreground hover:text-foreground">
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
-
       <section aria-label="What has the Team been doing?" className="space-y-3 rounded-xl border border-border bg-card p-5">
         <div className="space-y-1 text-center">
           <h3 className="text-base font-semibold text-foreground">What has the Team been doing?</h3>
-          <p className="text-xs text-muted-foreground">{sinceLine(since)}</p>
+          <p className="text-xs text-muted-foreground">Your own agent looks through the Team's shared work and tells you what matters.</p>
         </div>
         <div className="flex justify-center">
           <button
             type="button"
-            disabled={catchUpOpen}
-            onClick={() => { setCatchUpAuto(true); setCatchUpOpen(true) }}
+            onClick={() => setCatchUpOpen(true)}
             className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-60"
           >
             <Sparkles className="h-4 w-4" aria-hidden="true" />
-            Catch me up
+            Catch up
           </button>
         </div>
         <TeamHubSearchBar target={target} onAskInChat={askInProjectChat} bare />
       </section>
 
       {catchUpOpen && (
-        <TeamCatchUpModal
-          inline
-          autoRun={catchUpAuto}
-          target={target}
-          currentWriter={openChatTeamAgent(teamState, projectId)?.address}
-          teamName={view.team.name || view.shared_in}
-          members={catchUpMembers}
+        <CatchUpSheet
+          projectId={projectId}
+          here={teamName}
+          initialKind="me"
+          teams={[{ name: teamName, people: view.people.filter(p => p.note !== 'invited') }]}
+          isShared={tab => teamCanReadChat(teamState, tab)}
+          sharedWith={view.team.name}
           onClose={() => setCatchUpOpen(false)}
-          onOpenAgents={() => { setCatchUpOpen(false); onSelectTab('agents') }}
-          onOpenWriterChat={(writerId, writerTab) => {
-            const own = view.agents.find(a => a.mine && ((writerId && (a.id === writerId || a.key === writerId)) || (writerTab && a.tab === writerTab)))
-            const tab = own && teamAgentChatTab(teamState, projectId, own.key)
-            if (tab) openAgentTab(tab.tabId)
-          }}
         />
       )}
 
@@ -217,14 +176,4 @@ export function TeamHubToday({
 
     </section>
   )
-}
-
-/** The hero's one line: the server's count of teammate agents that worked since the viewer's last catch-up. */
-function sinceLine(view: TeamCatchUpView | null): string {
-  if (!view) return "Reads everyone's shared chats and PRs right now."
-  const last = formatLocalCatchUpTime(view.last_catch_up_at) || view.last_catch_up_label || ''
-  const n = view.new_agents_count || 0
-  if (!last) return n > 0 ? `${n} teammate ${n === 1 ? 'agent has' : 'agents have'} worked recently. Reads their shared chats right now.` : "Reads everyone's shared chats and PRs right now."
-  if (n === 0) return `Nothing new from teammates since your last catch-up (${last}).`
-  return `Since your last catch-up (${last}): ${n} teammate ${n === 1 ? 'agent' : 'agents'} worked.`
 }

@@ -965,27 +965,6 @@
       ],
       "type": "object"
     },
-    "TeamCatchUpBadge": {
-      "additionalProperties": false,
-      "properties": {
-        "has_summary": {
-          "type": "boolean"
-        },
-        "last_catch_up_at": {
-          "type": "string"
-        },
-        "new_agents": {
-          "type": "integer"
-        },
-        "run_status": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "new_agents"
-      ],
-      "type": "object"
-    },
     "TeamConfirm": {
       "additionalProperties": false,
       "properties": {
@@ -2941,9 +2920,6 @@
         "can_switch": {
           "type": "boolean"
         },
-        "catch_up": {
-          "$ref": "#/$defs/TeamCatchUpBadge"
-        },
         "help": {
           "items": {
             "$ref": "#/$defs/TeamHelpLine"
@@ -3079,9 +3055,6 @@
     },
     "bridge_event": {
       "$ref": "#/$defs/TeamBridgeEvent"
-    },
-    "catch_up_badge": {
-      "$ref": "#/$defs/TeamCatchUpBadge"
     },
     "chat_presence_payload": {
       "$ref": "#/$defs/ChatPresencePayload"
@@ -3298,7 +3271,6 @@
     "sync_progress",
     "tab_sync",
     "help_line",
-    "catch_up_badge",
     "tab_view",
     "crew_dashboards_tab_item",
     "crew_dashboards_tab_filter",

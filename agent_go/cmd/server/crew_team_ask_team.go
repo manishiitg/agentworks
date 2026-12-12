@@ -8,6 +8,8 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -15,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 )
 
 // Ask the team (#5143, #6033):
@@ -32,13 +35,13 @@ const (
 type crewTeamAskTeamRun = apicontract.TeamAskTeamRun
 
 type crewTeamAskTeamView struct {
-	ProjectID       string                    `json:"project_id"`
-	TeamName        string                    `json:"team_name"`
-	GeneratedAt     string                    `json:"generated_at"`
-	PreferredWriter string                    `json:"preferred_writer,omitempty"`
-	OwnAgents       []crewTeamCatchUpOwnAgent `json:"own_agents,omitempty"`
-	Ask             *crewTeamAskTeamRun       `json:"ask,omitempty"`
-	Next            string                    `json:"next,omitempty"`
+	ProjectID       string                `json:"project_id"`
+	TeamName        string                `json:"team_name"`
+	GeneratedAt     string                `json:"generated_at"`
+	PreferredWriter string                `json:"preferred_writer,omitempty"`
+	OwnAgents       []crewTeamWriterAgent `json:"own_agents,omitempty"`
+	Ask             *crewTeamAskTeamRun   `json:"ask,omitempty"`
+	Next            string                `json:"next,omitempty"`
 }
 
 type crewTeamAskTeamRequest = apicontract.TeamAskTeamPostRequest
@@ -55,17 +58,17 @@ type crewTeamAskWholeChatAgent struct {
 }
 
 var (
-	crewTeamAskCancel sync.Map // project+"\x00"+viewer -> crewTeamCatchUpCancelEntry
+	crewTeamAskCancel sync.Map // project+"\x00"+viewer -> crewTeamRunCancelEntry
 )
 
 func (api *StreamingAPI) buildCrewTeamAskTeamView(t crewTeam, people []crewTeamAgentsPerson, viewer string) crewTeamAskTeamView {
-	st := readCrewTeamCatchUpViewer(t.ProjectID, viewer)
-	own := crewTeamCatchUpOwnAgentsOf(t, people, viewer)
+	st := readCrewTeamAskViewer(t.ProjectID, viewer)
+	own := crewTeamWriterAgentsOf(t, people, viewer)
 	return crewTeamAskTeamView{
 		ProjectID:       t.ProjectID,
 		TeamName:        firstNonEmptyTrimmed(t.Name, "Team"),
 		GeneratedAt:     time.Now().UTC().Format(time.RFC3339),
-		PreferredWriter: crewTeamCatchUpWriterAddress(own, st.PreferredWriter),
+		PreferredWriter: crewTeamWriterAddress(own, st.PreferredWriter),
 		OwnAgents:       own,
 		Ask:             st.Ask,
 	}
@@ -76,13 +79,13 @@ func (api *StreamingAPI) handleCrewTeamAskTeam(w http.ResponseWriter, r *http.Re
 	claims := GetUserFromContext(r.Context())
 	project := mux.Vars(r)["project"]
 	if !crewTeamClaims(claims, project, false) {
-		log.Printf("[TEAM_CATCH_UP] project=%s event=ask_team_refused reason=forbidden", project)
+		log.Printf("[TEAM_ASK] project=%s event=ask_team_refused reason=forbidden", project)
 		externalError(w, http.StatusForbidden, "team_forbidden", "Open this Team from your own AgentWorks account.")
 		return
 	}
 	t, err := readCrewTeam(project)
 	if err != nil || !crewTeamReachOpen(t, claims.UserID) {
-		log.Printf("[TEAM_CATCH_UP] project=%s viewer=%s event=ask_team_refused reason=not_member", project, claims.UserID)
+		log.Printf("[TEAM_ASK] project=%s viewer=%s event=ask_team_refused reason=not_member", project, claims.UserID)
 		externalError(w, http.StatusNotFound, "team_not_found", "This Team isn't open to you.")
 		return
 	}
@@ -143,13 +146,13 @@ func (api *StreamingAPI) handleCrewTeamAskTeam(w http.ResponseWriter, r *http.Re
 		// The same question while it is still being answered returns that ask: before 2 Dec a second call (as the
 		// reply told the agent to do) started another ask to the now-busy writer.
 		if view := api.buildCrewTeamAskTeamView(t, people, claims.UserID); view.Ask != nil && view.Ask.Status == "writing" && strings.EqualFold(strings.TrimSpace(view.Ask.Question), crewTeamClip(question, crewTeamAskMaxQuestionRunes)) {
-			log.Printf("[TEAM_CATCH_UP] project=%s viewer=%s ask=%s event=ask_team_returned reason=same_question_in_progress", project, claims.UserID, view.Ask.ID)
+			log.Printf("[TEAM_ASK] project=%s viewer=%s ask=%s event=ask_team_returned reason=same_question_in_progress", project, claims.UserID, view.Ask.ID)
 			view.Next = crewTeamAskWaitingNext(view.Ask)
 			externalJSON(w, view)
 			return
 		}
 		if claims.AccessToken != nil && !namedAgentOperationAllowed(claims, true) {
-			log.Printf("[TEAM_CATCH_UP] project=%s viewer=%s event=ask_team_refused reason=insufficient_scope", project, claims.UserID)
+			log.Printf("[TEAM_ASK] project=%s viewer=%s event=ask_team_refused reason=insufficient_scope", project, claims.UserID)
 			externalError(w, http.StatusForbidden, "insufficient_scope", "This connection cannot send messages to your agent.")
 			return
 		}
@@ -186,11 +189,11 @@ func (api *StreamingAPI) cancelCrewTeamAskTeam(ctx context.Context, claims *User
 	viewer := claims.UserID
 	key := project + "\x00" + viewer
 	if v, ok := crewTeamAskCancel.LoadAndDelete(key); ok {
-		v.(crewTeamCatchUpCancelEntry).cancel()
+		v.(crewTeamRunCancelEntry).cancel()
 	}
 	var inboxID, messageID, askID, writerName string
 	var started time.Time
-	_, _ = updateCrewTeamCatchUpViewer(project, viewer, func(st *crewTeamCatchUpViewerState) bool {
+	_, _ = updateCrewTeamAskViewer(project, viewer, func(st *crewTeamAskViewerState) bool {
 		if st.Ask == nil || st.Ask.Status != "writing" {
 			return false
 		}
@@ -207,7 +210,7 @@ func (api *StreamingAPI) cancelCrewTeamAskTeam(ctx context.Context, claims *User
 		return true
 	})
 	if inboxID != "" && messageID != "" {
-		_, _ = api.crewTeamCatchUpMail(ctx, crewTeamCatchUpViewerClaims(claims), map[string]any{
+		_, _ = api.crewTeamAgentMail(ctx, crewTeamViewerClaims(claims), map[string]any{
 			"action":     "stop",
 			"inbox_id":   inboxID,
 			"message_id": messageID,
@@ -218,7 +221,7 @@ func (api *StreamingAPI) cancelCrewTeamAskTeam(ctx context.Context, claims *User
 		if !started.IsZero() {
 			dur = time.Since(started).Milliseconds()
 		}
-		log.Printf("[TEAM_CATCH_UP] project=%s viewer=%s ask=%s event=ask_team_cancelled writer=%q duration_ms=%d",
+		log.Printf("[TEAM_ASK] project=%s viewer=%s ask=%s event=ask_team_cancelled writer=%q duration_ms=%d",
 			project, viewer, askID, writerName, dur)
 	}
 }
@@ -390,7 +393,7 @@ func (api *StreamingAPI) startCrewTeamAskTeamRun(
 
 	api.cancelCrewTeamAskTeam(ctx, claims, t.ProjectID)
 
-	digests := crewTeamCatchUpDigests(t.ProjectID, now.Add(-7*24*time.Hour), 7)
+	digests := crewTeamAskDigests(t.ProjectID, now.Add(-7*24*time.Hour), 7)
 	digestDates := make([]string, 0, len(digests))
 	for _, d := range digests {
 		digestDates = append(digestDates, d.Date)
@@ -399,9 +402,9 @@ func (api *StreamingAPI) startCrewTeamAskTeamRun(
 
 	prompt := buildAskTeamPrompt(t, question, digests, wholeAgents)
 
-	ownAgents := crewTeamCatchUpOwnAgentsOf(t, people, viewer)
-	curState := readCrewTeamCatchUpViewer(t.ProjectID, viewer)
-	writer, writerReason := crewTeamCatchUpPickWriter(ownAgents, explicitWriter, curState.PreferredWriter)
+	ownAgents := crewTeamWriterAgentsOf(t, people, viewer)
+	curState := readCrewTeamAskViewer(t.ProjectID, viewer)
+	writer, writerReason := crewTeamPickWriter(ownAgents, explicitWriter, curState.PreferredWriter)
 
 	ready := make(chan struct{})
 	closeReady := sync.OnceFunc(func() { close(ready) })
@@ -423,11 +426,11 @@ func (api *StreamingAPI) startCrewTeamAskTeamRun(
 		baseAsk.Status = "refused"
 		baseAsk.RefusalReason = "no_own_agent"
 		baseAsk.CompletedAt = now.Format(time.RFC3339)
-		_, _ = updateCrewTeamCatchUpViewer(t.ProjectID, viewer, func(st *crewTeamCatchUpViewerState) bool {
+		_, _ = updateCrewTeamAskViewer(t.ProjectID, viewer, func(st *crewTeamAskViewerState) bool {
 			st.Ask = baseAsk
 			return true
 		})
-		log.Printf("[TEAM_CATCH_UP] project=%s viewer=%s ask=%s event=ask_team_refused reason=no_own_agent digests=%d whole_chat=%d summaries_only=%d private=%d skipped_only_me=%d",
+		log.Printf("[TEAM_ASK] project=%s viewer=%s ask=%s event=ask_team_refused reason=no_own_agent digests=%d whole_chat=%d summaries_only=%d private=%d skipped_only_me=%d",
 			t.ProjectID, viewer, askID, len(digests), len(wholeAgents), summariesOnlyCount, privateCount, skippedOnlyMe)
 		closeReady()
 		return ready
@@ -441,7 +444,7 @@ func (api *StreamingAPI) startCrewTeamAskTeamRun(
 	baseAsk.WriterBusy = writer.Busy
 	baseAsk.WriterOnline = writer.Online
 
-	_, _ = updateCrewTeamCatchUpViewer(t.ProjectID, viewer, func(st *crewTeamCatchUpViewerState) bool {
+	_, _ = updateCrewTeamAskViewer(t.ProjectID, viewer, func(st *crewTeamAskViewerState) bool {
 		if explicitWriter != "" {
 			st.PreferredWriter = writer.ID
 		}
@@ -449,18 +452,18 @@ func (api *StreamingAPI) startCrewTeamAskTeamRun(
 		return true
 	})
 
-	log.Printf("[TEAM_CATCH_UP] project=%s viewer=%s ask=%s event=ask_team_start writer=%s reason=%s digests=%d whole_chat=%d summaries_only=%d private=%d skipped_only_me=%d",
+	log.Printf("[TEAM_ASK] project=%s viewer=%s ask=%s event=ask_team_start writer=%s reason=%s digests=%d whole_chat=%d summaries_only=%d private=%d skipped_only_me=%d",
 		t.ProjectID, viewer, askID, writer.ID, writerReason, len(digests), len(wholeAgents), summariesOnlyCount, privateCount, skippedOnlyMe)
 
-	viewerClaims := crewTeamCatchUpViewerClaims(claims)
+	viewerClaims := crewTeamViewerClaims(claims)
 	runCtx, cancel := context.WithTimeout(context.WithValue(context.WithoutCancel(ctx), UserContextKey, viewerClaims), crewTeamAskRunTimeout)
 	cancelKey := t.ProjectID + "\x00" + viewer
-	crewTeamAskCancel.Store(cancelKey, crewTeamCatchUpCancelEntry{runID: askID, cancel: cancel})
+	crewTeamAskCancel.Store(cancelKey, crewTeamRunCancelEntry{runID: askID, cancel: cancel})
 
 	go func() {
 		defer closeReady()
 		defer func() {
-			if v, ok := crewTeamAskCancel.Load(cancelKey); ok && v.(crewTeamCatchUpCancelEntry).runID == askID {
+			if v, ok := crewTeamAskCancel.Load(cancelKey); ok && v.(crewTeamRunCancelEntry).runID == askID {
 				crewTeamAskCancel.Delete(cancelKey)
 			}
 			cancel()
@@ -475,7 +478,7 @@ func (api *StreamingAPI) executeCrewTeamAskTeamRun(
 	ctx context.Context,
 	claims *UserClaims,
 	project, askID string,
-	writer *crewTeamCatchUpOwnAgent,
+	writer *crewTeamWriterAgent,
 	prompt string,
 	started time.Time,
 	signalReady func(),
@@ -483,7 +486,7 @@ func (api *StreamingAPI) executeCrewTeamAskTeamRun(
 	viewer := claims.UserID
 	saveAsk := func(mutate func(*crewTeamAskTeamRun)) bool {
 		stillMine := false
-		_, _ = updateCrewTeamCatchUpViewer(project, viewer, func(st *crewTeamCatchUpViewerState) bool {
+		_, _ = updateCrewTeamAskViewer(project, viewer, func(st *crewTeamAskViewerState) bool {
 			if st.Ask == nil || st.Ask.ID != askID || st.Ask.Status == "cancelled" {
 				return false
 			}
@@ -504,7 +507,7 @@ func (api *StreamingAPI) executeCrewTeamAskTeamRun(
 	if !writer.Online {
 		queueArgs["offline"] = "wait"
 	}
-	queued, err := api.crewTeamCatchUpMail(ctx, claims, queueArgs)
+	queued, err := api.crewTeamAgentMail(ctx, claims, queueArgs)
 	if err != nil {
 		doneAt := time.Now().UTC()
 		durMs := doneAt.Sub(started).Milliseconds()
@@ -514,7 +517,7 @@ func (api *StreamingAPI) executeCrewTeamAskTeamRun(
 			a.CompletedAt = doneAt.Format(time.RFC3339)
 			a.DurationMs = durMs
 		})
-		log.Printf("[TEAM_CATCH_UP] project=%s viewer=%s ask=%s event=ask_team_failed writer=%s reason=queue_failed duration_ms=%d",
+		log.Printf("[TEAM_ASK] project=%s viewer=%s ask=%s event=ask_team_failed writer=%s reason=queue_failed duration_ms=%d",
 			project, viewer, askID, writer.ID, durMs)
 		signalReady()
 		return
@@ -531,7 +534,7 @@ func (api *StreamingAPI) executeCrewTeamAskTeamRun(
 			a.CompletedAt = doneAt.Format(time.RFC3339)
 			a.DurationMs = durMs
 		})
-		log.Printf("[TEAM_CATCH_UP] project=%s viewer=%s ask=%s event=ask_team_failed writer=%s reason=missing_inbox duration_ms=%d",
+		log.Printf("[TEAM_ASK] project=%s viewer=%s ask=%s event=ask_team_failed writer=%s reason=missing_inbox duration_ms=%d",
 			project, viewer, askID, writer.ID, durMs)
 		signalReady()
 		return
@@ -557,17 +560,17 @@ func (api *StreamingAPI) executeCrewTeamAskTeamRun(
 					a.CompletedAt = doneAt.Format(time.RFC3339)
 					a.DurationMs = durMs
 				})
-				log.Printf("[TEAM_CATCH_UP] project=%s viewer=%s ask=%s event=ask_team_failed writer=%s reason=timeout duration_ms=%d",
+				log.Printf("[TEAM_ASK] project=%s viewer=%s ask=%s event=ask_team_failed writer=%s reason=timeout duration_ms=%d",
 					project, viewer, askID, writer.ID, durMs)
 			}
 			return
 		}
-		readRes, err := api.crewTeamCatchUpMail(ctx, claims, map[string]any{
+		readRes, err := api.crewTeamAgentMail(ctx, claims, map[string]any{
 			"action":       "read",
 			"inbox_id":     inboxID,
 			"after":        cursor,
 			"limit":        20,
-			"wait_seconds": int(crewTeamCatchUpPollWait.Seconds()),
+			"wait_seconds": int(crewTeamWriterPollWait.Seconds()),
 		})
 		if err != nil {
 			if ctx.Err() != nil {
@@ -581,14 +584,14 @@ func (api *StreamingAPI) executeCrewTeamAskTeamRun(
 				a.CompletedAt = doneAt.Format(time.RFC3339)
 				a.DurationMs = durMs
 			})
-			log.Printf("[TEAM_CATCH_UP] project=%s viewer=%s ask=%s event=ask_team_failed writer=%s reason=read_reply_failed duration_ms=%d",
+			log.Printf("[TEAM_ASK] project=%s viewer=%s ask=%s event=ask_team_failed writer=%s reason=read_reply_failed duration_ms=%d",
 				project, viewer, askID, writer.ID, durMs)
 			return
 		}
-		if next, ok := catchUpIntField(readRes["next_cursor"]); ok && next > cursor {
+		if next, ok := crewTeamIntField(readRes["next_cursor"]); ok && next > cursor {
 			cursor = next
 		}
-		replyText, notDelivered := extractCatchUpReply(readRes["messages"])
+		replyText, notDelivered := extractCrewTeamWriterReply(readRes["messages"])
 		if replyText == "" && notDelivered != "" {
 			doneAt := time.Now().UTC()
 			durMs := doneAt.Sub(started).Milliseconds()
@@ -598,7 +601,7 @@ func (api *StreamingAPI) executeCrewTeamAskTeamRun(
 				a.CompletedAt = doneAt.Format(time.RFC3339)
 				a.DurationMs = durMs
 			})
-			log.Printf("[TEAM_CATCH_UP] project=%s viewer=%s ask=%s event=ask_team_failed writer=%s reason=writer_not_delivered duration_ms=%d",
+			log.Printf("[TEAM_ASK] project=%s viewer=%s ask=%s event=ask_team_failed writer=%s reason=writer_not_delivered duration_ms=%d",
 				project, viewer, askID, writer.ID, durMs)
 			return
 		}
@@ -612,9 +615,126 @@ func (api *StreamingAPI) executeCrewTeamAskTeamRun(
 				a.CompletedAt = doneAt.Format(time.RFC3339)
 				a.DurationMs = durMs
 			})
-			log.Printf("[TEAM_CATCH_UP] project=%s viewer=%s ask=%s event=ask_team_done writer=%s duration_ms=%d answer_bytes=%d",
+			log.Printf("[TEAM_ASK] project=%s viewer=%s ask=%s event=ask_team_done writer=%s duration_ms=%d answer_bytes=%d",
 				project, viewer, askID, writer.ID, durMs, len(replyText))
 			return
 		}
 	}
+}
+
+// --- Per-viewer Ask the team state: the latest ask and the chosen writer, per Team ---
+
+const crewTeamAskStateFile = "ask-team-state.json"
+
+type crewTeamAskViewerState struct {
+	PreferredWriter string              `json:"preferred_writer,omitempty"`
+	Ask             *crewTeamAskTeamRun `json:"ask,omitempty"`
+}
+
+type crewTeamAskStore struct {
+	Viewers map[string]*crewTeamAskViewerState `json:"viewers"`
+}
+
+var (
+	crewTeamAskMuMap sync.Map // project -> *sync.Mutex
+	crewTeamAskCache sync.Map // project -> crewTeamAskStore
+	// crewTeamAskDigestsFn is a test seam (nil in production).
+	crewTeamAskDigestsFn func(project string, since time.Time, maxDays int) []committedTeamDigestItem
+)
+
+func crewTeamAskDigests(project string, since time.Time, maxDays int) []committedTeamDigestItem {
+	if crewTeamAskDigestsFn != nil {
+		return crewTeamAskDigestsFn(project, since, maxDays)
+	}
+	return committedTeamDigestsSince(project, since, maxDays)
+}
+
+// crewTeamWriterAddress is the saved writer choice as the view shows it: the chosen agent's current address.
+// The choice is saved by the agent's Team row ID, so it survives a rename (8 Dec).
+func crewTeamWriterAddress(own []crewTeamWriterAgent, saved string) string {
+	if picked, _ := crewTeamPickWriter(own, saved, ""); picked != nil && saved != "" {
+		return picked.Address
+	}
+	return saved
+}
+
+func crewTeamAskMutex(project string) *sync.Mutex {
+	v, _ := crewTeamAskMuMap.LoadOrStore(project, &sync.Mutex{})
+	return v.(*sync.Mutex)
+}
+
+func cloneCrewTeamAskViewer(v *crewTeamAskViewerState) *crewTeamAskViewerState {
+	if v == nil {
+		return &crewTeamAskViewerState{}
+	}
+	cp := *v
+	if v.Ask != nil {
+		ask := *v.Ask
+		if len(v.Ask.DigestDates) > 0 {
+			ask.DigestDates = append([]string(nil), v.Ask.DigestDates...)
+		}
+		cp.Ask = &ask
+	}
+	return &cp
+}
+
+func readCrewTeamAskStoreLocked(project string) crewTeamAskStore {
+	if cached, ok := crewTeamAskCache.Load(project); ok {
+		return cached.(crewTeamAskStore)
+	}
+	store := crewTeamAskStore{Viewers: map[string]*crewTeamAskViewerState{}}
+	dir, err := crewTeamDir(project)
+	if err == nil {
+		if raw, rerr := os.ReadFile(filepath.Join(dir, crewTeamAskStateFile)); rerr == nil {
+			var parsed crewTeamAskStore
+			if json.Unmarshal(raw, &parsed) == nil && parsed.Viewers != nil {
+				store = parsed
+			}
+		}
+	}
+	crewTeamAskCache.Store(project, store)
+	return store
+}
+
+func writeCrewTeamAskStoreLocked(project string, store crewTeamAskStore) error {
+	if store.Viewers == nil {
+		store.Viewers = map[string]*crewTeamAskViewerState{}
+	}
+	crewTeamAskCache.Store(project, store)
+	dir, err := crewTeamDir(project)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	return fsutil.WriteJSONAtomic(filepath.Join(dir, crewTeamAskStateFile), store, 0600)
+}
+
+func readCrewTeamAskViewer(project, viewer string) *crewTeamAskViewerState {
+	mu := crewTeamAskMutex(project)
+	mu.Lock()
+	defer mu.Unlock()
+	store := readCrewTeamAskStoreLocked(project)
+	return cloneCrewTeamAskViewer(store.Viewers[viewer])
+}
+
+func updateCrewTeamAskViewer(project, viewer string, fn func(*crewTeamAskViewerState) bool) (*crewTeamAskViewerState, error) {
+	mu := crewTeamAskMutex(project)
+	mu.Lock()
+	defer mu.Unlock()
+	store := readCrewTeamAskStoreLocked(project)
+	if store.Viewers == nil {
+		store.Viewers = map[string]*crewTeamAskViewerState{}
+	}
+	cur := cloneCrewTeamAskViewer(store.Viewers[viewer])
+	changed := fn(cur)
+	if !changed {
+		return cloneCrewTeamAskViewer(cur), nil
+	}
+	store.Viewers[viewer] = cur
+	if err := writeCrewTeamAskStoreLocked(project, store); err != nil {
+		return cloneCrewTeamAskViewer(cur), err
+	}
+	return cloneCrewTeamAskViewer(cur), nil
 }
