@@ -99,6 +99,17 @@ export function sendToTab(tabId: string, prompt: string): boolean {
   return true
 }
 
+/** Catch up's draft (#7405): the person's open own agent here, else the one they used last, gets the words, not sent. */
+export function fillOpenChatDraft(projectId: string, prompt: string): boolean {
+  if (!prompt.trim()) return false
+  const own = ownWritableTabs(projectId)
+  const active = useChatStore.getState().activeTabId
+  const target = own.find(tab => tab.tabId === active) || lastUsedTab(own)
+  if (!target) return false
+  fillDraft(target.tabId, prompt)
+  return true
+}
+
 /** The viewer's own agent they used last here opens with the words in its chat box, not sent (the Share tree's Ask,
  * written by the server). False when none of their agents is open here. */
 export function fillLastAgentDraft(projectId: string, prompt: string): boolean {
