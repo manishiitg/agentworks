@@ -374,8 +374,22 @@ export function changeTeamOnlineSchedule(target: TeamTarget, onlineProjectId: st
   return teamRequest(target, `/online-schedules/${encodeURIComponent(onlineProjectId)}/${encodeURIComponent(scheduleId)}`, 'POST', change)
 }
 
+/** One handover the viewer sent or received (#7449 phase 2 adds these to the Team view reply; absent until then). */
+export type TeamHandover = {
+  id: string
+  title: string
+  direction: 'sent' | 'received'
+  person_id: string
+  person_name: string
+  status: 'waiting' | 'working' | 'blocked' | 'not_now' | 'done' | 'closed'
+  status_note?: string
+  updated_at?: string
+}
+/** handovers_need_me: how many handovers need the viewer now, as the server counts them (the Team box's number). */
+export type TeamViewHandovers = { handovers?: TeamHandover[]; handovers_need_me?: number }
+
 /** unbound: the Mac app's own Crew before Mac online pairs it, so there is no Team on a server yet (Team is off). */
-export type TeamTabState = { view?: TeamTabView; target?: TeamTarget; unbound?: boolean; localSetups?: Record<string, TeamTabSetup>; error: string }
+export type TeamTabState = { view?: TeamTabView & TeamViewHandovers; target?: TeamTarget; unbound?: boolean; localSetups?: Record<string, TeamTabSetup>; error: string }
 
 export async function readTeamTabState(target: TeamTarget): Promise<TeamTabState> {
   const view = await teamRequest<TeamTabView>(target, '/tab')
