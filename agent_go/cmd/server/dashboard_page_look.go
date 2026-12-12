@@ -1,76 +1,62 @@
 package server
 
 import (
-	"context"
 	"encoding/base64"
-	"errors"
-	"path"
+	"os"
+	"path/filepath"
 	"strings"
 
-	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/companyskills"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/skills"
 )
 
-// The company's page look (#7189) is one company skill, page-look, that only administrators
-// set. The dashboard list hands it to every agent before it makes a page, so no project has to
-// install it. Without it, pages keep the AgentWorks look.
+// The page look (#7189) is what every agent follows for dashboards and Artifacts: the server's
+// own brand/page-look.md, shipped with its deploy beside the brand logo, or else the built-in
+// AgentWorks look. The dashboard list hands it to the agent before it makes a page.
 const (
 	dashboardPageLookMaxText = 8 << 10
 	dashboardPageLookMaxLogo = 32 << 10
+	dashboardPageLookDefault = "references/dashboard/references/page-look.md"
+	dashboardPageLookUse     = "Use this look for every page you make or change: colours, font, logo, light or dark and the notes. The person's ask for one page wins for that page."
 )
 
-var dashboardPageLookLogoTypes = map[string]string{".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
-
-func dashboardPageLook(ctx context.Context, workspacePath string) map[string]any {
-	actor := companySkillActor(ctx)
-	if strings.TrimSpace(actor.UserID) == "" {
-		return nil
-	}
-	pkg, err := fetchCompanySkillPackage(ctx, actor, workspacePath, companyskills.PageLookSlug)
-	if err != nil || pkg == nil {
-		var ce *companyskills.Error
-		reason := "not_set"
-		if err != nil && !(errors.As(err, &ce) && ce.Code == "NOT_FOUND") {
-			reason = "unavailable"
+func dashboardPageLook() map[string]any {
+	brand := filepath.Join(staticFrontendDir(), "brand")
+	text, err := os.ReadFile(filepath.Join(brand, "page-look.md"))
+	look := map[string]any{"source": "server", "use": dashboardPageLookUse}
+	if err != nil || strings.TrimSpace(string(text)) == "" {
+		text, err = skills.WorkspacePanelReference("panel-dashboard", dashboardPageLookDefault)
+		if err != nil {
+			logOnChange("dashboard_page_look", "[DASHBOARD] event=page_look source=none reason=%q", err)
+			return nil
 		}
-		logOnChange("dashboard_page_look|"+actor.UserID+"|"+workspacePath, "[DASHBOARD] event=page_look person=%s workspace=%q found=false reason=%s", logUsernameForUserID(actor.UserID), workspacePath, reason)
-		return nil
+		look["source"] = "agentworks"
 	}
-	look := map[string]any{
-		"skill":   companySkillSourcePrefix + companyskills.PageLookSlug,
-		"version": pkg.DisplayVersion,
-		"use":     "Use this look for every page you make or change: colours, font, logo, light or dark and the notes. A project's own page-look skill or the person's ask for one page wins for that page.",
+	if len(text) > dashboardPageLookMaxText {
+		text = text[:dashboardPageLookMaxText]
 	}
-	logo := ""
-	for _, file := range pkg.Files {
-		name := strings.ToLower(file.Path)
-		switch {
-		case name == companyskills.SkillFile:
-			text := file.Content
-			if len(text) > dashboardPageLookMaxText {
-				text = text[:dashboardPageLookMaxText]
+	look["text"] = string(text)
+	logos := ""
+	if look["source"] == "server" {
+		for _, logo := range [][2]string{{"logo_data_url", "logo"}, {"logo_on_dark_data_url", "logo-white"}} {
+			if url, ok := dashboardPageLookLogo(brand, logo[1]); ok {
+				look[logo[0]] = url
+				logos += " " + logo[1]
 			}
-			look["text"] = text
-		case logo == "" && strings.HasPrefix(name, "assets/logo."):
-			mime := dashboardPageLookLogoTypes[path.Ext(name)]
-			data := []byte(file.Content)
-			if file.ContentBase64 != "" {
-				decoded, err := base64.StdEncoding.DecodeString(file.ContentBase64)
-				if err != nil {
-					continue
-				}
-				data = decoded
-			}
-			if mime == "" || len(data) == 0 {
-				continue
-			}
-			logo = file.Path
-			if len(data) > dashboardPageLookMaxLogo {
-				look["logo_note"] = "The company logo is too large to put in a page (32 KB at most). Ask an admin for a smaller one."
-				continue
-			}
-			look["logo_data_url"] = "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data)
 		}
 	}
-	logOnChange("dashboard_page_look|"+actor.UserID+"|"+workspacePath, "[DASHBOARD] event=page_look person=%s workspace=%q found=true version=%s logo=%q logo_embedded=%t", logUsernameForUserID(actor.UserID), workspacePath, pkg.DisplayVersion, logo, look["logo_data_url"] != nil)
+	logOnChange("dashboard_page_look", "[DASHBOARD] event=page_look source=%s bytes=%d logos=%q", look["source"], len(text), strings.TrimSpace(logos))
 	return look
+}
+
+// dashboardPageLookLogo returns a small brand logo as a data URL a self-contained page can use.
+func dashboardPageLookLogo(brand, name string) (string, bool) {
+	for _, kind := range [][2]string{{".svg", "image/svg+xml"}, {".png", "image/png"}} {
+		ext, mime := kind[0], kind[1]
+		data, err := os.ReadFile(filepath.Join(brand, name+ext))
+		if err != nil || len(data) == 0 || len(data) > dashboardPageLookMaxLogo {
+			continue
+		}
+		return "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data), true
+	}
+	return "", false
 }
