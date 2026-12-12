@@ -380,7 +380,7 @@ func (api *StreamingAPI) handleFolderSetup(w http.ResponseWriter, r *http.Reques
 	w.Header().Set("Cache-Control", "no-store")
 	claims := GetUserFromContext(r.Context())
 	if claims == nil || !localDesktopImportAllowed() || !IsLocalMode() || IsMultiUserMode() {
-		log.Printf("[FOLDER_SETUP] event=refused reason=local_desktop_required")
+		log.Printf("[FOLDER_SETUP] event=refused reason=local_desktop_required signed_in=%t local=%t multi_user=%t os=%s", claims != nil, IsLocalMode(), IsMultiUserMode(), cliHostOS)
 		externalError(w, 404, "not_found", "Bringing in a folder's setup works in the AgentWorks app on your Mac.")
 		return
 	}
@@ -602,7 +602,11 @@ func (api *StreamingAPI) importFolderSetup(r *http.Request, claims *UserClaims, 
 			if err != nil && strings.Contains(strings.ToLower(err.Error()), "duplicate") {
 				err = fmt.Errorf("already brought in")
 			}
-			log.Printf("[FOLDER_SETUP] event=schedule project=%s schedule=%q from=%q cron=%q enabled=%t ok=%t", projectID, task.Name, task.From, task.Cron, task.Enabled, err == nil)
+			reason := ""
+			if err != nil {
+				reason = err.Error()
+			}
+			log.Printf("[FOLDER_SETUP] event=schedule project=%s schedule=%q from=%q cron=%q enabled=%t ok=%t reason=%q", projectID, task.Name, task.From, task.Cron, task.Enabled, err == nil, reason)
 			result(item, err)
 		case "memory":
 			result(item, appendWorkspaceSection(ctx, workspace+"/MEMORY.md", "## "+stamp+" — Brought in from Claude Code memory\n\n"+payload.text))
