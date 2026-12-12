@@ -196,8 +196,8 @@ func TestAgyStuckBackgroundCommandEndsAfterReplyFinishedAndSilence(t *testing.T)
 	if got.err != nil {
 		t.Fatalf("Generate error = %v, want clean completion", got.err)
 	}
-	if got.resp == nil || got.resp.Choices[0].Content != "Standard vs Developer is a per-project UI visibility mode." {
-		t.Fatalf("answer = %+v, want steered reply", got.resp)
+	if got.resp == nil || !strings.HasPrefix(got.resp.Choices[0].Content, "Standard vs Developer is a per-project UI visibility mode.") || !strings.Contains(got.resp.Choices[0].Content, "Stopped waiting after") {
+		t.Fatalf("answer = %+v, want steered reply with cutoff note", got.resp)
 	}
 	var chunks []llmtypes.StreamChunk
 	for len(stream) > 0 {
@@ -222,7 +222,7 @@ func TestAgyStuckBackgroundCommandEndsAfterReplyFinishedAndSilence(t *testing.T)
 		if a.Text == "Committed; waiting for push." && a.Answers == "commit and push" {
 			sawFirst = true
 		}
-		if a.Text == "Standard vs Developer is a per-project UI visibility mode." && a.Answers == "difference between standard and developer?" {
+		if strings.HasPrefix(a.Text, "Standard vs Developer is a per-project UI visibility mode.") && a.Answers == "difference between standard and developer?" {
 			sawSecond = true
 		}
 	}
@@ -437,6 +437,110 @@ func TestAgyMidStreamCancelDoesNotRecordUnfinishedReply(t *testing.T) {
 	defer answersMu.Unlock()
 	if len(recorded) != 0 {
 		t.Fatalf("aborted mid-stream fragment should not be recorded, got %+v", recorded)
+	}
+	CloseAgentSession(owner, "agy")
+}
+
+// Regression: a silent long-running background command (e.g. nightly tests redirecting output to a log file)
+// must keep waiting past holdCommandQuiet while its OS child process is still alive, up to holdCommandLiveMax.
+func TestAgySilentCommandWaitsWhileChildAliveAndCompletesOnWake(t *testing.T) {
+	fastSilentTimers(t, 10*time.Second, 20*time.Millisecond, 40*time.Millisecond, 80*time.Millisecond)
+	pLiveMax, pCheckEvery, pProbe := holdCommandLiveMax, holdLiveChildCheckEvery, hasLiveCommandChild
+	holdCommandLiveMax = 800 * time.Millisecond
+	holdLiveChildCheckEvery = 10 * time.Millisecond
+	childAlive := &atomic.Bool{}
+	childAlive.Store(true)
+	hasLiveCommandChild = func(int, map[string]bool) bool { return childAlive.Load() }
+	t.Cleanup(func() {
+		holdCommandLiveMax, holdLiveChildCheckEvery, hasLiveCommandChild = pLiveMax, pCheckEvery, pProbe
+	})
+
+	finished := &atomic.Bool{}
+	SetLaunch("agy", func(LaunchRequest) (*LaunchSpec, error) {
+		return &LaunchSpec{
+			Env:              []string{"GEMINI_API_KEY=test-only"},
+			AutoApprove:      true,
+			QuestionIDPrefix: "interaction_",
+			NoSessionMCP:     true,
+			Outcome:          stuckCommandOutcome{finished: finished},
+		}, nil
+	})
+	t.Cleanup(func() { SetLaunch("agy", nil) })
+
+	installStuckCommandPeer(t, func(promptNum int, id string, send func(string)) {
+		send(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy_stuck_sess","update":{"sessionUpdate":"tool_call","toolCallId":"call-nightly","title":"deploy.sh nightly-tests","kind":"execute","status":"in_progress","rawInput":{"CommandLine":"deploy.sh nightly-tests > log 2>&1"}}}}`)
+		send(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy_stuck_sess","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Started nightly tests; waiting for it to finish."}}}}`)
+		send(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy_stuck_sess","update":{"sessionUpdate":"usage_update","used":500,"size":100000}}}`)
+		finished.Store(true)
+		go func() {
+			// Finish AFTER holdCommandQuiet (80ms) while still within holdCommandLiveMax (800ms).
+			time.Sleep(220 * time.Millisecond)
+			childAlive.Store(false)
+			finished.Store(false)
+			send(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy_stuck_sess","update":{"sessionUpdate":"tool_call_update","toolCallId":"call-nightly","status":"completed","rawOutput":{"output":"passed=5591"}}}}`)
+			send(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy_stuck_sess","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Nightly tests done: 5591 passed."}}}}`)
+			send(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy_stuck_sess","update":{"sessionUpdate":"usage_update","used":900,"size":100000}}}`)
+			finished.Store(true)
+			send(`{"jsonrpc":"2.0","id":` + id + `,"result":{"stopReason":"end_turn"}}`)
+		}()
+	})
+
+	workdir, owner := t.TempDir(), "chat-agy-live-child-waits"
+	resp, err := Generate(context.Background(), "agy", "gemini-4-pro-high", human("run nightly tests"), agyCall(owner, workdir, ""))
+	if err != nil {
+		t.Fatalf("Generate error = %v", err)
+	}
+	if resp == nil || !strings.Contains(resp.Choices[0].Content, "Nightly tests done: 5591 passed.") {
+		t.Fatalf("answer = %+v, want final report after command finished", resp)
+	}
+	if strings.Contains(resp.Choices[0].Content, "Stopped waiting") {
+		t.Fatalf("must not append cutoff note when command finished cleanly: %q", resp.Choices[0].Content)
+	}
+	CloseAgentSession(owner, "agy")
+}
+
+// Even with a live child process, waiting is still bounded by holdCommandLiveMax and appends a clear note.
+func TestAgySilentCommandCutsOffAtLiveMaxWithActiveProcessNote(t *testing.T) {
+	fastSilentTimers(t, 10*time.Second, 20*time.Millisecond, 40*time.Millisecond, 60*time.Millisecond)
+	pLiveMax, pCheckEvery, pProbe := holdCommandLiveMax, holdLiveChildCheckEvery, hasLiveCommandChild
+	holdCommandLiveMax = 180 * time.Millisecond
+	holdLiveChildCheckEvery = 10 * time.Millisecond
+	hasLiveCommandChild = func(int, map[string]bool) bool { return true }
+	t.Cleanup(func() {
+		holdCommandLiveMax, holdLiveChildCheckEvery, hasLiveCommandChild = pLiveMax, pCheckEvery, pProbe
+	})
+
+	finished := &atomic.Bool{}
+	SetLaunch("agy", func(LaunchRequest) (*LaunchSpec, error) {
+		return &LaunchSpec{
+			Env:              []string{"GEMINI_API_KEY=test-only"},
+			AutoApprove:      true,
+			QuestionIDPrefix: "interaction_",
+			NoSessionMCP:     true,
+			Outcome:          stuckCommandOutcome{finished: finished},
+		}, nil
+	})
+	t.Cleanup(func() { SetLaunch("agy", nil) })
+
+	installStuckCommandPeer(t, func(promptNum int, id string, send func(string)) {
+		send(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy_stuck_sess","update":{"sessionUpdate":"tool_call","toolCallId":"call-forever","title":"sleep 9999","kind":"execute","status":"in_progress","rawInput":{"CommandLine":"sleep 9999"}}}}`)
+		send(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy_stuck_sess","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Waiting on long job."}}}}`)
+		send(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy_stuck_sess","update":{"sessionUpdate":"usage_update","used":500,"size":100000}}}`)
+		finished.Store(true)
+	})
+
+	workdir, owner := t.TempDir(), "chat-agy-live-max-cutoff"
+	start := time.Now()
+	resp, err := Generate(context.Background(), "agy", "gemini-4-pro-high", human("run job"), agyCall(owner, workdir, ""))
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("Generate error = %v", err)
+	}
+	if elapsed < 150*time.Millisecond {
+		t.Fatalf("cut off too early (%v), expected to wait past holdCommandQuiet up to holdCommandLiveMax", elapsed)
+	}
+	if resp == nil || !strings.Contains(resp.Choices[0].Content, "Waiting on long job.") || !strings.Contains(resp.Choices[0].Content, "process was still active") {
+		t.Fatalf("answer = %+v, want interim text plus active-process cutoff note", resp)
 	}
 	CloseAgentSession(owner, "agy")
 }

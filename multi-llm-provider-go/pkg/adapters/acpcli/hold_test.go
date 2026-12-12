@@ -102,19 +102,43 @@ func TestAgyStopEndsAHeldTurnWithSessionCancel(t *testing.T) {
 	}
 }
 
-// T3 Code #40858: a command that never reports back holds the turn only until the silence bound; the answer is the
-// prompt's own reply.
+// T3 Code #40858: a command that never reports back holds the turn only until the silence bound; the answer keeps
+// the prompt's own reply plus a cutoff note explaining that waiting stopped.
 func TestAgyHeldTurnEndsWhenABackgroundCommandGoesSilent(t *testing.T) {
 	fastHold(t, 200*time.Millisecond)
 	got := runAgyHeld(t, "agy_background_silent", context.Background(), nil)
 	if got.err != nil {
 		t.Fatal(got.err)
 	}
-	if answer := got.resp.Choices[0].Content; answer != "Started the build." {
-		t.Fatalf("answer = %q", answer)
+	answer := got.resp.Choices[0].Content
+	if !strings.HasPrefix(answer, "Started the build.") || !strings.Contains(answer, "Stopped waiting after") {
+		t.Fatalf("answer = %q, want prompt reply with silent-command cutoff note", answer)
 	}
 	if ends := chunksOf(got.chunks, llmtypes.StreamChunkTypeToolCallEnd); len(ends) != 1 || ends[0].Metadata["tool_unfinished"] != true {
 		t.Fatalf("the silent command must close as unfinished: %+v", ends)
+	}
+}
+
+func TestParseLiveCommandChildOutput(t *testing.T) {
+	ps := strings.Join([]string{
+		"  PID  PPID  PGID STAT COMM",
+		"26960 25679 26960 Ss   agy",
+		"26962 26960 26960 S    /Users/example/Application Support/agentworks/.bin/mcpbridge",
+		"26963 26960 26960 S    /usr/local/bin/node",
+		"26964 26960 26964 Z    zsh",
+		"28307 25679 28307 Ss   agy",
+		"28325 28307 28307 S    /opt/agentworks/mcpbridge",
+		"28399 28307 28399 S    zsh",
+	}, "\n")
+	ignored := map[string]bool{"node": true}
+	if parseLiveCommandChildOutput(ps, 26960, ignored) {
+		t.Fatal("idle agy with only mcpbridge, configured MCP node, and zombie zsh must not count as live command child")
+	}
+	if !parseLiveCommandChildOutput(ps, 28307, ignored) {
+		t.Fatal("agy with live zsh child in its own process group must count as live command child")
+	}
+	if parseLiveCommandChildOutput(ps, 99999, ignored) {
+		t.Fatal("unknown pid must return false")
 	}
 }
 
