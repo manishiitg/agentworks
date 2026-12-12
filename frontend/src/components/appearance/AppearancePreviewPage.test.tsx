@@ -65,6 +65,16 @@ it('toggles the stub right panel and its html hook', async () => {
     await act(async () => toggle.click())
     expect(document.documentElement.dataset.rightPanelOpen).toBe('true')
     expect(host.querySelector('[aria-label="Sample workspace panel"]')).not.toBeNull()
+    // #7205: preview mirrors all 6 left-menu states, bg-surface-sidebar, full-width chat hooks, and form controls.
+    for (const state of ['running', 'waiting', 'awaiting', 'done', 'failed', 'quiet']) {
+      expect(host.querySelector(`[data-theme-row="agent"][data-theme-agent-state="${state}"]`)).not.toBeNull()
+    }
+    expect(host.querySelector('[data-theme-row="agent"][data-theme-agent-selected="true"][data-theme-agent-state="running"]')).not.toBeNull()
+    expect(host.querySelector('aside[aria-label="Sample chat navigation"]')?.className).toContain('bg-surface-sidebar')
+    expect(host.querySelector('[data-chat-find-scope] .conversation-markdown')).not.toBeNull()
+    expect(host.querySelector('[data-testid="transcript-user-bubble"]')).not.toBeNull()
+    expect(host.querySelector('[data-theme-control="input"]')).not.toBeNull()
+    expect(host.querySelector('[data-theme-control="select"]')).not.toBeNull()
   } finally {
     await act(async () => root.unmount())
     host.remove()

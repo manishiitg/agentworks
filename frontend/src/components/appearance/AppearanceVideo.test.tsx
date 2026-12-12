@@ -109,3 +109,27 @@ it('keeps dialog max-width utilities above the viewport fallback and excludes wa
     expect(getComputedStyle(dialog).maxWidth).not.toBe('')
   } finally { style.remove(); overlay.remove(); control.remove() }
 })
+
+// #7205: on the desktop app, ThemeContext scopes appearance to "local" across connected servers.
+it('keeps video mounted on desktop when viewing a connected server workspace', async () => {
+  vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }))
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue()
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {})
+  const prevElectron = (window as { electronAPI?: unknown }).electronAPI
+  ;(window as { electronAPI?: unknown }).electronAPI = {}
+  const theme = { ...defaultAppearance(), background_video: { url: 'https://example.com/space.mp4', dim: .7, playback_rate: .5 } }
+  useAppearanceStore.setState({ current: theme, scope: JSON.stringify(['local', 'person']) })
+  const host = document.createElement('div'); document.body.append(host)
+  const root = createRoot(host)
+  try {
+    await act(async () => root.render(<AppearanceVideo />))
+    expect(host.querySelector('video')).not.toBeNull()
+  } finally {
+    await act(async () => root.unmount())
+    host.remove()
+    if (prevElectron === undefined) delete (window as { electronAPI?: unknown }).electronAPI
+    else (window as { electronAPI?: unknown }).electronAPI = prevElectron
+  }
+})

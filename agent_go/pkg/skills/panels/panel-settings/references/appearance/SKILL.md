@@ -18,14 +18,19 @@ built in; every other look is the person's own data.
    optional passive art. Typed fields are the floor; CSS is the creative layer.
    Never invent a field the guide lacks.
 3. **Preview.** `preview` takes the same `theme`, `replace`, `name`, `css_file`
-   and `script_file` as apply, validates it and keeps it for 30 minutes without
-   changing the person's app or their saved themes. Open `/appearance/preview`
-   (add `?mode=light` or `?mode=dark`) in an authorized browser: a fixed test page
-   with sample messages, running/ok/error tool cards, code, a menu, a dialog and
-   the composer. Read again for `last_report.preview`. `end_preview` clears it.
+   and `script_file` as apply, validates it, returns any non-blocking design
+   `warnings` (low contrast, close status dots, blur over motion, narrow
+   `reading_width_px`, or risky CSS selectors) and keeps it for 30 minutes
+   without changing the person's app or saved themes. Fix every warning before
+   moving on. Open `/appearance/preview` (add `?mode=light` or `?mode=dark`) in
+   an authorized browser: a full-width test page with all 6 left-menu states
+   (including selected + working), real `.conversation-markdown` messages,
+   running/ok/error tool cards, code, form controls, a menu, a dialog and the
+   composer. Read again for `last_report.preview`. `end_preview` clears it.
 4. **Apply or save.** `apply` changes the live look; `save` stores a named theme
-   and applies it. Replies are short summaries and changed field names, not proof
-   the look works. Read `last_report.app` afterwards.
+   and applies it. Both also return `warnings` when a design issue is detected.
+   Replies are short summaries and changed field names, not proof the look
+   works. Read `last_report.app` afterwards.
 5. **Screenshot and adjust** the real app on the correct computer/account. Check
    text, menus, sidebar, composer, Stop/Send, focus and both modes. Inspect two
    frames when claiming motion, with the tab in front: motion pauses while it is
@@ -194,6 +199,40 @@ screens: `html:has([data-theme-chat-row]) [data-theme-decoration="stamp"]::befor
 - Authored Artifact/report designs keep their own palette; an iframe is a
   separate document.
 
+## Design craft (what makes a theme feel awesome)
+
+A memorable theme feels cohesive, calm to read for hours, and unmistakable —
+never a noisy rainbow where every box competes for attention.
+
+- **Build a clear surface elevation ladder:** step lightness intentionally so
+  chrome separates without heavy borders:
+  - **Dark:** recessed `sidebar` (darkest) < `background` (page) < `card` /
+    composer (+3–6% lighter) < `muted` (hover/subtle chips, +3–5% lighter).
+  - **Light:** gently tinted `sidebar` / `background` < crisp white or warm
+    paper `card` / composer < soft `muted` hover.
+- **One accent + one signature touch:** pick 1 primary `accent`, quiet tinted
+  neutrals, and **1** signature craft element (an atmospheric gradient or calm
+  shader kept quiet behind the reading column, distinctive serif/mono display
+  headings via `@import`, or a refined composer focus glow). Leave every other
+  surface understated — don't fill every border, glow and decoration slot just
+  because the schema offers it.
+- **Make reading effortless:** aim for `>= 7:1` contrast on main prose (`>= 4.5:1`
+  minimum) and `>= 4.5:1` on `muted_foreground` (`>= 3:1` minimum). Keep chat
+  full width (omit `chat.reading_width_px`) and keep moving/textured art quiet
+  behind the reading column.
+- **Use crisp geometry:** for left accent bars on rounded sidebar rows or menu
+  items, draw a straight `::before` strip (`width: 3px; top: 5px; bottom: 5px`)
+  instead of `box-shadow: inset 3px 0` (which curves around `border-radius`
+  like a C-bracket). Use `:focus-visible`, not `:focus`, on `[role="menuitem"]`
+  so mouse clicks (like expanding Appearance) never leave a stuck focus mark.
+- **Avoid these common pitfalls:**
+  - Do not box sidebar rows (`selected_agent` / `running_agent` borders) or
+    double-outline the inner composer textarea (focus belongs on
+    `[data-chat-composer-card]:focus-within`).
+  - Do not narrow chat with `chat.reading_width_px` unless the person asks.
+  - Do not set `working` and `done` to similar hues or put `blur > 0` over a
+    shader, script or video background.
+
 ## Readable, cheap and usable
 
 - Keep foreground and background clearly different in lightness, and the action
@@ -207,6 +246,10 @@ screens: `html:has([data-theme-chat-row]) [data-theme-decoration="stamp"]::befor
   the selected row: `working` (cool blue/cyan/violet — never the same green as
   `done`), `done` (clear green), `waiting` (clear amber/orange), and `error`
   (clear red).
+- A custom `icon` colour also colours Send/Stop and destructive actions: check
+  contrast, or leave it unset.
+- CSS and GPU work are not free: screenshot and, for heavy looks, check frame
+  rate in `last_report` or on the laptop.
 
 ## Left menu states
 
@@ -240,10 +283,6 @@ agents) carries `data-theme-agent-selected="true|false"` and
 - **Keep density natural:** omit `layout.density` (or use `"normal"`) unless
   the person asks for tighter or looser rows; `"normal"` preserves the app's
   compact native row heights.
-- A custom `icon` colour also colours Send/Stop and destructive actions: check
-  contrast, or leave it unset.
-- CSS and GPU work are not free: screenshot and, for heavy looks, check frame
-  rate in `last_report` or on the laptop.
 
 ## Starting techniques (ingredients, not presets)
 
@@ -352,7 +391,7 @@ style those hooks.
 - Chat stays full width (`chat.reading_width_px` omitted) unless the person
   explicitly asked for a narrower reading column.
 - Send and Stop visible and readable.
-- `last_report.dropped` empty for the theme you just applied.
+- `warnings` (from `preview`/`apply`/`save`) and `last_report.dropped` both empty.
 
 ## Shader backgrounds
 
