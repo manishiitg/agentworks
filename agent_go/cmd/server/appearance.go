@@ -238,7 +238,7 @@ func appearanceGuide() map[string]any {
 		"decorations":       "Optional [{id,children:[…]}] tree. At most 64 inert divs, depth 6, unique IDs matching [a-z][a-z0-9_-]{0,31}. Style with [data-theme-decoration=ID] using existing CSS/3D. No HTML, React, scripts, events or controls. Drawn above the main background and below content.",
 		"background_image":  map[string]any{"asset_id": "Own uploaded image ID", "fit": "cover/contain/tile", "position_x": "0–100, usually50", "position_y": "0–100, usually50", "brightness": "0.25–1.5; usually0.6 for dark or1 for light", "import": "import_image image_file={crew_id,path}, optional blur_px0–20 baked into copy. PNG/JPEG/WebP <=5MB, <=16M pixels; resized only above3840x2160. Original untouched. On your own Mac, import_image can instead use image_path with one absolute or ~/ path, behind the existing OS-owner gate. No picker UI or host scan. Clear other background fields with null."},
 		"material_surfaces": map[string]string{
-			"page": "opacity 0-1", "panel": "opacity 0-1, blur 0-24 px", "popover": "opacity 0-1, blur 0-24 px",
+			"page": "opacity 0-1", "panel": "opacity 0-1 (0.68-0.85 blends the floating right bar [data-workspace-context-card] over shaders/images; 1 for solid), blur 0-24 px (0 over motion)", "popover": "opacity 0-1, blur 0-24 px",
 			"sidebar": "opacity 0-1 (0.72-0.85 blends over shaders/images/gradients; 1 for solid), blur 0-24 px (0 over motion); custom CSS on [data-theme-surface=\"sidebar\"] paints directly on the sidebar surface", "composer": "opacity 0-1, blur 0-24 px",
 		},
 		"hooks":         appearanceHookSelectors(),

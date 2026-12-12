@@ -46,7 +46,7 @@ func TestAppearanceThemeWarnings(t *testing.T) {
 		theme.Materials = map[string]appearanceMaterial{"panel": {Blur: &blur}}
 		theme.Chat = &appearanceChat{ReadingWidthPX: &reading}
 		theme.Borders = map[string]appearanceBorder{"selected_agent": {WidthPX: &width}}
-		theme.CSS = `[data-theme-surface="menu"] [role="menuitem"]:focus{box-shadow:inset 3px 0 #fff} [data-theme-row="agent"] > button[aria-current="page"]{background:#111}`
+		theme.CSS = `[data-theme-surface="menu"] [role="menuitem"]:focus{box-shadow:inset 3px 0 #fff} [data-theme-row="agent"] > button[aria-current="page"]{background:#111} [data-app-main] + aside[data-theme-surface="panel"]{background:#000}`
 
 		got := strings.Join(appearanceThemeWarnings(theme), "\n")
 		for _, want := range []string{
@@ -59,6 +59,7 @@ func TestAppearanceThemeWarnings(t *testing.T) {
 			"borders.selected_agent sets width_px=1",
 			`[role="menuitem"]:focus`,
 			`[data-theme-row="agent"] > button`,
+			`[data-app-main] + aside`,
 		} {
 			if !strings.Contains(got, want) {
 				t.Errorf("missing warning containing %q in:\n%s", want, got)

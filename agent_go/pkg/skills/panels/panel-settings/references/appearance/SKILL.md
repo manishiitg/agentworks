@@ -130,7 +130,7 @@ Use these, not generated class names; `guide.hook_guide` is the inventory.
 | --- | --- |
 | `[data-theme-surface="app"]`, `"main"`, `"sidebar"` | App shell, main workspace, left navigation. `[data-app-main]` is the main workspace too. |
 | `[data-theme-row="navigation"]`, `"project"`, `"agent"` | Core sidebar rows. |
-| `[data-theme-surface="panel"]`, `[data-theme-card]` | Shared panel and Card. |
+| `[data-theme-surface="panel"]`, `[data-workspace-context-card]`, `[data-theme-card]` | Shared panel, the floating right-hand project menu card (`bg-surface-panel`), and Card. Target `[data-workspace-context-card]` (never `[data-app-main] + aside`) to style the right bar specifically. |
 | `[data-theme-surface="chat"]`, `"empty"` | Transcript region and empty states. Do not change scroll/virtualizer geometry. |
 | `[data-theme-chat-row]`, `[data-theme-message-body]` | Measured transcript row (reading column); text/Markdown body without receipts and actions. |
 | `[data-theme-message-role="user"]`, `"assistant"`, `"system"` | Renderer role, NOT proof of who sent a message. |
@@ -284,29 +284,38 @@ agents) carries `data-theme-agent-selected="true|false"` and
   the person asks for tighter or looser rows; `"normal"` preserves the app's
   compact native row heights.
 
-## Left menu background
+## Left menu & right panel backgrounds
 
-`[data-theme-surface="sidebar"]` is the single visible sidebar surface (the
-inner projects list and account footer are transparent), so `colors.*.sidebar`,
-`materials.sidebar` and custom CSS backgrounds on
-`[data-theme-surface="sidebar"]` paint directly without opaque inner layers or
-double-stacked opacity.
+Both side bars use single translucent-capable surfaces so `colors`, `materials`
+and custom CSS backgrounds paint cleanly without opaque inner covers or
+double-stacked alpha:
 
-- **Over shaders, scripts, videos or rich images:** avoid leaving the sidebar
-  as a 100% opaque flat slab. Set `materials.sidebar.opacity` to `0.72–0.85`
-  with a recessed `colors.*.sidebar` tint so the atmosphere carries gently
-  behind the menu while keeping text crisp. Set `materials.sidebar.blur: 0`
-  over any moving art (shader, script, video); use `blur: 8–16` only over still
-  images or static CSS gradients.
+- **Left menu (`[data-theme-surface="sidebar"]`):** single visible sidebar
+  surface (`colors.*.sidebar` + `materials.sidebar`); the inner projects list
+  and account footer are transparent.
+- **Right bar (`[data-workspace-context-card]`):** floating rounded card inside
+  the workspace (`colors.*.card` + `materials.panel`, also carries
+  `data-theme-surface="panel"`). Target `[data-workspace-context-card]` (never
+  `[data-app-main] + aside`, which does not match the real app).
+
+**How to design both bars cleanly:**
+- **Over shaders, scripts, videos or rich images:** avoid leaving either side
+  bar as a 95–100% opaque solid slab. Set `materials.sidebar.opacity` and
+  `materials.panel.opacity` to `0.68–0.85` (matched or within ~0.05 of each
+  other) so the atmosphere carries coherently across left, center and right.
+  Keep `blur: 0` over moving art (shader, script, video); use `blur: 8–16` only
+  over still images or static CSS gradients.
 - **Over solid or CSS-gradient themes:** step `colors.*.sidebar` slightly
-  recessed from `background` (1–3% darker in Dark; softly tinted in Light). For
-  extra depth without clutter, add a quiet vertical gradient or faint texture
-  on `[data-theme-surface="sidebar"]` and a hairline right edge
-  (`border-right: 1px solid hsl(var(--border) / 0.6)`).
+  recessed from `background` (1–3% darker in Dark; softly tinted in Light) and
+  `colors.*.card` slightly elevated for the right bar. Add a quiet vertical
+  gradient or hairline border (`border-right` on `[data-theme-surface="sidebar"]`,
+  soft `border-color` + subtle shadow on `[data-workspace-context-card]`) for
+  depth without heavy frames.
 - **Keep rows effortless to scan:** never place high-contrast patterns, bright
-  glows or sharp seams behind agent names. Verify `>= 4.5:1` text contrast and
-  clear 8px status-dot separation (`working`, `waiting`, `done`, `error`)
-  against the blended sidebar surface in both states (rest and selected).
+  glows or sharp seams behind agent names or right-bar controls. Verify
+  `>= 4.5:1` text contrast and clear 8px status-dot separation (`working`,
+  `waiting`, `done`, `error`) against both blended surfaces in rest and
+  selected states.
 
 ## Starting techniques (ingredients, not presets)
 

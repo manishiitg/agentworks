@@ -194,9 +194,11 @@ export default function AppearancePreviewPage() {
         </div>
       </div>
     </div>
-    {panelOpen && <aside aria-label="Sample workspace panel" data-theme-surface="panel" className="w-80 shrink-0 border-l border-border bg-surface-panel p-4 text-sm max-lg:hidden">
-      <p className="font-medium">Workspace panel</p>
-      <p className="mt-1 text-muted-foreground">Sample right panel. Themes can key on html[data-right-panel-open].</p>
-    </aside>}
+    {panelOpen && <div className="flex h-full min-h-0 w-80 shrink-0 flex-col py-3 pl-1.5 pr-3 max-lg:hidden">
+      <aside aria-label="Sample workspace panel" data-theme-surface="panel" data-workspace-context-card className="flex max-h-full min-h-0 flex-col gap-2 overflow-hidden rounded-2xl border border-border bg-surface-panel p-4 text-sm text-card-foreground shadow-sm">
+        <p className="font-medium">Workspace panel</p>
+        <p className="text-muted-foreground">Sample right panel card ([data-workspace-context-card]). Themes can key on html[data-right-panel-open].</p>
+      </aside>
+    </div>}
   </div>
 }
