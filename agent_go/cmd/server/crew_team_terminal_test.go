@@ -21,7 +21,7 @@ import (
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
-// A new join starts in the Team with its chat Summaries only (owner, 1 Dec); no limits are added.
+// A chat told to join starts in the Team (the join is the share, owner 10 Dec) with its chat Summaries only; no limits.
 func TestTerminalTeamJoinStartsSummariesOnlyAndKeepsNativeSessionIdentity(t *testing.T) {
 	named := namedMessageAgent{ID: "named-agent", UserID: "owner", Name: "session-label", Attachment: &namedAgentAttachment{ID: "lease", SessionID: "exact-native-session", Provider: "claude"}}
 	a := newCrewTeamTerminalAgent(crewTeamAgentIDPrefix+"11111111-1111-4111-8111-111111111111", "owner", named)
@@ -334,7 +334,7 @@ func TestTerminalTeamJoinUsesAttachedIdentityAndPairedCopy(t *testing.T) {
 			}
 			id, _ := out["agent_id"].(string)
 			row := saved.Agents[id]
-			// A new agent is In team with a Summaries-only chat (owner, 1 Dec; crewTeamDefaultInTeam, crewTeamDefaultRule).
+			// An explicit join is In team with a Summaries-only chat (owner, 10 Dec; newCrewTeamTerminalAgent).
 			if row.ID == "" || !row.InTeam || row.Rule.ChatShare != crewChatShareSummaries || row.Terminal == nil || row.Terminal.NamedAgentID != attached.AgentID || row.ChatKey != attached.SessionID {
 				t.Fatal("join did not preserve exact native identity and the In team / Summaries only defaults")
 			}

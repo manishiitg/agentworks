@@ -144,17 +144,16 @@ func crewServerRegisterNewAgent(ctx context.Context, project, maker, chatKey, na
 	if _, exists := t.registeredAgent(maker, chatKey); exists {
 		return
 	}
-	onlyMe := crewTeamDefaultInTeam(nil) // new agents start shared with the Team, chat Summaries only (owner, 1 Dec)
+	// No initial choice: a new agent starts Private unless its maker chose Whole Team for new agents (owner, 12 Dec).
 	tab := crewAgentKeyTab(chatKey)
 	if tab == "" {
 		tab = macDefaultTab
 	}
 	agent := crewTeamAgent{
-		initialInTeam: &onlyMe,
-		Tab:           tab,
-		Name:          firstNonEmptyTrimmed(strings.TrimSpace(name), "Agent"),
-		Place:         "server",
-		ChatKey:       chatKey,
+		Tab:     tab,
+		Name:    firstNonEmptyTrimmed(strings.TrimSpace(name), "Agent"),
+		Place:   "server",
+		ChatKey: chatKey,
 	}
 	_ = assignCrewTeamAgentIDsWithDefault(t, []crewTeamAgentsPerson{{UserID: maker, Agents: []crewTeamAgent{agent}}}, crewOwnerDefaultAgentKey(project))
 }

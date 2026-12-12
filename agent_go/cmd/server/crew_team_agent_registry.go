@@ -54,11 +54,11 @@ func crewTeamDefaultInTeam(choice *bool) bool {
 	if choice != nil {
 		return *choice
 	}
-	return true // a new agent is shared with the Team (owner, 1 Dec; replaces 26 Nov Only me)
+	return false // a new agent starts Private, even in a Team (owner, 12 Dec, #7404; replaces 1 Dec shared)
 }
 
-// A new agent's chat is Summaries only: teammates can ask it but not open, read or fork its chat, and the server
-// copy feeds only the daily team digest (owner, 1 Dec; replaces 26 Nov Whole chat). Saved agents keep their choice.
+// When a new agent is shared later, its chat is Summaries only: teammates can ask it but not open, read or fork its
+// chat, and the server copy feeds only the daily team digest (owner, 1 Dec). Saved agents keep their choice.
 func crewTeamDefaultRule() crewTeamAgentRule {
 	return crewTeamAgentRule{ChatShare: crewChatShareSummaries}
 }
@@ -256,7 +256,13 @@ func assignCrewTeamAgentIDsWithDefaultCtx(ctx context.Context, t crewTeam, peopl
 			record, ok := current.Agents[id]
 			if !ok {
 				id = crewTeamAgentIDPrefix + uuid.NewString()
-				inTeam := !crewMachineTab(tab) && crewTeamDefaultInTeam(a.initialInTeam) && crewTeamNewAgentDefault(current, people[i].UserID) != crewShareOnlyMe
+				// An explicit choice wins; otherwise only a maker who chose Whole Team for their new agents shares one.
+				choice, makerDefault := a.initialInTeam, crewTeamNewAgentDefault(current, people[i].UserID)
+				if choice == nil && makerDefault == crewTeamAudienceWholeTeam {
+					shared := true
+					choice = &shared
+				}
+				inTeam := !crewMachineTab(tab) && crewTeamDefaultInTeam(choice) && makerDefault != crewShareOnlyMe
 				record = crewTeamRegisteredAgent{ID: id, OwnerID: people[i].UserID, Tab: tab, InTeam: inTeam, Rule: crewTeamDefaultRule()}
 				created = append(created, record)
 				changed = true
@@ -309,9 +315,9 @@ func assignCrewTeamAgentIDsWithDefaultCtx(ctx context.Context, t crewTeam, peopl
 		st.registryWrites.Add(1)
 	}
 	for _, a := range created {
-		reason := "new_agent_team_default"
-		if !a.InTeam {
-			reason = "only_me_choice"
+		reason := "new_agent_private_default"
+		if a.InTeam {
+			reason = "shared_choice"
 		}
 		log.Printf("[TEAM_AGENT_DEFAULT] project=%s actor=%s agent=%s outcome=saved in_team=%t rule=%s reason=%s", current.ProjectID, a.OwnerID, a.ID, a.InTeam, a.Rule.ChatShare, reason)
 	}

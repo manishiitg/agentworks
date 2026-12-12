@@ -398,7 +398,7 @@ func TestCrewTeamOnlineProjectAgentReach(t *testing.T) {
 	if err := applyCrewTeamAgentRule(ctx, "mac", made, crewTeamAgentRuleChange{Key: id, WhenOthersAsk: &cleared}); !errors.Is(err, errCrewTeamLimitsNeeded) {
 		t.Fatalf("a shared agent's limits were cleared: %v", err)
 	}
-	if saved, err := readCrewTeam("mac"); err != nil || !saved.Agents[id].InTeam || saved.AgentDefaults[made] == crewShareOnlyMe { // new agents start in the Team by default (owner, 1 Dec): only Only me is saved
+	if saved, err := readCrewTeam("mac"); err != nil || !saved.Agents[id].InTeam || saved.AgentDefaults[made] == crewShareOnlyMe { // new agents start Private by default (owner, 12 Dec): only Whole Team is saved
 		t.Fatalf("share-all or the new-agent default was not saved: err=%v", err)
 	}
 	// Live 2 Dec: a teammate's Pair request on an online agent reached no one, as its maker (bob) is not in the Team.
