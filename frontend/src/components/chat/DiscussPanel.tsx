@@ -34,7 +34,6 @@ import {
   useDiscussView,
   type ChatDiscussion,
   type DiscussMode,
-  type DiscussPreferredModel,
   type DiscussSelectableModel,
 } from '../../utils/chatDiscuss'
 
@@ -63,7 +62,6 @@ export const DiscussPanel: React.FC<{
 }> = ({ tabId, workspacePath, onAddToChat }) => {
   const view = useDiscussView(tabId)
   const meta = useChatStore(state => state.chatTabs[tabId]?.metadata)
-  const preferredModels = useDiscussStore(state => state.byTab[tabId]?.preferredModels ?? [])
   const active = Boolean(view)
   const activeRun = view?.kind === 'discussion' && (view.discussion.status === 'running' || view.discussion.status === 'synthesizing')
     ? view.discussion
@@ -212,7 +210,6 @@ export const DiscussPanel: React.FC<{
         modelsLoaded={modelsLoaded}
         sources={sources}
         listedModels={listedModels}
-        preferredModels={preferredModels}
       />
     )
   }
@@ -237,15 +234,15 @@ const DiscussSetupView: React.FC<{
   modelsLoaded: boolean
   sources: ReturnType<typeof useWorkModelSources>
   listedModels: Record<string, ListedModel[]>
-  preferredModels: DiscussPreferredModel[]
-}> = ({ tabId, initialQuestion, initialMode, nonce, starting, error, modelsLoaded, sources, listedModels, preferredModels }) => {
+}> = ({ tabId, initialQuestion, initialMode, nonce, starting, error, modelsLoaded, sources, listedModels }) => {
   const [mode, setMode] = useState<DiscussMode>(initialMode || 'debate')
   const [question, setQuestion] = useState<string>(initialQuestion)
   const [sameProviderCompare, setSameProviderCompare] = useState<boolean>(false)
   const [pickedModels, setPickedModels] = useState<Record<string, string>>(() => loadRememberedDiscussGroup().modelsByKey)
   const [remember, setRemember] = useState<boolean>(() => loadRememberedDiscussGroup().remember)
   const [selectedKeys, setSelectedKeys] = useState<string[]>([])
-  const recentItems = useDiscussStore(state => state.byTab[tabId]?.items ?? [])
+  const recentItems = useDiscussStore(state => state.byTab[tabId]?.items)
+  const preferredModels = useDiscussStore(state => state.byTab[tabId]?.preferredModels)
   const userTouchedSelectionRef = useRef<boolean>(false)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
 
@@ -361,7 +358,7 @@ const DiscussSetupView: React.FC<{
         </button>
       </div>
 
-      {recentItems.length > 0 && (
+      {!!recentItems?.length && (
         <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
           <span className="text-muted-foreground">Recent:</span>
           {recentItems.slice(0, 3).map(item => (
@@ -443,7 +440,7 @@ const DiscussSetupView: React.FC<{
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
             <span className="font-semibold text-foreground">
               Models · {selectedChoices.length} of 4 (pick 2–4)
-              {preferredModels.length > 0 && !remember && (
+              {!!preferredModels?.length && !remember && (
                 <span className="ml-1 font-normal text-muted-foreground">· defaulted to your recent models</span>
               )}
             </span>
