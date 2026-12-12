@@ -10,8 +10,9 @@ import (
 )
 
 var (
-	appearanceMenuFocusRe   = regexp.MustCompile(`(?i)\[role\s*=\s*["']?menuitem["']?\]\s*:focus(?:\s|[{,:])`)
-	appearanceStaleRowBtnRe = regexp.MustCompile(`(?i)\[data-theme-row\s*=\s*["']?agent["']?\]\s*>\s*button`)
+	appearanceMenuFocusRe        = regexp.MustCompile(`(?i)\[role\s*=\s*["']?menuitem["']?\]\s*:focus(?:\s|[{,:])`)
+	appearanceStaleRowBtnRe      = regexp.MustCompile(`(?i)\[data-theme-row\s*=\s*["']?agent["']?\]\s*>\s*button`)
+	appearanceSiblingRightPaneRe = regexp.MustCompile(`(?i)\[data-app-main\]\s*\+\s*aside`)
 )
 
 // appearanceThemeWarnings returns non-blocking design warnings for common
@@ -69,7 +70,7 @@ func appearanceThemeWarnings(t appearanceTheme) []string {
 		sort.Strings(surfaces)
 		for _, surface := range surfaces {
 			if mat := t.Materials[surface]; mat.Blur != nil && *mat.Blur > 0 {
-				warnings = append(warnings, fmt.Sprintf("materials.%s.blur is %dpx over a moving background; set blur to 0 and use opacity 0.85–0.95 to avoid GPU jank.", surface, *mat.Blur))
+				warnings = append(warnings, fmt.Sprintf("materials.%s.blur is %dpx over a moving background; set blur to 0 and use opacity 0.68–0.88 to avoid GPU jank.", surface, *mat.Blur))
 			}
 		}
 	}
@@ -89,6 +90,9 @@ func appearanceThemeWarnings(t appearanceTheme) []string {
 	}
 	if appearanceStaleRowBtnRe.MatchString(t.CSS) {
 		warnings = append(warnings, `CSS targets [data-theme-row="agent"] > button, which misses nested open-project rows; style [data-theme-row="agent"][data-theme-agent-selected="true"] directly.`)
+	}
+	if appearanceSiblingRightPaneRe.MatchString(t.CSS) {
+		warnings = append(warnings, `CSS targets [data-app-main] + aside, which misses the real floating right workspace panel; style [data-workspace-context-card] or [data-theme-surface="panel"] instead.`)
 	}
 
 	return warnings

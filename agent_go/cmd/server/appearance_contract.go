@@ -22,6 +22,7 @@ var appearanceHookGuide = map[string]string{
 	"[data-app-ambient]":                       "Empty full-window decorative layer. Pointer-events none; use pseudo-elements, not scripts or controls.",
 	"html[data-appearance-visible=\"true\"]":   "Document visibility, not focus or execution. Pause custom motion unless this is true.",
 	"[data-theme-surface]":                     "Core app/main/sidebar, panel, composer/composer-band, chat, tool, code, terminal, dialog, menu, popover and empty surfaces. Legacy dialogs/menus also expose their native role selectors below.",
+	"[data-workspace-context-card]":            "Floating right-hand project menu card (also carries data-theme-surface=\"panel\" and bg-surface-panel). Style this selector instead of [data-app-main] + aside.",
 	"[data-theme-row]":                         "Core navigation/project/agent rows. No agent IDs or messages in the hook.",
 	"[data-theme-card]":                        "Shared Card primitive, still using surface=panel. No new wrapper.",
 	"[data-theme-control]":                     "Shared standalone button/input/textarea/select controls (excludes the borderless chat composer textarea). Use native :disabled, :focus-visible and aria-* attributes for their existing state.",
