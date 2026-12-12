@@ -441,7 +441,17 @@ export default function CodingProvidersPanel({ isOpen, onClose, embedded = false
                   </div>
 
                   <div data-tour="provider-accounts">
-                    <ProviderAccounts key={selectedProvider.id} provider={selectedProvider.id} providerLabel={codingProviderName(selectedProvider)} product={product} addRequest={accountSetup ? 1 + keyRequest : selectedProvider.id === 'pi-cli' ? keyRequest : 0} />
+                    <ProviderAccounts
+                      key={selectedProvider.id}
+                      provider={selectedProvider.id}
+                      providerLabel={codingProviderName(selectedProvider)}
+                      product={product}
+                      addRequest={
+                        accountSetup
+                          ? (selectedProvider.id === 'pi-cli' || onThisMac || !isAdmin ? 1 + keyRequest : keyRequest)
+                          : selectedProvider.id === 'pi-cli' ? keyRequest : 0
+                      }
+                    />
                   </div>
 
                   {guidedSession && guidedSession.provider === selectedProvider.id && (

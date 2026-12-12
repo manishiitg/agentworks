@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
-import { Check, Laptop, Loader2, LogIn, RefreshCw, Terminal, Trash2, X } from 'lucide-react'
+import { AlertTriangle, Check, Laptop, Loader2, LogIn, RefreshCw, Terminal, Trash2, X } from 'lucide-react'
 import ModalPortal from '../ui/ModalPortal'
 import ConfirmationDialog from '../ui/ConfirmationDialog'
 import GuidedProviderTerminal from './GuidedProviderTerminal'
@@ -13,6 +13,7 @@ import { allowedModelsSummary, allowedModelsText } from '../../utils/allowedMode
 import { parseTokenAmount } from '../../utils/tokenLimits'
 import { formatTokens } from '../../utils/formatTokens'
 import { codingProviderName } from '../../utils/codingProviderName'
+import { ADMIN_MANAGED_ACCOUNT_LABEL } from '../../utils/providerAccountLabels'
 import { desktopLabels, desktopPlatform } from '../../utils/desktopPlatform'
 import { desktopRequest, type DesktopConnection } from '../../services/desktopConnections'
 import { serverAccounts } from '../../services/serverAccounts'
@@ -33,6 +34,22 @@ import {
 const ByokModelBrowser = lazy(() => import('./ByokModelBrowser'))
 
 export const ACCOUNT_ACCENT_COLORS = ['#2f5d46', '#7c5cd6', '#2563eb', '#c2410c', '#b45309', '#0f766e']
+export const MAX_EFFORT_OPTIONS: { value: string; label: string }[] = [
+  { value: '', label: 'Uncapped' },
+  { value: 'low', label: 'Low' },
+  { value: 'medium', label: 'Medium' },
+  { value: 'high', label: 'High' },
+  { value: 'xhigh', label: 'Max' },
+]
+
+export function maxEffortLabel(value?: string): string {
+  const norm = (value || '').trim().toLowerCase()
+  if (!norm) return ''
+  if (norm === 'minimal') return 'Minimal'
+  if (norm === 'max') return 'Max'
+  return MAX_EFFORT_OPTIONS.find(option => option.value === norm)?.label ?? norm
+}
+
 const SIGN_OUT_PROVIDERS = new Set(['claude-code', 'codex-cli', 'cursor-cli', 'muse-cli'])
 const BROWSER_LOGIN_PROVIDERS = new Set(['claude-code', 'codex-cli', 'cursor-cli', 'muse-cli', 'agy-cli'])
 
@@ -58,6 +75,8 @@ const usd = (value: number) => `$${value.toFixed(value < 100 ? 2 : 0)}`
 export function accountDisplayName(record: ProviderConnection, provider?: ProviderManifestEntry, onThisMac = false): string {
   const rel = accountRelation(record)
   if (rel === 'server' && !record.via_connection) {
+    const custom = (record.display_name || '').trim()
+    if (!onThisMac && custom && custom !== ADMIN_MANAGED_ACCOUNT_LABEL) return custom
     const base = provider ? codingProviderName(provider) : record.provider
     return onThisMac ? `${base} (${desktopLabels().ThisComputer})` : base
   }
@@ -176,15 +195,22 @@ export default function AccountManageDrawer({
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
-  // Overview drafts: name (user accounts), picked accent color (auto-assigned defaults stay blank so editing
-  // another field never freezes a default as picked), paused state.
+  // Overview drafts: name (personal & company server accounts), picked accent color (auto-assigned defaults stay
+  // blank so editing another field never freezes a default as picked), paused state.
   const savedPickedColor = effectiveRecord.accent_color_default ? '' : (effectiveRecord.accent_color || '')
   const autoAccentColor = effectiveRecord.accent_color_default ? (effectiveRecord.accent_color || '') : ''
-  const [nameDraft, setNameDraft] = useState(effectiveRecord.display_name || '')
+  const savedName = effectiveIsServer && (effectiveRecord.display_name || '').trim() === ADMIN_MANAGED_ACCOUNT_LABEL
+    ? ''
+    : (effectiveRecord.display_name || '')
+  const [nameDraft, setNameDraft] = useState(savedName)
   const [colorDraft, setColorDraft] = useState(savedPickedColor)
   const [pausedDraft, setPausedDraft] = useState(Boolean(effectiveRecord.paused))
   const [credentialDraft, setCredentialDraft] = useState('')
   const [replacingKey, setReplacingKey] = useState(false)
+
+  // Models: per-account max reasoning / thinking effort cap (company server accounts)
+  const savedMaxEffort = (effectiveRecord.max_effort || '').trim().toLowerCase()
+  const [maxEffortDraft, setMaxEffortDraft] = useState(savedMaxEffort)
 
   // People drafts
   const [availabilityDraft, setAvailabilityDraft] = useState<ProviderAvailableTo>(effectiveRecord.availability?.available_to ?? 'all')
@@ -209,9 +235,10 @@ export default function AccountManageDrawer({
   const [callbackUrl, setCallbackUrl] = useState('')
 
   useEffect(() => {
-    setNameDraft(effectiveRecord.display_name || '')
+    setNameDraft(savedName)
     setColorDraft(savedPickedColor)
     setPausedDraft(Boolean(effectiveRecord.paused))
+    setMaxEffortDraft(savedMaxEffort)
     setAvailabilityDraft(effectiveRecord.availability?.available_to ?? 'all')
     setSharingDraft(effectiveRecord.sharing ?? { mode: 'private' })
     setDailyDraft(effectiveRecord.token_limits?.daily ? String(effectiveRecord.token_limits.daily) : '')
@@ -219,7 +246,7 @@ export default function AccountManageDrawer({
     setByokPicks(effectiveRecord.allowed_models ?? [])
     setPeopleDirty(false)
     setLimitsDirty(false)
-  }, [effectiveRecord.id, effectiveRecord.display_name, savedPickedColor, effectiveRecord.paused, effectiveRecord.availability, effectiveRecord.sharing, effectiveRecord.token_limits, effectiveRecord.allowed_models])
+  }, [effectiveRecord.id, savedName, savedPickedColor, effectiveRecord.paused, savedMaxEffort, effectiveRecord.availability, effectiveRecord.sharing, effectiveRecord.token_limits, effectiveRecord.allowed_models])
 
   // Escape key closes drawer
   useEffect(() => {
@@ -305,7 +332,7 @@ export default function AccountManageDrawer({
   }, [autoStartSignIn, record.id, remoteRecord?.id])
 
   const overviewDirty = canManage && (
-    (!effectiveIsServer && nameDraft.trim() !== (effectiveRecord.display_name || '')) ||
+    ((!effectiveIsServer || !effectiveOnThisMac) && nameDraft.trim() !== savedName.trim()) ||
     colorDraft !== savedPickedColor ||
     pausedDraft !== Boolean(effectiveRecord.paused) ||
     (replacingKey && credentialDraft.trim().length > 0)
@@ -411,7 +438,8 @@ export default function AccountManageDrawer({
     setBusy(true); setError(null); setNotice(null)
     try {
       if (effectiveIsServer) {
-        const changes: { accent_color?: string; paused: boolean } = { paused: pausedDraft }
+        const changes: { display_name?: string; accent_color?: string; paused: boolean } = { paused: pausedDraft }
+        if (!effectiveOnThisMac && nameDraft.trim() !== savedName.trim()) changes.display_name = nameDraft.trim()
         if (colorDraft !== savedPickedColor) changes.accent_color = colorDraft
         if (isViaServer && remoteApi) {
           await remoteApi.updateAccount(effectiveAccountId, changes)
@@ -456,6 +484,24 @@ export default function AccountManageDrawer({
       onChanged({ refreshRemote: isViaServer })
     } catch (err) {
       setError(providerApiErrorText(err, 'Could not save allowed models.'))
+    } finally { setBusy(false) }
+  }
+
+  const saveMaxEffort = async (nextEffort: string) => {
+    if (!effectiveAccountId) return
+    setBusy(true); setError(null); setNotice(null)
+    try {
+      if (isViaServer && remoteApi) {
+        await remoteApi.updateAccount(effectiveAccountId, { max_effort: nextEffort })
+      } else {
+        await llmConfigService.updateServerAccount(record.provider, { max_effort: nextEffort })
+      }
+      setMaxEffortDraft(nextEffort)
+      setNotice(nextEffort ? `Saved max thinking cap (${maxEffortLabel(nextEffort)}).` : 'Removed max thinking cap (uncapped).')
+      if (isViaServer) setRemoteReloadKey(v => v + 1)
+      onChanged({ refreshRemote: isViaServer })
+    } catch (err) {
+      setError(providerApiErrorText(err, 'Could not save max thinking cap.'))
     } finally { setBusy(false) }
   }
 
@@ -687,6 +733,30 @@ export default function AccountManageDrawer({
 
             {tab === 'overview' && (
               <>
+                {effectiveRecord.duplicate_of && (
+                  <div role="alert" className="flex items-start justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200">
+                    <div className="flex items-start gap-2">
+                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                      <div>
+                        <p className="font-semibold">Duplicate email detected</p>
+                        <p className="mt-0.5">
+                          This account is signed in with the same email as <strong>{effectiveRecord.duplicate_of}</strong>. Usually you only need one account for this login.
+                        </p>
+                      </div>
+                    </div>
+                    {canManage && !effectiveIsServer && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void removeAccount()}
+                        className="shrink-0 rounded-md border border-amber-500/40 bg-card px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-50"
+                      >
+                        Remove duplicate
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 <dl className="grid grid-cols-[120px_1fr] gap-x-3 gap-y-2 text-xs">
                   <dt className="text-muted-foreground">Status</dt>
                   <dd className="font-medium">
@@ -812,7 +882,7 @@ export default function AccountManageDrawer({
                 {canManage && (
                   <div className="space-y-3 rounded-xl border border-border bg-muted/25 p-3.5">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold">{effectiveIsServer ? 'Badge color & status' : 'Account label, color & status'}</span>
+                      <span className="text-xs font-semibold">{effectiveIsServer && effectiveOnThisMac ? 'Badge color & status' : 'Account label, color & status'}</span>
                       <button
                         type="button"
                         role="switch"
@@ -828,14 +898,14 @@ export default function AccountManageDrawer({
                       </button>
                     </div>
                     <p className="text-xs text-muted-foreground">
-                      Give accounts distinct colors to tell them apart in the chat picker. Pausing stops new chats without signing out.
+                      Give accounts distinct labels and colors to tell them apart in the chat picker. Pausing stops new chats without signing out.
                     </p>
-                    {!effectiveIsServer && (
+                    {(!effectiveIsServer || !effectiveOnThisMac) && (
                       <input
                         type="text"
                         value={nameDraft}
                         onChange={event => setNameDraft(event.target.value)}
-                        placeholder="Account name"
+                        placeholder={effectiveIsServer ? `e.g. Company ${providerLabel}` : 'Account name'}
                         aria-label="Account name"
                         className="w-full rounded-lg border border-border bg-background px-3 py-1.5 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
                       />
@@ -867,7 +937,7 @@ export default function AccountManageDrawer({
                     <div className="inline-flex items-center gap-2 rounded-lg border border-border bg-card px-2.5 py-1 text-xs">
                       {(colorDraft || autoAccentColor) && <span className="h-2 w-2 rounded-full" style={{ backgroundColor: colorDraft || autoAccentColor }} />}
                       <span className="text-muted-foreground">In chat picker:</span>
-                      <span className="font-medium">{effectiveIsServer ? title : (nameDraft.trim() || title)}</span>
+                      <span className="font-medium">{nameDraft.trim() || title}</span>
                       {!colorDraft && autoAccentColor && <span className="text-[11px] text-muted-foreground">(auto)</span>}
                     </div>
                   </div>
@@ -1258,6 +1328,72 @@ export default function AccountManageDrawer({
                     <AccountModelsLine provider={record.provider} accountId={record.id} allowed={effectiveRecord.allowed_models} />
                   </div>
                 )}
+
+                {effectiveIsServer && !effectiveOnThisMac && (
+                  <div className="space-y-2.5 rounded-xl border border-border bg-muted/25 p-3.5" data-testid="account-max-effort-section">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-semibold">Max thinking / effort</p>
+                      <span className="rounded-full border border-border bg-card px-2 py-0.5 text-[11px] font-medium text-foreground">
+                        {maxEffortLabel(canManage ? maxEffortDraft : effectiveRecord.max_effort) || 'Uncapped'}
+                      </span>
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      Caps reasoning and thinking effort on every chat using this company account — including linked desktop and SSH machines through the proxy.
+                    </p>
+                    {canManage ? (
+                      <div className="space-y-2">
+                        <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Max thinking effort">
+                          {MAX_EFFORT_OPTIONS.map(option => {
+                            const selected = maxEffortDraft === option.value
+                            return (
+                              <button
+                                key={option.value || 'uncapped'}
+                                type="button"
+                                role="radio"
+                                aria-checked={selected}
+                                disabled={busy}
+                                onClick={() => setMaxEffortDraft(option.value)}
+                                className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-50 ${
+                                  selected
+                                    ? 'border-primary bg-primary text-primary-foreground'
+                                    : 'border-border bg-card text-foreground hover:bg-muted'
+                                }`}
+                              >
+                                {option.label}
+                              </button>
+                            )
+                          })}
+                        </div>
+                        {maxEffortDraft !== savedMaxEffort && (
+                          <div className="flex items-center gap-2 pt-1">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void saveMaxEffort(maxEffortDraft)}
+                              className="rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                            >
+                              {busy ? 'Saving…' : 'Save thinking cap'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => setMaxEffortDraft(savedMaxEffort)}
+                              className="rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-medium hover:bg-muted"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <p className="text-xs text-muted-foreground">
+                        {effectiveRecord.max_effort
+                          ? `Set to ${maxEffortLabel(effectiveRecord.max_effort)} by a company admin.`
+                          : 'No thinking cap set by company admin.'}
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 
@@ -1373,7 +1509,7 @@ export default function AccountManageDrawer({
                   disabled={busy}
                   onClick={() => {
                     if (tab === 'overview') {
-                      setNameDraft(effectiveRecord.display_name || '')
+                      setNameDraft(savedName)
                       setColorDraft(savedPickedColor)
                       setPausedDraft(Boolean(effectiveRecord.paused))
                       setCredentialDraft(''); setReplacingKey(false)

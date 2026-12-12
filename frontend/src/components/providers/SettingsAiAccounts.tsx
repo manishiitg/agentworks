@@ -24,6 +24,7 @@ import AccountManageDrawer, {
   accountAuthLabel,
   accountDisplayName,
   accountWhoLabel,
+  maxEffortLabel,
   type DrawerTab,
 } from './AccountManageDrawer'
 import {
@@ -169,6 +170,17 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
       const name = accountDisplayName(record, provider, onThisMac)
       const rel = accountRelation(record)
       const canManage = record.can_manage === true || rel === 'own'
+
+      if (record.duplicate_of) {
+        items.push({
+          key: `dup:${record.id}`,
+          tone: 'warn',
+          label: `${name}${rel === 'server' && !onThisMac ? ' (company)' : ''}`,
+          detail: `same email as ${record.duplicate_of} — remove the extra copy if unintended`,
+          action: () => setDrawer({ id: record.id, tab: 'overview' }),
+          actionLabel: 'Review',
+        })
+      }
 
       if (view?.sign_in?.needed) {
         items.push({
@@ -543,10 +555,12 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
                     const modelNote = record.allowed_models?.length
                       ? allowedModelsSummary(record.allowed_models)
                       : 'All models'
+                    const effortNote = record.max_effort ? `Max effort: ${maxEffortLabel(record.max_effort)}` : ''
                     const subtitleParts = [
                       record.identity || accountAuthLabel(record),
                       record.identity ? accountAuthLabel(record) : '',
                       modelNote,
+                      effortNote,
                       onThisMac && !record.via_connection && provider?.installed_version ? `v${provider.installed_version}` : '',
                     ].filter(Boolean)
 
@@ -596,6 +610,14 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
                               {record.provider === 'pi-cli' && record.auth_method === 'cli_login' && (
                                 <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">
                                   Plan
+                                </span>
+                              )}
+                              {record.duplicate_of && (
+                                <span
+                                  className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300"
+                                  title={`Same email as ${record.duplicate_of}`}
+                                >
+                                  Duplicate email
                                 </span>
                               )}
                               {cliOutdated && (

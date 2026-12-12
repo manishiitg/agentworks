@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Users, Plus, ShieldCheck, UserRound, LogIn, Loader2, X, Share2, Lock, MoreHorizontal } from 'lucide-react'
+import { AlertTriangle, Users, Plus, ShieldCheck, UserRound, LogIn, Loader2, X, Share2, Lock, MoreHorizontal } from 'lucide-react'
 import GuidedProviderTerminal from './GuidedProviderTerminal'
 import ConfirmationDialog from '../ui/ConfirmationDialog'
 import { ADMIN_MANAGED_ACCOUNT_LABEL } from '../../utils/providerAccountLabels'
@@ -133,6 +133,8 @@ export default function ProviderAccounts({ provider, providerLabel, selectedId, 
   const [availabilityDraft, setAvailabilityDraft] = useState<ProviderAvailableTo | null>(null)
   // The server account's default per-person token limits being edited (PLAT-693).
   const [limitsDraft, setLimitsDraft] = useState<{ daily: string; weekly: string } | null>(null)
+  // Optional admin label for the built-in company account (labels global:<provider> instead of creating a duplicate).
+  const [serverLabelDraft, setServerLabelDraft] = useState<string | null>(null)
   // Signing in the shared login changes the account everyone allowed uses:
   // confirm, and point to Add my account for a private one.
   const [confirmSharedLogin, setConfirmSharedLogin] = useState<ProviderConnection | null>(null)
@@ -552,6 +554,22 @@ export default function ProviderAccounts({ provider, providerLabel, selectedId, 
             {relation === 'shared_with_you' && <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">You cannot see its credential.</p>}
             {statusLine(record)}
             {!record.via_connection && <AccountHealthLine provider={provider} accountId={record.id} />}
+            {record.duplicate_of && (
+              <div role="alert" className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-800 dark:text-amber-200">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                <span>Same email as <strong>{record.duplicate_of}</strong> — usually you only need one account for this login.</span>
+                {canManage && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void remove(record)}
+                    className="rounded border border-amber-500/40 bg-card px-2 py-0.5 font-medium text-foreground hover:bg-muted disabled:opacity-50"
+                  >
+                    Remove duplicate
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         </div>
         {!disabled && (
@@ -612,15 +630,60 @@ export default function ProviderAccounts({ provider, providerLabel, selectedId, 
       </div>}
     </div>
   )
+  const saveServerLabel = async (record: ProviderConnection, nextLabel: string) => {
+    setBusy(true); setError(null)
+    try {
+      await llmConfigService.updateServerAccount(provider, { display_name: nextLabel.trim() })
+      setServerLabelDraft(null)
+      setNotice({ id: record.id, text: nextLabel.trim() ? `Saved label “${nextLabel.trim()}”.` : 'Reset company account label.' })
+      changed()
+    } catch (labelErr) {
+      setError(providerApiErrorText(labelErr, 'Could not save account label.'))
+    } finally {
+      setBusy(false)
+    }
+  }
   const serverBlock = (record: ProviderConnection) => {
     const availability = record.availability
+    const currentServerLabel = (record.display_name && record.display_name !== ADMIN_MANAGED_ACCOUNT_LABEL) ? record.display_name : ''
+    const labelValue = serverLabelDraft ?? currentServerLabel
+    const labelChanged = serverLabelDraft !== null && serverLabelDraft.trim() !== currentServerLabel
     return (
-      <div className={onThisMac || directory ? '' : 'rounded-lg border border-gray-200 p-3 dark:border-gray-700'}>
+      <div className={onThisMac || directory ? '' : 'rounded-lg border border-border p-3'}>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex min-w-0 items-start gap-3">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400"><ShieldCheck className="h-4 w-4" /></div>
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground"><ShieldCheck className="h-4 w-4" /></div>
             <div className="min-w-0">
-              <span className="text-sm font-medium text-foreground">{onThisMac ? directory ? machine.ThisComputer : `${providerLabel || provider} on ${machine.thisComputer}` : ADMIN_MANAGED_ACCOUNT_LABEL}</span>
+              <span className="text-sm font-medium text-foreground">
+                {onThisMac
+                  ? directory ? machine.ThisComputer : `${providerLabel || provider} on ${machine.thisComputer}`
+                  : (currentServerLabel || ADMIN_MANAGED_ACCOUNT_LABEL)}
+              </span>
+              {!onThisMac && !directory && record.can_manage && (
+                <form
+                  className="mt-2 flex flex-wrap items-center gap-2"
+                  onSubmit={event => { event.preventDefault(); void saveServerLabel(record, labelValue) }}
+                >
+                  <input
+                    type="text"
+                    maxLength={120}
+                    aria-label="Company account label"
+                    value={labelValue}
+                    onChange={event => setServerLabelDraft(event.target.value)}
+                    placeholder={`Label this company account (e.g. Company ${providerLabel || provider})`}
+                    className="w-64 max-w-full rounded-md border border-border bg-background px-2.5 py-1 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
+                  />
+                  {labelChanged && (
+                    <button
+                      type="submit"
+                      disabled={busy}
+                      className="rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                    >
+                      {busy ? 'Saving…' : 'Save label'}
+                    </button>
+                  )}
+                </form>
+              )}
               {statusLine(record) || (record.identity && <p className="mt-0.5 text-xs text-gray-600 dark:text-gray-300">Signed in as {record.identity}</p>)}
               {/* On a personal Mac nobody else uses it: who may use it and per-person limits only matter on a server. */}
               {!onThisMac && <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
@@ -754,7 +817,10 @@ export default function ProviderAccounts({ provider, providerLabel, selectedId, 
     </form>
   )
   const addButton = !disabled && personalAllowed && !adding && (
-    <button disabled={busy} type="button" className={onThisMac ? 'inline-flex items-center gap-1.5 text-sm font-medium text-violet-600 hover:underline disabled:opacity-50 dark:text-violet-400' : secondaryButtonClass} onClick={openAdd}><Plus className="h-3.5 w-3.5" /> {provider === 'pi-cli' ? 'Add a model key' : onThisMac ? 'Add another account' : 'Add my account'}</button>
+    <button disabled={busy} type="button" className={onThisMac ? 'inline-flex items-center gap-1.5 text-sm font-medium text-primary hover:underline disabled:opacity-50' : secondaryButtonClass} onClick={openAdd}>
+      <Plus className="h-3.5 w-3.5" />
+      {provider === 'pi-cli' ? 'Add a model key' : onThisMac ? 'Add another account' : (isAdmin && server && own.length === 0) ? 'Add a second account' : 'Add my account'}
+    </button>
   )
   const noticeFor = (record: ProviderConnection) => notice?.id === record.id && (
     <p role="status" className="mt-3 flex w-full flex-wrap items-center gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300">
