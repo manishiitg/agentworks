@@ -170,9 +170,10 @@ func (b *desktopRelayBusy) report(ctx context.Context, id string, heartbeat bool
 	case state == "" && b.told[key] != "":
 		outcome, reason, turnCount, costUSD := b.finishedTurnDetails(id)
 		lastLine, nextPrompt, hasNextSteps := b.api.desktopCrewConversationSummary(ctx, chat.local, chat.pair, chat.conversation)
+		nextCard := b.api.activeNextCard(id)
 		skipNotify := b.shouldSkipFinishedNotify(id)
 		macActive := desktopUserActiveOnMac(ctx)
-		log.Printf("[CREW_RELAY] turn project=%s conversation=%s state=idle outcome=%s next_steps=%t mac_active=%t reason=%q", chat.project, chat.conversation, outcome, hasNextSteps, macActive, reason)
+		log.Printf("[CREW_RELAY] turn project=%s conversation=%s state=idle outcome=%s next_steps=%t mac_active=%t reason=%q", chat.project, chat.conversation, outcome, hasNextSteps || nextCard != nil, macActive, reason)
 		_ = b.send(crewRelayMessage{
 			Type:                 "running",
 			Project:              chat.project,
@@ -186,7 +187,8 @@ func (b *desktopRelayBusy) report(ctx context.Context, id string, heartbeat bool
 			TurnCount:            turnCount,
 			CostUSD:              costUSD,
 			MacActive:            &macActive,
-			HasNextSteps:         hasNextSteps,
+			HasNextSteps:         hasNextSteps || nextCard != nil,
+			NextCard:             nextCard,
 			AgentMessageOnlyTurn: skipNotify,
 		})
 		delete(b.told, key)

@@ -464,6 +464,8 @@ func (api *StreamingAPI) crewChatRelayMiddleware(next http.Handler) http.Handler
 			operation = "cancel"
 		case r.Method == "POST" && suffix == "coding-agent-question/answer":
 			operation = "answer"
+		case r.Method == "POST" && suffix == "coding-agent-question/forward":
+			operation = "forward"
 		case r.Method == "GET" && suffix == "file":
 			operation = "file"
 		case r.Method == "GET" && suffix == "changes":
@@ -489,11 +491,20 @@ func (api *StreamingAPI) crewChatRelayMiddleware(next http.Handler) http.Handler
 			query = crewChatChangesQuery(r.URL.Query())
 		}
 		call := crewChatCall{Operation: operation, ConversationID: generation, Query: query, Path: filePath}
-		if operation == "answer" {
+		if operation == "answer" || operation == "forward" {
 			call.Answer, _ = io.ReadAll(http.MaxBytesReader(w, r.Body, 128<<10))
 			if !json.Valid(call.Answer) {
 				externalError(w, 400, "invalid_answer", "Send a valid answer.")
 				return
+			}
+			if operation == "forward" {
+				var req struct {
+					PromptID string `json:"prompt_id"`
+					Action   string `json:"action"`
+				}
+				if json.Unmarshal(call.Answer, &req) == nil && req.PromptID == workerNextCardPromptID && req.Action == "dismiss" {
+					crewRelayStreams.clearNextCard(GetUserIDFromContext(r.Context()), project, generation)
+				}
 			}
 		}
 		// With the Mac off, history and the queue come from the server's own copy (the relay cache), never a 503:

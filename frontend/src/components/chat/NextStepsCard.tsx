@@ -4,7 +4,7 @@ import { ListChecks, X } from 'lucide-react'
 import { useChatStore } from '../../stores/useChatStore'
 import { agentApi } from '../../services/api'
 import { chatSessionRuntime } from '../../utils/chatSessionInfo'
-import type { NextOption, NextSteps } from '../../utils/nextSteps'
+import { canFallbackParseNextSteps, currentNextStepsEvent, nextStepsOf, type NextOption, type NextSteps } from '../../utils/nextSteps'
 import { recordNextCardDiagnostic } from '../../utils/chatDeliveryTelemetry'
 import { TID } from '../../testids'
 
@@ -18,6 +18,8 @@ const OPTIMISTIC_DISMISS_TTL_MS = 10_000
 type OptimisticDismiss = { eventId?: string; until: number }
 
 const optimisticallyDismissed = new Map<string, OptimisticDismiss>()
+// Fallback-only dismissals (for unupgraded Macs / offline relay caches where backend dismissal cannot persist yet).
+const fallbackDismissed = new Map<string, string>()
 const dismissListeners = new Set<() => void>()
 const notifyDismissListeners = () => dismissListeners.forEach(listener => listener())
 const subscribeDismissListeners = (listener: () => void) => {
@@ -39,12 +41,14 @@ function isOptimisticallyDismissed(session: string | null, eventId?: string): bo
 /** Test helper to clear any in-flight optimistic next-card dismissals. */
 export function resetDismissedNextStepsForTest(): void {
   optimisticallyDismissed.clear()
+  fallbackDismissed.clear()
   notifyDismissListeners()
 }
 
 /** Optimistically clears the session's next card across store caches while the backend dismiss request is in flight. */
 export function clearSessionNextCard(session: string, eventId?: string): void {
   optimisticallyDismissed.set(session, { eventId, until: Date.now() + OPTIMISTIC_DISMISS_TTL_MS })
+  if (eventId) fallbackDismissed.set(session, eventId)
   notifyDismissListeners()
   const getState = (useChatStore as unknown as {
     getState?: () => {
@@ -90,26 +94,37 @@ export function clearSessionNextCard(session: string, eventId?: string): void {
 }
 
 export function useNextSteps(session: string | null, available: boolean) {
-  const card = useChatStore(state => (session ? chatSessionRuntime(state, session)?.next_card : undefined))
+  const runtimeState = useChatStore(state => (session ? chatSessionRuntime(state, session) : undefined))
+  const backendCard = runtimeState?.next_card
+  const allowFallback = canFallbackParseNextSteps(session, runtimeState)
+  const fallbackEvent = useChatStore(state => (session && allowFallback ? currentNextStepsEvent(state.tabEvents?.[session]) : undefined))
+  const fallbackSteps = useMemo(() => (allowFallback ? nextStepsOf(fallbackEvent) : undefined), [allowFallback, fallbackEvent])
+  const eventId = backendCard?.event_id || fallbackEvent?.id
   const optimisticKey = useSyncExternalStore(
     subscribeDismissListeners,
-    () => (session ? optimisticallyDismissed.get(session)?.eventId ?? (optimisticallyDismissed.has(session) ? '*' : '') : ''),
+    () => (session ? `${optimisticallyDismissed.get(session)?.eventId ?? (optimisticallyDismissed.has(session) ? '*' : '')}|${fallbackDismissed.get(session) ?? ''}` : ''),
     () => '',
   )
-  const dismissed = Boolean(optimisticKey) && isOptimisticallyDismissed(session, card?.event_id)
+  const dismissed = Boolean(optimisticKey) && (
+    isOptimisticallyDismissed(session, eventId)
+    || Boolean(!backendCard && session && eventId && fallbackDismissed.get(session) === eventId)
+  )
   const steps = useMemo<NextSteps | undefined>(() => {
-    if (!available || !card || !card.question || !card.options?.length || dismissed) return undefined
-    return {
-      summary: card.summary || '',
-      question: card.question,
-      options: card.options,
+    if (!available || dismissed) return undefined
+    if (backendCard && backendCard.question && backendCard.options?.length) {
+      return {
+        summary: backendCard.summary || '',
+        question: backendCard.question,
+        options: backendCard.options,
+      }
     }
-  }, [available, card, dismissed])
+    return fallbackSteps
+  }, [available, dismissed, backendCard, fallbackSteps])
   const dismiss = useCallback(() => {
     if (!session) return
-    clearSessionNextCard(session, card?.event_id)
+    clearSessionNextCard(session, eventId)
     void agentApi.forwardWorkerQuestion(session, 'next-card', 'dismiss').catch(() => {})
-  }, [session, card?.event_id])
+  }, [session, eventId])
   return { steps, dismiss }
 }
 

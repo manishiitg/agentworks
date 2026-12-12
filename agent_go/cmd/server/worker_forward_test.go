@@ -272,4 +272,30 @@ func TestWorkerForwardNextCard(t *testing.T) {
 	if raw, _ := os.ReadFile(dismissedFile); strings.Contains(string(raw), chat) {
 		t.Fatal("a new turn must drop the chat's saved dismissal")
 	}
+
+	// #7443: Mac relay stores next_card on idle completion, exposes it via activeForOwner, and clears it on dismiss or new turn.
+	relayStreams := &crewRelayStreamSet{streams: map[string]*crewRelayStream{}}
+	relayStreams.setTurnStateWithMeta("owner", "proj", "conv-1", "running", crewRelayTurnMeta{agentName: "Mac agent"})
+	relayCard := &apicontract.RuntimeNextCard{
+		EventID:  "ev-mac-1",
+		Summary:  "Finished",
+		Question: "Next?",
+		Options:  []apicontract.RuntimeNextCardOption{{Text: "Ship"}},
+	}
+	relayStreams.setTurnStateWithMeta("owner", "proj", "conv-1", "idle", crewRelayTurnMeta{
+		agentName:    "Mac agent",
+		hasNextSteps: true,
+		nextCard:     relayCard,
+	})
+	active := relayStreams.activeForOwner("owner")
+	if len(active) != 1 || active[0].nextCard == nil || active[0].nextCard.EventID != "ev-mac-1" || !active[0].hasNextSteps {
+		t.Fatalf("expected relay activeForOwner to carry next_card, got %+v", active)
+	}
+	if !relayStreams.clearNextCard("owner", "proj", "conv-1") {
+		t.Fatal("expected clearNextCard to clear cached relay card")
+	}
+	active = relayStreams.activeForOwner("owner")
+	if len(active) != 1 || active[0].nextCard != nil || active[0].hasNextSteps {
+		t.Fatalf("expected cleared relay next_card, got %+v", active)
+	}
 }

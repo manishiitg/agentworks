@@ -32,33 +32,34 @@ type crewRelayCrew struct {
 }
 
 type crewRelayMessage struct {
-	Type         string          `json:"type"`
-	DeviceID     string          `json:"device_id,omitempty"`
-	MacName      string          `json:"mac_name,omitempty"`
-	AppVersion   string          `json:"app_version,omitempty"` // the Mac app's version, in hello
-	LastDrop     string          `json:"last_drop,omitempty"`   // in hello: the error that ended this Mac's previous connection (#6567)
-	Platform     string          `json:"platform,omitempty"`    // the desktop app's OS ("darwin", "windows", "linux"), in hello
-	Crews        []crewRelayCrew `json:"crews,omitempty"`
-	Project              string          `json:"project,omitempty"`
-	Conversation         string          `json:"conversation,omitempty"`
-	TabID                string          `json:"tab_id,omitempty"`
-	Seq                  int             `json:"seq,omitempty"`
-	Since                int             `json:"since,omitempty"`
-	Event                json.RawMessage `json:"event,omitempty"`
-	State                string          `json:"state,omitempty"`
-	AgentName            string          `json:"agent_name,omitempty"`
-	Outcome              string          `json:"outcome,omitempty"`
-	TurnCount            int             `json:"turn_count,omitempty"`
-	CostUSD              float64         `json:"cost_usd,omitempty"`
-	LastLine             string          `json:"last_line,omitempty"`
-	Prompt               string          `json:"prompt,omitempty"`                  // waiting approval/question or ```next card question (#6892)
-	MacActive            *bool           `json:"mac_active,omitempty"`              // true while user is actively using their Mac (#6881)
-	HasNextSteps         bool            `json:"has_next_steps,omitempty"`          // true when a finished reply carries a ```next card (#6881)
-	AgentMessageOnlyTurn bool            `json:"agent_message_only_turn,omitempty"` // true for automated/background turns that shouldn't buzz mobile (#6881)
-	At                   string          `json:"at,omitempty"`
-	Call         *crewChatCall   `json:"call,omitempty"`
-	Result       *crewChatResult `json:"result,omitempty"`
-	Logs         []string        `json:"logs,omitempty"` // "log": the Mac's decision lines and screen errors (desktop_client_log.go)
+	Type                 string                       `json:"type"`
+	DeviceID             string                       `json:"device_id,omitempty"`
+	MacName              string                       `json:"mac_name,omitempty"`
+	AppVersion           string                       `json:"app_version,omitempty"` // the Mac app's version, in hello
+	LastDrop             string                       `json:"last_drop,omitempty"`   // in hello: the error that ended this Mac's previous connection (#6567)
+	Platform             string                       `json:"platform,omitempty"`    // the desktop app's OS ("darwin", "windows", "linux"), in hello
+	Crews                []crewRelayCrew              `json:"crews,omitempty"`
+	Project              string                       `json:"project,omitempty"`
+	Conversation         string                       `json:"conversation,omitempty"`
+	TabID                string                       `json:"tab_id,omitempty"`
+	Seq                  int                          `json:"seq,omitempty"`
+	Since                int                          `json:"since,omitempty"`
+	Event                json.RawMessage              `json:"event,omitempty"`
+	State                string                       `json:"state,omitempty"`
+	AgentName            string                       `json:"agent_name,omitempty"`
+	Outcome              string                       `json:"outcome,omitempty"`
+	TurnCount            int                          `json:"turn_count,omitempty"`
+	CostUSD              float64                      `json:"cost_usd,omitempty"`
+	LastLine             string                       `json:"last_line,omitempty"`
+	Prompt               string                       `json:"prompt,omitempty"`                  // waiting approval/question or ```next card question (#6892)
+	MacActive            *bool                        `json:"mac_active,omitempty"`              // true while user is actively using their Mac (#6881)
+	HasNextSteps         bool                         `json:"has_next_steps,omitempty"`          // true when a finished reply carries a ```next card (#6881)
+	NextCard             *apicontract.RuntimeNextCard `json:"next_card,omitempty"`               // structured ```next card for paired-mac runtime_state (#7443)
+	AgentMessageOnlyTurn bool                         `json:"agent_message_only_turn,omitempty"` // true for automated/background turns that shouldn't buzz mobile (#6881)
+	At                   string                       `json:"at,omitempty"`
+	Call                 *crewChatCall                `json:"call,omitempty"`
+	Result               *crewChatResult              `json:"result,omitempty"`
+	Logs                 []string                     `json:"logs,omitempty"` // "log": the Mac's decision lines and screen errors (desktop_client_log.go)
 }
 
 type crewMacSocket struct {
@@ -491,6 +492,7 @@ func (api *StreamingAPI) crewRelayHandle(ctx context.Context, sock *crewMacSocke
 				costUSD:              msg.CostUSD,
 				macActive:            msg.MacActive,
 				hasNextSteps:         msg.HasNextSteps,
+				nextCard:             msg.NextCard,
 				agentMessageOnlyTurn: msg.AgentMessageOnlyTurn,
 			})
 		}
@@ -657,6 +659,8 @@ type crewRelayStream struct {
 	lastLine        string
 	turnCount       int
 	costUSD         float64
+	hasNextSteps    bool
+	nextCard        *apicontract.RuntimeNextCard
 	subs            map[chan crewRelayBatch]struct{}
 }
 
@@ -670,6 +674,7 @@ type crewRelayTurnMeta struct {
 	costUSD              float64
 	macActive            *bool
 	hasNextSteps         bool
+	nextCard             *apicontract.RuntimeNextCard
 	agentMessageOnlyTurn bool
 }
 
@@ -756,9 +761,15 @@ func (s *crewRelayStreamSet) setTurnStateWithMeta(owner, project, conversation, 
 	if running || waiting {
 		stream.finishedAt = time.Time{}
 		stream.finishedOutcome = ""
+		if running {
+			stream.hasNextSteps = false
+			stream.nextCard = nil
+		}
 	} else if state == "idle" && (prevState == "running" || prevState == "waiting") {
 		stream.finishedAt = now
 		stream.finishedOutcome = normalizeCrewRelayOutcome(meta.outcome)
+		stream.nextCard = cloneNextCard(meta.nextCard)
+		stream.hasNextSteps = meta.hasNextSteps || meta.nextCard != nil
 	}
 	if changed {
 		stream.running, stream.waiting, stream.since = running, waiting, now
@@ -795,6 +806,23 @@ func (s *crewRelayStreamSet) clearRunning(owner, project string) bool {
 	return cleared
 }
 
+// clearNextCard drops any cached next-steps card for a relayed Mac chat (e.g. after mobile/web dismisses it).
+func (s *crewRelayStreamSet) clearNextCard(owner, project, conversation string) bool {
+	if owner == "" || project == "" || conversation == "" {
+		return false
+	}
+	s.Lock()
+	defer s.Unlock()
+	stream := s.streams[owner+"/"+project+"/"+conversation]
+	if stream == nil || (!stream.hasNextSteps && stream.nextCard == nil) {
+		return false
+	}
+	stream.hasNextSteps = false
+	stream.nextCard = nil
+	stream.activityAt = time.Now()
+	return true
+}
+
 type crewRelayActiveTurn struct {
 	project         string
 	conversation    string
@@ -808,6 +836,8 @@ type crewRelayActiveTurn struct {
 	lastLine        string
 	turnCount       int
 	costUSD         float64
+	hasNextSteps    bool
+	nextCard        *apicontract.RuntimeNextCard
 }
 
 // activeForOwner returns live running/waiting and recently finished (24h) relayed Mac turns belonging strictly to owner,
@@ -848,6 +878,8 @@ func (s *crewRelayStreamSet) activeForOwner(owner string) []crewRelayActiveTurn 
 			lastLine:        stream.lastLine,
 			turnCount:       stream.turnCount,
 			costUSD:         stream.costUSD,
+			hasNextSteps:    stream.hasNextSteps,
+			nextCard:        cloneNextCard(stream.nextCard),
 		})
 	}
 	return out
