@@ -114,6 +114,11 @@ func (api *StreamingAPI) handleListBtwQuestions(w http.ResponseWriter, r *http.R
 	}
 	sort.SliceStable(items, func(i, j int) bool { return items[i].AskedAt.After(items[j].AskedAt) })
 	logOnChange(kind+"-list|"+project+"|"+user+"|"+source, "[CHAT_BTW] event=list kind=%s project=%s source=%s user=%s copies=%d", kind, project, source, user, len(items))
+	if kind == "review" {
+		preferred := preferredModelsForUser(r.Context(), user, slot.profile.Runtime.ProviderOptions, true)
+		writeAgentProfileJSON(w, http.StatusOK, map[string]any{"items": items, "preferred_models": preferred})
+		return
+	}
 	writeAgentProfileJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 

@@ -12,6 +12,7 @@ import {
   parseFindingLocation,
   parseReviewSlashArgs,
   withListedModels,
+  type ReviewPreferredModel,
 } from './secondOpinionReview'
 import type { AgentProfileProviderOption } from './agentProfileCapabilities'
 import type { ProviderConnection, ProviderManifestEntry } from '../services/llm-config-api'
@@ -117,6 +118,37 @@ describe('secondOpinionReview', () => {
     const agyRow = agyCurrent.options.find(o => o.provider === 'agy-cli')
     expect(agyRow?.modelId).toBe('gemini-4-neon-high')
     expect(agyRow?.isDifferentProvider).toBe(false)
+
+    // #7464: usage-based recency defaults each provider to the user's recently used model (e.g. Opus instead of Sonnet)
+    // and ranks providers by recent usage.
+    const profileSonnetDefault: AgentProfileProviderOption[] = [
+      { id: 'claude-code', label: 'Claude', provider: 'claude-code', model_id: 'claude-sonnet-4-6' },
+      { id: 'codex-cli', label: 'Codex', provider: 'codex-cli', model_id: 'gpt-5.3' },
+      { id: 'agy-cli', label: 'Antigravity', provider: 'agy-cli', model_id: 'gemini-2.5-pro' },
+    ]
+    const preferred: ReviewPreferredModel[] = [
+      { engine: 'agy-cli', provider: 'agy-cli', model_id: 'gemini-4-neon-high', chat_count: 10, last_used_at: '2026-12-12T12:00:00Z' },
+      { engine: 'claude-code', provider: 'claude-code', model_id: 'claude-opus-4-6', chat_count: 6, last_used_at: '2026-12-12T11:00:00Z' },
+    ]
+    const byUsage = buildReviewModelOptions(profileSonnetDefault, accounts, 'codex-cli', 'gpt-5.3', manifest, preferred)
+    expect(byUsage.options.map(o => o.engine)).toEqual(['agy-cli', 'claude-code', 'codex-cli'])
+    expect(byUsage.options[0].recommended).toBe(true)
+    expect(byUsage.options[0].modelId).toBe('gemini-4-neon-high')
+    expect(byUsage.options[1].modelId).toBe('claude-opus-4-6')
+    expect(byUsage.options[1].label).toBe('Claude · Opus 4.6')
+
+    // When listed models arrive for Antigravity, the preferred model gets its friendly display name in the label.
+    const withNames = withListedModels(byUsage.options, {
+      'agy-cli': [{ model_id: 'gemini-4-neon-high', model_name: 'Gemini 4 Neon High' }],
+    })
+    expect(withNames[0].label).toBe('Antigravity · Gemini 4 Neon High')
+
+    // Foreign preferred model_id never leaks into a static-manifest provider.
+    const badPref: ReviewPreferredModel[] = [
+      { engine: 'claude-code', provider: 'claude-code', model_id: 'gpt-5.3', chat_count: 5 },
+    ]
+    const guarded = buildReviewModelOptions(profileSonnetDefault, accounts, 'codex-cli', 'gpt-5.3', manifest, badPref)
+    expect(guarded.options.find(o => o.provider === 'claude-code')?.modelId).toBe('claude-sonnet-4-6')
   })
 
   it('formats checked findings into a concise numbered chat message', () => {

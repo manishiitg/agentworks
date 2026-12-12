@@ -32,6 +32,15 @@ export interface ReviewFinding {
   checked: boolean
 }
 
+export interface ReviewPreferredModel {
+  engine: string
+  provider: string
+  model_id: string
+  connection_id?: string
+  chat_count: number
+  last_used_at?: string
+}
+
 export interface ReviewModelOption {
   id: string
   engine: string
@@ -112,8 +121,8 @@ type ReviewView =
 
 export const REVIEW_PROMPT_ANCHOR = '[Second-model review]'
 
-export const useSecondOpinionStore = create<{ byTab: Record<string, ReviewTabState> }>(() => ({ byTab: {} }))
-onChatIdentityInvalidate(() => { useSecondOpinionStore.setState({ byTab: {} }) })
+export const useSecondOpinionStore = create<{ byTab: Record<string, ReviewTabState>; preferredModels: ReviewPreferredModel[] }>(() => ({ byTab: {}, preferredModels: [] }))
+onChatIdentityInvalidate(() => { useSecondOpinionStore.setState({ byTab: {}, preferredModels: [] }) })
 
 const EMPTY: ReviewTabState = { items: [], open: null, picker: null }
 const MAX_KEPT = 15
@@ -137,6 +146,29 @@ export function secondOpinionView(tab: ReviewTabState | undefined): ReviewView {
 export function useSecondOpinionView(tabId: string | null): ReviewView {
   const tab = useSecondOpinionStore(state => tabId ? state.byTab[tabId] : undefined)
   return useMemo(() => secondOpinionView(tab), [tab])
+}
+
+export function useReviewPreferredModels(): ReviewPreferredModel[] {
+  return useSecondOpinionStore(state => state.preferredModels)
+}
+
+function recordLocalReviewPreference(pick: Pick<ReviewModelOption, 'engine' | 'provider' | 'modelId' | 'connectionId'>) {
+  const provider = (pick.provider || pick.engine || '').trim()
+  if (!provider || !pick.modelId) return
+  const now = new Date().toISOString()
+  useSecondOpinionStore.setState(state => {
+    const existing = state.preferredModels.find(entry => (entry.provider || entry.engine) === provider)
+    const updated: ReviewPreferredModel = {
+      engine: pick.engine || existing?.engine || provider,
+      provider,
+      model_id: pick.modelId,
+      connection_id: pick.connectionId || existing?.connection_id,
+      chat_count: (existing?.chat_count ?? 0) + 1,
+      last_used_at: now,
+    }
+    const rest = state.preferredModels.filter(entry => (entry.provider || entry.engine) !== provider)
+    return { preferredModels: [updated, ...rest] }
+  })
 }
 
 function sourceTab(tabId: string) {
@@ -205,8 +237,10 @@ function preferredProviderRank(provider: string, currentProvider: string | undef
 }
 
 /**
- * Builds the reviewer model list from the profile's options, live provider manifest, and usable accounts.
- * Different providers are listed first (with the top one marked recommended); the current provider is kept
+ * Builds the reviewer model list from the profile's options, live provider manifest, usable accounts,
+ * and the owner's recent model usage (from backend conversation history + recent reviews, #7464).
+ * Different providers are listed first (ranked by recent usage, falling back to preferredProviderRank),
+ * each defaulting to the owner's recently used model on that provider; the current provider is kept
  * last as a clean-slate fresh-chat fallback.
  */
 export function buildReviewModelOptions(
@@ -215,9 +249,15 @@ export function buildReviewModelOptions(
   currentProvider: string | undefined,
   currentModelId: string | undefined,
   providerManifest: ProviderManifestEntry[],
+  preferredModels: ReviewPreferredModel[] = [],
 ): { options: ReviewModelOption[]; hasDifferentProvider: boolean } {
   const ready = accounts === null ? [] : readyCodingProviders(providerManifest, accounts)
   const readyById = new Map(ready.map(entry => [entry.id, entry]))
+  const preferredByProvider = new Map<string, { pref: ReviewPreferredModel; rank: number }>()
+  preferredModels.forEach((pref, index) => {
+    const p = (pref.provider || pref.engine || '').trim()
+    if (p && !preferredByProvider.has(p)) preferredByProvider.set(p, { pref, rank: index })
+  })
   const usableProviders = new Set(
     accounts === null
       ? []
@@ -238,21 +278,34 @@ export function buildReviewModelOptions(
 
     const manifestEntry = readyById.get(provider) ?? providerManifest.find(entry => entry.id === provider)
     const isSame = Boolean(currentProvider && provider === currentProvider)
-    const connectionId = ownDefaultConnection(accounts, provider)
+    const pref = preferredByProvider.get(provider)?.pref ?? preferredByProvider.get(option.id)?.pref
+    const usablePrefConnection = pref?.connection_id
+      && accounts?.some(a => a.id === pref.connection_id && a.provider === provider && a.usable !== false && a.configured !== false)
+      ? pref.connection_id
+      : undefined
+    const connectionId = usablePrefConnection || ownDefaultConnection(accounts, provider)
     const allowed = accounts?.find(account => account.id === (connectionId || `global:${provider}`))?.allowed_models
     const models = filterAllowedModels(manifestEntry?.models ?? [], allowed)
       .map(model => ({ id: model.model_id, name: model.model_name || model.model_id }))
     const accountListed = provider === 'agy-cli' || provider === 'cursor-cli' || Boolean(manifestEntry?.capabilities?.includes('account_models'))
-    // Never leak another provider's model id into this provider's "(fresh chat)" row when tab metadata is out of sync.
-    const currentModelFitsProvider = Boolean(
-      currentModelId && (
-        models.some(model => model.id === currentModelId)
-        || (accountListed && !providerManifest.some(entry => entry.id !== provider && entry.models?.some(m => m.model_id === currentModelId)))
+    // Never leak another provider's or disallowed model id into this provider's row.
+    const fitsProvider = (candidate: string | undefined): candidate is string => Boolean(
+      candidate && (
+        models.some(model => model.id === candidate)
+        || (accountListed
+          && (!allowed?.length || allowed.includes(candidate))
+          && !providerManifest.some(entry => entry.id !== provider && entry.models?.some(m => m.model_id === candidate)))
       ),
     )
+    const preferredModelId = fitsProvider(pref?.model_id) ? pref!.model_id : ''
+    const fallbackModelId = (fitsProvider(option.model_id) ? option.model_id : '')
+      || models[0]?.id
+      || option.model_id
+      || manifestEntry?.models?.[0]?.model_id
+      || ''
     const modelId = isSame
-      ? ((currentModelFitsProvider ? currentModelId : '') || option.model_id || models[0]?.id || manifestEntry?.models?.[0]?.model_id || '')
-      : (option.model_id || models[0]?.id || manifestEntry?.models?.[0]?.model_id || '')
+      ? ((fitsProvider(currentModelId) ? currentModelId : '') || preferredModelId || fallbackModelId)
+      : (preferredModelId || fallbackModelId)
     const modelName = manifestEntry?.models?.find(m => m.model_id === modelId)?.model_name || modelId
     const baseLabel = providerShortLabel(option, manifestEntry)
     const displayLabel = reviewOptionLabel(baseLabel, modelName)
@@ -289,7 +342,14 @@ export function buildReviewModelOptions(
     }
   }
 
-  different.sort((a, b) => preferredProviderRank(a.provider, currentProvider) - preferredProviderRank(b.provider, currentProvider))
+  different.sort((a, b) => {
+    const rankA = preferredByProvider.get(a.provider)?.rank ?? preferredByProvider.get(a.engine)?.rank
+    const rankB = preferredByProvider.get(b.provider)?.rank ?? preferredByProvider.get(b.engine)?.rank
+    if (rankA !== undefined && rankB !== undefined && rankA !== rankB) return rankA - rankB
+    if (rankA !== undefined && rankB === undefined) return -1
+    if (rankA === undefined && rankB !== undefined) return 1
+    return preferredProviderRank(a.provider, currentProvider) - preferredProviderRank(b.provider, currentProvider)
+  })
   if (different.length > 0) different[0] = { ...different[0], recommended: true }
 
   const combined = sameProviderOption ? [...different, sameProviderOption] : different
@@ -304,11 +364,20 @@ export function withListedModels(options: ReviewModelOption[], listed: Record<st
   return options.map(option => {
     const models = listed[option.provider]
     if (!models?.length) return option
-    const merged = [...option.models]
+    const merged = option.models.map(entry => {
+      const match = models.find(model => model.model_id === entry.id)
+      return match?.model_name ? { ...entry, name: match.model_name } : entry
+    })
     for (const model of models) {
       if (model.model_id && !merged.some(entry => entry.id === model.model_id)) merged.push({ id: model.model_id, name: model.model_name || model.model_id })
     }
-    return merged.length === option.models.length ? option : { ...option, models: merged }
+    const chosenName = merged.find(entry => entry.id === option.modelId)?.name || option.modelId
+    const baseLabel = reviewOptionLabel(option.providerLabel, chosenName)
+    const nextLabel = option.isDifferentProvider ? baseLabel : `${baseLabel} (fresh chat)`
+    const changed = merged.length !== option.models.length
+      || nextLabel !== option.label
+      || merged.some((entry, idx) => entry.name !== option.models[idx]?.name)
+    return changed ? { ...option, models: merged, label: nextLabel } : option
   })
 }
 
@@ -467,6 +536,12 @@ export async function startSecondOpinion(
       },
     })
     if (pr) rememberReviewPR(data.conversation_key, pr)
+    recordLocalReviewPreference({
+      engine: pick.engine,
+      provider: data.provider || pick.provider,
+      modelId: data.model_id || pick.modelId,
+      connectionId: pick.connectionId,
+    })
     updateItem(tabId, id, {
       status: 'reviewing',
       conversationKey: data.conversation_key,
@@ -538,11 +613,14 @@ export function mergeServerReviews(tab: ReviewTabState, server: ServerReviewItem
   return { ...tab, items, open: tab.open ?? (tab.picker ? null : items[0]?.id ?? null) }
 }
 
-/** Rebuilds this chat's reviews from the server (the panel keeps them only in memory). */
+/** Rebuilds this chat's reviews and preferred models from the server (the panel keeps them only in memory). */
 export async function syncSecondOpinions(tabId: string): Promise<void> {
   const sourceKey = sourceTab(tabId)?.metadata?.agentProfileConversationKey
   if (!sourceKey) return
-  const { data } = await api.get<{ items?: ServerReviewItem[] }>('/api/agent-profiles/work/conversation/btw', { params: { conversation_key: sourceKey, kind: 'review' } })
+  const { data } = await api.get<{ items?: ServerReviewItem[]; preferred_models?: ReviewPreferredModel[] }>('/api/agent-profiles/work/conversation/btw', { params: { conversation_key: sourceKey, kind: 'review' } })
+  if (Array.isArray(data.preferred_models)) {
+    useSecondOpinionStore.setState({ preferredModels: data.preferred_models })
+  }
   updateTab(tabId, tab => mergeServerReviews(tab, data.items ?? []))
 }
 

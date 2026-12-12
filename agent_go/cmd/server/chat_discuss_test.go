@@ -226,6 +226,19 @@ func TestDiscussHTTPValidationAndOwnerAccess(t *testing.T) {
 		t.Fatalf("expected preferred_models to pick claude-code / claude-opus-4-8, got %+v", pref)
 	}
 
+	// #7464: review list endpoint returns preferred_models (including recent review picks).
+	status, body = scheduleHandler(ownerReq, f.api.handleListBtwQuestions, http.MethodGet, "/api/agent-profiles/work/conversation/btw",
+		vars, url.Values{"conversation_key": {parent.ConversationKey}, "kind": {"review"}}, nil)
+	if status != http.StatusOK {
+		t.Fatalf("expected 200 review list, got %d %s", status, body)
+	}
+	var reviewListResp struct {
+		PreferredModels []discussPreferredModel `json:"preferred_models"`
+	}
+	if err := json.Unmarshal(body, &reviewListResp); err != nil || len(reviewListResp.PreferredModels) == 0 || reviewListResp.PreferredModels[0].ModelID != "claude-opus-4-8" {
+		t.Fatalf("expected review list preferred_models to include claude-opus-4-8, got err=%v resp=%+v", err, reviewListResp)
+	}
+
 	// Non-owner is refused on POST start.
 	otherCtx := context.WithValue(t.Context(), UserContextKey, &UserClaims{UserID: "teammate"})
 	otherReq := httptest.NewRequest(http.MethodPost, "/", nil).WithContext(otherCtx)
