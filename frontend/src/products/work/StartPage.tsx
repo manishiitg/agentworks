@@ -51,7 +51,7 @@ export function StartPage({ mode, place, projectId, projectFolder, canChooseFold
   servers?: StartServer[]
   submitting?: boolean
   error?: string | null
-  onSend: (text: string, folder: StartFolder, server?: StartServer, runsOn?: RunsOnSelection) => void
+  onSend: (text: string, folder: StartFolder, server?: StartServer, runsOn?: RunsOnSelection, newFolder?: boolean) => void
   /** Bring in a folder (#6160, #7241): its chats and its Claude Code, Codex and Cursor setup, offered once a folder is
    * chosen. Mode new creates the project from the folder first; it returns the results to show, or nothing when the
    * project opens. */
@@ -136,7 +136,8 @@ export function StartPage({ mode, place, projectId, projectFolder, canChooseFold
   const placeOffline = Boolean(liveServer && !liveServer.online)
   const send = () => {
     if (text.trim() && !submitting && !placeOffline) {
-      onSend(text.trim(), supportsFolderAndImport ? folder : undefined, liveServer, supportsFolderAndImport ? runsOn : undefined)
+      const makeNewFolder = supportsFolderAndImport && choice === 'new'
+      onSend(text.trim(), supportsFolderAndImport ? folder : undefined, liveServer, supportsFolderAndImport ? runsOn : undefined, makeNewFolder || undefined)
     }
   }
   const pickPlace = (next?: StartServer) => {

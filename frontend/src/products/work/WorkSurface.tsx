@@ -339,8 +339,8 @@ function useWorkSessions(product: ProjectProductConfig) {
     void refresh().catch(() => {})
   }, [loading, missingSelectedId, refresh])
 
-  const create = useCallback(async (title: string, description: string, icon?: string, runsOn?: RunsOnSelection, rootPath?: string, firstMessage?: string, connection?: string) => {
-    const session = await createWorkSession(title, description, product, runsOn, rootPath, firstMessage, connection)
+  const create = useCallback(async (title: string, description: string, icon?: string, runsOn?: RunsOnSelection, rootPath?: string, firstMessage?: string, connection?: string, newFolder?: boolean) => {
+    const session = await createWorkSession(title, description, product, runsOn, rootPath, firstMessage, connection, newFolder)
     if (runsOn?.provider) rememberRunsOn(product.profileId, runsOn.provider)
     // A folder that already has a project returns that project (one folder, one project): list it once.
     updateSessions((current) => [session, ...current.filter(item => !(item.product === session.product && item.id === session.id))])
@@ -2327,7 +2327,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
   }, [setSplitRatio])
   const resetDashboardPaneWidth = useCallback(() => setSplitRatio(0.5, true), [setSplitRatio])
 
-  const createProject = useCallback(async (title: string, description: string, icon?: string, runsOn?: RunsOnSelection, onboarding?: CrewOnboarding, rootPath?: string, localChats?: { chats: LocalChat[]; claudeDir?: string; schedules?: MacSchedule[] }, firstMessage?: string, connection?: string, setupIds?: string[]) => {
+  const createProject = useCallback(async (title: string, description: string, icon?: string, runsOn?: RunsOnSelection, onboarding?: CrewOnboarding, rootPath?: string, localChats?: { chats: LocalChat[]; claudeDir?: string; schedules?: MacSchedule[] }, firstMessage?: string, connection?: string, setupIds?: string[], newFolder?: boolean) => {
     if (creating) return
     const user = useAuthStore.getState().user
     const server = useWorkspaceConnectionStore.getState().activeWorkspaceId
@@ -2336,7 +2336,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
     setCreating(true)
     setCreateError(null)
     try {
-      const created = await create(title, description, icon, runsOn, rootPath, firstMessage, connection)
+      const created = await create(title, description, icon, runsOn, rootPath, firstMessage, connection, newFolder)
       if (!isCurrent()) return
       const pinScope = connectedWorkHistoryScope()
       if (pinScope && product.profileId === 'work' && !created.existing) {
@@ -2493,7 +2493,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
               <div className="min-h-0 flex-1">
                 <StartPage mode="new" place={startPlace} canChooseFolder={startCanChooseFolder} submitting={creating} error={createError}
                   servers={startServers}
-                  onSend={(text: string, folder: StartFolder, server?: StartServer, runsOn?: RunsOnSelection) => { void createProject('', '', undefined, runsOn, undefined, folder, undefined, text, server?.id) }}
+                  onSend={(text: string, folder: StartFolder, server?: StartServer, runsOn?: RunsOnSelection, newFolder?: boolean) => { void createProject('', '', undefined, runsOn, undefined, folder, undefined, text, server?.id, undefined, newFolder) }}
                   onBringInSetup={startCanChooseFolder ? async (ids: string[], folder?: string, server?: StartServer, chats?: { chats: LocalChat[]; claudeDir?: string; schedules?: MacSchedule[] }) => { if (folder) await createProject('', '', undefined, undefined, undefined, folder, chats, undefined, server?.id, ids) } : undefined} />
               </div>
             </div>
