@@ -369,8 +369,16 @@ hiding never disconnects anything. The project panel also shows a
 in `to_connect`), then the connected ones, and a dot on the plug button; the person can hide the row
 (`panel_hidden`) and the dot stays. **Google, Slack and GitHub** are built-in company apps:
 listed and counted in every project once their sign-in app is set (no admin
-pick needed); Google's and Slack's Connect opens their own setup in the
-project, Use here selects a saved account. Apps people can't connect on the
+pick needed); Google's and Slack's Connect starts their sign-in at once
+(Google's asks for every Google app, #7349), Use here selects a saved
+account. **One-click Google (#7349):** when the company Google app is set, a
+project's Google card has one "Sign in with Google" button
+(`manage_google_account` `connect` with `everything: true`): Gmail reads,
+drafts and sends; Drive, Docs, Sheets, Slides and Calendar read and edit; the
+project uses the account at once. Choose access… keeps the per-app form. If
+Google left an app out (a box unticked on Google's page), the card names it
+and offers "Sign in again to add …". Logged as `[GOOGLE_ACCOUNTS]
+event=one_click_connect services=`. Apps people can't connect on the
 server (no catalog sign-in) are left out of the list and flagged on
 Company › Apps. **GitHub** on the list is each person's own GitHub
 connection for the project (the one that clones, pushes and runs `gh` for

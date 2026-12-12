@@ -15,7 +15,7 @@ import (
 //   - GitHub: the person's GitHub connection for the project (company_apps_github.go).
 //
 // For Google and Slack, Use here selects a saved account at once. Slack's Connect and Sign in start its sign-in in a
-// new tab; Google's open its own setup in the project (Opens), which signs the person in as it always has.
+// new tab; Google's Connect is its one-click sign-in with every Google app on (#7349).
 
 type companyBuiltin struct {
 	Name  string // as listed
@@ -88,6 +88,26 @@ func (api *StreamingAPI) connectCompanyBuiltin(w http.ResponseWriter, r *http.Re
 		}
 		reply["connected"] = true
 	case "connect", "sign_in_again":
+		if b.Kind == "google" {
+			// One click (#7349): sign in with every Google app on; signing in again keeps the account's own access.
+			args := map[string]any{"action": "connect", "everything": true}
+			if app.State == "sign_in_again" && app.ConnectionID != "" {
+				args = map[string]any{"action": "reconnect", "connection_id": app.ConnectionID}
+			}
+			result, err := api.personalGoogleOperation(r, workspace, args)
+			started, _ := result.(map[string]any)
+			authURL, _ := started["auth_url"].(string)
+			if err != nil || authURL == "" {
+				log.Printf("[COMPANY_APPS] event=connect_opens_setup name=%s person=%s workspace=%q from_state=%s reason=google_sign_in_failed", app.Name, who, workspace, app.State)
+				reply["open"] = b.Opens
+				if err != nil {
+					reply["message"] = err.Error()
+				}
+				break
+			}
+			reply["auth_url"], reply["connection_id"] = authURL, started["connection_id"]
+			break
+		}
 		if b.Kind != "slack" {
 			reply["open"] = b.Opens
 			break
