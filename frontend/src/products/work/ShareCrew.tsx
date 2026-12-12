@@ -1,4 +1,4 @@
-import { ChatAccess } from './ChatAccess'
+
 import { ForkTeammateAgent } from './ForkTeammateAgent'
 import { PROJECT_PAGE_BODY, ProjectPageHeader } from '../../components/workspace/ProjectPageHeader'
 import { WorkContextChip } from './WorkContextChip'
@@ -252,9 +252,7 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
       <AgentCardPreview card={{ name: agent.name, purpose: ask.purpose, limits: ask.limits, examples: row?.examples, workContext: row?.work_context }} className="rounded-lg border border-border px-2.5 py-2" />
       {ask.change_ask && <button type="button" disabled={busy} className="text-[11px] text-primary hover:underline" onClick={() => inChat(ask.change_ask)}>{ask.needs_setup ? 'Set up in chat' : 'Change in chat'}</button>}
     </section>}
-    {row?.mine && row.kind !== 'terminal' && ask?.can_change && <div className="mt-3">
-      <ChatAccess key={key} target={where} agent={row} people={agent.members || view?.people || []} requests={view?.pair_requests} />
-    </div>}
+    {row?.mine && row.kind !== 'terminal' && ask?.can_change && <p className="mt-2 text-xs text-muted-foreground">This only changes who can ask the agent. Use Share in the chat header to invite people to this conversation.</p>}
     {!ask && status}
   </>
   const failure = error && <p role="alert" className="mt-1.5 text-xs text-destructive">{error}</p>

@@ -1,4 +1,3 @@
-import { crewPairManage } from './teamApi'
 // @vitest-environment happy-dom
 import React, { act, useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -37,15 +36,9 @@ it('uses the same admitted agent-rule payloads in the header and right panel', a
     await act(async()=>openSharing().click())
     expect(host.querySelector('[role="radiogroup"][aria-label="Share with the team"]')?.closest('[hidden]')).toBeNull()
    }
-   // Sharing menu (owner, 12 Dec): under Team, the card exactly as teammates see it, then a separate invitation to the conversation.
    expect(host.querySelector('section[aria-label="What teammates see"]')?.textContent).toContain('Answer theme questions.')
    expect(host.querySelector('[aria-label="Who can ask"]')).toBeNull()
-   await act(async()=>[...host.querySelectorAll('button')].find(b=>b.textContent==='Share chat')!.click())
-   const who=host.querySelector<HTMLSelectElement>('[aria-label="Invite to this chat"]')!
-   expect(who.value).toBe('')
-   await act(async()=>{who.value='member';who.dispatchEvent(new Event('change',{bubbles:true}))})
-   await act(async()=>[...host.querySelectorAll('button')].find(b=>b.textContent==='Invite')!.click())
-   expect(crewPairManage).toHaveBeenLastCalledWith({project:'crew',connection:undefined},{agent_id:'agent-1',action:'view',scope:'chosen',people:['member']})
+   expect(host.querySelector('[aria-label="Invite to this chat"]')).toBeNull()
    await act(async () => host.querySelector<HTMLButtonElement>('[role="radiogroup"][aria-label="Share with the team"] [role="radio"]:first-child')!.click())
    expect(teamRequest).toHaveBeenLastCalledWith({project:'crew',connection:undefined},'/agent-rule','POST',{agent_key:'agent-1',share:'only_me'})
    // #4715: purpose and limits are changed in the agent's own chat, never typed on the card.

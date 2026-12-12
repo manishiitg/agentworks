@@ -1,3 +1,4 @@
+import { ChatShareButton } from '../../products/work/PairButton'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   AlertCircle,
@@ -1270,6 +1271,8 @@ export function MobileCompanion({
             <AgentShareIcon info={headerShareDisplay} className="h-4 w-4 shrink-0" />
           </button>
         )}
+        {tab === 'chat' && activeTeamRow && currentTab && !currentTab.metadata?.isScheduledRun && !currentTab.metadata?.isBotRun &&
+          <ChatShareButton key={activeTeamRow.id || activeTeamRow.key} state={teamState} agent={activeTeamRow} projectId={projectId} />}
         {tab === 'chat' && <PhoneAgentSlack tabId={activeTabId} />}
 
         {/* Phone alerts bell */}
