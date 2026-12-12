@@ -932,6 +932,28 @@ func clearDesktopProxyUnreachable(connID string) {
 	desktopProxyCooldownMu.Unlock()
 }
 
+// isDesktopProjectInventoryMutation reports whether a proxied non-read request
+// creates, removes, or renames a project so the Mac's cached project inventory
+// for that connection is dropped immediately (#7242).
+func isDesktopProjectInventoryMutation(method, path string) bool {
+	if method == http.MethodGet || method == http.MethodHead {
+		return false
+	}
+	if strings.HasPrefix(path, "/api/agent-profiles/") {
+		rest := strings.TrimPrefix(path, "/api/agent-profiles/")
+		parts := strings.Split(strings.Trim(rest, "/"), "/")
+		// POST /api/agent-profiles/{id}/projects
+		if method == http.MethodPost && len(parts) == 2 && parts[1] == "projects" {
+			return true
+		}
+		// DELETE /api/agent-profiles/{id}/projects/{project_id}
+		if method == http.MethodDelete && len(parts) == 3 && parts[1] == "projects" {
+			return true
+		}
+	}
+	return strings.HasSuffix(path, "/product.json")
+}
+
 func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *http.Request) {
 	if isDirectTunnelRequest(r) {
 		if !directTunnelConnectionGate(w, r) {
@@ -983,9 +1005,14 @@ func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *
 		return
 	}
 	isRead := r.Method == http.MethodGet || r.Method == http.MethodHead
+	projectInventoryMutation := isDesktopProjectInventoryMutation(r.Method, path)
 	if !isRead {
 		invalidateDesktopProxyCache(owner, c.ID)
 		defer invalidateDesktopProxyCache(owner, c.ID)
+		if projectInventoryMutation {
+			forgetDesktopInventory(owner, c.ID)
+			defer forgetDesktopInventory(owner, c.ID)
+		}
 	}
 	// The cooldown only spares the background reads of a screen. A change is something a person just did: one slow
 	// poll must not refuse it unsent, so it tries the server (bounded by the dial timeout), and an answer ends the
@@ -1066,6 +1093,10 @@ func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *
 		},
 		ModifyResponse: func(resp *http.Response) error {
 			clearDesktopProxyUnreachable(c.ID)
+			if projectInventoryMutation {
+				forgetDesktopInventory(owner, c.ID)
+				log.Printf("[CREW_PROJECT] event=proxy_mutation connection=%s kind=%s method=%s path=%q status=%d ms=%d", c.ID, logContextValue(c.Kind), r.Method, path, resp.StatusCode, time.Since(proxyStarted).Milliseconds())
+			}
 			if sshProxyOp != "" && !sshProxyRecorded {
 				sshProxyRecorded = true
 				sshProxyLatency.record(c.ID, sshProxyOp, resp.StatusCode, time.Since(proxyStarted), isSSHProxyTimeout(nil, resp.StatusCode))
@@ -1095,6 +1126,9 @@ func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *
 			return nil
 		},
 		ErrorHandler: func(out http.ResponseWriter, req *http.Request, proxyErr error) {
+			if projectInventoryMutation {
+				log.Printf("[CREW_PROJECT] event=proxy_mutation_failed connection=%s kind=%s method=%s path=%q ms=%d err=%v", c.ID, logContextValue(c.Kind), r.Method, path, time.Since(proxyStarted).Milliseconds(), proxyErr)
+			}
 			if sshProxyOp != "" && !sshProxyRecorded && req.Context().Err() == nil && !errors.Is(proxyErr, context.Canceled) {
 				sshProxyRecorded = true
 				sshProxyLatency.record(c.ID, sshProxyOp, http.StatusBadGateway, time.Since(proxyStarted), isSSHProxyTimeout(proxyErr, 0))
@@ -1237,6 +1271,10 @@ func (api *StreamingAPI) handleDesktopConnectionInventory(w http.ResponseWriter,
 	if !desktopConnectionGate(w, r) {
 		return
 	}
+	if r.URL.Query().Get("refresh") == "true" {
+		api.readDesktopConnectionInventory(w, r)
+		return
+	}
 	writeSharedRead(w, r, "inventory\x00"+GetUserFromContext(r.Context()).UserID+"\x00"+mux.Vars(r)["connection"], api.readDesktopConnectionInventory)
 }
 
@@ -1313,9 +1351,12 @@ func (api *StreamingAPI) readDesktopConnectionInventory(w http.ResponseWriter, r
 			}
 			desktopInventoryCacheMu.Unlock()
 		}
-		if desktopProxyInCooldown(id) {
+		if !forceRefresh && desktopProxyInCooldown(id) {
 			desktopJSON(w, desktopInventoryResponse{Projects: []desktopProject{}, Status: apicontract.DesktopInventoryUnavailable})
 			return
+		}
+		if forceRefresh && desktopProxyInCooldown(id) {
+			log.Printf("[CREW_CONNECTION] event=inventory_cooldown_bypassed connection=%s reason=force_refresh", id)
 		}
 		fetchCtx, cancel := context.WithTimeout(r.Context(), desktopInventoryTimeout)
 		defer cancel()
@@ -1329,7 +1370,11 @@ func (api *StreamingAPI) readDesktopConnectionInventory(w http.ResponseWriter, r
 			}
 		}
 		api.storeDesktopInventoryCache(cacheKey, id, projects, status)
-		logOnChange("desktop_inventory_shown|"+id, "[CREW_CONNECTION] event=inventory_shown connection=%s source=fresh status=%s projects=%d", id, status, len(projects))
+		if forceRefresh {
+			log.Printf("[CREW_CONNECTION] event=inventory_shown connection=%s source=fresh force=true status=%s projects=%d", id, status, len(projects))
+		} else {
+			logOnChange("desktop_inventory_shown|"+id, "[CREW_CONNECTION] event=inventory_shown connection=%s source=fresh status=%s projects=%d", id, status, len(projects))
+		}
 		if selfConnection.Kind == desktopConnectionKindSSH {
 			markLinkedMachineProjects(r.Context(), user, id, projects)
 		}
