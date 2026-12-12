@@ -24,7 +24,7 @@ export function AgentPlacePill({ tab }: { tab: ChatTab }) {
     const where = online.folder ? homeFolder(online.folder) : online.name
     const placeText = where && where !== machine ? `${machine} · ${where}` : machine
     const offline = sshConn?.ssh_state === 'offline' || sshConn?.ssh_state === 'reconnecting' || sshConn?.ssh_state === 'connecting'
-    return <div className="flex min-w-0 items-center gap-2 text-sm" data-chat-place="ssh">
+    return <div className={`flex items-center gap-2 text-sm ${offline ? 'min-w-0' : 'min-w-10 flex-1 max-w-max'}`} data-chat-place="ssh">
       <span
         className={`inline-flex min-w-0 shrink items-center gap-1 rounded-full px-2 py-0.5 text-[11px] ${offline ? 'bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200' : 'bg-muted text-muted-foreground'}`}
         title={`Runs on ${online.folder ? `${machine} · ${online.folder}` : placeText}`}

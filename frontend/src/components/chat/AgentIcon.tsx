@@ -1,5 +1,6 @@
+import { SSHMachineBadge } from '../SSHMachineBadge'
 import { LoadingIndicator } from '../ui/LoadingIndicator'
-import { Clock, Cloud, Laptop, Server, Users } from 'lucide-react'
+import { Clock, Cloud, Laptop, Users } from 'lucide-react'
 import { desktopLabels } from '../../utils/desktopPlatform'
 import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import type { AgentMenuState } from './agentMenuState'
@@ -47,17 +48,7 @@ export function AgentPlaceMark({ place, label, accentColor }: { place?: 'mac' | 
   if (place === 'ssh') {
     const machine = label?.trim() || 'SSH machine'
     const dotColor = accentColor || sshColor
-    return (
-      <span
-        title={`Runs on ${machine}`}
-        aria-label={`Runs on ${machine}`}
-        className="inline-flex max-w-20 shrink-0 items-center gap-0.5 rounded bg-muted px-1 py-0.5 text-[10px] font-normal leading-none text-muted-foreground"
-      >
-        {dotColor && <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: dotColor }} aria-hidden="true" />}
-        <Server aria-hidden="true" className="h-2.5 w-2.5 shrink-0" />
-        {label?.trim() && <span className="truncate">{label.trim()}</span>}
-      </span>
-    )
+    return <SSHMachineBadge name={label?.trim()} title={`Runs on ${machine}`} color={dotColor} size="chat" />
   }
   return null
 }
