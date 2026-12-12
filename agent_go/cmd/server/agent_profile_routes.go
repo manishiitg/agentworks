@@ -530,7 +530,16 @@ func (api *StreamingAPI) handleAgentProfileChatQuery(w http.ResponseWriter, r *h
 	// check-in's own turns are not mistaken for family activity.
 	productInteractions.Note(r.Context(), GetUserIDFromContext(r.Context()), profile.Product)
 	stages.mark("profile")
-	if api.routeCrewMainChat(w, r, profile.ID, input.ConversationKey, crewChatCall{Operation: "send", Message: input.Message, DeliveryMode: string(input.DeliveryMode), RequestedSkillID: input.RequestedSkillID, PlanMode: input.PlanMode, Dictated: isDictatedChatRequest(r), PendingAttachments: input.PendingAttachments}) {
+	ownerWorkflowRefs := input.WorkflowContextRefs
+	if len(ownerWorkflowRefs) == 0 && len(input.WorkflowContextPaths) > 0 {
+		ownerWorkflowRefs = make([]workflowContextRef, 0, len(input.WorkflowContextPaths))
+		for _, p := range input.WorkflowContextPaths {
+			if clean := strings.TrimSpace(p); clean != "" {
+				ownerWorkflowRefs = append(ownerWorkflowRefs, workflowContextRef{Path: clean})
+			}
+		}
+	}
+	if api.routeCrewMainChat(w, r, profile.ID, input.ConversationKey, crewChatCall{Operation: "send", Message: input.Message, DeliveryMode: string(input.DeliveryMode), RequestedSkillID: input.RequestedSkillID, PlanMode: input.PlanMode, Dictated: isDictatedChatRequest(r), PendingAttachments: input.PendingAttachments, WorkflowContextRefs: ownerWorkflowRefs, AgentContextRefs: input.AgentContextRefs}) {
 		return
 	}
 	stages.mark("route")

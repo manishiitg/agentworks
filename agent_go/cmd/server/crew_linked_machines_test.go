@@ -716,3 +716,133 @@ func TestCrewLinkedProjectsSavedOnlySkipsSSHFanout(t *testing.T) {
 		t.Fatal("expected full mode to query remote SSH machine")
 	}
 }
+
+// #7243: one-turn #project and #agent drill-down references to/from an SSH machine.
+func TestSSHTurnReferencesAndMachineReach(t *testing.T) {
+	f := newMultiUserFixture(t, sharedIdentityLayout())
+	t.Setenv("MULTI_USER_MODE", "false")
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+	t.Setenv("AGENTWORKS_STATE_DIR", f.State)
+	resetDesktopAgentNetworkCacheForTest()
+
+	owner := fixtureUserA
+	macProjPath := f.Layout.CrewPhysical(owner, "mac-main")
+	f.put(macProjPath+"/product.json", `{"schema_version":1,"product":"work","id":"mac-proj-1","title":"Mac Main","session_id":"work:project:mac-proj-1","owner_id":"`+owner+`"}`)
+	f.put(macProjPath+"/workflow.json", `{"schema_version":1,"id":"mac-proj-1","label":"Mac Main","capabilities":{}}`)
+	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: "mac-main", OwnerID: owner, ProjectID: "mac-proj-1"}); err != nil {
+		t.Fatal(err)
+	}
+
+	sockDir, err := os.MkdirTemp("", "aw-turn-ssh-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sockPath := filepath.Join(sockDir, "agent.sock")
+	ln, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	remoteMux := http.NewServeMux()
+	remoteMux.HandleFunc("/api/agent-directory", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"agents": []map[string]any{
+				{
+					"kind": "connected_agent", "target": "agent:dev/chat-11111111111111111111111111111111",
+					"agent_id": "", "yours": true, "crew_id": "remote-demo", "crew_name": "Demo App",
+					"chat_id": "remote-demo:chat:worker-a", "name": "Worker A",
+				},
+			},
+		})
+	})
+	srv := &http.Server{Handler: remoteMux}
+	go func() { _ = srv.Serve(ln) }()
+	defer srv.Close()
+
+	connID := "ccdd11223344ccdd11223344ccdd1122"
+	conn := desktopConnection{
+		ID:     connID,
+		Name:   "devbox",
+		Server: "ssh://dev@example.com",
+		Kind:   desktopConnectionKindSSH,
+		SSH:    &desktopSSHConfig{Target: "dev@example.com"},
+		User:   UserInfo{ID: owner, Username: "dev"},
+	}
+	if err := writeDesktopConnections(owner, []desktopConnection{conn}); err != nil {
+		t.Fatal(err)
+	}
+	sshTunnels.mu.Lock()
+	sshTunnels.entries[connID] = &sshTunnelEntry{
+		id:           connID,
+		localSock:    sockPath,
+		sessionToken: "ssh-turn-jwt",
+		state:        "online",
+		readyCh:      make(chan struct{}),
+	}
+	sshTunnels.mu.Unlock()
+	t.Cleanup(func() {
+		sshTunnels.mu.Lock()
+		delete(sshTunnels.entries, connID)
+		sshTunnels.mu.Unlock()
+		resetDesktopAgentNetworkCacheForTest()
+	})
+
+	ctx := f.Ctx(owner)
+	machineRef := formatLinkedMachineTarget(linkedMachineSideSSH, connID, "remote-demo")
+
+	// 1. authorizeContextPathsWithReadRoots admits an owned SSH machine target
+	// and extractWorkflowContextFolders never exposes it as a local filesystem root.
+	gotPaths, gotRoots, err := authorizeContextPathsWithReadRoots(ctx, []string{machineRef}, false)
+	if err != nil {
+		t.Fatalf("authorizeContextPathsWithReadRoots(%s): %v", machineRef, err)
+	}
+	if len(gotPaths) != 1 || gotPaths[0] != machineRef || len(gotRoots) != 1 || gotRoots[0] != machineRef {
+		t.Fatalf("unexpected authorized machine ref: paths=%v roots=%v", gotPaths, gotRoots)
+	}
+	if fsFolders := extractWorkflowContextFolders(gotRoots); len(fsFolders) != 0 {
+		t.Fatalf("machine ref must never enter filesystem read-only folders, got %v", fsFolders)
+	}
+	if _, _, err := authorizeContextPathsWithReadRoots(ctx, []string{formatLinkedMachineTarget(linkedMachineSideSSH, "unknown-conn", "remote-demo")}, false); err == nil {
+		t.Fatal("expected unknown SSH connection ref to be refused")
+	}
+
+	// 2. crewReachFrom admits the tagged SSH project for this turn only.
+	baseReach, err := crewReachFrom(ctx, macProjPath)
+	if err != nil {
+		t.Fatalf("crewReachFrom base: %v", err)
+	}
+	if baseReach.allowsMachineAgent(linkedMachineSideSSH, connID, "remote-demo") {
+		t.Fatal("unlinked SSH project should not be in reach without # tag")
+	}
+	taggedReach, err := crewReachFrom(withTurnReachReferences(ctx, gotRoots), macProjPath)
+	if err != nil {
+		t.Fatalf("crewReachFrom tagged: %v", err)
+	}
+	if !taggedReach.allowsMachineAgent(linkedMachineSideSSH, connID, "remote-demo") {
+		t.Fatal("expected # tagged SSH project to be in reach for this turn")
+	}
+	if taggedReach.allowsMachineAgent(linkedMachineSideSSH, connID, "remote-other") {
+		t.Fatal("other SSH project on the same machine must stay out of reach")
+	}
+
+	// 3. admitTurnAgentRefs admits a remote SSH project drill-down target for the owner,
+	// and refuses targets on an unknown/unowned connection.
+	sshAgentTarget := "network:" + connID + ":agent:dev/chat-11111111111111111111111111111111"
+	req := &QueryRequest{
+		SelectedFolder: macProjPath,
+		Query:          "ask #Worker A",
+		AgentContextRefs: []agentContextRef{
+			{Target: sshAgentTarget, Label: "Worker A", ProjectID: "remote-demo"},
+			{Target: "network:unknown-conn:agent:dev/chat-11111111111111111111111111111111", Label: "Denied", ProjectID: "remote-demo"},
+		},
+	}
+	f.API.admitTurnAgentRefs(ctx, req)
+	if len(req.AgentContextRefs) != 1 || req.AgentContextRefs[0].Target != sshAgentTarget {
+		t.Fatalf("expected SSH drill-down agent admitted, got %+v", req.AgentContextRefs)
+	}
+	if len(req.authorizedTurnAgentTargets) == 0 {
+		t.Fatalf("expected authorizedTurnAgentTargets populated for SSH drill-down, got %v", req.authorizedTurnAgentTargets)
+	}
+}

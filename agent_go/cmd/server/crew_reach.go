@@ -148,7 +148,15 @@ func crewReachFrom(ctx context.Context, here string) (*crewReach, error) {
 			}
 		}
 	}
-	roots = append(roots, turnReachReferences(ctx)...)
+	for _, turnRef := range turnReachReferences(ctx) {
+		if side, scopeID, targetProjectID, ok := parseLinkedMachineTarget(turnRef); ok {
+			if key := linkedMachineReachKey(side, scopeID, targetProjectID); key != "" {
+				r.machineProjects[key] = true
+			}
+			continue
+		}
+		roots = append(roots, turnRef)
+	}
 
 	for _, root := range roots {
 		root = canonicalCrewWorkspaceRoot(root)

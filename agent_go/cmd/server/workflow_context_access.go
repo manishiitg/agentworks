@@ -184,6 +184,30 @@ func authorizeContextPathsWithReadRoots(ctx context.Context, paths []string, ski
 		if claims != nil {
 			userID = claims.UserID
 		}
+		if side, scopeID, targetProjectID, isMachine := parseLinkedMachineTarget(folder); isMachine {
+			if claims == nil || strings.TrimSpace(userID) == "" || !IsLocalMode() {
+				logContextDenial(claims, folder, "machine reference requires local mode and user")
+				if skipMissing {
+					continue
+				}
+				return nil, nil, denied
+			}
+			if side == linkedMachineSideSSH {
+				conn, connErr := desktopConnectionFor(userID, scopeID)
+				if connErr != nil || conn.Kind != desktopConnectionKindSSH {
+					logContextDenial(claims, folder, "ssh connection not available for user")
+					if skipMissing {
+						continue
+					}
+					return nil, nil, denied
+				}
+			}
+			log.Printf("[CREW_LINK] event=turn_machine_ref_admitted side=%s scope=%s project=%s", side, scopeID, targetProjectID)
+			seen[folder] = true
+			result = append(result, folder)
+			readRoots = append(readRoots, folder)
+			continue
+		}
 		readRoot, validShape := contextReferenceReadRoot(userID, folder)
 		if !validShape {
 			if skipMissing {
