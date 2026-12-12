@@ -140,6 +140,7 @@ type desktopAgentNetworkCacheEntry struct {
 	owner      string
 	connID     string
 	rows       []map[string]interface{}
+	teamPeople []map[string]interface{}
 	freshUntil time.Time
 	staleUntil time.Time
 	errUntil   time.Time
@@ -226,12 +227,18 @@ func cloneNetworkAgentRows(rows []map[string]interface{}) []map[string]interface
 }
 
 func fetchDesktopAgentNetworkRowsForConnection(ctx context.Context, owner string, connection desktopConnection) ([]map[string]interface{}, error) {
+	rows, _, err := fetchDesktopAgentNetworkDataForConnection(ctx, owner, connection)
+	return rows, err
+}
+
+func fetchDesktopAgentNetworkDataForConnection(ctx context.Context, owner string, connection desktopConnection) ([]map[string]interface{}, []map[string]interface{}, error) {
 	if skipReason, skipState := desktopAgentNetworkConnSkipReason(owner, connection); skipReason != "" {
 		logOnChange("agent_dir_remote_cd|"+connection.ID, "[AGENT_DIRECTORY] event=remote_fetch_skipped conn=%s reason=%s state=%s failures=0 has_fallback=false", connection.ID, skipReason, skipState)
-		return nil, errSSHConnectionNotReady
+		return nil, nil, errSSHConnectionNotReady
 	}
 	var directory struct {
-		Agents []map[string]interface{} `json:"agents"`
+		Agents     []map[string]interface{} `json:"agents"`
+		TeamPeople []map[string]interface{} `json:"team_people"`
 	}
 	start := time.Now()
 	read, done := context.WithTimeout(ctx, desktopAgentNetworkTimeout)
@@ -244,7 +251,7 @@ func fetchDesktopAgentNetworkRowsForConnection(ctx context.Context, owner string
 	elapsedMS := time.Since(start).Milliseconds()
 	if err != nil {
 		log.Printf("[AGENT_DIRECTORY] event=remote_fetch conn=%s ms=%d rows=0 reason=%s", connection.ID, elapsedMS, desktopAgentNetworkFetchReason(readErr, err))
-		return nil, err
+		return nil, nil, err
 	}
 	rows := make([]map[string]interface{}, 0, len(directory.Agents))
 	for _, row := range directory.Agents {
@@ -259,6 +266,9 @@ func fetchDesktopAgentNetworkRowsForConnection(ctx context.Context, owner string
 		for key, value := range row {
 			cp[key] = value
 		}
+		if stringField(cp["kind"]) == "team_agent" && strings.TrimSpace(stringField(cp["owner_id"])) == "" {
+			logOnChange("net_team_missing_owner_id|"+connection.ID+"|"+stringField(cp["agent_id"]), "[AGENT_REF] event=network_team_row_missing_owner_id conn=%s agent=%s reason=owner_id_missing", connection.ID, stringField(cp["agent_id"]))
+		}
 		address := "network:" + connection.ID + ":" + target
 		networkLabel := connection.Server
 		if connection.Kind == desktopConnectionKindSSH {
@@ -272,13 +282,31 @@ func fetchDesktopAgentNetworkRowsForConnection(ctx context.Context, owner string
 		cp["reach"] = "messages action=send(target=<this exact id>, message=…); read replies using the returned inbox_id"
 		rows = append(rows, cp)
 	}
+	teamPeople := make([]map[string]interface{}, 0, len(directory.TeamPeople))
+	for _, person := range directory.TeamPeople {
+		uid := strings.TrimSpace(stringField(person["user_id"]))
+		if uid == "" {
+			continue
+		}
+		cp := make(map[string]interface{}, len(person)+1)
+		for key, value := range person {
+			cp[key] = value
+		}
+		cp["connection_id"] = connection.ID
+		teamPeople = append(teamPeople, cp)
+	}
 	if elapsedMS >= desktopAgentNetworkSlowLogMS {
 		log.Printf("[AGENT_DIRECTORY] event=remote_fetch conn=%s ms=%d rows=%d reason=slow", connection.ID, elapsedMS, len(rows))
 	}
-	return rows, nil
+	return rows, teamPeople, nil
 }
 
 func desktopAgentNetworkRowsForConnection(ctx context.Context, owner string, connection desktopConnection) ([]map[string]interface{}, bool) {
+	rows, _, ok := desktopAgentNetworkDataForConnection(ctx, owner, connection)
+	return rows, ok
+}
+
+func desktopAgentNetworkDataForConnection(ctx context.Context, owner string, connection desktopConnection) ([]map[string]interface{}, []map[string]interface{}, bool) {
 	cacheKey := strings.Join([]string{owner, connection.ID, connection.Server, connection.User.ID}, "\x00")
 	scopeKey := owner + "\x00" + connection.ID
 	wildKey := "*\x00" + connection.ID
@@ -288,8 +316,9 @@ func desktopAgentNetworkRowsForConnection(ctx context.Context, owner string, con
 	entry, found := desktopAgentNetworkCache.entries[cacheKey]
 	if found && now.Before(entry.freshUntil) {
 		rows := cloneNetworkAgentRows(entry.rows)
+		people := cloneNetworkAgentRows(entry.teamPeople)
 		desktopAgentNetworkCache.Unlock()
-		return rows, true
+		return rows, people, true
 	}
 	desktopAgentNetworkCache.Unlock()
 
@@ -300,13 +329,15 @@ func desktopAgentNetworkRowsForConnection(ctx context.Context, owner string, con
 	entry, found = desktopAgentNetworkCache.entries[cacheKey]
 	if found && now.Before(entry.freshUntil) {
 		rows := cloneNetworkAgentRows(entry.rows)
+		people := cloneNetworkAgentRows(entry.teamPeople)
 		desktopAgentNetworkCache.Unlock()
-		return rows, true
+		return rows, people, true
 	}
 	inFailBackoff := now.Before(desktopAgentNetworkCache.failUntil[cacheKey])
 	failures := desktopAgentNetworkCache.failCount[cacheKey]
 	if found && now.Before(entry.staleUntil) {
 		rows := cloneNetworkAgentRows(entry.rows)
+		people := cloneNetworkAgentRows(entry.teamPeople)
 		shouldRefresh := !desktopAgentNetworkCache.refreshing[cacheKey] && connSkipReason == "" && !inFailBackoff
 		if shouldRefresh {
 			desktopAgentNetworkCache.refreshing[cacheKey] = true
@@ -328,7 +359,7 @@ func desktopAgentNetworkRowsForConnection(ctx context.Context, owner string, con
 					delete(desktopAgentNetworkCache.refreshing, cacheKey)
 					desktopAgentNetworkCache.Unlock()
 				}()
-				fetched, err := fetchDesktopAgentNetworkRowsForConnection(context.Background(), owner, connection)
+				fetched, fetchedPeople, err := fetchDesktopAgentNetworkDataForConnection(context.Background(), owner, connection)
 				storeNow := time.Now()
 				desktopAgentNetworkCache.Lock()
 				if desktopAgentNetworkCache.gen[scopeKey] == startGen && desktopAgentNetworkCache.gen[wildKey] == wildGen {
@@ -341,6 +372,7 @@ func desktopAgentNetworkRowsForConnection(ctx context.Context, owner string, con
 							owner:      owner,
 							connID:     connection.ID,
 							rows:       cloneNetworkAgentRows(fetched),
+							teamPeople: cloneNetworkAgentRows(fetchedPeople),
 							freshUntil: storeNow.Add(desktopAgentNetworkFreshTTL),
 							staleUntil: storeNow.Add(desktopAgentNetworkStaleTTL),
 							errUntil:   storeNow.Add(desktopAgentNetworkStaleErrTTL),
@@ -352,12 +384,14 @@ func desktopAgentNetworkRowsForConnection(ctx context.Context, owner string, con
 				desktopAgentNetworkCache.Unlock()
 			}()
 		}
-		return rows, true
+		return rows, people, true
 	}
 	hasErrFallback := found && now.Before(entry.errUntil)
 	fallbackRows := []map[string]interface{}(nil)
+	fallbackPeople := []map[string]interface{}(nil)
 	if hasErrFallback {
 		fallbackRows = cloneNetworkAgentRows(entry.rows)
+		fallbackPeople = cloneNetworkAgentRows(entry.teamPeople)
 	}
 	desktopAgentNetworkCache.Unlock()
 
@@ -368,21 +402,22 @@ func desktopAgentNetworkRowsForConnection(ctx context.Context, owner string, con
 	if skipReason != "" {
 		logOnChange("agent_dir_remote_cd|"+connection.ID, "[AGENT_DIRECTORY] event=remote_fetch_skipped conn=%s reason=%s state=%s failures=%d has_fallback=%t", connection.ID, skipReason, connSkipState, failures, hasErrFallback)
 		if hasErrFallback {
-			return fallbackRows, true
+			return fallbackRows, fallbackPeople, true
 		}
-		return nil, false
+		return nil, nil, false
 	}
 
 	type fetchOutcome struct {
-		rows []map[string]interface{}
-		err  error
+		rows       []map[string]interface{}
+		teamPeople []map[string]interface{}
+		err        error
 	}
 	ch := desktopAgentNetworkCache.flight.DoChan(cacheKey, func() (any, error) {
 		desktopAgentNetworkCache.Lock()
 		startGen := desktopAgentNetworkCache.gen[scopeKey]
 		wildGen := desktopAgentNetworkCache.gen[wildKey]
 		desktopAgentNetworkCache.Unlock()
-		fetched, err := fetchDesktopAgentNetworkRowsForConnection(context.WithoutCancel(ctx), owner, connection)
+		fetched, fetchedPeople, err := fetchDesktopAgentNetworkDataForConnection(context.WithoutCancel(ctx), owner, connection)
 		storeNow := time.Now()
 		desktopAgentNetworkCache.Lock()
 		if desktopAgentNetworkCache.gen[scopeKey] == startGen && desktopAgentNetworkCache.gen[wildKey] == wildGen {
@@ -391,6 +426,7 @@ func desktopAgentNetworkRowsForConnection(ctx context.Context, owner string, con
 					owner:      owner,
 					connID:     connection.ID,
 					rows:       cloneNetworkAgentRows(fetched),
+					teamPeople: cloneNetworkAgentRows(fetchedPeople),
 					freshUntil: storeNow.Add(desktopAgentNetworkFreshTTL),
 					staleUntil: storeNow.Add(desktopAgentNetworkStaleTTL),
 					errUntil:   storeNow.Add(desktopAgentNetworkStaleErrTTL),
@@ -404,58 +440,65 @@ func desktopAgentNetworkRowsForConnection(ctx context.Context, owner string, con
 			}
 		}
 		desktopAgentNetworkCache.Unlock()
-		return fetchOutcome{rows: fetched, err: err}, nil
+		return fetchOutcome{rows: fetched, teamPeople: fetchedPeople, err: err}, nil
 	})
 	select {
 	case res := <-ch:
 		out := res.Val.(fetchOutcome)
 		if out.err != nil {
 			if hasErrFallback {
-				return fallbackRows, true
+				return fallbackRows, fallbackPeople, true
 			}
-			return nil, false
+			return nil, nil, false
 		}
-		return cloneNetworkAgentRows(out.rows), true
+		return cloneNetworkAgentRows(out.rows), cloneNetworkAgentRows(out.teamPeople), true
 	case <-ctx.Done():
 		if hasErrFallback {
-			return fallbackRows, true
+			return fallbackRows, fallbackPeople, true
 		}
-		return nil, false
+		return nil, nil, false
 	}
 }
 
 // All saved sign-ins are independent networks. Address qualification preserves
 // the exact connection; neither Crew pairing nor a name chooses an account.
 func desktopAgentNetworkRows(ctx context.Context, owner string) ([]map[string]interface{}, string) {
+	rows, _, note := desktopAgentNetworkData(ctx, owner)
+	return rows, note
+}
+
+func desktopAgentNetworkData(ctx context.Context, owner string) ([]map[string]interface{}, []map[string]interface{}, string) {
 	if !IsLocalMode() {
-		return nil, ""
+		return nil, nil, ""
 	}
 	connections, err := readDesktopConnections(owner)
 	if err != nil {
-		return nil, "Your saved network connections are unavailable."
+		return nil, nil, "Your saved network connections are unavailable."
 	}
 	if len(connections) == 0 {
-		return []map[string]interface{}{}, ""
+		return []map[string]interface{}{}, []map[string]interface{}{}, ""
 	}
 	type connResult struct {
-		rows []map[string]interface{}
-		ok   bool
+		rows       []map[string]interface{}
+		teamPeople []map[string]interface{}
+		ok         bool
 	}
 	results := make([]connResult, len(connections))
 	if len(connections) == 1 {
-		results[0].rows, results[0].ok = desktopAgentNetworkRowsForConnection(ctx, owner, connections[0])
+		results[0].rows, results[0].teamPeople, results[0].ok = desktopAgentNetworkDataForConnection(ctx, owner, connections[0])
 	} else {
 		var wg sync.WaitGroup
 		for i, connection := range connections {
 			wg.Add(1)
 			go func(idx int, conn desktopConnection) {
 				defer wg.Done()
-				results[idx].rows, results[idx].ok = desktopAgentNetworkRowsForConnection(ctx, owner, conn)
+				results[idx].rows, results[idx].teamPeople, results[idx].ok = desktopAgentNetworkDataForConnection(ctx, owner, conn)
 			}(i, connection)
 		}
 		wg.Wait()
 	}
 	rows := []map[string]interface{}{}
+	teamPeople := []map[string]interface{}{}
 	note := ""
 	for _, res := range results {
 		if !res.ok {
@@ -463,8 +506,9 @@ func desktopAgentNetworkRows(ctx context.Context, owner string) ([]map[string]in
 			continue
 		}
 		rows = append(rows, res.rows...)
+		teamPeople = append(teamPeople, res.teamPeople...)
 	}
-	return rows, note
+	return rows, teamPeople, note
 }
 
 func (api *StreamingAPI) desktopAgentNetworkMessage(ctx context.Context, owner string, caller triggerLinkCaller, raw string, in desktopAgentNetworkRequest) (map[string]any, error) {

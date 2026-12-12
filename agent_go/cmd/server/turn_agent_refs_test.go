@@ -172,6 +172,68 @@ func TestAdmitTurnAgentRefsEnforcesLiveReach(t *testing.T) {
 	if !strings.Contains(logOut, "event=refused") || !strings.Contains(logOut, "reason=person_not_in_team") {
 		t.Fatalf("expected refused log with reason=person_not_in_team, got %q", logOut)
 	}
+
+	// 6. #7215 follow-up: network team_agent row with owner_id is admitted for #person:<owner_id>.
+	t.Setenv("MULTI_USER_MODE", "false")
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+	resetDesktopAgentNetworkCacheForTest()
+	defer resetDesktopAgentNetworkCacheForTest()
+	if err := writeDesktopConnections(fixtureUserA, []desktopConnection{{
+		ID:     "conn-company",
+		Name:   "Company",
+		Server: "https://hub.example.com",
+		User:   UserInfo{ID: fixtureUserA},
+	}}); err != nil {
+		t.Fatalf("writeDesktopConnections: %v", err)
+	}
+	netCacheKey := strings.Join([]string{fixtureUserA, "conn-company", "https://hub.example.com", fixtureUserA}, "\x00")
+	desktopAgentNetworkCache.Lock()
+	desktopAgentNetworkCache.entries[netCacheKey] = desktopAgentNetworkCacheEntry{
+		owner:  fixtureUserA,
+		connID: "conn-company",
+		rows: []map[string]interface{}{
+			{
+				"kind":            "team_agent",
+				"id":              "network:conn-company:agent:mate/team-agent-1",
+				"target":          "network:conn-company:agent:mate/team-agent-1",
+				"agent_id":        "team-agent-1",
+				"name":            "Mate Helper",
+				"owner":           "Mate",
+				"owner_id":        "u-net-mate",
+				"team_project_id": "beta-crew",
+				"team_name":       "Beta Team",
+				"online":          true,
+				"can_read_chat":   true,
+			},
+		},
+		teamPeople: []map[string]interface{}{
+			{
+				"user_id":         "u-net-mate",
+				"name":            "Mate",
+				"team_project_id": "beta-crew",
+				"team_name":       "Beta Team",
+				"connection_id":   "conn-company",
+			},
+		},
+		freshUntil: time.Now().Add(time.Minute),
+		staleUntil: time.Now().Add(2 * time.Minute),
+		errUntil:   time.Now().Add(3 * time.Minute),
+	}
+	desktopAgentNetworkCache.Unlock()
+	netPersonReq := &QueryRequest{
+		Query:          "Ask #person:Mate",
+		SelectedFolder: beta,
+		AgentContextRefs: []agentContextRef{
+			{Target: "person:u-net-mate", Label: "Mate"},
+		},
+	}
+	f.API.admitTurnAgentRefs(ctxA, netPersonReq)
+	if len(netPersonReq.AgentContextRefs) != 1 || netPersonReq.AgentContextRefs[0].Target != "person:u-net-mate" {
+		t.Fatalf("network team_agent with owner_id should admit person:u-net-mate, got %+v", netPersonReq.AgentContextRefs)
+	}
+	if !strings.Contains(netPersonReq.Query, `target "network:conn-company:agent:mate/team-agent-1"`) {
+		t.Fatalf("expected network team_agent target in turn note, got: %q", netPersonReq.Query)
+	}
 }
 
 func TestHandleAgentDirectoryScopesCrewOnHostedServer(t *testing.T) {
@@ -416,5 +478,24 @@ func TestMatchDirectoryRowsByOwnerAndPersonTag(t *testing.T) {
 	}
 	if rows, _ := matchDirectoryRowsByOwnerID(dir, "u-outsider"); len(rows) != 0 {
 		t.Fatalf("unknown person must not match, got %d", len(rows))
+	}
+
+	// crewTeamBridgeDirectoryItemsWithLoader populates owner_id from row.PersonID even when loadTeam has no record.
+	bridgeItems := crewTeamBridgeDirectoryItemsWithLoader(
+		[]crewTeamReachableAgent{{
+			Team:     "team-1",
+			TeamName: "Core",
+			ID:       "agent-1",
+			Name:     "Ops",
+			Address:  "agent:mate/ops",
+			PersonID: "u-mate-1",
+			Person:   "Mate",
+			Online:   true,
+		}},
+		nil,
+		nil,
+	)
+	if len(bridgeItems) != 1 || stringField(bridgeItems[0]["owner_id"]) != "u-mate-1" {
+		t.Fatalf("expected owner_id from row.PersonID, got %+v", bridgeItems)
 	}
 }

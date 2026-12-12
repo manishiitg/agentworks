@@ -76,18 +76,22 @@ func (api *StreamingAPI) admitTurnAgentRefs(ctx context.Context, req *QueryReque
 		seen[key] = true
 
 		// #7215, #7480: #person:<user_id> tags admit any joined member of the caller's active Team
-		// for this project (membership check, never display name and not limited to owners of shared agents).
+		// for this project (local Team record or admitted network Team directory/people; never display name).
 		if strings.HasPrefix(key, "person:") {
 			personID := strings.TrimSpace(requested[len("person:"):])
 			teamLabel, inTeam := admitTurnTeamPerson(projectID, claims.UserID, personID)
-			if !inTeam {
+			matchedRows, rowLabel := matchDirectoryRowsByOwnerID(directory, personID)
+			dirTeamLabel, inDirTeam := matchDirectoryTeamPerson(directory, personID)
+			if !inTeam && !inDirTeam && len(matchedRows) == 0 {
+				if hasMissingOwnerIDTeamRow(directory) {
+					log.Printf("[AGENT_REF] event=owner_id_missing project=%s user=%s person=%s reason=owner_id_missing", projectID, sanitizeUserIDForPath(claims.UserID), logUsernameForUserID(personID))
+				}
 				refusedCount++
 				log.Printf("[AGENT_REF] event=refused project=%s user=%s person=%s reason=person_not_in_team", projectID, sanitizeUserIDForPath(claims.UserID), logUsernameForUserID(personID))
 				continue
 			}
-			matchedRows, rowLabel := matchDirectoryRowsByOwnerID(directory, personID)
 			canonicalTarget := "person:" + personID
-			displayLabel := firstNonEmptyTrimmed(rowLabel, teamLabel, strings.TrimSpace(ref.Label), "Teammate")
+			displayLabel := firstNonEmptyTrimmed(rowLabel, teamLabel, dirTeamLabel, strings.TrimSpace(ref.Label), "Teammate")
 			admitted = append(admitted, agentContextRef{Target: canonicalTarget, Label: displayLabel})
 			log.Printf("[AGENT_REF] event=admitted_person project=%s user=%s person=%s agents=%d", projectID, sanitizeUserIDForPath(claims.UserID), logUsernameForUserID(personID), len(matchedRows))
 			agentSummaries := make([]string, 0, len(matchedRows))
@@ -490,4 +494,38 @@ func matchDirectoryRowsByOwnerID(directory map[string]interface{}, ownerID strin
 		matched = append(matched, row)
 	}
 	return matched, displayLabel
+}
+
+// matchDirectoryTeamPerson checks whether personID is a current human member of any Team in the caller's
+// live admitted directory["team_people"] (#7215), even when that teammate has no shared agents yet.
+func matchDirectoryTeamPerson(directory map[string]interface{}, personID string) (string, bool) {
+	want := strings.TrimSpace(personID)
+	if want == "" {
+		return "", false
+	}
+	people, _ := directory["team_people"].([]map[string]interface{})
+	for _, person := range people {
+		uid := strings.TrimSpace(stringField(person["user_id"]))
+		if uid == "" || uid != want {
+			continue
+		}
+		return strings.TrimSpace(stringField(person["name"])), true
+	}
+	return "", false
+}
+
+func hasMissingOwnerIDTeamRow(directory map[string]interface{}) bool {
+	rows, _ := directory["agents"].([]map[string]interface{})
+	for _, row := range rows {
+		if stringField(row["kind"]) != "team_agent" {
+			continue
+		}
+		if yours, _ := row["yours"].(bool); yours {
+			continue
+		}
+		if strings.TrimSpace(stringField(row["owner_id"])) == "" {
+			return true
+		}
+	}
+	return false
 }
