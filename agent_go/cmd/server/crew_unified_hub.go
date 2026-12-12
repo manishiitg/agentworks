@@ -139,6 +139,9 @@ func resetUnifiedDirectoryVersionForTest() {
 	unifiedLinksMirrorMu.Lock()
 	unifiedLinksMirror = map[string]unifiedLinksMirrorEntry{}
 	unifiedLinksMirrorMu.Unlock()
+	sshLinkMigrationMu.Lock()
+	sshLinkMigrationBackoff = map[string]time.Time{}
+	sshLinkMigrationMu.Unlock()
 }
 
 func normalizeUnifiedLinkNode(in unifiedLinkNode) (unifiedLinkNode, bool) {
@@ -527,10 +530,13 @@ func (api *StreamingAPI) handleUnifiedDirectory(w http.ResponseWriter, r *http.R
 			crewName = strings.TrimSpace(a.Attachment.RuntimeInfo.CrewName)
 			deviceTab = strings.TrimSpace(a.Attachment.RuntimeInfo.TeamTab)
 		}
+		deviceName := strings.TrimSpace(a.Attachment.DeviceName)
 		dev := devicesByID[deviceID]
 		if dev == nil {
-			dev = &unifiedDirectoryDevice{DeviceID: deviceID, Online: true}
+			dev = &unifiedDirectoryDevice{DeviceID: deviceID, MachineName: deviceName, Online: true}
 			devicesByID[deviceID] = dev
+		} else if dev.MachineName == "" && deviceName != "" {
+			dev.MachineName = deviceName
 		}
 		dev.AgentCount++
 		if crewID != "" {
@@ -540,12 +546,15 @@ func (api *StreamingAPI) handleUnifiedDirectory(w http.ResponseWriter, r *http.R
 				proj = &unifiedDirectoryProject{
 					HostKind:      unifiedHostKindDevice,
 					DeviceID:      deviceID,
+					MachineName:   deviceName,
 					ProjectID:     crewID,
 					Name:          firstNonEmptyTrimmed(crewName, crewID),
 					WorkspacePath: formatLinkedMachineTarget(linkedMachineSideDevice, deviceID, crewID),
 					CompanyServer: serverOrigin,
 				}
 				projectsByKey[pKey] = proj
+			} else if proj.MachineName == "" && deviceName != "" {
+				proj.MachineName = deviceName
 			}
 			proj.AgentCount++
 		}
@@ -758,3 +767,380 @@ func mirroredUnifiedMachineLinksFor(ctx context.Context, owner, hereProjectID st
 }
 
 var errUnifiedDeviceGrantMismatch = errors.New("this sign-in is already bound to another device")
+
+const sshLinkMigrationBackoffTTL = 60 * time.Second
+
+var (
+	sshLinkMigrationMu      sync.Mutex
+	sshLinkMigrationBackoff = map[string]time.Time{}
+)
+
+func invalidateUnifiedLinksMirror(owner, connID, server string) {
+	cacheKey := owner + "\x00" + connID + "\x00" + server
+	unifiedLinksMirrorMu.Lock()
+	delete(unifiedLinksMirror, cacheKey)
+	unifiedLinksMirrorMu.Unlock()
+}
+
+func invalidateSSHLinkMigrationCache(connID string) {
+	connID = strings.TrimSpace(connID)
+	sshLinkMigrationMu.Lock()
+	if connID == "" {
+		sshLinkMigrationBackoff = map[string]time.Time{}
+	} else {
+		needle := "|ssh:" + connID + ":"
+		for k := range sshLinkMigrationBackoff {
+			if strings.Contains(k, needle) {
+				delete(sshLinkMigrationBackoff, k)
+			}
+		}
+	}
+	sshLinkMigrationMu.Unlock()
+}
+
+func sshConnectionForDeviceID(owner, deviceID string) (desktopConnection, bool) {
+	if !IsLocalMode() || strings.TrimSpace(owner) == "" || strings.TrimSpace(deviceID) == "" {
+		return desktopConnection{}, false
+	}
+	records, err := readDesktopConnections(owner)
+	if err != nil {
+		return desktopConnection{}, false
+	}
+	deviceID = strings.TrimSpace(deviceID)
+	for _, c := range records {
+		if c.Kind == desktopConnectionKindSSH && strings.TrimSpace(c.RelayDeviceID) == deviceID {
+			return c, true
+		}
+	}
+	return desktopConnection{}, false
+}
+
+func orderedLocalCompanyServers(owner, sourceWorkspace string, preferredConnID string) []desktopConnection {
+	localServers := localCompanyServerConnections(owner)
+	if len(localServers) <= 1 {
+		return localServers
+	}
+	pairedConnID := ""
+	if strings.TrimSpace(sourceWorkspace) != "" {
+		if paired, isPaired, err := pairedServerCrewFor(owner, sourceWorkspace); err == nil && isPaired {
+			pairedConnID = paired.conn.ID
+		}
+	}
+	ordered := make([]desktopConnection, 0, len(localServers))
+	used := make([]bool, len(localServers))
+	pick := func(id string) {
+		if id == "" {
+			return
+		}
+		for i, c := range localServers {
+			if !used[i] && c.ID == id {
+				used[i] = true
+				ordered = append(ordered, c)
+			}
+		}
+	}
+	pick(pairedConnID)
+	pick(preferredConnID)
+	for i, c := range localServers {
+		if !used[i] {
+			ordered = append(ordered, c)
+		}
+	}
+	return ordered
+}
+
+// resolveSharedCompanyServerForSSH determines whether this local host and an SSH/headless
+// machine share an authenticated company server, returning that company-server connection
+// and the remote machine's stable device_id (#7453 D2).
+func resolveSharedCompanyServerForSSH(ctx context.Context, owner, sourceWorkspace string, conn desktopConnection, targetProjectID string, allowSSHProbe bool) (desktopConnection, string, string, string) {
+	if !IsLocalMode() {
+		return desktopConnection{}, "", "", "not_local_mode"
+	}
+	localDevice := desktopMachineID()
+	if localDevice == "" {
+		return desktopConnection{}, "", "", "no_local_device"
+	}
+	if conn.Kind != desktopConnectionKindSSH {
+		return desktopConnection{}, "", "", "not_ssh_connection"
+	}
+	localServers := orderedLocalCompanyServers(owner, sourceWorkspace, conn.RelayServerID)
+	if len(localServers) == 0 {
+		return desktopConnection{}, "", "", "no_company_server"
+	}
+
+	// Fast path: use persisted RelayDeviceID against the shared company server(s) without an SSH hop.
+	remoteDev := strings.TrimSpace(conn.RelayDeviceID)
+	if remoteDev != "" {
+		if remoteDev == localDevice {
+			return desktopConnection{}, "", "", "same_machine"
+		}
+		for _, srvConn := range localServers {
+			srvHost := normalizeCompanyServerHost(srvConn.Server)
+			if srvHost == "" {
+				continue
+			}
+			if conn.RelayServerID != "" && conn.RelayServerID == srvConn.ID {
+				return srvConn, srvHost, remoteDev, ""
+			}
+			if rows, ok := desktopAgentNetworkRowsForConnection(ctx, owner, srvConn); ok {
+				for _, row := range rows {
+					if row["yours"] == true && row["hidden"] != true && stringField(row["device_id"]) == remoteDev {
+						return srvConn, srvHost, remoteDev, ""
+					}
+				}
+			}
+		}
+	}
+
+	if !allowSSHProbe {
+		return desktopConnection{}, "", "", "no_shared_company_server"
+	}
+	// Never stall hot paths waiting on an offline real SSH tunnel.
+	if _, isVirtualSSH := sshTunnelConnIDFromAddr(companyServerHost(conn.Server)); isVirtualSSH {
+		if skipReason, _ := desktopAgentNetworkConnSkipReason(owner, conn); skipReason != "" {
+			return desktopConnection{}, "", "", skipReason
+		}
+	}
+
+	bounded, cancel := context.WithTimeout(ctx, desktopAgentNetworkTimeout)
+	defer cancel()
+	var reply struct {
+		Connections []desktopConnection `json:"connections"`
+		DeviceID    string              `json:"device_id"`
+		MachineID   string              `json:"machine_id"`
+	}
+	if err := crewTeamRemoteJSON(bounded, owner, conn, http.MethodGet, "/api/desktop-connections", nil, &reply); err != nil {
+		return desktopConnection{}, "", "", "remote_unreachable"
+	}
+	if reply.DeviceID != "" || reply.MachineID != "" {
+		_, _ = persistSSHConnectionIdentity(owner, conn.ID, reply.MachineID, reply.DeviceID)
+	}
+	remoteDev = firstNonEmptyTrimmed(reply.DeviceID, remoteDev)
+	if remoteDev == "" {
+		return desktopConnection{}, "", "", "missing_remote_device_id"
+	}
+	if remoteDev == localDevice {
+		return desktopConnection{}, "", "", "same_machine"
+	}
+	remoteHosts := companyServersOf(reply.Connections)
+	if len(remoteHosts) == 0 {
+		return desktopConnection{}, "", "", "no_shared_company_server"
+	}
+	for _, srvConn := range localServers {
+		srvHost := normalizeCompanyServerHost(srvConn.Server)
+		if srvHost != "" && slices.Contains(remoteHosts, srvHost) {
+			return srvConn, srvHost, remoteDev, ""
+		}
+	}
+	return desktopConnection{}, "", "", "no_shared_company_server"
+}
+
+func upsertUnifiedDeviceLink(ctx context.Context, owner string, srvConn desktopConnection, localDevice, sourceProjectID, remoteDeviceID, targetProjectID string, agents []string) error {
+	srvHost := normalizeCompanyServerHost(srvConn.Server)
+	if srvHost == "" || localDevice == "" || sourceProjectID == "" || remoteDeviceID == "" || targetProjectID == "" {
+		return errors.New("incomplete unified link endpoints")
+	}
+	bounded, cancel := context.WithTimeout(ctx, desktopAgentNetworkTimeout)
+	defer cancel()
+	payload := map[string]any{
+		"from":           unifiedLinkNode{HostKind: unifiedHostKindDevice, DeviceID: localDevice, ProjectID: sourceProjectID},
+		"to":             unifiedLinkNode{HostKind: unifiedHostKindDevice, DeviceID: remoteDeviceID, ProjectID: targetProjectID},
+		"agents":         normalizeLinkedAgentIDs(agents),
+		"company_server": srvHost,
+	}
+	if err := crewTeamRemoteJSON(bounded, owner, srvConn, http.MethodPost, "/api/unified-links", payload, nil); err != nil {
+		return err
+	}
+	invalidateUnifiedLinksMirror(owner, srvConn.ID, srvConn.Server)
+	return nil
+}
+
+func deleteUnifiedDeviceLink(ctx context.Context, owner string, srvConn desktopConnection, localDevice, sourceProjectID, remoteDeviceID, targetProjectID string) error {
+	if localDevice == "" || sourceProjectID == "" || remoteDeviceID == "" || targetProjectID == "" {
+		return nil
+	}
+	bounded, cancel := context.WithTimeout(ctx, desktopAgentNetworkTimeout)
+	defer cancel()
+	payload := map[string]any{
+		"from": unifiedLinkNode{HostKind: unifiedHostKindDevice, DeviceID: localDevice, ProjectID: sourceProjectID},
+		"to":   unifiedLinkNode{HostKind: unifiedHostKindDevice, DeviceID: remoteDeviceID, ProjectID: targetProjectID},
+	}
+	if err := crewTeamRemoteJSON(bounded, owner, srvConn, http.MethodDelete, "/api/unified-links", payload, nil); err != nil {
+		return err
+	}
+	invalidateUnifiedLinksMirror(owner, srvConn.ID, srvConn.Server)
+	return nil
+}
+
+func mergeMigratedAgentScopes(a, b []string) []string {
+	if len(a) == 0 || len(b) == 0 {
+		return nil
+	}
+	return normalizeLinkedAgentIDs(append(append([]string{}, a...), b...))
+}
+
+func companyServerConnectionByHost(owner, host string) (desktopConnection, bool) {
+	want := normalizeCompanyServerHost(host)
+	if want == "" {
+		return desktopConnection{}, false
+	}
+	for _, c := range localCompanyServerConnections(owner) {
+		if normalizeCompanyServerHost(c.Server) == want {
+			return c, true
+		}
+	}
+	return desktopConnection{}, false
+}
+
+// maybeAutoMigrateSSHLinks upgrades legacy machine:ssh:<connID>:<projectID> links to
+// machine:device:<deviceID>:<projectID> and upserts them into POST /api/unified-links
+// whenever both sides share a company server (#7453 D2). Links without a shared reachable
+// company server remain intact as offline fallback and log reason=offline_fallback.
+func maybeAutoMigrateSSHLinks(ctx context.Context, owner, sourceWorkspace string, saved []savedLinkedMachineProject, forceProbe bool) []savedLinkedMachineProject {
+	if !IsLocalMode() || strings.TrimSpace(owner) == "" || strings.TrimSpace(sourceWorkspace) == "" || len(saved) == 0 {
+		return saved
+	}
+	hasSSH := false
+	for _, m := range saved {
+		if m.Side == linkedMachineSideSSH {
+			hasSSH = true
+			break
+		}
+	}
+	if !hasSSH {
+		return saved
+	}
+	localDevice := desktopMachineID()
+	sourceProjectID := crewProjectIDOfRoot(sourceWorkspace)
+	if localDevice == "" || sourceProjectID == "" {
+		return saved
+	}
+	canonicalRoot := canonicalCrewWorkspaceRoot(sourceWorkspace)
+	existingDeviceByKey := map[string]savedLinkedMachineProject{}
+	for _, m := range saved {
+		if m.Side == linkedMachineSideDevice {
+			existingDeviceByKey[m.reachKey()] = m
+		}
+	}
+
+	now := time.Now()
+	replacements := map[string]savedLinkedMachineProject{}
+	for _, m := range saved {
+		if m.Side != linkedMachineSideSSH {
+			continue
+		}
+		sshKey := m.reachKey()
+		backoffKey := canonicalRoot + "|" + sshKey
+		if !forceProbe {
+			sshLinkMigrationMu.Lock()
+			until, backedOff := sshLinkMigrationBackoff[backoffKey]
+			sshLinkMigrationMu.Unlock()
+			if backedOff && now.Before(until) {
+				logOnChange("ssh_mig_fallback|"+backoffKey, "[CREW_LINK] event=ssh_link_kept source=%s target=%s reason=offline_fallback", canonicalRoot, sshKey)
+				continue
+			}
+		}
+		conn, err := desktopConnectionFor(owner, m.ConnectionID)
+		if err != nil || conn.Kind != desktopConnectionKindSSH {
+			continue
+		}
+		srvConn, srvHost, remoteDeviceID, reason := resolveSharedCompanyServerForSSH(ctx, owner, sourceWorkspace, conn, m.ProjectID, true)
+		if reason != "" {
+			sshLinkMigrationMu.Lock()
+			sshLinkMigrationBackoff[backoffKey] = time.Now().Add(sshLinkMigrationBackoffTTL)
+			sshLinkMigrationMu.Unlock()
+			logOnChange("ssh_mig_fallback|"+backoffKey+"|"+reason, "[CREW_LINK] event=ssh_link_kept source=%s target=%s reason=offline_fallback detail=%s", canonicalRoot, sshKey, reason)
+			continue
+		}
+		targetDevKey := linkedMachineReachKey(linkedMachineSideDevice, remoteDeviceID, m.ProjectID)
+		mergedAgents := normalizeLinkedAgentIDs(m.Agents)
+		if existingDev, exists := existingDeviceByKey[targetDevKey]; exists {
+			mergedAgents = mergeMigratedAgentScopes(existingDev.Agents, mergedAgents)
+		}
+		if upsertErr := upsertUnifiedDeviceLink(ctx, owner, srvConn, localDevice, sourceProjectID, remoteDeviceID, m.ProjectID, mergedAgents); upsertErr != nil {
+			sshLinkMigrationMu.Lock()
+			sshLinkMigrationBackoff[backoffKey] = time.Now().Add(sshLinkMigrationBackoffTTL)
+			sshLinkMigrationMu.Unlock()
+			logOnChange("ssh_mig_defer|"+backoffKey, "[CREW_LINK] event=ssh_migration_deferred source=%s target=%s server=%q reason=offline_fallback err=%q", canonicalRoot, sshKey, srvHost, upsertErr.Error())
+			continue
+		}
+		upgraded := savedLinkedMachineProject{
+			Side:          linkedMachineSideDevice,
+			DeviceID:      remoteDeviceID,
+			MachineName:   firstNonEmptyTrimmed(m.MachineName, sshConnectionDisplayName(conn)),
+			ProjectID:     m.ProjectID,
+			ProjectName:   m.ProjectName,
+			Workspace:     m.Workspace,
+			Folder:        m.Folder,
+			CompanyServer: srvHost,
+			Agents:        mergedAgents,
+			LinkedBack:    true,
+			Team:          m.Team,
+		}
+		replacements[sshKey] = upgraded
+		sshLinkMigrationMu.Lock()
+		delete(sshLinkMigrationBackoff, backoffKey)
+		sshLinkMigrationMu.Unlock()
+		log.Printf("[CREW_LINK] event=migrated_ssh_to_device source=%s from=%s to=%s server=%q agents=%d", canonicalRoot, sshKey, upgraded.reachKey(), srvHost, len(mergedAgents))
+	}
+	if len(replacements) == 0 {
+		return saved
+	}
+
+	var updated []savedLinkedMachineProject
+	err := mutateProjectRuntimeManifest(ctx, crewProfileID, sourceWorkspace, func(manifest, _ map[string]any) (bool, error) {
+		existing := decodeLinkedMachineProjectsRaw(manifest["linked_machine_projects"])
+		byKey := make(map[string]savedLinkedMachineProject, len(existing))
+		order := make([]string, 0, len(existing))
+		changed := false
+		put := func(entry savedLinkedMachineProject) {
+			k := entry.reachKey()
+			if k == "" {
+				return
+			}
+			if prev, exists := byKey[k]; exists {
+				entry.Agents = mergeMigratedAgentScopes(prev.Agents, entry.Agents)
+				entry.MachineName = firstNonEmptyTrimmed(entry.MachineName, prev.MachineName)
+				entry.ProjectName = firstNonEmptyTrimmed(entry.ProjectName, prev.ProjectName)
+				entry.Workspace = firstNonEmptyTrimmed(entry.Workspace, prev.Workspace)
+				entry.Folder = firstNonEmptyTrimmed(entry.Folder, prev.Folder)
+				entry.CompanyServer = firstNonEmptyTrimmed(entry.CompanyServer, prev.CompanyServer)
+				if entry.Team == nil {
+					entry.Team = prev.Team
+				}
+				entry.LinkedBack = entry.LinkedBack || prev.LinkedBack
+				byKey[k] = entry
+				return
+			}
+			byKey[k] = entry
+			order = append(order, k)
+		}
+		for _, cur := range existing {
+			if upgraded, ok := replacements[cur.reachKey()]; ok {
+				put(upgraded)
+				changed = true
+				continue
+			}
+			put(cur)
+		}
+		if !changed {
+			updated = existing
+			return false, nil
+		}
+		next := make([]savedLinkedMachineProject, 0, len(order))
+		for _, k := range order {
+			next = append(next, byKey[k])
+		}
+		manifest["linked_machine_projects"] = next
+		updated = next
+		return true, nil
+	})
+	if err != nil {
+		log.Printf("[CREW_LINK] event=migrate_ssh_write_failed source=%s err=%q", canonicalRoot, err.Error())
+		return saved
+	}
+	if len(updated) > 0 {
+		return updated
+	}
+	return saved
+}

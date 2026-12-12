@@ -371,6 +371,7 @@ func registerAppMessageAgent(ctx context.Context, claims *UserClaims, args map[s
 	}
 	cleanLabel := cleanAgentLabel(externalArg(args, "label"))
 	cleanPurpose := cleanAgentPurpose(purpose)
+	cleanDeviceName := cleanAgentLabel(externalArg(args, "device_name"))
 	var updated namedMessageAgent
 	oldAttachment := ""
 	if index < 0 {
@@ -389,6 +390,7 @@ func registerAppMessageAgent(ctx context.Context, claims *UserClaims, args map[s
 		changed := !existing.EverAttached ||
 			(examplesPresent && !slices.Equal(existing.Examples, examples)) ||
 			old.ConnectionID != connection ||
+			(cleanDeviceName != "" && old.DeviceName != cleanDeviceName) ||
 			existing.Label != cleanLabel ||
 			existing.Purpose != cleanPurpose ||
 			!reflect.DeepEqual(old.RuntimeInfo, info)
@@ -402,7 +404,9 @@ func registerAppMessageAgent(ctx context.Context, claims *UserClaims, args map[s
 	// that same person may supersede their exact chat; device IDs are routing
 	// identity, not an independent device-possession credential.
 	if updated.Attachment == nil || updated.Attachment.ConnectionID != connection {
-		updated.Attachment = &namedAgentAttachment{ID: "attach-" + uuid.NewString(), DeliveryContract: 2, DeliveryRoute: appAgentDeliveryRoute, Provider: "agentworks", DeviceID: device, SessionID: session, ConnectionID: connection}
+		updated.Attachment = &namedAgentAttachment{ID: "attach-" + uuid.NewString(), DeliveryContract: 2, DeliveryRoute: appAgentDeliveryRoute, Provider: "agentworks", DeviceID: device, DeviceName: cleanDeviceName, SessionID: session, ConnectionID: connection}
+	} else if cleanDeviceName != "" {
+		updated.Attachment.DeviceName = cleanDeviceName
 	}
 	updated.Attachment.RuntimeInfo = info
 	updated.Label, updated.Purpose = cleanLabel, cleanPurpose

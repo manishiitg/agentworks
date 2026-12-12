@@ -89,6 +89,7 @@ func crewReachFrom(ctx context.Context, here string) (*crewReach, error) {
 		} else {
 			owner = GetDefaultUserID()
 		}
+		savedMachineLinks = maybeAutoMigrateSSHLinks(ctx, owner, here, savedMachineLinks, false)
 		if mirrored := mirroredUnifiedMachineLinksFor(ctx, owner, crewProjectIDOfRoot(here)); len(mirrored) > 0 {
 			seenKeys := make(map[string]bool, len(savedMachineLinks))
 			for _, m := range savedMachineLinks {
@@ -119,6 +120,9 @@ func crewReachFrom(ctx context.Context, here string) (*crewReach, error) {
 			continue
 		}
 		key := saved.reachKey()
+		if saved.Side == linkedMachineSideSSH {
+			logOnChange("crew_reach_ssh_fallback|"+canonicalCrewWorkspaceRoot(here)+"|"+key, "[CREW_REACH] event=machine_ssh_link source=%s target=%s reason=offline_fallback", canonicalCrewWorkspaceRoot(here), key)
+		}
 		if len(saved.Agents) == 0 {
 			r.machineProjects[key] = true
 			// The linked Mac project's Team is this machine project's Team too (#7028).
@@ -346,6 +350,7 @@ func (r *crewReach) keepsRow(row map[string]any, named map[string]namedMessageAg
 	if connID, inner, ok := splitDesktopAgentNetworkAddress(target); ok {
 		if crewID := stringField(row["crew_id"]); crewID != "" {
 			if r.allowsMachineAgent(linkedMachineSideSSH, connID, crewID, append(candidates, inner)...) {
+				logOnChange("crew_reach_ssh_admit|"+connID+"|"+crewID, "[CREW_REACH] event=admitted side=ssh connection=%s project=%s reason=offline_fallback", connID, crewID)
 				return true
 			}
 		}

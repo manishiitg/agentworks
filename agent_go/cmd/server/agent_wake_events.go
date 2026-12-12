@@ -203,15 +203,27 @@ func agentWakeReceiverIn(ctx context.Context, live *UserClaims, a namedMessageAg
 func (api *StreamingAPI) handleAgentWakeEvents(w http.ResponseWriter, r *http.Request) {
 	claims := GetUserFromContext(r.Context())
 	if _, err := agentWakeClaims(r.Context(), claims); err != nil {
+		reason := "login_unavailable"
+		if claims != nil && claims.ID != "" && sessionRevoked(claims.ID) {
+			reason = "device_revoked"
+		}
+		log.Printf("[APP_AGENT_REG] event=refused action=events reason=%s", reason)
 		externalError(w, 403, "attachment_refused", "Account messaging connection unavailable.")
 		return
 	}
 	appDevice := ""
 	if claims.AccessToken == nil {
-		appDevice = r.URL.Query().Get("device_id")
+		appDevice = strings.TrimSpace(r.URL.Query().Get("device_id"))
 		if appDevice == "" || len(appDevice) > 128 {
 			externalError(w, 400, "invalid_arguments", "Give this app's device identity.")
 			return
+		}
+		if loginID, err := appAgentLoginID(claims); err == nil {
+			if bound, grantErr := enforceAppAgentDeviceGrant(loginID, appDevice, true); grantErr != nil {
+				log.Printf("[APP_AGENT_REG] event=refused action=events login=%s bound_device=%s requested_device=%s reason=device_id_mismatch", loginID, bound, appDevice)
+				externalError(w, 403, "registration_refused", grantErr.Error())
+				return
+			}
 		}
 	}
 	flusher, ok := w.(http.Flusher)
@@ -269,6 +281,9 @@ func (api *StreamingAPI) handleAgentWakeEvents(w http.ResponseWriter, r *http.Re
 		scanStarted := time.Now()
 		live, err := agentWakeClaims(r.Context(), claims)
 		if err != nil {
+			if appDevice != "" && claims != nil && claims.ID != "" && sessionRevoked(claims.ID) {
+				log.Printf("[APP_AGENT_REG] event=stream_closed device=%s reason=device_revoked", appDevice)
+			}
 			_ = write(map[string]any{"type": "login_changed"})
 			return
 		}

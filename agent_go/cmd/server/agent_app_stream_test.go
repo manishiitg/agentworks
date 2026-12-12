@@ -25,15 +25,19 @@ func TestAppAgentLoginStreamReplaysInboxAndDeletionDoesNotRetarget(t *testing.T)
 	router.HandleFunc("/api/external/v1/agents/events", api.handleAgentEvents)
 	server := httptest.NewServer(AuthMiddleware(router))
 	defer server.Close()
+	firstToken, err := generateSessionJWT("owner", "owner", "", "", "app-stream-login-first")
+	if err != nil {
+		t.Fatal(err)
+	}
 	token, err := generateSessionJWT("owner", "owner", "", "", "app-stream-login")
 	if err != nil {
 		t.Fatal(err)
 	}
-	call := func(args map[string]any) (int, map[string]any) {
+	callWith := func(tok string, args map[string]any) (int, map[string]any) {
 		t.Helper()
 		data, _ := json.Marshal(args)
 		req, _ := http.NewRequest(http.MethodPost, server.URL+"/api/external/v1/agents/app", bytes.NewReader(data))
-		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Authorization", "Bearer "+tok)
 		response, err := server.Client().Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -45,14 +49,21 @@ func TestAppAgentLoginStreamReplaysInboxAndDeletionDoesNotRetarget(t *testing.T)
 		}
 		return response.StatusCode, out
 	}
-	register := func(name, device, chat string) map[string]any {
-		code, out := call(map[string]any{"action": "register", "agent_name": name, "device_id": device, "conversation_id": chat})
+	call := func(args map[string]any) (int, map[string]any) {
+		t.Helper()
+		return callWith(token, args)
+	}
+	registerWith := func(tok, name, device, chat string) map[string]any {
+		code, out := callWith(tok, map[string]any{"action": "register", "agent_name": name, "device_id": device, "conversation_id": chat})
 		if code != 200 {
 			t.Fatalf("registration: %d %v", code, out)
 		}
 		return out
 	}
-	sender := register("source-app", "first-device", "source-chat")
+	register := func(name, device, chat string) map[string]any {
+		return registerWith(token, name, device, chat)
+	}
+	sender := registerWith(firstToken, "source-app", "first-device", "source-chat")
 	receiver := register("target-app", "second-device", "target-chat")
 	// #2980: saved registrations with no current open tab must not gain
 	// presence. An idle current tab on this exact device remains wakeable.
@@ -62,7 +73,7 @@ func TestAppAgentLoginStreamReplaysInboxAndDeletionDoesNotRetarget(t *testing.T)
 		t.Fatal("live turn fixture refused")
 	}
 
-	code, sent := call(map[string]any{"action": "send", "agent_name": "source-app", "attachment_id": sender["attachment_id"], "target": "agent:target-app", "message": "pending private note", "submission_id": "app-stream-submit"})
+	code, sent := callWith(firstToken, map[string]any{"action": "send", "agent_name": "source-app", "attachment_id": sender["attachment_id"], "target": "agent:target-app", "message": "pending private note", "submission_id": "app-stream-submit"})
 	if code != 200 {
 		t.Fatalf("offline send: %d %v", code, sent)
 	}

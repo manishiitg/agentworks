@@ -173,21 +173,33 @@ func readCrewMachineProjects(ctx context.Context, owner, project string, previou
 	}
 	var out []crewMachineProject
 	for _, link := range linked {
-		if link.Side != linkedMachineSideSSH {
+		var (
+			connection desktopConnection
+			connErr    error
+		)
+		switch link.Side {
+		case linkedMachineSideSSH:
+			connection, connErr = desktopConnectionFor(owner, link.ConnectionID)
+		case linkedMachineSideDevice:
+			var ok bool
+			connection, ok = sshConnectionForDeviceID(owner, link.DeviceID)
+			if !ok {
+				continue
+			}
+		default:
 			continue
 		}
-		connection, err := desktopConnectionFor(owner, link.ConnectionID)
 		logKey := "machine_chats|" + project + "|" + link.ProjectID
-		if err != nil || connection.Kind != desktopConnectionKindSSH {
-			logOnChange(logKey, "[CREW_PLACE] project=%s event=machine_chats_left_out target_project=%s connection=%s reason=not_connected", project, link.ProjectID, link.ConnectionID)
+		if connErr != nil || connection.Kind != desktopConnectionKindSSH {
+			logOnChange(logKey, "[CREW_PLACE] project=%s event=machine_chats_left_out target_project=%s connection=%s reason=not_connected", project, link.ProjectID, firstNonEmptyTrimmed(link.ConnectionID, link.DeviceID))
 			continue
 		}
-		entry := crewMachineProject{ConnectionID: link.ConnectionID, ProjectID: link.ProjectID, MachineName: sshConnectionDisplayName(connection)}
+		entry := crewMachineProject{ConnectionID: connection.ID, ProjectID: link.ProjectID, MachineName: sshConnectionDisplayName(connection)}
 		var listed []AgentProfileSideChat
 		err = crewTeamRemoteJSON(ctx, owner, connection, http.MethodGet, "/api/agent-profiles/"+crewProfileID+"/side-chats?project_id="+url.QueryEscape(link.ProjectID), nil, &listed)
 		if err != nil {
 			if at := slices.IndexFunc(previous, func(p crewMachineProject) bool {
-				return p.ConnectionID == link.ConnectionID && p.ProjectID == link.ProjectID
+				return p.ConnectionID == connection.ID && p.ProjectID == link.ProjectID
 			}); at >= 0 {
 				entry.Chats = previous[at].Chats
 			}

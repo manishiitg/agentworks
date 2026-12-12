@@ -19,7 +19,8 @@ import (
 
 type namedAgentAttachment struct {
 	RuntimeInfo             *agentRuntimeInfo `json:"runtime_info,omitempty"`
-	DeviceID                string            `json:"device_id,omitempty"` // app chat identity, not an access grant
+	DeviceID                string            `json:"device_id,omitempty"`   // app chat identity, not an access grant
+	DeviceName              string            `json:"device_name,omitempty"` // readable machine name reported by the app backend
 	LastStartupDiagnosticID string            `json:"last_startup_diagnostic_id,omitempty"`
 	Repository              string            `json:"repository,omitempty"`
 	Branch                  string            `json:"branch,omitempty"`

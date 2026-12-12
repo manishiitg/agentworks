@@ -217,7 +217,11 @@ func authorizeContextPathsWithReadRoots(ctx context.Context, paths []string, ski
 					return nil, nil, denied
 				}
 			}
-			log.Printf("[CREW_LINK] event=turn_machine_ref_admitted side=%s scope=%s project=%s", side, scopeID, targetProjectID)
+			if side == linkedMachineSideSSH {
+				log.Printf("[CREW_LINK] event=turn_machine_ref_admitted side=%s scope=%s project=%s reason=offline_fallback", side, scopeID, targetProjectID)
+			} else {
+				log.Printf("[CREW_LINK] event=turn_machine_ref_admitted side=%s scope=%s project=%s", side, scopeID, targetProjectID)
+			}
 			seen[folder] = true
 			result = append(result, folder)
 			readRoots = append(readRoots, folder)

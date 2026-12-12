@@ -67,6 +67,10 @@ func RunRemoteMachineJoin(ctx context.Context, rawServerURL, machineName string,
 	if err != nil {
 		return fmt.Errorf("mint machine_id: %w", err)
 	}
+	deviceID, err := mintDesktopDeviceID()
+	if err != nil {
+		deviceID = desktopMachineID()
+	}
 	name := strings.TrimSpace(machineName)
 	if name == "" {
 		host, _ := os.Hostname()
@@ -83,6 +87,7 @@ func RunRemoteMachineJoin(ctx context.Context, rawServerURL, machineName string,
 
 	startPayload := map[string]any{
 		"machine_id": machineID,
+		"device_id":  deviceID,
 		"name":       name,
 		"kind":       currentMachineKind(),
 		"arch":       runtime.GOARCH,
@@ -328,6 +333,9 @@ func (api *StreamingAPI) runRemoteMachineTunnelOnce(ctx context.Context, owner s
 	headers := http.Header{}
 	headers.Set("Authorization", "Bearer "+conn.Token)
 	headers.Set("X-AgentWorks-Machine-ID", machineID)
+	if devID := desktopMachineID(); devID != "" {
+		headers.Set("X-AgentWorks-Device-ID", devID)
+	}
 	headers.Set("X-AgentWorks-Machine-Name", desktopMachineDisplayName())
 	headers.Set("X-AgentWorks-Machine-Kind", currentMachineKind())
 	headers.Set("X-AgentWorks-Machine-Arch", runtime.GOARCH)
@@ -499,6 +507,10 @@ func applyDiscoveredRemoteMachines(owner, serverConnID string, machines []remote
 				records[idx].RelayServerID = serverConnID
 				changed = true
 			}
+			if devID := strings.TrimSpace(m.DeviceID); devID != "" && records[idx].RelayDeviceID != devID {
+				records[idx].RelayDeviceID = devID
+				changed = true
+			}
 			if m.Sandbox != nil && records[idx].Sandbox == nil {
 				records[idx].Sandbox = m.Sandbox
 				changed = true
@@ -519,6 +531,7 @@ func applyDiscoveredRemoteMachines(owner, serverConnID string, machines []remote
 				Server:        sshTunnelOrigin(connID),
 				Kind:          desktopConnectionKindSSH,
 				MachineID:     m.MachineID,
+				RelayDeviceID: strings.TrimSpace(m.DeviceID),
 				Transport:     remoteMachineTransportServer,
 				RelayServerID: serverConnID,
 				Sandbox:       m.Sandbox,
