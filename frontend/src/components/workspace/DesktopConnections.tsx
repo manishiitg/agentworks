@@ -21,6 +21,7 @@ import { useProductSurfaceStore } from '../../stores/useProductSurfaceStore'
 import type { ProductRoute } from '../../utils/productRoutes'
 import { productRoutePath } from '../../utils/productRoutes'
 import { useLiveRefetch } from '../../hooks/useLiveRefetch'
+import { useMobileViewport } from '../../hooks/useMobileViewport'
 import { openConnectedServers } from './ConnectedServersMenuItem'
 import { useProjectMenuHistoryStore, connectedWorkHistoryScope } from '../../stores/useProjectMenuHistoryStore'
 import { connectedProjectKey } from '../../utils/connectedWorkPresentation'
@@ -116,6 +117,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
   const canImportChat = useCrewAgentsStore(state => state.canImportChat)
   const canDiscoverSkills = useCrewAgentsStore(state => state.canDiscoverSkills)
   const localMode = useCapabilitiesStore(state => state.capabilities?.local_mode === true)
+  const isMobile = useMobileViewport()
   const desktop = hasDesktopConnections()
   const active = getRawActiveWorkspaceId()
   const state = useConnectedWorkStore()
@@ -452,7 +454,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
       <ArrowLeftRight className="h-3 w-3 shrink-0" aria-hidden="true" />
       <span>Projects</span>
     </button>
-    const headerControls = switchToThreads
+    const headerControls = isMobile ? null : switchToThreads
     const commitNewSection = () => {
       const id = createSection(newSectionName)
       if (id && creatingSection?.assignKey) assignProjectToSection(creatingSection.assignKey, id)
@@ -473,7 +475,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
     return <div className="flex min-h-0 flex-1 flex-col" aria-label="Connected work">
       <div className="no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-3" data-sidebar-project-scroll onPointerDownCapture={() => markSidebarInteraction()}>
         {top}
-        {sidebarMode === 'threads' ? (
+        {!isMobile && sidebarMode === 'threads' ? (
           <SidebarThreadsView projects={threadProjects} scope={historyScope} switchControl={switchToProjects} />
         ) : <>
           {openUnpinnedRow && <section aria-label="Current project" className="mb-2.5 shrink-0 space-y-1">
@@ -537,7 +539,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
             </SidebarSectionBlock>
           ))}
 
-          {creatingSection ? (
+          {!isMobile && (creatingSection ? (
             <form
               className="mb-2 flex items-center gap-1 px-1 pt-1"
               onSubmit={event => { event.preventDefault(); commitNewSection() }}
@@ -584,7 +586,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
                 </button>
               </div>
             )
-          )}
+          ))}
 
           {/* Unified All projects entry replaces the nested More projects tree (Design A, #7253); dropping here unpins. */}
           {rows.length > 0 && <section
@@ -617,11 +619,11 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
                   openAppPage('/projects')
                   window.dispatchEvent(new Event('close-app-sidebar'))
                 }}
-                className={`flex min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 py-1 text-left text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${projectsPageOpen ? 'bg-muted text-foreground' : 'text-muted-foreground hover:bg-muted/70 hover:text-foreground'}`}
+                className={`flex min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 py-1 text-left text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-11 max-md:rounded-xl max-md:px-2.5 max-md:text-[14.5px] ${projectsPageOpen ? 'bg-muted text-foreground' : 'text-muted-foreground hover:bg-muted/70 hover:text-foreground'}`}
               >
-                <LayoutGrid className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <LayoutGrid className="h-3.5 w-3.5 shrink-0 max-md:h-4 max-md:w-4" aria-hidden="true" />
                 <span className="truncate">All projects</span>
-                <span className="ml-auto shrink-0 text-[11px] tabular-nums opacity-75">{rows.length}</span>
+                <span className="ml-auto shrink-0 text-[11px] tabular-nums opacity-75 max-md:text-xs">{rows.length}</span>
                 {moreActivity && (
                   <span
                     aria-label={moreActivity === 'running' ? 'Running' : 'Needs your input'}
