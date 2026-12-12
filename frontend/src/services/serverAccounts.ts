@@ -43,6 +43,7 @@ export const serverAccounts = (serverId: string) => ({
       allowed_models?: string[]
       accent_color?: string
       paused?: boolean
+      max_effort?: string
       available_to?: ProviderAvailableTo | null
       token_limits?: { daily: number; weekly: number }
     },

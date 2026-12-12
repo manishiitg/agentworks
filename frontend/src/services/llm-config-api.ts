@@ -211,7 +211,7 @@ export const llmConfigService = {
 
   updateProviderConnection: async (id: string, changes: { display_name?: string; credential?: string; sharing?: ProviderAccountSharing; allowed_models?: string[]; accent_color?: string; paused?: boolean }): Promise<void> => { await llmConfigApi.patch(`/api/provider-connections/${encodeURIComponent(id)}`, changes) },
 
-  updateServerAccount: async (provider: string, changes: { accent_color?: string; paused?: boolean }): Promise<void> => {
+  updateServerAccount: async (provider: string, changes: { display_name?: string; accent_color?: string; paused?: boolean; max_effort?: string }): Promise<void> => {
     await llmConfigApi.patch(`/api/provider-connections/${encodeURIComponent(`global:${provider}`)}`, changes)
   },
 
