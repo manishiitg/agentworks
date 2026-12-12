@@ -15,6 +15,13 @@ import { remoteProjectConnection } from '../utils/remoteSessions'
 import { useConnectedWorkStore } from '../stores/useConnectedWorkStore'
 import { isLocalDeployment } from '../products/productSurfaceConfig'
 import { fetchSiblingSshMachines, type SiblingSshMachine } from '../products/work/siblingSshMachines'
+import {
+  parseUnifiedNodeFromWorkspacePath,
+  resolveUnifiedHubRoute,
+  unifiedNodeKey,
+  unifiedProjectWorkspacePath,
+  useUnifiedDirectory,
+} from '../products/work/unifiedDirectory'
 
 type ReferenceSectionKey = 'this_project' | 'team' | 'cli' | 'linked' | 'projects'
 
@@ -1066,10 +1073,19 @@ export function CrewReferencePicker({
     [connectedConnections, remoteConnId],
   )
   const sshRemoteConnId = isLocalDeployment() && remoteConn?.kind === 'ssh' ? remoteConn.id : ''
+  const hubRoute = useMemo(
+    () => resolveUnifiedHubRoute(connectedConnections, remoteConnId),
+    [connectedConnections, remoteConnId],
+  )
+  const unifiedDir = useUnifiedDirectory({
+    enabled: isOpen && !source,
+    route: hubRoute,
+  })
   const [siblingSshMachines, setSiblingSshMachines] = useState<SiblingSshMachine[]>([])
 
   useEffect(() => {
-    if (!isOpen || !sshRemoteConnId || source) {
+    // Only fan out over direct SSH when the company-server unified directory is unavailable (#7456).
+    if (!isOpen || !sshRemoteConnId || source || unifiedDir.data) {
       setSiblingSshMachines([])
       return
     }
@@ -1084,7 +1100,7 @@ export function CrewReferencePicker({
     return () => {
       cancelled = true
     }
-  }, [isOpen, sshRemoteConnId, connectedConnections, source])
+  }, [isOpen, sshRemoteConnId, connectedConnections, source, unifiedDir.data])
   const globalScopeKey = `${captureChatIdentity()}:${workspaceID}:${remoteConnId}:${userID ?? ''}`
   const storageKey = referenceStorageKey(workspaceID, userID, remoteConnId || undefined)
   const scopeKey = `${globalScopeKey}:${trimmedProjectId}:${currentConversationKey ?? ''}`
@@ -1147,16 +1163,48 @@ export function CrewReferencePicker({
       return { allAgents: projected.agents, allProjects: projected.projects, cacheStatus: 'ready' as const }
     }
     const entry = hydrateGlobalCache(globalScopeKey, storageKey, Boolean(trimmedProjectId))
-    if (!entry || (!entry.hasProjects && !entry.hasAgents)) {
+    if ((!entry || (!entry.hasProjects && !entry.hasAgents)) && !unifiedDir.data) {
       return {
         allAgents: [] as CrewReference[],
         allProjects: [] as CrewReference[],
         cacheStatus: entry?.lastError ? ('error' as const) : ('loading' as const),
       }
     }
-    const projected = projectGlobalCacheForView(entry, trimmedProjectId)
-    const sshProjects: CrewReference[] = []
-    if (isLocalDeployment() && !remoteConnId) {
+    const projected = entry && (entry.hasProjects || entry.hasAgents)
+      ? projectGlobalCacheForView(entry, trimmedProjectId)
+      : { agents: [] as CrewReference[], projects: [] as CrewReference[] }
+    const extraProjects: CrewReference[] = []
+    if (unifiedDir.data) {
+      const seenPaths = new Set(projected.projects.map(p => normalizeWorkspacePath(p.workspacePath)))
+      const seenLocalProjectIds = new Set(
+        projected.projects
+          .filter(p => !p.workspacePath.startsWith('machine:'))
+          .map(p => (p.projectId || '').trim())
+          .filter(Boolean),
+      )
+      for (const p of unifiedDir.data.projects) {
+        if (!p.project_id) continue
+        const wsPath = unifiedProjectWorkspacePath(p)
+        const normPath = normalizeWorkspacePath(wsPath)
+        if (seenPaths.has(normPath)) continue
+        if (p.host_kind === 'server' && seenLocalProjectIds.has(p.project_id)) continue
+        seenPaths.add(normPath)
+        const machineLabel = (p.machine_name || '').trim() || undefined
+        extraProjects.push({
+          presetId: p.host_kind === 'device' && p.device_id
+            ? `crew:device:${p.device_id}:${p.project_id}`
+            : `crew:${p.project_id}`,
+          projectId: p.project_id,
+          label: (p.name || p.project_id).trim(),
+          workspacePath: wsPath,
+          machineName: machineLabel,
+          secondaryLabel: machineLabel,
+          matchAliases: machineLabel ? [machineLabel] : [],
+          kind: 'project',
+          section: 'projects',
+        })
+      }
+    } else if (isLocalDeployment() && !remoteConnId) {
       for (const conn of connectedConnections || []) {
         if (conn.kind !== 'ssh') continue
         const inv = connectedInventory?.[conn.id]
@@ -1164,7 +1212,7 @@ export function CrewReferencePicker({
         const machineLabel = (conn.name || 'SSH machine').trim()
         for (const p of inv.projects) {
           if (p.kind !== 'crew' || !p.id) continue
-          sshProjects.push({
+          extraProjects.push({
             presetId: `crew:ssh:${conn.id}:${p.id}`,
             projectId: p.id,
             label: (p.name || p.id).trim(),
@@ -1184,7 +1232,7 @@ export function CrewReferencePicker({
         if (!inv || !Array.isArray(inv.projects)) continue
         for (const p of inv.projects) {
           if (p.kind !== 'crew' || !p.id) continue
-          sshProjects.push({
+          extraProjects.push({
             presetId: `crew:device:${sibling.deviceId}:${p.id}`,
             projectId: p.id,
             label: (p.name || p.id).trim(),
@@ -1199,7 +1247,7 @@ export function CrewReferencePicker({
         }
       }
     }
-    const mergedProjects = sshProjects.length > 0 ? [...projected.projects, ...sshProjects] : projected.projects
+    const mergedProjects = extraProjects.length > 0 ? [...projected.projects, ...extraProjects] : projected.projects
     const visibleProjects = excludedPath
       ? mergedProjects.filter(item => normalizeWorkspacePath(item.workspacePath) !== excludedPath)
       : mergedProjects
@@ -1211,7 +1259,7 @@ export function CrewReferencePicker({
       allProjects: agentWorksFirst(visibleProjects, item => !!item.agentWorks),
       cacheStatus: 'ready' as const,
     }
-  }, [isOpen, cacheVersion, globalScopeKey, storageKey, excludedPath, currentConversationKey, trimmedProjectId, remoteConnId, sshRemoteConnId, siblingSshMachines, connectedConnections, connectedInventory, source])
+  }, [isOpen, cacheVersion, globalScopeKey, storageKey, excludedPath, currentConversationKey, trimmedProjectId, remoteConnId, sshRemoteConnId, siblingSshMachines, connectedConnections, connectedInventory, source, unifiedDir.data])
 
   const hasAnyAgents = allAgents.length > 0
   const query = searchQuery.toLowerCase().trim()
@@ -1263,6 +1311,48 @@ export function CrewReferencePicker({
     const cacheKey = `${scopeKey}:${drillConnId || ''}:${drillWorkspace}:${effectiveDrillProjectId}`
     const cached = projectAgentsCache.get(cacheKey)
     const isCrossMachineDrill = drillWorkspace.startsWith('machine:')
+
+    // Serve drill-down agents directly from the unified SWR directory when present (0ms, works with Mac off, #7456).
+    if (unifiedDir.data) {
+      const drillNode = parseUnifiedNodeFromWorkspacePath(drillWorkspace, effectiveDrillProjectId)
+      if (drillNode) {
+        const drillKey = unifiedNodeKey(drillNode)
+        const unifiedAgents: CrewReference[] = unifiedDir.data.agents
+          .filter(ag => unifiedNodeKey({ host_kind: ag.host_kind, device_id: ag.device_id, project_id: ag.project_id }) === drillKey)
+          .map(ag => {
+            const selector = (ag.conversation_id || ag.device_tab || ag.agent_id || ag.target).trim()
+            const target = drillWorkspace.startsWith('machine:device:')
+              ? `${drillWorkspace}:${selector}`
+              : (ag.target || selector)
+            return {
+              presetId: `agent:${target}`,
+              label: (ag.name || ag.agent_id).trim(),
+              workspacePath: drillWorkspace,
+              target,
+              projectId: effectiveDrillProjectId,
+              projectName: effectiveDrillProject.label,
+              agentId: selector,
+              kind: 'agent' as const,
+              section: 'linked' as const,
+              secondaryLabel: ag.purpose,
+              badge: ag.online ? 'Online' : undefined,
+              online: ag.online === true,
+              matchAliases: [],
+            }
+          })
+        const projectInUnified = unifiedDir.data.projects.some(p => unifiedNodeKey(p) === drillKey)
+        if (unifiedAgents.length > 0 || (isCrossMachineDrill && projectInUnified)) {
+          unifiedAgents.sort((a, b) => {
+            if (Boolean(a.online) !== Boolean(b.online)) return a.online ? -1 : 1
+            return a.label.localeCompare(b.label)
+          })
+          const ready: CachedProjectAgents = { status: 'ready', agents: unifiedAgents }
+          projectAgentsCache.set(cacheKey, ready)
+          setDrillState(ready)
+          return
+        }
+      }
+    }
     const preloaded = allAgents.filter(a => {
       if (a.projectId !== effectiveDrillProjectId) return false
       if (isCrossMachineDrill) {
@@ -1342,7 +1432,7 @@ export function CrewReferencePicker({
     return () => {
       cancelled = true
     }
-  }, [isOpen, scopeKey, effectiveDrillProject, effectiveDrillProjectId, source])
+  }, [isOpen, scopeKey, effectiveDrillProject, effectiveDrillProjectId, source, unifiedDir.data])
 
   const { groups, flatItems } = useMemo(() => {
     if (effectiveDrillProject) {
