@@ -242,9 +242,9 @@ func crewTeamBridgeDirectoryItemsWithLoader(reaches, own []crewTeamReachableAgen
 	rows = append(rows, own...)
 	teamCache := map[string]crewTeam{}
 	teamSeen := map[string]bool{}
-	ruleFor := func(teamID, agentID string) crewTeamAgentRule {
+	agentMetaFor := func(teamID, agentID string) (crewTeamAgentRule, string) {
 		if loadTeam == nil || teamID == "" || agentID == "" {
-			return crewTeamAgentRule{}
+			return crewTeamAgentRule{}, ""
 		}
 		if !teamSeen[teamID] {
 			teamSeen[teamID] = true
@@ -254,13 +254,13 @@ func crewTeamBridgeDirectoryItemsWithLoader(reaches, own []crewTeamReachableAgen
 		}
 		t, ok := teamCache[teamID]
 		if !ok {
-			return crewTeamAgentRule{}
+			return crewTeamAgentRule{}, ""
 		}
 		registered, ok := t.Agents[agentID]
 		if !ok {
-			return crewTeamAgentRule{}
+			return crewTeamAgentRule{}, ""
 		}
-		return t.withProjectRecord(registered).Rule
+		return t.withProjectRecord(registered).Rule, strings.TrimSpace(registered.OwnerID)
 	}
 	for i, row := range rows {
 		presence := "Offline"
@@ -268,7 +268,11 @@ func crewTeamBridgeDirectoryItemsWithLoader(reaches, own []crewTeamReachableAgen
 			presence = "Online"
 		}
 		item := map[string]interface{}{"agent_name": row.Address, "name": row.Name, "purpose": row.Purpose, "examples": row.Examples, "label": row.Name, "id": row.Address, "target": row.Address, "agent_id": row.ID, "team_project_id": row.Team, "team_name": row.TeamName, "owner": row.Person, "kind": "team_agent", "type": "In-team agent", "shared": true, "place": row.Place, "terminal": row.Terminal, "online": row.Online, "presence": presence, "reach": "Ask or send through AgentBridge; replies stay in the original inbox."}
-		if rule := ruleFor(row.Team, row.ID); !rule.empty() {
+		rule, ownerID := agentMetaFor(row.Team, row.ID)
+		if ownerID != "" {
+			item["owner_id"] = ownerID
+		}
+		if !rule.empty() {
 			if rule.Features != "" {
 				item["features"] = rule.Features
 			}
