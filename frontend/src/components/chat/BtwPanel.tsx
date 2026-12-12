@@ -99,12 +99,17 @@ export const BtwPanel: React.FC<{ tabId: string; onAddToChat: (text: string) => 
           <span className="font-semibold">Side questions in this chat</span>
           <button type="button" aria-label="Close" className="ml-auto rounded p-0.5 text-muted-foreground hover:bg-muted" onClick={() => openBtwItem(tabId, null)}><X className="h-3.5 w-3.5" /></button>
         </div>
-        {view.items.map(item => (
-          <button key={item.id} type="button" onClick={() => openBtwItem(tabId, item.id)} className="flex w-full gap-2 border-t border-blue-100 px-3 py-1.5 text-left text-[13px] hover:bg-blue-100/60 dark:border-blue-900 dark:hover:bg-blue-900/30">
-            <span className="min-w-0 flex-1 truncate">{item.question}</span>
-            <span className="shrink-0 text-[11px] text-muted-foreground">{timeLabel(item.at)}</span>
-          </button>
-        ))}
+        {view.items.map(item => {
+          const isTeammate = Boolean((item.askedByName || item.askedBy || '').trim())
+          const requester = (item.askedByName || '').trim() || 'a teammate'
+          return (
+            <button key={item.id} type="button" onClick={() => openBtwItem(tabId, item.id)} className="flex w-full items-center gap-2 border-t border-blue-100 px-3 py-1.5 text-left text-[13px] hover:bg-blue-100/60 dark:border-blue-900 dark:hover:bg-blue-900/30">
+              {isTeammate && <span className="shrink-0 rounded bg-blue-100 px-1.5 py-0.5 text-[11px] font-medium text-blue-700 dark:bg-blue-900/60 dark:text-blue-300">Side thread · {requester}</span>}
+              <span className="min-w-0 flex-1 truncate">{item.question}</span>
+              <span className="shrink-0 text-[11px] text-muted-foreground">{timeLabel(item.at)}</span>
+            </button>
+          )
+        })}
       </div>
     )
   }
@@ -164,12 +169,17 @@ const BtwCompose: React.FC<{
       </div>
       {items.length > 0 && (
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain border-t border-blue-100 dark:border-blue-900">
-          {items.map(item => (
-            <button key={item.id} type="button" onClick={() => openBtwItem(tabId, item.id)} className="flex w-full gap-2 border-b border-blue-100 px-3 py-1.5 text-left text-[13px] last:border-b-0 hover:bg-blue-100/60 dark:border-blue-900 dark:hover:bg-blue-900/30">
-              <span className="min-w-0 flex-1 truncate">{item.question}</span>
-              <span className="shrink-0 text-[11px] text-muted-foreground">{timeLabel(item.at)}</span>
-            </button>
-          ))}
+          {items.map(item => {
+            const isTeammate = Boolean((item.askedByName || item.askedBy || '').trim())
+            const requester = (item.askedByName || '').trim() || 'a teammate'
+            return (
+              <button key={item.id} type="button" onClick={() => openBtwItem(tabId, item.id)} className="flex w-full items-center gap-2 border-b border-blue-100 px-3 py-1.5 text-left text-[13px] last:border-b-0 hover:bg-blue-100/60 dark:border-blue-900 dark:hover:bg-blue-900/30">
+                {isTeammate && <span className="shrink-0 rounded bg-blue-100 px-1.5 py-0.5 text-[11px] font-medium text-blue-700 dark:bg-blue-900/60 dark:text-blue-300">Side thread · {requester}</span>}
+                <span className="min-w-0 flex-1 truncate">{item.question}</span>
+                <span className="shrink-0 text-[11px] text-muted-foreground">{timeLabel(item.at)}</span>
+              </button>
+            )
+          })}
         </div>
       )}
     </div>
@@ -179,13 +189,21 @@ const BtwCompose: React.FC<{
 const BtwAnswer: React.FC<{ tabId: string; item: BtwItem; onAddToChat: (text: string) => Promise<boolean> }> = ({ tabId, item, onAddToChat }) => {
   const [keeping, setKeeping] = useState(false)
   const done = item.status === 'done'
+  const isTeammate = Boolean((item.askedByName || item.askedBy || '').trim())
+  const requesterName = (item.askedByName || '').trim()
+  const requesterLabel = requesterName || 'a teammate'
   return (
     <div data-testid="btw-panel" data-status={item.status} className="mb-2 flex max-h-[45vh] flex-col rounded-xl border border-blue-200 bg-blue-50/60 shadow-sm dark:border-blue-900 dark:bg-blue-950/30">
       <div className="flex shrink-0 items-center gap-2 px-3 pb-1 pt-2 text-xs text-blue-700 dark:text-blue-300">
-        <span className="font-semibold">By the way</span>
+        <span className="font-semibold">{isTeammate ? `Side thread · ${requesterLabel}` : 'By the way'}</span>
         <span className="text-muted-foreground">· side question · doesn&apos;t interrupt the chat</span>
         <button type="button" aria-label="Dismiss side question" title="Dismiss (Esc)" className="ml-auto rounded p-0.5 text-muted-foreground hover:bg-muted" onClick={() => dismissBtw(tabId, item.id)}><X className="h-3.5 w-3.5" /></button>
       </div>
+      {isTeammate && (
+        <div data-testid="btw-teammate-privacy-note" className="shrink-0 px-3 pb-1 text-[11px] text-muted-foreground">
+          Only this exchange is visible here, not {requesterName ? `${requesterName}'s` : 'their'} private chat.
+        </div>
+      )}
       <div className="shrink-0 px-3 text-[12.5px] text-muted-foreground">{item.question}</div>
       <div data-testid="btw-answer" className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-2 pt-1.5 text-[13.5px]">
         {item.status === 'failed'
