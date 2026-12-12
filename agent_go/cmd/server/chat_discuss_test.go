@@ -73,6 +73,24 @@ func TestDiscussHiddenCopyAndAnonymizedPrompts(t *testing.T) {
 	if synth.Headline != "Use dual unique keys" || synth.MinorityView == "" || len(synth.Agreed) != 1 {
 		t.Fatalf("unexpected parsed synthesis: %+v", synth)
 	}
+
+	// Review mode stops early after Round 1 if all active reviewers report clean, else runs Round 2 cross-check.
+	no := false
+	reviewClean := &chatDiscussion{
+		Mode:      discussModeReview,
+		MaxRounds: 2,
+		Panelists: []discussPanelist{
+			{ID: "p1", Status: "done", Rounds: []discussRoundEntry{{Round: 1, Answer: "Looks solid", Resolved: &yes}}},
+			{ID: "p2", Status: "done", Rounds: []discussRoundEntry{{Round: 1, Answer: "No blockers", Resolved: &yes}}},
+		},
+	}
+	if stop, reason := shouldStopEarlyAfterRound(reviewClean, 1, 0); !stop || reason != "clean_review" {
+		t.Fatalf("expected clean_review early stop after round 1, got stop=%v reason=%q", stop, reason)
+	}
+	reviewClean.Panelists[1].Rounds[0].Resolved = &no
+	if stop, _ := shouldStopEarlyAfterRound(reviewClean, 1, 0); stop {
+		t.Fatal("review with flagged issues must proceed to round 2 cross-check")
+	}
 }
 
 func TestDiscussHTTPValidationAndOwnerAccess(t *testing.T) {
@@ -85,7 +103,7 @@ func TestDiscussHTTPValidationAndOwnerAccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	binding, _, err := resolveConversationBindingForUser(ownerCtx, "owner", profile, "team:chat:discuss-src")
+	binding, _, err := resolveConversationBindingForUser(ownerCtx, "owner", profile, "team:chat:source")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,11 +199,21 @@ func TestDiscussHTTPValidationAndOwnerAccess(t *testing.T) {
 		t.Fatalf("expected 200 list, got %d %s", status, body)
 	}
 	var listResp struct {
-		Items    []chatDiscussion `json:"items"`
-		CanStart bool             `json:"can_start"`
+		Items           []chatDiscussion        `json:"items"`
+		CanStart        bool                    `json:"can_start"`
+		PreferredModels []discussPreferredModel `json:"preferred_models"`
 	}
 	if err := json.Unmarshal(body, &listResp); err != nil || !listResp.CanStart || len(listResp.Items) == 0 {
 		t.Fatalf("unexpected list response: err=%v resp=%+v", err, listResp)
+	}
+
+	// Verify preferred_models picks the user's most-used providers and last-used model per provider (ignoring hidden copies).
+	if _, err := defaultProductConversationRegistryStore().setAgentModel(ownerCtx, "owner", "work", parent.ConversationKey, "claude-code", "claude-opus-4-8", "", "", "owner"); err != nil {
+		t.Fatal(err)
+	}
+	pref := preferredDiscussModelsForUser(ownerCtx, "owner", profile.Runtime.ProviderOptions)
+	if len(pref) == 0 || pref[0].Provider != "claude-code" || pref[0].ModelID != "claude-opus-4-8" {
+		t.Fatalf("expected preferred_models to pick claude-code / claude-opus-4-8, got %+v", pref)
 	}
 
 	// Non-owner is refused on POST start.

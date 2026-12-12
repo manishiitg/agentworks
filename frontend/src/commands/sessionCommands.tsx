@@ -77,13 +77,17 @@ export const sessionCommands: CommandDefinition[] = [{
 }, {
   // Multi-model inline discussion across 2-4 connected providers (chatDiscuss.ts, #7219).
   command: 'discuss',
-  description: 'Discuss, debate, or solve a problem across multiple models',
+  description: 'Review, debate, or solve a problem across multiple models',
   icon: <MessagesSquare className="h-4 w-4" />,
   modes: ['multi-agent'],
   source: 'builtin',
   validate: ctx => discussUnavailableReason(ctx.activeTabId),
   execute: ctx => {
-    const question = ctx.beforeSlash.trim()
-    openDiscussSetup(ctx.activeTabId, question || undefined)
+    const raw = ctx.beforeSlash.trim()
+    if (/^review\b/i.test(raw)) {
+      openDiscussSetup(ctx.activeTabId, raw.replace(/^review\b/i, '').trim() || undefined, 'review')
+      return
+    }
+    openDiscussSetup(ctx.activeTabId, raw || undefined)
   },
 }]

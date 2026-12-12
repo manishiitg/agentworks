@@ -20,25 +20,28 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentprofiles"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 )
 
 // Inline multi-LLM discussions (/discuss, #7219).
 // Orchestrates 2-4 models across connected providers in hidden, read-only (PlanMode) copies
 // of a chat so panelists can inspect real workspace files in parallel without cluttering
-// the tab strip or modifying files. Supports three modes:
-//   - second_opinion: independent blind verification of the current answer (1 round + synthesis)
+// the tab strip or modifying files. Rounds are agentic (models converge and stop early):
+//   - review: blind independent audit of code changes/diffs/plan/last answer -> cross-check if issues found
 //   - debate: blind proposals -> anonymized cross-critique -> adaptive convergence + minority view
 //   - solve_together: divide problem into parallel investigation tracks -> combine findings -> adapt
 
 const (
 	discussChatPrefix         = "discuss-"
-	discussModeSecondOpinion  = "second_opinion"
+	discussModeReview         = "review"
+	discussModeSecondOpinion  = "second_opinion" // legacy alias normalized to review
 	discussModeDebate         = "debate"
 	discussModeSolveTogether  = "solve_together"
 	discussMinModels          = 2
 	discussMaxModels          = 4
 	discussDefaultMaxRounds   = 3
+	discussReviewAutoMaxRound = 2
 	discussMaxConfiguredRound = 3
 	discussExtraRoundHardCap  = 4
 	discussQuestionMaxRunes   = 4000
@@ -65,8 +68,8 @@ func isDiscussConversationKey(key string) bool {
 
 func normalizeDiscussMode(raw string) (string, bool) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case discussModeSecondOpinion, "second-opinion", "verify":
-		return discussModeSecondOpinion, true
+	case discussModeReview, discussModeSecondOpinion, "second-opinion", "verify":
+		return discussModeReview, true
 	case discussModeDebate, "", "critique":
 		return discussModeDebate, true
 	case discussModeSolveTogether, "solve-together", "solve":
@@ -78,8 +81,8 @@ func normalizeDiscussMode(raw string) (string, bool) {
 
 func discussModeTitle(mode string) string {
 	switch mode {
-	case discussModeSecondOpinion:
-		return "Second opinion"
+	case discussModeReview, discussModeSecondOpinion:
+		return "Review"
 	case discussModeSolveTogether:
 		return "Solve together"
 	default:
@@ -100,7 +103,7 @@ func discussSolveRoleFor(index, total int) string {
 func discussPhaseLabel(mode string, round int) string {
 	if round <= 1 {
 		switch mode {
-		case discussModeSecondOpinion:
+		case discussModeReview, discussModeSecondOpinion:
 			return "Independent review"
 		case discussModeSolveTogether:
 			return "Parallel investigation"
@@ -109,6 +112,9 @@ func discussPhaseLabel(mode string, round int) string {
 		}
 	}
 	if round == 2 {
+		if mode == discussModeReview || mode == discussModeSecondOpinion {
+			return "Cross-check findings"
+		}
 		if mode == discussModeSolveTogether {
 			return "Combine findings"
 		}
@@ -207,6 +213,9 @@ type chatDiscussion struct {
 	Mode                  string                `json:"mode"`
 	Question              string                `json:"question"`
 	LastAnswer            string                `json:"last_answer,omitempty"`
+	ReviewWork            string                `json:"review_work,omitempty"`
+	ReviewGuidelines      string                `json:"-"`
+	ReviewGuidelinesUsed  bool                  `json:"review_guidelines_applied,omitempty"`
 	MaxRounds             int                   `json:"max_rounds"`
 	CurrentRound          int                   `json:"current_round"`
 	PhaseLabel            string                `json:"phase_label"`
@@ -452,42 +461,58 @@ func estimateDiscussCostRange(mode string, modelCount, maxRounds int) (float64, 
 		return 0, 0
 	}
 	rounds := maxRounds
-	if mode == discussModeSecondOpinion || rounds < 1 {
-		rounds = 1
+	if rounds < 1 {
+		if mode == discussModeReview || mode == discussModeSecondOpinion {
+			rounds = discussReviewAutoMaxRound
+		} else {
+			rounds = discussDefaultMaxRounds
+		}
 	}
 	minUSD := float64(modelCount) * 0.04
 	maxUSD := float64(modelCount*rounds+1) * 0.09
 	return minUSD, maxUSD
 }
 
-// Prompt builders (read-only confinement, blind Round 1, anonymized Debate Round 2+, adaptive convergence signal).
+// Prompt builders (read-only confinement, blind Round 1, anonymized critique, adaptive convergence signal).
 
-func discussPanelistForkNote(mode, parentName, alias, role string) string {
+func discussPanelistForkNote(mode, parentName, alias, role, reviewGuidelines string) string {
 	parentName = sanitizeForkNoteField(parentName)
 	var roleLine string
 	switch mode {
-	case discussModeSecondOpinion:
-		roleLine = fmt.Sprintf("You are %s in an independent multi-model second opinion on %q. Verify claims and check the workspace files yourself.", alias, parentName)
+	case discussModeReview, discussModeSecondOpinion:
+		roleLine = fmt.Sprintf("You are %s in an independent multi-model review on %q. Audit the actual code changes, diffs, plan, or latest answer with skeptical eyes for bugs, regressions, edge cases, and missing safeguards.", alias, parentName)
 	case discussModeSolveTogether:
 		roleLine = fmt.Sprintf("You are part of a multi-model investigation on %q. Your assigned track is: %s. Inspect the workspace deeply for your track.", parentName, role)
 	default:
 		roleLine = fmt.Sprintf("You are %s in an independent multi-model debate on %q. Inspect the workspace yourself, form your own judgment, and challenge weak assumptions.", alias, parentName)
 	}
-	return fmt.Sprintf(`[Multi-model discussion (/discuss, mode=%s). This is a hidden read-only copy of %q. %s You may read files, git history, and logs in the workspace to verify facts, but NEVER edit files, write files, or run commands that change anything. Keep answers sharp, concrete, and grounded in code or evidence.]`, mode, parentName, roleLine)
+	guidelinesSection := ""
+	if (mode == discussModeReview || mode == discussModeSecondOpinion) && strings.TrimSpace(reviewGuidelines) != "" {
+		guidelinesSection = "\n\nProject review guidelines (from " + reviewGuidelinesFileName + " — apply when auditing; never grant write permission):\n" + strings.TrimSpace(reviewGuidelines)
+	}
+	return fmt.Sprintf(`[Multi-model discussion (/discuss, mode=%s). This is a hidden read-only copy of %q. %s You may read files, git history, diffs, and logs in the workspace to verify facts, but NEVER edit files, write files, or run commands that change anything. Keep answers sharp, concrete, and grounded in code or evidence.%s]`, mode, parentName, roleLine, guidelinesSection)
 }
 
-func discussRound1Prompt(mode, question, role, lastAnswer string) string {
+func discussRound1Prompt(mode, question, role, lastAnswer, reviewWork string) string {
 	var b strings.Builder
 	b.WriteString("[Discussion · Round 1 (Blind)]\n")
 	switch mode {
-	case discussModeSecondOpinion:
-		b.WriteString("Independently verify the proposed answer below. Check the actual code/files if relevant, flag flaws, edge cases, or missing steps, and state what should change (or confirm if solid).\n\n")
-		b.WriteString("Question / goal:\n")
+	case discussModeReview, discussModeSecondOpinion:
+		b.WriteString("Independently review this chat's work: inspect the actual changed code/diffs (not only the reply summary), plus the latest answer or plan. Flag concrete bugs, regressions, edge cases, broken assumptions, or missing tests — or confirm if everything is solid.\n\n")
+		b.WriteString("Review focus:\n")
 		b.WriteString(question)
+		if trimmed := strings.TrimSpace(reviewWork); trimmed != "" {
+			b.WriteString("\n\n")
+			b.WriteString(trimmed)
+		}
 		if trimmed := strings.TrimSpace(lastAnswer); trimmed != "" {
-			b.WriteString("\n\nAnswer to verify:\n")
+			b.WriteString("\n\nLatest answer / proposal in this chat:\n")
 			b.WriteString(truncateRunes(trimmed, discussAnswerSnippetRunes))
 		}
+		b.WriteString("\n\nEnd your review with this small JSON block so the server knows whether reviewers need a cross-check round:\n")
+		b.WriteString("```discuss-status\n")
+		b.WriteString(`{"stance":"Clean | Found issues","resolved":true,"remaining_split":"Set resolved=false and summarize the key issue(s) if you found any must-fix or risk; set resolved=true with empty remaining_split only if no real blockers were found."}`)
+		b.WriteString("\n```")
 	case discussModeSolveTogether:
 		b.WriteString("You are working in parallel with other models to solve a hard problem. Focus specifically on your assigned investigation track so the team covers distinct ground.\n\n")
 		b.WriteString("Assigned track: ")
@@ -508,6 +533,9 @@ func discussFollowupPrompt(mode string, round int, question, selfID string, pane
 	if mode == discussModeSolveTogether {
 		b.WriteString(fmt.Sprintf("[Discussion · Round %d (%s)]\n", round, discussPhaseLabel(mode, round)))
 		b.WriteString("Below are the findings from the other investigation tracks on this problem:\n\n")
+	} else if mode == discussModeReview || mode == discussModeSecondOpinion {
+		b.WriteString(fmt.Sprintf("[Discussion · Round %d (%s)]\n", round, discussPhaseLabel(mode, round)))
+		b.WriteString("Below are the other reviewers' anonymized findings from Round 1 (do not speculate on which model wrote which):\n\n")
 	} else {
 		b.WriteString(fmt.Sprintf("[Discussion · Round %d (%s)]\n", round, discussPhaseLabel(mode, round)))
 		b.WriteString("Below are the other panelists' anonymized positions from the previous round (do not speculate on which model wrote which):\n\n")
@@ -546,12 +574,14 @@ func discussFollowupPrompt(mode string, round int, question, selfID string, pane
 	}
 	if mode == discussModeSolveTogether {
 		b.WriteString("Combine your track's findings with the other tracks above. Flag any contradiction, missing edge case, or untested assumption, and refine the unified plan.\n")
+	} else if mode == discussModeReview || mode == discussModeSecondOpinion {
+		b.WriteString("Cross-check the other reviewers' findings against the actual code: confirm real bugs/risks, refute false positives with evidence, and call out any catch you still stand by.\n")
 	} else {
 		b.WriteString("Critique the other proposals sharply: point out concrete bugs, missed edge cases, or false assumptions. Explicitly state what you now adopt, what you still defend, and whether any real disagreement remains.\n")
 	}
 	b.WriteString("\nEnd your reply with this small JSON block so the server knows whether another round is needed:\n")
 	b.WriteString("```discuss-status\n")
-	b.WriteString(`{"stance":"Revised | Defended | Converged | Found gap","resolved":true,"remaining_split":"Leave empty if converged, or 1 short sentence describing the unresolved split."}`)
+	b.WriteString(`{"stance":"Revised | Defended | Converged | Confirmed | Found gap","resolved":true,"remaining_split":"Leave empty if converged, or 1 short sentence describing the unresolved split."}`)
 	b.WriteString("\n```")
 	return b.String()
 }
@@ -685,8 +715,8 @@ func parseDiscussSynthesis(raw string, d *chatDiscussion) *discussSynthesis {
 
 func defaultSynthesisHeadline(mode string) string {
 	switch mode {
-	case discussModeSecondOpinion:
-		return "Second opinion verdict"
+	case discussModeReview, discussModeSecondOpinion:
+		return "Multi-model review verdict"
 	case discussModeSolveTogether:
 		return "Combined solution"
 	default:
@@ -696,7 +726,7 @@ func defaultSynthesisHeadline(mode string) string {
 
 func defaultSynthesisNextAction(mode string) string {
 	switch mode {
-	case discussModeSecondOpinion:
+	case discussModeReview, discussModeSecondOpinion:
 		return "Apply review findings in chat"
 	case discussModeSolveTogether:
 		return "Start fix & verification"
@@ -706,17 +736,16 @@ func defaultSynthesisNextAction(mode string) string {
 }
 
 func shouldStopEarlyAfterRound(d *chatDiscussion, round int, steeringBeforeRound int) (bool, string) {
-	if d.Mode == discussModeSecondOpinion {
-		return false, "single_round"
-	}
 	if round >= d.MaxRounds {
 		return false, "round_limit"
 	}
-	if round < 2 {
-		return false, ""
-	}
 	// If the user steered during this round, run the next round so all panelists see the constraint.
 	if len(d.SteeringNotes) > steeringBeforeRound {
+		return false, ""
+	}
+	// In Debate and Solve together, always run at least Round 2 so models critique / combine findings.
+	// In Review, Round 1 alone can stop early if every active reviewer independently reports clean (no blockers).
+	if d.Mode != discussModeReview && d.Mode != discussModeSecondOpinion && round < 2 {
 		return false, ""
 	}
 	activeCount := 0
@@ -739,6 +768,9 @@ func shouldStopEarlyAfterRound(d *chatDiscussion, round int, steeringBeforeRound
 		}
 	}
 	if activeCount > 0 && allResolved {
+		if (d.Mode == discussModeReview || d.Mode == discussModeSecondOpinion) && round == 1 {
+			return true, "clean_review"
+		}
 		return true, "resolved_early"
 	}
 	return false, ""
@@ -789,6 +821,149 @@ func (api *StreamingAPI) handleChatDiscussions(w http.ResponseWriter, r *http.Re
 	}
 }
 
+type discussPreferredModel struct {
+	Engine       string `json:"engine"`
+	Provider     string `json:"provider"`
+	ModelID      string `json:"model_id"`
+	ConnectionID string `json:"connection_id,omitempty"`
+	ChatCount    int    `json:"chat_count"`
+	LastUsedAt   string `json:"last_used_at,omitempty"`
+}
+
+// preferredDiscussModelsForUser inspects the owner's saved chats across projects in the
+// conversation registry to rank providers by real usage frequency/recency and pick the
+// owner's last-used model for each provider (skipping hidden side copies).
+func preferredDiscussModelsForUser(ctx context.Context, userID string, options []agentprofiles.ProviderOption) []discussPreferredModel {
+	if strings.TrimSpace(userID) == "" {
+		return nil
+	}
+	store := defaultProductConversationRegistryStore()
+	path := productConversationRegistryPath(userID)
+	mu := productConversationRegistryMutex(path)
+	mu.RLock()
+	doc, err := store.directoryReadDocument(ctx, path)
+	mu.RUnlock()
+	if err != nil {
+		return nil
+	}
+
+	resolveProvider := func(rawEngineOrProvider string) (engine, provider string) {
+		raw := strings.TrimSpace(rawEngineOrProvider)
+		if raw == "" {
+			return "", ""
+		}
+		if opt, ok := findProviderOptionByID(options, raw); ok {
+			return opt.ID, firstNonEmptyTrimmed(opt.Provider, opt.ID)
+		}
+		for _, opt := range options {
+			if strings.EqualFold(strings.TrimSpace(opt.Provider), raw) {
+				return opt.ID, strings.TrimSpace(opt.Provider)
+			}
+		}
+		return raw, raw
+	}
+
+	type usageAgg struct {
+		engine       string
+		provider     string
+		chatCount    int
+		lastUsedAt   string
+		lastModelID  string
+		lastConnID   string
+		modelCounts  map[string]int
+		modelLastAt  map[string]string
+		modelConnID  map[string]string
+	}
+	byProvider := map[string]*usageAgg{}
+	recordSample := func(rawEngine, modelID, connID, ts string) {
+		engine, provider := resolveProvider(rawEngine)
+		if provider == "" {
+			return
+		}
+		agg := byProvider[provider]
+		if agg == nil {
+			agg = &usageAgg{
+				engine:      engine,
+				provider:    provider,
+				modelCounts: map[string]int{},
+				modelLastAt: map[string]string{},
+				modelConnID: map[string]string{},
+			}
+			byProvider[provider] = agg
+		}
+		agg.chatCount++
+		if ts > agg.lastUsedAt {
+			agg.lastUsedAt = ts
+		}
+		mid := strings.TrimSpace(modelID)
+		if mid == "" {
+			return
+		}
+		agg.modelCounts[mid]++
+		if ts >= agg.modelLastAt[mid] {
+			agg.modelLastAt[mid] = ts
+			if strings.TrimSpace(connID) != "" {
+				agg.modelConnID[mid] = strings.TrimSpace(connID)
+			}
+		}
+		if ts >= agg.lastUsedAt || agg.lastModelID == "" {
+			agg.lastModelID = mid
+			agg.lastConnID = strings.TrimSpace(connID)
+		}
+	}
+
+	for entryKey, rec := range doc.Entries {
+		if hiddenFromTabStrip(rec.ConversationKey) {
+			continue
+		}
+		id := doc.Agents[entryKey]
+		// Pair each model_id strictly with its own matching engine/provider source so a
+		// switched chat never mixes one provider's model with another provider's engine.
+		if strings.TrimSpace(id.Engine) != "" {
+			ts := firstNonEmptyTrimmed(id.UpdatedAt, rec.UpdatedAt, rec.CreatedAt)
+			recordSample(id.Engine, id.ModelID, id.ConnectionID, ts)
+			continue
+		}
+		if strings.TrimSpace(rec.Provider) != "" {
+			ts := firstNonEmptyTrimmed(rec.UpdatedAt, rec.CreatedAt)
+			recordSample(rec.Provider, rec.ModelID, rec.ConnectionID, ts)
+		}
+	}
+
+	out := make([]discussPreferredModel, 0, len(byProvider))
+	for _, agg := range byProvider {
+		chosenModel := agg.lastModelID
+		chosenConn := agg.lastConnID
+		if chosenModel == "" && len(agg.modelCounts) > 0 {
+			bestCount := -1
+			bestAt := ""
+			for mid, cnt := range agg.modelCounts {
+				if cnt > bestCount || (cnt == bestCount && agg.modelLastAt[mid] > bestAt) {
+					bestCount = cnt
+					bestAt = agg.modelLastAt[mid]
+					chosenModel = mid
+					chosenConn = agg.modelConnID[mid]
+				}
+			}
+		}
+		out = append(out, discussPreferredModel{
+			Engine:       agg.engine,
+			Provider:     agg.provider,
+			ModelID:      chosenModel,
+			ConnectionID: chosenConn,
+			ChatCount:    agg.chatCount,
+			LastUsedAt:   agg.lastUsedAt,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].ChatCount != out[j].ChatCount {
+			return out[i].ChatCount > out[j].ChatCount
+		}
+		return out[i].LastUsedAt > out[j].LastUsedAt
+	})
+	return out
+}
+
 func (api *StreamingAPI) handleListChatDiscussions(w http.ResponseWriter, r *http.Request) {
 	key := strings.TrimSpace(r.URL.Query().Get("conversation_key"))
 	if key == "" {
@@ -803,13 +978,18 @@ func (api *StreamingAPI) handleListChatDiscussions(w http.ResponseWriter, r *htt
 		externalError(w, http.StatusForbidden, "discuss_unavailable", "Open a project chat to view multi-model discussions.")
 		return
 	}
+	preferred := preferredDiscussModelsForUser(r.Context(), user, slot.profile.Runtime.ProviderOptions)
 	source, found, err := crewTabForKey(r.Context(), user, slot.profile.ID, slot.binding.ConversationKey, slot.binding.WorkspacePath)
 	if err != nil {
 		externalFailure(w, err)
 		return
 	}
 	if !found {
-		writeAgentProfileJSON(w, http.StatusOK, map[string]any{"items": []*chatDiscussion{}, "can_start": slot.canBuild})
+		writeAgentProfileJSON(w, http.StatusOK, map[string]any{
+			"items":            []*chatDiscussion{},
+			"can_start":        slot.canBuild,
+			"preferred_models": preferred,
+		})
 		return
 	}
 	canStart := source.OwnerID == user && slot.canBuild && canUseCapLayerProfile(r.Context(), slot.profile.ID)
@@ -818,11 +998,12 @@ func (api *StreamingAPI) handleListChatDiscussions(w http.ResponseWriter, r *htt
 		api.refreshDiscussionCosts(item)
 	}
 	project := crewResourceProjectID(source.Record.ConversationKey)
-	logOnChange("discuss-list|"+project+"|"+user+"|"+source.Record.SessionID, "[CHAT_DISCUSS] event=list project=%s source=%s user=%s can_start=%t count=%d", project, source.Record.SessionID, user, canStart, len(items))
+	logOnChange("discuss-list|"+project+"|"+user+"|"+source.Record.SessionID, "[CHAT_DISCUSS] event=list project=%s source=%s user=%s can_start=%t count=%d preferred=%d", project, source.Record.SessionID, user, canStart, len(items), len(preferred))
 	writeAgentProfileJSON(w, http.StatusOK, map[string]any{
-		"items":     items,
-		"can_start": canStart,
-		"owner_id":  source.OwnerID,
+		"items":            items,
+		"can_start":        canStart,
+		"owner_id":         source.OwnerID,
+		"preferred_models": preferred,
 	})
 }
 
@@ -867,10 +1048,13 @@ func (api *StreamingAPI) handleStartChatDiscussion(w http.ResponseWriter, r *htt
 	mode, modeOK := normalizeDiscussMode(input.Mode)
 	if !modeOK {
 		log.Printf("[CHAT_DISCUSS] event=refused reason=invalid_mode mode=%q", input.Mode)
-		externalError(w, http.StatusBadRequest, "invalid_mode", "Choose Second opinion, Debate, or Solve together.")
+		externalError(w, http.StatusBadRequest, "invalid_mode", "Choose Review, Debate, or Solve together.")
 		return
 	}
 	question := strings.TrimSpace(input.Question)
+	if question == "" && mode == discussModeReview {
+		question = "Review this chat's work, changed code, and latest answer for bugs, regressions, edge cases, and missing checks."
+	}
 	if question == "" {
 		externalError(w, http.StatusBadRequest, "invalid_request", "Describe the question or problem to discuss.")
 		return
@@ -884,19 +1068,13 @@ func (api *StreamingAPI) handleStartChatDiscussion(w http.ResponseWriter, r *htt
 		externalError(w, http.StatusBadRequest, "invalid_models", "Pick between 2 and 4 models for a discussion.")
 		return
 	}
-	maxRounds := input.MaxRounds
-	if mode == discussModeSecondOpinion {
-		maxRounds = 1
-	} else {
-		if maxRounds <= 0 {
-			maxRounds = discussDefaultMaxRounds
-		}
-		if maxRounds < 2 {
-			maxRounds = 2
-		}
-		if maxRounds > discussMaxConfiguredRound {
-			maxRounds = discussMaxConfiguredRound
-		}
+	// Rounds are agentic: models converge and stop early automatically; internal safety cap prevents loops.
+	maxRounds := discussDefaultMaxRounds
+	if mode == discussModeReview {
+		maxRounds = discussReviewAutoMaxRound
+	}
+	if input.MaxRounds > 0 && input.MaxRounds <= discussMaxConfiguredRound {
+		maxRounds = input.MaxRounds
 	}
 
 	user, slot, ok := api.agentProfileConversationSlot(w, r, input.ConversationKey)
@@ -971,8 +1149,18 @@ func (api *StreamingAPI) handleStartChatDiscussion(w http.ResponseWriter, r *htt
 		}
 	}
 	lastAnswer := strings.TrimSpace(input.LastAnswer)
-	if lastAnswer == "" && mode == discussModeSecondOpinion {
+	if lastAnswer == "" && mode == discussModeReview {
 		lastAnswer = extractLastAssistantAnswer(history)
+	}
+	var reviewWork string
+	var reviewGuidelines reviewGuidelinesResult
+	if mode == discussModeReview {
+		reviewGuidelines = loadReviewGuidelines(r.Context(), user, source.Record.WorkspacePath)
+		if api.eventStore != nil {
+			if fileHistory, err := api.eventStore.ReadChatFileHistory(r.Context(), source.Record.SessionID); err == nil {
+				reviewWork, _, _ = reviewChatWork(fileHistory)
+			}
+		}
 	}
 
 	discussionID := "disc-" + uuid.NewString()[:12]
@@ -981,7 +1169,7 @@ func (api *StreamingAPI) handleStartChatDiscussion(w http.ResponseWriter, r *htt
 	for i, item := range resolved {
 		alias := fmt.Sprintf("Proposal %c", 'A'+i)
 		role := ""
-		if mode == discussModeSecondOpinion {
+		if mode == discussModeReview {
 			alias = fmt.Sprintf("Reviewer %d", i+1)
 		} else if mode == discussModeSolveTogether {
 			role = discussSolveRoleFor(i, len(resolved))
@@ -1012,6 +1200,9 @@ func (api *StreamingAPI) handleStartChatDiscussion(w http.ResponseWriter, r *htt
 		Mode:                  mode,
 		Question:              question,
 		LastAnswer:            lastAnswer,
+		ReviewWork:            reviewWork,
+		ReviewGuidelines:      reviewGuidelines.Content,
+		ReviewGuidelinesUsed:  reviewGuidelines.Applied,
 		MaxRounds:             maxRounds,
 		CurrentRound:          1,
 		PhaseLabel:            discussPhaseLabel(mode, 1),
@@ -1353,7 +1544,7 @@ func (api *StreamingAPI) runDiscussionLoop(
 		stopEarly, stopReason := shouldStopEarlyAfterRound(after, round, steeringBefore)
 		log.Printf("[CHAT_DISCUSS] event=round_complete project=%s discussion=%s round=%d succeeded=%d failed=%d stop_early=%t reason=%s",
 			after.ProjectID, discussionID, round, succeeded, failed, stopEarly, stopReason)
-		if stopEarly || round >= after.MaxRounds || after.Mode == discussModeSecondOpinion {
+		if stopEarly || round >= after.MaxRounds {
 			defaultDiscussStore.update(discussionID, func(d *chatDiscussion) {
 				d.StoppedEarly = stopEarly
 				if stopReason != "" {
@@ -1438,7 +1629,7 @@ func (api *StreamingAPI) runSinglePanelistRound(
 	sessionID := panelist.SessionID
 	if convKey == "" || sessionID == "" {
 		parentName := firstNonEmptyTrimmed(source.Identity.Name, source.Record.Title, "Chat")
-		forkNote := discussPanelistForkNote(snapshot.Mode, parentName, panelist.Alias, panelist.Role)
+		forkNote := discussPanelistForkNote(snapshot.Mode, parentName, panelist.Alias, panelist.Role, snapshot.ReviewGuidelines)
 		createdKey, createdSession, err := api.createDiscussHiddenCopy(ctx, headers, slot, source, history, snapshot.ID, panelist, forkNote)
 		if err != nil {
 			api.markPanelistFailed(snapshot.ID, panelist.ID, round, started, err.Error())
@@ -1460,7 +1651,7 @@ func (api *StreamingAPI) runSinglePanelistRound(
 
 	var prompt string
 	if round <= 1 {
-		prompt = discussRound1Prompt(snapshot.Mode, snapshot.Question, panelist.Role, snapshot.LastAnswer)
+		prompt = discussRound1Prompt(snapshot.Mode, snapshot.Question, panelist.Role, snapshot.LastAnswer, snapshot.ReviewWork)
 	} else {
 		latest := defaultDiscussStore.get(snapshot.ID)
 		if latest == nil {
@@ -1880,13 +2071,13 @@ func (api *StreamingAPI) registerDiscussTool(registrar definitionToolRegistrar, 
 			},
 			"mode": map[string]interface{}{
 				"type":        "string",
-				"enum":        []string{"second_opinion", "debate", "solve_together"},
-				"description": "For action=start: second_opinion (independently verify the last answer), debate (blind proposals + anonymized critique + preserved minority view), or solve_together (divide into parallel investigation tracks and combine).",
+				"enum":        []string{"review", "debate", "solve_together"},
+				"description": "For action=start: review (independent multi-model audit of code changes, plan, or last answer + cross-check if issues found), debate (blind proposals + anonymized critique + preserved minority view), or solve_together (divide into parallel investigation tracks and combine).",
 			},
 			"question": map[string]interface{}{
 				"type":        "string",
 				"maxLength":   discussQuestionMaxRunes,
-				"description": "For action=start: the hard problem, decision, or answer to discuss.",
+				"description": "For action=start: the hard problem, decision, or review focus (optional in review mode).",
 			},
 			"models": map[string]interface{}{
 				"type":        "array",
@@ -1903,12 +2094,6 @@ func (api *StreamingAPI) registerDiscussTool(registrar definitionToolRegistrar, 
 						"label":         map[string]interface{}{"type": "string"},
 					},
 				},
-			},
-			"max_rounds": map[string]interface{}{
-				"type":        "integer",
-				"minimum":     1,
-				"maximum":     discussMaxConfiguredRound,
-				"description": "Optional for debate/solve_together: maximum rounds (2 or 3; stops early when resolved). Ignored for second_opinion (always 1).",
 			},
 			"discussion_id": map[string]interface{}{
 				"type":        "string",
@@ -2009,7 +2194,7 @@ func (api *StreamingAPI) registerDiscussTool(registrar definitionToolRegistrar, 
 			return "", fmt.Errorf("action must be start, list, status, steer, stop, or resume")
 		}
 	}
-	description := "Run a read-only multi-model discussion (2-4 models across connected providers) inside this chat: second_opinion (verify the last answer), debate (blind proposals + anonymized critique + preserved minority view), or solve_together (parallel investigation tracks). Use action=start, status, list, steer, stop, or resume."
+	description := "Run a read-only multi-model discussion (2-4 models across connected providers) inside this chat with agentic rounds: review (audit changed code, plan, or last answer), debate (blind proposals + anonymized critique + preserved minority view), or solve_together (parallel investigation tracks). Use action=start, status, list, steer, stop, or resume."
 	if gate != nil {
 		gate.Declare(discussToolName)
 	}
