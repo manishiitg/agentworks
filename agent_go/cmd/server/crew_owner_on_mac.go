@@ -156,7 +156,7 @@ func setCrewMacPair(header http.Header, owner string, c desktopConnection, route
 	if local == "" {
 		return
 	}
-	if b, err := crewroot.ReadSync(local); err == nil && b != nil && b.PairID != "" {
+	if b, err := crewroot.ReadSync(local); err == nil && b != nil && b.PairID != "" && b.Editing != "server" {
 		header.Set(crewMacPairHeader, b.PairID)
 	}
 }

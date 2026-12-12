@@ -1,8 +1,11 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -429,5 +432,109 @@ func TestCrewOwnersPhoneChangesOnlySharing(t *testing.T) {
 		if got := strings.Contains(w.Body.String(), "change_on_mac"); got != refusedOnPhone {
 			t.Fatalf("%s from the owner's phone: %d %s", body, w.Code, w.Body.String())
 		}
+	}
+}
+
+// #7416: a non-owner Team member whose Mac has the active local copy must see place=mac
+// (and have their missing Mac record saved) instead of "This project works on the website".
+func TestCrewTeamMemberLocalCopyRecordsMacPlace(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	t.Setenv("MULTI_USER_MODE", "true")
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","products":["work"]},{"id":"member","username":"member","products":["work"]}]}`)
+	if err := withProjectOwnerRegistry(t).Register(projectOwnerRecord{Product: "work", Folder: "member-place", ProjectID: "member-place", OwnerID: "owner"}); err != nil {
+		t.Fatal(err)
+	}
+	macCrewOnlineCopy(t, "member-place")
+	if err := writeCrewTeam(crewTeam{ProjectID: "member-place", OwnerID: "owner", Name: "Example", On: true, People: []crewTeamPerson{{UserID: "member"}}}); err != nil {
+		t.Fatal(err)
+	}
+	router := mux.NewRouter()
+	(&StreamingAPI{}).registerCrewTeamRoutes(router.PathPrefix("/api").Subrouter())
+
+	var logs bytes.Buffer
+	prevOut := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(prevOut) })
+	logOnChangeLast.Delete("crew_team_member_place|member-place|member")
+
+	readTab := func(macPair string) crewTeamTabReply {
+		t.Helper()
+		r := httptest.NewRequest("GET", "/api/crew-teams/member-place/tab", nil)
+		if macPair != "" {
+			r.Header.Set(crewMacPairHeader, macPair)
+		}
+		r = r.WithContext(context.WithValue(r.Context(), UserContextKey, &UserClaims{UserID: "member", Username: "member"}))
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		if w.Code != 200 {
+			t.Fatalf("GET /tab failed: %d %s", w.Code, w.Body.String())
+		}
+		var reply crewTeamTabReply
+		if err := json.Unmarshal(w.Body.Bytes(), &reply); err != nil {
+			t.Fatal(err)
+		}
+		return reply
+	}
+
+	// 1. No Mac record and no local-copy header -> web (reason=no_mac_record).
+	if reply := readTab(""); reply.Team.Where != "web" {
+		t.Fatalf("expected web without Mac record, got %q", reply.Team.Where)
+	}
+	if !strings.Contains(logs.String(), "[CREW_TEAM] project=member-place event=member_place user=member where=web reason=no_mac_record") {
+		t.Fatalf("missing no_mac_record log: %s", logs.String())
+	}
+
+	// 2. Member's Mac calls with its active local copy pair -> recorded on disk, returns mac (reason=local_copy).
+	if reply := readTab("member-mac-pair-1"); reply.Team.Where != "mac" {
+		t.Fatalf("expected mac when local copy header is sent, got %q", reply.Team.Where)
+	}
+	saved, err := readCrewTeam("member-place")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pair, ok := saved.memberMac("member"); !ok || pair != "member-mac-pair-1" {
+		t.Fatalf("expected member Mac pair recorded, got ok=%t pair=%q", ok, pair)
+	}
+	if !strings.Contains(logs.String(), "[CREW_TEAM] project=member-place event=member_place user=member where=mac reason=local_copy") {
+		t.Fatalf("missing local_copy log: %s", logs.String())
+	}
+
+	// 3. Subsequent read (even without header) agrees: where=mac (reason=mac_recorded), and second machine does not overwrite (#6806).
+	if reply := readTab("other-mac-pair-2"); reply.Team.Where != "mac" {
+		t.Fatalf("expected mac on subsequent read, got %q", reply.Team.Where)
+	}
+	savedAfter, err := readCrewTeam("member-place")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pair, ok := savedAfter.memberMac("member"); !ok || pair != "member-mac-pair-1" {
+		t.Fatalf("existing Mac pair must not be overwritten, got ok=%t pair=%q", ok, pair)
+	}
+	if !strings.Contains(logs.String(), "[CREW_TEAM] project=member-place event=member_place user=member where=mac reason=mac_recorded") {
+		t.Fatalf("missing mac_recorded log: %s", logs.String())
+	}
+
+	// 4. setCrewMacPair sends header only for active local copies (Editing != "server").
+	localProj := "local-member-copy"
+	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: localProj, ProjectID: localProj, OwnerID: "default"}); err != nil {
+		t.Fatal(err)
+	}
+	conn := desktopConnection{ID: "srv-1"}
+	if err := crewroot.WriteSync(localProj, crewroot.SyncBinding{Mode: "relay", PairID: "member-mac-pair-1", Side: "local", Editing: "local", ConnectionID: "srv-1", PeerProjectID: "member-place"}); err != nil {
+		t.Fatal(err)
+	}
+	hLocal := make(http.Header)
+	setCrewMacPair(hLocal, "default", conn, "/api/crew-teams/member-place/tab")
+	if got := hLocal.Get(crewMacPairHeader); got != "member-mac-pair-1" {
+		t.Fatalf("expected X-AgentWorks-Mac-Pair for active local copy, got %q", got)
+	}
+	if err := crewroot.WriteSync(localProj, crewroot.SyncBinding{Mode: "relay", PairID: "member-mac-pair-1", Side: "local", Editing: "server", ConnectionID: "srv-1", PeerProjectID: "member-place"}); err != nil {
+		t.Fatal(err)
+	}
+	hServer := make(http.Header)
+	setCrewMacPair(hServer, "default", conn, "/api/crew-teams/member-place/tab")
+	if got := hServer.Get(crewMacPairHeader); got != "" {
+		t.Fatalf("expected no X-AgentWorks-Mac-Pair after remove-from-mac (Editing=server), got %q", got)
 	}
 }
