@@ -1,3 +1,4 @@
+import { readProjectMemory } from './readProjectMemory'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { useWorkspaceViewTarget } from '../../hooks/useWorkspaceViewTarget'
 import { Brain, Loader2, Sparkles } from 'lucide-react'
@@ -65,8 +66,10 @@ async function loadCrewSkills(workspacePath: string, files: Pick<CrewFileClient,
   return [...deduplicated.values()].sort((a, b) => a.name.localeCompare(b.name))
 }
 
-export function WorkMemoryPanel({ workspacePath, onOpenFile, fileClient, memoryEnabled = true, skillsEnabled = true, skillsManager, embedded = false }: {
+export function WorkMemoryPanel({ workspacePath, filesPath, projectId, onOpenFile, fileClient, memoryEnabled = true, skillsEnabled = true, skillsManager, embedded = false }: {
   workspacePath: string
+  filesPath?: string
+  projectId?: string
   onOpenFile: (filePath: string) => void
   /** Shared Crews pass the mediated client; owned Crews use the proxy. */
   fileClient?: CrewFileClient
@@ -80,7 +83,7 @@ export function WorkMemoryPanel({ workspacePath, onOpenFile, fileClient, memoryE
   const [tab, setTab] = useState('memory')
   const activeTab = tab === 'memory' && memoryEnabled ? 'memory' : skillsEnabled ? 'skills' : 'memory'
   useWorkspaceViewTarget('memory', target => { if ((target === 'memory' && memoryEnabled) || (target === 'skills' && skillsEnabled)) setTab(target) }, !embedded)
-  const [content, setContent] = useState('')
+  const [memory, setMemory] = useState({ root: workspacePath, content: '' })
   const [skills, setSkills] = useState<CrewSkill[]>([])
   const [loading, setLoading] = useState(true)
   const [memoryError, setMemoryError] = useState<string | null>(null)
@@ -96,19 +99,17 @@ export function WorkMemoryPanel({ workspacePath, onOpenFile, fileClient, memoryE
     setSkillsError(null)
     const files = fileClient ?? proxyCrewFileClient
     void Promise.allSettled([
-      memoryEnabled ? files.readFile(`${workspacePath}/MEMORY.md`) : Promise.resolve({ data: { content: '' } }),
+      memoryEnabled ? readProjectMemory(files, workspacePath, fileClient ? undefined : filesPath) : Promise.resolve({ root: workspacePath, content: '', source: 'disabled' }),
       skillsEnabled && !managedSkills ? loadCrewSkills(workspacePath, files) : Promise.resolve([]),
     ]).then(([memoryResult, skillsResult]) => {
       if (cancelled) return
       if (memoryResult.status === 'fulfilled') {
-        const body = memoryResult.value?.data?.content
-        setContent(typeof body === 'string' ? body : '')
+        setMemory(memoryResult.value)
+        if (memoryEnabled) console.info('[PROJECT_MEMORY]', { event: 'read', project: projectId, source: memoryResult.value.source, chars: memoryResult.value.content.length })
       } else {
-        const status = (memoryResult.reason as { response?: { status?: number } } | undefined)?.response?.status
-        // A new Crew project legitimately has no memory file yet. Other
-        // failures must stay visible instead of masquerading as empty memory.
-        setContent('')
-        if (status !== 404) setMemoryError('Project memory could not be loaded.')
+        setMemory({ root: workspacePath, content: '' })
+        setMemoryError('Project memory could not be loaded.')
+        console.warn('[PROJECT_MEMORY]', { event: 'read', project: projectId, reason: 'read_failed' })
       }
       if (skillsResult.status === 'fulfilled') {
         setSkills(skillsResult.value)
@@ -120,7 +121,7 @@ export function WorkMemoryPanel({ workspacePath, onOpenFile, fileClient, memoryE
       if (!cancelled) setLoading(false)
     })
     return () => { cancelled = true }
-  }, [fileClient, refreshNonce, workspacePath, memoryEnabled, skillsEnabled, managedSkills])
+  }, [fileClient, refreshNonce, filesPath, projectId, workspacePath, memoryEnabled, skillsEnabled, managedSkills])
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
@@ -180,10 +181,10 @@ export function WorkMemoryPanel({ workspacePath, onOpenFile, fileClient, memoryE
 
             {activeTab === 'memory' && <section className="min-w-0 rounded-lg border border-border bg-card p-5 shadow-sm">
               {memoryError && <p className="mb-4 rounded-md bg-destructive/10 p-3 text-xs text-destructive">{memoryError}</p>}
-              {content.trim() ? (
+              {memoryError ? null : memory.content.trim() ? (
                 <MarkdownRenderer
-                  content={content}
-                  basePath={`${workspacePath}/MEMORY.md`}
+                  content={memory.content}
+                  basePath={`${memory.root}/MEMORY.md`}
                   className="[&_h1:first-child]:mt-0"
                 />
               ) : (
