@@ -237,10 +237,13 @@ func TestOIDCCallbackRefusesOutsideGroupAndSignsInMember(t *testing.T) {
 		t.Fatalf("outside the group: status=%d body=%s", w.Code, w.Body.String())
 	}
 
+	// Without a required group the provider vouches for nobody, so a stranger still needs an account.
+	p.RequiredGroup = ""
 	idp.idToken = func(nonce string) jwt.MapClaims { c := base(nonce); c["email"] = "stranger@example.com"; return c }
 	if w := callback("cb-stranger"); w.Code != http.StatusForbidden || *content != initial {
-		t.Fatalf("a group member without an account got in: status=%d", w.Code)
+		t.Fatalf("a stranger without an account got in: status=%d", w.Code)
 	}
+	p.RequiredGroup = "/apps/AgentWorks"
 
 	idp.idToken = base
 	w := callback("cb-member")
@@ -265,5 +268,70 @@ func TestOIDCProviderListedWithLabel(t *testing.T) {
 	infos := GetProviderInfoList("https://agents.example.com")
 	if len(infos) != 1 || infos[0].Name != "oidc" || infos[0].Type != "oauth" || infos[0].Label != "Company sign-in" {
 		t.Fatalf("providers %+v", infos)
+	}
+}
+
+// Decision 2026-12-12: a member of the required group gets an account at first sign-in (creator, work by
+// default, never admin); the second sign-in reuses it; the email domain limit and a bad role setting still refuse.
+func TestOIDCGroupMemberGetsAccountAtFirstSignIn(t *testing.T) {
+	t.Setenv("MULTI_USER_MODE", "true")
+	t.Setenv("AUTH_PROVIDERS", "oidc")
+	t.Setenv("AUTH_SECRET", "test-auth-secret-with-enough-entropy")
+	idp, p := newTestIDP(t)
+	original := GetAuthProviders()
+	authProviders = map[string]AuthProvider{"oidc": p}
+	t.Cleanup(func() { authProviders = original })
+	initial := `{"users":[{"id":"existing-account","username":"person","email":"person@example.com","products":["code"]}]}`
+	content := withMemoryUserDirectory(t, initial)
+	base := idp.idToken
+	idp.idToken = func(nonce string) jwt.MapClaims {
+		c := base(nonce)
+		c["sub"], c["email"], c["preferred_username"] = "kc-new-1", "New.Member@example.com", "new.member"
+		return c
+	}
+	callback := func(state string) *httptest.ResponseRecorder {
+		storeState(state, "oidc", "https://agents.example.com/auth/callback", "")
+		idp.start(p, state)
+		w := httptest.NewRecorder()
+		(&StreamingAPI{}).handleAuthCallback(w, httptest.NewRequest("GET", "/api/auth/callback?state="+state+"&code=good-code", nil))
+		return w
+	}
+
+	t.Setenv("OIDC_NEW_ACCOUNT_ROLE", "admin")
+	if w := callback("new-admin-role"); w.Code != http.StatusForbidden || *content != initial {
+		t.Fatalf("admin role setting made an account: status=%d", w.Code)
+	}
+	t.Setenv("OIDC_NEW_ACCOUNT_ROLE", "")
+	t.Setenv("AUTH_ALLOWED_EMAIL_DOMAINS", "other.example.org")
+	if w := callback("new-wrong-domain"); w.Code != http.StatusForbidden || *content != initial {
+		t.Fatalf("email outside the allowed domains made an account: status=%d", w.Code)
+	}
+	t.Setenv("AUTH_ALLOWED_EMAIL_DOMAINS", "")
+
+	w := callback("new-member")
+	if w.Code != http.StatusOK {
+		t.Fatalf("group member refused: status=%d body=%s", w.Code, w.Body.String())
+	}
+	var first AuthResponse
+	if json.Unmarshal(w.Body.Bytes(), &first) != nil || first.User.ID != "kc-new-1" || first.Token == "" {
+		t.Fatalf("response %s", w.Body.String())
+	}
+	dir, err := readUserDirectoryFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := dir.byEmail("new.member@example.com")
+	if rec == nil || rec.ID != "kc-new-1" || rec.Username != "new.member" || rec.Admin || roleForRecord(rec) != UserRoleCreator ||
+		strings.Join(rec.Products, ",") != "work" || rec.SSO == nil || rec.SSO.Provider != "oidc" || rec.SSO.ExternalID != "kc-new-1" {
+		t.Fatalf("new account %+v", rec)
+	}
+
+	w = callback("new-member-again")
+	var second AuthResponse
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &second) != nil || second.User.ID != "kc-new-1" {
+		t.Fatalf("second sign-in: status=%d body=%s", w.Code, w.Body.String())
+	}
+	if strings.Count(*content, "new.member@example.com") != 1 {
+		t.Fatalf("second sign-in duplicated the account: %s", *content)
 	}
 }

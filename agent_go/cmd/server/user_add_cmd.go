@@ -11,7 +11,7 @@ import (
 
 // `server add-user` creates an account the way the Users panel does, for an administrator working on
 // the host (deploy/common/provision-slots.sh adduser calls it, then assigns a slot).
-// Signing in never creates an account, so this is how a person gets one.
+// Signing in creates an account only on an OIDC server with a required group (#7299); elsewhere this is how a person gets one.
 var addUserCmd = &cobra.Command{
 	Use:   "add-user",
 	Short: "Add a person to the user directory (an account an administrator provisions)",

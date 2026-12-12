@@ -43,6 +43,9 @@ type ExternalUser struct {
 	Email         string
 	Username      string
 	Provider      string // "cognito", "supabase", "simple"
+	// CreateAccount: the provider vouches that this person may get an account at first sign-in (an OIDC
+	// sign-in that passed the required group, #7299). Without it a sign-in needs an existing account.
+	CreateAccount bool
 }
 
 // ProviderInfo represents provider information returned to frontend

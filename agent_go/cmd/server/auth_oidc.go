@@ -28,7 +28,9 @@ import (
 // Endpoints come from the issuer's discovery document; the flow is authorization code with PKCE, state and
 // nonce; the ID token is verified against the issuer's JWKS. When OIDC_REQUIRED_GROUP is set, only members of
 // that group (read from the ID token's groups claim) get through. Signing in still needs an account in the
-// user directory, like every other provider.
+// user directory, unless a required group is set: then a group member without one gets an account at first
+// sign-in (OIDC_NEW_ACCOUNT_ROLE, default creator, never admin; OIDC_NEW_ACCOUNT_PRODUCTS, default work).
+// Decision 2026-12-12 "the Keycloak group decides, accounts made at first sign-in".
 //
 // Configuration (server environment): OIDC_ISSUER_URL, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET (never logged),
 // OIDC_SCOPES (default "openid email profile"), OIDC_GROUPS_CLAIM (default "groups"), OIDC_REQUIRED_GROUP
@@ -229,7 +231,25 @@ func (p *OIDCProvider) ExchangeCode(ctx context.Context, code, redirectURI, stat
 		Email:         email,
 		Username:      username,
 		Provider:      oidcProviderName,
+		CreateAccount: p.RequiredGroup != "",
 	}, nil
+}
+
+// oidcNewAccountSettings is the role and products of an account made at first sign-in. A role that is not
+// creator, editor or viewer (admin included) makes no account: ok=false.
+func oidcNewAccountSettings() (role string, products []string, ok bool) {
+	role = strings.TrimSpace(os.Getenv("OIDC_NEW_ACCOUNT_ROLE"))
+	if role == "" {
+		role = UserRoleCreator
+	}
+	if role, ok = normalizeUserRole(role); !ok || role == UserRoleAdmin {
+		return "", nil, false
+	}
+	raw := os.Getenv("OIDC_NEW_ACCOUNT_PRODUCTS")
+	if strings.TrimSpace(raw) == "" {
+		raw = "work"
+	}
+	return role, normalizeProducts(strings.Split(raw, ",")), true
 }
 
 // verifyIDToken checks the signature against the issuer's keys and the iss, aud, azp, exp and nonce claims.

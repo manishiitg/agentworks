@@ -760,8 +760,8 @@ func ensureDirectoryUserForExternal(userID string, ext *ExternalUser) *UserRecor
 		}
 		return dir.byID(recordID)
 	}
-	// No record: only a configured administrator may create their own, to bootstrap. Everyone else
-	// must have been added by an administrator, so a first sign-in never creates an account.
+	// No record: a configured administrator may create their own, to bootstrap, and an OIDC group member
+	// gets one (CreateAccount, decision 2026-12-12). Everyone else must have been added by DevOps.
 	now := time.Now().UTC().Format(time.RFC3339)
 	rec := UserRecord{
 		ID:        userID,
@@ -776,6 +776,28 @@ func ensureDirectoryUserForExternal(userID string, ext *ExternalUser) *UserRecor
 	if publicNetworkSignupEnabled() {
 		configuredAdmin = rec.Email != "" && adminUsernamesFromEnv()[rec.Email]
 		rec.Username = publicNetworkUsername(dir, userID, ext.Username)
+	}
+	if !configuredAdmin && ext.CreateAccount && ext.Provider == oidcProviderName && ext.EmailVerified && rec.Email != "" {
+		role, products, ok := oidcNewAccountSettings()
+		if !ok {
+			log.Printf("[AUTH_OIDC] event=refused reason=new_account_role_invalid email_domain=%s", emailDomain(rec.Email))
+			return nil
+		}
+		if !validUsername(rec.Username) {
+			rec.Username = dir.uniqueDirectoryUsername("", rec.Email)
+		}
+		applyRoleToRecord(&rec, role)
+		rec.Products = products
+		dir.Users = append(dir.Users, rec)
+		if err := saveUserDirectory(dir); err != nil {
+			log.Printf("[AUTH_OIDC] event=refused reason=account_save_failed email_domain=%s", emailDomain(rec.Email))
+			return nil
+		}
+		// The slot comes from the host's per-minute slot repair timer, which assigns one to every enabled
+		// account without one (provision-slots.sh repair-missing); the app cannot assign slots itself.
+		log.Printf("[AUTH_OIDC] event=account_created user_id=%s role=%s products=%s email_domain=%s",
+			rec.ID, role, strings.Join(products, ","), emailDomain(rec.Email))
+		return dir.byID(userID)
 	}
 	if !configuredAdmin && !publicNetworkExternalSignup(ext) {
 		return nil

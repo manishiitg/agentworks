@@ -496,7 +496,8 @@ func (api *StreamingAPI) handleAuthCallback(w http.ResponseWriter, r *http.Reque
 		http.Error(w, `{"error":"Verify this email on GitHub, or use Continue with Google."}`, http.StatusForbidden)
 		return
 	}
-	if !externalAuthIdentityApproved(extUser.Email) && !publicNetworkExternalSignup(extUser) {
+	oidcMember := extUser.CreateAccount && emailDomainAllowed(strings.ToLower(strings.TrimSpace(extUser.Email)))
+	if !externalAuthIdentityApproved(extUser.Email) && !publicNetworkExternalSignup(extUser) && !oidcMember {
 		logOIDCSignIn(extUser, "refused", "no_account")
 		log.Printf("[AUTH] OAuth login refused: email is not in the user directory via provider %s", stateEntry.Provider)
 		http.Error(w, `{"error": "This account is not approved for this workspace"}`, http.StatusForbidden)
@@ -510,8 +511,8 @@ func (api *StreamingAPI) handleAuthCallback(w http.ResponseWriter, r *http.Reque
 		userID = hex.EncodeToString(hash[:16])
 	}
 
-	// A sign-in never creates an account. The person must already be in the directory (added by an
-	// administrator), or be a configured administrator bootstrapping their own record.
+	// A sign-in creates an account only for a configured administrator bootstrapping their own record, an
+	// OIDC group member (decision 2026-12-12) or a public-network sign-up; everyone else must be in the directory.
 	rec := ensureDirectoryUserForExternal(userID, extUser)
 	if rec == nil {
 		logOIDCSignIn(extUser, "refused", "no_account")
