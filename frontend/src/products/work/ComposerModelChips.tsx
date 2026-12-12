@@ -123,6 +123,126 @@ function renderStatusHint(status: { dotClass: string; label: string; title: stri
   )
 }
 
+export const modelSetupRow = (title: string, value: string, testId?: string) => <Menu.SubTrigger data-testid={testId} className={rowClass}>
+    <span className="flex-1">{title}</span>
+    <span className="min-w-0 max-w-32 truncate text-muted-foreground">{value}</span>
+    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+  </Menu.SubTrigger>
+
+export function RefreshAccountsButton({ refreshingAccounts, refreshAccountsNow }: { refreshingAccounts: boolean; refreshAccountsNow: () => void }) {
+  return (
+    <button
+      type="button"
+      data-testid="composer-refresh-accounts"
+      aria-label="Refresh accounts"
+      title="Sync & refresh accounts"
+      disabled={refreshingAccounts}
+      onPointerDown={event => event.stopPropagation()}
+      onClick={event => { event.preventDefault(); event.stopPropagation(); void refreshAccountsNow() }}
+      className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+    >
+      <RefreshCw className={`h-3 w-3 ${refreshingAccounts ? 'animate-spin' : ''}`} aria-hidden="true" />
+    </button>
+  )
+}
+
+type CliOption = AgentProfileProviderOption
+type CliGroup = { option: CliOption; accounts: ProviderConnection[] }
+
+export function modelCliGroups(options: CliOption[], accounts: ProviderConnection[] | null, workProviderIds: string[], selectedOption: CliOption, currentAccountId?: string) {
+  return options.filter(option => option.id === selectedOption.id || workProviderIds.includes(option.provider || option.id)).map(option => ({
+    option,
+    accounts: (accounts || []).filter(account => account.provider === option.provider &&
+      ((accountUsable(account) && accountConfigured(account)) || (option.id === selectedOption.id && account.id === currentAccountId))),
+  })).filter(group => group.accounts.length > 0 || group.option.id === selectedOption.id)
+}
+
+/** Shared desktop picker. Only the caller decides whether to stage a new
+ * project choice or confirm a switch in a running conversation. */
+export function CliAccountMenu({ groups, selected, accountId, accountLabel, accountReach, isMissing, onPick, loading, saving,
+  refresh, machineName, openAccounts, onSignIn, colorDot, colorStrip }: {
+  groups: CliGroup[]
+  selected: CliOption
+  accountId?: string
+  accountLabel: (account: ProviderConnection) => string
+  accountReach?: (account: ProviderConnection) => string
+  isMissing: (provider?: string) => boolean
+  onPick: (option: CliOption, id: string) => boolean
+  loading: boolean
+  saving?: boolean
+  refresh: ReactNode
+  machineName?: string
+  openAccounts: (provider?: string) => void
+  onSignIn?: () => void
+  colorDot?: (account: ProviderConnection) => ReactNode
+  colorStrip?: (account: ProviderConnection) => ReactNode
+}) {
+  const active = groups.find(group => group.option.id === selected.id)
+  const chosen = active?.accounts.find(account => account.id === accountId)
+  const manage = <Menu.Item className={rowClass} onSelect={() => openAccounts()}>
+    {machineName ? <Terminal className="h-3.5 w-3.5" /> : <Settings2 className="h-3.5 w-3.5" />}
+    <span className="min-w-0 flex-1 truncate">{machineName ? `AI accounts on ${machineName}` : 'All models & accounts…'}</span>
+  </Menu.Item>
+  const accountList = ({ option, accounts }: CliGroup, direct = false) => <>
+    <div className="flex items-center justify-between gap-2 pr-1">
+      <Menu.Label className={labelClass}>Account</Menu.Label>{refresh}
+    </div>
+    {accounts.map(account => {
+      const available = accountUsable(account) && accountConfigured(account)
+      const current = option.id === selected.id && account.id === accountId
+      const reach = direct && accountReach?.(account)
+      return <div key={account.id}>
+        <div className="flex items-center">
+          {colorDot?.(account)}
+          <Menu.Item data-testid={TID.ACCOUNT_OPTION} data-id={account.id} data-selected={current ? 'true' : undefined}
+            data-disabled={saving || !available ? 'true' : undefined} className={`${rowClass} min-w-0 flex-1`} disabled={saving || !available}
+            onSelect={event => { if (onPick(option, account.id)) event.preventDefault() }}>
+            <span className="min-w-0 flex-1 truncate">{accountLabel(account)}{!available ? ` · ${NO_LONGER_AVAILABLE}` : ''}</span>
+            {reach && <span className="shrink-0 rounded-full border border-border px-1.5 text-[10px] text-muted-foreground">{reach}</span>}
+            {renderStatusHint(accountStatusMeta(account, available))}
+            {current && <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
+          </Menu.Item>
+        </div>
+        {colorStrip?.(account)}
+      </div>
+    })}
+    {!accounts.length && <Menu.Item disabled className={rowClass}>{loading ? 'Loading accounts…' : NO_LONGER_AVAILABLE}</Menu.Item>}
+    <Menu.Separator className="my-1 h-px bg-border" />
+    {machineName && <Menu.Item className={rowClass} onSelect={() => openAccounts(option.provider)}>
+      <Plus className="h-3.5 w-3.5" /><span className="min-w-0 flex-1 truncate">Add account on {machineName}</span>
+    </Menu.Item>}
+    {(!machineName || direct) && manage}
+    {direct && !machineName && onSignIn && <Menu.Item className={rowClass} onSelect={onSignIn}>
+      <LogIn className="h-3.5 w-3.5" />AI accounts / Sign in
+    </Menu.Item>}
+  </>
+  return <>
+    <Menu.Sub>
+      {modelSetupRow('CLI', selected.label || selected.provider || selected.id, TID.MODEL_SETUP_CLI)}
+      <Menu.Portal><Menu.SubContent sideOffset={6} collisionPadding={12} className={contentClass}>
+        {groups.map(group => {
+          const { option, accounts } = group
+          const current = option.id === selected.id
+          return <Menu.Sub key={option.id}>
+            <Menu.SubTrigger data-testid={TID.CLI_OPTION} data-id={option.provider || option.id} data-selected={current ? 'true' : undefined} className={rowClass}>
+              <span className="min-w-0 flex-1 truncate">{option.label || option.provider || option.id}</span>
+              {isMissing(option.provider) ? <span className="shrink-0 rounded-full border border-border px-1.5 text-[10px] text-muted-foreground">Not installed</span> : renderStatusHint(cliStatusMeta(accounts))}
+              {current && <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
+              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            </Menu.SubTrigger>
+            <Menu.Portal><Menu.SubContent sideOffset={6} collisionPadding={12} className={contentClass}>{accountList(group)}</Menu.SubContent></Menu.Portal>
+          </Menu.Sub>
+        })}
+        <Menu.Separator className="my-1 h-px bg-border" />{manage}
+      </Menu.SubContent></Menu.Portal>
+    </Menu.Sub>
+    {active && active.accounts.length > 0 && <Menu.Sub>
+      {modelSetupRow('Account', chosen ? accountLabel(chosen) : NO_LONGER_AVAILABLE, TID.MODEL_SETUP_ACCOUNT)}
+      <Menu.Portal><Menu.SubContent sideOffset={6} collisionPadding={12} className={contentClass}>{accountList(active, true)}</Menu.SubContent></Menu.Portal>
+    </Menu.Sub>}
+  </>
+}
+
 export type Choice = { id: string; label: string; isFree?: boolean }
 
 export function ChoiceItems({ title, choices, value, onPick, keepOpenOnPick = false, itemTestId }: { title?: string; choices: Choice[]; value?: string; onPick: (id: string) => void; keepOpenOnPick?: boolean; itemTestId?: string }) {
@@ -416,20 +536,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
       </div>
     )
   }
-  const refreshAccountsButton = !macProject ? (
-    <button
-      type="button"
-      data-testid="composer-refresh-accounts"
-      aria-label="Refresh accounts"
-      title="Sync & refresh accounts"
-      disabled={refreshingAccounts}
-      onPointerDown={event => event.stopPropagation()}
-      onClick={event => { event.preventDefault(); event.stopPropagation(); void refreshAccountsNow() }}
-      className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
-    >
-      <RefreshCw className={`h-3 w-3 ${refreshingAccounts ? 'animate-spin' : ''}`} aria-hidden="true" />
-    </button>
-  ) : null
+  const refreshAccountsButton = !macProject && <RefreshAccountsButton refreshingAccounts={refreshingAccounts} refreshAccountsNow={refreshAccountsNow} />
   const closeMachineAccounts = () => {
     setMachineAccountsModal(null)
     refreshMachineSources()
@@ -526,11 +633,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
     : models.find(model => model.id === currentModel)?.label || label
   const currentAccountId = connectionId || meta?.agentProfileChatConnectionID || ownDefaultConnectionId(sources.accounts, selectedOption.provider) || `global:${selectedOption.provider}`
   const groups = [{ option: selectedOption, current: true, models }]
-  const cliGroups = sources.options.filter(option => option.id === selectedOption.id || workProviderIds.includes(option.provider || option.id)).map(option => ({
-    option,
-    accounts: (sources.accounts || []).filter(account => account.provider === option.provider &&
-      ((accountUsable(account) && accountConfigured(account)) || (option.id === selectedOption.id && account.id === currentAccountId))),
-  })).filter(group => group.accounts.length > 0 || group.option.id === selectedOption.id)
+  const cliGroups = modelCliGroups(sources.options, sources.accounts, workProviderIds, selectedOption, currentAccountId)
   const onThisMac = !sourceConnection && window.electronAPI?.getDesktopConnection?.() === 'local'
   const isProviderMissing = (providerId?: string) => Boolean(
     providerId && sources.providerManifest.find(provider => provider.id === providerId)?.runtime_available === false,
@@ -637,12 +740,6 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
       ? (accountRelation(account) === 'server' ? sshMachine.name : account.display_name)
       : onThisMac && accountRelation(account) === 'server' ? machine.ThisComputer : accountOptionLabel(account)
   const accountReach = (account: (typeof currentAccounts)[number]) => account.own_on_server || account.auth_method === 'server_login' ? `${machine.shortName} + online` : ''
-  const subRow = (title: string, value: string, testId?: string) => <Menu.SubTrigger data-testid={testId} className={rowClass}>
-    <span className="flex-1">{title}</span>
-    <span className="min-w-0 max-w-32 truncate text-muted-foreground">{value}</span>
-    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-  </Menu.SubTrigger>
-
   if (workProviderIds.length < 2 && groups.length < 2 && models.length < 2 && levels.length < 2 && !sessionId && !canManageByok) return <>{fallbackMenu}</>
   // The chip names the model; effort is its own dropdown beside it, so changing it is one click (owner, 25 Nov).
   // On an SSH machine without this chat's tool the chat can't run (the machine refuses the turn): say so on the chip.
@@ -1040,7 +1137,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
       {refreshAccountsButton}
     </div>
     <Menu.Sub>
-      {subRow('Model', modelLabel, TID.MODEL_SETUP_MODEL)}
+      {modelSetupRow('Model', modelLabel, TID.MODEL_SETUP_MODEL)}
       <Menu.Portal><Menu.SubContent sideOffset={6} collisionPadding={12} className={subContentClass}>
         {groups.map((group, index) => <Fragment key={group.option.id}>
           {index > 0 && separator}
@@ -1097,91 +1194,16 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
         </Fragment>)}
       </Menu.SubContent></Menu.Portal>
     </Menu.Sub>
-    <Menu.Sub>
-      {subRow('CLI', selectedOption.label || selectedOption.provider || selectedOption.id, TID.MODEL_SETUP_CLI)}
-      <Menu.Portal><Menu.SubContent sideOffset={6} collisionPadding={12} className={contentClass}>
-        {cliGroups.map(({ option, accounts }) => {
-          const missing = isProviderMissing(option.provider)
-          const cliStatus = missing ? null : cliStatusMeta(accounts)
-          return <Menu.Sub key={option.id}>
-          <Menu.SubTrigger data-testid={TID.CLI_OPTION} data-id={option.provider || option.id} data-selected={option.id === selectedOption.id ? 'true' : undefined} className={rowClass}>
-            <span className="min-w-0 flex-1 truncate">{option.label || option.provider || option.id}</span>
-            {missing ? <span className="shrink-0 rounded-full border border-border px-1.5 text-[10px] text-muted-foreground">Not installed</span> : renderStatusHint(cliStatus)}
-            {option.id === selectedOption.id && <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
-            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-          </Menu.SubTrigger>
-          <Menu.Portal><Menu.SubContent sideOffset={6} collisionPadding={12} className={contentClass}>
-            <div className="flex items-center justify-between gap-2 pr-1">
-              <Menu.Label className={labelClass}>Account</Menu.Label>
-              {refreshAccountsButton}
-            </div>
-            {accounts.map(account => {
-              const available = accountUsable(account) && accountConfigured(account)
-              const current = option.id === selectedOption.id && account.id === currentAccountId
-              const status = accountStatusMeta(account, available)
-              const dotColor = accountAccentColor(account)
-              return <div key={account.id}>
-                <div className="flex items-center">
-                  {dotColor && <div className="pl-1.5">{renderAccountColorDotTrigger(account, dotColor)}</div>}
-                  <Menu.Item data-testid={TID.ACCOUNT_OPTION} data-id={account.id} data-selected={current ? 'true' : undefined} data-disabled={saving || !available ? 'true' : undefined} className={`${rowClass} min-w-0 flex-1`} disabled={saving || !available} onSelect={event => { if (pickModel(option, undefined, account.id)) event.preventDefault() }}>
-                    <span className="min-w-0 flex-1 truncate">{account.via_connection ? account.display_name : sshMachine ? (accountRelation(account) === 'server' ? sshMachine.name : account.display_name) : onThisMac && accountRelation(account) === 'server' ? machine.ThisComputer : accountOptionLabel(account)}{!available ? ` · ${NO_LONGER_AVAILABLE}` : ''}</span>
-                    {renderStatusHint(status)}
-                    {current && <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
-                  </Menu.Item>
-                </div>
-                {renderComposerColorStrip(account)}
-              </div>
-            })}
-            {accounts.length === 0 && <Menu.Item disabled className={rowClass}>{sources.accounts === null ? 'Loading accounts…' : NO_LONGER_AVAILABLE}</Menu.Item>}
-            {separator}{sshMachine
-              ? <Menu.Item className={rowClass} onSelect={() => { afterClose.current = () => openMachineAccounts(option.provider) }}><Plus className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" /><span className="min-w-0 flex-1 truncate">Add account on {sshMachine.name}</span></Menu.Item>
-              : <Menu.Item className={rowClass} onSelect={openModels}><Settings2 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" /><span className="min-w-0 flex-1 truncate">All models & accounts…</span></Menu.Item>}
-          </Menu.SubContent></Menu.Portal>
-        </Menu.Sub>})}
-        {separator}{sshMachine
-          ? <Menu.Item className={rowClass} onSelect={() => { afterClose.current = () => openMachineAccounts() }}><Terminal className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" /><span className="min-w-0 flex-1 truncate">AI accounts on {sshMachine.name}</span></Menu.Item>
-          : <Menu.Item className={rowClass} onSelect={openModels}><Settings2 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" /><span className="min-w-0 flex-1 truncate">All models & accounts…</span></Menu.Item>}
-      </Menu.SubContent></Menu.Portal>
-    </Menu.Sub>
-    {currentAccounts.length > 0 && <Menu.Sub>
-      {subRow('Account', inUseAccountChoice ? accountChoiceLabel(inUseAccountChoice) : NO_LONGER_AVAILABLE, TID.MODEL_SETUP_ACCOUNT)}
-      <Menu.Portal><Menu.SubContent sideOffset={6} collisionPadding={12} className={contentClass}>
-        <div className="flex items-center justify-between gap-2 pr-1">
-          <Menu.Label className={labelClass}>Account</Menu.Label>
-          {refreshAccountsButton}
-        </div>
-        {currentAccounts.map(account => {
-          const available = accountUsable(account) && accountConfigured(account)
-          const status = accountStatusMeta(account, available)
-          const dotColor = accountAccentColor(account)
-          return <div key={account.id}>
-            <div className="flex items-center">
-              {dotColor && <div className="pl-1.5">{renderAccountColorDotTrigger(account, dotColor)}</div>}
-              <Menu.Item data-testid={TID.ACCOUNT_OPTION} data-id={account.id} data-selected={account.id === currentAccountId ? 'true' : undefined} data-disabled={saving || !available ? 'true' : undefined} className={`${rowClass} min-w-0 flex-1`} disabled={saving || !available} onSelect={event => { if (pickModel(selectedOption, undefined, account.id)) event.preventDefault() }}>
-                <span className="min-w-0 flex-1 truncate">{accountChoiceLabel(account)}{!available ? ` · ${NO_LONGER_AVAILABLE}` : ''}</span>
-                {accountReach(account) && <span className="shrink-0 rounded-full border border-border px-1.5 text-[10px] text-muted-foreground">{accountReach(account)}</span>}
-                {renderStatusHint(status)}
-                {account.id === currentAccountId && <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
-              </Menu.Item>
-            </div>
-            {renderComposerColorStrip(account)}
-          </div>
-        })}
-        {separator}{sshMachine ? <>
-          <Menu.Item className={rowClass} onSelect={() => { afterClose.current = () => openMachineAccounts(selectedOption.provider) }}>
-            <Plus className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" /><span className="min-w-0 flex-1 truncate">Add account on {sshMachine.name}</span>
-          </Menu.Item>
-          <Menu.Item className={rowClass} onSelect={() => { afterClose.current = () => openMachineAccounts() }}>
-            <Terminal className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" /><span className="min-w-0 flex-1 truncate">AI accounts on {sshMachine.name}</span>
-          </Menu.Item>
-        </> : <>
-          <Menu.Item className={rowClass} onSelect={openModels}><Settings2 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" /><span className="min-w-0 flex-1 truncate">All models & accounts…</span></Menu.Item>
-          {actions && <Menu.Item className={rowClass} onSelect={() => { afterClose.current = () => openWorkspaceSettings('providers') }}>
-            <LogIn className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />AI accounts / Sign in
-          </Menu.Item>}
-        </>}
-      </Menu.SubContent></Menu.Portal>
-    </Menu.Sub>}
+    <CliAccountMenu groups={cliGroups} selected={selectedOption} accountId={currentAccountId} loading={sources.accounts === null}
+      accountLabel={accountChoiceLabel} accountReach={accountReach} isMissing={isProviderMissing}
+      onPick={(option, id) => pickModel(option, undefined, id)} saving={saving}
+      machineName={sshMachine?.name} refresh={refreshAccountsButton}
+      openAccounts={provider => { if (sshMachine) afterClose.current = () => openMachineAccounts(provider); else openModels() }}
+      onSignIn={actions ? () => { afterClose.current = () => openWorkspaceSettings('providers') } : undefined}
+      colorDot={account => {
+        const dotColor = accountAccentColor(account)
+        return dotColor && <div className="pl-1.5">{renderAccountColorDotTrigger(account, dotColor)}</div>
+      }} colorStrip={renderComposerColorStrip} />
     {companyServer || serverConnection
       ? <SharedTokenUsageItems accountProvider={selectedOption.provider} serverConnection={companyServer || serverConnection} hostConnection={companyServer ? sshMachine?.id : undefined} />
       : <SharedTokenUsageItems accountProvider={sharedAccountProvider(connectionId

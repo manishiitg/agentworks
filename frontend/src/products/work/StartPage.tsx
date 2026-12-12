@@ -217,7 +217,7 @@ export function StartPage({ projects, onThread, mode, place, projectId, projectF
           className="max-h-60 min-h-11 w-full resize-none bg-transparent text-[15px] text-foreground outline-none [field-sizing:content] placeholder:text-muted-foreground disabled:opacity-60" />
         <div className="mt-1.5 flex items-center justify-end gap-2">
           <div className="min-w-0">
-            {supportsFolderAndImport && !target ? <NewProjectModelChip fallbackLabel={model?.display_label} connection={isSSH ? liveServer?.id : undefined} machineLabel={isSSH ? liveServer?.name : undefined} onChange={setRunsOn} />
+            {supportsFolderAndImport && !target ? <NewProjectModelChip key={liveServer?.id ?? 'local'} fallbackLabel={model?.display_label} connection={isSSH ? liveServer?.id : undefined} machineLabel={isSSH ? liveServer?.name : undefined} onChange={setRunsOn} />
               : model?.display_label && <span className={pill} title="The model a new chat starts on; change it in the chat's message box">{model.display_label}{model.reasoning_effort && <span className="capitalize">{model.reasoning_effort}</span>}</span>}
           </div>
           <ChatComposerSendButton type="submit" data-testid={TID.NEW_PROJECT_SEND} aria-label="Send" disabled={!text.trim() || submitting || placeOffline || !targetAvailable}
