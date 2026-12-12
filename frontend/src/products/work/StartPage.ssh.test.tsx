@@ -133,12 +133,20 @@ describe('StartPage SSH machine flow', () => {
       const sendBtn = host.querySelector(`[data-testid="${TID.NEW_PROJECT_SEND}"]`) as HTMLButtonElement
       expect(sendBtn.disabled).toBe(false)
       await act(async () => { sendBtn.click() })
-      expect(onSend).toHaveBeenLastCalledWith('Fix the worker queue', undefined, undefined, undefined)
+      expect(onSend).toHaveBeenLastCalledWith('Fix the worker queue', undefined, undefined, undefined, true)
 
-      // Switch to SSH machine via Change -> Send stays enabled (new folder default), and choosing an existing remote folder sends it.
+      // Switch to SSH machine via Change -> Send stays enabled (new_folder: true), and choosing an existing remote folder sends it.
       await act(async () => { (host.querySelector(`[data-testid="${TID.NEW_PROJECT_LOCATION}"]`) as HTMLButtonElement).click() })
       await act(async () => { findButtonByText(host, 'devbox').click() })
       expect(sendBtn.disabled).toBe(false)
+      await act(async () => { sendBtn.click() })
+      expect(onSend).toHaveBeenLastCalledWith(
+        'Fix the worker queue',
+        undefined,
+        expect.objectContaining({ id: '11112222333344441111222233334444', kind: 'ssh' }),
+        undefined,
+        true,
+      )
 
       await act(async () => { (host.querySelector(`[data-testid="${TID.NEW_PROJECT_FOLDER}"]`) as HTMLButtonElement).click() })
       await act(async () => { findButtonByText(host, 'Choose a folder…').click() })
@@ -153,6 +161,19 @@ describe('StartPage SSH machine flow', () => {
         'Fix the worker queue',
         '/home/dev/api-service',
         expect.objectContaining({ id: '11112222333344441111222233334444', kind: 'ssh' }),
+        undefined,
+        undefined,
+      )
+
+      // Online server sends neither folder nor new_folder.
+      await act(async () => { (host.querySelector(`[data-testid="${TID.NEW_PROJECT_LOCATION}"]`) as HTMLButtonElement).click() })
+      await act(async () => { findButtonByText(host, 'Company Cloud').click() })
+      await act(async () => { sendBtn.click() })
+      expect(onSend).toHaveBeenLastCalledWith(
+        'Fix the worker queue',
+        undefined,
+        expect.objectContaining({ id: '55556666777788885555666677778888', kind: 'server' }),
+        undefined,
         undefined,
       )
     } finally {

@@ -189,19 +189,11 @@ func (api *StreamingAPI) handleCreateAgentProfileProject(w http.ResponseWriter, 
 		writeAgentProfileError(w, http.StatusBadRequest, "Send a project name and its optional settings.")
 		return
 	}
-	spec := input.crewSpec
-	if name := strings.TrimSpace(spec.Name); input.NewFolder && IsLocalMode() && spec.RootPath == "" && name != "" {
-		folder, err := crewTeamDefaultJoinFolder(name)
-		if err == nil {
-			err = os.MkdirAll(folder, 0o755)
-		}
-		if err != nil {
-			log.Printf("[CREW_PLACE] event=new_folder_failed reason=%q", err.Error())
-			writeAgentProfileError(w, http.StatusInternalServerError, "The new folder could not be made. Choose an existing folder instead.")
-			return
-		}
-		spec.RootPath = folder
-		log.Printf("[CREW_PLACE] event=new_folder_made folder=%q", filepath.Base(folder))
+	spec, err := resolveNewProjectFolderSpec(input.crewSpec, input.FirstMessage, input.NewFolder, IsLocalMode())
+	if err != nil {
+		log.Printf("[CREW_PLACE] event=new_folder_failed reason=%q", err.Error())
+		writeAgentProfileError(w, http.StatusInternalServerError, "The new folder could not be made. Choose an existing folder instead.")
+		return
 	}
 	if existing, ok := api.existingProjectInFolder(r.Context(), claims, profileID, spec.RootPath); ok {
 		existingID, _ := existing["id"].(string)
@@ -229,6 +221,29 @@ func (api *StreamingAPI) handleCreateAgentProfileProject(w http.ResponseWriter, 
 	}
 	log.Printf("[CREW_PROJECT] event=created profile=%s project=%s user=%s has_folder=%t new_folder=%t warnings=%d ms=%d", logContextValue(profileID), logContextValue(id), logContextValue(userID), strings.TrimSpace(spec.RootPath) != "", input.NewFolder, warningsCount, time.Since(started).Milliseconds())
 	writeAgentProfileJSON(w, http.StatusCreated, response)
+}
+
+// resolveNewProjectFolderSpec derives the project name from first_message before creating ~/AgentWorks/<name>
+// when new_folder is requested in local mode (#7310), keeping the folder name and project name identical.
+func resolveNewProjectFolderSpec(spec crewSpec, firstMessage string, newFolder, localMode bool) (crewSpec, error) {
+	if !newFolder || !localMode || strings.TrimSpace(spec.RootPath) != "" {
+		return spec, nil
+	}
+	name := strings.TrimSpace(startProjectName(spec.Name, "", firstMessage))
+	if name == "" {
+		return spec, nil
+	}
+	folder, err := crewTeamDefaultJoinFolder(name)
+	if err == nil {
+		err = os.MkdirAll(folder, 0o755)
+	}
+	if err != nil {
+		return spec, err
+	}
+	spec.Name = name
+	spec.RootPath = folder
+	log.Printf("[CREW_PLACE] event=new_folder_made folder=%q", filepath.Base(folder))
+	return spec, nil
 }
 
 func (api *StreamingAPI) projectCreationTool(profileID, userID, sessionID string, binding agentprofiles.ToolBinding, turnClaims ...*UserClaims) func(context.Context, map[string]any) (string, error) {

@@ -49,3 +49,38 @@ func TestCrewTeamJoinFolderOKAllowsOwnSkillsDir(t *testing.T) {
 		t.Fatalf("expected team/ clash error, got %v", err)
 	}
 }
+
+// #7310: StartPage sends new_folder=true with first_message and no name; the server derives the name first
+// so ~/AgentWorks/<name> is created with the exact project name (and skipped on online servers or existing folders).
+func TestResolveNewProjectFolderSpecNamesFromFirstMessage(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	spec, err := resolveNewProjectFolderSpec(crewSpec{}, "Fix checkout latency on mobile", true, true)
+	if err != nil {
+		t.Fatalf("resolveNewProjectFolderSpec failed: %v", err)
+	}
+	wantName := startProjectName("", "", "Fix checkout latency on mobile")
+	wantFolder := filepath.Join(home, "AgentWorks", wantName)
+	if spec.Name != wantName {
+		t.Fatalf("spec.Name = %q, want %q", spec.Name, wantName)
+	}
+	if spec.RootPath != wantFolder {
+		t.Fatalf("spec.RootPath = %q, want %q", spec.RootPath, wantFolder)
+	}
+	if info, statErr := os.Stat(wantFolder); statErr != nil || !info.IsDir() {
+		t.Fatalf("expected new folder %q to exist on disk: %v", wantFolder, statErr)
+	}
+
+	// Online server (!localMode) must not create a local folder.
+	onlineSpec, err := resolveNewProjectFolderSpec(crewSpec{}, "Online task", true, false)
+	if err != nil || onlineSpec.RootPath != "" {
+		t.Fatalf("online spec created folder unexpectedly: %+v %v", onlineSpec, err)
+	}
+
+	// Existing root_path must be kept untouched.
+	existing := filepath.Join(home, "existing-repo")
+	keptSpec, err := resolveNewProjectFolderSpec(crewSpec{RootPath: existing}, "Ignored", true, true)
+	if err != nil || keptSpec.RootPath != existing {
+		t.Fatalf("existing root_path altered: %+v %v", keptSpec, err)
+	}
+}

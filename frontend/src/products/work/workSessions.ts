@@ -78,6 +78,7 @@ export async function createWorkSession(title: string, description: string, prod
   const project = await createProductProject({
     root: product.projectsRoot,
     rootPath,
+    newFolder,
     firstMessage,
     product: product.profileId,
     title,
