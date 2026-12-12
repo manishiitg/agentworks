@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { useChatStore } from '../../stores/useChatStore'
 import { reportClientEvent } from '../../services/clientEvents'
 import { useYourComputerSummary } from '../../products/work/YourComputerPanel'
+import { useMobileViewport } from '../../hooks/useMobileViewport'
 
 // Phone-friendly connection and delivery line above the message box
 // (PLAT-856-509). Everything shown comes from the server's stream: the
@@ -13,9 +14,12 @@ export function ChatLinkStatus({ sessionId, tabId, macProjectId }: { sessionId?:
   const message = useChatStore(state => sessionId ? state.messageStates[sessionId] : undefined)
   const pendingId = useChatStore(state => tabId ? state.chatTabs[tabId]?.config?.pendingSubmission?.id : undefined)
   const streaming = useChatStore(state => tabId ? state.chatTabs[tabId]?.isStreaming === true : false)
+  const isMobile = useMobileViewport()
   // A Crew on the owner's Mac says so only when it needs attention: the server reports the Mac is off.
+  // Skip when actively streaming (Mac is live) or on mobile where MobileCompanion's header already shows Mac status (#7452).
   const macOff = useYourComputerSummary(Boolean(macProjectId), macProjectId) === 'mac_off'
-  useEffect(() => { if (macOff && sessionId) reportClientEvent('mac_off_notice', { conversation: sessionId, detail: 'shown' }) }, [macOff, sessionId])
+  const showMacOffBanner = macOff && !streaming && !isMobile
+  useEffect(() => { if (showMacOffBanner && sessionId) reportClientEvent('mac_off_notice', { conversation: sessionId, detail: 'shown' }) }, [showMacOffBanner, sessionId])
   // The server's log hears what this device saw: a send stuck at "sent" for a minute, or the Mac-off notice.
   useEffect(() => {
     if (!sessionId || !message?.submission_id) return
@@ -33,7 +37,7 @@ export function ChatLinkStatus({ sessionId, tabId, macProjectId }: { sessionId?:
   const delivery = sending ? 'Sending…' : message && !received ? STATE_TEXT[message.state] : ''
   return <>
     {/* One small line at the composer's top edge (owner, 3 Nov); what a send does while it is off is still his call. */}
-    {macOff && <p role="status" aria-live="polite" className="flex shrink-0 items-center gap-1.5 px-4 pt-1 text-[11px] text-muted-foreground"><span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-muted-foreground" />Your Mac is off</p>}
+    {showMacOffBanner && <p role="status" aria-live="polite" className="flex shrink-0 items-center gap-1.5 px-4 pt-1 text-[11px] text-muted-foreground"><span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-muted-foreground" />Your Mac is off</p>}
     {link === 'reconnecting' && <div role="status" aria-live="polite" className="h-6 shrink-0 bg-amber-500/15 px-4 text-[11px] leading-6 text-amber-800 dark:text-amber-200">Reconnecting… your work keeps running.</div>}
     {delivery && <p role="status" aria-live="polite" className="px-4 pt-1 text-right text-[11px] text-muted-foreground">{delivery}{message?.state === 'failed' && message.reason ? `: ${message.reason}` : ''}</p>}
   </>

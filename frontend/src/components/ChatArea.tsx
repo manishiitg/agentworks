@@ -1284,7 +1284,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
 
   // Add ref for auto-scrolling
   const chatContentRef = useRef<HTMLDivElement>(null)
-  const macChatOff = useYourComputerSummary(activeTab?.metadata?.agentProfileChatLocation === 'mac', activeTab?.metadata?.agentProfileProjectId) === 'mac_off'
+  const macChatOff = useYourComputerSummary(!observingOwnerTab && activeTab?.metadata?.agentProfileChatLocation === 'mac', activeTab?.metadata?.agentProfileProjectId) === 'mac_off'
   // Phone: scrolling toward the latest messages slides the header away; a small scroll up (24 px) or reaching the top
   // brings it back (owner, 3 Nov). The message box never hides.
   useEffect(() => {
@@ -3847,7 +3847,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
       </div>
 
       {!hideInput && !observingOwnerTab && <ChatToolChanges sessionId={activeSessionId ?? undefined} streaming={activeTabIsStreaming} />}
-      <ChatLinkStatus sessionId={activeSessionId ?? undefined} tabId={activeTab?.tabId} macProjectId={activeTab?.metadata?.agentProfileChatLocation === 'mac' ? activeTab?.metadata?.agentProfileProjectId : undefined} />
+      <ChatLinkStatus sessionId={activeSessionId ?? undefined} tabId={activeTab?.tabId} macProjectId={!observingOwnerTab && activeTab?.metadata?.agentProfileChatLocation === 'mac' ? activeTab?.metadata?.agentProfileProjectId : undefined} />
       {/* Input Area - completely isolated from event updates. AgentWorks keeps
           this composer on its one persistent Chat; Workshop history is rendered
           outside ChatArea and therefore never exposes a composer. */}

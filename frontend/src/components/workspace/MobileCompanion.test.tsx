@@ -20,6 +20,8 @@ const mocks = vi.hoisted(() => ({
   sendWorkspacePaneMessageToChat: vi.fn().mockResolvedValue(undefined),
   teamState: { view: undefined as undefined | { team?: { on?: boolean }; shared_in?: unknown; agents?: Array<{ key: string; mine?: boolean; in_team?: boolean; chat_share?: string }> } },
   teamAgentRow: undefined as undefined | { key: string; mine?: boolean; in_team?: boolean; chat_share?: string },
+  computerPlace: 'online' as 'online' | 'mac' | 'mac_off' | null,
+  teammateIdentity: null as null | { name: string; person: string; online?: boolean; working?: boolean; canPairWrite?: boolean },
 }))
 
 vi.mock('../../services/api', () => ({
@@ -89,7 +91,10 @@ vi.mock('../../utils/workspacePaneChat', () => ({
 vi.mock('../../products/work/ActivitySection', () => ({ NeedCard: () => null }))
 vi.mock('../../products/work/YourComputerPanel', () => ({
   refreshCrewPlace: vi.fn(),
-  useYourComputerSummary: () => 'online',
+  useYourComputerSummary: () => mocks.computerPlace,
+}))
+vi.mock('../../products/work/TeammateChatIdentity', () => ({
+  useTeammateChatIdentity: () => mocks.teammateIdentity,
 }))
 vi.mock('../../products/work/teamApi', () => ({
   teamRequest: vi.fn(),
@@ -118,6 +123,8 @@ afterEach(() => {
   mocks.crewAgentsState = { projectId: null, agents: [] }
   mocks.teamState = { view: undefined }
   mocks.teamAgentRow = undefined
+  mocks.computerPlace = 'online'
+  mocks.teammateIdentity = null
   vi.clearAllMocks()
   window.localStorage.clear()
   window.history.replaceState({}, '', '/')
@@ -872,6 +879,62 @@ describe('MobileCompanion Needs-you cards (#6387)', () => {
       })
       expect(host.querySelector('[data-testid="mobile-needs-tab"]')).toBeTruthy()
       expect(useMobileChatVisibilityStore.getState()).toMatchObject({ mounted: true, tab: 'needs' })
+    } finally {
+      await act(async () => root.unmount())
+      host.remove()
+    }
+  })
+
+  it('shows teammate status and live pulsing dot instead of viewer Mac off on paired chats (#7452)', async () => {
+    window.history.replaceState({}, '', '/projects/proj-1?agent=agent-pair&mobile_tab=chat')
+    mocks.computerPlace = 'mac_off'
+    mocks.teammateIdentity = {
+      name: 'agentbridge',
+      person: 'Alex',
+      online: true,
+      working: true,
+      canPairWrite: true,
+    }
+    mocks.chatTabs = {
+      'tab-pair': {
+        tabId: 'tab-pair',
+        name: 'agentbridge',
+        sessionId: 'sess-pair',
+        isStreaming: false,
+        metadata: {
+          agentProfileId: 'work',
+          agentProfileProjectId: 'proj-1',
+          agentProfileConversationKey: 'proj-1:team:agent-pair',
+          agentProfileTabCanWrite: false,
+        },
+        createdAt: 1,
+        lastAccessedAt: 1,
+      } as ChatTab,
+    }
+
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(
+          <MobileCompanion
+            projectId="proj-1"
+            projectName="Billing API"
+            activeTabId="tab-pair"
+            activeSessionId="sess-pair"
+            chatOnly={false}
+            chat={<div data-testid="chat-slot">Chat</div>}
+          />,
+        )
+      })
+
+      const identity = host.querySelector('[data-testid="mobile-header-identity"]')
+      expect(identity?.textContent).toContain('agentbridge')
+      expect(identity?.textContent).toContain('Alex')
+      expect(identity?.textContent).toContain('Working')
+      expect(identity?.textContent).not.toContain('Mac off')
+      expect(identity?.querySelector('.bg-emerald-500')).toBeTruthy()
     } finally {
       await act(async () => root.unmount())
       host.remove()
