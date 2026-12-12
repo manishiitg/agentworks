@@ -8,7 +8,7 @@ import {
   withClosedQuestions,
   type CodingAgentQuestionPrompt,
 } from './codingAgentQuestions'
-import { stripNextSteps, type NextSteps } from './nextSteps'
+import { canFallbackParseNextSteps, currentNextStepsEvent, nextStepsOf, stripNextSteps, type NextSteps } from './nextSteps'
 import { attachmentDisplayName, getDisplaySafeUserMessageContent, getUserMessageAttachmentPaths } from './chatMessageContent'
 import { isProductProjectSession, isVisibleActivitySession } from './activitySessions'
 import { finishedAtMs, finishedStatusKind } from './processMonitorFormat'
@@ -496,16 +496,31 @@ export function collectUnifiedNeeds(input: CollectUnifiedNeedsInput): UnifiedNee
       }
     }
 
-    // 3. Pending Next-steps choice card from the backend's authoritative runtime_state.next_card (#7443).
+    // 3. Pending Next-steps choice card from backend runtime_state.next_card (#7443), with safe fallback to
+    // tabEvents only when runtime_state.next_card is absent on older Macs / offline relay caches.
     const backendCard = session?.runtime_state?.next_card
-    if (!tab.isStreaming && backendCard && backendCard.question && backendCard.options?.length) {
-      const eventId = backendCard.event_id || tab.sessionId
-      if (!input.dismissedChoiceIds?.has(eventId)) {
-        const steps: NextSteps = {
+    if (!tab.isStreaming) {
+      let eventId = ''
+      let steps: NextSteps | undefined
+      let contextEventId: string | undefined
+      if (backendCard && backendCard.question && backendCard.options?.length) {
+        eventId = backendCard.event_id || tab.sessionId
+        steps = {
           summary: backendCard.summary || '',
           question: backendCard.question,
           options: backendCard.options,
         }
+        contextEventId = backendCard.event_id
+      } else if (events.length > 0 && canFallbackParseNextSteps(tab.sessionId, session?.runtime_state)) {
+        const fallbackEvent = currentNextStepsEvent(events)
+        const parsed = nextStepsOf(fallbackEvent)
+        if (fallbackEvent && parsed) {
+          eventId = fallbackEvent.id
+          steps = parsed
+          contextEventId = fallbackEvent.id
+        }
+      }
+      if (steps && eventId && !input.dismissedChoiceIds?.has(eventId)) {
         items.push({
           id: `choice:${tab.sessionId}:${eventId}`,
           kind: 'choice',
@@ -518,7 +533,7 @@ export function collectUnifiedNeeds(input: CollectUnifiedNeedsInput): UnifiedNee
           cli,
           steps,
           stepStat,
-          turnContext: extractTurnContext(events, session, backendCard.event_id),
+          turnContext: extractTurnContext(events, session, contextEventId),
           session,
         })
       }

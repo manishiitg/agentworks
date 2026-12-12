@@ -132,3 +132,43 @@ it('reads the card from backend runtime_state.next_card, clears it optimisticall
     resetDismissedNextStepsForTest()
   }
 })
+
+it('falls back to tabEvents on paired-mac or legacy next_card_waiting sessions, but respects backend dismissal on upgraded sessions (#7443)', () => {
+  resetDismissedNextStepsForTest()
+  const forwardSpy = vi.spyOn(agentApi, 'forwardWorkerQuestion').mockResolvedValue(undefined)
+  const block = 'Done.\n```next\n{"summary":"Mac done","question":"Pick on mobile?","options":["Yes","No"]}\n```'
+  useChatStore.setState({
+    tabEvents: {
+      'paired-mac-proj.conv': [{ id: 'ev-mac', type: 'unified_completion', timestamp: '2026-12-12T10:00:00Z', data: { data: { final_result: block } } }],
+      'sess-upgraded-dismissed': [{ id: 'ev-dismissed', type: 'unified_completion', timestamp: '2026-12-12T10:00:00Z', data: { data: { final_result: block } } }],
+      'sess-legacy': [{ id: 'ev-legacy', type: 'unified_completion', timestamp: '2026-12-12T10:00:00Z', data: { data: { final_result: block } } }],
+    },
+    activeSessionsCache: [
+      { session_id: 'paired-mac-proj.conv', runtime_state: { phase: 'completed', observed_at: '2026-12-12T10:00:00Z' } } as never,
+      { session_id: 'sess-upgraded-dismissed', runtime_state: { phase: 'completed', next_card_waiting: false, observed_at: '2026-12-12T10:00:00Z' } } as never,
+      { session_id: 'sess-legacy', runtime_state: { phase: 'completed', next_card_waiting: true, observed_at: '2026-12-12T10:00:00Z' } } as never,
+    ],
+    sessionRuntimeStates: {},
+  })
+
+  function Harness({ session }: { session: string }) {
+    const { steps, dismiss } = useNextSteps(session, true)
+    return steps ? <NextStepsCard steps={steps} onPick={() => {}} onDismiss={dismiss} /> : <div data-testid="empty" />
+  }
+
+  try {
+    const { el, render } = mount(<Harness session="paired-mac-proj.conv" />)
+    expect(el.querySelector('[data-testid="next-steps-card"]')?.textContent).toContain('Pick on mobile?')
+
+    // Legacy backend setting next_card_waiting=true without next_card also renders via fallback.
+    render(<Harness session="sess-legacy" />)
+    expect(el.querySelector('[data-testid="next-steps-card"]')?.textContent).toContain('Pick on mobile?')
+
+    // Upgraded backend that explicitly cleared/dismissed the card (runtime_state present, next_card_waiting=false) does NOT resurrect via fallback.
+    render(<Harness session="sess-upgraded-dismissed" />)
+    expect(el.querySelector('[data-testid="next-steps-card"]')).toBeNull()
+  } finally {
+    forwardSpy.mockRestore()
+    resetDismissedNextStepsForTest()
+  }
+})

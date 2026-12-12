@@ -691,14 +691,18 @@ func (api *StreamingAPI) collectActiveSessions(ctx context.Context) []*ActiveSes
 				WaitingMessage: waitingMsg,
 				WaitingSince:   waitingSince,
 				RuntimeState: &RuntimeSnapshot{
-					SessionID:      sessionID,
-					Phase:          phase,
-					WaitingForUser: turn.waiting,
-					WaitingMessage: waitingMsg,
-					LastProgressAt: activityAt,
-					StartedAt:      turn.since,
-					CompletedAt:    completedAt,
-					ObservedAt:     time.Now().UTC(),
+					SessionID:       sessionID,
+					Phase:           phase,
+					WaitingForUser:  turn.waiting,
+					WaitingMessage:  waitingMsg,
+					NextCard:        cloneNextCard(turn.nextCard),
+					NextCardWaiting: turn.nextCard != nil || turn.hasNextSteps,
+					LastProgressAt:  activityAt,
+					StartedAt:       turn.since,
+					CompletedAt:     completedAt,
+					// Use activityAt rather than time.Now() so periodic /sessions/active polls
+					// never fabricate a newer ObservedAt that clobbers a richer Mac /events snapshot.
+					ObservedAt: activityAt,
 				},
 			})
 			seenSessionIDs[sessionID] = struct{}{}
