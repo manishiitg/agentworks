@@ -44,6 +44,18 @@
 
 /* Generic see-through app wrappers for personal materials. Never fade text. */
 html[data-appearance-backdrop]{--aw-page-opacity:0}
+/* Keep a reading surface behind every workspace page, not the floating
+   tools card. A sticky heading also has to mask text scrolling beneath it.
+   Tint the surfaces, never the controls, and avoid trapping fixed children. */
+@layer aw-shell-order {
+  html[data-appearance-backdrop] [data-app-main] [data-workspace-view]:not([data-workspace-view="context"]) {
+    background-color: hsl(var(--background) / 0.8) !important;
+  }
+  html[data-appearance-backdrop] [data-workspace-view] :is(.project-page-header, header.sticky.top-0) {
+    background-color: hsl(var(--background) / 0.9) !important;
+  }
+}
+
 /* Authored documents and dialogs keep their existing isolated surfaces. */
 html[data-appearance-backdrop] #root{position:relative;z-index:1}
 html[data-appearance-backdrop] [data-app-shell]{background:transparent}

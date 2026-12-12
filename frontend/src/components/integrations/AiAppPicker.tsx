@@ -28,10 +28,10 @@ export function AiAppPicker<Extra extends string = never>({ value, onChange, loc
   const apps: AiAppChoice<AiApp | Extra>[] = [...AI_APPS, ...additionalApps]
   const selected = apps.find(app => app.id === value)
   const select = (app: AiApp | Extra) => onChange(app)
-  const choices = (hosted: boolean) => <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+  const choices = (hosted: boolean) => <div className="workspace-choice-grid grid gap-2">
       {apps.filter(app => !!app.hosted === hosted).map(app => <button key={app.id} type="button" aria-label={app.name} aria-pressed={value === app.id} onClick={() => select(app.id)} className={`flex min-w-0 items-center gap-3 rounded-lg border p-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${value === app.id ? 'border-primary bg-primary/5' : 'border-border hover:bg-muted/40'}`}>
         <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted">{app.icon ? <img src={app.icon} alt="" className="h-6 w-6 object-contain" /> : app.id === 'dots' ? <CircleDot className="h-5 w-5" aria-hidden="true" /> : app.id === 'grok' ? <Sparkles className="h-5 w-5" aria-hidden="true" /> : <Plug className="h-5 w-5 text-muted-foreground" aria-hidden="true" />}</span>
-        <span className="min-w-0 flex-1"><span className="block text-sm font-medium">{app.name}</span><span className="block text-xs text-muted-foreground">{app.description}</span></span>
+        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]"><span className="block text-sm font-medium">{app.name}</span><span className="block text-xs text-muted-foreground">{app.description}</span></span>
         {value === app.id ? <Check className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" /> : <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />}
       </button>)}
     </div>

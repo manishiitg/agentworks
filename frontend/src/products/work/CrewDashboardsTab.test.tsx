@@ -32,6 +32,8 @@ it('deletes a page in one click and Undo brings it back', async () => {
     await act(async () => root.render(<CrewDashboardsTab projectId="p" />))
     expect(container.textContent).toContain('Release plan')
     expect(container.textContent).toContain('Today')
+    expect(container.textContent).toContain('1 total')
+    expect(container.querySelector('[aria-label="Artifacts"] h2')).toBeNull()
     state.remote.mockResolvedValue({ workspace: 'Crew/p', intro: '', can_change: true, filter: 'all', filters: [], items: [] })
     await act(async () => (container.querySelector('[aria-label="Delete Release plan"]') as HTMLButtonElement).click())
     expect(state.action).toHaveBeenCalledWith({ project: 'p', connection: 'server' }, 'plan', 'delete')
