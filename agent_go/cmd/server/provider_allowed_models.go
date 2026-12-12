@@ -554,13 +554,24 @@ func normalizeMaxEffort(raw string) (string, error) {
 	return trimmed, nil
 }
 
-// accountMaxEffort returns the configured max_effort cap for a server/company account, or "" when uncapped.
+// accountMaxEffort returns the configured max_effort cap for a server/company account (including
+// a synced company account on a linked desktop/SSH machine), or "" when uncapped.
 func accountMaxEffort(ctx context.Context, provider, connectionID string) string {
 	provider, connectionID = strings.TrimSpace(provider), strings.TrimSpace(connectionID)
 	if provider == "" {
 		return ""
 	}
 	if connectionID != "" && !strings.HasPrefix(connectionID, "global:") && !strings.HasPrefix(connectionID, llmguard.ServerDefaultConnectionPrefix) {
+		providerConnectionsMu.Lock()
+		records, err := loadProviderConnections(ctx)
+		providerConnectionsMu.Unlock()
+		if err == nil {
+			for _, record := range records {
+				if record.ID == connectionID && record.ViaConnection != "" {
+					return strings.ToLower(strings.TrimSpace(record.MaxEffort))
+				}
+			}
+		}
 		return ""
 	}
 	settings, err := loadProviderAccountSettings(ctx)

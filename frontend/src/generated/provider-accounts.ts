@@ -231,11 +231,13 @@ export interface ProviderAccountView {
   configured?: boolean;
   default_allowed_models?: string[];
   display_name: string;
+  duplicate_of?: string;
   health?: string;
   id: string;
   identity?: string;
   kind: ProviderAccountKind;
   last_worked_at?: string;
+  max_effort?: string;
   own_on_server?: boolean;
   owner_name?: string;
   owner_user_id?: string;
@@ -280,6 +282,7 @@ export interface ProviderConnection {
   base_url?: string;
   display_name: string;
   id: string;
+  max_effort?: string;
   own_on_server?: boolean;
   owner_user_id?: string;
   paused?: boolean;

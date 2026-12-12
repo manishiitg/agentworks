@@ -659,6 +659,32 @@ func (m *providerSetupManager) remove(id string, stop bool) {
 	}
 }
 
+// stopForBinding cancels and removes every active setup session bound to bindingID
+// (such as a connection ID being deleted or signed out) so no orphaned PTY lingers.
+func (m *providerSetupManager) stopForBinding(bindingID, reason string) int {
+	bindingID = strings.TrimSpace(bindingID)
+	if bindingID == "" {
+		return 0
+	}
+	m.mu.Lock()
+	var toStop []*providerSetupSession
+	for id, session := range m.sessions {
+		if session != nil && session.bindingID == bindingID {
+			toStop = append(toStop, session)
+			delete(m.sessions, id)
+		}
+	}
+	delete(m.starting, bindingID)
+	m.mu.Unlock()
+	for _, session := range toStop {
+		session.stop()
+	}
+	if len(toStop) > 0 {
+		log.Printf("[PROVIDER_SETUP] event=stopped_for_account account=%s stopped=%d reason=%s", bindingID, len(toStop), reason)
+	}
+	return len(toStop)
+}
+
 func randomProviderSetupID() (string, error) {
 	value := make([]byte, 16)
 	if _, err := rand.Read(value); err != nil {

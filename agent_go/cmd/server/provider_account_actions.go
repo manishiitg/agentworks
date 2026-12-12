@@ -647,6 +647,8 @@ func (api *StreamingAPI) handleProviderAccountSignOut(w http.ResponseWriter, r *
 	if r.Body != nil {
 		_ = json.NewDecoder(io.LimitReader(r.Body, 8192)).Decode(&input)
 	}
+	// Cancel any active setup PTY session on this account before signing out.
+	api.providerSetupManager().stopForBinding(target.ID, "account_signed_out")
 	if target.Server && (input.IncludeMacApp || input.ClearSavedKey) {
 		closed := api.closeSessionsOnProviderAccount(target.ID)
 		macAppStopped := false
