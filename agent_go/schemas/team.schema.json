@@ -2460,9 +2460,6 @@
         "address": {
           "type": "string"
         },
-        "audience": {
-          "$ref": "#/$defs/TeamPairScope"
-        },
         "avatar_color": {
           "type": "string"
         },
@@ -2492,12 +2489,6 @@
         },
         "chat_share": {
           "type": "string"
-        },
-        "chosen_people": {
-          "items": {
-            "$ref": "#/$defs/TeamAudiencePerson"
-          },
-          "type": "array"
         },
         "cli": {
           "type": "string"

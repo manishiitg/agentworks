@@ -391,7 +391,7 @@ func (api *StreamingAPI) handleCrewTeamChatPresence(w http.ResponseWriter, r *ht
 	}
 	if claims.UserID != owner {
 		paired := t.pairAllows(a.ID, claims.UserID, time.Now().UTC())
-		if !paired && (!a.InTeam || !a.Rule.chosen(claims.UserID) || !crewChatShareReadable(a.Rule.ChatShare)) {
+		if !paired && (!a.InTeam || !crewChatShareReadable(a.Rule.ChatShare)) {
 			refuse("chat_private", crewChatPrivateLine(owner))
 			return
 		}

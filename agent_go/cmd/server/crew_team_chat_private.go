@@ -132,7 +132,7 @@ func (t crewTeam) agentChatShare(ctx context.Context, person, key string) string
 
 func (t crewTeam) anyChatLimit() bool {
 	for _, a := range t.Agents {
-		if !a.InTeam || !crewChatShareReadable(a.Rule.ChatShare) || a.Rule.Audience == crewTeamAudienceChosen {
+		if !a.InTeam || !crewChatShareReadable(a.Rule.ChatShare) {
 			return true
 		}
 	}

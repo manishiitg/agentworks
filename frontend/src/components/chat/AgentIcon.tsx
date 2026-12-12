@@ -11,13 +11,13 @@ export const AGENT_KEY = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.t
 export function enabledAgentAutomations(setup?: TeamTabSetup) {
   return setup?.starts_on_own ? setup.automations.filter(item => item.on) : []
 }
-/** The one sharing mark per agent: shared with the team, plus chosen people when only they can ask. */
-export function AgentSetupMark({ setup, chosen, className = 'inline-flex' }: { setup?: TeamTabSetup; chosen?: boolean; className?: string }) {
+/** The one sharing mark per agent: shared with the team or only you. */
+export function AgentSetupMark({ setup, className = 'inline-flex' }: { setup?: TeamTabSetup; className?: string }) {
   if (!setup) return null
   const active = enabledAgentAutomations(setup)
   const showReach = !!setup.reach
   if (!showReach && !active.length) return null
-  const reach = setup.reach === 'team' ? `Shared with team${chosen ? ' · chosen people' : ''}` : 'Only you'
+  const reach = setup.reach === 'team' ? 'Shared with team' : 'Only you'
   const label = [...(showReach ? [reach] : []), ...active.map(item => `${item.kind}: ${item.name} · ${item.line}`)].join('\n')
   return <span role="img" aria-label={label} title={label} className={`${className} shrink-0 items-center gap-1.5`}>
     {showReach && <span className="relative inline-flex"><Users aria-hidden="true" className="h-3 w-3 text-primary" />

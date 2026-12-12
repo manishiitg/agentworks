@@ -57,7 +57,7 @@ func setCrewTeamOnlineAgentsSharing(ctx context.Context, team, project, maker, n
 			if canon, saved := crewTeamProjectRecordAgent(project, maker, row.ChatKey); saved {
 				target, person, key, current = project, maker, canon.ID, canon
 			}
-			if current.InTeam == share && (!share || current.Rule.Audience == "") {
+			if current.InTeam == share {
 				continue
 			}
 			if share && !current.InTeam && crewTeamAgentSetupMissing(current.Purpose, current.Rule.WhenOthersAsk) != "" {
@@ -65,9 +65,6 @@ func setCrewTeamOnlineAgentsSharing(ctx context.Context, team, project, maker, n
 			}
 			if err := updateCrewTeamRegisteredAgent(target, person, key, func(a *crewTeamRegisteredAgent) {
 				a.InTeam = share
-				if share {
-					a.Rule.Audience, a.Rule.People = "", nil
-				}
 			}); err != nil {
 				log.Printf("[CREW_TEAM] project=%s event=online_agent_share_skipped online_project=%s agent=%s saved_on=%s reason=%q", team, project, row.ID, target, err.Error())
 				continue

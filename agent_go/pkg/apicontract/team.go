@@ -797,8 +797,6 @@ type TeamTabAgent struct {
 	Pair            *TeamPairState         `json:"pair,omitempty"`
 	PairRequest     *TeamPairRequest       `json:"pair_request,omitempty"`
 	PresenceCount   int                    `json:"presence_count,omitempty"`
-	Audience        TeamPairScope          `json:"audience,omitempty"`
-	People          []TeamAudiencePerson   `json:"chosen_people,omitempty"`
 	WatchKey        string                 `json:"watch_key,omitempty"`
 	NeedsSetup      bool                   `json:"needs_setup,omitempty"`
 	Purpose         string                 `json:"purpose"`

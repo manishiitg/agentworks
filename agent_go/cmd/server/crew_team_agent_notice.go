@@ -9,15 +9,14 @@ import (
 	"time"
 
 	storeevents "github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
-	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	unifiedevents "github.com/manishiitg/mcpagent/events"
 )
 
-// When the owner changes one of their agents' Team settings (shared or Only me, Who, what
+// When the owner changes one of their agents' Team settings (shared or Only me, what
 // teammates see, the owner's note), the agent's own chat gets one server-written line, so the agent knows things
 // changed (owner, 16 Nov: "the agent should know things changed"). It starts no turn: the owner sees the line in the
 // chat now, and the agent reads it with its next turn. Rapid changes become one line (a screen saves several fields
-// in a row). Every save path ends in setCrewTeamAgentRule, setCrewTeamAgentAudience or setCrewTeamAgentChoice, so every
+// in a row). Every save path ends in setCrewTeamAgentRule or setCrewTeamAgentChoice, so every
 // screen and tool is covered. An agent on a Mac keeps its chat on the Mac and is not covered here.
 const crewTeamNoticeWindow = 10 * time.Second
 
@@ -32,7 +31,7 @@ var crewTeamNotices = struct {
 // told whose "you" it is.
 func crewTeamAgentSettingsSentence(t crewTeam, person, key, name string) string {
 	rule := t.agentRule(person, key)
-	agent := crewTeamTabAgent{Name: name, InTeam: t.agentInTeam(person, key), Audience: apicontract.TeamPairScope(rule.Audience), People: t.audiencePeople(rule), ChatShare: rule.ChatShare, WhenOthersAsk: rule.WhenOthersAsk}
+	agent := crewTeamTabAgent{Name: name, InTeam: t.agentInTeam(person, key), ChatShare: rule.ChatShare, WhenOthersAsk: rule.WhenOthersAsk}
 	serverSharing := !IsLocalMode() && crewLivesOnServer(t.ProjectID)
 	sentence := "Your owner changed your Team settings. Their summary (\"you\" is your owner): " + crewShareAgentSummary(t.On || serverSharing, agent)
 	if note := strings.TrimSpace(rule.WhenOthersAsk); note != "" {

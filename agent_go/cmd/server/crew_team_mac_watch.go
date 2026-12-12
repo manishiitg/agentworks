@@ -788,7 +788,7 @@ func crewMacTeamWatchAllowed(r *http.Request, project string) bool {
 	share := t.agentChatShareFor(r.Context(), watch.viewer.UserID, person, tab)
 	if watch.paired {
 		// Pair ended or expired: keep stream open only if Share itself allows reading this chat.
-		return t.agentInTeam(person, tab) && t.agentRule(person, tab).chosen(watch.viewer.UserID) && share != crewChatShareAgent
+		return t.agentInTeam(person, tab) && share != crewChatShareAgent
 	}
 	return t.agentInTeam(person, tab) && share == watch.share && share != crewChatShareAgent
 }
@@ -808,7 +808,7 @@ func (api *StreamingAPI) crewMacTeamWatchContext(r *http.Request, project, conve
 		return r, false
 	}
 	paired := t.pairAllowsByOwnerTab(person, tab, viewer, time.Now().UTC())
-	if !paired && (!t.agentInTeam(person, tab) || !t.agentRule(person, tab).chosen(viewer)) {
+	if !paired && !t.agentInTeam(person, tab) {
 		return r, false
 	}
 	// The teammate view polls these reads; log a watch once per viewer, tab and read, and again when paired changes.

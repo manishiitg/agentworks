@@ -235,8 +235,6 @@ func TestCrewAgentSelfForkSourceAndHiddenBoundary(t *testing.T) {
 	}
 	source.Place = "mac"
 	source.Name = "Source agent"
-	source.Rule.Audience = crewTeamAudienceChosen
-	source.Rule.People = []string{"other", "private-audience-marker"}
 	team.Agents[source.ID] = source
 	if err := writeCrewTeamAgentFixture(team); err != nil {
 		t.Fatal(err)
@@ -382,7 +380,7 @@ func TestCrewAgentSelfForkSourceAndHiddenBoundary(t *testing.T) {
 	if offer.Sender != "owner" || offer.Recipient != "other" || offer.CopyAgentID == source.ID || team.Agents[source.ID].OwnerID != "owner" {
 		t.Fatal("self fork transferred source ownership")
 	}
-	for _, change := range []string{"hidden", "only_me", "chosen_other", "removed"} {
+	for _, change := range []string{"hidden", "only_me", "removed"} {
 		t.Run(change, func(t *testing.T) {
 			current := team
 			current.Agents = map[string]crewTeamRegisteredAgent{source.ID: source}
@@ -392,9 +390,6 @@ func TestCrewAgentSelfForkSourceAndHiddenBoundary(t *testing.T) {
 				a.Rule.ChatShare = crewChatShareAgent
 			case "only_me":
 				a.InTeam = false
-			case "chosen_other":
-				a.Rule.Audience = crewTeamAudienceChosen
-				a.Rule.People = []string{"somebody-else"}
 			case "removed":
 				current.People = nil
 			}

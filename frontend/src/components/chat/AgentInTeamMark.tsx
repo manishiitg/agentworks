@@ -1,10 +1,8 @@
-import { Lock, MessageSquareLock, UserCheck, UserLock, UserRoundCheck, Users, UsersRound } from 'lucide-react'
+import { Lock, MessageSquareLock, Users, UsersRound } from 'lucide-react'
 
 /** Server-backed Team sharing state for one of the viewer's own agents (display only, never an access gate). */
 export interface AgentTeamShare {
   inTeam: boolean
-  audience?: 'whole_team' | 'chosen'
-  chosenPeople?: string[]
   chatShare?: string
 }
 
@@ -12,8 +10,7 @@ export interface AgentShareDisplay {
   headerLabel: string
   shortLabel: string
   tooltip: string
-  tone: 'team-visible' | 'team-hidden' | 'chosen' | 'only-me'
-  chosen: boolean
+  tone: 'team-visible' | 'team-hidden' | 'only-me'
   hidden: boolean
   summaries?: boolean
 }
@@ -21,15 +18,11 @@ export interface AgentShareDisplay {
 export function agentTeamShareFromRow(row?: {
   mine?: boolean
   in_team?: boolean
-  audience?: 'whole_team' | 'chosen'
-  chosen_people?: { name: string }[]
   chat_share?: string
 }): AgentTeamShare | undefined {
   if (row?.mine !== true || !row.in_team) return undefined
   return {
     inTeam: true,
-    audience: row.audience,
-    chosenPeople: row.chosen_people?.map(person => person.name).filter(Boolean),
     // Server omits chat_share (crewChatShareLive = "") when an in-team agent shares its whole chat.
     chatShare: row.chat_share || 'live',
   }
@@ -42,30 +35,12 @@ export function describeAgentShare(share?: AgentTeamShare): AgentShareDisplay | 
   const hidden = share.chatShare === 'agent' || summaries
   const pairWrite = share.chatShare === 'write'
   const knownChat = Boolean(share.chatShare)
-  if (share.audience === 'chosen') {
-    const names = (share.chosenPeople || []).filter(Boolean)
-    const count = names.length
-    const who = count ? names.join(', ') : 'nobody selected'
-    const shortWho = count === 1 ? names[0] : count > 1 ? `${count} people` : 'Chosen people'
-    const compactWho = count === 1 ? names[0] : count > 1 ? `${count} ppl` : 'Chosen'
-    const vis = pairWrite ? 'Chat together' : knownChat ? (summaries ? 'Summaries only' : hidden ? 'Private chat' : 'Chat readable') : ''
-    return {
-      headerLabel: vis ? `${shortWho} · ${vis}` : shortWho,
-      shortLabel: pairWrite ? `${compactWho} · together` : summaries ? `${compactWho} · summaries` : hidden ? `${compactWho} · private` : compactWho,
-      tooltip: vis ? `Shared with ${who} · ${vis}` : `Shared with ${who}`,
-      tone: 'chosen',
-      chosen: true,
-      hidden,
-      ...(summaries ? { summaries: true } : {}),
-    }
-  }
   if (!knownChat) {
     return {
       headerLabel: 'Team',
       shortLabel: 'Team',
       tooltip: 'In team',
       tone: 'team-visible',
-      chosen: false,
       hidden: false,
     }
   }
@@ -75,7 +50,6 @@ export function describeAgentShare(share?: AgentTeamShare): AgentShareDisplay | 
       shortLabel: 'Chat together',
       tooltip: 'Chat together: everyone on the Team can read and send messages directly in this chat while it is online',
       tone: 'team-visible',
-      chosen: false,
       hidden: false,
     }
   }
@@ -85,7 +59,6 @@ export function describeAgentShare(share?: AgentTeamShare): AgentShareDisplay | 
       shortLabel: 'Summaries only',
       tooltip: 'Summaries only: everyone on the Team can ask it and see summaries, not the full chat',
       tone: 'team-hidden',
-      chosen: false,
       hidden: true,
       summaries: true,
     }
@@ -96,7 +69,6 @@ export function describeAgentShare(share?: AgentTeamShare): AgentShareDisplay | 
       shortLabel: 'Private chat',
       tooltip: 'Private chat: everyone on the Team can ask it and hand it work, not read its chat',
       tone: 'team-hidden',
-      chosen: false,
       hidden: true,
     }
   }
@@ -105,8 +77,7 @@ export function describeAgentShare(share?: AgentTeamShare): AgentShareDisplay | 
     shortLabel: 'Team',
     tooltip: 'Team: everyone on the Team can ask it, hand it work and read its chat',
     tone: 'team-visible',
-    chosen: false,
-    hidden: false,
+      hidden: false,
   }
 }
 
@@ -117,20 +88,14 @@ export const onlyMeShare: AgentShareDisplay = {
   shortLabel: 'Private',
   tooltip: 'Private: only you',
   tone: 'only-me',
-  chosen: false,
   hidden: true,
 }
 
 /** Shared with the Team, whole chat or summaries only, is one people icon and the words say which (owner, 10 Dec);
- * UserCheck for chosen people. A lock only on a chat nobody else sees any of (private chat). */
+ * A lock only on a chat nobody else sees any of (private chat). */
 export function AgentShareIcon({ info, className = 'h-3.5 w-3.5 shrink-0' }: { info: AgentShareDisplay; className?: string }) {
   if (info.tone === 'only-me') return <Lock aria-hidden="true" className={className} />
   const locked = info.hidden && !info.summaries
-  if (info.chosen) {
-    return locked
-      ? <UserLock aria-hidden="true" className={className} />
-      : <UserCheck aria-hidden="true" className={className} />
-  }
   return locked
     ? <MessageSquareLock aria-hidden="true" className={className} />
     : <Users aria-hidden="true" className={className} />
@@ -143,9 +108,7 @@ export function AgentInTeamMark({ on, share, className = 'inline-flex' }: { on?:
   const info = describeAgentShare(share ?? (on ? { inTeam: true } : undefined))
   if (!info) return null
   const locked = info.hidden && !info.summaries
-  const icon = info.chosen
-    ? (locked ? <UserLock aria-hidden="true" className="h-3 w-3 shrink-0" /> : <UserRoundCheck aria-hidden="true" className="h-3 w-3 shrink-0" />)
-    : (locked ? <MessageSquareLock aria-hidden="true" className="h-3 w-3 shrink-0" /> : <UsersRound aria-hidden="true" className="h-3 w-3 shrink-0" />)
+  const icon = locked ? <MessageSquareLock aria-hidden="true" className="h-3 w-3 shrink-0" /> : <UsersRound aria-hidden="true" className="h-3 w-3 shrink-0" />
   return (
     <span role="img" title={info.tooltip} aria-label={info.tooltip} className={`${className} shrink-0 items-center text-muted-foreground`}>
       {icon}

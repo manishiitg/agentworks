@@ -30,8 +30,6 @@ export interface AgentCardInfo {
   examples?: string[]; purpose?: string
   /** "tester-b", "everyone in the company"; undefined while the agent is not shared. */
   sharedWith?: string
-  /** Shared with chosen people only (the server row's audience). */
-  sharedChosen?: boolean
   /** Structured Team sharing state for the header pill (only present when shared with the Team). */
   teamShare?: AgentTeamShare
   /** Your own agent kept to Only me while the project's Team is on: the header shows a lock to share it. */

@@ -17,8 +17,8 @@ const mocks = vi.hoisted(() => ({
   openGlobalTab: vi.fn(() => true),
   openGlobalActivitySession: vi.fn().mockResolvedValue(undefined),
   sendWorkspacePaneMessageToChat: vi.fn().mockResolvedValue(undefined),
-  teamState: { view: undefined as undefined | { team?: { on?: boolean }; shared_in?: unknown; agents?: Array<{ key: string; mine?: boolean; in_team?: boolean; audience?: 'whole_team' | 'chosen'; chosen_people?: { name: string }[]; chat_share?: string }> } },
-  teamAgentRow: undefined as undefined | { key: string; mine?: boolean; in_team?: boolean; audience?: 'whole_team' | 'chosen'; chosen_people?: { name: string }[]; chat_share?: string },
+  teamState: { view: undefined as undefined | { team?: { on?: boolean }; shared_in?: unknown; agents?: Array<{ key: string; mine?: boolean; in_team?: boolean; chat_share?: string }> } },
+  teamAgentRow: undefined as undefined | { key: string; mine?: boolean; in_team?: boolean; chat_share?: string },
 }))
 
 vi.mock('../../services/api', () => ({
@@ -511,7 +511,7 @@ describe('MobileCompanion Needs-you cards (#6387)', () => {
       } as ChatTab,
     }
     mocks.teamState = { view: { team: { on: true } } }
-    mocks.teamAgentRow = { key: 'agent-a', mine: true, in_team: true, audience: 'whole_team', chat_share: 'summaries' }
+    mocks.teamAgentRow = { key: 'agent-a', mine: true, in_team: true, chat_share: 'summaries' }
 
     const host = document.createElement('div')
     document.body.appendChild(host)
@@ -567,7 +567,7 @@ describe('MobileCompanion Needs-you cards (#6387)', () => {
       } as ChatTab,
     }
     mocks.teamState = { view: { team: { on: true } } }
-    mocks.teamAgentRow = { key: 'agent-b', mine: true, in_team: true, audience: 'whole_team' }
+    mocks.teamAgentRow = { key: 'agent-b', mine: true, in_team: true }
 
     const host = document.createElement('div')
     document.body.appendChild(host)

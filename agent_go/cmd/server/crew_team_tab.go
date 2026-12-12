@@ -406,7 +406,6 @@ func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabR
 			row.ChatShare = t.agentChatShareFor(ctx, viewer, p.UserID, a.ChatKey)
 			pairNow := time.Now().UTC()
 			if mine {
-				row.Audience, row.People = apicontract.TeamPairScope(rule.audienceName()), t.audiencePeople(rule)
 				row.NeedsSetup = a.InTeam && crewTeamAgentSetupMissing(a.Purpose, rule.WhenOthersAsk) != ""
 				if registered, ok := t.Agents[a.ID]; ok && registered.Kind != "terminal" {
 					row.Pair = t.pairViewFor(a.ID, pairNow)
@@ -773,7 +772,7 @@ func crewTeamJoinedSharing(ctx context.Context, t crewTeam, viewer string, rows 
 		}
 		for i := range rows {
 			if a, ok := byWatch[rows[i].WatchKey]; ok {
-				rows[i].InTeam, rows[i].ChatShare, rows[i].Audience, rows[i].People, rows[i].NeedsSetup = a.InTeam, a.ChatShare, a.Audience, a.People, a.NeedsSetup
+				rows[i].InTeam, rows[i].ChatShare, rows[i].NeedsSetup = a.InTeam, a.ChatShare, a.NeedsSetup
 				rows[i].Fixed = ""
 			}
 		}

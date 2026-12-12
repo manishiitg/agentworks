@@ -622,6 +622,9 @@ func readCrewTeamRecordCtx(ctx context.Context, project string) (crewTeam, error
 		st.teamDecodes.Add(1)
 	}
 	t, err := decodeCrewTeamRecord(path, b)
+	if err == nil {
+		t = t.withoutChosenAudience()
+	}
 	if err == nil && (t.RegistryVersion != 1 || t.ProjectID != project || t.OwnerID == "") {
 		err = fmt.Errorf("team record is unavailable")
 	}

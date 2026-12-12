@@ -509,8 +509,6 @@ func crewTeamTabNotForWholeTeam(team crewTeam, person, tab string) string {
 		switch {
 		case !agent.InTeam:
 			return "only_me"
-		case agent.Rule.Audience == crewTeamAudienceChosen:
-			return "chosen_people"
 		case !crewChatShareReadable(agent.Rule.ChatShare):
 			return "chat_not_whole"
 		}

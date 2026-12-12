@@ -575,8 +575,9 @@ func TestCrewTeamDigestBriefingJSON(t *testing.T) {
 	}
 }
 
-// #6020: agents shared only with chosen people must never be counted or read into the whole-Team digest.
-func TestTeamDigestExcludesChosenAudienceAgents(t *testing.T) {
+// Agent limited to picked people becomes Private, never whole-Team (owner, 12 Dec: "Make them Private"; one-off
+// migration on read). So it is still never counted or read into the whole-Team digest (#6020).
+func TestTeamDigestAgentLimitedToPickedPeopleBecomesPrivate(t *testing.T) {
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	t.Setenv("MULTI_USER_MODE", "true")
@@ -606,6 +607,16 @@ func TestTeamDigestExcludesChosenAudienceAgents(t *testing.T) {
 	if err := writeCrewTeam(team); err != nil {
 		t.Fatal(err)
 	}
+	team, err := readCrewTeam(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := team.Agents["ravi-chosen"]; a.InTeam || a.Rule.Audience != "" || len(a.Rule.People) != 0 || a.Rule.ChatShare != crewChatShareLive {
+		t.Fatalf("agent limited to picked people must read as Private with its chat choice kept: %+v", a)
+	}
+	if a := team.Agents["asha-whole"]; !a.InTeam {
+		t.Fatalf("a whole-Team agent must stay shared: %+v", a)
+	}
 	counts := crewTeamDigestCountsOf(team)
 	if counts.WholeChat != 1 || counts.SummariesOnly != 0 || counts.Private != 0 {
 		t.Fatalf("chosen-audience agent must not be counted in whole-Team digest: %+v", counts)
@@ -626,9 +637,9 @@ func TestTeamDigestExcludesChosenAudienceAgents(t *testing.T) {
 		{UserID: "u-asha", Name: "Asha", MacOn: true, Agents: []crewTeamAgent{{ID: "asha-whole", Name: "Public helper", Tab: "t1", ChatKey: project + ":chat:t1", Place: "mac", InTeam: true, Address: "agent:asha/t1", lastWorkedAt: recentAt}}},
 		{UserID: "u-ravi", Name: "Ravi", MacOn: true, Agents: []crewTeamAgent{{ID: "ravi-chosen", Name: "Chosen only", Tab: "t2", ChatKey: project + ":chat:t2", Place: "mac", InTeam: true, Address: "agent:ravi/t2", lastWorkedAt: recentAt}}},
 	}
-	collected, agentsRead, turnsRead, skippedPrivate, _ := collectCrewTeamDigestInputs(context.Background(), team, people, now.Add(-time.Hour), now, "dg-chosen")
-	if agentsRead != 1 || turnsRead != 1 || skippedPrivate != 1 || len(collected) != 1 || collected[0].UserID != "u-asha" {
-		t.Fatalf("expected only whole-team agent read and chosen-audience skipped: agentsRead=%d turnsRead=%d skippedPrivate=%d collected=%+v", agentsRead, turnsRead, skippedPrivate, collected)
+	collected, agentsRead, turnsRead, _, skippedOnlyMe := collectCrewTeamDigestInputs(context.Background(), team, people, now.Add(-time.Hour), now, "dg-chosen")
+	if agentsRead != 1 || turnsRead != 1 || skippedOnlyMe != 1 || len(collected) != 1 || collected[0].UserID != "u-asha" {
+		t.Fatalf("expected only whole-team agent read and the now-Private agent skipped: agentsRead=%d turnsRead=%d skippedOnlyMe=%d collected=%+v", agentsRead, turnsRead, skippedOnlyMe, collected)
 	}
 }
 

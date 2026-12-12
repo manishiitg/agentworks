@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -99,7 +98,7 @@ func TestCrewTeamAgentIdentitySurvivesDefaultKeyChangeAndSeparatesOwners(t *test
 	}
 	terminal.InTeam = true
 	terminal.Purpose = "Researches open questions."
-	terminal.Rule = crewTeamAgentRule{WhenOthersAsk: "Keep it short.", ChatShare: crewChatShareAgent, Audience: crewTeamAudienceChosen, People: []string{"owner"}}
+	terminal.Rule = crewTeamAgentRule{WhenOthersAsk: "Keep it short.", ChatShare: crewChatShareAgent}
 	current.Agents[terminal.ID] = terminal
 	named.Attachment.ID, named.Attachment.SessionID = "lease-two", "native-two"
 	named.Label = "Research follow-up"
@@ -476,28 +475,35 @@ func TestCrewTeamRegisteredTargetsSurviveMissingMacMetadata(t *testing.T) {
 	if err != nil || owner != "other" || agent.ID != shared {
 		t.Fatalf("listed registry target refused by admission: %+v %s %v", agent, owner, err)
 	}
-	// Chosen people (PLAT-746-1034): a teammate left off the list cannot reach the agent; putting them on restores it.
-	if _, err := setCrewTeamAgentAudience(t.Context(), "team", "other", shared, crewTeamAudienceChosen, []string{}, true); err != nil {
+	// Agent limited to picked people becomes Private, never whole-Team (owner, 12 Dec, replacing PLAT-746-1034's
+	// chosen people; one-off migration on read): even a person who was on its list no longer reaches it.
+	picked := team.Agents[shared]
+	picked.Rule.Audience, picked.Rule.People = crewTeamAudienceChosen, []string{"owner"}
+	team.Agents[shared] = picked
+	if err := writeCrewTeamAgentFixture(team); err != nil {
 		t.Fatal(err)
 	}
 	team, _ = readCrewTeam("team")
+	if a := team.Agents[shared]; a.InTeam || a.Rule.Audience != "" || len(a.Rule.People) != 0 {
+		t.Fatalf("agent limited to picked people must read as Private: %+v", a)
+	}
 	if rows := crewTeamReachableIn(t.Context(), team, "owner"); len(rows) != 0 || crewTeamReachRow(team, "owner", team.Agents[shared]) {
-		t.Fatalf("agent reachable by a teammate who is not chosen: %+v", rows)
+		t.Fatalf("agent once limited to picked people is still reachable by a teammate: %+v", rows)
 	}
 	// Source-row admission for offline copies: the agent's own person reaches it under any audience, Team off
 	// included (only_me); a teammate does not.
 	off := team
 	off.On = false
 	if a := off.Agents[shared]; crewTeamRowAudience(off, a) != "only_me" || !crewTeamSourceRowAdmits(off, "other", a) || crewTeamSourceRowAdmits(off, "owner", a) || !crewTeamSourceRowAdmits(team, "other", a) {
-		t.Fatal("source-row admission must admit only the agent's own person while only_me or not chosen")
+		t.Fatal("source-row admission must admit only the agent's own person while only_me")
 	}
 	removed := off
 	removed.People = nil
 	if a := removed.Agents[shared]; a.OwnerID != removed.OwnerID && crewTeamSourceRowAdmits(removed, a.OwnerID, a) {
 		t.Fatal("a maker removed from the Team must lose their own row's copy")
 	}
-	// The maker's own source address is admitted (Only me and Team off included); a coworker who is not chosen and a
-	// removed maker are not, and no rows of another person's agents come back.
+	// The maker's own source address is admitted (Only me and Team off included); a coworker and a removed maker are
+	// not, and no rows of another person's agents come back.
 	has := func(rows []crewTeamReachableAgent, id string) bool {
 		return slices.ContainsFunc(rows, func(r crewTeamReachableAgent) bool { return r.ID == id })
 	}
@@ -508,24 +514,14 @@ func TestCrewTeamRegisteredTargetsSurviveMissingMacMetadata(t *testing.T) {
 		t.Fatalf("maker's own source address refused: %v", err)
 	}
 	if _, _, err := crewTeamAdmitAddress(t.Context(), "owner", crewTeamAgentBridgeAddress("other", shared)); err == nil {
-		t.Fatal("a teammate who is not chosen reached the maker's source address")
-	}
-	if _, err := setCrewTeamAgentAudience(t.Context(), "team", "other", shared, "", []string{"owner", "not-a-member"}, true); !errors.Is(err, errCrewTeamAudiencePerson) {
-		t.Fatalf("chosen list accepted a non-member: %v", err)
-	}
-	if _, err := setCrewTeamAgentAudience(t.Context(), "team", "other", shared, "", []string{"owner"}, true); err != nil {
-		t.Fatal(err)
-	}
-	team, _ = readCrewTeam("team")
-	if rows := crewTeamReachableIn(t.Context(), team, "owner"); len(rows) != 1 {
-		t.Fatalf("chosen teammate cannot reach the agent: %+v", rows)
+		t.Fatal("a teammate reached a Private agent's source address")
 	}
 	// A disabled teammate is refused by the canonical gate (crewTeamReachOpen), not a per-path copy: the offline
 	// copy's source-row admission delegates to it for everyone but the maker.
 	withMember := team
 	withMember.People = append(slices.Clone(team.People), crewTeamPerson{UserID: "member"})
 	whole := withMember.Agents[shared]
-	whole.Rule.Audience, whole.Rule.People = "", nil
+	whole.InTeam = true
 	directory := withMemoryUserDirectory(t, `{"users":[{"id":"owner","role":"editor","products":["work"]},{"id":"other","role":"editor","products":["work"]},{"id":"member","role":"editor","products":["work"]}]}`)
 	if !crewTeamSourceRowAdmits(withMember, "member", whole) {
 		t.Fatal("an active teammate must reach a whole-Team agent")
