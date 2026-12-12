@@ -26,8 +26,8 @@ const NOTE: Record<string, { chips: string[]; send: string }> = {
 }
 const HAND_ON = 'Hand to someone else'
 
-export function HandoverCard({ project, id, fallback }: { project: string; id: string; fallback: ReactNode }) {
-  const team = useTeamTab(project)
+export function HandoverCard({ project, connection, id, fallback }: { project: string; connection?: string; id: string; fallback: ReactNode }) {
+  const team = useTeamTab(project, connection)
   const target = team.target
   const [view, setView] = useState<TeamHandover>()
   const [missing, setMissing] = useState(false)
@@ -37,6 +37,10 @@ export function HandoverCard({ project, id, fallback }: { project: string; id: s
   const [handOn, setHandOn] = useState<{ person?: string }>()
   const [flash, setFlash] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const reason = missing ? 'read_failed' : connection ? 'chat_connection' : 'workspace'
+    console.info('[TEAM_HANDOVER]', { event: 'card_route', project, handover: id, connection, reason })
+  }, [project, id, connection, missing])
   const load = useCallback(() => {
     if (!target) return
     teamRequest<TeamHandover>(target, `/work?op=handover&need=${encodeURIComponent(id)}`)
@@ -44,7 +48,7 @@ export function HandoverCard({ project, id, fallback }: { project: string; id: s
       .catch(() => setMissing(true))
   }, [target, id])
   useEffect(load, [load])
-  useLiveRefetch(load, { kinds: ['crew_panel'], project, scopeKey: `${project}:${id}`, enabled: !!target, fallbackMs: 30000, safetyMs: 120000, minIntervalMs: 2000 })
+  useLiveRefetch(load, { kinds: ['crew_panel'], project, scopeKey: `${connection ?? ""}:${project}:${id}`, enabled: !!target, fallbackMs: 30000, safetyMs: 120000, minIntervalMs: 2000 })
   useEffect(() => {
     const open = (event: Event) => {
       if ((event as CustomEvent<{ id?: string }>).detail?.id !== id || !ref.current) return

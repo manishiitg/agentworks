@@ -76,3 +76,10 @@ export function parseAgentMessageSend(name: string, args: string | undefined, re
 export function sentMessageFallbackName(view: Pick<AgentMessageSendView, 'targetLabel'>): string {
   return /^(network:|agent:|inbox-|(app|agent|team-agent|chat)-[0-9a-f-]{12,})/i.test(view.targetLabel) ? '' : view.targetLabel
 }
+
+// The receipt names the Team on the server, which can differ from both
+// the local project and a joined online project. The Mac relay qualifies
+// its inbox with the connection. Online tabs already have a session route.
+export function handoverConnection(inbox: string, sessionConnection?: string): string | undefined {
+  return sessionConnection || /^network:([a-zA-Z0-9_-]+):inbox-.+$/.exec(inbox)?.[1]
+}
