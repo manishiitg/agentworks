@@ -2612,6 +2612,8 @@ export interface AuthProvider {
   name: string
   type: 'credentials' | 'oauth'
   auth_url?: string
+  /** Button text for a provider the sign-in page has no entry for (company OIDC sign-in). */
+  label?: string
 }
 
 export interface AuthModeResponse {

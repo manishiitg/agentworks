@@ -414,7 +414,7 @@ export function Login() {
             {creatingAccount ? "Create your own account on" : "Sign in to"} {runtimeAppName}
             {providers.length > 0 && (
               <span className="block text-xs text-muted-foreground/70 mt-1">
-                via {providers.map(p => (providerConfig[p.name]?.displayName || p.name)).join(', ')}
+                via {providers.map(p => (providerConfig[p.name]?.displayName || p.label || p.name)).join(', ')}
               </span>
             )}
           </CardDescription>
@@ -444,9 +444,9 @@ export function Login() {
             <div className="space-y-3">
               {oauthProviders.map((provider) => {
                 const config = providerConfig[provider.name] || {
-                  displayName: provider.name,
+                  displayName: provider.label || provider.name,
                   icon: <KeyRound className="w-5 h-5" />,
-                  description: `Sign in with ${provider.name}`
+                  description: `Sign in with ${provider.label || provider.name}`
                 }
                 return (
                   <Button
@@ -487,9 +487,9 @@ export function Login() {
             <div className="space-y-3">
               {credentialsProviders.map((provider) => {
                 const config = providerConfig[provider.name] || {
-                  displayName: provider.name,
+                  displayName: provider.label || provider.name,
                   icon: <KeyRound className="w-5 h-5" />,
-                  description: `Sign in with ${provider.name}`
+                  description: `Sign in with ${provider.label || provider.name}`
                 }
                 return (
                   <Button

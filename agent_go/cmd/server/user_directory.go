@@ -660,10 +660,10 @@ func externalAuthIdentityApproved(email string) bool {
 	return err == nil && dir != nil && dir.byEmail(email) != nil
 }
 
-// GitHub addresses must be verified before either linking or enrollment.
+// GitHub and OIDC addresses must be verified before either linking or enrollment.
 // Other installed providers retain their existing identity rules.
 func externalAuthIdentityCanLink(ext *ExternalUser) bool {
-	return ext != nil && (ext.Provider != "supabase-github" || (ext.EmailVerified && strings.TrimSpace(ext.Email) != ""))
+	return ext != nil && ((ext.Provider != "supabase-github" && ext.Provider != oidcProviderName) || (ext.EmailVerified && strings.TrimSpace(ext.Email) != ""))
 }
 
 // hardcodedUsersSource is GetHardcodedUsers, swappable in tests (the real

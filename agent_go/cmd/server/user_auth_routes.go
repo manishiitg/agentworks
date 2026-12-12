@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -478,6 +479,12 @@ func (api *StreamingAPI) handleAuthCallback(w http.ResponseWriter, r *http.Reque
 
 	// Exchange code for user info
 	extUser, err := provider.ExchangeCode(r.Context(), code, stateEntry.RedirectURI, state)
+	var refusal *oidcRefusal
+	if errors.As(err, &refusal) {
+		w.WriteHeader(http.StatusForbidden)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": refusal.Message})
+		return
+	}
 	if err != nil {
 		log.Printf("[AUTH] Failed to exchange code for provider %s: %v", stateEntry.Provider, err)
 		http.Error(w, `{"error": "Failed to authenticate with provider"}`, http.StatusInternalServerError)
@@ -489,6 +496,7 @@ func (api *StreamingAPI) handleAuthCallback(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if !externalAuthIdentityApproved(extUser.Email) && !publicNetworkExternalSignup(extUser) {
+		logOIDCSignIn(extUser, "refused", "no_account")
 		log.Printf("[AUTH] OAuth login refused: email is not in the user directory via provider %s", stateEntry.Provider)
 		http.Error(w, `{"error": "This account is not approved for this workspace"}`, http.StatusForbidden)
 		return
@@ -505,11 +513,13 @@ func (api *StreamingAPI) handleAuthCallback(w http.ResponseWriter, r *http.Reque
 	// administrator), or be a configured administrator bootstrapping their own record.
 	rec := ensureDirectoryUserForExternal(userID, extUser)
 	if rec == nil {
+		logOIDCSignIn(extUser, "refused", "no_account")
 		log.Printf("[AUTH] OAuth login refused: %s has no account; an administrator must add them", extUser.Email)
 		http.Error(w, `{"error": "This account has not been added by an administrator"}`, http.StatusForbidden)
 		return
 	}
 	if rec.Disabled {
+		logOIDCSignIn(extUser, "refused", "account_disabled")
 		log.Printf("[AUTH] OAuth login refused for disabled user %s", extUser.Username)
 		http.Error(w, `{"error": "This account is disabled"}`, http.StatusForbidden)
 		return
@@ -527,6 +537,7 @@ func (api *StreamingAPI) handleAuthCallback(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	logOIDCSignIn(extUser, "allowed", "")
 	log.Printf("[AUTH] sso_login provider=%s user_id=%s", extUser.Provider, userID)
 	json.NewEncoder(w).Encode(AuthResponse{
 		Token:    token,
@@ -728,4 +739,16 @@ func getBaseURL(r *http.Request) string {
 		host = strings.TrimSpace(strings.Split(forwardedHost, ",")[0])
 	}
 	return fmt.Sprintf("%s://%s", scheme, host)
+}
+
+// logOIDCSignIn records the account decision for an OIDC sign-in (the provider already logged the identity checks).
+func logOIDCSignIn(ext *ExternalUser, event, reason string) {
+	if ext == nil || ext.Provider != oidcProviderName {
+		return
+	}
+	if reason != "" {
+		log.Printf("[AUTH_OIDC] event=%s reason=%s email_domain=%s", event, reason, emailDomain(ext.Email))
+		return
+	}
+	log.Printf("[AUTH_OIDC] event=%s email_domain=%s", event, emailDomain(ext.Email))
 }
