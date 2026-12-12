@@ -62,6 +62,14 @@ export function catchUpPrompt(c: CatchUpChoice) {
     `Use team_sync search${person}, give each point its Team, source and time, and say what you couldn't check.`
 }
 
+/** Repeat on a schedule (owner, 12 Dec: "less UI, more agents"): the person says when in their own words (any time or
+ * frequency) and their agent sets it up with its own schedule tool, in that chat. Blank asks the agent to ask. */
+export function catchUpSchedulePrompt(when: string, request: string) {
+  const timing = when.trim() ? `this often: ${when.trim()}` : 'on a schedule; first ask me how often and at what time'
+  return `Set up a schedule with your schedule tool that sends you the catch up request below ${timing}. Use my time zone and ` +
+    `deliver it in this chat. Confirm only after it is saved, and tell me how to change or stop it.\n\nCatch up request:\n${request}`
+}
+
 // Since and the button are kept for next time, per kind, in this browser; Teams and people follow where it opened.
 const KEY = 'agentworks.catchUp.v2'
 type Kept = Partial<Record<CatchUpKind, { since?: string; button?: string }>>
