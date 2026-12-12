@@ -8,6 +8,10 @@ import type { TeamTabView } from './teamApi'
  * event when it is there, so the row can fall back to the person's agents. */
 export const OPEN_HANDOVER_EVENT = 'agentworks:open-handover'
 
+export function revealHandover(id?: string): boolean {
+  return !!id && !window.dispatchEvent(new CustomEvent(OPEN_HANDOVER_EVENT, { cancelable: true, detail: { id } }))
+}
+
 export const HANDOVER_WHAT = [
   ['chat', 'this chat’s work'],
   ['new', 'a new request'],

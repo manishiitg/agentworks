@@ -55,7 +55,9 @@ import { isInternalChildSession } from '../../utils/workflowSessionKinds'
 import { NeedCard } from '../../products/work/ActivitySection'
 import { refreshCrewPlace, useYourComputerSummary } from '../../products/work/YourComputerPanel'
 import { useTeammateChatIdentity } from '../../products/work/TeammateChatIdentity'
-import { teamAgentForTab, teamRequest, useTeamTab, type TeamTarget } from '../../products/work/teamApi'
+import { TeamBox } from '../../products/work/TeamBox'
+import { useHeaderTeam } from '../../products/work/useHeaderTeam'
+import { teamRequest, useTeamTab, type TeamTarget } from '../../products/work/teamApi'
 import type { TeamNeedAnswer } from '../../products/work/TeamActivity'
 import { useTeamCrews } from './TeamMonitor'
 import { MobilePwaInstallBar } from './MobilePwaInstallBar'
@@ -1115,9 +1117,8 @@ export function MobileCompanion({
     currentTab?.metadata?.agentProfileIsDefaultAgent === true
     || (activeConvKey && activeConvKey === projectId),
   )
-  const activeTeamRow = activeCanControl
-    ? teamAgentForTab(teamState, activeConvKey, activeIsDefault, true)
-    : undefined
+  const ownChat = activeCanControl && !currentTab?.metadata?.isScheduledRun && !currentTab?.metadata?.isBotRun ? currentTab : undefined
+  const { chatTeam, ownTeamRow, showTeam, standalone } = useHeaderTeam(teamState, projectId, ownChat, activeIsDefault)
   // Open a tab or session in Chat view (routes through openAgentTab so ?agent= updates before activation
   // and WorkSurface never snaps back to the previously opened chat).
   const openAgentInChat = useCallback(
@@ -1353,7 +1354,7 @@ export function MobileCompanion({
             <span className="max-[359px]:hidden">{prevHomeTab === 'chats' ? 'Chats' : 'Needs you'}</span>
           </button>
 
-          {/* Center identity: tappable agent title (opens quick switcher) + compact Team sharing pill (#6909) */}
+          {/* Center identity: tappable agent title (opens quick switcher) + Team box (#7449) */}
           <div
             data-testid="mobile-header-identity"
             className="flex min-w-0 flex-1 items-center gap-1.5"
@@ -1409,9 +1410,9 @@ export function MobileCompanion({
                 </span>
               </span>
             </button>
-            {activeTeamRow && currentTab && !currentTab.metadata?.isScheduledRun && !currentTab.metadata?.isBotRun && (
-              <ChatShareButton key={activeTeamRow.id || activeTeamRow.key} state={teamState} agent={activeTeamRow} sessionId={currentTab.sessionId ?? undefined} projectId={projectId} />
-            )}
+            {ownChat && projectId && showTeam
+              ? <TeamBox key={ownChat.tabId} state={chatTeam} agent={ownTeamRow} sessionId={ownChat.sessionId ?? undefined} projectId={projectId} tabId={ownChat.tabId} />
+              : standalone && ownChat && <ChatShareButton key={standalone.id || standalone.key} state={teamState} agent={standalone} sessionId={ownChat.sessionId ?? undefined} projectId={projectId} />}
           </div>
 
           <PhoneAgentSlack tabId={activeTabId} />
