@@ -51,6 +51,10 @@ it('creates, renames, collapses, reorders, assigns projects, and deletes sidebar
   expect(useProjectMenuHistoryStore.getState().pinned[scope]).toEqual(['p1'])
   expect(useProjectMenuHistoryStore.getState().sections[scope].find(s => s.id === clientsId)?.items).toEqual(['p2'])
 
+  // Auto-pinning a newly created project prepends it to Pinned (#7310).
+  store.setPinned(scope, 'p-new', true, { first: true })
+  expect(useProjectMenuHistoryStore.getState().pinned[scope]).toEqual(['p-new', 'p1'])
+
   // Deleting a section removes only the section; recent history remains intact.
   store.deleteSection(scope, clientsId)
   expect(useProjectMenuHistoryStore.getState().sections[scope].map(s => s.id)).toEqual([internalId])

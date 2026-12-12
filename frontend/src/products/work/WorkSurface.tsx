@@ -32,7 +32,7 @@ import { replaceProductSelection } from '../../utils/productUrlNavigation'
 import { writeWorkspaceViewPreference } from '../../utils/workspaceViewPreference'
 import { isBrowserReload, resolveWorkInitialView } from './workInitialView'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Loader2 } from 'lucide-react'
+import { Loader2, Pin, X } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import ChatArea from '../../components/ChatArea'
 import { ConversationImageRoot } from '../../components/ui/ConversationImageRoot'
@@ -362,6 +362,8 @@ function useWorkSessions(product: ProjectProductConfig) {
       detail: session.existing ? `${placeKind}_existing` : placeKind,
     })
     const historyScope = connectedWorkHistoryScope()
+    const historyConnection = targetConnection || getRawActiveWorkspaceId()
+    const historyKey = connectedProjectKey(historyConnection, 'crew', session.id)
     if (targetConnection) {
       useConnectedWorkStore.getState().upsertProject(targetConnection, {
         id: session.id,
@@ -371,10 +373,16 @@ function useWorkSessions(product: ProjectProductConfig) {
         role: 'owner',
         owned_by_caller: true,
       })
-      if (historyScope) useProjectMenuHistoryStore.getState().visit(historyScope, connectedProjectKey(targetConnection, 'crew', session.id))
     } else {
       notifyWorkspaceProjectsChanged({ op: 'upsert', project: { id: session.id, name: session.title, workspacePath: session.workspacePath } })
-      if (historyScope) useProjectMenuHistoryStore.getState().visit(historyScope, connectedProjectKey(getRawActiveWorkspaceId(), 'crew', session.id))
+    }
+    if (historyScope) {
+      useProjectMenuHistoryStore.getState().visit(historyScope, historyKey)
+      // Auto-pin newly created projects to Pinned by default so they never vanish into All projects (#7310).
+      if (product.profileId === 'work' && !session.existing) {
+        useProjectMenuHistoryStore.getState().setPinned(historyScope, historyKey, true, { first: true })
+        console.info('[LEFT_MENU] event=new_project_auto_pinned', { project: session.id, connection: historyConnection })
+      }
     }
     setSelectedId(session.id)
     // From the Projects page (/projects) the address must name the new project before New project closes, or the
@@ -1550,6 +1558,15 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
   useEffect(() => () => useCommandDialogStore.getState().setNewProjectOpen(false), [])
   const [deleteCandidate, setDeleteCandidate] = useState<WorkSession | null>(null)
   const [deletingProjectId, setDeletingProjectId] = useState<string | null>(null)
+  const [justPinnedProject, setJustPinnedProject] = useState<{ projectId: string; scope: string; key: string } | null>(null)
+  const justPinnedIsPinned = useProjectMenuHistoryStore(state =>
+    justPinnedProject ? (state.pinned[justPinnedProject.scope] || []).includes(justPinnedProject.key) : false
+  )
+  useEffect(() => {
+    if (justPinnedProject && selected?.id && selected.id !== justPinnedProject.projectId) {
+      setJustPinnedProject(null)
+    }
+  }, [justPinnedProject, selected?.id])
   const [chatOpen, setChatOpen] = useState(true)
   const rightPanelDefault = useAppearanceStore(state => (state.preview ?? state.current).layout?.right_panel_open)
   const appearanceScope = useAppearanceStore(state => state.scope)
@@ -2321,6 +2338,11 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
     try {
       const created = await create(title, description, icon, runsOn, rootPath, firstMessage, connection)
       if (!isCurrent()) return
+      const pinScope = connectedWorkHistoryScope()
+      if (pinScope && product.profileId === 'work' && !created.existing) {
+        const pinConnection = created.connectionId || connection || getRawActiveWorkspaceId()
+        setJustPinnedProject({ projectId: created.id, scope: pinScope, key: connectedProjectKey(pinConnection, 'crew', created.id) })
+      }
       if (created.creationWarnings?.length) useChatStore.getState().addToast(created.creationWarnings.join(' '), 'warning')
       // Bring in the folder's setup (#6160) and its chosen chats (#7241): the new project gets them, and its page
       // shows what came in. A chat that can't be copied leaves the project as it is, rather than a failed Create.
@@ -2550,6 +2572,39 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                       <div role="status" className="flex shrink-0 items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-900 dark:text-amber-200">
                         <span className="min-w-0 truncate">Can&apos;t reach {activeOnlineProject?.machineName || activeOnlineProject?.name} — {activeSSHOfflineReason}</span>
                         <button type="button" onClick={() => { void useConnectedWorkStore.getState().refresh(true); setRemotePaneRetry(n => n + 1) }} className="shrink-0 rounded border border-amber-600/40 px-2 py-0.5 text-[11px] font-medium hover:bg-amber-500/15">Try again</button>
+                      </div>
+                    ) : null}
+                    {justPinnedProject && justPinnedProject.projectId === selected.id ? (
+                      <div role="status" data-testid="new-project-pinned-banner" className="flex shrink-0 items-center justify-between gap-2 border-b border-primary/25 bg-primary/5 px-4 py-1.5 text-xs text-foreground">
+                        <span className="flex min-w-0 items-center gap-2">
+                          <Pin aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-primary" />
+                          <span className="min-w-0 truncate">
+                            {justPinnedIsPinned
+                              ? 'Pinned to your left menu so it stays easy to find.'
+                              : 'Unpinned — it will stay under All projects once you switch away.'}
+                          </span>
+                        </span>
+                        <span className="flex shrink-0 items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next = !justPinnedIsPinned
+                              useProjectMenuHistoryStore.getState().setPinned(justPinnedProject.scope, justPinnedProject.key, next, next ? { first: true } : undefined)
+                              console.info('[LEFT_MENU] event=new_project_pin_toggled', { project: justPinnedProject.projectId, pinned: next })
+                            }}
+                            className="rounded-md border border-border bg-card px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          >
+                            {justPinnedIsPinned ? 'Unpin' : 'Pin again'}
+                          </button>
+                          <button
+                            type="button"
+                            aria-label="Dismiss pinned notice"
+                            onClick={() => setJustPinnedProject(null)}
+                            className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          >
+                            <X aria-hidden="true" className="h-3.5 w-3.5" />
+                          </button>
+                        </span>
                       </div>
                     ) : null}
                     <ChatFilePaths.Provider value={chatFileScope}>
