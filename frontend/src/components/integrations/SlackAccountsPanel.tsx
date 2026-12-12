@@ -145,7 +145,7 @@ export default function SlackAccountsPanel({ workspacePath, noun = 'Project', ta
   {error && <p role="alert" className="text-sm text-destructive">{error} <button className="underline" onClick={() => void refresh()}>Retry</button></p>}
   {notice && <p role="status" className="text-sm">{notice}</p>}
   {!saved && !error && <p role="status" className="text-sm text-muted-foreground">Loading…</p>}
-  {saved && scoped && <div className="rounded-xl border border-border bg-card p-4">
+  {saved && scoped && <div className={embedded ? '' : 'rounded-xl border border-border p-4'}>
    {!primary ? <>
     <div className="flex items-center gap-2.5"><ConnectionIcon icon="slack" name="Slack" size="sm"/><div className="min-w-0 flex-1"><p className="text-sm font-semibold">Slack</p><p className="text-xs text-muted-foreground">Let this {lower} read and send Slack messages as you.</p></div></div>
     {pending ? wait(pending.workspace) : canSignIn ? <Button className="mt-3 w-full" disabled={busy} onClick={signIn}>{busy ? 'Opening Slack…' : 'Sign in with Slack'}</Button>
@@ -188,7 +188,7 @@ export default function SlackAccountsPanel({ workspacePath, noun = 'Project', ta
      {pending && !pendingKey && wait(pending.workspace, true)}
     </div>}
    </>}
-   {ownAppOpen && saved.can_connect && <div className="mt-3"><SlackConnectForm hasAccount={accounts.some(account => account.mine)} signInReady={false} redirectURI={saved.redirect_uri} busy={busy} onCancel={() => setOwnAppOpen(false)} onSubmit={payload => act('connect', undefined, payload)}/></div>}
+   {ownAppOpen && saved.can_connect && <div className="mt-3 border-t border-border pt-3"><SlackConnectForm hasAccount={accounts.some(account => account.mine)} signInReady={false} redirectURI={saved.redirect_uri} busy={busy} onCancel={() => setOwnAppOpen(false)} onSubmit={payload => act('connect', undefined, payload)}/></div>}
    <p className="mt-3 flex items-start gap-1.5 text-xs text-muted-foreground"><LockKeyhole className="mt-0.5 h-3 w-3 shrink-0"/>{noun === 'Project' ? 'Only your own chats use it. Teammates can’t read or send as you.' : `Only you can read your Slack. People using this ${lower} can send messages as you through it.`}</p>
   </div>}
  </section>

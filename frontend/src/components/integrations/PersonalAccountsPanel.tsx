@@ -158,7 +158,7 @@ function ProviderAccounts({ provider, workspacePath, onChanged, heading, compact
       if (hasCompanyAccounts) return null
       if (managementOpen) return null
       return (
-        <div className="rounded-xl border border-border bg-card p-3.5 space-y-3" aria-label="Google accounts">
+        <div className="rounded-xl border border-border p-3.5 space-y-3" aria-label="Google accounts">
           <div className="flex items-center gap-2.5">
             <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-muted">
               <ConnectionIcon icon="google" name="Google" size="sm" />
@@ -191,7 +191,7 @@ function ProviderAccounts({ provider, workspacePath, onChanged, heading, compact
           const statusLabel = account.google?.enabled === false ? 'Paused' : account.google?.auth?.checking ? 'Checking sign-in…' : account.connected ? 'Connected' : 'Needs sign-in'
           const roleLabel = account.google?.personal === false ? 'Company account' : 'Personal'
           return (
-            <div key={`${account.owner}:${account.id}`} className="min-w-0 rounded-xl border border-border bg-card p-3.5">
+            <div key={`${account.owner}:${account.id}`} className="min-w-0 rounded-xl border border-border p-3.5">
               <div className="flex flex-wrap items-center gap-2.5">
                 <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-muted">
                   <ConnectionIcon icon="google" name="Google" size="sm" />
@@ -232,7 +232,7 @@ function ProviderAccounts({ provider, workspacePath, onChanged, heading, compact
     )
   }
 
-  return <div aria-label={`${label} accounts`} className={compact ? 'space-y-3 rounded-xl border border-border bg-card p-3.5' : 'space-y-3 rounded-lg border border-border p-4'}>
+  return <div aria-label={`${label} accounts`} className={compact ? 'space-y-3 rounded-xl border border-border p-3.5' : 'space-y-3 rounded-lg border border-border p-4'}>
     {!compact && <div className="flex items-center gap-2"><ConnectionIcon icon={provider} name={label} size="sm" /><h3 className="text-sm font-medium">{heading || label}</h3></div>}
     {workspacePath && data?.notice && <p className="text-xs text-muted-foreground">{data.notice}</p>}
     {central && provider === 'slack' && <p className="text-xs text-muted-foreground">Connect as many personal Slack workspaces as you need, and choose one per Project under Integrations → Slack. Your personal Slack workspaces are only used on your own turns (your chats, schedules, Watchers, and own-agent messages).</p>}

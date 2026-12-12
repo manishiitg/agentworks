@@ -62,7 +62,7 @@ export function SlackConnectForm({
   return (
     <form
       aria-label={hasAccount ? 'Connect another Slack workspace' : 'Connect your Slack workspace'}
-      className="space-y-3 rounded-lg border border-border bg-muted/20 p-4 text-sm"
+      className="space-y-3 text-sm"
       onSubmit={event => { void handleSubmit(event) }}
     >
       <div className="flex items-center justify-between gap-2">
@@ -74,42 +74,35 @@ export function SlackConnectForm({
         </Button>
       </div>
 
-      {signInReady && (
-        <label className={`flex cursor-pointer items-start gap-2.5 rounded-md border p-3 ${effectiveMode === 'default' ? 'border-primary bg-background' : 'border-border bg-background/60'}`}>
-          <input
-            type="radio"
-            name="slack-connect-mode"
-            value="default"
-            checked={effectiveMode === 'default'}
-            disabled={busy}
-            onChange={() => setMode('default')}
-            className="mt-0.5"
-          />
-          <span className="min-w-0 flex-1">
-            <span className="block text-xs font-medium">Use saved Slack sign-in app</span>
-            <span className="block text-xs text-muted-foreground">Fastest if your default Slack app supports this workspace.</span>
-          </span>
-        </label>
+      {signInReady ? (
+        <div role="radiogroup" aria-label="Which Slack app" className="space-y-2">
+          {([
+            ['default', 'Use saved Slack sign-in app', 'Fastest if your default Slack app supports this workspace.'],
+            ['custom', 'Use a different Slack app for this workspace', 'For a separate internal Slack workspace. Keeps your other Slack workspaces and default app unchanged.'],
+          ] as const).map(([value, title, hint]) => (
+            <label key={value} className="flex cursor-pointer items-start gap-2.5">
+              <input
+                type="radio"
+                name="slack-connect-mode"
+                value={value}
+                checked={effectiveMode === value}
+                disabled={busy}
+                onChange={() => setMode(value)}
+                className="mt-0.5"
+              />
+              <span className="min-w-0 flex-1">
+                <span className="block text-xs font-medium">{title}</span>
+                <span className="block text-xs text-muted-foreground">{hint}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+      ) : (
+        <p className="text-xs text-muted-foreground">Use this workspace’s own Slack app. Your other Slack workspaces stay as they are.</p>
       )}
 
-      <label className={`flex cursor-pointer items-start gap-2.5 rounded-md border p-3 ${effectiveMode === 'custom' ? 'border-primary bg-background' : 'border-border bg-background/60'}`}>
-        <input
-          type="radio"
-          name="slack-connect-mode"
-          value="custom"
-          checked={effectiveMode === 'custom'}
-          disabled={busy}
-          onChange={() => setMode('custom')}
-          className="mt-0.5"
-        />
-        <span className="min-w-0 flex-1">
-          <span className="block text-xs font-medium">Use a different Slack app for this workspace</span>
-          <span className="block text-xs text-muted-foreground">For a separate internal Slack workspace. Keeps your other Slack workspaces and default app unchanged.</span>
-        </span>
-      </label>
-
       {effectiveMode === 'custom' && (
-        <div className="space-y-3 pt-1">
+        <div className="space-y-3">
           {callbackURL && (
             <div className="space-y-1.5 text-xs">
               <p className="text-muted-foreground">
@@ -125,11 +118,11 @@ export function SlackConnectForm({
               {copyNotice && <p role="status" className="text-xs text-muted-foreground">{copyNotice}</p>}
             </div>
           )}
-          <label className="block text-xs font-medium">
+          <label className="block text-sm font-medium">
             Workspace name (optional)
             <Input
               aria-label="Workspace name"
-              className="mt-1"
+              className="mt-2"
               value={label}
               disabled={busy}
               onChange={event => setLabel(event.target.value)}
@@ -137,11 +130,11 @@ export function SlackConnectForm({
               autoComplete="off"
             />
           </label>
-          <label className="block text-xs font-medium">
+          <label className="block text-sm font-medium">
             Client ID
             <Input
               aria-label="Workspace Slack client ID"
-              className="mt-1"
+              className="mt-2"
               value={clientID}
               disabled={busy}
               onChange={event => setClientID(event.target.value)}
