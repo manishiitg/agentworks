@@ -1,6 +1,8 @@
 package server
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -158,6 +160,10 @@ func TestWorkerForwardNextCard(t *testing.T) {
 
 	session := "chat-worker-next-card"
 	api := &StreamingAPI{eventStore: events.NewEventStore(100)}
+	dismissedFile := filepath.Join(t.TempDir(), "next-card-dismissed.json")
+	restorePath := nextCardDismissedPath
+	nextCardDismissedPath = func() (string, error) { return dismissedFile, nil }
+	t.Cleanup(func() { nextCardDismissedPath = restorePath })
 	defer workerForwardsOut.Delete(session)
 	start := func() *workerNextCard {
 		c := &workerNextCard{At: time.Now().Add(time.Hour), Minutes: 15, Parent: "Release planner", ParentKey: "parent", Question: "What next?", Options: []string{"Deploy"}}
@@ -201,7 +207,7 @@ func TestWorkerForwardNextCard(t *testing.T) {
 	if err := api.workerQuestionForwardAction(session, workerNextCardPromptID, "dismiss"); err != nil {
 		t.Fatalf("dismiss with countdown: %v", err)
 	}
-	if nextCardWaiting(session) {
+	if api.nextCardWaiting(session) {
 		t.Fatal("dismiss should clear next_card_waiting")
 	}
 	if at, _ := workerNextCardDue(session); at != nil {
@@ -211,7 +217,33 @@ func TestWorkerForwardNextCard(t *testing.T) {
 	if err := api.workerQuestionForwardAction(session, workerNextCardPromptID, "dismiss"); err != nil {
 		t.Fatalf("dismiss without countdown: %v", err)
 	}
-	if nextCardWaiting(session) {
+	if api.nextCardWaiting(session) {
 		t.Fatal("dismiss should clear next_card_waiting even without a worker countdown")
+	}
+
+	// The Pick flag lived only in memory, so a backend restart cleared every Pick. It is rebuilt from the stored
+	// last reply, and a dismissal is saved, so a dismissed card stays dismissed after a restart.
+	restart := func() {
+		nextCardsWaitingMu.Lock()
+		nextCardsWaiting, nextCardDismissed = map[string]bool{}, nil
+		nextCardsWaitingMu.Unlock()
+	}
+	chat := "chat-pick-after-restart"
+	completion := unifiedevents.NewUnifiedCompletionEvent("coding_agent", "retained", "", reply, "success", 0, 1)
+	api.eventStore.AddEvent(chat, events.Event{ID: "reply-1", Type: "unified_completion", Timestamp: time.Now(), SessionID: chat, Data: unifiedevents.NewAgentEvent(completion)})
+	restart()
+	if !api.nextCardWaiting(chat) {
+		t.Fatal("after a restart, a chat whose last reply ends with a next card must show Pick")
+	}
+	if err := api.workerQuestionForwardAction(chat, workerNextCardPromptID, "dismiss"); err != nil {
+		t.Fatalf("dismiss: %v", err)
+	}
+	restart()
+	if api.nextCardWaiting(chat) {
+		t.Fatal("a dismissed card came back after a restart")
+	}
+	setNextCardWaiting(chat, false, "new_turn")
+	if raw, _ := os.ReadFile(dismissedFile); strings.Contains(string(raw), chat) {
+		t.Fatal("a new turn must drop the chat's saved dismissal")
 	}
 }
