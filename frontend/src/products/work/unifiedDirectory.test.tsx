@@ -227,7 +227,7 @@ describe('unifiedDirectory SWR client & Slice 4 wiring (#7456)', () => {
     expect(getSpy.mock.calls.some(([url]) => url === '/api/agent-directory' || url === '/api/agent-directory/remote')).toBe(false)
 
     // Save link: single canonical POST /api/unified-links.
-    const saveBtn = [...host.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Link project')
+    const saveBtn = [...host.querySelectorAll('button')].filter(b => b.textContent?.trim() === 'Link').pop()
     expect(saveBtn).toBeDefined()
     await act(async () => { saveBtn!.click() })
 
