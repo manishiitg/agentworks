@@ -10,9 +10,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Personal Slack workspaces live in the person's own vault (owner, 2026-10-21: one store, Vault only). A person may
@@ -643,8 +645,29 @@ func (api *StreamingAPI) personalSlackOperation(r *http.Request, workspace strin
 		}
 		log.Printf("[SLACK_ACCOUNTS] event=reconnect actor=%s account=%s owner=%s item=%s custom_app=%t", actor, id, owner, root, clientID != "")
 		return api.personalSlackSignIn(r, actor, id, clientID, clientSecret)
+	case "refresh":
+		// Refresh loads the workspace's tools again without a new sign-in, for "signed in, but Slack has not allowed
+		// this app to use its tools yet" once the Slack app's owner turned it on (#7318).
+		if !permissions.CanReconnect {
+			log.Printf("[SLACK_ACCOUNTS] event=operation_refused action=refresh actor=%s owner=%s account=%s item=%s reason=cannot_reconnect", actor, owner, id, root)
+			return nil, fmt.Errorf("Only the account owner can refresh this saved Slack account.")
+		}
+		started := time.Now()
+		_, syncErr := vaultPersonRequest(ctx, owner, http.MethodPost, "/api/vaults/"+url.PathEscape(own.VaultID)+"/connectors/"+url.PathEscape(id)+"/sync", nil)
+		log.Printf("[SLACK_ACCOUNTS] event=refresh actor=%s account=%s owner=%s item=%s ok=%t took=%s", actor, id, owner, root, syncErr == nil, time.Since(started).Round(time.Millisecond))
+		if syncErr != nil {
+			problem := vaultSyncProblem("Slack", syncErr)
+			vaultSignInOutcomes.Store(id, vaultSignInOutcome{ok: false, reason: problem, at: time.Now()})
+			return nil, fmt.Errorf("Still not working: %s.", problem)
+		}
+		vaultSignInOutcomes.Delete(id)
+		recordMCPConnectResult(vaultServerName(id), nil)
+		_ = os.Remove(vaultSlackIdentityPath(id))
+		vaultSlackIdentityMiss.Delete(id)
+		_ = api.refreshVaultSlackIdentity(ctx, id)
+		return map[string]any{"connection_id": id, "refreshed": true, "message": "Slack is working now.", "notice": slackAccountNotice}, nil
 	default:
-		return nil, fmt.Errorf("Choose list_saved, connect, attach, detach, reconnect or disconnect.")
+		return nil, fmt.Errorf("Choose list_saved, connect, attach, detach, reconnect, refresh or disconnect.")
 	}
 	log.Printf("[SLACK_ACCOUNTS] event=%s actor=%s account=%s owner=%s item=%s switched=%t", action, actor, id, owner, root, switched && action == "attach")
 	return map[string]any{"connection_id": id, "selected": action == "attach", "switched": switched && action == "attach", "notice": slackAccountNotice}, nil

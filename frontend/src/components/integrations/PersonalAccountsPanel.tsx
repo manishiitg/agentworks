@@ -213,7 +213,7 @@ function ProviderAccounts({ provider, workspacePath, onChanged, heading, compact
           {central && account.can_manage && <Button size="xs" variant="ghost" disabled={busy} onClick={() => void act('disconnect', account)}>Disconnect everywhere</Button>}
         </div>
 
-        {account.problem && <p role="alert" className="mt-2 break-words text-xs text-destructive">Not working: {account.problem}</p>}
+        {account.problem && <p role="alert" className="mt-2 break-words text-xs text-destructive">Not working: {account.problem} {provider === 'slack' && account.can_reconnect && <Button size="xs" variant="outline" className="ml-1" disabled={busy} onClick={() => void act('refresh', account)}>Refresh</Button>}</p>}
         {account.google && <><p className="mt-2 text-xs text-muted-foreground">{googleAccessSummary(account.google)}</p><GooglePermissions account={account.google} /></>}
         {pending && pending.id === account.id && <SlackSignInWait url={pending.url} workspace={account.team_name || pending.workspace} redirectURI={data?.redirect_uri} compact onCancel={() => setPending(null)} onCopyError={setError} />}
       </div>
