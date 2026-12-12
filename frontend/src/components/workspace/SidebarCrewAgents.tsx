@@ -6,6 +6,7 @@ import { AgentActionsMenu, useCrewAgentsStore, type CrewAgentRow, type CrewClose
 import { AgentMark, latestTime } from '../chat/AgentIcon'
 import { agentTeamShareFromRow } from '../chat/AgentInTeamMark'
 import { useAgentMenuState, type AgentMenuState } from '../chat/agentMenuState'
+import { useIsNextStepsDismissed } from '../chat/NextStepsCard'
 import { useChatStore } from '../../stores/useChatStore'
 import { chatSessionInfo } from '../../utils/chatSessionInfo'
 import { useShallow } from 'zustand/react/shallow'
@@ -1071,13 +1072,15 @@ function AgentRow({ projectId, editable, agent, workerFor, status, pairJoin, tea
   })
   const lastActivity = tabLastActivity || agent.session?.last_activity
   // A worker's question counting down to its parent (#6139), from the same session status.
-  const tabRuntime = useChatStore(store => {
-    const sessionId = store.chatTabs[agent.tabId]?.sessionId || agent.sessionId
-    return chatSessionInfo(store, sessionId)?.runtime_state
-  })
-  const forwardAt = tabRuntime?.forward_at || agent.session?.runtime_state?.forward_at
+  const sessionId = useChatStore(store => store.chatTabs[agent.tabId]?.sessionId || agent.sessionId)
+  const tabRuntime = useChatStore(store => chatSessionInfo(store, sessionId)?.runtime_state)
+  const nextStepsDismissed = useIsNextStepsDismissed(sessionId || null)
+  const effectiveRuntime = tabRuntime ?? agent.session?.runtime_state
+  const forwardAt = nextStepsDismissed && !effectiveRuntime?.waiting_for_user
+    ? undefined
+    : (tabRuntime?.forward_at || agent.session?.runtime_state?.forward_at)
   // Its last reply ends with a next card nobody picked yet: the row says so for any chat, worker or not.
-  const nextPick = (tabRuntime ?? agent.session?.runtime_state)?.next_card_waiting === true
+  const nextPick = !nextStepsDismissed && effectiveRuntime?.next_card_waiting === true
   const shownStatus = state ? '' : status
   // After a restart no session is live yet: the saved last message keeps the time (#3406).
   const lastAt = !state && !agent.asking && !shownStatus ? latestTime(lastActivity, agent.lastMessageAt) : undefined

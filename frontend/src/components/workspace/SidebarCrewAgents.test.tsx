@@ -7,7 +7,8 @@ import { workConversationAgent, workConversationKey } from '../../utils/workConv
 import { useTerminalConversationSelection } from '../../products/work/terminalConversationSelection'
 import { captureChatIdentity } from '../../utils/chatIdentity'
 import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
-const f = vi.hoisted(() => ({ remove: vi.fn(), select: vi.fn(), open: vi.fn(), markUnread: vi.fn(), copy: vi.fn(), fork: vi.fn(), setSidebarHidden: vi.fn(), hidden: new Set<string>(), active: 'a', chatTabsExtra: {} as Record<string, unknown>, canHide: false, extra: [] as Record<string, unknown>[], closedExtra: [] as Record<string, unknown>[], groups: {} as Record<string, string>, edit: vi.fn(async (..._args: unknown[]) => {}), moveGroupUnder: vi.fn(async (..._args: unknown[]) => ({ groups: {}, moved: [], skipped: [] })), team: {} as Record<string, unknown>, teamAgent: undefined as Record<string, unknown> | undefined, teamAgentsByKey: {} as Record<string, Record<string, unknown>>, watches: { bySession: new Map(), byChatKey: new Map(), byChatId: new Map() }, pendingDrafts: new Map<string, { count: number; label: string }>() }))
+import { resetDismissedNextStepsForTest } from '../chat/NextStepsCard'
+const f = vi.hoisted(() => ({ remove: vi.fn(), select: vi.fn(), open: vi.fn(), markUnread: vi.fn(), copy: vi.fn(), fork: vi.fn(), setSidebarHidden: vi.fn(), hidden: new Set<string>(), active: 'a', chatTabsExtra: {} as Record<string, unknown>, tabEvents: {} as Record<string, unknown[]>, canHide: false, extra: [] as Record<string, unknown>[], closedExtra: [] as Record<string, unknown>[], groups: {} as Record<string, string>, edit: vi.fn(async (..._args: unknown[]) => {}), moveGroupUnder: vi.fn(async (..._args: unknown[]) => ({ groups: {}, moved: [], skipped: [] })), team: {} as Record<string, unknown>, teamAgent: undefined as Record<string, unknown> | undefined, teamAgentsByKey: {} as Record<string, Record<string, unknown>>, watches: { bySession: new Map(), byChatKey: new Map(), byChatId: new Map() }, pendingDrafts: new Map<string, { count: number; label: string }>() }))
 vi.mock('../chat/AgentCard', async importOriginal => ({
  ...await importOriginal<typeof import('../chat/AgentCard')>(),
  useCrewAgentsStore: () => ({ projectId: 'crew', agents: [
@@ -16,7 +17,7 @@ vi.mock('../chat/AgentCard', async importOriginal => ({
  ], closed: [{ key: 'closed', name: 'Closed fixture', sidebarOrder: 2, sidebarHidden: f.hidden.has('closed'), open: f.open }, ...f.closedExtra] }),
  AgentHoverCard: ({ children }: { children: React.ReactNode }) => <span data-details-card>{children}</span>,
 }))
-vi.mock('../../stores/useChatStore', () => ({ useChatStore: (select: (s: unknown) => unknown) => select({ activeTabId: f.active, chatTabs: {b:{sessionId:'second-session'}, ...f.chatTabsExtra}, activeSessionsCache: f.hidden.size ? [{session_id:'second-session',last_activity:new Date(Date.now()-41*60_000).toISOString()}] : [], markTabUnread: f.markUnread }) }))
+vi.mock('../../stores/useChatStore', () => ({ useChatStore: (select: (s: unknown) => unknown) => select({ activeTabId: f.active, chatTabs: {b:{sessionId:'second-session'}, ...f.chatTabsExtra}, tabEvents: f.tabEvents, activeSessionsCache: f.hidden.size ? [{session_id:'second-session',last_activity:new Date(Date.now()-41*60_000).toISOString()}] : [], markTabUnread: f.markUnread }) }))
 vi.mock('../../stores/useLLMStore', () => ({ useLLMStore: (select: (s: unknown) => unknown) => select({ providerManifest: [] }) }))
 vi.mock('../../stores/useAuthStore', () => ({ useAuthStore: (select: (s: unknown) => unknown) => select({ user: { id: 'sidebar-owner' } }) }))
 vi.mock('../../products/work/teamApi', () => ({ useTeamTab: () => f.team, teamAgentFor: (_agents: unknown, key?: string) => (key ? f.teamAgentsByKey[key] : undefined) ?? f.teamAgent, teamAgentForTab: () => f.teamAgent, agentSetupForTab: () => undefined, crewPairManage: vi.fn().mockResolvedValue({ ok: true }) }))
@@ -340,6 +341,14 @@ it('keeps groups, forks, worker wrenches, watches and activity states for a proj
    const picking = { session_id: 'unopened', runtime_state: { next_card_waiting: true } } as unknown as NonNullable<SidebarLoadedAgents['agents'][number]['session']>
    await act(async () => root.render(<SidebarCrewAgents projectId="crew" loaded={{ local, closed: [], agents: [{ tabId: 'h', key: 'h', name: 'Helper', isDefault: false, sessionId: 'unopened', remote: !local, session: picking }] }} />))
    expect(host.querySelector('[data-testid="sidebar-next-pick"]')?.textContent).toBe('Pick')
+   // #7344: dismissing the current next-steps reply hides the left-menu Pick badge immediately.
+   f.tabEvents = { unopened: [{ id: 'ev-pick', type: 'unified_completion', data: { content: 'Done.\n```next\n{"summary":"Done","question":"Deploy?","options":["Yes","No"]}\n```' } }] }
+   resetDismissedNextStepsForTest()
+   window.localStorage.setItem('agentworks-dismissed-next-steps-v1', JSON.stringify({ unopened: { id: 'ev-pick', sig: 'Done\0Deploy?\0Yes||\0No||' } }))
+   await act(async () => root.render(<SidebarCrewAgents projectId="crew" loaded={{ local, closed: [], agents: [{ tabId: 'h', key: 'h', name: 'Helper', isDefault: false, sessionId: 'unopened', remote: !local, session: picking }] }} />))
+   expect(host.querySelector('[data-testid="sidebar-next-pick"]')).toBeNull()
+   f.tabEvents = {}
+   resetDismissedNextStepsForTest()
    f.teamAgent = { status_label: 'Mac off' }
    await act(async () => root.render(<SidebarCrewAgents projectId="crew" loaded={{ local, closed: [], agents: [{ tabId: 'h', key: 'h', name: 'Helper', isDefault: false, sessionId: 'unopened', remote: !local }] }} />))
    expect(host.querySelector('[aria-label="Working"]')).toBeNull()

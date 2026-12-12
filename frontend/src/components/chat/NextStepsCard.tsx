@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { createPortal } from 'react-dom'
 import { ListChecks, X } from 'lucide-react'
 import { useChatStore } from '../../stores/useChatStore'
+import { agentApi } from '../../services/api'
 import { currentNextStepsEvent, nextStepsOf, type NextOption, type NextSteps } from '../../utils/nextSteps'
 import { TID } from '../../testids'
 
@@ -74,7 +75,7 @@ function nextStepsSignature(steps: NextSteps): string {
 
 /** Test helper to reset persisted next-steps dismissals. */
 export function resetDismissedNextStepsForTest(): void {
-  dismissedMap = {}
+  dismissedMap = null
   try {
     if (typeof window !== 'undefined') window.localStorage.removeItem(DISMISSED_STORAGE_KEY)
   } catch {
@@ -83,8 +84,47 @@ export function resetDismissedNextStepsForTest(): void {
   dismissedListeners.forEach(listener => listener())
 }
 
+function clearSessionNextCardWaiting(session: string): void {
+  const getState = (useChatStore as unknown as { getState?: () => { activeSessionsCache?: Array<{ session_id: string; runtime_state?: { next_card_waiting?: boolean; waiting_for_user?: boolean; forward_at?: string; forward_parent?: string } }> } }).getState
+  const setState = (useChatStore as unknown as { setState?: (partial: Record<string, unknown>) => void }).setState
+  if (typeof getState !== 'function' || typeof setState !== 'function') return
+  const sessions = getState()?.activeSessionsCache
+  if (!Array.isArray(sessions)) return
+  const idx = sessions.findIndex(s => s.session_id === session)
+  if (idx < 0) return
+  const existing = sessions[idx]
+  const rt = existing.runtime_state
+  if (!rt?.next_card_waiting && (rt?.waiting_for_user || !rt?.forward_at)) return
+  const nextSessions = sessions.slice()
+  nextSessions[idx] = {
+    ...existing,
+    runtime_state: {
+      ...rt,
+      next_card_waiting: false,
+      ...(rt?.waiting_for_user ? {} : { forward_at: undefined, forward_parent: undefined }),
+    },
+  }
+  setState({ activeSessionsCache: nextSessions })
+}
+
+/** True when this session's currently loaded next-steps reply has already been dismissed by the user (#7344). */
+export function useIsNextStepsDismissed(session: string | null): boolean {
+  const event = useChatStore(state => (session ? currentNextStepsEvent(state.tabEvents?.[session]) : undefined))
+  const dismissed = useSyncExternalStore(
+    subscribeDismissed,
+    () => (session ? loadDismissedMap()[session] : undefined),
+    () => undefined,
+  )
+  return useMemo(() => {
+    if (!dismissed || !session || !event) return false
+    const steps = nextStepsOf(event)
+    if (!steps) return false
+    return dismissed.id === event.id || dismissed.sig === nextStepsSignature(steps)
+  }, [dismissed, session, event])
+}
+
 export function useNextSteps(session: string | null, available: boolean) {
-  const event = useChatStore(state => session ? currentNextStepsEvent(state.tabEvents[session]) : undefined)
+  const event = useChatStore(state => (session ? currentNextStepsEvent(state.tabEvents?.[session]) : undefined))
   const steps = useMemo(() => nextStepsOf(event), [event])
   const dismissed = useSyncExternalStore(
     subscribeDismissed,
@@ -98,6 +138,8 @@ export function useNextSteps(session: string | null, available: boolean) {
     if (!session || !event || !steps) return
     const current = loadDismissedMap()
     saveDismissedMap({ ...current, [session]: { id: event.id, sig: nextStepsSignature(steps) } })
+    clearSessionNextCardWaiting(session)
+    void agentApi.forwardWorkerQuestion(session, 'next-card', 'dismiss').catch(() => {})
   }, [session, event, steps])
   return { steps: shown, dismiss }
 }

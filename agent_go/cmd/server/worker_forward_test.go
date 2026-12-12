@@ -193,4 +193,25 @@ func TestWorkerForwardNextCard(t *testing.T) {
 	if at, _ := workerNextCardDue(session); at != nil {
 		t.Fatal("a new turn in the worker stops the countdown")
 	}
+
+	// #7344: dismissing a next-steps card clears both the left-menu Pick flag and any worker countdown,
+	// including for non-worker chats where no countdown exists.
+	setNextCardWaiting(session, true, "turn_end")
+	start()
+	if err := api.workerQuestionForwardAction(session, workerNextCardPromptID, "dismiss"); err != nil {
+		t.Fatalf("dismiss with countdown: %v", err)
+	}
+	if nextCardWaiting(session) {
+		t.Fatal("dismiss should clear next_card_waiting")
+	}
+	if at, _ := workerNextCardDue(session); at != nil {
+		t.Fatal("dismiss should stop any worker countdown")
+	}
+	setNextCardWaiting(session, true, "turn_end")
+	if err := api.workerQuestionForwardAction(session, workerNextCardPromptID, "dismiss"); err != nil {
+		t.Fatalf("dismiss without countdown: %v", err)
+	}
+	if nextCardWaiting(session) {
+		t.Fatal("dismiss should clear next_card_waiting even without a worker countdown")
+	}
 }
