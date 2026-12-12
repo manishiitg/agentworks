@@ -117,7 +117,7 @@ export function CatchUpSheet({ teams, here, initialKind = 'me', initialTeams, in
   const remove = async (id: string) => { if (await save({ op: 'remove', id })) { setButton(''); setEditing(null) } }
 
   return <div role="dialog" aria-modal="true" aria-label="Catch up" className="fixed inset-0 z-50 grid place-items-end bg-background/70 backdrop-blur-sm sm:place-items-center sm:p-4" onMouseDown={event => { if (event.target === event.currentTarget) onClose() }} onKeyDown={event => { if (event.key === 'Escape') onClose() }}>
-    <div className="max-h-[92vh] w-full overflow-y-auto rounded-t-xl border border-border bg-popover p-4 text-sm text-popover-foreground shadow-xl sm:max-w-md sm:rounded-xl">
+    <div className="max-h-[92vh] w-full overflow-y-auto rounded-t-xl border border-border bg-popover p-4 text-sm text-popover-foreground shadow-xl sm:max-w-2xl sm:rounded-xl sm:p-5">
       <div className="flex items-center gap-2"><h2 className="flex-1 text-base font-semibold">Catch up</h2>
         <button type="button" aria-label="Close" onClick={onClose} className="rounded p-1 text-muted-foreground hover:bg-muted"><X className="h-4 w-4" /></button></div>
       <div role="radiogroup" aria-label="Catch up on" className="mt-2 flex rounded-lg bg-muted p-0.5">
