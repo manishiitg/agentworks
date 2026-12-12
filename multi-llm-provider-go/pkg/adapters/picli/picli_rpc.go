@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -392,29 +393,61 @@ func (p *PiCLIAdapter) generateContentRPC(ctx context.Context, messages []llmtyp
 	}
 	delivery, deliveredInstructions := s.instructions.Next(system)
 	prompt = instructions.InMessage(delivery, prompt)
-	params, closeImages, prepErr := piParamsWithImages(turnCtx, owner, map[string]any{"message": prompt}, conversation)
-	if prepErr != nil {
-		return nil, prepErr
+	runOnce := func(rpcConn *piRPC) (*llmtypes.ContentResponse, error) {
+		params, closeImages, prepErr := piParamsWithImages(turnCtx, owner, map[string]any{"message": prompt}, conversation)
+		if prepErr != nil {
+			return nil, prepErr
+		}
+		// Only pending human inputs are sent: Pi's saved session owns history.
+		s.mu.Lock()
+		s.turnID = "pi-turn-" + piRandomHex(8)
+		s.mu.Unlock()
+		defer func() { s.mu.Lock(); s.turnID = ""; s.mu.Unlock() }()
+		callCtx, stopCall := context.WithCancel(llmtypes.ScopeCodingAgentQuestions(turnCtx, "pi-cli", owner))
+		accepted := make(chan piRPCAccepted, 1)
+		callDone := make(chan struct{})
+		go func() {
+			defer close(callDone)
+			defer closeImages()
+			var reply piRPCAccepted
+			reply.Err = rpcConn.callPrepared(callCtx, "prompt", params, &reply)
+			finishPiImageDelivery(owner, params, reply.Err)
+			accepted <- reply
+		}()
+		defer func() { stopCall(); <-callDone }()
+		return p.consumeRPCTurn(callCtx, s, rpcConn, emit, accepted)
 	}
-	// Only pending human inputs are sent: Pi's saved session owns history.
-	s.mu.Lock()
-	s.turnID = "pi-turn-" + piRandomHex(8)
-	s.mu.Unlock()
-	defer func() { s.mu.Lock(); s.turnID = ""; s.mu.Unlock() }()
-	turnCtx = llmtypes.ScopeCodingAgentQuestions(turnCtx, "pi-cli", owner)
-	accepted := make(chan piRPCAccepted, 1)
-	callDone := make(chan struct{})
-	go func() {
-		defer close(callDone)
-		defer closeImages()
-		var reply piRPCAccepted
-		reply.Err = r.callPrepared(turnCtx, "prompt", params, &reply)
-		finishPiImageDelivery(owner, params, reply.Err)
-		accepted <- reply
-	}()
-
-	defer func() { cancel(); <-callDone }()
-	resp, turnErr := p.consumeRPCTurn(turnCtx, s, r, emit, accepted)
+	resp, turnErr := runOnce(r)
+	// If Pi stalled before emitting any assistant text or tool call (e.g. a silent upstream stream
+	// hang), relaunch a fresh Pi RPC process on the same native session and retry the prompt once.
+	var stallErr *piRPCStallError
+	if errors.As(turnErr, &stallErr) && !stallErr.streamed && turnCtx.Err() == nil {
+		log.Printf("[PI_RPC] event=stall_retry session=%s model=%s last_event=%s silent_for=%s attempt=1 reason=stalled_before_output",
+			s.nativeID, s.model, stallErr.lastEvent, stallErr.silentFor.Round(time.Millisecond))
+		r.close()
+		meta := piRPCMetadata(s)
+		emit(llmtypes.StreamChunk{
+			Type:        llmtypes.StreamChunkTypeNativeRetry,
+			NativeRetry: &llmtypes.NativeRetry{Provider: "pi-cli", NativeSessionID: s.nativeID, Phase: "start", Attempt: 1, MaxAttempts: 1},
+			Metadata:    meta,
+		})
+		fresh, file, relaunchErr := p.launchRPC(turnCtx, opts, cwd, s.nativeID, system)
+		if relaunchErr == nil {
+			fresh.process.Launched(nil, "stall_retry")
+			s.mu.Lock()
+			s.rpc = fresh
+			s.sessionFile = file
+			s.mu.Unlock()
+			resp, turnErr = runOnce(fresh)
+			endRetry := &llmtypes.NativeRetry{Provider: "pi-cli", NativeSessionID: s.nativeID, Phase: "end", Attempt: 1, MaxAttempts: 1, Success: turnErr == nil}
+			if turnErr != nil {
+				endRetry.Error = turnErr.Error()
+			}
+			emit(llmtypes.StreamChunk{Type: llmtypes.StreamChunkTypeNativeRetry, NativeRetry: endRetry, Metadata: piRPCMetadata(s)})
+		} else {
+			log.Printf("[PI_RPC] event=stall_retry_failed session=%s model=%s reason=relaunch_error error=%v", s.nativeID, s.model, relaunchErr)
+		}
+	}
 	if turnErr == nil {
 		deliveredInstructions()
 	}

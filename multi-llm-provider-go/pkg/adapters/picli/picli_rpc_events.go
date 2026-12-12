@@ -9,12 +9,45 @@ import (
 	"strings"
 	"time"
 
+	"github.com/manishiitg/multi-llm-provider-go/llmerrors"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/internal/nativeinput"
 	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/internal/toolclock"
 )
 
 var errPiRPCAborted = errors.New("Pi turn aborted")
+
+// piRPCStallError is returned when Pi stops emitting RPC events with no tool in flight
+// past piWedgeSilenceThreshold(). Wrapping llmerrors.KindTimeout classifies it as a
+// transient/retryable timeout instead of [unknown], and `streamed` records whether any
+// assistant text or tool call was already emitted before the stall.
+type piRPCStallError struct {
+	model     string
+	session   string
+	lastEvent string
+	silentFor time.Duration
+	streamed  bool
+	wrapped   error
+}
+
+func newPiRPCStallError(model, session, lastEvent string, silentFor time.Duration, streamed bool) *piRPCStallError {
+	return &piRPCStallError{
+		model:     model,
+		session:   session,
+		lastEvent: lastEvent,
+		silentFor: silentFor,
+		streamed:  streamed,
+		wrapped: &llmerrors.Error{
+			Provider: "pi-cli",
+			Model:    model,
+			Kind:     llmerrors.KindTimeout,
+			Err:      fmt.Errorf("Pi RPC stalled without an active tool (PLAT-153)"),
+		},
+	}
+}
+
+func (e *piRPCStallError) Error() string { return e.wrapped.Error() }
+func (e *piRPCStallError) Unwrap() error { return e.wrapped }
 
 type piRPCUsage struct {
 	Input      int `json:"input"`
@@ -87,6 +120,8 @@ func (p *PiCLIAdapter) consumeRPCTurn(ctx context.Context, s *piRPCSession, r *p
 	calls := map[string]piStructuredToolCall{}
 	started := map[string]time.Time{}
 	lastEvent := time.Now()
+	lastEventType := "prompt_sent"
+	hadOutput := false
 	poll := piStallPollInterval
 	if threshold := piWedgeSilenceThreshold() / 2; threshold < poll {
 		poll = threshold
@@ -111,6 +146,10 @@ func (p *PiCLIAdapter) consumeRPCTurn(ctx context.Context, s *piRPCSession, r *p
 			if reply.Err != nil {
 				return nil, piRPCRequestFailure(s.model, s.nativeID, reply.Err, false)
 			}
+			lastEvent = time.Now()
+			if lastEventType == "prompt_sent" {
+				lastEventType = "prompt_accepted"
+			}
 			emit(llmtypes.StreamChunk{Type: llmtypes.StreamChunkTypePromptAccepted, Metadata: piRPCMetadata(s)})
 			if reply.Disposition == "handled" {
 				return piRPCResponse(s, "", nil, nil), nil
@@ -125,12 +164,18 @@ func (p *PiCLIAdapter) consumeRPCTurn(ctx context.Context, s *piRPCSession, r *p
 				lastEvent = time.Now()
 				continue
 			}
-			if len(calls) == 0 && time.Since(lastEvent) >= piWedgeSilenceThreshold() {
+			if silentFor := time.Since(lastEvent); len(calls) == 0 && silentFor >= piWedgeSilenceThreshold() {
+				s.mu.Lock()
+				turnID := s.turnID
+				s.mu.Unlock()
+				log.Printf("[PI_RPC] event=stalled session=%s turn=%s model=%s last_event=%s silent_for=%s streamed=%t messages=%d reason=no_active_tool_silence",
+					s.nativeID, turnID, s.model, lastEventType, silentFor.Round(time.Millisecond), hadOutput, len(messages))
 				r.close()
-				return nil, fmt.Errorf("Pi RPC stalled without an active tool (PLAT-153)")
+				return nil, newPiRPCStallError(s.model, s.nativeID, lastEventType, silentFor, hadOutput)
 			}
 		case record := <-r.events:
 			lastEvent = time.Now()
+			lastEventType = record.Type
 			event := record.piJSONEvent
 			switch record.Type {
 			case "auto_retry_start", "auto_retry_end":
@@ -207,6 +252,9 @@ func (p *PiCLIAdapter) consumeRPCTurn(ctx context.Context, s *piRPCSession, r *p
 					continue
 				}
 				e := event.AssistantMessageEvt
+				if e.Type != "" {
+					lastEventType = "message_update:" + e.Type
+				}
 				if e.Type == "thinking_delta" {
 					metadata := piRPCMetadata(s)
 					metadata[llmtypes.ContentDeltaMetadataKey] = true
@@ -216,6 +264,7 @@ func (p *PiCLIAdapter) consumeRPCTurn(ctx context.Context, s *piRPCSession, r *p
 						emitText("\n\n")
 					}
 					streamedMessage = true
+					hadOutput = true
 					emitText(delta)
 				}
 			case "message_end":
@@ -266,6 +315,7 @@ func (p *PiCLIAdapter) consumeRPCTurn(ctx context.Context, s *piRPCSession, r *p
 					messages = append(messages, llmtypes.MessageContent{Role: llmtypes.ChatMessageTypeTool, Parts: []llmtypes.ContentPart{llmtypes.ToolCallResponse{ToolCallID: m.ToolCallID, Name: m.ToolName, Content: piTranscriptText(parts), IsError: m.IsError}}})
 				}
 			case "tool_execution_start":
+				hadOutput = true
 				started[event.ToolCallID] = time.Now()
 				chunk, call := piStructuredToolStartChunk(event)
 				calls[event.ToolCallID] = call

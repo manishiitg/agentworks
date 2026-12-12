@@ -30,7 +30,7 @@ func TestPiAgentTemplateStagedIntoSessionDirAndRefusesLiteralKeys(t *testing.T) 
 	if cleanup != nil {
 		cleanup()
 	}
-	stagedSettings := `{"cacheWarming":"streaming","modelThinkingLevels":{"gateway/gpt-6-luna":"off"}}`
+	stagedSettings := `{"cacheWarming":"streaming","httpIdleTimeoutMs":120000,"modelThinkingLevels":{"gateway/gpt-6-luna":"off"}}`
 	for name, want := range map[string]string{"models.json": models, "settings.json": stagedSettings} {
 		got, err := os.ReadFile(filepath.Join(agentDir, name))
 		if err != nil || string(got) != want {
