@@ -26,6 +26,11 @@ import AccountManageDrawer, {
   accountWhoLabel,
   type DrawerTab,
 } from './AccountManageDrawer'
+import {
+  AccountColorSwatches,
+  canEditAccountColor,
+  saveAccountAccentColor,
+} from './AccountColorPicker'
 import GuidedProviderTerminal from './GuidedProviderTerminal'
 import { allowedModelsSummary } from '../../utils/allowedModels'
 import ModalPortal from '../ui/ModalPortal'
@@ -70,6 +75,9 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
   const [actionError, setActionError] = useState('')
   const [extraCreditsTarget, setExtraCreditsTarget] = useState<{ recordId: string; kind: ExtraCreditsKind } | null>(null)
   const [dismissedExtra, setDismissedExtra] = useState<Record<string, boolean>>(() => readDismissedExtraCredits())
+  const [colorPickerId, setColorPickerId] = useState<string | null>(null)
+  const [savingColorId, setSavingColorId] = useState<string | null>(null)
+  const [colorError, setColorError] = useState('')
 
   const connections = useConnectedWorkStore(state => state.connections)
   const onThisMac = window.electronAPI?.getDesktopConnection?.() === 'local'
@@ -270,6 +278,20 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
     return tabs
   }, [grouped, onThisMac, remoteServers.length, machine.ThisComputer])
 
+  const handleQuickColorSave = async (record: ProviderConnection, hex: string) => {
+    setSavingColorId(record.id)
+    setColorError('')
+    try {
+      await saveAccountAccentColor(record, hex)
+      setColorPickerId(null)
+      await refresh()
+    } catch (cause) {
+      setColorError(providerApiErrorText(cause, 'Could not save account colour.'))
+    } finally {
+      setSavingColorId(null)
+    }
+  }
+
   const providerIcon = (providerId: string, accentColor?: string) => (
     <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted">
       {icons[providerId]
@@ -284,6 +306,40 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
       )}
     </div>
   )
+
+  const renderAccountIcon = (record: ProviderConnection) => {
+    const editable = canEditAccountColor(record)
+    const accentColor = record.accent_color
+    return (
+      <button
+        type="button"
+        data-testid={`ai-account-color-dot-${record.id}`}
+        aria-label={editable ? 'Change account colour' : 'Account colour'}
+        title={editable ? 'Change colour' : `Managed by ${record.owner_name || 'the account owner'}`}
+        onClick={() => {
+          setColorError('')
+          setColorPickerId(current => (current === record.id ? null : record.id))
+        }}
+        className="group relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-transparent bg-muted transition-colors hover:border-primary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        {icons[record.provider]
+          ? <img src={'/provider-icons/' + icons[record.provider]} alt="" className="h-5 w-5 rounded object-contain" />
+          : <Terminal className="h-4 w-4 text-muted-foreground" aria-hidden />}
+        {accentColor ? (
+          <span
+            className="absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full border-2 border-card transition-transform group-hover:scale-125"
+            style={{ backgroundColor: accentColor }}
+            aria-hidden="true"
+          />
+        ) : editable ? (
+          <span
+            className="absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full border border-dashed border-muted-foreground/60 bg-card opacity-0 transition-opacity group-hover:opacity-100"
+            aria-hidden="true"
+          />
+        ) : null}
+      </button>
+    )
+  }
 
   const renderStatusCell = (record: ProviderConnection, view?: AccountLimitsView, provider?: ProviderManifestEntry) => {
     if (record.paused) {
@@ -519,6 +575,10 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
                         : null
 
                     const isExtraOpen = Boolean(extraOffer && extraCreditsTarget?.recordId === record.id)
+                    const isColorOpen = colorPickerId === record.id
+                    const colorEditable = canEditAccountColor(record)
+                    const pickedColor = record.accent_color_default ? '' : (record.accent_color || '')
+                    const autoColor = record.accent_color_default ? (record.accent_color || '') : ''
 
                     return (
                       <li
@@ -529,7 +589,7 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
                         className={record.paused ? 'opacity-60' : ''}
                       >
                         <div className="grid grid-cols-[36px_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3 transition-colors hover:bg-muted/30 sm:grid-cols-[36px_minmax(0,1fr)_175px_100px_auto]">
-                          {providerIcon(record.provider, record.accent_color)}
+                          {renderAccountIcon(record)}
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className="truncate text-sm font-semibold">{name}</span>
@@ -575,11 +635,70 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
                                 </button>
                               </span>
                             )}
+                            {colorEditable && (
+                              <button
+                                type="button"
+                                data-testid={`ai-account-color-btn-${record.id}`}
+                                aria-expanded={isColorOpen}
+                                onClick={() => {
+                                  setColorError('')
+                                  setColorPickerId(current => (current === record.id ? null : record.id))
+                                }}
+                                className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2 py-1 text-xs text-foreground transition-colors hover:bg-muted"
+                                title="Change colour"
+                              >
+                                <span
+                                  className={`h-2 w-2 rounded-full ${record.accent_color ? '' : 'border border-dashed border-muted-foreground/70'}`}
+                                  style={record.accent_color ? { backgroundColor: record.accent_color } : undefined}
+                                  aria-hidden="true"
+                                />
+                                Colour
+                              </button>
+                            )}
                             <Button size="sm" variant="outline" onClick={() => setDrawer({ id: record.id, tab: 'overview' })}>
                               {canManage ? 'Manage' : 'View'}
                             </Button>
                           </div>
                         </div>
+                        {isColorOpen && (
+                          <div
+                            data-testid={`ai-account-color-popover-${record.id}`}
+                            className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 bg-muted/20 px-4 py-2.5 text-xs"
+                          >
+                            {colorEditable ? (
+                              <div className="flex flex-wrap items-center gap-3">
+                                <span className="font-medium text-foreground">Colour</span>
+                                <AccountColorSwatches
+                                  pickedHex={pickedColor}
+                                  autoHex={autoColor}
+                                  disabled={savingColorId === record.id}
+                                  onSelect={hex => void handleQuickColorSave(record, hex)}
+                                  testId={`ai-account-color-swatches-${record.id}`}
+                                />
+                                <span className="text-[11px] text-muted-foreground">
+                                  {autoColor
+                                    ? 'Assigned automatically (2+ accounts). Pick any swatch to override.'
+                                    : pickedColor
+                                      ? 'Custom colour saved.'
+                                      : 'Single account — no dot by default.'}
+                                </span>
+                                {colorError && <span className="text-[11px] text-destructive">{colorError}</span>}
+                              </div>
+                            ) : (
+                              <span className="text-muted-foreground">
+                                Only {record.owner_name || 'the account owner'} can change this colour.
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              aria-label="Close colour picker"
+                              onClick={() => setColorPickerId(null)}
+                              className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        )}
                         {isExtraOpen && extraCreditsTarget && (
                           <div className="border-t border-border/60 bg-muted/20 px-4 py-3">
                             <ExtraCreditsCard
