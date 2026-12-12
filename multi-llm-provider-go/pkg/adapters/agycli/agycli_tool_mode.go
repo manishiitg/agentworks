@@ -35,15 +35,16 @@ func agyFullNativeToolsMode(mode string) bool {
 	return mode == "full"
 }
 
-// Full CLI must never start with host rights: it needs the host's lock
-// (Landlock on Linux, Seatbelt on a Mac).
+// Full CLI runs either confined (hosted servers) or on a personal machine
+// that the app marked as unconfined (#7327).
 func agyToolModeForLaunch(opts *llmtypes.CallOptions) (string, error) {
 	mode, err := agyToolMode(agyStringMetadata(opts, MetadataKeyNativeToolsMode))
 	if err != nil {
 		return "", err
 	}
-	if mode == "full" && (opts == nil || !opts.CLISecurity.Confined()) {
-		return "", fmt.Errorf("agy full native tools require a confined launch (Landlock on Linux, Seatbelt on a Mac)")
+	if mode == "full" && (opts == nil || !opts.CLISecurity.NativeToolsAllowed()) {
+		log.Printf("[AGY_TOOLS] event=full_refused reason=not_confined_and_not_personal_host")
+		return "", fmt.Errorf("agy full native tools need a sandboxed server launch or a personal machine")
 	}
 	return mode, nil
 }

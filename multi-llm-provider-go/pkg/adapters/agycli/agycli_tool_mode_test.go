@@ -186,6 +186,11 @@ func TestAgyFullNativeToolsLaunchPolicy(t *testing.T) {
 	if (err == nil) != (runtime.GOOS == "linux") {
 		t.Fatalf("full confinement on %s: %v", runtime.GOOS, err)
 	}
+	// #7327: personal machines run unconfined; Full must still launch there.
+	opts.CLISecurity = &llmtypes.CLISecurityPolicy{Mode: llmtypes.CLISecurityModeCompatibility, ApprovedCapabilities: []string{llmtypes.PersonalHostCapability}}
+	if got, err := agyToolModeForLaunch(opts); err != nil || got != "full" {
+		t.Fatalf("full on a personal machine: got %q, %v", got, err)
+	}
 	for _, mode := range []string{"full"} {
 		cmd := exec.CommandContext(context.Background(), "sh", "-c", agyToolModeHookCommand("python3", mode))
 		cmd.Stdin = strings.NewReader("{")

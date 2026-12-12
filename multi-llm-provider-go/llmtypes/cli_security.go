@@ -149,6 +149,13 @@ func (p *CLISecurityPolicy) PersonalHostUnconfined() bool {
 	return false
 }
 
+// NativeToolsAllowed reports whether a coding CLI may run its full native
+// toolset: it starts confined (hosted servers), or trusted app code marked
+// this launch as a single-user personal machine that runs unconfined.
+func (p *CLISecurityPolicy) NativeToolsAllowed() bool {
+	return p.Confined() || p.PersonalHostUnconfined()
+}
+
 // SeatbeltEnforced reports whether this policy confines the CLI with macOS
 // sandbox-exec on this host.
 func (p *CLISecurityPolicy) SeatbeltEnforced() bool {
