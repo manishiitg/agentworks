@@ -18,7 +18,7 @@ const teamAgentSharing = (row: TeamPanelAgent) => row.can_pair_write ? 'chat-tog
 
 /** All rows and live lines are already admitted/filtered by the server. */
 export type TeamPanelAgent = AvatarFields & {
- purpose?: string; examples?: string[]; when_others_ask?: string
+ purpose?: string; features?: string; responsibilities?: string; examples?: string[]; when_others_ask?: string
  connection?: string; id: string; name: string; person: string; person_id?: string; online_project?: string; mine: boolean
  address?: string; in_team?: boolean; terminal?: boolean; can_fork?: boolean; pair_request?: TeamPairRequest; pair_joined?: boolean; in_chat?: boolean
  client_build?:string; update_needed?:boolean; cli?: string; engine?: string; model_id?: string; reasoning_effort?: string
@@ -111,7 +111,7 @@ export function TeamPanel({scope,connection,target,agents,onAsk,people=[],select
   </button>
   // Ask, Summarize, Pair and Fork: icons on hover in the list, full buttons on the person's own page.
   // Pointing at a teammate's agent opens its card beside the row (owner, 12 Dec).
-  const card={name:name(row),owner:row.mine?undefined:row.person,purpose:row.purpose,limits:row.when_others_ask,examples:row.examples,workContext:row.work_context}
+  const card={name:name(row),owner:row.mine?undefined:row.person,purpose:row.purpose,features:row.features,responsibilities:row.responsibilities,limits:row.when_others_ask,examples:row.examples,workContext:row.work_context}
   if(!target||row.mine)return rowButton
   return <AgentCardOnHover key={row.id} card={card}><div className="group/row relative">{rowButton}<TeamSidebarRowActions target={target} row={row} onAsk={()=>onAsk(row)} icons={list}/></div></AgentCardOnHover>
  }

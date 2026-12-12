@@ -1,3 +1,4 @@
+import { avatarRequest } from './avatarRequest'
 import { useEffect, useRef, useState } from 'react'
 import api, { getAuthToken, getDesktopApiBaseUrl } from '../../services/api'
 import type { EffectiveExperienceMode } from '../../services/api-types'
@@ -13,15 +14,6 @@ const EXPERIENCE_MODE_OPTIONS: Array<{ value: EffectiveExperienceMode; label: st
   { value: 'basic', label: 'Basic', description: 'Clean workspace for chats, files, connected apps, Watchers, Autopilot, and Team. Hides Git, Terminal, Workflows, Database, and MCPs.' },
   { value: 'expert', label: 'Expert', description: 'Full workspace with Git/PR diffs, Terminal, Dev Previews, Python Workflows, Database, and MCP servers.' },
 ]
-
-/** The caller's own picture on this app's server, or, with `connection`, on the server that hosts a Team (its
- * account is the one teammates see). Same route either way, through the saved-connection proxy. */
-async function avatarRequest(connection: string | undefined, method: 'GET' | 'PUT', body?: unknown): Promise<AvatarFields> {
-  if (!connection) return (method === 'GET' ? await api.get<AvatarFields>('/api/account/avatar', { skipSessionContext: true }) : await api.put<AvatarFields>('/api/account/avatar', body, { skipSessionContext: true })).data
-  const response = await fetch(`${getDesktopApiBaseUrl()}/api/connections/${encodeURIComponent(connection)}/api/account/avatar`, { method, headers: { Authorization: `Bearer ${getAuthToken() || ''}`, 'Content-Type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
-  if (!response.ok) throw Object.assign(new Error('save failed'), { response: { data: await response.text().catch(() => '') } })
-  return await response.json() as AvatarFields
-}
 
 /** Personal account only. The server revalidates every photo, crop and write. */
 export default function ProfileSettings({ connection }: { connection?: string } = {}) {

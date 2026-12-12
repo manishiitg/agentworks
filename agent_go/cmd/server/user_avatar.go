@@ -187,6 +187,10 @@ func (api *StreamingAPI) userAvatar(w http.ResponseWriter, r *http.Request, req 
 	}
 	switch req.Operation {
 	case "get":
+		if r.Method == http.MethodGet && r.URL.Query().Get("suggest") == "slack" && claims.AccessToken == nil {
+			externalJSON(w, map[string]string{"preview": api.slackPicturePreview(r.Context(), claims.UserID)})
+			return
+		}
 		externalJSON(w, ownAvatarFor(claims.UserID))
 		return
 	case "set", "remove":

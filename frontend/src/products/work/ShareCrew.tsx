@@ -247,7 +247,7 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
     </div> : choice?.line && <p className="text-[11px] leading-snug text-muted-foreground">{choice.line}</p>}
     {setupOption && <div role="group" aria-label="Set up before sharing" className="rounded-lg border border-primary/40 bg-primary/5 p-2.5">
       <p className="text-xs font-medium text-foreground">First, tell teammates what it's for</p>
-      <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">{agent.name} needs a purpose and limits before it's shared. It will suggest them in its own chat; you just pick.</p>
+      <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">{agent.name} will suggest its purpose, features, responsibilities and example requests in this chat. Review them and set limits before sharing.</p>
       <div className="mt-2 flex items-center gap-2">
         <Button size="sm" onClick={() => inChat(setupOption.setup_ask)}>Set up in chat</Button>
         <Button size="sm" variant="ghost" onClick={() => setSetupFor('')}>Cancel</Button>
@@ -256,7 +256,7 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
   </div>
   const summary = ask?.summary && <p role="note" className={`${compact ? "mb-2 px-1" : "my-2"} text-xs leading-relaxed text-muted-foreground`}>{ask.summary}</p>
   const preview = ask?.can_edit && ask.on && <>
-      <AgentCardPreview card={{ name: agent.name, purpose: ask.purpose, limits: ask.limits, examples: row?.examples, workContext: row?.work_context }} className="rounded-lg border border-border px-2.5 py-2" />
+      <AgentCardPreview card={{ name: agent.name, purpose: ask.purpose, limits: ask.limits, features: row?.features, responsibilities: row?.responsibilities, examples: row?.examples, workContext: row?.work_context }} className="rounded-lg border border-border px-2.5 py-2" />
       {ask.change_ask && <button type="button" disabled={busy} className="text-[11px] text-primary hover:underline" onClick={() => inChat(ask.change_ask)}>{ask.needs_setup ? 'Set up in chat' : bare ? 'Edit in chat' : 'Change in chat'}</button>}
   </>
   const settings = <>

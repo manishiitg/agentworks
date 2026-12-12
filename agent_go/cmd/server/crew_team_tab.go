@@ -401,6 +401,7 @@ func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabR
 			rule := t.agentRule(p.UserID, crewTeamRuleKey(ctx, t, p.UserID, a.ChatKey))
 			row.Uses = crewTeamRowUses(uses, p.UserID, t.OwnerID, viewer)
 			row.UsesNote = usesNote
+			row.Features, row.Responsibilities = rule.Features, rule.Responsibilities
 			row.WhenOthersAsk, row.HasRule, row.CanEditRule = rule.WhenOthersAsk, rule.WhenOthersAsk != "", mine
 			row.WhenOthersLine = crewTeamWhenOthersLine(rule, p.Name, mine)
 			row.ChatShare = t.agentChatShareFor(ctx, viewer, p.UserID, a.ChatKey)
@@ -612,7 +613,7 @@ func crewTeamSoloAgents(ctx context.Context, t crewTeam, setups crewTabSetupSour
 	for _, a := range agents {
 		rule := t.agentRule(t.OwnerID, crewTeamRuleKey(ctx, t, t.OwnerID, a.ChatKey))
 		row := crewTeamTabAgent{UserAvatarFields: avatarFieldsFor(t.OwnerID, t.ProjectID), ID: a.ID, Kind: t.Agents[a.ID].Kind, Key: a.ID, WatchKey: a.ChatKey, Name: a.Name, Fixed: "Only you", OwnerID: t.OwnerID, OwnerName: name, Mine: true, Place: apicontract.SidebarProjectLocation(a.Place), Tab: a.Tab,
-			Uses: []crewTeamAgentUse{}, WhenOthersAsk: rule.WhenOthersAsk, HasRule: rule.WhenOthersAsk != "", CanEditRule: true,
+			Uses: []crewTeamAgentUse{}, Features: rule.Features, Responsibilities: rule.Responsibilities, WhenOthersAsk: rule.WhenOthersAsk, HasRule: rule.WhenOthersAsk != "", CanEditRule: true,
 			WhenOthersLine: crewTeamWhenOthersLine(rule, name, true), Purpose: a.Purpose, Examples: a.Examples, CanSetPurpose: true,
 			ChatShare: t.agentChatShare(ctx, t.OwnerID, a.ChatKey)}
 		row.Setup = setups.setup(t, a, t.OwnerID, t.OwnerID, false)

@@ -24,7 +24,7 @@ type crewTeamAudiencePerson = apicontract.TeamAudiencePerson
 
 // empty: no choice was made on this agent (every part at its default).
 func (r crewTeamAgentRule) empty() bool {
-	return r.WhenOthersAsk == "" && r.ChatShare == ""
+	return r.Features == "" && r.Responsibilities == "" && r.WhenOthersAsk == "" && r.ChatShare == ""
 }
 
 // agentChatShareFor is what this viewer sees of the agent's chat: its own choice.
