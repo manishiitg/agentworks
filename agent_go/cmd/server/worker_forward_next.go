@@ -28,6 +28,7 @@ const workerNextCardPromptID = "next-card"
 var workerNextCardSettle = 2 * time.Second
 
 type workerNextCard struct {
+	EventID   string // the stored reply the card ends
 	At        time.Time
 	Minutes   int
 	Parent    string
@@ -43,35 +44,6 @@ var (
 	workerNextCardsMu sync.Mutex
 	workerNextCards   = map[string]*workerNextCard{}
 )
-
-// Any chat whose last reply ends with a next card nobody picked shows a "Pick" badge in the left menu (owner 8 Dec:
-// "use for next actions even when there is no parent or worker"). Set at turn end, cleared when a new turn starts.
-var (
-	nextCardsWaitingMu sync.Mutex
-	nextCardsWaiting   = map[string]bool{}
-)
-
-func nextCardWaiting(sessionID string) bool {
-	nextCardsWaitingMu.Lock()
-	defer nextCardsWaitingMu.Unlock()
-	return nextCardsWaiting[sessionID]
-}
-
-// setNextCardWaiting records the change and logs it; it reports whether the state changed.
-func setNextCardWaiting(sessionID string, waiting bool, reason string) bool {
-	nextCardsWaitingMu.Lock()
-	changed := nextCardsWaiting[sessionID] != waiting
-	if waiting {
-		nextCardsWaiting[sessionID] = true
-	} else {
-		delete(nextCardsWaiting, sessionID)
-	}
-	nextCardsWaitingMu.Unlock()
-	if changed {
-		log.Printf("[NEXT_CARD] event=waiting session=%s waiting=%t reason=%s", sessionID, waiting, reason)
-	}
-	return changed
-}
 
 var trailingNextBlock = regexp.MustCompile("(?s)```next[ \\t]*\\r?\\n(.*?)\\r?\\n?```\\s*$")
 
@@ -116,7 +88,11 @@ func lastReplyNextCard(rows []storeevents.Event) *workerNextCard {
 		case "user_message":
 			return nil
 		case "unified_completion":
-			return parseWorkerNextCard(chatRulesReplyText(rows[i]))
+			card := parseWorkerNextCard(chatRulesReplyText(rows[i]))
+			if card != nil {
+				card.EventID = rows[i].ID
+			}
+			return card
 		}
 	}
 	return nil
@@ -241,7 +217,7 @@ func workerNextCardText(workerName, address string, card *workerNextCard, via st
 // workerNextCardAction runs the card's Send to parent now (now), Keep for me (keep), and Dismiss (dismiss).
 func (api *StreamingAPI) workerNextCardAction(sessionID, action string) error {
 	if action == "dismiss" {
-		api.dropWorkerNextCard(sessionID, "dismissed")
+		api.dismissNextCard(sessionID)
 		return nil
 	}
 	workerNextCardsMu.Lock()
