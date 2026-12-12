@@ -2994,6 +2994,12 @@
         },
         "team": {
           "$ref": "#/$defs/Team"
+        },
+        "trackers": {
+          "items": {
+            "$ref": "#/$defs/TeamTracker"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -3009,6 +3015,28 @@
         "can_remove_folder",
         "asks",
         "help"
+      ],
+      "type": "object"
+    },
+    "TeamTracker": {
+      "additionalProperties": false,
+      "properties": {
+        "found": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "people": {
+          "type": "integer"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "url",
+        "name"
       ],
       "type": "object"
     },

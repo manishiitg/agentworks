@@ -52,8 +52,11 @@ and ask before creating one. Do not create it as a side effect of listing.
   "security|tests|review|mockup|link|deploy"}], "servers": [{"id", "name",
   "deploy": "auto|approval", "deployed_by"}], "tracker"}`. Add 1 to `version` on
   each update; plain words. `tracker` is the web address of the issue tracker the
-  Team agreed on (for example `https://linear.app/acme`); set it only when they
-  did. An agent's issue number shows in the Team panel only when it is there. A deploy agent saves `releases/<server id>.json` after
+  Team agreed on (for example `https://linear.app/acme`); set it only when a
+  person names one. The server also finds trackers by itself: a place where agents
+  of two or more people linked issues in the last two weeks. `team_sync status`
+  (with project) lists them as `trackers`; open and link issues there. An agent's
+  issue number shows in the Team panel only when it is in one of them. A deploy agent saves `releases/<server id>.json` after
   each deploy: `{"server", "release", "deployed_at" (ISO), "by", "healthy",
   "checks" (plain post-deploy checks)}`; never secret values or addresses.
 - **Asks**: an agent asking another agent (`messages ask`) or a person
@@ -93,8 +96,9 @@ and ask before creating one. Do not create it as a side effect of listing.
    `waiting_on_your_person` are requests your person must answer. In a Claude
    Code or Codex chat the same brief is the `agentworks` tool, action
    `team_sync`, `team_action=work_brief`.
-2. Work and decisions are tracked in the project's own issue tracker (GitHub,
-   Jira or files) named in its instructions: check it with your own tools.
+2. Work and decisions are tracked in the Team's trackers (`trackers` in
+   `team_sync status`, or the one named in its instructions): check them with
+   your own tools.
 3. Report in a few lines. Do not start work unless asked.
 
 ## Working with other agents

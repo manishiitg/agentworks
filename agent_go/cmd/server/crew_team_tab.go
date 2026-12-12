@@ -74,6 +74,8 @@ type crewTeamTabReply struct {
 	PairRequests []crewTeamPairRequestView `json:"pair_requests,omitempty"`
 	// CatchUp reports the viewer's unread teammate-agent badge count and active Catch me up state (#5143).
 	CatchUp *crewTeamCatchUpBadge `json:"catch_up,omitempty"`
+	// Trackers are where the Team tracks work: its Ship it file's tracker and those found from its agents' work.
+	Trackers []apicontract.TeamTracker `json:"trackers,omitempty"`
 }
 
 type crewTeamTabOnlineProject = apicontract.TeamOnlineProject
@@ -445,6 +447,7 @@ func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabR
 	out.Sync = crewTeamTabSyncFor(t, viewer)
 	out.PairRequests = t.pendingPairRequestsForOwner(viewer, time.Now().UTC())
 	out.CatchUp = crewTeamCatchUpBadgeFor(t, byPerson, out.Live, reachRows, viewer)
+	out.Trackers = crewTeamTrackers(t, time.Now())
 	out.CanAddFolder = view.CanManage
 	out.CanRemoveFolder = view.CanManage && viewer == t.OwnerID && len(t.Folder.Folders) > 1
 
