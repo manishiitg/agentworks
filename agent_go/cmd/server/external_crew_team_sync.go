@@ -70,8 +70,9 @@ func externalCrewTeamSyncDefinition(add func(string, string, bool, bool, map[str
 		"clash_id":          externalString("resolve: the clash's id from clashes."),
 		"keep":              map[string]any{"type": "string", "enum": []any{"current", "other"}, "description": "resolve: keep the file as it is now, or put the other person's version back."},
 		"content":           map[string]any{"type": "string", "maxLength": crewTeamMergeMaxBytes, "description": "resolve: merged text to save instead of keep. online_schedules change: what it does."},
-		"need":              externalString("work_answer: the request's id."),
-		"button":            externalString("work_answer: the button you choose."),
+		"need":              externalString("work_answer: the request's or handover's id (from work_brief)."),
+		"button":            externalString("work_answer: the button you choose. A handover also takes Reply, Looks good, Still broken and Take it back."),
+		"comment":           externalString("work_answer: your note, sent with the button (or alone). Reply and Still broken need it; on Not now it is the reason."),
 		"helper":            externalString("work_answer with Ask my agent or Start with my agent: which of your agents handles it (id or name)."),
 	}, true), "action")
 }

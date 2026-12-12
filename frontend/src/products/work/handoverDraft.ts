@@ -4,6 +4,10 @@ import type { TeamTabView } from './teamApi'
 // own agent writes the handover from its chat and sends it as a request to that teammate, whose card offers
 // Start with my agent / Not now. The receiver always decides; the agent follows it to done and asks the sender to check.
 
+/** The Team panel's person row asks a handover's card in the open chat to show itself (detail.id); the card cancels the
+ * event when it is there, so the row can fall back to the person's agents. */
+export const OPEN_HANDOVER_EVENT = 'agentworks:open-handover'
+
 export const HANDOVER_WHAT = [
   ['chat', 'this chat’s work'],
   ['new', 'a new request'],

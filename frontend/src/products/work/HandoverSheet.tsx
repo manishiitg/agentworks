@@ -10,7 +10,7 @@ const NEW_CHAT = 'new'
 
 /** Hand to a teammate (#7449): one sentence with tappable words. It sends one plain request to the person's own agent,
  * which writes the handover from its chat, sends it to the teammate (Start with my agent / Not now) and follows it. */
-export function HandoverSheet({ people, initialPerson, projectId, tracker, onClose }: {
+export function HandoverSheet({ people, initialPerson, initialNote = '', projectId, tracker, onSent, onClose }: {
   /** Teammates in this Team (not you), from handoverPeople. */
   people: HandoverPerson[]
   /** A teammate (user ID) picked at first, from their row in the Team panel. */
@@ -18,6 +18,10 @@ export function HandoverSheet({ people, initialPerson, projectId, tracker, onClo
   projectId: string
   /** The Team's tracker name, when the server knows one. */
   tracker?: string
+  /** What they should know at first: a handover handed on from its card says who couldn't take it (#7449). */
+  initialNote?: string
+  /** Sent (not just drafted): a handover handed on is then taken back from the person who couldn't take it. */
+  onSent?: () => void
   onClose: () => void
 }) {
   const [open, setOpen] = useState('')
@@ -25,7 +29,7 @@ export function HandoverSheet({ people, initialPerson, projectId, tracker, onClo
   const [who, setWho] = useState(people.some(p => p.user_id === initialPerson) ? initialPerson || '' : '')
   const [ask, setAsk] = useState<HandoverAsk>('fix')
   const [when, setWhen] = useState<HandoverWhen>('today')
-  const [note, setNote] = useState('')
+  const [note, setNote] = useState(initialNote)
   const [issue, setIssue] = useState(true)
   const agents = useMemo(() => ownWritableTabs(projectId), [projectId])
   const active = useChatStore(state => state.activeTabId)
@@ -46,6 +50,7 @@ export function HandoverSheet({ people, initialPerson, projectId, tracker, onClo
       window.setTimeout(() => { if (!done) toast('Could not open a new chat here. Pick one of your agents instead.', 'error') }, 8000)
       window.dispatchEvent(new CustomEvent('crew-new-agent', { detail: { projectId, then: () => { done = true; const tab = useChatStore.getState().activeTabId; if (tab) deliver(tab) } } }))
     } else deliver(to)
+    if (send) onSent?.()
     onClose()
   }
 

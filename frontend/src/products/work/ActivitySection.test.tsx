@@ -53,6 +53,19 @@ it('opens review card files, answers with buttons, omits Add a note, and spaces 
  expect(showAll?.parentElement?.className).toContain('gap-3')
 })
 
+// #7449: a handover's Not now carries the receiver's reason back to the sender, so it opens a note box first.
+it('sends a handover Not now with its reason',async()=>{
+ const answer=vi.fn().mockResolvedValue({note:'Sent'})
+ const need={id:'msg-3',line:'Checkout button does nothing',for:'You',for_me:true,buttons:['Start with my agent','Not now'],agent:'Helper',person:'Peer',state:'waiting',at:'2026-12-12T12:00:00Z'}
+ await act(async()=>root.render(<NeedCard need={need} onAnswer={answer}/>))
+ const button=(text:string)=>[...host.querySelectorAll('button')].find(b=>b.textContent===text)!
+ await act(async()=>{button('Not now…').click()})
+ expect(answer).not.toHaveBeenCalled()
+ await act(async()=>{button('Busy today').click()})
+ await act(async()=>{button('Say not now').click()})
+ expect(answer).toHaveBeenCalledWith('msg-3','Not now',undefined,'Busy today')
+})
+
 // #4181: closing the right panel pauses Team activity reads instead of polling while hidden.
 it('disables team activity reads when the right panel is hidden',async()=>{
  const team:any={target:{project:'crew'},view:{team:{on:true},people:[],agents:[],reachable:[]}}

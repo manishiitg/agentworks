@@ -136,6 +136,9 @@ type agentMessage struct {
 	Buttons     []string  `json:"buttons,omitempty"`
 	TeamRequest bool      `json:"team_request,omitempty"`
 	ExpiresAt   time.Time `json:"expires_at,omitempty"`
+	// Handover is set on a request to a person sent as a handover (#7449): its status, replies and timeline
+	// (agent_team_handovers.go). It is replaced, never changed in place.
+	Handover *agentHandover `json:"handover,omitempty"`
 	// WorkerQuestion: a worker chat's question to its parent (worker_chats.go); the task waits on the parent.
 	WorkerQuestion bool `json:"worker_question,omitempty"`
 
@@ -896,6 +899,8 @@ func (api *StreamingAPI) sendAgentMessage(ctx context.Context, userID string, ca
 		to, _ := agentTaskState(*c, answered, time.Now())
 		logAgentTask(*c, answered, answeredFrom, to, m)
 	}
+	// A receiver's agent posting progress on a handover moves its status (#7449).
+	api.handoverHelperPost(ctx, *c, m)
 	if m.TeamActivity != nil {
 		publishCrewPanelChanged(m.TeamActivity.Project)
 		go func(project string) {

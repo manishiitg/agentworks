@@ -203,14 +203,54 @@ func TestCrewTeamTasksBindOwnAgentAndFollowRequestThreads(t *testing.T) {
 		t.Fatal(err)
 	}
 	handoverID, handoverInbox := handover["message_id"].(string), handover["inbox_id"].(string)
+	statusOf := func() string { return threadOf(handoverInbox).Messages[0].Handover.Status }
+	press := func(tool *singleToolCaptureRegistrar, ctx context.Context, button, comment string) error {
+		_, err := tool.exec(ctx, map[string]any{"action": "work_answer", "need": handoverID, "button": button, "comment": comment})
+		return err
+	}
+	// #7449 phase 2: the server decides a handover's status, and each side has only its own presses. A reply keeps it
+	// waiting on the receiver's card; only the receiver starts it or says not now; only the sender checks it.
+	if err := press(otherTool, otherCtx, "Reply", "Which phone?"); err != nil || statusOf() != "waiting" || stateOf(handoverInbox) != "open" {
+		t.Fatalf("a reply did not keep the handover waiting: %v %s", err, statusOf())
+	}
+	if press(reg, ctx, "Not now", "") == nil || press(otherTool, otherCtx, "Looks good", "") == nil || press(otherTool, otherCtx, "Take it back", "") == nil || statusOf() != "waiting" {
+		t.Fatalf("someone pressed the other side's button: %s", statusOf())
+	}
 	if _, err := otherTool.exec(otherCtx, map[string]any{"action": "work_answer", "need": handoverID, "button": "Start with my agent", "helper": own}); err == nil || stateOf(handoverInbox) != "open" {
 		t.Fatalf("a handover started with the sender's agent: %v", err)
 	}
 	if _, err := otherTool.exec(otherCtx, map[string]any{"action": "work_answer", "need": handoverID, "button": "Start with my agent", "helper": foreign}); err != nil {
 		t.Fatalf("the receiver could not start the handover with their own agent: %v", err)
 	}
-	if reply := threadOf(handoverInbox).Messages[1]; stateOf(handoverInbox) != "done" || !strings.Contains(reply.Text, "started it with") {
+	if reply := threadOf(handoverInbox).Messages[1]; stateOf(handoverInbox) != "done" || statusOf() != "working" || !strings.Contains(reply.Text, "started it with") {
 		t.Fatalf("Start is not the reply that tells the sender: %+v", reply)
+	}
+	if press(reg, ctx, "Looks good", "") == nil {
+		t.Fatal("the sender closed a handover that is not done yet")
+	}
+	// The receiver's agent posts in the thread its person started it in; done moves the handover and tells the sender.
+	helperPost := func(status, text string) {
+		hand := agentConversation{Endpoints: [2]agentMessageEndpoint{{Kind: triggerCallerUser, UserID: "other", TeamPanel: true}, {Kind: triggerCallerCrew, UserID: "other"}},
+			Messages: []agentMessage{{ID: "msg-hand", Sequence: 1, From: 0, MessageType: "request", Submission: "hand-" + handoverID}, {ID: "msg-post", Sequence: 2, From: 1, ReplyStatus: status, Text: text}}}
+		f.api.handoverHelperPost(ctx, hand, hand.Messages[1])
+	}
+	told := len(threadOf(handoverInbox).Messages)
+	helperPost("done", "Fixed in the pull request")
+	if list, needMe := agentTeamHandovers(ctx, snapshot, "owner"); statusOf() != "done" || len(threadOf(handoverInbox).Messages) != told+1 || needMe != 1 || len(list) != 1 || list[0].Direction != "sent" {
+		t.Fatalf("done did not reach the sender: %s %d %+v", statusOf(), needMe, list)
+	}
+	if press(otherTool, otherCtx, "Still broken", "Still broken on a small phone") == nil || press(reg, ctx, "Still broken", "") == nil {
+		t.Fatal("still broken came from the receiver, or without a note")
+	}
+	if err := press(reg, ctx, "Still broken", "Still broken on a small phone"); err != nil || statusOf() != "working" {
+		t.Fatalf("the sender could not send it back: %v %s", err, statusOf())
+	}
+	helperPost("done", "Fixed for small phones too")
+	if err := press(reg, ctx, "Looks good", ""); err != nil || statusOf() != "closed" {
+		t.Fatalf("the sender could not close it: %v %s", err, statusOf())
+	}
+	if list, needMe := agentTeamHandovers(ctx, snapshot, "other"); len(list) != 0 || needMe != 0 {
+		t.Fatalf("a closed handover is still listed: %+v", list)
 	}
 	// #3469: another person's ask runs in the agent's own chat, with its source from trusted ask provenance being that
 	// very chat. It cannot choose another chat as its source.

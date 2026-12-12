@@ -714,6 +714,36 @@ type TeamTabPerson struct {
 	Presence    *TeamTabPresence   `json:"presence,omitempty"`
 	// Doing is the one line of what this person is on, in the server's words; empty when nothing is known.
 	Doing string `json:"doing,omitempty"`
+	// HandoverLine is set while a handover between this person and the viewer is open (#7449), e.g. "Working on your
+	// handover: <title>"; HandoverID is that handover, so a tap opens its card.
+	HandoverLine string `json:"handover_line,omitempty"`
+	HandoverID   string `json:"handover_id,omitempty"`
+}
+
+// TeamHandover is one handover (#7449) as the viewer sees it: sent by them or handed to them. The server decides its
+// status, who is told and which buttons the viewer has; the Team view lists the open ones without Steps and Buttons.
+type TeamHandover struct {
+	ID          string             `json:"id"`
+	Title       string             `json:"title"`
+	Direction   string             `json:"direction" jsonschema:"enum=sent,enum=received"`
+	PersonID    string             `json:"person_id"`
+	PersonName  string             `json:"person_name"`
+	Status      string             `json:"status" jsonschema:"enum=waiting,enum=working,enum=blocked,enum=not_now,enum=done,enum=closed"`
+	StatusNote  string             `json:"status_note,omitempty"`
+	UpdatedAt   string             `json:"updated_at,omitempty"`
+	NeedsMe     bool               `json:"needs_me,omitempty"`
+	Ref         string             `json:"ref,omitempty"`
+	Helper      string             `json:"helper,omitempty"`
+	SuggestID   string             `json:"suggest_id,omitempty"`
+	SuggestName string             `json:"suggest_name,omitempty"`
+	Steps       []TeamHandoverStep `json:"steps,omitempty"`
+	Buttons     []string           `json:"buttons,omitempty"`
+}
+
+// TeamHandoverStep is one line of a handover's timeline, worded for the viewer.
+type TeamHandoverStep struct {
+	At   string `json:"at"`
+	Line string `json:"line"`
 }
 
 // TeamAgentUse is one app or secret (by name) that an agent uses.
@@ -864,6 +894,9 @@ type TeamTabView struct {
 	SharedIn        string                    `json:"shared_in,omitempty"`
 	PairRequests    []TeamPairRequest         `json:"pair_requests,omitempty"`
 	Trackers        []TeamTracker             `json:"trackers,omitempty"`
+	// Handovers are the viewer's open handovers, newest first; HandoversNeedMe counts those waiting on the viewer.
+	Handovers       []TeamHandover `json:"handovers,omitempty"`
+	HandoversNeedMe int            `json:"handovers_need_me,omitempty"`
 }
 
 // --- Dashboards tab (GET /api/crew-teams/{project}/dashboards-tab) ---

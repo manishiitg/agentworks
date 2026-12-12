@@ -178,6 +178,7 @@ export interface TeamNeed {
   message?: string;
   mine?: boolean;
   person: string;
+  replies?: string[];
   state: string;
   task?: string;
   task_title?: string;

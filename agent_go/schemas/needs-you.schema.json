@@ -593,6 +593,12 @@
         "person": {
           "type": "string"
         },
+        "replies": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "state": {
           "type": "string"
         },

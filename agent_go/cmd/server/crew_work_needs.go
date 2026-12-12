@@ -84,7 +84,7 @@ func crewWorkNeedsFromRequests(requests []agentTeamRequest, viewer string) []*cr
 		if !r.ForMe {
 			continue
 		}
-		waiting = append(waiting, &crewWorkNeed{ID: r.MessageID, Line: r.Title, Message: needMessage(r.Title, r.Text), Link: r.Ref, For: r.For, ForMe: r.ForMe, Buttons: r.Buttons, Agent: r.Agent, Person: r.Person, Mine: r.personID != "" && r.personID == viewer, State: "waiting", At: r.At, Links: r.links, Files: r.files})
+		waiting = append(waiting, &crewWorkNeed{ID: r.MessageID, Line: r.Title, Message: needMessage(r.Title, r.Text), Link: r.Ref, For: r.For, ForMe: r.ForMe, Buttons: r.Buttons, Agent: r.Agent, Person: r.Person, Mine: r.personID != "" && r.personID == viewer, State: "waiting", At: r.At, Links: r.links, Files: r.files, Replies: r.replies})
 	}
 	slices.SortFunc(waiting, func(a, b *crewWorkNeed) int { return b.At.Compare(a.At) })
 	return waiting

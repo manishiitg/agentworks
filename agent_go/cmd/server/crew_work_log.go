@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
@@ -79,6 +80,14 @@ func crewWorkDo(ctx context.Context, scope crewWorkScope, person string, actor c
 		if scope.Team == nil {
 			return nil, fmt.Errorf("Needs-you cards show in the Team panel, so they need this project's Team. Turn the Team on first")
 		}
+		// A handover's own presses (#7449): Reply, Looks good, Still broken, Take it back, or a note alone. Start with my
+		// agent and Not now answer it like any Needs-you card, below.
+		if action := handoverAction(in.Button); (action != "" || strings.TrimSpace(in.Button) == "" && strings.TrimSpace(in.Comment) != "") && isAgentHandover(ctx, scope.Team.ProjectID, in.Need) {
+			if runningServerAPI == nil {
+				return nil, fmt.Errorf("The server is starting; try again in a moment")
+			}
+			return runningServerAPI.handoverAct(ctx, *scope.Team, person, strings.TrimSpace(in.Need), in.Button, in.Comment)
+		}
 		// Resolved first: reading the person's own agents may touch the Team record.
 		helper, choose, err := crewWorkAnswerHelper(ctx, *scope.Team, person, in)
 		if err != nil {
@@ -105,7 +114,10 @@ func crewWorkDo(ctx context.Context, scope crewWorkScope, person string, actor c
 func crewWorkBrief(ctx context.Context, scope crewWorkScope, person string, agent crewTeamRegisteredAgent) map[string]any {
 	needYou := []*crewWorkNeed{}
 	var myTasks []map[string]any
+	handovers := []apicontract.TeamHandover{}
 	if scope.Team != nil {
+		handovers, _ = agentTeamHandovers(ctx, *scope.Team, person)
+		handovers = handovers[:min(len(handovers), handoverListMax)]
 		needYou = crewWorkNeedsFromRequests(agentTeamRequests(ctx, *scope.Team, person), person)
 		if store, err := readAgentMessageSnapshot(ctx); err == nil {
 			myTasks = crewTasksBrief(crewTeamTasks(ctx, *scope.Team, person, store), func(t crewTeamTask) bool { return agent.ID != "" && t.AgentKey == agent.ID })
@@ -116,7 +128,9 @@ func crewWorkBrief(ctx context.Context, scope crewWorkScope, person string, agen
 	return map[string]any{
 		"my_tasks":               myTasks,
 		"waiting_on_your_person": needYou,
-		"hint":                   "my_tasks are asks sent to you that you have not finished: answer in their inbox_id with messages action=send (status=in_progress while you work, then done). Hand work to another agent with messages ask. Blocked on a person? Send to target=person:<name> with one to three buttons; their click comes back as the reply. Record progress and decisions in the project's own issue tracker (GitHub, Jira or its files) with your own tools.",
+		// #7449: your person's open handovers, sent or handed to them (status, latest note); act with work_answer need=<id>.
+		"handovers": handovers,
+		"hint":      "handovers are your person's open handovers: sent ones that are done (ask them Looks good or Still broken), blocked or not now need them; act with work_answer need=<id> and button Reply, Looks good, Still broken (with comment) or Take it back. my_tasks are asks sent to you that you have not finished: answer in their inbox_id with messages action=send (status=in_progress while you work, then done). Hand work to another agent with messages ask. Blocked on a person? Send to target=person:<name> with one to three buttons; their click comes back as the reply. Record progress and decisions in the project's own issue tracker (GitHub, Jira or its files) with your own tools.",
 	}
 }
 
@@ -167,6 +181,17 @@ func (api *StreamingAPI) handleCrewWorkLog(rw http.ResponseWriter, r *http.Reque
 		q := r.URL.Query()
 		body.Op, body.Query, body.AgentID, body.ChatKey, body.Agent = q.Get("op"), q.Get("query"), q.Get("agent_id"), q.Get("chat_key"), q.Get("agent")
 		body.SharedAsk = q.Get("shared_ask") == "1"
+		if body.Op == "handover" {
+			// One handover's card for its sender or receiver (#7449): status, timeline and the buttons they have now.
+			view, ok := agentTeamHandoverView(r.Context(), team, claims.UserID, q.Get("need"))
+			if !ok {
+				logOnChange("handover_view|"+team.ProjectID+"|"+claims.UserID+"|"+q.Get("need"), "[TEAM_HANDOVER] event=view outcome=refused reason=not_found_or_not_yours project=%s handover=%s person=%s", team.ProjectID, q.Get("need"), claims.UserID)
+				externalError(w, 404, "handover_unavailable", "That handover isn't one of yours here")
+				return
+			}
+			externalJSON(w, view)
+			return
+		}
 		if body.Op != "work_brief" {
 			externalError(w, 400, "invalid_work", "Read with work_brief")
 			return

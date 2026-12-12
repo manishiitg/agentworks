@@ -52,14 +52,16 @@ export function NeedCard({need,onAnswer,openFile}:{need:TeamNeed;onAnswer?:NeedA
  const [full,setFull]=useState(false)
  // The picker remembers which button asked for it: Ask my agent, or a handover's Start with my agent (#7449).
  const [choose,setChoose]=useState<{button:string;agents:NonNullable<TeamNeedAnswer['choose_agent']>}>()
- const click=async(button:string,helper?:string)=>{
+ // A handover's Reply and Not now… open a note box first (#7449 phase 2); the server decides what each does.
+ const [writing,setWriting]=useState<''|'Reply'|'Not now'>('')
+ const click=async(button:string,helper?:string,comment?:string)=>{
   if(!onAnswer)return
   setBusy(button);setNote('')
-  try {const out=await onAnswer(need.id,button,helper);setChoose(out.choose_agent?{button,agents:out.choose_agent}:undefined);if(!out.choose_agent){setNote(out.note||'')}}
+  try {const out=await (comment===undefined?onAnswer(need.id,button,helper):onAnswer(need.id,button,helper,comment));setChoose(out.choose_agent?{button,agents:out.choose_agent}:undefined);if(!out.choose_agent){setNote(out.note||'');setWriting('')}}
   catch(e){setNote(teamError(e))}
   finally{setBusy('')}
  }
- // A handover (#7449) offers Start with my agent and its own Not now, which closes it like Dismiss.
+ // A handover (#7449) offers Start with my agent, Reply, and its own Not now with a reason.
  const handover=need.buttons.some(label=>label.toLowerCase()==='start with my agent')
  const ownAgentTitle=(label:string)=>label==='Ask my agent'?`Hand this to one of your own agents: it handles it and answers ${need.agent} for you`:label==='Start with my agent'?`One of your own agents starts on it and tells ${need.agent} how it goes`:undefined
  const long=(need.message?.length||0)>280
@@ -76,14 +78,38 @@ export function NeedCard({need,onAnswer,openFile}:{need:TeamNeed;onAnswer?:NeedA
    {showLink&&<a href={need.link} target="_blank" rel="noreferrer" className="text-primary hover:underline">Open link ›</a>}
   </div>}
   {need.links||need.files?<div className="mt-1"><TaskAttachments links={need.links} files={need.files} open={openFile&&(file=>openFile(need.id,file))}/></div>:null}
+  {!!need.replies?.length&&<ul aria-label="Replies" className="mt-1.5 space-y-0.5 border-l-2 border-border pl-2 text-[11px] text-foreground/80">{need.replies.map((line,i)=><li key={i} className="whitespace-pre-line break-words">{line}</li>)}</ul>}
   {answering?<>
    <div className="mt-2 flex flex-wrap items-center gap-1.5">
-    {need.buttons.map((label,i)=><button key={label} type="button" data-testid={needButtonTestId(label)} title={ownAgentTitle(label)} disabled={!!busy} onClick={()=>void click(label)} className={`${button} ${i===0?'bg-primary text-primary-foreground hover:bg-primary/90':'border border-border bg-background hover:bg-muted'}`}>{busy===label?'Sending…':label}</button>)}
+    {need.buttons.filter(label=>!handover||label!=='Not now').map((label,i)=><button key={label} type="button" data-testid={needButtonTestId(label)} title={ownAgentTitle(label)} disabled={!!busy} onClick={()=>void click(label)} className={`${button} ${i===0?'bg-primary text-primary-foreground hover:bg-primary/90':'border border-border bg-background hover:bg-muted'}`}>{busy===label?'Sending…':label}</button>)}
+    {handover&&(['Reply','Not now'] as const).map(label=><button key={label} type="button" aria-expanded={writing===label} disabled={!!busy} onClick={()=>setWriting(writing===label?'':label)} className={`${button} border border-border bg-background hover:bg-muted`}>{label==='Not now'?'Not now…':label}</button>)}
     {/* Every card can be closed without an answer (owner, 5 Dec); the asker is told it was dismissed. */}
     {!handover&&!need.buttons.some(label=>label.toLowerCase()==='dismiss')&&<button type="button" disabled={!!busy} onClick={()=>void click('Dismiss')} title={`Close this without answering; ${need.agent} is told you dismissed it`} className="ml-auto text-[11px] text-muted-foreground hover:text-foreground disabled:opacity-50">{busy==='Dismiss'?'Dismissing…':'Dismiss'}</button>}
-   </div></>
+   </div>
+   {writing&&<HandoverNoteBox key={writing} chips={writing==='Not now'?NOT_NOW_CHIPS:[]} placeholder={writing==='Reply'?`Write to ${need.person||need.agent}…`:'Anything to add? (optional)'} send={writing==='Reply'?'Send':'Say not now'} optional={writing==='Not now'} busy={busy===writing} onCancel={()=>setWriting('')} onSend={text=>void click(writing,undefined,text)}/>}
+  </>
    :!need.for_me&&<p className="mt-1 text-[11px] text-muted-foreground">Waiting for {need.for}</p>}
   {choose&&<div className="mt-2 text-[11px]"><p className="text-muted-foreground">Which of your agents should handle requests like this? It's remembered.</p><div className="mt-1 flex flex-wrap gap-1.5">{choose.agents.map(agent=><button key={agent.id} type="button" disabled={!!busy} onClick={()=>void click(choose.button,agent.id)} className={`${button} border border-border bg-background hover:bg-muted`}>{agent.name}{!agent.online&&' (offline)'}</button>)}</div></div>}
   {note&&<p className="mt-1 text-[11px] text-muted-foreground">{note}</p>}
  </li>
+}
+
+const NOT_NOW_CHIPS=['Busy today','Not mine, try ','Need more info']
+
+/** The note a handover press carries (#7449): quick chips plus free text, one line to the server. A chip ending in a
+ * space ("Not mine, try ") starts the text for the person to finish with a name. */
+export function HandoverNoteBox({chips,placeholder,send,optional=false,busy,onSend,onCancel}:{chips:string[];placeholder:string;send:string;optional?:boolean;busy:boolean;onSend:(text:string)=>void;onCancel:()=>void}) {
+ const [picked,setPicked]=useState<string[]>([])
+ const [text,setText]=useState('')
+ const note=[...picked,text.trim()].filter(Boolean).join(' · ')
+ return <div className="mt-2 space-y-1.5">
+  {!!chips.length&&<div className="flex flex-wrap gap-1">{chips.map(chip=>chip.endsWith(' ')
+   ?<button key={chip} type="button" onClick={()=>setText(chip)} className="rounded-full border border-border px-2 py-0.5 text-[11px] hover:bg-muted">{chip.trim()}…</button>
+   :<button key={chip} type="button" aria-pressed={picked.includes(chip)} onClick={()=>setPicked(picked.includes(chip)?picked.filter(c=>c!==chip):[...picked,chip])} className={`rounded-full border px-2 py-0.5 text-[11px] ${picked.includes(chip)?'border-primary bg-primary/10 text-primary':'border-border hover:bg-muted'}`}>{chip}</button>)}</div>}
+  <textarea aria-label={placeholder} autoFocus value={text} onChange={e=>setText(e.target.value)} placeholder={placeholder} rows={2} className="w-full resize-y rounded-md border border-border bg-background px-2 py-1 text-xs"/>
+  <div className="flex items-center gap-2">
+   <button type="button" disabled={busy||!optional&&!note} onClick={()=>onSend(note)} className="rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50">{busy?'Sending…':send}</button>
+   <button type="button" onClick={onCancel} className="text-[11px] text-muted-foreground hover:text-foreground">Cancel</button>
+  </div>
+ </div>
 }
