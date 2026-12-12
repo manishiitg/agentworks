@@ -1,4 +1,5 @@
-import { Gauge, GitFork, Layers, ListChecks, MessageCircleQuestion, MessagesSquare, Sparkles } from 'lucide-react'
+import { Palette, Gauge, GitFork, Layers, ListChecks, MessageCircleQuestion, MessagesSquare, Sparkles } from 'lucide-react'
+import { isOwnAppearanceChat } from '../utils/agentPurposeDraft'
 import { forkChatTab } from '../utils/forkChatTab'
 import { askBtw, btwUnavailableReason, openBtwCompose } from '../utils/btwSideQuestion'
 import { openLimitsPanel } from '../utils/chatLimitsPanel'
@@ -50,6 +51,18 @@ export const sessionCommands: CommandDefinition[] = [{
     // /btw alone opens the quick side-question input (with earlier side questions below if any).
     openBtwCompose(ctx.activeTabId)
   },
+}, {
+  command: 'theme',
+  description: 'Create a personal theme with guided questions and your own ideas',
+  icon: <Palette className="h-4 w-4" />,
+  modes: ['multi-agent'],
+  source: 'builtin',
+  validate: ctx => {
+    if (ctx.openTheme && isOwnAppearanceChat(ctx.activeTabId)) return null
+    console.info('[APPEARANCE] event=guide_refused reason=unavailable_chat', { tab: ctx.activeTabId })
+    return 'Open one of your own project chats to create a theme.'
+  },
+  execute: ctx => ctx.openTheme?.(ctx.beforeSlash.trim()),
 }, {
   // Plan first (#5584): listed only where the chat's program has plan mode. "/plan <task>" never reaches here; it is
   // sent as a plan turn by the composer. "/plan" alone turns Plan on for the next message, like the Mode menu.

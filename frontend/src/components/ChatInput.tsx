@@ -55,6 +55,8 @@ import FileSelectionDialog from './FileSelectionDialog'
 import CommandSelectionDialog from './CommandSelectionDialog'
 import NativeSkillPicker, { useNativeSkillCatalog } from './skills/NativeSkillPicker'
 import { CommandEditorDialog } from './commands/CommandEditorDialog'
+import ThemeGuide from './appearance/ThemeGuide'
+import { isOwnAppearanceChat } from '../utils/agentPurposeDraft'
 import { findCommand, findProductOrUserCommand, findCommandAnyMode, loadAndRegisterUserCommands, type CommandContext, type CommandDefinition } from '../commands'
 import { getCommandRevision, subscribeCommands } from '../commands/registry'
 import { commandsApi } from '../api/commands'
@@ -2053,6 +2055,9 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     }
   }, [addToast, getEffectiveWorkflowModes, selectedModeCategory])
 
+  const [themeGuide, setThemeGuide] = useState<{ tab: string; idea: string } | null>(null)
+  useEffect(() => { setThemeGuide(null) }, [activeTabId])
+
   const buildCommandContext = useCallback((beforeSlash: string): CommandContext | null => {
     if (!activeTabId) return null
     const effectiveModes = getEffectiveWorkflowModes()
@@ -2087,6 +2092,10 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       tabConfig,
       isStreaming,
       onSubmit: queueAwareOnSubmit,
+      openTheme: idea => {
+        console.info('[APPEARANCE] event=guide_open', { tab: activeTabId, hasIdea: !!idea })
+        setThemeGuide({ tab: activeTabId, idea })
+      },
       setInputText,
       openDialog,
       setTabConfig,
@@ -2640,7 +2649,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       setTimeout(() => textareaRef.current?.setSelectionRange(replacement.caret, replacement.caret), 0)
     }
 
-    if (cmd?.command !== 'btw' || beforeSlash.trim()) {
+    if (cmd?.command !== 'theme' && (cmd?.command !== 'btw' || beforeSlash.trim())) {
       setTimeout(() => textareaRef.current?.focus(), 0)
     }
   }, [ tabSessionId, inputText, activeTabId, addToast, clearInputState, writeComposerText, applyWorkflowCommandRequirements, buildCommandContext, getCommandValidationError, commandModeCategory, commandWorkflowPath, getEffectiveWorkflowModes, canWriteCommandWorkflow, closeComposerPickers, useProductCommandCatalog, slashCommands, nativeGoalSupported, nativeSkillCatalog.catalog.skills, setTabConfig])
@@ -4074,6 +4083,21 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       />}
 
       {/* Slash command dialogs */}
+      {themeGuide && activeTabId === themeGuide.tab && (
+        <ThemeGuide initialIdea={themeGuide.idea} onCancel={idea => {
+          setThemeGuide(null)
+          writeComposerText(idea)
+          textareaRef.current?.focus()
+        }} onPreview={async prompt => {
+          if (!isOwnAppearanceChat(themeGuide.tab)) {
+            console.info('[APPEARANCE] event=guide_refused reason=chat_changed', { tab: themeGuide.tab })
+            return 'Open your own project chat to create a theme.'
+          }
+          console.info('[APPEARANCE] event=guide_preview_requested', { tab: themeGuide.tab })
+          if (await onSubmit(prompt) === false) return 'Could not send the request. Try again.'
+          setThemeGuide(current => current === themeGuide ? null : current)
+        }} />
+      )}
       {showSkillImport && (
         <SkillImportDialog
           workspacePath={customCommandWorkspacePath || 'Chats'}
