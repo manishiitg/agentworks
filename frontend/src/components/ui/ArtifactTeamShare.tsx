@@ -18,7 +18,7 @@ function readTeamShare(code: string): Promise<TeamShare> {
 }
 
 /** Next to an Artifact's link in your own chat: Share with Team, or the mark that the Team already has it. The server
- * says which; a chat the whole Team reads shares its Artifacts by itself (#7062). */
+ * says which; when the project has a Team its Artifacts go to it by themselves on save (#7062, #7316). */
 export function ArtifactTeamShare({ code }: { code: string }) {
   const [share, setShare] = useState<TeamShare>()
   const [busy, setBusy] = useState(false)
