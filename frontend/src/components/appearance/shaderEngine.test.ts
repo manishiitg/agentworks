@@ -18,13 +18,14 @@ it('bounds the backing buffer, sheds slow GPU work and cleans up pending callbac
  const gl:any=new Proxy({getExtension:vi.fn((name:string)=>name==='EXT_disjoint_timer_query'?timer:null),getShaderParameter:()=>true,getProgramParameter:()=>true,getParameter:()=>false,createShader:()=>({}),createProgram:()=>({}),createBuffer:()=>({}),getUniformLocation:()=>({}),getAttribLocation:()=>0,drawArrays:vi.fn(),deleteBuffer:vi.fn(),deleteProgram:vi.fn(),deleteShader:vi.fn()}, {get:(target,key)=>key in target?(target as any)[key]:typeof key==='string'&&key===key.toUpperCase()?1:vi.fn()})
  const canvas=document.createElement('canvas');vi.spyOn(canvas,'getContext').mockReturnValue(gl)
  const status=vi.fn(),engine=mountAppearanceShader(canvas,{code:'vec3 theme(vec2 uv){return vec3(uv,0.);}',speed:1,intensity:1},status)!
- expect(canvas.width).toBeLessThanOrEqual(1280);expect(canvas.height).toBeLessThanOrEqual(720)
+ expect(canvas.width).toBeGreaterThan(1280);expect(canvas.width).toBeLessThanOrEqual(2560);expect(canvas.height).toBeLessThanOrEqual(1440)
  hidden=true;document.dispatchEvent(new Event('visibilitychange'))
  const before=gl.drawArrays.mock.calls.length
  vi.advanceTimersByTime(1000);expect(gl.drawArrays).toHaveBeenCalledTimes(before)
  hidden=false;document.dispatchEvent(new Event('visibilitychange'))
  vi.advanceTimersByTime(5000)
  expect(status.mock.calls.some(([state])=>state==='throttled')).toBe(true)
+ expect(canvas.width).toBeLessThanOrEqual(1280);expect(canvas.height).toBeLessThanOrEqual(720)
  expect(status.mock.calls.some(([state])=>state==='stopped')).toBe(true)
  const stopped=gl.drawArrays.mock.calls.length
  vi.advanceTimersByTime(1000);expect(gl.drawArrays).toHaveBeenCalledTimes(stopped)

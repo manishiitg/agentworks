@@ -32,7 +32,7 @@ it('isolates code on a private port, whitelists inputs and kills stalled frames'
  p.onmessage!({data:{type:'ready'}})
  const draw=p.postMessage.mock.calls.at(-1)![0]
  expect(draw).toMatchObject({type:'draw',colors:{accent:'#abcdef'},working:true})
- expect(draw.width).toBeLessThanOrEqual(1280);expect(draw.height).toBeLessThanOrEqual(720)
+ expect(draw.width).toBeLessThanOrEqual(2560);expect(draw.height).toBeLessThanOrEqual(1440)
  p.onmessage!({data:{type:'frame',id:999}})
  expect(state).not.toHaveBeenCalled()
  vi.advanceTimersByTime(1501)
