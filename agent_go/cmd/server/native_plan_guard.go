@@ -17,6 +17,45 @@ import (
 // nativePlanTurns holds the chat sessions whose running turn is a plan turn.
 var nativePlanTurns sync.Map
 
+// teammateBtwTurns holds chat sessions running a teammate read-only BTW side-check (#7215).
+// Every tool call (MCP, custom, and virtual — read or write) is refused so the fork can only
+// answer from the already-authorized conversation history, with zero access to owner files,
+// shell commands, secrets, or other chats.
+var teammateBtwTurns sync.Map
+
+// markTeammateBtwTurn locks a session into zero-tool teammate-BTW enforcement until the returned func runs.
+func markTeammateBtwTurn(sessionID string) func() {
+	teammateBtwTurns.Store(sessionID, true)
+	return func() { teammateBtwTurns.Delete(sessionID) }
+}
+
+// inTeammateBtwTurn reports whether the calling bridge session (or its :vt: virtual-tool scope) is a teammate BTW turn.
+func inTeammateBtwTurn(sessionID string) (string, bool) {
+	base := strings.TrimSpace(sessionID)
+	if i := strings.Index(base, ":vt:"); i >= 0 {
+		base = base[:i]
+	}
+	if base == "" {
+		return "", false
+	}
+	_, found := teammateBtwTurns.Load(base)
+	return base, found
+}
+
+// teammateBtwToolGuard refuses every tool call during a teammate BTW side-check (#7215).
+func teammateBtwToolGuard(_ context.Context, call toolguard.Call) toolguard.Decision {
+	session, active := inTeammateBtwTurn(call.SessionID)
+	if !active {
+		return toolguard.Decision{}
+	}
+	log.Printf("[TEAMMATE_BTW] event=tool_refused session=%s tool=%s kind=%s server=%s reason=teammate_btw_no_tools", session, call.Tool, call.Kind, call.Server)
+	return toolguard.Decision{
+		Stub:    true,
+		IsError: true,
+		Result:  "Teammate side-check (/btw) is strictly read-only from the already-shared conversation history: no tools, files, commands, or external lookups are allowed.",
+	}
+}
+
 // markNativePlanTurn records a plan turn for its session until the returned func ends it.
 func markNativePlanTurn(sessionID string) func() {
 	nativePlanTurns.Store(sessionID, true)
@@ -183,8 +222,11 @@ func workerToolGuard(_ context.Context, call toolguard.Call) toolguard.Decision 
 	return toolguard.Decision{Stub: true, IsError: true, Result: workerRefusal(w)}
 }
 
-// serverToolGuard is the process's one tool guard: a Watcher check's limits, a worker turn's, then a plan turn's.
+// serverToolGuard is the process's one tool guard: teammate BTW (strictly zero-tool), a Watcher check's limits, a worker turn's, then a plan turn's.
 func serverToolGuard(ctx context.Context, call toolguard.Call) toolguard.Decision {
+	if decision := teammateBtwToolGuard(ctx, call); decision.Stub {
+		return decision
+	}
 	if decision := watcherReadGuard(ctx, call); decision.Stub {
 		return decision
 	}

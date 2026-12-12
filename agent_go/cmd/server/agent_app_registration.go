@@ -125,6 +125,22 @@ func (api *StreamingAPI) handleAppAgentRegistration(w http.ResponseWriter, r *ht
 			return
 		}
 		externalJSON(w, out)
+	case crewTeamBtwAction:
+		// #7215: non-interrupting read-only teammate side-check (/btw). Same owner-turn fence as history.
+		if _, _, err := currentAgentAttachment(r.Context(), claims, externalArg(args, "agent_name"), externalArg(args, "attachment_id")); err != nil {
+			externalError(w, 403, "attachment_refused", "This app chat is no longer connected.")
+			return
+		}
+		if nonOwner, _ := args["non_owner_turn"].(bool); nonOwner || args["public_only"] == true {
+			externalCommunicationError(w, 403, "btw_refused", admissionRefused("Another person's request can't run side-checks on your teammates' chats. Ask in your own chat."))
+			return
+		}
+		out, err := api.crewTeamBtw(r.Context(), claims.UserID, externalArg(args, "target"), args)
+		if err != nil {
+			externalCommunicationError(w, crewTeamBtwStatus(err), "btw_refused", err)
+			return
+		}
+		externalJSON(w, out)
 	case "send", "ask", "queue", "read":
 		if _, _, err := currentAgentAttachment(r.Context(), claims, externalArg(args, "agent_name"), externalArg(args, "attachment_id")); err != nil {
 			externalError(w, 403, "attachment_refused", "This app chat is no longer connected.")

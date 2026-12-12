@@ -106,6 +106,22 @@ func (api *StreamingAPI) runLocalCrewChat(ctx context.Context, claims *UserClaim
 	if call.Operation == "team_terminal_copy" {
 		return api.desktopTeamTerminalCopy(ctx, project, call)
 	}
+	// Non-interrupting read-only teammate side-check (/btw) relayed from the server (#7215).
+	if call.Operation == "teammate_btw" {
+		var in struct {
+			OwnerGuidance string `json:"owner_guidance"`
+		}
+		_ = json.Unmarshal(call.Args, &in)
+		item, err := api.runTeammateBtwLocal(ctx, claims.UserID, project, call.Tab, call.Message, call.Caller, call.SenderName, in.OwnerGuidance)
+		if err != nil {
+			return fail(502, err.Error())
+		}
+		data, err := json.Marshal(item)
+		if err != nil {
+			return fail(500, "Could not encode side-check reply.")
+		}
+		return crewChatResult{ID: call.ID, Status: 200, Body: data}
+	}
 	// Fork to my Mac from an attached coding chat: the Mac's own self-fork, under the server's usual checks.
 	if call.Operation == "agent_fork" {
 		var in struct {

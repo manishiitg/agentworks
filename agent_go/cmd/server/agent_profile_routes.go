@@ -1225,6 +1225,16 @@ func prepareProductConversationTurn(ctx context.Context, userID string, profile 
 	if ask != nil && ask.Sender != "" {
 		query.SharedAgentSender = ask.Sender
 	}
+	// Teammate read-only BTW side-check (#7215): server-internal context key only, never settable via HTTP JSON.
+	// Forces zero MCP servers, no laptop connection, no live steering, and backend tool-guard/mcp_only lock.
+	if btw, _ := ctx.Value(teammateBtwTurnKey{}).(bool); btw {
+		query.TeammateBtw = true
+		query.PlanMode = true
+		query.EnabledServers = []string{mcpclient.NoServers}
+		query.LaptopConnection = nil
+		query.DisableLiveInputDelivery = true
+		query.SelectedGlobalSecrets = nil
+	}
 	// Claude Code runs in the chat view. A Claude still running in a terminal from before is relaunched by this
 	// turn; the conversation resumes.
 	if strings.EqualFold(strings.TrimSpace(query.Provider), string(llmproviders.ProviderClaudeCode)) {

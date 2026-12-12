@@ -2191,6 +2191,40 @@ func (api *StreamingAPI) registerAgentMessagingTools(registrar definitionToolReg
 			raw, err := json.Marshal(out)
 			return string(raw), err
 		}},
+		{"ask_agent_btw", "Run a non-interrupting, strictly read-only side-check (/btw) against a shared Team agent whose chat is Whole chat (can_read_chat=true in list_agents) to verify current status without interrupting its active turn. Refuses Summaries-only, Private, and offline Macs without escalating to a live ask. Returns source=\"side_reply\" and answered_at; the owner sees who asked and the side exchange, never your private chat.", map[string]interface{}{"type": "object", "required": []string{"target", "question"}, "properties": map[string]interface{}{
+			"target":   map[string]interface{}{"type": "string", "description": "The teammate agent's exact address from list_agents."},
+			"question": map[string]interface{}{"type": "string", "description": "Concise question to verify from the agent's already-shared conversation history."},
+		}}, func(ctx context.Context, args map[string]interface{}) (string, error) {
+			ctx = internalBotRequestContext(ctx, userID)
+			caller, err := callerFor(ctx, args)
+			if err != nil {
+				return "", err
+			}
+			target := stringToolArg(args, "target")
+			btwArgs := map[string]any{"question": firstNonEmptyTrimmed(stringToolArg(args, "question"), stringToolArg(args, "message"))}
+			var out map[string]any
+			if IsLocalMode() && strings.HasPrefix(target, "agent:") {
+				if project := agentCallerCrewProject(caller); project != "" {
+					if b, err := crewroot.ReadSync(project); err == nil && b != nil && b.Side == "local" && b.ConnectionID != "" {
+						target = "network:" + b.ConnectionID + ":" + target
+					}
+				}
+			}
+			if IsLocalMode() && strings.HasPrefix(target, "network:") {
+				out, err = api.desktopAgentNetworkMessage(ctx, userID, caller, target, desktopAgentNetworkRequest{Btw: btwArgs})
+			} else {
+				source := api.agentMessageCallerRole(callerMessageEndpoint(userID, caller))
+				if source.FunctionCallID != "" || source.Mode != "builder" || source.Guest != "" {
+					return "", fmt.Errorf("another person's request can't run side-checks on your teammates' chats; ask in your own chat")
+				}
+				out, err = api.crewTeamBtw(ctx, userID, target, btwArgs)
+			}
+			if err != nil {
+				return "", err
+			}
+			raw, err := json.Marshal(out)
+			return string(raw), err
+		}},
 	}
 	tools = append(tools, struct {
 		name, description string

@@ -3952,7 +3952,7 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 		} else if workflowNativeAgentTools {
 			profileAgentToolsMode = "full"
 		}
-		if crewAskOnly {
+		if crewAskOnly || req.TeammateBtw {
 			profileAgentToolsMode = "mcp_only"
 		}
 		allowPersistentInteractive := codingAgentRequestAllowsPersistentInteractive(&req)
@@ -5858,6 +5858,10 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 		agentCancel = func() { cancelTurn(context.Canceled) }
 		api.shutdownTurnCancels.Store(sessionID, cancelTurn)
 		defer api.shutdownTurnCancels.Delete(sessionID)
+		if req.TeammateBtw {
+			// Teammate BTW side-check (#7215): strictly zero-tool read-only from already-authorized chat history.
+			defer markTeammateBtwTurn(sessionID)()
+		}
 		if llmtypes.NativePlanModeForSession(r.Context(), sessionID) {
 			// The server refuses this turn's changing tools until the person approves the plan.
 			defer markNativePlanTurn(sessionID)()
@@ -5906,10 +5910,13 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 		}
 
 		endSpeedSpan7603 := events.TurnSpeedSpan(sessionID, "secrets")
-		allChatSecrets := api.mergeGlobalSecretsFor(context.Background(), api.turnSecretsOwner(sessionID, currentUserID, req.SelectedFolder), req.SelectedGlobalSecrets)
-		allChatSecrets = api.withOwnChatKeys(context.Background(), currentUserID, req.SelectedFolder, personOwnVaultTurn(r.Context(), req, sessionID, crewAskOnly), allChatSecrets)
+		var allChatSecrets []resolvedSecret
+		if !req.TeammateBtw {
+			allChatSecrets = api.mergeGlobalSecretsFor(context.Background(), api.turnSecretsOwner(sessionID, currentUserID, req.SelectedFolder), req.SelectedGlobalSecrets)
+			allChatSecrets = api.withOwnChatKeys(context.Background(), currentUserID, req.SelectedFolder, personOwnVaultTurn(r.Context(), req, sessionID, crewAskOnly), allChatSecrets)
+		}
 		endSpeedSpan7603()
-		{
+		if !req.TeammateBtw {
 			endSpeedSpan7605 := events.TurnSpeedSpan(sessionID, "server_secrets")
 			allChatSecrets = api.addServerVaultSecrets(serverVaultRound, currentUserID, req.SelectedFolder, allChatSecrets, req.SelectedGlobalSecrets)
 			endSpeedSpan7605()

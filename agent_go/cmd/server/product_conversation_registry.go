@@ -209,6 +209,10 @@ type ProductAgentIdentity struct {
 	// connections used on the turns they type here instead of the project's (chat_slack_account.go). "" follows the
 	// project.
 	SlackConnectionID string `json:"slack_connection_id,omitempty"`
+	// AskedBy and AskedByName identify the teammate who initiated a hidden teammate /btw side-check (#7215),
+	// so the receiving owner sees who asked, the side question, and the reply (never the requester's private chat).
+	AskedBy     string `json:"asked_by,omitempty"`
+	AskedByName string `json:"asked_by_name,omitempty"`
 }
 
 const (
@@ -421,6 +425,8 @@ type chatContextChange struct {
 	ForwardMinutes *int
 	// SlackConnection is the chat's own Slack workspace (#7326); "" follows the project again.
 	SlackConnection *string
+	AskedBy         *string
+	AskedByName     *string
 }
 
 func (store productConversationRegistryStore) setChatContextOptions(ctx context.Context, userID, profileID, conversationKey string, change chatContextChange, actor string) (ProductAgentIdentity, error) {
@@ -467,6 +473,12 @@ func (store productConversationRegistryStore) setChatContextOptions(ctx context.
 	}
 	if change.OnQuestion != nil {
 		identity.WorkerOnQuestion = strings.TrimSpace(*change.OnQuestion)
+	}
+	if change.AskedBy != nil {
+		identity.AskedBy = strings.TrimSpace(*change.AskedBy)
+	}
+	if change.AskedByName != nil {
+		identity.AskedByName = strings.TrimSpace(*change.AskedByName)
 	}
 	if change.ForwardMinutes != nil {
 		minutes := clampWorkerForwardMinutes(*change.ForwardMinutes)
