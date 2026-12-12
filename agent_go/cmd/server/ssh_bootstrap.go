@@ -1757,6 +1757,8 @@ func (api *StreamingAPI) runSSHBootstrapJob(job *sshBootstrapJob, req sshBootstr
 		for _, old := range records {
 			if old.ID != conn.ID {
 				next = append(next, old)
+			} else if conn.AccentColor == "" {
+				conn.AccentColor = old.AccentColor
 			}
 		}
 		readErr = writeDesktopConnections(job.Owner, append(next, conn))

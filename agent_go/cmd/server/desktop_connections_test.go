@@ -653,3 +653,55 @@ func TestDesktopProxyAllows304AndRedirectNeverMarksUnreachable(t *testing.T) {
 		t.Fatalf("connection entered unreachable_cooldown after refused redirect: status=%d body=%s", got.Code, got.Body.String())
 	}
 }
+
+func TestDesktopConnectionPatchAccentColor(t *testing.T) {
+	desktopTestEnvironment(t)
+	owner := "owner"
+	if err := writeDesktopConnections(owner, []desktopConnection{{
+		ID:     "ssh-box-1",
+		Name:   "devbox",
+		Kind:   desktopConnectionKindSSH,
+		Server: "http://127.0.0.1:49999",
+		Token:  "secret-tok",
+	}}); err != nil {
+		t.Fatalf("writeDesktopConnections: %v", err)
+	}
+	api := &StreamingAPI{}
+	patch := func(id, body string) *httptest.ResponseRecorder {
+		req := desktopTestRequest(http.MethodPatch, "/api/desktop-connections/"+id, body, owner)
+		req = mux.SetURLVars(req, map[string]string{"connection": id})
+		w := httptest.NewRecorder()
+		api.handleDesktopConnections(w, req)
+		return w
+	}
+
+	if w := patch("ssh-box-1", `{"accent_color":"red"}`); w.Code != http.StatusBadRequest {
+		t.Fatalf("invalid color status = %d, want 400", w.Code)
+	}
+	if w := patch("missing-box", `{"accent_color":"#2563eb"}`); w.Code != http.StatusNotFound {
+		t.Fatalf("missing connection status = %d, want 404", w.Code)
+	}
+	w := patch("ssh-box-1", `{"accent_color":"#2563EB"}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("patch valid color status = %d body=%s", w.Code, w.Body.String())
+	}
+	var updated desktopConnection
+	if err := json.Unmarshal(w.Body.Bytes(), &updated); err != nil {
+		t.Fatalf("decode updated: %v", err)
+	}
+	if updated.AccentColor != "#2563eb" || updated.Token != "" {
+		t.Fatalf("updated = %+v, want accent_color=#2563eb and stripped token", updated)
+	}
+	saved, err := readDesktopConnections(owner)
+	if err != nil || len(saved) != 1 || saved[0].AccentColor != "#2563eb" || saved[0].Token != "secret-tok" {
+		t.Fatalf("saved = %+v err=%v, want persisted #2563eb with token intact", saved, err)
+	}
+
+	if w := patch("ssh-box-1", `{"accent_color":""}`); w.Code != http.StatusOK {
+		t.Fatalf("clear color status = %d", w.Code)
+	}
+	saved, err = readDesktopConnections(owner)
+	if err != nil || len(saved) != 1 || saved[0].AccentColor != "" {
+		t.Fatalf("cleared saved = %+v err=%v, want empty accent_color", saved, err)
+	}
+}

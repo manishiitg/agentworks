@@ -89,6 +89,7 @@ type desktopConnection struct {
 	RelayServerID string            `json:"relay_server_id,omitempty"`
 	RemoteTunnel  bool              `json:"remote_tunnel,omitempty"` // On a Linux remote box: keep an outbound WSS tunnel to this server (#6756)
 	SSH           *desktopSSHConfig `json:"ssh,omitempty"`
+	AccentColor   string            `json:"accent_color,omitempty"`
 	// Runtime-only tunnel state returned on GET; never persisted in the sealed file.
 	SSHState string            `json:"ssh_state,omitempty"`
 	SSHError string            `json:"ssh_error,omitempty"`
@@ -439,6 +440,43 @@ func (api *StreamingAPI) handleDesktopConnections(w http.ResponseWriter, r *http
 		http.Error(w, `{"error":"Cannot read saved connections."}`, 500)
 		return
 	}
+	if r.Method == http.MethodPatch {
+		id := mux.Vars(r)["connection"]
+		var body struct {
+			AccentColor *string `json:"accent_color"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body); err != nil || body.AccentColor == nil {
+			desktopJSONError(w, http.StatusBadRequest, "accent_color is required")
+			return
+		}
+		color, err := validProviderAccentColor(body.AccentColor)
+		if err != nil {
+			desktopJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		idx := -1
+		for i := range records {
+			if records[i].ID == id {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			desktopJSONError(w, http.StatusNotFound, "Connection not found.")
+			return
+		}
+		records[idx].AccentColor = color
+		if err := writeDesktopConnections(owner, records); err != nil {
+			log.Printf("[DESKTOP_CONNECTION] event=accent_color_failed connection=%s err=%v", id, err)
+			desktopJSONError(w, http.StatusInternalServerError, "Cannot save connection colour.")
+			return
+		}
+		log.Printf("[DESKTOP_CONNECTION] event=accent_color connection=%s kind=%s color=%q", id, firstNonEmptyTrimmed(records[idx].Kind, "server"), color)
+		updated := records[idx]
+		updated.Token, updated.DeviceToken = "", ""
+		desktopJSON(w, updated)
+		return
+	}
 	if r.Method == http.MethodDelete {
 		id := mux.Vars(r)["connection"]
 		next := make([]desktopConnection, 0, len(records))
@@ -650,6 +688,8 @@ func (api *StreamingAPI) completeDesktopSignInExchange(owner string, server *url
 			for _, old := range records {
 				if old.ID != id {
 					next = append(next, old)
+				} else if c.AccentColor == "" {
+					c.AccentColor = old.AccentColor
 				}
 			}
 			e = writeDesktopConnections(owner, append(next, c))

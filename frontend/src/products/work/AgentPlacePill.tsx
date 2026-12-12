@@ -29,6 +29,7 @@ export function AgentPlacePill({ tab }: { tab: ChatTab }) {
         className={`inline-flex min-w-0 shrink items-center gap-1 rounded-full px-2 py-0.5 text-[11px] ${offline ? 'bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200' : 'bg-muted text-muted-foreground'}`}
         title={`Runs on ${online.folder ? `${machine} · ${online.folder}` : placeText}`}
       >
+        {sshConn?.accent_color && <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: sshConn.accent_color }} aria-hidden="true" />}
         <Server aria-hidden="true" className="h-3 w-3 shrink-0" />
         <span className="truncate">{placeText}</span>
         {offline && <span className="shrink-0">· {sshConn?.ssh_state === 'offline' ? 'Offline' : 'Connecting…'}</span>}

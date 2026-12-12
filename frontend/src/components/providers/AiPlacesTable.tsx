@@ -1,5 +1,6 @@
 import { Check, Cloud, Laptop, Loader2, RefreshCw, Server } from 'lucide-react'
 import { UseMineButton, useAiPlace, type AiPlace, type AiPlaceTool } from './UseMineButton'
+import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 
 function formatWorkedAgo(iso?: string): string {
   if (!iso) return ''
@@ -114,6 +115,8 @@ export function AiPlacesTable({ onOpenProvider, embedded = false, kinds }: {
   kinds?: AiPlace['kind'][]
 }) {
   const { places: allPlaces, loading, error, refresh } = useAiPlace()
+  const connections = useConnectedWorkStore(state => state.connections)
+  const colorById = new Map(connections.map(c => [c.id, c.accent_color]))
   const places = kinds ? allPlaces.filter(place => kinds.includes(place.kind)) : allPlaces
 
   const columns: Array<{ provider: string; label: string }> = []
@@ -188,6 +191,9 @@ export function AiPlacesTable({ onOpenProvider, embedded = false, kinds }: {
                   <tr key={place.id} className="border-t border-border">
                     <td className="max-w-[180px] px-3 py-2 align-middle">
                       <div className="flex items-center gap-2 font-medium text-foreground" title={place.name}>
+                        {colorById.get(place.id) && (
+                          <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: colorById.get(place.id) }} aria-hidden="true" />
+                        )}
                         <PlaceIcon kind={place.kind} />
                         <span className="truncate text-xs">{place.name}</span>
                         {!place.reachable && (

@@ -67,6 +67,7 @@ export type DesktopConnection = {
   transport?: RemoteMachineTransport
   relay_server_id?: string
   ssh?: DesktopSSHInfo
+  accent_color?: string
   ssh_state?: 'connecting' | 'online' | 'reconnecting' | 'offline' | string
   ssh_error?: string
   sandbox?: SSHSandboxStatus
@@ -302,3 +303,7 @@ export const restartSSHMachine = (connectionId: string) =>
 
 export const stopSSHAuthSession = (id: string) =>
   desktopRequest<void>(`/ssh/auth-sessions/${encodeURIComponent(id)}`, 'DELETE')
+
+/** Updates saved metadata (such as accent_color) on a desktop or SSH machine connection. */
+export const updateDesktopConnection = (connectionId: string, changes: { accent_color?: string }) =>
+  desktopRequest<DesktopConnection>(`/${encodeURIComponent(connectionId)}`, 'PATCH', changes)
