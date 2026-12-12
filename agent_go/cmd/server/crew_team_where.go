@@ -48,6 +48,56 @@ func crewTeamMemberOnMac(project, user string) bool {
 	return ok
 }
 
+// crewTeamRecordMemberLocalMac records a joined non-owner member's Mac place when their Mac calls from an active
+// local copy (carrying X-AgentWorks-Mac-Pair) and the server has no Mac record for them yet (#7416).
+// Never overwrites another recorded machine's MacPair (#6806).
+func crewTeamRecordMemberLocalMac(ctx context.Context, r *http.Request, t crewTeam, user string) (crewTeam, bool) {
+	if r == nil || user == "" || user == t.OwnerID || !t.member(user) {
+		return t, false
+	}
+	if _, onMac := t.memberMac(user); onMac {
+		return t, false
+	}
+	sentPair := strings.TrimSpace(r.Header.Get(crewMacPairHeader))
+	if !crewTeamClientID(sentPair) {
+		return t, false
+	}
+	at := slices.IndexFunc(t.People, func(p crewTeamPerson) bool { return p.UserID == user })
+	if at < 0 || t.People[at].MacPair != "" {
+		return t, false
+	}
+	dir, err := crewTeamDir(t.ProjectID)
+	if err != nil {
+		return t, false
+	}
+	unlock, err := wf.LockWorkspace(ctx, dir)
+	if err != nil {
+		return t, false
+	}
+	defer unlock()
+	current, err := readCrewTeam(t.ProjectID)
+	if err != nil || current.OwnerID == user || !current.member(user) || ownerOfCrewProjectID(t.ProjectID) != current.OwnerID {
+		return t, false
+	}
+	curAt := slices.IndexFunc(current.People, func(p crewTeamPerson) bool { return p.UserID == user })
+	if curAt < 0 || current.People[curAt].MacPair != "" {
+		return t, false
+	}
+	current.People[curAt].Where = "mac"
+	current.People[curAt].MacPair = sentPair
+	current.Revision++
+	if err := writeCrewTeam(current); err != nil {
+		return t, false
+	}
+	// Preserve caller's active-people slice filtering while reflecting the recorded Mac pair.
+	updated := t
+	updated.Revision = current.Revision
+	updated.People = slices.Clone(t.People)
+	updated.People[at].Where = "mac"
+	updated.People[at].MacPair = sentPair
+	return updated, true
+}
+
 // handleCrewTeamWhere sets where the calling member's own agents work: {"where":"mac"} from their Mac (it gets a pair
 // back, or keeps the one it sends), {"where":"web"} from anywhere.
 func (api *StreamingAPI) handleCrewTeamWhere(w http.ResponseWriter, r *http.Request) {

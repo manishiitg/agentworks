@@ -864,24 +864,57 @@ func (api *StreamingAPI) stopRemovedCrewTeamSessions(previous, current crewTeam)
 	}
 }
 
-func (t crewTeam) view(user string) crewTeam { return t.viewLedger(user, false) }
+func (t crewTeam) view(user string) crewTeam { return t.viewLedgerWithReason(user, false, "") }
 
 // Writers already hold the Team filesystem lock, including during first import.
-func (t crewTeam) viewLocked(user string) crewTeam { return t.viewLedger(user, true) }
+func (t crewTeam) viewLocked(user string) crewTeam { return t.viewLedgerWithReason(user, true, "") }
+
+func (t crewTeam) viewWithLocalCopy(user string, recordedLocal bool) crewTeam {
+	reason := ""
+	if recordedLocal {
+		reason = "local_copy"
+	}
+	return t.viewLedgerWithReason(user, false, reason)
+}
+
+func logCrewTeamMemberPlace(project, user, where, reason string) {
+	if project == "" || user == "" {
+		return
+	}
+	logOnChangeEvery("crew_team_member_place|"+project+"|"+user, logOnChangeSteady,
+		"[CREW_TEAM] project=%s event=member_place user=%s where=%s reason=%s",
+		project, user, where, reason)
+}
 
 func (t crewTeam) viewLedger(user string, writerLocked bool) crewTeam {
+	return t.viewLedgerWithReason(user, writerLocked, "")
+}
+
+func (t crewTeam) viewLedgerWithReason(user string, writerLocked bool, placeReason string) crewTeam {
 	t.CanManage = crewTeamCanManage(t, user)
 	t = t.withProjectNames()
 	t.Where = ""
 	t.MachineKind, t.MachineName = "", ""
 	if t.member(user) && user != t.OwnerID {
 		t.Where = "web"
+		reason := "no_mac_record"
 		if _, onMac := t.memberMac(user); onMac {
 			t.Where = "mac"
 			t.MachineKind, t.MachineName = crewMachineForPerson(t, user)
+			if placeReason != "" {
+				reason = placeReason
+			} else {
+				reason = "mac_recorded"
+			}
 		}
-	} else if user == t.OwnerID && crewRelayTwin(t.ProjectID) {
-		t.MachineKind, t.MachineName = crewMachineForProject(t.ProjectID)
+		logCrewTeamMemberPlace(t.ProjectID, user, t.Where, reason)
+	} else if user == t.OwnerID {
+		ownerWhere := "web"
+		if crewRelayTwin(t.ProjectID) {
+			ownerWhere = "mac"
+			t.MachineKind, t.MachineName = crewMachineForProject(t.ProjectID)
+		}
+		logCrewTeamMemberPlace(t.ProjectID, user, ownerWhere, "owner")
 	}
 	t.FolderAccess = t.edits(user)
 	t.OwnerName = shareOwnerLabel(t.OwnerID)
@@ -1054,7 +1087,8 @@ func (api *StreamingAPI) handleCrewTeam(w http.ResponseWriter, r *http.Request) 
 			}
 		}
 		t.People = activePeople
-		view := t.view(claims.UserID)
+		t, recordedLocal := crewTeamRecordMemberLocalMac(r.Context(), r, t, claims.UserID)
+		view := t.viewWithLocalCopy(claims.UserID, recordedLocal)
 		if crewOwnerOnlineOfMacCrew(r, project, claims.UserID) {
 			view.ChangeOnMac, view.CanManage = crewChangeOnMacLine(project), false
 		}

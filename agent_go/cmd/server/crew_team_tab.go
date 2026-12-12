@@ -196,8 +196,9 @@ func (api *StreamingAPI) handleCrewTeamTab(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	t.People = slices.DeleteFunc(t.People, func(p crewTeamPerson) bool { return !crewTeamAccountActive(p.UserID) })
+	t, recordedLocal := crewTeamRecordMemberLocalMac(r.Context(), r, t, claims.UserID)
 	w.Header().Set("Cache-Control", "no-store")
-	reply := crewTeamTabFor(r.Context(), t, claims.UserID)
+	reply := crewTeamTabForWithPlace(r.Context(), t, claims.UserID, recordedLocal)
 	if crewOwnerOnlineOfMacCrew(r, t.ProjectID, claims.UserID) {
 		reply.changeOnMac(t.ProjectID)
 	}
@@ -227,6 +228,10 @@ func (api *StreamingAPI) handleCrewTeamTab(w http.ResponseWriter, r *http.Reques
 }
 
 func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabReply {
+	return crewTeamTabForWithPlace(ctx, t, viewer, false)
+}
+
+func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, recordedLocal bool) crewTeamTabReply {
 	// #2965 speed: where a slow Team tab spends its time (cumulative ms at each step).
 	start, laps := time.Now(), []string{}
 	lap := func(step string) { laps = append(laps, fmt.Sprintf("%s=%d", step, time.Since(start).Milliseconds())) }
@@ -237,7 +242,7 @@ func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabR
 	}()
 	labels := crewTeamPersonLabels(t)
 	defaultKey := crewOwnerDefaultAgentKeyCtx(ctx, t.ProjectID)
-	view := t.view(viewer)
+	view := t.viewWithLocalCopy(viewer, recordedLocal)
 	twin := crewRelayTwin(t.ProjectID)
 	out := crewTeamTabReply{
 		Reachable: []crewTeamPanelReach{},
