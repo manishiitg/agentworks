@@ -468,8 +468,8 @@ func crewResourceProjectID(conversationKey string) string {
 	return key
 }
 
-// hiddenFromTabStrip: a /btw side question or a /review copy, never a tab of the owner's strip.
+// hiddenFromTabStrip: a /btw side question, /review copy, or /discuss panelist copy, never a tab of the owner's strip.
 func hiddenFromTabStrip(key string) bool {
 	_, chatID, ok := strings.Cut(strings.TrimSpace(key), codeChatSideMarker)
-	return ok && (strings.HasPrefix(chatID, btwChatPrefix) || strings.HasPrefix(chatID, reviewChatPrefix))
+	return ok && (strings.HasPrefix(chatID, btwChatPrefix) || strings.HasPrefix(chatID, reviewChatPrefix) || strings.HasPrefix(chatID, discussChatPrefix))
 }

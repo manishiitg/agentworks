@@ -244,9 +244,9 @@ func (api *StreamingAPI) handleForkCrewChat(w http.ResponseWriter, r *http.Reque
 	// Across projects it starts as its own top-level agent in the destination project.
 	parent := source.Record.ConversationKey
 	parentName := firstNonEmptyTrimmed(source.Identity.Name, source.Record.Title, "Chat")
-	fromBtwOrReview := isBtwConversationKey(parent) || isReviewConversationKey(parent)
-	// A kept side question or review ("Open as tab") is a fork of its hidden copy; it belongs under the chat it was asked in.
-	if !crossProject && fromBtwOrReview && strings.TrimSpace(source.Identity.ForkedFrom) != "" {
+	fromHiddenCopy := isBtwConversationKey(parent) || isReviewConversationKey(parent) || isDiscussConversationKey(parent)
+	// A kept side question, review, or discussion panelist ("Open as tab") is a fork of its hidden copy; it belongs under the chat it was asked in.
+	if !crossProject && fromHiddenCopy && strings.TrimSpace(source.Identity.ForkedFrom) != "" {
 		parent = strings.TrimSpace(source.Identity.ForkedFrom)
 	}
 	sourceProjectName, sourceFolder := crewForkProjectInfo(r.Context(), sourceProject, source.Record.WorkspacePath)
@@ -265,9 +265,9 @@ func (api *StreamingAPI) handleForkCrewChat(w http.ResponseWriter, r *http.Reque
 		reviewGuidelines = loadReviewGuidelines(r.Context(), user, source.Record.WorkspacePath)
 		forkNote = reviewFirstTurnNote(parentName, firstNonEmptyTrimmed(sourceChoice.ModelID, sourceChoice.Engine), reviewReq.Target, reviewGuidelines.Content)
 	}
-	// Same-project forks default to worker ON (owner, 8 Dec); /btw and second-opinion
-	// reviews (both hidden copies and "Open as tab") and cross-project forks stay non-worker.
-	defaultWorker, workerReason := forkDefaultWorker(crossProject, sideQuestion, reviewReq, fromBtwOrReview)
+	// Same-project forks default to worker ON (owner, 8 Dec); /btw, /review, and /discuss
+	// (both hidden copies and "Open as tab") and cross-project forks stay non-worker.
+	defaultWorker, workerReason := forkDefaultWorker(crossProject, sideQuestion, reviewReq, fromHiddenCopy)
 	change := chatContextChange{ForkNote: &forkNote}
 	if !crossProject {
 		change.ForkedFrom = &parent

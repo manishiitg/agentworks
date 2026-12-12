@@ -9,6 +9,7 @@ import { NextStepsCard, NextStepsSlot, nextOptionMode, useNextSteps } from './ch
 import { NextCardForwardLine } from './chat/WorkerForwardLine'
 import type { NextOption } from '../utils/nextSteps'
 import { BtwPanel } from './chat/BtwPanel'
+import { DiscussPanel } from './chat/DiscussPanel'
 import { LimitsPanel } from './chat/LimitsPanel'
 import { SecondOpinionPanel } from './chat/SecondOpinionPanel'
 import { openReviewPicker } from '../utils/secondOpinionReview'
@@ -3383,6 +3384,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
           {activeTabId && <BtwPanel tabId={activeTabId} onAddToChat={text => routeSubmit(text, 'queue')} />}
           {activeTabId && <LimitsPanel tabId={activeTabId} busy={isTurnInFlight} />}
           {activeTabId && <SecondOpinionPanel tabId={activeTabId} workspacePath={agentProfileWorkspace || ''} onAddToChat={text => routeSubmit(text, 'queue')} />}
+          {activeTabId && <DiscussPanel tabId={activeTabId} workspacePath={agentProfileWorkspace || ''} onAddToChat={text => routeSubmit(text, 'queue')} />}
           {tabSessionId && activeTabId && <TodoBar key={tabSessionId} sessionId={tabSessionId} busy={isTurnInFlight}
             onContinue={isViewOnly ? undefined : () => { void onSubmit(TODO_CONTINUE_MESSAGE, { sourceTabId: activeTabId, deliveryMode: 'steer', submissionId: randomUUID() }) }} />}
           {nextSteps.steps && activeTabId && <NextStepsSlot tabId={activeTabId}><NextStepsCard steps={nextSteps.steps} shortcut={composerIdle} footer={tabSessionId && <NextCardForwardLine forwardAt={activeSession?.runtime_state?.waiting_for_user ? undefined : activeSession?.runtime_state?.forward_at} parent={activeSession?.runtime_state?.forward_parent} awaitingFrom={activeSession?.runtime_state?.awaiting_from} onAction={action => agentApi.forwardWorkerQuestion(tabSessionId, 'next-card', action)} />} onDismiss={nextSteps.dismiss} modes={nextModes} onPick={pickNextOption} onTurnOff={tabSessionId ? () => { void changeChatContext(tabSessionId, { next_steps: false }) } : undefined} onTurnOn={tabSessionId ? () => { void changeChatContext(tabSessionId, { next_steps: true }) } : undefined} /></NextStepsSlot>}
