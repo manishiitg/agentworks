@@ -274,6 +274,7 @@ func launch(ctx context.Context, agent Agent, opts *llmtypes.CallOptions, owner,
 		s.preApproved = spec.PreApproved
 		s.outcome = spec.Outcome
 		s.generatedImageRoot = spec.GeneratedImageRoot
+		s.additionalDirs = spec.AdditionalDirectories
 		if spec.NoSessionMCP {
 			servers = []mcpServer{}
 		}
@@ -288,6 +289,11 @@ func launch(ctx context.Context, agent Agent, opts *llmtypes.CallOptions, owner,
 	}
 	if review {
 		if err := s.reviewMode(ctx); err != nil {
+			s.closeNow()
+			return nil, err
+		}
+	} else if spec != nil && strings.TrimSpace(spec.DefaultMode) != "" {
+		if err := s.setDefaultMode(ctx, strings.TrimSpace(spec.DefaultMode)); err != nil {
 			s.closeNow()
 			return nil, err
 		}

@@ -148,10 +148,26 @@ func agyACPLaunch(req acpcli.LaunchRequest) (*acpcli.LaunchSpec, error) {
 	// A mounted bridge or Full CLI runs without per-tool prompts; the
 	// tool-mode hook still decides what may run.
 	// Under Auto-review agy's own Auto mode approves instead, so it keeps its permission checks.
-	if !req.AutoReview && (strings.TrimSpace(req.MCPConfig) != "" || agyFullNativeToolsMode(req.ToolsMode)) {
+	// On agy >= 1.5.30 in Full CLI mode, agy acp honors settings.json permissions rules, so we
+	// omit --dangerously-skip-permissions, run in accept-edits mode with granted write folders in
+	// additionalDirectories, and pre-allow ordinary reads/commands. Ordinary work runs silently
+	// while sensitive paths (.env, .git, ~/.gemini) reach the approval card on attended turns
+	// (matching Claude #6873), and unattended turns auto-allow inside acpcli with zero restarts.
+	preapproved, permReason := agyUseACPPreapprovedPermissions(req)
+	skipPerms := !req.AutoReview && !preapproved && (strings.TrimSpace(req.MCPConfig) != "" || agyFullNativeToolsMode(req.ToolsMode))
+	if skipPerms {
 		args = append(args, "--dangerously-skip-permissions")
 	}
-	privateHome, releaseHome, err := agyIsolatedHomeForCall(servers, req.WorkDir, opts)
+	var extraAllows []string
+	var defaultMode string
+	var addDirs []string
+	if preapproved {
+		extraAllows = agyFullModePreapprovedRules
+		defaultMode = agyACPPreapprovedMode
+		addDirs = agyAdditionalWriteDirs(opts, req.WorkDir)
+	}
+	log.Printf("[AGY_PERMISSIONS] event=launch_mode preapproved=%t auto_review=%t full=%t skip_permissions=%t default_mode=%s add_dirs=%d reason=%s", preapproved, req.AutoReview, agyFullNativeToolsMode(req.ToolsMode), skipPerms, defaultMode, len(addDirs), permReason)
+	privateHome, releaseHome, err := agyIsolatedHomeForCallWithAllows(servers, req.WorkDir, opts, extraAllows)
 	if err != nil {
 		return nil, err
 	}
@@ -180,11 +196,13 @@ func agyACPLaunch(req acpcli.LaunchRequest) (*acpcli.LaunchSpec, error) {
 		},
 		AutoApprove: true, // agy's tool-mode hook decides what may run, as on its other lanes
 		// agy asks the person its own questions as permission requests with these ids (T3 Code reads them the same way).
-		QuestionIDPrefix:   "interaction_",
-		NoSessionMCP:       true, // the MCP catalogue is in agy's private home
-		Outcome:            agyACPOutcome{home: agyTranscriptHome(opts)},
-		PreApproved:        agyOwnMCPToolRequest,
-		GeneratedImageRoot: filepath.Join(privateHome, ".gemini", "antigravity-cli", "brain"),
+		QuestionIDPrefix:      "interaction_",
+		NoSessionMCP:          true, // the MCP catalogue is in agy's private home
+		Outcome:               agyACPOutcome{home: agyTranscriptHome(opts)},
+		PreApproved:           agyOwnMCPToolRequest,
+		GeneratedImageRoot:    filepath.Join(privateHome, ".gemini", "antigravity-cli", "brain"),
+		DefaultMode:           defaultMode,
+		AdditionalDirectories: addDirs,
 	}, nil
 }
 

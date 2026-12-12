@@ -103,7 +103,11 @@ const AgyFileLoginSSHConnection = "127.0.0.1 0 127.0.0.1 0"
 // the server conversation directory would leave the kernel refusing SQLite
 // writes; granting that shared directory would expose other chats.
 func agyIsolatedHomeForCall(servers []agyMCPServer, workingDir string, opts *llmtypes.CallOptions) (string, func(), error) {
-	return agyIsolatedHomeIn(servers, agyTranscriptHome(opts), agyLoginFor(opts), workingDir)
+	return agyIsolatedHomeSetup(servers, agyTranscriptHome(opts), agyLoginFor(opts), nil, workingDir)
+}
+
+func agyIsolatedHomeForCallWithAllows(servers []agyMCPServer, workingDir string, opts *llmtypes.CallOptions, extraAllows []string) (string, func(), error) {
+	return agyIsolatedHomeSetup(servers, agyTranscriptHome(opts), agyLoginFor(opts), extraAllows, workingDir)
 }
 
 func agyTranscriptHome(opts *llmtypes.CallOptions) string {
@@ -126,6 +130,10 @@ func agyIsolatedHomeWithConversations(servers []agyMCPServer, conversationHome s
 }
 
 func agyIsolatedHomeIn(servers []agyMCPServer, conversationHome string, login agyLogin, workingDirs ...string) (string, func(), error) {
+	return agyIsolatedHomeSetup(servers, conversationHome, login, nil, workingDirs...)
+}
+
+func agyIsolatedHomeSetup(servers []agyMCPServer, conversationHome string, login agyLogin, extraAllows []string, workingDirs ...string) (string, func(), error) {
 	base, err := os.UserHomeDir()
 	if err != nil {
 		return "", nil, err
@@ -276,6 +284,7 @@ func agyIsolatedHomeIn(servers []agyMCPServer, conversationHome string, login ag
 		perms = map[string]interface{}{}
 	}
 	allows, _ := perms["allow"].([]interface{})
+	allows = agyAppendUniqueAllowRules(allows, extraAllows...)
 	entries := map[string]interface{}{}
 	for _, srv := range servers {
 		name := fmt.Sprintf("agentworks-%s-%d-%s", agySanitizeServerName(srv.name), os.Getpid(), agyMountRandomHex())

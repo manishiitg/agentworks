@@ -81,8 +81,9 @@ type agentCapabilities struct {
 		SSE  bool `json:"sse"`
 	} `json:"mcpCapabilities"`
 	SessionCapabilities struct {
-		Close *json.RawMessage `json:"close"`
-		Fork  *json.RawMessage `json:"fork"`
+		Close                 *json.RawMessage `json:"close"`
+		Fork                  *json.RawMessage `json:"fork"`
+		AdditionalDirectories *json.RawMessage `json:"additionalDirectories"`
 	} `json:"sessionCapabilities"`
 }
 
@@ -96,6 +97,7 @@ type session struct {
 	questionPrefix string
 	fullTools      bool
 	preApproved    func(title string, rawInput json.RawMessage) bool
+	additionalDirs []string
 	// lostResume is the conversation a strict agent could not load and replaced with a fresh one; the next prompt
 	// carries the chat's recovered context ahead of the person's message (T3 Code #44172).
 	lostResume string
@@ -395,6 +397,9 @@ func (s *session) handshake(parentCtx context.Context, resume string, servers []
 		return s.handshakeError(parentCtx, "authenticate", handshakeTimeout, err)
 	}
 	params := map[string]any{"cwd": s.workdir, "mcpServers": servers}
+	if len(s.additionalDirs) > 0 && s.caps.SessionCapabilities.AdditionalDirectories != nil {
+		params["additionalDirectories"] = s.additionalDirs
+	}
 	if s.agent.SessionMeta != nil && strings.TrimSpace(system) != "" {
 		params["_meta"] = s.agent.SessionMeta(system)
 	}
@@ -824,6 +829,32 @@ func (s *session) reviewMode(ctx context.Context) error {
 		s.mu.Unlock()
 	}
 	log.Printf("[ACP_CLI] session=%s agent=%s action=auto_review_mode mode=%s", s.rpc.owner, s.agent.ID, want)
+	return nil
+}
+
+// setDefaultMode switches a non-Auto-review session to its launch default mode
+// (e.g. "accept-edits" on agy >= 1.5.30) when offered, so normal edits stay
+// silent and /plan restores back to it.
+func (s *session) setDefaultMode(ctx context.Context, want string) error {
+	s.mu.Lock()
+	sessionID, current, offered, known := s.sessionID, s.mode, false, len(s.modes) > 0
+	for _, m := range s.modes {
+		offered = offered || m == want
+	}
+	s.mu.Unlock()
+	if known && !offered {
+		log.Printf("[ACP_CLI] session=%s agent=%s action=default_mode_skipped mode=%s reason=unsupported", s.rpc.owner, s.agent.ID, want)
+		return nil
+	}
+	if current != want {
+		if err := s.rpc.call(ctx, "session/set_mode", map[string]any{"sessionId": sessionID, "modeId": want}, nil); err != nil {
+			return err
+		}
+		s.mu.Lock()
+		s.mode = want
+		s.mu.Unlock()
+	}
+	log.Printf("[ACP_CLI] session=%s agent=%s action=default_mode mode=%s", s.rpc.owner, s.agent.ID, want)
 	return nil
 }
 
