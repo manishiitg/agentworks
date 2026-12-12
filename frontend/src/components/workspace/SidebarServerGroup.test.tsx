@@ -52,7 +52,7 @@ it('reveals the full SSH machine on touch without opening the project', async ()
     const badge = host.querySelector<HTMLElement>(`[title="${title}"]`)!
     expect(badge.textContent).toContain(machine)
     await act(async () => { badge.dispatchEvent(new PointerEvent('click', { bubbles: true, pointerType: 'touch' })) })
-    expect(toast).toHaveBeenCalledWith(title, 'info')
+    await vi.waitFor(() => expect(toast).toHaveBeenCalledWith(title, 'info'))
     expect(open).not.toHaveBeenCalled()
     await act(async () => badge.click())
     expect(open).toHaveBeenCalledOnce()

@@ -1,5 +1,4 @@
 import { Server } from 'lucide-react'
-import { useChatStore } from '../stores/useChatStore'
 
 // Start at icon width. Only the room left after the adjacent names goes to the machine.
 export function SSHMachineBadge({ name, title, color, size = 'project' }: {
@@ -13,9 +12,11 @@ export function SSHMachineBadge({ name, title, color, size = 'project' }: {
     <span
       title={title}
       aria-label={title}
-      onClick={event => {
+      onClick={async event => {
         if (!('pointerType' in event.nativeEvent) || event.nativeEvent.pointerType !== 'touch') return
         event.stopPropagation()
+        // Terminal rows also import this badge without initializing chat.
+        const { useChatStore } = await import('../stores/useChatStore')
         useChatStore.getState().addToast(title, 'info')
       }}
       className={`inline-flex flex-1 max-w-max ${color ? 'min-w-7' : 'min-w-5'} items-center gap-0.5 rounded bg-muted px-1 py-0.5 text-[10px] leading-none text-muted-foreground ${size === 'chat' ? 'font-normal' : 'font-medium'}`}
