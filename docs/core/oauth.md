@@ -317,6 +317,17 @@ app's card has a step-by-step guide (open until it is set up) listing every
 Google API and MCP service and every permission to add, taken from the
 catalog servers and scopes the admin list returns (`servers`, `scopes`).
 
+**Slack as me (#7318).** A project's Slack panel is one card for the
+workspace the project uses, with one main action (Sign in with Slack, or
+Sign in again). Rare actions sit in the card's ⋯ menu: sign in to another
+workspace, sign in again, use the workspace's own Slack app (Client ID and
+secret), stop using it in this project, disconnect. Sign-in opens the default
+browser, and an open sign-in link sits inside the card of the workspace it
+signs in to, named, with Copy sign-in link as its main button for people
+signed in to Slack in another browser. The panel header never says
+"Using …" while a sign-in link is open. The card checks every few seconds
+(at most ten minutes) while a sign-in is open, so it updates by itself.
+
 **Company apps (#6340).** On the same **Company › Apps** tab an admin picks
 the catalog apps the company uses (Linear, Notion, Jira, ...); the list is
 `<tokens>/_platform/company_apps.json` (`GET` `/api/admin/company-apps`,

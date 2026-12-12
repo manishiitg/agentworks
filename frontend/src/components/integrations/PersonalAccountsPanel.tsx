@@ -7,7 +7,7 @@ import { Button } from '../ui/Button'
 import ConnectionIcon from '../connectors/ConnectionIcon'
 import { GoogleAccountConnect } from '../../products/work/GoogleAccountConnect'
 import { SlackConnectForm, type SlackConnectPayload } from './SlackConnectForm'
-import { SignInLinkRow } from './SignInLinkRow'
+import { SlackSignInWait } from './SlackSignInWait'
 import { changeGoogleAccountAccess, googleAccessSummary, googleAccessLevels, googleAccessShortLabel, googleGrantedAccess, googleAccessLabel, GOOGLE_ACCESS_SERVICES } from '../../products/work/googleAccountAccess'
 
 type Provider = 'google' | 'slack'
@@ -76,7 +76,8 @@ function ProviderAccounts({ provider, workspacePath, onChanged, heading, compact
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
-  const [authURL, setAuthURL] = useState('')
+  // An open Slack sign-in, shown inside the row of the workspace it signs in to (#7318).
+  const [pending, setPending] = useState<{ id: string; url: string; workspace: string; wasConnected: boolean } | null>(null)
   const [slackAddOpen, setSlackAddOpen] = useState(false)
   const multiUser = useAuthStore(state => state.isMultiUserMode)
   const central = !workspacePath
@@ -101,16 +102,22 @@ function ProviderAccounts({ provider, workspacePath, onChanged, heading, compact
     return () => window.clearTimeout(timer)
   }, [data, refresh])
   const act = async (action: string, account?: Account, extra?: SlackConnectPayload) => {
-    setBusy(true); setError(null); setMessage(null); setAuthURL('')
+    setBusy(true); setError(null); setMessage(null)
     try {
       const result = (await api.post(endpoint, { action, workspace_path: workspacePath || '', connection_id: account?.id, connection_owner: account?.owner, ...extra })).data
-      if (result.auth_url) { setAuthURL(result.auth_url); window.open(result.auth_url, '_blank', 'noopener,noreferrer') }
+      if (result.auth_url) {
+        setPending({ id: account?.id || result.connection_id || '', url: result.auth_url, workspace: account ? (account.team_name || account.label) : extra?.label || '', wasConnected: !!account?.connected })
+        window.open(result.auth_url, '_blank', 'noopener,noreferrer')
+      }
       if (action === 'connect') setSlackAddOpen(false)
       setMessage(result.message || result.next || null)
       await refresh(); onChanged?.()
     } catch (cause) { setError(errorText(cause)) }
     finally { setBusy(false) }
   }
+  useEffect(() => {
+    if (pending && !pending.wasConnected && data?.accounts.some(account => account.id === pending.id && account.connected)) setPending(null)
+  }, [pending, data])
   const hasMineSlack = provider === 'slack' && !!data?.accounts.some(account => account.mine)
   const hasSelectedMineSlack = provider === 'slack' && !!data?.accounts.some(account => account.mine && account.selected)
   const compactGoogle = compact && provider === 'google'
@@ -186,7 +193,6 @@ function ProviderAccounts({ provider, workspacePath, onChanged, heading, compact
     {central && provider === 'slack' && <p className="text-xs text-muted-foreground">Connect as many personal Slack workspaces as you need, and choose one per Project under Integrations → Slack. Your personal Slack workspaces are only used on your own turns (your chats, schedules, Watchers, and own-agent messages).</p>}
     {error && <div role="alert" className="text-xs text-destructive">{error} <Button variant="ghost" size="xs" onClick={() => void refresh()}>Retry</Button></div>}
     {message && <p role="status" className="text-xs">{message}</p>}
-    {authURL && <SignInLinkRow url={authURL} label="Continue sign-in in Slack" size="xs" onCopyError={setError} />}
     {!data && !error && <p role="status" className="text-xs text-muted-foreground">Loading accounts…</p>}
     {!central && provider === 'google' && data?.in_use && <p role="status" className="text-xs">This project uses the Google account <strong>{data.in_use.email}</strong>{data.in_use.company_default ? ' (the company default account)' : ''} for its Google apps.</p>}
     {data?.accounts.length === 0 && !compact && <p className="text-xs text-muted-foreground">{central ? `No ${label} account saved yet.` : `No saved ${label} account available. Use Connect or manage accounts below.`}</p>}
@@ -209,9 +215,11 @@ function ProviderAccounts({ provider, workspacePath, onChanged, heading, compact
 
         {account.problem && <p role="alert" className="mt-2 break-words text-xs text-destructive">Not working: {account.problem}</p>}
         {account.google && <><p className="mt-2 text-xs text-muted-foreground">{googleAccessSummary(account.google)}</p><GooglePermissions account={account.google} /></>}
+        {pending && pending.id === account.id && <SlackSignInWait url={pending.url} workspace={account.team_name || pending.workspace} redirectURI={data?.redirect_uri} compact onCancel={() => setPending(null)} onCopyError={setError} />}
       </div>
     })}
     {central && provider === 'google' && data && (data.can_connect || data.accounts.some(account => account.can_reconnect)) && <GoogleAccountConnect initiallyExpanded={data.accounts.length === 0} canConnect={data.can_connect} onChanged={() => { void refresh(); onChanged?.() }} />}
+    {pending && !data?.accounts.some(account => account.id === pending.id) && <SlackSignInWait url={pending.url} workspace={pending.workspace} redirectURI={data?.redirect_uri} compact onCancel={() => setPending(null)} onCopyError={setError} />}
     {central && provider === 'slack' && data?.can_connect && !slackAddOpen && <Button variant="outline" size="sm" disabled={busy} onClick={() => setSlackAddOpen(true)}><Plus className="mr-1.5 h-4 w-4" />{hasMineSlack ? 'Connect another Slack' : 'Connect Slack account'}</Button>}
     {central && provider === 'slack' && data?.can_connect && slackAddOpen && <SlackConnectForm hasAccount={hasMineSlack} signInReady={data.sign_in_ready !== false} redirectURI={data.redirect_uri} busy={busy} onCancel={() => setSlackAddOpen(false)} onSubmit={payload => act('connect', undefined, payload)} />}
     {central && provider === 'slack' && data?.sign_in_ready === false && !slackAddOpen && <p className="text-xs text-muted-foreground">{multiUser ? 'The default Slack sign-in app is not set up on this server yet. You can still connect a workspace with its own Slack app above, or ask an administrator.' : 'The default Slack sign-in app is not set up on this device yet. You can connect a workspace with its own Slack app above, or set up the default app in a Project’s Slack settings.'}</p>}
