@@ -1394,10 +1394,12 @@ export function CrewReferencePicker({
       : selectedItem.agentWorks
         ? AGENTWORKS_SUBTITLE
         : selectedItem.linked
-          ? 'Linked project · → to pick one agent'
+          ? (selectedItem.machineName ? `${selectedItem.machineName} · Linked project · → to pick one agent` : 'Linked project · → to pick one agent')
           : selectedItem.shared
             ? 'Shared project · → to pick one agent'
-            : selectedItem.secondaryLabel || 'Whole project · → to pick one agent'
+            : selectedItem.machineName
+              ? `${selectedItem.machineName} · Whole project · → to pick one agent`
+              : selectedItem.secondaryLabel || 'Whole project · → to pick one agent'
     : ''
 
   return (
@@ -1469,11 +1471,13 @@ export function CrewReferencePicker({
                 const rightMeta =
                   item.kind === 'agent'
                     ? item.badge
-                    : item.linked
-                      ? 'Linked'
-                      : item.shared
-                        ? 'Shared'
-                        : undefined
+                    : item.machineName
+                      ? (item.linked ? `${item.machineName} · Linked` : item.machineName)
+                      : item.linked
+                        ? 'Linked'
+                        : item.shared
+                          ? 'Shared'
+                          : undefined
                 const tooltip =
                   item.kind === 'agent'
                     ? [item.label, item.badge, item.secondaryLabel, item.target].filter(Boolean).join('\n')
