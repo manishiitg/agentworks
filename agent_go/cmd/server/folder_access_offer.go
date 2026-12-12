@@ -70,9 +70,10 @@ func folderAccessDenied(text string) bool {
 }
 
 // observeFolderAccessRefusal pairs a tool call's arguments with its result and,
-// when the sandbox refused a closed git repository, adds the card to the chat.
+// when a personal Linux Landlock sandbox refused a closed git repository, adds the card to the chat.
+// Personal macOS no longer runs a Seatbelt sandbox (#7327, #7526).
 func (api *StreamingAPI) observeFolderAccessRefusal(sessionID string, event storeevents.Event) {
-	if event.Data == nil || !cliPersonalMac() {
+	if event.Data == nil || !cliPersonalLinux() {
 		return
 	}
 	call, ok := unifiedevents.ToolCallRecordFromEvent(event.Data.Data)

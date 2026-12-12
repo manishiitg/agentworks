@@ -13,7 +13,7 @@ import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import { useSessionSSHMachine } from '../../products/work/chatMachinePlace'
 import { remoteProjectConnection } from '../../utils/remoteSessions'
 import { TID } from '../../testids'
-import { desktopLabels } from '../../utils/desktopPlatform'
+import { desktopLabels, desktopPlatform } from '../../utils/desktopPlatform'
 import { useDeveloperMode } from '../../products/work/useDeveloperTools'
 
 // The chat's mode beside the model (#3885; two-tab redesign #5766): splits per-chat controls ("This chat") from
@@ -210,7 +210,8 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
   const sshMachine = sessionSSH || projectSSH
   const isRemoteLinux = access?.machine_kind === 'linux' || Boolean(sshMachine)
   const remoteMachineName = access?.machine_name || sshMachine?.name || ''
-  const hideMacFolders = Boolean(access?.on_server || isRemoteLinux)
+  const isLocalMac = !access?.on_server && !isRemoteLinux && desktopPlatform() === 'darwin'
+  const hideMacFolders = Boolean(access?.on_server || isRemoteLinux || isLocalMac)
   const reach = useReach(open && !hideMacFolders, reachReload)
   const mode: ChatAccessMode = access?.mode || 'project'
   const current: Row['id'] = plan?.on ? 'plan' : (developerMode && goal?.on) ? 'goal' : (!developerMode && mode === 'auto_review') ? 'project' : mode
@@ -451,7 +452,7 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
             </>}
           </div>
 
-          {access && <div className="space-y-1.5 border-t border-border bg-muted/30 px-2.5 py-2">
+          {access && !isLocalMac && <div className="space-y-1.5 border-t border-border bg-muted/30 px-2.5 py-2">
             <div className="flex items-center justify-between gap-2 text-[11.5px] text-muted-foreground">
               <span className="min-w-0 flex-1 truncate" data-testid="chat-mode-reach"
                 title={isRemoteLinux

@@ -9,6 +9,8 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -251,6 +253,61 @@ func workFolderClaimsAreAdmin(claims *UserClaims) bool {
 		return access.Admin && !access.Disabled
 	}
 	return access.Admin || workflowAccessForClaims(claims) == WorkflowAccessOwner
+}
+
+// personalMacHomeDir resolves the home directory for personal-Mac default folder access (overridable in tests).
+var personalMacHomeDir = os.UserHomeDir
+
+// personalMacOwnerHomeGrant returns the implicit home-folder read_write grant for the signed-in owner
+// on a single-user personal Mac (#7526). Never applies on Linux, servers, multi-user hosts, access tokens,
+// bot routes, or read-only/disabled callers.
+func personalMacOwnerHomeGrant(claims *UserClaims) (workflowtypes.WorkflowFolderGrant, bool) {
+	if !cliPersonalMac() || claims == nil || claims.AccessToken != nil || claims.Provider == "bot_route" {
+		return workflowtypes.WorkflowFolderGrant{}, false
+	}
+	access := userAccessForClaims(claims)
+	if access.Disabled || !access.CanEdit {
+		return workflowtypes.WorkflowFolderGrant{}, false
+	}
+	home, err := personalMacHomeDir()
+	if err != nil || strings.TrimSpace(home) == "" {
+		return workflowtypes.WorkflowFolderGrant{}, false
+	}
+	canonical, err := filepath.EvalSymlinks(home)
+	if err != nil {
+		canonical = filepath.Clean(home)
+	}
+	if !workproduct.FolderGrantAvailable(canonical) || workflowtypes.InternalAttachmentPath(canonical) {
+		return workflowtypes.WorkflowFolderGrant{}, false
+	}
+	return workflowtypes.WorkflowFolderGrant{
+		ID:     "personal-mac-home",
+		Alias:  "mac",
+		Path:   canonical,
+		Access: workproduct.AccessReadWrite,
+	}, true
+}
+
+// appendPersonalMacHomeGrant adds the implicit personal-Mac home grant for bridge tools when eligible,
+// deduplicating if an explicit grant already covers the exact canonical home folder.
+func appendPersonalMacHomeGrant(grants []workflowtypes.WorkflowFolderGrant, claims *UserClaims) []workflowtypes.WorkflowFolderGrant {
+	homeGrant, ok := personalMacOwnerHomeGrant(claims)
+	if !ok {
+		return grants
+	}
+	for _, existing := range grants {
+		resolved, err := filepath.EvalSymlinks(existing.Path)
+		if err != nil {
+			resolved = filepath.Clean(existing.Path)
+		}
+		if resolved == homeGrant.Path && existing.Access == workproduct.AccessReadWrite {
+			return grants
+		}
+	}
+	out := make([]workflowtypes.WorkflowFolderGrant, 0, len(grants)+1)
+	out = append(out, grants...)
+	out = append(out, homeGrant)
+	return out
 }
 
 func workFolderGrantsForClaims(ctx context.Context, claims *UserClaims) []workflowtypes.WorkflowFolderGrant {
