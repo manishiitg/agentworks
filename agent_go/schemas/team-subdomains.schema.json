@@ -267,7 +267,7 @@
         },
         "own_agents": {
           "items": {
-            "$ref": "#/$defs/TeamCatchUpOwnAgent"
+            "$ref": "#/$defs/TeamWriterAgent"
           },
           "type": "array"
         },
@@ -285,355 +285,6 @@
         "project_id",
         "team_name",
         "generated_at"
-      ],
-      "type": "object"
-    },
-    "TeamCatchUpOwnAgent": {
-      "additionalProperties": false,
-      "properties": {
-        "address": {
-          "type": "string"
-        },
-        "busy": {
-          "type": "boolean"
-        },
-        "id": {
-          "type": "string"
-        },
-        "name": {
-          "type": "string"
-        },
-        "online": {
-          "type": "boolean"
-        },
-        "tab": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "id",
-        "name",
-        "address"
-      ],
-      "type": "object"
-    },
-    "TeamCatchUpPeriod": {
-      "enum": [
-        "since_last",
-        "day",
-        "week"
-      ],
-      "title": "TeamCatchUpPeriod",
-      "type": "string"
-    },
-    "TeamCatchUpPostRequest": {
-      "additionalProperties": false,
-      "properties": {
-        "action": {
-          "enum": [
-            "start",
-            "cancel",
-            "mark_seen",
-            "set_writer",
-            "chat_catch_up"
-          ],
-          "type": "string"
-        },
-        "period": {
-          "$ref": "#/$defs/TeamCatchUpPeriod"
-        },
-        "refresh": {
-          "type": "boolean"
-        },
-        "users": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "writer": {
-          "type": "string"
-        }
-      },
-      "type": "object"
-    },
-    "TeamCatchUpReadAgent": {
-      "additionalProperties": false,
-      "properties": {
-        "activity": {
-          "type": "string"
-        },
-        "agent_id": {
-          "type": "string"
-        },
-        "agent_name": {
-          "type": "string"
-        },
-        "branch": {
-          "type": "string"
-        },
-        "capped": {
-          "type": "boolean"
-        },
-        "ci_state": {
-          "type": "string"
-        },
-        "has_guidance": {
-          "type": "boolean"
-        },
-        "issue_ref": {
-          "type": "string"
-        },
-        "issue_url": {
-          "type": "string"
-        },
-        "mode": {
-          "type": "string"
-        },
-        "online": {
-          "type": "boolean"
-        },
-        "owner_id": {
-          "type": "string"
-        },
-        "owner_name": {
-          "type": "string"
-        },
-        "pr_number": {
-          "type": "integer"
-        },
-        "pr_state": {
-          "type": "string"
-        },
-        "pr_url": {
-          "type": "string"
-        },
-        "skip_reason": {
-          "type": "string"
-        },
-        "source": {
-          "type": "string"
-        },
-        "turns_read": {
-          "type": "integer"
-        },
-        "turns_total": {
-          "type": "integer"
-        },
-        "watch_key": {
-          "type": "string"
-        },
-        "you": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "agent_id",
-        "agent_name",
-        "owner_id",
-        "owner_name",
-        "mode"
-      ],
-      "type": "object"
-    },
-    "TeamCatchUpRosterPerson": {
-      "additionalProperties": false,
-      "properties": {
-        "name": {
-          "type": "string"
-        },
-        "online": {
-          "type": "boolean"
-        },
-        "user_id": {
-          "type": "string"
-        },
-        "you": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "user_id",
-        "name"
-      ],
-      "type": "object"
-    },
-    "TeamCatchUpRun": {
-      "additionalProperties": false,
-      "properties": {
-        "completed_at": {
-          "type": "string"
-        },
-        "digest_dates": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "digests_read": {
-          "type": "integer"
-        },
-        "duration_ms": {
-          "type": "integer"
-        },
-        "error": {
-          "type": "string"
-        },
-        "id": {
-          "type": "string"
-        },
-        "inbox_id": {
-          "type": "string"
-        },
-        "mark_moved": {
-          "type": "boolean"
-        },
-        "message_id": {
-          "type": "string"
-        },
-        "period": {
-          "$ref": "#/$defs/TeamCatchUpPeriod"
-        },
-        "prompt": {
-          "type": "string"
-        },
-        "quiet_people": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "read_agents": {
-          "items": {
-            "$ref": "#/$defs/TeamCatchUpReadAgent"
-          },
-          "type": "array"
-        },
-        "refusal_reason": {
-          "type": "string"
-        },
-        "scope_label": {
-          "type": "string"
-        },
-        "since_at": {
-          "type": "string"
-        },
-        "started_at": {
-          "type": "string"
-        },
-        "status": {
-          "type": "string"
-        },
-        "summary": {
-          "type": "string"
-        },
-        "total_agents_read": {
-          "type": "integer"
-        },
-        "total_turns_read": {
-          "type": "integer"
-        },
-        "turns_since_digest": {
-          "type": "string"
-        },
-        "until_at": {
-          "type": "string"
-        },
-        "users": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "window_label": {
-          "type": "string"
-        },
-        "writer_address": {
-          "type": "string"
-        },
-        "writer_busy": {
-          "type": "boolean"
-        },
-        "writer_id": {
-          "type": "string"
-        },
-        "writer_name": {
-          "type": "string"
-        },
-        "writer_online": {
-          "type": "boolean"
-        },
-        "writer_reason": {
-          "type": "string"
-        },
-        "writer_tab": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "id",
-        "status",
-        "period",
-        "window_label",
-        "scope_label",
-        "started_at",
-        "total_agents_read",
-        "total_turns_read"
-      ],
-      "type": "object"
-    },
-    "TeamCatchUpView": {
-      "additionalProperties": false,
-      "properties": {
-        "ask": {
-          "$ref": "#/$defs/TeamAskTeamRun"
-        },
-        "generated_at": {
-          "type": "string"
-        },
-        "last_catch_up_at": {
-          "type": "string"
-        },
-        "last_catch_up_label": {
-          "type": "string"
-        },
-        "new_agents_count": {
-          "type": "integer"
-        },
-        "next": {
-          "type": "string"
-        },
-        "own_agents": {
-          "items": {
-            "$ref": "#/$defs/TeamCatchUpOwnAgent"
-          },
-          "type": "array"
-        },
-        "preferred_writer": {
-          "type": "string"
-        },
-        "project_id": {
-          "type": "string"
-        },
-        "roster": {
-          "items": {
-            "$ref": "#/$defs/TeamCatchUpRosterPerson"
-          },
-          "type": "array"
-        },
-        "run": {
-          "$ref": "#/$defs/TeamCatchUpRun"
-        },
-        "team_name": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "project_id",
-        "team_name",
-        "generated_at",
-        "new_agents_count",
-        "roster"
       ],
       "type": "object"
     },
@@ -1022,7 +673,7 @@
         },
         "own_agents": {
           "items": {
-            "$ref": "#/$defs/TeamCatchUpOwnAgent"
+            "$ref": "#/$defs/TeamWriterAgent"
           },
           "type": "array"
         },
@@ -2005,6 +1656,35 @@
         "agents"
       ],
       "type": "object"
+    },
+    "TeamWriterAgent": {
+      "additionalProperties": false,
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "busy": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "online": {
+          "type": "boolean"
+        },
+        "tab": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "address"
+      ],
+      "type": "object"
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2033,27 +1713,6 @@
     },
     "team_ask_team_view": {
       "$ref": "#/$defs/TeamAskTeamView"
-    },
-    "team_catch_up_own_agent": {
-      "$ref": "#/$defs/TeamCatchUpOwnAgent"
-    },
-    "team_catch_up_period": {
-      "$ref": "#/$defs/TeamCatchUpPeriod"
-    },
-    "team_catch_up_post_request": {
-      "$ref": "#/$defs/TeamCatchUpPostRequest"
-    },
-    "team_catch_up_read_agent": {
-      "$ref": "#/$defs/TeamCatchUpReadAgent"
-    },
-    "team_catch_up_roster_person": {
-      "$ref": "#/$defs/TeamCatchUpRosterPerson"
-    },
-    "team_catch_up_run": {
-      "$ref": "#/$defs/TeamCatchUpRun"
-    },
-    "team_catch_up_view": {
-      "$ref": "#/$defs/TeamCatchUpView"
     },
     "team_confirm": {
       "$ref": "#/$defs/TeamConfirm"
@@ -2144,18 +1803,15 @@
     },
     "team_wizard_view": {
       "$ref": "#/$defs/TeamWizardView"
+    },
+    "team_writer_agent": {
+      "$ref": "#/$defs/TeamWriterAgent"
     }
   },
   "required": [
-    "team_catch_up_period",
     "team_digest_cadence",
     "crew_people_move_level",
-    "team_catch_up_own_agent",
-    "team_catch_up_read_agent",
-    "team_catch_up_run",
-    "team_catch_up_roster_person",
-    "team_catch_up_view",
-    "team_catch_up_post_request",
+    "team_writer_agent",
     "team_ask_team_run",
     "team_ask_team_view",
     "team_ask_team_post_request",

@@ -1136,7 +1136,7 @@ func (api *StreamingAPI) awaitMacAgentAnswer(w macAgentAwaiting) {
 
 // appendMacAgentNotice adds the server's own notice about a Mac agent's message (Mac off, still working, not delivered)
 // from the agent's side. It carries a reply status (in_progress or blocked) so the asker's task and every reader that
-// waits for the answer (Catch me up, the Daily team digest, Ask the team) do not take the notice for the answer.
+// waits for the answer (the Daily team digest, Ask the team) do not take the notice for the answer.
 func (api *StreamingAPI) appendMacAgentNotice(inbox string, from int, status, text string) error {
 	return api.appendMacAgentMessage(inbox, from, text, status)
 }

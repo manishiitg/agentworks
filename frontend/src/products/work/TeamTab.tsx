@@ -256,7 +256,7 @@ export function TeamTab({ projectId, goOnline, onBack, agents, people, initialTa
     <div className={tabbed ? 'mx-auto max-w-6xl space-y-3 p-4' : 'space-y-3'}>
       {notice && <p role="alert" className="flex items-start gap-2 rounded-lg border border-destructive/40 px-3 py-2 text-xs text-destructive"><span className="min-w-0 flex-1">{notice}</span><button type="button" aria-label="Dismiss" onClick={() => setNotice('')} className="shrink-0 hover:text-foreground"><X className="h-3.5 w-3.5" /></button></p>}
       <div role={tabbed ? 'tabpanel' : undefined} id={`${tabId}-${selected}-panel`} aria-labelledby={tabbed && tabs.includes(selected) ? `${tabId}-${selected}` : undefined} aria-label={tabbed && !tabs.includes(selected) ? tabLabel[selected] : undefined} tabIndex={0} className="space-y-3">
-        {selected === 'today' && <TeamHubToday target={target} projectId={projectId} teamState={state} view={view} showSummary={summaryAsked} onSelectTab={tab => setSection({ project: projectId, tab })} />}
+        {selected === 'today' && <TeamHubToday target={target} projectId={projectId} teamState={state} view={view} showSummary={summaryAsked} />}
         {selected === 'live' && (
           <div className="space-y-3">
             {liveRefusalNote && (

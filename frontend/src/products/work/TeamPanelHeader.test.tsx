@@ -42,12 +42,11 @@ it('keeps a many-person Team header bounded to three avatars and counts, with fu
   await act(async()=>globe.click());expect(select).toHaveBeenLastCalledWith(undefined)
   await act(async()=>root.render(<TeamPanelHeader expanded={false} view={onlineView} onPersonSelect={select}/>))
   await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Show always-on agents in Server Ops"]')!.click());expect(select).toHaveBeenLastCalledWith('project:proj-1')
-  // Catch up has a visible label; the count of teammate agents since the last mark is only in the tooltip.
+  // Catch up has a visible label and opens the Catch up window.
   const catchUpClick=vi.fn()
-  await act(async()=>root.render(<TeamPanelHeader view={{...view,catch_up:{new_agents:4}}} onCatchUp={catchUpClick}/>))
-  const badgeBtn=host.querySelector<HTMLButtonElement>('[aria-label="Catch me up"]')!
-  expect(badgeBtn.textContent).toBe('Catch up');expect(badgeBtn.title).toContain('4')
-  await act(async()=>badgeBtn.click());expect(catchUpClick).toHaveBeenCalledOnce()
+  await act(async()=>root.render(<TeamPanelHeader view={view} onCatchUp={catchUpClick}/>))
+  const catchUpBtn=[...host.querySelectorAll<HTMLButtonElement>('button')].find(button=>button.textContent==='Catch up')!
+  await act(async()=>catchUpBtn.click());expect(catchUpClick).toHaveBeenCalledOnce()
   await act(async()=>root.render(<TeamPanelHeader fallback="Team off"/>))
   expect(host.textContent).toBe('Team off');expect(host.querySelector('[role="img"]')).toBeNull()
  } finally {await act(async()=>root.unmount())}

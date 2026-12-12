@@ -23,7 +23,6 @@ export interface TeamSchema {
   agent_when_offline: TeamAgentWhenOffline;
   audience_person: TeamAudiencePerson;
   bridge_event: TeamBridgeEvent;
-  catch_up_badge: TeamCatchUpBadge;
   chat_presence_payload: ChatPresencePayload;
   chat_presence_person: ChatPresencePerson;
   crew_dashboards_tab: CrewDashboardsTab;
@@ -118,12 +117,6 @@ export interface TeamAudiencePerson {
 export interface TeamBridgeEvent {
   can_open: boolean;
   thread_id: string;
-}
-export interface TeamCatchUpBadge {
-  has_summary?: boolean;
-  last_catch_up_at?: string;
-  new_agents: number;
-  run_status?: string;
 }
 export interface ChatPresencePayload {
   people: ChatPresencePerson[];
@@ -809,7 +802,6 @@ export interface TeamTabView {
   can_leave: boolean;
   can_remove_folder: boolean;
   can_switch: boolean;
-  catch_up?: TeamCatchUpBadge;
   help: TeamHelpLine[];
   help_ask?: string;
   intro: string;

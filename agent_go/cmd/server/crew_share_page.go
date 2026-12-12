@@ -242,7 +242,7 @@ func crewShareModeOptions(onMac bool) []crewShareChatOption {
 // Whole chat or Summaries only (server copy for the daily digest only). Private is the choice above: only you.
 func crewShareChatOptions(onMac, hasOnlineProject bool) []crewShareChatLevelOption {
 	whole := "Your exact chat. They can read it, catch up on it and fork it. It goes into the team digest."
-	summaries := "They can ask it, but can't open or fork your chat. It's kept on the server only for the team digest, decisions and Catch me up."
+	summaries := "They can ask it, but can't open or fork your chat. It's kept on the server only for the team digest, decisions and Catch up."
 	if !hasOnlineProject {
 		summaries += " Without an online project, the Team owner's agent reads it for the digest."
 	}

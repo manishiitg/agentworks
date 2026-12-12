@@ -6,7 +6,6 @@
  */
 
 export type CrewPeopleMoveLevel = "works" | "none";
-export type TeamCatchUpPeriod = "since_last" | "day" | "week";
 export type TeamDigestCadence = "daily" | "weekdays" | "weekly";
 
 export interface TeamSubdomainsSchema {
@@ -18,13 +17,6 @@ export interface TeamSubdomainsSchema {
   team_ask_team_post_request: TeamAskTeamPostRequest;
   team_ask_team_run: TeamAskTeamRun;
   team_ask_team_view: TeamAskTeamView;
-  team_catch_up_own_agent: TeamCatchUpOwnAgent;
-  team_catch_up_period: TeamCatchUpPeriod;
-  team_catch_up_post_request: TeamCatchUpPostRequest;
-  team_catch_up_read_agent: TeamCatchUpReadAgent;
-  team_catch_up_roster_person: TeamCatchUpRosterPerson;
-  team_catch_up_run: TeamCatchUpRun;
-  team_catch_up_view: TeamCatchUpView;
   team_confirm: TeamConfirm;
   team_digest_cadence: TeamDigestCadence;
   team_digest_config: TeamDigestConfig;
@@ -55,6 +47,7 @@ export interface TeamSubdomainsSchema {
   team_wizard_folders: TeamWizardFolders;
   team_wizard_person: TeamWizardPerson;
   team_wizard_view: TeamWizardView;
+  team_writer_agent: TeamWriterAgent;
 }
 export interface CrewPeopleChange {
   confirm?: boolean;
@@ -134,103 +127,18 @@ export interface TeamAskTeamView {
   ask?: TeamAskTeamRun;
   generated_at: string;
   next?: string;
-  own_agents?: TeamCatchUpOwnAgent[];
+  own_agents?: TeamWriterAgent[];
   preferred_writer?: string;
   project_id: string;
   team_name: string;
 }
-export interface TeamCatchUpOwnAgent {
+export interface TeamWriterAgent {
   address: string;
   busy?: boolean;
   id: string;
   name: string;
   online?: boolean;
   tab?: string;
-}
-export interface TeamCatchUpPostRequest {
-  action?: "start" | "cancel" | "mark_seen" | "set_writer" | "chat_catch_up";
-  period?: TeamCatchUpPeriod;
-  refresh?: boolean;
-  users?: string[];
-  writer?: string;
-}
-export interface TeamCatchUpReadAgent {
-  activity?: string;
-  agent_id: string;
-  agent_name: string;
-  branch?: string;
-  capped?: boolean;
-  ci_state?: string;
-  has_guidance?: boolean;
-  issue_ref?: string;
-  issue_url?: string;
-  mode: string;
-  online?: boolean;
-  owner_id: string;
-  owner_name: string;
-  pr_number?: number;
-  pr_state?: string;
-  pr_url?: string;
-  skip_reason?: string;
-  source?: string;
-  turns_read?: number;
-  turns_total?: number;
-  watch_key?: string;
-  you?: boolean;
-}
-export interface TeamCatchUpRosterPerson {
-  name: string;
-  online?: boolean;
-  user_id: string;
-  you?: boolean;
-}
-export interface TeamCatchUpRun {
-  completed_at?: string;
-  digest_dates?: string[];
-  digests_read?: number;
-  duration_ms?: number;
-  error?: string;
-  id: string;
-  inbox_id?: string;
-  mark_moved?: boolean;
-  message_id?: string;
-  period: TeamCatchUpPeriod;
-  prompt?: string;
-  quiet_people?: string[];
-  read_agents?: TeamCatchUpReadAgent[];
-  refusal_reason?: string;
-  scope_label: string;
-  since_at?: string;
-  started_at: string;
-  status: string;
-  summary?: string;
-  total_agents_read: number;
-  total_turns_read: number;
-  turns_since_digest?: string;
-  until_at?: string;
-  users?: string[];
-  window_label: string;
-  writer_address?: string;
-  writer_busy?: boolean;
-  writer_id?: string;
-  writer_name?: string;
-  writer_online?: boolean;
-  writer_reason?: string;
-  writer_tab?: string;
-}
-export interface TeamCatchUpView {
-  ask?: TeamAskTeamRun;
-  generated_at: string;
-  last_catch_up_at?: string;
-  last_catch_up_label?: string;
-  new_agents_count: number;
-  next?: string;
-  own_agents?: TeamCatchUpOwnAgent[];
-  preferred_writer?: string;
-  project_id: string;
-  roster: TeamCatchUpRosterPerson[];
-  run?: TeamCatchUpRun;
-  team_name: string;
 }
 export interface TeamDigestConfig {
   active_inbox_id?: string;
@@ -301,7 +209,7 @@ export interface TeamDigestView {
   instructions: TeamDigestInstructionsFile;
   last_prompt?: string;
   next?: string;
-  own_agents?: TeamCatchUpOwnAgent[];
+  own_agents?: TeamWriterAgent[];
   placement: TeamDigestPlacement;
   project_id: string;
   scheduled_skip_reason?: string;

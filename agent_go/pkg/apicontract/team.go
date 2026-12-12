@@ -840,14 +840,6 @@ type TeamHelpLine struct {
 	Text  string `json:"text"`
 }
 
-// TeamCatchUpBadge reports the viewer's unread teammate-agent count and active Catch me up state.
-type TeamCatchUpBadge struct {
-	NewAgents     int    `json:"new_agents"`
-	LastCatchUpAt string `json:"last_catch_up_at,omitempty"`
-	RunStatus     string `json:"run_status,omitempty"`
-	HasSummary    bool   `json:"has_summary,omitempty"`
-}
-
 // TeamTabView is the response of GET /api/crew-teams/{id}/tab.
 type TeamTabView struct {
 	Reachable       []TeamPanelReachableAgent `json:"reachable"`
@@ -871,7 +863,6 @@ type TeamTabView struct {
 	HelpAsk         string                    `json:"help_ask,omitempty"`
 	SharedIn        string                    `json:"shared_in,omitempty"`
 	PairRequests    []TeamPairRequest         `json:"pair_requests,omitempty"`
-	CatchUp         *TeamCatchUpBadge         `json:"catch_up,omitempty"`
 	Trackers        []TeamTracker             `json:"trackers,omitempty"`
 }
 
@@ -1107,7 +1098,6 @@ type TeamSchema struct {
 	SyncProgress             TeamSyncProgress         `json:"sync_progress"`
 	TabSync                  TeamTabSync              `json:"tab_sync"`
 	HelpLine                 TeamHelpLine             `json:"help_line"`
-	CatchUpBadge             TeamCatchUpBadge         `json:"catch_up_badge"`
 	TabView                  TeamTabView              `json:"tab_view"`
 	CrewDashboardsTabItem    CrewDashboardsTabItem    `json:"crew_dashboards_tab_item"`
 	CrewDashboardsTabFilter  CrewDashboardsTabFilter  `json:"crew_dashboards_tab_filter"`

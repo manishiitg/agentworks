@@ -37,7 +37,6 @@ import type {
   PairQueuedMessage,
   SidebarWorkContext,
   Team,
-  TeamCatchUpBadge,
   TeamFolder,
   TeamOnlineProject,
   TeamOverlap,
@@ -60,16 +59,6 @@ import type {
   TeamConfirm,
   CrewPeopleReply,
   CrewPeopleView,
-  TeamAskTeamPostRequest,
-  TeamAskTeamRun,
-  TeamAskTeamView,
-  TeamCatchUpOwnAgent,
-  TeamCatchUpPeriod,
-  TeamCatchUpPostRequest,
-  TeamCatchUpReadAgent,
-  TeamCatchUpRosterPerson,
-  TeamCatchUpRun,
-  TeamCatchUpView,
   TeamDigestBriefing,
   TeamDigestCadence,
   TeamDigestConfig,
@@ -133,17 +122,6 @@ export type {
   PairAttachment,
   PairQueuedMessage,
   Team,
-  TeamAskTeamPostRequest,
-  TeamAskTeamRun,
-  TeamAskTeamView,
-  TeamCatchUpBadge,
-  TeamCatchUpOwnAgent,
-  TeamCatchUpPeriod,
-  TeamCatchUpPostRequest,
-  TeamCatchUpReadAgent,
-  TeamCatchUpRosterPerson,
-  TeamCatchUpRun,
-  TeamCatchUpView,
   TeamDigestBriefing,
   TeamDigestCadence,
   TeamDigestConfig,
@@ -377,22 +355,6 @@ async function teamTarget(project: string, workspace = getRawActiveWorkspaceId()
   if (!(local && (resolved === 'local' || ssh))) return { project, ...(resolved !== getRawActiveWorkspaceId() ? { connection: resolved } : {}) }
   const binding = await macBinding(project, resolved)
   return binding ? { connection: binding.connection, ...(ssh ? { sshConnection: resolved } : {}), project: binding.peer, localProject: project } : undefined
-}
-
-export function teamCatchUpGet(target: TeamTarget, ack = false, signal?: AbortSignal): Promise<TeamCatchUpView> {
-  return teamRequest<TeamCatchUpView>(target, ack ? '/catch-up?ack=1' : '/catch-up', 'GET', undefined, false, signal)
-}
-
-export function teamCatchUpPost(target: TeamTarget, body: TeamCatchUpPostRequest, signal?: AbortSignal): Promise<TeamCatchUpView> {
-  return teamRequest<TeamCatchUpView>(target, '/catch-up', 'POST', body, false, signal)
-}
-
-export function teamAskTeamGet(target: TeamTarget, signal?: AbortSignal): Promise<TeamAskTeamView> {
-  return teamRequest<TeamAskTeamView>(target, '/ask-team', 'GET', undefined, false, signal)
-}
-
-export function teamAskTeamPost(target: TeamTarget, body: TeamAskTeamPostRequest, signal?: AbortSignal): Promise<TeamAskTeamView> {
-  return teamRequest<TeamAskTeamView>(target, '/ask-team', 'POST', body, false, signal)
 }
 
 export function teamOnlineSchedules(target: TeamTarget, signal?: AbortSignal): Promise<TeamOnlineSchedulesView> {

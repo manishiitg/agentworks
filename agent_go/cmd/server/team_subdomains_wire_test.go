@@ -14,8 +14,7 @@ import (
 // stays field-and-tag-identical to its apicontract projection, and that
 // CrewPeopleReply preserves explicit `"changed": false` vs omitted `changed`.
 func TestTeamSubdomainsWireContractsMatch(t *testing.T) {
-	assertWireStructFieldParity(t, "crewTeamCatchUpOwnAgent", reflect.TypeOf(crewTeamCatchUpOwnAgent{}), "apicontract.TeamCatchUpOwnAgent", reflect.TypeOf(apicontract.TeamCatchUpOwnAgent{}))
-	assertWireStructFieldParity(t, "crewTeamCatchUpView", reflect.TypeOf(crewTeamCatchUpView{}), "apicontract.TeamCatchUpView", reflect.TypeOf(apicontract.TeamCatchUpView{}))
+	assertWireStructFieldParity(t, "crewTeamWriterAgent", reflect.TypeOf(crewTeamWriterAgent{}), "apicontract.TeamWriterAgent", reflect.TypeOf(apicontract.TeamWriterAgent{}))
 	assertWireStructFieldParity(t, "crewTeamAskTeamView", reflect.TypeOf(crewTeamAskTeamView{}), "apicontract.TeamAskTeamView", reflect.TypeOf(apicontract.TeamAskTeamView{}))
 	assertWireStructFieldParity(t, "crewTeamDigestView", reflect.TypeOf(crewTeamDigestView{}), "apicontract.TeamDigestView", reflect.TypeOf(apicontract.TeamDigestView{}))
 	assertWireStructFieldParity(t, "crewTeamSearchLiveAgent", reflect.TypeOf(crewTeamSearchLiveAgent{}), "apicontract.TeamSearchLiveAgent", reflect.TypeOf(apicontract.TeamSearchLiveAgent{}))

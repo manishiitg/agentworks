@@ -592,7 +592,7 @@ func crewTeamPresenceNote(project, person string, mine bool, a crewTeamAgent) {
 
 // crewTeamAgentLastWorked is a Mac agent's latest work: the live stream's time, or its last message as the Mac reports it.
 // The stream is known only once watched since the server started, so right after a restart every agent tied at zero
-// and Catch me up and the digest picked the first one listed, a never-used default chat (#5273).
+// and the digest picked the first one listed, a never-used default chat (#5273).
 func crewTeamAgentLastWorked(live time.Time, preview crewTeamMessagePreview) time.Time {
 	if at, err := time.Parse(time.RFC3339Nano, preview.LastMessageAt); err == nil && at.After(live) {
 		return at

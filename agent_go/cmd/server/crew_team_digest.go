@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -64,7 +65,7 @@ type crewTeamDigestView struct {
 	DigestBriefing   *crewTeamDigestBriefing        `json:"digest_briefing,omitempty"`
 	AvailableDates   []crewTeamDigestEntry          `json:"available_dates"`
 	Instructions     crewTeamDigestInstructionsView `json:"instructions"`
-	OwnAgents        []crewTeamCatchUpOwnAgent      `json:"own_agents,omitempty"`
+	OwnAgents        []crewTeamWriterAgent          `json:"own_agents,omitempty"`
 	LastPrompt       string                         `json:"last_prompt,omitempty"`
 	Next             string                         `json:"next,omitempty"`
 	ScheduledSkipped bool                           `json:"scheduled_skipped,omitempty"`
@@ -582,7 +583,7 @@ func (api *StreamingAPI) buildCrewTeamDigestView(ctx context.Context, t crewTeam
 	}
 
 	instructions := readCrewTeamDigestInstructions(t.ProjectID)
-	own := crewTeamCatchUpOwnAgentsOf(t, people, viewer)
+	own := crewTeamWriterAgentsOf(t, people, viewer)
 
 	return crewTeamDigestView{
 		ProjectID:      t.ProjectID,
@@ -827,7 +828,7 @@ func crewTeamScheduledDigestSkipReason(project, actor, reqMode string, cfg crewT
 
 func (api *StreamingAPI) cancelCrewTeamDigestRun(ctx context.Context, claims *UserClaims, project string) {
 	if v, ok := crewTeamDigestCancel.LoadAndDelete(project); ok {
-		v.(crewTeamCatchUpCancelEntry).cancel()
+		v.(crewTeamRunCancelEntry).cancel()
 	}
 	var inboxID, messageID, runID string
 	_, _ = updateCrewTeamDigestConfig(project, func(c *crewTeamDigestConfig) {
@@ -839,7 +840,7 @@ func (api *StreamingAPI) cancelCrewTeamDigestRun(ctx context.Context, claims *Us
 		c.ActiveRunID, c.ActiveInboxID, c.ActiveMessageID = "", "", ""
 	})
 	if inboxID != "" && messageID != "" {
-		_, _ = api.crewTeamCatchUpMail(ctx, crewTeamCatchUpViewerClaims(claims), map[string]any{
+		_, _ = api.crewTeamAgentMail(ctx, crewTeamViewerClaims(claims), map[string]any{
 			"action":     "stop",
 			"inbox_id":   inboxID,
 			"message_id": messageID,
@@ -1093,9 +1094,9 @@ func buildCrewTeamDigestPrompt(
 					if ag.SummariesOnly {
 						sourceHint = "summary"
 					}
-					fmt.Fprintf(&pb, "  * [%s] Ask: %s", sourceHint, crewTeamClip(tv.Asked, crewTeamCatchUpAskedCap))
+					fmt.Fprintf(&pb, "  * [%s] Ask: %s", sourceHint, crewTeamClip(tv.Asked, crewTeamDigestAskedCap))
 					if tv.Reply != "" {
-						fmt.Fprintf(&pb, " -> Answer: %s", crewTeamClip(tv.Reply, crewTeamCatchUpReplyCap))
+						fmt.Fprintf(&pb, " -> Answer: %s", crewTeamClip(tv.Reply, crewTeamDigestReplyCap))
 					}
 					pb.WriteString("\n")
 				}
@@ -1135,9 +1136,9 @@ func (api *StreamingAPI) startCrewTeamDigestRun(ctx context.Context, claims *Use
 		c.ActiveRunID = runID
 	})
 
-	viewerClaims := crewTeamCatchUpViewerClaims(claims)
+	viewerClaims := crewTeamViewerClaims(claims)
 	runCtx, cancel := context.WithTimeout(context.WithValue(context.WithoutCancel(ctx), UserContextKey, viewerClaims), crewTeamDigestRunTimeout)
-	crewTeamDigestCancel.Store(t.ProjectID, crewTeamCatchUpCancelEntry{runID: runID, cancel: cancel})
+	crewTeamDigestCancel.Store(t.ProjectID, crewTeamRunCancelEntry{runID: runID, cancel: cancel})
 
 	ready := make(chan struct{})
 	closeReady := sync.OnceFunc(func() { close(ready) })
@@ -1145,7 +1146,7 @@ func (api *StreamingAPI) startCrewTeamDigestRun(ctx context.Context, claims *Use
 	go func() {
 		defer closeReady()
 		defer func() {
-			if v, ok := crewTeamDigestCancel.Load(t.ProjectID); ok && v.(crewTeamCatchUpCancelEntry).runID == runID {
+			if v, ok := crewTeamDigestCancel.Load(t.ProjectID); ok && v.(crewTeamRunCancelEntry).runID == runID {
 				crewTeamDigestCancel.Delete(t.ProjectID)
 			}
 			cancel()
@@ -1195,8 +1196,8 @@ func (api *StreamingAPI) executeCrewTeamDigestRun(
 	runnerName := placement.RunnerName
 	runnerReason, runnerLastWorked := "online_project", "-"
 	if runnerAddr == "" {
-		own := crewTeamCatchUpOwnAgentsOf(t, people, claims.UserID)
-		picked, reason := crewTeamCatchUpPickWriter(own, "", "")
+		own := crewTeamWriterAgentsOf(t, people, claims.UserID)
+		picked, reason := crewTeamPickWriter(own, "", "")
 		if picked == nil {
 			durMs := time.Since(started).Milliseconds()
 			_, _ = updateCrewTeamDigestConfig(t.ProjectID, func(c *crewTeamDigestConfig) {
@@ -1222,7 +1223,7 @@ func (api *StreamingAPI) executeCrewTeamDigestRun(
 	log.Printf("[TEAM_DIGEST] project=%s run=%s event=run_started runner=%q reason=%s runner_last_worked=%s agents_read=%d turns_read=%d skipped_private=%d skipped_only_me=%d",
 		t.ProjectID, runID, runnerName, runnerReason, runnerLastWorked, agentsRead, turnsRead, skippedPrivate, skippedOnlyMe)
 
-	queued, err := api.crewTeamCatchUpMail(ctx, claims, map[string]any{
+	queued, err := api.crewTeamAgentMail(ctx, claims, map[string]any{
 		"action":        "queue",
 		"target":        runnerAddr,
 		"message":       prompt,
@@ -1276,12 +1277,12 @@ func (api *StreamingAPI) executeCrewTeamDigestRun(
 			}
 			return
 		}
-		readRes, err := api.crewTeamCatchUpMail(ctx, claims, map[string]any{
+		readRes, err := api.crewTeamAgentMail(ctx, claims, map[string]any{
 			"action":       "read",
 			"inbox_id":     inboxID,
 			"after":        cursor,
 			"limit":        20,
-			"wait_seconds": int(crewTeamCatchUpPollWait.Seconds()),
+			"wait_seconds": int(crewTeamWriterPollWait.Seconds()),
 		})
 		if err != nil {
 			if ctx.Err() != nil {
@@ -1300,10 +1301,10 @@ func (api *StreamingAPI) executeCrewTeamDigestRun(
 			log.Printf("[TEAM_DIGEST] project=%s run=%s event=failed reason=read_reply_failed duration_ms=%d", t.ProjectID, runID, durMs)
 			return
 		}
-		if next, ok := catchUpIntField(readRes["next_cursor"]); ok && next > cursor {
+		if next, ok := crewTeamIntField(readRes["next_cursor"]); ok && next > cursor {
 			cursor = next
 		}
-		reply, notDelivered := extractCatchUpReply(readRes["messages"])
+		reply, notDelivered := extractCrewTeamWriterReply(readRes["messages"])
 		if reply == "" && notDelivered != "" {
 			durMs := time.Since(started).Milliseconds()
 			_, _ = updateCrewTeamDigestConfig(t.ProjectID, func(c *crewTeamDigestConfig) {
@@ -1340,4 +1341,255 @@ func (api *StreamingAPI) executeCrewTeamDigestRun(
 			return
 		}
 	}
+}
+
+// --- The viewer's own writer agent: shared by the digest and Ask the team ---
+
+const (
+	crewTeamDigestAskedCap = 300
+	crewTeamDigestReplyCap = 500
+	crewTeamWriterPollWait = 8 * time.Second
+)
+
+// crewTeamWriterAgent is one of the viewer's own Team agents that can write a digest or an Ask the team answer.
+type crewTeamWriterAgent struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Address string `json:"address"`
+	Tab     string `json:"tab,omitempty"`
+	Busy    bool   `json:"busy,omitempty"`
+	Online  bool   `json:"online,omitempty"`
+	// lastWorkedAt picks among idle agents: the most recently used one is the likeliest to take a message.
+	lastWorkedAt time.Time
+}
+
+type crewTeamRunCancelEntry struct {
+	runID  string
+	cancel context.CancelFunc
+}
+
+// crewTeamAgentMailFn is a test seam (nil in production).
+var crewTeamAgentMailFn func(api *StreamingAPI, ctx context.Context, claims *UserClaims, args map[string]any) (map[string]any, error)
+
+func (api *StreamingAPI) crewTeamAgentMail(ctx context.Context, claims *UserClaims, args map[string]any) (map[string]any, error) {
+	if crewTeamAgentMailFn != nil {
+		return crewTeamAgentMailFn(api, ctx, claims, args)
+	}
+	return api.crewTeamAgentMailCall(ctx, claims, args)
+}
+
+func (api *StreamingAPI) crewTeamAgentMailCall(ctx context.Context, claims *UserClaims, args map[string]any) (map[string]any, error) {
+	if claims == nil {
+		return nil, fmt.Errorf("sign in to message your agent")
+	}
+	reqCtx := context.WithValue(ctx, UserContextKey, claims)
+	req := httptest.NewRequest(http.MethodPost, "/api/external/v1/call", nil).WithContext(reqCtx)
+	rec := httptest.NewRecorder()
+	api.externalAgentMessages(rec, req, args)
+	var out map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		if rec.Code >= 300 {
+			return nil, fmt.Errorf("agent message failed (%d)", rec.Code)
+		}
+		return nil, err
+	}
+	if rec.Code >= 300 {
+		if eObj, ok := out["error"].(map[string]any); ok {
+			if msg := strings.TrimSpace(fmt.Sprint(eObj["message"])); msg != "" && msg != "<nil>" {
+				return nil, fmt.Errorf("%s", msg)
+			}
+		}
+		return nil, fmt.Errorf("agent message failed (%d)", rec.Code)
+	}
+	return out, nil
+}
+
+// crewTeamViewerClaims drops the connection token so a background run acts as the person, not the MCP caller.
+func crewTeamViewerClaims(claims *UserClaims) *UserClaims {
+	if claims == nil {
+		return nil
+	}
+	cp := *claims
+	cp.AccessToken = nil
+	return &cp
+}
+
+func crewTeamWriterAgentsOf(t crewTeam, people []crewTeamAgentsPerson, viewer string) []crewTeamWriterAgent {
+	out := []crewTeamWriterAgent{}
+	for _, p := range people {
+		if p.UserID != viewer {
+			continue
+		}
+		for _, a := range p.Agents {
+			if a.Address == "" || !a.InTeam {
+				continue
+			}
+			online := a.Place == "server" || p.MacOn || (p.Owner && IsLocalMode())
+			busy := a.Activity == "running" || a.Activity == "waiting"
+			out = append(out, crewTeamWriterAgent{
+				ID:           a.ID,
+				Name:         a.Name,
+				Address:      a.Address,
+				Tab:          a.Tab,
+				Busy:         busy,
+				Online:       online,
+				lastWorkedAt: a.lastWorkedAt,
+			})
+		}
+	}
+	return out
+}
+
+// crewTeamPickWriter picks the viewer's writer agent:
+// 1. Explicit writer chosen in the request (must be one of the viewer's own Team agents).
+// 2. The viewer's last chosen agent (preferred).
+// 3. The most recently used idle agent (preferring online).
+// 4. Busy/offline fallback if all own agents are busy or offline.
+func crewTeamPickWriter(own []crewTeamWriterAgent, explicit, preferred string) (*crewTeamWriterAgent, string) {
+	if len(own) == 0 {
+		return nil, "no_own_agent"
+	}
+	match := func(want string) *crewTeamWriterAgent {
+		want = strings.TrimSpace(want)
+		if want == "" {
+			return nil
+		}
+		for i := range own {
+			if strings.EqualFold(own[i].Address, want) || strings.EqualFold(own[i].ID, want) || strings.EqualFold(own[i].Name, want) {
+				cp := own[i]
+				return &cp
+			}
+		}
+		return nil
+	}
+	if explicit != "" {
+		if picked := match(explicit); picked != nil {
+			return picked, "explicit"
+		}
+	}
+	if preferred != "" {
+		if picked := match(preferred); picked != nil {
+			return picked, "last_chosen"
+		}
+	}
+	// Among idle agents, the most recently used first: live 1 Dec, the first-listed idle agent was a Mac default chat
+	// that had never been used and could not take the message ("unavailable"), so the run wrote nothing.
+	var idle *crewTeamWriterAgent
+	for _, wantOnline := range []bool{true, false} {
+		for i := range own {
+			if own[i].Busy || wantOnline && !own[i].Online {
+				continue
+			}
+			if idle == nil || own[i].lastWorkedAt.After(idle.lastWorkedAt) {
+				cp := own[i]
+				idle = &cp
+			}
+		}
+		if idle != nil {
+			return idle, "idle"
+		}
+	}
+	for i := range own {
+		if own[i].Online {
+			cp := own[i]
+			return &cp, "busy_fallback"
+		}
+	}
+	cp := own[0]
+	return &cp, "offline_fallback"
+}
+
+func crewTeamIntField(v any) (int, bool) {
+	switch n := v.(type) {
+	case int:
+		return n, true
+	case int64:
+		return int(n), true
+	case float64:
+		return int(n), true
+	}
+	return 0, false
+}
+
+// extractCrewTeamWriterReply returns the writer's answer from read messages, and notDelivered when the server said the
+// writer could not take the message (a blocked notice). Progress notices (in_progress: Mac off, still working) are
+// neither: the run keeps waiting. Live 1 Dec: a "could not take your message" notice was saved as the digest's answer.
+func extractCrewTeamWriterReply(raw any) (reply, notDelivered string) {
+	var items []map[string]any
+	switch list := raw.(type) {
+	case []any:
+		for _, item := range list {
+			if m, ok := item.(map[string]any); ok {
+				items = append(items, m)
+			}
+		}
+	case []map[string]any:
+		items = list
+	}
+	var parts []string
+	for _, m := range items {
+		text, _ := m["message"].(string)
+		text = strings.TrimSpace(text)
+		if text == "" {
+			continue
+		}
+		switch status, _ := m["reply_status"].(string); status {
+		case "in_progress":
+		case "blocked":
+			notDelivered = text
+		default:
+			parts = append(parts, text)
+		}
+	}
+	return strings.Join(parts, "\n\n"), notDelivered
+}
+
+func crewOfflineHistoryModTime(project, agentID string) time.Time {
+	dir, err := crewOfflineDirectory(project, agentID)
+	if err != nil {
+		return time.Time{}
+	}
+	info, err := os.Stat(filepath.Join(dir, "history.json"))
+	if err != nil {
+		return time.Time{}
+	}
+	return info.ModTime().UTC()
+}
+
+func crewTeamAgentActiveSince(project string, a crewTeamAgent, live crewTeamLiveAgent, readable bool, since time.Time) bool {
+	if a.Activity == "running" || a.Activity == "waiting" || live.Activity == "running" || live.Activity == "waiting" {
+		return true
+	}
+	if !a.lastWorkedAt.IsZero() && a.lastWorkedAt.After(since) {
+		return true
+	}
+	if !a.waitingSince.IsZero() && a.waitingSince.After(since) {
+		return true
+	}
+	for _, ts := range []string{live.LastMessageAt, a.lastMessage.LastMessageAt} {
+		if ts == "" {
+			continue
+		}
+		if parsed, err := time.Parse(time.RFC3339Nano, ts); err == nil && parsed.After(since) {
+			return true
+		}
+		if parsed, err := time.Parse(time.RFC3339, ts); err == nil && parsed.After(since) {
+			return true
+		}
+	}
+	wc := live.WorkContext
+	if wc == nil {
+		wc = a.WorkContext
+	}
+	if wc != nil && wc.UpdatedAt != "" {
+		if parsed, err := time.Parse(time.RFC3339, wc.UpdatedAt); err == nil && parsed.After(since) {
+			return true
+		}
+	}
+	if readable && a.ID != "" {
+		if mod := crewOfflineHistoryModTime(project, a.ID); !mod.IsZero() && mod.After(since) {
+			return true
+		}
+	}
+	return false
 }
