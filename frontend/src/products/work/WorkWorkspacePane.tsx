@@ -430,6 +430,8 @@ export const WorkWorkspacePane = memo(function WorkWorkspacePane({ workspacePath
           skillsPanel={<WorkSkillsPanel workspacePath={workspacePath} projectId={projectId} tabId={tabId} onOpenFile={filePath => { void openProjectFile(filePath) }} onSelectedSkillsChange={onSelectedSkillsChange} />}
           memoryPanel={<WorkMemoryPanel
             workspacePath={workspacePath}
+            filesPath={filesPath}
+            projectId={projectId}
             onOpenFile={filePath => { void openProjectFile(filePath) }}
             fileClient={sharedFiles ?? undefined}
             skillsEnabled={false}
