@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowDown, ArrowUp, ChevronRight, Layers, MoreHorizontal, Pencil, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronRight, Layers, Link2, MoreHorizontal, Pencil, Trash2 } from 'lucide-react'
 import { TID } from '../../testids'
 
 const PROJECT_DRAG_MIME = 'text/x-agentworks-project'
@@ -26,12 +26,13 @@ interface SidebarSectionBlockProps {
   onMoveUp: () => void
   onMoveDown: () => void
   onDelete: () => void
+  onLinkProjects?: () => void
   onDropProject: (projectKey: string) => void
   children: ReactNode
 }
 
 /** Personal collapsible sidebar section for grouping projects without cluttering the menu. */
-export function SidebarSectionBlock({ id, name, count, collapsed, activityState, canMoveUp, canMoveDown, onToggle, onRename, onMoveUp, onMoveDown, onDelete, onDropProject, children }: SidebarSectionBlockProps) {
+export function SidebarSectionBlock({ id, name, count, collapsed, activityState, canMoveUp, canMoveDown, onToggle, onRename, onMoveUp, onMoveDown, onDelete, onLinkProjects, onDropProject, children }: SidebarSectionBlockProps) {
   const [dragOver, setDragOver] = useState(false)
   const [renaming, setRenaming] = useState(false)
   const [draft, setDraft] = useState(name)
@@ -161,6 +162,9 @@ export function SidebarSectionBlock({ id, name, count, collapsed, activityState,
         style={menuPos}
         className="fixed z-[100] w-44 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg"
       >
+        {onLinkProjects && count >= 2 && <button type="button" onClick={() => { setMenuPos(null); onLinkProjects() }} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring">
+          <Link2 aria-hidden="true" className="h-3.5 w-3.5 text-primary" />Link all projects
+        </button>}
         <button type="button" onClick={() => { setMenuPos(null); setDraft(name); setRenaming(true) }} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring">
           <Pencil aria-hidden="true" className="h-3.5 w-3.5 text-muted-foreground" />Rename section
         </button>

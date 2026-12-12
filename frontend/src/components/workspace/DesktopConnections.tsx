@@ -37,6 +37,15 @@ import { SidebarCrewAgents, type SidebarLoadedAgents } from './SidebarCrewAgents
 import { SidebarProjectDashboards } from './SidebarProjectDashboards'
 import { ArrowLeftRight, ChevronRight, Cloud, Laptop, ListPlus, Pin, Search, Server, X } from 'lucide-react'
 import { SidebarSectionBlock, hasDraggedProject, readDraggedProjectKey } from './SidebarSectionBlock'
+import { SectionLinkPromptDialog, type SectionLinkPromptState } from './SectionLinkPromptDialog'
+import {
+  executeSectionLinkOperations,
+  linkAllProjectsInSection,
+  prepareSectionLinkCandidates,
+  prepareSectionUnlinkCandidates,
+  unlinkAllProjectsInSection,
+  type SectionProjectRef,
+} from './sectionProjectLinking'
 import { TID } from '../../testids'
 import { useSidebarExpansionStore, sidebarExpansionKey } from '../../stores/useSidebarExpansionStore'
 import { runtimeNeedsUserInput } from '../../utils/runtimeActivity'
@@ -121,6 +130,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
   const { pinned, recent, sections, canPin, setPinned, movePinned, createSection, renameSection, deleteSection, toggleSectionCollapsed, moveSection, assignProjectToSection } = useWorkHistory()
   const [creatingSection, setCreatingSection] = useState<{ assignKey?: string } | null>(null)
   const [newSectionName, setNewSectionName] = useState('')
+  const [sectionLinkPrompt, setSectionLinkPrompt] = useState<SectionLinkPromptState | null>(null)
   const [addingPreviewProjectId, setAddingPreviewProjectId] = useState<string | null>(null)
   const [pinnedDragOver, setPinnedDragOver] = useState(false)
   const [moreDragOver, setMoreDragOver] = useState(false)
@@ -206,6 +216,88 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
     .filter(sec => !captureMode || sec.projects.length > 0)
   const { pinnedRows, recentRows } = sidebarProjectShortcuts(rows, keyFor, pinned ?? [], recent ?? [], isOpenProject, sectionedKeys)
   const pinnedKeys = new Set(pinned ?? [])
+  const toSectionProjectRef = (row: typeof rows[number]): SectionProjectRef => ({
+    id: row.id,
+    name: row.name,
+    connectionId: row.connection.id,
+    connectionKind: row.connection.kind,
+    connectionName: row.connection.id === 'local' ? desktopLabels().ThisComputer : (row.connection.name || 'Server'),
+    ownedByCaller: row.owned_by_caller !== false,
+    offline: unreachable(row.connection),
+  })
+  const promptMoveOutOfSection = (subjectRow: typeof rows[number], prevSectionId: string) => {
+    const prevSec = resolvedSections.find(sec => sec.id === prevSectionId)
+    if (!prevSec || subjectRow.kind !== 'crew') return
+    const remaining = prevSec.projects
+      .filter(p => p.kind === 'crew' && keyFor(p) !== keyFor(subjectRow))
+      .map(toSectionProjectRef)
+    if (remaining.length === 0) return
+    const subjectRef = toSectionProjectRef(subjectRow)
+    void prepareSectionUnlinkCandidates(subjectRef, remaining, active)
+      .then(candidates => {
+        if (candidates.length > 0) {
+          setSectionLinkPrompt({ kind: 'unlink', sectionName: prevSec.name, subject: subjectRef, candidates })
+        }
+      })
+      .catch(() => undefined)
+  }
+  const assignProjectWithLinkPrompt = (projectKey: string, nextSectionId: string | null) => {
+    const prevSectionId = sectionByProjectKey.get(projectKey) ?? null
+    const subjectRow = rowsByKey.get(projectKey)
+    assignProjectToSection(projectKey, nextSectionId)
+    if (!subjectRow || subjectRow.kind !== 'crew' || prevSectionId === nextSectionId) return
+    if (nextSectionId) {
+      const targetSec = resolvedSections.find(sec => sec.id === nextSectionId)
+      if (!targetSec) return
+      const siblings = targetSec.projects
+        .filter(p => p.kind === 'crew' && keyFor(p) !== projectKey)
+        .map(toSectionProjectRef)
+      if (siblings.length === 0) return
+      const subjectRef = toSectionProjectRef(subjectRow)
+      void prepareSectionLinkCandidates(subjectRef, siblings, active)
+        .then(candidates => {
+          if (candidates.length > 0) {
+            setSectionLinkPrompt({ kind: 'link', sectionName: targetSec.name, subject: subjectRef, candidates })
+          }
+        })
+        .catch(() => undefined)
+      return
+    }
+    if (prevSectionId) {
+      promptMoveOutOfSection(subjectRow, prevSectionId)
+    }
+  }
+  const setPinnedWithLinkPrompt = (projectKey: string, nextPinned: boolean) => {
+    const prevSectionId = nextPinned ? (sectionByProjectKey.get(projectKey) ?? null) : null
+    const subjectRow = rowsByKey.get(projectKey)
+    setPinned(projectKey, nextPinned)
+    if (prevSectionId && subjectRow) {
+      promptMoveOutOfSection(subjectRow, prevSectionId)
+    }
+  }
+  const requestDeleteSection = (section: typeof resolvedSections[number]) => {
+    const crewProjects = section.projects.filter(p => p.kind === 'crew').map(toSectionProjectRef)
+    if (crewProjects.length >= 2) {
+      setSectionLinkPrompt({ kind: 'delete', sectionId: section.id, sectionName: section.name, projects: crewProjects })
+      return
+    }
+    deleteSection(section.id)
+  }
+  const linkAllInExistingSection = (section: typeof resolvedSections[number]) => {
+    const crewProjects = section.projects.filter(p => p.kind === 'crew').map(toSectionProjectRef)
+    if (crewProjects.length < 2) return
+    void linkAllProjectsInSection(crewProjects, active).then(res => {
+      if (res.succeeded.length > 0 && res.failed.length === 0) {
+        useChatStore.getState().addToast(`Linked ${res.succeeded.length} ${res.succeeded.length === 1 ? 'project pair' : 'project pairs'} in “${section.name}”.`, 'success')
+      } else if (res.succeeded.length > 0 && res.failed.length > 0) {
+        useChatStore.getState().addToast(`Linked ${res.succeeded.length} in “${section.name}”; ${res.failed.length} could not be linked.`, 'error')
+      } else if (res.failed.length > 0) {
+        useChatStore.getState().addToast(`Could not link projects in “${section.name}”.`, 'error')
+      } else {
+        useChatStore.getState().addToast(`Projects in “${section.name}” are already linked.`, 'success')
+      }
+    })
+  }
   // Warm pinned remote projects sequentially after startup so switching to them renders on frame 1 (#7114).
   const pinnedRemoteTargets = !directory && desktop
     ? pinnedRows
@@ -288,10 +380,10 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
       selected={selectedProject}
       onPrefetch={crew && connection.id !== active && !unreachable(connection) ? (onPrefetchDefault ?? (() => { void warmRemoteWorkSession(CREW_PRODUCT, project.id, 'hover') })) : undefined}
       location={desktop && connection.id !== 'local' ? connection.name : undefined} remote={desktop && connection.id !== 'local'} remoteKind={connection.kind} serverColor={connection.accent_color} showLocation={desktop} serverLine={desktop && connection.id !== 'local' ? serverLineFor(project, connection) : undefined}
-      pinned={pinnedKeys.has(key)} onTogglePin={canPin && crew ? () => setPinned(key, !pinnedKeys.has(key)) : undefined}
+      pinned={pinnedKeys.has(key)} onTogglePin={canPin && crew ? () => setPinnedWithLinkPrompt(key, !pinnedKeys.has(key)) : undefined}
       sections={canPin && crew ? sectionMenuOptions : undefined}
       currentSectionId={sectionByProjectKey.get(key) ?? null}
-      onMoveToSection={canPin && crew ? sectionId => assignProjectToSection(key, sectionId) : undefined}
+      onMoveToSection={canPin && crew ? sectionId => assignProjectWithLinkPrompt(key, sectionId) : undefined}
       onCreateSectionForProject={canPin && crew ? () => { setCreatingSection({ assignKey: key }); setNewSectionName('') } : undefined}
       draggableProjectKey={canPin && crew ? key : undefined}
       onNewAgent={canCreateAgent ? fromCrew('new') : undefined}
@@ -390,7 +482,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
               setPinnedDragOver(false)
               if (!dropped) return
               event.preventDefault()
-              setPinned(dropped, true)
+              setPinnedWithLinkPrompt(dropped, true)
             }}
             className={`mb-2.5 shrink-0 space-y-1 rounded-lg border transition-colors ${pinnedDragOver ? 'border-primary/60 bg-primary/10' : 'border-transparent'}`}
           >
@@ -419,8 +511,9 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
               onRename={nextName => renameSection(section.id, nextName)}
               onMoveUp={() => moveSection(section.id, -1)}
               onMoveDown={() => moveSection(section.id, 1)}
-              onDelete={() => deleteSection(section.id)}
-              onDropProject={droppedKey => assignProjectToSection(droppedKey, section.id)}
+              onLinkProjects={() => linkAllInExistingSection(section)}
+              onDelete={() => requestDeleteSection(section)}
+              onDropProject={droppedKey => assignProjectWithLinkPrompt(droppedKey, section.id)}
             >
               {section.projects.map(project => renderProject(project, false))}
             </SidebarSectionBlock>
@@ -490,7 +583,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
               setMoreDragOver(false)
               if (!dropped) return
               event.preventDefault()
-              assignProjectToSection(dropped, null)
+              assignProjectWithLinkPrompt(dropped, null)
               setPinned(dropped, false)
             }}
             className={`mb-3 shrink-0 space-y-1 rounded-lg border transition-colors ${moreDragOver ? 'border-primary/60 bg-primary/10' : 'border-transparent'}`}
@@ -556,6 +649,39 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
         <AddPreviewTabDialog
           projectId={addingPreviewProjectId}
           onClose={() => setAddingPreviewProjectId(null)}
+        />
+      )}
+      {sectionLinkPrompt && (
+        <SectionLinkPromptDialog
+          prompt={sectionLinkPrompt}
+          onClose={() => setSectionLinkPrompt(null)}
+          onConfirmLink={async ops => {
+            const res = await executeSectionLinkOperations('link', ops)
+            if (res.succeeded.length > 0 && res.failed.length === 0) {
+              useChatStore.getState().addToast(`Linked with ${res.succeeded.length} ${res.succeeded.length === 1 ? 'project' : 'projects'}.`, 'success')
+            }
+            return res
+          }}
+          onConfirmUnlink={async ops => {
+            const res = await executeSectionLinkOperations('unlink', ops)
+            if (res.succeeded.length > 0 && res.failed.length === 0) {
+              useChatStore.getState().addToast(`Unlinked from ${res.succeeded.length} ${res.succeeded.length === 1 ? 'project' : 'projects'}.`, 'success')
+            }
+            return res
+          }}
+          onConfirmDelete={async unlinkAll => {
+            if (sectionLinkPrompt.kind !== 'delete') return
+            const { sectionId, sectionName, projects: secProjects } = sectionLinkPrompt
+            deleteSection(sectionId)
+            if (unlinkAll) {
+              const res = await unlinkAllProjectsInSection(secProjects, active)
+              if (res.succeeded.length > 0) {
+                useChatStore.getState().addToast(`Deleted “${sectionName}” and unlinked ${res.succeeded.length} ${res.succeeded.length === 1 ? 'pair' : 'pairs'}.`, 'success')
+              } else {
+                useChatStore.getState().addToast(`Deleted “${sectionName}”.`, 'success')
+              }
+            }
+          }}
         />
       )}
     </div>
