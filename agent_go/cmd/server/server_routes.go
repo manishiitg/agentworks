@@ -41,6 +41,8 @@ func (api *StreamingAPI) newServerRouter() (*mux.Router, *mux.Router) {
 	apiRouter.Use(api.crewChatRelayMiddleware)
 	apiRouter.HandleFunc("/crews/{project}/panel", api.handleCrewPanel).Methods("GET")
 	apiRouter.HandleFunc("/crews/{project}/linked-projects", api.handleCrewLinkedProjects).Methods("GET", "POST", "DELETE", "OPTIONS")
+	apiRouter.HandleFunc("/unified-links", api.handleUnifiedLinks).Methods("GET", "POST", "DELETE", "OPTIONS")
+	apiRouter.HandleFunc("/unified-directory", api.handleUnifiedDirectory).Methods("GET")
 	apiRouter.HandleFunc("/bullpen/agents", api.handleBullpenAgents).Methods("GET")
 	apiRouter.HandleFunc("/agent-directory", api.handleAgentDirectory).Methods("GET")
 	apiRouter.HandleFunc("/agent-directory/remote", api.handleAgentDirectoryRemote).Methods("GET")

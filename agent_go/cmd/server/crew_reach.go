@@ -80,6 +80,28 @@ func crewReachFrom(ctx context.Context, here string) (*crewReach, error) {
 	if err != nil {
 		return nil, err
 	}
+	if IsLocalMode() {
+		owner := ""
+		if claims := GetUserFromContext(ctx); claims != nil && strings.TrimSpace(claims.UserID) != "" {
+			owner = claims.UserID
+		} else if crewOwner, ok := crewProjectOwnerID(here); ok && crewOwner != "" {
+			owner = crewOwner
+		} else {
+			owner = GetDefaultUserID()
+		}
+		if mirrored := mirroredUnifiedMachineLinksFor(ctx, owner, crewProjectIDOfRoot(here)); len(mirrored) > 0 {
+			seenKeys := make(map[string]bool, len(savedMachineLinks))
+			for _, m := range savedMachineLinks {
+				seenKeys[m.reachKey()] = true
+			}
+			for _, m := range mirrored {
+				if !seenKeys[m.reachKey()] {
+					seenKeys[m.reachKey()] = true
+					savedMachineLinks = append(savedMachineLinks, m)
+				}
+			}
+		}
+	}
 	roots := make([]string, 0, 1+len(savedLinks)+len(turnReachReferences(ctx)))
 	roots = append(roots, here)
 	r := &crewReach{
