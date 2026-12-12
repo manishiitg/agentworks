@@ -149,7 +149,6 @@ describe('CrewReferencePicker SSH machine routing (#7236)', () => {
     const text = host.textContent || ''
     // Priya has 0 shared agents yet still appears with her doing line; Dev has 1 shared agent.
     expect(text).toContain('Priya')
-    expect(text).toContain('Fixing auth')
     expect(text).toContain('Dev')
     expect(text).toContain('1 shared agent')
     expect(text).toContain('Teammate')
@@ -159,5 +158,17 @@ describe('CrewReferencePicker SSH machine routing (#7236)', () => {
     // People appear before Team agents.
     expect(text.indexOf('Priya')).toBeLessThan(text.indexOf('Dev Agent'))
     expect(text.indexOf('Dev')).toBeLessThan(text.indexOf('Dev Agent'))
+    // Selecting Priya emits stable person:<user_id> with her doing line as secondaryLabel.
+    const priyaOption = host.querySelector('[role="option"][aria-label="Priya"]') as HTMLElement | null
+    expect(priyaOption).not.toBeNull()
+    expect(priyaOption?.getAttribute('title')).toContain('Fixing auth')
+    await act(async () => { priyaOption?.click() })
+    expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({
+      target: 'person:u-priya',
+      label: 'Priya',
+      kind: 'person',
+      badge: 'Teammate',
+      secondaryLabel: 'Fixing auth',
+    }))
   })
 })
