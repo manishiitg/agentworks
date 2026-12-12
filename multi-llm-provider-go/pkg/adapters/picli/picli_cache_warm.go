@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
@@ -17,6 +18,21 @@ import (
 // "streaming": refreshes only while a turn is running (long tool runs), where the spend is counted in that turn's cost.
 const piCacheWarmingMode = "streaming"
 
+// piDefaultHTTPIdleTimeoutMS is the default Pi `httpIdleTimeoutMs` AgentWorks stages into managed sessions (2 minutes).
+// Pi's own default is 5 minutes (300_000 ms), so two stalled upstream attempts inside silent provider retries (e.g.
+// google-ai-ultra / google-interactions) reach AgentWorks' 10-minute PLAT-153 wedge silence watchdog before Pi's own
+// visible auto_retry recovery fires. At 2 minutes, a hung request times out promptly and recovers via auto_retry.
+const piDefaultHTTPIdleTimeoutMS = 120_000
+
+func piHTTPIdleTimeoutMS() int {
+	if raw := strings.TrimSpace(os.Getenv("PI_HTTP_IDLE_TIMEOUT_MS")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n >= 0 {
+			return n
+		}
+	}
+	return piDefaultHTTPIdleTimeoutMS
+}
+
 // piSessionEntry is the part of a Pi session entry (RPC entry_appended) AgentWorks reads.
 type piSessionEntry struct {
 	Type  string      `json:"type"`
@@ -25,7 +41,8 @@ type piSessionEntry struct {
 	Usage *piRPCUsage `json:"usage"`
 }
 
-// mergePiCacheWarmingSettings sets cacheWarming over a deployment's validated settings.json (thinking keys only).
+// mergePiCacheWarmingSettings sets AgentWorks' managed session defaults (`cacheWarming` and `httpIdleTimeoutMs` when
+// not already set) over a deployment's validated settings.json (thinking keys only).
 func mergePiCacheWarmingSettings(template []byte) ([]byte, error) {
 	settings := map[string]json.RawMessage{}
 	if len(template) > 0 {
@@ -34,6 +51,9 @@ func mergePiCacheWarmingSettings(template []byte) ([]byte, error) {
 		}
 	}
 	settings["cacheWarming"] = json.RawMessage(`"` + piCacheWarmingMode + `"`)
+	if _, exists := settings["httpIdleTimeoutMs"]; !exists {
+		settings["httpIdleTimeoutMs"] = json.RawMessage(strconv.Itoa(piHTTPIdleTimeoutMS()))
+	}
 	return json.Marshal(settings)
 }
 
@@ -80,7 +100,7 @@ func logPiProcessStart(prefix []string, nativeID, provider string) {
 	} else if len(prefix) > 1 {
 		version = "npx-latest"
 	}
-	log.Printf("[PI_CLI] event=process_start session=%s provider=%s pi_version=%s cache_warming=%s", nativeID, provider, version, piCacheWarmingMode)
+	log.Printf("[PI_CLI] event=process_start session=%s provider=%s pi_version=%s cache_warming=%s http_idle_timeout_ms=%d", nativeID, provider, version, piCacheWarmingMode, piHTTPIdleTimeoutMS())
 }
 
 // piInstalledVersion walks up from the resolved pi binary to the @earendil-works/pi-coding-agent package.json.
