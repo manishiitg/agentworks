@@ -3,6 +3,13 @@ import { ensurePcmWorklet, startPcmCapture, type PcmCapture } from './pcmCapture
 
 export type VoiceDictationState = 'idle' | 'starting' | 'listening' | 'finishing' | 'error'
 
+export type VoiceStopOptions = {
+  /** Extra milliseconds to keep capturing audio after stop() is called before
+   *  flushing and sending {"action":"finish"}. Used on hold-to-talk releases so
+   *  the last syllable isn't clipped when a key or finger lifts slightly early. */
+  tailMs?: number
+}
+
 type VoiceStreamMessage = {
   type: 'partial' | 'final' | 'error'
   text?: string
@@ -60,18 +67,28 @@ export function useVoiceDictation(options: VoiceDictationOptions) {
   const analyserFrameRef = useRef<number | null>(null)
   const committedRef = useRef('')
   const finishWaiterRef = useRef<((text: string) => void) | null>(null)
+  const tailTimerRef = useRef<number | null>(null)
+  const abortTailRef = useRef<((text: string) => void) | null>(null)
+  const stopPromiseRef = useRef<Promise<string> | null>(null)
   const stateRef = useRef<VoiceDictationState>('idle')
   const sessionSeqRef = useRef(0)
   const mounted = useRef(true)
   const setStateBoth = useCallback((next: VoiceDictationState) => { stateRef.current = next; setState(next) }, [])
 
-  const stopCapture = useCallback(() => {
+  const clearTailTimer = useCallback(() => {
+    if (tailTimerRef.current !== null) {
+      window.clearTimeout(tailTimerRef.current)
+      tailTimerRef.current = null
+    }
+  }, [])
+
+  const stopCapture = useCallback((flush = false) => {
     if (analyserFrameRef.current !== null) {
       cancelAnimationFrame(analyserFrameRef.current)
       analyserFrameRef.current = null
     }
     setLevel(0)
-    captureRef.current?.stop()
+    captureRef.current?.stop(flush)
     captureRef.current = null
     mediaStreamRef.current?.getTracks().forEach((track) => track.stop())
     mediaStreamRef.current = null
@@ -94,12 +111,16 @@ export function useVoiceDictation(options: VoiceDictationOptions) {
     mounted.current = true
     return () => {
       mounted.current = false
-      stopCapture()
+      clearTailTimer()
+      stopCapture(false)
       closeSocket()
+      abortTailRef.current?.('')
+      abortTailRef.current = null
       finishWaiterRef.current?.('')
       finishWaiterRef.current = null
+      stopPromiseRef.current = null
     }
-  }, [stopCapture, closeSocket])
+  }, [stopCapture, closeSocket, clearTailTimer])
 
   const start = useCallback(async () => {
     if (stateRef.current === 'starting' || stateRef.current === 'listening' || stateRef.current === 'finishing') return
@@ -173,6 +194,13 @@ export function useVoiceDictation(options: VoiceDictationOptions) {
       ws.onclose = () => {
         if (wsRef.current === ws) {
           wsRef.current = null
+          clearTailTimer()
+          if (abortTailRef.current) {
+            const resolve = abortTailRef.current
+            abortTailRef.current = null
+            stopCapture(false)
+            resolve(committedRef.current)
+          }
           if (finishWaiterRef.current) {
             const resolve = finishWaiterRef.current
             finishWaiterRef.current = null
@@ -200,64 +228,104 @@ export function useVoiceDictation(options: VoiceDictationOptions) {
       const capture = await startPcmCapture(audioCtx, stream, (pcm16) => {
         if (ws.readyState === WebSocket.OPEN) ws.send(pcm16)
       })
-      if (!mounted.current || sessionSeqRef.current !== seq) { capture.stop(); stopCapture(); closeSocket(); return }
+      if (!mounted.current || sessionSeqRef.current !== seq) { capture.stop(false); stopCapture(false); closeSocket(); return }
       captureRef.current = capture
 
       setStateBoth('listening')
     } catch (err) {
       if (sessionSeqRef.current !== seq) return
-      stopCapture()
+      stopCapture(false)
       closeSocket()
       if (!mounted.current) return
       setError(err instanceof Error ? err.message : 'microphone access failed')
       setStateBoth('error')
     }
-  }, [streamUrl, onText, onStart, stopCapture, closeSocket, setStateBoth])
+  }, [streamUrl, onText, onStart, stopCapture, closeSocket, clearTailTimer, setStateBoth])
 
-  /** Stops the mic, flushes the server, and resolves with the whole committed
-   *  transcript of this session. */
-  const stop = useCallback((): Promise<string> => {
-    stopCapture()
+  /** Stops the mic (after an optional capture tail), flushes any buffered PCM
+   *  and the server, and resolves with the whole committed transcript. */
+  const stop = useCallback((stopOptions?: VoiceStopOptions): Promise<string> => {
+    if (stopPromiseRef.current) return stopPromiseRef.current
     const ws = wsRef.current
     if (!ws || ws.readyState !== WebSocket.OPEN) {
+      stopCapture(false)
       closeSocket()
       setStateBoth('idle')
       return Promise.resolve(committedRef.current)
     }
+    const seq = sessionSeqRef.current
+    const tailMs = Math.max(0, stopOptions?.tailMs ?? 0)
     setStateBoth('finishing')
-    return new Promise<string>((resolve) => {
-      const timer = window.setTimeout(() => {
-        if (finishWaiterRef.current) {
-          finishWaiterRef.current = null
-          resolve(committedRef.current)
+
+    const promise = new Promise<string>((resolve) => {
+      const flushAndFinish = () => {
+        abortTailRef.current = null
+        clearTailTimer()
+        if (!mounted.current || sessionSeqRef.current !== seq) {
+          stopCapture(false)
+          resolve('')
+          return
         }
-      }, finishTimeoutMs)
-      finishWaiterRef.current = (text) => {
-        window.clearTimeout(timer)
-        resolve(text)
+        // Flush any remaining partial PCM chunk into the open WebSocket before
+        // sending the finish marker so the last ~0–160 ms isn't discarded.
+        stopCapture(true)
+        if (wsRef.current !== ws || ws.readyState !== WebSocket.OPEN) {
+          resolve(committedRef.current)
+          return
+        }
+        const timer = window.setTimeout(() => {
+          if (finishWaiterRef.current) {
+            finishWaiterRef.current = null
+            resolve(committedRef.current)
+          }
+        }, finishTimeoutMs)
+        finishWaiterRef.current = (text) => {
+          window.clearTimeout(timer)
+          resolve(text)
+        }
+        ws.send(JSON.stringify({ action: 'finish' }))
       }
-      ws.send(JSON.stringify({ action: 'finish' }))
+
+      if (tailMs > 0) {
+        abortTailRef.current = resolve
+        tailTimerRef.current = window.setTimeout(flushAndFinish, tailMs)
+      } else {
+        flushAndFinish()
+      }
     }).finally(() => {
-      closeSocket()
-      setLiveText('')
-      setStateBoth('idle')
+      clearTailTimer()
+      abortTailRef.current = null
+      if (stopPromiseRef.current === promise) stopPromiseRef.current = null
+      if (sessionSeqRef.current === seq) {
+        closeSocket()
+        setLiveText('')
+        setStateBoth('idle')
+      }
     })
-  }, [stopCapture, closeSocket, finishTimeoutMs, setStateBoth])
+
+    stopPromiseRef.current = promise
+    return promise
+  }, [stopCapture, closeSocket, clearTailTimer, finishTimeoutMs, setStateBoth])
 
   /** Aborts the active recording without flushing or delivering any text. */
   const cancel = useCallback(() => {
     sessionSeqRef.current += 1
+    clearTailTimer()
+    const tailAbort = abortTailRef.current
+    abortTailRef.current = null
     const waiter = finishWaiterRef.current
     finishWaiterRef.current = null
-    stopCapture()
+    stopPromiseRef.current = null
+    stopCapture(false)
     closeSocket()
     committedRef.current = ''
     setLiveText('')
     setTranscript('')
     setError(null)
     setStateBoth('idle')
+    tailAbort?.('')
     waiter?.('')
-  }, [stopCapture, closeSocket, setStateBoth])
+  }, [stopCapture, closeSocket, clearTailTimer, setStateBoth])
 
   const clearError = useCallback(() => {
     setError(null)
