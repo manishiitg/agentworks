@@ -11,6 +11,7 @@ import { desktopMachineRequest } from '../../services/desktopConnections'
 import { useChatStore } from '../../stores/useChatStore'
 import { Button } from '../../components/ui/Button'
 import { sendToOpenChat } from '../../utils/agentPurposeDraft'
+import { openTeamSetupChat } from './teamSetupChat'
 import { openAppPage } from '../../utils/appNavigation'
 import ModalPortal from '../../components/ui/ModalPortal'
 import { answerTeamInvite, changeCrewPerson, crewPeople, saveTeam, switchTeam, teamChanged, teamError, teamFailure, teamFolders, teamRequest, useTeamTab, type CrewPeopleChange, type CrewPeoplePerson, type CrewPeopleView, type TeamConfirm, type Team, type TeamFolderListing, type TeamInvite, type TeamJoinPreview, type TeamTabAgent, type TeamTabPerson, type TeamTabView, type TeamTarget } from './teamApi'
@@ -55,17 +56,34 @@ function useSave() {
 const askTitle = 'Ask your AI agent how to set this up'
 // Before Mac online pairs the Mac app's own Crew there is no server reply with the cards' messages yet.
 const UNPAIRED_ASKS: Record<string, string> = {
+  team: 'Help me set up a Team for this project: explain how Team sharing works in plain words, check whether this project is online yet, and guide me through adding teammates and choosing what to share.',
   mac: 'Explain Remote Control for this project: is it on, and what turning it on lets me do from the website, my phone and my other apps. Help me turn it on.',
   publish: 'Help me publish this project to the server.',
 }
 
 /** The small Ask pill on every Access/Team card (owner, 6 Nov): sends the server's message for the card (or the
- * prompt given) to the viewer's own agent, which looks first and changes only when the person says so. */
+ * prompt given) to the viewer's own agent, which looks first and changes only when the person says so.
+ * Team setup (card="team") opens a fresh dedicated setup chat so it never inherits an imported work chat (#7309). */
 export function AskButton({ projectId, card, prompt, label = 'Ask' }: { projectId: string; card?: string; prompt?: string; label?: string }) {
   const { view } = useTeamTab(projectId)
+  const [opening, setOpening] = useState(false)
   const text = prompt || (card ? view?.asks?.[card] || UNPAIRED_ASKS[card] : '') || ''
-  return <button type="button" title={askTitle} aria-label={label === 'Ask' ? askTitle : label} disabled={!text} className="shrink-0 rounded-full border border-border px-2.5 py-0.5 text-xs hover:bg-muted disabled:opacity-50"
-    onClick={() => { if (!sendToOpenChat(projectId, text)) useChatStore.getState().addToast('Open one of your own agent chats in this project, then try again.', 'info') }}>{label}</button>
+  const isTeamSetup = card === 'team'
+  const handleClick = () => {
+    if (isTeamSetup) {
+      if (opening) return
+      setOpening(true)
+      void openTeamSetupChat(projectId, text, 'team_setup_ask')
+        .then(result => {
+          if (!result) useChatStore.getState().addToast('Could not open a fresh Team setup chat. Try again.', 'error')
+        })
+        .finally(() => setOpening(false))
+      return
+    }
+    if (!sendToOpenChat(projectId, text)) useChatStore.getState().addToast('Open one of your own agent chats in this project, then try again.', 'info')
+  }
+  return <button type="button" title={askTitle} aria-label={label === 'Ask' ? askTitle : label} disabled={!text || opening} className="shrink-0 rounded-full border border-border px-2.5 py-0.5 text-xs hover:bg-muted disabled:opacity-50"
+    onClick={handleClick}>{label}</button>
 }
 
 /** One read of the Crew's folders through the server (a size: path=…); undefined until it answers. */
