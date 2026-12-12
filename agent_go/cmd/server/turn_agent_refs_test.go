@@ -327,3 +327,37 @@ func TestUpdateLiveTurnReachRefsForRetainedCLI(t *testing.T) {
 		t.Fatalf("restore must reinstate previous shared-agent restriction if live delivery fails, got %+v", restoredShared)
 	}
 }
+
+
+// Protects #7215 PR 4: #person:<owner_id> tags resolve strictly by stable owner_id against already-admitted
+// Team agents (never display name, never own agents, never non-team agents, never unknown/private people).
+func TestMatchDirectoryRowsByOwnerAndPersonTag(t *testing.T) {
+	dir := map[string]interface{}{
+		"agents": []map[string]interface{}{
+			{"kind": "team_agent", "owner_id": "u-riya-1", "owner": "Riya", "name": "Backend", "target": "agent:riya1/backend", "can_read_chat": true, "online": true},
+			{"kind": "team_agent", "owner_id": "u-riya-1", "owner": "Riya", "name": "Notes", "target": "agent:riya1/notes", "can_read_chat": false, "online": false},
+			// Second teammate with identical display name must NOT merge with u-riya-1.
+			{"kind": "team_agent", "owner_id": "u-riya-2", "owner": "Riya", "name": "Design", "target": "agent:riya2/design", "can_read_chat": true, "online": true},
+			{"kind": "team_agent", "owner_id": "u-self", "owner": "Self", "yours": true, "name": "Mine", "target": "agent:self/mine"},
+			{"kind": "hosted_agent", "owner_id": "u-riya-1", "owner": "Riya", "name": "PrivateHosted", "target": "agent:riya1/private"},
+		},
+	}
+	rows, label := matchDirectoryRowsByOwnerID(dir, "u-riya-1")
+	if label != "Riya" || len(rows) != 2 {
+		t.Fatalf("expected 2 team_agent rows for u-riya-1, got label=%q len=%d", label, len(rows))
+	}
+	rows2, label2 := matchDirectoryRowsByOwnerID(dir, "u-riya-2")
+	if label2 != "Riya" || len(rows2) != 1 || rows2[0]["target"] != "agent:riya2/design" {
+		t.Fatalf("same-name teammate must resolve distinctly by ID, got label=%q rows=%+v", label2, rows2)
+	}
+	// Display name alone must never match as an ID.
+	if rows, _ := matchDirectoryRowsByOwnerID(dir, "Riya"); len(rows) != 0 {
+		t.Fatalf("display name must not match owner_id lookup, got %d", len(rows))
+	}
+	if rows, _ := matchDirectoryRowsByOwnerID(dir, "u-self"); len(rows) != 0 {
+		t.Fatalf("own agents must not match #person: lookup, got %d", len(rows))
+	}
+	if rows, _ := matchDirectoryRowsByOwnerID(dir, "u-outsider"); len(rows) != 0 {
+		t.Fatalf("unknown person must not match, got %d", len(rows))
+	}
+}

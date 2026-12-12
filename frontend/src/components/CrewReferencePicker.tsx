@@ -38,7 +38,7 @@ export interface CrewReference {
   chatId?: string
   /** Owning project ID for filtering out the current chat at render time. */
   ownerCrewId?: string
-  kind: 'agent' | 'project'
+  kind: 'agent' | 'project' | 'person'
   section: ReferenceSectionKey
   icon?: string
   secondaryLabel?: string
@@ -63,6 +63,7 @@ export interface DirectoryAgentRow {
   label?: string
   agent_name?: string
   owner?: string
+  owner_id?: string
   team_name?: string
   team_project_id?: string
   crew_id?: string
@@ -400,7 +401,41 @@ function buildDirectoryItems(
     }
   }
 
-  // Within each agent section: online first, then alphabetical.
+  // Synthesize one `#person:<owner_id>` reference per teammate with shared Team agents (#7215),
+  // keyed by stable owner user_id (never display name) so same-name teammates don't merge and renames don't break refs.
+  const teamOwners = new Map<string, { ownerId: string; label: string; count: number; online: boolean; teamName: string }>()
+  for (const agent of agents) {
+    if (agent.section !== 'team') continue
+    const sourceRow = rowByPresetId.get(agent.presetId)
+    const ownerId = (sourceRow?.owner_id || '').trim()
+    const ownerLabel = (sourceRow?.owner || '').trim()
+    if (!ownerId || !ownerLabel) continue
+    const existing = teamOwners.get(ownerId)
+    const teamName = (sourceRow?.team_name || '').trim()
+    if (existing) {
+      existing.count += 1
+      existing.online = existing.online || Boolean(agent.online)
+      if (!existing.teamName && teamName) existing.teamName = teamName
+    } else {
+      teamOwners.set(ownerId, { ownerId, label: ownerLabel, count: 1, online: Boolean(agent.online), teamName })
+    }
+  }
+  for (const entry of teamOwners.values()) {
+    agents.push({
+      presetId: `person:${entry.ownerId}`,
+      label: entry.label,
+      workspacePath: '',
+      target: `person:${entry.ownerId}`,
+      kind: 'person',
+      section: 'team',
+      secondaryLabel: entry.count === 1 ? '1 shared agent' : `${entry.count} shared agents`,
+      badge: entry.teamName ? `Teammate · ${entry.teamName}` : 'Teammate',
+      online: entry.online,
+      matchAliases: entry.teamName ? [entry.teamName, 'teammate'] : ['teammate'],
+    })
+  }
+
+  // Within each agent section: people first in Team, then online first, then alphabetical.
   const sectionRank: Record<ReferenceSectionKey, number> = {
     this_project: 0,
     team: 1,
@@ -410,6 +445,7 @@ function buildDirectoryItems(
   }
   agents.sort((a, b) => {
     if (a.section !== b.section) return sectionRank[a.section] - sectionRank[b.section]
+    if ((a.kind === 'person') !== (b.kind === 'person')) return a.kind === 'person' ? -1 : 1
     if (Boolean(a.online) !== Boolean(b.online)) return a.online ? -1 : 1
     const byLabel = a.label.localeCompare(b.label)
     if (byLabel !== 0) return byLabel
@@ -1531,7 +1567,7 @@ export function CrewReferencePicker({
               {group.items.map(item => {
                 const isSelected = selectedItem === item
                 const rightMeta =
-                  item.kind === 'agent'
+                  item.kind === 'agent' || item.kind === 'person'
                     ? item.badge
                     : item.machineName
                       ? (item.linked ? `${item.machineName} · Linked` : item.machineName)
@@ -1541,8 +1577,8 @@ export function CrewReferencePicker({
                           ? 'Shared'
                           : undefined
                 const tooltip =
-                  item.kind === 'agent'
-                    ? [item.label, item.badge, item.secondaryLabel, item.target].filter(Boolean).join('\n')
+                  item.kind === 'agent' || item.kind === 'person'
+                    ? [item.label, item.badge, item.secondaryLabel, item.kind === 'agent' ? item.target : ''].filter(Boolean).join('\n')
                     : [item.secondaryLabel, item.shared ? 'Shared with you · Open from Artifacts' : '', item.workspacePath]
                         .filter(Boolean)
                         .join('\n') || item.label

@@ -30,7 +30,7 @@ export function getComposerTrigger(text: string, caret: number, selectionEnd = c
       return { kind, start, end, query }
     }
     if (kind === '#') {
-      if (/^(?:agent|crew|project|workflow):/i.test(raw)) return null
+      if (/^(?:agent|crew|project|workflow|person):/i.test(raw)) return null
       if (!/^[\p{L}\p{N}_:&/+\-]*$/u.test(raw)) return null
       const tail = /^[^\s]*/u.exec(text.slice(caret))![0]
       return { kind, start, end: caret + tail.length, query: raw }
@@ -49,7 +49,7 @@ export function getComposerTrigger(text: string, caret: number, selectionEnd = c
   const hashMatch = /(?:^|\s)#([\p{L}\p{N}][\p{L}\p{N}_:&/+\- ]{0,48})$/u.exec(before)
   if (!hashMatch) return null
   const raw = hashMatch[1]
-  if (/^(?:agent|crew|project|workflow):/i.test(raw) || /\s{2,}/.test(raw)) return null
+  if (/^(?:agent|crew|project|workflow|person):/i.test(raw) || /\s{2,}/.test(raw)) return null
   const start = caret - raw.length - 1
   const tail = /^[^\s]*/u.exec(text.slice(caret))![0]
   return { kind: '#', start, end: caret + tail.length, query: raw }
