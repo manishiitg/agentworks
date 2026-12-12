@@ -61,6 +61,7 @@ func (api *StreamingAPI) switchCrewTeam(ctx context.Context, claims *UserClaims,
 		return out, err
 	}
 	team.On = on
+	team.Repos = crewFolderRepos(roots.Files)
 	if _, manifest, ok := api.resolveExternalWorkspace(ctx, claims, project); ok {
 		team.Name = firstNonEmptyTrimmed(manifest.Title, manifest.Label)
 	}

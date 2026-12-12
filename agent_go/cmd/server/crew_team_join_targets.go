@@ -7,6 +7,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
 	"strings"
 
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
@@ -40,6 +43,31 @@ type crewTeamJoinTarget struct {
 // crewTeamJoinTarget is the same check for the list and right before linking: the saved Team and online state on
 // this Mac decide, not the picker.
 func (api *StreamingAPI) crewTeamJoinTarget(ctx context.Context, claims *UserClaims, project string) (crewTeamJoinTarget, error) {
+	out, err := api.crewTeamJoinCheck(ctx, claims, project)
+	if err != nil {
+		return out, err
+	}
+	tabs, main, err := api.macCrewAgents(ctx, claims, project)
+	if err != nil {
+		return out, err
+	}
+	if main.ConversationKey != "" && main.CanWrite {
+		out.agents = append(out.agents, crewTeamJoinAgent{Tab: macDefaultTab, Name: firstNonEmptyTrimmed(main.Name, "Main")})
+	}
+	for _, tab := range tabs {
+		if _, id, ok := strings.Cut(tab.ConversationKey, codeChatSideMarker); ok {
+			out.agents = append(out.agents, crewTeamJoinAgent{Tab: id, Name: tab.Name})
+		}
+	}
+	out.AgentCount = len(out.agents)
+	return out, nil
+}
+
+// crewTeamJoinOwnTeam is why a project that already has its own Team can't take an invited one (one Team per project).
+const crewTeamJoinOwnTeam = "Has its own Team · can't take a second one"
+
+// crewTeamJoinCheck is whether one of the person's projects on this Mac can take a Team, without reading its chats.
+func (api *StreamingAPI) crewTeamJoinCheck(ctx context.Context, claims *UserClaims, project string) (crewTeamJoinTarget, error) {
 	out := crewTeamJoinTarget{ProjectID: project}
 	if !IsLocalMode() || ownerOfCrewProjectID(project) != claims.UserID {
 		return out, fmt.Errorf("Choose one of your own projects on this Mac.")
@@ -64,24 +92,126 @@ func (api *StreamingAPI) crewTeamJoinTarget(ctx context.Context, claims *UserCla
 	case err != nil:
 		return out, fmt.Errorf("This project's online setup could not be checked.")
 	case state.TeamOn || state.MemberOf != "" || team.On:
-		out.Reason = "Already in a Team"
+		out.Reason = crewTeamJoinOwnTeam
 	case binding != nil:
 		out.Reason = "Already online. Turn Run online off for it first."
 	}
-	tabs, main, err := api.macCrewAgents(ctx, claims, project)
+	out.CanJoin = out.Reason == ""
+	return out, nil
+}
+
+// crewTeamJoinProject is one row of "Join into a project you already have": the server says which can take the Team
+// and which has the same code as the Team (suggested first).
+type crewTeamJoinProject struct {
+	ProjectID string `json:"project_id"`
+	Name      string `json:"name"`
+	Folder    string `json:"folder,omitempty"`
+	CanJoin   bool   `json:"can_join"`
+	Reason    string `json:"reason,omitempty"`
+	SameCode  bool   `json:"same_code,omitempty"`
+}
+
+// crewTeamJoinProjects lists the person's own projects on this Mac for a Team invite: same code first, then the
+// ones that can take the Team, then the ones that can't (greyed with the reason).
+func (api *StreamingAPI) crewTeamJoinProjects(ctx context.Context, claims *UserClaims, repos []string) []crewTeamJoinProject {
+	out := []crewTeamJoinProject{}
+	if !IsLocalMode() {
+		return out
+	}
+	records, err := defaultProjectOwners().All()
 	if err != nil {
-		return out, err
+		log.Printf("[TEAM_JOIN] event=existing_list_failed reason=%q", err)
+		return out
 	}
-	if main.ConversationKey != "" && main.CanWrite {
-		out.agents = append(out.agents, crewTeamJoinAgent{Tab: macDefaultTab, Name: firstNonEmptyTrimmed(main.Name, "Main")})
+	seen := map[string]bool{}
+	for _, record := range records {
+		id := strings.TrimSpace(record.ProjectID)
+		if record.Product != crewProfileID || record.OwnerID != claims.UserID || id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		target, err := api.crewTeamJoinCheck(ctx, claims, id)
+		if err != nil {
+			continue
+		}
+		row := crewTeamJoinProject{ProjectID: id, Name: target.Name, Folder: target.Folder, CanJoin: target.CanJoin, Reason: target.Reason}
+		row.SameCode = crewReposOverlap(crewFolderRepos(target.Folder), repos)
+		out = append(out, row)
 	}
-	for _, tab := range tabs {
-		if _, id, ok := strings.Cut(tab.ConversationKey, codeChatSideMarker); ok {
-			out.agents = append(out.agents, crewTeamJoinAgent{Tab: id, Name: tab.Name})
+	rank := func(p crewTeamJoinProject) int {
+		switch {
+		case p.CanJoin && p.SameCode:
+			return 0
+		case p.CanJoin:
+			return 1
+		}
+		return 2
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if rank(out[i]) != rank(out[j]) {
+			return rank(out[i]) < rank(out[j])
+		}
+		return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name)
+	})
+	return out
+}
+
+const crewTeamMaxRepos = 5
+
+var crewTeamRepoKey = regexp.MustCompile(`^[a-z0-9][a-z0-9._:/-]{0,199}$`)
+
+// crewTeamCleanRepos keeps well-formed remote repository keys (normalizeGitRepoID); a folder name alone ("local/…")
+// is not the same code.
+func crewTeamCleanRepos(in []string) []string {
+	out := []string{}
+	for _, repo := range in {
+		repo = strings.ToLower(strings.TrimSpace(repo))
+		if crewTeamRepoKey.MatchString(repo) && !strings.HasPrefix(repo, "local/") && !slices.Contains(out, repo) && len(out) < crewTeamMaxRepos {
+			out = append(out, repo)
 		}
 	}
-	out.AgentCount, out.CanJoin = len(out.agents), out.Reason == ""
-	return out, nil
+	if len(out) == 0 {
+		return nil
+	}
+	sort.Strings(out)
+	return out
+}
+
+// crewFolderRepos is the code in a project folder: the folder itself, its folders and code/<repo>, each a git checkout
+// with a remote. Read from disk, no git command.
+func crewFolderRepos(root string) []string {
+	if root == "" {
+		return nil
+	}
+	found := []string{}
+	add := func(dir string) {
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); err != nil {
+			return
+		}
+		if checkout, ok := inspectGitCheckout(dir); ok {
+			found = append(found, checkout.repo)
+		}
+	}
+	add(root)
+	for _, parent := range []string{root, filepath.Join(root, "code")} {
+		entries, err := os.ReadDir(parent)
+		if err != nil {
+			continue
+		}
+		for i, entry := range entries {
+			if i >= 200 {
+				break
+			}
+			if entry.IsDir() && !strings.HasPrefix(entry.Name(), ".") {
+				add(filepath.Join(parent, entry.Name()))
+			}
+		}
+	}
+	return crewTeamCleanRepos(found)
+}
+
+func crewReposOverlap(a, b []string) bool {
+	return slices.ContainsFunc(a, func(repo string) bool { return slices.Contains(b, repo) })
 }
 
 // crewTeamJoinProjectAt finds the person's own project whose folder is exactly the chosen folder (owner, 7 Dec:
@@ -135,7 +265,7 @@ func (api *StreamingAPI) previewCrewTeamJoinFolder(w http.ResponseWriter, r *htt
 		externalError(w, 409, "team_connection_required", err.Error())
 		return
 	}
-	shared := crewTeamJoinShared(r, claims.UserID, c, project)
+	shared, _ := crewTeamJoinShared(r, claims.UserID, c, project)
 	moveNotice := crewTeamJoinMoveNotice(r.Context(), claims.UserID, c, project, team)
 	if local := api.crewTeamJoinProjectAt(r.Context(), claims, folder); local != "" {
 		target, err := api.crewTeamJoinTarget(r.Context(), claims, local)

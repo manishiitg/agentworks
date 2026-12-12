@@ -245,8 +245,11 @@ func TestTeamAgentDefaultKeepsExplicitOnlyMe(t *testing.T) {
 // #5277 (owner, 1 Dec): accepting a Team invite into a project already on this Mac. The real join handler refuses a
 // project that isn't the person's, is already in a Team or is online, before accepting the invite; a linked project
 // keeps its chats, backs up its chat instructions, and its existing agents start Only me.
+// #7510: the list of the person's projects suggests the one with the Team's code, refuses one that has its own Team,
+// and the join log names the mode.
 func TestTeamInviteIntoExistingProjectKeepsAgentsOnlyMe(t *testing.T) {
 	desktopTestEnvironment(t)
+	logs := captureLogs(t)
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
 	f, _ := newExternalCrewCommandFixture(t)
 	claims := &UserClaims{UserID: "owner", Username: "owner"}
@@ -267,7 +270,17 @@ func TestTeamInviteIntoExistingProjectKeepsAgentsOnlyMe(t *testing.T) {
 	if err = defaultProjectOwners().Register(projectOwnerRecord{Product: crewProfileID, Folder: "invited", OwnerID: "other", ProjectID: "invited"}); err != nil {
 		t.Fatal(err)
 	}
-	remoteTeam := crewTeam{ProjectID: "invited", OwnerID: "other", On: true, Name: "Team example", People: []crewTeamPerson{{UserID: "owner", Invited: true}}, Folder: crewTeamFolder{ID: "invited-files", Folders: []string{"docs"}}}
+	remoteTeam := crewTeam{ProjectID: "invited", OwnerID: "other", On: true, Name: "Team example", People: []crewTeamPerson{{UserID: "owner", Invited: true}}, Folder: crewTeamFolder{ID: "invited-files", Folders: []string{"docs"}}, Repos: []string{"example/website"}}
+	// The person's project is a checkout of the Team's code.
+	if err = os.MkdirAll(filepath.Join(roots.Files, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(roots.Files, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(roots.Files, ".git", "config"), []byte("[remote \"origin\"]\n\turl = git@github.com:Example/website.git\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err = writeCrewTeam(remoteTeam); err != nil {
 		t.Fatal(err)
 	}
@@ -305,6 +318,23 @@ func TestTeamInviteIntoExistingProjectKeepsAgentsOnlyMe(t *testing.T) {
 	if w := request(`{"local_project":"team"}`); w.Code < 400 || accepts != 0 {
 		t.Fatalf("project already in a Team accepted: %d %s", w.Code, w.Body.String())
 	}
+	listed := func() crewTeamJoinProject {
+		t.Helper()
+		lw := httptest.NewRecorder()
+		lr := desktopTestRequest(http.MethodGet, "/api/desktop-connections/saved/crew-teams/invited/join?name=Invited&projects=1", "", "owner")
+		lr = mux.SetURLVars(lr, map[string]string{"connection": "saved", "project": "invited"})
+		f.api.handleDesktopCrewTeamJoin(lw, lr)
+		var out struct {
+			Projects []crewTeamJoinProject `json:"projects"`
+		}
+		if lw.Code != http.StatusOK || json.Unmarshal(lw.Body.Bytes(), &out) != nil || len(out.Projects) == 0 || out.Projects[0].ProjectID != "team" {
+			t.Fatalf("own projects not listed: %d %s", lw.Code, lw.Body.String())
+		}
+		return out.Projects[0]
+	}
+	if p := listed(); p.CanJoin || p.Reason != crewTeamJoinOwnTeam {
+		t.Fatalf("a project with its own Team was offered: %+v", p)
+	}
 	if err = writeCrewTeamState("team", func(s *crewTeamLocalState) { s.TeamOn = false }); err != nil {
 		t.Fatal(err)
 	}
@@ -320,6 +350,9 @@ func TestTeamInviteIntoExistingProjectKeepsAgentsOnlyMe(t *testing.T) {
 	}
 	if err = os.Remove(filepath.Join(stateRoot, "crew-sync", "team.json")); err != nil {
 		t.Fatal(err)
+	}
+	if p := listed(); !p.CanJoin || !p.SameCode {
+		t.Fatalf("the project with the Team's code was not suggested: %+v", p)
 	}
 	// Choose a folder… (owner, 7 Dec): the server previews a chosen folder. The project's own folder links that
 	// project (#5518: found by record.ProjectID); any other folder gets the Team's project there.
@@ -369,6 +402,9 @@ func TestTeamInviteIntoExistingProjectKeepsAgentsOnlyMe(t *testing.T) {
 	}
 	if state := readCrewTeamState("team"); state.MemberOf != "invited" {
 		t.Fatal("existing project is not the Team's copy")
+	}
+	if !strings.Contains(logs.String(), "event=joined mode=existing_project suggested=true") {
+		t.Fatal("join log must name the mode and whether the suggested project was picked")
 	}
 	after, err := defaultProductConversationRegistryStore().loadDocument(ctx, productConversationRegistryPath("owner"))
 	if err != nil {

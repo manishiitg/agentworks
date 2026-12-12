@@ -5,9 +5,11 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { TeamInviteLine, TeamInviteProvider } from './TeamInviteRow'
 import { answerTeamInvite, type TeamInvite } from '../../products/work/teamApi'
 import { desktopRequest } from '../../services/desktopConnections'
+import { reportClientEvent } from '../../services/clientEvents'
 import { openSidebarProject } from './SidebarServerGroup'
 import { useProjectMenuHistoryStore, connectedWorkHistoryScope } from '../../stores/useProjectMenuHistoryStore'
 vi.mock('../../services/desktopConnections',()=>({desktopRequest:vi.fn()}))
+vi.mock('../../services/clientEvents',()=>({reportClientEvent:vi.fn()}))
 let listed:TeamInvite[]=[],mac=true,person='first'
 vi.mock('../../products/work/teamApi',()=>({answerTeamInvite:vi.fn(),useTeamInvites:()=>listed}))
 vi.mock('./SidebarServerGroup',()=>({openSidebarProject:vi.fn()}))
@@ -17,92 +19,51 @@ vi.mock('../../stores/useAuthStore',()=>({useAuthStore:(select:any)=>select({use
 vi.mock('../../stores/useWorkspaceConnectionStore',()=>({getRawActiveWorkspaceId:()=>ws.id,getWorkspaceScopedStorageKey:(key:string)=>key,useWorkspaceConnectionStore:(select:any)=>select({activeWorkspaceId:ws.id})}))
 Object.assign(globalThis,{IS_REACT_ACT_ENVIRONMENT:true})
 const host=document.createElement('div');document.body.append(host);const root=createRoot(host)
-const invite=(id:string):TeamInvite=>({project_id:id,name:`Team ${id}`,owner_name:'Teammate',connection:'saved',can_add_to_mac:true,notice:{line:`Teammate invited you to Team ${id} · 3 people · 4 agents`,multiple:'{count} Team invites · {names}',joined:`Joined Team ${id} · its own project · available online`,join:'Join',decline:'Decline',join_all:'Join all',review:'Review',open:'Open',connection_required:'Connect the server first.'}})
+const copy={line:'Teammate invited you to Team one',detail:'Online project · 3 people',multiple:'{count} Team invites · {names}',joined:'Joined · available online',join:'Join',not_now:'Not now',decline:'Decline',join_all:'Join all',review:'Review',open:'Open',connection_required:'Connect the server first.',existing:'or join into a project you already have ›',new_instead:'New project instead',same_code:'Same code',search:'Search your projects',back:'Back'}
+const invite=(id:string):TeamInvite=>({project_id:id,name:`Team ${id}`,owner_name:'Teammate',connection:'saved',can_add_to_mac:true,notice:{...copy}})
 const page=()=><TeamInviteProvider><main data-app-shell><TeamInviteLine/><input aria-label="Chat draft"/></main></TeamInviteProvider>
-const click=async(label:string,scope:ParentNode=host)=>{const button=[...scope.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent===label||b.textContent?.startsWith(label));expect(button).toBeTruthy();await act(async()=>button!.click())}
-const place={where:'Where should Team one live on this Mac?',new_folder:'New folder',choose_folder:'Choose a folder…',choose_hint:'a project you already have, or any folder',choose_another:'Choose another folder',place_question:'Where should it go in your menu?',pin_question:'Pin it with your other projects?',pin:'Pin',add_to_section:'Add to section',new_section:'New section…',leave:'Leave'}
-const macInvite=(id:string)=>{const one=invite(id);one.notice={...one.notice!,...place};return one}
-afterEach(()=>{act(()=>root.render(null));listed=[];mac=true;person='first';ws.id='local';vi.clearAllMocks();vi.useRealTimers();localStorage.clear();useProjectMenuHistoryStore.setState({pinned:{},sections:{}})})
+const button=(label:string)=>[...host.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent===label||b.textContent?.startsWith(label))
+const click=async(label:string)=>{const found=button(label);expect(found).toBeTruthy();await act(async()=>found!.click())}
+afterEach(()=>{act(()=>root.render(null));listed=[];mac=true;person='first';ws.id='local';vi.clearAllMocks();localStorage.clear();useProjectMenuHistoryStore.setState({pinned:{},sections:{}})})
 
-// #2849 / owner 7 Dec: no modal or inert shell; on the Mac the invite asks where the Team lives, and New folder shows
-// its full path before the click.
-it('joins into a new folder whose path is shown first, then opens only on request',async()=>{
- listed=[macInvite('one')]
- vi.mocked(desktopRequest).mockImplementation(async(_path,method)=>(method==='GET'?{folder:'/example/AgentWorks/Team one'}:{project_id:'local-copy',notice:'Joined Team one · its own project · files syncing to /example/AgentWorks/Team one'}) as never)
+// #7510 (owner 12 Dec): one tap on the Mac makes the server's new folder, pins the project and opens it; no overlay.
+it('joins in one tap on the Mac: new folder, pinned and opened',async()=>{
+ localStorage.setItem('auth-storage',JSON.stringify({state:{user:{id:'first'}}}))
+ listed=[invite('one')]
+ vi.mocked(desktopRequest).mockResolvedValue({project_id:'local-copy',notice:'Joined Team one'} as never)
  await act(async()=>root.render(page()))
- expect(host.textContent).toContain('Where should Team one live on this Mac?')
- expect([...host.querySelectorAll('button')].some(b=>b.textContent==='Join')).toBe(false)
  expect(document.querySelector('[role="dialog"]')).toBeNull()
  expect(host.querySelector('main')!.inert).not.toBe(true)
- expect(host.querySelector<HTMLInputElement>('[aria-label="Chat draft"]')!.disabled).toBe(false)
- expect(host.textContent).toContain('/example/AgentWorks/Team one')
- await click('New folder')
- expect(desktopRequest).toHaveBeenCalledWith('/saved/crew-teams/one/join','POST',{new:true})
- expect(vi.mocked(desktopRequest).mock.calls.filter(([,method])=>method==='GET')).toHaveLength(1)
- expect(answerTeamInvite).not.toHaveBeenCalled()
- expect(host.querySelector('[role="status"]')?.textContent).toContain('files syncing to /example/AgentWorks/Team one')
- expect(openSidebarProject).not.toHaveBeenCalled()
- await click('Open')
+ expect(reportClientEvent).toHaveBeenCalledWith('team_join',{project:'one',detail:'bar_shown'})
+ await click('Join')
+ expect(desktopRequest).toHaveBeenCalledExactlyOnceWith('/saved/crew-teams/one/join','POST',{new:true})
+ expect(useProjectMenuHistoryStore.getState().pinned[connectedWorkHistoryScope()]).toEqual([JSON.stringify(['local','crew','local-copy'])])
  expect(openSidebarProject).toHaveBeenCalledWith('crew','local-copy')
+ expect(host.querySelector('[aria-label^="Team invite:"]')).toBeNull()
 })
-// #5525: no local-only Not now button; Decline answers on the server and answered state resets across identity scopes.
-it('declines an invite on the server without a Not now button and resets across identity scopes',async()=>{
- mac=false;listed=[invite('one')]
- await act(async()=>root.render(page()))
- expect([...host.querySelectorAll('button')].some(b=>b.textContent==='Not now')).toBe(false)
- await click('Decline')
- expect(answerTeamInvite).toHaveBeenCalledExactlyOnceWith(listed[0],false)
- expect(host.textContent).not.toContain('Team one')
- person='second';await act(async()=>root.render(page()))
- expect(host.textContent).toContain('invited you')
- await click('Decline');ws.id='other';await act(async()=>root.render(page()))
- expect(host.textContent).toContain('invited you')
-})
-it('reviews several invites in place and joins each once on web without declining',async()=>{
+// Online projects and the website have no folder: only Join (the server's /invite accept), and Not now hides the bar.
+it('joins online invites on the server and hides one on Not now',async()=>{
  mac=false;listed=[invite('a'),invite('b')]
  await act(async()=>root.render(page()))
- expect(host.textContent).toContain('2 Team invites · Team a, Team b')
- expect(host.querySelector('[aria-label^="Team invite:"]')).toBeNull()
  await click('Review')
- expect(host.querySelectorAll('[aria-label^="Team invite:"]')).toHaveLength(2)
- await click('Join all')
- expect(answerTeamInvite).toHaveBeenCalledTimes(2)
- expect(answerTeamInvite).toHaveBeenNthCalledWith(1,listed[0],true)
- expect(answerTeamInvite).toHaveBeenNthCalledWith(2,listed[1],true)
- expect(host.querySelector('[role="status"]')?.textContent).toContain('available online')
+ expect(button('or join into')).toBeUndefined()
+ await click('Not now')
+ expect(reportClientEvent).toHaveBeenCalledWith('team_join',{project:'a',detail:'not_now'})
+ expect(host.querySelector('[aria-label="Team invite: Team a"]')).toBeNull()
+ await click('Join')
+ expect(answerTeamInvite).toHaveBeenCalledExactlyOnceWith(listed[1],true)
  expect(desktopRequest).not.toHaveBeenCalled()
 })
-it('keeps a failed invite retryable and fades the successful receipt without hiding other invites',async()=>{
- vi.useFakeTimers();mac=false;listed=[invite('a')]
- vi.mocked(answerTeamInvite).mockRejectedValueOnce(new Error('Unavailable')).mockResolvedValue(undefined)
+// Join into a project you already have: the server's list decides which can take the Team; picking one links it.
+it('joins into a project the server lists, never one that has its own Team',async()=>{
+ listed=[invite('one')]
+ vi.mocked(desktopRequest).mockImplementation(async(_path,method)=>(method==='GET'?{folder:'/example/AgentWorks/Team one',projects:[{project_id:'site',name:'website',folder:'/example/website',can_join:true,same_code:true},{project_id:'ops',name:'ops',can_join:false,reason:'Has its own Team'}]}:{project_id:'site',notice:'website is now in the Team'}) as never)
  await act(async()=>root.render(page()))
- await click('Join');expect(host.querySelector('[role="alert"]')?.textContent).toContain('Unavailable')
- await click('Join');expect(host.querySelector('[role="alert"]')).toBeNull()
- expect(host.querySelector('[role="status"]')).not.toBeNull()
- await act(async()=>vi.advanceTimersByTime(8000))
- expect(host.querySelector('[role="status"]')).toBeNull()
- listed=[invite('a'),invite('new')];await act(async()=>root.render(page()))
- expect(host.querySelector('[aria-label="Team invite: Team new"]')).not.toBeNull()
-})
-
-// #5277 / owner 7 Dec: Choose a folder… on one of the person's projects links it (the server previews), and a person who
-// uses sections is asked where the joined project goes in the menu.
-it('links a chosen project folder and puts the joined project in a section',async()=>{
- localStorage.setItem('auth-storage',JSON.stringify({state:{user:{id:'first'}}}))
- const scope=connectedWorkHistoryScope()
- useProjectMenuHistoryStore.setState({sections:{[scope]:[{id:'clients',name:'Clients',items:[]}]},pinned:{}})
- Object.assign(window,{electronAPI:{pickWorkflowFolder:vi.fn(async()=>'/example/shop')}})
- listed=[macInvite('one')]
- vi.mocked(desktopRequest).mockImplementation(async(path,method)=>(method==='GET'?(String(path).includes('folder=')?{kind:'link',folder:'/example/shop',project_id:'shop',name:'Shop app',confirm:'Shop app joins the Team Team one.',use:'Join with this project'}:{folder:'/example/AgentWorks/Team one'}):{project_id:'shop',notice:'Shop app is now in the Team one.'}) as never)
- await act(async()=>root.render(page()))
- await click('Choose a folder…')
- expect(desktopRequest).toHaveBeenCalledWith('/saved/crew-teams/one/join?name=Team%20one&folder=%2Fexample%2Fshop','GET')
- expect(host.textContent).toContain('Shop app joins the Team Team one.')
- await click('Join with this project')
- expect(desktopRequest).toHaveBeenCalledWith('/saved/crew-teams/one/join','POST',{folder:'/example/shop'})
- expect(host.querySelector('[role="status"]')?.textContent).toContain('Where should it go in your menu?')
- await click('Add to section ▾')
- await click('Clients')
- expect(useProjectMenuHistoryStore.getState().sections[scope][0].items).toEqual([JSON.stringify(['local','crew','shop'])])
- expect(host.querySelector('[role="status"]')).toBeNull()
+ await click('or join into')
+ expect(desktopRequest).toHaveBeenCalledWith('/saved/crew-teams/one/join?name=Team%20one&projects=1','GET')
+ expect(button('ops')!.disabled).toBe(true)
+ expect(button('website')!.textContent).toContain('Same code')
+ await click('website')
+ expect(desktopRequest).toHaveBeenLastCalledWith('/saved/crew-teams/one/join','POST',{local_project:'site'})
+ expect(openSidebarProject).toHaveBeenCalledWith('crew','site')
 })
