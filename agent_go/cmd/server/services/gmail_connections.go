@@ -138,6 +138,9 @@ type GmailUseScope struct {
 	Workspace string
 	UserID    string
 	ReadOnly  bool
+	// ChatConnectionID is this chat's personal Google account override for an
+	// owner-typed turn (#7447); empty when following the project.
+	ChatConnectionID string
 }
 
 // UsableFrom reports whether conn may be used, listed or managed in scope: a
@@ -182,18 +185,63 @@ func (g *GmailService) ConnectionsUsableFrom(scope GmailUseScope) []GmailConnect
 }
 
 // ConnectionForScope resolves the connection a use names (id), or, when id
-// is empty, the scope's own account: a Code's single private connection, or
-// the shared default elsewhere. It never crosses a scope.
+// is empty, the scope's own account: this chat's override on an owner-typed
+// turn (#7447), then the caller's project override or all-projects default
+// (unless turned off here), then an existing explicit personal attach, then
+// the company default. It never crosses a scope or lends another person's
+// all-projects default.
 func (g *GmailService) ConnectionForScope(id string, scope GmailUseScope) (GmailConnection, error) {
 	id = strings.TrimSpace(id)
-	if id != "" {
-		conn, ok := g.GetConnection(id)
-		if !ok || !conn.UsableFrom(scope) {
-			return GmailConnection{}, fmt.Errorf("Google account connection %q not found", id)
+	chatID := strings.TrimSpace(scope.ChatConnectionID)
+	target := connectionWorkspaceRoot(scope.Workspace)
+	if target == "" {
+		target = connectionWorkspaceRoot(scope.CodeWorkspace)
+	}
+	if id == "" && chatID != "" {
+		conn, ok := g.GetConnection(chatID)
+		if !ok || !conn.Personal || !conn.Enabled || strings.TrimSpace(scope.UserID) == "" || conn.OwnerID != strings.TrimSpace(scope.UserID) {
+			return GmailConnection{}, fmt.Errorf("Your chosen Google account for this chat is no longer available. Choose another account in Google apps or switch this chat back to the project default.")
 		}
 		return conn, nil
 	}
+	if id != "" {
+		conn, ok := g.GetConnection(id)
+		if !ok {
+			return GmailConnection{}, fmt.Errorf("Google account connection %q not found", id)
+		}
+		if conn.UsableFrom(scope) {
+			return conn, nil
+		}
+		user := strings.TrimSpace(scope.UserID)
+		if conn.Personal && conn.Enabled && user != "" && conn.OwnerID == user {
+			if chatID != "" && conn.ID == chatID {
+				return conn, nil
+			}
+			if target != "" {
+				if resolved, _, ok := g.ResolvePersonalProjectAccount(user, target); ok && resolved.ID == conn.ID {
+					return conn, nil
+				}
+			}
+		}
+		return GmailConnection{}, fmt.Errorf("Google account connection %q not found", id)
+	}
 	if strings.TrimSpace(scope.CodeWorkspace) != "" || strings.TrimSpace(scope.Workspace) != "" {
+		user := strings.TrimSpace(scope.UserID)
+		if user != "" && target != "" {
+			if conn, source, ok := g.ResolvePersonalProjectAccount(user, target); ok {
+				return conn, nil
+			} else if source == "off" {
+				// User explicitly turned their personal Google off in this project (#7447).
+				// Fall through only to a company default (never their own personal account).
+				if scope.CodeWorkspace != "" {
+					return GmailConnection{}, fmt.Errorf("Google apps are turned off in this project. Turn them back on in Google apps.")
+				}
+				if comp, ok := g.DefaultConnection(); ok {
+					return comp, nil
+				}
+				return GmailConnection{}, fmt.Errorf("Google apps are turned off in this project. Turn them back on in Google apps.")
+			}
+		}
 		var own []GmailConnection
 		for _, conn := range g.ConnectionsUsableFrom(scope) {
 			if conn.Enabled && (conn.IsPrivate() || scope.CodeWorkspace != "") {

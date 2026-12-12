@@ -241,6 +241,7 @@ export interface ChatContextView {
   compact_early?: ChatContextSwitch;
   compact_early_hint?: string;
   cost?: ChatContextCost;
+  google_account?: string;
   idle_compaction?: ChatContextSwitch;
   idle_compaction_hint?: string;
   limits?: ChatUsageLimit[];

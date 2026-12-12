@@ -230,9 +230,15 @@ func PopulateMCPBridgeShortEnv(env map[string]string) {
 type SessionShellConfig struct {
 	BrowserScratchPath string // Server-created temporary output folder for this turn only
 	WorkflowPath       string // Owning workflow for live capability reconciliation
-	WorkflowReadOnly   bool   // Current workflow turn cannot receive attached-folder write grants
-	CrewAskReadOnly    bool   // Current turn is a guest's free-text ask to a Crew: nothing acts, no MCP or outward tools
-	CrewReader         bool   // Current turn is a Crew Run-mode turn (a reader or a guest call): mutating Crew tools are refused
+	// GoogleConnectionID is this chat's own personal Google account override for
+	// the current owner-typed turn (#7447); empty when following the project.
+	GoogleConnectionID string
+	// SlackConnectionID is this chat's own personal Slack workspace override for
+	// the current owner-typed turn (#7326, #7447); empty when following the project.
+	SlackConnectionID string
+	WorkflowReadOnly  bool // Current workflow turn cannot receive attached-folder write grants
+	CrewAskReadOnly   bool // Current turn is a guest's free-text ask to a Crew: nothing acts, no MCP or outward tools
+	CrewReader        bool // Current turn is a Crew Run-mode turn (a reader or a guest call): mutating Crew tools are refused
 	// RunOutputPath is a Run-mode Crew turn's run folder (workspace-relative, trailing slash): the one place it may
 	// write, created by the platform. Empty on every other turn.
 	RunOutputPath     string
@@ -273,6 +279,23 @@ type SessionShellConfig struct {
 func SetSessionWorkflowPath(sessionID, workflowPath string) {
 	updateSessionShellConfig(sessionID, func(cfg *SessionShellConfig) {
 		cfg.WorkflowPath = strings.Trim(strings.TrimSpace(workflowPath), "/")
+	})
+}
+
+// SetSessionGoogleConnection records, on every turn, this chat's personal Google
+// account override (#7447). Empty on schedules, Watchers, webhooks, bots, and
+// other people's turns so the chat's choice never leaks outside owner-typed turns.
+func SetSessionGoogleConnection(sessionID, connectionID string) {
+	updateSessionShellConfig(sessionID, func(cfg *SessionShellConfig) {
+		cfg.GoogleConnectionID = strings.TrimSpace(connectionID)
+	})
+}
+
+// SetSessionSlackConnection records, on every turn, this chat's personal Slack
+// workspace override (#7326, #7447). Empty outside owner-typed turns.
+func SetSessionSlackConnection(sessionID, connectionID string) {
+	updateSessionShellConfig(sessionID, func(cfg *SessionShellConfig) {
+		cfg.SlackConnectionID = strings.TrimSpace(connectionID)
 	})
 }
 

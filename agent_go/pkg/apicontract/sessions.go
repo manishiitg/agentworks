@@ -487,6 +487,7 @@ type ChatContextView struct {
 	CompactEarlyHint string                `json:"compact_early_hint,omitempty"`
 	SwitchNote       string                `json:"switch_note,omitempty"`
 	SlackWorkspace   string                `json:"slack_workspace,omitempty"`
+	GoogleAccount    string                `json:"google_account,omitempty"`
 	ModelSwitch      *ChatModelSwitchView  `json:"model_switch,omitempty"`
 	Cost             *ChatContextCost      `json:"cost,omitempty"`
 	TotalOnly        bool                  `json:"total_only,omitempty"`

@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/common"
 	"github.com/manishiitg/mcpagent/mcpclient"
 )
 
@@ -83,9 +84,34 @@ func (api *StreamingAPI) vaultAppCandidates(ctx context.Context, person, lender,
 	picksVault := slices.ContainsFunc(names, func(name string) bool { return strings.HasPrefix(strings.TrimSpace(name), "vault_") })
 	explicitNone := slices.Contains(names, mcpclient.NoServers)
 	if inventoryErr == nil && !picksVault && !explicitNone {
+		slackPref := loadPersonalSlackPreferences(ctx, person)
+		slackRoot := normalizeSlackProjectRoot(root)
+		slackOff := slackRoot != "" && strings.TrimSpace(slackPref.ProjectOverrides[slackRoot]) == personalSlackProjectOff
+		preferredSlack := ""
+		if cfg := common.GetSessionShellConfig(sessionID); cfg != nil && strings.TrimSpace(cfg.SlackConnectionID) != "" {
+			preferredSlack = strings.TrimSpace(cfg.SlackConnectionID)
+			slackOff = false
+		} else if !slackOff {
+			if ov := strings.TrimSpace(slackPref.ProjectOverrides[slackRoot]); ov != "" && ov != personalSlackProjectOff {
+				preferredSlack = ov
+			} else if slackPref.DefaultConnectionID != "" {
+				preferredSlack = slackPref.DefaultConnectionID
+			}
+		}
+		if preferredSlack != "" && !slices.ContainsFunc(rows, func(r vaultRuntimeServer) bool {
+			return r.ID == preferredSlack && strings.EqualFold(r.Provider, "slack")
+		}) {
+			preferredSlack = ""
+		}
 		slackIncluded := false
 		for _, row := range rows {
 			if strings.EqualFold(row.Provider, "slack") {
+				if slackOff {
+					continue
+				}
+				if preferredSlack != "" && row.ID != preferredSlack {
+					continue
+				}
 				if slackIncluded {
 					continue // at most one personal Slack workspace active per project
 				}

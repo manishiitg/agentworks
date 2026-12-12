@@ -24,7 +24,7 @@ func TestPersonalGoogleConnectionsAcrossSurfaces(t *testing.T) {
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	t.Setenv("GOG_HOME", t.TempDir())
 	t.Setenv("WORKSPACE_DOCS_PATH", t.TempDir())
-	withMemoryUserDirectory(t, `{"users":[{"id":"builder","username":"builder","can_create":true,"products":["work"]},{"id":"editor","username":"editor","can_create":true,"products":["work"]},{"id":"runner","username":"runner","products":["work"]},{"id":"boss","username":"boss","admin":true}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"builder","username":"builder","can_create":true,"products":["work","agentworks"]},{"id":"editor","username":"editor","can_create":true,"products":["work","agentworks"]},{"id":"runner","username":"runner","products":["work","agentworks"]},{"id":"boss","username":"boss","admin":true}]}`)
 	wf := WorkflowManifest{ID: "orders", Label: "Orders", Access: &WorkflowAccess{Owners: []string{"builder", "editor"}, Readers: []string{"runner"}}}
 	raw, _ := json.Marshal(wf)
 	gog := filepath.Join(t.TempDir(), "gog")
@@ -172,13 +172,24 @@ esac
 	if c, err := svc.ConnectionForScope("mine", selected); err != nil || c.ID != "mine" {
 		t.Fatalf("shared caller selected=%+v %v", c, err)
 	}
+	// All-projects default (#7447): editor's own personal default works in another project automatically,
+	// while another person (runner) never inherits editor's personal default.
+	if c, err := svc.ConnectionForScope("mine", services.GmailUseScope{Workspace: "Workflow/another", UserID: "editor"}); err != nil || c.ID != "mine" {
+		t.Fatalf("owner all-projects default failed: %+v %v", c, err)
+	}
+	if _, err := svc.ConnectionForScope("mine", services.GmailUseScope{Workspace: "Workflow/another", UserID: "runner"}); err == nil {
+		t.Fatal("teammate inherited another person's all-projects default")
+	}
+	if err := svc.SetPersonalProjectOff(context.Background(), "editor", "Workflow/another", true); err != nil {
+		t.Fatalf("SetPersonalProjectOff: %v", err)
+	}
 	if _, err := svc.ConnectionForScope("mine", services.GmailUseScope{Workspace: "Workflow/another", UserID: "editor"}); err == nil {
-		t.Fatal("ownership allowed implicit cross-item use")
+		t.Fatal("turned-off project still used owner's personal default")
 	}
 	// The shared implementation behind both Builder and direct MCP applies the same decision.
 	api := &StreamingAPI{}
 	reg := crewCapabilityRegistrar{}
-	if err := api.registerPersonalGoogleAccountTool(reg, "Workflow/orders"); err != nil {
+	if err := api.registerPersonalGoogleAccountTool(reg, "Workflow/orders", ""); err != nil {
 		t.Fatal(err)
 	}
 	ctx := googleAppRequest(http.MethodPost, "/", "", "editor").Context()

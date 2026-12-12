@@ -29,7 +29,9 @@ type slackAccountRow struct {
 	Selected   bool   `json:"selected"`
 	// ChatSelected marks the workspace the asked-about chat uses instead of the project's (#7326).
 	ChatSelected bool `json:"chat_selected,omitempty"`
-	Connected    bool `json:"connected"`
+	// DefaultForAll marks the caller's all-projects default personal Slack workspace (#7447).
+	DefaultForAll bool `json:"default_for_all,omitempty"`
+	Connected     bool `json:"connected"`
 	// Mine marks the caller's own account; others appear only when added here.
 	Mine bool `json:"mine"`
 	// Problem is why the account last failed to connect, in Slack's own words; empty once it connects again.
@@ -46,6 +48,12 @@ type slackAccountsResponse struct {
 	RedirectURI string `json:"redirect_uri,omitempty"`
 	// ChatConnectionID is the asked-about chat's own Slack workspace (#7326); "" means the chat follows the project.
 	ChatConnectionID string `json:"chat_connection_id,omitempty"`
+	// DefaultConnectionID is the caller's all-projects default personal Slack workspace (#7447).
+	DefaultConnectionID string `json:"default_connection_id,omitempty"`
+	// ProjectOff is true when the caller turned personal Slack off in this project (#7447).
+	ProjectOff bool `json:"project_off,omitempty"`
+	// ProjectOverride is true when this project uses a non-default personal Slack workspace (#7447).
+	ProjectOverride bool `json:"project_override,omitempty"`
 }
 
 func personalSlackServer(owner, id string) (placeMCPServer, error) {
@@ -101,8 +109,8 @@ func (api *StreamingAPI) handlePersonalSlackAccounts(w http.ResponseWriter, r *h
 }
 
 func (api *StreamingAPI) registerPersonalSlackAccountTool(reg definitionToolRegistrar, workspace, sessionID string) error {
-	return reg.RegisterCustomTool("manage_slack_account", "Manage personal Slack workspaces saved in your Vault, separate from the item’s bot. You can connect multiple personal Slack workspaces; each project uses at most one at a time, and one chat can use another of your own (attach/detach with scope chat: only the turns you type in this chat; schedules and Watchers keep the project's). Without an item, connect saves the workspace without selecting it anywhere. list_saved: saved workspaces and the one added here, with current permissions. connect: connect a new workspace (and select it here if none is active yet), returning a sign-in link. attach/detach: select or switch this item to a saved workspace, or remove it only here. reconnect: sign in again. refresh: load the workspace's tools again without signing in, after a problem such as Slack not allowing the app yet. disconnect: remove the saved workspace everywhere. Current Builders, including workflow editors, can add their own workspace. Only the account owner signs in or reconnects; account owners or administrators can disconnect the saved connection. Shared runs use this item's selected account, with the caller's existing access. "+slackAccountNotice, map[string]interface{}{"type": "object", "additionalProperties": false, "required": []string{"action"}, "properties": map[string]interface{}{
-		"action":           map[string]interface{}{"type": "string", "enum": []string{"list_saved", "connect", "attach", "detach", "reconnect", "refresh", "disconnect"}},
+	return reg.RegisterCustomTool("manage_slack_account", "Manage personal Slack workspaces saved in your Vault, separate from the item’s bot. Connect once and your default Slack workspace works across all your projects automatically; each project uses at most one at a time, and one chat can use another of your own (attach/detach with scope chat: only the turns you type in this chat; schedules and Watchers keep the project's). list_saved: saved workspaces, your all-projects default, and the one active here. connect: connect a new workspace, returning a sign-in link. attach/detach: select or switch this item to a saved workspace, or turn it off here. set_default: make a saved workspace your default across all projects. use_default: reset this project to your all-projects default. project_off/project_on: turn personal Slack off or back on for just this project. reconnect: sign in again. refresh: load the workspace's tools again without signing in. disconnect: remove the saved workspace everywhere. "+slackAccountNotice, map[string]interface{}{"type": "object", "additionalProperties": false, "required": []string{"action"}, "properties": map[string]interface{}{
+		"action":           map[string]interface{}{"type": "string", "enum": []string{"list_saved", "connect", "attach", "detach", "set_default", "use_default", "project_off", "project_on", "reconnect", "refresh", "disconnect"}},
 		"connection_id":    map[string]interface{}{"type": "string", "description": "Exact saved account ID returned by list_saved."},
 		"connection_owner": map[string]interface{}{"type": "string", "description": "Owner returned by list_saved; omit for your own account."},
 		"label":            map[string]interface{}{"type": "string", "description": "Name for a new Slack account, for example Work Slack."},

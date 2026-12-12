@@ -116,6 +116,15 @@ type GmailConfig struct {
 	// AdoptHostAccount seeded from the host's own gws login, so an empty
 	// registry is not re-seeded from it on the next listing.
 	HostAccountDismissed bool `json:"host_account_dismissed,omitempty"`
+
+	// PersonalDefaults records each person's chosen all-projects default personal
+	// Google account connection ID (#7447). When unset for a person, their first
+	// enabled connected personal account is used across all their projects.
+	PersonalDefaults map[string]string `json:"personal_defaults,omitempty"`
+
+	// PersonalProjectOff records canonical workspace roots where a person turned
+	// their personal Google account off (#7447), keyed by user ID.
+	PersonalProjectOff map[string][]string `json:"personal_project_off,omitempty"`
 }
 
 // GmailService implements NotificationConnector (and UserNotificationConnector)
@@ -272,6 +281,18 @@ func (g *GmailService) GetConfig() *GmailConfig {
 		c.Connections = make([]GmailConnection, 0, len(g.config.Connections))
 		for _, conn := range g.config.Connections {
 			c.Connections = append(c.Connections, conn.Clone())
+		}
+	}
+	if len(g.config.PersonalDefaults) > 0 {
+		c.PersonalDefaults = make(map[string]string, len(g.config.PersonalDefaults))
+		for k, v := range g.config.PersonalDefaults {
+			c.PersonalDefaults[k] = v
+		}
+	}
+	if len(g.config.PersonalProjectOff) > 0 {
+		c.PersonalProjectOff = make(map[string][]string, len(g.config.PersonalProjectOff))
+		for k, list := range g.config.PersonalProjectOff {
+			c.PersonalProjectOff[k] = append([]string(nil), list...)
 		}
 	}
 	return &c
@@ -944,6 +965,7 @@ func normalizeGmailConfig(cfg *GmailConfig) *GmailConfig {
 	// their invariants repaired rather than rejected.
 	migrateGmailConnections(&out)
 	normalizeGmailConnections(&out)
+	normalizePersonalGooglePrefs(&out)
 	return &out
 }
 

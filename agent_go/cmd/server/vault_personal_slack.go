@@ -373,17 +373,34 @@ func (api *StreamingAPI) personalSlackAccounts(r *http.Request, workspace, sessi
 	out.SignInReady = api.slackSignInReady()
 	out.RedirectURI = deriveOAuthRedirectURI(r)
 	selectedNames := map[string]bool{}
+	var projectServers []string
+	projectChosenOnly := false
 	if workspace != "" {
-		if servers, err := projectSelectedServers(ctx, workspace); err == nil {
-			for _, s := range servers {
+		if servers, chosenOnly, err := projectAppSelection(ctx, workspace); err == nil {
+			projectServers = servers
+			projectChosenOnly = chosenOnly
+			for _, s := range runtimeAppSelection(servers, chosenOnly) {
 				selectedNames[s] = true
 			}
 		}
 	}
+	ownAll, err := ownVaultSlacks(ctx, actor)
+	if err != nil {
+		return out, err
+	}
+	activeOwnID, defaultOwnID, isOverride, isOff := resolvePersonalSlackForProject(ctx, actor, workspace, projectServers, projectChosenOnly, ownAll)
+	out.DefaultConnectionID = defaultOwnID
+	if workspace != "" {
+		out.ProjectOff = isOff
+		out.ProjectOverride = isOverride
+	}
 	row := func(owner, label string, c personalSlackConnection) slackAccountRow {
 		selected := selectedNames[vaultServerName(c.ID)]
+		if workspace != "" && owner == actor {
+			selected = activeOwnID != "" && c.ID == activeOwnID
+		}
 		out := slackAccountRow{personalConnectionPermissions: personalConnectionAccess(r, owner, workspace, selected, "Slack", "your project's Vault panel"),
-			ID: c.ID, Owner: owner, Label: label, Selected: selected, Connected: c.Status == "active", Mine: owner == actor}
+			ID: c.ID, Owner: owner, Label: label, Selected: selected, DefaultForAll: owner == actor && defaultOwnID != "" && c.ID == defaultOwnID, Connected: c.Status == "active", Mine: owner == actor}
 		if c.Status == "active" {
 			if id := api.vaultSlackIdentityCached(ctx, c.ID, true); !id.empty() {
 				out.TeamName, out.TeamDomain, out.UserName = id.TeamName, id.TeamDomain, id.UserName
@@ -402,10 +419,6 @@ func (api *StreamingAPI) personalSlackAccounts(r *http.Request, workspace, sessi
 			}
 		}
 		return out
-	}
-	ownAll, err := ownVaultSlacks(ctx, actor)
-	if err != nil {
-		return out, err
 	}
 	for _, own := range ownAll {
 		label := firstNonBlank(own.Label, "Your Slack")
@@ -474,7 +487,55 @@ func (api *StreamingAPI) personalSlackOperation(r *http.Request, workspace strin
 		id, _ := args["connection_id"].(string)
 		return api.setChatSlackAccount(r, sessionID, id, action == "attach")
 	}
-	if action != "detach" && (workspace == "" || action == "connect") {
+	if action == "use_default" || action == "project_off" || action == "project_on" {
+		if workspace == "" {
+			return nil, fmt.Errorf("Open a project in Slack settings first.")
+		}
+		switch action {
+		case "use_default":
+			if err := setPersonalSlackProjectOverride(ctx, actor, workspace, ""); err != nil {
+				return nil, err
+			}
+			// Keep chosen-apps-only projects in sync with the all-projects default.
+			if ownAll, err := ownVaultSlacks(ctx, actor); err == nil {
+				pref := loadPersonalSlackPreferences(ctx, actor)
+				if defID := personalSlackDefaultID(pref, ownAll); defID != "" {
+					if _, chosenOnly, err := projectAppSelection(ctx, workspace); err == nil && chosenOnly {
+						_ = api.selectVaultServer(ctx, actor, workspace, defID, true)
+					}
+				}
+			}
+			return map[string]any{"project_override": false, "project_off": false, "message": "This project now follows your all-projects default Slack workspace.", "notice": slackAccountNotice}, nil
+		case "project_off":
+			if err := setPersonalSlackProjectOverride(ctx, actor, workspace, personalSlackProjectOff); err != nil {
+				return nil, err
+			}
+			// If the project had a personal Slack in chosen servers, drop it too.
+			if servers, chosenOnly, err := projectAppSelection(ctx, workspace); err == nil && chosenOnly {
+				for _, s := range servers {
+					if cid, ok := strings.CutPrefix(vaultSelectionName(s), "vault_"); ok && vaultConnectionProvider(ctx, cid) == "slack" {
+						_ = api.selectVaultServer(ctx, actor, workspace, cid, false)
+						break
+					}
+				}
+			}
+			return map[string]any{"project_off": true, "message": "Slack is turned off in this project. Your other projects keep your default.", "notice": slackAccountNotice}, nil
+		case "project_on":
+			if err := setPersonalSlackProjectOverride(ctx, actor, workspace, ""); err != nil {
+				return nil, err
+			}
+			if ownAll, err := ownVaultSlacks(ctx, actor); err == nil {
+				pref := loadPersonalSlackPreferences(ctx, actor)
+				if defID := personalSlackDefaultID(pref, ownAll); defID != "" {
+					if _, chosenOnly, err := projectAppSelection(ctx, workspace); err == nil && chosenOnly {
+						_ = api.selectVaultServer(ctx, actor, workspace, defID, true)
+					}
+				}
+			}
+			return map[string]any{"project_off": false, "message": "Slack is back on in this project.", "notice": slackAccountNotice}, nil
+		}
+	}
+	if action != "detach" && action != "set_default" && (workspace == "" || action == "connect") {
 		if err := personalAccountManagementScope(r, workspace, action == "connect"); err != nil {
 			return nil, err
 		}
@@ -604,10 +665,24 @@ func (api *StreamingAPI) personalSlackOperation(r *http.Request, workspace strin
 	}
 	permissions := personalConnectionAccess(r, owner, workspace, selected, "Slack", "your project's Vault panel")
 	switch action {
+	case "set_default":
+		if owner != actor {
+			log.Printf("[SLACK_ACCOUNTS] event=operation_refused action=set_default actor=%s owner=%s account=%s reason=not_own_account", actor, owner, id)
+			return nil, fmt.Errorf("Choose one of your own saved Slack workspaces.")
+		}
+		if err := setPersonalSlackDefault(ctx, actor, id); err != nil {
+			return nil, err
+		}
+		return map[string]any{"default_connection_id": id, "message": "This Slack workspace is now your default across all projects.", "notice": slackAccountNotice}, nil
 	case "attach":
 		if !permissions.CanAdd {
 			log.Printf("[SLACK_ACCOUNTS] event=operation_refused action=attach actor=%s owner=%s account=%s item=%s reason=cannot_add", actor, owner, id, root)
 			return nil, fmt.Errorf("Add your own saved Slack account to an item you build, from your project's Vault panel.")
+		}
+		if owner == actor && workspace != "" {
+			if err := setPersonalSlackProjectOverride(ctx, actor, workspace, id); err != nil {
+				return nil, err
+			}
 		}
 		if err := api.selectVaultServer(ctx, actor, workspace, id, true); err != nil {
 			return nil, err
@@ -616,6 +691,11 @@ func (api *StreamingAPI) personalSlackOperation(r *http.Request, workspace strin
 		if !permissions.CanDetach {
 			log.Printf("[SLACK_ACCOUNTS] event=operation_refused action=detach actor=%s owner=%s account=%s item=%s reason=cannot_detach", actor, owner, id, root)
 			return nil, fmt.Errorf("Ask this item's Builder or the account owner to remove it in your project's Vault panel or in chat.")
+		}
+		if owner == actor && workspace != "" {
+			if err := setPersonalSlackProjectOverride(ctx, actor, workspace, personalSlackProjectOff); err != nil {
+				return nil, err
+			}
 		}
 		if err := api.selectVaultServer(ctx, actor, workspace, id, false); err != nil {
 			return nil, err
@@ -667,7 +747,7 @@ func (api *StreamingAPI) personalSlackOperation(r *http.Request, workspace strin
 		_ = api.refreshVaultSlackIdentity(ctx, id)
 		return map[string]any{"connection_id": id, "refreshed": true, "message": "Slack is working now.", "notice": slackAccountNotice}, nil
 	default:
-		return nil, fmt.Errorf("Choose list_saved, connect, attach, detach, reconnect, refresh or disconnect.")
+		return nil, fmt.Errorf("Choose list_saved, connect, attach, detach, set_default, use_default, project_off, project_on, reconnect, refresh or disconnect.")
 	}
 	log.Printf("[SLACK_ACCOUNTS] event=%s actor=%s account=%s owner=%s item=%s switched=%t", action, actor, id, owner, root, switched && action == "attach")
 	return map[string]any{"connection_id": id, "selected": action == "attach", "switched": switched && action == "attach", "notice": slackAccountNotice}, nil

@@ -9,7 +9,18 @@ import (
 // Explicit senders always reach validation, so removed, disabled or wrong-item
 // accounts produce a visible failure.
 func (g *GmailService) IsEnabledForDestination(dest *NotificationDestination) bool {
-	return g.IsEnabled() || len(destGmailConnectionIDs(dest)) > 0
+	if g.IsEnabled() || len(destGmailConnectionIDs(dest)) > 0 {
+		return true
+	}
+	if dest != nil && dest.Gmail != nil && strings.TrimSpace(dest.Gmail.ChatConnectionID) != "" {
+		return true
+	}
+	if dest != nil && strings.TrimSpace(dest.UserID) != "" && gmailNotificationWorkspace(dest) != "" {
+		if _, _, ok := g.ResolvePersonalProjectAccount(dest.UserID, gmailNotificationWorkspace(dest)); ok {
+			return true
+		}
+	}
+	return false
 }
 
 func gmailNotificationWorkspace(dest *NotificationDestination) string {
@@ -17,6 +28,13 @@ func gmailNotificationWorkspace(dest *NotificationDestination) string {
 		return ""
 	}
 	return strings.TrimSpace(dest.Gmail.Workspace)
+}
+
+func gmailNotificationChatConnection(dest *NotificationDestination) string {
+	if dest == nil || dest.Gmail == nil {
+		return ""
+	}
+	return strings.TrimSpace(dest.Gmail.ChatConnectionID)
 }
 
 func (g *GmailService) notificationSendConfig(dest *NotificationDestination, id string) (*GmailConfig, string, string, error) {
@@ -33,7 +51,11 @@ func (g *GmailService) notificationSendConfig(dest *NotificationDestination, id 
 		}
 		if conn.IsPrivate() {
 			item := gmailNotificationWorkspace(dest)
-			if item == "" || !conn.Enabled || !conn.UsableFrom(GmailUseScope{Workspace: item, UserID: dest.UserID}) {
+			scope := GmailUseScope{Workspace: item, UserID: dest.UserID, ChatConnectionID: gmailNotificationChatConnection(dest)}
+			if item == "" || !conn.Enabled {
+				return nil, "", "personal", unavailableNotificationAccount()
+			}
+			if _, err := g.ConnectionForScope(id, scope); err != nil {
 				return nil, "", "personal", unavailableNotificationAccount()
 			}
 			// New scoped notifications require the exact selected credential. A

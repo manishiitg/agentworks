@@ -528,6 +528,9 @@
         "cost": {
           "$ref": "#/$defs/ChatContextCost"
         },
+        "google_account": {
+          "type": "string"
+        },
         "idle_compaction": {
           "$ref": "#/$defs/ChatContextSwitch"
         },

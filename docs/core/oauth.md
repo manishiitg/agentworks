@@ -383,7 +383,21 @@ email (`send_email`, workflows, the Google tools) goes from the Google account
 the project uses to exactly the addresses the agent names. There is no
 company on/off switch, no default recipients and no blocked-recipients list,
 and no reminder emails for unanswered questions. "Send me a test email" in an
-account's ⋯ menu sends to that account (`[GMAIL] event=test_send`). Apps people can't connect on the
+account's ⋯ menu sends to that account (`[GMAIL] event=test_send`).
+**All-projects default & per-chat Google/Slack (#7447):** connecting your first
+personal Google account or Slack workspace makes it your personal default
+across all your projects automatically (yours-only on shared projects;
+teammates use their own connected accounts or a company account, while existing
+explicit project Google attaches continue to work for teammates until removed).
+Each project uses at most one account at a time (`Use here` overrides just that
+project, `Use default` resets, `Turn off here` disables just that project,
+`Make default` changes your all-projects default). With two or more connected
+accounts, a chat can pick another of the owner's connected Google accounts
+(`This chat`, `Google: <email>` composer chip, `manage_google_account`
+`scope: "chat"`) just like Slack (#7326); applies to `send_email` and Google
+tools on owner-typed turns only while schedules, Watchers and other chats keep
+the project account. Logged under `[GOOGLE_ACCOUNTS]` and `[SLACK_ACCOUNTS]`.
+Apps people can't connect on the
 server (no catalog sign-in) are left out of the list and flagged on
 Company › Apps. **GitHub** on the list is each person's own GitHub
 connection for the project (the one that clones, pushes and runs `gh` for

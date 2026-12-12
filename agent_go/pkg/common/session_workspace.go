@@ -103,3 +103,32 @@ func GoogleWorkspaceFromContext(ctx context.Context) (string, error) {
 	}
 	return "", nil // legacy non-product chats retain company accounts only
 }
+
+// GoogleConnectionFromContext returns this chat's personal Google account
+// override for the current owner-typed turn (#7447), or "" when the chat
+// follows the project's Google account.
+func GoogleConnectionFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	sessionID, _ := ctx.Value(ChatSessionIDKey).(string)
+	cfg := GetSessionShellConfig(sessionID)
+	if cfg == nil {
+		return ""
+	}
+	return strings.TrimSpace(cfg.GoogleConnectionID)
+}
+
+// SlackConnectionFromContext returns this chat's personal Slack workspace
+// override for the current owner-typed turn (#7326, #7447), or "".
+func SlackConnectionFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	sessionID, _ := ctx.Value(ChatSessionIDKey).(string)
+	cfg := GetSessionShellConfig(sessionID)
+	if cfg == nil {
+		return ""
+	}
+	return strings.TrimSpace(cfg.SlackConnectionID)
+}

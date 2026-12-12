@@ -11,7 +11,7 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/cmd/server/services"
 )
 
-const googleAccountSharingNotice = "Anyone who can run or change this item can use this Google account through it. Removing it here leaves your other items connected."
+const googleAccountSharingNotice = "Your personal Google account works across your projects on your turns. On shared projects, teammates use their own Google account."
 
 func googleAccountActor(ctx context.Context) string { return personalConnectionActor(ctx) }
 func canManageGoogleAccount(r *http.Request, conn services.GmailConnection) bool {

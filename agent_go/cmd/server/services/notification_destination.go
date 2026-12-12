@@ -35,6 +35,9 @@ type GmailDest struct {
 	// another account: sending from an unintended identity is worse than not
 	// sending.
 	ConnectionIDs []string
+	// ChatConnectionID is the chat's own personal Google account override for an
+	// owner-typed turn (#7447); empty when following the project.
+	ChatConnectionID string
 }
 
 // SlackDest is the Slack-specific destination hint. ThreadTS is optional —

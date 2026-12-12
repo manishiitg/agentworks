@@ -15,9 +15,16 @@ func workflowAccountMCPRequest(t *testing.T, api *StreamingAPI, user, provider s
 	claims := &UserClaims{UserID: user, Username: user, AccessToken: &accesstokens.Token{
 		Scopes: []string{"builder:chat", "workflows:read", "files:read", "runs:execute"}, WorkflowIDs: []string{"orders"},
 	}}
-	body, _ := json.Marshal(map[string]any{"name": "settings", "arguments": map[string]any{
-		"action": provider + "_account", "workflow_id": "orders", "account": account,
-	}})
+	action, _ := account["action"].(string)
+	arguments := map[string]any{
+		"action": provider + "_" + action, "workflow_id": "orders",
+	}
+	for k, v := range account {
+		if k != "action" {
+			arguments[k] = v
+		}
+	}
+	body, _ := json.Marshal(map[string]any{"name": "integrations", "arguments": arguments})
 	w := httptest.NewRecorder()
 	api.handleExternalCall(w, adminRequest("POST", "/api/external/v1/call", string(body), claims, nil))
 	if w.Code != want {
