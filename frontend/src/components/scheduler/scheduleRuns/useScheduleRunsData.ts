@@ -74,10 +74,9 @@ export function useScheduleRunsData({ onClose, onJobsLoaded, workflowScope, enti
   const [jobsScope, setJobsScope] = useState(dataScope)
   const request = useRef(0)
   const jobConnectionMapRef = useRef<Map<string, string>>(new Map())
-  const sshConnectionsKey = useConnectedWorkStore(state =>
+  const remoteConnectionsKey = useConnectedWorkStore(state =>
     state.connections
-      .filter(c => c.kind === 'ssh')
-      .map(c => `${c.id}:${c.name}:${c.ssh_state || ''}`)
+      .map(c => `${c.id}:${c.kind || ''}:${c.name || ''}:${c.ssh_state || ''}:${state.inventory[c.id]?.status || ''}`)
       .join(','),
   )
   const [jobs, setJobs] = useState<ScheduledJob[]>([])
@@ -198,16 +197,26 @@ export function useScheduleRunsData({ onClose, onJobsLoaded, workflowScope, enti
       const nextConnectionMap = new Map<string, string>()
       const mergedJobs: ScheduledJob[] = [...localJobs]
       let sshMachinesChecked = 0
+      let onlineServersChecked = 0
       let sshJobsFound = 0
-      let sshFailed = 0
-      if (globalCrew && hasDesktopConnections() && getRawActiveWorkspaceId() === 'local') {
-        const sshConnections = useConnectedWorkStore.getState().connections.filter(
-          c => c.kind === 'ssh' && c.ssh_state !== 'offline',
-        )
-        sshMachinesChecked = sshConnections.length
-        if (sshConnections.length > 0) {
+      let onlineJobsFound = 0
+      let remoteFailed = 0
+      if (globalCrew && hasDesktopConnections()) {
+        const activeConnectionId = getRawActiveWorkspaceId()
+        const connectedState = useConnectedWorkStore.getState()
+        const otherConnections = connectedState.connections.filter((c) => {
+          if (c.id === activeConnectionId) return false
+          if (c.kind === 'ssh') return c.ssh_state !== 'offline'
+          if (c.id !== 'local' && connectedState.inventory[c.id]?.status === 'sign_in') return false
+          return true
+        })
+        for (const c of otherConnections) {
+          if (c.kind === 'ssh') sshMachinesChecked++
+          else if (c.id !== 'local') onlineServersChecked++
+        }
+        if (otherConnections.length > 0) {
           const settled = await Promise.allSettled(
-            sshConnections.map(async conn => {
+            otherConnections.map(async conn => {
               const remoteResp = await schedulerApi.listJobs({
                 entity_type: undefined,
                 limit: WORKFLOW_SCHEDULE_PANEL_LIMIT,
@@ -220,33 +229,38 @@ export function useScheduleRunsData({ onClose, onJobsLoaded, workflowScope, enti
           const seenIds = new Set(mergedJobs.map(j => j.id))
           for (const outcome of settled) {
             if (outcome.status !== 'fulfilled') {
-              sshFailed++
+              remoteFailed++
               continue
             }
-            const { conn, jobs: machineJobs } = outcome.value
-            const machineName = conn.name || conn.id
-            for (const job of machineJobs) {
+            const { conn, jobs: remoteJobs } = outcome.value
+            const placeName = conn.id === 'local'
+              ? 'This Mac'
+              : (conn.name?.trim() || (conn.kind === 'ssh' ? conn.id : 'Online'))
+            for (const job of remoteJobs) {
               if (seenIds.has(job.id)) continue
               seenIds.add(job.id)
               nextConnectionMap.set(job.id, conn.id)
               const baseLabel = job.workflow_label || job.name || 'Project'
-              const taggedLabel = baseLabel.includes(machineName) ? baseLabel : `${baseLabel} · ${machineName}`
+              const taggedLabel = baseLabel.includes(placeName) ? baseLabel : `${baseLabel} · ${placeName}`
               mergedJobs.push({ ...job, workflow_label: taggedLabel })
-              sshJobsFound++
+              if (conn.kind === 'ssh') sshJobsFound++
+              else if (conn.id !== 'local') onlineJobsFound++
             }
           }
         }
       }
       jobConnectionMapRef.current = nextConnectionMap
       const elapsed = Math.round(performance.now() - started)
-      if (elapsed >= 400 || sshMachinesChecked > 0) {
+      if (elapsed >= 400 || sshMachinesChecked > 0 || onlineServersChecked > 0) {
         console.info('[SCHEDULES_LOAD]', {
           stage: 'jobs',
           elapsed_ms: elapsed,
           local: localJobs.length,
           ssh_machines: sshMachinesChecked,
           ssh_jobs: sshJobsFound,
-          ssh_failed: sshFailed,
+          online_servers: onlineServersChecked,
+          online_jobs: onlineJobsFound,
+          remote_failed: remoteFailed,
         })
       }
       setJobsScope(dataScope)
@@ -257,7 +271,7 @@ export function useScheduleRunsData({ onClose, onJobsLoaded, workflowScope, enti
     } finally {
       if (showLoading && current()) setIsLoading(false)
     }
-  }, [entityType, productProfileId, onJobsLoaded, scopePath, dataScope, isWorkflowScoped, sshConnectionsKey])
+  }, [entityType, productProfileId, onJobsLoaded, scopePath, dataScope, isWorkflowScoped, remoteConnectionsKey])
 
   useEffect(() => {
     if (!active) return
