@@ -9,7 +9,7 @@ import { TID } from '../../testids'
 
 /** Shared composer presentation. Crew and Code use the default variant. */
 export const PRODUCT_COMPOSER_BAND_CLASS = 'border-t border-border bg-background py-1.5 shadow-[0_-8px_24px_rgba(15,23,42,0.08)]'
-export const PRODUCT_COMPOSER_CARD_CLASS = 'relative space-y-0.5 rounded-2xl border border-border bg-surface-composer px-1.5 py-0.5 shadow-sm transition-colors duration-150 focus-within:border-ring'
+export const PRODUCT_COMPOSER_CARD_CLASS = 'relative space-y-0.5 rounded-2xl border border-border bg-surface-composer px-1.5 py-0.5 shadow-sm transition-colors duration-150 focus-within:border-ring max-md:rounded-[26px] max-md:border-input max-md:px-2 max-md:py-1'
 
 export function ChatComposerBand({ product = false, className, ...props }: HTMLAttributes<HTMLDivElement> & { product?: boolean }) {
   return <div
@@ -24,7 +24,7 @@ export function ChatComposerArea({ product = false, className, ...props }: HTMLA
   return <div
     data-tour="chat-input-area"
     data-testid="tour-chat-input-area"
-    className={cn('min-w-0 px-2 sm:pl-3 sm:pr-2 pb-[env(safe-area-inset-bottom)]', product ? 'py-1.5' : 'pt-1 pb-2', 'max-md:pb-[calc(env(safe-area-inset-bottom)+0.5rem)]', className)}
+    className={cn('min-w-0 px-2 sm:pl-3 sm:pr-2 pb-[env(safe-area-inset-bottom)]', product ? 'py-1.5' : 'pt-1 pb-2', 'max-md:px-2.5 max-md:pt-2 max-md:pb-[max(0.625rem,env(safe-area-inset-bottom))]', className)}
     {...props}
   />
 }
@@ -74,7 +74,7 @@ export const ChatComposerSendButton = forwardRef<HTMLButtonElement, ButtonProps 
 ChatComposerSendButton.displayName = 'ChatComposerSendButton'
 
 export function ChatComposerControls({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
-  return <div data-theme-composer-controls="" className={cn('flex min-w-0 max-md:flex-nowrap md:flex-wrap justify-between items-center gap-x-1 gap-y-1 [&_button]:min-h-7 [&_button]:min-w-7 [&_button>svg]:!h-3 [&_button>svg]:!w-3', className)} {...props} />
+  return <div data-theme-composer-controls="" className={cn('flex min-w-0 max-md:flex-nowrap md:flex-wrap justify-between items-center gap-x-1 gap-y-1 max-md:gap-x-1.5 max-md:pt-0.5 md:[&_button]:min-h-7 md:[&_button]:min-w-7 md:[&_button>svg]:!h-3 md:[&_button>svg]:!w-3 max-md:[&_button]:min-h-10 max-md:[&_button]:min-w-10 max-md:[&_button>svg]:!h-5 max-md:[&_button>svg]:!w-5', className)} {...props} />
 }
 
 /** Auto-size the composer textarea between its 1-line floor and 100px cap without

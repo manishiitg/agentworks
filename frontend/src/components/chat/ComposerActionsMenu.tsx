@@ -84,27 +84,28 @@ export function ComposerActionsMenu({ uploading, onAttach, onImage, phoneOptions
       setSheetOpen(false)
       window.setTimeout(action, 0)
     }
-    const rowClass = 'flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm text-foreground hover:bg-muted active:bg-muted disabled:pointer-events-none disabled:opacity-50'
+    const rowClass = 'flex min-h-12 w-full items-center gap-3 rounded-xl px-3.5 py-3 text-left text-[15px] font-medium text-foreground hover:bg-muted active:bg-muted disabled:pointer-events-none disabled:opacity-50'
     return <>
       <button data-theme-action="composer-menu" data-theme-control="button" type="button" aria-label="Add files and actions" title="Add files and actions" aria-expanded={open}
         onClick={() => setSheetOpen(!open)}
-        className="relative inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-        {uploading ? <LoadingIndicator className="h-4 w-4" aria-hidden="true" /> : <Plus className="h-4 w-4" aria-hidden="true" />}
+        className="relative inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-muted text-foreground transition-transform hover:bg-muted/80 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        {uploading ? <LoadingIndicator className="h-5 w-5" aria-hidden="true" /> : <Plus className="h-5 w-5" aria-hidden="true" />}
       </button>
       {open && typeof document !== 'undefined' && createPortal(
         <div data-mobile-sheet="" className="fixed inset-0 z-[100] flex flex-col justify-end bg-overlay/60 backdrop-blur-[2px]" role="dialog" aria-modal="true" aria-label={subView === 'commands' ? 'Slash commands' : 'Actions'} onClick={() => setSheetOpen(false)}>
-          <div data-theme-surface="menu" data-testid="mobile-composer-actions-sheet" className="max-h-[80dvh] w-full max-w-none overflow-y-auto overscroll-contain rounded-t-2xl border-t border-border bg-popover text-popover-foreground shadow-2xl pb-[max(1.25rem,env(safe-area-inset-bottom))]" onClick={event => event.stopPropagation()}>
-            <div className="flex items-center justify-between gap-2 border-b border-border px-3.5 py-2.5">
+          <div data-theme-surface="menu" data-testid="mobile-composer-actions-sheet" className="max-h-[82dvh] w-full max-w-none overflow-y-auto overscroll-contain rounded-t-3xl border-t border-border bg-popover text-popover-foreground shadow-2xl pb-[max(1.25rem,env(safe-area-inset-bottom))]" onClick={event => event.stopPropagation()}>
+            <div aria-hidden="true" className="mx-auto mt-2.5 h-1 w-10 rounded-full bg-border" />
+            <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-2.5">
               {subView === 'commands' ? (
-                <button type="button" data-testid="mobile-slash-commands-back" onClick={() => setSubView('main')} className="inline-flex items-center gap-1 rounded-md py-0.5 pr-2 text-sm font-semibold text-foreground hover:bg-muted">
-                  <ChevronLeft className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+                <button type="button" data-testid="mobile-slash-commands-back" onClick={() => setSubView('main')} className="inline-flex min-h-10 items-center gap-1 rounded-xl py-1 pr-2.5 text-base font-bold text-foreground hover:bg-muted">
+                  <ChevronLeft className="h-5 w-5 text-muted-foreground" aria-hidden="true" />
                   <span>Slash commands</span>
                 </button>
               ) : (
-                <span className="text-sm font-semibold text-foreground">Add and options</span>
+                <span className="text-base font-bold text-foreground">Chat controls</span>
               )}
-              <button type="button" aria-label="Close" onClick={() => setSheetOpen(false)} className="inline-flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground">
-                <X className="h-4 w-4" aria-hidden="true" />
+              <button type="button" aria-label="Close" onClick={() => setSheetOpen(false)} className="inline-flex h-10 w-10 items-center justify-center rounded-full text-muted-foreground transition-transform hover:bg-muted hover:text-foreground active:scale-95">
+                <X className="h-5 w-5" aria-hidden="true" />
               </button>
             </div>
             {subView === 'commands' && commands ? (

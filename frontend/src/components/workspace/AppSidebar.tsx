@@ -149,7 +149,7 @@ export function AppSidebar() {
         style={{ '--chat-sidebar-width': `${width}px` } as CSSProperties}
         className={`relative z-40 shrink-0 ${open ? 'w-0 md:w-[var(--chat-sidebar-width)]' : 'w-0'}`}>
         {isMobile ? mobileOpen && <div className="fixed inset-x-0 top-[var(--app-viewport-top,0px)] z-40 h-[var(--app-viewport-height,100dvh)]">
-          <button type="button" aria-label="Close sidebar backdrop" onClick={() => setMobileOpen(false)} className="absolute inset-0 bg-black/50" />
+          <button type="button" aria-label="Close sidebar backdrop" onClick={() => setMobileOpen(false)} className="absolute inset-0 bg-overlay/60 backdrop-blur-[2px]" />
           <div ref={drawer} role="dialog" aria-modal="true" aria-label="Your work" data-theme-surface="sidebar" className="relative h-full w-[min(320px,calc(100vw-3rem))] border-r border-border bg-surface-sidebar text-foreground shadow-xl">
           <aside aria-label="Chat navigation" className="flex h-full w-full pb-[env(safe-area-inset-bottom)]">
             <Suspense fallback={<div className="w-full border-r border-border">{toggle}</div>}><WorkspaceChatsSidebar toggle={toggle} footer={<div ref={registerSidebarSettings} data-sidebar-setup-slot />} /></Suspense>

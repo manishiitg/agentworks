@@ -5,6 +5,7 @@ import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 're
 import { createPortal } from 'react-dom'
 import { Users, X } from 'lucide-react'
 import { Avatar } from '../../components/ui/Avatar'
+import { useMobileViewport } from '../../hooks/useMobileViewport'
 import { useChatStore } from '../../stores/useChatStore'
 import { openCrewAccess } from './MacSharedAgents'
 import {
@@ -24,6 +25,7 @@ export function ChatShareButton({ state, agent, projectId, sessionId }: {
   agent: TeamTabAgent
   projectId?: string
 }) {
+  const phone = useMobileViewport()
   const [open, setOpen] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDivElement>(null)
@@ -52,6 +54,7 @@ export function ChatShareButton({ state, agent, projectId, sessionId }: {
     const box = panel.current
     if (!open || !anchor || !box) return
     const place = () => {
+      if (phone) return
       const rect = anchor.getBoundingClientRect()
       const top = rect.bottom + 6
       box.style.left = Math.max(12, Math.min(rect.left - 10, window.innerWidth - box.offsetWidth - 12)) + 'px'
@@ -85,7 +88,7 @@ export function ChatShareButton({ state, agent, projectId, sessionId }: {
       document.removeEventListener('focusin', outside)
       document.removeEventListener('keydown', escape, true)
     }
-  }, [open])
+  }, [open, phone])
   const shared = Object.keys(agent.chat_access || {}).length > 0 || (agent.in_team && agent.chat_share !== 'agent')
   const live = useChatPresence(shared && agent.mine && agent.kind !== 'terminal' ? target : undefined, agent.id, sessionId)
   if (!target || !agent.mine || agent.kind === 'terminal') return null
@@ -103,7 +106,7 @@ export function ChatShareButton({ state, agent, projectId, sessionId }: {
   return <>
     <button ref={trigger} type="button" data-testid="chat-share-button" aria-haspopup="dialog" aria-expanded={open}
       aria-label={pending ? label + ', ' + pending + ' pair requests' : label} title={label}
-      onClick={() => setOpen(value => !value)} className="inline-flex h-7 border border-border shrink-0 items-center justify-center gap-1 rounded-lg px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground max-md:h-10 max-md:min-w-10">
+      onClick={() => setOpen(value => !value)} className="inline-flex h-7 border border-border shrink-0 items-center justify-center gap-1 rounded-lg px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground max-md:h-8 max-md:rounded-full max-md:px-2.5 max-md:font-semibold max-md:active:scale-95">
       <Users aria-hidden className="h-3.5 w-3.5" />Team
       {faces.length > 0 && <span className="flex items-center -space-x-1.5">
         {faces.slice(0, limit).map(p => <span key={p.user_id} title={activeIds.has(p.user_id) ? p.name + ' is here' : p.name} className="relative inline-flex rounded-full ring-2 ring-background">
@@ -115,17 +118,40 @@ export function ChatShareButton({ state, agent, projectId, sessionId }: {
       {pending > 0 && <span className="rounded-full bg-primary px-1.5 text-[10px] text-primary-foreground">{pending}</span>}
     </button>
     {open && createPortal(
-      <div ref={panel} role="dialog" tabIndex={-1} aria-label="Team" data-workspace-collapse-ignore="true"
-        className="fixed z-[110] w-[364px] max-w-[calc(100vw-24px)] overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-xl outline-none">
-        <button type="button" className="absolute right-2 top-2 rounded-md p-2 text-muted-foreground hover:bg-muted" aria-label="Close chat access" onClick={close}><X className="h-4 w-4" /></button>
-          {offer === scope && me && agent.in_team ? <Suspense fallback={null}><ProfileNudge key={scope} connection={connection} user={me.user_id} close={close} /></Suspense> : view?.team?.on || view?.shared_in
-            ? <>
-              {here.length > 0 && <div data-testid={TID.CHAT_PRESENCE} data-count={here.length} className="mb-2 break-words pr-7 text-xs text-muted-foreground">Here now · {here.map(p => p.name).join(', ')}</div>}
-              <ChatAccess projectId={projectId} target={target} agent={agent} people={people} requests={view?.pair_requests} close={close} />
-            </>
-            : <p className="pr-7 text-xs">{view?.team?.change_on_mac ? 'Turn on Team on your Mac to share this chat.' : 'Turn on Team to invite someone.'}
-              {!view?.team?.change_on_mac && projectId && <button type="button" className="ml-2 text-primary" onClick={()=>{close();openCrewAccess(projectId,'','team','people')}}>Open Team</button>}</p>}
-      </div>, document.body)}
+      phone ? (
+        <div data-mobile-sheet="" className="fixed inset-0 z-[110] flex flex-col justify-end bg-overlay/60 backdrop-blur-[2px]" onClick={close}>
+          <div ref={panel} role="dialog" aria-modal="true" tabIndex={-1} aria-label="Team" data-workspace-collapse-ignore="true"
+            onClick={event => event.stopPropagation()}
+            className="max-h-[82dvh] w-full max-w-none overflow-y-auto overscroll-contain rounded-t-3xl border-t border-border bg-popover text-popover-foreground shadow-2xl outline-none pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+            <div aria-hidden="true" className="mx-auto mt-2.5 h-1 w-10 rounded-full bg-border" />
+            <div className="flex items-center justify-between border-b border-border px-4 py-2.5">
+              <span className="text-base font-bold text-foreground">Team sharing</span>
+              <button type="button" className="inline-flex h-10 w-10 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground active:scale-95" aria-label="Close chat access" onClick={close}><X className="h-5 w-5" /></button>
+            </div>
+            <div className="p-4">
+              {offer === scope && me && agent.in_team ? <Suspense fallback={null}><ProfileNudge key={scope} connection={connection} user={me.user_id} close={close} /></Suspense> : view?.team?.on || view?.shared_in
+                ? <>
+                  {here.length > 0 && <div data-testid={TID.CHAT_PRESENCE} data-count={here.length} className="mb-2 break-words text-xs text-muted-foreground">Here now · {here.map(p => p.name).join(', ')}</div>}
+                  <ChatAccess projectId={projectId} target={target} agent={agent} people={people} requests={view?.pair_requests} close={close} />
+                </>
+                : <p className="text-sm text-muted-foreground">{view?.team?.change_on_mac ? 'Turn on Team on your Mac to share this chat.' : 'Turn on Team to invite someone.'}
+                  {!view?.team?.change_on_mac && projectId && <button type="button" className="ml-2 font-semibold text-primary" onClick={()=>{close();openCrewAccess(projectId,'','team','people')}}>Open Team</button>}</p>}
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div ref={panel} role="dialog" tabIndex={-1} aria-label="Team" data-workspace-collapse-ignore="true"
+          className="fixed z-[110] w-[364px] max-w-[calc(100vw-24px)] overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-xl outline-none">
+          <button type="button" className="absolute right-2 top-2 rounded-md p-2 text-muted-foreground hover:bg-muted" aria-label="Close chat access" onClick={close}><X className="h-4 w-4" /></button>
+            {offer === scope && me && agent.in_team ? <Suspense fallback={null}><ProfileNudge key={scope} connection={connection} user={me.user_id} close={close} /></Suspense> : view?.team?.on || view?.shared_in
+              ? <>
+                {here.length > 0 && <div data-testid={TID.CHAT_PRESENCE} data-count={here.length} className="mb-2 break-words pr-7 text-xs text-muted-foreground">Here now · {here.map(p => p.name).join(', ')}</div>}
+                <ChatAccess projectId={projectId} target={target} agent={agent} people={people} requests={view?.pair_requests} close={close} />
+              </>
+              : <p className="pr-7 text-xs">{view?.team?.change_on_mac ? 'Turn on Team on your Mac to share this chat.' : 'Turn on Team to invite someone.'}
+                {!view?.team?.change_on_mac && projectId && <button type="button" className="ml-2 text-primary" onClick={()=>{close();openCrewAccess(projectId,'','team','people')}}>Open Team</button>}</p>}
+        </div>
+      ), document.body)}
   </>
 }
 
@@ -144,6 +170,7 @@ export function AskToPairButton({
   request?: TeamPairRequest
   compact?: boolean
 }) {
+  const phone = useMobileViewport()
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [localReq, setLocalReq] = useState<TeamPairRequest | null | undefined>(undefined)
