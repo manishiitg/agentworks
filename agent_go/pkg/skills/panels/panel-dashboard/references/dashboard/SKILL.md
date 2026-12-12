@@ -8,6 +8,8 @@ Page look: `dashboard action=list` returns `page_look`, the look every page foll
 
 Dashboard work stays in the project's dashboard list. “Move this dashboard to React” means the hosted dashboard, not a separate Vite app or localhost server. Read the React section in the detailed procedure; a successful npm build alone is not a completed dashboard. Do not claim it is done until dashboard action=list shows it and dashboard action=link returns its link.
 
+For 3D dashboards, interactive Artifacts or camera motion, read [the 3D starter](references/scene.md). It includes a self-contained camera and a seekable tour. Choose a compatible renderer for the task.
+
 Before authoring a dashboard, Read [the detailed procedure](references/authoring.md).
 
 To inspect an earlier version, open the exact revision from get's history; dashboard action=restore goes back to it. A save reaches pages people already have open by itself within seconds, so don't ask anyone to refresh (a public link's frozen copy and a teammate's Team copy are the exceptions). Preview must finish with visible content: a loading result, missing screenshot or remaining visible Loading text is not a successful check.

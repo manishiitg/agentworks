@@ -538,6 +538,7 @@ var reportKnownReportMethods = []string{
 	"query", "get", "getText", "getHtml", "renderMarkdown", "fileUrl", "mediaUrl", "openFile",
 	"updateField", "updateFields", "run", "getGoalMetrics", "renderGoalProgress",
 	"getCosts", "getRelayRuns", "renderCosts", "renderTable", "renderActivity", "ready",
+	"motion.create", "motion.watch",
 }
 
 var (

@@ -398,3 +398,15 @@ func TestValidateHTMLReportLeavesBrowserBehaviorToPreview(t *testing.T) {
 		})
 	}
 }
+
+func TestMotionHostCalls(t *testing.T) {
+	page := `<script>
+		window.report.motion.create({id:"orbit", duration:10, render:draw});
+		report.motion.watch(showPlayer);
+		report.motion.seek(2);
+	</script>`
+	errs := validateReportHostCalls(page, reportScriptBlocks(page))
+	if len(errs) != 1 || !strings.Contains(errs[0], "motion.seek does not exist") {
+		t.Fatalf("accept the clock API but reject calling a player method on the host: %v", errs)
+	}
+}
