@@ -238,16 +238,24 @@ export function buildReviewModelOptions(
 
     const manifestEntry = readyById.get(provider) ?? providerManifest.find(entry => entry.id === provider)
     const isSame = Boolean(currentProvider && provider === currentProvider)
-    const modelId = isSame
-      ? (currentModelId || option.model_id || manifestEntry?.models?.[0]?.model_id || '')
-      : (option.model_id || manifestEntry?.models?.[0]?.model_id || '')
-    const modelName = manifestEntry?.models?.find(m => m.model_id === modelId)?.model_name || modelId
-    const baseLabel = providerShortLabel(option, manifestEntry)
-    const displayLabel = reviewOptionLabel(baseLabel, modelName)
     const connectionId = ownDefaultConnection(accounts, provider)
     const allowed = accounts?.find(account => account.id === (connectionId || `global:${provider}`))?.allowed_models
     const models = filterAllowedModels(manifestEntry?.models ?? [], allowed)
       .map(model => ({ id: model.model_id, name: model.model_name || model.model_id }))
+    const accountListed = provider === 'agy-cli' || provider === 'cursor-cli' || Boolean(manifestEntry?.capabilities?.includes('account_models'))
+    // Never leak another provider's model id into this provider's "(fresh chat)" row when tab metadata is out of sync.
+    const currentModelFitsProvider = Boolean(
+      currentModelId && (
+        models.some(model => model.id === currentModelId)
+        || (accountListed && !providerManifest.some(entry => entry.id !== provider && entry.models?.some(m => m.model_id === currentModelId)))
+      ),
+    )
+    const modelId = isSame
+      ? ((currentModelFitsProvider ? currentModelId : '') || option.model_id || models[0]?.id || manifestEntry?.models?.[0]?.model_id || '')
+      : (option.model_id || models[0]?.id || manifestEntry?.models?.[0]?.model_id || '')
+    const modelName = manifestEntry?.models?.find(m => m.model_id === modelId)?.model_name || modelId
+    const baseLabel = providerShortLabel(option, manifestEntry)
+    const displayLabel = reviewOptionLabel(baseLabel, modelName)
     if (modelId && !models.some(model => model.id === modelId)) models.unshift({ id: modelId, name: modelName })
 
     if (isSame) {

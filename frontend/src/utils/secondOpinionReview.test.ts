@@ -105,6 +105,18 @@ describe('secondOpinionReview', () => {
     expect(byModel.option?.modelId).toBe('claude-sonnet-4-6')
     expect(byModel.option?.label).toBe('Claude · Sonnet 4.6 (fresh chat)')
     expect(byModel.focus).toBe('check rollback steps')
+
+    // Never leak a foreign model id (e.g. gemini-4-neon-high) into Codex's fresh-chat row when metadata lags behind.
+    const mismatched = buildReviewModelOptions(profileOptions, accounts, 'codex-cli', 'gemini-4-neon-high', manifest)
+    const codexRow = mismatched.options.find(o => o.provider === 'codex-cli')
+    expect(codexRow?.modelId).toBe('gpt-5.3')
+    expect(codexRow?.models.map(m => m.id)).toEqual(['gpt-5.3'])
+
+    // Account-listed providers (Antigravity) still keep their own dynamically listed currentModelId.
+    const agyCurrent = buildReviewModelOptions(profileOptions, accounts, 'agy-cli', 'gemini-4-neon-high', manifest)
+    const agyRow = agyCurrent.options.find(o => o.provider === 'agy-cli')
+    expect(agyRow?.modelId).toBe('gemini-4-neon-high')
+    expect(agyRow?.isDifferentProvider).toBe(false)
   })
 
   it('formats checked findings into a concise numbered chat message', () => {

@@ -73,9 +73,13 @@ export const SecondOpinionPanel: React.FC<{
     enabled: active,
   })
 
-  const currentProvider = meta?.agentProfileChatProvider
-    || sources.options.find(opt => opt.id === meta?.agentProfileEngine)?.provider
+  // Prefer the active engine choice over agentProfileChatProvider, which can lag behind after a mid-chat model switch.
+  const selectedEngineOption = meta?.agentProfileEngine
+    ? sources.options.find(opt => opt.id === meta.agentProfileEngine)
+    : undefined
+  const currentProvider = selectedEngineOption?.provider
     || meta?.agentProfileEngine
+    || meta?.agentProfileChatProvider
   const currentModelId = meta?.agentProfileModelID
 
   const { options: builtOptions, hasDifferentProvider } = useMemo(
