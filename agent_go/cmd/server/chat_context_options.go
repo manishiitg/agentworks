@@ -110,6 +110,9 @@ type chatContextView struct {
 	// Switch Choice"): each model keeps its own saved copy of a chat, so the new one re-reads all of it once. ""
 	// for a short chat or one that cannot be compacted now: the model then switches at once.
 	SwitchNote string `json:"switch_note,omitempty"`
+	// SlackWorkspace names the personal Slack workspace this chat uses instead of the project's (#7326); "" when the
+	// chat follows the project. Shown as a chip in the chat's composer.
+	SlackWorkspace string `json:"slack_workspace,omitempty"`
 	// ModelSwitch is a model change waiting for this chat's reply to finish (chat_model_switch_after_reply.go).
 	ModelSwitch *chatModelSwitchView `json:"model_switch,omitempty"`
 	// Cost is what this chat (and the helper agents it started) has cost so far; absent when the ledger has
@@ -681,6 +684,10 @@ func (api *StreamingAPI) chatContextViewFor(ctx context.Context, owner string, t
 	sessionID := tab.Record.SessionID
 	subject, transport := api.chatUsageSubjectForTab(owner, tab)
 	view := chatContextView{SessionID: sessionID}
+	if id := strings.TrimSpace(tab.Identity.SlackConnectionID); id != "" {
+		// Only chats with their own Slack choice (#7326) look it up; the name is cached after the first read.
+		view.SlackWorkspace = firstNonBlank(api.vaultSlackIdentityCached(ctx, id, true).TeamName, "Slack")
+	}
 	view.UsedTokens, view.WindowTokens, view.Limits = api.chatUsage(sessionID, subject, true)
 	view.Limits = annotateChatUsagePace(view.Limits, time.Now())
 	view.AccountLabel, view.AccountBilling, view.AccountSpend = api.chatContextAccountInfo(ctx, owner, subject)

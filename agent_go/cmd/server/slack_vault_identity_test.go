@@ -77,7 +77,7 @@ func TestVaultSlackIdentityFetchCacheAndCleanup(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, "/api/integrations/slack/accounts", nil).WithContext(personContext("alice"))
 
 	// First call fetches auth.test once and caches it on disk.
-	out, err := api.personalSlackAccounts(r, "")
+	out, err := api.personalSlackAccounts(r, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestVaultSlackIdentityFetchCacheAndCleanup(t *testing.T) {
 	}
 
 	// Second call reads from disk cache without hitting Slack again.
-	out2, err := api.personalSlackAccounts(r, "")
+	out2, err := api.personalSlackAccounts(r, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -646,6 +646,7 @@ func (api *StreamingAPI) resolveAgentProfileForQuery(ctx context.Context, req *Q
 		return nil, err
 	}
 	agentRole := ""
+	chatSlack := ""
 	if profile.ID == workproduct.ProfileID {
 		agentRole = agentRolePrompt(ctx, tabOwner, profile.ID, req.AgentProfileConversationKey, workspacePath)
 		// The chat's reply style is a standing rule of the chat, looked up from the
@@ -653,6 +654,7 @@ func (api *StreamingAPI) resolveAgentProfileForQuery(ctx context.Context, req *Q
 		// Its Replies settings are the chat owner's own, for all their chats (chat_replies_preferences.go).
 		replyTab, replyTabFound := chatContextTabForSession(ctx, tabOwner, sessionID)
 		if replyTabFound {
+			chatSlack = strings.TrimSpace(replyTab.Identity.SlackConnectionID)
 			replyTab.Identity = chatRepliesFor(ctx, tabOwner, replyTab.Identity)
 			agentRole += chatReplyStylePrompt(replyTab.Identity)
 		}
@@ -1051,6 +1053,16 @@ func (api *StreamingAPI) resolveAgentProfileForQuery(ctx context.Context, req *Q
 		req.SessionTitle = promptContext.ProjectTitle
 	}
 	selectedServers := origEnabledServers
+	if mcpInitialized && chatSlack != "" {
+		// The chat's own Slack workspace (#7326) replaces the project's on turns its owner typed here.
+		if othersAsking != "" || !personTypedChatTurn(ctx, *req, sessionID, false) {
+			log.Printf("[SLACK_ACCOUNTS] event=chat_choice_skipped session=%s account=%s reason=not_owner_typed_turn triggered_by=%q", sessionID, chatSlack, req.TriggeredBy)
+		} else {
+			swapped, replaced, reason := chatSlackSelection(mcpSelected, chatSlack, func(id string) string { return vaultConnectionProvider(ctx, id) })
+			log.Printf("[SLACK_ACCOUNTS] event=chat_choice_turn session=%s account=%s replaced=%d reason=%s", sessionID, chatSlack, replaced, reason)
+			mcpSelected = swapped
+		}
+	}
 	if mcpInitialized {
 		selectedServers = mcpSelected
 		req.EnabledServers = append([]string(nil), mcpSelected...)

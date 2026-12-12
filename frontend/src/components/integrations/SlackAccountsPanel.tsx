@@ -3,6 +3,7 @@ import { LockKeyhole, MoreHorizontal } from 'lucide-react'
 import api from '../../services/api'
 import { folderConnection } from '../../utils/remoteSessions'
 import { useAuthStore } from '../../stores/useAuthStore'
+import { useChatStore } from '../../stores/useChatStore'
 import { useCompanyPageStore } from '../../products/work/company/companyPageStore'
 import { Button } from '../ui/Button'
 import ConnectionIcon from '../connectors/ConnectionIcon'
@@ -10,8 +11,8 @@ import { SlackConnectForm, type SlackConnectPayload } from './SlackConnectForm'
 import { SlackSignInWait } from './SlackSignInWait'
 import { slackErrorText } from '../workflow/bots/SlackSlugsSection'
 
-type SlackAccount = { id: string; owner: string; label: string; team_name?: string; team_domain?: string; user_name?: string; mine: boolean; selected: boolean; connected: boolean; can_add: boolean; can_detach: boolean; can_manage: boolean; can_reconnect: boolean; problem?: string }
-type SlackAccounts = { accounts: SlackAccount[]; can_connect: boolean; sign_in_ready?: boolean; redirect_uri?: string }
+type SlackAccount = { id: string; owner: string; label: string; team_name?: string; team_domain?: string; user_name?: string; mine: boolean; selected: boolean; chat_selected?: boolean; connected: boolean; can_add: boolean; can_detach: boolean; can_manage: boolean; can_reconnect: boolean; problem?: string }
+type SlackAccounts = { accounts: SlackAccount[]; can_connect: boolean; sign_in_ready?: boolean; redirect_uri?: string; chat_connection_id?: string }
 /** An open sign-in. `key` is the card it belongs to (owner:id), or empty until the server names the new connection. */
 type Pending = { key: string; id: string; url: string; workspace: string; connectedBefore: string[] }
 const key = (account: SlackAccount) => `${account.owner}:${account.id}`
@@ -23,7 +24,7 @@ const POLL_LIMIT_MS = 10 * 60 * 1000
  * Use Slack as me (#7318): one card for the workspace this Project uses, with one main action. Rare actions sit in
  * the card's ⋯ menu; an open sign-in link sits inside the card of the workspace it signs in to, named.
  */
-export default function SlackAccountsPanel({ workspacePath, noun = 'Project', embedded = false, onStatus }: { workspacePath: string; noun?: string; tabId?: string; embedded?: boolean; savedBotNames?: string[]; onStatus?: (status: string) => void }) {
+export default function SlackAccountsPanel({ workspacePath, noun = 'Project', tabId, embedded = false, onStatus }: { workspacePath: string; noun?: string; tabId?: string; embedded?: boolean; savedBotNames?: string[]; onStatus?: (status: string) => void }) {
  const [saved, setSaved] = useState<SlackAccounts | null>(null)
  const [scoped, setScoped] = useState<SlackAccounts | null>(null)
  const [ownAppOpen, setOwnAppOpen] = useState(false)
@@ -33,15 +34,17 @@ export default function SlackAccountsPanel({ workspacePath, noun = 'Project', em
  const [notice, setNotice] = useState('')
  const [pending, setPending] = useState<Pending | null>(null)
  const admin = useAuthStore(state => state.user?.is_admin === true)
+ // The chat this panel was opened from: it may use another of the person's workspaces (#7326).
+ const sessionId = useChatStore(state => tabId ? state.chatTabs[tabId]?.sessionId || '' : '')
  const lower = noun.toLowerCase()
  // A project on another machine (SSH or a server) keeps its Slack accounts there: every call goes to its server.
  const connection = folderConnection(workspacePath)
  const refresh = useCallback(async () => {
   try {
-   const [all, here] = await Promise.all([api.get<SlackAccounts>('/api/integrations/slack/accounts', { params: { workspace_path: '' }, connection }), api.get<SlackAccounts>('/api/integrations/slack/accounts', { params: { workspace_path: workspacePath }, connection })])
+   const [all, here] = await Promise.all([api.get<SlackAccounts>('/api/integrations/slack/accounts', { params: { workspace_path: '' }, connection }), api.get<SlackAccounts>('/api/integrations/slack/accounts', { params: sessionId ? { workspace_path: workspacePath, session_id: sessionId } : { workspace_path: workspacePath }, connection })])
    setSaved(all.data); setScoped(here.data); setError('')
   } catch (cause) { setError(slackErrorText(cause, 'Could not load Slack accounts.')); onStatus?.('Could not load') }
- }, [workspacePath, connection, onStatus])
+ }, [workspacePath, sessionId, connection, onStatus])
  useEffect(() => { void refresh(); const focus = () => void refresh(); window.addEventListener('focus', focus); return () => window.removeEventListener('focus', focus) }, [refresh])
 
  const scopedByKey = new Map((scoped?.accounts || []).map(account => [key(account), account]))
@@ -96,6 +99,19 @@ export default function SlackAccountsPanel({ workspacePath, noun = 'Project', em
   finally { setBusy(false) }
  }
  const signIn = () => void act('connect')
+ // This chat's own workspace (#7326): only offered with two or more of the person's own connected workspaces.
+ const chatChoices = accounts.filter(account => account.mine && account.connected && account !== used)
+ const chatID = scoped?.chat_connection_id || ''
+ const chooseForChat = async (id: string) => {
+  setBusy(true); setError(''); setNotice('')
+  try {
+   await api.post('/api/integrations/slack/accounts', { action: id ? 'attach' : 'detach', scope: 'chat', session_id: sessionId, connection_id: id || chatID }, { connection })
+   const picked = accounts.find(account => account.id === id)
+   setNotice(picked ? `This chat now uses ${nameOf(picked)}. Other chats, schedules and Watchers keep ${used ? nameOf(used) : 'the project’s'}.` : 'This chat uses the project’s Slack again.')
+   await refresh()
+  } catch (cause) { setError(slackErrorText(cause, 'Could not change this chat’s Slack workspace.')) }
+  finally { setBusy(false) }
+ }
  const canSignIn = !!saved?.can_connect && saved.sign_in_ready !== false
  const wait = (workspace: string, compact = false) => pending && <SlackSignInWait url={pending.url} workspace={workspace} redirectURI={saved?.redirect_uri} compact={compact} onCancel={() => setPending(null)} onCopyError={setError}/>
 
@@ -145,6 +161,13 @@ export default function SlackAccountsPanel({ workspacePath, noun = 'Project', em
      {menuFor(primary)}
     </div>
     {primary.problem && <p role="alert" className="mt-2 break-words text-xs text-destructive">{primary.problem}</p>}
+    {sessionId && used?.connected && used.mine && !!chatChoices.length && <label className="mt-3 flex flex-wrap items-center gap-2 border-t border-border pt-2.5 text-xs">
+     <span className="text-muted-foreground">This chat</span>
+     <select aria-label="Slack workspace for this chat" className="min-w-0 flex-1 rounded-md border border-input bg-background px-2 py-1 text-xs" value={chatID} disabled={busy} onChange={event => void chooseForChat(event.target.value)}>
+      <option value="">Same as project ({nameOf(used)})</option>
+      {chatChoices.map(account => <option key={key(account)} value={account.id}>{nameOf(account)}</option>)}
+     </select>
+    </label>}
     {pendingKey === key(primary) ? wait(primary.team_name || pending?.workspace || '') : !primary.connected && primary.can_reconnect && <Button className="mt-3 w-full" disabled={busy} onClick={() => void act('reconnect', primary)}>Sign in again</Button>}
     {(!!others.length || (pending && !pendingKey)) && <div className="mt-3 border-t border-border pt-2.5">
      <p className="text-xs text-muted-foreground">{others.length > 1 ? 'Your other workspaces' : 'Your other workspace'}</p>

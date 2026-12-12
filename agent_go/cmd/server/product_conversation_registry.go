@@ -205,6 +205,10 @@ type ProductAgentIdentity struct {
 	// WorkerForwardMinutes is how long a worker's question waits on the person before it goes to the parent
 	// (worker_forward.go, #6139): nil is the default 15, 0 is off, at most 15.
 	WorkerForwardMinutes *int `json:"worker_forward_minutes,omitempty"`
+	// SlackConnectionID is this chat's own personal Slack workspace (#7326): one of the owner's saved Slack
+	// connections used on the turns they type here instead of the project's (chat_slack_account.go). "" follows the
+	// project.
+	SlackConnectionID string `json:"slack_connection_id,omitempty"`
 }
 
 const (
@@ -415,6 +419,8 @@ type chatContextChange struct {
 	Worker         *bool
 	OnQuestion     *string
 	ForwardMinutes *int
+	// SlackConnection is the chat's own Slack workspace (#7326); "" follows the project again.
+	SlackConnection *string
 }
 
 func (store productConversationRegistryStore) setChatContextOptions(ctx context.Context, userID, profileID, conversationKey string, change chatContextChange, actor string) (ProductAgentIdentity, error) {
@@ -465,6 +471,9 @@ func (store productConversationRegistryStore) setChatContextOptions(ctx context.
 	if change.ForwardMinutes != nil {
 		minutes := clampWorkerForwardMinutes(*change.ForwardMinutes)
 		identity.WorkerForwardMinutes = &minutes
+	}
+	if change.SlackConnection != nil {
+		identity.SlackConnectionID = strings.TrimSpace(*change.SlackConnection)
 	}
 	identity.UpdatedBy = strings.TrimSpace(actor)
 	identity.UpdatedAt = time.Now().UTC().Format(time.RFC3339)

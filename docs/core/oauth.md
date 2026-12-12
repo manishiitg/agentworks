@@ -328,6 +328,21 @@ signed in to Slack in another browser. The panel header never says
 "Using …" while a sign-in link is open. The card checks every few seconds
 (at most ten minutes) while a sign-in is open, so it updates by itself.
 
+**One chat's own Slack workspace (#7326).** Someone with two or more
+connected Slack workspaces of their own sees a "This chat" picker on the card
+(Same as project, or another of their workspaces). The choice is saved on
+the chat (`slack_connection_id` in the person's conversation registry) and
+the server swaps the project's personal Slack for it only on turns the
+chat's owner types there (`personTypedChatTurn`); schedules, Watchers,
+webhooks, bots and other people's asks keep the project's. It applies when
+the project uses chosen Vault apps; with "Use all my apps automatically" every
+workspace is already there. The composer shows "Slack: <workspace>" while a
+chat has its own. From chat: `manage_slack_account` attach/detach with
+`scope: chat` (always the chat the tool runs in). Logs:
+`[SLACK_ACCOUNTS] event=chat_attach|chat_detach|chat_choice_refused reason=`
+and, per turn, `event=chat_choice_turn replaced= reason=` or
+`event=chat_choice_skipped reason=not_owner_typed_turn`.
+
 **Company apps (#6340).** On the same **Company › Apps** tab an admin picks
 the catalog apps the company uses (Linear, Notion, Jira, ...); the list is
 `<tokens>/_platform/company_apps.json` (`GET` `/api/admin/company-apps`,

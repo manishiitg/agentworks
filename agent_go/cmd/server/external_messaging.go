@@ -56,7 +56,7 @@ func (api *StreamingAPI) externalMessagingCall(w http.ResponseWriter, r *http.Re
 			externalJSON(w, out)
 			return
 		}
-		accounts, err := api.personalSlackAccounts(r, target.path)
+		accounts, err := api.personalSlackAccounts(r, target.path, "")
 		if err != nil {
 			externalError(w, 403, "account_unavailable", err.Error())
 			return

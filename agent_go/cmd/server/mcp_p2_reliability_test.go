@@ -376,7 +376,7 @@ func TestMCPConnectProblemMatchesVaultRuntimeNamesAndClearsAcrossScopes(t *testi
 	recordMCPConnectResult(scopeA, errors.New("connect failed: the server said: App is not enabled for Slack MCP server access: transport error"))
 	api := &StreamingAPI{mcpConfigPath: filepath.Join("..", "..", "configs", "mcp_servers_clean.json"), logger: loggerv2.NewNoop()}
 	r := httptest.NewRequest(http.MethodGet, "/api/integrations/slack/accounts", nil).WithContext(personContext("alice"))
-	accounts, err := api.personalSlackAccounts(r, "")
+	accounts, err := api.personalSlackAccounts(r, "", "")
 	if err != nil {
 		t.Fatalf("personalSlackAccounts failed: %v", err)
 	}
