@@ -6,7 +6,8 @@ import { TeamFilesRow } from './TeamFilesRow'
 import { TeamPanel, type TeamPanelAgent, type TeamPanelView, type TeamPanelShared } from './TeamPanel'
 import type { TeamTabState } from './teamApi'
 import { openTeammateAgent } from './openTeammateAgent'
-import { TeamCatchUpModal } from './TeamCatchUp'
+import { CatchUpSheet } from './CatchUpSheet'
+import { teamCanReadChat } from './catchUpDraft'
 import { openChatTeamAgent, teamAgentChatTab } from './AgentSharingRow'
 import { openAgentTab } from '../../utils/openAgentTab'
 import { openCrewAccess } from './MacSharedAgents'
@@ -70,7 +71,6 @@ export function CrewTeamPanel({ scope, projectId, team, panelView='live', onPane
  // An online project opens on its own server's website (the Mac lists only Mac projects).
  const openProject=(id:string)=>{const project=id.replace(/^project:/,'');if(target?.connection)openProjectInPlace(target.connection,{surface:'work',id:project},'team_panel');else window.open(`/projects/${encodeURIComponent(project)}`,'_blank','noopener')}
  const openShared=(row:TeamPanelShared)=>{openCrewAccess(projectId,'','team','agents');window.setTimeout(()=>document.getElementById(`team-agent-card-${row.key}`)?.scrollIntoView({block:'center'}),300)}
- const catchUpMembers = (team.view.people||[]).filter(p => p.note !== 'invited').map(p => ({ user_id: p.user_id, name: p.name, you: p.you }))
  const invitedChats=team.view.agents.filter(a=>!a.mine&&a.chat_invited)
  const current=activeTab ? openChatTeamAgent(team,projectId) : undefined
  const byOwner=new Map<string,typeof invitedChats>()
@@ -102,21 +102,8 @@ export function CrewTeamPanel({ scope, projectId, team, panelView='live', onPane
   </details>
  return <>
   <TeamPanel overlaps={current?.overlaps} sharedChats={sharedChats} connection={target?.connection} target={target||undefined} onlineProjects={team.view.online_projects} onOpenProject={openProject} onCatchUp={triggerCatchUp} files={(team.view.team.folder_access || (setupsToDo ?? 0) > 0) ? <TeamFilesRow projectId={projectId} target={target||undefined} sync={team.view.sync} enabled={!!team.view.team.folder_access} folder={team.view.team.folder.folders?.find(item=>!item.file)?.path} setupsToDo={setupsToDo}/> : undefined} selectedPerson={selectedPerson} onPersonSelect={onPersonSelect} people={team.view.people} view={panelView} onNavigate={onPanelView} shared={shared} onShared={openShared} scope={scope} agents={rows} onAsk={ask}/>
-  {!onCatchUp && catchUp && target && (
-   <TeamCatchUpModal
-    target={target}
-    currentWriter={current?.address}
-    teamName={team.view.team.name || team.view.shared_in}
-    members={catchUpMembers}
-    initialUsers={catchUp.users}
-    onClose={() => setCatchUp(null)}
-    onOpenAgents={() => openCrewAccess(projectId, '', 'team', 'agents')}
-    onOpenWriterChat={(writerId, writerTab) => {
-     const own = team.view?.agents.find(a => a.mine && ((writerId && (a.id === writerId || a.key === writerId)) || (writerTab && a.tab === writerTab)))
-     const tab = own && teamAgentChatTab(team, projectId, own.key)
-     if (tab) openAgentTab(tab.tabId)
-    }}
-   />
-  )}
+  {!onCatchUp && catchUp && <CatchUpSheet projectId={projectId} initialPeople={catchUp.users} onClose={() => setCatchUp(null)}
+   teams={[{ name: team.view.team.name || team.view.shared_in || 'This Team', people: (team.view.people || []).filter(p => p.note !== 'invited') }]}
+   isShared={tab => teamCanReadChat(team, tab)} sharedWith={team.view.team.name} />}
  </>
 }
