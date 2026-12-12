@@ -284,6 +284,30 @@ agents) carries `data-theme-agent-selected="true|false"` and
   the person asks for tighter or looser rows; `"normal"` preserves the app's
   compact native row heights.
 
+## Left menu background
+
+`[data-theme-surface="sidebar"]` is the single visible sidebar surface (the
+inner projects list and account footer are transparent), so `colors.*.sidebar`,
+`materials.sidebar` and custom CSS backgrounds on
+`[data-theme-surface="sidebar"]` paint directly without opaque inner layers or
+double-stacked opacity.
+
+- **Over shaders, scripts, videos or rich images:** avoid leaving the sidebar
+  as a 100% opaque flat slab. Set `materials.sidebar.opacity` to `0.72–0.85`
+  with a recessed `colors.*.sidebar` tint so the atmosphere carries gently
+  behind the menu while keeping text crisp. Set `materials.sidebar.blur: 0`
+  over any moving art (shader, script, video); use `blur: 8–16` only over still
+  images or static CSS gradients.
+- **Over solid or CSS-gradient themes:** step `colors.*.sidebar` slightly
+  recessed from `background` (1–3% darker in Dark; softly tinted in Light). For
+  extra depth without clutter, add a quiet vertical gradient or faint texture
+  on `[data-theme-surface="sidebar"]` and a hairline right edge
+  (`border-right: 1px solid hsl(var(--border) / 0.6)`).
+- **Keep rows effortless to scan:** never place high-contrast patterns, bright
+  glows or sharp seams behind agent names. Verify `>= 4.5:1` text contrast and
+  clear 8px status-dot separation (`working`, `waiting`, `done`, `error`)
+  against the blended sidebar surface in both states (rest and selected).
+
 ## Starting techniques (ingredients, not presets)
 
 **Glass bridge** (Light, still art, tinted panels): background `#edf5f7`, white

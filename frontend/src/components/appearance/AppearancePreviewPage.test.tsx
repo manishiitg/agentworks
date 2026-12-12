@@ -71,6 +71,10 @@ it('toggles the stub right panel and its html hook', async () => {
     }
     expect(host.querySelector('[data-theme-row="agent"][data-theme-agent-selected="true"][data-theme-agent-state="running"]')).not.toBeNull()
     expect(host.querySelector('aside[aria-label="Sample chat navigation"]')?.className).toContain('bg-surface-sidebar')
+    expect(host.querySelector('aside[aria-label="Sample chat navigation"]')?.getAttribute('data-theme-surface')).toBe('sidebar')
+    const menuItems = [...host.querySelectorAll('[role="menuitem"]')] as HTMLElement[]
+    expect(menuItems.length).toBe(3)
+    expect(menuItems.every(item => item.tabIndex === 0)).toBe(true)
     expect(host.querySelector('[data-chat-find-scope] .conversation-markdown')).not.toBeNull()
     expect(host.querySelector('[data-testid="transcript-user-bubble"]')).not.toBeNull()
     expect(host.querySelector('[data-theme-control="input"]')).not.toBeNull()

@@ -99,8 +99,8 @@ export default function AppearancePreviewPage() {
       {hasThemeObjects && <Suspense fallback={null}><AppearanceBackground /></Suspense>}
       <AppearanceImage />
     </>}
-    <div data-app-sidebar data-theme-surface="sidebar" className="relative z-40 w-64 shrink-0 max-md:hidden">
-      <aside aria-label="Sample chat navigation" className="flex h-full w-full flex-col gap-0.5 border-r border-border bg-surface-sidebar p-2">
+    <div data-app-sidebar className="relative z-40 w-64 shrink-0 max-md:hidden">
+      <aside aria-label="Sample chat navigation" data-theme-surface="sidebar" className="flex h-full w-full flex-col gap-0.5 border-r border-border bg-surface-sidebar p-2">
         <div data-theme-row="navigation" className="flex h-[26px] items-center px-2 text-[12.5px] text-muted-foreground">Navigation</div>
         <div data-theme-row="project" className="mt-1 flex h-6 items-center px-2 text-xs font-medium text-foreground/75">Sample project</div>
         <div role="list" className="space-y-0.5">
@@ -156,9 +156,9 @@ export default function AppearancePreviewPage() {
           <Section title="Menu and dialog">
             <div className="flex flex-wrap items-start gap-4">
               <div data-theme-surface="menu" role="menu" aria-label="Sample menu" className="w-48 rounded-md border border-border bg-popover p-1 text-sm text-popover-foreground shadow-md">
-                <div role="menuitem" className="rounded px-2 py-1.5 hover:bg-muted">Rename</div>
-                <div role="menuitem" className="rounded bg-muted px-2 py-1.5">Duplicate</div>
-                <div role="menuitem" className="rounded px-2 py-1.5 text-destructive hover:bg-muted">Delete</div>
+                <div role="menuitem" tabIndex={0} className="rounded px-2 py-1.5 hover:bg-muted">Rename</div>
+                <div role="menuitem" tabIndex={0} className="rounded bg-muted px-2 py-1.5">Duplicate</div>
+                <div role="menuitem" tabIndex={0} className="rounded px-2 py-1.5 text-destructive hover:bg-muted">Delete</div>
               </div>
               <div data-theme-surface="dialog" role="dialog" aria-label="Sample dialog" className="w-full max-w-sm rounded-md border border-border bg-surface-panel p-4 shadow-md">
                 <h3 className="text-base font-semibold">Delete this chat?</h3>
