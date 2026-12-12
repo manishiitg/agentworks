@@ -29,10 +29,6 @@ vi.mock('../../../services/api', () => ({
 
     listSavedGoogleAccounts: vi.fn(async () => ({ connections: [] })),
     getBotConfig: vi.fn(async () => ({ allowed_emails: [] })),
-    getGmailFeedbackConfig: vi.fn(async () => ({
-      enabled: true, default_to: 'alice@example.com', blocked_recipients: [], ready: true,
-      auth: { authenticated: true, has_gmail_scope: true, gws_installed: true },
-    })),
     listGmailConnections: vi.fn(async (workspace?: string) => ({ can_add: access.canWrite, connections: [{
       id: 'gmail_002', display_name: 'Test mailbox', client_name: 'test-client', can_manage: access.user.is_admin || !!workspace?.includes('/Code/'), can_remove: access.user.is_admin,
       enabled: true, ready: true, auth: { authenticated: true, has_gmail_scope: true },
@@ -81,12 +77,11 @@ describe('Gmail management permissions with either OAuth source', () => {
     await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); vi.restoreAllMocks()
   })
 
-  it('shows the same saved-account picker while company delivery stays admin-managed', async () => {
+  it('shows the saved-account picker and no email delivery settings (#7390)', async () => {
     await render()
     expect(host.textContent).toContain('Saved account picker')
     expect(host.querySelector('[data-testid="google-account-connect"]')).toBeNull()
-    expect(button('Save').disabled).toBe(true)
-    expect(host.textContent).toContain('Workflow email notifications')
+    for (const gone of ['Workflow email notifications', 'Default recipients', 'Disallowed recipients', 'Advanced']) expect(host.textContent).not.toContain(gone)
   })
 
   it('permits removal of a server-identified own account without other shared management', async () => {
@@ -96,7 +91,7 @@ describe('Gmail management permissions with either OAuth source', () => {
     }] })
     await render(); await openMenu()
     expect(button('Remove').disabled).toBe(false)
-    for (const label of ['Change access', 'Reconnect', 'Make default', 'Send a test email', 'Turn off', 'Save']) expect(button(label).disabled, label).toBe(true)
+    for (const label of ['Change access', 'Reconnect', 'Make default', 'Send me a test email', 'Turn off']) expect(button(label).disabled, label).toBe(true)
     await act(async () => button('Remove').click())
     expect(agentApi.deleteGmailConnection).toHaveBeenCalledWith('gmail_002')
     expect(agentApi.deleteGmailOAuthClient).not.toHaveBeenCalled()
@@ -157,11 +152,11 @@ describe('Gmail management permissions with either OAuth source', () => {
       response: { status: 403, data: { error: 'workflow permission denied', required_access: 'admin' } },
     }))
     await render(); await openMenu(); await act(async () => button('Remove').click())
-    expect(host.textContent).toContain('Only an admin can manage shared Gmail accounts and delivery settings.')
+    expect(host.textContent).toContain('Only an admin can manage shared Gmail accounts.')
     expect(agentApi.deleteGmailOAuthClient).not.toHaveBeenCalled()
   })
 
-  it('renders the simplified flat Google apps layout with compact app chips and quiet Advanced drawer (#5921)', async () => {
+  it('renders the simplified flat Google apps layout with compact app chips and no Advanced drawer (#5921, #7390)', async () => {
     access.user.is_admin = true
     vi.mocked(agentApi.listGmailConnections).mockResolvedValueOnce({ can_add: true, connections: [{
       id: 'gmail_002', display_name: 'Ops mailbox', email: 'maya.patel@example.com', client_name: 'platform',
@@ -180,8 +175,7 @@ describe('Gmail management permissions with either OAuth source', () => {
     expect(host.textContent).toContain('Edit')
     expect(host.textContent).toContain('Docs')
     expect(host.textContent).toContain('Read')
-    expect(host.textContent).toContain('Advanced')
-    expect(host.textContent).toContain('Delivery On')
+    expect(host.textContent).not.toContain('Advanced')
     // No legacy outer "Gmail" wrapper heading duplicating the Google apps page header.
     expect([...host.querySelectorAll('h2, h3')].some(el => el.textContent?.trim() === 'Gmail')).toBe(false)
   })

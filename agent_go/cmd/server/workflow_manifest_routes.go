@@ -252,9 +252,6 @@ func mergeWorkflowCapabilitiesUpdate(existing WorkflowCapabilities, incoming *Wo
 	if strings.TrimSpace(updated.GmailConnectionID) == "" {
 		updated.GmailConnectionID = existing.GmailConnectionID
 	}
-	if updated.GmailBlockedRecipients == nil {
-		updated.GmailBlockedRecipients = existing.GmailBlockedRecipients
-	}
 
 	return updated
 }

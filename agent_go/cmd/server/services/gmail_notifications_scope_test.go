@@ -9,7 +9,7 @@ import (
 )
 
 // Exercise the actual manager, connector and CLI transport together. A shared
-// runner uses the account added to the item even with company defaults off.
+// runner uses the account added to the item, never the company account.
 func TestPersonalGmailNotificationDelivery(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("GOG_HOME", filepath.Join(dir, "store"))
@@ -21,7 +21,7 @@ func TestPersonalGmailNotificationDelivery(t *testing.T) {
 		t.Fatal(err)
 	}
 	conn := GmailConnection{ID: "personal", Personal: true, OwnerID: "builder", Workspaces: []string{"Workflow/mail"}, Enabled: true, AuthBackend: "gog", Email: "builder@example.com", ClientName: "app"}
-	g := &GmailService{config: &GmailConfig{ManuallyDisabled: true, Connections: []GmailConnection{conn, {ID: "company", Enabled: true}}}, gogPath: binary}
+	g := &GmailService{config: &GmailConfig{Connections: []GmailConnection{conn, {ID: "company", Enabled: true}}}, gogPath: binary}
 	manager := &NotificationManager{connectors: map[string]NotificationConnector{"gmail": g}}
 	dest := &NotificationDestination{UserID: "runner", Gmail: &GmailDest{Workspace: "Workflow/mail", Email: "recipient@example.com", ConnectionIDs: []string{"personal"}}}
 	results := manager.SendUserNotificationSync(context.Background(), "Status", "", dest)
@@ -47,7 +47,6 @@ func TestPersonalGmailNotificationDelivery(t *testing.T) {
 		{name: "unbound", id: "personal"},
 		{name: "disabled", id: "personal", item: "Workflow/mail", disabled: true},
 		{name: "revoked OAuth", id: "personal", item: "Workflow/mail", revoked: true},
-		{name: "company off", id: "company", item: "Workflow/mail"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			g.config.Connections[0] = conn

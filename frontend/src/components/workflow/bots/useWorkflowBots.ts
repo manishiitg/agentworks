@@ -4,7 +4,7 @@ import { useWorkflowManifestStore } from '../../../stores/useWorkflowManifestSto
 import { useAuthStore } from '../../../stores/useAuthStore'
 import { useCanWriteWorkflow } from '../../../hooks/useCanWriteWorkflow'
 import type {
-    BotRoute, GmailConfigRequest, GmailConfigResponse, GmailConnection, GmailTestResponse,
+    BotRoute, GmailConnection,
     SlackConfig, SlackConfigRequest, SlackTestResponse, SlackUsableBot, ChannelRoute, WhatsAppRoute, WhatsAppStatus,
 } from '../../../services/api-types'
 import { routeId, type ChannelKind, type WorkflowRoute } from './types'
@@ -25,31 +25,9 @@ const serverErrorMessage = (err: unknown, fallback: string): string => {
 
 const gmailErrorMessage = (err: unknown, fallback: string): string => {
   const data = (err as { response?: { data?: { error?: string; required_access?: string } } })?.response?.data
-  if (data?.required_access === 'admin') return 'Only an admin can manage shared Gmail accounts and delivery settings.'
+  if (data?.required_access === 'admin') return 'Only an admin can manage shared Gmail accounts.'
   if (typeof data?.error === 'string' && data.error.trim()) return data.error.trim()
   return serverErrorMessage(err, fallback)
-}
-
-const normalizeGmailEmails = (values: string | string[] | undefined): string[] => {
-  const source = Array.isArray(values) ? values : [values || '']
-  const seen = new Set<string>()
-  const result: string[] = []
-  for (const raw of source) {
-    for (const part of String(raw).split(/[\s,;]+/)) {
-      const email = part.trim().toLowerCase()
-      if (!email || seen.has(email)) continue
-      seen.add(email)
-      result.push(email)
-    }
-  }
-  return result
-}
-
-const emptyGmailConfig: GmailConfigResponse = {
-  enabled: false,
-  default_to: '',
-  auth: { gws_installed: false, authenticated: false, has_gmail_scope: false },
-  ready: false,
 }
 
 // All state, loaders, effects, routing writes, and handlers for the Bots
@@ -83,13 +61,12 @@ export function useWorkflowBots(workspacePath: string | null, target?: BotRouteT
   // no Save step for the panel to gate -- so each mutating control disables.
   const canWriteWorkflow = useCanWriteWorkflow(workspacePath)
   const readOnly = hasTarget ? false : !canWriteWorkflow
-  // Shared Gmail accounts and delivery settings are admin-managed on the server.
+  // Shared Gmail accounts are admin-managed on the server.
   // A Code owner manages its private accounts independently of the shared settings.
   const canManageSharedGmail = useAuthStore(state => state.user?.is_admin === true
     || (state.isMultiUserModeChecked && !state.isMultiUserMode))
   const [gmailCanAdd, setGmailCanAdd] = useState(false)
   const gmailConnectionsReadOnly = readOnly || !gmailCanAdd
-  const gmailSettingsReadOnly = readOnly || !canManageSharedGmail
   const canRemoveGmailConnection = useCallback((connection: GmailConnection) =>
     !readOnly && (connection.can_detach || (connection.can_remove ?? !gmailConnectionsReadOnly)),
   [readOnly, gmailConnectionsReadOnly])
@@ -179,22 +156,13 @@ export function useWorkflowBots(workspacePath: string | null, target?: BotRouteT
   const waPollingRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
   // ── Gmail (account-wide, shared by every workflow) ────────────────────────
-  const [gmailConfig, setGmailConfig] = useState<GmailConfigResponse>(emptyGmailConfig)
-  const [gmailOriginal, setGmailOriginal] = useState({ enabled: false, default_to: '', blocked_recipients: [] as string[] })
-  const [gmailBlockedText, setGmailBlockedText] = useState('')
   const [gmailLoading, setGmailLoading] = useState(false)
-  const [gmailChecking, setGmailChecking] = useState(false)
-  const [gmailSaving, setGmailSaving] = useState(false)
-  const [gmailTesting, setGmailTesting] = useState(false)
   const [gmailError, setGmailError] = useState<string | null>(null)
-  const [gmailSuccess, setGmailSuccess] = useState<string | null>(null)
-  const [gmailTestResult, setGmailTestResult] = useState<GmailTestResponse | null>(null)
   // Multi-account senders. Empty is the normal state for an install that has
   // not adopted connections, and the card then simply says so.
   const [gmailConnections, setGmailConnections] = useState<GmailConnection[]>([])
   const [gmailConnectionsBusy, setGmailConnectionsBusy] = useState<string | null>(null)
   const [gmailOAuthClientError, setGmailOAuthClientError] = useState<string | null>(null)
-  const [gmailTestedTo, setGmailTestedTo] = useState<string | null>(null)
 
   // ── Loaders ───────────────────────────────────────────────────────────────
   // The bot manager still enforces allowed_emails on every incoming message
@@ -341,27 +309,16 @@ export function useWorkflowBots(workspacePath: string | null, target?: BotRouteT
     }
   }, [canManageSharedGmail, gmailConnections, loadGmailConnections, workspacePath])
 
-  const loadGmail = useCallback(async (background = false) => {
+  // Mail goes from a connected Google account to the address the agent names
+  // (#7390): the panel only lists the accounts.
+  const loadGmail = useCallback(async () => {
+    setGmailLoading(true)
+    setGmailError(null)
     try {
-      if (background) setGmailChecking(true)
-      else setGmailLoading(true)
-      setGmailError(null)
-      const data = await agentApi.getGmailFeedbackConfig()
-      if (background) {
-        setGmailConfig(current => ({ ...current, auth: data.auth, ready: data.ready }))
-      } else {
-        const blocked = normalizeGmailEmails(data.blocked_recipients)
-        setGmailConfig({ ...data, blocked_recipients: blocked })
-        setGmailBlockedText(blocked.join(', '))
-        setGmailOriginal({ enabled: data.enabled, default_to: data.default_to || '', blocked_recipients: blocked })
-      }
-    } catch (error) {
-      setGmailError(gmailErrorMessage(error, 'Failed to load Gmail configuration'))
+      await loadGmailConnections()
     } finally {
       setGmailLoading(false)
-      setGmailChecking(false)
     }
-    void loadGmailConnections()
   }, [loadGmailConnections])
 
   useEffect(() => {
@@ -860,68 +817,6 @@ export function useWorkflowBots(workspacePath: string | null, target?: BotRouteT
     }
   }, [loadWaStatus, waUnpairConfirmSlot])
 
-  // ── Gmail derived state + save/test ───────────────────────────────────────
-  const gmailCurrentBlocked = normalizeGmailEmails(gmailBlockedText)
-  const gmailDefaultRecipients = normalizeGmailEmails(gmailConfig.default_to)
-  const gmailBlockedDefaults = gmailDefaultRecipients.filter(email => gmailCurrentBlocked.includes(email))
-  const gmailDefaultIsBlocked = gmailBlockedDefaults.length > 0
-  const gmailTestPassed = gmailTestResult?.success === true
-    && gmailTestedTo === (gmailConfig.default_to || '')
-    && !gmailDefaultIsBlocked
-  // An authenticated account with the Gmail scope is reason enough to enable
-  // the channel (user decision 2026-09-03; the server auto-enables on the same
-  // condition). A passing test still counts, for a host that is authenticated
-  // some other way.
-  const gmailCanEnable = gmailTestPassed
-    || (gmailConfig.auth?.authenticated === true && gmailConfig.auth?.has_gmail_scope === true)
-  const gmailHasChanges = gmailConfig.enabled !== gmailOriginal.enabled
-    || (gmailConfig.default_to || '') !== gmailOriginal.default_to
-    || JSON.stringify(gmailCurrentBlocked) !== JSON.stringify(gmailOriginal.blocked_recipients)
-
-  const saveGmail = async () => {
-    try {
-      setGmailSaving(true)
-      setGmailError(null)
-      setGmailSuccess(null)
-      const request: GmailConfigRequest = {
-        enabled: gmailConfig.enabled,
-        default_to: gmailConfig.default_to || '',
-        blocked_recipients: gmailCurrentBlocked,
-      }
-      const data = await agentApi.updateGmailFeedbackConfig(request)
-      const blocked = normalizeGmailEmails(data.blocked_recipients)
-      setGmailConfig({ ...data, blocked_recipients: blocked })
-      setGmailBlockedText(blocked.join(', '))
-      setGmailOriginal({ enabled: data.enabled, default_to: data.default_to || '', blocked_recipients: blocked })
-      setGmailSuccess('Gmail notification settings saved.')
-    } catch (error) {
-      setGmailError(gmailErrorMessage(error, 'Failed to save Gmail configuration'))
-    } finally {
-      setGmailSaving(false)
-    }
-  }
-
-  const testGmail = async () => {
-    try {
-      setGmailTesting(true)
-      setGmailError(null)
-      setGmailTestResult(null)
-      const request: GmailConfigRequest = {
-        enabled: gmailConfig.enabled,
-        default_to: gmailConfig.default_to || '',
-        blocked_recipients: gmailCurrentBlocked,
-      }
-      const result = await agentApi.testGmailConnection(request)
-      setGmailTestResult(result)
-      setGmailTestedTo(result.success ? (gmailConfig.default_to || '') : null)
-    } catch (error) {
-      setGmailTestResult({ success: false, message: error instanceof Error ? error.message : 'Test failed' })
-      setGmailTestedTo(null)
-    } finally {
-      setGmailTesting(false)
-    }
-  }
-
   // ── Connection status per channel ─────────────────────────────────────────
   // A workflow's explicitly selected app can run without the platform default.
   // The route form must not disappear just because the shared app is disabled.
@@ -1036,10 +931,8 @@ export function useWorkflowBots(workspacePath: string | null, target?: BotRouteT
     // routes
     myRoutes, workflowRoutes, removeRoute, updateRoute, addSlackRoute,
     // gmail
-    gmailConnectionsReadOnly, gmailSettingsReadOnly, canRemoveGmailConnection,
-    gmailConfig, setGmailConfig, gmailBlockedText, setGmailBlockedText,
-    gmailLoading, gmailChecking, gmailSaving, gmailTesting, gmailError, gmailSuccess, gmailTestResult,
-    gmailBlockedDefaults, gmailDefaultIsBlocked, gmailTestPassed, gmailCanEnable, gmailHasChanges, loadGmail, saveGmail, testGmail,
+    gmailConnectionsReadOnly, canRemoveGmailConnection,
+    gmailLoading, gmailError, loadGmail,
     // gmail senders (multi-account)
     gmailConnections, gmailConnectionsBusy,
     loadGmailConnections, runGmailConnectionAction,

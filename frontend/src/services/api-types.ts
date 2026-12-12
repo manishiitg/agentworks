@@ -760,20 +760,6 @@ export interface GmailAuthStatus {
   checking?: boolean
 }
 
-export interface GmailConfigRequest {
-  enabled: boolean
-  default_to: string
-  blocked_recipients?: string[]
-}
-
-export interface GmailConfigResponse {
-  enabled: boolean
-  default_to?: string
-  blocked_recipients?: string[]
-  auth: GmailAuthStatus
-  ready: boolean  // enabled + recipient + authenticated + gmail scope
-}
-
 export interface GmailTestResponse {
   success: boolean
   message: string

@@ -11,8 +11,8 @@ import (
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/cmd/server/services"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentprofiles"
-	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/browser"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/browser"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/orchestrator"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workflowtypes"
 )
@@ -172,9 +172,8 @@ type QueryRequest struct {
 	// Workspace path passed directly (used by scheduler to bypass preset lookup)
 	SelectedFolder string `json:"selected_folder,omitempty"`
 	// Set only after target admission, or by an internal scheduled run.
-	notificationItemWorkspace         string
-	notificationMailConnectionID      string
-	notificationMailBlockedRecipients []string
+	notificationItemWorkspace    string
+	notificationMailConnectionID string
 
 	// Triggered by: "manual", "cron" — for tracking execution source
 	TriggeredBy string `json:"triggered_by,omitempty"`
@@ -265,7 +264,7 @@ func notificationDestinationFromQuery(req QueryRequest, userID string) *services
 		}
 	}
 	if req.notificationItemWorkspace != "" {
-		dest.Gmail = &services.GmailDest{Workspace: req.notificationItemWorkspace, BlockedRecipients: append([]string(nil), req.notificationMailBlockedRecipients...)}
+		dest.Gmail = &services.GmailDest{Workspace: req.notificationItemWorkspace}
 		if req.notificationMailConnectionID != "" {
 			dest.Gmail.ConnectionIDs = []string{req.notificationMailConnectionID}
 		}

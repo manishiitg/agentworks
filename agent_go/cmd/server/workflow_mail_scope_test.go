@@ -67,10 +67,9 @@ func TestScriptMailKeepsScopedSenderAndConvertedRecipientRules(t *testing.T) {
 		{name: "missing explicit sender", connections: []services.GmailConnection{shared, private}, capabilities: map[string]any{"gmail_connection_id": "missing"}, refused: true},
 		{name: "no account", refused: true},
 		{name: "ambiguous", connections: []services.GmailConnection{shared, private, {ID: "second", Personal: true, OwnerID: "owner", Workspaces: []string{binding.Root}, Enabled: true, AuthBackend: "gog", Email: "second@example.com"}}, refused: true},
-		{name: "converted block retained", connections: []services.GmailConnection{shared}, capabilities: map[string]any{"gmail_connection_id": "shared", "gmail_blocked_recipients": []string{"recipient@example.com"}}, refused: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			config, _ := json.Marshal(services.GmailConfig{Enabled: len(tc.connections) > 0, GogPath: binary, UseGogBackend: true, DefaultConnectionID: "shared", Connections: tc.connections, HostAccountDismissed: true})
+			config, _ := json.Marshal(services.GmailConfig{GogPath: binary, UseGogBackend: true, DefaultConnectionID: "shared", Connections: tc.connections, HostAccountDismissed: true})
 			f.write(t, "config/gmail-config.json", string(config))
 			g, err := services.InitGmailService()
 			if err != nil {
@@ -106,7 +105,7 @@ func TestScriptMailKeepsScopedSenderAndConvertedRecipientRules(t *testing.T) {
 				if string(before) != string(after) {
 					t.Fatal("refused send reached external transport or fell back")
 				}
-				if tc.name != "converted block retained" && (sendErr == nil || !strings.Contains(sendErr.Error(), "mail account")) {
+				if sendErr == nil || !strings.Contains(sendErr.Error(), "mail account") {
 					t.Fatalf("missing sender remedy: %s %v", output, sendErr)
 				}
 			} else if sendErr != nil || !strings.Contains(output, "sent-fixture") || !strings.Contains(string(after[len(before):]), "--account\n"+tc.want+"\n") {

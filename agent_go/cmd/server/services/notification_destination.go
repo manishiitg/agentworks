@@ -35,16 +35,6 @@ type GmailDest struct {
 	// another account: sending from an unintended identity is worse than not
 	// sending.
 	ConnectionIDs []string
-
-	// BlockedRecipients is a per-notification denylist unioned with the
-	// account-wide GmailConfig.BlockedRecipients at send time. It lets a
-	// per-workflow notification preference (workflow.json capabilities.notifications,
-	// applied by the backend) exclude additional recipients for this workflow
-	// without editing the account-wide config. Never widens the allow-set — it
-	// can only block more, never unblock a globally-blocked address. Blocked
-	// addresses are dropped from the recipient list, not grounds for canceling
-	// delivery to the recipients that are allowed.
-	BlockedRecipients []string
 }
 
 // SlackDest is the Slack-specific destination hint. ThreadTS is optional —

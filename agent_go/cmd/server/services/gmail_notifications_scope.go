@@ -6,8 +6,8 @@ import (
 	"strings"
 )
 
-// Explicit senders reach validation even when the company default is off, so
-// removed, disabled or wrong-item accounts produce a visible failure.
+// Explicit senders always reach validation, so removed, disabled or wrong-item
+// accounts produce a visible failure.
 func (g *GmailService) IsEnabledForDestination(dest *NotificationDestination) bool {
 	return g.IsEnabled() || len(destGmailConnectionIDs(dest)) > 0
 }
@@ -52,9 +52,6 @@ func (g *GmailService) notificationSendConfig(dest *NotificationDestination, id 
 			}
 			return cfg, conn.ID, "personal", nil
 		}
-	}
-	if !g.IsEnabled() {
-		return nil, "", "company", fmt.Errorf("Company email notifications are off. Choose a Google account added to this item, or ask an administrator to enable company email")
 	}
 	cfg, resolved, err := g.resolveSendConfig(id)
 	return cfg, resolved, "company", err
