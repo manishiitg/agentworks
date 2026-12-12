@@ -284,3 +284,15 @@ func TestUserAvatarSyncPullsIntoFreshLocalAndHandlesMissingUpdatedAt(t *testing.
 		t.Fatalf("second sync = %q, want in_sync", got)
 	}
 }
+
+// A profile suggestion must never fetch an arbitrary location or a stock picture.
+func TestSlackProfileImageBoundary(t *testing.T) {
+	if !slackProfileImageAllowed("https://avatars.slack-edge.com/2026/photo_192.jpg") {
+		t.Fatal("personal picture refused")
+	}
+	for _, raw := range []string{"http://avatars.slack-edge.com/photo", "https://avatars.slack-edge.com.example.com/photo", "https://avatars.slack-edge.com@localhost/photo", "https://a.slack-edge.com/img/avatars/avatar.png"} {
+		if slackProfileImageAllowed(raw) {
+			t.Errorf("accepted %q", raw)
+		}
+	}
+}

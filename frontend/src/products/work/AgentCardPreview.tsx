@@ -7,6 +7,8 @@ export type AgentCardFields = {
   name: string
   /** Its one line (purpose), written once. */
   purpose?: string
+  features?: string
+  responsibilities?: string
   /** What it may do when a teammate asks (when_others_ask), written once by its person. */
   limits?: string
   /** "Ask it to" examples, from its identity. */
@@ -31,6 +33,8 @@ export function AgentCardPreview({ card, className = '', teammate = false }: { c
       {card.owner && <div className="truncate text-[11px] text-muted-foreground">{card.owner}'s agent</div>}
       <div className={`break-words ${card.purpose ? 'text-foreground' : 'italic text-muted-foreground'}`}>{card.purpose || 'No line yet'}</div>
     </div>
+    {card.features && <div className="flex flex-wrap gap-1" aria-label="Features owned">{card.features.split(',').map(f => f.trim()).filter(Boolean).map((f,i) => <span key={i} className="max-w-full break-words rounded-md bg-primary/10 px-2 py-1 text-[11px] text-primary">{f}</span>)}</div>}
+    {card.responsibilities && <p className="break-words">{card.responsibilities}</p>}
     {working && <div className="flex min-w-0 items-center gap-1.5"><span className="shrink-0 text-[11px] text-muted-foreground">Working on</span><WorkContextChip workContext={working} interactive /></div>}
     {examples.length > 0 && <div className="break-words"><span className="text-[11px] text-muted-foreground">Ask it to: </span>{examples.join(' · ')}</div>}
     {(card.limits || !teammate) && <div className="break-words"><span className="text-[11px] text-muted-foreground">For teammates: </span>{card.limits || <span className="italic text-muted-foreground">no limits set yet</span>}</div>}

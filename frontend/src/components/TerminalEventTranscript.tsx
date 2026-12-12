@@ -114,6 +114,7 @@ import { isWebSearchToolCall } from '../utils/webSearchToolCall'
 import { isAgentMessageSendToolCall, parseAgentMessageSend, sentMessageFallbackName } from '../utils/agentMessageSend'
 import { AgentMessageIdentity } from './AgentMessageIdentity'
 import { AgentInboxMessage, agentInboxMessage } from './AgentInboxMessage'
+import { AgentSetupDraft, parseAgentDraft } from './chat/AgentSetupDraft'
 import { NextStepsSlotHost } from './chat/NextStepsCard'
 import { formatChatClock } from '../utils/relativeTime'
 
@@ -411,6 +412,7 @@ const UserMessageTurnActionsContext = createContext<UserMessageTurnActions | nul
 const TranscriptEvent: React.FC<{
   event: PollingEvent
   itemKey?: string
+  setupMode?: "share" | "edit"
   onSendMessage?: (msg: string) => void
   onRetryLastMessage?: () => void | Promise<void>
   /** Resends a user message whose delivery failed. */
@@ -430,7 +432,7 @@ const TranscriptEvent: React.FC<{
   turnUserEventId?: string
   /** Owning user message save key for this assistant turn, enabling Save point on replies. */
   turnSavedKey?: string
-}> = ({ event, itemKey, onSendMessage, onRetryLastMessage, onResendMessage, onFixVisual, compactUserBottom = false, inTurn = false, renderInteraction, assistantLabel, assistantIcon, hideTimestamp = false, latestUser = false, turnUserEventId, turnSavedKey }) => {
+}> = ({ event, itemKey, setupMode, onSendMessage, onRetryLastMessage, onResendMessage, onFixVisual, compactUserBottom = false, inTurn = false, renderInteraction, assistantLabel, assistantIcon, hideTimestamp = false, latestUser = false, turnUserEventId, turnSavedKey }) => {
   if (event.type === 'product_interaction') {
     const interaction = parseProductInteraction(event)
     return interaction && renderInteraction ? <>{renderInteraction(interaction, event)}</> : null
@@ -480,6 +482,12 @@ const TranscriptEvent: React.FC<{
   // and one type scale instead of falling through to several event cards.
   const responseContent = assistantResponseText(event)
   if (AGENT_RESPONSE_EVENT_TYPES.has(event.type || '') && responseContent) {
+    if (responseContent.includes('```agent-setup')) {
+      const draft = parseAgentDraft(responseContent)
+      if (draft) return setupMode && onResendMessage
+        ? <AgentSetupDraft key={event.id} draft={draft} share={setupMode==='share'} send={onResendMessage} />
+        : <p className="text-sm text-muted-foreground">Agent card draft · {draft.purpose}</p>
+    }
     return <ChatVisualRepairContext.Provider value={onFixVisual}>
       <AssistantTranscriptMessage event={event} content={responseContent} timestamp={timestamp} framed={!inTurn} label={assistantLabel} icon={assistantIcon} turnUserEventId={turnUserEventId} turnSavedKey={turnSavedKey} />
     </ChatVisualRepairContext.Provider>
@@ -2092,6 +2100,12 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
     }
     return -1
   }, [listData])
+  const setupItem = listData[latestUserIndex]
+  const setupEvent = setupItem?.kind === 'event' ? setupItem.event : setupItem?.kind === 'message_group' ? setupItem.events.at(-1) : undefined
+  const setupPayload = setupEvent && transcriptEventPayload(setupEvent)
+  const setupText = String((setupPayload?.metadata as {display_content?:string} | undefined)?.display_content || setupPayload?.content || '').trim()
+  const setupMode = setupText.startsWith('Set up my agent card to share the agent only.') ? 'share' as const
+    : setupText.startsWith('Edit my agent card without changing sharing.') ? 'edit' as const : undefined
   // Ctrl+B moves the current live turn's foreground Bash command to the background (#7099, #7195).
   const turnActiveNow = runtimeActivity !== undefined && runtimeActivity.state !== 'ready'
   const activeBackgroundCommand = useMemo(() => {
@@ -2555,7 +2569,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
             : item.kind === 'live'
             ? <LiveAssistantTranscript nativeBlock={streamingGeneration?.nativeBlock} chatUIStreamMode={streamingChatUIMode} sessionId={item.sessionId} text={item.text} status={item.status} showWriting={!runtimeActivity} />
             : item.kind === 'message_group'
-            ? <CompactMessages item={item} renderEvent={event => <TranscriptEvent event={event} onSendMessage={onSendMessage} onResendMessage={onResendMessage} onFixVisual={onFixVisual} renderInteraction={renderInteraction} assistantLabel={assistantLabel} assistantIcon={assistantIcon} />} />
+            ? <CompactMessages item={item} renderEvent={event => <TranscriptEvent event={event} setupMode={index>latestUserIndex ? setupMode : undefined} onSendMessage={onSendMessage} onResendMessage={onResendMessage} onFixVisual={onFixVisual} renderInteraction={renderInteraction} assistantLabel={assistantLabel} assistantIcon={assistantIcon} />} />
             : item.kind === 'shell_group'
             ? <CompactShells item={item} />
             : item.kind === 'working'
@@ -2578,6 +2592,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
                   assistantLabel={assistantLabel}
                   assistantIcon={assistantIcon}
                   hideTimestamp={!(slot?.showTime ?? true)}
+                  setupMode={index>latestUserIndex ? setupMode : undefined}
                   latestUser={item.key === latestUserKey}
                   turnUserEventId={slot?.turnUserEventId}
                   turnSavedKey={slot?.turnSavedKey}

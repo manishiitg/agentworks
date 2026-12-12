@@ -44,7 +44,7 @@ func (w *crewTeamChatCompactWriter) flush() {
 
 // crewTeamChatAgentKeep are the Team tab row fields an agent's chat uses; the rest (avatars, watch keys, screen
 // tones, can_* buttons, repeated help lines) serve the screen. The chat reply was ~210 KB for 64 agents (2 Dec).
-var crewTeamChatAgentKeep = []string{"key", "name", "title", "kind", "owner_name", "mine", "in_team", "chat_share", "when_others_ask", "online", "online_project", "place", "status_label", "detail", "activity", "purpose", "uses", "address", "needs_setup", "last_message", "last_message_at"}
+var crewTeamChatAgentKeep = []string{"key", "name", "title", "kind", "owner_name", "mine", "in_team", "chat_share", "when_others_ask", "online", "online_project", "place", "status_label", "detail", "activity", "purpose", "features", "responsibilities", "examples", "uses", "address", "needs_setup", "last_message", "last_message_at"}
 
 // crewTeamChatAgents trims the Team tab for chat: one row per agent with the fields above, the work context as one
 // line, and the screen's other copies of the same agents (live, reachable, team.agents) dropped.

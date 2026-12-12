@@ -151,6 +151,13 @@ func TestCrewTeamChatPrivateRefusesTeammatesNotItsPerson(t *testing.T) {
 		t.Fatalf("saved history of a private chat: %d %s", history.Code, history.Body.String())
 	}
 
+	// Editing the card never opens a private chat, and only the agent's owner can edit it.
+	if w := choose("owner", serverKey, `"features":"Billing"`); w.Code != 403 {
+		t.Fatalf("another person's card: %d", w.Code)
+	}
+	if w := choose("owner", macDefaultTab, `"features":"Billing","responsibilities":"Answer billing questions"`); w.Code != 200 {
+		t.Fatalf("own card: %d", w.Code)
+	}
 	// Still listed with the server's line, and still askable.
 	saved, err := readCrewTeam("team")
 	if err != nil {
@@ -159,7 +166,7 @@ func TestCrewTeamChatPrivateRefusesTeammatesNotItsPerson(t *testing.T) {
 	listed := false
 	for _, row := range crewTeamTabFor(t.Context(), saved, "other").Agents {
 		if row.OwnerID == "owner" && row.Tab == macDefaultTab {
-			listed = row.ChatPrivateLine != "" && row.ChatShare == crewChatShareAgent && row.InTeam && row.WatchKey == crewMacTabRow("team", crewMacTeamTab{Person: "owner", Tab: macDefaultTab}).ConversationKey
+			listed = row.Features == "Billing" && row.Responsibilities == "Answer billing questions" && row.ChatPrivateLine != "" && row.ChatShare == crewChatShareAgent && row.InTeam && row.WatchKey == crewMacTabRow("team", crewMacTeamTab{Person: "owner", Tab: macDefaultTab}).ConversationKey
 		}
 	}
 	if !listed {
@@ -169,12 +176,13 @@ func TestCrewTeamChatPrivateRefusesTeammatesNotItsPerson(t *testing.T) {
 		t.Fatalf("a private chat's agent can no longer be asked: %s", reason)
 	}
 
-	// Readable again: the record holds nothing, and the teammate reads.
+	// Readable again: only the card fields remain and the teammate reads.
 	if w := choose("owner", macDefaultTab, `"keep_chat_private":false`); w.Code != 200 || !strings.Contains(w.Body.String(), `"share":"team"`) || !strings.Contains(w.Body.String(), `"keep_chat_private":false`) {
 		t.Fatalf("back to a readable chat: %d %s", w.Code, w.Body.String())
 	}
-	if saved, _ := readCrewTeam("team"); !saved.agentRule("owner", macDefaultTab).empty() {
-		t.Fatalf("on must store nothing: %+v", saved.Agents)
+	saved, _ = readCrewTeam("team")
+	if rule := saved.agentRule("owner", macDefaultTab); rule.ChatShare != "" || rule.WhenOthersAsk != "" || rule.Features != "Billing" || rule.Responsibilities != "Answer billing questions" {
+		t.Fatal("reopening the chat must clear chat settings and preserve the card")
 	}
 	crewMacTeamTabsCache.Store("team\x00owner", crewMacTeamTabsRead{at: time.Now(), tabs: []crewMacTeamTab{{Person: "owner", Tab: macDefaultTab, ConversationID: conversation}}})
 	if w := get("other", macSession, "events"); w.Code != 200 || !strings.Contains(w.Body.String(), "owner-chat-text") {

@@ -2517,6 +2517,9 @@
           },
           "type": "array"
         },
+        "features": {
+          "type": "string"
+        },
         "fixed": {
           "type": "string"
         },
@@ -2602,6 +2605,9 @@
           "type": "string"
         },
         "reasoning_effort": {
+          "type": "string"
+        },
+        "responsibilities": {
           "type": "string"
         },
         "setup": {

@@ -454,10 +454,10 @@ func crewShareAgentCard(t crewTeam, a crewTeamTabAgent) crewShareAgent {
 	}
 	if ask.CanEdit {
 		ask.NeedsSetup = crewTeamAgentSetupMissing(ask.Purpose, ask.Limits) != ""
-		ask.ChangeAsk = crewTeamSetupAsk("", ask.Purpose, ask.Limits)
+		ask.ChangeAsk = crewTeamSetupAsk("", a)
 		for i, option := range ask.ShareOptions {
-			if ask.NeedsSetup && option.Value != crewShareOnlyMe {
-				ask.ShareOptions[i].SetupAsk = crewTeamSetupAsk(option.Value, ask.Purpose, ask.Limits)
+			if (ask.NeedsSetup || a.Features == "" || a.Responsibilities == "" || len(a.Examples) < 3) && option.Value != crewShareOnlyMe && !a.InTeam {
+				ask.ShareOptions[i].SetupAsk = crewTeamSetupAsk(option.Value, a)
 			}
 		}
 		ask.SetupAsk = "Explain your current Team sharing settings in plain words: who can ask you, whether you may act as me, and what they see of our chat. Offer changes that would help, but do not change anything unless I ask. "

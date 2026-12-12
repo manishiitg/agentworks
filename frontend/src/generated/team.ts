@@ -272,6 +272,7 @@ export interface TeamTabAgent {
   detail: string;
   engine?: string;
   examples?: string[];
+  features?: string;
   fixed?: string;
   has_rule: boolean;
   id?: string;
@@ -300,6 +301,7 @@ export interface TeamTabAgent {
   presence_count?: number;
   purpose: string;
   reasoning_effort?: string;
+  responsibilities?: string;
   setup?: TeamTabSetup;
   status_label?: string;
   tab: string;

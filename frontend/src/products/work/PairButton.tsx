@@ -1,5 +1,5 @@
 import { ChatAccess } from './ChatAccess'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Users, X } from 'lucide-react'
 import { Avatar } from '../../components/ui/Avatar'
@@ -14,6 +14,8 @@ import {
   type TeamTarget,
 } from './teamApi'
 
+const ProfileNudge = lazy(() => import('./ProfileNudge'))
+
 export function ChatShareButton({ state, agent, projectId }: {
   state: TeamTabState
   agent: TeamTabAgent
@@ -23,6 +25,25 @@ export function ChatShareButton({ state, agent, projectId }: {
   const trigger = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   const { target, view } = state
+  const me = view?.people?.find(person => person.you)
+  const connection = target?.connection
+  const scope = JSON.stringify([connection, me?.user_id, agent.id])
+  const previous = useRef({scope, shared: agent.in_team})
+  const [offer, setOffer] = useState('')
+  useEffect(() => {
+    const before = previous.current
+    previous.current = {scope, shared: agent.in_team}
+    if (!agent.mine || !me || me.avatar_url || me.avatar_icon || !agent.in_team || before.scope !== scope || before.shared !== false) return
+    let active = true
+    void import('./ProfileNudge').then(async ({needsPicture}) => {
+      if (await needsPicture(connection, me.user_id) && active) {
+        setOffer(scope)
+        setOpen(true)
+      }
+    }).catch(() => {})
+    return () => { active = false }
+  }, [agent.mine, agent.in_team, scope, me?.avatar_url, me?.avatar_icon, me?.user_id, connection])
+  useEffect(() => { if (!open) setOffer('') }, [open])
   useLayoutEffect(() => {
     const anchor = trigger.current
     const box = panel.current
@@ -88,7 +109,7 @@ export function ChatShareButton({ state, agent, projectId }: {
       <div ref={panel} role="dialog" tabIndex={-1} aria-label="Team" data-workspace-collapse-ignore="true"
         className="fixed z-[110] w-[364px] max-w-[calc(100vw-24px)] overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-xl outline-none">
         <button type="button" className="absolute right-2 top-2 rounded-md p-2 text-muted-foreground hover:bg-muted" aria-label="Close chat access" onClick={close}><X className="h-4 w-4" /></button>
-          {view?.team?.on || view?.shared_in
+          {offer === scope && me && agent.in_team ? <Suspense fallback={null}><ProfileNudge key={scope} connection={connection} user={me.user_id} close={close} /></Suspense> : view?.team?.on || view?.shared_in
             ? <ChatAccess projectId={projectId} target={target} agent={agent} people={people} requests={view?.pair_requests} close={close} />
             : <p className="pr-7 text-xs">{view?.team?.change_on_mac ? 'Turn on Team on your Mac to share this chat.' : 'Turn on Team to invite someone.'}
               {!view?.team?.change_on_mac && projectId && <button type="button" className="ml-2 text-primary" onClick={()=>{close();openCrewAccess(projectId,'','team','people')}}>Open Team</button>}</p>}
