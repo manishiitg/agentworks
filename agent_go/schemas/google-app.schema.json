@@ -1,0 +1,82 @@
+{
+  "$defs": {
+    "GoogleAppConnectRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "allow_agent_write_access": {
+          "type": "boolean"
+        },
+        "allow_read_access": {
+          "type": "boolean"
+        },
+        "display_name": {
+          "type": "string"
+        },
+        "services": {
+          "items": {
+            "$ref": "#/$defs/GoogleServiceGrant"
+          },
+          "type": "array"
+        },
+        "workspace_path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_path"
+      ],
+      "type": "object"
+    },
+    "GoogleAppStatus": {
+      "additionalProperties": false,
+      "properties": {
+        "configured": {
+          "type": "boolean"
+        },
+        "redirect_uri": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "configured",
+        "redirect_uri"
+      ],
+      "type": "object"
+    },
+    "GoogleServiceGrant": {
+      "additionalProperties": false,
+      "properties": {
+        "service": {
+          "type": "string"
+        },
+        "write": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "service"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "connect_request": {
+      "$ref": "#/$defs/GoogleAppConnectRequest"
+    },
+    "service_grant": {
+      "$ref": "#/$defs/GoogleServiceGrant"
+    },
+    "status": {
+      "$ref": "#/$defs/GoogleAppStatus"
+    }
+  },
+  "required": [
+    "connect_request",
+    "service_grant",
+    "status"
+  ],
+  "title": "GoogleAppSchema",
+  "type": "object"
+}

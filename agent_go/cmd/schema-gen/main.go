@@ -401,6 +401,7 @@ func apiSchemaTargets() []apiSchemaTarget {
 		{name: "commands.schema.json", schema: apicontract.CommandsSchema{}},
 		{name: "condition-triggers.schema.json", schema: apicontract.ConditionTriggersSchema{}},
 		{name: "crew-panel.schema.json", schema: apicontract.CrewPanelSchema{}},
+		{name: "google-app.schema.json", schema: apicontract.GoogleAppSchema{}},
 		{name: "livefeed.schema.json", schema: apicontract.LiveFeedSchema{}},
 		{name: "mcp-config.schema.json", schema: apicontract.MCPConfigSchema{}},
 		{name: "mcp-gateway-admin.schema.json", schema: apicontract.MCPGatewayAdminSchema{}},
