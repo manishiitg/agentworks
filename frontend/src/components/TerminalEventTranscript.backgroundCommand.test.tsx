@@ -65,30 +65,32 @@ afterEach(() => {
   useChatDisplayStore.setState({ showThinking: false, showTools: true })
 })
 
-describe('Move to background action on running commands (#7099)', () => {
-  it('shows button only after 5s when canBackgroundCommand is true, calls API, and handles errors', async () => {
+describe('Move to background action on running commands (#7099, #7195)', () => {
+  it('shows button only after 30s on live native foreground Bash, calls API, and handles errors', async () => {
     const host = document.createElement('div')
     document.body.appendChild(host)
     const root = createRoot(host)
     const bgSpy = vi.spyOn(agentApi, 'backgroundSessionCommand')
 
-    const freshTs = new Date(Date.now() - 1000).toISOString()
-    const oldTs = new Date(Date.now() - 8000).toISOString()
-    const eventsFor = (ts: string): PollingEvent[] => [
-      makeEvent('u1', 1, 'user_message', { content: 'Run the verification suite' }, oldTs),
+    const underDelayTs = new Date(Date.now() - 10_000).toISOString()
+    const overDelayTs = new Date(Date.now() - 35_000).toISOString()
+    const eventsFor = (ts: string, fields?: Record<string, unknown>): PollingEvent[] => [
+      makeEvent('u1', 1, 'user_message', { content: 'Run the verification suite' }, overDelayTs),
       makeEvent('t1', 2, 'tool_call_start', {
         tool_call_id: 'toolu_bash_1',
         tool_name: 'Bash',
+        server_name: 'claude-code',
         tool_params: { arguments: '{"command":"./scripts/verify.sh"}' },
+        ...fields,
       }, ts),
     ]
-    const runningActivity = { state: 'running' as const, label: 'running', turnStartedAt: Date.now() - 8000 }
+    const runningActivity = { state: 'running' as const, label: 'running', turnStartedAt: Date.now() - 35_000 }
 
     // Hidden when canBackgroundCommand is false (non-Claude CLI or teammate view).
     await act(async () => {
       root.render(
         <TerminalEventTranscript
-          events={eventsFor(oldTs)}
+          events={eventsFor(overDelayTs)}
           terminal={null}
           runtimeActivity={runningActivity}
           canBackgroundCommand={false}
@@ -97,11 +99,11 @@ describe('Move to background action on running commands (#7099)', () => {
     })
     expect(host.querySelector('[data-testid="move-to-background-button"]')).toBeNull()
 
-    // Hidden before 5s elapsed.
+    // Hidden before 30s elapsed (10s is not enough).
     await act(async () => {
       root.render(
         <TerminalEventTranscript
-          events={eventsFor(freshTs)}
+          events={eventsFor(underDelayTs)}
           terminal={null}
           runtimeActivity={runningActivity}
           canBackgroundCommand
@@ -110,11 +112,50 @@ describe('Move to background action on running commands (#7099)', () => {
     })
     expect(host.querySelector('[data-testid="move-to-background-button"]')).toBeNull()
 
-    // Visible after 5s elapsed.
+    // Hidden when timestamp is missing or Go zero time (must not bypass 30s delay).
     await act(async () => {
       root.render(
         <TerminalEventTranscript
-          events={eventsFor(oldTs)}
+          events={eventsFor('0001-01-01T00:00:00Z')}
+          terminal={null}
+          runtimeActivity={runningActivity}
+          canBackgroundCommand
+        />,
+      )
+    })
+    expect(host.querySelector('[data-testid="move-to-background-button"]')).toBeNull()
+
+    // Hidden for Bash already started with run_in_background: true.
+    await act(async () => {
+      root.render(
+        <TerminalEventTranscript
+          events={eventsFor(overDelayTs, { tool_params: { arguments: '{"command":"./scripts/verify.sh","run_in_background":true}' } })}
+          terminal={null}
+          runtimeActivity={runningActivity}
+          canBackgroundCommand
+        />,
+      )
+    })
+    expect(host.querySelector('[data-testid="move-to-background-button"]')).toBeNull()
+
+    // Hidden for MCP terminal calls (only native foreground Bash is backgroundable).
+    await act(async () => {
+      root.render(
+        <TerminalEventTranscript
+          events={eventsFor(overDelayTs, { tool_name: 'mcp__api-bridge__terminal', server_name: 'api-bridge' })}
+          terminal={null}
+          runtimeActivity={runningActivity}
+          canBackgroundCommand
+        />,
+      )
+    })
+    expect(host.querySelector('[data-testid="move-to-background-button"]')).toBeNull()
+
+    // Visible after 30s elapsed on native foreground Bash.
+    await act(async () => {
+      root.render(
+        <TerminalEventTranscript
+          events={eventsFor(overDelayTs)}
           terminal={null}
           runtimeActivity={runningActivity}
           canBackgroundCommand
@@ -142,6 +183,33 @@ describe('Move to background action on running commands (#7099)', () => {
     })
     expect(bgSpy).toHaveBeenCalledTimes(2)
     expect(bgSpy).toHaveBeenLastCalledWith('bg-cmd-session', 'toolu_bash_1')
+
+    // Stale unclosed Bash from an earlier turn never shows the button or responds to Ctrl+B.
+    const newerTs = new Date(Date.now() - 2_000).toISOString()
+    await act(async () => {
+      root.render(
+        <TerminalEventTranscript
+          events={[
+            ...eventsFor(overDelayTs),
+            makeEvent('u2', 3, 'user_message', { content: 'Next turn' }, newerTs),
+            makeEvent('t2', 4, 'tool_call_start', {
+              tool_call_id: 'toolu_read_1',
+              tool_name: 'Read',
+              server_name: 'claude-code',
+              tool_params: { arguments: '{"file_path":"README.md"}' },
+            }, newerTs),
+          ]}
+          terminal={null}
+          runtimeActivity={runningActivity}
+          canBackgroundCommand
+        />,
+      )
+    })
+    expect(host.querySelector('[data-testid="move-to-background-button"]')).toBeNull()
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', ctrlKey: true, bubbles: true }))
+    })
+    expect(bgSpy).toHaveBeenCalledTimes(2)
 
     await act(async () => { root.unmount() })
     host.remove()

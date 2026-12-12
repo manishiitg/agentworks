@@ -1246,31 +1246,74 @@ const RunActivityEvent: React.FC<{ label: string; target: string; state: 'starti
 )
 
 const BackgroundCommandContext = createContext<boolean>(false)
-const BACKGROUND_COMMAND_DELAY_MS = 5000
+const BACKGROUND_COMMAND_DELAY_MS = 30_000
+const NATIVE_CLAUDE_SERVERS = new Set(['', 'claude-code', 'cli'])
 
-function backgroundableCommandTarget(pairs: PairedToolCall[]): { sessionId: string; toolCallId: string; startedAt: number } | null {
-  const current = [...pairs].reverse().find(
-    pair => pair.status === 'running' && stepOf(pair).kind === 'run' && !pair.liveOutput?.stopId && Boolean(pair.callId),
-  )
+function isNativeForegroundBash(pair: PairedToolCall): boolean {
+  if (pair.status !== 'running' || pair.liveOutput?.stopId || !pair.callId) return false
+  if (pair.name.trim().toLowerCase() !== 'bash') return false
+  const server = (pair.server || '').trim().toLowerCase()
+  if (!NATIVE_CLAUDE_SERVERS.has(server)) return false
+  if (pair.args) {
+    try {
+      const parsed = JSON.parse(pair.args) as Record<string, unknown>
+      if (parsed && typeof parsed === 'object' && parsed.run_in_background === true) return false
+    } catch {
+      // Ignore partial or non-JSON args while streaming.
+    }
+  }
+  return true
+}
+
+function parseCommandStartedAt(raw?: string): number | null {
+  if (!raw || raw.startsWith('0001-')) return null
+  const parsed = Date.parse(raw)
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null
+}
+
+function backgroundableCommandTarget(pairs: PairedToolCall[]): { sessionId: string; toolCallId: string; startedAt: number | null } | null {
+  const current = [...pairs].reverse().find(isNativeForegroundBash)
   if (!current || !current.callId) return null
   const sessionId = current.events.find(event => event.session_id)?.session_id
   if (!sessionId) return null
-  const startedAt = Date.parse(current.events[0]?.timestamp || '')
+  const startedAt = parseCommandStartedAt(current.events[0]?.timestamp)
   return { sessionId, toolCallId: current.callId, startedAt }
 }
 
-function useBackgroundCommandReady(startedAt: number | null): boolean {
-  const [ready, setReady] = useState(() => startedAt !== null && (!Number.isFinite(startedAt) || Date.now() - startedAt >= BACKGROUND_COMMAND_DELAY_MS))
+function useBackgroundCommandReady(toolCallId: string | null, startedAt: number | null): boolean {
+  const firstSeenRef = useRef<{ id: string; at: number } | null>(null)
+  if (toolCallId && startedAt === null) {
+    if (!firstSeenRef.current || firstSeenRef.current.id !== toolCallId) {
+      firstSeenRef.current = { id: toolCallId, at: Date.now() }
+    }
+  } else if (!toolCallId || (firstSeenRef.current && firstSeenRef.current.id !== toolCallId)) {
+    firstSeenRef.current = null
+  }
+  const effectiveStart = toolCallId
+    ? (startedAt ?? firstSeenRef.current?.at ?? Date.now())
+    : null
+
+  const [readyForId, setReadyForId] = useState<string | null>(() =>
+    toolCallId && effectiveStart !== null && Date.now() - effectiveStart >= BACKGROUND_COMMAND_DELAY_MS
+      ? toolCallId
+      : null,
+  )
   useEffect(() => {
-    if (startedAt === null) { setReady(false); return }
-    if (!Number.isFinite(startedAt)) { setReady(true); return }
-    const remaining = BACKGROUND_COMMAND_DELAY_MS - (Date.now() - startedAt)
-    if (remaining <= 0) { setReady(true); return }
-    setReady(false)
-    const timer = window.setTimeout(() => setReady(true), remaining)
+    if (!toolCallId || effectiveStart === null) {
+      setReadyForId(null)
+      return
+    }
+    const remaining = BACKGROUND_COMMAND_DELAY_MS - (Date.now() - effectiveStart)
+    if (remaining <= 0) {
+      setReadyForId(toolCallId)
+      return
+    }
+    setReadyForId(null)
+    const timer = window.setTimeout(() => setReadyForId(toolCallId), remaining)
     return () => window.clearTimeout(timer)
-  }, [startedAt])
-  return ready
+  }, [toolCallId, effectiveStart])
+  if (!toolCallId || effectiveStart === null) return false
+  return readyForId === toolCallId || Date.now() - effectiveStart >= BACKGROUND_COMMAND_DELAY_MS
 }
 
 // Moves one running foreground command to the background (#7099).
@@ -1317,14 +1360,14 @@ const BackgroundCommandButton: React.FC<{ sessionId: string; toolCallId: string 
 const RunningCommandBackgroundAction: React.FC<{ pairs: PairedToolCall[]; running: boolean }> = ({ pairs, running }) => {
   const canBackground = useContext(BackgroundCommandContext)
   const target = running && canBackground ? backgroundableCommandTarget(pairs) : null
-  const ready = useBackgroundCommandReady(target ? target.startedAt : null)
+  const ready = useBackgroundCommandReady(target ? target.toolCallId : null, target ? target.startedAt : null)
   if (!target || !ready) return null
   return <BackgroundCommandButton sessionId={target.sessionId} toolCallId={target.toolCallId} />
 }
 
 const TOOL_ARTIFACT_KEYS = ['result', 'output', 'error'] as const
 
-const ToolCallCard: React.FC<{ pair: PairedToolCall; row?: boolean }> = ({ pair, row = false }) => {
+const ToolCallCard: React.FC<{ pair: PairedToolCall; row?: boolean; live?: boolean }> = ({ pair, row = false, live = false }) => {
   const [open, toggleOpen] = useDisclosure(`tool:${pair.key}`)
   const artifact = useMemo(() => {
     for (const event of pair.events) {
@@ -1397,7 +1440,7 @@ const ToolCallCard: React.FC<{ pair: PairedToolCall; row?: boolean }> = ({ pair,
           : <ChevronRight className="ml-auto h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-label="Show tool details" />}
       </button>
       {liveStop && sessionId && <StopCommandButton sessionId={sessionId} stopId={liveStop} />}
-      {!liveStop && displayStatus === 'running' && <RunningCommandBackgroundAction pairs={[pair]} running />}
+      {!liveStop && live && displayStatus === 'running' && <RunningCommandBackgroundAction pairs={[pair]} running />}
       {helperCallId && <button type="button" onClick={() => setHelperOpen(true)} className="mr-1 shrink-0 rounded px-2 py-1 text-[11px] text-primary hover:bg-muted">Open</button>}
       </div>
       {helperOpen && helperCallId && sessionId && <SubagentChatPanel sessionId={sessionId} toolCallId={helperCallId} title="Helper agent" onClose={() => setHelperOpen(false)} />}
@@ -1694,7 +1737,7 @@ const ToolBatch: React.FC<{ item: Extract<TranscriptItem, { kind: 'tools' }>; to
         ? <WebSearchCard key={segment.pair.key} pair={segment.pair} />
         : segment.kind === 'message'
           ? <MessageSentCard key={segment.pair.key} pair={segment.pair} />
-          : rows ? <div key={segment.key} data-testid="terminal-clear-tool-rows" className="my-1 border-l border-border pl-3"><StepRows pairs={segment.pairs} /></div>
+          : rows ? <div key={segment.key} data-testid="terminal-clear-tool-rows" className="my-1 border-l border-border pl-3"><StepRows pairs={segment.pairs} live={live} /></div>
           : showTools ? <ToolCallGroup key={segment.key} pairs={segment.pairs} toolCount={segment.pairs.length} live={live} /> : <WorkSummary key={segment.key} pairs={segment.pairs} toolCount={segment.pairs.length} live={live} />)}
     </>
   )
@@ -1714,7 +1757,7 @@ const ToolCallGroup: React.FC<{ pairs: PairedToolCall[]; toolCount: number; live
       </button>
       {!open && <RunningCommandBackgroundAction pairs={pairs} running={running} />}
     </div>
-    {open && <div className="border-l border-border pl-3"><StepRows pairs={pairs} /></div>}
+    {open && <div className="border-l border-border pl-3"><StepRows pairs={pairs} live={running} /></div>}
   </div>
 }
 
@@ -1758,7 +1801,7 @@ const StepsHeadline: React.FC<{ pairs: PairedToolCall[]; running: boolean }> = (
 }
 
 // Step lines in order; reads in a row fold into one "Read N files" line.
-const StepRows: React.FC<{ pairs: PairedToolCall[] }> = ({ pairs }) => {
+const StepRows: React.FC<{ pairs: PairedToolCall[]; live?: boolean }> = ({ pairs, live = false }) => {
   const runs: PairedToolCall[][] = []
   for (const pair of pairs) {
     const last = runs[runs.length - 1]
@@ -1768,7 +1811,7 @@ const StepRows: React.FC<{ pairs: PairedToolCall[] }> = ({ pairs }) => {
   }
   return <>{runs.map(run => run.length > 1
     ? <ReadRun key={run[0].key} pairs={run} />
-    : <ToolCallCard key={run[0].key} pair={run[0]} row />)}</>
+    : <ToolCallCard key={run[0].key} pair={run[0]} row live={live} />)}</>
 }
 
 const ReadRun: React.FC<{ pairs: PairedToolCall[] }> = ({ pairs }) => {
@@ -2041,17 +2084,26 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
     })
     return at < 0 ? [...items, live] : [...items.slice(0, at), live, ...items.slice(at)]
   }, [items, streamingGeneration, hasLiveStatus, hasLiveText, liveStreamSessionId, streamingStatus, streamingText, runtimeActivity?.state, hideBackgroundActivity])
-  // Ctrl+B moves the active running foreground command to the background (#7099).
-  const activeBackgroundCommand = useMemo(() => {
-    if (!canBackgroundCommand) return null
+  // The person's latest message carries the limit-for-each-message count (#4897)
+  // and bounds the current live turn for background-command targeting (#7195).
+  const latestUserIndex = useMemo(() => {
     for (let i = listData.length - 1; i >= 0; i--) {
+      if (isUserItem(listData[i])) return i
+    }
+    return -1
+  }, [listData])
+  // Ctrl+B moves the current live turn's foreground Bash command to the background (#7099, #7195).
+  const turnActiveNow = runtimeActivity !== undefined && runtimeActivity.state !== 'ready'
+  const activeBackgroundCommand = useMemo(() => {
+    if (!canBackgroundCommand || !turnActiveNow) return null
+    for (let i = listData.length - 1; i > latestUserIndex; i--) {
       const item = listData[i]
       if (item.kind !== 'tools' && item.kind !== 'working') continue
       const target = backgroundableCommandTarget(pairToolCalls(item.events))
       if (target) return target
     }
     return null
-  }, [canBackgroundCommand, listData])
+  }, [canBackgroundCommand, turnActiveNow, listData, latestUserIndex])
   const backgroundShortcutInFlightRef = useRef(false)
   useEffect(() => {
     if (!activeBackgroundCommand) return
@@ -2069,7 +2121,6 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [activeBackgroundCommand])
 
-  // The person's latest message carries the limit-for-each-message count (#4897).
   const latestUserKey = useMemo(() => {
     for (let i = listData.length - 1; i >= 0; i--) {
       const item = listData[i]
@@ -2510,7 +2561,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
             : item.kind === 'working'
             ? <WorkingGroup item={item} live={workingNow && index === items.length - 1 && !hasLiveText} phase={turnPhase} toolLayout={toolLayout} />
             : item.kind === 'tools'
-            ? <ToolBatch item={item} toolLayout={toolLayout} live={workingNow && index === items.length - 1 && !hasLiveText} turnWorking={workingNow} />
+            ? <ToolBatch item={item} toolLayout={toolLayout} live={workingNow && index === items.length - 1 && !hasLiveText} turnWorking={workingNow && index > latestUserIndex} />
             : item.kind === 'thinking'
               ? <ThinkingBatch item={item} live={index === items.length - 1 && !hasLiveText} showText={searchable && showThinking} />
               : (
