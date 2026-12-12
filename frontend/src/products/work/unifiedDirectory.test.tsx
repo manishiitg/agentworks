@@ -7,7 +7,7 @@ import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import { useAuthStore } from '../../stores/useAuthStore'
 import * as remoteSessions from '../../utils/remoteSessions'
 import * as surfaceConfig from '../productSurfaceConfig'
-import { CrewReferencePicker, type CrewReference } from '../../components/CrewReferencePicker'
+import { clearCrewReferenceCache, CrewReferencePicker, type CrewReference } from '../../components/CrewReferencePicker'
 import { WorkLinkedProjectsPanel, type CrewLinkedProjectsResponse } from './WorkLinkedProjectsPanel'
 import {
   clearUnifiedDirectoryCache,
@@ -74,6 +74,7 @@ describe('unifiedDirectory SWR client & Slice 4 wiring (#7456)', () => {
     document.body.append(host)
     root = createRoot(host)
     clearUnifiedDirectoryCache()
+    clearCrewReferenceCache()
     useAuthStore.setState({ user: { id: 'user-1', username: 'alice', email: 'alice@example.com' } as never })
     useConnectedWorkStore.setState({ connections: [] })
     vi.spyOn(remoteSessions, 'remoteProjectConnection').mockReturnValue('')
@@ -290,5 +291,71 @@ describe('unifiedDirectory SWR client & Slice 4 wiring (#7456)', () => {
 
     expect(picked).toHaveLength(1)
     expect(picked[0].target).toBe('machine:device:dev-ssh-a:backend-api:chat-api-1')
+  })
+
+  it('lists all Team people in CrewReferencePicker with badge Teammate (including members without shared agents) and excludes viewer (#7215)', async () => {
+    vi.spyOn(surfaceConfig, 'isLocalDeployment').mockReturnValue(false)
+    vi.spyOn(api, 'get').mockImplementation(async (url: string) => {
+      if (url === '/api/unified-directory') {
+        return { status: 404, data: {} } as never
+      }
+      if (url === '/api/agent-directory') {
+        return {
+          status: 200,
+          data: {
+            agents: [
+              {
+                kind: 'team_agent',
+                id: 'network:conn-1:agent:riya/backend',
+                target: 'network:conn-1:agent:riya/backend',
+                name: 'Backend',
+                owner: 'Riya',
+                owner_id: 'u-riya',
+                team_name: 'Core',
+                team_project_id: 'team-core',
+                online: true,
+              },
+            ],
+            team_people: [
+              { user_id: 'user-1', name: 'Alice (Self)', team_project_id: 'team-core', team_name: 'Core' },
+              { user_id: 'u-riya', name: 'Riya', team_project_id: 'team-core', team_name: 'Core' },
+              { user_id: 'u-dev', name: 'Dev', team_project_id: 'team-core', team_name: 'Core' },
+            ],
+          },
+        } as never
+      }
+      return { status: 200, data: { agents: [], projects: [] } } as never
+    })
+
+    const picked: CrewReference[] = []
+    await act(async () =>
+      root.render(
+        <CrewReferencePicker
+          ref={null}
+          isOpen
+          onClose={() => {}}
+          onSelectCrew={ref => picked.push(ref)}
+          onActiveOptionChange={() => {}}
+          listId="test-team-people-picker"
+          searchQuery=""
+          position={{ bottom: 0, left: 0 }}
+          projectId="online-ops"
+        />,
+      ),
+    )
+
+    expect(host.textContent).toContain('Riya')
+    expect(host.textContent).toContain('Dev')
+    expect(host.textContent).toContain('Teammate')
+    expect(host.textContent).not.toContain('Alice (Self)')
+
+    const devOption = [...host.querySelectorAll('[role="option"]')].find(el => el.textContent?.includes('Dev')) as HTMLElement | undefined
+    expect(devOption).toBeDefined()
+    await act(async () => { devOption!.click() })
+
+    expect(picked).toHaveLength(1)
+    expect(picked[0].kind).toBe('person')
+    expect(picked[0].target).toBe('person:u-dev')
+    expect(picked[0].badge).toBe('Teammate')
   })
 })

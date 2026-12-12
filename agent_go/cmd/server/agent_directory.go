@@ -545,13 +545,16 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 	localOnly := directoryLocalOnly(ctx)
 	var networkError string
 	hasRemote := false
+	teamPeople := crewTeamDirectoryPeople(claims.UserID, getTeam)
 	tRemote := time.Now()
 	if localOnly {
 		hasRemote = desktopHasRemoteConnections(claims.UserID)
 	} else {
 		var networkRows []map[string]interface{}
-		networkRows, networkError = desktopAgentNetworkRows(ctx, claims.UserID)
+		var remotePeople []map[string]interface{}
+		networkRows, remotePeople, networkError = desktopAgentNetworkData(ctx, claims.UserID)
 		agents = append(agents, networkRows...)
+		teamPeople = append(teamPeople, remotePeople...)
 	}
 	remoteMS := time.Since(tRemote).Milliseconds()
 	tAnnotate := time.Now()
@@ -608,6 +611,9 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 			}
 		}
 		agents = kept
+		teamPeople = filterDirectoryTeamPeopleForReach(teamPeople, reach)
+	} else {
+		teamPeople = uniqueDirectoryTeamPeople(teamPeople)
 	}
 	if preferenceErr == nil {
 		annotateDirectoryAgentGroups(agents, preferences, desktopMachineID())
@@ -642,6 +648,9 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 		"agents":       agents,
 		"note":         "Every agent you own or that is shared with you. hidden=true means hidden by you and used less often, not disabled or private. parent/children show nested hierarchy, worker=true marks a worker whose questions on parent-started turns go to its parent, workers lists its child workers (admitted ones across Teams), and group is your own left-menu group (siblings with the same parent or same group are working equals who usually collaborate); neither is access. Prefer visible agents unless a hidden agent is named or specifically relevant; schedules and messages remain unchanged. Show name, type, cli, model_id, reasoning_effort, presence and last_seen_at when supplied; internal project names are projected only for their authorized audience; include last_delivered_at when supplied. Builder/Run describes access, not connection or delivery. Projects run when called and have no laptop heartbeat. Each project row says how it relates to you in relation: this_crew (the project you are working in), yours (you own it and tagged it with # in this turn), team (you are in its Team) or shared (shared with you); chats say who shared them (shared_by) and function_agent marks a function's own agent, which only its owner talks to. Last seen is connection activity, not proof that the model read a message. Missing timestamps are unknown, never zero activity. Use the id; a name works only when unique.",
 	}
+	if len(teamPeople) > 0 {
+		out["team_people"] = teamPeople
+	}
 	if localOnly {
 		out["has_remote"] = hasRemote
 	}
@@ -666,8 +675,9 @@ func listAgentDirectoryRemote(ctx context.Context, claims *UserClaims, apis ...*
 	if here != "" {
 		thisCrew = crewProjectIDOfRoot(canonicalCrewWorkspaceRoot(here))
 	}
-	networkRows, networkError := desktopAgentNetworkRows(ctx, claims.UserID)
+	networkRows, remotePeople, networkError := desktopAgentNetworkData(ctx, claims.UserID)
 	agents := uniqueAgentDirectoryItems(networkRows)
+	teamPeople := uniqueDirectoryTeamPeople(remotePeople)
 	if len(agents) > 0 {
 		projectAgentLabels(agents)
 		var (
@@ -743,9 +753,14 @@ func listAgentDirectoryRemote(ctx context.Context, claims *UserClaims, apis ...*
 				}
 			}
 			agents = kept
+			teamPeople = filterDirectoryTeamPeopleForReach(teamPeople, reach)
 		}
 		if preferenceErr == nil {
 			annotateDirectoryAgentGroups(agents, preferences, desktopMachineID())
+		}
+	} else if here != "" {
+		if reach, _ := crewReachFrom(ctx, here); reach != nil {
+			teamPeople = filterDirectoryTeamPeopleForReach(teamPeople, reach)
 		}
 	}
 	if agents == nil {
@@ -755,6 +770,9 @@ func listAgentDirectoryRemote(ctx context.Context, claims *UserClaims, apis ...*
 		"signed_in_as": firstNonEmptyTrimmed(claims.Email, claims.Username, claims.UserID),
 		"agents":       agents,
 	}
+	if len(teamPeople) > 0 {
+		out["team_people"] = teamPeople
+	}
 	if networkError != "" {
 		out["network_error"] = networkError
 	}
@@ -763,6 +781,44 @@ func listAgentDirectoryRemote(ctx context.Context, claims *UserClaims, apis ...*
 		out["this_project_ids"] = crewProjectMatchIDs(thisCrew)
 	}
 	return out, nil
+}
+
+func uniqueDirectoryTeamPeople(rows []map[string]interface{}) []map[string]interface{} {
+	if len(rows) == 0 {
+		return nil
+	}
+	seen := map[string]bool{}
+	out := make([]map[string]interface{}, 0, len(rows))
+	for _, row := range rows {
+		uid := strings.TrimSpace(stringField(row["user_id"]))
+		if uid == "" {
+			continue
+		}
+		key := strings.TrimSpace(stringField(row["team_project_id"])) + "\x00" + uid
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, row)
+	}
+	return out
+}
+
+func filterDirectoryTeamPeopleForReach(rows []map[string]interface{}, reach *crewReach) []map[string]interface{} {
+	if len(rows) == 0 {
+		return nil
+	}
+	if reach == nil {
+		return uniqueDirectoryTeamPeople(rows)
+	}
+	filtered := make([]map[string]interface{}, 0, len(rows))
+	for _, row := range rows {
+		team := strings.TrimSpace(stringField(row["team_project_id"]))
+		if team != "" && reach.projects[team] {
+			filtered = append(filtered, row)
+		}
+	}
+	return uniqueDirectoryTeamPeople(filtered)
 }
 
 // crewDirectoryReach tells an agent how to use a Crew: its features are functions it calls, never the chat of a function's

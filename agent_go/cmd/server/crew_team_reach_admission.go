@@ -268,9 +268,12 @@ func crewTeamBridgeDirectoryItemsWithLoader(reaches, own []crewTeamReachableAgen
 			presence = "Online"
 		}
 		item := map[string]interface{}{"agent_name": row.Address, "name": row.Name, "purpose": row.Purpose, "examples": row.Examples, "label": row.Name, "id": row.Address, "target": row.Address, "agent_id": row.ID, "team_project_id": row.Team, "team_name": row.TeamName, "owner": row.Person, "kind": "team_agent", "type": "In-team agent", "shared": true, "place": row.Place, "terminal": row.Terminal, "online": row.Online, "presence": presence, "reach": "Ask or send through AgentBridge; replies stay in the original inbox."}
-		rule, ownerID := agentMetaFor(row.Team, row.ID)
+		rule, teamOwnerID := agentMetaFor(row.Team, row.ID)
+		ownerID := firstNonEmptyTrimmed(row.PersonID, teamOwnerID)
 		if ownerID != "" {
 			item["owner_id"] = ownerID
+		} else {
+			logOnChange("team_row_missing_owner_id|"+row.Team+"|"+row.ID, "[AGENT_REF] event=team_row_missing_owner_id team=%s agent=%s reason=owner_id_missing", row.Team, row.ID)
 		}
 		if !rule.empty() {
 			if rule.Features != "" {
@@ -316,6 +319,66 @@ func crewTeamBridgeDirectoryItems(ctx context.Context, viewer string) []map[stri
 func crewTeamOwnProjectRows(ctx context.Context, viewer string) []crewTeamReachableAgent {
 	_, own := crewTeamReachAndOwnProjectRows(ctx, viewer, readCrewTeam)
 	return own
+}
+
+// crewTeamDirectoryPeople lists every current human teammate (excluding the viewer and project members)
+// across every Team where viewer has active Team reach (#7215). Used by /api/agent-directory so the #
+// picker and #person:<user_id> admission include teammates even when they have no shared agents yet.
+func crewTeamDirectoryPeople(viewer string, loadTeam func(string) (crewTeam, error)) []map[string]interface{} {
+	viewer = strings.TrimSpace(viewer)
+	if viewer == "" {
+		return nil
+	}
+	if loadTeam == nil {
+		loadTeam = readCrewTeam
+	}
+	root, err := crewroot.StateRoot()
+	if err != nil {
+		return nil
+	}
+	entries, err := os.ReadDir(filepath.Join(root, "team-folders"))
+	if err != nil {
+		return nil
+	}
+	out := make([]map[string]interface{}, 0)
+	seen := map[string]bool{}
+	addPerson := func(t crewTeam, uid string) {
+		uid = strings.TrimSpace(uid)
+		if uid == "" || uid == viewer || !crewTeamMemberCurrent(t, uid) {
+			return
+		}
+		if _, isProject := crewTeamMemberProjectID(uid); isProject {
+			return
+		}
+		key := t.ProjectID + "\x00" + uid
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		out = append(out, map[string]interface{}{
+			"user_id":         uid,
+			"name":            firstNonEmptyTrimmed(shareOwnerLabel(uid), uid),
+			"team_project_id": t.ProjectID,
+			"team_name":       t.Name,
+		})
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		t, err := loadTeam(entry.Name())
+		if err != nil || !crewTeamReachOpen(t, viewer) {
+			continue
+		}
+		addPerson(t, t.OwnerID)
+		for _, p := range t.People {
+			if p.Invited {
+				continue
+			}
+			addPerson(t, p.UserID)
+		}
+	}
+	return out
 }
 
 // Existing endpoint identity pins the Team row; the registry remains the only
