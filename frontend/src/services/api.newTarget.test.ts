@@ -19,7 +19,7 @@ it('opens the same fresh conversation on a machine predating trigger', async () 
   expect(post.mock.calls[1][2]?.connection).toBe('machine')
 })
 
-it('never retries an uncertain failure or changes the ordinary empty-chat reuse path', async () => {
+it('never retries an uncertain failure or retries an unrelated trigger', async () => {
   const post = vi.spyOn(api, 'post').mockRejectedValueOnce({ ...refusal, response: { status: 502 } }).mockRejectedValueOnce(refusal)
   await expect(agentApi.resolveAgentProfileConversation('work', request)).rejects.toMatchObject({ response: { status: 502 } })
   await expect(agentApi.resolveAgentProfileConversation('work', { ...request, trigger: 'new_agent' })).rejects.toBe(refusal)

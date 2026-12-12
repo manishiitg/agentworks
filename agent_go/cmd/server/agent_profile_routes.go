@@ -687,9 +687,7 @@ func (api *StreamingAPI) handleResolveAgentProfileConversation(w http.ResponseWr
 		input.ConversationKey = key
 	}
 	trigger := strings.TrimSpace(input.Trigger)
-	if trigger == "new_agent" && profile.ID == crewProfileID && strings.TrimSpace(input.Name) == "" && isSideChatConversationKey(input.ConversationKey) {
-		input.ConversationKey = reuseEmptyChat(r.Context(), productWorkspaceUserID(r.Context()), profile.ID, input.ConversationKey)
-	}
+	// Each explicit New action owns the requested key, even with other empty chats (#7489).
 	if trigger != "" {
 		r = r.WithContext(context.WithValue(r.Context(), newChatTriggerKey{}, trigger))
 	}
@@ -977,9 +975,9 @@ func (api *StreamingAPI) resolveAgentProfileConversation(r *http.Request, profil
 			}
 		}
 		if isSideChatConversationKey(record.ConversationKey) {
-			// One line per chat this server opens, and how many empty ones the person already had there (#7235).
+			// One line per chat this server opens, without rescanning the project for empty chats.
 			project := crewResourceProjectID(record.ConversationKey)
-			log.Printf("[NEW_CHAT] event=created actor=%s project=%s chat=%s trigger=%s named=%t empty_before=%d", logUsernameForUserID(userID), project, record.ConversationKey, newChatTrigger(r.Context()), !autoName, max(0, len(emptyProjectChats(r.Context(), userID, profile.ID, project))-1))
+			log.Printf("[NEW_CHAT] event=created actor=%s project=%s chat=%s trigger=%s named=%t", logUsernameForUserID(userID), project, record.ConversationKey, newChatTrigger(r.Context()), !autoName)
 		}
 	}
 	if owned && (record.IsDefaultAgent || binding.ConversationKey == crewOwnerDefaultChatKey(binding.ResourceID, userID)) {

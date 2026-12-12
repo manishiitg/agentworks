@@ -1,6 +1,6 @@
 import { SSHMachineBadge } from '../SSHMachineBadge'
 import { requestSidebarProjectAction, type SidebarProjectAction } from '../../products/work/sidebarProjectActions'
-import { listProjectSideChats } from '../../products/work/sideChatListCache'
+import { listProjectSideChats, projectChatCreated, withCreatedChats, type ProjectChatCreated } from '../../products/work/sideChatListCache'
 import { useCapabilitiesStore } from '../../stores/useCapabilitiesStore'
 import { useTerminalConversationSelection } from '../../products/work/terminalConversationSelection'
 import { useSidebarToolTabsStore } from '../../products/work/sidebarToolTabs'
@@ -928,6 +928,18 @@ function ExpandableCrew({ projectId, connectionId, selected, initialOpen, childr
     let cancelled = false
     let timer: number | undefined
     const identity = captureChatIdentity()
+    // A list request already in flight at creation can still return the old rows.
+    // Preserve just the additions since that read; the next read is authoritative.
+    let additions: AgentProfileSideChat[] = []
+    let read = 0
+    const onCreated = (event: Event) => {
+      const detail = (event as CustomEvent<ProjectChatCreated>).detail
+      if (detail?.projectId !== projectId || detail.connectionId !== connectionId || detail.identity !== identity || !isChatIdentityCurrent(identity)) return
+      additions = withCreatedChats(additions, [detail.chat])
+      setLoadedChats(previous => ({ identity, chats: withCreatedChats(previous.identity === identity ? previous.chats : [], [detail.chat]) }))
+      console.info('[LEFT_MENU] event=chat_created', { project: projectId, connection: connectionId, conversation: detail.chat.conversation_key })
+    }
+    window.addEventListener(projectChatCreated, onCreated)
     const stopOnRefusal = (status?: number) => {
       if ((status === 401 || status === 403 || status === 404 || status === 422) && timer !== undefined) {
         window.clearInterval(timer)
@@ -935,6 +947,8 @@ function ExpandableCrew({ projectId, connectionId, selected, initialOpen, childr
       }
     }
     const load = async () => {
+      const generation = ++read
+      additions = []
       try {
         const current = connectionId === getRawActiveWorkspaceId()
         let result: AgentProfileSideChat[]
@@ -954,10 +968,11 @@ function ExpandableCrew({ projectId, connectionId, selected, initialOpen, childr
         // The agents that run online, on a machine or on this Mac are in the same list as when the project is open, so
         // switching projects doesn't move the menu (owner, 10 Dec).
         const show = (elsewhere: AgentProfileSideChat[]) => {
-          if (cancelled || !isChatIdentityCurrent(identity)) return
+          if (cancelled || generation !== read || !isChatIdentityCurrent(identity)) return
+          const confirmed = additions
           setLoadedChats(previous => {
             const kept = teammates ?? (previous.identity === identity ? previous.chats.filter(chat => chat.conversation_key.includes(':team:')) : [])
-            const rows = [...(Array.isArray(result) ? result : []), ...kept, ...elsewhere]
+            const rows = [...withCreatedChats(Array.isArray(result) ? result : [], confirmed), ...kept, ...elsewhere]
             return { identity, chats: rows.filter((row, index) => rows.findIndex(other => other.conversation_key === row.conversation_key) === index) }
           })
           setError(false)
@@ -974,7 +989,7 @@ function ExpandableCrew({ projectId, connectionId, selected, initialOpen, childr
     }
     void load()
     timer = here ? undefined : window.setInterval(() => { if (!document.hidden) void load() }, 60_000)
-    return () => { cancelled = true; if (timer !== undefined) window.clearInterval(timer) }
+    return () => { cancelled = true; window.removeEventListener(projectChatCreated, onCreated); if (timer !== undefined) window.clearInterval(timer) }
   }, [expanded, projectId, connectionId, here, reload])
   const open = (chat: AgentProfileSideChat) => {
     // A teammate's agent: open the project and let its strip open the agent once it has read its list.

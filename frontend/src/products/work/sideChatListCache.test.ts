@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { agentApi } from '../../services/api'
 import type { AgentProfileSideChat } from '../../services/api-types'
 import { invalidateChatIdentity } from '../../utils/chatIdentity'
-import { clearSideChatListCache, listProjectSideChats, peekProjectSideChats } from './sideChatListCache'
+import { clearSideChatListCache, listProjectSideChats, peekProjectSideChats, withCreatedChats } from './sideChatListCache'
 
 const chat = (key: string): AgentProfileSideChat => ({
   can_write: true,
@@ -60,4 +60,14 @@ it('isolates cached entries across chat identity changes', async () => {
   expect(peekProjectSideChats('work', 'proj-1', true)).toBeNull()
   expect(await listProjectSideChats('work', 'proj-1', true)).toEqual([chat('account-b')])
   expect(spy).toHaveBeenCalledTimes(2)
+})
+
+it('keeps distinct new chats through a stale sidebar read and honors a confirmed hide', () => {
+  const first = { ...chat('a'), name: 'New chat' }
+  const second = { ...chat('b'), name: 'New chat' }
+  const oldRows = [chat('existing')]
+  const confirmed = withCreatedChats([first], [second])
+  expect(withCreatedChats(oldRows, confirmed)).toEqual([second, first, ...oldRows])
+  const hidden = { ...first, pinned: false }
+  expect(withCreatedChats([hidden, ...oldRows], confirmed)).toEqual([second, hidden, ...oldRows])
 })

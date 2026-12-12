@@ -36,9 +36,9 @@ export async function listProjectSideChats(
     const pending = inFlight.get(key)
     if (pending) return [...await pending]
   }
-  const request = agentApi.listAgentProfileSideChats(profileId, projectId, withMain).then(rows => {
+  const request: Promise<AgentProfileSideChat[]> = agentApi.listAgentProfileSideChats(profileId, projectId, withMain).then(rows => {
     const list = Array.isArray(rows) ? rows : []
-    if (isChatIdentityCurrent(identity) && cacheIdentity === identity) {
+    if (isChatIdentityCurrent(identity) && cacheIdentity === identity && inFlight.get(key) === request) {
       entries.set(key, { at: Date.now(), rows: list })
     }
     return list
@@ -64,4 +64,27 @@ export function clearSideChatListCache() {
   cacheIdentity = -1
   entries.clear()
   inFlight.clear()
+}
+
+// The inactive sidebar keeps its own snapshot, especially on SSH. Forward a
+// confirmed creation immediately rather than polling or waiting for its timer.
+export const projectChatCreated = 'agentworks:project-chat-created'
+export type ProjectChatCreated = { projectId: string; connectionId: string; identity: number; chat: AgentProfileSideChat }
+
+export function withCreatedChats(rows: AgentProfileSideChat[], additions: AgentProfileSideChat[]) {
+  if (!additions.length) return rows
+  const keys = new Set(rows.map(row => row.conversation_key))
+  return [...additions.filter(row => !keys.has(row.conversation_key)), ...rows]
+}
+
+export function publishProjectChatCreated(detail: ProjectChatCreated) {
+  if (!isChatIdentityCurrent(detail.identity)) return
+  if (cacheIdentity === detail.identity) {
+    for (const flag of [0, 1]) {
+      const key = `work:${detail.projectId}:${flag}`
+      entries.delete(key)
+      inFlight.delete(key)
+    }
+  }
+  window.dispatchEvent(new CustomEvent(projectChatCreated, { detail }))
 }
