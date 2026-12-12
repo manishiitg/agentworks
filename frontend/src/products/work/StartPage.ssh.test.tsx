@@ -91,22 +91,26 @@ describe('StartPage SSH machine flow', () => {
 
       const locBtn = host.querySelector(`[data-testid="${TID.NEW_PROJECT_LOCATION}"]`) as HTMLButtonElement
       await act(async () => { locBtn.click() })
-      expect(host.textContent).toContain('SSH machines')
+      expect(host.textContent).toContain('Connect SSH machine…')
 
       await act(async () => { findButtonByText(host, 'Connect SSH machine…').click() })
       const finishBtn = document.body.querySelector('[data-testid="finish-ssh"]') as HTMLButtonElement
       expect(finishBtn).not.toBeNull()
 
       await act(async () => { finishBtn.click() })
-      expect(host.querySelector(`[data-testid="${TID.AGENT_PLACE}"][aria-checked="true"]`)?.textContent).toContain('gpu-box')
+      expect(host.textContent).toContain('gpu-box')
       expect(host.querySelector('[data-testid="mock-model-chip"]')?.getAttribute('data-connection')).toBe('aabbccdd11223344aabbccdd11223344')
+      // Place cards stay collapsed behind "Change" (#7288, #7310) and reflect the connected machine when expanded.
+      expect(host.querySelector(`[data-testid="${TID.AGENT_PLACE}"]`)).toBeNull()
+      await act(async () => { (host.querySelector(`[data-testid="${TID.NEW_PROJECT_LOCATION}"]`) as HTMLButtonElement).click() })
+      expect(host.querySelector(`[data-testid="${TID.AGENT_PLACE}"][aria-checked="true"]`)?.textContent).toContain('gpu-box')
     } finally {
       await act(async () => root.unmount())
       host.remove()
     }
   })
 
-  it('requires a remote folder on an SSH machine and sends folder + server', async () => {
+  it('defaults to a new folder for instant Send on Mac and SSH, and also sends a chosen remote folder + server', async () => {
     const onSend = vi.fn()
     const servers: StartServer[] = [
       { id: '11112222333344441111222233334444', name: 'devbox', online: true, kind: 'ssh', sshTarget: 'dev@devbox', sshUser: 'dev', sshState: 'online' },
@@ -121,14 +125,20 @@ describe('StartPage SSH machine flow', () => {
         root.render(<StartPage mode="new" place="This Mac" canChooseFolder servers={servers} onSend={onSend} />)
       })
 
-      await act(async () => { (host.querySelector(`[data-testid="${TID.NEW_PROJECT_LOCATION}"]`) as HTMLButtonElement).click() })
-      await act(async () => { findButtonByText(host, 'devbox').click() })
-
+      // Place cards are hidden until Change is clicked (#7288, #7310), and Send works immediately with default new folder.
+      expect(host.querySelector(`[data-testid="${TID.AGENT_PLACE}"]`)).toBeNull()
       const input = host.querySelector(`[data-testid="${TID.NEW_PROJECT_INPUT}"]`) as HTMLTextAreaElement
       await act(async () => { setTextareaValue(input, 'Fix the worker queue') })
 
       const sendBtn = host.querySelector(`[data-testid="${TID.NEW_PROJECT_SEND}"]`) as HTMLButtonElement
-      expect(sendBtn.disabled).toBe(true)
+      expect(sendBtn.disabled).toBe(false)
+      await act(async () => { sendBtn.click() })
+      expect(onSend).toHaveBeenLastCalledWith('Fix the worker queue', undefined, undefined, undefined)
+
+      // Switch to SSH machine via Change -> Send stays enabled (new folder default), and choosing an existing remote folder sends it.
+      await act(async () => { (host.querySelector(`[data-testid="${TID.NEW_PROJECT_LOCATION}"]`) as HTMLButtonElement).click() })
+      await act(async () => { findButtonByText(host, 'devbox').click() })
+      expect(sendBtn.disabled).toBe(false)
 
       await act(async () => { (host.querySelector(`[data-testid="${TID.NEW_PROJECT_FOLDER}"]`) as HTMLButtonElement).click() })
       await act(async () => { findButtonByText(host, 'Choose a folder…').click() })
@@ -139,7 +149,7 @@ describe('StartPage SSH machine flow', () => {
       expect(sendBtn.disabled).toBe(false)
 
       await act(async () => { sendBtn.click() })
-      expect(onSend).toHaveBeenCalledWith(
+      expect(onSend).toHaveBeenLastCalledWith(
         'Fix the worker queue',
         '/home/dev/api-service',
         expect.objectContaining({ id: '11112222333344441111222233334444', kind: 'ssh' }),

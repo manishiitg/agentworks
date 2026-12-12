@@ -24,7 +24,7 @@ export const useProjectMenuHistoryStore = create<{
   startHere: Record<string, string[]>
   pinned: Record<string, string[]>
   sections: Record<string, SidebarSection[]>
-  setPinned: (scope: string, destination: string, pinned: boolean) => void
+  setPinned: (scope: string, destination: string, pinned: boolean, options?: { first?: boolean }) => void
   movePinned: (scope: string, destination: string, target: string) => void
   createSection: (scope: string, name: string) => string
   renameSection: (scope: string, sectionId: string, name: string) => void
@@ -39,7 +39,7 @@ export const useProjectMenuHistoryStore = create<{
   startHere: {},
   pinned: {},
   sections: {},
-  setPinned: (scope, destination, pinned) => set(state => {
+  setPinned: (scope, destination, pinned, options) => set(state => {
     if (!scope || !destination) return state
     const previous = state.pinned[scope] || []
     const nextSections = pinned && state.sections[scope]?.some(sec => sec.items.includes(destination))
@@ -47,7 +47,12 @@ export const useProjectMenuHistoryStore = create<{
       : state.sections
     if (previous.includes(destination) === pinned && nextSections === state.sections) return state
     return {
-      pinned: { ...state.pinned, [scope]: pinned ? (previous.includes(destination) ? previous : [...previous, destination]) : previous.filter(id => id !== destination) },
+      pinned: {
+        ...state.pinned,
+        [scope]: pinned
+          ? (previous.includes(destination) ? previous : (options?.first ? [destination, ...previous] : [...previous, destination]))
+          : previous.filter(id => id !== destination),
+      },
       sections: nextSections,
     }
   }),
