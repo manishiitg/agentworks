@@ -11,6 +11,9 @@ import {
   CircleHelp,
   Laptop,
   MessageSquare,
+  MoreHorizontal,
+  RefreshCw,
+  Search,
   Settings,
   ShieldQuestion,
   Square,
@@ -125,7 +128,7 @@ interface MobileCompanionProps {
 function ProjectPill({ name, show }: { name?: string; show: boolean }) {
   if (!show || !name) return null
   return (
-    <span className="inline-flex max-w-[140px] shrink-0 items-center truncate rounded-md bg-muted px-1.5 py-0.5 text-[10.5px] font-medium leading-tight text-muted-foreground">
+    <span className="inline-flex max-w-[148px] shrink-0 items-center truncate rounded-md bg-muted px-2 py-0.5 text-xs font-medium leading-tight text-muted-foreground">
       {name}
     </span>
   )
@@ -178,9 +181,9 @@ function TurnContextBlock({
     <div className="space-y-2.5" data-testid="mobile-need-turn-context">
       {userMessage && (
         <div className="space-y-1">
-          <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">You</div>
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">You</div>
           <div
-            className={`rounded-r-lg border-l-2 border-border bg-muted/60 px-2.5 py-1.5 text-xs leading-relaxed text-foreground whitespace-pre-wrap break-words ${
+            className={`rounded-r-xl border-l-2 border-border bg-muted/60 px-3 py-2 text-[14px] leading-relaxed text-foreground whitespace-pre-wrap break-words ${
               isLongUser && !isUserOpen ? 'line-clamp-2' : ''
             }`}
           >
@@ -193,7 +196,7 @@ function TurnContextBlock({
                 e.stopPropagation()
                 onToggleUser(itemId)
               }}
-              className="text-[11.5px] font-medium text-muted-foreground hover:text-foreground"
+              className="py-1 text-xs font-medium text-muted-foreground hover:text-foreground"
             >
               {isUserOpen ? 'Show less' : 'Show full message'}
             </button>
@@ -203,12 +206,12 @@ function TurnContextBlock({
 
       {assistantMessage && (
         <div className="space-y-1">
-          <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{agentName}</div>
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{agentName}</div>
           <MarkdownRenderer
             content={assistantMessage}
             compactImages
             disablePathLinking
-            className="text-[12.5px] leading-relaxed"
+            className="text-[15px] leading-relaxed"
           />
         </div>
       )}
@@ -288,10 +291,10 @@ function SwipeToMarkReadCard({
   const readyToMark = offsetX <= -SWIPE_MARK_READ_THRESHOLD_PX
 
   return (
-    <div className="relative overflow-hidden rounded-xl" data-testid="mobile-need-unread-swipe">
+    <div className="relative overflow-hidden rounded-2xl" data-testid="mobile-need-unread-swipe">
       <div
         aria-hidden="true"
-        className={`absolute inset-0 flex items-center justify-end gap-1.5 rounded-xl px-4 text-xs font-semibold transition-colors ${
+        className={`absolute inset-0 flex items-center justify-end gap-1.5 rounded-2xl px-4 text-sm font-semibold transition-colors ${
           readyToMark
             ? 'bg-emerald-500/25 text-emerald-700 dark:text-emerald-300'
             : 'bg-emerald-500/12 text-emerald-700/80 dark:text-emerald-300/80'
@@ -325,13 +328,46 @@ function SwipeToMarkReadCard({
           }
         }}
         style={{ transform: offsetX ? `translateX(${offsetX}px)` : undefined }}
-        className={`relative touch-pan-y cursor-pointer overflow-hidden rounded-xl border bg-card shadow-sm hover:bg-muted/15 active:bg-muted/30 ${
+        className={`relative touch-pan-y cursor-pointer overflow-hidden rounded-2xl border bg-card shadow-sm hover:bg-muted/15 active:bg-muted/30 ${
           dragging ? '' : 'transition-transform duration-150 ease-out'
         } ${borderClass}`}
       >
         {children}
       </article>
     </div>
+  )
+}
+
+function ToggleSwitch({
+  checked,
+  disabled,
+  ariaLabel,
+  onChange,
+}: {
+  checked: boolean
+  disabled?: boolean
+  ariaLabel: string
+  onChange: (next: boolean) => void
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={ariaLabel}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full p-0.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${
+        checked ? 'bg-primary' : 'bg-border'
+      }`}
+    >
+      <span
+        aria-hidden="true"
+        className={`inline-block h-6 w-6 rounded-full bg-primary-foreground shadow-sm transition-transform ${
+          checked ? 'translate-x-5' : 'translate-x-0'
+        }`}
+      />
+    </button>
   )
 }
 
@@ -350,17 +386,20 @@ function BottomSheet({
   return (
     <div data-mobile-sheet="" className="fixed inset-0 z-50 flex flex-col justify-end bg-overlay/60 backdrop-blur-[2px]" role="dialog" aria-modal="true" aria-label={title}>
       <button type="button" aria-label="Close" onClick={onClose} className="min-h-12 w-full max-w-none flex-1 cursor-default" />
-      <div className="max-h-[82vh] w-full max-w-none overflow-y-auto rounded-t-2xl border-t border-border bg-background pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl">
-        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-border bg-background/95 px-4 py-3 backdrop-blur-sm">
-          <h2 className="text-sm font-semibold text-foreground">{title}</h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
-          >
-            <X className="h-4 w-4" />
-          </button>
+      <div className="max-h-[82vh] w-full max-w-none overflow-y-auto rounded-t-3xl border-t border-border bg-card pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl">
+        <div className="sticky top-0 z-10 bg-card/95 backdrop-blur-sm">
+          <div aria-hidden="true" className="mx-auto mt-2.5 h-1 w-10 rounded-full bg-border" />
+          <div className="flex items-center justify-between border-b border-border px-4 py-2.5">
+            <h2 className="text-base font-bold text-foreground">{title}</h2>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close"
+              className="inline-flex h-10 w-10 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground active:scale-95"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
         </div>
         <div className="p-4">{children}</div>
       </div>
@@ -378,10 +417,14 @@ export function MobileCompanion({
   chat,
 }: MobileCompanionProps) {
   const [tab, setTab] = useState<MobileCompanionTab>(() => mobileCompanionTabFromSearch(window.location.search) || 'chat')
+  const [prevHomeTab, setPrevHomeTab] = useState<'needs' | 'chats'>('needs')
+  const [chatsSearch, setChatsSearch] = useState('')
+  const [refreshing, setRefreshing] = useState(false)
   const [showAllRecent, setShowAllRecent] = useState(false)
   const [seenFinishedAt, setSeenFinishedAt] = useState<Record<string, number>>(() => loadSeenFinishedMap())
   const [relativeNow, setRelativeNow] = useState(() => Date.now())
   const [switcherOpen, setSwitcherOpen] = useState(false)
+  const [moreOpen, setMoreOpen] = useState(false)
   const [alertsOpen, setAlertsOpen] = useState(false)
   const [macSettingsNoticeOpen, setMacSettingsNoticeOpen] = useState(false)
   const [nudgeDismissed, setNudgeDismissed] = useState(false)
@@ -1042,8 +1085,12 @@ export function MobileCompanion({
         } else {
           openGlobalTab(matchedTab.tabId)
         }
-        setTab('chat')
+        setTab(prev => {
+          if (prev !== 'chat') setPrevHomeTab(prev)
+          return 'chat'
+        })
         setSwitcherOpen(false)
+        setMoreOpen(false)
         return
       }
       const session =
@@ -1051,8 +1098,12 @@ export function MobileCompanion({
         (targetSessionId ? activeSessionsCache.find(s => s.session_id === targetSessionId) : undefined)
       if (session) {
         await openGlobalActivitySession(session)
-        setTab('chat')
+        setTab(prev => {
+          if (prev !== 'chat') setPrevHomeTab(prev)
+          return 'chat'
+        })
         setSwitcherOpen(false)
+        setMoreOpen(false)
         return
       }
       console.info(
@@ -1199,77 +1250,146 @@ export function MobileCompanion({
     }
   }
 
+  const handleManualRefresh = useCallback(async () => {
+    if (refreshing) return
+    setRefreshing(true)
+    try {
+      refreshCrewPlace(projectId)
+      await getActiveSessions(true).catch(() => [])
+    } finally {
+      if (mountedRef.current) setRefreshing(false)
+    }
+  }, [refreshing, projectId, getActiveSessions])
+
+  const groupedChats = useMemo(() => {
+    const q = chatsSearch.trim().toLowerCase()
+    const filtered = q
+      ? agentRoster.filter(
+          row =>
+            row.name.toLowerCase().includes(q) ||
+            row.project.toLowerCase().includes(q) ||
+            row.subtitle.toLowerCase().includes(q),
+        )
+      : agentRoster
+    const groups = new Map<string, typeof agentRoster>()
+    for (const row of filtered) {
+      const key = row.project || projectName
+      const list = groups.get(key)
+      if (list) list.push(row)
+      else groups.set(key, [row])
+    }
+    return Array.from(groups.entries())
+  }, [agentRoster, chatsSearch, projectName])
+
   return (
     <div className="flex flex-1 h-full min-h-0 w-full flex-col overflow-hidden bg-background" data-testid="mobile-companion">
-      {/* Compact single-row mobile companion header */}
-      <header className="z-30 flex shrink-0 items-center gap-1.5 border-b border-border bg-background/95 px-2.5 py-2 backdrop-blur-sm">
-        <div ref={registerLeading} data-product-navigation-leading-slot className="contents empty:hidden" />
+      {/* Native 56px mobile header — 3 clean zones in Chat, Home title + actions on Needs you / Chats (#7392) */}
+      {tab === 'chat' ? (
+        <header className="z-30 flex h-14 shrink-0 items-center gap-1 border-b border-border bg-card/95 px-1.5 backdrop-blur-md">
+          <button
+            type="button"
+            onClick={() => setTab(prevHomeTab)}
+            aria-label="Back"
+            data-testid="mobile-chat-back-button"
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-foreground transition-transform hover:bg-muted active:scale-95"
+          >
+            <ArrowLeft className="h-5 w-5" aria-hidden="true" />
+          </button>
 
-        {/* Current agent & project identity (sidebar button opens the full agent list) */}
-        <div
-          data-testid="mobile-header-identity"
-          className="flex min-w-0 flex-1 items-center gap-2 px-1.5 py-1 text-left"
-        >
-          <span
-            aria-hidden="true"
-            className={`h-2 w-2 shrink-0 rounded-full ${
-              currentAgentStatus === 'needs'
-                ? 'bg-amber-500'
-                : currentAgentStatus === 'running'
-                  ? 'animate-pulse bg-emerald-500'
-                  : 'bg-muted-foreground/40'
-            }`}
-          />
-          <span className="min-w-0">
-            <span className="block truncate text-[13px] font-semibold leading-tight text-foreground">
-              {currentAgentName}
-            </span>
-            <span className="flex items-center gap-1 truncate text-[11px] leading-tight text-muted-foreground">
-              <span className="truncate">{projectName}</span>
-              {isMacProject && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className={macOnline ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}>
-                    {macOnline ? 'Mac on' : 'Mac off'}
-                  </span>
-                </>
-              )}
-            </span>
-          </span>
-          {tab === 'chat' && activeTeamRow && currentTab && !currentTab.metadata?.isScheduledRun && !currentTab.metadata?.isBotRun &&
-            <ChatShareButton key={activeTeamRow.id || activeTeamRow.key} state={teamState} agent={activeTeamRow} sessionId={currentTab.sessionId ?? undefined} projectId={projectId} />}
-        </div>
+          {/* Center identity: tappable agent title (opens quick switcher) + compact Team sharing pill (#6909) */}
+          <div
+            data-testid="mobile-header-identity"
+            className="flex min-w-0 flex-1 items-center gap-1.5"
+          >
+            <button
+              type="button"
+              onClick={() => setSwitcherOpen(true)}
+              className="flex min-w-0 flex-1 items-center gap-2 rounded-xl px-1.5 py-1 text-left transition-colors hover:bg-muted/70 active:bg-muted"
+            >
+              <span
+                aria-hidden="true"
+                className={`h-2.5 w-2.5 shrink-0 rounded-full ${
+                  currentAgentStatus === 'needs'
+                    ? 'bg-amber-500'
+                    : currentAgentStatus === 'running'
+                      ? 'animate-pulse bg-emerald-500'
+                      : 'bg-muted-foreground/45'
+                }`}
+              />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-base font-bold leading-tight text-foreground">
+                  {currentAgentName}
+                </span>
+                <span className="flex items-center gap-1 truncate text-xs leading-tight text-muted-foreground">
+                  <span className="truncate">{projectName}</span>
+                  {isMacProject && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className={macOnline ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}>
+                        {macOnline ? 'Mac on' : 'Mac off'}
+                      </span>
+                    </>
+                  )}
+                </span>
+              </span>
+            </button>
+            {activeTeamRow && currentTab && !currentTab.metadata?.isScheduledRun && !currentTab.metadata?.isBotRun && (
+              <ChatShareButton key={activeTeamRow.id || activeTeamRow.key} state={teamState} agent={activeTeamRow} sessionId={currentTab.sessionId ?? undefined} projectId={projectId} />
+            )}
+          </div>
 
-        {tab === 'chat' && <PhoneAgentSlack tabId={activeTabId} />}
+          <PhoneAgentSlack tabId={activeTabId} />
 
-        {/* Phone alerts bell */}
-        <button
-          type="button"
-          onClick={() => setAlertsOpen(true)}
-          aria-label={pushEnabledHere ? 'Phone alerts on' : 'Turn on phone alerts'}
-          data-testid="mobile-alerts-button"
-          className="relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-        >
-          {pushEnabledHere ? <Bell className="h-4 w-4 text-foreground" /> : <BellOff className="h-4 w-4" />}
-          {!pushEnabledHere && (
-            <span aria-hidden="true" className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-amber-500" />
+          {/* Single right-hand More button (Alerts, Switch agent, Project settings, Refresh) */}
+          <button
+            type="button"
+            onClick={() => setMoreOpen(true)}
+            aria-label="More options"
+            data-testid="mobile-more-button"
+            className="relative inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-foreground transition-transform hover:bg-muted active:scale-95"
+          >
+            <MoreHorizontal className="h-5 w-5" aria-hidden="true" />
+            {!pushEnabledHere && (
+              <span aria-hidden="true" className="absolute right-2.5 top-2.5 h-2 w-2 rounded-full bg-amber-500 ring-2 ring-card" />
+            )}
+          </button>
+        </header>
+      ) : (
+        <header className="z-30 flex h-14 shrink-0 items-center gap-1.5 border-b border-border bg-card/95 px-2.5 backdrop-blur-md">
+          <div ref={registerLeading} data-product-navigation-leading-slot className="contents empty:hidden" />
+
+          <div data-testid="mobile-header-identity" className="min-w-0 flex-1 px-1">
+            <h1 className="truncate text-[18px] font-bold tracking-tight text-foreground">
+              {tab === 'needs' ? 'Needs you' : 'Chats'}
+            </h1>
+          </div>
+
+          {tab === 'needs' && (
+            <button
+              type="button"
+              onClick={() => void handleManualRefresh()}
+              aria-label="Refresh"
+              data-testid="mobile-refresh-button"
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-muted-foreground transition-transform hover:bg-muted hover:text-foreground active:scale-95"
+            >
+              <RefreshCw className={`h-5 w-5 ${refreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
+            </button>
           )}
-        </button>
 
-        {/* Project / Mac settings button */}
-        <button
-          type="button"
-          onClick={() => {
-            if (chatOnly) setMacSettingsNoticeOpen(true)
-            else onOpenWorkspace?.()
-          }}
-          aria-label="Project settings"
-          data-testid="mobile-settings-button"
-          className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-        >
-          <Settings className="h-4 w-4" />
-        </button>
-      </header>
+          <button
+            type="button"
+            onClick={() => setAlertsOpen(true)}
+            aria-label={pushEnabledHere ? 'Phone alerts on' : 'Turn on phone alerts'}
+            data-testid="mobile-alerts-button"
+            className="relative inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-muted-foreground transition-transform hover:bg-muted hover:text-foreground active:scale-95"
+          >
+            {pushEnabledHere ? <Bell className="h-5 w-5 text-foreground" /> : <BellOff className="h-5 w-5" />}
+            {!pushEnabledHere && (
+              <span aria-hidden="true" className="absolute right-2.5 top-2.5 h-2 w-2 rounded-full bg-amber-500 ring-2 ring-card" />
+            )}
+          </button>
+        </header>
+      )}
 
       <MobilePwaInstallBar />
 
@@ -1279,18 +1399,18 @@ export function MobileCompanion({
           {chat}
         </div>
 
-        {/* NEEDS YOU TAB — 2-tab quick-triage home with Running now directly below (#5770) */}
+        {/* NEEDS YOU TAB — 2-tab quick-triage home with Running now directly below (#5770, #7392) */}
         {tab === 'needs' && (
-          <div className="flex-1 overflow-y-auto px-3 py-3" data-testid="mobile-needs-tab">
+          <div className="flex-1 overflow-y-auto px-4 py-3.5" data-testid="mobile-needs-tab">
             {/* Mac offline warning banner (quiet when online; header already shows Mac on) */}
             {isMacProject && !macOnline && (
-              <div className="mb-3 flex items-center gap-3 rounded-xl border border-amber-500/40 bg-amber-500/5 p-3">
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-700 dark:text-amber-300">
-                  <Laptop className="h-4 w-4" />
+              <div className="mb-3.5 flex items-center gap-3 rounded-2xl border border-amber-500/40 bg-amber-500/5 p-3.5">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-700 dark:text-amber-300">
+                  <Laptop className="h-5 w-5" />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="text-xs font-semibold text-foreground">Mac offline</p>
-                  <p className="truncate text-[11px] text-muted-foreground">
+                  <p className="text-sm font-bold text-foreground">Mac offline</p>
+                  <p className="truncate text-[13px] text-muted-foreground">
                     Wake or open AgentWorks on your Mac to resume.
                   </p>
                 </div>
@@ -1300,7 +1420,7 @@ export function MobileCompanion({
                     refreshCrewPlace(projectId)
                     void getActiveSessions(true).catch(() => [])
                   }}
-                  className="shrink-0 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-medium text-foreground hover:bg-muted"
+                  className="min-h-10 shrink-0 rounded-xl border border-border bg-card px-3.5 text-[13px] font-semibold text-foreground hover:bg-muted active:scale-[0.98]"
                 >
                   Retry
                 </button>
@@ -1309,23 +1429,23 @@ export function MobileCompanion({
 
             {/* Inline push nudge when alerts are off */}
             {!pushEnabledHere && !nudgeDismissed && (
-              <div className="mb-3 rounded-xl border border-amber-500/35 bg-amber-500/5 p-3">
-                <div className="flex items-start gap-2.5">
-                  <Bell className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+              <div className="mb-3.5 rounded-2xl border border-amber-500/35 bg-amber-500/5 p-4">
+                <div className="flex items-start gap-3">
+                  <Bell className="mt-0.5 h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400" />
                   <div className="min-w-0 flex-1">
-                    <p className="text-xs font-semibold text-foreground">Get pinged when an agent needs you</p>
-                    <p className="mt-0.5 text-[11.5px] leading-relaxed text-muted-foreground">
+                    <p className="text-[15px] font-bold text-foreground">Get pinged when an agent needs you</p>
+                    <p className="mt-1 text-[13.5px] leading-relaxed text-muted-foreground">
                       {needsHomeScreen
                         ? NOTIFY_HOME_SCREEN_HINT
                         : 'Receive a private alert on this phone for approvals, choices, and finished Mac turns.'}
                     </p>
-                    <div className="mt-2 flex items-center gap-2">
+                    <div className="mt-3 flex items-center gap-2.5">
                       {!needsHomeScreen && pushSupported && notifySettings && (
                         <button
                           type="button"
                           disabled={notifyBusy}
                           onClick={() => void handleTogglePush(true)}
-                          className="rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                          className="min-h-10 rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary/90 active:scale-[0.98] disabled:opacity-50"
                         >
                           {notifyBusy ? 'Turning on…' : 'Turn on alerts'}
                         </button>
@@ -1333,7 +1453,7 @@ export function MobileCompanion({
                       <button
                         type="button"
                         onClick={() => setNudgeDismissed(true)}
-                        className="rounded-md px-2 py-1.5 text-xs text-muted-foreground hover:text-foreground"
+                        className="min-h-10 rounded-xl px-3 text-sm font-medium text-muted-foreground hover:text-foreground"
                       >
                         Not now
                       </button>
@@ -1344,29 +1464,29 @@ export function MobileCompanion({
             )}
 
             {unifiedNeeds.length === 0 ? (
-              <div className="flex items-center gap-2 rounded-xl border border-dashed border-border px-3.5 py-2.5 text-xs text-muted-foreground">
-                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />
+              <div className="flex items-center gap-3 rounded-2xl border border-dashed border-border bg-card px-4 py-3.5 text-sm text-muted-foreground">
+                <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-500" />
                 <span>
                   <strong className="font-semibold text-foreground">All caught up</strong> — nothing waiting on you.
                 </span>
               </div>
             ) : (
               <div>
-                <div className="mb-2 flex items-center justify-between gap-2 px-1">
-                  <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                <div className="mb-2.5 flex items-center justify-between gap-2 px-0.5">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
                     Needs you ({unifiedNeeds.length})
                   </h3>
                   {unreadNeeds.length > 1 && (
                     <button
                       type="button"
                       onClick={handleMarkAllUnreadRead}
-                      className="shrink-0 text-[11.5px] font-medium text-primary hover:underline"
+                      className="shrink-0 py-1 text-[13px] font-semibold text-primary hover:underline"
                     >
                       Mark all read
                     </button>
                   )}
                 </div>
-                <div className="space-y-3">
+                <div className="space-y-3.5">
                 {unifiedNeeds.map(item => {
                   const showProject = Boolean(item.projectName)
                   if (item.kind === 'approval' || item.kind === 'plan' || item.kind === 'question') {
@@ -1378,6 +1498,7 @@ export function MobileCompanion({
                       : q.options
                     const isBusy = busyNeedId === item.id
                     const openCard = () => void openAgentInChat({ tabId: item.tabId, sessionId: item.sessionId, session: item.session })
+                    const twoWayFooter = options.slice(0, 4).length === 2
                     return (
                       <article
                         key={item.id}
@@ -1395,31 +1516,31 @@ export function MobileCompanion({
                             openCard()
                           }
                         }}
-                        className="cursor-pointer overflow-hidden rounded-xl border border-amber-400/50 bg-card shadow-sm transition-colors hover:border-amber-400/80 active:bg-muted/30 dark:border-amber-500/40"
+                        className="cursor-pointer overflow-hidden rounded-2xl border border-amber-400/55 bg-card shadow-sm transition-colors hover:border-amber-400/80 active:bg-muted/20 dark:border-amber-500/45"
                       >
-                        <div className="flex flex-wrap items-center gap-1.5 px-3.5 pt-3 pb-2 text-[11px]">
-                          <span className="inline-flex items-center gap-1 font-semibold text-amber-800 dark:text-amber-300">
+                        <div className="flex flex-wrap items-center gap-1.5 px-4 pt-3.5 pb-2 text-[13px]">
+                          <span className="inline-flex items-center gap-1.5 font-bold text-amber-800 dark:text-amber-300">
                             {isApproval ? (
-                              <ShieldQuestion className="h-3.5 w-3.5" />
+                              <ShieldQuestion className="h-4 w-4" />
                             ) : (
-                              <CircleHelp className="h-3.5 w-3.5" />
+                              <CircleHelp className="h-4 w-4" />
                             )}
                             {isApproval ? 'Approval needed' : item.kind === 'plan' ? 'Plan ready' : q.header || 'Question'}
                           </span>
                           <span className="text-muted-foreground">·</span>
-                          <span className="truncate font-medium text-foreground">{item.agentName}</span>
+                          <span className="truncate font-semibold text-foreground">{item.agentName}</span>
                           <ProjectPill name={item.projectName} show={showProject} />
                           {item.cli && (
-                            <span className="rounded bg-muted px-1.5 py-px text-[10px] text-muted-foreground">
+                            <span className="rounded-md bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
                               {item.cli}
                             </span>
                           )}
                           <div className="ml-auto flex items-center gap-1.5">
-                            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground/60" aria-hidden="true" />
+                            <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground/60" aria-hidden="true" />
                           </div>
                         </div>
 
-                        <div className="space-y-2.5 px-3.5 pb-3">
+                        <div className="space-y-3 px-4 pb-3.5">
                           <TurnContextBlock
                             itemId={item.id}
                             agentName={item.agentName}
@@ -1430,20 +1551,20 @@ export function MobileCompanion({
                           />
 
                           <p
-                            className={`max-h-36 overflow-y-auto whitespace-pre-wrap break-words rounded-lg ${
+                            className={`max-h-40 overflow-y-auto whitespace-pre-wrap break-words rounded-xl ${
                               isApproval
-                                ? 'border border-border bg-muted/70 px-2.5 py-2 font-mono text-[12px] text-foreground'
+                                ? 'border border-border bg-muted/70 px-3 py-2.5 font-mono text-[13px] leading-relaxed text-foreground'
                                 : item.kind === 'plan'
-                                  ? 'border border-amber-400/40 bg-amber-500/5 px-2.5 py-2 text-[12.5px] leading-relaxed text-foreground'
-                                  : 'text-[13px] font-medium text-foreground'
+                                  ? 'border border-amber-400/40 bg-amber-500/5 px-3 py-2.5 text-[14.5px] leading-relaxed text-foreground'
+                                  : 'text-[15px] font-medium leading-relaxed text-foreground'
                             }`}
                           >
                             {q.question}
                           </p>
                         </div>
 
-                        <div className="border-t border-border bg-muted/20 px-3.5 py-2.5">
-                          <div className="flex flex-wrap items-center gap-2">
+                        <div className="border-t border-border bg-muted/25 px-4 py-3">
+                          <div className={`grid gap-2.5 ${twoWayFooter ? 'grid-cols-2' : 'grid-cols-1'}`}>
                             {options.slice(0, 4).map(opt => {
                               const primary = isApproval ? opt.label === 'Allow' : opt.label === 'Approve'
                               return (
@@ -1455,10 +1576,10 @@ export function MobileCompanion({
                                     e.stopPropagation()
                                     void handleAnswerPrompt(item, opt.label)
                                   }}
-                                  className={`min-h-9 rounded-lg px-3.5 py-1.5 text-xs font-medium disabled:opacity-50 ${
+                                  className={`min-h-11 rounded-xl px-4 py-2 text-[15px] font-semibold transition-transform active:scale-[0.98] disabled:opacity-50 ${
                                     primary
                                       ? 'bg-primary text-primary-foreground hover:bg-primary/90'
-                                      : 'border border-border bg-background text-foreground hover:bg-muted'
+                                      : 'border border-border bg-card text-foreground hover:bg-muted'
                                   }`}
                                 >
                                   {isBusy ? 'Sending…' : isApproval ? APPROVAL_BUTTON_TEXT[opt.label] || opt.label : opt.label}
@@ -1495,22 +1616,22 @@ export function MobileCompanion({
                             openCard()
                           }
                         }}
-                        className="cursor-pointer overflow-hidden rounded-xl border border-amber-400/50 bg-card shadow-sm transition-colors hover:border-amber-400/80 active:bg-muted/30 dark:border-amber-500/40"
+                        className="cursor-pointer overflow-hidden rounded-2xl border border-amber-400/55 bg-card shadow-sm transition-colors hover:border-amber-400/80 active:bg-muted/20 dark:border-amber-500/45"
                       >
-                        <div className="flex flex-wrap items-center gap-1.5 px-3.5 pt-3 pb-2 text-[11px]">
-                          <span className="inline-flex items-center gap-1 font-semibold text-amber-800 dark:text-amber-300">
-                            <AlertCircle className="h-3.5 w-3.5" />
+                        <div className="flex flex-wrap items-center gap-1.5 px-4 pt-3.5 pb-2 text-[13px]">
+                          <span className="inline-flex items-center gap-1.5 font-bold text-amber-800 dark:text-amber-300">
+                            <AlertCircle className="h-4 w-4" />
                             Waiting on you
                           </span>
                           <span className="text-muted-foreground">·</span>
-                          <span className="truncate font-medium text-foreground">{item.agentName}</span>
+                          <span className="truncate font-semibold text-foreground">{item.agentName}</span>
                           <ProjectPill name={item.projectName} show={showProject} />
                           <div className="ml-auto flex items-center gap-1.5">
-                            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground/60" aria-hidden="true" />
+                            <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground/60" aria-hidden="true" />
                           </div>
                         </div>
 
-                        <div className="space-y-2.5 px-3.5 pb-3">
+                        <div className="space-y-3 px-4 pb-3.5">
                           <TurnContextBlock
                             itemId={item.id}
                             agentName={item.agentName}
@@ -1522,11 +1643,11 @@ export function MobileCompanion({
                           />
                           <div className="space-y-0.5">
                             {(item.turnContext.userMessage || item.turnContext.assistantMessage) && (
-                              <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                              <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                                 Status
                               </div>
                             )}
-                            <p className="text-[12.5px] leading-relaxed text-foreground">{item.waitingMessage}</p>
+                            <p className="text-[14.5px] leading-relaxed text-foreground">{item.waitingMessage}</p>
                           </div>
                         </div>
                       </article>
@@ -1553,12 +1674,12 @@ export function MobileCompanion({
                             openCard()
                           }
                         }}
-                        className="cursor-pointer overflow-hidden rounded-xl border border-border bg-card shadow-sm transition-colors hover:bg-muted/15 active:bg-muted/30"
+                        className="cursor-pointer overflow-hidden rounded-2xl border border-border bg-card shadow-sm transition-colors hover:bg-muted/15 active:bg-muted/30"
                       >
-                        <div className="flex items-center gap-1.5 px-3.5 pt-3 pb-2 text-[12px]">
-                          <span className="truncate font-semibold text-foreground">{item.agentName}</span>
+                        <div className="flex items-center gap-1.5 px-4 pt-3.5 pb-2 text-[13.5px]">
+                          <span className="truncate font-bold text-foreground">{item.agentName}</span>
                           <ProjectPill name={item.projectName} show={showProject} />
-                          <div className="ml-auto flex items-center gap-1.5">
+                          <div className="ml-auto flex items-center gap-1">
                             <button
                               type="button"
                               aria-label="Dismiss choice"
@@ -1567,14 +1688,14 @@ export function MobileCompanion({
                                 setDismissedChoices(prev => new Set(prev).add(item.eventId))
                                 markFinishedRead(item.sessionId, Date.now())
                               }}
-                              className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                              className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-muted-foreground hover:bg-muted hover:text-foreground"
                             >
-                              <X className="h-3.5 w-3.5" />
+                              <X className="h-4 w-4" />
                             </button>
                           </div>
                         </div>
 
-                        <div className="px-3.5 pb-3">
+                        <div className="px-4 pb-3.5">
                           <TurnContextBlock
                             itemId={item.id}
                             agentName={item.agentName}
@@ -1585,9 +1706,9 @@ export function MobileCompanion({
                           />
                         </div>
 
-                        <div className="border-t border-border bg-muted/20 px-3.5 py-2.5">
-                          <p className="text-[13px] font-semibold text-foreground">{item.steps.question}</p>
-                          <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                        <div className="border-t border-border bg-muted/25 px-4 py-3">
+                          <p className="text-[14.5px] font-semibold text-foreground">{item.steps.question}</p>
+                          <div className="mt-2.5 grid grid-cols-1 gap-2">
                             {item.steps.options.map((opt, idx) => (
                               <button
                                 key={`${opt.text}-${idx}`}
@@ -1597,13 +1718,14 @@ export function MobileCompanion({
                                   e.stopPropagation()
                                   void handlePickChoice(item, opt.text)
                                 }}
-                                className={`min-h-9 rounded-lg px-3 py-1.5 text-left text-xs font-medium disabled:opacity-50 ${
+                                className={`flex min-h-11 w-full items-center justify-between gap-2 rounded-xl px-4 py-2 text-left text-[14.5px] font-semibold transition-transform active:scale-[0.98] disabled:opacity-50 ${
                                   idx === 0
                                     ? 'bg-primary text-primary-foreground hover:bg-primary/90'
-                                    : 'border border-border bg-background text-foreground hover:bg-muted'
+                                    : 'border border-border bg-card text-foreground hover:bg-muted'
                                 }`}
                               >
-                                {opt.text}
+                                <span className="min-w-0 flex-1">{opt.text}</span>
+                                {idx > 0 && <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground/70" aria-hidden="true" />}
                               </button>
                             ))}
                           </div>
@@ -1645,28 +1767,28 @@ export function MobileCompanion({
                         onOpen={openCard}
                         onMarkRead={() => handleMarkUnreadRead(item)}
                       >
-                        <div className="flex flex-wrap items-center gap-1.5 px-3.5 pt-3 pb-2 text-[11px]">
-                          <span className={`inline-flex items-center gap-1.5 font-semibold ${labelClass}`}>
+                        <div className="flex flex-wrap items-center gap-1.5 px-4 pt-3.5 pb-2 text-[13px]">
+                          <span className={`inline-flex items-center gap-1.5 font-bold ${labelClass}`}>
                             <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${dotClass}`} />
                             {statusLabel}
                           </span>
                           <span className="text-muted-foreground">·</span>
-                          <span className="truncate font-medium text-foreground">{item.agentName}</span>
+                          <span className="truncate font-semibold text-foreground">{item.agentName}</span>
                           <ProjectPill name={item.projectName} show={showProject} />
                           {item.cli && (
-                            <span className="rounded bg-muted px-1.5 py-px text-[10px] text-muted-foreground">
+                            <span className="rounded-md bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
                               {item.cli}
                             </span>
                           )}
                           <div className="ml-auto flex items-center gap-1.5">
-                            <span className="shrink-0 text-[10.5px] tabular-nums text-muted-foreground">
+                            <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
                               {formatRelativeTimeShort(item.finishedAtMs, relativeNow)}
                             </span>
-                            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground/60" aria-hidden="true" />
+                            <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground/60" aria-hidden="true" />
                           </div>
                         </div>
 
-                        <div className="px-3.5 pb-3">
+                        <div className="px-4 pb-3.5">
                           <TurnContextBlock
                             itemId={item.id}
                             agentName={item.agentName}
@@ -1684,11 +1806,11 @@ export function MobileCompanion({
                   // Team Needs-you card
                   if (item.kind !== 'team') return null
                   return (
-                    <div key={item.id} className="overflow-hidden rounded-xl border border-amber-400/50 bg-card shadow-sm">
+                    <div key={item.id} className="overflow-hidden rounded-2xl border border-amber-400/55 bg-card shadow-sm">
                       {showProject && (
-                        <div className="flex items-center gap-1.5 border-b border-border/60 bg-muted/25 px-3 py-1.5 text-[10.5px] text-muted-foreground">
+                        <div className="flex items-center gap-2 border-b border-border/60 bg-muted/25 px-4 py-2 text-xs text-muted-foreground">
                           <ProjectPill name={item.projectName} show />
-                          <span>Team request</span>
+                          <span className="font-medium">Team request</span>
                         </div>
                       )}
                       <ul>
@@ -1703,17 +1825,17 @@ export function MobileCompanion({
 
             {/* Running now — inline directly below Needs you (#5770) */}
             {runningAgents.length > 0 && (
-              <section className="mt-5" data-testid="mobile-running-now">
-                <h3 className="mb-2 px-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              <section className="mt-6" data-testid="mobile-running-now">
+                <h3 className="mb-2.5 px-0.5 text-xs font-bold uppercase tracking-wider text-muted-foreground">
                   Running now ({runningAgents.length})
                 </h3>
-                <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
+                <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-card">
                   {runningAgents.map(row => (
-                    <div key={row.key} className="flex items-center gap-2.5 px-3 py-2.5">
+                    <div key={row.key} className="flex min-h-[60px] items-center gap-3 px-4 py-3">
                       <button
                         type="button"
                         onClick={() => void openAgentInChat({ tabId: row.tab?.tabId, sessionId: row.tab?.sessionId || row.session?.session_id, session: row.session })}
-                        className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                        className="flex min-w-0 flex-1 items-center gap-3 text-left"
                       >
                         <span
                           aria-hidden="true"
@@ -1721,15 +1843,15 @@ export function MobileCompanion({
                         />
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5">
-                            <span className="truncate text-[13px] font-semibold text-foreground">{row.name}</span>
+                            <span className="truncate text-[15px] font-semibold text-foreground">{row.name}</span>
                             {row.isCurrent && (
-                              <span className="shrink-0 rounded bg-primary/10 px-1.5 py-px text-[10px] font-medium text-primary">
+                              <span className="shrink-0 rounded-md bg-primary/10 px-1.5 py-0.5 text-[11px] font-semibold text-primary">
                                 Open
                               </span>
                             )}
                             <ProjectPill name={row.project} show={Boolean(row.project)} />
                           </div>
-                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[13px] text-muted-foreground">
                             <span className="truncate">{row.subtitle}</span>
                           </div>
                         </div>
@@ -1740,7 +1862,7 @@ export function MobileCompanion({
                           disabled={stoppingSessionId === row.session.session_id}
                           onClick={() => void handleStopSession(row.session!.session_id, row.name)}
                           aria-label={`Stop ${row.name}`}
-                          className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-destructive/40 bg-destructive/5 px-2.5 text-[11px] font-medium text-destructive hover:bg-destructive/10 disabled:opacity-50"
+                          className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-destructive/35 bg-destructive/10 px-3 text-[13px] font-semibold text-destructive hover:bg-destructive/15 active:scale-95 disabled:opacity-50"
                         >
                           <Square className="h-3 w-3 fill-current" />
                           Stop
@@ -1754,23 +1876,23 @@ export function MobileCompanion({
 
             {/* Recent agents (last 3 hours) + All agents trigger (#6397) */}
             {recentAgents.length > 0 ? (
-              <section className="mt-5" data-testid="mobile-recent-agents">
-                <div className="mb-2 flex items-center justify-between gap-2 px-1">
-                  <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              <section className="mt-6" data-testid="mobile-recent-agents">
+                <div className="mb-2.5 flex items-center justify-between gap-2 px-0.5">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
                     Recent agents · 3h ({recentAgents.length})
                   </h3>
                   {agentRoster.length > 0 && (
                     <button
                       type="button"
-                      onClick={() => setSwitcherOpen(true)}
+                      onClick={() => setTab('chats')}
                       data-testid="mobile-all-agents-button"
-                      className="shrink-0 text-[11.5px] font-medium text-primary hover:underline"
+                      className="shrink-0 py-1 text-[13px] font-semibold text-primary hover:underline"
                     >
-                      All agents
+                      All chats
                     </button>
                   )}
                 </div>
-                <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
+                <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-card">
                   {visibleRecentAgents.map(item => {
                     const isFailed = item.outcome === 'failed'
                     const isStopped = item.outcome === 'stopped'
@@ -1792,39 +1914,39 @@ export function MobileCompanion({
                         key={item.id}
                         type="button"
                         onClick={() => void handleOpenRecentAgent(item)}
-                        className="flex w-full items-start gap-2.5 px-3 py-2.5 text-left transition-colors hover:bg-muted/40 active:bg-muted/60"
+                        className="flex min-h-[60px] w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/40 active:bg-muted/60"
                       >
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5">
                             <span
-                              className={`min-w-0 flex-1 truncate text-[13px] ${
-                                isFailed ? 'font-semibold text-foreground' : 'font-medium text-foreground/90'
+                              className={`min-w-0 flex-1 truncate text-[15px] ${
+                                isFailed ? 'font-bold text-foreground' : 'font-semibold text-foreground'
                               }`}
                             >
                               {item.agentName}
                             </span>
                             <AgentPlaceMark place={placed?.place} label={placed?.placeLabel} />
                             {item.isCurrent && (
-                              <span className="shrink-0 rounded bg-primary/10 px-1.5 py-px text-[10px] font-medium text-primary">
+                              <span className="shrink-0 rounded-md bg-primary/10 px-1.5 py-0.5 text-[11px] font-semibold text-primary">
                                 Open
                               </span>
                             )}
                             {isFailed && (
-                              <span className="shrink-0 rounded-full bg-destructive/15 px-2 py-0.5 text-[10px] font-medium text-destructive">
+                              <span className="shrink-0 rounded-full bg-destructive/15 px-2 py-0.5 text-[11px] font-semibold text-destructive">
                                 Couldn&apos;t finish
                               </span>
                             )}
                             {isStopped && (
-                              <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+                              <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] font-semibold text-muted-foreground">
                                 Stopped
                               </span>
                             )}
-                            <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
+                            <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
                               {formatRelativeTimeShort(item.lastActiveMs, relativeNow)}
                             </span>
                           </div>
                           {previewLine && (
-                            <p className="mt-0.5 truncate text-xs text-muted-foreground">{previewLine}</p>
+                            <p className="mt-0.5 truncate text-[13.5px] text-muted-foreground">{previewLine}</p>
                           )}
                           {showCrossProject && (
                             <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
@@ -1832,7 +1954,7 @@ export function MobileCompanion({
                             </div>
                           )}
                         </div>
-                        <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground/60" aria-hidden="true" />
+                        <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground/60" aria-hidden="true" />
                       </button>
                     )
                   })}
@@ -1841,7 +1963,7 @@ export function MobileCompanion({
                   <button
                     type="button"
                     onClick={() => setShowAllRecent(prev => !prev)}
-                    className="mt-2 w-full rounded-lg border border-border bg-background py-2 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+                    className="mt-2.5 min-h-11 w-full rounded-xl border border-border bg-card text-sm font-semibold text-muted-foreground hover:bg-muted hover:text-foreground active:scale-[0.99]"
                   >
                     {showAllRecent
                       ? 'Show fewer'
@@ -1850,19 +1972,19 @@ export function MobileCompanion({
                 )}
               </section>
             ) : agentRoster.length > 0 ? (
-              <section className="mt-5" data-testid="mobile-recent-agents-empty">
+              <section className="mt-6" data-testid="mobile-recent-agents-empty">
                 <button
                   type="button"
-                  onClick={() => setSwitcherOpen(true)}
+                  onClick={() => setTab('chats')}
                   data-testid="mobile-all-agents-button"
-                  className="flex w-full items-center justify-between gap-2 rounded-xl border border-border bg-card px-3.5 py-2.5 text-left transition-colors hover:bg-muted/40 active:bg-muted/60"
+                  className="flex min-h-14 w-full items-center justify-between gap-2 rounded-2xl border border-border bg-card px-4 py-3 text-left transition-colors hover:bg-muted/40 active:bg-muted/60"
                 >
-                  <span className="min-w-0 truncate text-xs font-medium text-foreground">
+                  <span className="min-w-0 truncate text-[15px] font-semibold text-foreground">
                     Agents in {projectName} ({agentRoster.length})
                   </span>
-                  <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-primary">
-                    All agents
-                    <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span className="inline-flex shrink-0 items-center gap-1 text-sm font-semibold text-primary">
+                    All chats
+                    <ChevronRight className="h-4 w-4" aria-hidden="true" />
                   </span>
                 </button>
               </section>
@@ -1870,24 +1992,24 @@ export function MobileCompanion({
 
             {/* Handled just now — 2-line layout so long summaries never overlap the outcome pill */}
             {handled.length > 0 && (
-              <section className="mt-5" data-testid="mobile-handled-just-now">
-                <h3 className="mb-2 px-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              <section className="mt-6" data-testid="mobile-handled-just-now">
+                <h3 className="mb-2.5 px-0.5 text-xs font-bold uppercase tracking-wider text-muted-foreground">
                   Handled just now
                 </h3>
-                <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
+                <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-card">
                   {handled.map(entry => (
-                    <div key={entry.id} className="px-3 py-2.5 text-xs">
+                    <div key={entry.id} className="px-4 py-3 text-sm">
                       <div className="flex items-center gap-2">
-                        <Check className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
-                        <span className="min-w-0 flex-1 truncate font-medium text-foreground">{entry.agentName}</span>
+                        <Check className="h-4 w-4 shrink-0 text-emerald-500" />
+                        <span className="min-w-0 flex-1 truncate font-semibold text-foreground">{entry.agentName}</span>
                         <span
                           title={entry.outcome}
-                          className="max-w-[165px] shrink-0 truncate rounded-full bg-muted px-2 py-0.5 text-[10.5px] font-medium text-foreground"
+                          className="max-w-[165px] shrink-0 truncate rounded-full bg-muted px-2.5 py-0.5 text-xs font-semibold text-foreground"
                         >
                           {entry.outcome}
                         </span>
                       </div>
-                      <div className="mt-0.5 flex items-center gap-1.5 pl-6 text-[11.5px] text-muted-foreground">
+                      <div className="mt-0.5 flex items-center gap-1.5 pl-6 text-[13px] text-muted-foreground">
                         <span className="min-w-0 flex-1 truncate">{entry.summary}</span>
                         {entry.projectId && entry.projectId !== projectId && entry.projectName && (
                           <ProjectPill name={entry.projectName} show />
@@ -1900,75 +2022,248 @@ export function MobileCompanion({
             )}
           </div>
         )}
+
+        {/* CHATS TAB — native touch-sized agent list grouped by project (#7392) */}
+        {tab === 'chats' && (
+          <div className="flex-1 overflow-y-auto px-4 py-3" data-testid="mobile-chats-tab">
+            <div className="relative mb-4">
+              <Search className="pointer-events-none absolute left-3.5 top-1/2 h-[18px] w-[18px] -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+              <input
+                type="search"
+                value={chatsSearch}
+                onChange={e => setChatsSearch(e.target.value)}
+                placeholder="Search agents or projects…"
+                aria-label="Search agents or projects"
+                className="h-11 w-full rounded-xl border border-border bg-card pl-10 pr-4 text-base text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
+              />
+            </div>
+
+            {groupedChats.length === 0 ? (
+              <div className="rounded-2xl border border-border bg-card px-4 py-6 text-center">
+                <p className="text-[15px] font-semibold text-foreground">
+                  {chatsSearch.trim() ? 'No matching chats' : 'No active agents found'}
+                </p>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  {chatsSearch.trim() ? 'Try another agent or project name.' : 'Open the menu to switch projects or start a chat.'}
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-5">
+                {groupedChats.map(([groupProject, rows]) => (
+                  <section key={groupProject}>
+                    <h3 className="mb-2 px-0.5 text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                      {groupProject}
+                    </h3>
+                    <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-card">
+                      {rows.map(row => {
+                        const initials = row.name
+                          .split(/\s+/)
+                          .slice(0, 2)
+                          .map(part => part[0] || '')
+                          .join('')
+                          .toUpperCase() || 'A'
+                        return (
+                          <button
+                            key={row.key}
+                            type="button"
+                            onClick={() => void openAgentInChat({ tabId: row.tab?.tabId, sessionId: row.tab?.sessionId || row.session?.session_id, session: row.session })}
+                            className={`flex min-h-[64px] w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/40 active:bg-muted/60 ${
+                              row.isCurrent ? 'bg-primary/5' : ''
+                            }`}
+                          >
+                            <span className="relative inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-muted text-sm font-bold text-foreground">
+                              {initials}
+                              <span
+                                aria-hidden="true"
+                                className={`absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-card ${
+                                  row.status === 'needs'
+                                    ? 'bg-amber-500'
+                                    : row.status === 'running'
+                                      ? 'animate-pulse bg-emerald-500'
+                                      : 'bg-muted-foreground/45'
+                                }`}
+                              />
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-2">
+                                <span className="min-w-0 flex-1 truncate text-[15px] font-semibold text-foreground">
+                                  {row.name}
+                                </span>
+                                {row.isCurrent && (
+                                  <span className="shrink-0 rounded-md bg-primary/10 px-1.5 py-0.5 text-[11px] font-semibold text-primary">
+                                    Open
+                                  </span>
+                                )}
+                              </div>
+                              <p className="mt-0.5 truncate text-[13.5px] text-muted-foreground">
+                                {row.subtitle}
+                              </p>
+                            </div>
+                            <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground/60" aria-hidden="true" />
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </section>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
-      {/* Mobile bottom tab bar — 2 tabs only: Needs you and Chat (#5770) */}
-      <nav
-        aria-label="Mobile companion navigation"
-        data-testid="mobile-companion-nav"
-        className="z-30 grid shrink-0 grid-cols-2 border-t border-border bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-sm"
-      >
-        {(
-          [
-            {
-              id: 'needs' as const,
-              label: 'Needs you',
-              icon: ShieldQuestion,
-              badge: unifiedNeeds.length,
-              badgeCls: hasBlockingNeeds
-                ? 'bg-amber-500 text-amber-950'
-                : 'bg-emerald-500 text-emerald-950',
-            },
-            {
-              id: 'chat' as const,
-              label: 'Chat',
-              icon: MessageSquare,
-              badge: 0,
-              badgeCls: '',
-            },
-          ]
-        ).map(item => {
-          const Icon = item.icon
-          const active = tab === item.id
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setTab(item.id)}
-              aria-current={active ? 'page' : undefined}
-              data-testid={`mobile-tab-${item.id}`}
-              className={`relative flex min-h-[52px] flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-medium transition-colors ${
-                active ? 'text-primary' : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              <span className="relative inline-flex">
-                <Icon className="h-[18px] w-[18px]" aria-hidden="true" />
-                {item.badge > 0 && (
-                  <span
-                    className={`absolute -right-2.5 -top-1.5 inline-flex min-w-[16px] items-center justify-center rounded-full px-1 text-[10px] font-bold leading-4 ${item.badgeCls}`}
-                  >
-                    {item.badge > 9 ? '9+' : item.badge}
-                  </span>
-                )}
-              </span>
-              <span className="truncate">{item.label}</span>
-            </button>
-          )
-        })}
-      </nav>
+      {/* Mobile bottom tab bar — 2 tabs on Home (Needs you · Chats), hidden inside Full-Screen Chat (#5770, #7392) */}
+      {tab !== 'chat' && (
+        <nav
+          aria-label="Mobile companion navigation"
+          data-testid="mobile-companion-nav"
+          className="z-30 grid shrink-0 grid-cols-2 border-t border-border bg-card/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md"
+        >
+          {(
+            [
+              {
+                id: 'needs' as const,
+                label: 'Needs you',
+                icon: ShieldQuestion,
+                badge: unifiedNeeds.length,
+                badgeCls: hasBlockingNeeds
+                  ? 'bg-amber-500 text-amber-950'
+                  : 'bg-emerald-500 text-emerald-950',
+              },
+              {
+                id: 'chats' as const,
+                label: 'Chats',
+                icon: MessageSquare,
+                badge: 0,
+                badgeCls: '',
+              },
+            ]
+          ).map(item => {
+            const Icon = item.icon
+            const active = tab === item.id
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setTab(item.id)}
+                aria-current={active ? 'page' : undefined}
+                data-testid={`mobile-tab-${item.id}`}
+                className={`relative flex min-h-[58px] flex-col items-center justify-center gap-1 px-1 py-1.5 text-xs font-semibold transition-colors ${
+                  active ? 'text-primary' : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                <span className="relative inline-flex">
+                  <Icon className="h-[22px] w-[22px]" aria-hidden="true" />
+                  {item.badge > 0 && (
+                    <span
+                      className={`absolute -right-3 -top-1.5 inline-flex min-w-[18px] items-center justify-center rounded-full px-1.5 text-[11px] font-bold leading-[18px] ${item.badgeCls}`}
+                    >
+                      {item.badge > 9 ? '9+' : item.badge}
+                    </span>
+                  )}
+                </span>
+                <span className="truncate">{item.label}</span>
+              </button>
+            )
+          })}
+        </nav>
+      )}
+
+      {/* More Actions Bottom Sheet (from Chat header •••) */}
+      <BottomSheet open={moreOpen} title={currentAgentName} onClose={() => setMoreOpen(false)}>
+        <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-background">
+          <button
+            type="button"
+            onClick={() => {
+              setMoreOpen(false)
+              setAlertsOpen(true)
+            }}
+            data-testid="mobile-more-alerts-row"
+            className="flex min-h-14 w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/60 active:bg-muted"
+          >
+            <div className="flex min-w-0 items-center gap-3">
+              {pushEnabledHere ? <Bell className="h-5 w-5 shrink-0 text-foreground" /> : <BellOff className="h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400" />}
+              <div className="min-w-0">
+                <p className="text-[15px] font-semibold text-foreground">Phone alerts</p>
+                <p className="truncate text-[13px] text-muted-foreground">
+                  {pushEnabledHere ? 'On for this phone' : 'Off on this phone'}
+                </p>
+              </div>
+            </div>
+            <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setMoreOpen(false)
+              setSwitcherOpen(true)
+            }}
+            className="flex min-h-14 w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/60 active:bg-muted"
+          >
+            <div className="flex min-w-0 items-center gap-3">
+              <MessageSquare className="h-5 w-5 shrink-0 text-muted-foreground" />
+              <div className="min-w-0">
+                <p className="text-[15px] font-semibold text-foreground">Switch agent</p>
+                <p className="truncate text-[13px] text-muted-foreground">
+                  {agentRoster.length} {agentRoster.length === 1 ? 'agent' : 'agents'} available
+                </p>
+              </div>
+            </div>
+            <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setMoreOpen(false)
+              if (chatOnly) setMacSettingsNoticeOpen(true)
+              else onOpenWorkspace?.()
+            }}
+            data-testid="mobile-settings-button"
+            className="flex min-h-14 w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/60 active:bg-muted"
+          >
+            <div className="flex min-w-0 items-center gap-3">
+              <Settings className="h-5 w-5 shrink-0 text-muted-foreground" />
+              <div className="min-w-0">
+                <p className="text-[15px] font-semibold text-foreground">Project settings</p>
+                <p className="truncate text-[13px] text-muted-foreground">
+                  {chatOnly ? 'Managed on your Mac' : 'Folders, connections & Team'}
+                </p>
+              </div>
+            </div>
+            <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setMoreOpen(false)
+              void handleManualRefresh()
+            }}
+            className="flex min-h-14 w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/60 active:bg-muted"
+          >
+            <RefreshCw className="h-5 w-5 shrink-0 text-muted-foreground" />
+            <div className="min-w-0">
+              <p className="text-[15px] font-semibold text-foreground">Refresh status</p>
+              <p className="truncate text-[13px] text-muted-foreground">Sync active agents and turns</p>
+            </div>
+          </button>
+        </div>
+      </BottomSheet>
 
       {/* Switch Agent Bottom Sheet */}
       <BottomSheet open={switcherOpen} title="Switch agent" onClose={() => setSwitcherOpen(false)}>
         {agentRoster.length === 0 ? (
-          <p className="text-xs text-muted-foreground">No active agents found.</p>
+          <p className="text-sm text-muted-foreground">No active agents found.</p>
         ) : (
-          <div className="divide-y divide-border overflow-hidden rounded-xl border border-border">
+          <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-background">
             {agentRoster.map(row => (
               <button
                 key={row.key}
                 type="button"
                 onClick={() => void openAgentInChat({ tabId: row.tab?.tabId, sessionId: row.tab?.sessionId || row.session?.session_id, session: row.session })}
-                className={`flex w-full items-center gap-3 px-3.5 py-3 text-left transition-colors hover:bg-muted/60 ${
+                className={`flex min-h-14 w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/60 active:bg-muted ${
                   row.isCurrent ? 'bg-primary/5' : ''
                 }`}
               >
@@ -1978,76 +2273,75 @@ export function MobileCompanion({
                       ? 'bg-amber-500'
                       : row.status === 'running'
                         ? 'animate-pulse bg-emerald-500'
-                        : 'bg-muted-foreground/40'
+                        : 'bg-muted-foreground/45'
                   }`}
                 />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
-                    <span className="truncate text-sm font-semibold text-foreground">{row.name}</span>
+                    <span className="truncate text-[15px] font-semibold text-foreground">{row.name}</span>
                   </div>
-                  <p className="truncate text-xs text-muted-foreground">
+                  <p className="truncate text-[13px] text-muted-foreground">
                     {row.project} · {row.subtitle}
                   </p>
                 </div>
-                {row.isCurrent && <Check className="h-4 w-4 shrink-0 text-primary" />}
+                {row.isCurrent && <Check className="h-5 w-5 shrink-0 text-primary" />}
               </button>
             ))}
           </div>
         )}
       </BottomSheet>
 
-      {/* Phone Alerts Bottom Sheet */}
+      {/* Phone Alerts Bottom Sheet — native pill switches & segmented control (#7392) */}
       <BottomSheet open={alertsOpen} title="Phone alerts" onClose={() => setAlertsOpen(false)}>
-        <div className="space-y-4 text-xs">
-          <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-card p-3.5">
-            <div className="min-w-0">
-              <p className="text-sm font-semibold text-foreground">
-                {pushEnabledHere ? 'Alerts are on for this phone' : 'Alerts are off on this phone'}
-              </p>
-              <p className="mt-0.5 text-muted-foreground">
-                {needsHomeScreen
-                  ? NOTIFY_HOME_SCREEN_HINT
-                  : 'Private push notifications when your Mac agent needs approval or finishes a turn.'}
-              </p>
+        <div className="space-y-3.5 text-sm">
+          <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-background">
+            <div className="flex min-h-16 items-center justify-between gap-3 px-4 py-3.5">
+              <div className="min-w-0">
+                <p className="text-[15px] font-semibold text-foreground">
+                  {pushEnabledHere ? 'Alerts on this phone' : 'Alerts off on this phone'}
+                </p>
+                <p className="mt-0.5 text-[13px] text-muted-foreground">
+                  {needsHomeScreen
+                    ? NOTIFY_HOME_SCREEN_HINT
+                    : 'Private push alerts for approvals and finished turns.'}
+                </p>
+              </div>
+              {!needsHomeScreen && pushSupported && notifySettings && (
+                <ToggleSwitch
+                  checked={pushEnabledHere}
+                  disabled={notifyBusy}
+                  ariaLabel={pushEnabledHere ? 'Turn off phone alerts' : 'Turn on phone alerts'}
+                  onChange={next => void handleTogglePush(next)}
+                />
+              )}
             </div>
-            {!needsHomeScreen && pushSupported && notifySettings && (
-              <button
-                type="button"
-                disabled={notifyBusy}
-                onClick={() => void handleTogglePush(!pushEnabledHere)}
-                className={`shrink-0 rounded-lg px-3.5 py-2 text-xs font-medium disabled:opacity-50 ${
-                  pushEnabledHere
-                    ? 'border border-border bg-background text-foreground hover:bg-muted'
-                    : 'bg-primary text-primary-foreground hover:bg-primary/90'
-                }`}
-              >
-                {notifyBusy ? 'Saving…' : pushEnabledHere ? 'Turn off' : 'Turn on'}
-              </button>
+
+            {notifySettings && (
+              <div className="flex min-h-16 items-center justify-between gap-3 px-4 py-3.5">
+                <div className="min-w-0">
+                  <p className="text-[15px] font-semibold text-foreground">Needs-you alerts</p>
+                  <p className="mt-0.5 text-[13px] text-muted-foreground">
+                    Approvals, questions, and Team requests.
+                  </p>
+                </div>
+                <ToggleSwitch
+                  checked={notifySettings.needs_me}
+                  disabled={notifyBusy}
+                  ariaLabel="Needs-you alerts"
+                  onChange={next => void handleToggleNeedsMe(next)}
+                />
+              </div>
             )}
           </div>
 
           {notifySettings && (
             <>
-              <label className="flex items-center justify-between gap-3 rounded-xl border border-border bg-card p-3.5">
-                <div>
-                  <p className="text-sm font-medium text-foreground">Needs-you alerts</p>
-                  <p className="text-muted-foreground">Notify when an agent pauses for approval or a Team request arrives.</p>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={notifySettings.needs_me}
-                  disabled={notifyBusy}
-                  onChange={e => void handleToggleNeedsMe(e.target.checked)}
-                  className="h-4 w-4 accent-primary"
-                />
-              </label>
-
-              <div className="space-y-2 rounded-xl border border-border bg-card p-3.5">
-                <p className="text-sm font-medium text-foreground">When to notify this phone</p>
-                <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Phone delivery mode">
+              <div className="space-y-2 rounded-2xl border border-border bg-background p-4">
+                <p className="text-[15px] font-semibold text-foreground">When to notify this phone</p>
+                <div className="grid grid-cols-3 gap-1 rounded-xl bg-muted p-1" role="group" aria-label="Phone delivery mode">
                   {([
-                    { id: 'away_only', label: 'Away from Mac' },
-                    { id: 'approvals_only', label: 'Approvals only' },
+                    { id: 'away_only', label: 'Away' },
+                    { id: 'approvals_only', label: 'Approvals' },
                     { id: 'always', label: 'Always' },
                   ] as const).map(opt => {
                     const active = (notifySettings.phone_mode || 'away_only') === opt.id
@@ -2058,10 +2352,10 @@ export function MobileCompanion({
                         disabled={notifyBusy}
                         aria-pressed={active}
                         onClick={() => void handleSavePhonePrefs({ phone_mode: opt.id })}
-                        className={`rounded-lg px-2 py-2 text-[11.5px] font-medium transition-colors disabled:opacity-50 ${
+                        className={`min-h-10 rounded-lg px-2 py-1.5 text-[13px] font-semibold transition-colors disabled:opacity-50 ${
                           active
-                            ? 'bg-primary text-primary-foreground'
-                            : 'border border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground'
+                            ? 'bg-card text-foreground shadow-sm'
+                            : 'text-muted-foreground hover:text-foreground'
                         }`}
                       >
                         {opt.label}
@@ -2069,7 +2363,7 @@ export function MobileCompanion({
                     )
                   })}
                 </div>
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-xs leading-relaxed text-muted-foreground">
                   {(notifySettings.phone_mode || 'away_only') === 'away_only'
                     ? 'Quiet while you are at your Mac; unanswered approvals escalate here after 45s.'
                     : (notifySettings.phone_mode || 'away_only') === 'approvals_only'
@@ -2078,26 +2372,25 @@ export function MobileCompanion({
                 </p>
               </div>
 
-              <div className="space-y-2 rounded-xl border border-border bg-card p-3.5">
-                <label className="flex items-center justify-between gap-3">
-                  <div>
-                    <p className="text-sm font-medium text-foreground">Quiet hours</p>
-                    <p className="text-muted-foreground">Pause non-urgent phone alerts overnight.</p>
+              <div className="space-y-3 rounded-2xl border border-border bg-background p-4">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-[15px] font-semibold text-foreground">Quiet hours</p>
+                    <p className="mt-0.5 text-[13px] text-muted-foreground">Pause non-urgent phone alerts overnight.</p>
                   </div>
-                  <input
-                    type="checkbox"
+                  <ToggleSwitch
                     checked={Boolean(notifySettings.quiet_start && notifySettings.quiet_end)}
                     disabled={notifyBusy}
-                    onChange={e => void handleSavePhonePrefs({
-                      quiet_start: e.target.checked ? (notifySettings.quiet_start || '23:00') : '',
-                      quiet_end: e.target.checked ? (notifySettings.quiet_end || '08:00') : '',
+                    ariaLabel="Quiet hours"
+                    onChange={checked => void handleSavePhonePrefs({
+                      quiet_start: checked ? (notifySettings.quiet_start || '23:00') : '',
+                      quiet_end: checked ? (notifySettings.quiet_end || '08:00') : '',
                       timezone: browserTimezone(),
                     })}
-                    className="h-4 w-4 accent-primary"
                   />
-                </label>
+                </div>
                 {Boolean(notifySettings.quiet_start && notifySettings.quiet_end) && (
-                  <div className="flex items-center gap-2 pt-1">
+                  <div className="flex items-center gap-2.5 pt-1">
                     <input
                       type="time"
                       aria-label="Quiet hours start"
@@ -2108,9 +2401,9 @@ export function MobileCompanion({
                         quiet_end: notifySettings.quiet_end || '08:00',
                         timezone: browserTimezone(),
                       })}
-                      className="rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
+                      className="min-h-10 rounded-xl border border-border bg-card px-3 py-1.5 text-sm text-foreground"
                     />
-                    <span className="text-muted-foreground">to</span>
+                    <span className="text-sm text-muted-foreground">to</span>
                     <input
                       type="time"
                       aria-label="Quiet hours end"
@@ -2121,7 +2414,7 @@ export function MobileCompanion({
                         quiet_end: e.target.value,
                         timezone: browserTimezone(),
                       })}
-                      className="rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
+                      className="min-h-10 rounded-xl border border-border bg-card px-3 py-1.5 text-sm text-foreground"
                     />
                   </div>
                 )}
@@ -2130,7 +2423,7 @@ export function MobileCompanion({
           )}
 
           {notifyError && (
-            <p role="alert" className="rounded-lg bg-destructive/10 px-3 py-2 text-destructive">
+            <p role="alert" className="rounded-xl bg-destructive/10 px-3.5 py-2.5 text-sm text-destructive">
               {notifyError}
             </p>
           )}
@@ -2144,14 +2437,14 @@ export function MobileCompanion({
         onClose={() => setMacSettingsNoticeOpen(false)}
       >
         <div className="space-y-4">
-          <p className="text-sm leading-relaxed text-muted-foreground">
+          <p className="text-[15px] leading-relaxed text-muted-foreground">
             This project lives on your Mac. Change its folders, connections and Team members in the AgentWorks app on
             your Mac. Who each agent is shared with also changes here, at the top of its chat.
           </p>
           <button
             type="button"
             onClick={() => setMacSettingsNoticeOpen(false)}
-            className="w-full rounded-lg bg-primary py-2.5 text-sm font-medium text-primary-foreground hover:bg-primary/90"
+            className="min-h-11 w-full rounded-xl bg-primary py-2.5 text-[15px] font-semibold text-primary-foreground hover:bg-primary/90 active:scale-[0.98]"
           >
             Back to chat
           </button>
@@ -2161,7 +2454,7 @@ export function MobileCompanion({
   )
 }
 
-/** Compact mobile header shown above the project/settings pane so phones never fall back to the cramped desktop toolbar (#6438). */
+/** Compact mobile header shown above the project/settings pane so phones never fall back to the cramped desktop toolbar (#6438, #7392). */
 export function MobileWorkspaceHeader({
   projectName,
   subtitle = 'Project settings',
@@ -2174,21 +2467,21 @@ export function MobileWorkspaceHeader({
   return (
     <header
       data-testid="mobile-workspace-header"
-      className="z-30 flex shrink-0 items-center gap-2 border-b border-border bg-background/95 px-2.5 py-2 backdrop-blur-sm"
+      className="z-30 flex h-14 shrink-0 items-center gap-1.5 border-b border-border bg-card/95 px-2 backdrop-blur-md"
     >
       <button
         type="button"
         onClick={onBack}
         aria-label="Back to chat"
         data-testid="mobile-workspace-back-button"
-        className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-xl px-2.5 text-sm font-semibold text-foreground transition-transform hover:bg-muted active:scale-95"
       >
-        <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+        <ArrowLeft className="h-5 w-5" aria-hidden="true" />
         <span>Back</span>
       </button>
       <div className="min-w-0 flex-1 pr-2">
-        <div className="truncate text-[13px] font-semibold leading-tight text-foreground">{projectName}</div>
-        <div className="truncate text-[11px] leading-tight text-muted-foreground">{subtitle}</div>
+        <div className="truncate text-base font-bold leading-tight text-foreground">{projectName}</div>
+        <div className="truncate text-xs leading-tight text-muted-foreground">{subtitle}</div>
       </div>
     </header>
   )

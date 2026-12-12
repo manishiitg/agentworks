@@ -3946,8 +3946,8 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                       {/* A visible Stop while the turn runs; the menus kept it out of sight (owner pressed Escape looking for it). */}
                       {showStopButton && foregroundTurnActive && <Button type="button" variant="ghost" size="icon" onClick={handleStopTurn}
                         aria-label="Stop the current turn" title="Stop the current turn (Esc)" data-testid={TID.COMPOSER_STOP}
-                        className="h-7 w-7 rounded-full p-0 bg-diff-del/15 text-diff-del hover:bg-diff-del/25 hover:text-diff-del">
-                        <Square className="h-3.5 w-3.5" fill="currentColor" aria-hidden="true" />
+                        className="h-7 w-7 rounded-full p-0 bg-diff-del/15 text-diff-del hover:bg-diff-del/25 hover:text-diff-del max-md:h-10 max-md:w-10 max-md:bg-destructive max-md:text-destructive-foreground max-md:hover:bg-destructive/90 max-md:active:scale-95">
+                        <Square className="h-3.5 w-3.5 max-md:h-4 max-md:w-4" fill="currentColor" aria-hidden="true" />
                       </Button>}
                       {/* Keep MicButton mounted at a stable tree position so typing in the compact
                           composer never unmounts an in-flight model download banner or status poll. */}

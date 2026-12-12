@@ -29,6 +29,7 @@ vi.mock('../../services/api', () => ({
   },
 }))
 vi.mock('../../services/notifications', () => ({
+  browserTimezone: () => 'UTC',
   loadNotifySettings: vi.fn().mockResolvedValue({ devices: [], needs_me: true }),
   notifyDeviceId: () => 'dev-1',
   notifyDevicesChangedEvent: 'notify-devices-changed',
@@ -36,6 +37,7 @@ vi.mock('../../services/notifications', () => ({
   notifyNeedsHomeScreen: () => false,
   NOTIFY_HOME_SCREEN_HINT: '',
   saveNotifyNeedsMe: vi.fn(),
+  saveNotifyPrefs: vi.fn(),
   turnNotificationsOff: vi.fn(),
   turnNotificationsOn: vi.fn(),
   webPushSupported: () => false,
@@ -581,6 +583,152 @@ describe('MobileCompanion Needs-you cards (#6387)', () => {
 
       expect(host.querySelector('[data-testid="chat-invite"]')).toBeNull()
       expect(host.querySelector('[data-testid="mobile-header-share-button"]')).toBeNull()
+    } finally {
+      await act(async () => root.unmount())
+      host.remove()
+    }
+  })
+
+  it('uses Push Chat navigation (hides bottom bar inside chat, ← returns home) and renders searchable Chats tab (#7392)', async () => {
+    window.history.replaceState({}, '', '/projects/proj-1?agent=agent-a&mobile_tab=needs')
+    mocks.chatTabs = {
+      'tab-a': {
+        tabId: 'tab-a',
+        name: 'API Helper',
+        sessionId: 'sess-a',
+        isStreaming: false,
+        metadata: {
+          agentProfileId: 'work',
+          agentProfileProjectId: 'proj-1',
+          agentProfileConversationKey: 'proj-1:chat:agent-a',
+        },
+        createdAt: 1,
+        lastAccessedAt: 1,
+      } as ChatTab,
+      'tab-b': {
+        tabId: 'tab-b',
+        name: 'Docs Writer',
+        sessionId: 'sess-b',
+        isStreaming: false,
+        metadata: {
+          agentProfileId: 'work',
+          agentProfileProjectId: 'proj-1',
+          agentProfileConversationKey: 'proj-1:chat:agent-b',
+        },
+        createdAt: 2,
+        lastAccessedAt: 2,
+      } as ChatTab,
+    }
+
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(
+          <MobileCompanion
+            projectId="proj-1"
+            projectName="Billing API"
+            activeTabId="tab-a"
+            activeSessionId="sess-a"
+            chatOnly={false}
+            chat={<div data-testid="chat-slot">Chat</div>}
+          />,
+        )
+      })
+
+      // Home tab bar shows Needs you + Chats
+      expect(host.querySelector('[data-testid="mobile-companion-nav"]')).not.toBeNull()
+      const chatsTabBtn = host.querySelector('[data-testid="mobile-tab-chats"]') as HTMLButtonElement | null
+      expect(chatsTabBtn).toBeTruthy()
+      await act(async () => {
+        chatsTabBtn!.click()
+      })
+
+      // Chats tab lists agents grouped under project
+      const chatsView = host.querySelector('[data-testid="mobile-chats-tab"]')
+      expect(chatsView).toBeTruthy()
+      expect(chatsView!.textContent).toContain('Billing API')
+      expect(chatsView!.textContent).toContain('API Helper')
+      expect(chatsView!.textContent).toContain('Docs Writer')
+
+      // Tapping an agent pushes into Full-screen Chat and hides the bottom tab bar
+      const agentBtn = Array.from(chatsView!.querySelectorAll('button')).find(b => b.textContent?.includes('Docs Writer'))
+      expect(agentBtn).toBeTruthy()
+      await act(async () => {
+        agentBtn!.click()
+      })
+      expect(host.querySelector('[data-testid="mobile-companion-nav"]')).toBeNull()
+      expect(host.querySelector('[data-testid="mobile-more-button"]')).not.toBeNull()
+
+      // Tapping ← Back returns to the Chats home tab with bottom nav restored
+      const backBtn = host.querySelector('[data-testid="mobile-chat-back-button"]') as HTMLButtonElement | null
+      expect(backBtn).toBeTruthy()
+      await act(async () => {
+        backBtn!.click()
+      })
+      expect(host.querySelector('[data-testid="mobile-chats-tab"]')).not.toBeNull()
+      expect(host.querySelector('[data-testid="mobile-companion-nav"]')).not.toBeNull()
+    } finally {
+      await act(async () => root.unmount())
+      host.remove()
+    }
+  })
+
+  it('opens More actions sheet and renders native pill switches in Phone alerts (#7392)', async () => {
+    window.history.replaceState({}, '', '/projects/proj-1?agent=agent-a&mobile_tab=chat')
+    mocks.chatTabs = {
+      'tab-a': {
+        tabId: 'tab-a',
+        name: 'API Helper',
+        sessionId: 'sess-a',
+        isStreaming: false,
+        metadata: {
+          agentProfileId: 'work',
+          agentProfileProjectId: 'proj-1',
+          agentProfileConversationKey: 'proj-1:chat:agent-a',
+        },
+        createdAt: 1,
+        lastAccessedAt: 1,
+      } as ChatTab,
+    }
+
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(
+          <MobileCompanion
+            projectId="proj-1"
+            projectName="Billing API"
+            activeTabId="tab-a"
+            activeSessionId="sess-a"
+            chatOnly={false}
+            chat={<div data-testid="chat-slot">Chat</div>}
+          />,
+        )
+      })
+
+      await act(async () => {
+        await Promise.resolve()
+      })
+
+      const moreBtn = host.querySelector('[data-testid="mobile-more-button"]') as HTMLButtonElement | null
+      expect(moreBtn).toBeTruthy()
+      await act(async () => {
+        moreBtn!.click()
+      })
+
+      const alertsRow = host.querySelector('[data-testid="mobile-more-alerts-row"]') as HTMLButtonElement | null
+      expect(alertsRow).toBeTruthy()
+      await act(async () => {
+        alertsRow!.click()
+      })
+
+      // Phone alerts sheet uses native role="switch" controls instead of raw checkboxes
+      expect(host.querySelector('input[type="checkbox"]')).toBeNull()
+      expect(host.querySelectorAll('[role="switch"]').length).toBeGreaterThanOrEqual(2)
     } finally {
       await act(async () => root.unmount())
       host.remove()

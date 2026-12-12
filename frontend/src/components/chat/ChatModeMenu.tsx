@@ -564,11 +564,12 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
       </button>}
       {open && typeof document !== 'undefined' && createPortal(
         <div data-mobile-sheet="" className="fixed inset-0 z-[100] flex flex-col justify-end bg-overlay/60 backdrop-blur-[2px]" role="dialog" aria-modal="true" aria-label="Chat mode and settings" onClick={() => handleOpenChange(false)}>
-          <div data-testid="chat-mode-menu" className="max-h-[82dvh] w-full max-w-none overflow-y-auto overscroll-contain rounded-t-2xl border-t border-border bg-popover text-popover-foreground shadow-2xl pb-[max(1.25rem,env(safe-area-inset-bottom))]" onClick={event => event.stopPropagation()}>
-            <div className="flex items-center justify-between border-b border-border px-3.5 py-2.5">
-              <span className="text-sm font-semibold text-foreground">Chat mode</span>
-              <button type="button" aria-label="Close" onClick={() => handleOpenChange(false)} className="inline-flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground">
-                <X className="h-4 w-4" aria-hidden="true" />
+          <div data-testid="chat-mode-menu" className="max-h-[82dvh] w-full max-w-none overflow-y-auto overscroll-contain rounded-t-3xl border-t border-border bg-popover text-popover-foreground shadow-2xl pb-[max(1.25rem,env(safe-area-inset-bottom))]" onClick={event => event.stopPropagation()}>
+            <div aria-hidden="true" className="mx-auto mt-2.5 h-1 w-10 rounded-full bg-border" />
+            <div className="flex items-center justify-between border-b border-border px-4 py-2.5">
+              <span className="text-base font-bold text-foreground">Chat mode</span>
+              <button type="button" aria-label="Close" onClick={() => handleOpenChange(false)} className="inline-flex h-10 w-10 items-center justify-center rounded-full text-muted-foreground transition-transform hover:bg-muted hover:text-foreground active:scale-95">
+                <X className="h-5 w-5" aria-hidden="true" />
               </button>
             </div>
             {menuBody}
