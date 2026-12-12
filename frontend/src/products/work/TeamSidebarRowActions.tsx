@@ -1,6 +1,6 @@
 import { MessageSquare, Sparkles, Users } from 'lucide-react'
 import { useChatStore } from '../../stores/useChatStore'
-import { fillLastAgentDraft } from '../../utils/agentPurposeDraft'
+import { fillLastAgentDraft, sendToOpenChat } from '../../utils/agentPurposeDraft'
 import { ForkTeammateAgent } from './ForkTeammateAgent'
 import { AskToPairButton } from './PairButton'
 import { teamAgentPerson } from '../../components/chat/chatTabName'
@@ -53,8 +53,11 @@ export function TeamSidebarRowActions({
     draftToOwnAgent(`Ask ${person}’s ${row.name}: `)
   }
 
+  // Summarize is sent at once to the agent the person has open here, which answers in that chat (owner, 12 Dec).
   const summarizeThroughOwnAgent = () => {
-    draftToOwnAgent(`Summarize what ${person}’s ${row.name} is working on, what’s done so far, and any blockers (read its chat without disturbing it).`)
+    const localProject = target.localProject || target.project
+    const prompt = `Summarize what ${person}’s ${row.name} is working on, what’s done so far, and any blockers. Read its chat without disturbing it${row.address ? ` (${row.address})` : ''}.`
+    if (!sendToOpenChat(localProject, prompt)) useChatStore.getState().addToast('Open one of your own agents first.', 'info')
   }
 
   return (
@@ -81,7 +84,7 @@ export function TeamSidebarRowActions({
           type="button"
           onClick={summarizeThroughOwnAgent}
           aria-label={`Summarize ${row.name}`}
-          title={`Draft in your own agent to summarize ${person}'s ${row.name} without disturbing it — faster and lets you follow up`}
+          title={`Your open agent summarizes ${person}'s ${row.name} in its chat, without disturbing it`}
           className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <Sparkles aria-hidden="true" className="h-3 w-3 shrink-0" />
