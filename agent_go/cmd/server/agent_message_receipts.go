@@ -31,7 +31,7 @@ func receiptState(m agentMessage, destAgent *namedMessageAgent, destNamed bool) 
 		return "not_delivered", "Access ended before the receiving chat took it."
 	}
 	if destNamed && destAgent != nil && destAgent.Hosted != nil && !namedAgentOnline(*destAgent) {
-		return "sent", fmt.Sprintf("Sent; the server will start %s when it can.", name)
+		return "sent", fmt.Sprintf("Sent; the server is starting %s and any reply will arrive here automatically.", name)
 	}
 	if destNamed && (destAgent == nil || !namedAgentOnline(*destAgent)) {
 		return "waiting_offline", fmt.Sprintf("Saved in %s's inbox; %s sees it when it next checks.", name, name)
@@ -39,14 +39,14 @@ func receiptState(m agentMessage, destAgent *namedMessageAgent, destNamed bool) 
 	if destNamed {
 		switch agentDeliveryMode(*destAgent) {
 		case "live":
-			return "sent", fmt.Sprintf("Sent to %s's open chat; waiting for %s to pick it up.", name, name)
+			return "sent", fmt.Sprintf("Sent to %s; delivering now — any reply will arrive here automatically.", name)
 		case "next_step":
 			return "sent", fmt.Sprintf("Stored; %s gets it at its next step.", name)
 		default:
 			return "sent", fmt.Sprintf("Stored; %s gets it when it next checks.", name)
 		}
 	}
-	return "sent", "Sent to the product's chat; waiting for it to pick it up."
+	return "sent", "Sent to the product's chat; delivering now — any reply will arrive here automatically."
 }
 
 // Stored delivery errors may contain internal paths or provider details. Only

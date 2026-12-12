@@ -7,6 +7,7 @@ import (
 	storeevents "github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
 	pkgevents "github.com/manishiitg/mcpagent/events"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -355,4 +356,49 @@ func bridgeAppRecipientRepliesInOriginalThread(t *testing.T, localOnly bool) {
 		return
 	}
 	t.Fatal("original Bridge thread disappeared")
+}
+
+// #7322: after kickAgentMessages, waitForBriefDeliveryReceipt refreshes a pending send receipt
+// to "delivered" when delivery completes within the brief window, and pending receipts never
+// claim the recipient "hasn't picked it up" / is "waiting to pick it up".
+func TestWaitForBriefDeliveryReceipt(t *testing.T) {
+	_ = newTriggerLinkEnv(t)
+	ctx := t.Context()
+	dest := agentMessageEndpoint{ID: "agent:owner/peer", UserID: "owner", NamedAgentID: "agent-peer"}
+	store := agentMessageStore{
+		Agents: []namedMessageAgent{{ID: "agent-peer", UserID: "owner", Name: "peer", Hosted: &hostedBridgeBinding{Profile: crewProfileID, Project: "alpha", Chat: "alpha:chat:one"}}},
+		Conversations: []agentConversation{{
+			ID:        "inbox-brief-7322",
+			Endpoints: [2]agentMessageEndpoint{{ID: "agent:owner/sender", UserID: "owner"}, dest},
+			Messages:  []agentMessage{{ID: "msg-brief-7322", Sequence: 1, Delivery: "pending", Text: "bug 26"}},
+		}},
+	}
+	if err := saveAgentMessageStore(ctx, store); err != nil {
+		t.Fatal(err)
+	}
+	sentVersion := agentMessageVersion.Load()
+	out := agentMessageReceipt("inbox-brief-7322", store.Conversations[0].Messages[0])
+	for k, v := range store.receiptFields(ctx, store.Conversations[0].Messages[0], dest) {
+		out[k] = v
+	}
+	if stateText, _ := out["state_text"].(string); strings.Contains(stateText, "waiting for") {
+		t.Fatalf("pending receipt still says waiting for pickup: %q", stateText)
+	}
+
+	go func() {
+		time.Sleep(40 * time.Millisecond)
+		agentMessageMu.Lock()
+		defer agentMessageMu.Unlock()
+		s, err := readAgentMessageStore(ctx)
+		if err != nil {
+			return
+		}
+		s.Conversations[0].Messages[0].Delivery = "delivered"
+		_ = saveAgentMessageStore(ctx, s)
+	}()
+
+	(&StreamingAPI{}).waitForBriefDeliveryReceipt(ctx, "inbox-brief-7322", "msg-brief-7322", dest, sentVersion, out)
+	if out["delivery"] != "delivered" || out["state"] != "delivered" {
+		t.Fatalf("expected refreshed delivered receipt, got delivery=%v state=%v state_text=%v", out["delivery"], out["state"], out["state_text"])
+	}
 }
