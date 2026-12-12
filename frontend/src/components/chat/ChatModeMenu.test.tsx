@@ -49,19 +49,29 @@ async function openRepliesTab() {
   await act(async () => { tab.click() })
 }
 
-// #3885, split 26 Nov, two-tab redesign #5766: offers Auto / Auto-review / Plan in This chat; project access in footer.
-it('offers the chat modes, keeps Auto-review off for an app without a reviewer and shows the project access', async () => {
+// #3885, split 26 Nov, two-tab redesign #5766, #7526: offers Auto / Auto-review / Plan in This chat;
+// local macOS hides the redundant Can reach / Change / Give access to your whole Mac footer.
+it('offers the chat modes, keeps Auto-review off for an app without a reviewer and hides Mac folder reach on macOS', async () => {
+  const prevElectron = window.electronAPI
+  window.electronAPI = { ...(prevElectron || {}), platform: 'darwin' } as Window['electronAPI']
+  vi.mocked(workFolderApi.listWorkFolders).mockClear()
   view = codexView('project')
-  const trigger = await openMenu(<ChatModeMenu sessionId="s1" onPlanToggle={() => {}} />)
-  expect(trigger.textContent).toContain('Auto')
-  expect(document.querySelector('[data-testid="chat-mode-full_access"]')).toBeNull()
-  const auto = document.querySelector('[data-testid="chat-mode-auto_review"]') as HTMLElement
-  expect(auto.getAttribute('data-disabled')).not.toBeNull()
-  expect(auto.textContent).toContain('no reviewer')
-  expect(document.querySelector('[data-testid="chat-mode-plan"]')).toBeNull()
-  await act(async () => { await Promise.resolve() })
-  expect(document.querySelector('[data-testid="chat-mode-reach"]')?.textContent).toContain('Can reach: this project · Downloads')
-  expect(document.querySelector('[data-testid="chat-mode-manage-folders"]')?.textContent).toContain('Change')
+  try {
+    const trigger = await openMenu(<ChatModeMenu sessionId="s1" onPlanToggle={() => {}} />)
+    expect(trigger.textContent).toContain('Auto')
+    expect(document.querySelector('[data-testid="chat-mode-full_access"]')).toBeNull()
+    const auto = document.querySelector('[data-testid="chat-mode-auto_review"]') as HTMLElement
+    expect(auto.getAttribute('data-disabled')).not.toBeNull()
+    expect(auto.textContent).toContain('no reviewer')
+    expect(document.querySelector('[data-testid="chat-mode-plan"]')).toBeNull()
+    await act(async () => { await Promise.resolve() })
+    expect(document.querySelector('[data-testid="chat-mode-reach"]')).toBeNull()
+    expect(document.querySelector('[data-testid="chat-mode-manage-folders"]')).toBeNull()
+    expect(document.querySelector('[data-testid="chat-mode-whole-mac"]')).toBeNull()
+    expect(workFolderApi.listWorkFolders).not.toHaveBeenCalled()
+  } finally {
+    window.electronAPI = prevElectron
+  }
 })
 
 it('says when a saved mode runs as This project, and picking Plan only turns Plan on', async () => {
@@ -74,18 +84,26 @@ it('says when a saved mode runs as This project, and picking Plan only turns Pla
   expect(changeChatContext).not.toHaveBeenCalled()
 })
 
-// #3946: in a Crew project, Manage folders asks that project's side panel to open Folders on this Mac.
-it('Manage folders opens the Crew project side panel', async () => {
+// #3946 & #7526: on local Linux (where Landlock enforces attached folders), Can reach / Change / whole-computer stay available.
+it('shows project access, Manage folders, and whole-computer grant on local Linux', async () => {
+  const prevElectron = window.electronAPI
+  window.electronAPI = { ...(prevElectron || {}), platform: 'linux' } as Window['electronAPI']
   view = codexView('project')
   const seen: unknown[] = []
   const listen = (event: Event) => seen.push((event as CustomEvent).detail)
   window.addEventListener(openCrewMacFoldersEvent, listen)
   try {
     await openMenu(<ChatModeMenu sessionId="s1" projectId="p1" onPlanToggle={() => {}} />)
+    await act(async () => { await Promise.resolve() })
+    expect(document.querySelector('[data-testid="chat-mode-reach"]')?.textContent).toContain('Can reach: this project · Downloads')
+    expect(document.querySelector('[data-testid="chat-mode-manage-folders"]')?.textContent).toContain('Change')
+    await act(async () => { (document.querySelector('[data-testid="chat-mode-whole-mac"]') as HTMLElement).click() })
+    expect(workFolderApi.addWorkFolder).toHaveBeenCalledWith({ path: '/Users/me', alias: 'mac', access: 'read_write' })
     await act(async () => { (document.querySelector('[data-testid="chat-mode-manage-folders"]') as HTMLElement).click() })
     expect(seen).toEqual([{ projectId: 'p1' }])
   } finally {
     window.removeEventListener(openCrewMacFoldersEvent, listen)
+    window.electronAPI = prevElectron
   }
 })
 
@@ -94,15 +112,6 @@ it('saves a picked mode', async () => {
   await openMenu(<ChatModeMenu sessionId="s1" onPlanToggle={() => {}} />)
   await act(async () => { (document.querySelector('[data-testid="chat-mode-project"]') as HTMLElement).click() })
   expect(changeChatContext).toHaveBeenCalledWith('s1', { access_mode: 'project' })
-})
-
-// Owner, 26 Nov: one click from the menu gives the whole Mac, the same grant as Folders on this Mac.
-it('gives the whole Mac from the menu', async () => {
-  view = codexView('project')
-  await openMenu(<ChatModeMenu sessionId="s1" onPlanToggle={() => {}} />)
-  await act(async () => { await Promise.resolve() })
-  await act(async () => { (document.querySelector('[data-testid="chat-mode-whole-mac"]') as HTMLElement).click() })
-  expect(workFolderApi.addWorkFolder).toHaveBeenCalledWith({ path: '/Users/me', alias: 'mac', access: 'read_write' })
 })
 
 // #5766, #7519: global Replies settings open first by default when available; This chat is the second tab.

@@ -90,17 +90,29 @@ it('local mode: no Slack bot, keeps My Slack account and Remote Control', () => 
   runtimeWindow.__APP_RUNTIME_CONFIG__ = { deploymentMode: 'local' }
   try {
     const panels: ProductPanel<WorkWorkspaceView>[] = [{ id: 'mcp', label: 'Connections', icon: Globe }]
+    const prevElectron = window.electronAPI
+    window.electronAPI = { ...(prevElectron || {}), platform: 'darwin' } as Window['electronAPI']
     const items = crewProjectMenuItems({ panels })
     expect(items.find(item => item.id === 'mcp:slack-bot')).toBeUndefined()
+    // #7526: local macOS projects omit Folders on this Mac; local Linux and online server projects keep it.
+    expect(items.find(item => item.id === 'mcp:mac-folders')).toBeUndefined()
+    window.electronAPI = { ...(prevElectron || {}), platform: 'linux' } as Window['electronAPI']
+    try {
+      expect(crewProjectMenuItems({ panels }).find(item => item.id === 'mcp:mac-folders')?.label).toBe('Folders on this computer')
+    } finally {
+      window.electronAPI = prevElectron
+    }
     // Remote Control (reach a Mac project from your phone) shows only on the Mac; server projects are always on the web.
     expect(items.find(item => item.id === 'mcp:online')?.group).toBe('Share')
     // AgentBridge has no row any more (#4510): each agent's menu says how other agents message it.
     expect(items.find(item => item.id === 'mcp:agentbridge')).toBeUndefined()
     expect(items.find(item => item.id === 'mcp:slack-account')?.group).toBe('Integrations')
-    // Online server projects also show Remote Control so users can scan a pre-logged-in phone QR (#6906).
+    // Online server projects also show Remote Control so users can scan a pre-logged-in phone QR (#6906),
+    // and keep Folders on this Mac for the server's Your computer relay grant (#7526).
     registerRemoteProject('server-project', 'srv')
     const server = crewProjectMenuItems({ panels, projectId: 'server-project' })
     expect(server.find(item => item.id === 'mcp:online')?.group).toBe('Share')
+    expect(server.find(item => item.id === 'mcp:mac-folders')?.group).toBe('Integrations')
     // #6730: an online chat's right pane hides Mac-only items (Folders on this Mac, Computer use).
     const onlinePane = crewProjectMenuItems({ panels, projectId: 'server-project', hideMacOnly: true })
     expect(onlinePane.find(item => item.id === 'mcp:mac-folders')).toBeUndefined()

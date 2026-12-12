@@ -24,7 +24,7 @@ import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import { remoteProjectConnection } from '../../utils/remoteSessions'
 import { ComputerUsePanel } from './ComputerUsePanel'
 import { WorkLinkedProjectsPanel } from './WorkLinkedProjectsPanel'
-import { desktopLabels } from '../../utils/desktopPlatform'
+import { desktopLabels, desktopPlatform } from '../../utils/desktopPlatform'
 
 export type WorkIntegrationTab = 'apps' | 'brain' | 'folders' | 'mac-folders' | 'linked-projects' | 'slack-bot' | 'slack' | 'whatsapp' | 'cli' | 'access' | 'computer-use' | 'message-agents'
 
@@ -56,6 +56,12 @@ export function WorkIntegrationsPanel({ accessLoading = false, onAppsSaved, canE
   const [tab, setTab] = useState<WorkIntegrationTab>('apps')
   const [integrationSection, setIntegrationSection] = useState<IntegrationSection>('connected')
   const sessionId = useChatStore(state => state.chatTabs[tabId]?.sessionId ?? undefined)
+  const remoteConnId = remoteProjectConnection(projectId)
+  const isSSHProject = useConnectedWorkStore(state => Boolean(
+    remoteConnId && state.connections?.some(entry => entry.id === remoteConnId && entry.kind === 'ssh'),
+  ))
+  const serverMacConnection = remoteConnId && !isSSHProject ? remoteConnId : undefined
+  const isLocalMacProject = isLocalDeployment() && !serverMacConnection && !isSSHProject && desktopPlatform() === 'darwin'
   useWorkspaceViewTarget('mcp', target => {
     // Sharing, where it lives (or laptop access) and connected agents are one Access page (owner, 3 Nov); old names open it.
     // Slack bot stays in Connections, not Online (owner, 14 Nov).
@@ -63,6 +69,12 @@ export function WorkIntegrationsPanel({ accessLoading = false, onAppsSaved, canE
     // Team and Online (owner, 11 Nov) are the same page, each opened at its own tabs.
     const local = isLocalDeployment()
     const next = ['team', 'online', 'share', 'computer', 'laptop', 'sync', 'agents', 'dashboards', 'artifacts'].includes(target) ? 'access' : target === 'slack-bot' && local ? 'slack-account' : target === 'folders' && local ? 'mac-folders' : target
+    // Local macOS projects no longer show Folders on this Mac (#7526); redirect legacy targets cleanly to Apps.
+    if (isLocalMacProject && (next === 'mac-folders' || next === 'folders')) {
+      setTab('apps')
+      setIntegrationSection('connected')
+      return
+    }
     if (next === 'computer-use' && (!canEdit || !local)) return
     if (!isWorkIntegrationTabEnabled(next === 'github' ? 'secrets' : next, enabledPanels) || next === 'brain' && !integrationProductAvailable('knowledgebase', allowedProducts)) return
     if (['connected', 'available', 'secrets', 'gmail', 'slack-account', 'github'].includes(next)) { setTab('apps'); setIntegrationSection(next as IntegrationSection); return }
@@ -73,11 +85,6 @@ export function WorkIntegrationsPanel({ accessLoading = false, onAppsSaved, canE
   })
   useEffect(() => { onAccessPage?.(tab === 'access'); return () => onAccessPage?.(false) }, [tab, onAccessPage])
   useEffect(() => { if (tab !== 'access') onFullScreen?.(false); return () => onFullScreen?.(false) }, [tab, onFullScreen])
-  const remoteConnId = remoteProjectConnection(projectId)
-  const isSSHProject = useConnectedWorkStore(state => Boolean(
-    remoteConnId && state.connections?.some(entry => entry.id === remoteConnId && entry.kind === 'ssh'),
-  ))
-  const serverMacConnection = remoteConnId && !isSSHProject ? remoteConnId : undefined
   const labels: Record<WorkIntegrationTab, string> = { apps: INTEGRATION_LABELS[integrationSection], brain: 'Brain', folders: 'Folders', 'mac-folders': `Folders on ${desktopLabels().thisComputer}`, 'linked-projects': 'Linked projects', 'slack-bot': 'Slack bot', slack: 'Use Slack as me', whatsapp: 'WhatsApp', cli: 'MCP access', access: 'Share', 'computer-use': 'Computer use', 'message-agents': 'Message other agents' }
   if (accessLoading) return <p role="status" className="p-4 text-sm text-muted-foreground">Loading project access…</p>
   return <div className="flex h-full min-h-0 flex-col bg-background">
@@ -91,14 +98,13 @@ export function WorkIntegrationsPanel({ accessLoading = false, onAppsSaved, canE
         {tab === 'apps' && <ProjectIntegrationPanel github workspacePath={workspacePath} tabId={tabId} placeNoun="Project" section={integrationSection} canEdit={canEdit} onAsk={draft} onAppsSaved={onAppsSaved} onSecretSelectionSaved={onAppsSaved} laptop={<CodeLocalFilesSettings sessionId={sessionId} />} />}
         {tab === 'brain' && <ProjectKnowledgebasePanel workspacePath={workspacePath} />}
         {tab === 'folders' && <WorkFoldersSection onOpenComputer={canEdit ? () => setTab('access') : undefined} workspacePath={workspacePath} />}
-        {/* In the Mac app this is the folders attached on this Mac (Downloads, your whole Mac, picked folders); on a server it
-            is the person's laptop as seen from the server (owner, 4 Nov). A server project opened in the Mac app uses this
-            Mac through its server, with your own folders for it (owner, 27 Nov). */}
+        {/* Online/server projects use CodeLocalFilesSettings ("Your computer"); local Linux uses WorkFoldersSection
+            (Landlock). Local macOS projects omit Folders on this Mac since there is no Mac OS sandbox (#7526). */}
         {tab === 'mac-folders' && (isLocalDeployment() && serverMacConnection
           ? <CodeLocalFilesSettings sessionId={sessionId} thisMac={serverMacConnection} />
-          : isLocalDeployment() && !isSSHProject
+          : isLocalDeployment() && !isSSHProject && !isLocalMacProject
           ? <WorkFoldersSection workspacePath={workspacePath} />
-          : !isSSHProject
+          : !isLocalDeployment() && !isSSHProject
           ? <CodeLocalFilesSettings sessionId={sessionId} />
           : null)}
         {tab === 'linked-projects' && <WorkLinkedProjectsPanel projectId={projectId} canEdit={canEdit} />}

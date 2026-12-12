@@ -4601,7 +4601,29 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 						// Owner-attached external folders: readable always,
 						// writable for read_write grants, exposed to tools
 						// as WORK_FOLDER_<ALIAS> session env.
-						grantRead, grantWrite, grantReadOnly, grantEnv := workproduct.ResolveGrants(turnFolderGrants)
+						// On a personal Mac (#7526), coding CLIs already run unsandboxed in $HOME,
+						// so owner turns also default bridge tools to $HOME (never widening
+						// read-only, shared, or ask-only turns).
+						effectiveBridgeGrants := turnFolderGrants
+						if cliPersonalMac() {
+							macDefaultReason := "enabled"
+							switch {
+							case currentUserIsReadOnly:
+								macDefaultReason = "read_only_turn"
+							case crewAskOnly:
+								macDefaultReason = "ask_only_turn"
+							case req.SharedAgentSender != "":
+								macDefaultReason = "shared_agent_turn"
+							default:
+								before := len(effectiveBridgeGrants)
+								effectiveBridgeGrants = appendPersonalMacHomeGrant(effectiveBridgeGrants, GetUserFromContext(streamCtx))
+								if len(effectiveBridgeGrants) == before {
+									macDefaultReason = "already_covered_or_ineligible"
+								}
+							}
+							log.Printf("[WORK FOLDER GUARD] event=personal_mac_default_home session=%s enabled=%t reason=%s", sessionID, macDefaultReason == "enabled", macDefaultReason)
+						}
+						grantRead, grantWrite, grantReadOnly, grantEnv := workproduct.ResolveGrants(effectiveBridgeGrants)
 						profileReadOnly = append(profileReadOnly, grantRead...)
 						workGrantWrite = grantWrite
 						workGrantReadOnly = grantReadOnly
@@ -5474,9 +5496,19 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 				promptCtx.WorkflowContext += note
 			}
 			if resolvedProfile != nil && isProjectProfileID(resolvedProfile.Definition.ID) {
+				macOwnerTurn := cliPersonalMac() && !currentUserIsReadOnly && !crewAskOnly && req.SharedAgentSender == ""
+				availableGrants := workproduct.AvailableAttachedGrants(turnFolderGrants)
 				attachedFolders := workproduct.BuildAttachedFoldersPrompt(turnFolderGrants)
 				macFolders := laptopFoldersPrompt(GetUserFromContext(r.Context()), req.LaptopConnection, req.SelectedFolder)
-				if macFolders != "" && len(workproduct.AvailableAttachedGrants(turnFolderGrants)) == 0 {
+				if macOwnerTurn && len(availableGrants) == 0 {
+					// On a personal Mac (#7526), coding CLIs and owner bridge tools reach $HOME directly;
+					// do not tell the agent to call files action=folder_attach.
+					if home, err := personalMacHomeDir(); err == nil && strings.TrimSpace(home) != "" {
+						attachedFolders = fmt.Sprintf("\n### Mac Access\nYour home folder (`%s`) is directly accessible on this Mac.\n", filepath.Clean(home))
+					} else {
+						attachedFolders = ""
+					}
+				} else if macFolders != "" && len(availableGrants) == 0 {
 					attachedFolders = "\n### Attached Folders\n" // not "No folders are attached": the computer's folders follow
 				}
 				promptCtx.WorkFolders = crewTeamFilesLine(GetUserFromContext(r.Context())) + attachedFolders + macFolders

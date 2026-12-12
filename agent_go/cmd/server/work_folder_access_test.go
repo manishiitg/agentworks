@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/workproduct"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/accesstokens"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/common"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workflowtypes"
 )
@@ -436,5 +437,118 @@ func TestAttachedFolderAssetServesOnlyViewersOwnFolders(t *testing.T) {
 		if w.Code != tc.want {
 			t.Fatalf("%s: status %d, want %d (%s)", tc.name, w.Code, tc.want, w.Body.String())
 		}
+	}
+}
+
+func TestPersonalMacDefaultHomeGrantScopedToOwnerOnly(t *testing.T) {
+	home := t.TempDir()
+	canonicalHome, err := filepath.EvalSymlinks(home)
+	if err != nil {
+		canonicalHome = filepath.Clean(home)
+	}
+	oldOS := cliHostOS
+	oldHome := personalMacHomeDir
+	cliHostOS = "darwin"
+	personalMacHomeDir = func() (string, error) { return home, nil }
+	t.Cleanup(func() {
+		cliHostOS = oldOS
+		personalMacHomeDir = oldHome
+	})
+	t.Setenv("MULTI_USER_MODE", "false")
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+
+	owner := &UserClaims{UserID: "default", Username: "owner"}
+	got := appendPersonalMacHomeGrant(nil, owner)
+	if len(got) != 1 || got[0].Path != canonicalHome || got[0].Access != workproduct.AccessReadWrite {
+		t.Fatalf("expected implicit home read_write grant on personal Mac, got %+v", got)
+	}
+	// Deduplicates when home is already attached read_write.
+	if deduped := appendPersonalMacHomeGrant(got, owner); len(deduped) != 1 {
+		t.Fatalf("expected existing home grant to deduplicate, got %+v", deduped)
+	}
+	// Access token and bot route callers never receive the implicit home grant.
+	tokenCaller := &UserClaims{UserID: "default", AccessToken: &accesstokens.Token{ID: "tok-1"}}
+	if len(appendPersonalMacHomeGrant(nil, tokenCaller)) != 0 {
+		t.Fatal("access token caller must not receive personal-Mac default home grant")
+	}
+	botCaller := &UserClaims{UserID: "default", Provider: "bot_route"}
+	if len(appendPersonalMacHomeGrant(nil, botCaller)) != 0 {
+		t.Fatal("bot_route caller must not receive personal-Mac default home grant")
+	}
+	// Multi-user / server / Linux never receive the implicit personal-Mac home grant.
+	t.Setenv("MULTI_USER_MODE", "true")
+	if len(appendPersonalMacHomeGrant(nil, owner)) != 0 {
+		t.Fatal("multi-user mode must not receive personal-Mac default home grant")
+	}
+	t.Setenv("MULTI_USER_MODE", "false")
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	if len(appendPersonalMacHomeGrant(nil, owner)) != 0 {
+		t.Fatal("server deployment mode must not receive personal-Mac default home grant")
+	}
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+	cliHostOS = "linux"
+	if len(appendPersonalMacHomeGrant(nil, owner)) != 0 {
+		t.Fatal("Linux host must not receive personal-Mac default home grant")
+	}
+}
+
+func TestAttachedFolderAssetPersonalMacHomeFallback(t *testing.T) {
+	home := t.TempDir()
+	stateRoot := filepath.Join(home, ".agentworks-state")
+	if err := os.MkdirAll(stateRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	homeFile := filepath.Join(home, "screenshot.png")
+	stateSecret := filepath.Join(stateRoot, "private.json")
+	outsideFile := filepath.Join(outside, "other.txt")
+	for _, f := range []string{homeFile, stateSecret, outsideFile} {
+		if err := os.WriteFile(f, []byte("ok"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	oldOS := cliHostOS
+	oldHome := personalMacHomeDir
+	oldStore := workFolderAccessStore
+	cliHostOS = "darwin"
+	personalMacHomeDir = func() (string, error) { return home, nil }
+	workFolderAccessStore = &workFolderStore{
+		load: func(context.Context) (workFolderAccessDoc, error) { return workFolderAccessDoc{}, nil },
+		save: func(context.Context, workFolderAccessDoc) error { return nil },
+	}
+	t.Cleanup(func() {
+		cliHostOS = oldOS
+		personalMacHomeDir = oldHome
+		workFolderAccessStore = oldStore
+	})
+	t.Setenv("MULTI_USER_MODE", "false")
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+	t.Setenv("AGENTWORKS_STATE_ROOT", stateRoot)
+
+	owner := &UserClaims{UserID: "default", Username: "owner"}
+	tokenCaller := &UserClaims{UserID: "default", AccessToken: &accesstokens.Token{ID: "tok-1"}}
+
+	run := func(claims *UserClaims, path string) int {
+		r := httptest.NewRequest("GET", "/api/public/file", nil)
+		r = r.WithContext(context.WithValue(r.Context(), UserContextKey, claims))
+		w := httptest.NewRecorder()
+		serveAttachedFolderAsset(w, r, path, "read")
+		return w.Code
+	}
+	if code := run(owner, homeFile); code != 200 {
+		t.Fatalf("owner preview inside $HOME on personal Mac: got %d, want 200", code)
+	}
+	if code := run(owner, stateSecret); code != 403 {
+		t.Fatalf("private AgentWorks state root inside $HOME must be refused: got %d, want 403", code)
+	}
+	if code := run(owner, outsideFile); code != 403 {
+		t.Fatalf("path outside $HOME must be refused: got %d, want 403", code)
+	}
+	if code := run(tokenCaller, homeFile); code != 403 {
+		t.Fatalf("access token caller must be refused: got %d, want 403", code)
+	}
+	cliHostOS = "linux"
+	if code := run(owner, homeFile); code != 403 {
+		t.Fatalf("non-Mac host without explicit grant must still refuse $HOME file: got %d, want 403", code)
 	}
 }

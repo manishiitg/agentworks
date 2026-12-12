@@ -1,6 +1,7 @@
 package server
 
 import (
+	"log"
 	"mime"
 	"net/http"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/workproduct"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workflowtypes"
 )
 
 // serveAttachedFolderAsset shows a file that sits in one of the viewer's own
@@ -22,12 +24,13 @@ func serveAttachedFolderAsset(w http.ResponseWriter, r *http.Request, full, oper
 		externalError(w, 401, "unauthorized", "Sign in to view this file.")
 		return
 	}
-	outside := func() {
+	outside := func(reason string) {
+		log.Printf("[ATTACHED_ASSET] event=refused reason=%s", reason)
 		externalError(w, 403, "outside_attached_folders", "This file is outside the folders attached to your chats. Attach its folder, or ask the agent to copy it into the project.")
 	}
 	// Account folders are a signed-in person's grant, not an access token's.
 	if claims.AccessToken != nil || operation != "read" {
-		outside()
+		outside("token_or_non_read")
 		return
 	}
 	target, err := filepath.EvalSymlinks(full)
@@ -36,7 +39,30 @@ func serveAttachedFolderAsset(w http.ResponseWriter, r *http.Request, full, oper
 		return
 	}
 	grants, _ := workFolderAccessForClaims(r.Context(), claims)
-	for _, grant := range workproduct.AvailableAttachedGrants(grants) {
+	candidates := workproduct.AvailableAttachedGrants(grants)
+	// On a single-user personal Mac (#7526), allow inline previews of regular files under the owner's
+	// home folder without manual attachment, while still blocking AgentWorks' private state root and
+	// internal attachment paths.
+	if homeGrant, ok := personalMacOwnerHomeGrant(claims); ok {
+		privateBlocked := workflowtypes.InternalAttachmentPath(target)
+		if !privateBlocked {
+			if stateRoot, stateErr := workflowCLIStateRoot(); stateErr == nil && strings.TrimSpace(stateRoot) != "" {
+				resolvedState, evalErr := filepath.EvalSymlinks(stateRoot)
+				if evalErr != nil {
+					resolvedState = filepath.Clean(stateRoot)
+				}
+				if workproduct.PathWithinRoots(target, []string{resolvedState}) {
+					privateBlocked = true
+				}
+			}
+		}
+		if privateBlocked {
+			outside("private_state_root")
+			return
+		}
+		candidates = append(candidates, homeGrant)
+	}
+	for _, grant := range candidates {
 		root, e := filepath.EvalSymlinks(grant.Path)
 		if e != nil || !workproduct.PathWithinRoots(target, []string{root}) || target == root {
 			continue
@@ -79,5 +105,5 @@ func serveAttachedFolderAsset(w http.ResponseWriter, r *http.Request, full, oper
 		http.ServeContent(w, r, name, info.ModTime(), f)
 		return
 	}
-	outside()
+	outside("outside_grants")
 }

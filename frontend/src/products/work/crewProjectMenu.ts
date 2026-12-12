@@ -7,7 +7,7 @@ import { isWorkIntegrationTabEnabled } from './workViewGating'
 import { PROJECT_MENU_GROUPS } from '../../components/workspace/projectMenuGroups'
 import { hasDesktopConnections, useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import { remoteProjectConnection } from '../../utils/remoteSessions'
-import { desktopLabels } from '../../utils/desktopPlatform'
+import { desktopLabels, desktopPlatform } from '../../utils/desktopPlatform'
 
 export const CREW_MENU_GROUPS = PROJECT_MENU_GROUPS
 export type CrewMenuGroup = typeof CREW_MENU_GROUPS[number]
@@ -60,7 +60,10 @@ export function crewProjectMenuItems({ panels, allowedProducts, enabledPanels, p
       if (item.id === 'mcp:folders' && isLocalDeployment()) continue
       add('mcp', 'Integrations', item.id === 'mcp:folders' ? 'Folders' : item.label, item.icon, item.id.slice(4), item.subgroup)
     }
-    if (!isSSHProject && !hideMacOnly && (hasDesktopConnections() || isLocalDeployment())) add('mcp', 'Integrations', `Folders on ${desktopLabels().thisComputer}`, Folder, 'mac-folders')
+    // Personal macOS has no AgentWorks OS sandbox (#7526), so local Mac projects omit "Folders on this Mac".
+    // Keep it for online/server projects (CodeLocalFilesSettings / Your computer) and local Linux (Landlock).
+    const isLocalMacProject = isLocalDeployment() && !remoteConnId && desktopPlatform() === 'darwin'
+    if (!isSSHProject && !hideMacOnly && !isLocalMacProject && (hasDesktopConnections() || isLocalDeployment())) add('mcp', 'Integrations', `Folders on ${desktopLabels().thisComputer}`, Folder, 'mac-folders')
     add('mcp', 'Integrations', 'Linked projects', Link2, 'linked-projects')
     if (isWorkIntegrationTabEnabled('secrets', enabledPanels)) add('mcp', 'Integrations', 'GitHub', Github, 'github')
     if (isLocalDeployment() && !isSSHProject && !hideMacOnly) add('mcp', 'Integrations', 'Computer use', MonitorCog, 'computer-use')
