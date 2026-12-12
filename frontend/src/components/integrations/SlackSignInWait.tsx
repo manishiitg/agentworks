@@ -6,8 +6,10 @@ import { Button } from '../ui/Button'
  * An open Slack sign-in, shown inside the card of the workspace it belongs to (#7318). Sign-in opens the default
  * browser; people signed in to Slack in another browser copy the link instead, so Copy is the main action.
  */
-export function SlackSignInWait({ url, workspace, redirectURI, onCancel, onCopyError, compact = false }: {
+export function SlackSignInWait({ url, workspace, redirectURI, onCancel, onCopyError, compact = false, service = 'Slack' }: {
   url: string
+  /** The service signing in: Slack (default) or Google (#7349). */
+  service?: 'Slack' | 'Google'
   /** The workspace the link signs in to, when known. Shown so the link can't be mistaken for another card's. */
   workspace?: string
   redirectURI?: string
@@ -27,11 +29,11 @@ export function SlackSignInWait({ url, workspace, redirectURI, onCancel, onCopyE
     catch { onCopyError?.(what === 'link' ? 'Could not copy the sign-in link. Use Open again, or right-click it to copy.' : 'Could not copy the address. Select it and copy it.') }
   }
   const named = workspace?.trim()
-  return <div role="group" aria-label={named ? `Sign-in link for ${named}` : 'Slack sign-in link'} className={`${compact ? 'mt-2' : 'mt-3'} rounded-md border border-primary/40 bg-primary/5 p-3 text-sm`}>
-    <p className="font-medium">{named ? <>This link is for <b>{named}</b></> : 'Finish signing in to Slack'}</p>
+  return <div role="group" aria-label={named ? `Sign-in link for ${named}` : `${service} sign-in link`} className={`${compact ? 'mt-2' : 'mt-3'} rounded-md border border-primary/40 bg-primary/5 p-3 text-sm`}>
+    <p className="font-medium">{named ? <>This link is for <b>{named}</b></> : `Finish signing in to ${service}`}</p>
     <p className="mt-0.5 text-xs text-muted-foreground">
-      We opened Slack in your default browser. Signed in to Slack in another browser? Copy the link and open it there.
-      {named ? <> On Slack’s page, check the top right says <b>{named}</b>, then click Allow.</> : ' Pick your workspace at the top right, then click Allow.'} This updates by itself.
+      We opened {service} in your default browser. Signed in to {service} in another browser? Copy the link and open it there.
+      {service === 'Google' ? ' Pick your company account, then click Allow.' : named ? <> On Slack’s page, check the top right says <b>{named}</b>, then click Allow.</> : ' Pick your workspace at the top right, then click Allow.'} This updates by itself.
     </p>
     <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 text-xs">
       <Button type="button" size="xs" onClick={() => void copy(url, 'link')}>

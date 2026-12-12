@@ -83,6 +83,17 @@ func (api *StreamingAPI) personalGoogleOperation(r *http.Request, workspace stri
 		if err := json.Unmarshal(raw, &input); err != nil {
 			return nil, fmt.Errorf("Choose the Google services to connect.")
 		}
+		// One-click sign-in (#7349): every Google app on, with full access (Gmail reads, drafts and sends; the
+		// others read and edit). Choose access… sends its own list instead.
+		if everything, _ := args["everything"].(bool); everything {
+			on := true
+			input.Services, input.AllowReadAccess, input.AllowAgentWriteAccess = services.AllGoogleServiceGrants(), &on, &on
+			names := make([]string, 0, len(input.Services))
+			for _, grant := range input.Services {
+				names = append(names, grant.Service)
+			}
+			log.Printf("[GOOGLE_ACCOUNTS] event=one_click_connect actor=%s workspace=%q services=%s gmail=send company_app=%t", actor, workspace, strings.Join(names, ","), input.ClientName == "")
+		}
 		if input.ClientName == "" {
 			clientID, clientSecret, ok := platformGoogleApp()
 			if !ok {
@@ -194,6 +205,7 @@ func (api *StreamingAPI) registerPersonalGoogleAccountTool(reg definitionToolReg
 			"action":                   map[string]interface{}{"type": "string", "enum": []string{"list_saved", "connect", "attach", "detach", "disconnect", "reconnect", "set_inbox_account"}},
 			"connection_id":            map[string]interface{}{"type": "string"},
 			"client_name":              map[string]interface{}{"type": "string", "description": "Optional saved Google sign-in app; omit to use the company app."},
+			"everything":               map[string]interface{}{"type": "boolean", "description": "connect only: one-click sign-in with every Google app on (Gmail reads, drafts and sends; Drive, Docs, Sheets, Slides and Calendar read and edit). Use it when the person just wants their Google connected; it overrides services and the Gmail switches."},
 			"allow_read_access":        map[string]interface{}{"type": "boolean"},
 			"allow_agent_write_access": map[string]interface{}{"type": "boolean"},
 			"services":                 map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "object", "properties": map[string]interface{}{"service": map[string]interface{}{"type": "string", "enum": []string{"drive", "sheets", "docs", "slides", "calendar"}}, "write": map[string]interface{}{"type": "boolean"}}, "required": []string{"service"}}},
