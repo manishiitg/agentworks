@@ -47,13 +47,14 @@ import { AgentPlaceMark } from '../chat/AgentIcon'
 import { useProductNavigationToolbarStore } from '../../stores/useProductNavigationToolbarStore'
 import { useLiveRefetch } from '../../hooks/useLiveRefetch'
 import { openAgentTab } from '../../utils/openAgentTab'
-import { isProductProjectSession, isVisibleActivitySession } from '../../utils/activitySessions'
+import { hasActiveSessionWork, isProductProjectSession, isVisibleActivitySession } from '../../utils/activitySessions'
 import { isWorkProductSession, openGlobalActivitySession, openGlobalTab } from '../../utils/globalProductNavigation'
 import { runtimeNeedsUserInput, sessionRuntimeStatus } from '../../utils/runtimeActivity'
 import { sendWorkspacePaneMessageToChat } from '../../utils/workspacePaneChat'
 import { isInternalChildSession } from '../../utils/workflowSessionKinds'
 import { NeedCard } from '../../products/work/ActivitySection'
 import { refreshCrewPlace, useYourComputerSummary } from '../../products/work/YourComputerPanel'
+import { useTeammateChatIdentity } from '../../products/work/TeammateChatIdentity'
 import { teamAgentForTab, teamRequest, useTeamTab, type TeamTarget } from '../../products/work/teamApi'
 import type { TeamNeedAnswer } from '../../products/work/TeamActivity'
 import { useTeamCrews } from './TeamMonitor'
@@ -1091,8 +1092,21 @@ export function MobileCompanion({
   }, [previewTargets])
 
   const currentTab = activeTabId ? chatTabs[activeTabId] : undefined
-  const currentAgentName = currentTab?.name?.trim() || agentRoster.find(a => a.isCurrent)?.name || 'Chat'
-  const currentAgentStatus = agentRoster.find(a => a.isCurrent)?.status || (currentTab?.isStreaming ? 'running' : 'idle')
+  const teammateIdentity = useTeammateChatIdentity(activeTabId)
+  const activeSessionInfo = activeSessionId
+    ? activeSessionsCache.find(s => s.session_id === activeSessionId)
+    : undefined
+  const activeSessionWorking = Boolean(activeSessionInfo && hasActiveSessionWork(activeSessionInfo))
+  const activeSessionNeeds = Boolean(activeSessionInfo && runtimeNeedsUserInput(activeSessionInfo))
+  const currentAgentName = teammateIdentity?.name || currentTab?.name?.trim() || agentRoster.find(a => a.isCurrent)?.name || 'Chat'
+  const rosterStatus = agentRoster.find(a => a.isCurrent)?.status
+  const currentAgentStatus: 'needs' | 'running' | 'idle' =
+    rosterStatus === 'needs' || activeSessionNeeds
+      ? 'needs'
+      : rosterStatus === 'running' || currentTab?.isStreaming || teammateIdentity?.working || activeSessionWorking
+        ? 'running'
+        : 'idle'
+  const effectiveMacOnline = macOnline || currentAgentStatus === 'running'
 
   const teamState = useTeamTab(projectId)
   const activeCanControl = currentTab?.metadata?.isViewOnly !== true && currentTab?.metadata?.agentProfileTabCanWrite !== false
@@ -1364,15 +1378,34 @@ export function MobileCompanion({
                   {currentAgentName}
                 </span>
                 <span className="flex items-center gap-1 truncate text-xs leading-tight text-muted-foreground">
-                  <span className="truncate">{projectName}</span>
-                  {isMacProject && (
+                  <span className="truncate">{teammateIdentity ? teammateIdentity.person : projectName}</span>
+                  {teammateIdentity ? (
                     <>
                       <span aria-hidden="true">·</span>
-                      <span className={macOnline ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}>
-                        {macOnline ? 'Mac on' : 'Mac off'}
+                      <span
+                        className={
+                          teammateIdentity.online === false && !teammateIdentity.working
+                            ? 'text-amber-600 dark:text-amber-400'
+                            : 'text-emerald-600 dark:text-emerald-400'
+                        }
+                      >
+                        {teammateIdentity.working
+                          ? 'Working'
+                          : teammateIdentity.online === false
+                            ? 'Offline'
+                            : teammateIdentity.canPairWrite
+                              ? 'Paired'
+                              : 'Online'}
                       </span>
                     </>
-                  )}
+                  ) : isMacProject ? (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className={effectiveMacOnline ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}>
+                        {effectiveMacOnline ? 'Mac on' : 'Mac off'}
+                      </span>
+                    </>
+                  ) : null}
                 </span>
               </span>
             </button>

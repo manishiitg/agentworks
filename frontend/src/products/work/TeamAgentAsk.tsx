@@ -27,6 +27,7 @@ import { SUMMARIZE_EVENT, TeammateBoxActions, TeammateComposerActions, useTeamma
 import { formatWorkContextSummary } from './WorkContextChip'
 import { QuickAnswerHistory, QuickAnswerPanel, keepQuickAnswerOpen, openQuickAnswer, quickAnswers, saveQuickAnswer, type QuickAnswerItem } from './QuickAnswerPanel'
 import { TID } from '../../testids'
+import { useMobileViewport } from '../../hooks/useMobileViewport'
 import { ModeStrip, modeBoxClass, type TeammateChatMode } from './TeammateChatMode'
 
 type Reply = { message_id:string; message:string; sender?:string; files?:string[] }
@@ -273,6 +274,7 @@ function TeamPairComposer({
  }
  const inputRef = useRef<HTMLTextAreaElement>(null)
  const picker = useRef<HTMLInputElement>(null)
+ const isMobile = useMobileViewport()
  // # tags and one ! skill like the owner's composer (#6275). The server lists what the owner's turn can reach and
  // checks every tag again on send; the browser only shows that list and sends what was picked.
  const [refs, setRefs] = useState<ReferenceContextItem[]>([])
@@ -505,7 +507,7 @@ function TeamPairComposer({
       product
       data-testid={TID.TEAM_ASK_INPUT}
       name="team-ask-input"
-      className="!min-h-[52px]"
+      className="!min-h-[52px] max-md:!min-h-[38px]"
       ref={inputRef}
       value={draft}
       onChange={event => {
@@ -529,19 +531,19 @@ function TeamPairComposer({
         void send('steer')
        }
       }}
-      placeholder={working ? `Message ${name}… (↵ steer · ⌘↵ queue)` : `Message ${name}…`}
+      placeholder={!isMobile && working ? `Message ${name}… (↵ steer · ⌘↵ queue)` : `Message ${name}…`}
       aria-label={`Message in ${name}`}
      />
      <ChatComposerControls>
-      <span className="flex min-w-0 max-w-full flex-wrap items-center gap-1">
+      <span className="flex min-w-0 flex-1 flex-wrap items-center gap-1 max-md:flex-nowrap max-md:overflow-hidden">
        <ComposerAttachButton uploading={uploadingFiles > 0} onAttach={() => { picker.current?.click() }} />
-       {runtimeLabel && <span title={`Only ${person} can change engine, model or settings`} className="inline-flex min-w-0 max-w-48 items-center gap-1 truncate px-1 text-[11px] text-muted-foreground"><CodingCliIcon provider={runtime?.cli || runtime?.engine} className="inline-flex h-3 w-3 shrink-0 items-center" /><span className="truncate">{runtimeLabel}</span></span>}
+       {runtimeLabel && <span title={`Only ${person} can change engine, model or settings`} className="inline-flex min-w-0 max-w-48 items-center gap-1 truncate px-1 text-[11px] text-muted-foreground max-md:max-w-[130px] max-md:text-xs"><CodingCliIcon provider={runtime?.cli || runtime?.engine} className="inline-flex h-3 w-3 shrink-0 items-center" /><span className="truncate">{isMobile ? (runtime?.model_id || runtime?.cli || runtime?.engine) : runtimeLabel}</span></span>}
        {/* Summarize and Fork sit in the box; what pairing means is explained once by the header's intro (owner, 9 Dec). */}
        {actions}
       </span>
-      <span className="flex shrink-0 items-center gap-1">
-       {working && <Button type="button" variant="ghost" size="icon" data-testid={TID.COMPOSER_STOP} aria-label={`Stop ${name}`} title={`Stop ${name}'s current turn`} disabled={stopping} onClick={() => void stopTurn()} className="h-6 w-6 rounded-full p-0 bg-diff-del/15 text-diff-del hover:bg-diff-del/25 hover:text-diff-del">{stopping ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" /> : <Square className="h-3 w-3" fill="currentColor" aria-hidden="true" />}</Button>}
-       <Button type="submit" variant="ghost" size="xs" data-testid={TID.TEAM_ASK_SEND} data-disabled={!canSend ? 'true' : undefined} aria-label={uploadingFiles > 0 ? 'Sending' : `Send to ${name}`} title={working ? `Send to ${name} (Enter to steer, ⌘↵ to queue)` : `Send to ${name} (Enter)`} disabled={!canSend} className="w-6 border border-border px-0 text-primary hover:bg-muted [&_svg]:size-3.5">
+      <span className="flex shrink-0 items-center gap-1 max-md:gap-1.5">
+       {working && <Button type="button" variant="ghost" size="icon" data-testid={TID.COMPOSER_STOP} aria-label={`Stop ${name}`} title={`Stop ${name}'s current turn`} disabled={stopping} onClick={() => void stopTurn()} className="h-6 w-6 rounded-full p-0 bg-diff-del/15 text-diff-del hover:bg-diff-del/25 hover:text-diff-del max-md:h-10 max-md:w-10 max-md:bg-destructive max-md:text-destructive-foreground max-md:hover:bg-destructive/90 max-md:hover:text-destructive-foreground max-md:[&_svg]:!h-4 max-md:[&_svg]:!w-4">{stopping ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" /> : <Square className="h-3 w-3" fill="currentColor" aria-hidden="true" />}</Button>}
+       <Button type="submit" variant="ghost" size="xs" data-testid={TID.TEAM_ASK_SEND} data-disabled={!canSend ? 'true' : undefined} aria-label={uploadingFiles > 0 ? 'Sending' : `Send to ${name}`} title={working ? `Send to ${name} (Enter to steer, ⌘↵ to queue)` : `Send to ${name} (Enter)`} disabled={!canSend} className={cn('w-6 border border-border px-0 text-primary hover:bg-muted [&_svg]:size-3.5 max-md:h-10 max-md:w-10 max-md:rounded-full max-md:border-0 max-md:bg-primary max-md:text-primary-foreground max-md:hover:bg-primary/90 max-md:hover:text-primary-foreground max-md:disabled:bg-muted max-md:disabled:text-muted-foreground', working && !canSend && 'max-md:hidden')}>
         {uploadingFiles > 0 && !canSend ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />}
        </Button>
       </span>

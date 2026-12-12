@@ -102,7 +102,7 @@ export function TeammateBoxActions({tabId,identity}:{tabId:string;identity:Teamm
   }
   window.dispatchEvent(new CustomEvent(SUMMARIZE_EVENT,{detail:{tabId}}))
  }
- const btn='inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+ const btn='inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:!min-h-8 max-md:h-8 max-md:rounded-full max-md:px-2.5 max-md:text-xs max-md:[&_svg]:!h-3.5 max-md:[&_svg]:!w-3.5'
  return <span className="flex shrink-0 items-center gap-0.5">
   {canSummarize&&<button type="button" onClick={summarize} aria-label={`Summarize ${identity.name}`} title={`Summarize what ${identity.name} is working on. ${identity.name} isn't interrupted`} className={btn}>
    <Sparkles aria-hidden="true" className="h-3 w-3 shrink-0"/>
