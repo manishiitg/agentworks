@@ -297,3 +297,60 @@ func TestProviderAccountPauseAndAccentColor(t *testing.T) {
 		t.Fatalf("resumed user account refused: %v", err)
 	}
 }
+
+func TestProviderSetupAuthenticateClearsCachedStatusAndRefreshReprobes(t *testing.T) {
+	const accountID = "acc-post-signin-test"
+	defer forgetProviderAccountStatus(accountID)
+
+	prevProbe := providerAccountStatusProbe
+	probeCalls := 0
+	providerAccountStatusProbe = func(ctx context.Context, api *StreamingAPI, id string) (providerAccountStatus, bool) {
+		if id != accountID {
+			return providerAccountStatus{}, false
+		}
+		probeCalls++
+		return providerAccountStatus{State: "signed_in", Identity: "user@example.com"}, true
+	}
+	t.Cleanup(func() { providerAccountStatusProbe = prevProbe })
+
+	// Pre-sign-in list cached the freshly created browser-login account as signed_out.
+	rememberProviderAccountStatus(accountID, providerAccountStatus{State: "signed_out"})
+
+	api := &StreamingAPI{}
+	records := []storedProviderConnection{{ProviderConnection: ProviderConnection{ID: accountID, Provider: "codex-cli", AuthMethod: "cli_login"}}}
+
+	// Normal list reads the fresh cached signed_out status without re-probing.
+	views := []providerAccountView{{ProviderConnection: ProviderConnection{ID: accountID, Provider: "codex-cli"}, Relation: "own"}}
+	api.fillProviderAccountConfigured(context.Background(), views, records)
+	if views[0].Configured == nil || *views[0].Configured {
+		t.Fatalf("normal list expected cached configured=false, got %v", views[0].Configured)
+	}
+	if probeCalls != 0 {
+		t.Fatalf("normal list should not re-probe fresh cache, probeCalls=%d", probeCalls)
+	}
+
+	// ?refresh=true (withProviderAccountConfiguredWait) bypasses fresh cache and returns signed_in.
+	viewsRefresh := []providerAccountView{{ProviderConnection: ProviderConnection{ID: accountID, Provider: "codex-cli"}, Relation: "own"}}
+	api.fillProviderAccountConfigured(withProviderAccountConfiguredWait(context.Background()), viewsRefresh, records)
+	if viewsRefresh[0].Configured == nil || !*viewsRefresh[0].Configured || viewsRefresh[0].Identity != "user@example.com" {
+		t.Fatalf("refresh list expected configured=true identity=user@example.com, got configured=%v identity=%q", viewsRefresh[0].Configured, viewsRefresh[0].Identity)
+	}
+	if probeCalls != 1 {
+		t.Fatalf("expected 1 probe on refresh=true, got %d", probeCalls)
+	}
+
+	// Completing an authenticate setup session clears a stale signed_out cache entry so the next refresh/list sees signed_in.
+	rememberProviderAccountStatus(accountID, providerAccountStatus{State: "signed_out"})
+	sess := &providerSetupSession{
+		id:          "setup-auth-1",
+		provider:    "codex-cli",
+		action:      "authenticate",
+		bindingID:   accountID,
+		status:      "running",
+		subscribers: map[chan []byte]struct{}{},
+	}
+	sess.finish(nil)
+	if _, fresh := cachedProviderAccountConfigured(accountID); fresh {
+		t.Fatalf("expected authenticate finish() to clear cached status for %s", accountID)
+	}
+}

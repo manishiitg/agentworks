@@ -360,7 +360,7 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
           <p className="mt-0.5 text-sm text-muted-foreground">The AI accounts your agents run on. Pick which account each chat uses from the model picker.</p>
         </div>
         <div className="flex items-center gap-2">
-          <Button variant="ghost" size="sm" aria-label="Refresh AI accounts" onClick={() => { void refresh(); refreshAccountHealth() }} disabled={loading}>
+          <Button variant="ghost" size="sm" aria-label="Refresh AI accounts" onClick={() => { void refresh(true); refreshAccountHealth() }} disabled={loading}>
             <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
           </Button>
           <Button size="sm" onClick={() => setChoosing(true)}>
@@ -728,7 +728,7 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
 
       {setup && (
         <Suspense fallback={<p role="status" className="text-sm text-muted-foreground">Opening account setup…</p>}>
-          <CodingProvidersPanel key={setup} isOpen accountSetup initialProviderId={setup} onClose={() => { setSetup(undefined); void refresh() }} />
+          <CodingProvidersPanel key={setup} isOpen accountSetup initialProviderId={setup} onClose={() => { setSetup(undefined); void refresh(true) }} />
         </Suspense>
       )}
 
