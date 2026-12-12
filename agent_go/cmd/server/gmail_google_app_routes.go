@@ -8,6 +8,7 @@ import (
 
 	"github.com/gorilla/mux"
 	"github.com/manishiitg/coding-agent-loop/agent_go/cmd/server/services"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 // The deployment's own Google app (docs/design/google_accounts_gog.md): an admin stores one
@@ -41,7 +42,10 @@ func googleAppStatusHandler(api *StreamingAPI) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		_, _, configured := platformGoogleApp()
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{"configured": configured, "redirect_uri": gmailGoogleAppReturnURI(r)})
+		_ = json.NewEncoder(w).Encode(apicontract.GoogleAppStatus{
+			Configured:  configured,
+			RedirectURI: gmailGoogleAppReturnURI(r),
+		})
 	}
 }
 

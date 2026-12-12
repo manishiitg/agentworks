@@ -48,6 +48,12 @@
     "outputPath": "src/generated/crew-panel.ts"
   },
   {
+    "name": "google-app",
+    "kind": "api",
+    "schemaPath": "../agent_go/schemas/google-app.schema.json",
+    "outputPath": "src/generated/google-app.ts"
+  },
+  {
     "name": "livefeed",
     "kind": "api",
     "schemaPath": "../agent_go/schemas/livefeed.schema.json",
