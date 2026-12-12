@@ -132,7 +132,7 @@ it('hides the bottom footer and ⋯ button, placing project tools inside ← Con
   }
 })
 
-it('renders Connections, Automations, Project Settings, and Artifacts on own Mac projects without project-level Remote Control (#5754, #7423)', async () => {
+it('renders 3 icons (Connections, Automations, Artifacts) on own Mac projects and keeps Settings under Connections (#5754, #7423, #7507)', async () => {
   const runtimeWindow = window as Window & { __APP_RUNTIME_CONFIG__?: { deploymentMode?: string } }
   const previous = runtimeWindow.__APP_RUNTIME_CONFIG__
   runtimeWindow.__APP_RUNTIME_CONFIG__ = { deploymentMode: 'local' }
@@ -155,37 +155,33 @@ it('renders Connections, Automations, Project Settings, and Artifacts on own Mac
     ))
     const strip = host.querySelector('[data-testid="context-tools-strip"]')!
     expect(strip).toBeTruthy()
+    expect(strip.querySelectorAll('button').length).toBe(3)
     const conn = strip.querySelector<HTMLButtonElement>('[data-testid="context-connections"]')!
     const auto = strip.querySelector<HTMLButtonElement>('[data-testid="context-automations"]')!
-    const settingsBtn = strip.querySelector<HTMLButtonElement>('[data-testid="context-settings"]')!
     const art = strip.querySelector<HTMLButtonElement>('[data-testid="context-artifacts"]')!
     expect(strip.querySelector('[data-testid="context-remote"]')).toBeNull()
+    expect(strip.querySelector('[data-testid="context-settings"]')).toBeNull()
     expect(conn.textContent).toBe('1')
     // Only active schedules (2) + active watchers (1) are counted; paused & completed rows are excluded (#7017).
     expect(auto.textContent).toBe('3')
     expect(auto.getAttribute('aria-label')).toContain('2 active schedules · 1 active watcher')
-    expect(settingsBtn.getAttribute('aria-label')).toBe('Project settings')
     expect(art.textContent).toBe('7')
 
     await act(async () => auto.click())
     expect(f.opened).toHaveBeenCalledWith('schedules')
-
-    await act(async () => settingsBtn.click())
-    expect(f.opened).toHaveBeenCalledWith('identity')
 
     await act(async () => art.click())
     expect(f.opened).toHaveBeenLastCalledWith('mcp')
 
     await act(async () => conn.click())
     expect(host.textContent).toContain('Connections')
-    // Settings is already in the tool strip, so Connections submenu does not duplicate it.
-    expect(host.textContent).not.toContain('Settings')
+    expect(host.textContent).toContain('Settings')
   } finally {
     runtimeWindow.__APP_RUNTIME_CONFIG__ = previous
   }
 })
 
-it('shows Project Settings on own online projects and keeps Sharing icon on teammate-shared projects (#7423)', async () => {
+it('shows 3 icons on own online projects and keeps 4th Sharing icon on teammate-shared projects (#7423, #7507)', async () => {
   const runtimeWindow = window as Window & { __APP_RUNTIME_CONFIG__?: { deploymentMode?: string } }
   const previous = runtimeWindow.__APP_RUNTIME_CONFIG__
   runtimeWindow.__APP_RUNTIME_CONFIG__ = { deploymentMode: 'server' }
@@ -201,10 +197,7 @@ it('shows Project Settings on own online projects and keeps Sharing icon on team
       <WorkContextPanel workspacePath="Crew/demo" projectId="demo" panels={panels} onOpen={f.opened} />,
     ))
     expect(host.querySelector('[data-testid="context-remote"]')).toBeNull()
-    const ownSettings = host.querySelector<HTMLButtonElement>('[data-testid="context-settings"]')!
-    expect(ownSettings).toBeTruthy()
-    await act(async () => ownSettings.click())
-    expect(f.opened).toHaveBeenCalledWith('identity')
+    expect(host.querySelector('[data-testid="context-settings"]')).toBeNull()
 
     // Teammate-shared projects keep the Sharing icon (and mac_off warning note when offline).
     f.panelData = {
@@ -223,7 +216,6 @@ it('shows Project Settings on own online projects and keeps Sharing icon on team
     expect(sharedBtn.dataset.status).toBe('warn')
     expect(sharedBtn.getAttribute('aria-label')).toContain('Shared project · Mac offline')
     expect(host.textContent).toContain('Shared project · Mac offline')
-    expect(host.querySelector('[data-testid="context-settings"]')).toBeNull()
     await act(async () => sharedBtn.click())
     expect(f.opened).toHaveBeenCalledWith('mcp')
   } finally {

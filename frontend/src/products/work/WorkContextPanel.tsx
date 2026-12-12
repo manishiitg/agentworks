@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useState } from 'react'
-import { Layers, ListChecks, Plug, Plus, RefreshCw, Route, Server, Settings, Users, Zap } from 'lucide-react'
+import { Layers, ListChecks, Plug, Plus, RefreshCw, Route, Server, Users, Zap } from 'lucide-react'
 import { openConnectedServers } from '../../components/workspace/ConnectedServersMenuItem'
 import { WorkspacePanelVisibilityContext } from '../../components/workspace/WorkspacePanelToggle'
 import { useCrewPanel } from './useCrewPanel'
@@ -216,13 +216,12 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
   const visibleIntegrations = standardMode ? integrations.filter(item => !isDevOnlyMenuItem(item.id)) : integrations
   const computerState = access?.place
   const theirs = access?.role === 'member' || access?.role === 'shared'
-  const showSettingsTile = !theirs && byId.has('identity:general')
   const moreOrder: Array<{ id: string; label?: string; detail?: string; skip?: boolean }> = [
     { id: 'database', skip: macElsewhere || standardMode },
     { id: 'costs', skip: standardMode },
     { id: 'files', skip: macElsewhere || hasChangesRow },
     { id: 'shell', skip: macElsewhere || hasChangesRow || standardMode },
-    { id: 'identity:general', label: 'Settings', skip: showSettingsTile },
+    { id: 'identity:general', label: 'Settings' },
   ]
   const moreItems: WorkContextMoreItem[] = moreOrder.flatMap(entry => {
     if (entry.skip) return []
@@ -388,12 +387,6 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
       statusDot: rcOn ? 'on' as const : rcOffline ? 'warn' as const : undefined,
       testId: TID.CONTEXT_REMOTE,
       onClick: () => open(remoteItem),
-    }] : showSettingsTile ? [{
-      id: 'settings' as const,
-      icon: Settings,
-      hint: 'Project settings',
-      testId: TID.CONTEXT_SETTINGS,
-      onClick: () => openID('identity:general'),
     }] : []),
     ...(!macElsewhere && artifactsItem ? [{
       id: 'artifacts' as const,
