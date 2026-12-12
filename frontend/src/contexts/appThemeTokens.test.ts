@@ -199,3 +199,17 @@ it('keeps the left sidebar on a single theme surface without opaque inner overri
   expect(chatsSidebar).not.toContain('bg-muted/20')
   expect(chatsSidebar).not.toContain('bg-background/60')
 })
+
+// #7511: the shared backdrop used to assign main and sidebar the same z-index.
+// DOM order then put the chat above every sidebar flyout, regardless of its own z-index.
+it('reserves the shell stack for app UI and excludes floating controls from transparency', () => {
+  const css = readFileSync(new URL('../components/appearance/appearanceMaterials.css', import.meta.url), 'utf8')
+  expect(css).toMatch(/\[data-app-shell\] > \[data-app-main\]\s*\{\s*z-index: auto !important;/)
+  expect(css).toMatch(/\[data-app-shell\] > \[data-app-sidebar\]\s*\{\s*z-index: 40 !important;/)
+  expect(css).not.toMatch(/html\[data-appearance-[\w-]+\] \[data-app-(?:main|sidebar)\]\s*\{[^}]*z-index/)
+  const excluded = css.split(':not(:where(.sticky,')[1].split('{background-color:transparent')[0]
+  for (const role of ['menu', 'listbox', 'dialog', 'alertdialog', 'tooltip']) {
+    expect(excluded).toContain(`[role="${role}"] *`)
+  }
+  expect(excluded).toContain('[data-radix-popper-content-wrapper] *')
+})

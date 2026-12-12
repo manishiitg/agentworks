@@ -99,8 +99,13 @@
   background-color: hsl(var(--card) / clamp(0, var(--aw-panel-opacity, 1), 1));
   backdrop-filter: var(--aw-panel-backdrop, none);
 }
+/* Floating text overlaps other text. Keep the theme tint and a little glass
+   without inheriting the transparency intended for large decorative panels. */
+.bg-surface-panel:is([role="dialog"], [role="alertdialog"], [data-theme-surface="dialog"]) {
+  background-color: hsl(var(--card) / clamp(0.92, var(--aw-panel-opacity, 1), 1));
+}
 .bg-surface-popover {
-  background-color: hsl(var(--popover) / clamp(0, var(--aw-popover-opacity, 1), 1));
+  background-color: hsl(var(--popover) / clamp(0.92, var(--aw-popover-opacity, 1), 1));
   backdrop-filter: var(--aw-popover-backdrop, none);
 }
 .bg-surface-sidebar {
