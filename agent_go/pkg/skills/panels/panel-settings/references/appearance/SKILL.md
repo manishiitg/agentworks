@@ -164,15 +164,23 @@ either repeat it on `[data-app-main]` or make `[data-app-main]` transparent
 (needed when a media background should show through). Panels
 reveal what is behind them only through `materials` opacity.
 
-**Where to place art.** The right-hand menu covers most of the top right of the
-main area, and the chat column fills the left, so art placed there is hidden
-or sits under text. Put decorations and motion you want seen in the bottom right
-corner, below the menu: for example `right:26px; bottom:4px`, about 120px
-tall at most. Check it with the right-hand menu both open and closed: open,
-the art sits below the menu beside the composer; closed, the composer reaches
-the corner and covers it. Don't shrink the composer to make room; use
-`html[data-right-panel-open="true"]` / `"false"` to shift or hide corner art
-when the right panel opens or closes.
+**Where to place art (and center-of-chat 3D/animations).** Never run bright,
+high-contrast or busy 3D/focal animations across the center behind active chat
+messages — moving detail directly under prose hurts reading.
+- **On empty chats (`html:not(:has([data-theme-chat-row]))`):** bold center 3D
+  or focal artwork is welcome as a hero centerpiece, then fade/dim it down or
+  tuck it aside once messages appear
+  (`html:has([data-theme-chat-row]) [data-theme-decoration="hero"]::before { opacity: .12 }`
+  or `display: none`).
+- **While messages are shown:** keep only calm, low-contrast atmosphere (soft
+  nebula, faint stars, slow gradient) behind the reading column, and place
+  persistent focal/3D motion in the bottom-right corner below the right-hand
+  menu (for example `right:26px; bottom:4px`, about 120px tall at most). Check
+  it with the right-hand menu both open and closed: open, the art sits below
+  the menu beside the composer; closed, the composer reaches the corner and
+  covers it. Don't shrink the composer to make room; use
+  `html[data-right-panel-open="true"]` / `"false"` to shift or hide corner art
+  when the right panel opens or closes.
 
 **Words behind the chat read as content.** A stamp saying "APPROVED" behind an
 agent's to-do card looks like a real approval. Show lettered art only on empty
@@ -415,7 +423,11 @@ style those hooks.
 - Light and dark both checked (or the theme scoped to one mode).
 - Reduced motion: nothing moves with `prefers-reduced-motion: reduce`.
 - Art clear of text, the composer and the right-hand menu, with the menu open
-  and closed, on a chat with messages and an empty one.
+  and closed, on a chat with messages and an empty one (center 3D/focal art
+  fades or steps aside once messages appear).
+- Over shaders, scripts or rich images, both side bars (`materials.sidebar` and
+  `materials.panel`) blend smoothly (`0.68–0.85`, `blur: 0` over motion) instead
+  of sitting as solid opaque slabs.
 - Sidebar states stay distinct and calm: selected row stands out without a box
   border, and `running`, `waiting`, `done` and `failed` dots are clearly
   separable at 8px against both the sidebar and the selected row.
@@ -447,8 +459,10 @@ vec3 theme(vec2 uv){
 Adaptive up to 2560×1440, 1.5x DPR, 30 fps. Hidden pauses; reduced motion or
 speed 0 draws one still frame. Sustained slow frames step down to 1280×720, 1x
 DPR and 15 fps, then stop to the CSS background. Smooth sharp raytraced/SDF
-edges with `smoothstep` (using `1.5 / u_resolution.y`) so curved silhouettes stay
-anti-aliased. A compile or context failure also keeps the CSS background; saving
+edges with `smoothstep` (using `1.5 / u_resolution.y`) — or localized 4-tap
+rotated-grid supersampling inside small focal regions — so curved silhouettes
+stay anti-aliased without inflating GPU cost across the whole screen. A compile
+or context failure also keeps the CSS background; saving
 does not prove the shader compiles, so check `last_report.app.background`.
 
 ## Script backgrounds
