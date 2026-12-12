@@ -1232,6 +1232,10 @@ func markLinkedMachineProjects(ctx context.Context, user, connection string, pro
 	if err != nil {
 		return
 	}
+	relayDeviceID := ""
+	if c, cErr := desktopConnectionFor(user, connection); cErr == nil && c.Kind == desktopConnectionKindSSH {
+		relayDeviceID = strings.TrimSpace(c.RelayDeviceID)
+	}
 	for _, rec := range records {
 		if rec.Product != crewProfileID || rec.OwnerID != user || validateProjectStorageRecord(rec) != nil {
 			continue
@@ -1241,7 +1245,9 @@ func markLinkedMachineProjects(ctx context.Context, user, connection string, pro
 			continue
 		}
 		for _, link := range links {
-			if link.Side != linkedMachineSideSSH || link.ConnectionID != connection {
+			matchesSSH := link.Side == linkedMachineSideSSH && link.ConnectionID == connection
+			matchesDevice := link.Side == linkedMachineSideDevice && relayDeviceID != "" && link.DeviceID == relayDeviceID
+			if !matchesSSH && !matchesDevice {
 				continue
 			}
 			for i := range projects {

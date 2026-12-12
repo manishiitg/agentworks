@@ -420,9 +420,14 @@ func saveLinkedMachineProject(ctx context.Context, userID, sourceProjectID, sour
 	}
 
 	var (
-		conn       desktopConnection
-		entry      savedLinkedMachineProject
-		targetItem crewLinkedProjectItem
+		conn            desktopConnection
+		entry           savedLinkedMachineProject
+		targetItem      crewLinkedProjectItem
+		upgradedFromSSH bool
+		legacySSHKey    string
+		upgradedSrvConn desktopConnection
+		upgradedSrvHost string
+		upgradedDevID   string
 	)
 	switch side {
 	case linkedMachineSideSSH:
@@ -473,6 +478,14 @@ func saveLinkedMachineProject(ctx context.Context, userID, sourceProjectID, sour
 			RemoteWorkspacePath: matched.WorkspacePath,
 			Folder:              entry.Folder,
 			CanLinkBack:         true,
+		}
+		// D2 (#7453): if both sides share a company server, upgrade to canonical machine:device:<deviceID>:
+		// and upsert into POST /api/unified-links; keep machine:ssh: strictly for offline/no-server fallback.
+		if srvConn, srvHost, remoteDevID, fallbackReason := resolveSharedCompanyServerForSSH(ctx, userID, sourceWorkspace, conn, matched.ID, true); fallbackReason == "" {
+			upgradedSrvConn = srvConn
+			upgradedSrvHost = srvHost
+			upgradedDevID = remoteDevID
+			legacySSHKey = linkedMachineReachKey(linkedMachineSideSSH, conn.ID, matched.ID)
 		}
 	case linkedMachineSideDevice:
 		if localDevice := desktopMachineID(); localDevice != "" && scopeID == localDevice {
@@ -535,10 +548,66 @@ func saveLinkedMachineProject(ctx context.Context, userID, sourceProjectID, sour
 	}
 
 	cleanAgents := normalizeLinkedAgentIDs(agents)
+	srcProjID := firstNonEmptyTrimmed(sourceProjectID, crewProjectIDOfRoot(sourceWorkspace))
+	// If saving an SSH link whose sides share a company server, upsert into POST /api/unified-links first.
+	// Only switch the persisted entry to machine:device: when the canonical upsert succeeds; otherwise
+	// fall back cleanly to machine:ssh: with reason=offline_fallback (#7453).
+	if side == linkedMachineSideSSH && upgradedDevID != "" && upgradedSrvHost != "" && srcProjID != "" && desktopMachineID() != "" {
+		upsertAgents := cleanAgents
+		if mergeAgents {
+			if prevSaved, readErr := readSavedLinkedMachineProjects(ctx, sourceWorkspace); readErr == nil {
+				targetDevKey := linkedMachineReachKey(linkedMachineSideDevice, upgradedDevID, targetProjectID)
+				for _, cur := range prevSaved {
+					if cur.reachKey() == targetDevKey || cur.reachKey() == legacySSHKey {
+						upsertAgents = mergeMigratedAgentScopes(cur.Agents, upsertAgents)
+					}
+				}
+			}
+		}
+		if upsertErr := upsertUnifiedDeviceLink(ctx, userID, upgradedSrvConn, desktopMachineID(), srcProjID, upgradedDevID, targetProjectID, upsertAgents); upsertErr == nil {
+			upgradedFromSSH = true
+			entry = savedLinkedMachineProject{
+				Side:          linkedMachineSideDevice,
+				DeviceID:      upgradedDevID,
+				MachineName:   entry.MachineName,
+				ProjectID:     entry.ProjectID,
+				ProjectName:   entry.ProjectName,
+				Workspace:     entry.Workspace,
+				Folder:        entry.Folder,
+				CompanyServer: upgradedSrvHost,
+				LinkedBack:    true,
+			}
+			targetItem.WorkspacePath = formatLinkedMachineTarget(linkedMachineSideDevice, upgradedDevID, entry.ProjectID)
+			targetItem.DeviceID = upgradedDevID
+			targetItem.CompanyServer = upgradedSrvHost
+			targetItem.LinkedBack = true
+		} else {
+			log.Printf("[CREW_LINK] event=ssh_migration_deferred source=%s target=%s server=%q reason=offline_fallback err=%q", canonicalCrewWorkspaceRoot(sourceWorkspace), legacySSHKey, upgradedSrvHost, upsertErr.Error())
+		}
+	}
+
 	alreadyLinked := false
 	finalAgents := cleanAgents
 	err := mutateProjectRuntimeManifest(ctx, crewProfileID, sourceWorkspace, func(manifest, _ map[string]any) (bool, error) {
 		existing := decodeLinkedMachineProjectsRaw(manifest["linked_machine_projects"])
+		if upgradedFromSSH && legacySSHKey != "" {
+			filtered := make([]savedLinkedMachineProject, 0, len(existing))
+			for _, cur := range existing {
+				if cur.reachKey() == legacySSHKey {
+					alreadyLinked = true
+					if mergeAgents {
+						cleanAgents = mergeMigratedAgentScopes(cur.Agents, cleanAgents)
+					}
+					entry.Folder = firstNonEmptyTrimmed(entry.Folder, cur.Folder)
+					if entry.Team == nil {
+						entry.Team = cur.Team
+					}
+					continue
+				}
+				filtered = append(filtered, cur)
+			}
+			existing = filtered
+		}
 		idx := -1
 		for i, cur := range existing {
 			if cur.reachKey() == entry.reachKey() {
@@ -569,7 +638,8 @@ func saveLinkedMachineProject(ctx context.Context, userID, sourceProjectID, sour
 			if entry.CompanyServer == "" {
 				entry.CompanyServer = existing[idx].CompanyServer
 			}
-			if existing[idx].MachineName == entry.MachineName &&
+			if !upgradedFromSSH &&
+				existing[idx].MachineName == entry.MachineName &&
 				existing[idx].ProjectName == entry.ProjectName &&
 				existing[idx].Workspace == entry.Workspace &&
 				existing[idx].Folder == entry.Folder &&
@@ -596,7 +666,24 @@ func saveLinkedMachineProject(ctx context.Context, userID, sourceProjectID, sour
 		targetItem.SelectedAgents = finalAgents
 	}
 	targetItem.AgentMode = mode
-	log.Printf("[CREW_LINK] event=linked_machine side=%s source=%s target=%s by=%s already=%v mode=%s agents=%d", side, canonicalCrewWorkspaceRoot(sourceWorkspace), entry.reachKey(), sanitizeUserIDForPath(userID), alreadyLinked, mode, len(finalAgents))
+	switch {
+	case upgradedFromSSH:
+		log.Printf("[CREW_LINK] event=migrated_ssh_to_device source=%s from=%s to=%s server=%q agents=%d", canonicalCrewWorkspaceRoot(sourceWorkspace), legacySSHKey, entry.reachKey(), upgradedSrvHost, len(finalAgents))
+		invalidateSSHLinkMigrationCache(conn.ID)
+	case entry.Side == linkedMachineSideSSH:
+		log.Printf("[CREW_LINK] event=linked_machine side=ssh source=%s target=%s by=%s already=%v mode=%s agents=%d reason=offline_fallback", canonicalCrewWorkspaceRoot(sourceWorkspace), entry.reachKey(), sanitizeUserIDForPath(userID), alreadyLinked, mode, len(finalAgents))
+	default:
+		log.Printf("[CREW_LINK] event=linked_machine side=%s source=%s target=%s by=%s already=%v mode=%s agents=%d", entry.Side, canonicalCrewWorkspaceRoot(sourceWorkspace), entry.reachKey(), sanitizeUserIDForPath(userID), alreadyLinked, mode, len(finalAgents))
+	}
+
+	// Best-effort sync of direct machine:device: links into the canonical company-server graph (#7453).
+	if side == linkedMachineSideDevice && !meta.SkipLinkBack && entry.CompanyServer != "" && srcProjID != "" && desktopMachineID() != "" {
+		if srvConn, ok := companyServerConnectionByHost(userID, entry.CompanyServer); ok {
+			if upsertErr := upsertUnifiedDeviceLink(ctx, userID, srvConn, desktopMachineID(), srcProjID, entry.DeviceID, entry.ProjectID, finalAgents); upsertErr != nil {
+				log.Printf("[CREW_LINK] event=unified_link_sync_failed source=%s target=%s server=%q err=%q", canonicalCrewWorkspaceRoot(sourceWorkspace), entry.reachKey(), entry.CompanyServer, upsertErr.Error())
+			}
+		}
+	}
 
 	if side == linkedMachineSideSSH {
 		invalidateDesktopAgentNetworkCache(userID, conn.ID)
@@ -609,21 +696,23 @@ func saveLinkedMachineProject(ctx context.Context, userID, sourceProjectID, sour
 				} else {
 					log.Printf("[CREW_LINK] event=linked_machine_back conn=%s target_project=%s source_project=%s", conn.ID, targetProjectID, sourceProjectID)
 				}
-				targetItem.LinkedBack = linkedBack
-				_ = mutateProjectRuntimeManifest(ctx, crewProfileID, sourceWorkspace, func(manifest, _ map[string]any) (bool, error) {
-					existing := decodeLinkedMachineProjectsRaw(manifest["linked_machine_projects"])
-					for i := range existing {
-						if existing[i].reachKey() == entry.reachKey() {
-							if existing[i].LinkedBack == linkedBack {
-								return false, nil
+				targetItem.LinkedBack = linkedBack || upgradedFromSSH
+				if !upgradedFromSSH {
+					_ = mutateProjectRuntimeManifest(ctx, crewProfileID, sourceWorkspace, func(manifest, _ map[string]any) (bool, error) {
+						existing := decodeLinkedMachineProjectsRaw(manifest["linked_machine_projects"])
+						for i := range existing {
+							if existing[i].reachKey() == entry.reachKey() {
+								if existing[i].LinkedBack == linkedBack {
+									return false, nil
+								}
+								existing[i].LinkedBack = linkedBack
+								manifest["linked_machine_projects"] = existing
+								return true, nil
 							}
-							existing[i].LinkedBack = linkedBack
-							manifest["linked_machine_projects"] = existing
-							return true, nil
 						}
-					}
-					return false, nil
-				})
+						return false, nil
+					})
+				}
 			}
 		}
 	}
@@ -641,13 +730,22 @@ func removeLinkedMachineProject(ctx context.Context, userID, sourceProjectID, so
 		return false, errors.New("invalid machine project link target")
 	}
 	wantKey := linkedMachineReachKey(side, scopeID, targetProjectID)
+	altDeviceKey := ""
+	if side == linkedMachineSideSSH && IsLocalMode() {
+		if conn, connErr := desktopConnectionFor(userID, scopeID); connErr == nil && conn.Kind == desktopConnectionKindSSH && strings.TrimSpace(conn.RelayDeviceID) != "" {
+			altDeviceKey = linkedMachineReachKey(linkedMachineSideDevice, conn.RelayDeviceID, targetProjectID)
+		}
+	}
 	removed := false
+	var removedEntries []savedLinkedMachineProject
 	err := mutateProjectRuntimeManifest(ctx, crewProfileID, sourceWorkspace, func(manifest, _ map[string]any) (bool, error) {
 		existing := decodeLinkedMachineProjectsRaw(manifest["linked_machine_projects"])
 		kept := make([]savedLinkedMachineProject, 0, len(existing))
 		for _, cur := range existing {
-			if cur.reachKey() == wantKey {
+			k := cur.reachKey()
+			if k == wantKey || (altDeviceKey != "" && k == altDeviceKey) {
 				removed = true
+				removedEntries = append(removedEntries, cur)
 				continue
 			}
 			kept = append(kept, cur)
@@ -667,19 +765,64 @@ func removeLinkedMachineProject(ctx context.Context, userID, sourceProjectID, so
 	}
 	log.Printf("[CREW_LINK] event=unlinked_machine side=%s source=%s target=%s by=%s removed=%v", side, canonicalCrewWorkspaceRoot(sourceWorkspace), wantKey, sanitizeUserIDForPath(userID), removed)
 
+	// Keep the canonical server link graph in sync when removing a device link (#7453).
+	srcProjID := firstNonEmptyTrimmed(sourceProjectID, crewProjectIDOfRoot(sourceWorkspace))
+	localDevice := desktopMachineID()
+	if !skipLinkBack && IsLocalMode() && localDevice != "" && srcProjID != "" {
+		deletedDeviceID := ""
+		deletedServerHost := ""
+		for _, rem := range removedEntries {
+			if rem.Side == linkedMachineSideDevice && rem.DeviceID != "" {
+				deletedDeviceID = rem.DeviceID
+				deletedServerHost = rem.CompanyServer
+				break
+			}
+		}
+		if deletedDeviceID == "" && side == linkedMachineSideDevice {
+			deletedDeviceID = scopeID
+		}
+		if deletedDeviceID != "" {
+			var servers []desktopConnection
+			if deletedServerHost != "" {
+				if srvConn, ok := companyServerConnectionByHost(userID, deletedServerHost); ok {
+					servers = []desktopConnection{srvConn}
+				}
+			} else {
+				servers = localCompanyServerConnections(userID)
+			}
+			for _, srvConn := range servers {
+				if delErr := deleteUnifiedDeviceLink(ctx, userID, srvConn, localDevice, srcProjID, deletedDeviceID, targetProjectID); delErr != nil {
+					log.Printf("[CREW_LINK] event=unified_link_delete_failed source=%s target=device:%s:%s server=%q err=%q", canonicalCrewWorkspaceRoot(sourceWorkspace), deletedDeviceID, targetProjectID, normalizeCompanyServerHost(srvConn.Server), delErr.Error())
+				}
+			}
+			if conn, ok := sshConnectionForDeviceID(userID, deletedDeviceID); ok {
+				invalidateDesktopAgentNetworkCache(userID, conn.ID)
+				revTarget := formatLinkedMachineTarget(linkedMachineSideDevice, localDevice, srcProjID)
+				bounded, cancel := context.WithTimeout(ctx, 8*time.Second)
+				revErr := crewTeamRemoteJSON(bounded, userID, conn, http.MethodDelete, "/api/crews/"+url.PathEscape(targetProjectID)+"/linked-projects?workspace_path="+url.QueryEscape(revTarget)+"&skip_link_back=1", nil, nil)
+				cancel()
+				if revErr != nil {
+					log.Printf("[CREW_LINK] event=unlink_machine_back_failed conn=%s target_project=%s source_project=%s err=%q", conn.ID, targetProjectID, srcProjID, revErr.Error())
+				} else {
+					log.Printf("[CREW_LINK] event=unlinked_machine_back conn=%s target_project=%s source_project=%s", conn.ID, targetProjectID, srcProjID)
+				}
+			}
+		}
+	}
+
 	if side == linkedMachineSideSSH {
 		invalidateDesktopAgentNetworkCache(userID, scopeID)
 		if !skipLinkBack {
 			if conn, connErr := desktopConnectionFor(userID, scopeID); connErr == nil && conn.Kind == desktopConnectionKindSSH {
-				if deviceID := desktopMachineID(); deviceID != "" && strings.TrimSpace(sourceProjectID) != "" {
-					revTarget := formatLinkedMachineTarget(linkedMachineSideDevice, deviceID, sourceProjectID)
+				if localDevice != "" && srcProjID != "" {
+					revTarget := formatLinkedMachineTarget(linkedMachineSideDevice, localDevice, srcProjID)
 					bounded, cancel := context.WithTimeout(ctx, 8*time.Second)
 					revErr := crewTeamRemoteJSON(bounded, userID, conn, http.MethodDelete, "/api/crews/"+url.PathEscape(targetProjectID)+"/linked-projects?workspace_path="+url.QueryEscape(revTarget)+"&skip_link_back=1", nil, nil)
 					cancel()
 					if revErr != nil {
-						log.Printf("[CREW_LINK] event=unlink_machine_back_failed conn=%s target_project=%s source_project=%s err=%q", conn.ID, targetProjectID, sourceProjectID, revErr.Error())
+						log.Printf("[CREW_LINK] event=unlink_machine_back_failed conn=%s target_project=%s source_project=%s err=%q", conn.ID, targetProjectID, srcProjID, revErr.Error())
 					} else {
-						log.Printf("[CREW_LINK] event=unlinked_machine_back conn=%s target_project=%s source_project=%s", conn.ID, targetProjectID, sourceProjectID)
+						log.Printf("[CREW_LINK] event=unlinked_machine_back conn=%s target_project=%s source_project=%s", conn.ID, targetProjectID, srcProjID)
 					}
 				}
 			}
@@ -806,6 +949,12 @@ func appendSavedLinkedMachineProjects(ctx context.Context, userID, sourceWorkspa
 				LinkedBack:          m.LinkedBack,
 				AgentMode:           "all",
 			}
+			if c, ok := sshConnectionForDeviceID(userID, m.DeviceID); ok {
+				item.ConnectionID = c.ID
+				item.TeamTabPrefix = crewMachineTabPrefix(c.ID, m.ProjectID)
+				item.MachineName = firstNonEmptyTrimmed(m.MachineName, sshConnectionDisplayName(c))
+				item.Owner = item.MachineName
+			}
 			if len(m.Agents) > 0 {
 				item.AgentMode = "specific"
 				item.SelectedAgents = m.Agents
@@ -827,16 +976,30 @@ func appendLinkedMachineProjectsWithStats(ctx context.Context, userID, sourceWor
 		log.Printf("[CREW_LINK] event=read_machine_links_failed source=%s err=%q", canonicalCrewWorkspaceRoot(sourceWorkspace), err.Error())
 		saved = nil
 	}
+	if IsLocalMode() && len(saved) > 0 {
+		saved = maybeAutoMigrateSSHLinks(ctx, userID, sourceWorkspace, saved, true)
+	}
 	savedSSH := map[string]savedLinkedMachineProject{}
+	savedDeviceByKey := map[string]bool{}
 	var savedDevice []savedLinkedMachineProject
 	for _, m := range saved {
 		if m.Side == linkedMachineSideSSH {
 			savedSSH[m.reachKey()] = m
 		} else if m.Side == linkedMachineSideDevice {
 			savedDevice = append(savedDevice, m)
+			savedDeviceByKey[m.reachKey()] = true
 		}
 	}
 	sshCalls := 0
+	type sshDeviceProjectMeta struct {
+		connID        string
+		machineName   string
+		icon          string
+		workspacePath string
+		folder        string
+	}
+	sshMetaByDeviceKey := map[string]sshDeviceProjectMeta{}
+	availableSSHDeviceKeys := map[string]bool{}
 
 	// 1. On desktop/Mac: list projects from connected SSH machines.
 	if IsLocalMode() {
@@ -879,7 +1042,24 @@ func appendLinkedMachineProjectsWithStats(ctx context.Context, userID, sourceWor
 				continue
 			}
 			machineName := sshConnectionDisplayName(res.conn)
+			relayDev := strings.TrimSpace(res.conn.RelayDeviceID)
 			for _, p := range res.projects {
+				if relayDev != "" {
+					devKey := linkedMachineReachKey(linkedMachineSideDevice, relayDev, p.ID)
+					sshMetaByDeviceKey[devKey] = sshDeviceProjectMeta{
+						connID:        res.conn.ID,
+						machineName:   machineName,
+						icon:          p.Icon,
+						workspacePath: p.WorkspacePath,
+						folder:        p.Folder,
+					}
+					// Already linked via canonical machine:device:<deviceID>:<projectID> (migrated or direct):
+					// do not list a duplicate machine:ssh: row in available (#7453).
+					if savedDeviceByKey[devKey] {
+						continue
+					}
+					availableSSHDeviceKeys[devKey] = true
+				}
 				key := linkedMachineReachKey(linkedMachineSideSSH, res.conn.ID, p.ID)
 				item := crewLinkedProjectItem{
 					ID:                  p.ID,
@@ -989,9 +1169,24 @@ func appendLinkedMachineProjectsWithStats(ctx context.Context, userID, sourceWor
 				MachineOffline:      offline,
 				CompanyServer:       m.CompanyServer,
 				RemoteWorkspacePath: m.Workspace,
+				Folder:              m.Folder,
 				CanLinkBack:         true,
 				LinkedBack:          true,
 				AgentMode:           "all",
+			}
+			if sshMeta, hasMeta := sshMetaByDeviceKey[m.reachKey()]; hasMeta {
+				item.ConnectionID = sshMeta.connID
+				item.TeamTabPrefix = crewMachineTabPrefix(sshMeta.connID, m.ProjectID)
+				item.Icon = firstNonEmptyTrimmed(item.Icon, sshMeta.icon)
+				item.RemoteWorkspacePath = firstNonEmptyTrimmed(item.RemoteWorkspacePath, sshMeta.workspacePath)
+				item.Folder = firstNonEmptyTrimmed(item.Folder, sshMeta.folder)
+				if item.MachineName == "Mac" && sshMeta.machineName != "" {
+					item.MachineName = sshMeta.machineName
+					item.Owner = sshMeta.machineName
+				}
+			} else if c, ok := sshConnectionForDeviceID(userID, m.DeviceID); ok {
+				item.ConnectionID = c.ID
+				item.TeamTabPrefix = crewMachineTabPrefix(c.ID, m.ProjectID)
 			}
 			if len(m.Agents) > 0 {
 				item.AgentMode = "specific"
@@ -1016,7 +1211,7 @@ func appendLinkedMachineProjectsWithStats(ctx context.Context, userID, sourceWor
 				continue
 			}
 			key := linkedMachineReachKey(linkedMachineSideDevice, deviceID, crewID)
-			if key == "" || savedDeviceKeys[key] || seenSiblings[key] {
+			if key == "" || savedDeviceKeys[key] || availableSSHDeviceKeys[key] || seenSiblings[key] {
 				continue
 			}
 			seenSiblings[key] = true

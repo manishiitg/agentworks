@@ -305,6 +305,7 @@ func syncSSHMachineIDIfMissing(owner, connID, localSock, token string) {
 		}
 	}
 	if changed, err := persistSSHConnectionIdentity(owner, connID, machineID, deviceID); err == nil && changed {
+		invalidateSSHLinkMigrationCache(connID)
 		log.Printf("[REMOTE_MACHINE] event=machine_id_synced connection=%s machine=%s device=%s", connID, machineID, deviceID)
 	}
 }

@@ -210,6 +210,9 @@ func namedMessageAgentDirectoryWithExtras(ctx context.Context, userID string, s 
 					if a.Attachment.DeviceID != "" {
 						item["device_id"] = a.Attachment.DeviceID
 					}
+					if a.Attachment.DeviceName != "" {
+						item["device_name"] = a.Attachment.DeviceName
+					}
 					if a.Attachment.SessionID != "" {
 						item["conversation_id"] = a.Attachment.SessionID
 					}

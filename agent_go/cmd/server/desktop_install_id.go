@@ -18,10 +18,13 @@ import (
 // connection by that ID, so they kept replacing each other every half minute. desktopRelayDeviceID adds this machine's
 // own ID, so each computer has its own connection.
 
-var desktopMachineIDOnce struct {
-	sync.Once
-	id string
-}
+const desktopMintedDeviceIDFilename = "device-id"
+
+var (
+	desktopMachineIDMu       sync.Mutex
+	desktopMachineIDCached   string
+	desktopMachineIDRootUsed string
+)
 
 // desktopRelayDeviceID is this computer's relay device ID for one saved connection.
 func desktopRelayDeviceID(connection string) string {
@@ -31,20 +34,68 @@ func desktopRelayDeviceID(connection string) string {
 	return connection
 }
 
-// desktopMachineID is a short hash of the computer's hardware or OS install ID (never the raw value), else an ID saved
-// in the app's state folder; "" when neither is available.
+// desktopMachineID is a stable per-device identifier: an explicitly minted per-installation
+// device-id (written by headless machine join so cloned cloud images never collide, #7453),
+// else a short hash of the computer's hardware or OS install ID (never the raw value), else
+// an ID saved in the app's state folder; "" when none is available.
 func desktopMachineID() string {
-	desktopMachineIDOnce.Do(func() {
-		raw := desktopHardwareID()
-		if raw == "" {
-			raw = desktopSavedInstallID()
+	root, _ := workflowCLIStateRoot()
+	desktopMachineIDMu.Lock()
+	defer desktopMachineIDMu.Unlock()
+	if desktopMachineIDCached != "" && desktopMachineIDRootUsed == root {
+		return desktopMachineIDCached
+	}
+	if root != "" {
+		if data, err := os.ReadFile(filepath.Join(root, desktopMintedDeviceIDFilename)); err == nil {
+			if id := strings.TrimSpace(string(data)); validLinkedMachineSegment(id) {
+				desktopMachineIDCached = id
+				desktopMachineIDRootUsed = root
+				return id
+			}
 		}
-		if raw != "" {
-			sum := sha256.Sum256([]byte("agentworks-relay:" + raw))
-			desktopMachineIDOnce.id = hex.EncodeToString(sum[:])[:16]
-		}
-	})
-	return desktopMachineIDOnce.id
+	}
+	raw := desktopHardwareID()
+	if raw == "" {
+		raw = desktopSavedInstallID()
+	}
+	if raw == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte("agentworks-relay:" + raw))
+	id := hex.EncodeToString(sum[:])[:16]
+	desktopMachineIDCached = id
+	desktopMachineIDRootUsed = root
+	return id
+}
+
+// mintDesktopDeviceID generates and persists a fresh per-device ID under the state root.
+// Called during headless machine join so boxes cloned from an existing image get distinct
+// grant-bound device_ids on the company server (#7453).
+func mintDesktopDeviceID() (string, error) {
+	root, err := workflowCLIStateRoot()
+	if err != nil || strings.TrimSpace(root) == "" {
+		return "", os.ErrNotExist
+	}
+	sum := sha256.Sum256([]byte("agentworks-device:" + uuid.NewString()))
+	id := hex.EncodeToString(sum[:])[:16]
+	desktopMachineIDMu.Lock()
+	defer desktopMachineIDMu.Unlock()
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(filepath.Join(root, desktopMintedDeviceIDFilename), []byte(id+"\n"), 0o600); err != nil {
+		return "", err
+	}
+	desktopMachineIDCached = id
+	desktopMachineIDRootUsed = root
+	return id, nil
+}
+
+func resetDesktopMachineIDCacheForTest() {
+	desktopMachineIDMu.Lock()
+	desktopMachineIDCached = ""
+	desktopMachineIDRootUsed = ""
+	desktopMachineIDMu.Unlock()
 }
 
 var desktopHardwareUUID = regexp.MustCompile(`[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}`)

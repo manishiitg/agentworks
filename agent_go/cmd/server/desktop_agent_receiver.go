@@ -181,7 +181,17 @@ func (api *StreamingAPI) runDesktopAgentBridge(ctx context.Context, connectionID
 		// Credentials stay in the existing saved connection, never an agent's tools,
 		// project files or a second credential store.
 		if err := api.desktopAgentBridgeSession(ctx, connectionID); err != nil && ctx.Err() == nil {
-			log.Printf("[AGENTBRIDGE_APP] event=connection_retry connection=%s", connectionID)
+			reason := "retry"
+			msg := strings.ToLower(err.Error())
+			switch {
+			case strings.Contains(msg, "bound to another device") || strings.Contains(msg, "device_id_mismatch"):
+				reason = "device_id_mismatch"
+			case strings.Contains(msg, "revoked") || strings.Contains(msg, "device_revoked"):
+				reason = "device_revoked"
+			case strings.Contains(msg, "401") || strings.Contains(msg, "403") || strings.Contains(msg, "signed-in app account"):
+				reason = "auth_rejected"
+			}
+			log.Printf("[AGENTBRIDGE_APP] event=connection_retry connection=%s device=%s reason=%s", connectionID, desktopMachineID(), reason)
 		}
 		select {
 		case <-ctx.Done():
@@ -257,7 +267,7 @@ func (api *StreamingAPI) desktopAgentBridgeSession(ctx context.Context, connecti
 				return err
 			}
 			next[registration.ID] = desktopAppRecipient{record, registration}
-			logOnChange("agentbridge_app|registered|"+connectionID+"|"+registration.ID, "[AGENTBRIDGE_APP] event=registered connection=%s agent=%s", connectionID, registration.ID)
+			logOnChange("agentbridge_app|registered|"+connectionID+"|"+registration.ID, "[AGENTBRIDGE_APP] event=registered connection=%s device=%s agent=%s", connectionID, device, registration.ID)
 		}
 		recipients = next
 		return nil
@@ -286,10 +296,10 @@ func (api *StreamingAPI) desktopAgentBridgeSession(ctx context.Context, connecti
 		if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
 			reason = "auth_rejected"
 		}
-		logOnChange("agentbridge_app|stream_err|"+connectionID, "[AGENTBRIDGE_APP] event=stream_refused connection=%s kind=%s status=%d reason=%s", connectionID, firstNonEmptyTrimmed(connection.Kind, "server"), response.StatusCode, reason)
+		logOnChange("agentbridge_app|stream_err|"+connectionID, "[AGENTBRIDGE_APP] event=stream_refused connection=%s device=%s kind=%s status=%d reason=%s", connectionID, device, firstNonEmptyTrimmed(connection.Kind, "server"), response.StatusCode, reason)
 		return fmt.Errorf("agent notification stream unavailable")
 	}
-	logOnChange("agentbridge_app|stream_ok|"+connectionID, "[AGENTBRIDGE_APP] event=stream_connected connection=%s kind=%s agents=%d", connectionID, firstNonEmptyTrimmed(connection.Kind, "server"), len(recipients))
+	logOnChange("agentbridge_app|stream_ok|"+connectionID, "[AGENTBRIDGE_APP] event=stream_connected connection=%s device=%s kind=%s agents=%d", connectionID, device, firstNonEmptyTrimmed(connection.Kind, "server"), len(recipients))
 	type hint struct {
 		Type  string `json:"type"`
 		Agent string `json:"agent_id"`

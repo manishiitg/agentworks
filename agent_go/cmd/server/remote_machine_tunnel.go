@@ -40,6 +40,7 @@ const (
 
 type remoteMachineRecord struct {
 	MachineID string            `json:"machine_id"`
+	DeviceID  string            `json:"device_id,omitempty"`
 	OwnerID   string            `json:"owner_id"`
 	Name      string            `json:"name"`
 	Kind      string            `json:"kind"` // "linux"
@@ -55,6 +56,7 @@ type remoteMachineRecord struct {
 
 type remoteMachineView struct {
 	MachineID string            `json:"machine_id"`
+	DeviceID  string            `json:"device_id,omitempty"`
 	Name      string            `json:"name"`
 	Kind      string            `json:"kind"`
 	Transport string            `json:"transport"`
@@ -69,6 +71,7 @@ type pendingRemoteMachineJoin struct {
 	JoinCode   string
 	UserCode   string
 	MachineID  string
+	DeviceID   string
 	Name       string
 	Kind       string
 	Arch       string
@@ -544,6 +547,7 @@ func (api *StreamingAPI) handleRemoteMachineJoinStart(w http.ResponseWriter, r *
 	}
 	var req struct {
 		MachineID string            `json:"machine_id"`
+		DeviceID  string            `json:"device_id"`
 		Name      string            `json:"name"`
 		Kind      string            `json:"kind"`
 		Arch      string            `json:"arch"`
@@ -557,6 +561,11 @@ func (api *StreamingAPI) handleRemoteMachineJoinStart(w http.ResponseWriter, r *
 	}
 	if !validRemoteMachineID(req.MachineID) || len(strings.TrimSpace(req.Challenge)) != 43 {
 		writeUsersError(w, http.StatusBadRequest, "Valid machine_id and PKCE challenge are required.")
+		return
+	}
+	reqDeviceID := strings.TrimSpace(req.DeviceID)
+	if reqDeviceID != "" && !validLinkedMachineSegment(reqDeviceID) {
+		writeUsersError(w, http.StatusBadRequest, "Invalid device_id.")
 		return
 	}
 	joinCode, err := randomHexToken(24)
@@ -578,6 +587,7 @@ func (api *StreamingAPI) handleRemoteMachineJoinStart(w http.ResponseWriter, r *
 		JoinCode:  joinCode,
 		UserCode:  userCode,
 		MachineID: strings.TrimSpace(req.MachineID),
+		DeviceID:  reqDeviceID,
 		Name:      sanitizeRemoteMachineName(req.Name),
 		Kind:      kind,
 		Arch:      strings.TrimSpace(req.Arch),
@@ -733,6 +743,7 @@ func (api *StreamingAPI) handleRemoteMachineJoinApprove(w http.ResponseWriter, r
 	sid := sessionRevocationID(&mintedClaims, token)
 	rec := remoteMachineRecord{
 		MachineID: pending.MachineID,
+		DeviceID:  pending.DeviceID,
 		OwnerID:   claims.UserID,
 		Name:      pending.Name,
 		Kind:      pending.Kind,
@@ -746,6 +757,14 @@ func (api *StreamingAPI) handleRemoteMachineJoinApprove(w http.ResponseWriter, r
 		remoteMachineJoinMu.Unlock()
 		writeUsersError(w, http.StatusInternalServerError, "Failed to save remote machine.")
 		return
+	}
+	// Bind the newly minted machine login grant 1:1 to its device_id immediately (#7453).
+	if pending.DeviceID != "" && mintedClaims.ID != "" {
+		if _, bindErr := enforceAppAgentDeviceGrant("website:"+mintedClaims.ID, pending.DeviceID, true); bindErr != nil {
+			log.Printf("[APP_AGENT_REG] event=bind_on_join_failed login=website:%s device=%s machine=%s err=%v", mintedClaims.ID, pending.DeviceID, pending.MachineID, bindErr)
+		} else {
+			log.Printf("[APP_AGENT_REG] event=bound_on_join login=website:%s device=%s machine=%s", mintedClaims.ID, pending.DeviceID, pending.MachineID)
+		}
 	}
 	pending.Approved = true
 	pending.OwnerID = claims.UserID
@@ -837,6 +856,7 @@ func (api *StreamingAPI) handleListRemoteMachines(w http.ResponseWriter, r *http
 		online := getLiveRemoteMachineTunnel(claims.UserID, rec.MachineID) != nil
 		views = append(views, remoteMachineView{
 			MachineID: rec.MachineID,
+			DeviceID:  rec.DeviceID,
 			Name:      rec.Name,
 			Kind:      rec.Kind,
 			Transport: remoteMachineTransportServer,
@@ -871,6 +891,7 @@ func (api *StreamingAPI) handleRevokeRemoteMachine(w http.ResponseWriter, r *htt
 		revokeSession(rec.SessionID)
 	}
 	closeLiveRemoteMachineTunnel(claims.UserID, machineID)
+	bumpUnifiedDirectoryVersion(claims.UserID, "remote_machine_revoked")
 	log.Printf("[REMOTE_MACHINE] event=revoked device=%s owner=%s reason=user_revoked", machineID, logUsernameForUserID(claims.UserID))
 	writeUsersJSON(w, http.StatusOK, map[string]any{"revoked": true, "machine_id": machineID})
 }
@@ -906,6 +927,26 @@ func (api *StreamingAPI) handleRemoteMachineTunnel(w http.ResponseWriter, r *htt
 		log.Printf("[REMOTE_MACHINE] event=tunnel_refused device=%s owner=%s reason=machine_revoked", machineID, logUsernameForUserID(claims.UserID))
 		writeUsersError(w, http.StatusUnauthorized, "Remote machine was revoked.")
 		return
+	}
+	if devID := strings.TrimSpace(r.Header.Get("X-AgentWorks-Device-ID")); devID != "" {
+		if !validLinkedMachineSegment(devID) {
+			log.Printf("[REMOTE_MACHINE] event=tunnel_refused device=%s owner=%s reason=invalid_device_id", machineID, logUsernameForUserID(claims.UserID))
+			writeUsersError(w, http.StatusBadRequest, "Invalid device_id.")
+			return
+		}
+		if claims.ID != "" {
+			if bound, grantErr := enforceAppAgentDeviceGrant("website:"+claims.ID, devID, true); grantErr != nil {
+				log.Printf("[REMOTE_MACHINE] event=tunnel_refused device=%s login=website:%s bound_device=%s requested_device=%s reason=device_id_mismatch", machineID, claims.ID, bound, devID)
+				writeUsersError(w, http.StatusForbidden, grantErr.Error())
+				return
+			}
+		}
+		if rec.DeviceID != "" && rec.DeviceID != devID {
+			log.Printf("[REMOTE_MACHINE] event=tunnel_refused device=%s bound_device=%s requested_device=%s reason=device_id_mismatch", machineID, rec.DeviceID, devID)
+			writeUsersError(w, http.StatusForbidden, "This machine registration is bound to another device.")
+			return
+		}
+		rec.DeviceID = devID
 	}
 	if name := strings.TrimSpace(r.Header.Get("X-AgentWorks-Machine-Name")); name != "" {
 		rec.Name = sanitizeRemoteMachineName(name)
