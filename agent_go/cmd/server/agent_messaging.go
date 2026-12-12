@@ -419,32 +419,46 @@ func messageCallerTeamAgentID(userID string, c triggerLinkCaller) string {
 	if c.Stamp.Type != triggerCallerCrew || c.Chat == nil {
 		return ""
 	}
-	if t, err := readCrewTeam(c.Stamp.ID); err == nil && t.On && t.member(userID) && crewTeamAccountActive(userID) && ownerOfCrewProjectID(t.ProjectID) == t.OwnerID {
-		if a, ok := t.registeredAgent(userID, c.Chat.Key); ok && a.InTeam {
-			return a.ID
-		}
+	t, row, ok := messageCallerTeam(userID, c.Stamp.ID, c.Chat.Key)
+	if !ok || (t.ProjectID == c.Stamp.ID && !row.InTeam) {
+		return ""
 	}
-	// An online project may keep a Team record of its own (often off) besides the Team it joined.
-	a, _ := onlineProjectTeamAgent(userID, c.Stamp.ID, c.Chat.Key)
-	return a.ID
+	return row.ID
 }
 
-// onlineProjectTeamAgent is the Team agent a chat in an online project is: its row lives in the Team that joined the
-// project (not under the project itself), made by this person for this exact chat. Without it, the agent could not
-// answer in the inbox its maker or a teammate asked it in ("conversation unavailable", live 2 Dec, #5310).
-func onlineProjectTeamAgent(userID, project, chatKey string) (crewTeamRegisteredAgent, bool) {
+// messageCallerTeam resolves identity only. The caller still checks whether
+// that agent may send to the requested person or reply in this inbox.
+func messageCallerTeam(userID, project, chatKey string) (crewTeam, crewTeamRegisteredAgent, bool) {
+	if userID == "" || project == "" || chatKey == "" || !crewTeamAccountActive(userID) {
+		return crewTeam{}, crewTeamRegisteredAgent{}, false
+	}
+	t, err := readCrewTeam(project)
+	if err == nil && t.On && t.member(userID) && ownerOfCrewProjectID(project) == t.OwnerID {
+		if row, ok := t.registeredAgent(userID, chatKey); ok {
+			// A private local row must not shadow the joined inbox identity.
+			if !row.InTeam {
+				if joined, online, found := onlineProjectTeamAgent(userID, project, chatKey); found {
+					return joined, online, true
+				}
+			}
+			return t, row, true
+		}
+	}
+	// A project's own Team can be off while its agents belong to a joined Team (#5310).
+	return onlineProjectTeamAgent(userID, project, chatKey)
+}
+
+func onlineProjectTeamAgent(userID, project, chatKey string) (crewTeam, crewTeamRegisteredAgent, bool) {
 	maker := crewTeamProjectMakerID(project, userID)
 	for _, t := range crewTeamsJoinedBy(project) {
 		if !crewTeamProjectMakerAllowed(t, project, userID) || !crewTeamAccountActive(userID) {
 			continue
 		}
-		for _, a := range t.Agents {
-			if a.OwnerID == maker && (a.ChatKey == chatKey || a.Tab == chatKey) {
-				return a, true
-			}
+		if row, ok := t.registeredAgent(maker, chatKey); ok && chatKey != "" && (row.ChatKey == chatKey || row.Tab == chatKey) {
+			return t, row, true
 		}
 	}
-	return crewTeamRegisteredAgent{}, false
+	return crewTeam{}, crewTeamRegisteredAgent{}, false
 }
 
 // agentReplySendStatus is a send's status in an existing inbox: a plain send there answers the open task (done unless
@@ -493,7 +507,7 @@ func (api *StreamingAPI) sendAgentMessage(ctx context.Context, userID string, ca
 	// An online project's chat sends and answers as its Team agent, not under the project's title (#5411): the caller
 	// label is the project name there, and a reply would also rename the agent in the asker's inbox.
 	if caller.Stamp.Type == triggerCallerCrew && caller.Chat != nil {
-		if a, ok := onlineProjectTeamAgent(userID, caller.Stamp.ID, caller.Chat.Key); ok {
+		if _, a, ok := onlineProjectTeamAgent(userID, caller.Stamp.ID, caller.Chat.Key); ok {
 			if name := strings.TrimSpace(a.Name); name != "" && name != caller.Label {
 				logOnChange("agent_msg_sender_label|"+caller.Stamp.ID+"|"+caller.Chat.Key, "[AGENT_MSG] event=sender_label source=online_team_agent project=%s chat=%s team_agent=%s", caller.Stamp.ID, caller.Chat.Key, a.ID)
 				caller.Label = name
