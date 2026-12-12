@@ -10,6 +10,7 @@ import (
 
 	providers "github.com/manishiitg/multi-llm-provider-go"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
+	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/agycli"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/llmguard"
 )
@@ -63,7 +64,7 @@ func chatUsageProbeNote(provider string, environment []string, failureReason ...
 			return cursorAPIKeyPlanNote
 		}
 	case "agy-cli":
-		if envValue(environment, "GEMINI_API_KEY") != "" {
+		if agycli.UsesAPIKey(envValue(environment, "HOME"), envValue(environment, "GEMINI_API_KEY")) {
 			return agyAPIKeyPlanNote
 		}
 	}

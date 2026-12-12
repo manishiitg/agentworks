@@ -68,3 +68,43 @@ func TestAgyGoogleAccountUsesItsOwnSignIn(t *testing.T) {
 		t.Fatal("a key account did not run in key mode")
 	}
 }
+
+func TestAgyUsesAPIKeyRespectsGoogleSignInAndModelProvider(t *testing.T) {
+	emptyHome := t.TempDir()
+	if UsesAPIKey(emptyHome, "") {
+		t.Fatal("empty key must not use API key mode")
+	}
+	if !UsesAPIKey(emptyHome, "example-key") {
+		t.Fatal("headless home with GEMINI_API_KEY and no Google login should use API key mode")
+	}
+
+	googleHome := t.TempDir()
+	cliDir := filepath.Join(googleHome, ".gemini", "antigravity-cli")
+	if err := os.MkdirAll(cliDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cliDir, "antigravity-oauth-token"), []byte("oauth-token"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if UsesAPIKey(googleHome, "example-key") {
+		t.Fatal("Google-signed-in home must not switch to API key mode just because GEMINI_API_KEY is exported")
+	}
+
+	// Default account run with ambient GEMINI_API_KEY stays on Google sign-in.
+	t.Setenv("HOME", googleHome)
+	t.Setenv("GEMINI_API_KEY", "ambient-key")
+	if agyLoginFor(&llmtypes.CallOptions{}).keyMode {
+		t.Fatal("default agyLoginFor should stay on Google sign-in when antigravity-oauth-token is present")
+	}
+
+	// Explicit modelProvider="gemini" opts into API-key mode even when an OAuth token exists.
+	if err := os.WriteFile(agySettingsPath(googleHome), []byte(`{"modelProvider":"gemini"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !UsesAPIKey(googleHome, "example-key") {
+		t.Fatal("explicit modelProvider=gemini with GEMINI_API_KEY should use API key mode")
+	}
+	if !agyLoginFor(&llmtypes.CallOptions{}).keyMode {
+		t.Fatal("default agyLoginFor should enable keyMode when modelProvider=gemini")
+	}
+}

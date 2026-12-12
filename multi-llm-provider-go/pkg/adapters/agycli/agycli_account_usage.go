@@ -28,10 +28,10 @@ var runAgyUsageCommand = runAgyUsageCLI
 // refresh and endpoint selection stay in agy itself.
 func ReadAccountUsage(ctx context.Context, environment []string) (llmtypes.AccountUsage, error) {
 	result := llmtypes.AccountUsage{CheckedAt: time.Now().UTC()}
-	if agyEnvValue(environment, "GEMINI_API_KEY") != "" {
+	home := agyEnvValue(environment, "HOME")
+	if UsesAPIKey(home, agyEnvValue(environment, "GEMINI_API_KEY")) {
 		return result, nil
 	}
-	home := agyEnvValue(environment, "HOME")
 	if home == "" {
 		return result, llmtypes.AccountUsageFailure("no_account_home")
 	}
@@ -99,7 +99,9 @@ func agyUsageEnv(environment []string, home, userHome string) []string {
 		if strings.HasPrefix(entry, agyDisableAutoUpdateEnv+"=") ||
 			strings.HasPrefix(entry, "NO_OPEN_BROWSER=") ||
 			strings.HasPrefix(entry, "TERM=") ||
-			strings.HasPrefix(entry, "COLORTERM=") {
+			strings.HasPrefix(entry, "COLORTERM=") ||
+			strings.HasPrefix(entry, "GEMINI_API_KEY=") ||
+			strings.HasPrefix(entry, "GOOGLE_API_KEY=") {
 			continue
 		}
 		if separateHome {
