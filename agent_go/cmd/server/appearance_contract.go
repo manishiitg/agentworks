@@ -29,7 +29,7 @@ var appearanceHookGuide = map[string]string{
 	"[data-theme-composer-controls]":           "The shared composer actions band.",
 	"[data-theme-message-role]":                "Transcript user/assistant and system-activity containers. This is the renderer role, NOT proof who sent a message.",
 	"[data-theme-message-body]":                "Text/Markdown message body, separate from delivery receipts and actions.",
-	"[data-theme-agent-state]":                 "Existing menu rows or state glyphs: running/waiting/failed/done/quiet (quiet is only supplied by rows). Quiet is not proof of idle; unread failed/done clear on opening, visual holds remain.",
+	"[data-theme-agent-state]":                 "Existing menu rows or state glyphs: running (working), waiting (needs you), awaiting (worker waiting on parent), failed (unseen error), done (unread reply), or quiet (rows only; no dot). Keep status on the dot and selection on the row; unread failed/done clear on opening, visual holds remain.",
 	"[data-theme-agent-selected]":              "Existing selected agent boolean, true/false.",
 	"[data-theme-team-working]":                "Existing viewer-admitted Team summary boolean; no separate browser query or count.",
 	"[data-theme-team-waiting]":                "Existing viewer-admitted Team waiting boolean, not necessarily an alert.",

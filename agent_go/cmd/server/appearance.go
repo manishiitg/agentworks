@@ -147,7 +147,7 @@ func validAppearanceTheme(t appearanceTheme) error {
 	}
 	if t.Loader != nil {
 		if t.Loader.Style != "" && !slices.Contains(appearanceLoaderStyles, t.Loader.Style) {
-			return errors.New("Choose a loading indicator: ring, dots, pulse, orbit or bar.")
+			return errors.New("Choose a loading indicator: sparkle, ring, dots, pulse, orbit or bar.")
 		}
 		if t.Loader.DurationMS != nil && (*t.Loader.DurationMS < 400 || *t.Loader.DurationMS > 4000) {
 			return errors.New("Loading indicator duration must be 400–4000 milliseconds.")

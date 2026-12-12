@@ -163,3 +163,21 @@ it('does not synthesize sidebar row borders from selected/running_agent_border c
   expect(css).toContain('border-radius:6px')
   expect(css).toContain('border-color:#d3ff54')
 })
+
+// #7201: normal density keeps native compact sidebar rows; assistant/user foreground sets --aw-message-fg.
+it('keeps native row sizing for normal density and exposes --aw-message-fg for prose', () => {
+  const normal = defaultAppearance()
+  normal.layout = { density: 'normal' }
+  normal.colors.dark = { assistant_foreground: '#efe8dc' }
+  const normalCss = appearanceControlCSS(normal, 'dark')
+  expect(normalCss).not.toContain('min-height:')
+  expect(normalCss).toContain('--aw-message-fg:#efe8dc')
+
+  const compact = defaultAppearance()
+  compact.layout = { density: 'compact' }
+  expect(appearanceControlCSS(compact, 'dark')).toContain('padding-block:0px;min-height:24px')
+
+  const roomy = defaultAppearance()
+  roomy.layout = { density: 'roomy' }
+  expect(appearanceControlCSS(roomy, 'dark')).toContain('padding-block:4px;min-height:34px')
+})

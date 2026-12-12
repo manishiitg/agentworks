@@ -62,7 +62,7 @@ you just applied; an old report describes an earlier look.
 | `interface_size`, `code_size` | Interface 12–20px; code 10–20px. |
 | `colors.light`, `colors.dark` | `#rrggbb` for the roles in `guide.colour_roles`: background, foreground, card, muted, muted_foreground, border, accent, sidebar, working, waiting, done, error, loader, icon, the `<surface>_border` roles and user/assistant background/foreground. Omitted roles keep defaults. `accent` drives actions; readable action labels are derived. |
 | `materials` | `page`, `panel`, `popover`, `sidebar`, `composer`: background `opacity` 0–1 (default 1); non-page `blur` 0–24px. Text stays opaque. |
-| `loader` | `style` ring/dots/pulse/orbit/bar; `duration_ms` 400–4000 (lower is faster). Null clears. |
+| `loader` | `style` `sparkle` (default) / `ring` / `dots` / `pulse` / `orbit` / `bar`; `duration_ms` 400–4000 (lower is faster). Null clears to `sparkle`. |
 | `icons` | Existing Lucide outline glyphs: `style` round/square, `stroke_width` 0.75–3, `scale` 0.75–1.5. Colour is the `icon` role. Null clears. |
 | `borders` | `panel/card/composer/input/selected_agent/running_agent`: `width_px` 0–4, `radius_px` 0–9999 (9999 is a pill), `style` solid/dashed/dotted. Running wins over selected. Sidebar rows (`selected_agent`/`running_agent`) only draw a border when `width_px > 0` is explicitly set — leave them unboxed and use a subtle background tint or `::before` left edge strip instead. Null clears. |
 | `chat` | `user_style`/`assistant_style` bubble/plain/card; `spacing_px` 0–32; `reading_width_px` 480–1600 (a maximum — **omit unless the person explicitly asks** for a narrower column; capping it leaves wide empty left/right gutters). Null clears. |
@@ -134,7 +134,7 @@ Use these, not generated class names; `guide.hook_guide` is the inventory.
 | `[data-theme-surface="composer"]`, `"composer-band"`, `[data-theme-composer-controls]`, `[data-theme-action]` | Composer and its send/stop/attach/microphone/composer-menu actions. Style composer borders and `:focus-within` on `[data-chat-composer-card]`; never put an inner outline or border on the composer `<textarea>`. Never hide or cover actions. |
 | `[data-theme-control]` | Shared standalone button/input/textarea/select (excludes the borderless chat composer textarea). Native `:disabled`, `:focus-visible`, `aria-*` keep their meaning. |
 | `[data-theme-surface="dialog"]`, `"menu"`, `"popover"`, `[role="dialog"]`, `[role="menu"]` | Shared and legacy dialogs/menus; rows are `role="menuitem"`. |
-| `[data-theme-agent-state]`, `[data-theme-agent-selected]` | `running/waiting/failed/done/quiet`, selected `true/false`. Quiet is not proof of idle. Every agent row in the left menu (open project, other projects, terminal agents and Threads) carries both on the row; status dots also carry the state. |
+| `[data-theme-agent-state]`, `[data-theme-agent-selected]` | `running` / `waiting` / `awaiting` / `failed` / `done` / `quiet`, selected `true`/`false`. Quiet is not proof of idle. Every agent row in the left menu (open project, other projects, terminal agents and Threads) carries both on the row; status dots also carry the state. |
 | `[data-theme-turn-live]`, `[data-theme-tools-running]`, `[data-theme-team-working]`, `[data-theme-team-waiting]` | Existing live booleans. Absence (unmounted rows) is unknown. |
 | `[data-theme-loader]`, `svg.lucide` | Shared loading glyph; outline icons. |
 | `[data-app-ambient]`, `[data-theme-decoration]` | Full-window passive layers; never take clicks. |
@@ -203,8 +203,43 @@ screens: `html:has([data-theme-chat-row]) [data-theme-decoration="stamp"]::befor
   `html[data-appearance-visible="true"]`; optionally gate on a running hook.
 - No blur over moving art: set every non-page material blur to 0 with video,
   shader, script or animated CSS, and keep tint with opacity 0.85–0.95.
-- Status colours must stay apart at dot size: `working` and `done` not both
-  green, `waiting` clearly amber, `error` clearly red.
+- Status colours must stay apart at 8px dot size against both the sidebar and
+  the selected row: `working` (cool blue/cyan/violet — never the same green as
+  `done`), `done` (clear green), `waiting` (clear amber/orange), and `error`
+  (clear red).
+
+## Left menu states
+
+Every agent row (`[data-theme-row="agent"]` in Projects, Threads and Terminal
+agents) carries `data-theme-agent-selected="true|false"` and
+`data-theme-agent-state`, and its right-hand dot carries the live state on
+`span.rounded-full[data-theme-agent-state="..."]`.
+
+| State | Meaning | Default mark & colour role | How to style cleanly |
+| --- | --- | --- | --- |
+| `selected="true"` | Currently open chat | Soft elevated row surface on `[data-theme-row="agent"][data-theme-agent-selected="true"]` | Style the row itself (soft background tint and/or a thin 2–3px `::before` left strip); avoid full box borders. |
+| `running` | Loading / working now | Pulsing 8px dot (`working` / `--info`) | Keep the status on the dot (or add a small spinning ring on `span.rounded-full[data-theme-agent-state="running"]::after`). Do not add a second row-wide box or duplicate left bar that competes with selection. |
+| `waiting` | Needs you (question, approval, held draft) | Solid 8px amber dot (`waiting` / `--warning`) | Keep high contrast so it stands out immediately from `running` and `done`. |
+| `awaiting` | Worker waiting on its parent chat (not you) | Hollow 8px ring (`working` / `border-info`) | Keep quieter than `waiting` — the person does not need to act. |
+| `done` | Finished with an unread reply (clears on open) | Solid 8px green dot (`done` / `--success`) | Keep clearly green and distinct from `working`. |
+| `failed` | Stopped with an unseen error (clears on open) | Solid 8px red dot (`error` / `--destructive`) | Keep unmistakably red/coral, distinct from `waiting`. |
+| `quiet` | Nothing active or unread | No dot rendered | Keep rows calm and unboxed at rest. |
+
+**Key rules for left-menu states:**
+- **Separate selection from status:** selection belongs on the row surface
+  (`[data-theme-row="agent"][data-theme-agent-selected="true"]`), while live
+  status (`running`, `waiting`, `awaiting`, `done`, `failed`) belongs on the
+  dot. When the open chat is also `running` or `waiting`, both must stay
+  readable at once — never let a `running` style overwrite or hide the
+  `selected` row highlight.
+- **Target the row, not `> button`:** in Projects view the `<button>` is nested
+  inside wrapper divs, so `[data-theme-row="agent"] > button[aria-current="page"]`
+  misses open-project rows. Always style
+  `[data-theme-row="agent"][data-theme-agent-selected="true"]` directly (it
+  works across Projects, Threads and Terminal agents).
+- **Keep density natural:** omit `layout.density` (or use `"normal"`) unless
+  the person asks for tighter or looser rows; `"normal"` preserves the app's
+  compact native row heights.
 - A custom `icon` colour also colours Send/Stop and destructive actions: check
   contrast, or leave it unset.
 - CSS and GPU work are not free: screenshot and, for heavy looks, check frame
@@ -245,17 +280,18 @@ composer .92.
 [data-theme-surface="terminal"], [data-theme-surface="code"] {
   outline:1px solid hsl(var(--primary)/.3); outline-offset:-1px;
 }
-/* Row marks: an inset box-shadow on the row is painted over by its inner
-   button, so draw a strip on the row's ::before above it instead. */
+/* Row marks: style [data-theme-row="agent"][data-theme-agent-selected="true"]
+   directly (works across Projects, Threads and Terminal agents) and use a thin
+   ::before edge strip instead of boxing rows. */
 [data-theme-row="agent"]::before {
   content:""; position:absolute; left:0; top:5px; bottom:5px; width:3px;
-  z-index:1; border-radius:2px; background:transparent;
+  z-index:1; border-radius:2px; background:transparent; pointer-events:none;
+}
+[data-theme-row="agent"][data-theme-agent-selected="true"] {
+  background:hsl(var(--primary)/.14);
 }
 [data-theme-row="agent"][data-theme-agent-selected="true"]::before {
   background:hsl(var(--primary));
-}
-[data-theme-row="agent"] > button[aria-current="page"] {
-  background:hsl(var(--primary)/.14);
 }
 /* Working: a turning ring on the app's own status dot, in every project */
 span.rounded-full[data-theme-agent-state="running"] { position:relative; }
@@ -270,10 +306,9 @@ span.rounded-full[data-theme-agent-state="running"]::after {
 }
 ```
 
-The open agent is the row's `button[aria-current="page"]`. Show status on the
-app's dot rather than adding a second working mark beside it: a row strip for
-"working" doubles the dot, and it is missing on rows of other projects, which
-carry the state only on the dot.
+Keep selection on `[data-theme-row="agent"][data-theme-agent-selected="true"]`
+and live status on the dot rather than adding a second row strip for "working"
+(which doubles the dot and competes with the selected highlight).
 
 **Reading width**: leave `chat.reading_width_px` and the composer width alone
 unless the person asks. A cap leaves wide empty strips on a wide window with
@@ -309,8 +344,9 @@ style those hooks.
 - Reduced motion: nothing moves with `prefers-reduced-motion: reduce`.
 - Art clear of text, the composer and the right-hand menu, with the menu open
   and closed, on a chat with messages and an empty one.
-- Sidebar selected/running rows have no unwanted box border (prefer a subtle
-  tint or thin `::before` edge strip).
+- Sidebar states stay distinct and calm: selected row stands out without a box
+  border, and `running`, `waiting`, `done` and `failed` dots are clearly
+  separable at 8px against both the sidebar and the selected row.
 - Composer shows a single clean focus state on `[data-chat-composer-card]:focus-within`
   — no inner outline/border around the typing textarea.
 - Chat stays full width (`chat.reading_width_px` omitted) unless the person

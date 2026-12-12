@@ -99,7 +99,7 @@ export function OwnTerminalAgents({ projectId, connection = getRawActiveWorkspac
       item.presence === 'Terminal closed' ? 'Terminal closed' : '',
       item.in_team ? 'shared with the Team' : '',
     ].filter(Boolean).join(' · ')
-    return <button key={item.id} type="button" role="listitem" data-theme-row="agent" data-theme-agent-state={mark || 'quiet'} data-theme-agent-selected={selected === item.id ? 'true' : 'false'} aria-current={selected===item.id?'page':undefined} title={title} onClick={() => openTerminalConversation(projectId, current.target, item, true)} className={`group ${sidebarAgentRowClass} gap-2 ${selected===item.id?sidebarSelectedRowClass:'text-muted-foreground hover:bg-muted hover:text-foreground'}`}>
+    return <button key={item.id} type="button" role="listitem" data-theme-row="agent" data-theme-agent-state={mark || 'quiet'} data-theme-agent-selected={selected === item.id ? 'true' : 'false'} aria-current={selected===item.id?'page':undefined} title={title} onClick={() => openTerminalConversation(projectId, current.target, item, true)} className={`group relative ${sidebarAgentRowClass} gap-2 ${selected===item.id?sidebarSelectedRowClass:'text-muted-foreground hover:bg-muted hover:text-foreground'}`}>
       <CodingCliIcon provider={item.provider} label={item.app === 'desktop' ? `${item.provider_name} desktop app` : item.provider_name} />
       <span className="min-w-0 flex-1 truncate">{item.name}</span>
       {mark ? <AgentMark state={mark} dot /> : <AgentInTeamMark on={item.in_team} />}
