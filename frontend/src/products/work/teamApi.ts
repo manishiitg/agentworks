@@ -43,6 +43,7 @@ import type {
   TeamPairRequest,
   TeamPairState,
   TeamPanelReachableAgent,
+  TeamPendingFork,
   TeamSharedPath,
   TeamTabAgent,
   TeamTabPerson,

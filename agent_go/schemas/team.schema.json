@@ -2299,6 +2299,52 @@
       },
       "type": "object"
     },
+    "TeamPendingFork": {
+      "additionalProperties": false,
+      "properties": {
+        "created_at": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "pair_with_sender": {
+          "type": "boolean"
+        },
+        "recipient_id": {
+          "type": "string"
+        },
+        "recipient_name": {
+          "type": "string"
+        },
+        "self_fork": {
+          "type": "boolean"
+        },
+        "sender_id": {
+          "type": "string"
+        },
+        "sender_name": {
+          "type": "string"
+        },
+        "source_agent_id": {
+          "type": "string"
+        },
+        "source_name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "source_agent_id",
+        "source_name",
+        "sender_id",
+        "recipient_id"
+      ],
+      "type": "object"
+    },
     "TeamPerson": {
       "additionalProperties": false,
       "properties": {
@@ -2599,6 +2645,21 @@
           "type": "string"
         },
         "fixed": {
+          "type": "string"
+        },
+        "forked_from_address": {
+          "type": "string"
+        },
+        "forked_from_agent_id": {
+          "type": "string"
+        },
+        "forked_from_name": {
+          "type": "string"
+        },
+        "forked_from_owner_id": {
+          "type": "string"
+        },
+        "forked_from_owner_name": {
           "type": "string"
         },
         "has_rule": {
@@ -3064,6 +3125,12 @@
         "pair_requests": {
           "items": {
             "$ref": "#/$defs/TeamPairRequest"
+          },
+          "type": "array"
+        },
+        "pending_forks": {
+          "items": {
+            "$ref": "#/$defs/TeamPendingFork"
           },
           "type": "array"
         },

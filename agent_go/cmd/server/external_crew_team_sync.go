@@ -71,7 +71,9 @@ func externalCrewTeamSyncDefinition(add func(string, string, bool, bool, map[str
 		"need":            externalString("work_answer: the request's or handover's id (from work_brief)."),
 		"button":          externalString("work_answer: the button you choose. A handover also takes Reply, Looks good, Still broken and Take it back."),
 		"comment":         externalString("work_answer: your note, sent with the button (or alone). Reply and Still broken need it; on Not now it is the reason."),
-		"helper":          externalString("work_answer with Ask my agent or Start with my agent: which of your agents handles it (id or name)."),
+		"pair_with_sender": map[string]any{"type": "boolean", "description": "fork_send: true (default) auto-pairs you on the teammate's accepted fork and keeps a parent link; false sends an unpaired private copy."},
+		"note":             map[string]any{"type": "string", "maxLength": crewAgentForkNoteMaxRunes, "description": "fork_send: optional first note shown to the teammate when they open the fork."},
+		"helper":           externalString("work_answer with Ask my agent or Start with my agent: which of your agents handles it (id or name)."),
 	}, true), "action")
 }
 

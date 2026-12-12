@@ -837,8 +837,28 @@ type TeamTabAgent struct {
 	Examples         []string               `json:"examples,omitempty"`
 	CanSetPurpose    bool                   `json:"can_set_purpose"`
 	Setup            *TeamTabSetup          `json:"setup,omitempty"`
-	WorkContext      *SidebarWorkContext    `json:"work_context,omitempty"`
-	Overlaps         []TeamOverlap          `json:"overlaps,omitempty"`
+	WorkContext         *SidebarWorkContext `json:"work_context,omitempty"`
+	Overlaps            []TeamOverlap       `json:"overlaps,omitempty"`
+	ForkedFromAgentID   string              `json:"forked_from_agent_id,omitempty"`
+	ForkedFromOwnerID   string              `json:"forked_from_owner_id,omitempty"`
+	ForkedFromOwnerName string              `json:"forked_from_owner_name,omitempty"`
+	ForkedFromName      string              `json:"forked_from_name,omitempty"`
+	ForkedFromAddress   string              `json:"forked_from_address,omitempty"`
+}
+
+// TeamPendingFork is a pending teammate-fork offer visible to its sender or recipient (#7525).
+type TeamPendingFork struct {
+	ID             string `json:"id"`
+	SourceAgentID  string `json:"source_agent_id"`
+	SourceName     string `json:"source_name"`
+	SenderID       string `json:"sender_id"`
+	SenderName     string `json:"sender_name,omitempty"`
+	RecipientID    string `json:"recipient_id"`
+	RecipientName  string `json:"recipient_name,omitempty"`
+	PairWithSender bool   `json:"pair_with_sender,omitempty"`
+	Note           string `json:"note,omitempty"`
+	SelfFork       bool   `json:"self_fork,omitempty"`
+	CreatedAt      string `json:"created_at,omitempty"`
 }
 
 // TeamSyncProgress reports an in-progress shared folder upload or download round.
@@ -895,8 +915,9 @@ type TeamTabView struct {
 	PairRequests    []TeamPairRequest         `json:"pair_requests,omitempty"`
 	Trackers        []TeamTracker             `json:"trackers,omitempty"`
 	// Handovers are the viewer's open handovers, newest first; HandoversNeedMe counts those waiting on the viewer.
-	Handovers       []TeamHandover `json:"handovers,omitempty"`
-	HandoversNeedMe int            `json:"handovers_need_me,omitempty"`
+	Handovers       []TeamHandover    `json:"handovers,omitempty"`
+	HandoversNeedMe int               `json:"handovers_need_me,omitempty"`
+	PendingForks    []TeamPendingFork `json:"pending_forks,omitempty"`
 }
 
 // --- Dashboards tab (GET /api/crew-teams/{project}/dashboards-tab) ---

@@ -432,7 +432,7 @@ func TestCrewAgentSelfForkSourceAndHiddenBoundary(t *testing.T) {
 		t.Fatal("maker read a recipient-only export")
 	}
 	// #3218: the maker's Send copies the same synced chat, only to someone the agent is shared with.
-	sent, err := f.api.sendCrewAgentFromSyncedCopy(team, "owner", "other", source.ID, time.Now())
+	sent, err := f.api.sendCrewAgentFromSyncedCopy(team, "owner", "other", source.ID, false, "", time.Now())
 	if err != nil || sent.SelfFork || !sent.Ready || sent.Recipient != "other" {
 		t.Fatalf("maker send from synced copy: %+v %v", sent, err)
 	}
@@ -441,10 +441,10 @@ func TestCrewAgentSelfForkSourceAndHiddenBoundary(t *testing.T) {
 	only := source
 	only.InTeam = false
 	unshared.Agents[source.ID] = only
-	if _, err := f.api.sendCrewAgentFromSyncedCopy(unshared, "owner", "other", source.ID, time.Now()); err == nil || !strings.Contains(err.Error(), "Share this agent") {
+	if _, err := f.api.sendCrewAgentFromSyncedCopy(unshared, "owner", "other", source.ID, false, "", time.Now()); err == nil || !strings.Contains(err.Error(), "Share this agent") {
 		t.Fatalf("unshared agent was sent: %v", err)
 	}
-	if _, err := f.api.sendCrewAgentFromSyncedCopy(team, "other", "owner", source.ID, time.Now()); err == nil {
+	if _, err := f.api.sendCrewAgentFromSyncedCopy(team, "other", "owner", source.ID, false, "", time.Now()); err == nil {
 		t.Fatal("a teammate sent someone else's agent")
 	}
 	// Terminal source: the export retains the native bundle, not the virtual
@@ -843,4 +843,110 @@ func TestCrewTeamReadChatOwnChatHint(t *testing.T) {
 	if _, err := crewTeamReadChat(ctx, "owner", "agent:Other/chat-12345678", nil); err == nil || !strings.Contains(err.Error(), "not shared with you now") {
 		t.Fatalf("other person's unshared chat should keep standard refusal, got: %v", err)
 	}
+}
+
+// #7525: forking a chat to a teammate with pair_with_sender=true records the parent link on the new
+// recipient-owned chat, opens a KeepOpen Pair session for the sender on completion (never for uninvolved
+// teammates), keeps the sender's Pair revocable by the recipient, and exposes pending forks only to sender/recipient.
+func TestCrewAgentForkToTeammateAutoPairsAndLinksParent(t *testing.T) {
+	f, _ := newExternalCrewCommandFixture(t)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","role":"editor","products":["work"]},{"id":"recipient","role":"editor","products":["work"]},{"id":"other","role":"editor","products":["work"]}]}`)
+	team := crewTeam{
+		RegistryVersion: 1,
+		ProjectID:       "team",
+		OwnerID:         "owner",
+		On:              true,
+		People:          []crewTeamPerson{{UserID: "recipient"}, {UserID: "other"}},
+		Agents:          crewTeamAgentFixtures("team", map[string]map[string]bool{"owner": {"parent": true}}),
+	}
+	var source crewTeamRegisteredAgent
+	for _, a := range team.Agents {
+		a.Name = "Auth refactor"
+		team.Agents[a.ID] = a
+		source = a
+	}
+	if err := writeCrewTeamAgentFixture(team); err != nil {
+		t.Fatal(err)
+	}
+	team, err := readCrewTeam("team")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	offer, err := newCrewAgentFork(team, "owner", "recipient", source.ID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	offer.PairWithSender = true
+	offer.Note = trimCrewForkNote("Start from the token check above.")
+	if err := saveCrewAgentFork(offer); err != nil {
+		t.Fatal(err)
+	}
+	payload := crewAgentForkPayload{Conversation: &crewHandoffConversation{ConversationID: "conversation-paired-fork"}}
+	if err := stageCrewAgentFork(team, offer, "owner", payload, now); err != nil {
+		t.Fatal(err)
+	}
+	offer.Ready = true
+
+	// Pending fork is visible to sender and recipient, never to an uninvolved third teammate.
+	for _, viewer := range []string{"owner", "recipient"} {
+		list, err := listCrewAgentForks("team", viewer, now)
+		if err != nil || len(list) != 1 || !list[0].PairWithSender || list[0].Note != "Start from the token check above." {
+			t.Fatalf("%s pending forks = %+v err=%v", viewer, list, err)
+		}
+	}
+	if otherList, err := listCrewAgentForks("team", "other", now); err != nil || len(otherList) != 0 {
+		t.Fatalf("uninvolved teammate saw pending fork: %+v err=%v", otherList, err)
+	}
+
+	// Prepare reserves the recipient-owned copy with the parent link while staying InTeam=false until import finishes.
+	prepared, err := prepareCrewAgentForkCopy(team, offer, "recipient", "mac", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prepared.OwnerID != "recipient" || prepared.InTeam || prepared.ForkedFromAgentID != source.ID || prepared.ForkedFromOwnerID != "owner" || prepared.ForkedFromName != "Auth refactor" {
+		t.Fatalf("unexpected prepared copy: %+v", prepared)
+	}
+
+	// Completing the fork makes it Team-visible and opens a KeepOpen Pair session for the sender only.
+	team, err = readCrewTeam("team")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := completeCrewAgentFork(team, offer, "recipient", now); err != nil {
+		t.Fatal(err)
+	}
+	after, err := readCrewTeam("team")
+	if err != nil {
+		t.Fatal(err)
+	}
+	copyRow, ok := after.Agents[offer.CopyAgentID]
+	if !ok || !copyRow.InTeam || copyRow.OwnerID != "recipient" || copyRow.ForkedFromAgentID != source.ID || copyRow.ForkedFromOwnerID != "owner" {
+		t.Fatalf("completed copy row missing Team/parent state: ok=%t row=%+v", ok, copyRow)
+	}
+	// Sender stays paired past the 2-hour idle timeout (KeepOpen=true); uninvolved teammate is not paired.
+	later := now.Add(5 * time.Hour)
+	if !after.pairAllows(copyRow.ID, "owner", later) {
+		t.Fatal("sender lost auto-pair on accepted teammate fork")
+	}
+	if after.pairAllows(copyRow.ID, "other", later) {
+		t.Fatal("uninvolved teammate received auto-pair write access")
+	}
+	// First-turn note carries paired context and sender note without auto-reporting instructions.
+	note := forkCopyFirstTurnNoteForOffer(offer, "Owner")
+	if !strings.Contains(note, "Start from the token check above.") || !strings.Contains(note, "do not send automatic status reports") {
+		t.Fatalf("unexpected paired fork first-turn note: %s", note)
+	}
+	// Recipient remains owner and can stop pairing at any time (sender cannot stop it for them).
+	if _, _, _, err := setCrewTeamPairSession(t.Context(), "team", "owner", copyRow.ID, "stop", "", nil, nil); err == nil {
+		t.Fatal("sender stopped pairing on recipient's forked chat")
+	}
+	stopped, _, _, err := setCrewTeamPairSession(t.Context(), "team", "recipient", copyRow.ID, "stop", "", nil, nil)
+	if err != nil {
+		t.Fatalf("recipient could not stop auto-pair: %v", err)
+	}
+	if stopped.pairAllows(copyRow.ID, "owner", later) {
+		t.Fatal("sender retained pair access after recipient stopped pairing")
+	}
+	_ = f
 }

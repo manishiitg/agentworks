@@ -24,6 +24,17 @@ func (api *StreamingAPI) crewAgentForkTool(r *http.Request, claims *UserClaims, 
 		return "", fmt.Errorf("choose a fork action")
 	}
 	input := map[string]any{"agent_id": externalArg(args, "agent_key"), "recipient_id": externalArg(args, "person"), "fork_id": externalArg(args, "fork_id")}
+	if action == "fork_send" {
+		// #7525: teammate forks from chat/MCP auto-pair the sender unless explicitly turned off.
+		pairWithSender := true
+		if raw, ok := args["pair_with_sender"].(bool); ok {
+			pairWithSender = raw
+		}
+		input["pair_with_sender"] = pairWithSender
+		if note := externalArg(args, "note"); note != "" {
+			input["note"] = note
+		}
+	}
 	path, method := "/api/crew-teams/"+url.PathEscape(project)+"/agent-forks", http.MethodPost
 	vars := map[string]string{"project": project}
 	handler := api.handleCrewAgentFork

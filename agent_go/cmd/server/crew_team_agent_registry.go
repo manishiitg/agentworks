@@ -33,8 +33,11 @@ type crewTeamRegisteredAgent struct {
 	Purpose    string            `json:"purpose,omitempty"`
 	Examples   []string          `json:"examples,omitempty"`
 	Place      string            `json:"place"`
-	InTeam     bool              `json:"in_team"`
-	Rule       crewTeamAgentRule `json:"rule"`
+	InTeam            bool              `json:"in_team"`
+	Rule              crewTeamAgentRule `json:"rule"`
+	ForkedFromAgentID string            `json:"forked_from_agent_id,omitempty"`
+	ForkedFromOwnerID string            `json:"forked_from_owner_id,omitempty"`
+	ForkedFromName    string            `json:"forked_from_name,omitempty"`
 }
 
 var crewTeamAgentRegistryLocks sync.Map

@@ -7,7 +7,7 @@ import { useChatStore } from '../../stores/useChatStore'
 import { GitFork, Minimize2 } from 'lucide-react'
 import { WorkspaceContextRow } from '../workspace/WorkspaceContextCard'
 
-type ForkOffer = { id: string; sender_id: string; recipient_id: string; ready: boolean; self_fork?: boolean; agent: { name: string } }
+type ForkOffer = { id: string; sender_id: string; recipient_id: string; ready: boolean; self_fork?: boolean; pair_with_sender?: boolean; note?: string; agent: { name: string } }
 type ForkJob = { id: string; fork_id?: string; name: string; stage: string; line: string; percent: number; error?: string }
 
 // Shown in the header and the Team menu at once: a finished accept is announced once, not per place.
@@ -103,8 +103,20 @@ export function PendingAgentForks({ state, place = 'header' }: { state: TeamTabS
     if (!target) return
     setError('')
     try {
-      const job = await actOnAgentFork<ForkJob>(target, 'accept', { fork_id: offer.id, name: offer.agent.name }, true)
-      setJobs(current => [...current.filter(item => item.id !== job.id), job])
+      const result = await actOnAgentFork<ForkJob & { accepted?: boolean; paired?: boolean }>(target, 'accept', { fork_id: offer.id, name: offer.agent.name }, true)
+      if (!local && result?.accepted) {
+        setOffers(current => current.filter(item => item.id !== offer.id))
+        useChatStore.getState().addToast(
+          offer.pair_with_sender
+            ? `${offer.agent.name} opened as your chat (paired with ${state.view?.people.find(person => person.user_id === offer.sender_id)?.name || 'the sender'}).`
+            : `${offer.agent.name} was added to your project's agent list.`,
+          'success',
+        )
+        void reload()
+        window.dispatchEvent(new Event('agentworks:team-updated'))
+        return
+      }
+      setJobs(current => [...current.filter(item => item.id !== result.id), result])
     } catch (cause) {
       setError(teamError(cause))
       void reload()
@@ -138,14 +150,16 @@ export function PendingAgentForks({ state, place = 'header' }: { state: TeamTabS
         </div>
         {offers.map(offer => {
           const job = jobFor(offer)
+          const sender = state.view?.people.find(person => person.user_id === offer.sender_id)?.name || 'A teammate'
           return <div key={offer.id} className="space-y-2">
-            <p className="text-sm">{offer.self_fork ? `Your copy of ${offer.agent.name} is ready.` : `${state.view?.people.find(person => person.user_id === offer.sender_id)?.name || 'A teammate'} shared a copy of ${offer.agent.name} with you.`}</p>
-            <p className="text-xs text-muted-foreground">The whole conversation is included. Your new agent starts Not shared, using your own login. The original stays unchanged.</p>
+            <p className="text-sm">{offer.self_fork ? `Your copy of ${offer.agent.name} is ready.` : offer.pair_with_sender ? `${sender} forked ${offer.agent.name} to you.` : `${sender} shared a copy of ${offer.agent.name} with you.`}</p>
+            {offer.note && <p className="rounded-md bg-muted px-2.5 py-1.5 text-xs text-foreground">“{offer.note}”</p>}
+            <p className="text-xs text-muted-foreground">{offer.pair_with_sender ? `Opens as your own chat using your login; ${sender} stays paired so they can read and help (you can stop pairing anytime).` : 'The whole conversation is included. Your new agent starts Not shared, using your own login. The original stays unchanged.'}</p>
             {job && running(job)
               ? <div role="status" className="space-y-1.5"><div className="h-1.5 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-primary transition-all duration-500" style={{ width: `${job.percent}%` }} /></div><p className="text-sm">{job.line}</p></div>
               : <>
                 {job?.stage === 'failed' && <p role="alert" className="text-sm text-destructive">{job.error}</p>}
-                <div className="flex justify-end gap-2"><button type="button" className="rounded-md px-3 py-2 text-sm hover:bg-muted" onClick={() => { void decline(offer) }}>Decline</button><button type="button" className="rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground" onClick={() => { void accept(offer) }}>{job?.stage === 'failed' ? 'Try again' : 'Accept copy'}</button></div>
+                <div className="flex justify-end gap-2"><button type="button" className="rounded-md px-3 py-2 text-sm hover:bg-muted" onClick={() => { void decline(offer) }}>{offer.pair_with_sender ? 'Not now' : 'Decline'}</button><button type="button" className="rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground" onClick={() => { void accept(offer) }}>{job?.stage === 'failed' ? 'Try again' : offer.pair_with_sender ? (local ? 'Open on my Mac' : 'Open chat') : 'Accept copy'}</button></div>
               </>}
           </div>
         })}
