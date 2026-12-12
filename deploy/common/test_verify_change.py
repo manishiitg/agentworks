@@ -1,5 +1,5 @@
 """Unit tests for deploy/common/verify-change.sh speedups (#4281):
-- 4 default Go verify slots (throttling to 1 during active deploys)
+- 4 default Go verify slots (throttling to 2 during active deploys)
 - Frontend-only slot isolation (no Go slot starvation, deploy-time throttling preserved)
 - LRU GOCACHE trimming (oldest-first to target size instead of full wipe)
 - Cached frontend/node_modules keyed by package-lock.json hash with isolated .tmp/.vite and pruning
@@ -255,7 +255,7 @@ class VerifyChangeTest(unittest.TestCase):
         self.assertIn('chown -R "$USER_AS:$GROUP_AS" "$WORK"', source)
         self.assertIn('install -d -o "$user" -g "$group"', source)
 
-    def test_default_four_go_slots_and_deploy_throttles_to_one(self):
+    def test_default_four_go_slots_and_deploy_throttles_to_two(self):
         sha = self.make_commit({"agent_go/cmd/server/main.go": "package main\nfunc main() { _ = 1 }\n"})
         # Hold slots 1, 2, 3 -> slot 4 must still be acquired immediately.
         held = [hold_lock(self.builds / f".verify.lock.{n}") for n in (1, 2, 3)]
@@ -287,11 +287,21 @@ class VerifyChangeTest(unittest.TestCase):
             self.assertEqual(res_dot.returncode, 0, res_dot.stdout + res_dot.stderr)
             self.assertIn("Acquired verify slot 2", res_dot.stdout)
 
-            # Active deploy lock (non-dot entry) MUST throttle to 1 slot -> blocked while slot 1 is held.
+            # Active deploy lock (non-dot entry) throttles to 2 slots: slot 2 is still free while slot 1 is held...
             (deploys / "example-server").mkdir()
             res_deploy = self.run_verify(sha)
-            self.assertNotEqual(res_deploy.returncode, 0)
-            self.assertIn("Waiting for a free go verify slot (1 in use)", res_deploy.stdout)
+            self.assertEqual(res_deploy.returncode, 0, res_deploy.stdout + res_deploy.stderr)
+            self.assertIn("Acquired verify slot 2", res_deploy.stdout)
+            self.assertIn("[VERIFY_SLOT] event=acquired", res_deploy.stdout)
+            self.assertIn("deploy_active=true slots=2", res_deploy.stdout)
+            # ...and a third verify waits while slots 1 and 2 are held, even though 3 and 4 are free.
+            lock2 = hold_lock(self.builds / ".verify.lock.2")
+            try:
+                res_full = self.run_verify(sha)
+                self.assertNotEqual(res_full.returncode, 0)
+                self.assertIn("Waiting for a free go verify slot (2 in use)", res_full.stdout)
+            finally:
+                lock2.close()
         finally:
             lock1.close()
 
@@ -308,11 +318,11 @@ class VerifyChangeTest(unittest.TestCase):
             for n in (1, 2, 3, 4):
                 self.assertFalse((self.builds / f".verify-cache/go-build-{n}").exists())
 
-            # During an active deploy, frontend-only must also throttle to slot 1 (.verify.lock.1).
+            # During an active deploy, frontend-only shares the deploy-time Go slots (.verify.lock.1..2).
             (self.builds / ".deploys/example-server").mkdir(parents=True)
             res_deploy = self.run_verify(sha)
             self.assertNotEqual(res_deploy.returncode, 0)
-            self.assertIn("Waiting for a free frontend verify slot (1 in use)", res_deploy.stdout)
+            self.assertIn("Waiting for a free frontend verify slot (2 in use)", res_deploy.stdout)
         finally:
             for f in held:
                 f.close()

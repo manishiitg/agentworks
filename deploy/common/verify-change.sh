@@ -10,7 +10,8 @@
 #      - Go runs take one of VERIFY_SLOTS (default 4) locks <builds-dir>/.verify.lock.<n> (each owns its own GOCACHE);
 #      - frontend-only runs take one of VERIFY_FRONTEND_SLOTS (default 2) locks <builds-dir>/.verify-frontend.lock.<n> so they do
 #        not starve or wait on Go slots;
-#      - while any deploy holds its lock (<builds-dir>/.deploys/*), all Go and frontend verifies throttle to slot 1;
+#      - while any deploy holds its lock (<builds-dir>/.deploys/*), all Go and frontend verifies share VERIFY_DEPLOY_SLOTS
+#        (default 2) of the Go locks, so a deploy build keeps most of the CPU without one verify queueing everyone;
 #   3. Go (when agent_go, workspace, mcp-gateway, mcpagent or multi-llm-provider-go changed, or a Verify-Test line exists):
 #      LRU-trims that slot's Linux GOCACHE when over cap (default 3 GiB -> 2 GiB target, keeping 4 slots within the ~12 GiB budget),
 #      builds ./..., vets changed packages (each library in its own module), cross-builds and vets the macOS CLI in parallel
@@ -163,7 +164,7 @@ GOCACHE_TRIM
 #   - go:       one of VERIFY_SLOTS (default 4) locks .verify.lock.<n>
 #   - frontend: one of VERIFY_FRONTEND_SLOTS (default 2) locks .verify-frontend.lock.<n>
 #   - none:     no slot lock needed (docs / Verify-Deploy only)
-# While any deploy holds its lock (<builds>/.deploys/*), both Go and frontend throttle to .verify.lock.1.
+# While any deploy holds its lock (<builds>/.deploys/*), both Go and frontend share .verify.lock.1..VERIFY_DEPLOY_SLOTS (default 2).
 acquire_verify_slot() { # mode (go|frontend|none) -> sets slot and opens fd 8 when locked
   local mode="$1"
   slot=""
@@ -175,7 +176,7 @@ acquire_verify_slot() { # mode (go|frontend|none) -> sets slot and opens fd 8 wh
       deploy_active=true
     fi
     if [[ "$deploy_active" == true ]]; then
-      slots=1
+      slots="${VERIFY_DEPLOY_SLOTS:-2}"
       lock_prefix="$BUILDS/.verify.lock"
     elif [[ "$mode" == frontend ]]; then
       slots="${VERIFY_FRONTEND_SLOTS:-2}"
@@ -210,6 +211,7 @@ acquire_verify_slot() { # mode (go|frontend|none) -> sets slot and opens fd 8 wh
     fi
   done
   step "Acquired verify slot $slot"
+  echo "[VERIFY_SLOT] event=acquired sha=${SHA:0:8} mode=$mode slot=$slot deploy_active=$deploy_active slots=$slots waited_s=$waited"
 }
 
 # Create/own only top-level cache directories (O(1), never recursive chown -R over $CACHE).
