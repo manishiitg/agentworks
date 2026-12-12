@@ -25,15 +25,22 @@ type folderSchedule struct {
 }
 
 // claudeDesktopSchedules lists Claude desktop's scheduled tasks that run in this folder, by name.
-func claudeDesktopSchedules(folder string) []folderSchedule {
+func claudeDesktopSchedules(folder string) (out []folderSchedule) {
+	var files []string
+	out = []folderSchedule{}
 	home, _ := os.UserHomeDir()
 	if home == "" || folder == "" {
 		return nil
 	}
-	files, _ := filepath.Glob(filepath.Join(home, "Library", "Application Support", "Claude", "claude-code-sessions", "*", "*", "scheduled-tasks.json"))
+	// What the scan saw, so "found nothing" can be told apart from "not read" (#7249): on a Linux machine there is no
+	// Claude desktop, and a task whose folder is another one is not this folder's.
+	tasks, otherFolder, unreadable := 0, 0, 0
+	defer func() {
+		logOnChange("claude_schedules|"+folder, "[FOLDER_SETUP] event=schedules_scanned source=claude_desktop folder=%q files=%d tasks=%d matched=%d other_folder=%d unreadable=%d", filepath.Base(folder), len(files), tasks, len(out), otherFolder, unreadable)
+	}()
+	files, _ = filepath.Glob(filepath.Join(home, "Library", "Application Support", "Claude", "claude-code-sessions", "*", "*", "scheduled-tasks.json"))
 	want := filepath.Clean(folder)
 	seen := map[string]bool{}
-	out := []folderSchedule{}
 	for _, file := range files {
 		info, err := os.Stat(file)
 		if err != nil || info.Size() > 4<<20 {
@@ -57,15 +64,22 @@ func claudeDesktopSchedules(folder string) []folderSchedule {
 			continue
 		}
 		for _, task := range doc.ScheduledTasks {
-			if task.ID == "" || seen[task.ID] || strings.TrimSpace(task.Cron) == "" || task.Cwd == "" || filepath.Clean(task.Cwd) != want {
+			tasks++
+			if task.ID == "" || seen[task.ID] || strings.TrimSpace(task.Cron) == "" || task.Cwd == "" {
+				continue
+			}
+			if filepath.Clean(task.Cwd) != want {
+				otherFolder++
 				continue
 			}
 			text, ok := readSetupFile(task.FilePath)
 			if !ok {
+				unreadable++
 				continue
 			}
 			_, body := splitFrontmatter(text)
 			if strings.TrimSpace(body) == "" {
+				unreadable++
 				continue
 			}
 			seen[task.ID] = true
