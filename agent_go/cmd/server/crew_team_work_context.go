@@ -661,7 +661,7 @@ func issueInTracker(issue, tracker string) bool {
 // tab snapshots.
 func crewTeamAgentWorkContexts(ctx context.Context, team crewTeam, viewer string) func(string, crewTeamAgent) *crewTeamWorkContext {
 	now := time.Now()
-	tracker := crewTeamTracker(team)
+	trackers := crewTeamTrackers(team, now)
 	githubToken := ""
 	if rec, _ := projectGitHubConnection(ctx, team.OwnerID, team.ProjectID); rec != nil {
 		githubToken = githubTokenValue(rec)
@@ -704,7 +704,8 @@ func crewTeamAgentWorkContexts(ctx context.Context, team crewTeam, viewer string
 		if workContextExpired(clean, now) {
 			return nil
 		}
-		clean.TeamIssue = issueInTracker(clean.IssueURL, tracker)
+		noteCrewTeamIssueLink(team.ProjectID, person, clean.IssueURL, now)
+		clean.TeamIssue = issueInTeamTrackers(clean.IssueURL, trackers)
 		return clean
 	}
 }

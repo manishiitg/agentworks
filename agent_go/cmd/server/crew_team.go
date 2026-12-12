@@ -1055,7 +1055,11 @@ func (api *StreamingAPI) handleCrewTeam(w http.ResponseWriter, r *http.Request) 
 		if crewOwnerOnlineOfMacCrew(r, project, claims.UserID) {
 			view.ChangeOnMac, view.CanManage = crewChangeOnMacLine(project), false
 		}
-		externalJSON(w, view)
+		// Where the Team tracks work, so agents open and link issues there (team_sync status).
+		externalJSON(w, struct {
+			crewTeam
+			Trackers []apicontract.TeamTracker `json:"trackers,omitempty"`
+		}{view, crewTeamTrackers(t, time.Now())})
 		return
 	}
 	if refuseServerCrewTeam(w, project) {

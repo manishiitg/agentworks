@@ -870,6 +870,7 @@ type TeamTabView struct {
 	SharedIn        string                    `json:"shared_in,omitempty"`
 	PairRequests    []TeamPairRequest         `json:"pair_requests,omitempty"`
 	CatchUp         *TeamCatchUpBadge         `json:"catch_up,omitempty"`
+	Trackers        []TeamTracker             `json:"trackers,omitempty"`
 }
 
 // --- Dashboards tab (GET /api/crew-teams/{project}/dashboards-tab) ---
@@ -1125,4 +1126,13 @@ type TeamSchema struct {
 	ChatPresencePayload      ChatPresencePayload      `json:"chat_presence_payload"`
 	PairQueuedMessage        PairQueuedMessage        `json:"pair_queued_message"`
 	PairAttachment           PairAttachment           `json:"pair_attachment"`
+}
+
+// TeamTracker is one place the Team tracks work (owner, 12 Dec): set in its Ship it file, or found from the issue links
+// of agents of at least two people in the last two weeks. Issue numbers show only for issues in one of these.
+type TeamTracker struct {
+	URL    string `json:"url"`
+	Name   string `json:"name"`
+	Found  bool   `json:"found,omitempty"`
+	People int    `json:"people,omitempty"`
 }

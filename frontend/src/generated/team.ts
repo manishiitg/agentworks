@@ -820,6 +820,7 @@ export interface TeamTabView {
   stop_confirm?: TeamConfirm;
   sync?: TeamTabSync;
   team: Team;
+  trackers?: TeamTracker[];
 }
 export interface TeamConfirm {
   button: string;
@@ -845,6 +846,12 @@ export interface Team {
   revision: number;
   server_data?: TeamServerData;
   where?: SidebarProjectWhere;
+}
+export interface TeamTracker {
+  found?: boolean;
+  name: string;
+  people?: number;
+  url: string;
 }
 export interface UserAvatarFields {
   avatar_color?: string;

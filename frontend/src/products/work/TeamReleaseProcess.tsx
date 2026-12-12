@@ -97,6 +97,16 @@ export function TeamReleaseProcess({ target, projectId, folder, view, refreshKey
       <button type="button" onClick={() => draft("Please ship this change for me, following our Team's release process: ")} className="rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90">Ship a change…</button>
     </div>}
   </div>
+  // Where the Team tracks work (owner, 12 Dec): the file's tracker and those the server found from its agents' issue links.
+  const trackers = view.trackers ?? []
+  const tracksWork = <div aria-label="Tracks work in" className="space-y-1.5">
+    <h4 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Tracks work in</h4>
+    {trackers.length ? trackers.map(tracker => <div key={tracker.url} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-border bg-muted/40 px-3 py-2">
+      <a href={tracker.url} target="_blank" rel="noreferrer" className="min-w-0 truncate text-sm font-medium hover:underline">{tracker.name}</a>
+      <span className="text-xs text-muted-foreground">{tracker.found ? `found from your work · ${tracker.people} people` : 'set by your Team'}</span>
+    </div>) : <p className="text-xs text-muted-foreground">No tracker yet. It shows here once two people's agents link issues in the same place.</p>}
+    <button type="button" onClick={() => draft(`Our Team's issue tracker is `)} className="text-xs text-primary hover:underline">Change in chat</button>
+  </div>
   if (!process) {
     const rows = [
       { done: Boolean(files.rules), title: 'Team rules', text: 'What must be true before a change goes in: tests, review, who approves.', button: 'Write with my agent', prompt: "Help me write our Team's rules for shipping changes (tests, review, who approves, where changes go live) in TEAM_INSTRUCTIONS.md.", asked: 'Asked your agent to help write the Team rules.' },
@@ -105,6 +115,7 @@ export function TeamReleaseProcess({ target, projectId, folder, view, refreshKey
     ]
     return <section aria-label="Ship it" className="space-y-4 text-sm">
       {header(false)}
+      {tracksWork}
       <ol className="rounded-xl border border-dashed border-border px-4">{rows.map((row, index) => <li key={row.title} className="flex items-center gap-3 border-t border-border py-3 first:border-t-0">
         <span aria-hidden="true" className={`grid h-6 w-6 shrink-0 place-items-center rounded-full text-[11px] font-bold ${row.done ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400' : 'bg-primary/15 text-primary'}`}>{row.done ? '✓' : index + 1}</span>
         <span className="min-w-0 flex-1"><span className="block font-medium">{row.title}</span><span className="block text-xs text-muted-foreground">{row.text}</span></span>
@@ -120,6 +131,7 @@ export function TeamReleaseProcess({ target, projectId, folder, view, refreshKey
   return <section aria-label="Ship it" className="space-y-5 text-sm">
     {header(true)}
     {line && <p role="status" className="text-xs text-muted-foreground">{line}</p>}
+    {tracksWork}
     {stages.length > 0 && <div className="space-y-2.5">
       {sectionTitle('Pipeline')}
       <ol aria-label="Pipeline" className="grid gap-y-4" style={{ gridTemplateColumns: `repeat(${Math.min(stages.length, 6)}, minmax(0, 1fr))` }}>{stages.map((stage, index) => {
