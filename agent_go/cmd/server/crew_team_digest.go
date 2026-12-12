@@ -375,10 +375,6 @@ func crewTeamDigestCountsOf(t crewTeam) crewTeamDigestAgentCounts {
 		if _, isProject := crewTeamMemberProjectID(a.OwnerID); isProject {
 			continue
 		}
-		// Agents shared only with chosen people are excluded from the whole-Team digest (#6020).
-		if a.Rule.audienceName() == crewTeamAudienceChosen {
-			continue
-		}
 		switch {
 		case crewChatShareReadable(a.Rule.ChatShare):
 			counts.WholeChat++
@@ -897,13 +893,6 @@ func collectCrewTeamDigestInputs(
 			reg, ok := t.Agents[a.ID]
 			if !ok || !reg.InTeam || !a.InTeam {
 				skippedOnlyMe++
-				continue
-			}
-			// Agents shared only with chosen people MUST NEVER be read into the whole-Team digest (#6020).
-			if reg.Rule.audienceName() == crewTeamAudienceChosen {
-				skippedPrivate++
-				log.Printf("[TEAM_DIGEST] project=%s run=%s event=agent_skipped agent=%s owner=%s reason=chosen_audience",
-					t.ProjectID, runID, a.ID, p.UserID)
 				continue
 			}
 			// Private agents are NEVER read by the digest job.

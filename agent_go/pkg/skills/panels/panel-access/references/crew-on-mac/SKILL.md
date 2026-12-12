@@ -55,7 +55,7 @@ installed packages, Git internals and caches; do not promise a complete disk cop
 The owner can use `manage_crew_sync team` for the Mac's Team switch. With several
 networks, choose the requested connection before turning it on. Use its admitted
 `share`/`unshare` actions for an own agent, respecting default-agent/last-shared-agent
-rules. Use `team_sync agent_rule` for sharing (`share`: `only_me`/`team`; `chat_level`: `whole`/`summaries`), who it is shared with (whole Team or chosen people), and its limits when teammates ask (or `team_sync agent_visibility` with `in_team` for a quick Shared with team / Only me toggle).
+rules. Use `team_sync agent_rule` for sharing (`share`: `only_me`/`team`; `chat_level`: `whole`/`summaries`; `team` is the whole Team), and its limits when teammates ask (or `team_sync agent_visibility` with `in_team` for a quick Shared with team / Only me toggle).
 There is no `team_all` action in this tool; do not invent one.
 
 In a project everyone uses their own Vault (personal and shared vaults), the owner

@@ -150,10 +150,9 @@ func TestDashboardTeamCopiesOnlyFromWholeTeamChats(t *testing.T) {
 		"2": {OwnerID: "ann", Tab: "only-me"},
 		"3": {OwnerID: "ann", Tab: "private", InTeam: true, Rule: crewTeamAgentRule{ChatShare: crewChatShareAgent}},
 		"4": {OwnerID: "ann", Tab: "summaries", InTeam: true, Rule: crewTeamAgentRule{ChatShare: crewChatShareSummaries}},
-		"5": {OwnerID: "ann", Tab: "picked", InTeam: true, Rule: crewTeamAgentRule{Audience: crewTeamAudienceChosen, People: []string{"bob"}}},
 		"6": {OwnerID: "bob", Tab: "theirs", InTeam: true},
 	}}
-	for tab, want := range map[string]string{"whole": "", "only-me": "only_me", "private": "chat_not_whole", "summaries": "chat_not_whole", "picked": "chosen_people", "theirs": "agent_not_in_team", "": "agent_not_in_team"} {
+	for tab, want := range map[string]string{"whole": "", "only-me": "only_me", "private": "chat_not_whole", "summaries": "chat_not_whole", "theirs": "agent_not_in_team", "": "agent_not_in_team"} {
 		if got := crewTeamTabNotForWholeTeam(team, "ann", tab); got != want {
 			t.Errorf("%q: %q, want %q", tab, got, want)
 		}

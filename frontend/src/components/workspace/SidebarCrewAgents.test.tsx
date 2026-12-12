@@ -116,12 +116,12 @@ it('shows sharing marks only on shared agents and leaves private agents clean', 
  f.extra = Array.from({ length: 5 }, (_, index) => ({
   tabId: `shared-${index}`, name: `Shared agent ${index}`, inTeam: true,
   teamShare: index === 0
-   ? { inTeam: true, audience: 'whole_team', chatShare: 'agent' }
+   ? { inTeam: true, chatShare: 'agent' }
    : index === 1
-   ? { inTeam: true, audience: 'chosen', chosenPeople: ['Ana', 'Sam'], chatShare: 'live' }
+   ? { inTeam: true, chatShare: 'summaries' }
    : index === 2
-   ? { inTeam: true, audience: 'whole_team', chatShare: 'summaries' }
-   : { inTeam: true, audience: 'whole_team', chatShare: 'live' },
+   ? { inTeam: true, chatShare: 'summaries' }
+   : { inTeam: true, chatShare: 'live' },
  }))
  try {
   await act(async () => root.render(<SidebarCrewAgents projectId="crew" />))
@@ -134,14 +134,10 @@ it('shows sharing marks only on shared agents and leaves private agents clean', 
   const summariesMark = host.querySelector('button[role="listitem"] [aria-label*="Summaries only"]')
   expect(summariesMark?.className).toContain('hidden')
   expect(summariesMark?.className).toContain('group-hover:inline-flex')
-  const chosenMark = host.querySelector('button[role="listitem"] [aria-label="Shared with Ana, Sam · Chat readable"]')
-  expect(chosenMark?.className).toContain('hidden')
-  expect(chosenMark?.className).toContain('group-hover:inline-flex')
   const tips = [...host.querySelectorAll('button[role="listitem"]')].map(row => row.getAttribute('title') || '')
   expect(tips.some(tip => tip.includes('Only you'))).toBe(false)
   expect(tips.some(tip => tip.includes('Private chat'))).toBe(true)
   expect(tips.some(tip => tip.includes('Summaries only'))).toBe(true)
-  expect(tips.some(tip => tip.includes('Shared with Ana, Sam · Chat readable'))).toBe(true)
   expect(tips.some(tip => tip.includes('Team: everyone on the Team can ask it, hand it work and read its chat'))).toBe(true)
   expect(host.textContent).not.toMatch(/In team unless marked with a lock|All in team/)
  } finally { f.extra = []; await act(async () => root.unmount()) }

@@ -592,5 +592,5 @@ func crewTeamOnlineScheduleChatShared(t crewTeam, onlineID, onlineOwner, viewer 
 	if !ok {
 		a, ok = t.registeredAgent(crewTeamProjectMakerID(onlineID, maker), key)
 	}
-	return ok && a.InTeam && a.Rule.chosen(viewer)
+	return ok && a.InTeam
 }

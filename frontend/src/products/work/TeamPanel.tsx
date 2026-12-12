@@ -3,6 +3,7 @@ import type { TeamOnlineProject, TeamOverlap, TeamPairRequest, TeamTabPerson, Te
 import { TeamSidebarRowActions } from './TeamSidebarRowActions'
 import type { TeamFeedItem } from '../../generated/team'
 import { WorkContextChip } from './WorkContextChip'
+import { AgentCardOnHover } from './AgentCardPreview'
 import { OverlapChip } from './OverlapChip'
 import { CodingCliIcon } from '../../components/chat/CodingCliIcon'
 import { AgentPlaceMark } from '../../components/chat/AgentIcon'
@@ -17,7 +18,7 @@ const teamAgentSharing = (row: TeamPanelAgent) => row.can_pair_write ? 'chat-tog
 
 /** All rows and live lines are already admitted/filtered by the server. */
 export type TeamPanelAgent = AvatarFields & {
- purpose?: string; examples?: string[]
+ purpose?: string; examples?: string[]; when_others_ask?: string
  connection?: string; id: string; name: string; person: string; person_id?: string; online_project?: string; mine: boolean
  address?: string; in_team?: boolean; terminal?: boolean; can_fork?: boolean; pair_request?: TeamPairRequest; pair_joined?: boolean; in_chat?: boolean
  client_build?:string; update_needed?:boolean; cli?: string; engine?: string; model_id?: string; reasoning_effort?: string
@@ -26,7 +27,7 @@ export type TeamPanelAgent = AvatarFields & {
  work_context?: WorkContext
  overlaps?: TeamOverlap[]
 }
-export type TeamPanelShared = { key: string; name: string; chosen?: number }
+export type TeamPanelShared = { key: string; name: string }
 export type TeamPanelEvent = TeamFeedItem
 export type TeamPanelView = 'live' | 'agents' | 'shared'
 const titles: Record<TeamPanelView,string> = {live:'Team', agents:'All agents', shared:'Shared by you'}
@@ -95,7 +96,7 @@ export function TeamPanel({scope,connection,target,agents,onAsk,people=[],select
   // row keeps a line only when the agent waits for someone.
   const waitingLine=row.activity==='waiting'?status(row):''
   const workedLine=recentlyWorked(row)?`worked ${formatRelativeIso(row.last_message_at,{style:'long'})}`:''
-  const rowButton=<button key={row.id} type="button" data-testid={TID.TEAM_AGENT} data-id={row.id} data-sharing={teamAgentSharing(row)} aria-label={`Open ${row.person}'s ${row.name}`} onClick={()=>onAsk(row)} title={agentPurposeTooltip(row,[runtime(row,true),status(row),!row.mine&&MODE_WORD[teammateChatMode({canPairWrite:row.can_pair_write,chatShare:row.chat_share})],row.update_needed&&'Update needed',row.last_message].filter(Boolean).join(' · '))} className={`group flex w-full min-w-0 flex-col gap-0.5 rounded-md px-1.5 py-1 text-left hover:bg-background/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${state==='idle'?'opacity-65':''}`}>
+  const rowButton=<button key={row.id} type="button" data-testid={TID.TEAM_AGENT} data-id={row.id} data-sharing={teamAgentSharing(row)} aria-label={`Open ${row.person}'s ${row.name}`} onClick={()=>onAsk(row)} title={target&&!row.mine?undefined:agentPurposeTooltip(row,[runtime(row,true),status(row),!row.mine&&MODE_WORD[teammateChatMode({canPairWrite:row.can_pair_write,chatShare:row.chat_share})],row.update_needed&&'Update needed',row.last_message].filter(Boolean).join(' · '))} className={`group flex w-full min-w-0 flex-col gap-0.5 rounded-md px-1.5 py-1 text-left hover:bg-background/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${state==='idle'?'opacity-65':''}`}>
    <span className="flex w-full min-w-0 items-center gap-1.5">
     <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">{name(row)}</span>
     {row.mine&&row.online_project&&row.in_team===false&&<span className="shrink-0 text-[10px] text-muted-foreground" title="Not shared with the Team">Only you</span>}
@@ -109,8 +110,10 @@ export function TeamPanel({scope,connection,target,agents,onAsk,people=[],select
    {(row.work_context?.team_issue||!!row.overlaps?.length)&&<span className="flex w-full min-w-0 flex-wrap items-center gap-1 pl-3 pt-0.5">{row.work_context&&<WorkContextChip workContext={row.work_context} compact/>}{!!row.overlaps?.length&&<OverlapChip overlaps={row.overlaps} compact/>}</span>}
   </button>
   // Ask, Summarize, Pair and Fork: icons on hover in the list, full buttons on the person's own page.
+  // Pointing at a teammate's agent opens its card beside the row (owner, 12 Dec).
+  const card={name:name(row),owner:row.mine?undefined:row.person,purpose:row.purpose,limits:row.when_others_ask,examples:row.examples,workContext:row.work_context}
   if(!target||row.mine)return rowButton
-  return <div key={row.id} className="group/row relative">{rowButton}<TeamSidebarRowActions target={target} row={row} onAsk={()=>onAsk(row)} icons={list}/></div>
+  return <AgentCardOnHover key={row.id} card={card}><div className="group/row relative">{rowButton}<TeamSidebarRowActions target={target} row={row} onAsk={()=>onAsk(row)} icons={list}/></div></AgentCardOnHover>
  }
  const selected=selectedUser||selectedProject
  // One row per person, not per agent (owner, 11 Dec): photo, name and what they're on; their agents are one click in.
@@ -173,6 +176,6 @@ export function TeamPanel({scope,connection,target,agents,onAsk,people=[],select
    {!selected&&files&&<div className={teammates.length+onlineProjects.length>0?'border-t border-border/60 pt-2':undefined}>{files}</div>}
   </>}
   {view==='agents'&&<><input type="search" name="team-agents-search" aria-label="Search Team agents" placeholder="Search agents or people…" value={query} onChange={e=>setQuery(e.target.value)} className="w-full rounded border border-border bg-background px-2 py-1.5 text-xs"/><div aria-label="All Team agents" className="space-y-0.5">{results.map(row=>agent(row))}{!results.length&&<p className="text-xs text-muted-foreground">No matching agents.</p>}</div></>}
-  {view==='shared'&&<div aria-label="Your shared agents">{shared.map(row=><button key={row.key} type="button" onClick={()=>onShared?.(row)} className={button}><Users aria-hidden="true" className="h-4 w-4 shrink-0 text-muted-foreground"/><span className="min-w-0 flex-1"><span className="block truncate text-xs">{row.name}</span><span className="block text-[10px] text-muted-foreground">{row.chosen===undefined?'Whole team':`${row.chosen} chosen`}</span></span><Pencil aria-hidden="true" className="h-3 w-3 text-muted-foreground"/></button>)}</div>}
+  {view==='shared'&&<div aria-label="Your shared agents">{shared.map(row=><button key={row.key} type="button" onClick={()=>onShared?.(row)} className={button}><Users aria-hidden="true" className="h-4 w-4 shrink-0 text-muted-foreground"/><span className="min-w-0 flex-1"><span className="block truncate text-xs">{row.name}</span><span className="block text-[10px] text-muted-foreground">Whole team</span></span><Pencil aria-hidden="true" className="h-3 w-3 text-muted-foreground"/></button>)}</div>}
  </section>
 }

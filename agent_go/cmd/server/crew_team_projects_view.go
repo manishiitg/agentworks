@@ -35,12 +35,11 @@ type crewProjectInTeam struct {
 
 // crewProjectTeamAgent is one of the project's agents on its Access page, with who it is shared with in the Team.
 type crewProjectTeamAgent struct {
-	ID      string                  `json:"id"`
-	Name    string                  `json:"name"`
-	Maker   string                  `json:"maker"`
-	Mine    bool                    `json:"mine"`
-	Sharing string                  `json:"sharing"` // only_me, whole_team or chosen
-	Chosen  []crewProjectTeamPerson `json:"chosen,omitempty"`
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Maker   string `json:"maker"`
+	Mine    bool   `json:"mine"`
+	Sharing string `json:"sharing"` // only_me or whole_team
 }
 
 type crewProjectTeamPerson struct {
@@ -57,11 +56,6 @@ func crewProjectTeamAgents(t crewTeam, project, viewer string) []crewProjectTeam
 			continue
 		}
 		row := crewProjectTeamAgent{ID: a.ID, Name: firstNonEmptyTrimmed(a.Name, "Agent"), Maker: crewPersonShortName(maker), Mine: maker == viewer, Sharing: crewTeamRowAudience(t, a)}
-		if row.Sharing == crewTeamAudienceChosen {
-			for _, id := range a.Rule.People {
-				row.Chosen = append(row.Chosen, crewProjectTeamPerson{ID: id, Name: crewPersonShortName(id)})
-			}
-		}
 		out = append(out, row)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })

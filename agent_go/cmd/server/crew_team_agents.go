@@ -383,13 +383,12 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 		}
 		// The caller's own agents in an online project stay listed when not shared, as their others do (#6792).
 		if out[i].UserID != caller && !crewTeamProjectOwnedBy(t, out[i].UserID, caller) {
-			person := out[i].UserID
 			pairNow := now.UTC()
 			out[i].Agents = slices.DeleteFunc(out[i].Agents, func(a crewTeamAgent) bool {
 				if t.pairAllows(a.ID, caller, pairNow) {
 					return false
 				}
-				return !a.InTeam || !t.agentRule(person, crewTeamRuleKey(ctx, t, person, a.ChatKey)).chosen(caller)
+				return !a.InTeam
 			})
 		}
 	}

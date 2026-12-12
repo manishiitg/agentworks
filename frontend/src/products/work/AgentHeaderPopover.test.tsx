@@ -11,7 +11,7 @@ import { openTeammateAgent } from './openTeammateAgent'
 
 vi.mock('../../utils/agentPurposeDraft',()=>({fillLastAgentDraft:vi.fn(),fillOwnTabDraft:vi.fn(()=>true),sendAgentSetup:vi.fn(()=>true)}))
 vi.mock('./AgentSharingRow',()=>({teamAgentChatTab:()=>({tabId:'exact-own-agent'})}))
-const fixture = vi.hoisted(() => ({ row: { key: 'agent-1', mine: true, audience: 'whole_team', chosen_people: [], when_others_ask: 'Answer theme questions.', uses: [{ name: 'Project files', kind: 'files' }], can_edit_rule: true } }))
+const fixture = vi.hoisted(() => ({ row: { key: 'agent-1', mine: true, when_others_ask: 'Answer theme questions.', uses: [{ name: 'Project files', kind: 'files' }], can_edit_rule: true } }))
 vi.mock('./teamApi', () => ({ useTeamTab: () => ({ target: { project: 'crew' }, view: { team:{on:true}, agents: [fixture.row], people: [] } }), teamRequest: vi.fn(async () => ({})), teamChanged: vi.fn(), teamFailure: (e: Error) => ({ message: e.message }), crewSharePage: vi.fn() }))
 vi.mock('./TeamTab', () => ({ Saving: ({ children }: any) => children, AgentDetails: () => <div>Project files</div>, TeamTab: ({agents}:any) => <div>{agents}</div>, LeaveTeam: () => null, teamSettlingServer: () => '' }))
 vi.mock('./TeamAgentAsk', () => ({ AgentAskThread: () => <div>Online conversation</div> }))
@@ -19,7 +19,7 @@ vi.mock('./openTeammateAgent', () => ({ openTeammateAgent: vi.fn() }))
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 afterEach(() => vi.clearAllMocks())
 
-const agent: any = { key: 'agent-1', name: 'Reviewer', ask: { on: true, can_change: true, can_edit: true, title: 'Share with the team', summary:'SERVER CURRENT CHOICES', setup_ask:'Explain these saved choices, and offer changes.', chat_share: 'agent', share: 'team', chat_private: true, chat_options: [{ value: 'whole', label: 'Whole chat', line: 'Read it.' }, { value: 'private', label: 'Private', line: 'Ask only.' }], share_options: [{ value: 'only_me', label: 'Only me', line: 'Nobody else.' }, { value: 'team', label: 'Team', line: 'Ask it.' }], line: 'Only you', purpose: 'Reviews layouts.', limits: 'Answer theme questions.', needs_setup: false, change_ask: 'CHANGE IN CHAT' } }
+const agent: any = { key: 'agent-1', name: 'Reviewer', ask: { on: true, can_change: true, can_edit: true, title: 'Share with the team', summary:'SERVER CURRENT CHOICES', setup_ask:'Explain these saved choices, and offer changes.', chat_share: 'agent', share: 'team', chat_private: true, chat_options: [{ value: 'whole', label: 'Whole chat', line: 'Read it.' }, { value: 'summaries', label: 'Summaries only', line: 'Ask only.' }], share_options: [{ value: 'only_me', label: 'Only me', line: 'Nobody else.' }, { value: 'team', label: 'Team', line: 'Ask it.' }], line: 'Only you', purpose: 'Reviews layouts.', limits: 'Answer theme questions.', needs_setup: false, change_ask: 'CHANGE IN CHAT' } }
 
 it('uses the same admitted agent-rule payloads in the header and right panel', async () => {
  const host = document.createElement('div'); document.body.append(host); const root = createRoot(host)
@@ -36,12 +36,10 @@ it('uses the same admitted agent-rule payloads in the header and right panel', a
     await act(async()=>openSharing().click())
     expect(host.querySelector('[role="radiogroup"][aria-label="Share with the team"]')?.closest('[hidden]')).toBeNull()
    }
-   // #5126: under Team, Who can ask it and What they see of your chat show at once, nested under the share choice.
-   expect(host.querySelector('section[aria-label="For teammates"]')?.textContent).toContain('Answer theme questions.')
-   await act(async () => host.querySelector<HTMLButtonElement>('[role="radiogroup"][aria-label="Who can ask"] [role="radio"]:last-child')!.click())
-   expect(teamRequest).toHaveBeenLastCalledWith({project:'crew',connection:undefined},'/agent-rule','POST',{agent_key:'agent-1',audience:'chosen',chosen_people:[]})
-   // Whole chat, Summaries only or Private is sent as the chat's level; the server applies it.
-   await act(async () => host.querySelector<HTMLButtonElement>('[role="radiogroup"][aria-label="What they see of your chat"] [role="radio"]:first-of-type')!.click())
+   // Sharing menu (owner, 12 Dec): under Team, the card exactly as teammates see it, then one switch for the whole chat.
+   expect(host.querySelector('section[aria-label="What teammates see"]')?.textContent).toContain('Answer theme questions.')
+   expect(host.querySelector('[aria-label="Who can ask"]')).toBeNull()
+   await act(async () => host.querySelector<HTMLButtonElement>('[role="switch"]')!.click())
    expect(teamRequest).toHaveBeenLastCalledWith({project:'crew',connection:undefined},'/agent-rule','POST',{agent_key:'agent-1',chat_level:'whole'})
    await act(async () => host.querySelector<HTMLButtonElement>('[role="radiogroup"][aria-label="Share with the team"] [role="radio"]:first-child')!.click())
    expect(teamRequest).toHaveBeenLastCalledWith({project:'crew',connection:undefined},'/agent-rule','POST',{agent_key:'agent-1',share:'only_me'})

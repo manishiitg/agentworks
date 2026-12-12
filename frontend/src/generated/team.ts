@@ -253,7 +253,6 @@ export interface TeamTabPresence {
 export interface TeamTabAgent {
   activity?: TeamActivityStatus;
   address?: string;
-  audience?: TeamPairScope;
   avatar_color?: string;
   avatar_icon?: string;
   avatar_url?: string;
@@ -264,7 +263,6 @@ export interface TeamTabAgent {
   can_set_purpose: boolean;
   chat_private_line?: string;
   chat_share: string;
-  chosen_people?: TeamAudiencePerson[];
   cli?: string;
   client_build?: string;
   detail: string;

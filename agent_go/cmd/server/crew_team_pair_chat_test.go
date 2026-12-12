@@ -48,8 +48,10 @@ func TestCrewTeamPairChatAdmissionAndOwnQueueCancel(t *testing.T) {
 				ChatKey: "pair-proj:chat:helper",
 				Name:    "Checkout refactor",
 				Place:   "server",
-				InTeam:  true,
-				Rule:    crewTeamAgentRule{ChatShare: crewChatShareLive, Audience: crewTeamAudienceChosen, People: []string{"priya"}},
+				// Private (an agent once limited to picked people reads as Private, owner 12 Dec); Pair still
+				// admits its chosen people.
+				InTeam: false,
+				Rule:   crewTeamAgentRule{ChatShare: crewChatShareLive},
 			},
 			"team-agent-full": {
 				ID:      "team-agent-full",

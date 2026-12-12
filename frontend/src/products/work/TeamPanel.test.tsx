@@ -179,6 +179,14 @@ it('renders compact Ask, Pair and Fork actions on teammate rows when target is s
  expect(sharedActions.querySelector('button[aria-label="Ask Colleague to pair"]')).toBeTruthy()
  expect(sharedActions.querySelector('button[aria-label="Fork Tunnel POC to my Mac"]')).toBeTruthy()
 
+ // Owner, 12 Dec: pointing at a teammate's agent opens its card (line, Ask it to) beside the row.
+ vi.useFakeTimers()
+ try {
+  await act(async()=>{sharedActions.dispatchEvent(new MouseEvent('mouseover',{bubbles:true}));vi.advanceTimersByTime(400)})
+  const card=document.querySelector('[role="tooltip"] [data-testid="agent-card"]')
+  expect(card?.textContent).toContain('Review shared changes')
+  expect(card?.textContent).toContain('Check a patch')
+ } finally { vi.useRealTimers() }
  const privateActions=host.querySelector('[aria-label="Actions for Perf audit"]')!
  expect(privateActions.querySelector('button[aria-label="Ask Perf audit"]')).toBeTruthy()
  expect(privateActions.querySelector('button[aria-label="Ask Colleague to pair"]')).toBeTruthy()

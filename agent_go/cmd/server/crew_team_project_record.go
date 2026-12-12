@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"strings"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentworksclient"
@@ -15,7 +14,7 @@ import (
 
 // Online project chats in a linked Team always use the project's own record (#4940, #6102). A Team that includes an
 // online project keeps a row for each of the project's agents (owner project:<id>/<maker>) so the agent has an ID
-// and an address there. Whether it is shared, with whom, at which chat level and with which limits is saved once, on
+// and an address there. Whether it is shared, at which chat level and with which limits is saved once, on
 // the project's own team.json by (maker, chat), and every read of the Team takes it from there. Changes made from the
 // Team are saved on the project's record, and the Teams are told to read again. An agent the project's record does
 // not have yet (its maker never shared or set it up there) keeps the Team row's own values.
@@ -54,7 +53,6 @@ func (t crewTeam) projectRecordRow(a crewTeamRegisteredAgent) (crewTeamRegistere
 		return a, false
 	}
 	a.InTeam, a.Rule = canon.InTeam, canon.Rule
-	a.Rule.People = slices.Clone(canon.Rule.People)
 	if strings.TrimSpace(canon.Purpose) != "" {
 		a.Purpose = canon.Purpose
 	}
@@ -83,8 +81,8 @@ func (t crewTeam) withProjectRecords() crewTeam {
 			agents = maps.Clone(t.Agents)
 		}
 		agents[id] = row
-		logOnChange("team_project_record_row|"+t.ProjectID+"|"+id, "[CREW_TEAM] project=%s event=project_record_row agent=%s online_project=%s team_copy_in_team=%t in_team=%t chat_share=%q audience=%q reason=%q",
-			t.ProjectID, id, crewTeamRowProject(t, a.OwnerID), a.InTeam, row.InTeam, row.Rule.ChatShare, row.Rule.audienceName(), "the project's own record differs from the Team's copy")
+		logOnChange("team_project_record_row|"+t.ProjectID+"|"+id, "[CREW_TEAM] project=%s event=project_record_row agent=%s online_project=%s team_copy_in_team=%t in_team=%t chat_share=%q reason=%q",
+			t.ProjectID, id, crewTeamRowProject(t, a.OwnerID), a.InTeam, row.InTeam, row.Rule.ChatShare, "the project's own record differs from the Team's copy")
 	}
 	if agents != nil {
 		t.Agents = agents

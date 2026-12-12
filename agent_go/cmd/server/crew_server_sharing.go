@@ -24,8 +24,7 @@ func crewServerProjectBuilder(project, user string) bool {
 	return root != "" && crewSeatBuilder(root, user)
 }
 
-// crewServerProjectAudiencePeople are the active people an agent in a server project may be shared with when
-// audience is "chosen": active builders (main owner + co-owners) plus active members of every linked Team.
+// crewServerProjectAudiencePeople are the active people a Pair on an agent in a server project may include: active builders (main owner + co-owners) plus active members of every linked Team.
 func crewServerProjectAudiencePeople(project string) []string {
 	if IsLocalMode() || strings.TrimSpace(project) == "" || !crewLivesOnServer(project) {
 		return nil
@@ -101,7 +100,7 @@ func crewServerCoOwnerAdmits(project, maker, chatKey, viewer string) (bool, crew
 		return false, crewTeamAgentRule{}
 	}
 	inTeam, rule := crewServerCoOwnerRule(project, maker, chatKey)
-	if !inTeam || !rule.chosen(viewer) {
+	if !inTeam {
 		return false, rule
 	}
 	return true, rule
@@ -279,8 +278,6 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 			Examples:         a.Examples,
 			CanSetPurpose:    true,
 			ChatShare:        chatShare,
-			Audience:         apicontract.TeamPairScope(rule.audienceName()),
-			People:           crewServerAudiencePeople(rule),
 			NeedsSetup:       inTeam && crewTeamAgentSetupMissing(a.Purpose, rule.WhenOthersAsk) != "",
 			Activity:         apicontract.TeamActivityStatus(a.Activity),
 			StatusLabel:      a.StatusLabel,
@@ -386,24 +383,13 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 					Online:           true,
 					Activity:         activity,
 					ChatShare:        chatShare,
-					Audience:         rule.audienceName(),
+					Audience:         crewTeamAudienceWholeTeam,
 					Address:          address,
 					ChatReadable:     crewChatShareReadable(chatShare),
 				},
 			})
 		}
 	}
-}
-
-func crewServerAudiencePeople(rule crewTeamAgentRule) []crewTeamAudiencePerson {
-	if rule.Audience != crewTeamAudienceChosen || len(rule.People) == 0 {
-		return nil
-	}
-	out := make([]crewTeamAudiencePerson, 0, len(rule.People))
-	for _, id := range rule.People {
-		out = append(out, crewTeamAudiencePerson{UserID: id, Name: crewPersonShortName(id)})
-	}
-	return out
 }
 
 // crewServerPairAgent resolves a server-project agent (by registered ID or ChatKey) for pair-send and chat-presence.
