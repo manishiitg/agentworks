@@ -5,7 +5,7 @@ import { expect, it, vi } from 'vitest'
 import { useChatStore } from '../../stores/useChatStore'
 import { agentApi } from '../../services/api'
 import { NextStepsCard, NextStepsSlot, NextStepsSlotHost, resetDismissedNextStepsForTest, useIsNextStepsDismissed, useNextSteps } from './NextStepsCard'
-import type { NextOption } from '../../utils/nextSteps'
+import { diagnoseNextSteps, type NextOption } from '../../utils/nextSteps'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -126,4 +126,32 @@ it('persists dismissal across switching chats, clears left-menu Pick state, and 
     forwardSpy.mockRestore()
     resetDismissedNextStepsForTest()
   }
+})
+
+it('falls back inline when a registered slot host is detached from the DOM', () => {
+  const { el, render } = mount(<>
+    <div data-testid="transcript"><NextStepsSlotHost slotId="tab-detached" /></div>
+    <div data-testid="composer"><NextStepsSlot tabId="tab-detached"><p>card</p></NextStepsSlot></div>
+  </>)
+  expect(text(el, 'transcript')).toBe('card')
+  expect(text(el, 'composer')).toBe('')
+  const host = el.querySelector('[data-next-steps-slot="tab-detached"]')!
+  host.remove()
+  // Re-render while NextStepsSlotHost is still mounted in React (its ref callback has not fired null):
+  render(<>
+    <div data-testid="transcript"><NextStepsSlotHost slotId="tab-detached" /></div>
+    <div data-testid="composer"><NextStepsSlot tabId="tab-detached"><p>card-after-detach</p></NextStepsSlot></div>
+  </>)
+  expect(text(el, 'composer')).toBe('card-after-detach')
+})
+
+it('diagnoses why currentNextStepsEvent matched or returned undefined', () => {
+  const block = 'Done.\n```next\n{"summary":"S","question":"Q?","options":["A"]}\n```'
+  expect(diagnoseNextSteps(undefined).reason).toBe('no_events')
+  expect(diagnoseNextSteps([{ id: 'u1', type: 'user_message', timestamp: '2026-12-12T10:00:00Z', data: { data: { content: 'hi' } } }]).reason).toBe('user_after_reply')
+  expect(diagnoseNextSteps([{ id: 'c1', type: 'unified_completion', timestamp: '2026-12-12T10:00:00Z', data: { data: { final_result: 'plain reply' } } }]).reason).toBe('no_next_block')
+  expect(diagnoseNextSteps([
+    { id: 'c1', type: 'unified_completion', timestamp: '2026-12-12T10:00:00Z', data: { data: { final_result: block } } },
+    { id: 'cc1', type: 'context_compaction', timestamp: '2026-12-12T10:01:00Z', data: { data: { phase: 'end' } } },
+  ]).reason).toBe('matched')
 })

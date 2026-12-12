@@ -7,7 +7,7 @@ import { applyNextPromptKey } from '../utils/nextPrompt'
 import { useNextPrompt } from './chat/useNextPrompt'
 import { NextStepsCard, NextStepsSlot, nextOptionMode, useNextSteps } from './chat/NextStepsCard'
 import { NextCardForwardLine } from './chat/WorkerForwardLine'
-import type { NextOption } from '../utils/nextSteps'
+import { diagnoseNextSteps, type NextOption } from '../utils/nextSteps'
 import { BtwPanel } from './chat/BtwPanel'
 import { DiscussPanel } from './chat/DiscussPanel'
 import { LimitsPanel } from './chat/LimitsPanel'
@@ -82,7 +82,7 @@ import { hasChatSubmissionContent, type ChatSubmissionOptions } from '../utils/c
 import { isAccessRefusal } from '../platform/chat/submissionFailure'
 import { liveTerminalControlKey } from '../utils/liveTerminalKeys'
 import type { DurableChatQueueHandle } from './chat/DurableChatQueue'
-import { recordChatSubmissionTelemetry } from '../utils/chatDeliveryTelemetry'
+import { recordChatSubmissionTelemetry, recordNextCardDiagnostic } from '../utils/chatDeliveryTelemetry'
 import { chatUsesStructuredTransport, shouldRouteChatInputToLiveTransport } from '../utils/liveInputSubmission'
 import { effectiveLLMUnderLock, effectiveProviderUnderLock, runtimeStatusLLMChoice } from '../utils/effectiveLLM'
 import { type ChatTabConfig } from '../stores/useChatStore'
@@ -2404,6 +2404,34 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   // Like Claude Desktop: the card stays while the person types and goes when they send; typing only drops its Cmd+Enter shortcut.
   // Hide while a plan approval surface or blocking choice card is active so two Approve bars never compete.
   const nextSteps = useNextSteps(tabSessionId, !isTurnInFlight && !isViewOnly && !planReady && !pendingNativeChoice && !typedAnswer?.plan)
+  const serverNextCardWaiting = activeSession?.runtime_state?.next_card_waiting === true
+  const typedAnswerPlan = Boolean(typedAnswer?.plan)
+  useEffect(() => {
+    if (!tabSessionId || !activeTabId || !serverNextCardWaiting || nextSteps.steps) return
+    const events = useChatStore.getState().tabEvents?.[tabSessionId]
+    const diag = diagnoseNextSteps(events)
+    const reason = isTurnInFlight
+      ? 'turn_in_flight'
+      : isViewOnly
+        ? 'view_only'
+        : planReady
+          ? 'plan_ready'
+          : pendingNativeChoice
+            ? 'native_choice'
+            : typedAnswerPlan
+              ? 'typed_plan'
+              : nextSteps.dismissed
+                ? 'dismissed_local'
+                : diag.reason
+    recordNextCardDiagnostic(
+      tabSessionId,
+      activeTabId,
+      'hidden',
+      reason,
+      `avail=${Number(!isTurnInFlight)}${Number(!isViewOnly)}${Number(!planReady)}${Number(!pendingNativeChoice)}${Number(!typedAnswerPlan)} dism=${Number(nextSteps.dismissed)} ${diag.detail}`,
+      diag.eventId,
+    )
+  }, [tabSessionId, activeTabId, serverNextCardWaiting, nextSteps.steps, nextSteps.dismissed, isTurnInFlight, isViewOnly, planReady, pendingNativeChoice, typedAnswerPlan])
   // A card answer may be a goal or a plan (owner, 28 Nov); where this chat's app has neither, its plain text is sent.
   const developerMode = useDeveloperMode()
   const nextModes = useMemo(() => ({ goal: developerMode && nativeGoalSupported && !isViewOnly, plan: nativePlanSupported }), [developerMode, nativeGoalSupported, isViewOnly, nativePlanSupported])
@@ -3426,7 +3454,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
           {activeTabId && <DiscussPanel tabId={activeTabId} workspacePath={agentProfileWorkspace || ''} onAddToChat={text => routeSubmit(text, 'queue')} />}
           {tabSessionId && activeTabId && <TodoBar key={tabSessionId} sessionId={tabSessionId} busy={isTurnInFlight}
             onContinue={isViewOnly ? undefined : () => { void onSubmit(TODO_CONTINUE_MESSAGE, { sourceTabId: activeTabId, deliveryMode: 'steer', submissionId: randomUUID() }) }} />}
-          {nextSteps.steps && activeTabId && <NextStepsSlot tabId={activeTabId}><NextStepsCard steps={nextSteps.steps} shortcut={composerIdle} footer={tabSessionId && <NextCardForwardLine forwardAt={activeSession?.runtime_state?.waiting_for_user ? undefined : activeSession?.runtime_state?.forward_at} parent={activeSession?.runtime_state?.forward_parent} awaitingFrom={activeSession?.runtime_state?.awaiting_from} onAction={action => agentApi.forwardWorkerQuestion(tabSessionId, 'next-card', action)} />} onDismiss={nextSteps.dismiss} modes={nextModes} onPick={pickNextOption} onTurnOff={tabSessionId ? () => { void changeChatContext(tabSessionId, { next_steps: false }) } : undefined} onTurnOn={tabSessionId ? () => { void changeChatContext(tabSessionId, { next_steps: true }) } : undefined} /></NextStepsSlot>}
+          {nextSteps.steps && activeTabId && <NextStepsSlot tabId={activeTabId} sessionId={tabSessionId}><NextStepsCard steps={nextSteps.steps} shortcut={composerIdle} footer={tabSessionId && <NextCardForwardLine forwardAt={activeSession?.runtime_state?.waiting_for_user ? undefined : activeSession?.runtime_state?.forward_at} parent={activeSession?.runtime_state?.forward_parent} awaitingFrom={activeSession?.runtime_state?.awaiting_from} onAction={action => agentApi.forwardWorkerQuestion(tabSessionId, 'next-card', action)} />} onDismiss={nextSteps.dismiss} modes={nextModes} onPick={pickNextOption} onTurnOff={tabSessionId ? () => { void changeChatContext(tabSessionId, { next_steps: false }) } : undefined} onTurnOn={tabSessionId ? () => { void changeChatContext(tabSessionId, { next_steps: true }) } : undefined} /></NextStepsSlot>}
           <div ref={setMicBannerHost} className="empty:hidden" />
           {requestedSkillId && <div className="mx-3 my-1 flex items-center gap-2 text-xs">
             <span className="truncate rounded border border-border bg-muted px-2 py-1" title={requestedSkill ? `${requestedSkill.description} · ${requestedSkill.source}` : nativeSkillCatalog.error || nativeSkillCatalog.catalog.message}>Skill requested: {requestedSkill?.name || (nativeSkillCatalog.loading ? 'Loading…' : 'unavailable — refresh Skills')}</span>

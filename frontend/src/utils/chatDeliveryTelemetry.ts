@@ -205,6 +205,39 @@ export function recordTabMarkTelemetry(sessionId: string, tabId: string, status:
   if (timer === undefined) timer = window.setTimeout(flush, 100)
 }
 
+/** Why NextStepsCard did not appear on screen while the server reported next_card_waiting=true (or why a mounted
+ * card slot was detached/collapsed/offscreen). Content-free: IDs, event types, counts and flags only. */
+const lastNextCardDiag = new Map<string, number>()
+export function recordNextCardDiagnostic(
+  sessionId: string,
+  tabId: string,
+  status: string,
+  reason: string,
+  detail: string,
+  eventId?: string,
+): void {
+  if (typeof window === 'undefined' || !sessionId) return
+  const key = `${sessionId}:${status}:${reason}:${detail}`, now = Date.now()
+  if (now - (lastNextCardDiag.get(key) ?? 0) < 15_000) return
+  lastNextCardDiag.set(key, now)
+  if (lastNextCardDiag.size > 200) lastNextCardDiag.clear()
+  if (queue.length >= MAX_QUEUED_EVENTS) queue.shift()
+  queue.push({
+    sequence: ++sequence,
+    phase: 'tab_mark',
+    session_id: sessionId,
+    event_id: eventId,
+    event_type: 'next_card',
+    tab_id: tabId,
+    transport: reason,
+    delivery_status: status,
+    delivery_source: detail,
+    client_time: new Date().toISOString(),
+    performance_ms: Math.round(performance.now() * 1000) / 1000,
+  })
+  if (timer === undefined) timer = window.setTimeout(flush, 100)
+}
+
 let viewSwitchStartedAt = 0
 let viewSwitchWanted = ''
 let viewSwitchAdmittedAt = 0
