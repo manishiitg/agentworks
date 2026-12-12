@@ -17,6 +17,7 @@ import { openTeammateAgent } from '../../products/work/openTeammateAgent'
 import { closeTerminalConversation, useShownTerminalConversation } from '../../products/work/terminalConversationSelection'
 import { closeSidebarToolTab, useProjectSidebarToolTabs, useShownSidebarToolTab, useSidebarToolTabsStore, type SidebarPageKind, type SidebarToolTab } from '../../products/work/sidebarToolTabs'
 import { sidebarPageUnavailableReason, useSidebarPageRegistrations } from '../../products/work/sidebarPageRegistry'
+import { useDeveloperMode } from '../../products/work/useDeveloperTools'
 import { groupNames, useAgentGroups, useAgentGroupsStore } from './agentGroups'
 import { moveSidebarRow, sidebarAgentId, sidebarGroupId, sidebarRowsInOrder, useSidebarAgentOrder } from './sidebarAgentOrder'
 
@@ -176,8 +177,12 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
   }))
   // A native/hidden chat or a pinned Terminal/Preview/Page tab shown in the main canvas is the selected row; no app agent row is then (#6242, #6512, #6619).
   const nativeShown = Boolean(useShownTerminalConversation(isSelectedProject ? projectId : undefined, connectionId))
+  const developerMode = useDeveloperMode()
   const shownToolTab = useShownSidebarToolTab(isSelectedProject ? projectId : undefined, connectionId)
-  const toolTabs = useProjectSidebarToolTabs(projectId)
+  const rawToolTabs = useProjectSidebarToolTabs(projectId)
+  const toolTabs = developerMode
+    ? rawToolTabs
+    : rawToolTabs.filter(tab => tab.kind === 'page' && tab.page !== 'deploys' && tab.page !== 'workflows')
   const pageRegistrations = useSidebarPageRegistrations()
   const unavailableReasonForPin = (tab: SidebarToolTab): string | null => {
     if (tab.kind === 'terminal' && !local) return 'Terminal is only available on local projects.'
@@ -186,7 +191,7 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
         projectId,
         isLocal: local,
         isShared: false,
-        developerToolsActive: true,
+        developerToolsActive: developerMode,
         ref: tab.ref,
       })
     }

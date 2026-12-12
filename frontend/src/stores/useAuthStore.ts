@@ -5,6 +5,7 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { authApi, getAuthToken, setAuthToken, clearAuthToken } from '../services/api'
 import type { AuthUser, AuthProvider } from '../services/api'
+import type { UserExperienceMode } from '../services/api-types'
 import { getWorkspaceScopedStorageKey, getRawActiveWorkspaceId } from './useWorkspaceConnectionStore'
 import { switchChatAccount, migrateLegacyChatStateForVerifiedAccount } from './useChatStore'
 import { invalidateChatIdentity } from '../utils/chatIdentity'
@@ -33,6 +34,8 @@ const OAUTH_STATE_KEY = 'oauth_state'
 interface AuthState {
   // User state
   user: AuthUser | null
+  /** Account UI experience profile: standard (non-developer), developer, or '' for auto (#6607). */
+  experienceMode: UserExperienceMode
   isAuthenticated: boolean
   isLoading: boolean
   error: string | null
@@ -55,6 +58,7 @@ interface AuthState {
   exchangePhoneLoginCode: (code: string) => Promise<string | null | undefined>
   logout: () => Promise<void>
   checkAuth: (options?: { background?: boolean }) => Promise<void>
+  setExperienceMode: (mode: UserExperienceMode) => void
   clearError: () => void
 }
 
@@ -101,6 +105,7 @@ export const useAuthStore = create<AuthState>()(
       (set) => ({
         // Initial state
         user: null,
+        experienceMode: '',
         isAuthenticated: false,
         isLoading: false,
         error: null,
@@ -116,8 +121,9 @@ export const useAuthStore = create<AuthState>()(
           try {
             const response = await authApi.getAuthMode()
             if (!response.multi_user_mode) migrateLegacyChatStateForVerifiedAccount(null)
+            const multi = response.multi_user_mode || getRawActiveWorkspaceId() !== 'local'
             set({
-              isMultiUserMode: response.multi_user_mode || getRawActiveWorkspaceId() !== 'local',
+              isMultiUserMode: multi,
               isQROnlyMode: response.qr_only_mode === true,
               isMultiUserModeChecked: true,
               providers: response.providers || [],
@@ -125,6 +131,14 @@ export const useAuthStore = create<AuthState>()(
               messagingOnly: response.messaging_only === true,
               error: null,
             })
+            if (!multi) {
+              void authApi.getAccountProfile()
+                .then(profile => {
+                  const next: UserExperienceMode = profile.experience_mode === 'standard' || profile.experience_mode === 'developer' ? profile.experience_mode : ''
+                  set({ experienceMode: next })
+                })
+                .catch(() => { /* Keep persisted local profile mode if offline. */ })
+            }
           } catch (error) {
             console.error('[AUTH] Failed to check auth mode:', error)
             // An unreachable mode endpoint is not evidence of a single-user server.
@@ -149,6 +163,7 @@ export const useAuthStore = create<AuthState>()(
             setAuthToken(response.token)
             set({
               user: response.user,
+              experienceMode: response.user.experience_mode === 'standard' || response.user.experience_mode === 'developer' ? response.user.experience_mode : '',
               isAuthenticated: true,
               isLoading: false,
               error: null
@@ -204,6 +219,7 @@ export const useAuthStore = create<AuthState>()(
             setAuthToken(response.token)
             set({
               user: response.user,
+              experienceMode: response.user.experience_mode === 'standard' || response.user.experience_mode === 'developer' ? response.user.experience_mode : '',
               isAuthenticated: true,
               isLoading: false,
               error: null
@@ -229,6 +245,7 @@ export const useAuthStore = create<AuthState>()(
             setAuthToken(response.token)
             set({
               user: response.user,
+              experienceMode: response.user.experience_mode === 'standard' || response.user.experience_mode === 'developer' ? response.user.experience_mode : '',
               isAuthenticated: true,
               isLoading: false,
               error: null
@@ -282,6 +299,7 @@ export const useAuthStore = create<AuthState>()(
             switchChatAccount(user.id)
             set({
               user,
+              experienceMode: user.experience_mode === 'standard' || user.experience_mode === 'developer' ? user.experience_mode : '',
               isAuthenticated: true,
               isLoading: false
             })
@@ -298,6 +316,11 @@ export const useAuthStore = create<AuthState>()(
           }
         },
 
+        setExperienceMode: (mode: UserExperienceMode) => set(state => ({
+          experienceMode: mode,
+          user: state.user ? { ...state.user, experience_mode: mode } : state.user,
+        })),
+
         // Clear error
         clearError: () => set({ error: null }),
       }),
@@ -306,6 +329,7 @@ export const useAuthStore = create<AuthState>()(
         partialize: (state) => ({
           // Only persist user data, not loading/error states
           user: state.user,
+          experienceMode: state.experienceMode,
           isAuthenticated: state.isAuthenticated,
         }),
       }

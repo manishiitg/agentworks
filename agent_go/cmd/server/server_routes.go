@@ -71,6 +71,7 @@ func (api *StreamingAPI) newServerRouter() (*mux.Router, *mux.Router) {
 	apiRouter.HandleFunc("/auth/me", api.handleGetCurrentUser).Methods("GET")
 	apiRouter.HandleFunc("/account/avatar", api.handleUserAvatar).Methods("GET", "PUT")
 	apiRouter.HandleFunc("/account/avatars/{user}", api.handleUserAvatarImage).Methods("GET")
+	apiRouter.HandleFunc("/account/profile", api.handleUserProfile).Methods("GET", "PUT")
 	apiRouter.HandleFunc("/auth/mode", api.handleGetAuthMode).Methods("GET")
 	apiRouter.HandleFunc("/client-telemetry/chat-delivery", api.handleClientChatTelemetry).Methods("POST", "OPTIONS")
 	apiRouter.HandleFunc("/auth/users", requireWorkflowOwnerAccess(api.handleListAuthUsers)).Methods("GET", "OPTIONS")

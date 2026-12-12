@@ -28,6 +28,7 @@ func init() {
 	addUserCmd.Flags().String("username", "", "Username (defaults to the email address)")
 	addUserCmd.Flags().String("role", "editor", "admin, creator, editor or viewer")
 	addUserCmd.Flags().String("products", "work", "Comma-separated products the account may use")
+	addUserCmd.Flags().String("experience-mode", "", "Default UI profile: standard (non-developer), developer, or empty for auto")
 }
 
 // addDirectoryUser appends a new account to dir, or returns the existing one for that email.
@@ -69,6 +70,11 @@ func runAddUser(cmd *cobra.Command, _ []string) error {
 	username, _ := cmd.Flags().GetString("username")
 	role, _ := cmd.Flags().GetString("role")
 	productList, _ := cmd.Flags().GetString("products")
+	rawMode, _ := cmd.Flags().GetString("experience-mode")
+	experienceMode, ok := normalizeExperienceMode(rawMode)
+	if !ok {
+		return fmt.Errorf("experience-mode must be one of standard, developer, or auto")
+	}
 	var products []string
 	for _, p := range strings.Split(productList, ",") {
 		if p = strings.TrimSpace(p); p != "" {
@@ -92,6 +98,10 @@ func runAddUser(cmd *cobra.Command, _ []string) error {
 		if !created {
 			break
 		}
+		if experienceMode != "" {
+			dir.Users[len(dir.Users)-1].ExperienceMode = experienceMode
+			rec.ExperienceMode = experienceMode
+		}
 		if err := saveUserDirectory(dir); err != nil {
 			return fmt.Errorf("save the user directory: %w", err)
 		}
@@ -105,6 +115,6 @@ func runAddUser(cmd *cobra.Command, _ []string) error {
 		time.Sleep(300 * time.Millisecond)
 	}
 	return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]any{
-		"id": rec.ID, "username": rec.Username, "email": rec.Email, "role": roleForRecord(&rec), "products": rec.Products, "created": created,
+		"id": rec.ID, "username": rec.Username, "email": rec.Email, "role": roleForRecord(&rec), "products": rec.Products, "experience_mode": rec.ExperienceMode, "created": created,
 	})
 }

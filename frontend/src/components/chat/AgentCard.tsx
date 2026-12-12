@@ -14,6 +14,7 @@ import { BotAvatar } from '../../products/work/bots/BotAvatar'
 import { AgentMessageFrom, CodingAppIcons } from './AgentMessageFrom'
 import { CodingCliIcon } from './CodingCliIcon'
 import { useLLMStore } from '../../stores/useLLMStore'
+import { useDeveloperMode } from '../../products/work/useDeveloperTools'
 import { codingProviderName } from '../../utils/codingProviderName'
 import type { TeamTabSetup } from '../../products/work/teamApi'
 import type { ActiveSessionInfo } from '../../services/api-types'
@@ -222,14 +223,19 @@ export function AgentHoverCard({ info, children, chatAccess, side = 'below', cli
   const close = (label: string) => <button type="button" aria-label={label} onClick={() => { dismiss(); trigger.current?.focus() }}
     className="grid h-6 w-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring max-md:h-10 max-md:w-10"><X aria-hidden="true" className="h-3.5 w-3.5" /></button>
   const addAutomation = info.onAddAutomation && <button type="button" className="text-primary hover:underline" onClick={() => finish(info.onAddAutomation!)}>✦ Ask this agent to add an automation</button>
+  const developerMode = useDeveloperMode()
   // Setup is the agent's own AGENTS.md. Its purpose is for the Team, so it is set in the Team sharing menu (owner,
   // 28 Nov); a teammate's agent still shows its purpose here, read-only, to say what to ask it.
   const shared = Boolean(info.owner)
   const instructionsState = info.instructions?.set === undefined ? '' : info.instructions.set ? 'has its own' : 'none yet'
   // The Setup row leads with the agent's own AGENTS.md, shared or not (owner, 28 Nov); its purpose is inside.
-  const setupValue = instructionsState ? `AGENTS.md · ${instructionsState}` : 'AGENTS.md'
+  // In Standard mode (#6607), show plain "Instructions" without the AGENTS.md filename.
+  const setupTitle = developerMode ? 'Setup' : 'Instructions'
+  const setupValue = developerMode
+    ? (instructionsState ? `AGENTS.md · ${instructionsState}` : 'AGENTS.md')
+    : (instructionsState || 'Edit')
   const setupDetails = <>
-      {info.instructions && <div className="flex items-start justify-between gap-3 py-1.5"><span className="min-w-0"><span className="block">AGENTS.md</span><span className="block text-[11px] text-muted-foreground">This agent's own instructions: standing rules it follows in every chat.</span></span><button type="button" onClick={() => finish(info.instructions!.onEdit)} className="shrink-0 text-primary hover:underline">{info.instructions.set === false ? 'Set up' : 'Edit'}</button></div>}
+      {info.instructions && <div className="flex items-start justify-between gap-3 py-1.5"><span className="min-w-0"><span className="block">{developerMode ? 'AGENTS.md' : 'Standing instructions'}</span><span className="block text-[11px] text-muted-foreground">{developerMode ? "This agent's own instructions: standing rules it follows in every chat." : 'Standing rules this assistant follows in every chat.'}</span></span><button type="button" onClick={() => finish(info.instructions!.onEdit)} className="shrink-0 text-primary hover:underline">{info.instructions.set === false ? 'Set up' : 'Edit'}</button></div>}
       {shared && <div className={`flex min-w-0 items-start gap-2 py-1.5 ${info.instructions ? 'border-t border-border' : ''}`}><span className="min-w-0 flex-1"><span className="block">Purpose <span className="text-[11px] text-muted-foreground">for your Team</span></span><span className="block truncate text-muted-foreground" title={info.purpose}>{info.purpose || 'Add a purpose'}</span></span></div>}
       {shared && !!info.examples?.length && <p className="mb-2 text-muted-foreground">Ask me to: {info.examples.join(' · ')}</p>}
   </>
@@ -356,11 +362,11 @@ export function AgentHoverCard({ info, children, chatAccess, side = 'below', cli
         </div>}
       </> : <>
       {(!clickToOpen || sheet) && <div className="flex items-center gap-2 text-sm font-semibold"><p className="min-w-0 flex-1 truncate">{info.name}</p>{shortcut && <kbd className="rounded border border-border px-1 font-sans text-[10px] font-normal text-muted-foreground">{AGENT_KEY}{shortcut}</kbd>}{clickToOpen && close('Close agent details')}</div>}
-      {!clickToOpen && <AgentModelRow tabId={info.tabId} />}
-      {clickToOpen ? <AgentDetailSection title="Setup" value={setupValue}>{setupDetails}</AgentDetailSection> : setupDetails}
-      {clickToOpen && info.bot && <AgentDetailSection key={botFirst ? 'bot-first' : 'bot'} defaultOpen={botFirst} title="Bot" value={botLine || (bot ? `On · ${bot.line}` : botSummary(null))}
-        aside={(botLine ? botLine.startsWith('On ·') : !!bot) && <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />}><BotCard workspace={info.bot.workspace} agentKey={info.bot.agentKey} onSummary={setBotLine} onAsk={info.bot.ask && (message => finish(() => info.bot!.ask!(message)))} /></AgentDetailSection>}
-      {clickToOpen && info.messageLine && <AgentDetailSection title="Message it from another agent" aside={<CodingAppIcons />}><AgentMessageFrom line={info.messageLine} copyText={info.messageCopy} /></AgentDetailSection>}
+      {!clickToOpen && developerMode && <AgentModelRow tabId={info.tabId} />}
+      {clickToOpen ? <AgentDetailSection title={setupTitle} value={setupValue}>{setupDetails}</AgentDetailSection> : setupDetails}
+      {clickToOpen && developerMode && info.bot && <AgentDetailSection key={botFirst ? 'bot-first' : 'bot'} defaultOpen={botFirst} title="Bot" value={botLine || (bot ? `On · ${bot.line}` : botSummary(null))}
+        aside={(botLine ? botLine.startsWith('On ·') : !!bot) && <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-success" />}><BotCard workspace={info.bot.workspace} agentKey={info.bot.agentKey} onSummary={setBotLine} onAsk={info.bot.ask && (message => finish(() => info.bot!.ask!(message)))} /></AgentDetailSection>}
+      {clickToOpen && developerMode && info.messageLine && <AgentDetailSection title="Message it from another agent" aside={<CodingAppIcons />}><AgentMessageFrom line={info.messageLine} copyText={info.messageCopy} /></AgentDetailSection>}
       {!shareShortcut && info.sharing && <HeaderAgentSharing {...info.sharing} status={!info.owner ? <AgentOnlineCopyStatus setup={info.setup} /> : undefined} />}
       {info.owner ? <div className="flex justify-between gap-3 border-t border-border py-1.5"><span>Whose</span><span className="min-w-0 truncate text-muted-foreground">{info.owner}'s · shared with the team</span></div>
         : !info.sharing && <div className="flex justify-between gap-3 border-t border-border py-1.5"><span>Shared with</span><span className="min-w-0 truncate text-muted-foreground">{info.sharedWith || 'Only you'}</span></div>}
@@ -397,14 +403,14 @@ export function AgentHoverCard({ info, children, chatAccess, side = 'below', cli
             setForking(true)
             try { await actions.fork!() } finally { setForking(false); dismiss() }
           }} className={menuRow}>
-            {forking ? <Loader2 aria-hidden="true" className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" /> : <GitFork aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}{forking ? 'Forking chat…' : 'Fork chat'}
+            {forking ? <Loader2 aria-hidden="true" className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" /> : <GitFork aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}{forking ? (developerMode ? 'Forking chat…' : 'Duplicating chat…') : (developerMode ? 'Fork chat' : 'Duplicate chat')}
           </button>}
-          {clickToOpen && actions?.forkToProject && <button type="button" onClick={() => finish(actions.forkToProject!)} className={menuRow}>
+          {clickToOpen && developerMode && actions?.forkToProject && <button type="button" onClick={() => finish(actions.forkToProject!)} className={menuRow}>
             <FolderInput aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />Fork to project…
           </button>}
-          {actions?.continueOnline && <button type="button" onClick={() => finish(actions.continueOnline!)} className={clickToOpen ? menuRow : 'inline-flex items-center gap-1.5 rounded-md py-1 text-left hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'}><Cloud aria-hidden className={`h-3.5 w-3.5 shrink-0 ${clickToOpen ? 'text-muted-foreground' : ''}`} />Continue online…</button>}
+          {developerMode && actions?.continueOnline && <button type="button" onClick={() => finish(actions.continueOnline!)} className={clickToOpen ? menuRow : 'inline-flex items-center gap-1.5 rounded-md py-1 text-left hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'}><Cloud aria-hidden className={`h-3.5 w-3.5 shrink-0 ${clickToOpen ? 'text-muted-foreground' : ''}`} />Continue online…</button>}
           {/* Resume this agent's chat in your own Claude Code: in the agent's top menu (owner, 20 Nov), not the left menu. */}
-          {actions?.terminal && <button type="button" onClick={() => finish(actions.terminal!)} className={clickToOpen ? menuRow : 'inline-flex items-center gap-1.5 rounded-md py-1 text-left hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'}><SquareTerminal aria-hidden className={`h-3.5 w-3.5 shrink-0 ${clickToOpen ? 'text-muted-foreground' : ''}`} />Continue in my terminal</button>}
+          {developerMode && actions?.terminal && <button type="button" onClick={() => finish(actions.terminal!)} className={clickToOpen ? menuRow : 'inline-flex items-center gap-1.5 rounded-md py-1 text-left hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'}><SquareTerminal aria-hidden className={`h-3.5 w-3.5 shrink-0 ${clickToOpen ? 'text-muted-foreground' : ''}`} />Continue in my terminal</button>}
           {(onRename || (clickToOpen && actions?.rename)) && <button type="button" onClick={() => onRename ? finish(onRename) : setRenameDraft(actions?.renameDraft || info.name)} className={clickToOpen ? menuRow : 'inline-flex items-center gap-1 rounded-md py-1 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'}><Pencil aria-hidden="true" className={`h-3.5 w-3.5 shrink-0 ${clickToOpen ? 'text-muted-foreground' : ''}`} />Rename</button>}
           {clickToOpen && actions?.setSidebarHidden && <button type="button" onClick={() => finish(() => actions.setSidebarHidden!(!sidebarHidden))} className={menuRow}>
             {sidebarHidden ? <><ArchiveRestore aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />Unarchive</> : <><Archive aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />Archive</>}
@@ -412,7 +418,7 @@ export function AgentHoverCard({ info, children, chatAccess, side = 'below', cli
           {!info.sharing && info.onSharing && <button type="button" onClick={() => finish(info.onSharing!)} className={clickToOpen ? menuRow : 'text-primary hover:underline'}>{info.sharedWith ? 'Sharing…' : 'Share…'}</button>}
           {clickToOpen && info.onRemove && <>
             {hasUpperAction && <div className="my-1 border-t border-border" />}
-            <button type="button" onClick={() => finish(info.onRemove!)} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-destructive hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-10 max-md:text-sm"><Trash2 aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />Remove agent…</button>
+            <button type="button" onClick={() => finish(info.onRemove!)} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-destructive hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-10 max-md:text-sm"><Trash2 aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />{developerMode ? 'Remove agent…' : 'Delete chat…'}</button>
           </>}
         </>}
       </div>})()}
@@ -559,6 +565,7 @@ function HeaderWorkerBadge({ workerFor, onStop }: { workerFor: string; onStop?: 
 /** The left menu's "…" for one agent. "Remove agent…" sits here, last, not in the agent's top menu (owner, 20 Nov);
  * it opens the same "Remove … for good?" step as before. */
 export function AgentActionsMenu({ name, actions, sidebarHidden, onMarkUnread, onRemove, onDone }: { name: string; actions: CrewAgentActions; sidebarHidden?: boolean; onMarkUnread?: () => void; onRemove?: () => void; onDone: () => void }) {
+  const developerMode = useDeveloperMode()
   const [draft, setDraft] = useState<string | null>(null)
   const [forking, setForking] = useState(false)
   const item = 'flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs max-md:min-h-10 max-md:text-sm hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
@@ -575,16 +582,16 @@ export function AgentActionsMenu({ name, actions, sidebarHidden, onMarkUnread, o
       if (forking) return
       setForking(true)
       try { await actions.fork!() } finally { setForking(false); onDone() }
-    }}>{forking ? <Loader2 aria-hidden="true" className="h-3.5 w-3.5 animate-spin" /> : <GitFork aria-hidden="true" className="h-3.5 w-3.5" />}{forking ? 'Forking chat…' : 'Fork chat'}</button>}
+    }}>{forking ? <Loader2 aria-hidden="true" className="h-3.5 w-3.5 animate-spin" /> : <GitFork aria-hidden="true" className="h-3.5 w-3.5" />}{forking ? (developerMode ? 'Forking chat…' : 'Duplicating chat…') : (developerMode ? 'Fork chat' : 'Duplicate chat')}</button>}
     {forking && <p role="status" className="px-2 py-1 text-[11px] text-muted-foreground">Copying conversation history. Your new chat will open when ready.</p>}
-    {actions.forkToProject && <button type="button" role="menuitem" className={item} onClick={() => run(actions.forkToProject!)}><FolderInput aria-hidden="true" className="h-3.5 w-3.5" />Fork to project…</button>}
+    {developerMode && actions.forkToProject && <button type="button" role="menuitem" className={item} onClick={() => run(actions.forkToProject!)}><FolderInput aria-hidden="true" className="h-3.5 w-3.5" />Fork to project…</button>}
     {actions.rename && <button type="button" role="menuitem" className={item} onClick={() => setDraft(actions.renameDraft || name)}><Pencil aria-hidden="true" className="h-3.5 w-3.5" />Rename</button>}
     {actions.moveUp && <button type="button" role="menuitem" className={item} onClick={() => run(actions.moveUp!)}><ArrowUp aria-hidden="true" className="h-3.5 w-3.5" />Move up</button>}
     {actions.moveDown && <button type="button" role="menuitem" className={item} onClick={() => run(actions.moveDown!)}><ArrowDown aria-hidden="true" className="h-3.5 w-3.5" />Move down</button>}
     {actions.setSidebarHidden && <button type="button" role="menuitem" className={item} onClick={() => run(() => actions.setSidebarHidden!(!sidebarHidden))}>
       {sidebarHidden ? <><ArchiveRestore aria-hidden="true" className="h-3.5 w-3.5" />Unarchive</> : <><Archive aria-hidden="true" className="h-3.5 w-3.5" />Archive</>}
     </button>}
-    {onRemove && <button type="button" role="menuitem" className={`${item} text-destructive`} onClick={() => run(onRemove)}><Trash2 aria-hidden="true" className="h-3.5 w-3.5" />Remove agent…</button>}
+    {onRemove && <button type="button" role="menuitem" className={`${item} text-destructive`} onClick={() => run(onRemove)}><Trash2 aria-hidden="true" className="h-3.5 w-3.5" />{developerMode ? 'Remove agent…' : 'Delete chat…'}</button>}
   </div>
 }
 

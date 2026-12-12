@@ -3,6 +3,7 @@ import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ChatModeMenu, composerKeyHint, messageLimitKey, openChatModeMenuEvent, openCrewMacFoldersEvent, openMessageLimitEvent } from './ChatModeMenu'
+import { DeveloperModeContext } from '../../products/work/useDeveloperTools'
 import { changeChatContext } from '../../products/work/ChatContextItems'
 import { workFolderApi } from '../../services/api'
 import type { ChatContextView } from '../../services/api-types'
@@ -349,4 +350,49 @@ it('shows the remote Linux machine name and hides Mac folder controls for SSH ma
   expect(document.querySelector('[data-testid="chat-mode-manage-folders"]')).toBeNull()
   expect(document.querySelector('[data-testid="chat-mode-whole-mac"]')).toBeNull()
   expect(workFolderApi.listWorkFolders).not.toHaveBeenCalled()
+})
+
+it('#6607: Standard mode shows Just do it / Plan first and hides developer-only controls', async () => {
+  view = {
+    ...codexView('project'),
+    worker: { parent: 'Ops', on: true, forward_minutes: 10 },
+    message_limit: { usd: 5, steps: 200 },
+    replies: {
+      style: 'concise',
+      styles: ['default', 'concise', 'explanatory', 'learning', 'proactive'],
+      next_steps: true,
+      goal_plan: true,
+      track_steps: true,
+      unrelated_task: 'ask',
+      unrelated_tasks: ['ask', 'new_tab', 'here'],
+    },
+  }
+  const trigger = await openMenu(
+    <DeveloperModeContext.Provider value={false}>
+      <ChatModeMenu
+        sessionId="s1"
+        plan={{ on: false }}
+        goal={{ on: false }}
+        onPlanToggle={() => {}}
+        onGoalToggle={() => {}}
+        onReviewWith={() => {}}
+      />
+    </DeveloperModeContext.Provider>,
+  )
+  expect(trigger.textContent).toContain('Just do it')
+  expect(document.querySelector('[data-testid="chat-mode-project"]')?.textContent).toContain('Just do it')
+  expect(document.querySelector('[data-testid="chat-mode-plan"]')?.textContent).toContain('Plan first')
+  expect(document.querySelector('[data-testid="chat-mode-auto_review"]')).toBeNull()
+  expect(document.querySelector('[data-testid="chat-mode-goal"]')).toBeNull()
+  expect(document.querySelector('[data-testid="chat-worker"]')).toBeNull()
+  expect(document.querySelector('[data-testid="chat-mode-review-with"]')).toBeNull()
+  expect(document.querySelector('[data-testid="chat-message-limit"]')).toBeNull()
+  expect(document.querySelector('[data-testid="chat-mode-whole-mac"]')).toBeNull()
+
+  await act(async () => { (document.querySelector('[data-testid="chat-mode-tab-replies"]') as HTMLElement).click() })
+  expect(document.querySelector('[data-testid="chat-reply-style-concise"]')).not.toBeNull()
+  expect(document.querySelector('[data-testid="chat-reply-style-explanatory"]')).toBeNull()
+  expect(document.querySelector('[data-testid="chat-reply-style-learning"]')).toBeNull()
+  expect(document.querySelector('[data-testid="chat-goal-plan"]')).toBeNull()
+  expect(document.querySelector('[data-testid="chat-track-steps"]')).toBeNull()
 })

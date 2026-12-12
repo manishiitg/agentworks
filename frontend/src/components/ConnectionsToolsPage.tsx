@@ -71,7 +71,7 @@ function ConnectionsToolsContent({ initialSection }: { initialSection?: Category
   )
   const readSection = (): Category => {
     const section = new URLSearchParams(window.location.search).get('section')
-    if (section === 'appearance' || section === 'notifications' || section === 'remote' || section === 'voice') return section
+    if (section === 'appearance' || section === 'notifications' || section === 'profile' || section === 'remote' || section === 'voice') return section
     return initialSection ?? 'apps'
   }
   const [category, setCategory] = useState<Category>(readSection)

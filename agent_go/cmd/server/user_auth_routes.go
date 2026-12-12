@@ -40,6 +40,7 @@ type UserInfo struct {
 	Email                   string   `json:"email,omitempty"`
 	Provider                string   `json:"provider,omitempty"`
 	Role                    string   `json:"role,omitempty"`
+	ExperienceMode          string   `json:"experience_mode,omitempty"`
 	WorkflowAccess          string   `json:"workflow_access,omitempty"`
 	CanRunWorkflows         bool     `json:"can_run_workflows"`
 	CanWriteWorkflows       bool     `json:"can_write_workflows"`
@@ -693,6 +694,7 @@ func (api *StreamingAPI) handleGetCurrentUser(w http.ResponseWriter, r *http.Req
 	acc := userAccessForClaims(user)
 	avatar := avatarFieldsFor(user.UserID, "")
 	response["avatar_url"], response["avatar_icon"], response["avatar_color"] = avatar.AvatarURL, avatar.AvatarIcon, avatar.AvatarColor
+	response["experience_mode"] = experienceModeForUser(user.UserID)
 	response["is_admin"] = acc.Admin
 	response["can_create"] = acc.CanCreate
 	response["can_create_in"] = canCreateInProducts(acc)

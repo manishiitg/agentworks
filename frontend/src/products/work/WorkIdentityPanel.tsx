@@ -252,7 +252,8 @@ export function WorkIdentityPanel({ workspacePath, projectId, shared, projectTit
   const product = useProjectProduct()
   const sessionId = useChatStore(state => state.chatTabs[tabId]?.sessionId || '')
   const showRepositoriesTab = isLocalDeployment() && !shared && (developerTools ? developerTools.active : true)
-  const visibleTabs = IDENTITY_TABS.filter(option => (option.value !== 'skills' || skillsPanel != null) && (option.value !== 'memory' || memoryPanel != null) && (option.value !== 'repositories' || showRepositoriesTab) && isWorkIdentityTabEnabled(option.value, enabledPanels))
+  const showSkillsTab = skillsPanel != null && (!developerTools || developerTools.active)
+  const visibleTabs = IDENTITY_TABS.filter(option => (option.value !== 'skills' || showSkillsTab) && (option.value !== 'memory' || memoryPanel != null) && (option.value !== 'repositories' || showRepositoriesTab) && isWorkIdentityTabEnabled(option.value, enabledPanels))
   const [tab, setTab] = useState<WorkIdentityTab>(settingsView === 'memory' ? 'memory' : 'general')
   useEffect(() => { setTab(settingsView === 'memory' ? 'memory' : 'general') }, [settingsView])
   useEffect(() => {

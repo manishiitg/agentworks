@@ -14,6 +14,7 @@ import { useSessionSSHMachine } from '../../products/work/chatMachinePlace'
 import { remoteProjectConnection } from '../../utils/remoteSessions'
 import { TID } from '../../testids'
 import { desktopLabels } from '../../utils/desktopPlatform'
+import { useDeveloperMode } from '../../products/work/useDeveloperTools'
 
 // The chat's mode beside the model (#3885; two-tab redesign #5766): splits per-chat controls ("This chat") from
 // global reply preferences ("Replies") so the popover stays compact and gives Worker room to explain itself.
@@ -157,6 +158,7 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
   onReviewWith?: () => void
 }) {
   const phone = useMobileViewport()
+  const developerMode = useDeveloperMode()
   const view = useChatContextView(sessionId || '')
   const access = view?.access
   const [open, setOpen] = useState(false)
@@ -211,10 +213,12 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
   const hideMacFolders = Boolean(access?.on_server || isRemoteLinux)
   const reach = useReach(open && !hideMacFolders, reachReload)
   const mode: ChatAccessMode = access?.mode || 'project'
-  const current: Row['id'] = plan?.on ? 'plan' : goal?.on ? 'goal' : mode
+  const current: Row['id'] = plan?.on ? 'plan' : (developerMode && goal?.on) ? 'goal' : (!developerMode && mode === 'auto_review') ? 'project' : mode
   const row = ROWS.find(item => item.id === current) || ROWS[0]
+  const displayRowLabel = (r: Row) => (!developerMode ? (r.id === 'project' ? 'Just do it' : r.id === 'plan' ? 'Plan first' : r.label) : r.label)
+  const displayRowChip = (r: Row) => (!developerMode ? (r.id === 'project' ? 'Just do it' : r.id === 'plan' ? 'Plan first' : r.chip) : r.chip)
   const replies = view?.replies
-  const worker = view?.worker
+  const worker = developerMode ? view?.worker : undefined
   if (!access && !plan && !goal && !view?.message_limit && !worker && !onReviewWith) return null
 
   const activeTab: 'chat' | 'replies' = replies ? tab : 'chat'
@@ -254,9 +258,12 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
 
   const option = (id: Row['id']) => access?.options.find(item => item.mode === id)
   // While a goal works, its card is replaced by the running strip with Pause/Clear actions.
-  const running = goal?.running
-  const rows = ROWS.filter(item => item.id === 'plan' ? Boolean(plan) : item.id === 'goal' ? Boolean(goal) && !running : Boolean(access))
-  const goalChip = goal?.on ? '🎯 Goal' : running && !plan?.on ? '🎯 Goal running' : ''
+  const running = developerMode ? goal?.running : undefined
+  const rows = ROWS.filter(item => {
+    if (!developerMode && (item.id === 'auto_review' || item.id === 'goal')) return false
+    return item.id === 'plan' ? Boolean(plan) : item.id === 'goal' ? Boolean(goal) && !running : Boolean(access)
+  })
+  const goalChip = developerMode && goal?.on ? '🎯 Goal' : running && !plan?.on ? '🎯 Goal running' : ''
   // The saved mode this app cannot run here (Auto-review in a Codex chat) runs as Auto: say so.
   const fallback = access && access.mode !== access.effective && !plan?.on && !goal?.on
   const wholeMac = Boolean(reach?.home) && Boolean(reach?.folders.some(folder => folder.path.replace(/\/+$/, '') === reach?.home && folder.access === 'read_write'))
@@ -280,25 +287,25 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
     else useWorkflowStore.getState().openWorkspaceView('mcp', 'mac-folders')
   }
 
-  const limit = view?.message_limit
+  const limit = developerMode ? view?.message_limit : undefined
   const saveLimit = async (change: { usd?: number; steps?: number }) => {
     if (!sessionId || !limit) return
     setSaving(true)
     try { await changeChatContext(sessionId, { message_limit: { usd: change.usd ?? limit.usd, steps: change.steps ?? limit.steps } }) } finally { setSaving(false) }
   }
 
-  const planChip = current === 'plan' ? (planReady ? 'Plan ready' : 'Plan') : ''
+  const planChip = current === 'plan' ? (planReady ? 'Plan ready' : developerMode ? 'Plan' : 'Plan first') : ''
   const pillBtn = (active: boolean) => `rounded-md border px-2.5 py-1 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-45 ${active ? 'border-primary bg-primary font-medium text-primary-foreground' : 'border-border bg-background/50 text-foreground hover:bg-muted'}`
-  const triggerClass = `${chipClass} ${current === 'plan' ? 'bg-sky-500/12 text-sky-700 hover:bg-sky-500/20 hover:text-sky-800 dark:text-sky-400 dark:hover:text-sky-300' : ''}`
-  const triggerLabel = `Mode: ${row.label}. ${row.detail}`
-  const triggerTitle = `${row.label}: ${row.detail}${plan ? ' Shift+Tab switches Plan.' : ''}`
+  const triggerClass = `${chipClass} ${current === 'plan' ? 'bg-info/15 text-info hover:bg-info/20' : ''}`
+  const triggerLabel = `Mode: ${displayRowLabel(row)}. ${row.detail}`
+  const triggerTitle = `${displayRowLabel(row)}: ${row.detail}${plan ? ' Shift+Tab switches Plan.' : ''}`
   const triggerInner = <>
     {current === 'plan' && <ListChecks className="h-3 w-3" aria-hidden="true" />}
     {goalChip
-      ? <span className="font-medium text-emerald-700 dark:text-emerald-400" data-testid="chat-mode-goal-chip">{goalChip}</span>
+      ? <span className="font-medium text-success" data-testid="chat-mode-goal-chip">{goalChip}</span>
       : planChip
         ? <span className="font-medium">{planChip}</span>
-        : <span className={fallback ? 'line-through decoration-muted-foreground/60' : undefined}>{row.chip}</span>}
+        : <span className={fallback ? 'line-through decoration-muted-foreground/60' : undefined}>{displayRowChip(row)}</span>}
     <ChevronDown className="h-3 w-3 shrink-0" aria-hidden="true" />
   </>
 
@@ -363,7 +370,7 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
                   onClick={() => void pick(item.id)}
                   className={`flex flex-col gap-0.5 rounded-lg border px-2.5 py-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-45 ${active ? activeTone : 'border-border bg-background/45 hover:border-input hover:bg-muted/70'}`}>
                   <span className="flex items-center justify-between gap-1 text-xs font-semibold">
-                    <span>{item.label}</span>
+                    <span>{displayRowLabel(item)}</span>
                     {active && <Check className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />}
                   </span>
                   <span className="text-[11px] leading-tight text-muted-foreground">{state?.available === false && state.why ? state.why : item.short}</span>
@@ -423,10 +430,10 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
               </ul>}
             </div>}
 
-            {(onReviewWith || limit) && <>
+            {((developerMode && onReviewWith) || limit) && <>
               {(rows.length > 0 || running || fallback || (worker && sessionId)) && <div className="-mx-2 h-px bg-border" />}
               <div className="space-y-0.5">
-                {onReviewWith && <button type="button" data-testid="chat-mode-review-with"
+                {developerMode && onReviewWith && <button type="button" data-testid="chat-mode-review-with"
                   onClick={() => { skipCloseAutoFocusRef.current = true; setOpen(false); onReviewWith() }}
                   className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                   <Sparkles className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
@@ -464,7 +471,7 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
                 className="shrink-0 text-[11.5px] font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Change</button>}
             </div>
             {/* One click to the whole Mac (owner, 26 Nov), the same grant as Folders on this Mac's "Your whole Mac". */}
-            {!hideMacFolders && reach?.home && !wholeMac && <button type="button" data-testid="chat-mode-whole-mac" disabled={granting}
+            {developerMode && !hideMacFolders && reach?.home && !wholeMac && <button type="button" data-testid="chat-mode-whole-mac" disabled={granting}
               onClick={() => void giveWholeMac()}
               className="w-full rounded-md border border-border bg-card px-2 py-1.5 text-left text-[11.5px] hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
               <span className="block font-medium text-foreground">Give access to {desktopLabels().yourWholeComputer}</span>
@@ -481,7 +488,7 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
           <div data-testid="chat-reply-style">
             <span className="mb-1.5 block text-[11px] font-semibold text-muted-foreground">Reply style</span>
             <div className="flex flex-wrap gap-1">
-              {replies.styles.filter(style => STYLES[style]).map(style => <button key={style} type="button" disabled={saving}
+              {replies.styles.filter(style => STYLES[style] && (developerMode || (style !== 'explanatory' && style !== 'learning'))).map(style => <button key={style} type="button" disabled={saving}
                 data-testid={`chat-reply-style-${style}`} aria-pressed={replies.style === style}
                 onClick={() => void saveReplies({ reply_style: style as ChatReplyStyle })}
                 className={pillBtn(replies.style === style)}>
@@ -518,7 +525,7 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
               <span className="pt-0.5"><SwitchPill on={replies.next_steps} /></span>
             </button>
 
-            {replies.goal_plan !== undefined && <button type="button" role="switch"
+            {developerMode && replies.goal_plan !== undefined && <button type="button" role="switch"
               aria-checked={replies.goal_plan && replies.next_steps}
               disabled={saving || !replies.next_steps} data-disabled={saving || !replies.next_steps ? '' : undefined}
               data-testid="chat-goal-plan"
@@ -532,7 +539,7 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
               <span className="pt-0.5"><SwitchPill on={replies.goal_plan && replies.next_steps} /></span>
             </button>}
 
-            {replies.track_steps !== undefined && <button type="button" role="switch" aria-checked={replies.track_steps} disabled={saving} data-disabled={saving ? '' : undefined}
+            {developerMode && replies.track_steps !== undefined && <button type="button" role="switch" aria-checked={replies.track_steps} disabled={saving} data-disabled={saving ? '' : undefined}
               data-testid="chat-track-steps"
               onClick={() => void saveReplies({ track_steps: !replies.track_steps })}
               className="flex w-full items-start gap-2.5 rounded-lg px-1 py-1 text-left hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-45">

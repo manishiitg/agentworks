@@ -197,11 +197,28 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
   const companyApps = useCompanyApps(workspacePath, companyAppsOn, screen => { const item = byId.get(screen); if (item) open(item); else showMenu('integrations') })
   const companyToConnect = companyAppsOn ? companyApps.data?.to_connect ?? 0 : 0
   const hasChangesRow = Boolean(!macElsewhere && reviewSessionId && allowed('files'))
+  const standardMode = developerToolsActive === false
+  const githubRow = section('github')?.rows[0]
+  const isDevOnlyMenuItem = (id: string) => (
+    id === 'database' ||
+    id === 'workflow' ||
+    id === 'shell' ||
+    id === 'memory:skills' ||
+    id === 'costs' ||
+    id === 'mcp:connected' ||
+    id === 'mcp:available' ||
+    id === 'mcp:cli' ||
+    id === 'mcp:secrets' ||
+    id === 'mcp:linked-projects' ||
+    (id === 'mcp:github' && githubRow?.connected !== true)
+  )
+  const visibleInventory = standardMode ? inventory.filter(item => !isDevOnlyMenuItem(item.id)) : inventory
+  const visibleIntegrations = standardMode ? integrations.filter(item => !isDevOnlyMenuItem(item.id)) : integrations
   const moreOrder: Array<{ id: string; label?: string; detail?: string; skip?: boolean }> = [
-    { id: 'database', skip: macElsewhere },
-    { id: 'costs' },
+    { id: 'database', skip: macElsewhere || standardMode },
+    { id: 'costs', skip: standardMode },
     { id: 'files', skip: macElsewhere || hasChangesRow },
-    { id: 'shell', skip: macElsewhere || hasChangesRow },
+    { id: 'shell', skip: macElsewhere || hasChangesRow || standardMode },
     { id: 'identity:general', label: 'Settings' },
   ]
   const moreItems: WorkContextMoreItem[] = moreOrder.flatMap(entry => {
@@ -224,17 +241,17 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
       view={menu.view}
       scope={scope}
       workspacePath={workspacePath}
-      inventory={inventory}
-      integrations={macElsewhere ? [] : integrations}
+      inventory={visibleInventory}
+      integrations={macElsewhere ? [] : visibleIntegrations}
       apps={apps}
       details={data?.details}
       documents={documents}
       browser={browser}
       dashboardChatTarget={dashboardChatTarget}
-      workflowMenuRow={workflowMenuRow}
+      workflowMenuRow={standardMode ? null : workflowMenuRow}
       setups={hiddenSetups}
       moreItems={moreItems}
-      developerToolsHidden={developerToolsActive === false}
+      developerToolsHidden={standardMode}
       onOpenDeveloperToolsSettings={byId.has('identity:general') ? () => openID('identity:general') : undefined}
       onOpen={open}
       onOpenAutomation={openAutomation}
@@ -244,7 +261,6 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
 
   if (teamView !== 'live' && teamActive) return <WorkspaceContextCard><CrewTeamPanel projectId={mainProjectId} scope={teamScope} team={teamState} panelView={teamView} onPanelView={openTeamPane}/></WorkspaceContextCard>
 
-  const githubRow = section('github')?.rows[0]
   const changesStorageKey = JSON.stringify(['agentworks.changes-panel', server || 'local', user?.id || 'pending', workspacePath])
   const actionsStorageKey = JSON.stringify(['agentworks.actions-panel', server || 'local', user?.id || 'pending', workspacePath])
   const changes = reviewSessionId && allowed('files') ? <ChatChangesRow
@@ -390,8 +406,8 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
   // This chat's context, cost and plan use sit at the very end, after Team and the tools strip (owner, 22 Nov).
   return <WorkspaceContextCard
     hideFooter
-    endContent={(!macElsewhere && reviewSessionId) || sshMachine ? <>
-      {!macElsewhere && reviewSessionId && <ChatContextSection key={`${scope}:context:${reviewSessionId}`} sessionId={reviewSessionId} enabled={panelVisible} />}
+    endContent={((!macElsewhere && !standardMode && reviewSessionId) || sshMachine) ? <>
+      {!macElsewhere && !standardMode && reviewSessionId && <ChatContextSection key={`${scope}:context:${reviewSessionId}`} sessionId={reviewSessionId} enabled={panelVisible} />}
       {sshMachine && <MachineStateSection key={sshMachine.id} connectionId={sshMachine.id} machineName={sshMachine.name} enabled={panelVisible} />}
     </> : undefined}
     toolsContent={<>

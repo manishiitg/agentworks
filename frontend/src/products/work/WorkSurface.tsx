@@ -112,7 +112,7 @@ import { CrewWorksElsewhere, useCrewWorksElsewhere } from './CrewWorksElsewhere'
 import { updateProductProjectDeveloperTools, updateProductProjectNativeAgentTools, updateProductProjectSelections, type ProductIdentityPatch } from '../../platform/chat/productProjects'
 import type { DeveloperToolsMode } from '../../services/api-types'
 import { notifyDeveloperToolsChanged } from '../../services/workspaceGit'
-import { useDeveloperTools } from './useDeveloperTools'
+import { DeveloperModeContext, useDeveloperTools } from './useDeveloperTools'
 import { takeSidebarProjectAction, useSidebarProjectAction } from './sidebarProjectActions'
 import { type RunsOnSelection } from './RunsOnPicker'
 import { rememberRunsOn } from './runsOnMemory'
@@ -2428,6 +2428,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
 
   return (
     <ProjectProductProvider value={product}>
+    <DeveloperModeContext.Provider value={developerToolsActive}>
     <div className="flex h-full min-h-0 bg-background">
       <UpdateProgressToast />
       <GlobalHumanFeedbackPrompt />
@@ -2706,6 +2707,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
         </div>
       </div>
     </div>
+    </DeveloperModeContext.Provider>
     </ProjectProductProvider>
   )
 }

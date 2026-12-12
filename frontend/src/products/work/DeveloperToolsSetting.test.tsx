@@ -15,11 +15,22 @@ describe('resolveDeveloperToolsActive', () => {
     expect(resolveDeveloperToolsActive('on', false)).toBe(true)
     expect(resolveDeveloperToolsActive('off', true)).toBe(false)
   })
+
+  it('respects user profile experience mode across projects (#6607)', () => {
+    // Non-developer profile stays in Standard mode even on shared Git repos.
+    expect(resolveDeveloperToolsActive('auto', true, 'standard')).toBe(false)
+    expect(resolveDeveloperToolsActive('on', true, 'standard')).toBe(false)
+    // Developer profile enables dev tools everywhere unless project explicitly sets off.
+    expect(resolveDeveloperToolsActive('auto', false, 'developer')).toBe(true)
+    expect(resolveDeveloperToolsActive('on', false, 'developer')).toBe(true)
+    expect(resolveDeveloperToolsActive('off', true, 'developer')).toBe(false)
+  })
 })
 
 function makeState(overrides: Partial<DeveloperToolsState> = {}): DeveloperToolsState {
   return {
     mode: 'auto',
+    profileMode: '',
     active: false,
     loading: false,
     status: {
@@ -79,6 +90,16 @@ describe('DeveloperToolsSetting', () => {
     await act(async () => { retryBtn.click() })
     expect(onChange).toHaveBeenCalledTimes(2)
     expect(host.textContent).not.toContain('Disk full')
+    act(() => root.unmount())
+  })
+
+  it('shows profile override note when user profile is Standard (Non-developer)', () => {
+    const host = document.createElement('div')
+    const root = createRoot(host)
+    act(() => root.render(<DeveloperToolsSetting state={makeState({ profileMode: 'standard', active: false })} onChange={vi.fn()} />))
+    expect(host.querySelector('[data-testid="developer-tools-profile-note"]')?.textContent).toContain('Standard (Non-developer)')
+    const radios = Array.from(host.querySelectorAll('button[role="radio"]')) as HTMLButtonElement[]
+    expect(radios.every(b => b.disabled)).toBe(true)
     act(() => root.unmount())
   })
 })

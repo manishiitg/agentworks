@@ -26,6 +26,34 @@ const ROLES: { value: Role; label: string; hint: string }[] = [
   { value: 'creator', label: 'Creator', hint: 'Create and own workflows and projects.' },
   { value: 'admin', label: 'Admin', hint: 'Manage users, products and all workflows.' },
 ]
+type ExperienceModeChoice = 'auto' | 'standard' | 'developer'
+const EXPERIENCE_MODES: { value: ExperienceModeChoice; label: string; hint: string }[] = [
+  { value: 'auto', label: 'Automatic', hint: 'Follows each project (Developer on Git/code projects, Standard on docs).' },
+  { value: 'standard', label: 'Standard (Non-developer)', hint: 'Simpler UI across all projects; hides Git, Terminal, Workflows, Database, and MCPs.' },
+  { value: 'developer', label: 'Developer', hint: 'Full coding workspace with Git/PRs, Terminal, Preview, Workflows, Database, and MCPs.' },
+]
+const experienceModeOf = (u: AdminUser): ExperienceModeChoice => (
+  u.experience_mode === 'standard' || u.experience_mode === 'developer' ? u.experience_mode : 'auto'
+)
+function ExperienceModePicker({ value, onChange, label, disabled }: {
+  value: ExperienceModeChoice; onChange: (mode: ExperienceModeChoice) => void; label: string; disabled?: boolean
+}) {
+  return (
+    <Select value={value} onValueChange={(next) => onChange(next as ExperienceModeChoice)} disabled={disabled}>
+      <SelectTrigger aria-label={label} className="min-w-[10rem] bg-background text-xs">
+        <SelectValue>{EXPERIENCE_MODES.find((m) => m.value === value)?.label}</SelectValue>
+      </SelectTrigger>
+      <SelectContent className="w-72 max-w-[calc(100vw-2rem)]" align="start">
+        {EXPERIENCE_MODES.map((m) => (
+          <SelectItem key={m.value} value={m.value} textValue={m.label} className="py-2.5">
+            <span className="block text-xs font-medium">{m.label}</span>
+            <span className="mt-0.5 block whitespace-normal text-xs leading-relaxed text-muted-foreground">{m.hint}</span>
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  )
+}
 /** Shared styled role menu for both invitations and existing accounts. */
 function RolePicker({ value, onChange, label, disabled, title }: {
   value: Role; onChange: (role: Role) => void; label: string; disabled?: boolean; title?: string
@@ -136,11 +164,14 @@ const UsersAdminPanel: React.FC<{ vaultOnly?: boolean }> = ({ vaultOnly = false 
                 <Avatar name={u.username} {...u} className="h-7 w-7 text-xs" /><span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{u.username}{isMe && <span className="ml-1 text-[11px] text-muted-foreground">(you)</span>}</span><span className="block truncate text-xs text-muted-foreground">{u.email || signInLabel(u)}</span></span>
                 <span className="hidden max-w-[35%] truncate text-xs text-muted-foreground sm:block">{role === 'admin' || role === 'creator' && !u.products.length ? 'All products' : apps.filter(p => products.includes(p)).map(productLabel).join(', ') || 'No additional products'}</span>
                 <Badge variant="secondary">{ROLES.find(r => r.value === role)?.label}</Badge>
+                {u.experience_mode === 'standard' && <Badge variant="outline" className="hidden sm:inline-flex">Standard</Badge>}
+                {u.experience_mode === 'developer' && <Badge variant="outline" className="hidden sm:inline-flex">Developer</Badge>}
                 {u.disabled ? <Badge variant="outline" className="text-destructive"><Ban className="mr-1 h-3 w-3" />Off</Badge> : u.invited ? <span className="hidden text-xs text-muted-foreground sm:inline">Not signed in</span> : null}
               </Button>
               {open && <div className="space-y-4 border-t border-border bg-muted/10 p-4">
                 <div className="flex flex-wrap items-center gap-3">
                   <label className="flex items-center gap-2 text-xs text-muted-foreground">Role<RolePicker value={role} label={`Role for ${u.username}`} disabled={busy || isMe && role === 'admin'} title={isMe && role === 'admin' ? 'You cannot remove your own admin access' : undefined} onChange={next => { void run(u.id, roleFields(next)) }} /></label>
+                  <label className="flex items-center gap-2 text-xs text-muted-foreground">Profile<ExperienceModePicker value={experienceModeOf(u)} label={`Profile mode for ${u.username}`} disabled={busy} onChange={next => { void run(u.id, { experience_mode: next }) }} /></label>
                   {!isMe && <Button size="sm" variant="outline" disabled={busy} onClick={() => { void run(u.id, { disabled: !u.disabled }) }}>{u.disabled ? 'Enable account' : 'Disable account'}</Button>}
                   <Button size="sm" variant="ghost" className="sm:ml-auto" onClick={() => { void copyAdminRequest(u) }}><Copy className="mr-1.5 h-3.5 w-3.5" />{copied === u.id ? 'Copied' : 'Copy admin request'}</Button>
                   {busy && <Loader2 role="status" className="h-4 w-4 animate-spin" aria-label="Saving account" />}

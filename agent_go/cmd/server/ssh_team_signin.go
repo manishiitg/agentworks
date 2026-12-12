@@ -75,6 +75,7 @@ func sshAllowedDesktopProxyPath(path string) bool {
 			strings.HasPrefix(nested, "/api/agent-profiles/"),
 			strings.HasPrefix(nested, "/api/users/"),
 			nested == "/api/account/avatar",
+			nested == "/api/account/profile",
 			strings.HasPrefix(nested, "/api/account/avatars/"),
 			nested == "/api/header-summary",
 			nested == "/api/needs-you",
