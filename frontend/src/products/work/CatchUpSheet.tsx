@@ -18,7 +18,7 @@ function Word({ id, open, setOpen, label, options, value, onPick, footer }: {
 }) {
   return <span className="relative inline-block">
     <button type="button" aria-haspopup="menu" aria-expanded={open === id} onClick={event => { event.stopPropagation(); setOpen(open === id ? '' : id) }}
-      className="inline-flex items-center gap-0.5 rounded-full border border-dashed border-primary/50 bg-primary/10 px-3 font-semibold leading-relaxed text-primary hover:bg-primary/15">
+      className="inline-flex items-center gap-0.5 rounded-full whitespace-nowrap border border-dashed border-primary/50 bg-primary/10 px-2.5 font-semibold leading-relaxed text-primary hover:bg-primary/15">
       {label}<ChevronDown className="h-3.5 w-3.5 opacity-70" aria-hidden="true" />
     </button>
     {open === id && <span role="menu" onClick={event => event.stopPropagation()} className="absolute left-0 z-10 mt-1.5 block min-w-56 rounded-xl border border-border bg-popover p-1.5 text-sm font-normal leading-snug shadow-xl">
@@ -150,12 +150,12 @@ export function CatchUpSheet({ teams, here, initialKind = 'me', initialTeams, in
           </button>)}
       </div>
 
-      <div className="mx-5 mt-4 rounded-2xl bg-muted/50 px-5 py-4 text-lg leading-[2.2] tracking-tight sm:mx-6 sm:text-xl">
+      <div className="mx-5 mt-4 rounded-2xl bg-muted/50 px-4 py-3.5 text-base leading-[2.1] tracking-tight sm:mx-6 sm:text-[17px]">
         {me ? <>Show me {askWord} in <Word id="scope" open={open} setOpen={setOpen} value={scope} onPick={setScope}
           label={scope === ALL ? 'all my Teams' : here && scope === here ? 'this Team' : scope}
-          options={[...(here ? [{ value: here, label: `this Team (${here})` }] : teams.map(t => ({ value: t.name, label: t.name }))), ...(teams.length > 1 || !here ? [{ value: ALL, label: 'all my Teams' }] : [])]} /> since {sinceWord}</>
+          options={[...(here ? [{ value: here, label: `this Team (${here})` }] : teams.map(t => ({ value: t.name, label: t.name }))), ...(teams.length > 1 || !here ? [{ value: ALL, label: 'all my Teams' }] : [])]} /> <span className="whitespace-nowrap">since {sinceWord}</span></>
           : <>What did <Word id="who" open={open} setOpen={setOpen} value={who} onPick={setWho} label={whoName || 'pick someone'}
-            options={[...people.map(([id, name]) => ({ value: `p:${id}`, label: name })), ...teams.map(t => ({ value: `t:${t.name}`, label: `the ${t.name} Team` }))]} /> do since {sinceWord}? Show me {askWord}</>}
+            options={[...people.map(([id, name]) => ({ value: `p:${id}`, label: name })), ...teams.map(t => ({ value: `t:${t.name}`, label: `the ${t.name} Team` }))]} /> do <span className="whitespace-nowrap">since {sinceWord}?</span> Show me {askWord}</>}
       </div>
 
       <div className="flex flex-wrap items-center gap-1.5 px-5 pt-2.5 text-xs sm:px-6">
