@@ -14,6 +14,7 @@ import { LINKED_PROJECTS_CHANGED_EVENT } from '../products/work/WorkLinkedProjec
 import { remoteProjectConnection } from '../utils/remoteSessions'
 import { useConnectedWorkStore } from '../stores/useConnectedWorkStore'
 import { isLocalDeployment } from '../products/productSurfaceConfig'
+import { fetchSiblingSshMachines, type SiblingSshMachine } from '../products/work/siblingSshMachines'
 
 type ReferenceSectionKey = 'this_project' | 'team' | 'cli' | 'linked' | 'projects'
 
@@ -67,6 +68,7 @@ export interface DirectoryAgentRow {
   crew_id?: string
   crew_name?: string
   chat_id?: string
+  conversation_id?: string
   purpose?: string
   description?: string
   group?: string
@@ -956,9 +958,11 @@ function buildDrilledProjectAgents(
 
     const rawTarget = (row.target || row.id || '').trim()
     if (!rawTarget) continue
-    const target = project.connectionId && !rawTarget.startsWith('network:')
-      ? `network:${project.connectionId}:${rawTarget}`
-      : rawTarget
+    const target = project.workspacePath.startsWith('machine:device:')
+      ? `${project.workspacePath}:${(row.chat_id || row.conversation_id || rawTarget).trim()}`
+      : (project.connectionId && !rawTarget.startsWith('network:')
+          ? `network:${project.connectionId}:${rawTarget}`
+          : rawTarget)
     const key = target.toLowerCase()
     if (seenTargets.has(key)) continue
     seenTargets.add(key)
@@ -1021,6 +1025,30 @@ export function CrewReferencePicker({
   const connectedInventory = useConnectedWorkStore(state => state.inventory)
   const trimmedProjectId = (projectId || '').trim()
   const remoteConnId = trimmedProjectId ? (remoteProjectConnection(trimmedProjectId) || '') : ''
+  const remoteConn = useMemo(
+    () => (remoteConnId ? connectedConnections?.find(c => c.id === remoteConnId) : undefined),
+    [connectedConnections, remoteConnId],
+  )
+  const sshRemoteConnId = isLocalDeployment() && remoteConn?.kind === 'ssh' ? remoteConn.id : ''
+  const [siblingSshMachines, setSiblingSshMachines] = useState<SiblingSshMachine[]>([])
+
+  useEffect(() => {
+    if (!isOpen || !sshRemoteConnId || source) {
+      setSiblingSshMachines([])
+      return
+    }
+    let cancelled = false
+    void fetchSiblingSshMachines(sshRemoteConnId, connectedConnections)
+      .then(result => {
+        if (!cancelled) setSiblingSshMachines(result.siblings)
+      })
+      .catch(() => {
+        if (!cancelled) setSiblingSshMachines([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [isOpen, sshRemoteConnId, connectedConnections, source])
   const globalScopeKey = `${captureChatIdentity()}:${workspaceID}:${remoteConnId}:${userID ?? ''}`
   const storageKey = referenceStorageKey(workspaceID, userID, remoteConnId || undefined)
   const scopeKey = `${globalScopeKey}:${trimmedProjectId}:${currentConversationKey ?? ''}`
@@ -1114,6 +1142,26 @@ export function CrewReferencePicker({
           })
         }
       }
+    } else if (isLocalDeployment() && sshRemoteConnId && siblingSshMachines.length > 0) {
+      for (const sibling of siblingSshMachines) {
+        const inv = connectedInventory?.[sibling.connectionId]
+        if (!inv || !Array.isArray(inv.projects)) continue
+        for (const p of inv.projects) {
+          if (p.kind !== 'crew' || !p.id) continue
+          sshProjects.push({
+            presetId: `crew:device:${sibling.deviceId}:${p.id}`,
+            projectId: p.id,
+            label: (p.name || p.id).trim(),
+            workspacePath: `machine:device:${sibling.deviceId}:${p.id}`,
+            connectionId: sibling.connectionId,
+            machineName: sibling.machineName,
+            secondaryLabel: sibling.machineName,
+            matchAliases: [sibling.machineName],
+            kind: 'project',
+            section: 'projects',
+          })
+        }
+      }
     }
     const mergedProjects = sshProjects.length > 0 ? [...projected.projects, ...sshProjects] : projected.projects
     const visibleProjects = excludedPath
@@ -1127,7 +1175,7 @@ export function CrewReferencePicker({
       allProjects: agentWorksFirst(visibleProjects, item => !!item.agentWorks),
       cacheStatus: 'ready' as const,
     }
-  }, [isOpen, cacheVersion, globalScopeKey, storageKey, excludedPath, currentConversationKey, trimmedProjectId, remoteConnId, connectedConnections, connectedInventory, source])
+  }, [isOpen, cacheVersion, globalScopeKey, storageKey, excludedPath, currentConversationKey, trimmedProjectId, remoteConnId, sshRemoteConnId, siblingSshMachines, connectedConnections, connectedInventory, source])
 
   const hasAnyAgents = allAgents.length > 0
   const query = searchQuery.toLowerCase().trim()

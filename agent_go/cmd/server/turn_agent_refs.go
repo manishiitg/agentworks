@@ -77,6 +77,26 @@ func (api *StreamingAPI) admitTurnAgentRefs(ctx context.Context, req *QueryReque
 		row, ok := admittedByTarget[key]
 		viaProjectDrill := false
 		refProjectID := strings.TrimSpace(ref.ProjectID)
+		if !ok {
+			if deviceID, devProjectID, selector, isDeviceAgent := parseLinkedDeviceAgentTarget(requested); isDeviceAgent && IsLocalMode() {
+				if localDevice := desktopMachineID(); localDevice != "" && deviceID == localDevice {
+					refusedCount++
+					log.Printf("[AGENT_REF] event=refused project=%s target_device=%s target_project=%s user=%s target=%s reason=same_machine", projectID, deviceID, devProjectID, sanitizeUserIDForPath(claims.UserID), requested)
+					continue
+				}
+				if matchedRow, found := findCompanyServerDeviceAgentRow(ctx, claims.UserID, deviceID, devProjectID, selector); found {
+					row = matchedRow
+					ok = true
+					viaProjectDrill = true
+					refProjectID = devProjectID
+					log.Printf("[AGENT_REF] event=admitted_device_ref project=%s target_device=%s target_project=%s target=%s rewritten=%s", projectID, deviceID, devProjectID, requested, firstNonEmptyTrimmed(stringField(matchedRow["target"]), stringField(matchedRow["id"])))
+				} else {
+					refusedCount++
+					log.Printf("[AGENT_REF] event=refused project=%s target_device=%s target_project=%s user=%s target=%s reason=different_company_server", projectID, deviceID, devProjectID, sanitizeUserIDForPath(claims.UserID), requested)
+					continue
+				}
+			}
+		}
 		if !ok && refProjectID != "" {
 			if connID, _, isNet := splitDesktopAgentNetworkAddress(requested); isNet && IsLocalMode() {
 				remoteKey := connID + ":" + refProjectID

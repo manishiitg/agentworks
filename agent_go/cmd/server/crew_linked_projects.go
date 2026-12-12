@@ -34,6 +34,7 @@ type crewLinkedProjectItem struct {
 	DeviceID            string   `json:"device_id,omitempty"`
 	MachineName         string   `json:"machine_name,omitempty"`
 	MachineOffline      bool     `json:"machine_offline,omitempty"`
+	CompanyServer       string   `json:"company_server,omitempty"`
 	RemoteWorkspacePath string   `json:"remote_workspace_path,omitempty"`
 	Folder              string   `json:"folder,omitempty"`
 	TeamTabPrefix       string   `json:"team_tab_prefix,omitempty"` // an SSH machine project's chats in this Mac's Team (crew_machine_chats.go)
@@ -877,6 +878,7 @@ func (api *StreamingAPI) handleCrewLinkedProjects(w http.ResponseWriter, r *http
 				ProjectName         string             `json:"project_name"`
 				RemoteWorkspacePath string             `json:"remote_workspace_path"`
 				Folder              string             `json:"folder"`
+				CompanyServer       string             `json:"company_server"`
 				SkipLinkBack        bool               `json:"skip_link_back"`
 				Team                *linkedMachineTeam `json:"team"`
 			}
@@ -891,6 +893,7 @@ func (api *StreamingAPI) handleCrewLinkedProjects(w http.ResponseWriter, r *http
 					ProjectName:         body.ProjectName,
 					RemoteWorkspacePath: body.RemoteWorkspacePath,
 					Folder:              body.Folder,
+					CompanyServer:       body.CompanyServer,
 					SkipLinkBack:        skipLinkBack || body.SkipLinkBack,
 					Team:                body.Team,
 				}
