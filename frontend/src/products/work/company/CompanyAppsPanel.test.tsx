@@ -7,6 +7,8 @@ const { apiGet, apiPut, apiDelete } = vi.hoisted(() => ({ apiGet: vi.fn(), apiPu
 vi.mock('../../../services/api', () => ({ default: { get: apiGet, put: apiPut, delete: apiDelete } }))
 // The company Vault table reads on its own (CompanyVaultSharedTable.test.tsx); kept out of these request sequences.
 vi.mock('./CompanyVaultSharedTable', () => ({ CompanyVaultSharedTable: () => null }))
+// Google, Slack and GitHub rows come from the sign-in apps list (SignInAppsPanel.test.tsx), shown once inside Built in.
+vi.mock('./SignInAppsPanel', () => ({ SignInAppsPanel: ({ rowsOnly }: { rowsOnly?: boolean }) => <div data-testid="sign-in-rows" data-rows-only={String(!!rowsOnly)}/> }))
 vi.mock('../../../components/ui/ConfirmationDialog', () => ({
   default: ({ isOpen, onConfirm, title }: { isOpen: boolean; onConfirm: () => void; title: string }) =>
     isOpen ? <div role="dialog"><p>{title}</p><button type="button" onClick={onConfirm}>Confirm remove</button></div> : null,
@@ -96,4 +98,18 @@ it('makes an app one company account from the company Vault and closes access re
   expect(host.textContent).toContain('Sentry now uses one company account (Sentry · company)')
   await act(async () => { button(host.querySelector('[data-testid="company-app-request-r1"]') as HTMLElement, 'Done').click() })
   expect(apiDelete).toHaveBeenCalledWith('/api/admin/company-app-requests/r1')
+})
+
+it('lists each built-in app once, with one Add apps button (#7339)', async () => {
+  apiGet.mockResolvedValueOnce({ data: { redirect_uri: REDIRECT, apps: [], catalog: [],
+    builtins: [{ name: 'Google', kind: 'google', ready: false }, { name: 'Slack', kind: 'slack', ready: true }, { name: 'Brain', kind: 'brain', ready: true }] } })
+  const host = await render()
+  const rows = host.querySelectorAll('[data-testid="sign-in-rows"]')
+  expect(rows.length).toBe(1)
+  expect(rows[0].getAttribute('data-rows-only')).toBe('true')
+  expect(host.querySelector('[data-testid="company-builtin-Google"]')).toBeNull()
+  expect(host.querySelector('[data-testid="company-builtin-Slack"]')).toBeNull()
+  expect(host.querySelector('[data-testid="company-builtin-Brain"]')).toBeTruthy()
+  expect(host.textContent).not.toContain('Sign-in apps tab')
+  expect(Array.from(host.querySelectorAll('button')).filter(b => b.textContent === 'Add apps').length).toBe(1)
 })

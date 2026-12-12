@@ -8,6 +8,7 @@ import { CompanyAppIcon } from '../../../components/integrations/CompanyAppIcon'
 import { companyAppsApi, type AdminCompanyApp, type AdminCompanyApps, type CompanyVaultItem } from '../../../api/companyApps'
 import { errorText } from './signInApps'
 import { CompanyVaultSharedTable } from './CompanyVaultSharedTable'
+import { SignInAppsPanel } from './SignInAppsPanel'
 
 /**
  * Company › Apps (#6340): an administrator picks the apps the company uses. They show in every project's Connections
@@ -94,9 +95,11 @@ export function CompanyAppsPanel() {
         <Button size="sm" variant="outline" disabled={busy === request.id} onClick={() => void closeRequest(request.id)}>{busy === request.id ? 'Saving…' : 'Done'}</Button>
       </div>)}
     </div>}
-    {data && !!data.builtins?.length && <>
+    {data && <>
       <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Built in</p>
-      {data.builtins.map(app => <div key={app.name} data-testid={`company-builtin-${app.name}`} className="mb-2 flex flex-wrap items-center gap-3 rounded-lg border border-border bg-card p-3">
+      {/* Google, Slack and GitHub: one row each, with their set-up inside the row (#7339). */}
+      <SignInAppsPanel rowsOnly/>
+      {(data.builtins || []).filter(app => app.kind === 'brain').map(app => <div key={app.name} data-testid={`company-builtin-${app.name}`} className="mb-2 flex flex-wrap items-center gap-3 rounded-lg border border-border bg-card p-3">
         <AppMark name={app.name}/>
         <div className="min-w-[160px] flex-1">
           <p className="text-sm font-medium">{app.name}</p>
@@ -107,10 +110,9 @@ export function CompanyAppsPanel() {
           {app.kind === 'brain' ? 'Brain access' : app.ready ? 'Each person signs in' : 'Needs setup'}</span>
       </div>)}
     </>}
-    {data && data.apps.length === 0 && !adding && <div className="rounded-lg border border-dashed border-border p-6 text-center">
+    {data && data.apps.length === 0 && !adding && <div className="mt-4 rounded-lg border border-dashed border-border p-6 text-center">
       <p className="text-sm font-medium">No company apps yet</p>
-      <p className="mb-3 mt-1 text-xs text-muted-foreground">Pick the apps your teams use, such as Linear, Notion or Jira.</p>
-      <Button size="sm" onClick={() => setAdding(true)}>Add apps</Button>
+      <p className="mt-1 text-xs text-muted-foreground">Use Add apps above to pick the apps your teams use, such as Linear, Notion or Jira.</p>
     </div>}
     {data && data.apps.length > 0 && <>
       <p className="mb-2 mt-4 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Picked by you · {data.apps.length}</p>

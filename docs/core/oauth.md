@@ -304,7 +304,8 @@ login is used and where it is stored:
 **Sign-in apps.** Providers without dynamic client registration (Google,
 GitHub, Slack, Asana, Box, ...) need an OAuth app. An admin sets the Google
 and Slack apps in **Company › Apps** (admins only; Google takes the
-downloaded client file, #6306), from chat with the `sign_in_apps` tool, or
+downloaded client file, #6306; one row per app under Built in, with its
+set-up inside the row, #7339), from chat with the `sign_in_apps` tool, or
 with `server set-mcp-app --key <k> < client_secret.json`, run as the service
 user and never as root (shown as "Set during deployment"). The Google app is
 always listed there, since people's own Google accounts (gog) sign in through

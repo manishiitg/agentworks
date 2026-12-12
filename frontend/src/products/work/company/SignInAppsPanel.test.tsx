@@ -138,3 +138,15 @@ it('offers the Slack app manifest from the server, with step by step folded', as
   const steps = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.startsWith('Step-by-step setup instead')) as HTMLButtonElement
   expect(steps.getAttribute('aria-expanded')).toBe('false')
 })
+
+it('shows only the app rows inside Company › Apps, leaving out apps this server does not use', async () => {
+  apiGet.mockResolvedValueOnce({ data: { redirect_uri: REDIRECT, apps: [{ key: 'google', configured: true }, { key: 'github', configured: false }] } })
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  await act(async () => { createRoot(host).render(<SignInAppsPanel rowsOnly />) })
+  expect(host.querySelector('h2')).toBeNull()
+  expect(host.querySelector('[data-testid="sign-in-app-google"]')).toBeTruthy()
+  expect(host.querySelector('[data-testid="sign-in-app-github"]')).toBeTruthy()
+  expect(host.querySelector('[data-testid="sign-in-app-slack"]')).toBeNull()
+  expect(host.textContent).not.toContain('People connect in')
+})
