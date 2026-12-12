@@ -191,6 +191,8 @@ type mcpAppGroup struct {
 	// SetDuringDeploy: the operator stored it with `set-mcp-app` (no person
 	// saved it), shown as "Set during deployment" on Company › Sign-in apps.
 	SetDuringDeploy bool `json:"set_during_deploy,omitempty"`
+	// Manifest is a ready app manifest (YAML) for providers that take one (Slack, slack_app_manifest.go).
+	Manifest string `json:"manifest,omitempty"`
 }
 
 // mcpAppGroups lists the providers of the catalog's remote sign-in servers
@@ -310,7 +312,7 @@ func withGoogleAccountsApp(groups []mcpAppGroup) []mcpAppGroup {
 // is set up, and the callback URL to register on it. Never the secret.
 func (api *StreamingAPI) handleListMCPApps(w http.ResponseWriter, r *http.Request) {
 	writeAgentProfileJSON(w, http.StatusOK, map[string]interface{}{
-		"apps":         api.adminSignInApps(),
+		"apps":         withSlackAppManifest(api.adminSignInApps(), deriveOAuthRedirectURI(r)),
 		"redirect_uri": deriveOAuthRedirectURI(r),
 	})
 }

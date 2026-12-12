@@ -121,3 +121,20 @@ it('guides the admin through every API and permission the server asks for, folde
   expect(slack.textContent).toContain('search:read.public')
   expect(slack.textContent).toContain('User Token Scopes')
 })
+
+// #7300: the Slack card offers the server's app manifest first, with the step-by-step guide folded as the fallback.
+it('offers the Slack app manifest from the server, with step by step folded', async () => {
+  const manifest = 'display_information:\n  name: AgentWorks\noauth_config:\n  redirect_urls:\n    - "' + REDIRECT + '"\n'
+  apiGet.mockResolvedValue(setup([{ key: 'slack', configured: false, scopes: ['chat:write', 'search:read.public'], manifest }]))
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+  const host = await render()
+  await act(async () => { button(host.querySelector('[data-testid="sign-in-app-slack"]') as HTMLElement, 'Set up').click() })
+  const box = host.querySelector('[data-testid="slack-manifest-setup"]') as HTMLElement
+  expect(box.textContent).toContain('all 2 user scopes')
+  expect(box.querySelector('pre')?.textContent).toBe(manifest)
+  await act(async () => { button(box, 'Copy app manifest (YAML)').click() })
+  expect(writeText).toHaveBeenCalledWith(manifest)
+  const steps = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.startsWith('Step-by-step setup instead')) as HTMLButtonElement
+  expect(steps.getAttribute('aria-expanded')).toBe('false')
+})
