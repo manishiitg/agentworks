@@ -143,26 +143,6 @@ func TestDashboardTeamShareCopiesArtifactIntoTeamFolder(t *testing.T) {
 	copyHas("Third version")
 }
 
-// Only a chat the whole Team reads copies its Artifacts by itself (owner, 11 Dec, #7062).
-func TestDashboardTeamCopiesOnlyFromWholeTeamChats(t *testing.T) {
-	team := crewTeam{On: true, OwnerID: "ann", People: []crewTeamPerson{{UserID: "ann"}}, Agents: map[string]crewTeamRegisteredAgent{
-		"1": {OwnerID: "ann", Tab: "whole", InTeam: true},
-		"2": {OwnerID: "ann", Tab: "only-me"},
-		"3": {OwnerID: "ann", Tab: "private", InTeam: true, Rule: crewTeamAgentRule{ChatShare: crewChatShareAgent}},
-		"4": {OwnerID: "ann", Tab: "summaries", InTeam: true, Rule: crewTeamAgentRule{ChatShare: crewChatShareSummaries}},
-		"6": {OwnerID: "bob", Tab: "theirs", InTeam: true},
-	}}
-	for tab, want := range map[string]string{"whole": "", "only-me": "only_me", "private": "chat_not_whole", "summaries": "chat_not_whole", "theirs": "agent_not_in_team", "": "agent_not_in_team"} {
-		if got := crewTeamTabNotForWholeTeam(team, "ann", tab); got != want {
-			t.Errorf("%q: %q, want %q", tab, got, want)
-		}
-	}
-	team.On = false
-	if got := crewTeamTabNotForWholeTeam(team, "ann", "whole"); got != "team_off" {
-		t.Errorf("Team off: %q", got)
-	}
-}
-
 // A teammate opens /d/<code> from the Team folder their own Mac synced, so the maker's Mac can be off (#7062). The
 // shared folder may have another name on this Mac.
 func TestDashboardLinkOpensFromSyncedTeamCopy(t *testing.T) {

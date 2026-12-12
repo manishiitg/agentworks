@@ -23,10 +23,10 @@ import (
 	"github.com/manishiitg/coding-agent-loop/workspace/dashboards"
 )
 
-// Team copies that keep themselves (owner, 11 Dec, #7062): an Artifact made in a Mac chat the whole Team can read is
-// copied to the Team on save; once a Team copy exists every later save refreshes it and deleting the page removes it.
-// A chat that is Only me, Private, Summaries only, for chosen people or only pairing never copies by itself: its maker
-// presses Share with the Team. Stop sharing is remembered, so a later save does not bring the copy back.
+// Team copies that keep themselves (#7062): when the project has a Team, an Artifact made on a Mac is copied to it on
+// save, from any chat (owner, 12 Dec: "can we just make it automatic ... if team already exists, just default it to a
+// team"), so a link handed to a teammate or their agent opens. Every later save refreshes the copy and deleting the
+// page removes it. Stop sharing is remembered, so a later save does not bring the copy back.
 
 // crewTeamArtifactsPlace is where one project's Team copies are: the folder on this computer that holds the Team's
 // files, and the artifacts folders inside it (new copies go in the first).
@@ -450,7 +450,7 @@ func dashboardTeamSavedName(claims *UserClaims) string {
 	return firstNonEmptyTrimmed(claims.Username, claims.Email, claims.UserID)
 }
 
-// dashboardTeamAutoShare copies a page to the Team when the chat that saved it is one the whole Team reads.
+// dashboardTeamAutoShare copies a new Artifact to the project's Team when that Team is on and the person is in it.
 func (api *StreamingAPI) dashboardTeamAutoShare(ctx context.Context, claims *UserClaims, target dashboardTarget, project, id string) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -459,22 +459,12 @@ func (api *StreamingAPI) dashboardTeamAutoShare(ctx context.Context, claims *Use
 		return // live dashboards and motion pages stay with the project
 	}
 	session, _ := ctx.Value(common.ChatSessionIDKey).(string)
-	tab, reason := "", ""
-	if session == "" {
-		reason = "not_from_a_chat"
-	} else if key, _, err := crewOwnChatForSession(ctx, claims, project, session); err != nil {
-		reason = "not_a_project_chat"
-	} else {
-		tab = crewMacAgentTabForKey(project, key)
-	}
-	var team crewTeam
-	var person UserInfo
-	if reason == "" {
-		if team, person, err = crewTeamOnItsServer(ctx, project); err != nil {
-			reason = "team_unreachable"
-		} else {
-			reason = crewTeamTabNotForWholeTeam(team, person.ID, tab)
-		}
+	reason := ""
+	team, person, err := crewTeamOnItsServer(ctx, project)
+	if err != nil {
+		reason = "team_unreachable"
+	} else if !team.On || !team.member(person.ID) {
+		reason = "team_off"
 	}
 	b, here := crewTeamCopyHere(project)
 	var place crewTeamArtifactsPlace
@@ -484,7 +474,7 @@ func (api *StreamingAPI) dashboardTeamAutoShare(ctx context.Context, claims *Use
 		}
 	}
 	if reason != "" {
-		log.Printf("[DASHBOARD_TEAM] event=not_copied project=%s dashboard=%s session=%s tab=%s reason=%s", project, id, session, tab, reason)
+		log.Printf("[DASHBOARD_TEAM] event=not_copied project=%s dashboard=%s session=%s reason=%s", project, id, session, reason)
 		return
 	}
 	rel, size, err := writeDashboardTeamCopy(ctx, target, project, id, dashboardTeamPerson(person, ""), place)
@@ -492,29 +482,8 @@ func (api *StreamingAPI) dashboardTeamAutoShare(ctx context.Context, claims *Use
 		log.Printf("[DASHBOARD_TEAM] event=auto_share_failed project=%s dashboard=%s session=%s reason=%q", project, id, session, err)
 		return
 	}
-	log.Printf("[DASHBOARD_TEAM] event=auto_shared project=%s dashboard=%s session=%s tab=%s path=%s bytes=%d", project, id, session, tab, rel, size)
+	log.Printf("[DASHBOARD_TEAM] event=auto_shared project=%s dashboard=%s session=%s path=%s bytes=%d", project, id, session, rel, size)
 	publishCrewPanelChanged(project)
-}
-
-// crewTeamTabNotForWholeTeam is why the whole Team can't read this agent's chat, or "" when it can. The server's view
-// carries only the person's own agents.
-func crewTeamTabNotForWholeTeam(team crewTeam, person, tab string) string {
-	if !team.On || !team.member(person) {
-		return "team_off"
-	}
-	for _, agent := range team.Agents {
-		if tab == "" || agent.OwnerID != person || agent.Tab != tab {
-			continue
-		}
-		switch {
-		case !agent.InTeam:
-			return "only_me"
-		case !crewChatShareReadable(agent.Rule.ChatShare):
-			return "chat_not_whole"
-		}
-		return ""
-	}
-	return "agent_not_in_team"
 }
 
 type crewTeamArtifactSource struct {
