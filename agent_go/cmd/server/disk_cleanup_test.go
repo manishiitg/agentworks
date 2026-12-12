@@ -332,4 +332,74 @@ func TestSweepIdleChatRuntimes(t *testing.T) {
 	}
 }
 
+func TestSweepProviderConnectionPackageCaches(t *testing.T) {
+	root := t.TempDir()
+	now := time.Date(2026, 12, 12, 15, 0, 0, 0, time.UTC)
+
+	connHome := filepath.Join(root, "conn-1", "home")
+	cachesDir := filepath.Join(connHome, "Library", "Caches")
+	if err := os.MkdirAll(cachesDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	makeCache := func(dir, name string, size int, age time.Duration) string {
+		t.Helper()
+		p := filepath.Join(dir, name)
+		if err := os.MkdirAll(p, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		f := filepath.Join(p, "pkg.tgz")
+		if err := os.WriteFile(f, bytes.Repeat([]byte("y"), size), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ts := now.Add(-age)
+		_ = os.Chtimes(f, ts, ts)
+		_ = os.Chtimes(p, ts, ts)
+		return p
+	}
+
+	staleYarn := makeCache(cachesDir, "Yarn", 1200, 10*24*time.Hour)
+	stalePip := makeCache(cachesDir, "pip", 800, 8*24*time.Hour)
+	freshNpm := makeCache(cachesDir, "npm", 600, 3*24*time.Hour)
+	// Non-allowlisted CLI cache and credentials/config outside Caches must never be touched.
+	keepClaudeCache := makeCache(cachesDir, "claude-cli-nodejs", 400, 30*24*time.Hour)
+	keepConfig := makeCache(connHome, ".claude", 200, 30*24*time.Hour)
+
+	// Symlink matching an allowlisted cache name pointing outside must never be deleted or followed.
+	outside := t.TempDir()
+	outsideFile := filepath.Join(outside, "keep.txt")
+	if err := os.WriteFile(outsideFile, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	symPnpm := filepath.Join(cachesDir, "pnpm")
+	if err := os.Symlink(outside, symPnpm); err != nil {
+		t.Fatal(err)
+	}
+
+	var buf bytes.Buffer
+	prevOut := log.Writer()
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(prevOut) })
+
+	removed, freed, keptRecent := sweepProviderConnectionPackageCaches(root, now, 7*24*time.Hour)
+	if removed != 2 || freed != 2000 || keptRecent != 1 {
+		t.Fatalf("got removed=%d freed=%d keptRecent=%d, want 2/2000/1", removed, freed, keptRecent)
+	}
+	for _, gone := range []string{staleYarn, stalePip} {
+		if _, err := os.Lstat(gone); !os.IsNotExist(err) {
+			t.Fatalf("expected %s deleted, err=%v", gone, err)
+		}
+	}
+	for _, present := range []string{freshNpm, keepClaudeCache, keepConfig, outsideFile, symPnpm} {
+		if _, err := os.Lstat(present); err != nil {
+			t.Fatalf("expected %s preserved, err=%v", present, err)
+		}
+	}
+	wantLog := "[DISK_CLEANUP] kind=provider_pkg_caches removed=2 bytes_freed=2000 kept_recent=1"
+	if !strings.Contains(buf.String(), wantLog) {
+		t.Fatalf("expected log containing %q, got:\n%s", wantLog, buf.String())
+	}
+}
+
+
 
