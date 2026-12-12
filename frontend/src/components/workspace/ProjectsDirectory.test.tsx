@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
+import { registerRemoteProject, unregisterRemoteProject } from '../../utils/remoteSessions'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { DesktopConnections } from './DesktopConnections'
@@ -138,16 +139,14 @@ it('opens Projects from the sidebar and keeps browsing, pins and recent shortcut
     await click('Pin Beta', page())
     expect(button('Unpin Beta', page()).getAttribute('aria-pressed')).toBe('true')
     expect(side().textContent).toContain('Beta')
-    expect(side().querySelector('#recent-projects-heading')).toBeNull()
     expect(side().textContent).not.toContain('Alpha')
     await click('Unpin Beta', page())
     await act(async () => {
       useProductSurfaceStore.setState({ productSurface: 'work', selectedWorkProjectId: 'a' })
       openAppProduct({ surface: 'work', id: 'a' })
     })
-    // Design A (#7253): opening an unpinned project shows it in Current at the top while keeping unpinned siblings behind All projects.
-    expect(side().querySelector('#recent-projects-heading')).toBeNull()
-    expect(side().querySelector('section[aria-label="Current project"]')?.textContent).toContain('Alpha')
+    // Opening an unpinned project shows it in Recent while keeping unpinned siblings behind All projects.
+    expect(side().querySelector('section[aria-label="Recent projects"]')?.textContent).toContain('Alpha')
     expect(side().textContent).not.toContain('Beta')
     expect(side().textContent).not.toContain('Gamma')
     const newSectionBtn = button('New section', side())
@@ -174,7 +173,6 @@ it('opens Projects from the sidebar and keeps browsing, pins and recent shortcut
     expect(page().textContent).not.toContain('Alpha')
     await click('Pin Beta', page())
     expect(side().textContent).toContain('Beta')
-    expect(side().querySelector('#recent-projects-heading')).toBeNull()
     expect(useProjectMenuHistoryStore.getState().pinned[scope]).toEqual([key('b')])
     const openBeta = [...page().querySelectorAll<HTMLButtonElement>('li button')].find(row => row.title === 'Beta')!
     await act(async () => openBeta.click())
@@ -204,8 +202,8 @@ it('opens Projects from the sidebar and keeps browsing, pins and recent shortcut
   }
 })
 
-// Design A (#7253): sidebar shows Current (only when unpinned) + Pinned + All projects without nested More projects trees.
-it('keeps unpinned projects behind All projects and shows an unpinned open project in Current without duplicating Pinned', async () => {
+// #7484: keep unpinned visits reachable below Pinned after a project switch.
+it('keeps remote visits below Pinned without duplicating pinned or unvisited projects', async () => {
   const previous = localStorage.getItem('auth-storage')
   const host = document.createElement('div')
   const activeRoot = createRoot(host)
@@ -228,8 +226,8 @@ it('keeps unpinned projects behind All projects and shows an unpinned open proje
     useProductSurfaceStore.setState({ productSurface: 'work', selectedWorkProjectId: 'p1' })
     await act(async () => activeRoot.render(<DesktopConnections projects={localProjects} />))
 
-    // When the open project (p1) is pinned: no Current duplicate, no More projects tree, unpinned projects stay hidden.
-    expect(host.querySelector('section[aria-label="Current project"]')).toBeNull()
+    // When the open project (p1) is pinned: no Recent duplicate, no More projects tree, unpinned projects stay hidden.
+    expect(host.querySelector('section[aria-label="Recent projects"]')).toBeNull()
     expect(host.querySelector('section[aria-label="Pinned projects"]')?.textContent).toContain('Project 1')
     expect(host.querySelector('section[aria-label="Pinned projects"]')?.textContent).toContain('Project 2')
     expect(host.textContent).not.toContain('Project 5')
@@ -238,16 +236,32 @@ it('keeps unpinned projects behind All projects and shows an unpinned open proje
     const allBtn = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('All projects'))!
     expect(allBtn.textContent).toContain('7')
 
-    // Opening an unpinned project (p5) puts it in Current without shuffling Pinned.
+    // Opening an unpinned project (p5) puts it in Recent without shuffling Pinned.
     await act(async () => {
       useProductSurfaceStore.setState({ productSurface: 'work', selectedWorkProjectId: 'p5' })
       activeRoot.render(<DesktopConnections projects={localProjects.map(project => ({ ...project, selected: project.id === 'p5' }))} />)
     })
-    expect(host.querySelector('section[aria-label="Current project"]')?.textContent).toContain('Project 5')
+    expect(host.querySelector('section[aria-label="Recent projects"]')?.textContent).toContain('Project 5')
     expect(host.querySelector('section[aria-label="Pinned projects"]')?.textContent).toContain('Project 1')
     expect(host.querySelector('section[aria-label="Pinned projects"]')?.textContent).toContain('Project 2')
     expect(host.textContent).not.toContain('Project 3')
+
+    registerRemoteProject('gamma', 'remote')
+    await act(async () => {
+      useProductSurfaceStore.setState({ selectedWorkProjectId: 'gamma' })
+      activeRoot.render(<DesktopConnections projects={localProjects.map(project => ({ ...project, selected: false }))} />)
+    })
+    await act(async () => {
+      useProductSurfaceStore.setState({ selectedWorkProjectId: 'p1' })
+      activeRoot.render(<DesktopConnections projects={localProjects} />)
+    })
+    const recentSection = host.querySelector('section[aria-label="Recent projects"]')!
+    const pinnedSection = host.querySelector('section[aria-label="Pinned projects"]')!
+    expect(recentSection.textContent).toContain('Gamma')
+    expect(recentSection.textContent).not.toContain('Project 1')
+    expect(pinnedSection.compareDocumentPosition(recentSection) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   } finally {
+    unregisterRemoteProject('gamma')
     await act(async () => activeRoot.unmount())
     host.remove()
     useProjectMenuHistoryStore.setState({ recent: {}, pinned: {}, startHere: {}, sections: {} })
