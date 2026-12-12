@@ -113,6 +113,22 @@ type RuntimeTerminalSnapshot struct {
 	UpdatedAt   time.Time `json:"updated_at"`
 }
 
+// RuntimeNextCardOption is one selectable answer on a chat's Summary & next steps card.
+type RuntimeNextCardOption struct {
+	Text string `json:"text"`
+	Goal string `json:"goal,omitempty"`
+	Plan string `json:"plan,omitempty"`
+}
+
+// RuntimeNextCard is the active Summary & next steps card on the chat's latest reply.
+// Omitted when none exists, a newer turn started, or the person dismissed/forwarded it.
+type RuntimeNextCard struct {
+	EventID  string                  `json:"event_id,omitempty"`
+	Summary  string                  `json:"summary,omitempty"`
+	Question string                  `json:"question"`
+	Options  []RuntimeNextCardOption `json:"options"`
+}
+
 // RuntimeSnapshot is the immutable, revisioned session lifecycle read model.
 type RuntimeSnapshot struct {
 	SessionID        string                      `json:"session_id"`
@@ -135,7 +151,10 @@ type RuntimeSnapshot struct {
 	ForwardAt *time.Time `json:"forward_at,omitempty"`
 	// ForwardParent names that parent while a worker's next card counts down (the question card carries its own).
 	ForwardParent string `json:"forward_parent,omitempty"`
-	// NextCardWaiting: the chat's last reply ends with a next card nobody has picked yet (left-menu "Pick" badge).
+	// NextCard is the active Summary & next steps card on the chat's latest reply (single source of truth for both
+	// the in-chat card and the left-menu "Pick" badge).
+	NextCard *RuntimeNextCard `json:"next_card,omitempty"`
+	// NextCardWaiting: true whenever NextCard is non-nil (kept for backwards compatibility with older clients).
 	NextCardWaiting bool `json:"next_card_waiting,omitempty"`
 	// SilentCompletion is true when the current or most recently completed turn is a pure
 	// agent-to-agent turn (no person input), so the left-menu green unread dot stays quiet.

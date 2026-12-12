@@ -145,7 +145,7 @@ type ActiveSessionInfo struct {
 	// LastNotifiableCompletedAt records the latest non-silent completion time so
 	// a later agent-to-agent or compaction turn preserves any older unread reply
 	// meant for the person.
-	LastNotifiableCompletedAt *time.Time `json:"-"`
+	LastNotifiableCompletedAt   *time.Time       `json:"-"`
 	ParentSessionID             string           `json:"parent_session_id,omitempty"`
 	SessionKind                 string           `json:"session_kind,omitempty"`
 	AgentMode                   string           `json:"agent_mode"`
@@ -1195,6 +1195,7 @@ func runServer(cmd *cobra.Command, args []string) {
 		api.settleNativeForeground(sessionID, event)
 		api.notifyNeedsYou(sessionID, event)
 		api.observeWaitingChange(sessionID, event)
+		api.observeNextCardEvent(sessionID, event)
 		api.observeFolderAccessRefusal(sessionID, event)
 		if event.Data != nil {
 			if call, ok := unifiedevents.ToolCallRecordFromEvent(event.Data.Data); ok {

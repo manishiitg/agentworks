@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	unifiedevents "github.com/manishiitg/mcpagent/events"
 )
 
@@ -200,49 +201,74 @@ func TestWorkerForwardNextCard(t *testing.T) {
 		t.Fatal("a new turn in the worker stops the countdown")
 	}
 
-	// #7344: dismissing a next-steps card clears both the left-menu Pick flag and any worker countdown,
+	// #7443: parseNextCard preserves structured goal/plan options and picks only the final ```next block (#6053).
+	multi := "First pass.\n```next\n{\"summary\":\"Old\",\"question\":\"Old?\",\"options\":[\"Old A\"]}\n```\n\nSecond pass.\n```next\n{\"summary\":\"Pass 2\",\"question\":\"How?\",\"options\":[{\"goal\":\"All tests pass\",\"label\":\"Fix tests\"},{\"plan\":\"Move state to backend\"},\"Leave it\",{\"other\":1}]}\n```"
+	structured := parseNextCard(multi)
+	if structured == nil || structured.Summary != "Pass 2" || structured.Question != "How?" || len(structured.Options) != 3 {
+		t.Fatalf("structured next card parse failed: %+v", structured)
+	}
+	if structured.Options[0] != (apicontract.RuntimeNextCardOption{Text: "Fix tests", Goal: "All tests pass"}) ||
+		structured.Options[1] != (apicontract.RuntimeNextCardOption{Text: "Move state to backend", Plan: "Move state to backend"}) ||
+		structured.Options[2] != (apicontract.RuntimeNextCardOption{Text: "Leave it"}) {
+		t.Fatalf("unexpected parsed options: %+v", structured.Options)
+	}
+
+	// #7344: dismissing a next-steps card clears both runtime_state.next_card/next_card_waiting and any worker countdown,
 	// including for non-worker chats where no countdown exists.
-	setNextCardWaiting(session, true, "turn_end")
+	sampleCard := &apicontract.RuntimeNextCard{EventID: "ev-sample", Question: "What next?", Options: []apicontract.RuntimeNextCardOption{{Text: "Deploy"}}}
+	setActiveNextCard(session, sampleCard, "turn_end")
 	start()
 	if err := api.workerQuestionForwardAction(session, workerNextCardPromptID, "dismiss"); err != nil {
 		t.Fatalf("dismiss with countdown: %v", err)
 	}
-	if api.nextCardWaiting(session) {
-		t.Fatal("dismiss should clear next_card_waiting")
+	if api.nextCardWaiting(session) || api.activeNextCard(session) != nil {
+		t.Fatal("dismiss should clear active next_card and next_card_waiting")
 	}
 	if at, _ := workerNextCardDue(session); at != nil {
 		t.Fatal("dismiss should stop any worker countdown")
 	}
-	setNextCardWaiting(session, true, "turn_end")
+	setActiveNextCard(session, &apicontract.RuntimeNextCard{EventID: "ev-sample-2", Question: "Again?", Options: []apicontract.RuntimeNextCardOption{{Text: "Yes"}}}, "turn_end")
 	if err := api.workerQuestionForwardAction(session, workerNextCardPromptID, "dismiss"); err != nil {
 		t.Fatalf("dismiss without countdown: %v", err)
 	}
-	if api.nextCardWaiting(session) {
-		t.Fatal("dismiss should clear next_card_waiting even without a worker countdown")
+	if api.nextCardWaiting(session) || api.activeNextCard(session) != nil {
+		t.Fatal("dismiss should clear active next_card even without a worker countdown")
 	}
 
-	// The Pick flag lived only in memory, so a backend restart cleared every Pick. It is rebuilt from the stored
-	// last reply, and a dismissal is saved, so a dismissed card stays dismissed after a restart.
+	// Backend single source of truth (#7443): observeNextCardEvent populates runtime_state.next_card immediately
+	// at unified_completion, clears it on user_message, rebuilds it across restarts, and keeps dismissals saved.
 	restart := func() {
 		nextCardsWaitingMu.Lock()
-		nextCardsWaiting, nextCardDismissed = map[string]bool{}, nil
+		nextCards, nextCardDismissed = map[string]nextCardEntry{}, nil
 		nextCardsWaitingMu.Unlock()
 	}
 	chat := "chat-pick-after-restart"
 	completion := unifiedevents.NewUnifiedCompletionEvent("coding_agent", "retained", "", reply, "success", 0, 1)
-	api.eventStore.AddEvent(chat, events.Event{ID: "reply-1", Type: "unified_completion", Timestamp: time.Now(), SessionID: chat, Data: unifiedevents.NewAgentEvent(completion)})
+	completionEv := events.Event{ID: "reply-1", Type: "unified_completion", Timestamp: time.Now(), SessionID: chat, Data: unifiedevents.NewAgentEvent(completion)}
+	api.eventStore.AddEvent(chat, completionEv)
+	api.observeNextCardEvent(chat, completionEv)
+	snap := api.collectRuntimeSnapshot(chat)
+	if !snap.NextCardWaiting || snap.NextCard == nil || snap.NextCard.EventID != "reply-1" || snap.NextCard.Question != "What next?" || len(snap.NextCard.Options) != 2 || snap.NextCard.Options[1].Goal != "tests pass" {
+		t.Fatalf("runtime snapshot missing structured next_card after completion: %+v", snap.NextCard)
+	}
 	restart()
-	if !api.nextCardWaiting(chat) {
-		t.Fatal("after a restart, a chat whose last reply ends with a next card must show Pick")
+	rebuilt := api.activeNextCard(chat)
+	if rebuilt == nil || rebuilt.EventID != "reply-1" || rebuilt.Question != "What next?" || len(rebuilt.Options) != 2 {
+		t.Fatalf("after a restart, activeNextCard must rebuild structured card from stored reply, got %+v", rebuilt)
 	}
 	if err := api.workerQuestionForwardAction(chat, workerNextCardPromptID, "dismiss"); err != nil {
 		t.Fatalf("dismiss: %v", err)
 	}
 	restart()
-	if api.nextCardWaiting(chat) {
+	if api.nextCardWaiting(chat) || api.activeNextCard(chat) != nil {
 		t.Fatal("a dismissed card came back after a restart")
 	}
-	setNextCardWaiting(chat, false, "new_turn")
+	// Attempting to re-set the same dismissed reply (e.g. after compaction) must not resurrect it.
+	setActiveNextCard(chat, rebuilt, "turn_end")
+	if api.activeNextCard(chat) != nil {
+		t.Fatal("turn_end must not resurrect a dismissed reply's card")
+	}
+	setActiveNextCard(chat, nil, "new_turn")
 	if raw, _ := os.ReadFile(dismissedFile); strings.Contains(string(raw), chat) {
 		t.Fatal("a new turn must drop the chat's saved dismissal")
 	}

@@ -4,8 +4,8 @@ import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { useChatStore } from '../../stores/useChatStore'
 import { agentApi } from '../../services/api'
-import { NextStepsCard, NextStepsSlot, NextStepsSlotHost, resetDismissedNextStepsForTest, useIsNextStepsDismissed, useNextSteps } from './NextStepsCard'
-import { diagnoseNextSteps, type NextOption } from '../../utils/nextSteps'
+import { NextStepsCard, NextStepsSlot, NextStepsSlotHost, resetDismissedNextStepsForTest, useNextSteps } from './NextStepsCard'
+import type { NextOption } from '../../utils/nextSteps'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -33,6 +33,22 @@ it("moves the card into the chat's transcript slot, and back when the slot goes"
   expect(text(el, 'composer')).toBe('card')
 })
 
+it('falls back inline when a registered slot host is detached from the DOM', () => {
+  const { el, render } = mount(<>
+    <div data-testid="transcript"><NextStepsSlotHost slotId="tab-detached" /></div>
+    <div data-testid="composer"><NextStepsSlot tabId="tab-detached"><p>card</p></NextStepsSlot></div>
+  </>)
+  expect(text(el, 'transcript')).toBe('card')
+  expect(text(el, 'composer')).toBe('')
+  const host = el.querySelector('[data-next-steps-slot="tab-detached"]')!
+  host.remove()
+  render(<>
+    <div data-testid="transcript"><NextStepsSlotHost slotId="tab-detached" /></div>
+    <div data-testid="composer"><NextStepsSlot tabId="tab-detached"><p>card-after-detach</p></NextStepsSlot></div>
+  </>)
+  expect(text(el, 'composer')).toBe('card-after-detach')
+})
+
 const goalSteps = { summary: '', question: 'How?', options: [{ text: 'Fix and rerun until green', goal: 'All workspace tests pass' }, { text: 'Plan the move', plan: 'Move history to the database' }, { text: 'Leave it' }] }
 
 it('shows goal and plan answers as Start as goal / Plan first where the app has them, and sends the option', () => {
@@ -55,103 +71,64 @@ it('shows goal and plan answers as plain answers in an app without them', () => 
   expect(goal.textContent).not.toContain('Start as goal')
 })
 
-it('persists dismissal across switching chats, clears left-menu Pick state, and notifies backend until a newer reply arrives (#7338, #7344)', () => {
+it('reads the card from backend runtime_state.next_card, clears it optimistically on dismiss, and shows newer cards (#7344, #7443)', () => {
   resetDismissedNextStepsForTest()
   const forwardSpy = vi.spyOn(agentApi, 'forwardWorkerQuestion').mockResolvedValue(undefined)
-  const blockA = 'Done.\n```next\n{"summary":"Merged PR","question":"Deploy now?","options":["Yes","No"]}\n```'
-  const blockB = 'Deployed.\n```next\n{"summary":"Live","question":"Check logs?","options":["Check","Done"]}\n```'
+  const cardA = { event_id: 'ev-1', summary: 'Merged PR', question: 'Deploy now?', options: [{ text: 'Yes' }, { text: 'No' }] }
+  const cardB = { event_id: 'ev-2', summary: 'Live', question: 'Check logs?', options: [{ text: 'Check' }, { text: 'Done' }] }
   useChatStore.setState({
-    tabEvents: {
-      'sess-a': [{ id: 'ev-1', type: 'unified_completion', timestamp: '2026-12-12T10:00:00Z', data: { data: { final_result: blockA } } }],
-      'sess-b': [{ id: 'ev-b', type: 'unified_completion', timestamp: '2026-12-12T10:00:00Z', data: { data: { final_result: blockB } } }],
-    },
     activeSessionsCache: [
-      { session_id: 'sess-a', runtime_state: { next_card_waiting: true } } as never,
+      { session_id: 'sess-a', runtime_state: { next_card: cardA, next_card_waiting: true, observed_at: '2026-12-12T10:00:00Z' } } as never,
     ],
+    sessionRuntimeStates: {
+      'sess-b': { next_card: cardB, next_card_waiting: true, observed_at: '2026-12-12T10:00:00Z' } as never,
+    },
   })
 
   function Harness({ session }: { session: string }) {
     const { steps, dismiss } = useNextSteps(session, true)
-    const isDismissed = useIsNextStepsDismissed(session)
-    return <>
-      <span data-testid="dismissed-flag">{String(isDismissed)}</span>
-      {steps ? <NextStepsCard steps={steps} onPick={() => {}} onDismiss={dismiss} /> : <div data-testid="empty" />}
-    </>
+    return steps ? <NextStepsCard steps={steps} onPick={() => {}} onDismiss={dismiss} /> : <div data-testid="empty" />
   }
 
   try {
     const { el, render } = mount(<Harness session="sess-a" />)
-    expect(el.querySelector('[data-testid="next-steps-card"]')).not.toBeNull()
-    expect(text(el, 'dismissed-flag')).toBe('false')
+    expect(el.querySelector('[data-testid="next-steps-card"]')?.textContent).toContain('Deploy now?')
 
     const closeBtn = el.querySelector<HTMLButtonElement>('button[aria-label="Dismiss"]')!
     act(() => closeBtn.click())
     expect(el.querySelector('[data-testid="next-steps-card"]')).toBeNull()
-    expect(text(el, 'dismissed-flag')).toBe('true')
     expect(forwardSpy).toHaveBeenCalledWith('sess-a', 'next-card', 'dismiss')
-    expect(useChatStore.getState().activeSessionsCache.find(s => s.session_id === 'sess-a')?.runtime_state?.next_card_waiting).toBe(false)
+    const rtAfter = useChatStore.getState().activeSessionsCache.find(s => s.session_id === 'sess-a')?.runtime_state
+    expect(rtAfter?.next_card).toBeUndefined()
+    expect(rtAfter?.next_card_waiting).toBe(false)
 
-    // Switch to another chat and come back: dismissed card must stay gone.
-    render(<Harness session="sess-b" />)
-    expect(el.querySelector('[data-testid="next-steps-card"]')).not.toBeNull()
-    expect(text(el, 'dismissed-flag')).toBe('false')
-    render(<Harness session="sess-a" />)
-    expect(el.querySelector('[data-testid="next-steps-card"]')).toBeNull()
-    expect(text(el, 'dismissed-flag')).toBe('true')
-
-    // Rehydrating the same reply with a new synthetic event id still stays dismissed.
+    // Even if a stale poll briefly returns the just-dismissed card event_id during flight, optimistic guard keeps it hidden.
     act(() => {
       useChatStore.setState({
-        tabEvents: {
-          ...useChatStore.getState().tabEvents,
-          'sess-a': [{ id: 'ev-rehydrated', type: 'unified_completion', timestamp: '2026-12-12T10:00:00Z', data: { data: { final_result: blockA } } }],
-        },
+        activeSessionsCache: [
+          { session_id: 'sess-a', runtime_state: { next_card: cardA, next_card_waiting: true, observed_at: '2026-12-12T10:00:01Z' } } as never,
+        ],
       })
     })
     expect(el.querySelector('[data-testid="next-steps-card"]')).toBeNull()
-    expect(text(el, 'dismissed-flag')).toBe('true')
 
-    // A newer reply with new next steps shows up again (and Pick badge is no longer suppressed).
+    // A session whose runtime_state arrived via SSE/restore (outside activeSessionsCache) renders its card too.
+    render(<Harness session="sess-b" />)
+    expect(el.querySelector('[data-testid="next-steps-card"]')?.textContent).toContain('Check logs?')
+
+    // A newer reply with a new event_id shows up immediately on sess-a.
+    render(<Harness session="sess-a" />)
     act(() => {
       useChatStore.setState({
-        tabEvents: {
-          ...useChatStore.getState().tabEvents,
-          'sess-a': [{ id: 'ev-2', type: 'unified_completion', timestamp: '2026-12-12T10:01:00Z', data: { data: { final_result: blockB } } }],
+        sessionRuntimeStates: {
+          ...useChatStore.getState().sessionRuntimeStates,
+          'sess-a': { next_card: cardB, next_card_waiting: true, observed_at: '2026-12-12T10:02:00Z' } as never,
         },
       })
     })
     expect(el.querySelector('[data-testid="next-steps-card"]')?.textContent).toContain('Check logs?')
-    expect(text(el, 'dismissed-flag')).toBe('false')
   } finally {
     forwardSpy.mockRestore()
     resetDismissedNextStepsForTest()
   }
-})
-
-it('falls back inline when a registered slot host is detached from the DOM', () => {
-  const { el, render } = mount(<>
-    <div data-testid="transcript"><NextStepsSlotHost slotId="tab-detached" /></div>
-    <div data-testid="composer"><NextStepsSlot tabId="tab-detached"><p>card</p></NextStepsSlot></div>
-  </>)
-  expect(text(el, 'transcript')).toBe('card')
-  expect(text(el, 'composer')).toBe('')
-  const host = el.querySelector('[data-next-steps-slot="tab-detached"]')!
-  host.remove()
-  // Re-render while NextStepsSlotHost is still mounted in React (its ref callback has not fired null):
-  render(<>
-    <div data-testid="transcript"><NextStepsSlotHost slotId="tab-detached" /></div>
-    <div data-testid="composer"><NextStepsSlot tabId="tab-detached"><p>card-after-detach</p></NextStepsSlot></div>
-  </>)
-  expect(text(el, 'composer')).toBe('card-after-detach')
-})
-
-it('diagnoses why currentNextStepsEvent matched or returned undefined', () => {
-  const block = 'Done.\n```next\n{"summary":"S","question":"Q?","options":["A"]}\n```'
-  expect(diagnoseNextSteps(undefined).reason).toBe('no_events')
-  expect(diagnoseNextSteps([{ id: 'u1', type: 'user_message', timestamp: '2026-12-12T10:00:00Z', data: { data: { content: 'hi' } } }]).reason).toBe('user_after_reply')
-  expect(diagnoseNextSteps([{ id: 'c1', type: 'unified_completion', timestamp: '2026-12-12T10:00:00Z', data: { data: { final_result: 'plain reply' } } }]).reason).toBe('no_next_block')
-  expect(diagnoseNextSteps([
-    { id: 'c1', type: 'unified_completion', timestamp: '2026-12-12T10:00:00Z', data: { data: { final_result: block } } },
-    { id: 'cc1', type: 'context_compaction', timestamp: '2026-12-12T10:01:00Z', data: { data: { phase: 'end' } } },
-  ]).reason).toBe('matched')
 })

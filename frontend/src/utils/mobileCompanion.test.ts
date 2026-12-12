@@ -168,6 +168,20 @@ describe('mobileCompanion utilities', () => {
         turn_count: 25,
         cost_usd: 1.4,
       } as ActiveSessionInfo,
+      // Backend-authoritative next_card for tabChoice (#7443)
+      {
+        session_id: 'session-ui',
+        status: 'completed',
+        runtime_state: {
+          next_card: {
+            event_id: 'c1',
+            summary: 'Build passed.',
+            question: 'Merge now?',
+            options: [{ text: 'Merge PR' }, { text: 'Hold' }],
+          },
+          next_card_waiting: true,
+        },
+      } as ActiveSessionInfo,
     ]
 
     const items = collectUnifiedNeeds({
@@ -255,7 +269,18 @@ describe('mobileCompanion utilities', () => {
     const items = collectUnifiedNeeds({
       chatTabs: { 'tab-archived': archivedTab, 'tab-teammate': teammateTab },
       tabEvents: { 'session-archived': choiceEvents, 'session-teammate': choiceEvents },
-      activeSessions: [],
+      activeSessions: [
+        {
+          session_id: 'session-archived',
+          status: 'completed',
+          runtime_state: { next_card: { event_id: 'c1', summary: 'Done.', question: 'Continue?', options: [{ text: 'Yes' }, { text: 'No' }] }, next_card_waiting: true },
+        } as ActiveSessionInfo,
+        {
+          session_id: 'session-teammate',
+          status: 'completed',
+          runtime_state: { next_card: { event_id: 'c1', summary: 'Done.', question: 'Continue?', options: [{ text: 'Yes' }, { text: 'No' }] }, next_card_waiting: true },
+        } as ActiveSessionInfo,
+      ],
       teamNeeds: [],
     })
     expect(items).toEqual([])
@@ -639,6 +664,19 @@ describe('mobileCompanion utilities', () => {
       tabEvents: { 'sess-choice': events },
       activeSessions: [
         {
+          session_id: 'sess-choice',
+          status: 'completed',
+          runtime_state: {
+            next_card: {
+              event_id: 'a-curr',
+              summary: 'Compared retry options.',
+              question: 'Which backoff?',
+              options: [{ text: 'Exponential' }, { text: 'Fixed' }],
+            },
+            next_card_waiting: true,
+          },
+        } as ActiveSessionInfo,
+        {
           session_id: 'sess-remote',
           title: 'Sync Agent',
           status: 'waiting',
@@ -718,7 +756,12 @@ describe('mobileCompanion utilities', () => {
         display_status: 'idle',
         last_activity: fiveMinsAgo,
         last_line: 'Ready.',
-        runtime_state: { phase: 'completed', completed_at: fiveMinsAgo } as ActiveSessionInfo['runtime_state'],
+        runtime_state: {
+          phase: 'completed',
+          completed_at: fiveMinsAgo,
+          next_card: { event_id: 'a-c', summary: 'Two layouts.', question: 'Which?', options: [{ text: 'A' }, { text: 'B' }] },
+          next_card_waiting: true,
+        } as ActiveSessionInfo['runtime_state'],
       } as ActiveSessionInfo,
       {
         session_id: 'sess-unread-new',
@@ -760,7 +803,7 @@ describe('mobileCompanion utilities', () => {
     const baseNeeds = collectUnifiedNeeds({
       chatTabs: { 'tab-choice': tabChoice, 'tab-unread-new': tabUnreadNew },
       tabEvents: { 'sess-choice': choiceEvents, 'sess-unread-new': unreadEvents },
-      activeSessions: [],
+      activeSessions: [sessions[0]],
       teamNeeds: [],
       currentProjectId: 'proj-a',
       defaultProjectName: 'Project Alpha',

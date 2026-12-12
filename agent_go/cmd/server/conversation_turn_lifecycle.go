@@ -88,7 +88,11 @@ func (api *StreamingAPI) trackConversationTurnStart(queryID, sessionID string, r
 		phaseName = "Workflow Builder"
 	}
 	startMessageLimitTurn(queryID, sessionID, req.userID)
-	api.dropWorkerNextCard(strings.TrimSpace(sessionID), "new_turn")
+	// Compaction-only turns ("Chat summarized") are not a new person turn: keep any active next-steps card
+	// and its saved dismissal intact.
+	if active, ok := api.getActiveSession(strings.TrimSpace(sessionID)); !ok || active == nil || !active.CompactionOnlyTurn {
+		api.dropWorkerNextCard(strings.TrimSpace(sessionID), "new_turn")
+	}
 	api.trackExecutionStart(&TrackedWorkflowExecution{
 		ExecutionID:   strings.TrimSpace(queryID),
 		SessionID:     strings.TrimSpace(sessionID),

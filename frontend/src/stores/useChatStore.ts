@@ -7,7 +7,7 @@ import { sessionStreamingState } from '../utils/sessionStreamingState'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { replaceEqualDeep } from '@tanstack/react-query'
-import type { PollingEvent, ExtendedLLMConfiguration, SessionStatusResponse, ActiveSessionInfo, SSEEventMessage, SSEStatusMessage, WorkflowScheduleSummary } from '../services/api-types'
+import type { PollingEvent, ExtendedLLMConfiguration, SessionStatusResponse, ActiveSessionInfo, RuntimeSnapshot, SSEEventMessage, SSEStatusMessage, WorkflowScheduleSummary } from '../services/api-types'
 import { SSEConnection } from '../services/sse'
 import { reportClientEvent } from '../services/clientEvents'
 import type { SSEMessageState } from '../../shared/session/sse'
@@ -610,6 +610,9 @@ export interface ChatState extends StoreActions {
   activeSessionsCache: ActiveSessionInfo[]
   // Chats running on a machine or online, by session, as their own place last reported them (#7026).
   elsewhereSessions: Record<string, ActiveSessionInfo>
+  // Latest runtime snapshots delivered by SSE or durable restore (covers chats outside activeSessionsCache too).
+  sessionRuntimeStates: Record<string, RuntimeSnapshot>
+  setSessionRuntimeState: (sessionId: string, runtimeState?: RuntimeSnapshot) => void
   activeSessionsCacheTimestamp: number | null
   activeSessionsPollingInterval: NodeJS.Timeout | null
   // Workflow schedule header counts, refreshed as a side effect of
@@ -1149,6 +1152,7 @@ export const useChatStore = create<ChatState>()(
       // Active sessions cache (shared across all components)
       activeSessionsCache: [],
       elsewhereSessions: {},
+      sessionRuntimeStates: {},
       activeSessionsCacheTimestamp: null,
       activeSessionsPollingInterval: null,
       workflowScheduleSummary: null,
@@ -2503,6 +2507,7 @@ export const useChatStore = create<ChatState>()(
           tabSessionStatus: {},
           activeSessionsCache: [],
           elsewhereSessions: {},
+          sessionRuntimeStates: {},
           activeSessionsCacheTimestamp: null,
           activeSessionsPollingInterval: null,
           workflowScheduleSummary: null,
@@ -3665,6 +3670,21 @@ export const useChatStore = create<ChatState>()(
             patch = { ...patch, ...reconcileSessionTabStreamingState({ ...currentState, ...patch }, byConnection[connection] || [], Date.now(), connection) }
           }
           return patch
+        })
+      },
+
+      setSessionRuntimeState: (sessionId: string, runtimeState?: RuntimeSnapshot) => {
+        if (!sessionId || !runtimeState) return
+        set(currentState => {
+          const prev = currentState.sessionRuntimeStates[sessionId]
+          const next = replaceEqualDeep(prev, runtimeState)
+          if (next === prev) return currentState
+          return {
+            sessionRuntimeStates: {
+              ...currentState.sessionRuntimeStates,
+              [sessionId]: next,
+            },
+          }
         })
       },
 

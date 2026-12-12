@@ -7,7 +7,6 @@ import { workConversationAgent, workConversationKey } from '../../utils/workConv
 import { useTerminalConversationSelection } from '../../products/work/terminalConversationSelection'
 import { captureChatIdentity } from '../../utils/chatIdentity'
 import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
-import { resetDismissedNextStepsForTest } from '../chat/NextStepsCard'
 const f = vi.hoisted(() => ({ remove: vi.fn(), select: vi.fn(), open: vi.fn(), markUnread: vi.fn(), copy: vi.fn(), fork: vi.fn(), setSidebarHidden: vi.fn(), hidden: new Set<string>(), active: 'a', chatTabsExtra: {} as Record<string, unknown>, tabEvents: {} as Record<string, unknown[]>, canHide: false, extra: [] as Record<string, unknown>[], closedExtra: [] as Record<string, unknown>[], groups: {} as Record<string, string>, edit: vi.fn(async (..._args: unknown[]) => {}), moveGroupUnder: vi.fn(async (..._args: unknown[]) => ({ groups: {}, moved: [], skipped: [] })), team: {} as Record<string, unknown>, teamAgent: undefined as Record<string, unknown> | undefined, teamAgentsByKey: {} as Record<string, Record<string, unknown>>, watches: { bySession: new Map(), byChatKey: new Map(), byChatId: new Map() }, pendingDrafts: new Map<string, { count: number; label: string }>() }))
 vi.mock('../chat/AgentCard', async importOriginal => ({
  ...await importOriginal<typeof import('../chat/AgentCard')>(),
@@ -337,18 +336,21 @@ it('keeps groups, forks, worker wrenches, watches and activity states for a proj
    await act(async () => root.render(<SidebarCrewAgents projectId="crew" loaded={{ local, closed: [], agents: [{ tabId: 'h', key: 'h', name: 'Helper', isDefault: false, sessionId: 'unopened', remote: !local, activity: 'waiting', session }] }} />))
    expect(host.querySelector('[data-testid="sidebar-forward-countdown"]')?.textContent).toBe('→ 12m')
    expect(host.querySelector('[data-testid="sidebar-next-pick"]')).toBeNull()
-   // Owner 8 Dec: any chat whose last reply ends with an unpicked next card says so on its row.
-   const picking = { session_id: 'unopened', runtime_state: { next_card_waiting: true } } as unknown as NonNullable<SidebarLoadedAgents['agents'][number]['session']>
+   // Owner 8 Dec / #7443: any chat whose backend runtime_state carries next_card (or next_card_waiting) shows Pick.
+   const picking = {
+     session_id: 'unopened',
+     runtime_state: {
+       next_card: { event_id: 'ev-pick', summary: 'Done', question: 'Deploy?', options: [{ text: 'Yes' }, { text: 'No' }] },
+       next_card_waiting: true,
+       observed_at: '2026-12-12T10:00:00Z',
+     },
+   } as unknown as NonNullable<SidebarLoadedAgents['agents'][number]['session']>
    await act(async () => root.render(<SidebarCrewAgents projectId="crew" loaded={{ local, closed: [], agents: [{ tabId: 'h', key: 'h', name: 'Helper', isDefault: false, sessionId: 'unopened', remote: !local, session: picking }] }} />))
    expect(host.querySelector('[data-testid="sidebar-next-pick"]')?.textContent).toBe('Pick')
-   // #7344: dismissing the current next-steps reply hides the left-menu Pick badge immediately.
-   f.tabEvents = { unopened: [{ id: 'ev-pick', type: 'unified_completion', data: { data: { final_result: 'Done.\n```next\n{"summary":"Done","question":"Deploy?","options":["Yes","No"]}\n```' } } }] }
-   resetDismissedNextStepsForTest()
-   window.localStorage.setItem('agentworks-dismissed-next-steps-v1', JSON.stringify({ unopened: { id: 'ev-pick', sig: 'Done\0Deploy?\0Yes||\0No||' } }))
-   await act(async () => root.render(<SidebarCrewAgents projectId="crew" loaded={{ local, closed: [], agents: [{ tabId: 'h', key: 'h', name: 'Helper', isDefault: false, sessionId: 'unopened', remote: !local, session: picking }] }} />))
+   // Clearing next_card on the backend runtime_state removes the Pick badge.
+   const cleared = { session_id: 'unopened', runtime_state: { next_card_waiting: false, observed_at: '2026-12-12T10:01:00Z' } } as unknown as NonNullable<SidebarLoadedAgents['agents'][number]['session']>
+   await act(async () => root.render(<SidebarCrewAgents projectId="crew" loaded={{ local, closed: [], agents: [{ tabId: 'h', key: 'h', name: 'Helper', isDefault: false, sessionId: 'unopened', remote: !local, session: cleared }] }} />))
    expect(host.querySelector('[data-testid="sidebar-next-pick"]')).toBeNull()
-   f.tabEvents = {}
-   resetDismissedNextStepsForTest()
    f.teamAgent = { status_label: 'Mac off' }
    await act(async () => root.render(<SidebarCrewAgents projectId="crew" loaded={{ local, closed: [], agents: [{ tabId: 'h', key: 'h', name: 'Helper', isDefault: false, sessionId: 'unopened', remote: !local }] }} />))
    expect(host.querySelector('[aria-label="Working"]')).toBeNull()

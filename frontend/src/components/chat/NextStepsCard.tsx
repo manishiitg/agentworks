@@ -3,146 +3,114 @@ import { createPortal } from 'react-dom'
 import { ListChecks, X } from 'lucide-react'
 import { useChatStore } from '../../stores/useChatStore'
 import { agentApi } from '../../services/api'
-import { currentNextStepsEvent, nextStepsOf, type NextOption, type NextSteps } from '../../utils/nextSteps'
+import { chatSessionRuntime } from '../../utils/chatSessionInfo'
+import type { NextOption, NextSteps } from '../../utils/nextSteps'
 import { recordNextCardDiagnostic } from '../../utils/chatDeliveryTelemetry'
 import { TID } from '../../testids'
 
 // Summary and next steps (owner, 26 Nov, like Claude Desktop): the agent's last reply ended with a short summary, one
-// question and two or three answers. Shown after that reply in the chat, scrolling with it like Claude Desktop's (owner,
-// 26 Nov: not pinned to the message box), until the person sends a message or dismisses it. Dismissals persist per
-// session in localStorage so switching chats or reloading never brings a dismissed card back (#7338). While the box is empty the first answer also goes with Cmd+Enter (ChatInput); typing only drops that shortcut.
+// question and two or three answers. The backend is the single source of truth for parsing, active state and
+// dismissals (runtime_state.next_card, #7443) so the left-menu "Pick" badge and this card can never disagree.
+// Shown after that reply in the chat, scrolling with it (not pinned to the message box), until the person sends a
+// message or dismisses it. While the box is empty the first answer also goes with Cmd+Enter (ChatInput).
 
-const DISMISSED_STORAGE_KEY = 'agentworks-dismissed-next-steps-v1'
-const DISMISSED_MAX_SESSIONS = 200
+const OPTIMISTIC_DISMISS_TTL_MS = 10_000
+type OptimisticDismiss = { eventId?: string; until: number }
 
-type DismissedEntry = { id?: string; sig: string }
+const optimisticallyDismissed = new Map<string, OptimisticDismiss>()
+const dismissListeners = new Set<() => void>()
+const notifyDismissListeners = () => dismissListeners.forEach(listener => listener())
+const subscribeDismissListeners = (listener: () => void) => {
+  dismissListeners.add(listener)
+  return () => { dismissListeners.delete(listener) }
+}
 
-let dismissedMap: Record<string, DismissedEntry> | null = null
-const dismissedListeners = new Set<() => void>()
-
-function loadDismissedMap(): Record<string, DismissedEntry> {
-  if (dismissedMap) return dismissedMap
-  dismissedMap = {}
-  try {
-    const raw = typeof window !== 'undefined' ? window.localStorage.getItem(DISMISSED_STORAGE_KEY) : null
-    if (raw) {
-      const parsed = JSON.parse(raw) as unknown
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        for (const [session, entry] of Object.entries(parsed as Record<string, unknown>)) {
-          if (entry && typeof entry === 'object' && typeof (entry as DismissedEntry).sig === 'string') {
-            dismissedMap[session] = {
-              id: typeof (entry as DismissedEntry).id === 'string' ? (entry as DismissedEntry).id : undefined,
-              sig: (entry as DismissedEntry).sig,
-            }
-          }
-        }
-      }
-    }
-  } catch {
-    dismissedMap = {}
+function isOptimisticallyDismissed(session: string | null, eventId?: string): boolean {
+  if (!session) return false
+  const entry = optimisticallyDismissed.get(session)
+  if (!entry) return false
+  if (Date.now() > entry.until) {
+    optimisticallyDismissed.delete(session)
+    return false
   }
-  return dismissedMap
+  return !eventId || !entry.eventId || entry.eventId === eventId
 }
 
-function saveDismissedMap(next: Record<string, DismissedEntry>): void {
-  const keys = Object.keys(next)
-  if (keys.length > DISMISSED_MAX_SESSIONS) {
-    const trimmed: Record<string, DismissedEntry> = {}
-    for (const key of keys.slice(keys.length - DISMISSED_MAX_SESSIONS)) {
-      trimmed[key] = next[key]
-    }
-    dismissedMap = trimmed
-  } else {
-    dismissedMap = next
-  }
-  try {
-    if (typeof window !== 'undefined') {
-      window.localStorage.setItem(DISMISSED_STORAGE_KEY, JSON.stringify(dismissedMap))
-    }
-  } catch {
-    // Storage full or unavailable; in-memory map still prevents reappearing on chat switch.
-  }
-  dismissedListeners.forEach(listener => listener())
-}
-
-function subscribeDismissed(listener: () => void): () => void {
-  dismissedListeners.add(listener)
-  return () => { dismissedListeners.delete(listener) }
-}
-
-function nextStepsSignature(steps: NextSteps): string {
-  return `${steps.summary}\0${steps.question}\0${steps.options.map(o => `${o.text}|${o.goal || ''}|${o.plan || ''}`).join('\0')}`
-}
-
-/** Test helper to reset persisted next-steps dismissals. */
+/** Test helper to clear any in-flight optimistic next-card dismissals. */
 export function resetDismissedNextStepsForTest(): void {
-  dismissedMap = null
-  try {
-    if (typeof window !== 'undefined') window.localStorage.removeItem(DISMISSED_STORAGE_KEY)
-  } catch {
-    // Ignore in non-browser environments.
-  }
-  dismissedListeners.forEach(listener => listener())
+  optimisticallyDismissed.clear()
+  notifyDismissListeners()
 }
 
-function clearSessionNextCardWaiting(session: string): void {
-  const getState = (useChatStore as unknown as { getState?: () => { activeSessionsCache?: Array<{ session_id: string; runtime_state?: { next_card_waiting?: boolean; waiting_for_user?: boolean; forward_at?: string; forward_parent?: string } }> } }).getState
+/** Optimistically clears the session's next card across store caches while the backend dismiss request is in flight. */
+export function clearSessionNextCard(session: string, eventId?: string): void {
+  optimisticallyDismissed.set(session, { eventId, until: Date.now() + OPTIMISTIC_DISMISS_TTL_MS })
+  notifyDismissListeners()
+  const getState = (useChatStore as unknown as {
+    getState?: () => {
+      activeSessionsCache?: Array<{ session_id: string; runtime_state?: { next_card?: unknown; next_card_waiting?: boolean; waiting_for_user?: boolean; forward_at?: string; forward_parent?: string; observed_at?: string } }>
+      elsewhereSessions?: Record<string, { session_id: string; runtime_state?: { next_card?: unknown; next_card_waiting?: boolean; waiting_for_user?: boolean; forward_at?: string; forward_parent?: string; observed_at?: string } }>
+      sessionRuntimeStates?: Record<string, { next_card?: unknown; next_card_waiting?: boolean; waiting_for_user?: boolean; forward_at?: string; forward_parent?: string; observed_at?: string }>
+    }
+  }).getState
   const setState = (useChatStore as unknown as { setState?: (partial: Record<string, unknown>) => void }).setState
   if (typeof getState !== 'function' || typeof setState !== 'function') return
-  const sessions = getState()?.activeSessionsCache
-  if (!Array.isArray(sessions)) return
-  const idx = sessions.findIndex(s => s.session_id === session)
-  if (idx < 0) return
-  const existing = sessions[idx]
-  const rt = existing.runtime_state
-  if (!rt?.next_card_waiting && (rt?.waiting_for_user || !rt?.forward_at)) return
-  const nextSessions = sessions.slice()
-  nextSessions[idx] = {
-    ...existing,
-    runtime_state: {
-      ...rt,
-      next_card_waiting: false,
-      ...(rt?.waiting_for_user ? {} : { forward_at: undefined, forward_parent: undefined }),
-    },
+  const state = getState()
+  if (!state) return
+  const nowIso = new Date().toISOString()
+  const clearRt = <T extends { next_card?: unknown; next_card_waiting?: boolean; waiting_for_user?: boolean; forward_at?: string; forward_parent?: string; observed_at?: string }>(rt: T): T => ({
+    ...rt,
+    next_card: undefined,
+    next_card_waiting: false,
+    observed_at: nowIso,
+    ...(rt.waiting_for_user ? {} : { forward_at: undefined, forward_parent: undefined }),
+  })
+  const patch: Record<string, unknown> = {}
+  if (Array.isArray(state.activeSessionsCache)) {
+    const idx = state.activeSessionsCache.findIndex(s => s.session_id === session)
+    if (idx >= 0 && state.activeSessionsCache[idx].runtime_state) {
+      const nextSessions = state.activeSessionsCache.slice()
+      nextSessions[idx] = { ...nextSessions[idx], runtime_state: clearRt(nextSessions[idx].runtime_state!) }
+      patch.activeSessionsCache = nextSessions
+    }
   }
-  setState({ activeSessionsCache: nextSessions })
-}
-
-/** True when this session's currently loaded next-steps reply has already been dismissed by the user (#7344). */
-export function useIsNextStepsDismissed(session: string | null): boolean {
-  const event = useChatStore(state => (session ? currentNextStepsEvent(state.tabEvents?.[session]) : undefined))
-  const dismissed = useSyncExternalStore(
-    subscribeDismissed,
-    () => (session ? loadDismissedMap()[session] : undefined),
-    () => undefined,
-  )
-  return useMemo(() => {
-    if (!dismissed || !session || !event) return false
-    const steps = nextStepsOf(event)
-    if (!steps) return false
-    return dismissed.id === event.id || dismissed.sig === nextStepsSignature(steps)
-  }, [dismissed, session, event])
+  if (state.elsewhereSessions?.[session]?.runtime_state) {
+    patch.elsewhereSessions = {
+      ...state.elsewhereSessions,
+      [session]: { ...state.elsewhereSessions[session], runtime_state: clearRt(state.elsewhereSessions[session].runtime_state!) },
+    }
+  }
+  if (state.sessionRuntimeStates?.[session]) {
+    patch.sessionRuntimeStates = {
+      ...state.sessionRuntimeStates,
+      [session]: clearRt(state.sessionRuntimeStates[session]),
+    }
+  }
+  if (Object.keys(patch).length > 0) setState(patch)
 }
 
 export function useNextSteps(session: string | null, available: boolean) {
-  const event = useChatStore(state => (session ? currentNextStepsEvent(state.tabEvents?.[session]) : undefined))
-  const steps = useMemo(() => nextStepsOf(event), [event])
-  const dismissed = useSyncExternalStore(
-    subscribeDismissed,
-    () => (session ? loadDismissedMap()[session] : undefined),
-    () => undefined,
+  const card = useChatStore(state => (session ? chatSessionRuntime(state, session)?.next_card : undefined))
+  const optimisticKey = useSyncExternalStore(
+    subscribeDismissListeners,
+    () => (session ? optimisticallyDismissed.get(session)?.eventId ?? (optimisticallyDismissed.has(session) ? '*' : '') : ''),
+    () => '',
   )
-  const sig = useMemo(() => (steps ? nextStepsSignature(steps) : ''), [steps])
-  const isDismissed = Boolean(dismissed && event && steps && (dismissed.id === event.id || dismissed.sig === sig))
-  const shown = available && event && steps && !isDismissed ? steps : undefined
+  const dismissed = Boolean(optimisticKey) && isOptimisticallyDismissed(session, card?.event_id)
+  const steps = useMemo<NextSteps | undefined>(() => {
+    if (!available || !card || !card.question || !card.options?.length || dismissed) return undefined
+    return {
+      summary: card.summary || '',
+      question: card.question,
+      options: card.options,
+    }
+  }, [available, card, dismissed])
   const dismiss = useCallback(() => {
-    if (!session || !event || !steps) return
-    const current = loadDismissedMap()
-    saveDismissedMap({ ...current, [session]: { id: event.id, sig: nextStepsSignature(steps) } })
-    clearSessionNextCardWaiting(session)
+    if (!session) return
+    clearSessionNextCard(session, card?.event_id)
     void agentApi.forwardWorkerQuestion(session, 'next-card', 'dismiss').catch(() => {})
-  }, [session, event, steps])
-  return { steps: shown, dismiss, dismissed: isDismissed }
+  }, [session, card?.event_id])
+  return { steps, dismiss }
 }
 
 // Where each chat's card goes: the transcript's footer, inside the scroller, after the last reply.
@@ -176,11 +144,7 @@ export function NextStepsSlot({ tabId, sessionId, children }: { tabId: string; s
       if (sessionId) recordNextCardDiagnostic(sessionId, tabId, 'slot_issue', 'detached_slot', 'fallback=inline')
       return
     }
-    if (!sessionId || typeof window === 'undefined') return
-    if (!host) {
-      recordNextCardDiagnostic(sessionId, tabId, 'slot_issue', 'no_slot_host', 'fallback=inline')
-      return
-    }
+    if (!sessionId || !host || typeof window === 'undefined') return
     const raf = window.requestAnimationFrame(() => {
       if (!host.isConnected) {
         recordNextCardDiagnostic(sessionId, tabId, 'slot_issue', 'detached_after_mount', 'connected=false')

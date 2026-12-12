@@ -8,7 +8,7 @@ import {
   withClosedQuestions,
   type CodingAgentQuestionPrompt,
 } from './codingAgentQuestions'
-import { currentNextStepsEvent, nextStepsOf, stripNextSteps, type NextSteps } from './nextSteps'
+import { stripNextSteps, type NextSteps } from './nextSteps'
 import { attachmentDisplayName, getDisplaySafeUserMessageContent, getUserMessageAttachmentPaths } from './chatMessageContent'
 import { isProductProjectSession, isVisibleActivitySession } from './activitySessions'
 import { finishedAtMs, finishedStatusKind } from './processMonitorFormat'
@@ -496,24 +496,29 @@ export function collectUnifiedNeeds(input: CollectUnifiedNeedsInput): UnifiedNee
       }
     }
 
-    // 3. Pending Next-steps choice card from the latest completed reply (only when not currently streaming).
-    if (!tab.isStreaming && events.length > 0) {
-      const nextEvent = currentNextStepsEvent(events)
-      const steps = nextStepsOf(nextEvent)
-      if (nextEvent && steps && !input.dismissedChoiceIds?.has(nextEvent.id)) {
+    // 3. Pending Next-steps choice card from the backend's authoritative runtime_state.next_card (#7443).
+    const backendCard = session?.runtime_state?.next_card
+    if (!tab.isStreaming && backendCard && backendCard.question && backendCard.options?.length) {
+      const eventId = backendCard.event_id || tab.sessionId
+      if (!input.dismissedChoiceIds?.has(eventId)) {
+        const steps: NextSteps = {
+          summary: backendCard.summary || '',
+          question: backendCard.question,
+          options: backendCard.options,
+        }
         items.push({
-          id: `choice:${tab.sessionId}:${nextEvent.id}`,
+          id: `choice:${tab.sessionId}:${eventId}`,
           kind: 'choice',
           tabId: tab.tabId,
           sessionId: tab.sessionId,
-          eventId: nextEvent.id,
+          eventId,
           agentName,
           projectId,
           projectName,
           cli,
           steps,
           stepStat,
-          turnContext: extractTurnContext(events, session, nextEvent.id),
+          turnContext: extractTurnContext(events, session, backendCard.event_id),
           session,
         })
       }

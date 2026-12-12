@@ -101,6 +101,7 @@ export interface RuntimeSnapshot {
   generation: number;
   last_notifiable_completed_at?: string;
   last_progress_at: string;
+  next_card?: RuntimeNextCard;
   next_card_waiting?: boolean;
   observed_at: string;
   phase: RuntimePhase;
@@ -133,6 +134,17 @@ export interface RuntimeForegroundSnapshot {
   can_steer: boolean;
   has_cancel: boolean;
   synthetic: boolean;
+}
+export interface RuntimeNextCard {
+  event_id?: string;
+  options: RuntimeNextCardOption[];
+  question: string;
+  summary?: string;
+}
+export interface RuntimeNextCardOption {
+  goal?: string;
+  plan?: string;
+  text: string;
 }
 export interface RuntimeTerminalSnapshot {
   active: boolean;

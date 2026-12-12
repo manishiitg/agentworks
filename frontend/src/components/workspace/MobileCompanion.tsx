@@ -21,6 +21,7 @@ import {
   X,
 } from 'lucide-react'
 import { agentApi } from '../../services/api'
+import { clearSessionNextCard } from '../chat/NextStepsCard'
 import type { ActiveSessionInfo, PollingEvent } from '../../services/api-types'
 import {
   browserTimezone,
@@ -1728,6 +1729,8 @@ export function MobileCompanion({
                               onClick={e => {
                                 e.stopPropagation()
                                 setDismissedChoices(prev => new Set(prev).add(item.eventId))
+                                clearSessionNextCard(item.sessionId, item.eventId)
+                                void agentApi.forwardWorkerQuestion(item.sessionId, 'next-card', 'dismiss').catch(() => {})
                                 markFinishedRead(item.sessionId, Date.now())
                               }}
                               className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-muted-foreground hover:bg-muted hover:text-foreground"
