@@ -6,14 +6,13 @@ import { DesktopConnections } from './DesktopConnections'
 import { SidebarActions } from './SidebarActions'
 import { WorkspaceProjectsProvider } from './WorkspaceProjectsProvider'
 import ProjectsDirectory from './ProjectsDirectory'
-import { openAppPage, openAppProduct, useProjectsPage } from '../../utils/appNavigation'
+import { openAppProduct, useProjectsPage } from '../../utils/appNavigation'
 import { connectedProjectKey } from '../../utils/connectedWorkPresentation'
 import { connectedWorkHistoryScope, useProjectMenuHistoryStore } from '../../stores/useProjectMenuHistoryStore'
 import { useSidebarExpansionStore } from '../../stores/useSidebarExpansionStore'
 import { useProductSurfaceStore } from '../../stores/useProductSurfaceStore'
 import { agentApi } from '../../services/api'
 import { useSidebarProjectAction } from '../../products/work/sidebarProjectActions'
-import { desktopLabels } from '../../utils/desktopPlatform'
 
 const f = vi.hoisted(() => ({
   open: vi.fn(),
@@ -95,12 +94,15 @@ it('opens Projects from the sidebar and keeps browsing, pins and recent shortcut
   const click = async (name: string, parent?: ParentNode) => act(async () => button(name, parent).click())
   try {
     await act(async () => root.render(<WorkspaceProjectsProvider><Screen /></WorkspaceProjectsProvider>))
-    // Projects link is removed from the left menu now that More projects covers browsing directly.
-    expect(side().textContent).not.toContain('Browse projects')
-    expect(button('Projects', side())).toBeUndefined()
+    // Design A (#7253): All projects opens the unified searchable directory; unpinned projects stay out of the left menu.
+    expect(side().textContent).not.toContain('More projects')
+    const allProjectsBtn = [...side().querySelectorAll('button')].find(b => b.textContent?.includes('All projects'))!
+    expect(allProjectsBtn).toBeTruthy()
+    expect(allProjectsBtn.textContent).toContain('4')
     expect(side().textContent).not.toContain('Beta')
-    await act(async () => openAppPage('/projects'))
+    await act(async () => allProjectsBtn.click())
     expect(window.location.pathname).toBe('/projects')
+    expect(allProjectsBtn.getAttribute('aria-current')).toBe('page')
     const page = () => host.querySelector('main')!
     expect(page().querySelector('h1')?.textContent).toBe('Projects')
     expect(page().textContent).toContain('Beta')
@@ -134,12 +136,14 @@ it('opens Projects from the sidebar and keeps browsing, pins and recent shortcut
       useProductSurfaceStore.setState({ productSurface: 'work', selectedWorkProjectId: 'a' })
       openAppProduct({ surface: 'work', id: 'a' })
     })
-    // Sidebar keeps Pinned, Sections, and More projects — no Recent section (#4872).
-    // More projects starts expanded when nothing is pinned/sectioned or <= 5 projects.
+    // Design A (#7253): opening an unpinned project shows it in Current at the top while keeping unpinned siblings behind All projects.
     expect(side().querySelector('#recent-projects-heading')).toBeNull()
+    expect(side().querySelector('section[aria-label="Current project"]')?.textContent).toContain('Alpha')
+    expect(side().textContent).not.toContain('Beta')
+    expect(side().textContent).not.toContain('Gamma')
     const newSectionBtn = button('New section', side())
-    const moreToggle = [...side().querySelectorAll('button')].find(b => b.textContent?.includes('More projects'))!
-    expect(newSectionBtn.compareDocumentPosition(moreToggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    const allProjectsNav = [...side().querySelectorAll('button')].find(b => b.textContent?.includes('All projects'))!
+    expect(newSectionBtn.compareDocumentPosition(allProjectsNav) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     // New section form can be canceled via its Cancel button or by blurring away while empty (#5925).
     await act(async () => newSectionBtn.click())
     expect(side().querySelector('input[aria-label="New section name"]')).not.toBeNull()
@@ -148,28 +152,15 @@ it('opens Projects from the sidebar and keeps browsing, pins and recent shortcut
     await act(async () => button('New section', side()).click())
     const newSectionInput = side().querySelector<HTMLInputElement>('input[aria-label="New section name"]')!
     expect(newSectionInput).not.toBeNull()
-    await act(async () => { newSectionInput.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: moreToggle })) })
+    await act(async () => { newSectionInput.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: allProjectsNav })) })
     expect(side().querySelector('input[aria-label="New section name"]')).toBeNull()
-    expect(moreToggle.getAttribute('aria-expanded')).toBe('true')
-    await act(async () => moreToggle.click())
-    expect(moreToggle.getAttribute('aria-expanded')).toBe('false')
-    await act(async () => moreToggle.click())
-    expect(moreToggle.getAttribute('aria-expanded')).toBe('true')
-    const macGroupToggle = [...side().querySelectorAll('button')].find(b => b.textContent?.includes(desktopLabels().ThisComputer))!
-    const serverGroupToggle = [...side().querySelectorAll('button')].find(b => b.textContent?.includes('Team space'))!
-    expect(macGroupToggle.getAttribute('aria-expanded')).toBe('false')
-    expect(serverGroupToggle.getAttribute('aria-expanded')).toBe('false')
-    await act(async () => macGroupToggle.click())
-    expect(side().textContent).toContain('Alpha')
-    expect(side().textContent).toContain('Beta')
-    expect(side().textContent).not.toContain('Gamma')
-    await act(async () => serverGroupToggle.click())
-    expect(side().textContent).toContain('Gamma')
-    await act(async () => moreToggle.click())
-    expect(side().textContent).not.toContain('Beta')
 
-    await act(async () => openAppPage('/projects'))
+    await act(async () => allProjectsNav.click())
     const query = page().querySelector('input')!
+    // Search matches machine/server names as well as project names (#7253).
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(query, 'team space'); query.dispatchEvent(new Event('input', { bubbles: true })) })
+    expect(page().textContent).toContain('Gamma')
+    expect(page().textContent).not.toContain('Alpha')
     await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(query, 'beta'); query.dispatchEvent(new Event('input', { bubbles: true })) })
     expect(page().textContent).not.toContain('Alpha')
     await click('Pin Beta', page())
@@ -204,12 +195,11 @@ it('opens Projects from the sidebar and keeps browsing, pins and recent shortcut
   }
 })
 
-// #6070: More projects stays collapsed by default once pins/sections exist with > 5 total projects,
-// and persists manual open/close across restarts/remounts.
-it('keeps More projects collapsed when > 5 total projects have pins/sections and remembers toggles across remounts', async () => {
+// Design A (#7253): sidebar shows Current (only when unpinned) + Pinned + All projects without nested More projects trees.
+it('keeps unpinned projects behind All projects and shows an unpinned open project in Current without duplicating Pinned', async () => {
   const previous = localStorage.getItem('auth-storage')
   const host = document.createElement('div')
-  let activeRoot: ReturnType<typeof createRoot> | null = createRoot(host)
+  const activeRoot = createRoot(host)
   document.body.appendChild(host)
   const localProjects = Array.from({ length: 6 }, (_, i) => ({
     id: `p${i + 1}`,
@@ -223,40 +213,37 @@ it('keeps More projects collapsed when > 5 total projects have pins/sections and
     localStorage.setItem('auth-storage', JSON.stringify({ state: { user: f.user } }))
     const scope = connectedWorkHistoryScope()
     const key = (id: string) => connectedProjectKey('local', 'crew', id)
-    // 2 pinned + 5 remaining (4 local + 1 remote Gamma) = 7 total projects, <= 5 in More projects.
+    // 2 pinned (p1, p2) + 4 unpinned local + 1 remote Gamma = 7 total projects.
     useProjectMenuHistoryStore.setState({ pinned: { [scope]: [key('p1'), key('p2')] }, recent: {}, startHere: {}, sections: {} })
     useSidebarExpansionStore.setState({ expanded: {} })
-    await act(async () => activeRoot!.render(<DesktopConnections projects={localProjects} />))
-    const moreBtn = () => [...host.querySelectorAll('button')].find(b => b.textContent?.includes('More projects'))!
-    expect(moreBtn().getAttribute('aria-expanded')).toBe('false')
+    useProductSurfaceStore.setState({ productSurface: 'work', selectedWorkProjectId: 'p1' })
+    await act(async () => activeRoot.render(<DesktopConnections projects={localProjects} />))
 
-    // Expanding persists across unmount/remount; collapsing persists too.
-    await act(async () => moreBtn().click())
-    expect(moreBtn().getAttribute('aria-expanded')).toBe('true')
+    // When the open project (p1) is pinned: no Current duplicate, no More projects tree, unpinned projects stay hidden.
+    expect(host.querySelector('section[aria-label="Current project"]')).toBeNull()
+    expect(host.querySelector('section[aria-label="Pinned projects"]')?.textContent).toContain('Project 1')
+    expect(host.querySelector('section[aria-label="Pinned projects"]')?.textContent).toContain('Project 2')
+    expect(host.textContent).not.toContain('Project 5')
+    expect(host.textContent).not.toContain('Gamma')
+    expect(host.textContent).not.toContain('More projects')
+    const allBtn = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('All projects'))!
+    expect(allBtn.textContent).toContain('7')
 
-    // Real report (9 Dec): opening a project moved it to the top of the list, out of its server's group.
-    await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent?.includes(desktopLabels().ThisComputer))!.click())
-    const order = () => [...new Set([...host.textContent!.matchAll(/Project \d/g)].map(match => match[0]))]
-    const before = order()
-    expect(before).toEqual(['Project 1', 'Project 2', 'Project 3', 'Project 4', 'Project 5', 'Project 6'])
-    await act(async () => activeRoot!.render(<DesktopConnections projects={localProjects.map(project => ({ ...project, selected: project.id === 'p5' }))} />))
-    expect(order()).toEqual(before)
-    await act(async () => activeRoot!.render(<DesktopConnections projects={localProjects} />))
-    await act(async () => activeRoot!.unmount())
-    activeRoot = createRoot(host)
-    await act(async () => activeRoot!.render(<DesktopConnections projects={localProjects} />))
-    expect(moreBtn().getAttribute('aria-expanded')).toBe('true')
-    await act(async () => moreBtn().click())
-    expect(moreBtn().getAttribute('aria-expanded')).toBe('false')
-    await act(async () => activeRoot!.unmount())
-    activeRoot = createRoot(host)
-    await act(async () => activeRoot!.render(<DesktopConnections projects={localProjects} />))
-    expect(moreBtn().getAttribute('aria-expanded')).toBe('false')
+    // Opening an unpinned project (p5) puts it in Current without shuffling Pinned.
+    await act(async () => {
+      useProductSurfaceStore.setState({ productSurface: 'work', selectedWorkProjectId: 'p5' })
+      activeRoot.render(<DesktopConnections projects={localProjects.map(project => ({ ...project, selected: project.id === 'p5' }))} />)
+    })
+    expect(host.querySelector('section[aria-label="Current project"]')?.textContent).toContain('Project 5')
+    expect(host.querySelector('section[aria-label="Pinned projects"]')?.textContent).toContain('Project 1')
+    expect(host.querySelector('section[aria-label="Pinned projects"]')?.textContent).toContain('Project 2')
+    expect(host.textContent).not.toContain('Project 3')
   } finally {
-    if (activeRoot) await act(async () => activeRoot!.unmount())
+    await act(async () => activeRoot.unmount())
     host.remove()
     useProjectMenuHistoryStore.setState({ recent: {}, pinned: {}, startHere: {}, sections: {} })
     useSidebarExpansionStore.setState({ expanded: {} })
+    useProductSurfaceStore.setState({ selectedWorkProjectId: null })
     if (previous !== null) localStorage.setItem('auth-storage', previous)
     else localStorage.removeItem('auth-storage')
   }

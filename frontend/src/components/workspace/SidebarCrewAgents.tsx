@@ -50,8 +50,7 @@ function SidebarHiddenAgents({ count, expanded, hasActive = false, onToggle, chi
 }
 
 /** Folded groups and fork trees, per Crew, in this browser (how the menu looks; nothing about the agents).
- * Groups default to open (saved folded keys in `folds`); parent fork trees default to folded unless the user
- * expanded them or a nested descendant is currently active (#6103). */
+ * Groups and parent fork/worker trees default to open and only fold when the user explicitly clicks the fold arrow (#7297). */
 function useFolds(projectId: string) {
   const groupStorageKey = `agentworks.sidebar.folds.${projectId}`
   const forkStorageKey = `agentworks.sidebar.forkExpanded.${projectId}`
@@ -84,8 +83,7 @@ function useFolds(projectId: string) {
     try { window.localStorage.setItem(forkStorageKey, JSON.stringify(next)) } catch { /* the fold lasts until reload */ }
   }
   const isGroupFolded = (key: string) => groupFolds.has(key)
-  const isAgentFolded = (key: string, hasActiveDescendant: boolean) =>
-    forkExpanded[key] !== undefined ? !forkExpanded[key] : !hasActiveDescendant
+  const isAgentFolded = (key: string) => forkExpanded[key] === false
   const toggleGroupFold = (key: string) => setGroupFolds(current => {
     const next = new Set(current)
     if (next.has(key)) next.delete(key); else next.add(key)
@@ -664,12 +662,12 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
         closeDrawer()
       } : onSelect || openAgent} />
   }
-  // An agent and the forks under it; fork trees start folded unless opened or containing the active chat (#6103).
+  // An agent and its workers/forks under it; stay open by default unless explicitly folded by the user (#7297).
   const tree = (agent: CrewAgentRow, depth = 0): ReactNode => {
     const children = forks.get(agent.key || '') || []
     const foldKey = `agent:${agent.key}`
     const hasActiveDescendant = isSelectedProject && Boolean(activeTab.tabId) && below(agent).some(isAgentActive)
-    const folded = isAgentFolded(foldKey, hasActiveDescendant)
+    const folded = isAgentFolded(foldKey)
     const hasExpandedChildren = !folded && children.length > 0
     const forkControl = children.length > 0 ? <span className="flex shrink-0 items-center gap-0.5 pr-0.5">
       {folded && <span title={`${below(agent).length} fork${below(agent).length > 1 ? 's' : ''}`} className="flex shrink-0 items-center gap-1 pl-1 text-[11px] tabular-nums text-muted-foreground">{below(agent).length}<FoldedMarks projectId={projectId} agents={below(agent)} pendingDraftsFor={pendingDraftsFor} /></span>}

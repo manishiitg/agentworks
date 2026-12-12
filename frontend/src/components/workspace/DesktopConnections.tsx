@@ -12,7 +12,8 @@ import { matchesWorkConversation, workConversationAgent } from '../../utils/work
 import { openAgentTab } from '../../utils/openAgentTab'
 import { agentApi, getAuthToken, getDesktopApiBaseUrl, getLocalApiBaseUrl } from '../../services/api'
 import type { AgentProfileSideChat } from '../../services/api-types'
-import { openAppPage, openAppProduct } from '../../utils/appNavigation'
+import { openAppPage, openAppProduct, useProjectsPage } from '../../utils/appNavigation'
+import { useCompanyPageStore } from '../../products/work/company/companyPageStore'
 import { openProjectInPlace } from '../../utils/openProjectInPlace'
 import { openProductWorkspace } from '../../utils/productWorkspaceNavigation'
 import { useProductSurfaceStore } from '../../stores/useProductSurfaceStore'
@@ -35,7 +36,7 @@ import { PinnedCrewOrderMenu } from './PinnedCrewOrderMenu'
 import { useCrewAgentsStore, type CrewAgentRow, type CrewClosedAgent } from '../chat/AgentCard'
 import { SidebarCrewAgents, type SidebarLoadedAgents } from './SidebarCrewAgents'
 import { SidebarProjectDashboards } from './SidebarProjectDashboards'
-import { ArrowLeftRight, ChevronRight, Cloud, Laptop, ListPlus, Pin, Search, Server, X } from 'lucide-react'
+import { ArrowLeftRight, Cloud, LayoutGrid, ListPlus, Pin, Search, Server, X } from 'lucide-react'
 import { SidebarSectionBlock, hasDraggedProject, readDraggedProjectKey } from './SidebarSectionBlock'
 import { SectionLinkPromptDialog, type SectionLinkPromptState } from './SectionLinkPromptDialog'
 import {
@@ -134,10 +135,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
   const [addingPreviewProjectId, setAddingPreviewProjectId] = useState<string | null>(null)
   const [pinnedDragOver, setPinnedDragOver] = useState(false)
   const [moreDragOver, setMoreDragOver] = useState(false)
-  const moreProjectsKey = sidebarExpansionKey(historyScope, 'more-projects')
-  const savedMoreProjectsOpen = useSidebarExpansionStore(store => store.expanded[moreProjectsKey])
-  const toggleSidebarExpansion = useSidebarExpansionStore(store => store.toggle)
-  const [openMoreSources, setOpenMoreSources] = useState<Record<string, boolean>>({})
+  const projectsPageOpen = useProjectsPage()
   const [sidebarMode, setSidebarMode] = useState<SidebarViewMode>(() => readSidebarViewMode(historyScope))
   const selectSidebarMode = (next: SidebarViewMode) => {
     setSidebarMode(next)
@@ -444,30 +442,28 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
       if (projectsInSection.some(project => waitingProjectIds.has(project.id))) return 'waiting'
       return undefined
     }
-    // By name, so opening a project never moves it (owner, 9 Dec).
+    // Design A — Pinned + current (#7253): show the open project at the top when it isn't already in Pinned or a Section,
+    // keep Pinned and custom Sections calm, and put everything else behind the unified searchable All projects view.
     const allMoreRows = rows.filter(project => !pinnedRows.includes(project) && !sectionedKeys.has(keyFor(project)))
-    // The open project always shows with its chats, in its own place, even while More projects or its server group is folded.
-    const openMoreRow = allMoreRows.find(isOpenProject)
-    // Start More projects expanded only when nothing is pinned/sectioned or total projects <= 5; persist manual toggles across restarts (#6070).
-    const defaultMoreProjectsOpen = (pinnedRows.length === 0 && resolvedSections.length === 0) || rows.length <= 5
-    const moreProjectsOpen = savedMoreProjectsOpen ?? defaultMoreProjectsOpen
-    const moreActivity = sectionActivity(allMoreRows)
-    const moreSourceGroups = connections
-      .map(connection => ({
-        id: connection.id,
-        name: connection.id === 'local' ? desktopLabels().ThisComputer : (connection.name || 'Server'),
-        isLocal: connection.id === 'local',
-        isMachine: connection.kind === 'ssh',
-        accentColor: connection.accent_color,
-        projects: allMoreRows.filter(project => project.connection.id === connection.id),
-      }))
-      .filter(group => group.projects.length > 0)
+    const openUnpinnedRow = allMoreRows.find(isOpenProject)
+    const hiddenMoreRows = openUnpinnedRow ? allMoreRows.filter(project => project !== openUnpinnedRow) : allMoreRows
+    const moreActivity = sectionActivity(hiddenMoreRows)
     return <div className="flex min-h-0 flex-1 flex-col" aria-label="Connected work">
       <div className="no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-3" data-sidebar-project-scroll onPointerDownCapture={() => markSidebarInteraction()}>
         {top}
         {sidebarMode === 'threads' ? (
           <SidebarThreadsView projects={threadProjects} scope={historyScope} switchControl={switchToProjects} />
         ) : <>
+          {openUnpinnedRow && <section aria-label="Current project" className="mb-2.5 shrink-0 space-y-1">
+            <div className="flex items-center justify-between px-2 pb-1 pt-2">
+              <h2 className="text-xs font-medium text-muted-foreground">Current</h2>
+              {pinnedRows.length === 0 && resolvedSections.length === 0 && headerControls}
+            </div>
+            <div className="space-y-1">
+              {renderProject(openUnpinnedRow, false)}
+            </div>
+          </section>}
+
           {pinnedRows.length > 0 && <section
             aria-label="Pinned projects"
             onDragOver={event => {
@@ -495,7 +491,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
             </div>
           </section>}
 
-          {pinnedRows.length === 0 && resolvedSections.length > 0 && headerControls && <div className="flex justify-end px-2 pb-1 pt-2">{headerControls}</div>}
+          {!openUnpinnedRow && pinnedRows.length === 0 && resolvedSections.length > 0 && headerControls && <div className="flex justify-end px-2 pb-1 pt-2">{headerControls}</div>}
 
           {resolvedSections.map((section, index) => (
             <SidebarSectionBlock
@@ -568,9 +564,9 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
             )
           )}
 
-          {/* Sidebar keeps Pinned, custom Sections, and More projects — no Recent section (owner, 29 Nov; #4872). */}
-          {allMoreRows.length > 0 && <section
-            aria-label="More projects"
+          {/* Unified All projects entry replaces the nested More projects tree (Design A, #7253); dropping here unpins. */}
+          {rows.length > 0 && <section
+            aria-label="All projects"
             onDragOver={event => {
               if (!hasDraggedProject(event)) return
               event.preventDefault()
@@ -586,63 +582,37 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
               assignProjectWithLinkPrompt(dropped, null)
               setPinned(dropped, false)
             }}
-            className={`mb-3 shrink-0 space-y-1 rounded-lg border transition-colors ${moreDragOver ? 'border-primary/60 bg-primary/10' : 'border-transparent'}`}
+            className={`mb-2 shrink-0 rounded-lg border transition-colors ${moreDragOver ? 'border-primary/60 bg-primary/10' : 'border-transparent'}`}
           >
-            <div className="flex items-center justify-between px-1 pb-0.5 pt-1">
+            <div className="flex items-center justify-between gap-1 px-1 py-0.5">
               <button
                 type="button"
-                onClick={() => toggleSidebarExpansion(moreProjectsKey, defaultMoreProjectsOpen)}
-                aria-expanded={moreProjectsOpen}
-                className="flex min-w-0 flex-1 items-center gap-1 rounded px-1 py-0.5 text-left text-xs font-medium text-muted-foreground hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                data-theme-row="navigation"
+                aria-current={projectsPageOpen ? 'page' : undefined}
+                onClick={() => {
+                  console.info('[LEFT_MENU] event=all_projects_open', { total: rows.length, pinned: pinnedRows.length, sections: resolvedSections.length })
+                  useCompanyPageStore.getState().setOpen(false)
+                  openAppPage('/projects')
+                  window.dispatchEvent(new Event('close-app-sidebar'))
+                }}
+                className={`flex min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 py-1 text-left text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${projectsPageOpen ? 'bg-muted text-foreground' : 'text-muted-foreground hover:bg-muted/70 hover:text-foreground'}`}
               >
-                <ChevronRight className={`h-3 w-3 shrink-0 transition-transform ${moreProjectsOpen ? 'rotate-90' : ''}`} aria-hidden="true" />
-                <span className="truncate">More projects</span>
-                <span className="shrink-0 text-[11px] tabular-nums opacity-70">{allMoreRows.length}</span>
-                {!moreProjectsOpen && moreActivity && (
+                <LayoutGrid className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="truncate">All projects</span>
+                <span className="ml-auto shrink-0 text-[11px] tabular-nums opacity-75">{rows.length}</span>
+                {moreActivity && (
                   <span
                     aria-label={moreActivity === 'running' ? 'Running' : 'Needs your input'}
-                    className={`ml-0.5 h-1.5 w-1.5 shrink-0 rounded-full ${moreActivity === 'running' ? 'bg-info' : 'bg-[hsl(var(--warning))]'}`}
+                    title={moreActivity === 'running' ? 'Another project is running' : 'Another project needs your input'}
+                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${moreActivity === 'running' ? 'bg-info' : 'bg-[hsl(var(--warning))]'}`}
                   />
                 )}
               </button>
-              {pinnedRows.length === 0 && resolvedSections.length === 0 && headerControls}
+              {!openUnpinnedRow && pinnedRows.length === 0 && resolvedSections.length === 0 && headerControls}
             </div>
-            {!moreProjectsOpen && openMoreRow && renderProject(openMoreRow, false)}
-            {moreProjectsOpen && <div className="space-y-1">
-              {moreSourceGroups.length > 1 ? moreSourceGroups.map(group => {
-                const sourceOpen = Boolean(openMoreSources[group.id])
-                const sourceActivity = sectionActivity(group.projects)
-                return <div key={group.id} className="space-y-0.5 pl-2">
-                  <button
-                    type="button"
-                    onClick={() => setOpenMoreSources(prev => ({ ...prev, [group.id]: !prev[group.id] }))}
-                    aria-expanded={sourceOpen}
-                    className="flex w-full min-w-0 items-center gap-1.5 rounded px-1.5 py-0.5 text-left text-xs font-medium text-muted-foreground hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    <ChevronRight className={`h-3 w-3 shrink-0 transition-transform ${sourceOpen ? 'rotate-90' : ''}`} aria-hidden="true" />
-                    {group.isLocal
-                      ? <Laptop className="h-3 w-3 shrink-0 text-muted-foreground/80" aria-hidden="true" />
-                      : group.isMachine
-                        ? <>{group.accentColor && <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: group.accentColor }} aria-hidden="true" />}<Server className="h-3 w-3 shrink-0 text-muted-foreground/80" aria-hidden="true" /></>
-                        : <Cloud className="h-3 w-3 shrink-0 text-primary/80" aria-hidden="true" />}
-                    <span className="truncate">{group.name}</span>
-                    <span className="shrink-0 text-[11px] tabular-nums opacity-70">{group.projects.length}</span>
-                    {!sourceOpen && sourceActivity && (
-                      <span
-                        aria-label={sourceActivity === 'running' ? 'Running' : 'Needs your input'}
-                        className={`ml-0.5 h-1.5 w-1.5 shrink-0 rounded-full ${sourceActivity === 'running' ? 'bg-info' : 'bg-[hsl(var(--warning))]'}`}
-                      />
-                    )}
-                  </button>
-                  {(sourceOpen || group.projects.some(isOpenProject)) && <div className="space-y-1 pl-1">
-                    {group.projects.filter(project => sourceOpen || isOpenProject(project)).map(project => renderProject(project, false))}
-                  </div>}
-                </div>
-              }) : allMoreRows.map(project => renderProject(project, false))}
-            </div>}
           </section>}
 
-          {pinnedRows.length === 0 && resolvedSections.length === 0 && allMoreRows.length === 0 && headerControls && <div className="flex justify-end px-2 pt-2">{headerControls}</div>}
+          {rows.length === 0 && headerControls && <div className="flex justify-end px-2 pt-2">{headerControls}</div>}
         </>}
       </div>
       {addingPreviewProjectId && (
@@ -703,7 +673,10 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
   const recentOrder = new Map((recent ?? []).map((key, index) => [key, index]))
   const byRecent = (a: typeof rows[number], b: typeof rows[number]) =>
     (recentOrder.get(keyFor(a)) ?? Infinity) - (recentOrder.get(keyFor(b)) ?? Infinity) || a.name.localeCompare(b.name)
-  const shown = listed.filter(row => row.name.toLocaleLowerCase().includes(normalizedQuery)).sort(byRecent)
+  const matches = (row: typeof rows[number]) =>
+    row.name.toLocaleLowerCase().includes(normalizedQuery)
+    || (row.connection.id !== 'local' && row.connection.name.toLocaleLowerCase().includes(normalizedQuery))
+  const shown = listed.filter(matches).sort(byRecent)
   const placeName = (connection: DesktopConnection) => connection.id === 'local' ? '' : connection.name
   // Recent first (owner, 24 Nov): the last five opened, then everything else as yours or shared with you.
   // Recent is what you worked on here, on this Mac (owner, 24 Nov), not projects opened on other networks.
@@ -714,7 +687,6 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
     { id: 'yours', name: 'Yours', projects: rest.filter(row => !isSharedProject(row)) },
     { id: 'shared', name: 'Shared with you', projects: rest.filter(row => isSharedProject(row)) },
   ]
-  const matches = (row: typeof rows[number]) => row.name.toLocaleLowerCase().includes(normalizedQuery)
   const recentRowsAll = listed.filter(row => row.connection.id === active && recentOrder.has(keyFor(row))).sort(byRecent).slice(0, 5)
   // A Team project: a Mac project in a Team, or a Team's project kept on this Mac.
   const inTeam = (row: typeof rows[number]) => Boolean(row.team_live) || (isSharedProject(row) && row.connection.id === active)
@@ -725,7 +697,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
     { id: 'shared', name: 'Shared with you', projects: listed.filter(row => isSharedProject(row)) },
     { id: 'teams', name: 'Teams', projects: listed.filter(inTeam) },
     // Each server's own list, its copy of a same-named project included (All shows this Mac's).
-    ...(desktop ? connections.filter(connection => connection.id !== 'local').map(connection => ({ id: `server:${connection.id}`, name: connection.name || 'Server', server: true, projects: rows.filter(row => row.connection.id === connection.id) })) : []),
+    ...(desktop ? connections.filter(connection => connection.id !== 'local').map(connection => ({ id: `server:${connection.id}`, name: connection.name || 'Server', server: true, isMachine: connection.kind === 'ssh', projects: rows.filter(row => row.connection.id === connection.id) })) : []),
   ].filter(item => item.id === 'all' || item.projects.length > 0)
   const openTab = tabs.find(item => item.id === tab) ?? tabs[0]
   const tabRows = openTab.projects.filter(matches).sort(openTab.id === 'recent' ? byRecent : (a, b) => a.name.localeCompare(b.name))
@@ -778,12 +750,12 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
   return <div aria-label="Project directory" className="space-y-4">
     {!nothingYet && <label className="flex min-w-0 items-center gap-2 rounded-lg border border-border bg-card px-3 focus-within:ring-2 focus-within:ring-ring">
       <Search className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-      <input type="search" aria-label="Search projects" value={query} onChange={event => setQuery(event.target.value)} placeholder="Search projects…" className="h-9 min-w-0 flex-1 bg-transparent text-sm outline-none" />
+      <input type="search" aria-label="Search projects" value={query} onChange={event => setQuery(event.target.value)} placeholder={desktop && connections.length > 1 ? 'Search projects or machines…' : 'Search projects…'} className="h-9 min-w-0 flex-1 bg-transparent text-sm outline-none" />
     </label>}
     {tabs.length > 2 && <div role="tablist" aria-label="Show projects" className="-mt-1 flex gap-1 overflow-x-auto border-b border-border">
       {tabs.map(item => <button key={item.id} type="button" role="tab" aria-selected={item.id === openTab.id} onClick={() => setTab(item.id)}
         className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-t-md border border-b-0 px-2.5 py-1.5 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${item.id === openTab.id ? 'border-border bg-card font-medium text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'}`}>
-        {'server' in item && <Cloud className="h-3.5 w-3.5" aria-hidden="true" />}{item.name}<span className="text-muted-foreground">{item.projects.length}</span>
+        {'server' in item && item.server && (item.isMachine ? <Server className="h-3.5 w-3.5" aria-hidden="true" /> : <Cloud className="h-3.5 w-3.5" aria-hidden="true" />)}{item.name}<span className="text-muted-foreground">{item.projects.length}</span>
       </button>)}
     </div>}
     {groups.filter(group => group.projects.length > 0).map(group => <section key={group.id} aria-label={group.name || openTab.name}>

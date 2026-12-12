@@ -237,10 +237,7 @@ it('shows groups with own agents and paired teammates only, hides non-paired tea
  try {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
   await act(async () => root.render(<SidebarCrewAgents projectId="crew" onSelect={f.select}/>))
-  // Parent fork trees start folded by default (#6103) so large worker lists stay calm until opened.
-  expect(names('[aria-label="Group Design"]')).toEqual(['Parent', 'Their agentJoin'])
-  expect(host.querySelector<HTMLSpanElement>('span[title="1 fork"]')?.textContent).toBe('1')
-  await click('Show forks of Parent')
+  // Parent fork/worker trees stay open by default (#7297) unless explicitly folded by the user.
   expect(names('[aria-label="Group Design"]')).toEqual(['Parent', 'Parent (fork)', 'Their agentJoin'])
   expect(host.querySelector('[data-id="crew:chat:fork"]')?.getAttribute('data-nested')).toBe('true')
   expect(host.textContent).not.toContain('Manual mate')
@@ -306,10 +303,7 @@ it('keeps groups, forks, worker wrenches, watches and activity states for a proj
   await act(async () => root.render(<SidebarCrewAgents projectId="crew" loaded={loaded} />))
   await act(async () => { vi.advanceTimersByTime(3000) })
   vi.useRealTimers()
-  // Loaded fork trees also start folded (#6103) and unfold cleanly on click.
-  expect([...host.querySelectorAll('[aria-label="Group Design"] [role="listitem"]')].map(row => row.textContent)).toEqual(['Parent', 'Their agentJoin'])
-  expect(host.querySelector<HTMLSpanElement>('span[title="1 fork"]')?.textContent).toBe('1')
-  await act(async () => { host.querySelector<HTMLButtonElement>('button[aria-label="Show forks of Parent"]')!.click() })
+  // Loaded fork/worker trees stay open by default (#7297).
   expect([...host.querySelectorAll('[aria-label="Group Design"] [role="listitem"]')].map(row => row.textContent)).toEqual(['Parent', 'Parent (fork)', 'Their agentJoin'])
   expect(host.querySelector('[aria-label^="Worker for"]')).toBeNull()
   expect(host.querySelector('[data-id="k:fork"]')?.getAttribute('title')).toContain('Worker for Parent')
@@ -416,7 +410,6 @@ it('moves a fork out of its agent from the menu or by dragging, and puts it back
  }
  try {
   await act(async () => root.render(<SidebarCrewAgents projectId="crew" onSelect={f.select}/>))
-  await click('Show forks of Parent')
   await click('More for Parent (fork)')
   await click('Make worker for Parent')
   expect(setWorker).toHaveBeenLastCalledWith(true)
@@ -473,7 +466,6 @@ it('nests a chat under another chat by dragging or via Move under…, while top-
  })
  try {
   await act(async () => root.render(<SidebarCrewAgents projectId="crew" onSelect={f.select}/>))
-  await click('Show forks of Parent')
   const topicRow = rowByKey('crew:chat:topic')
   const parentRow = rowByKey('crew:chat:parent')
   const mainRow = rowByKey('crew')
@@ -703,8 +695,8 @@ it('drags a sidebar group header onto an agent to open Move group under and refu
  }
 })
 
-// #6103: fork trees default to folded unless a nested child is active or the user explicitly expands them.
-it('folds inactive fork trees by default while auto-expanding the parent of the active nested chat', async () => {
+// #7297: worker and fork trees default to open and never auto-fold when switching away; manual fold still works.
+it('keeps worker and fork trees open by default without auto-folding on selection change, while manual fold works', async () => {
  f.active = 'c1'
  f.extra = [
   { tabId: 'p1', key: 'crew:chat:p1', name: 'Active parent', sidebarOrder: 4 },
@@ -717,8 +709,14 @@ it('folds inactive fork trees by default while auto-expanding the parent of the 
   window.localStorage.clear()
   await act(async () => root.render(<SidebarCrewAgents projectId="crew" onSelect={f.select} />))
   expect(host.textContent).toContain('Active child')
-  expect(host.textContent).not.toContain('Quiet child')
-  // Explicit collapse overrides auto-expand and marks the folded parent as containing the active chat (#6184).
+  expect(host.textContent).toContain('Quiet child')
+  // Switching away from Active child must not auto-fold Active parent (#7297).
+  f.active = 'a'
+  await act(async () => root.render(<SidebarCrewAgents projectId="crew" onSelect={f.select} />))
+  expect(host.textContent).toContain('Active child')
+  // Explicit manual fold still collapses the tree and marks the folded parent when its child is active (#6184).
+  f.active = 'c1'
+  await act(async () => root.render(<SidebarCrewAgents projectId="crew" onSelect={f.select} />))
   await act(async () => { host.querySelector<HTMLButtonElement>('button[aria-label="Hide forks of Active parent"]')!.click() })
   expect(host.textContent).not.toContain('Active child')
   const foldedParent = host.querySelector('[data-id="crew:chat:p1"]')!
@@ -827,7 +825,6 @@ it('places top-level, nested, and grouped agents directly into any top-level slo
   ]
   localStorage.clear()
   await act(async () => root.render(<SidebarCrewAgents projectId="crew" onSelect={f.select} />))
-  await click('Show forks of Alpha')
   const alphaRow = rowByKey('crew:chat:alpha')
   const subRow = rowByKey('crew:chat:sub')
   const betaRow = rowByKey('crew:chat:beta')
