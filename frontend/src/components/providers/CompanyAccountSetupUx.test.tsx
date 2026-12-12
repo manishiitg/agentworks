@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AvailabilityFields, resetShareTargetsCache } from './SharingEditor'
 import AccountManageDrawer, { accountDisplayName } from './AccountManageDrawer'
 import ProviderAccounts from './ProviderAccounts'
-import { filterReasoningLevelsByMaxEffort } from '../../products/work/useWorkModelChoices'
+import { filterReasoningLevelsByMaxEffort, resolveEffortForLevels } from '../../products/work/useWorkModelChoices'
 import { llmConfigService, type ProviderConnection } from '../../services/llm-config-api'
 
 let container: HTMLDivElement
@@ -195,10 +195,20 @@ describe('CompanyAccountSetupUx (#7305, #7306, #7307)', () => {
     expect(updateServerSpy).toHaveBeenCalledWith('claude-code', { max_effort: 'medium' })
   })
 
-  it('#7307 filterReasoningLevelsByMaxEffort caps composer efforts per active account while keeping uncapped accounts intact', () => {
+  it('#7307 filterReasoningLevelsByMaxEffort caps composer efforts and resolveEffortForLevels clamps saved higher effort to the cap', () => {
     const levels = [{ id: 'low' }, { id: 'medium' }, { id: 'high' }, { id: 'max' }]
-    expect(filterReasoningLevelsByMaxEffort(levels, 'medium').map(l => l.id)).toEqual(['low', 'medium'])
+    const capped = filterReasoningLevelsByMaxEffort(levels, 'medium')
+    expect(capped.map(l => l.id)).toEqual(['low', 'medium'])
     expect(filterReasoningLevelsByMaxEffort(levels, '').map(l => l.id)).toEqual(['low', 'medium', 'high', 'max'])
     expect(filterReasoningLevelsByMaxEffort(levels, undefined).map(l => l.id)).toEqual(['low', 'medium', 'high', 'max'])
+    // Saved effort above the cap clamps to the highest remaining level ('medium'), not lowest ('low').
+    expect(resolveEffortForLevels(capped, 'high', 'high')).toBe('medium')
+    expect(resolveEffortForLevels(capped, 'max', 'low')).toBe('medium')
+    // Saved effort within the cap stays intact.
+    expect(resolveEffortForLevels(capped, 'low', 'medium')).toBe('low')
+    // Missing requested effort with a capped-out default also clamps to the cap rather than dropping to lowest.
+    expect(resolveEffortForLevels(capped, undefined, 'high')).toBe('medium')
+    // Requested effort below the lowest offered level picks the lowest offered level.
+    expect(resolveEffortForLevels(levels, 'minimal', 'medium')).toBe('low')
   })
 })

@@ -12,6 +12,7 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentprofiles"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/picli"
+	"github.com/manishiitg/multi-llm-provider-go/pkg/modelspecs"
 )
 
 // Allowed models per provider account (the decisions log, 2026-10-03).
@@ -598,6 +599,117 @@ func clampReasoningEffort(requested, maxEffort string) (string, bool) {
 		return maxLevel, true
 	}
 	return reqLevel, false
+}
+
+// claudeModelSupportsEffort reports whether an Anthropic model is known to accept
+// output_config.effort. Small/background models (Haiku, older Claude 3.x) reject it.
+func claudeModelSupportsEffort(model string) bool {
+	m := strings.ToLower(strings.TrimSpace(model))
+	if m == "" || strings.Contains(m, "haiku") {
+		return false
+	}
+	if i := strings.LastIndex(m, "/"); i >= 0 {
+		m = m[i+1:]
+	}
+	for _, prefix := range []string{
+		"claude-opus-4-5", "claude-opus-4-6", "claude-opus-4-7", "claude-opus-4-8", "claude-opus-4-9", "claude-opus-5", "claude-opus-6",
+		"claude-sonnet-4-5", "claude-sonnet-4-6", "claude-sonnet-4-7", "claude-sonnet-4-8", "claude-sonnet-4-9", "claude-sonnet-5", "claude-sonnet-6",
+		"claude-fable-5", "claude-fable-6",
+	} {
+		if strings.HasPrefix(m, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// providerEffortForCap translates a generic account max_effort cap (minimal..persistent)
+// into the highest reasoning effort accepted by the target provider/model that does not
+// exceed the cap (or the provider's lowest accepted level when the cap is below it).
+func providerEffortForCap(provider, model, maxEffort string) string {
+	capLevel := strings.ToLower(strings.TrimSpace(maxEffort))
+	capRank, ok := reasoningEffortRank[capLevel]
+	if !ok {
+		return ""
+	}
+	var allowed []string
+	switch provider {
+	case "claude-code":
+		// Anthropic output_config.effort accepts low, medium, high, max.
+		allowed = []string{"low", "medium", "high", "max"}
+	case "codex-cli":
+		if spec, ok := modelspecs.For(model, "codex-cli"); ok && len(spec.ReasoningEffortLevels) > 0 {
+			for _, lvl := range spec.ReasoningEffortLevels {
+				if l := strings.ToLower(strings.TrimSpace(lvl)); l != "" && l != "none" {
+					allowed = append(allowed, l)
+				}
+			}
+		}
+		if len(allowed) == 0 {
+			allowed = []string{"low", "medium", "high", "xhigh"}
+		}
+	case "pi-cli":
+		if spec, ok := modelspecs.For(model, "pi-cli"); ok && len(spec.ReasoningEffortLevels) > 0 {
+			for _, lvl := range spec.ReasoningEffortLevels {
+				if l := strings.ToLower(strings.TrimSpace(lvl)); l != "" && l != "none" {
+					allowed = append(allowed, l)
+				}
+			}
+		}
+		if len(allowed) == 0 {
+			allowed = []string{"low", "medium", "high"}
+		}
+	default:
+		return capLevel
+	}
+	best, bestRank := "", 0
+	lowest, lowestRank := "", 0
+	for _, lvl := range allowed {
+		rank, known := reasoningEffortRank[lvl]
+		if !known {
+			continue
+		}
+		if lowest == "" || rank < lowestRank {
+			lowest, lowestRank = lvl, rank
+		}
+		if rank <= capRank && rank > bestRank {
+			best, bestRank = lvl, rank
+		}
+	}
+	if best != "" {
+		return best
+	}
+	return lowest
+}
+
+// clampProviderReasoningEffort enforces maxEffort on a requested effort while translating
+// any written value into one accepted by provider/model. When requested is empty, it injects
+// the translated cap only if allowInject is true.
+func clampProviderReasoningEffort(provider, model, requested, maxEffort string, allowInject bool) (string, bool) {
+	capLevel := strings.ToLower(strings.TrimSpace(maxEffort))
+	capRank, ok := reasoningEffortRank[capLevel]
+	if !ok {
+		return requested, false
+	}
+	effectiveCap := providerEffortForCap(provider, model, capLevel)
+	if effectiveCap == "" {
+		return requested, false
+	}
+	reqLevel := strings.ToLower(strings.TrimSpace(requested))
+	if reqLevel == "" {
+		if !allowInject {
+			return requested, false
+		}
+		return effectiveCap, true
+	}
+	reqRank, known := reasoningEffortRank[reqLevel]
+	if known && reqRank <= capRank {
+		return reqLevel, false
+	}
+	if reqLevel == effectiveCap {
+		return reqLevel, false
+	}
+	return effectiveCap, true
 }
 
 // filterReasoningEfforts drops effort levels higher than maxEffort while preserving order.

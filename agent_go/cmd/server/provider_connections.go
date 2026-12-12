@@ -32,8 +32,9 @@ var providerConnectionsMu sync.Mutex
 type ProviderConnection = apicontract.ProviderConnection
 type storedProviderConnection struct {
 	ProviderConnection
-	Credential string `json:"credential"`
-	Removed    bool   `json:"-"`
+	Credential          string `json:"credential"`
+	AccentColorOverride bool   `json:"accent_color_override,omitempty"`
+	Removed             bool   `json:"-"`
 }
 
 // Keep only the metadata needed to attribute historical costs after an
