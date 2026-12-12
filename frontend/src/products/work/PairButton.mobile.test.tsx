@@ -61,7 +61,7 @@ describe('ChatShareButton on phones (#6909)', () => {
 
       const btn = host.querySelector('[data-testid="chat-share-button"]') as HTMLButtonElement | null
       expect(btn).toBeTruthy()
-      expect(btn!.textContent).toContain('Share')
+      expect(btn!.getAttribute('aria-label')).toBe('Share this chat')
 
       await act(async () => {
         btn!.click()

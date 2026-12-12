@@ -1,7 +1,7 @@
 import { ChatAccess } from './ChatAccess'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Users, X } from 'lucide-react'
+import { Users, UserPlus, X } from 'lucide-react'
 import { Avatar } from '../../components/ui/Avatar'
 import { useMobileViewport } from '../../hooks/useMobileViewport'
 import { useChatStore } from '../../stores/useChatStore'
@@ -33,21 +33,20 @@ export function ChatShareButton({ state, agent, projectId }: {
   const grants = agent.chat_access || {}
   const invited = people.filter(p => !p.you && p.user_id !== agent.owner_id && p.note !== 'invited' && (grants['*'] || grants[p.user_id]))
   const pending = view?.pair_requests?.filter(r => r.agent_id === agent.id && r.status === 'pending').length || 0
-  const limit = phone ? 1 : 3
+  const limit = 2
+  const label = invited.length ? 'Manage chat access' : 'Share this chat'
   const close = () => setOpen(false)
   return <>
     <button type="button" data-testid="chat-share-button" aria-haspopup="dialog" aria-expanded={open}
-      onClick={() => setOpen(true)} className="inline-flex shrink-0 items-center gap-1.5 rounded-lg text-xs">
-      {invited.length > 0 && <span className="flex items-center -space-x-1.5">
+      aria-label={pending ? label + ', ' + pending + ' participation requests' : label} title={label}
+      onClick={() => setOpen(true)} className="inline-flex h-8 min-w-8 shrink-0 items-center justify-center gap-1 rounded-lg px-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground max-md:h-10 max-md:min-w-10">
+      {invited.length > 0 ? <span className="flex items-center -space-x-1.5">
         {invited.slice(0, limit).map(p => <span key={p.user_id} title={p.name} className="rounded-full ring-2 ring-background">
-          <Avatar {...p} connection={target.connection} className="h-6 w-6 text-[10px]" />
+          <Avatar {...p} connection={target.connection} className="h-[22px] w-[22px] text-[10px]" />
         </span>)}
         {invited.length > limit && <span className="rounded-full bg-muted px-1 py-0.5 text-[10px]">+{invited.length-limit}</span>}
-      </span>}
-      <span className="inline-flex h-8 items-center gap-1 rounded-lg bg-primary px-2.5 font-medium text-primary-foreground hover:opacity-90">
-        <Users aria-hidden className="hidden h-3.5 w-3.5 sm:block" />Share
-        {pending > 0 && <span aria-label={pending+' participation requests'}>{pending}</span>}
-      </span>
+      </span> : <UserPlus aria-hidden className="h-4 w-4" />}
+      {pending > 0 && <span className="rounded-full bg-primary px-1.5 text-[10px] text-primary-foreground">{pending}</span>}
     </button>
     {open && createPortal(
       <dialog ref={dialog} aria-label="Share chat" data-mobile-sheet={phone ? '' : undefined}

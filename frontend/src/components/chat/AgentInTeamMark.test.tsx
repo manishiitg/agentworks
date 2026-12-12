@@ -68,8 +68,8 @@ describe('AgentInTeamMark and describeAgentShare', () => {
   })
 })
 
-describe('AgentHeaderLine sharing pill', () => {
-  it('hides the pill for private agents and opens expanded sharing controls for shared agents', async () => {
+describe('AgentHeaderLine agent access', () => {
+  it('opens agent access from either name and keeps rename in the options menu', async () => {
     const host = document.createElement('div')
     const root = createRoot(host)
     const privateRow: CrewAgentRow = {
@@ -102,36 +102,14 @@ describe('AgentHeaderLine sharing pill', () => {
       expect(host.textContent).not.toContain('Only you')
       expect(host.textContent).not.toContain('Team')
 
-      // Private agent name opens details without embedded sharing, with a Share… link to open sharing.
-      const privateTrigger = host.querySelector<HTMLButtonElement>('button[aria-label="About Scratchpad"]')
-      expect(privateTrigger).not.toBeNull()
+      const privateTrigger = host.querySelector<HTMLButtonElement>('button[aria-label="Who can ask Scratchpad"]')
       await act(async () => privateTrigger!.click())
-      const privateDetails = document.body.querySelector('[role="dialog"][aria-label="Scratchpad"]')
-      expect(privateDetails).not.toBeNull()
-      expect(privateDetails?.textContent).not.toContain('Scratchpad')
-      expect(privateDetails?.querySelector('[data-testid="header-sharing"]')).toBeNull()
-      const shareLink = [...(privateDetails?.querySelectorAll('button') || [])].find(b => b.textContent === 'Share…')
-      expect(shareLink).toBeTruthy()
-      await act(async () => shareLink!.click())
       const privateSharing = document.body.querySelector('[role="dialog"][aria-label="Sharing for Scratchpad"]')
       expect(privateSharing).not.toBeNull()
       expect(privateSharing?.querySelector('[data-testid="header-sharing"]')?.getAttribute('data-bare')).toBe('true')
 
-      // Shared agent name opens details without sharing; the header Team pill opens bare sharing directly.
+      await act(async () => privateTrigger!.click())
       await act(async () => root.render(<AgentHeaderLine crewName="ai-work" agent={sharedRow} />))
-      // Clicking a renameable agent's name in the header starts inline rename without opening the menu.
-      const headerNameButton = host.querySelector<HTMLButtonElement>('button[aria-label="Rename Design"]')
-      expect(headerNameButton).not.toBeNull()
-      await act(async () => headerNameButton!.click())
-      expect(document.body.querySelector('[role="dialog"][aria-label="Design"]')).toBeNull()
-      const headerRenameInput = host.querySelector<HTMLInputElement>('input[aria-label="Rename Design"]')
-      expect(headerRenameInput).not.toBeNull()
-      await act(async () => {
-        headerRenameInput!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
-      })
-      expect(rename).toHaveBeenCalledWith('Design')
-      rename.mockClear()
-
       // Clicking the header caret opens the details menu with stacked action rows.
       const sharedTrigger = host.querySelector<HTMLButtonElement>('button[aria-label="About Design"]')
       expect(sharedTrigger).not.toBeNull()
@@ -172,12 +150,8 @@ describe('AgentHeaderLine sharing pill', () => {
       })
       expect(rename).toHaveBeenCalledWith('Design')
 
-      const pill = host.querySelector<HTMLButtonElement>('button[aria-label*="Private chat"]')
-      expect(pill).not.toBeNull()
-      expect(pill?.textContent).toBe('')
-      expect(pill?.getAttribute('title')).toContain('Private chat')
-
-      await act(async () => pill!.click())
+      const name = host.querySelector<HTMLButtonElement>('button[aria-label="Who can ask Design"]')
+      await act(async () => name!.click())
       const dialog = document.body.querySelector('[role="dialog"][aria-label="Sharing for Design"]')
       expect(dialog).not.toBeNull()
       const sharing = dialog?.querySelector('[data-testid="header-sharing"]')

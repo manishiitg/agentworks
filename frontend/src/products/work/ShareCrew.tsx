@@ -225,16 +225,16 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
   const setupOption = ask?.share_options.find(item => item.value === setupFor && item.setup_ask)
   const segment = (on: boolean) => `max-w-full whitespace-normal px-2.5 py-1.5 text-xs ${on ? 'bg-primary font-medium text-primary-foreground' : 'text-muted-foreground hover:bg-muted'}`
   // Team page (owner, 18 Nov mock, #3084): one line per agent with its switch; the settings open from the row, one line
-  // each. The header keeps the summary visible and groups the controls under Sharing.
+  // each. The name popup keeps the preview collapsed.
   const rowLine = agent.line || ''
-  const shareChoice = ask && <div className="w-full space-y-1.5">
-    <div className="flex items-center gap-2 text-xs text-muted-foreground">{ask.title}<Saving on={pending === 'ask'}>{null}</Saving></div>
-    <div role="radiogroup" data-testid={TID.AGENT_SHARING_SELECT} aria-label={ask.title} title={ask.fixed || undefined} className="flex w-full overflow-hidden rounded-lg border border-border">
+  const shareChoice = ask && <div className={bare ? 'flex flex-wrap items-center justify-between gap-2' : 'w-full space-y-1.5'}>
+    <div className="flex items-center gap-2 text-xs text-muted-foreground">{bare ? 'Who can ask' : ask.title}<Saving on={pending === 'ask'}>{null}</Saving></div>
+    <div role="radiogroup" data-testid={TID.AGENT_SHARING_SELECT} aria-label={ask.title} title={ask.fixed || undefined} className={`flex overflow-hidden rounded-lg border border-border ${bare ? "" : "w-full"}`}>
       {ask.share_options.map(option => <button key={option.value} type="button" role="radio" data-testid={TID.AGENT_SHARING_OPTION} data-id={option.value} data-selected={ask.share === option.value ? 'true' : undefined} aria-checked={ask.share === option.value} disabled={!ask.can_change || busy}
         onClick={() => choose(option.value)}
         className={`flex-1 border-r border-border last:border-r-0 disabled:cursor-not-allowed disabled:opacity-60 ${segment(ask.share === option.value)}`}>{option.label}</button>)}
     </div>
-    {choice?.line && <p className="text-[11px] leading-snug text-muted-foreground">{choice.line}</p>}
+    {bare && ask.can_change ? <p className="w-full text-xs text-muted-foreground">{ask.on ? 'Teammates can ask in a separate chat.' : 'Only you can ask in a separate chat.'}</p> : choice?.line && <p className="text-[11px] leading-snug text-muted-foreground">{choice.line}</p>}
     {setupOption && <div role="group" aria-label="Set up before sharing" className="rounded-lg border border-primary/40 bg-primary/5 p-2.5">
       <p className="text-xs font-medium text-foreground">First, tell teammates what it's for</p>
       <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">{agent.name} needs a purpose and limits before it's shared. It will suggest them in its own chat; you just pick.</p>
@@ -245,21 +245,26 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
     </div>}
   </div>
   const summary = ask?.summary && <p role="note" className={`${compact ? "mb-2 px-1" : "my-2"} text-xs leading-relaxed text-muted-foreground`}>{ask.summary}</p>
-  const settings = <>
-    {ask && (ask.note || (!ask.can_change && ask.fixed)) && <p className="mt-1.5 text-xs text-amber-600 dark:text-amber-400">{ask.note || ask.fixed}</p>}
-    {ask?.can_edit && ask.on && <section aria-label="What teammates see" className="mt-3 min-w-0 space-y-1.5">
-      <div className="text-xs text-muted-foreground">What teammates see</div>
+  const preview = ask?.can_edit && ask.on && <>
       <AgentCardPreview card={{ name: agent.name, purpose: ask.purpose, limits: ask.limits, examples: row?.examples, workContext: row?.work_context }} className="rounded-lg border border-border px-2.5 py-2" />
       {ask.change_ask && <button type="button" disabled={busy} className="text-[11px] text-primary hover:underline" onClick={() => inChat(ask.change_ask)}>{ask.needs_setup ? 'Set up in chat' : 'Change in chat'}</button>}
-    </section>}
-    {row?.mine && row.kind !== 'terminal' && ask?.can_change && <p className="mt-2 text-xs text-muted-foreground">This only changes who can ask the agent. Use Share in the chat header to invite people to this conversation.</p>}
+  </>
+  const settings = <>
+    {ask && (ask.note || (!ask.can_change && ask.fixed)) && <p className="mt-1.5 text-xs text-amber-600 dark:text-amber-400">{ask.note || ask.fixed}</p>}
+    {preview && (bare ? <details className="mt-2 space-y-2 rounded-lg border border-border p-2">
+      <summary className="cursor-pointer text-xs">What teammates see</summary>
+      {preview}
+    </details> : <section aria-label="What teammates see" className="mt-3 min-w-0 space-y-1.5">
+      <div className="text-xs text-muted-foreground">What teammates see</div>
+      {preview}
+    </section>)}
     {!ask && status}
   </>
   const failure = error && <p role="alert" className="mt-1.5 text-xs text-destructive">{error}</p>
   if (compact && bare) return <div id={`header-agent-card-${agent.team ? `${agent.team}-` : ''}${agent.key}`} className="border-t border-border pt-2 text-xs">
     {agent.team_name && <p className="mb-1.5 font-medium text-foreground">{agent.team_name}</p>}
-    {summary}
-    <div className="mt-2">{shareChoice}</div>
+    {ask?.purpose && <p className="mb-2 text-muted-foreground">{ask.purpose}</p>}
+    {shareChoice}
     {settings}
     {failure}
   </div>

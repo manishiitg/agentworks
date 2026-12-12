@@ -88,6 +88,8 @@ vi.mock('../../products/work/teamApi', () => ({
   useTeamTab: () => mocks.teamState,
   teamAgentForTab: () => mocks.teamAgentRow,
 }))
+// The chat invitation flow has its own phone test. Keep its account services out of the header fixture.
+vi.mock('../../products/work/PairButton', () => ({ ChatShareButton: () => <button data-testid="chat-invite" /> }))
 vi.mock('../../products/work/ShareCrew', () => ({
   HeaderAgentSharing: ({ projectId, agentKey, defaultOpen, bare }: { projectId: string; agentKey: string; defaultOpen?: boolean; bare?: boolean }) => (
     <div data-testid="header-agent-sharing-mock" data-project={projectId} data-agent-key={agentKey} data-open={String(Boolean(defaultOpen))} data-bare={String(Boolean(bare))}>
@@ -494,7 +496,7 @@ describe('MobileCompanion Needs-you cards (#6387)', () => {
     }
   })
 
-  it('shows Team sharing pill in the phone chat header and opens HeaderAgentSharing in a bottom sheet (#6909)', async () => {
+  it('opens agent sharing from the phone header name in a bottom sheet (#6909)', async () => {
     window.history.replaceState({}, '', '/projects/proj-1?agent=agent-a&mobile_tab=chat')
     mocks.chatTabs = {
       'tab-a': {
@@ -531,8 +533,9 @@ describe('MobileCompanion Needs-you cards (#6387)', () => {
       })
 
       const shareBtn = host.querySelector('[data-testid="mobile-header-share-button"]') as HTMLButtonElement | null
+      expect(host.querySelector('[data-testid="chat-invite"]')).not.toBeNull()
       expect(shareBtn).toBeTruthy()
-      expect(shareBtn!.textContent).toBe('')
+      expect(shareBtn!.closest('[data-testid="mobile-header-identity"]')).not.toBeNull()
 
       await act(async () => {
         shareBtn!.click()
@@ -550,7 +553,7 @@ describe('MobileCompanion Needs-you cards (#6387)', () => {
     }
   })
 
-  it('hides the phone header Team sharing pill when viewing a read-only teammate chat (#6909)', async () => {
+  it('hides phone agent access when viewing a read-only teammate chat (#6909)', async () => {
     window.history.replaceState({}, '', '/projects/proj-1?agent=agent-b&mobile_tab=chat')
     mocks.chatTabs = {
       'tab-b': {
@@ -586,6 +589,7 @@ describe('MobileCompanion Needs-you cards (#6387)', () => {
         )
       })
 
+      expect(host.querySelector('[data-testid="chat-invite"]')).toBeNull()
       expect(host.querySelector('[data-testid="mobile-header-share-button"]')).toBeNull()
     } finally {
       await act(async () => root.unmount())
