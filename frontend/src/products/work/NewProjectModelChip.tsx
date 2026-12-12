@@ -2,9 +2,15 @@ import { useEffect, useState } from 'react'
 import * as Menu from '@radix-ui/react-dropdown-menu'
 import type { RunsOnSelection } from './RunsOnPicker'
 import { accountConfigured, accountOptionLabel, accountRelation, accountUsable } from '../../components/providers/ProviderAccounts'
-import { ChevronRight } from 'lucide-react'
-import { Chip, ChoiceItems, contentClass } from './ComposerModelChips'
-import { menuRowClass } from './ChatContextItems'
+import { Laptop, Server, Terminal } from 'lucide-react'
+import { TID } from '../../testids'
+import { useCommandDialogStore } from '../../stores/useCommandDialogStore'
+import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
+import { agyModelParts, agyModelName, agyModelId, agyEffortChoices } from '../../utils/agyModels'
+import { AccountModelPicker } from '../../components/ui/AccountModelPicker'
+import { MachineAIAccountsModal } from './MachineAITools'
+import { Chip, ChoiceItems, contentClass, CliAccountMenu, RefreshAccountsButton, modelCliGroups, modelSetupRow } from './ComposerModelChips'
+import { menuLabelClass, menuRowClass } from './ChatContextItems'
 import { desktopLabels } from '../../utils/desktopPlatform'
 import { ownDefaultConnectionId, useWorkModelChoices, useWorkModelSources } from './useWorkModelChoices'
 
@@ -16,8 +22,10 @@ import { ownDefaultConnectionId, useWorkModelChoices, useWorkModelSources } from
  */
 export function NewProjectModelChip({ fallbackLabel, connection, machineLabel, onChange }: { fallbackLabel?: string; connection?: string; machineLabel?: string; onChange: (runsOn: RunsOnSelection | undefined) => void }) {
   const [open, setOpen] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)
+  const [manage, setManage] = useState<{ provider?: string } | null>(null)
+  const ssh = useConnectedWorkStore(state => connection ? state.connections.find(item => item.id === connection && item.kind === 'ssh') : undefined)
   const [pick, setPick] = useState<{ optionId?: string; connectionId?: string; modelId?: string; effort?: string }>({})
-  useEffect(() => { setPick({}) }, [connection])
   const sources = useWorkModelSources({ profileId: 'work', accountProduct: 'work', workspacePath: '', connection })
   // When targeting a connected server / SSH machine, prefer a CLI that is actually installed and configured there
   // instead of defaulting to a missing CLI (e.g. Muse on a machine that only has Codex/Antigravity).
@@ -39,7 +47,8 @@ export function NewProjectModelChip({ fallbackLabel, connection, machineLabel, o
   const fallback = choices.defaultForOption(option, connectionId)
   const modelId = pick.modelId || fallback.modelId
   const levels = choices.levelsForModel(modelId)
-  const effort = choices.effortForModel(modelId, pick.effort)
+  const agy = option?.provider === 'agy-cli' ? agyModelParts(modelId) : undefined
+  const effort = agy?.effort || choices.effortForModel(modelId, pick.effort)
   const ready = Boolean(option?.provider && modelId)
 
   useEffect(() => {
@@ -49,38 +58,77 @@ export function NewProjectModelChip({ fallbackLabel, connection, machineLabel, o
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, option?.provider, modelId, effort, connectionId])
 
-  const programs = sources.options.filter(item => item.id === option?.id || choices.workProviderIds.includes(item.provider || item.id))
-  const models = choices.selectableModels.map(model => ({ id: model.model_id, label: model.model_name || model.model_id }))
-  const modelLabel = models.find(model => model.id === modelId)?.label || modelId
+  const models = choices.accountSelectionDisabled ? [] : choices.selectableModels.map(model => ({
+    id: model.model_id, label: model.model_name || model.model_id, isFree: Boolean(model.is_free),
+  }))
+  const listed = models.find(model => model.id === modelId)?.label
+  const modelLabel = ready ? (agy ? agyModelName(modelId, listed) : listed || modelId) : fallbackLabel || 'Model'
+  const accountModels = choices.accountModels.filter(item => models.some(model => model.id === item.model_id))
+  const effortChoices = agy?.effort ? agyEffortChoices(models, modelId) : levels
+  const effortLabel = effortChoices.find(level => level.id === effort)?.label
   const account = accounts.find(item => item.id === connectionId)
-  const programLabel = option?.label || option?.provider || ''
-  const label = ready ? `${programLabel} · ${modelLabel}${effort ? ` ${levels.find(level => level.id === effort)?.label || effort}` : ''}` : fallbackLabel || 'Model'
-  const tag = account ? (account.via_connection ? 'server' : 'mac') : undefined
-  // Logins as the chat's own menu names them: this Mac's (or SSH machine's) login first, a company one by server name.
   const machine = desktopLabels()
-  const ownMachineLabel = machineLabel || machine.ThisComputer
-  const loginLabel = (item: (typeof accounts)[number]) => item.via_connection ? (item.display_name.split(' · ')[0]?.trim() || 'Server')
-    : accountRelation(item) === 'server' ? ownMachineLabel : accountOptionLabel(item)
-  const row = (title: string, value: string) => <Menu.SubTrigger className={menuRowClass}>
-    <span className="flex-1">{title}</span>
-    <span className="min-w-0 max-w-40 truncate text-muted-foreground">{value}</span>
-    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-  </Menu.SubTrigger>
-  return <Chip label={label} ariaLabel="The model this project starts on" disabled={!option} open={open} onOpenChange={setOpen} wide tag={accounts.length > 1 ? tag : undefined}>
-    {/* One row per choice, each opening its own list, as in the chat's model menu: a single long list scrolled the
-        model or the CLIs out of sight (#6233). */}
-    {models.length > 0 && <Menu.Sub>{row('Model', modelLabel)}<Menu.Portal><Menu.SubContent sideOffset={6} collisionPadding={12} className={contentClass}>
-      <ChoiceItems choices={models} value={modelId} onPick={id => setPick(previous => ({ ...previous, modelId: id, effort: undefined }))} />
-    </Menu.SubContent></Menu.Portal></Menu.Sub>}
-    {levels.length > 1 && <Menu.Sub>{row('Effort', levels.find(level => level.id === effort)?.label || effort || '')}<Menu.Portal><Menu.SubContent sideOffset={6} collisionPadding={12} className={contentClass}>
-      <ChoiceItems choices={levels.map(level => ({ id: level.id, label: level.label }))} value={effort} onPick={id => setPick(previous => ({ ...previous, effort: id }))} />
-    </Menu.SubContent></Menu.Portal></Menu.Sub>}
-    {accounts.length > 1 && <Menu.Sub>{row('Login', account ? loginLabel(account) : '')}<Menu.Portal><Menu.SubContent sideOffset={6} collisionPadding={12} className={contentClass}>
-      <ChoiceItems choices={accounts.map(item => ({ id: item.id, label: loginLabel(item) }))} value={connectionId}
-        onPick={id => setPick(previous => ({ optionId: previous.optionId, connectionId: id }))} />
-    </Menu.SubContent></Menu.Portal></Menu.Sub>}
-    {programs.length > 1 && <Menu.Sub>{row('CLI', programLabel)}<Menu.Portal><Menu.SubContent sideOffset={6} collisionPadding={12} className={contentClass}>
-      <ChoiceItems choices={programs.map(item => ({ id: item.id, label: item.label || item.provider || item.id }))} value={option?.id} onPick={id => setPick({ optionId: id })} />
-    </Menu.SubContent></Menu.Portal></Menu.Sub>}
-  </Chip>
+  const source = machineLabel || (account?.via_connection ? account.display_name.split(' · ')[0] : machine.ThisComputer)
+  const SourceIcon = connection ? Terminal : account?.via_connection ? Server : Laptop
+  const refresh = async () => {
+    if (refreshing) return
+    setRefreshing(true)
+    try { await sources.refresh({ force: true }) }
+    catch { console.warn('[NEW_MODEL] event=refresh_failed reason=accounts_unavailable') }
+    finally { setRefreshing(false) }
+  }
+  const refreshButton = <RefreshAccountsButton refreshingAccounts={refreshing} refreshAccountsNow={refresh} />
+  const pickModel = (id: string) => {
+    setPick(previous => ({ ...previous, modelId: id, effort: undefined }))
+    setOpen(false)
+  }
+  return <div className="flex min-w-0 items-center gap-1">
+    <Chip label={modelLabel} ariaLabel={`Model: ${modelLabel}, runs on ${source}`} disabled={!option} open={open} onOpenChange={setOpen}
+      testId={TID.COMPOSER_MODEL_CHIP} menuTestId={TID.MODEL_SETUP_MENU} wide
+      accentColor={account?.accent_color || ssh?.accent_color} tag={connection ? undefined : account?.via_connection ? 'server' : 'mac'}
+      triggerData={{ 'data-cli': option?.provider || option?.id, 'data-model': modelId }}>
+      <div className="flex items-center gap-1.5 px-2.5 py-1 text-xs text-muted-foreground">
+        <SourceIcon className="h-3 w-3 shrink-0" /><span className="truncate">Runs on {source}{connection && ' (SSH machine)'}</span>
+      </div>
+      <div className="flex items-center justify-between gap-2 pr-1">
+        <Menu.Label className={menuLabelClass}>Model setup</Menu.Label>{refreshButton}
+      </div>
+      <Menu.Sub>
+        {modelSetupRow('Model', modelLabel, TID.MODEL_SETUP_MODEL)}
+        <Menu.Portal><Menu.SubContent sideOffset={6} collisionPadding={12} className={contentClass}>
+          {accountModels.length > 1
+            ? <AccountModelPicker models={accountModels} selectedModelId={modelId} loading={choices.accountModelsLoading} onSelect={pickModel} />
+            : models.length
+              ? <ChoiceItems itemTestId={TID.MODEL_OPTION} choices={models} value={modelId} onPick={pickModel} />
+              : <Menu.Item className={menuRowClass} disabled>{choices.accountModelsLoading ? 'Loading models…' : choices.accountModelsError || modelLabel}</Menu.Item>}
+        </Menu.SubContent></Menu.Portal>
+      </Menu.Sub>
+      {option && <CliAccountMenu selected={option} accountId={connectionId} machineName={machineLabel}
+        groups={modelCliGroups(sources.options, sources.accounts, choices.workProviderIds, option, connectionId)}
+        loading={sources.accounts === null} refresh={refreshButton}
+        isMissing={id => sources.providerManifest.some(item => item.id === id && item.runtime_available === false)}
+        accountLabel={item => item.via_connection ? item.display_name.replace(/ \(yours, Mac \+ online\)$/, '')
+          : accountRelation(item) === 'server' ? machineLabel || machine.ThisComputer : machineLabel ? item.display_name : accountOptionLabel(item)}
+        colorDot={item => item.accent_color && <span className="ml-1.5 h-2 w-2 rounded-full" style={{ backgroundColor: item.accent_color }} />}
+        openAccounts={provider => {
+          if (connection) { if (ssh) setManage({ provider }); return }
+          useCommandDialogStore.getState().openDialog('models')
+        }}
+        onPick={(next, id) => {
+          if (next.id !== option.id || id !== connectionId) {
+            setPick({ optionId: next.id, connectionId: id })
+            console.info('[NEW_MODEL] event=selection', { provider: next.provider, remote: Boolean(connection), changed_cli: next.id !== option.id })
+          }
+          return false
+        }} />}
+    </Chip>
+    {effortChoices.length > 1 && <Chip label={effortLabel || 'Effort'} ariaLabel={`Effort: ${effortLabel || 'Default'}`} disabled={false}
+      testId={TID.COMPOSER_EFFORT_CHIP} triggerData={{ 'data-effort': effort }}>
+      <ChoiceItems title="Effort" choices={effortChoices} value={effort} onPick={id => setPick(previous => ({
+        ...previous, ...(agy?.effort ? { modelId: agyModelId(models, agy.base, id) } : {}), effort: id,
+      }))} />
+    </Chip>}
+    {manage && ssh && <MachineAIAccountsModal server={ssh} initialAddProvider={manage.provider}
+      onClose={() => { setManage(null); void refresh() }} onChanged={() => void refresh()} />}
+  </div>
 }
