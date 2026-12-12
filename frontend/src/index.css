@@ -1780,34 +1780,35 @@ html:is([data-appearance="dark"], [data-appearance="light"]) [data-chat-find-sco
   }
 }
 
-/* Dark chat prose: soften body glare while keeping headings/bold crisp and inline tokens quiet (#5805). */
-html.dark[data-appearance="dark"] [data-chat-find-scope]:not(:where(.force-light, .force-light *, [data-report-theme], [data-report-theme] *)) .conversation-markdown :is(p, li) {
-  color: hsl(var(--foreground) / 0.86) !important;
+/* Dark chat prose: soften body glare while keeping headings/bold crisp and inline tokens quiet (#5805).
+   Use :where() and --aw-message-fg without !important so custom theme foreground, heading, and inline-code colors win cleanly (#7201). */
+html.dark:where([data-appearance="dark"]) :where([data-chat-find-scope]:not(.force-light, .force-light *, [data-report-theme], [data-report-theme] *)) .conversation-markdown :is(p, li) {
+  color: var(--aw-message-fg, hsl(var(--foreground) / 0.86));
 }
-html.dark[data-appearance="dark"] [data-chat-find-scope]:not(:where(.force-light, .force-light *, [data-report-theme], [data-report-theme] *)) .conversation-markdown :is(h1, h2, h3, h4, strong, b) {
-  color: hsl(var(--foreground)) !important;
+html.dark:where([data-appearance="dark"]) :where([data-chat-find-scope]:not(.force-light, .force-light *, [data-report-theme], [data-report-theme] *)) .conversation-markdown :is(h1, h2, h3, h4, strong, b) {
+  color: var(--aw-message-fg, hsl(var(--foreground)));
   font-weight: 600;
 }
 
 /* Inline paths/names are code labels, not blue emphasis. Keep real link colors. */
-html.dark[data-appearance="dark"] [data-chat-find-scope]:not(:where(.force-light, .force-light *, [data-report-theme], [data-report-theme] *)) .conversation-markdown :not(pre) > code {
-  color: hsl(var(--foreground) / 0.76) !important;
-  background-color: rgb(255 255 255 / 0.045) !important;
+:where(html.dark[data-appearance="dark"] [data-chat-find-scope]:not(.force-light, .force-light *, [data-report-theme], [data-report-theme] *)) .conversation-markdown :not(pre) > code {
+  color: hsl(var(--foreground) / 0.76);
+  background-color: rgb(255 255 255 / 0.045);
 }
 
 /* Default keeps the renderer's original chat colors and native text selection. */
-html.light[data-appearance="light"] [data-chat-find-scope]:not(:where(.force-light, .force-light *, [data-report-theme], [data-report-theme] *)) .conversation-markdown :is(p, li) {
-  color: hsl(var(--foreground));
+html.light:where([data-appearance="light"]) :where([data-chat-find-scope]:not(.force-light, .force-light *, [data-report-theme], [data-report-theme] *)) .conversation-markdown :is(p, li) {
+  color: var(--aw-message-fg, hsl(var(--foreground)));
 }
-html.light[data-appearance="light"] [data-chat-find-scope]:not(:where(.force-light, .force-light *, [data-report-theme], [data-report-theme] *)) .conversation-markdown strong {
-  color: var(--appearance-bold);
+html.light:where([data-appearance="light"]) :where([data-chat-find-scope]:not(.force-light, .force-light *, [data-report-theme], [data-report-theme] *)) .conversation-markdown strong {
+  color: var(--aw-message-fg, var(--appearance-bold));
 }
-html.light[data-appearance="light"] [data-chat-find-scope]:not(:where(.force-light, .force-light *, [data-report-theme], [data-report-theme] *)) .conversation-markdown a {
+html.light:where([data-appearance="light"]) :where([data-chat-find-scope]:not(.force-light, .force-light *, [data-report-theme], [data-report-theme] *)) .conversation-markdown a {
   color: var(--appearance-link);
 }
-html.light[data-appearance="light"] [data-chat-find-scope]:not(:where(.force-light, .force-light *, [data-report-theme], [data-report-theme] *)) .conversation-markdown :not(pre) > code {
-  color: var(--appearance-code) !important;
-  background-color: var(--appearance-code-background) !important;
+:where(html.light[data-appearance="light"] [data-chat-find-scope]:not(.force-light, .force-light *, [data-report-theme], [data-report-theme] *)) .conversation-markdown :not(pre) > code {
+  color: var(--appearance-code);
+  background-color: var(--appearance-code-background);
 }
 html.light[data-appearance="light"] [data-chat-find-scope]:not(:where(.force-light, .force-light *, [data-report-theme], [data-report-theme] *)) ::selection {
   background-color: var(--appearance-selection);
@@ -1935,21 +1936,20 @@ html[data-appearance] aside[aria-label="Projects"] { background: hsl(var(--appea
   margin-top: 0.5rem;
 }
 .conversation-markdown :not(pre) > code {
-  padding: 0.05rem 0.28rem !important;
+  padding: 0.05rem 0.28rem;
   font-size: 0.84em;
   font-weight: 450;
   line-height: inherit;
   word-break: normal !important;
   overflow-wrap: break-word !important;
-  color: rgb(55 91 124) !important;
-  background-color: rgb(15 23 42 / 0.045) !important;
-  border: 0 !important;
-  border-radius: 0.25rem !important;
+  color: var(--appearance-code, rgb(55 91 124));
+  background-color: var(--appearance-code-background, rgb(15 23 42 / 0.045));
+  border: 0;
+  border-radius: 0.25rem;
 }
-.dark .conversation-markdown :not(pre) > code,
-.dark-plus .conversation-markdown :not(pre) > code {
-  color: hsl(var(--foreground) / 0.76) !important;
-  background-color: rgb(255 255 255 / 0.045) !important;
+:where(.dark, .dark-plus) .conversation-markdown :not(pre) > code {
+  color: hsl(var(--foreground) / 0.76);
+  background-color: rgb(255 255 255 / 0.045);
 }
 /* Override prose table styles for dark theme */
 .markdown-content.prose table tbody tr,

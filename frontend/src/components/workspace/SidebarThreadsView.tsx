@@ -271,7 +271,7 @@ export function SidebarThreadsView({
     const team = teamByProject[item.projectId]
     const rawSetup = team ? agentSetupForTab(team, item.chat.conversation_key, !!item.chat.is_default_agent, item.chat.can_write !== false) : undefined
     const setup = rawSetup ? { ...rawSetup, reach: '' as const } : undefined
-    return <div key={item.id} {...agentRowThemeProps(item.status === 'idle' ? null : item.status, isActive)} className={`group/thread flex items-start gap-0.5 rounded-lg py-0.5 ${isActive ? 'bg-card shadow-[0_1px_2px_hsl(var(--shadow-color)/0.08)] ring-1 ring-inset ring-border/75' : 'hover:bg-muted'}`}>
+    return <div key={item.id} {...agentRowThemeProps(item.status === 'idle' ? null : item.status, isActive)} className={`group/thread relative flex items-start gap-0.5 rounded-lg py-0.5 ${isActive ? 'bg-card shadow-[0_1px_2px_hsl(var(--shadow-color)/0.08)] ring-1 ring-inset ring-border/75' : 'hover:bg-muted'}`}>
       <button type="button" role="listitem" aria-current={isActive ? 'page' : undefined} onClick={() => openThread(item)}
         className="flex min-w-0 flex-1 items-start gap-2 rounded-md px-2 py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <span className="min-w-0 flex-1">

@@ -67,11 +67,12 @@ export function appearanceControlCSS(theme: AppearanceTheme, profile: Appearance
         `border:${style === 'card' ? '1px solid hsl(var(--border))' : '0'}`,
         `background-color:${style === 'plain' ? 'transparent' : background ?? (role === 'user' ? 'hsl(var(--muted))' : 'hsl(var(--card))')}`)
     } else if (background) declarations.push(`background-color:${background}`)
-    if (foreground) declarations.push(`color:${foreground}`)
+    if (foreground) declarations.push(`color:${foreground}`, `--aw-message-fg:${foreground}`)
     rules.push(`${scope(`[data-theme-message-role="${role}"] [data-theme-message-body]`)}{${declarations.join(';')}}`)
   }
-  if (density) {
-    const [gap, height] = density === 'compact' ? [2, 28] : density === 'roomy' ? [8, 44] : [4, 36]
+  // Keep native compact sidebar row heights for "normal"; only override for explicit compact/roomy (#7201).
+  if (density === 'compact' || density === 'roomy') {
+    const [gap, height] = density === 'compact' ? [0, 24] : [4, 34]
     // Never shrink phone tap targets or resize authored report/terminal islands.
     rules.push(`@media(min-width:768px){${scope(':is([data-theme-row="navigation"],[data-theme-row="project"],[data-theme-row="agent"],[role="menuitem"])')}{padding-block:${gap}px;min-height:${height}px}}`)
   }
