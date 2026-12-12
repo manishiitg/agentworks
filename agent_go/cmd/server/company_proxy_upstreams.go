@@ -105,6 +105,11 @@ func companyLendsDirectly(ctx context.Context, provider string) string {
 	switch {
 	case provider == "cursor-cli":
 		return "cursor"
+	case provider == "pi-cli":
+		if ok, _ := piCompanyGatewayReady(ctx); ok {
+			return "key"
+		}
+		return ""
 	case modelProxySignedInAs(provider) != "":
 		return ""
 	case companyKeyUpstreams[provider] != "" && serverAccountKey(ctx, provider) != "":
@@ -123,6 +128,9 @@ func companyLendingLabel(ctx context.Context, provider string) string {
 	case "key":
 		if provider == "muse-cli" {
 			return "the server's Muse account"
+		}
+		if provider == "pi-cli" {
+			return "the server's Pi gateway"
 		}
 		return "the server's key"
 	case "cursor":

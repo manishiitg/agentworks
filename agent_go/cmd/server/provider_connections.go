@@ -179,11 +179,14 @@ func connectionCredentialKeys(record storedProviderConnection) (*llm.ProviderAPI
 	case "agy-cli":
 		keys.AgyCLI = &record.Credential
 	case "pi-cli":
-		if record.UnderlyingProvider == "" {
+		if record.UnderlyingProvider == "" && record.ViaConnection == "" {
 			return nil, fmt.Errorf("Pi connection requires an underlying provider")
 		}
-		keys.PiProviderKeys = map[string]string{record.UnderlyingProvider: record.Credential}
-		if record.UnderlyingProvider == byokCustomProvider {
+		keys.PiProviderKeys = map[string]string{}
+		if record.UnderlyingProvider != "" {
+			keys.PiProviderKeys[record.UnderlyingProvider] = record.Credential
+		}
+		if record.UnderlyingProvider == byokCustomProvider && record.ViaConnection == "" {
 			// The account's own endpoint: Pi learns it from a staged
 			// models.json that names the key only by its variable.
 			models := make([]string, 0, len(record.AllowedModels))
@@ -290,6 +293,10 @@ func providerConnectionRuntimeKeys(record storedProviderConnection) (*llm.Provid
 			login, _ := json.Marshal(map[string]string{"auth_mode": "apikey", "OPENAI_API_KEY": record.Credential})
 			if err := os.WriteFile(filepath.Join(keys.RuntimeEnvironment["CODEX_HOME"], "auth.json"), login, 0600); err != nil {
 				return nil, fmt.Errorf("cannot configure Codex for the company account")
+			}
+		case "pi-cli":
+			if err := prepareCompanyPiRuntime(record, keys); err != nil {
+				return nil, err
 			}
 		}
 	}

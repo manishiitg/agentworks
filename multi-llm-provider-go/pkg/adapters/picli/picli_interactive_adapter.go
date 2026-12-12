@@ -46,7 +46,14 @@ const (
 // piEffectiveThinkingLevel is the --thinking level for a launch: the deployment's pin for this model when its template fixes
 // one, else what the caller asked for.
 func piEffectiveThinkingLevel(provider, model string, opts *llmtypes.CallOptions) string {
-	if tmpl, err := LoadPiAgentTemplate(); err == nil {
+	var tmpl *PiAgentTemplate
+	if dir := strings.TrimSpace(llmtypes.ProviderAccountEnvironment(opts)[EnvPiAgentTemplateDir]); dir != "" {
+		tmpl, _ = LoadPiAgentTemplateFromDir(dir)
+	}
+	if tmpl == nil {
+		tmpl, _ = LoadPiAgentTemplate()
+	}
+	if tmpl != nil {
 		if pinned, ok := tmpl.PinnedThinkingLevel(provider, model); ok {
 			return pinned
 		}

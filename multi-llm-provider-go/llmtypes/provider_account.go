@@ -53,11 +53,15 @@ func WithProviderAccountEnvironment(environment map[string]string) CallOption {
 }
 func providerAccountPathKey(key string) bool {
 	switch key {
-	case "HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR", MuseBaseURLKey, AnthropicBaseURLKey, CursorBackendURLKey, CodexBaseURLKey:
+	case "HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR", PiAgentTemplateDirKey, MuseBaseURLKey, AnthropicBaseURLKey, CursorBackendURLKey, CodexBaseURLKey:
 		return true
 	}
 	return false
 }
+
+// PiAgentTemplateDirKey names a per-account Pi gateway template directory (models.json + settings.json),
+// such as a synced company Pi gateway account.
+const PiAgentTemplateDirKey = "PI_CLI_AGENT_TEMPLATE_DIR"
 
 // MuseBaseURLKey is the account's Meta API address for Muse (passed as --base-url), for an account that reaches
 // Meta through another server rather than directly. Muse has no setting or variable for it.

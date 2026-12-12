@@ -47,7 +47,8 @@ func preparePiNativeMCPConfig(workingDir, nativeSessionID string, opts *llmtypes
 	// The deployment's own Pi providers/models (PI_CLI_AGENT_TEMPLATE_DIR) and
 	// the account's own endpoint (custom): a session agent dir otherwise knows
 	// only Pi's built-in providers.
-	if err := stagePiAgentTemplate(agentDir, custom); err != nil {
+	accountTemplateDir := strings.TrimSpace(llmtypes.ProviderAccountEnvironment(opts)[EnvPiAgentTemplateDir])
+	if err := stagePiAgentTemplate(agentDir, custom, accountTemplateDir); err != nil {
 		return "", "", nil, err
 	}
 	// Remove the retired plugin config and its credentials.
