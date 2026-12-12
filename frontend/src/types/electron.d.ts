@@ -42,6 +42,8 @@ interface ElectronBridge {
   pickWorkflowFolder?: () => Promise<string | null>
   pickSSHKeyFile?: () => Promise<string | null>
   logRendererError?: (payload: unknown) => void
+  /** Local-dev-only fire-and-forget NDJSON perf flush (#7420); absent in packaged builds. */
+  flushFrontendPerf?: (entries: ReadonlyArray<Record<string, unknown>>) => void
   getUpdateState?: () => Promise<ElectronUpdateProgress | null>
   downloadUpdate?: (version?: string) => void
   checkForUpdates?: () => void
