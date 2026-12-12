@@ -182,6 +182,7 @@ func (api *StreamingAPI) newServerRouter() (*mux.Router, *mux.Router) {
 	apiRouter.HandleFunc("/direct-remote/status", api.handleDirectRemoteStatus).Methods("GET", "OPTIONS")
 	apiRouter.HandleFunc("/direct-remote/start", api.handleDirectRemoteStart).Methods("POST", "OPTIONS")
 	apiRouter.HandleFunc("/direct-remote/stop", api.handleDirectRemoteStop).Methods("POST", "OPTIONS")
+	apiRouter.HandleFunc("/direct-remote/server-relay", api.handleDirectRemoteServerRelay).Methods("POST", "OPTIONS")
 	apiRouter.HandleFunc("/direct-remote/projects", api.handleDirectRemoteProjects).Methods("PUT", "POST", "OPTIONS")
 	apiRouter.HandleFunc("/direct-remote/qr", api.handleDirectRemoteQRCreate).Methods("POST", "OPTIONS")
 	apiRouter.HandleFunc("/direct-remote/qr/{code_id}", api.handleDirectRemoteQRCode).Methods("GET", "DELETE", "OPTIONS")

@@ -37,7 +37,43 @@ func (api *StreamingAPI) handleDirectRemoteStatus(w http.ResponseWriter, r *http
 	if !directRemoteLocalOnlyGate(w, r) {
 		return
 	}
-	_ = json.NewEncoder(w).Encode(directRemote.Status())
+	user := GetUserFromContext(r.Context())
+	owner := ""
+	if user != nil {
+		owner = user.UserID
+	}
+	forceRefresh := r.URL.Query().Get("refresh") == "true"
+	_ = json.NewEncoder(w).Encode(directRemote.StatusWithPlaces(r.Context(), api, owner, forceRefresh))
+}
+
+func (api *StreamingAPI) handleDirectRemoteServerRelay(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	if !directRemoteLocalOnlyGate(w, r) {
+		return
+	}
+	var req directRemoteServerRelayRequest
+	if r.Body == nil {
+		http.Error(w, `{"error":"Invalid request body"}`, http.StatusBadRequest)
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 8192))
+	if err != nil || len(strings.TrimSpace(string(body))) == 0 {
+		http.Error(w, `{"error":"Invalid request body"}`, http.StatusBadRequest)
+		return
+	}
+	if err := json.Unmarshal(body, &req); err != nil {
+		http.Error(w, `{"error":"Invalid request body"}`, http.StatusBadRequest)
+		return
+	}
+	user := GetUserFromContext(r.Context())
+	owner := ""
+	if user != nil {
+		owner = user.UserID
+	}
+	resp, code := directRemote.SetServerRelay(r.Context(), api, owner, req)
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(resp)
 }
 
 func (api *StreamingAPI) handleDirectRemoteStart(w http.ResponseWriter, r *http.Request) {

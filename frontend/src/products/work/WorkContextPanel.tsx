@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useState } from 'react'
-import { Cloud, Laptop, Layers, ListChecks, Plug, Plus, RefreshCw, Route, Server, Users, Zap } from 'lucide-react'
+import { Layers, ListChecks, Plug, Plus, RefreshCw, Route, Server, Settings, Users, Zap } from 'lucide-react'
 import { openConnectedServers } from '../../components/workspace/ConnectedServersMenuItem'
 import { WorkspacePanelVisibilityContext } from '../../components/workspace/WorkspacePanelToggle'
 import { useCrewPanel } from './useCrewPanel'
@@ -214,12 +214,15 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
   )
   const visibleInventory = standardMode ? inventory.filter(item => !isDevOnlyMenuItem(item.id)) : inventory
   const visibleIntegrations = standardMode ? integrations.filter(item => !isDevOnlyMenuItem(item.id)) : integrations
+  const computerState = access?.place
+  const theirs = access?.role === 'member' || access?.role === 'shared'
+  const showSettingsTile = !theirs && byId.has('identity:general')
   const moreOrder: Array<{ id: string; label?: string; detail?: string; skip?: boolean }> = [
     { id: 'database', skip: macElsewhere || standardMode },
     { id: 'costs', skip: standardMode },
     { id: 'files', skip: macElsewhere || hasChangesRow },
     { id: 'shell', skip: macElsewhere || hasChangesRow || standardMode },
-    { id: 'identity:general', label: 'Settings' },
+    { id: 'identity:general', label: 'Settings', skip: showSettingsTile },
   ]
   const moreItems: WorkContextMoreItem[] = moreOrder.flatMap(entry => {
     if (entry.skip) return []
@@ -344,18 +347,15 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
         ? `Automations · ${data.details.automations}`
         : 'Automations · None yet'
 
-  const computerState = access?.place
-  const theirs = access?.role === 'member' || access?.role === 'shared'
   const rcOn = computerState === 'mac' || computerState === 'online'
   const rcOffline = computerState === 'mac_off'
-  const rcPrefix = sshMachine && ownMain ? `Remote Control (${sshMachine.name})` : 'Remote Control'
-  const rcHint = !computerState
-    ? `${rcPrefix} · Checking…`
+  const sharedHint = !computerState
+    ? 'Shared project · Checking…'
     : rcOn
-      ? `${rcPrefix} · On — click for QR & phone link`
+      ? 'Shared project · On — click for sharing details'
       : rcOffline
-        ? `${rcPrefix} · Mac offline`
-        : `${rcPrefix} · Off`
+        ? 'Shared project · Mac offline'
+        : 'Shared project · Sharing details'
 
   const artifactLines = (section('access')?.access?.tree || []).filter(line => line.kind === 'dashboard')
   const artifactsCount = artifactLines.reduce((sum, line) => sum + (line.count || 0), 0)
@@ -381,13 +381,19 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
       testId: TID.CONTEXT_AUTOMATIONS,
       onClick: () => (byId.has('schedules') ? openAutomation('schedules') : openID('workflow')),
     }] : []),
-    ...(remoteItem ? [{
+    ...(theirs && remoteItem ? [{
       id: 'remote' as const,
-      icon: theirs ? Users : computerState === 'online' ? Cloud : Laptop,
-      hint: rcHint,
+      icon: Users,
+      hint: sharedHint,
       statusDot: rcOn ? 'on' as const : rcOffline ? 'warn' as const : undefined,
       testId: TID.CONTEXT_REMOTE,
       onClick: () => open(remoteItem),
+    }] : showSettingsTile ? [{
+      id: 'settings' as const,
+      icon: Settings,
+      hint: 'Project settings',
+      testId: TID.CONTEXT_SETTINGS,
+      onClick: () => openID('identity:general'),
     }] : []),
     ...(!macElsewhere && artifactsItem ? [{
       id: 'artifacts' as const,
@@ -398,7 +404,7 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
       onClick: () => open(artifactsItem),
     }] : []),
   ]
-  const toolStripAttention = remoteItem && rcOffline ? 'Remote Control · Mac offline' : undefined
+  const toolStripAttention = theirs && remoteItem && rcOffline ? 'Shared project · Mac offline' : undefined
 
   const teamAccessItems = accessItems.filter(item => item.id !== 'mcp:online' && item.id !== 'mcp:artifacts')
   const showAccessFooter = teamAccessItems.length > 0 && !(noTeamYet && teamHidden && teamAccessItems.every(item => item.id === 'mcp:team'))

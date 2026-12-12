@@ -346,10 +346,13 @@ func directTunnelPlaceChatPath(r *http.Request) bool {
 		return false
 	}
 	path = "/" + path
-	for _, prefix := range []string{"/api/agent-profiles/" + crewProfileID + "/", "/api/sessions/", "/api/session/", "/api/chat-history/sessions/"} {
+	for _, prefix := range []string{"/api/agent-profiles/" + crewProfileID + "/", "/api/sessions/", "/api/session/", "/api/chat-history/sessions/", "/api/needs-you/"} {
 		if strings.HasPrefix(path, prefix) {
 			return true
 		}
+	}
+	if r.Method == http.MethodGet && (path == "/api/header-summary" || path == "/api/needs-you") {
+		return true
 	}
 	// Which online projects the Team uses.
 	return r.Method == http.MethodGet && strings.HasPrefix(path, "/api/crew-teams/") && strings.HasSuffix(path, "/tab")
