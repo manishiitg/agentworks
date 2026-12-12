@@ -1,3 +1,4 @@
+import { BriefingButton } from '../../products/work/BriefingButton'
 import { useState } from 'react'
 import { Sparkles, Users } from 'lucide-react'
 import { WorkspacePageHeader } from './WorkspacePageHeader'
@@ -148,6 +149,7 @@ export default function TeamsOverviewPage({ embedded = false }: { embedded?: boo
       <div className="mx-auto w-full max-w-6xl p-4 sm:p-6">
         <div className="flex flex-wrap items-center gap-2">
           <p className="min-w-0 flex-1 text-sm text-muted-foreground">{summary ? <>{lead.includes('working') ? <b className="font-semibold text-emerald-700 dark:text-emerald-400">{lead}</b> : lead}{rest.map(part => ` · ${part}`).join('')}</> : loading ? 'Loading Teams…' : 'Nothing happening in your Teams.'}</p>
+          {cards.length>0&&<BriefingButton/>}
           <Segmented label="Period" value={period} onChange={setPeriod} options={[['day', 'Today'], ['week', 'This week']]} />
           <Segmented label="Group" value={view} onChange={setView} options={[['team', 'By Team'], ['person', 'By person'], ...(hasCompany ? [['company', 'Company'] as ['company', string]] : [])]} />
           <button
