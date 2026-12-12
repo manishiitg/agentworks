@@ -1,91 +1,172 @@
-import { useCallback, useEffect, useState } from 'react'
-import { LockKeyhole, Plus } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { LockKeyhole, MoreHorizontal } from 'lucide-react'
 import api from '../../services/api'
 import { folderConnection } from '../../utils/remoteSessions'
 import { useAuthStore } from '../../stores/useAuthStore'
+import { useCompanyPageStore } from '../../products/work/company/companyPageStore'
 import { Button } from '../ui/Button'
+import ConnectionIcon from '../connectors/ConnectionIcon'
 import { SlackConnectForm, type SlackConnectPayload } from './SlackConnectForm'
-import { SlackSignInSetup } from './SlackSignInSetup'
-import { SignInLinkRow } from './SignInLinkRow'
+import { SlackSignInWait } from './SlackSignInWait'
 import { slackErrorText } from '../workflow/bots/SlackSlugsSection'
 
 type SlackAccount = { id: string; owner: string; label: string; team_name?: string; team_domain?: string; user_name?: string; mine: boolean; selected: boolean; connected: boolean; can_add: boolean; can_detach: boolean; can_manage: boolean; can_reconnect: boolean; problem?: string }
 type SlackAccounts = { accounts: SlackAccount[]; can_connect: boolean; sign_in_ready?: boolean; redirect_uri?: string }
+/** An open sign-in. `key` is the card it belongs to (owner:id), or empty until the server names the new connection. */
+type Pending = { key: string; id: string; url: string; workspace: string; connectedBefore: string[] }
 const key = (account: SlackAccount) => `${account.owner}:${account.id}`
+const nameOf = (account: SlackAccount) => account.team_name || account.label || 'Slack'
+const POLL_MS = 4000
+const POLL_LIMIT_MS = 10 * 60 * 1000
 
-/** Multiple personal Slack workspaces in your account, at most one active per Project. */
-export default function SlackAccountsPanel({ workspacePath, noun = 'Project', embedded = false, savedBotNames = [], onStatus }: { workspacePath: string; noun?: string; tabId?: string; embedded?: boolean; savedBotNames?: string[]; onStatus?: (status: string) => void }) {
+/**
+ * Use Slack as me (#7318): one card for the workspace this Project uses, with one main action. Rare actions sit in
+ * the card's ⋯ menu; an open sign-in link sits inside the card of the workspace it signs in to, named.
+ */
+export default function SlackAccountsPanel({ workspacePath, noun = 'Project', embedded = false, onStatus }: { workspacePath: string; noun?: string; tabId?: string; embedded?: boolean; savedBotNames?: string[]; onStatus?: (status: string) => void }) {
  const [saved, setSaved] = useState<SlackAccounts | null>(null)
  const [scoped, setScoped] = useState<SlackAccounts | null>(null)
- const [addOpen, setAddOpen] = useState(false)
+ const [ownAppOpen, setOwnAppOpen] = useState(false)
+ const [menu, setMenu] = useState('')
  const [busy, setBusy] = useState(false)
  const [error, setError] = useState('')
  const [notice, setNotice] = useState('')
- const [authURL, setAuthURL] = useState('')
+ const [pending, setPending] = useState<Pending | null>(null)
  const admin = useAuthStore(state => state.user?.is_admin === true)
+ const lower = noun.toLowerCase()
  // A project on another machine (SSH or a server) keeps its Slack accounts there: every call goes to its server.
  const connection = folderConnection(workspacePath)
  const refresh = useCallback(async () => {
   try {
    const [all, here] = await Promise.all([api.get<SlackAccounts>('/api/integrations/slack/accounts', { params: { workspace_path: '' }, connection }), api.get<SlackAccounts>('/api/integrations/slack/accounts', { params: { workspace_path: workspacePath }, connection })])
    setSaved(all.data); setScoped(here.data); setError('')
-   const active = here.data.accounts.find(account => account.selected && account.connected)
-   onStatus?.(active ? `Using ${active.team_name || active.label || 'Slack'}` : all.data.accounts.some(account => account.connected) ? 'Choose a workspace' : all.data.sign_in_ready === false ? 'Sign-in setup needed' : 'Not connected')
   } catch (cause) { setError(slackErrorText(cause, 'Could not load Slack accounts.')); onStatus?.('Could not load') }
  }, [workspacePath, connection, onStatus])
  useEffect(() => { void refresh(); const focus = () => void refresh(); window.addEventListener('focus', focus); return () => window.removeEventListener('focus', focus) }, [refresh])
+
+ const scopedByKey = new Map((scoped?.accounts || []).map(account => [key(account), account]))
+ const accounts = [...(saved?.accounts || []), ...(scoped?.accounts || []).filter(account => !saved?.accounts.some(item => key(item) === key(account)))]
+ const here = (account: SlackAccount) => scopedByKey.get(key(account))
+ const used = accounts.find(account => here(account)?.selected)
+ const primary = used || accounts.find(account => account.mine) || accounts[0]
+ const others = accounts.filter(account => account !== primary)
+ const pendingAccount = pending && !pending.key && pending.id ? accounts.find(account => account.id === pending.id) : undefined
+ const pendingKey = pending ? pending.key || (pendingAccount ? key(pendingAccount) : '') : ''
+
+ // The panel header: never "Using …" while a sign-in link is open, so it can't be read as the link's workspace.
+ useEffect(() => {
+  if (!saved || !scoped) return
+  const active = scoped.accounts.find(account => account.selected && account.connected)
+  onStatus?.(pending ? 'Finish signing in' : active ? `Using ${nameOf(active)}` : saved.accounts.some(account => account.connected) ? 'Choose a workspace' : saved.sign_in_ready === false ? 'Sign-in setup needed' : 'Not connected')
+ }, [saved, scoped, pending, onStatus])
+
+ // While a sign-in is open, check now and then so the card updates by itself when Slack sends the person back.
+ const started = useRef(0)
+ useEffect(() => {
+  if (!pending) return
+  started.current = Date.now()
+  const timer = window.setInterval(() => { if (Date.now() - started.current > POLL_LIMIT_MS) { window.clearInterval(timer); return } void refresh() }, POLL_MS)
+  return () => window.clearInterval(timer)
+ }, [pending, refresh])
+ useEffect(() => {
+  if (!pending || !saved) return
+  const done = saved.accounts.find(account => account.connected && !pending.connectedBefore.includes(key(account)) && (!pending.id || account.id === pending.id))
+  if (done) { setPending(null); setNotice(`Signed in to ${nameOf(done)}.`) }
+ }, [pending, saved])
+
  const act = async (action: string, account?: SlackAccount, extra?: SlackConnectPayload) => {
-  setBusy(true); setError(''); setNotice(''); setAuthURL('')
+  setBusy(true); setError(''); setNotice(''); setMenu('')
   try {
    const result = (await api.post('/api/integrations/slack/accounts', { action, workspace_path: action === 'attach' || action === 'detach' ? workspacePath : '', connection_id: account?.id, connection_owner: account?.owner, ...extra }, { connection })).data
-   if (result.auth_url) { setAuthURL(result.auth_url); window.open(result.auth_url, '_blank', 'noopener,noreferrer') }
-   if (action === 'connect') setAddOpen(false)
-   const workspaceLabel = account?.team_name || account?.label
-   if (action === 'attach' && workspaceLabel) {
-    setNotice(result.switched ? `Switched this ${noun} to ${workspaceLabel}.` : `${workspaceLabel} is now used by this ${noun}.`)
-   } else if (action === 'detach' && workspaceLabel) {
-    setNotice(`Removed ${workspaceLabel} from this ${noun}.`)
-   } else {
-    setNotice(result.message || result.next || '')
+   if (result.auth_url) {
+    const id = account?.id || result.connection_id || ''
+    setPending({ key: account ? key(account) : '', id, url: result.auth_url, workspace: account ? nameOf(account) : extra?.label || '', connectedBefore: accounts.filter(item => item.connected).map(key) })
+    window.open(result.auth_url, '_blank', 'noopener,noreferrer')
+   } else if (action === 'connect' || action === 'reconnect') {
+    setPending(null)
    }
+   if (action === 'connect') setOwnAppOpen(false)
+   const name = account ? nameOf(account) : ''
+   if (action === 'attach' && name) setNotice(result.switched ? `Switched this ${lower} to ${name}.` : `This ${lower} now uses ${name}.`)
+   else if (action === 'detach' && name) setNotice(`This ${lower} no longer uses ${name}.`)
+   else if (action === 'disconnect' && name) setNotice(`Disconnected ${name}.`)
+   else if (!result.auth_url) setNotice(result.message || '')
    await refresh()
   } catch (cause) { setError(slackErrorText(cause, 'Could not update your Slack account.')) }
   finally { setBusy(false) }
  }
- const scopedByKey = new Map((scoped?.accounts || []).map(account => [key(account), account]))
- const accounts = [...(saved?.accounts || []), ...(scoped?.accounts || []).filter(account => !saved?.accounts.some(item => key(item) === key(account)))]
- const hasMine = accounts.some(account => account.mine)
- const hasSelectedMine = accounts.some(account => account.mine && scopedByKey.get(key(account))?.selected)
- return <section aria-label="Slack" className="space-y-5">
-  {!embedded && <h3 className="text-base font-semibold">Let this {noun} send messages as you</h3>}
-  <p className="text-sm text-muted-foreground">Messages appear from your Slack account. This {noun} uses one personal Slack workspace at a time.</p>
-  {!!savedBotNames.length && <p className="rounded-md bg-muted/30 p-3 text-xs text-muted-foreground"><b className="text-foreground">Saved bots available: {savedBotNames.join(', ')}.</b> Connect your personal account here to send messages as you. You can reuse the same Slack app for sign-in.</p>}
+ const signIn = () => void act('connect')
+ const canSignIn = !!saved?.can_connect && saved.sign_in_ready !== false
+ const wait = (workspace: string, compact = false) => pending && <SlackSignInWait url={pending.url} workspace={workspace} redirectURI={saved?.redirect_uri} compact={compact} onCancel={() => setPending(null)} onCopyError={setError}/>
+
+ const menuFor = (account: SlackAccount) => {
+  const row = here(account)
+  const items: { label: string; run: () => void; danger?: boolean }[] = []
+  if (canSignIn) items.push({ label: 'Sign in to another workspace', run: signIn })
+  if (account.can_reconnect) items.push({ label: 'Sign in again', run: () => void act('reconnect', account) })
+  if (saved?.can_connect) items.push({ label: 'Use your own Slack app…', run: () => { setMenu(''); setOwnAppOpen(true) } })
+  if (row?.can_detach) items.push({ label: `Stop using it in this ${lower}`, run: () => void act('detach', account) })
+  if (account.can_manage) items.push({ label: 'Disconnect Slack', run: () => void act('disconnect', account), danger: true })
+  if (!items.length) return null
+  const open = menu === key(account)
+  return <>
+   <Button type="button" size="xs" variant="ghost" aria-label={`More for ${nameOf(account)}`} aria-expanded={open} disabled={busy} onClick={() => setMenu(open ? '' : key(account))}><MoreHorizontal className="h-4 w-4"/></Button>
+   {open && <div role="menu" aria-label={`${nameOf(account)} options`} className="basis-full overflow-hidden rounded-md border border-border bg-card text-sm shadow-sm">
+    {items.map(item => <button key={item.label} type="button" role="menuitem" disabled={busy} onClick={item.run} className={`block w-full border-t border-border px-3 py-2 text-left first:border-t-0 hover:bg-muted ${item.danger ? 'text-destructive' : ''}`}>{item.label}</button>)}
+   </div>}
+  </>
+ }
+
+ const status = (account: SlackAccount) => {
+  const handle = account.user_name ? `@${account.user_name.replace(/^@/, '')}` : ''
+  if (pendingKey === key(account)) return <><span className="text-warning">● Signing in…</span></>
+  if (!account.connected) return <><span className="text-warning">● Signed out</span><span className="text-muted-foreground"> · sign in again to keep using it</span></>
+  return <><span className="text-success">● Connected</span><span className="text-muted-foreground">{[handle, here(account)?.selected ? `used in this ${lower}` : `not used in this ${lower}`].filter(Boolean).map(part => ` · ${part}`).join('')}</span></>
+ }
+
+ return <section aria-label="Slack" className="space-y-3">
+  {!embedded && <h3 className="text-base font-semibold">Use Slack as me</h3>}
   {error && <p role="alert" className="text-sm text-destructive">{error} <button className="underline" onClick={() => void refresh()}>Retry</button></p>}
   {notice && <p role="status" className="text-sm">{notice}</p>}
-  {authURL && <SignInLinkRow url={authURL} label="Continue sign-in in Slack" onCopyError={setError} />}
-  {!saved && !error && <p role="status" className="text-sm text-muted-foreground">Loading accounts…</p>}
-  {saved && scoped && <>
-   {!accounts.length && !addOpen && <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-4"><div><p className="text-sm font-medium">No Slack workspace connected</p><p className="mt-1 text-xs text-muted-foreground">Connect a Slack workspace, then choose to use it in this {noun}.</p></div>{saved.can_connect && <Button size="sm" variant="outline" disabled={busy} onClick={() => setAddOpen(true)}><Plus className="mr-1.5 h-4 w-4"/>Connect my Slack</Button>}</div>}
-   {accounts.map(account => {
-    const here = scopedByKey.get(key(account))
-    const heading = account.team_name || account.label || 'Slack account'
-    const handle = account.user_name ? `@${account.user_name.replace(/^@/, '')}` : ''
-    const subtitle = [account.team_domain, account.connected ? 'Connected' : 'Needs sign-in', here?.selected ? `Used by this ${noun}` : `Not used by this ${noun}`].filter(Boolean).join(' · ')
-    return <div key={key(account)} className="space-y-3 rounded-lg border border-border p-4">
-     <div className="flex flex-wrap items-center gap-3"><div className="min-w-[12rem] flex-1"><p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 break-words text-sm font-medium"><span>{heading}</span>{handle && <span className="font-normal text-muted-foreground">{handle}</span>}{here?.selected && account.connected && <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">Used here</span>}</p><p className="mt-1 text-xs text-muted-foreground">{subtitle}</p></div>
-      {here?.can_add && !here.selected && account.connected && <Button size="sm" variant="outline" disabled={busy} onClick={() => void act('attach', account)}>{hasSelectedMine ? 'Switch here' : 'Use here'}</Button>}
-      {here?.can_detach && <Button size="sm" variant="outline" disabled={busy} onClick={() => void act('detach', account)}>Remove from this {noun}</Button>}
-      {account.can_reconnect && !account.connected && <Button size="sm" variant="outline" disabled={busy} onClick={() => void act('reconnect', account)}>Sign in again</Button>}
-     </div>
-     {account.problem && <p role="alert" className="text-xs text-destructive">{account.problem}</p>}
-     {(account.can_manage || account.can_reconnect) && <details className="text-xs"><summary className="cursor-pointer text-muted-foreground">Account settings</summary><div className="mt-3 flex flex-wrap gap-2">{account.can_reconnect && <Button size="xs" variant="outline" disabled={busy} onClick={() => void act('reconnect', account)}>Reconnect</Button>}{account.can_manage && <Button size="xs" variant="ghost" disabled={busy} onClick={() => void act('disconnect', account)}>Disconnect everywhere</Button>}</div></details>}
+  {!saved && !error && <p role="status" className="text-sm text-muted-foreground">Loading…</p>}
+  {saved && scoped && <div className="rounded-xl border border-border bg-card p-4">
+   {!primary ? <>
+    <div className="flex items-center gap-2.5"><ConnectionIcon icon="slack" name="Slack" size="sm"/><div className="min-w-0 flex-1"><p className="text-sm font-semibold">Slack</p><p className="text-xs text-muted-foreground">Let this {lower} read and send Slack messages as you.</p></div></div>
+    {pending ? wait(pending.workspace) : canSignIn ? <Button className="mt-3 w-full" disabled={busy} onClick={signIn}>{busy ? 'Opening Slack…' : 'Sign in with Slack'}</Button>
+     : saved.sign_in_ready === false && <div className="mt-3 rounded-md border border-border bg-muted/40 p-3 text-sm">
+      Slack sign-in isn’t set up yet. {admin ? <>Set it up once for everyone in Company › Sign-in apps. <Button size="xs" className="ml-1" onClick={() => useCompanyPageStore.getState().show('signin')}>Set it up</Button></> : <><b>Ask your admin</b> to set it up once in Company › Sign-in apps.</>}
+      {saved.can_connect && !ownAppOpen && <p className="mt-1.5 text-xs text-muted-foreground">Your workspace has its own Slack app? <button type="button" className="text-primary underline" onClick={() => setOwnAppOpen(true)}>Use your own Slack app…</button></p>}
+     </div>}
+   </> : <>
+    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2">
+     <ConnectionIcon icon="slack" name="Slack" size="sm"/>
+     <div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold" title={nameOf(primary)}>{nameOf(primary)}</p><p className="text-xs">{status(primary)}</p></div>
+     {primary.connected && here(primary)?.can_add && !here(primary)?.selected && <Button size="xs" variant="outline" disabled={busy} onClick={() => void act('attach', primary)}>Use in this {lower}</Button>}
+     {menuFor(primary)}
     </div>
-   })}
-   {!!accounts.length && saved.can_connect && !addOpen && <div><Button size="sm" variant="outline" disabled={busy} onClick={() => setAddOpen(true)}><Plus className="mr-1.5 h-4 w-4"/>{hasMine ? 'Connect another Slack' : 'Connect my Slack'}</Button></div>}
-   {addOpen && saved.can_connect && <SlackConnectForm hasAccount={hasMine} signInReady={saved.sign_in_ready !== false} redirectURI={saved.redirect_uri} busy={busy} onCancel={() => setAddOpen(false)} onSubmit={payload => act('connect', undefined, payload)}/>}
-   {saved.sign_in_ready === false && !addOpen && <p className="text-xs text-muted-foreground">{admin ? 'Set up the default Slack sign-in app in Company › Apps, or click Connect above to use a specific workspace’s Slack app.' : 'The default Slack sign-in app is not set up on this server yet. You can still connect a workspace with its own Slack app above, or ask an administrator.'}</p>}
-  </>}
-  <p className="flex items-start gap-2 text-xs leading-5 text-muted-foreground"><LockKeyhole className="mt-0.5 h-3.5 w-3.5 shrink-0"/>{noun === 'Project' ? 'Your personal Slack workspaces are only used on your own turns (your chats, schedules, Watchers, and own-agent messages). Teammates and project Users cannot read or send messages as you through them.' : `Only you can read or search your Slack. People using this ${noun} can send messages as you through it.`}</p>
-  <SlackSignInSetup onSaved={refresh} ready={saved?.sign_in_ready} hasAccount={hasMine}/>
+    {primary.problem && <p role="alert" className="mt-2 break-words text-xs text-destructive">{primary.problem}</p>}
+    {pendingKey === key(primary) ? wait(primary.team_name || pending?.workspace || '') : !primary.connected && primary.can_reconnect && <Button className="mt-3 w-full" disabled={busy} onClick={() => void act('reconnect', primary)}>Sign in again</Button>}
+    {(!!others.length || (pending && !pendingKey)) && <div className="mt-3 border-t border-border pt-2.5">
+     <p className="text-xs text-muted-foreground">{others.length > 1 ? 'Your other workspaces' : 'Your other workspace'}</p>
+     {others.map(account => {
+      const signing = pendingKey === key(account)
+      return <div key={key(account)} className={signing ? 'mt-1.5 rounded-md border border-primary/50 p-2.5' : 'mt-1'}>
+       <div className="flex flex-wrap items-center gap-2 py-0.5">
+        <ConnectionIcon icon="slack" name="Slack" size="xs"/>
+        <p className="min-w-0 flex-1 text-sm"><b className="font-medium">{nameOf(account)}</b> <span className="text-xs">{status(account)}</span></p>
+        {!signing && account.connected && here(account)?.can_add && <Button size="xs" variant="outline" disabled={busy} onClick={() => void act('attach', account)}>{used ? 'Switch here' : 'Use here'}</Button>}
+        {!signing && !account.connected && account.can_reconnect && <Button size="xs" variant="outline" disabled={busy} onClick={() => void act('reconnect', account)}>Sign in again</Button>}
+        {menuFor(account)}
+       </div>
+       {account.problem && <p role="alert" className="break-words text-xs text-destructive">{account.problem}</p>}
+       {signing && wait(account.team_name || pending?.workspace || '', true)}
+      </div>
+     })}
+     {pending && !pendingKey && wait(pending.workspace, true)}
+    </div>}
+   </>}
+   {ownAppOpen && saved.can_connect && <div className="mt-3"><SlackConnectForm hasAccount={accounts.some(account => account.mine)} signInReady={false} redirectURI={saved.redirect_uri} busy={busy} onCancel={() => setOwnAppOpen(false)} onSubmit={payload => act('connect', undefined, payload)}/></div>}
+   <p className="mt-3 flex items-start gap-1.5 text-xs text-muted-foreground"><LockKeyhole className="mt-0.5 h-3 w-3 shrink-0"/>{noun === 'Project' ? 'Only your own chats use it. Teammates can’t read or send as you.' : `Only you can read your Slack. People using this ${lower} can send messages as you through it.`}</p>
+  </div>}
  </section>
 }
