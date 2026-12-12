@@ -195,9 +195,11 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
   const sideChatsHere = allowSideChats && place !== 'mac_off'
   useEffect(() => {
     const add = (event: Event) => {
-      const requested = (event as CustomEvent<{ projectId: string }>).detail?.projectId
-      if (surface !== 'work' || requested !== placeProject || !sideChatsHere || opening) return
-      openNewAgentAction()
+      const detail = (event as CustomEvent<{ projectId: string; then?: () => void }>).detail
+      if (surface !== 'work' || detail?.projectId !== placeProject || !sideChatsHere || opening) return
+      // A caller that fills the new chat (Catch up's "New private chat", #7405) runs once it is open and active.
+      if (detail.then) void startBlankChat().then(ok => { if (ok) detail.then?.() })
+      else openNewAgentAction()
     }
     window.addEventListener('crew-new-agent', add)
     return () => window.removeEventListener('crew-new-agent', add)

@@ -89,6 +89,14 @@ export function sendToOpenChat(projectId: string, prompt: string): boolean {
   return true
 }
 
+/** Sends a message to one of the viewer's own agent chats as a normal queued send (Catch up's Send, #7405). */
+export function sendToOwnTab(tabId: string, prompt: string): boolean {
+  if (!prompt.trim() || !ownWritableTabs().some(tab => tab.tabId === tabId)) return false
+  void sendWorkspacePaneMessageToChat({ tabId, message: prompt }).catch(error => console.warn('[CatchUp] could not send to the chosen chat', error))
+  window.dispatchEvent?.(new Event('agentworks:reveal-chat'))
+  return true
+}
+
 /** An agent card's Automations… (owner, 6 Nov): sends the server's message to that agent's own chat, the same way the
  * Team cards' Ask buttons send theirs. */
 export function sendToTab(tabId: string, prompt: string): boolean {
@@ -120,7 +128,7 @@ export function fillLastAgentDraft(projectId: string, prompt: string): boolean {
 }
 
 /** The person's own writable agent tabs in this Crew, most recently used first (never a teammate's or watched tab). */
-function ownWritableTabs(projectId?: string) {
+export function ownWritableTabs(projectId?: string) {
   const viewer = useAuthStore.getState().user?.id
   if (!viewer) return []
   return Object.values(useChatStore.getState().chatTabs).filter(tab => {
