@@ -162,8 +162,9 @@ export function useWorkModelSources({ profileId, profileVersion, accountProduct,
     if (!fetchLocally) return
     let cancelled = false
     setAccounts(null)
-    const refreshAccounts = () => {
-      void llmConfigService.getProviderConnections({ workspacePath: effectiveWorkspacePath, product: accountProduct, connection }).then(records => {
+    const refreshAccounts = (event?: Event) => {
+      const force = Boolean((event as CustomEvent<{ refresh?: boolean }> | undefined)?.detail?.refresh)
+      void llmConfigService.getProviderConnections({ workspacePath: effectiveWorkspacePath, product: accountProduct, connection, ...(force ? { refresh: true } : {}) }).then(records => {
         if (!cancelled) setAccounts(records)
       }).catch(() => { if (!cancelled) setAccounts([]) })
     }
@@ -172,11 +173,11 @@ export function useWorkModelSources({ profileId, profileVersion, accountProduct,
     return () => { cancelled = true; window.removeEventListener('provider-connections-changed', refreshAccounts) }
   }, [effectiveWorkspacePath, accountProduct, connection, fetchLocally])
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (opts?: { force?: boolean }) => {
     if (macProject) return
     const [loaded, records] = await Promise.all([
       loadAgentProfileProviderOptions(profileId, profileVersion),
-      llmConfigService.getProviderConnections({ workspacePath: effectiveWorkspacePath, product: accountProduct, connection }),
+      llmConfigService.getProviderConnections({ workspacePath: effectiveWorkspacePath, product: accountProduct, connection, ...(opts?.force ? { refresh: true } : {}) }),
       connection
         ? llmConfigService.getProviderManifest(connection).then(manifest => setRemoteManifest(manifest.providers || [])).catch(() => undefined)
         : loadProviderManifest(),
