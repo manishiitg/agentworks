@@ -465,6 +465,13 @@ stay anti-aliased without inflating GPU cost across the whole screen. A compile
 or context failure also keeps the CSS background; saving
 does not prove the shader compiles, so check `last_report.app.background`.
 
+## 3D themes
+
+Use CSS transforms for a few layers, a shader for procedural lighting or the
+isolated canvas for geometry. [Perspective grid](perspective.md) is a complete
+background script with working and idle states. Adapt the shape, palette and
+intensity to the request. Preserve a readable center and a still fallback.
+
 ## Script backgrounds
 
 `background_script:{code,fps}` runs `function render(frame)` (sync or async) in
