@@ -884,6 +884,7 @@ func (api *StreamingAPI) sendAgentMessage(ctx context.Context, userID string, ca
 	if err != nil {
 		dropMessageFiles(ctx, m.Attachments, "the send was refused")
 	}
+	sentVersion := agentMessageVersion.Load()
 	agentMessageMu.Unlock()
 	if err != nil {
 		return nil, err
@@ -907,10 +908,76 @@ func (api *StreamingAPI) sendAgentMessage(ctx context.Context, userID string, ca
 		log.Printf("[TEAM_ONLINE] event=offline_reply home=%s asker=%s thread=%s", publisher.ID, publisher.PublishedAsker, publisher.ChatKey)
 	}
 	api.kickAgentMessages(id)
+	if m.Delivery == "pending" && !m.InboxAtSend {
+		api.waitForBriefDeliveryReceipt(ctx, id, m.ID, dest, sentVersion, out)
+	}
 	return out, nil
 }
+
+var agentMessageSendReceiptWait = time.Second
+
+// waitForBriefDeliveryReceipt waits briefly after kickAgentMessages so fast local/same-server
+// deliveries return state="delivered" directly instead of "pending" (#7322).
+func (api *StreamingAPI) waitForBriefDeliveryReceipt(ctx context.Context, inboxID, messageID string, dest agentMessageEndpoint, afterVersion int64, out map[string]interface{}) {
+	wait := agentMessageSendReceiptWait
+	if api == nil || wait <= 0 {
+		return
+	}
+	deadline := time.NewTimer(wait)
+	defer deadline.Stop()
+	ticker := time.NewTicker(25 * time.Millisecond)
+	defer ticker.Stop()
+	seen := afterVersion
+	check := func() bool {
+		v := agentMessageVersion.Load()
+		if v == seen {
+			return false
+		}
+		seen = v
+		s, err := readAgentMessageSnapshot(ctx)
+		if err != nil {
+			return false
+		}
+		for _, c := range s.Conversations {
+			if c.ID != inboxID {
+				continue
+			}
+			for _, msg := range c.Messages {
+				if msg.ID != messageID {
+					continue
+				}
+				if msg.Delivery == "pending" {
+					return false
+				}
+				out["delivery"] = msg.Delivery
+				for k, val := range s.receiptFields(ctx, msg, dest) {
+					out[k] = val
+				}
+				return true
+			}
+		}
+		return false
+	}
+	if check() {
+		return
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-deadline.C:
+			check()
+			return
+		case <-ticker.C:
+			if check() {
+				return
+			}
+		}
+	}
+}
+
 func agentMessageReceipt(id string, m agentMessage) map[string]interface{} {
-	out := map[string]interface{}{"accepted": true, "status": "accepted", "delivery": m.Delivery, "message_id": m.ID, "inbox_id": id, "conversation_id": id, "sequence": m.Sequence, "next": "Message sent. Continue with your own task unless it is finished. If the sender asked you a question or for work, send your answer back in the same inbox when you're done, as one short message; don't reply to plain notices or status. Final chat text is not forwarded. Read explicitly sent messages with read_agent_messages or messages action=read using inbox_id."}
+	out := map[string]interface{}{"accepted": true, "status": "accepted", "delivery": m.Delivery, "message_id": m.ID, "inbox_id": id, "conversation_id": id, "sequence": m.Sequence, "next": "Message sent. Delivery happens asynchronously and any reply will arrive here automatically — do not poll or tell the person the other agent hasn't picked it up yet. Continue with your own task unless it is finished. If the sender asked you a question or for work, send your answer back in the same inbox when you're done, as one short message; don't reply to plain notices or status. Final chat text is not forwarded. Read explicitly sent messages with read_agent_messages or messages action=read using inbox_id."}
 	if m.MessageType == "notification" && m.Kind == "" && m.ReplyStatus == "" {
 		out["message_type"] = "notification"
 		out["reply_expected"] = false

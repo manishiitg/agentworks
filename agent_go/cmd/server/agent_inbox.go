@@ -145,7 +145,7 @@ func messageArrivalFields(m agentMessage) map[string]any {
 	} else if m.LiveTransport != "" && m.LiveTransport != "mailbox" && !m.DeliveredAt.IsZero() {
 		mode, text = "live", "The agent received this message through its live chat."
 	} else if m.LiveAttachment != "" && m.LiveTransport != "mailbox" {
-		mode, text = "live", "This message was sent to the open chat; waiting for the agent to pick it up."
+		mode, text = "live", "This message was sent to the open chat; delivering now."
 	}
 	return map[string]any{"delivery_mode": mode, "arrival_text": text}
 }
