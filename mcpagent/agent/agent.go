@@ -3137,6 +3137,9 @@ func (a *Agent) fullCLIToolsSentence() string {
 
 // fullCLIBoundarySentence states where native tools reach in this session.
 func (a *Agent) fullCLIBoundarySentence() string {
+	if a.cliSecurityPolicy.PersonalHostUnconfined() {
+		return "Your native tools run directly on this machine with the user's own account and home folder (no AgentWorks OS sandbox)."
+	}
 	if a.cliSecurityPolicy.SeatbeltEnforced() {
 		return "Your native tools and every process they start run in a macOS sandbox: the user's own home folder stays open, but AgentWorks data outside the folders granted to this chat, protected workflow files, and opening or scripting other apps (open, osascript) are refused."
 	}

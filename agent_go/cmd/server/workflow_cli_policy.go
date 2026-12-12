@@ -36,12 +36,13 @@ func (api *StreamingAPI) resolveWorkflowCLIPolicy(ctx context.Context, sessionID
 	key := sha256.Sum256([]byte(GetUserIDFromContext(ctx) + "\x00" + sessionID))
 	runtimeDir := filepath.Join(root, "workflow-cli-runtimes", fmt.Sprintf("%x", key))
 	resolved, decision, why := cliConfinementHost().Policy(sessionID, provider, workingDir, policy, runtimeDir)
-	if decision == cliRunBridgeOnly || decision == cliRunPersonalWindows {
-		if decision == cliRunPersonalWindows {
-			why = "workflow agents require OS confinement"
-		}
+	if decision == cliRunBridgeOnly {
 		log.Printf("[WORKFLOW_CLI] session=%s provider=%s native=false reason=%q", sessionID, provider, why)
 		return nil, nil
+	}
+	if decision == cliRunPersonalHost || decision == cliRunPersonalWindows {
+		log.Printf("[WORKFLOW_CLI] session=%s provider=%s confinement=%s native=true sandbox=none run_as=app", sessionID, provider, decision)
+		return resolved, nil
 	}
 	log.Printf("[WORKFLOW_CLI] session=%s provider=%s confinement=%s native=true reads=%d writes=%d blocked=%d+%d run_as=app", sessionID, provider, decision, len(resolved.WorkspaceReadPaths), len(resolved.WorkspaceWritePaths), len(resolved.BlockedPaths), len(resolved.BlockedWritePaths))
 	return resolved, nil

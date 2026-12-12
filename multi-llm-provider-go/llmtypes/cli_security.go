@@ -130,6 +130,25 @@ type CLISecurityPolicy struct {
 	RunAs RunAs `json:"run_as,omitempty"`
 }
 
+// PersonalHostCapability marks a single-user local machine (Mac, Linux desktop,
+// Windows desktop, or user-added SSH machine) where the coding CLI runs directly
+// as the OS user with their real HOME and no AgentWorks OS sandbox.
+const PersonalHostCapability = "personal_host"
+
+// PersonalHostUnconfined reports whether this policy explicitly permits
+// unconfined native execution on a single-user personal machine.
+func (p *CLISecurityPolicy) PersonalHostUnconfined() bool {
+	if p == nil || NormalizeCLISecurityMode(p.Mode) != CLISecurityModeCompatibility {
+		return false
+	}
+	for _, capability := range p.ApprovedCapabilities {
+		if capability == PersonalHostCapability || capability == "personal_windows" {
+			return true
+		}
+	}
+	return false
+}
+
 // SeatbeltEnforced reports whether this policy confines the CLI with macOS
 // sandbox-exec on this host.
 func (p *CLISecurityPolicy) SeatbeltEnforced() bool {

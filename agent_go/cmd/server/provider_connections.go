@@ -250,7 +250,16 @@ func providerConnectionRuntimeKeys(record storedProviderConnection) (*llm.Provid
 	if err := checkPrivateProviderCredentialLinks(accountHome); err != nil {
 		return nil, err
 	}
-	keys.RuntimeEnvironment = map[string]string{"HOME": accountHome, "XDG_CONFIG_HOME": filepath.Join(accountHome, ".config"), "XDG_DATA_HOME": filepath.Join(accountHome, ".local", "share"), "XDG_STATE_HOME": filepath.Join(accountHome, ".local", "state"), "CODEX_HOME": filepath.Join(accountHome, ".codex"), "CLAUDE_CONFIG_DIR": filepath.Join(accountHome, ".claude"), "PI_CODING_AGENT_DIR": filepath.Join(accountHome, ".pi", "agent")}
+	keys.RuntimeEnvironment = map[string]string{
+		"HOME":                accountHome,
+		"XDG_CONFIG_HOME":     filepath.Join(accountHome, ".config"),
+		"XDG_DATA_HOME":       filepath.Join(accountHome, ".local", "share"),
+		"XDG_STATE_HOME":      filepath.Join(accountHome, ".local", "state"),
+		"CODEX_HOME":          filepath.Join(accountHome, ".codex"),
+		"CLAUDE_CONFIG_DIR":   filepath.Join(accountHome, ".claude"),
+		"CURSOR_CONFIG_DIR":   filepath.Join(accountHome, ".cursor"),
+		"PI_CODING_AGENT_DIR": filepath.Join(accountHome, ".pi", "agent"),
+	}
 	for _, dir := range keys.RuntimeEnvironment {
 		if err := os.MkdirAll(dir, 0700); err != nil {
 			return nil, fmt.Errorf("cannot prepare provider connection storage")

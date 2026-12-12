@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"runtime"
-	"slices"
 	"strings"
 	"time"
 
@@ -99,20 +98,30 @@ func claudeFullCLINativeToolsFor(goos string) string {
 	return claudeFullCLINativeTools
 }
 
-// fullCLIEnabled reports Full CLI: the mode asks for it AND the CLI starts
-// confined, or trusted app code explicitly admits personal Windows execution.
-// A missing policy never authorizes native tools.
+// fullCLIEnabled reports Full CLI: the mode asks for it AND either the CLI
+// starts confined (servers) or trusted app code explicitly admits unconfined
+// personal-machine execution (single-user Mac, Linux desktop, Windows, or
+// user-added SSH machine). A missing policy never authorizes native tools.
 func (a *Agent) fullCLIEnabled() bool {
 	if !strings.EqualFold(strings.TrimSpace(a.codingAgentToolsMode), codingAgentToolsFull) {
 		return false
 	}
 	policy := a.cliSecurityPolicy
-	// PLAT-856-508: trusted app code admits personal, local Windows execution.
-	// This capability never claims confinement and cannot enable a Unix host.
-	personalWindows := runtime.GOOS == "windows" && os.Getenv("LOCAL_MODE") == "true" && os.Getenv("MULTI_USER_MODE") != "true" && policy != nil &&
-		llmtypes.NormalizeCLISecurityMode(policy.Mode) == llmtypes.CLISecurityModeCompatibility &&
-		slices.Contains(policy.ApprovedCapabilities, "personal_windows")
-	return policy.Confined() || personalWindows
+	if policy == nil {
+		return false
+	}
+	if policy.Confined() {
+		return true
+	}
+	multiUser := strings.EqualFold(strings.TrimSpace(os.Getenv("MULTI_USER_MODE")), "true")
+	deployMode := strings.ToLower(strings.TrimSpace(os.Getenv("AGENTWORKS_DEPLOYMENT_MODE")))
+	localMode := deployMode == "local" ||
+		strings.EqualFold(strings.TrimSpace(os.Getenv("LOCAL_MODE")), "true") ||
+		(runtime.GOOS == "darwin" && deployMode != "server")
+	if multiUser || !localMode {
+		return false
+	}
+	return policy.PersonalHostUnconfined()
 }
 
 func (a *Agent) agyNativeToolsMode() string {

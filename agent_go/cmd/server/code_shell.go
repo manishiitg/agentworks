@@ -195,8 +195,9 @@ func codeShellWorkDir(ctx context.Context, root string) (string, error) {
 var codeShellStart = func(ctx context.Context, shellID, workDir string, guard *workspace.FolderGuardConfig, cols, rows int) (string, error) {
 	body, _ := json.Marshal(map[string]interface{}{
 		"shell_id": shellID, "working_directory": workDir, "folder_guard": guard, "cols": cols, "rows": rows,
-		// The Code terminal runs as the person only on their own Mac.
-		"unconfined": cliPersonalMac(),
+		// The Code terminal runs directly as the user on personal machines
+		// (Mac, Linux desktop, Windows, SSH machines); hosted servers stay sandboxed.
+		"unconfined": cliPersonalHost(),
 	})
 	var out struct {
 		Data struct {

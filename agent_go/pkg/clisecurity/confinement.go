@@ -22,6 +22,7 @@ var ResolveWorkflowPolicy func(context.Context, string, string, string) (*llmtyp
 type Decision string
 
 const (
+	PersonalHost    Decision = "personal_host"
 	PersonalWindows Decision = "personal_windows"
 	Confined        Decision = "confined"
 	BridgeOnly      Decision = "bridge_only"
@@ -57,23 +58,21 @@ func (h Host) Decide(workingDir string) (Decision, string, string) {
 	if strings.TrimSpace(workingDir) == "" {
 		return BridgeOnly, "", "the CLI has no working folder to confine it to"
 	}
-	if h.PersonalWindows {
-		return PersonalWindows, "", ""
-	}
-	if h.PersonalMac {
-		if !h.SeatbeltAvailable {
-			return BridgeOnly, "", "this Mac has no sandbox-exec to confine coding CLIs"
-		}
-		return Seatbelt, "", ""
+	// Personal single-user machines (Mac, Linux desktop, Windows desktop, and
+	// user-added SSH machines) run coding CLIs directly as the OS user with
+	// their real HOME and no AgentWorks OS sandbox — matching Claude Terminal /
+	// Claude Desktop. Multi-user and hosted servers keep strict Landlock.
+	if h.PersonalMac || h.PersonalLinux || h.PersonalWindows {
+		return PersonalHost, "", ""
 	}
 	runner, ok := h.LandlockRunner()
 	if !ok {
 		return BridgeOnly, "", "this host cannot confine coding CLIs (no working Landlock launcher)"
 	}
-	// Only personal Linux desktops may skip ShellWrap when AppArmor restricts
-	// user namespaces. Multi-user and hosted servers must fail closed to
-	// bridge-only so unwrapped shells cannot reach shared tmux / systemd-run.
-	if !h.PersonalLinux && h.LandlockShellWrapAvailable != nil {
+	// Multi-user and hosted servers must fail closed to bridge-only when
+	// ShellWrap / user namespaces are unavailable so unwrapped shells cannot
+	// reach shared tmux / systemd-run.
+	if h.LandlockShellWrapAvailable != nil {
 		if shellWrapOK, reason := h.LandlockShellWrapAvailable(runner); !shellWrapOK {
 			if strings.TrimSpace(reason) == "" {
 				reason = "userns_restricted"
@@ -90,8 +89,12 @@ func (h Host) Policy(sessionID, provider, workingDir string, base *llmtypes.CLIS
 	if decision == BridgeOnly {
 		return nil, decision, why
 	}
-	if decision == PersonalWindows {
-		return &llmtypes.CLISecurityPolicy{Provider: provider, Mode: llmtypes.CLISecurityModeCompatibility, ApprovedCapabilities: []string{"personal_windows"}}, decision, ""
+	if decision == PersonalHost || decision == PersonalWindows {
+		return &llmtypes.CLISecurityPolicy{
+			Provider:             provider,
+			Mode:                 llmtypes.CLISecurityModeCompatibility,
+			ApprovedCapabilities: []string{llmtypes.PersonalHostCapability},
+		}, decision, ""
 	}
 	policy := h.Grants(sessionID, provider, workingDir, base, runtimeDir...)
 	policy.Provider = provider

@@ -25,10 +25,10 @@ const (
 	codexAutoReviewProfile     = "agentworks-auto-review"
 )
 
-// codexWithAutoReview marks opts for an Auto-review turn of this chat, on a
-// host where our sandbox is Seatbelt (the only place it blocks Codex's own).
+// codexWithAutoReview marks opts for an Auto-review turn of this chat on a
+// personal machine (unconfined or Seatbelt).
 func codexWithAutoReview(ctx context.Context, owner string, opts *llmtypes.CallOptions) *llmtypes.CallOptions {
-	if opts == nil || !opts.CLISecurity.SeatbeltEnforced() || !llmtypes.CodingAgentAutoReviewForSession(ctx, owner) {
+	if opts == nil || !(opts.CLISecurity.SeatbeltEnforced() || opts.CLISecurity.PersonalHostUnconfined()) || !llmtypes.CodingAgentAutoReviewForSession(ctx, owner) {
 		return opts
 	}
 	next := *opts

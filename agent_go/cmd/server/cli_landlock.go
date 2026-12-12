@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/noderuntime"
 	agent "github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentwrapper"
@@ -20,23 +19,29 @@ import (
 // cliHostOS is the platform the agent server runs on (a variable for tests).
 var cliHostOS = runtime.GOOS
 
-// Only the personal local Windows app may run without confinement (PLAT-856-508).
+// cliPersonalWindows reports a single-user local Windows install.
 func cliPersonalWindows() bool {
 	return cliHostOS == "windows" && IsLocalMode() && !IsMultiUserMode()
 }
 
-// cliPersonalMac retains the existing single-user Mac Seatbelt policy.
+// cliPersonalMac reports a single-user local Mac install (never multi-user or
+// explicit server deployment mode).
 func cliPersonalMac() bool {
-	return cliHostOS == "darwin" && !IsMultiUserMode()
+	return cliHostOS == "darwin" && !IsMultiUserMode() && !strings.EqualFold(strings.TrimSpace(os.Getenv("AGENTWORKS_DEPLOYMENT_MODE")), "server")
 }
 
 // cliPersonalLinux reports a single-user local installation on Linux (such as a
-// personal Linux desktop or a user's own SSH machine). Coding CLIs still run
-// confined under Landlock (never unconfined), while absolute host folder grants
-// (an existing project root_path and attached folders) are preserved. Server
-// and multi-user Linux deployments keep dropping host grants.
+// personal Linux desktop or a user's own SSH machine). Server and multi-user
+// Linux deployments remain strictly confined under Landlock.
 func cliPersonalLinux() bool {
 	return cliHostOS == "linux" && IsLocalMode() && !IsMultiUserMode()
+}
+
+// cliPersonalHost reports any single-user personal machine (Mac, Linux desktop,
+// Windows desktop, or user-added SSH machine) where coding CLIs run natively
+// as the user without an AgentWorks OS sandbox.
+func cliPersonalHost() bool {
+	return cliPersonalMac() || cliPersonalLinux() || cliPersonalWindows()
 }
 
 // localDesktopImportAllowed gates reading the local person's own CLI configs,
@@ -75,13 +80,18 @@ func applyCLILandlock(llmAgent *agent.LLMAgentWrapper, sessionID, personID, prov
 	}
 	resolved, decision, why := cliConfinementHost().Policy(sessionID, provider, workingDir, base, runtimeDir...)
 	switch decision {
-	case cliRunPersonalWindows:
+	case cliRunPersonalHost, cliRunPersonalWindows:
 		policy := *resolved
 		if err := llmAgent.SetCLISecurityPolicy(&policy); err != nil {
-			failClosedToBridgeOnly(llmAgent, sessionID, "personal Windows launch policy could not be attached")
+			failClosedToBridgeOnly(llmAgent, sessionID, "personal host launch policy could not be attached")
 			return
 		}
-		log.Printf("[CLI_SANDBOX] session=%s provider=%s person=%s personal_windows=true sandbox=none tools=%s", sessionID, provider, personID, llmAgent.CodingAgentToolsMode())
+		if upgraded, err := llmAgent.UpgradeCodingAgentToolsToFull(); err != nil {
+			log.Printf("[CLI_SANDBOX] session=%s provider=%s could not turn on Full CLI: %v", sessionID, provider, err)
+		} else if upgraded {
+			log.Printf("[CLI_SANDBOX] session=%s provider=%s Full CLI on (personal host, unconfined)", sessionID, provider)
+		}
+		log.Printf("[CLI_SANDBOX] session=%s provider=%s person=%s os=%s personal_host=true sandbox=none tools=%s", sessionID, provider, personID, cliHostOS, llmAgent.CodingAgentToolsMode())
 		return
 	case cliRunSeatbelt:
 		applyCLISeatbelt(llmAgent, sessionID, provider, resolved)
@@ -130,6 +140,7 @@ func cliNativeHomeEnvironment(provider, runtimeDir string) map[string]string {
 type cliRunDecision = clisecurity.Decision
 
 const (
+	cliRunPersonalHost    = clisecurity.PersonalHost
 	cliRunPersonalWindows = clisecurity.PersonalWindows
 	cliRunConfined        = clisecurity.Confined
 	cliRunBridgeOnly      = clisecurity.BridgeOnly
@@ -240,14 +251,9 @@ func cliConfinementHost() clisecurity.Host {
 
 func cliHomeName(provider string) string { return clisecurity.HomeName(provider) }
 
-const linuxDebReleasesURL = "https://github.com/manishiitg/agentworks/releases"
-
-// linuxSandboxStatus describes a reduced Linux desktop sandbox (AppImage or
-// non-.deb install on Ubuntu 23.10+/24.04 where AppArmor blocks unprivileged
-// user namespaces, so ShellWrap / private /tmp / hidden user-manager sockets
-// are skipped). Returned via GET /api/capabilities only on personal Linux
-// desktops when reduced; omitted on .deb with AppArmor, Mac, Windows, and
-// hosted/multi-user servers (#6274).
+// linuxSandboxStatus is retained for the /api/capabilities response type;
+// personal Linux desktops and SSH machines now run directly as the user without
+// Landlock confinement, so cliLinuxSandboxStatus always returns nil.
 type linuxSandboxStatus struct {
 	Reduced     bool   `json:"reduced"`
 	Reason      string `json:"reason,omitempty"`
@@ -255,42 +261,6 @@ type linuxSandboxStatus struct {
 	FixURL      string `json:"fix_url,omitempty"`
 }
 
-var reducedSandboxWarningLogged sync.Map
-
-func linuxDesktopPackageKind(runner string) string {
-	if strings.TrimSpace(os.Getenv("APPIMAGE")) != "" {
-		return "appimage"
-	}
-	if strings.HasPrefix(filepath.Clean(strings.TrimSpace(runner)), "/opt/") {
-		return "deb"
-	}
-	return "other"
-}
-
 func cliLinuxSandboxStatus() *linuxSandboxStatus {
-	if !cliPersonalLinux() {
-		return nil
-	}
-	runner, ok := cliLandlockRunner()
-	if !ok {
-		return nil
-	}
-	shellWrapOK, reason := cliLandlockShellWrapAvailable(runner)
-	if shellWrapOK || reason == "probe_timeout" {
-		return nil
-	}
-	if strings.TrimSpace(reason) == "" {
-		reason = "userns_restricted"
-	}
-	pkg := linuxDesktopPackageKind(runner)
-	key := runner + "\x00" + reason + "\x00" + pkg
-	if _, seen := reducedSandboxWarningLogged.LoadOrStore(key, true); !seen {
-		log.Printf("[SANDBOX] event=reduced_sandbox_warning reason=%s package=%s runner=%s", reason, pkg, runner)
-	}
-	return &linuxSandboxStatus{
-		Reduced:     true,
-		Reason:      reason,
-		PackageKind: pkg,
-		FixURL:      linuxDebReleasesURL,
-	}
+	return nil
 }

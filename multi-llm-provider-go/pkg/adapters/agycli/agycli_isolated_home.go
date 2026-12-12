@@ -99,15 +99,51 @@ func agyCopyUserRules(userGemini, privateGemini string) error {
 // AgyFileLoginSSHConnection is the SSH_CONNECTION value that makes agy keep its Google sign-in in a file.
 const AgyFileLoginSSHConnection = "127.0.0.1 0 127.0.0.1 0"
 
+// agyLinkPersonalHostHome links every entry in the person's real home (except
+// .gemini, which agy builds per-run so its MCP catalogue stays session-scoped)
+// into agy's per-run home on unconfined personal machines. That way any file,
+// repo, or tool config under ~ works identically to Claude Terminal / Desktop,
+// with no hardcoded folder allowlist. os.RemoveAll on cleanup unlinks symlinks
+// without touching the targets in the real home.
+func agyLinkPersonalHostHome(realHome, privateHome string) {
+	if realHome == "" || privateHome == "" || filepath.Clean(realHome) == filepath.Clean(privateHome) {
+		return
+	}
+	entries, err := os.ReadDir(realHome)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if name == ".gemini" || name == "" {
+			continue
+		}
+		dst := filepath.Join(privateHome, name)
+		if _, err := os.Lstat(dst); err == nil {
+			continue
+		}
+		_ = os.Symlink(filepath.Join(realHome, name), dst)
+	}
+}
+
 // Confined runs persist only in the chat's durable private home. Linking to
 // the server conversation directory would leave the kernel refusing SQLite
 // writes; granting that shared directory would expose other chats.
 func agyIsolatedHomeForCall(servers []agyMCPServer, workingDir string, opts *llmtypes.CallOptions) (string, func(), error) {
-	return agyIsolatedHomeSetup(servers, agyTranscriptHome(opts), agyLoginFor(opts), nil, workingDir)
+	return agyIsolatedHomeForCallWithAllows(servers, workingDir, opts, nil)
 }
 
 func agyIsolatedHomeForCallWithAllows(servers []agyMCPServer, workingDir string, opts *llmtypes.CallOptions, extraAllows []string) (string, func(), error) {
-	return agyIsolatedHomeSetup(servers, agyTranscriptHome(opts), agyLoginFor(opts), extraAllows, workingDir)
+	home, cleanup, err := agyIsolatedHomeSetup(servers, agyTranscriptHome(opts), agyLoginFor(opts), extraAllows, workingDir)
+	if err != nil {
+		return "", nil, err
+	}
+	if opts != nil && opts.CLISecurity.PersonalHostUnconfined() {
+		if base, homeErr := os.UserHomeDir(); homeErr == nil {
+			agyLinkPersonalHostHome(base, home)
+		}
+	}
+	return home, cleanup, nil
 }
 
 func agyTranscriptHome(opts *llmtypes.CallOptions) string {

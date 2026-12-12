@@ -34,6 +34,55 @@ func TestAgyPrivateHomeCarriesUserRules(t *testing.T) {
 	}
 }
 
+func TestAgyPersonalHostLinksUserToolConfigsOnlyWhenUnconfined(t *testing.T) {
+	person := t.TempDir()
+	t.Setenv("HOME", person)
+	t.Setenv("GEMINI_API_KEY", "")
+	for _, rel := range []string{".ssh/config", ".kube/config", "custom-workspace/notes.txt", ".my-custom-cli/token"} {
+		full := filepath.Join(person, rel)
+		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte("ok-"+rel), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	personalOpts := &llmtypes.CallOptions{
+		CLISecurity: &llmtypes.CLISecurityPolicy{
+			Provider:             "agy-cli",
+			Mode:                 llmtypes.CLISecurityModeCompatibility,
+			ApprovedCapabilities: []string{llmtypes.PersonalHostCapability},
+		},
+	}
+	personalHome, cleanupPersonal, err := agyIsolatedHomeForCall(nil, t.TempDir(), personalOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanupPersonal()
+	for _, rel := range []string{".ssh/config", ".kube/config", "custom-workspace/notes.txt", ".my-custom-cli/token"} {
+		if raw, err := os.ReadFile(filepath.Join(personalHome, rel)); err != nil || string(raw) != "ok-"+rel {
+			t.Fatalf("personal host agy home missing %s: %q %v", rel, raw, err)
+		}
+	}
+
+	serverOpts := &llmtypes.CallOptions{
+		CLISecurity: &llmtypes.CLISecurityPolicy{
+			Provider:       "agy-cli",
+			Mode:           llmtypes.CLISecurityModeIsolated,
+			PrivateHome:    t.TempDir(),
+			LandlockRunner: "/usr/lib/agentworks/landlock-run",
+		},
+	}
+	serverHome, cleanupServer, err := agyIsolatedHomeForCall(nil, t.TempDir(), serverOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanupServer()
+	if _, err := os.Lstat(filepath.Join(serverHome, ".ssh")); !os.IsNotExist(err) {
+		t.Fatalf("confined server agy home linked host .ssh: %v", err)
+	}
+}
+
 // Every agy launch turns its self-update off with the value agy's docs name ("true"), replacing any other value,
 // for runs with and without an account of their own (T3 Code #42545).
 func TestAgyLaunchDisablesAutoUpdate(t *testing.T) {

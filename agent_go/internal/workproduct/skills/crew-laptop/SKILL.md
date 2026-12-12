@@ -5,25 +5,15 @@ description: "Mac/laptop access: folders, Computer use, terminal commands, or Op
 
 # Folders and laptop connections
 
-## What a chat on this Mac can already do
+## What a chat on a personal machine (Mac, Linux, Windows, SSH machine) can already do
 
-Native commands run in a macOS sandbox with the person's own account. Without
-any grant they can already:
+Native commands run directly as the person's own OS account with their real `HOME` (no AgentWorks OS sandbox — matching Claude Terminal and Claude Desktop). Without any extra folder grant they can already:
 
-- read and write the person's home folder (Desktop, Documents, Downloads,
-  projects), except AgentWorks' own data: other projects' and projects' folders,
-  the app's state (other chats, saved sign-ins) and protected files;
-- run the programs installed there (`git`, `gh`, `docker`, `aws`, other coding
-  CLIs). They act with the person's own logins: use them only when the task
-  needs them, and never read their sign-in files.
+- read and write files on the machine as the user (`Desktop`, `Documents`, `Downloads`, sibling repositories, etc.);
+- run installed developer tools (`git`, `gh`, `kubectl`, `ssh`, `docker`, `aws`, other coding CLIs) with the person's own logins and configs (`~/.ssh`, `~/.kube`, `~/.aws`, `~/.gitconfig`). Use them only when the task needs them, and never print or copy secret/sign-in values.
+- Ask before stopping processes the person is using, and never restart their AgentWorks app without their request.
 
-Without “Your whole Mac”, commands can start programs, but cannot list or stop
-other programs. With that explicit grant, `ps` and `top` can list programs and
-`kill` can stop programs the person could stop, without extra OS privileges.
-Ask before stopping something the person is using; never restart their app
-without their request.
-Opening or scripting apps (`open`, `osascript`, Shortcuts) and calling the local
-AgentWorks server from the shell stay closed, even with that folder grant.
+For AgentWorks' own protected data (such as a workflow's `db.sqlite`, `schedules.json`, or `webhooks.json`), still use the guarded AgentWorks tools (`database`, schedules, webhooks) rather than editing internal files directly.
 
 ## Giving more access: pick the smallest switch
 

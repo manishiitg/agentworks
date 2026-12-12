@@ -26,7 +26,7 @@ import (
 // single-user install (desktop) is unchanged. The returned function releases the policy file.
 func confineProviderSetup(cmd *exec.Cmd, provider string, environment []string, userAccount bool, readPaths ...string) (func(), error) {
 	noop := func() {}
-	if !userAccount {
+	if !userAccount || cliPersonalHost() {
 		return noop, nil
 	}
 	home := ""
