@@ -167,9 +167,9 @@ func crewProjectInTeams(project, viewer string) []crewProjectInTeam {
 		row := crewProjectTeamRow(t, viewer, project, memberRoot)
 		row.Agents = crewProjectTeamAgents(t, project, viewer)
 		if crewTeamProjectMakerAllowed(t, project, viewer) {
-			row.ProjectID, row.NewAgents = project, crewTeamAudienceWholeTeam
-			if crewTeamNewAgentDefault(t, crewTeamProjectMakerID(project, viewer)) == crewShareOnlyMe {
-				row.NewAgents = crewShareOnlyMe
+			row.ProjectID, row.NewAgents = project, crewShareOnlyMe
+			if crewTeamNewAgentDefault(t, crewTeamProjectMakerID(project, viewer)) == crewTeamAudienceWholeTeam {
+				row.NewAgents = crewTeamAudienceWholeTeam
 			}
 		}
 		for _, id := range append([]string{t.OwnerID}, crewTeamJoinedPeople(t)...) {

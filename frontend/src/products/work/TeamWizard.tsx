@@ -52,7 +52,7 @@ export function TeamWizard({ target, onNo, offset = 0 }: { target: TeamTarget; o
   const next = () => setStep(step + 1)
   const total = STEPS + offset
   const heading = ['Who is in the Team?', 'Which agents can the Team ask?'][step - 1]
-  const sub = ['Pick people. They are invited and join when they accept. You can add more later.', 'New agents start in the Team. Your saved choices stay the same. Untick any you want to keep to yourself.'][step - 1]
+  const sub = ['Pick people. They are invited and join when they accept. You can add more later.', 'Agents start private. Tick the ones teammates can ask. Your saved choices stay the same.'][step - 1]
   return <section aria-label="Set up the Team" className="rounded-xl border border-border text-sm">
     <div className="flex items-center gap-2.5 border-b border-border px-4 py-3">
       <div className="flex flex-1 gap-1" aria-hidden="true">{Array.from({ length: total }, (_, i) => <i key={i} className={`h-1 flex-1 rounded ${i < step + offset ? 'bg-primary' : 'bg-border'}`} />)}</div>

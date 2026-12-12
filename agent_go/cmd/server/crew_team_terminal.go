@@ -931,9 +931,10 @@ func crewTeamTerminalRebind(project string, a crewTeamRegisteredAgent, previous,
 	log.Printf("[TEAM_TERMINAL_AGENT] project=%s agent=%s session=%s event=%s old=%s new=%s", project, a.ID, a.ChatKey, outcome, previous, next)
 }
 
-// A new join is In team, with no rule of its own (it helps teammates as it helps its owner).
+// A chat its person tells to join the Team is In team (owner, 10 Dec: "a chat you join yourself starts as Team"); that
+// explicit join is the share. Agents made in the app start Private (#7404).
 func newCrewTeamTerminalAgent(id, owner string, named namedMessageAgent) crewTeamRegisteredAgent {
-	return crewTeamRegisteredAgent{ID: id, OwnerID: owner, Tab: "terminal-" + uuid.NewString(), ChatKey: named.Attachment.SessionID, Name: firstNonEmptyTrimmed(named.Label, named.Name), Place: "mac", Kind: "terminal", InTeam: crewTeamDefaultInTeam(nil), Rule: crewTeamDefaultRule()}
+	return crewTeamRegisteredAgent{ID: id, OwnerID: owner, Tab: "terminal-" + uuid.NewString(), ChatKey: named.Attachment.SessionID, Name: firstNonEmptyTrimmed(named.Label, named.Name), Place: "mac", Kind: "terminal", InTeam: true, Rule: crewTeamDefaultRule()}
 }
 
 // Same Team operations as the screen/chat, with actor stamped from the exact

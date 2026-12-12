@@ -758,7 +758,7 @@ func crewTeamCopyState(b crewTeamLocal) (string, bool) {
 }
 
 // New-agent sharing follows the existing Team registry policy.
-const crewTeamAgentsLine = "New agents are shared with the Team: teammates can ask them, and see only summaries of their chat. Make one Private in its row."
+const crewTeamAgentsLine = "New agents start Private. Share one from its row: teammates can ask it and see only summaries of its chat."
 
 // crewTeamJoinedSharing gives a server project's own agents (its Team off) the sharing they have in the first Team that
 // has the project in its Users, the same rows that Team's Share card changes, and names that Team. "" when there is none.
