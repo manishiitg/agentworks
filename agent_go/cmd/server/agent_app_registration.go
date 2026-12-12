@@ -3,19 +3,95 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 )
 
 const appAgentDeliveryRoute = "app_chat"
+
+var appDeviceGrantMu sync.Mutex
+
+func appDeviceGrantsPath() (string, error) {
+	root, err := workflowCLIStateRoot()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(root, "app-device-grants.json"), nil
+}
+
+func readAppDeviceGrantsLocked() map[string]string {
+	path, err := appDeviceGrantsPath()
+	if err != nil {
+		return map[string]string{}
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return map[string]string{}
+	}
+	var grants map[string]string
+	if json.Unmarshal(raw, &grants) != nil || grants == nil {
+		return map[string]string{}
+	}
+	return grants
+}
+
+func writeAppDeviceGrantsLocked(grants map[string]string) error {
+	path, err := appDeviceGrantsPath()
+	if err != nil {
+		return err
+	}
+	encoded, err := json.Marshal(grants)
+	if err != nil {
+		return err
+	}
+	return fsutil.WriteFileAtomic(path, encoded, 0o600)
+}
+
+// enforceAppAgentDeviceGrant binds 1 authenticated login grant (`website:<sessionID>`) to 1 device_id
+// server-side so a token cannot spoof another device's identity (#7439).
+func enforceAppAgentDeviceGrant(loginID, deviceID string, bind bool) (string, error) {
+	loginID = strings.TrimSpace(loginID)
+	deviceID = strings.TrimSpace(deviceID)
+	if loginID == "" || deviceID == "" {
+		return "", errors.New("Give this app's device identity.")
+	}
+	appDeviceGrantMu.Lock()
+	defer appDeviceGrantMu.Unlock()
+	grants := readAppDeviceGrantsLocked()
+	if bound := strings.TrimSpace(grants[loginID]); bound != "" {
+		if bound != deviceID {
+			return bound, fmt.Errorf("this sign-in is already bound to another device")
+		}
+		return bound, nil
+	}
+	if bind {
+		grants[loginID] = deviceID
+		if err := writeAppDeviceGrantsLocked(grants); err != nil {
+			return "", err
+		}
+	}
+	return deviceID, nil
+}
+
+func appAgentConnectionRevoked(connectionID string) bool {
+	if sessionID, ok := strings.CutPrefix(strings.TrimSpace(connectionID), "website:"); ok && sessionID != "" {
+		return sessionRevoked(sessionID)
+	}
+	return false
+}
 
 // An app uses its existing website login, not a Crew pair or a CLI child grant.
 // Only the non-secret session identifier is kept with the attachment.
@@ -32,7 +108,13 @@ func appAgentLoginID(claims *UserClaims) (string, error) {
 // chat control, file access, Crew pairing or Team membership (PLAT-746-890).
 func (api *StreamingAPI) handleAppAgentRegistration(w http.ResponseWriter, r *http.Request) {
 	claims := GetUserFromContext(r.Context())
-	if _, err := appAgentLoginID(claims); err != nil {
+	loginID, err := appAgentLoginID(claims)
+	if err != nil {
+		reason := "login_unavailable"
+		if claims != nil && claims.ID != "" && sessionRevoked(claims.ID) {
+			reason = "device_revoked"
+		}
+		log.Printf("[APP_AGENT_REG] event=refused reason=%s", reason)
 		externalError(w, 403, "registration_refused", "Use your signed-in app account.")
 		return
 	}
@@ -49,6 +131,11 @@ func (api *StreamingAPI) handleAppAgentRegistration(w http.ResponseWriter, r *ht
 		device := externalArg(args, "device_id")
 		if device == "" {
 			externalError(w, 400, "invalid_arguments", "Give this app's device identity.")
+			return
+		}
+		if bound, grantErr := enforceAppAgentDeviceGrant(loginID, device, false); grantErr != nil {
+			log.Printf("[APP_AGENT_REG] event=refused action=registrations login=%s bound_device=%s requested_device=%s reason=device_id_mismatch", loginID, bound, device)
+			externalError(w, 403, "registration_refused", grantErr.Error())
 			return
 		}
 		store, err := readAgentMessageSnapshot(r.Context())
@@ -70,6 +157,11 @@ func (api *StreamingAPI) handleAppAgentRegistration(w http.ResponseWriter, r *ht
 		device := externalArg(args, "device_id")
 		if device == "" {
 			externalError(w, 400, "invalid_arguments", "Give this app's device identity.")
+			return
+		}
+		if bound, grantErr := enforceAppAgentDeviceGrant(loginID, device, false); grantErr != nil {
+			log.Printf("[APP_AGENT_REG] event=refused action=remove login=%s bound_device=%s requested_device=%s reason=device_id_mismatch", loginID, bound, device)
+			externalError(w, 403, "registration_refused", grantErr.Error())
 			return
 		}
 		agentMessageMu.Lock()
@@ -100,6 +192,7 @@ func (api *StreamingAPI) handleAppAgentRegistration(w http.ResponseWriter, r *ht
 			externalCommunicationError(w, 503, "registration_unavailable", err)
 			return
 		}
+		bumpUnifiedDirectoryVersion(claims.UserID, "app_agent_removed")
 		externalJSON(w, map[string]any{"agents": []map[string]string{}, "removed": true})
 	case "register":
 		a, err := registerAppMessageAgent(r.Context(), claims, args)
@@ -243,6 +336,10 @@ func registerAppMessageAgent(ctx context.Context, claims *UserClaims, args map[s
 	if !validID(device) || !validID(session) || utf8.RuneCountInString(purpose) > 512 || strings.ContainsAny(purpose, "\r\n") {
 		return empty, fmt.Errorf("register an exact device and conversation with a single-line purpose of at most 512 characters")
 	}
+	if bound, grantErr := enforceAppAgentDeviceGrant(connection, device, true); grantErr != nil {
+		log.Printf("[APP_AGENT_REG] event=refused action=register login=%s bound_device=%s requested_device=%s reason=device_id_mismatch", connection, bound, device)
+		return empty, grantErr
+	}
 	// Only the signed-in app registration accepts this backend-generated
 	// projection. Agent/MCP registration arguments do not accept these fields.
 	info, err := decodeAppAgentRuntimeInfo(args["runtime_info"])
@@ -316,6 +413,7 @@ func registerAppMessageAgent(ctx context.Context, claims *UserClaims, args map[s
 	if err := saveAgentRegistration(ctx, updated); err != nil {
 		return empty, err
 	}
+	bumpUnifiedDirectoryVersion(claims.UserID, "app_agent_registered")
 	// Activity and last-active time change on most registrations, so the line is written when what it shows changes
 	// (PLAT-746-2041: ~8 lines/min on a busy server).
 	activity, chatOpen := "", false

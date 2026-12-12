@@ -18,7 +18,14 @@ func appAgentChatOpen(a namedMessageAgent) bool {
 }
 
 func appAgentListed(a namedMessageAgent) bool {
-	return a.Attachment == nil || a.Attachment.DeliveryRoute != appAgentDeliveryRoute || appAgentChatOpen(a)
+	if a.Attachment == nil || a.Attachment.DeliveryRoute != appAgentDeliveryRoute {
+		return true
+	}
+	if appAgentConnectionRevoked(a.Attachment.ConnectionID) {
+		logOnChange("app_agent_revoked|"+a.ID, "[APP_AGENT_REG] event=hidden agent=%s device=%s reason=device_revoked", a.ID, a.Attachment.DeviceID)
+		return false
+	}
+	return appAgentChatOpen(a)
 }
 
 type hostedAgentKey struct {

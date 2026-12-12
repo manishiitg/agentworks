@@ -127,9 +127,10 @@ func TestAppAgentRegistrationNeedsOnlyCurrentLoginAndExactChat(t *testing.T) {
 	if !examplesFound {
 		t.Fatal("Bridge directory lost updated app examples")
 	}
-	// A second device has no Crew either: send and read through the same
-	// named-agent inbox, then prove sign-out blocks the stored message.
-	status, receiver := request(first, map[string]any{"action": "register", "agent_name": "receiving-agent", "device_id": "device-two", "conversation_id": "chat-two"})
+	// A second device has no Crew either (with its own login grant, per 1 grant <-> 1 device_id):
+	// send and read through the same named-agent inbox, then prove sign-out blocks the stored message.
+	secondDevice := login("owner", "second-device-login")
+	status, receiver := request(secondDevice, map[string]any{"action": "register", "agent_name": "receiving-agent", "device_id": "device-two", "conversation_id": "chat-two"})
 	if status != 200 {
 		t.Fatalf("second device: %d %v", status, receiver)
 	}
@@ -173,7 +174,7 @@ func TestAppAgentRegistrationNeedsOnlyCurrentLoginAndExactChat(t *testing.T) {
 	}
 	delete(send, "public_only")
 	inboxArgs := map[string]any{"action": "inbox", "agent_name": "receiving-agent", "attachment_id": receiver["attachment_id"]}
-	status, inbox := request(first, inboxArgs)
+	status, inbox := request(secondDevice, inboxArgs)
 	if status != 200 || len(inbox["messages"].([]any)) != 1 {
 		t.Fatalf("stored inbox: %d %v", status, inbox)
 	}
@@ -194,13 +195,13 @@ func TestAppAgentRegistrationNeedsOnlyCurrentLoginAndExactChat(t *testing.T) {
 	if status, _ := request(stranger, ack); status == 200 {
 		t.Fatal("other account acknowledged a failure")
 	}
-	if status, _ := request(first, ack); status != 200 {
+	if status, _ := request(secondDevice, ack); status != 200 {
 		t.Fatalf("failed receipt status=%d", status)
 	}
-	if status, _ := request(first, ack); status != 200 {
+	if status, _ := request(secondDevice, ack); status != 200 {
 		t.Fatal("failed receipt is not idempotent")
 	}
-	status, remaining := request(first, inboxArgs)
+	status, remaining := request(secondDevice, inboxArgs)
 	if status != 200 || len(remaining["messages"].([]any)) != 1 {
 		t.Fatal("failed message kept retrying or original pending message lost")
 	}
@@ -229,7 +230,8 @@ func TestAppAgentRegistrationNeedsOnlyCurrentLoginAndExactChat(t *testing.T) {
 	}
 	// Other logins need the existing public named-agent grant: a valid old
 	// person-specific grant is not a substitute in this login-only route.
-	status, foreign := request(stranger, map[string]any{"action": "register", "agent_name": "public-helper", "device_id": "other-device", "conversation_id": "other-chat"})
+	strangerOther := login("other", "other-device-login")
+	status, foreign := request(strangerOther, map[string]any{"action": "register", "agent_name": "public-helper", "device_id": "other-device", "conversation_id": "other-chat"})
 	if status != 200 {
 		t.Fatalf("other registered chat: %d %v", status, foreign)
 	}
@@ -265,7 +267,7 @@ func TestAppAgentRegistrationNeedsOnlyCurrentLoginAndExactChat(t *testing.T) {
 	if status != 200 {
 		t.Fatalf("published named agent refused: %d %v", status, publicReceipt)
 	}
-	status, reply := request(stranger, map[string]any{"action": "send", "agent_name": "public-helper", "attachment_id": foreign["attachment_id"], "inbox_id": publicReceipt["inbox_id"], "message": "The explicit reply", "submission_id": "public-app-reply"})
+	status, reply := request(strangerOther, map[string]any{"action": "send", "agent_name": "public-helper", "attachment_id": foreign["attachment_id"], "inbox_id": publicReceipt["inbox_id"], "message": "The explicit reply", "submission_id": "public-app-reply"})
 	if status != 200 || reply["inbox_id"] != publicReceipt["inbox_id"] {
 		t.Fatalf("reply lost its original inbox: %d %v", status, reply)
 	}
@@ -279,7 +281,7 @@ func TestAppAgentRegistrationNeedsOnlyCurrentLoginAndExactChat(t *testing.T) {
 	if code, _ := register(second, "device-one", "chat-one"); code != 403 {
 		t.Fatalf("signed-out registration: %d", code)
 	}
-	status, held := request(first, inboxArgs)
+	status, held := request(secondDevice, inboxArgs)
 	if status != 200 || len(held["messages"].([]any)) != 0 || held["held"] != float64(1) {
 		t.Fatalf("revoked sender message was released: %d %v", status, held)
 	}
