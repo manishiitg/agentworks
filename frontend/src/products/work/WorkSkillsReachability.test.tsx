@@ -153,9 +153,8 @@ it('keeps the active agent name clickable in both sidebar states even after anot
   })
   const header=host.querySelector('[data-agent-header]')!
   expect(header.textContent).toContain('Example')
-  const add = host.querySelector<HTMLButtonElement>('button[aria-label="New agent"]')
-  // #5450: + New agent sits directly beside the agent header (no vertical divider).
-  expect(add && header.nextElementSibling?.contains(add)).toBe(true)
+  // #7274: New agent moved to the left-menu + icon; Work chat header omits it.
+  expect(host.querySelector('button[aria-label="New agent"]')).toBeNull()
   expect(host.querySelector('[data-testid="work-chat-tab-strip"]')).toBeNull()
   expect(host.querySelector('[data-testid="work-more-tabs"]')).toBeNull()
   const details=header.querySelector<HTMLButtonElement>('button[aria-label="About Helper"]')
@@ -164,23 +163,23 @@ it('keeps the active agent name clickable in both sidebar states even after anot
   const dialog=document.querySelector('[role="dialog"]')!
   // The card's purpose shows only once the agent is shared with the Team (owner, 28 Nov).
   expect(dialog.textContent).not.toContain('Checks the project.')
+  // #7274: Watch updates stays in the agent header dropdown.
+  expect(dialog.querySelector('[data-testid="agent-header-watch-slack"]')?.textContent).toContain('Watch updates')
   await act(async()=>document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})))
   expect(document.querySelector('[role="dialog"]')).toBeNull()
  }
- // #4439: + New agent opens an unnamed chat at once; the server names it from the first message.
- await act(async()=>host.querySelector<HTMLButtonElement>('button[aria-label="New agent"]')!.click())
+ // #4439, #7274: left-menu crew-new-agent opens an unnamed chat at once; the server names it from the first message.
+ await act(async()=>{ window.dispatchEvent(new CustomEvent('crew-new-agent',{detail:{projectId:'example'}})) })
  expect(f.opened).toHaveBeenCalledWith('')
  expect(document.querySelector('[role="dialog"]')).toBeNull()
  // #6198: no arrow beside it; the other ways to start are on the new agent's empty chat.
  expect(host.querySelector('[aria-label="More ways to add an agent"]')).toBeNull()
- // #6242: the native chat's header replaced the app header and New agent went missing; your own keeps it, a teammate's does not.
+ // #7274: native chat header also omits the standalone New agent button.
  for(const own of [true,false]) {
   f.opened.mockClear()
   await act(async()=>root.render(<ProjectAgentTabs nativeHeader={{node:<div data-native-header/>,own}} tabs={[tab]} listed={[listed]} canonicalTabId="main" projectName="Example" projectId="example" allowSideChats opening={false} surface="work" onOrder={async()=>{}} onRename={async()=>{}} onOpen={f.opened} onCloseTab={()=>{}} onSelectTab={()=>{}}/>))
   expect(host.querySelector('[data-native-header]')).toBeTruthy()
-  const add=host.querySelector<HTMLButtonElement>('button[aria-label="New agent"]')
-  expect(Boolean(add)).toBe(own)
-  if(add){await act(async()=>add.click());expect(f.opened).toHaveBeenCalledWith('')}
+  expect(host.querySelector('button[aria-label="New agent"]')).toBeNull()
  }
 })
 

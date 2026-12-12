@@ -407,7 +407,6 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
       forkParent: key && !elsewhere && ownedSideChat && onForkParent ? (parentKey, makeWorker) => onForkParent(key, parentKey, makeWorker) : undefined,
       setWorker: key && ownedSideChat && onSetWorker && listedFor(tab)?.forked_from && listedFor(tab)?.session_id ? on => onSetWorker(key, listedFor(tab)!.session_id, on) : undefined,
       setSidebarHidden: surface === 'work' && key && ownedSideChat && onSetSidebarHidden ? hidden => { void saveSidebarHidden(key, hidden) } : undefined,
-      watchSlack: surface === 'work' && placeProject && isAgentTab(tab) && canControl(tab) ? () => { sendToTab(tab.tabId, WATCH_UPDATES_CHAT_PROMPT) } : undefined,
     }
   }
   // The left menu and shortcuts keep the saved order regardless of selection. Cmd/Ctrl+1..5 and the arrows
@@ -780,9 +779,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
       {!phone && surface !== 'work' && <ProjectWorkspaceTitle name={projectName} surface={surface} />}
       {surface === 'work' && (nativeHeader ? nativeHeader.node  : watchingOther ? <TeammateChatIdentity tabId={openTab?.tabId} /> : <AgentHeaderLine agent={headerAgent} workerFor={headerAgent?.worker ? crewAgents.find(agent => agent.key && agent.key === headerAgent.forkedFrom)?.name || 'its parent chat' : undefined} crewName={projectName} projectId={placeProject} onOpenIdentity={onOpenIdentity} />)}
       {surface === 'work' && !nativeHeader && openTab?.metadata?.agentProfileOnlineProject && <AgentPlacePill tab={openTab} />}
-      {/* Viewing someone else's agent: no New agent in its header (owner, 19 Nov). The agents menu keeps it.
-          Nor on your own online agent (owner, 28 Nov: it made a Mac chat there, "its confusing"). */}
-      {surface === 'work' && (nativeHeader ? nativeHeader.own : !watchingOther && !openTab?.metadata?.agentProfileOnlineProject) && !hideAddAgent && addAgentButton}
+      {/* New agent lives in the left-menu + icon (#7274); crew-new-agent event and ⌥⇧T shortcut remain active. */}
       {/* Agent copies waiting for you and live teammates here sit at the header's right end (#4863). */}
       <div className="ml-auto flex shrink-0 items-center gap-1.5">
         {surface === 'work' && !nativeHeader && !watchingOther && openTab && (() => {

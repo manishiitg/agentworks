@@ -261,11 +261,17 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
       if (target) movePinned(key, keyFor(target))
     }
     const crew = project.kind === 'crew'
-    const currentCrew = here && crew && project.selected && creationProjectId === project.id
+    const selectedProject = isOpenProject(project)
+    const currentCrew = here && crew && selectedProject && creationProjectId === project.id
     // The directory tells us whether this person can build here. Exact action availability belongs to the open project.
     const openForAction = here && crew && !currentCrew && project.mode === 'builder'
+    const currentOpenCrew = crew && selectedProject && creationProjectId === project.id
+    const canCreateAgent = currentOpenCrew
+      ? canAddAgent
+      : crew && !unreachable(connection) && project.mode === 'builder' && (here || desktop)
     const fromCrew = (kind: SidebarProjectAction) => () => {
-      if (!currentCrew) {
+      const dispatchHere = kind === 'new' ? currentOpenCrew : currentCrew
+      if (!dispatchHere) {
         requestSidebarProjectAction(project.id, kind, () => open(project))
       } else if (kind === 'new') {
         window.dispatchEvent(new CustomEvent('crew-new-agent', { detail: { projectId: project.id } }))
@@ -279,7 +285,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
     }
     const row = (agentsExpanded?: boolean, onToggleAgents?: () => void, activityLabel?: string, activityTitle?: string, expand?: () => void, onPrefetchDefault?: () => void) => <SidebarProjectRow {...rest} agentsExpanded={agentsExpanded} onToggleAgents={onToggleAgents} activityLabel={agentsExpanded === false || activityTitle ? activityLabel : undefined} activityTitle={activityTitle}
       onMoveUp={pinnedShortcut && canPin && pinnedIndex > 0 ? () => move(-1) : undefined} onMoveDown={pinnedShortcut && canPin && pinnedIndex >= 0 && pinnedIndex < pinnedRows.length - 1 ? () => move(1) : undefined}
-      selected={isOpenProject(project)}
+      selected={selectedProject}
       onPrefetch={crew && connection.id !== active && !unreachable(connection) ? (onPrefetchDefault ?? (() => { void warmRemoteWorkSession(CREW_PRODUCT, project.id, 'hover') })) : undefined}
       location={desktop && connection.id !== 'local' ? connection.name : undefined} remote={desktop && connection.id !== 'local'} remoteKind={connection.kind} serverColor={connection.accent_color} showLocation={desktop} serverLine={desktop && connection.id !== 'local' ? serverLineFor(project, connection) : undefined}
       pinned={pinnedKeys.has(key)} onTogglePin={canPin && crew ? () => setPinned(key, !pinnedKeys.has(key)) : undefined}
@@ -288,7 +294,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
       onMoveToSection={canPin && crew ? sectionId => assignProjectToSection(key, sectionId) : undefined}
       onCreateSectionForProject={canPin && crew ? () => { setCreatingSection({ assignKey: key }); setNewSectionName('') } : undefined}
       draggableProjectKey={canPin && crew ? key : undefined}
-      onNewAgent={(currentCrew ? canAddAgent : openForAction) ? fromCrew('new') : undefined}
+      onNewAgent={canCreateAgent ? fromCrew('new') : undefined}
       onAddTerminalTab={here && crew && project.mode === 'builder' && project.owned_by_caller !== false ? () => { expand?.(); useSidebarToolTabsStore.getState().addTerminalTab(project.id) } : undefined}
       onAddPreviewTab={here && crew && project.mode === 'builder' && project.owned_by_caller !== false ? () => { expand?.(); setAddingPreviewProjectId(project.id) } : undefined}
       onImportLocalChat={(currentCrew ? canImportChat : openForAction && localMode && project.owned_by_caller !== false) ? fromCrew('chat') : undefined}
