@@ -70,14 +70,18 @@ export function CrewTeamPanel({ scope, projectId, team, panelView='live', onPane
  const openProject=(id:string)=>{const project=id.replace(/^project:/,'');if(target?.connection)openProjectInPlace(target.connection,{surface:'work',id:project},'team_panel');else window.open(`/projects/${encodeURIComponent(project)}`,'_blank','noopener')}
  const openShared=(row:TeamPanelShared)=>{openCrewAccess(projectId,'','team','agents');window.setTimeout(()=>document.getElementById(`team-agent-card-${row.key}`)?.scrollIntoView({block:'center'}),300)}
  const catchUpMembers = (team.view.people||[]).filter(p => p.note !== 'invited').map(p => ({ user_id: p.user_id, name: p.name, you: p.you }))
- return <>
-  {panelView==='live' && !selectedPerson && team.view.agents.some(a=>!a.mine&&a.chat_invited) && <section aria-label="Chats shared with you" className="mb-2 border-b border-border pb-2">
-   <h3 className="px-2 text-[11px] font-medium text-muted-foreground">Chats shared with you</h3>
-   {team.view.agents.filter(a=>!a.mine&&a.chat_invited).map(a=><button type="button" key={a.id} onClick={()=>openTeammateAgent(projectId,a.watch_key||a.key,a.owner_id)} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted">
-     <span className="min-w-0 flex-1 truncate">{a.owner_name} · {a.name}</span><span className="shrink-0 text-[10px] text-muted-foreground">{a.can_pair_write?'Pair':'View'}</span>
+ const invitedChats=team.view.agents.filter(a=>!a.mine&&a.chat_invited)
+ const sharedChats=invitedChats.length>0 && <details key={scope} className="group/chats border-t border-border/60 pt-1">
+   <summary className="flex cursor-pointer list-none items-center gap-2 rounded-md px-1.5 py-2 text-xs hover:bg-background/40 [&::-webkit-details-marker]:hidden">
+    <span className="flex-1">Shared chats</span><span className="text-muted-foreground">{invitedChats.length}</span>
+    <span aria-hidden className="text-muted-foreground group-open/chats:rotate-90">›</span>
+   </summary>
+   {invitedChats.map(a=><button type="button" key={a.id} onClick={()=>openTeammateAgent(projectId,a.watch_key||a.key,a.owner_id)} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted">
+     <span className="min-w-0 flex-1 truncate">{a.owner_name} · {a.name}</span><span className="shrink-0 text-[10px] text-muted-foreground">{a.can_pair_write?'Can pair':'Can view'}</span>
    </button>)}
-  </section>}
-  <TeamPanel connection={target?.connection} target={target||undefined} onlineProjects={team.view.online_projects} onOpenProject={openProject} onCatchUp={triggerCatchUp} files={(team.view.team.folder_access || (setupsToDo ?? 0) > 0) ? <TeamFilesRow projectId={projectId} target={target||undefined} sync={team.view.sync} enabled={!!team.view.team.folder_access} folder={team.view.team.folder.folders?.find(item=>!item.file)?.path} setupsToDo={setupsToDo}/> : undefined} selectedPerson={selectedPerson} onPersonSelect={onPersonSelect} people={team.view.people} view={panelView} onNavigate={onPanelView} shared={shared} onShared={openShared} scope={scope} agents={rows} onAsk={ask}/>
+  </details>
+ return <>
+  <TeamPanel sharedChats={sharedChats} connection={target?.connection} target={target||undefined} onlineProjects={team.view.online_projects} onOpenProject={openProject} onCatchUp={triggerCatchUp} files={(team.view.team.folder_access || (setupsToDo ?? 0) > 0) ? <TeamFilesRow projectId={projectId} target={target||undefined} sync={team.view.sync} enabled={!!team.view.team.folder_access} folder={team.view.team.folder.folders?.find(item=>!item.file)?.path} setupsToDo={setupsToDo}/> : undefined} selectedPerson={selectedPerson} onPersonSelect={onPersonSelect} people={team.view.people} view={panelView} onNavigate={onPanelView} shared={shared} onShared={openShared} scope={scope} agents={rows} onAsk={ask}/>
   {!onCatchUp && catchUp && target && (
    <TeamCatchUpModal
     target={target}

@@ -9,7 +9,7 @@ import { CodingCliIcon } from '../../components/chat/CodingCliIcon'
 import { AgentPlaceMark } from '../../components/chat/AgentIcon'
 import { Avatar, type AvatarFields } from '../../components/ui/Avatar'
 import { useEffect, useState, type ReactNode } from 'react'
-import { ArrowLeft, Globe, Pencil, Sparkles, Users, X } from 'lucide-react'
+import { ArrowLeft, ChevronRight, Globe, Pencil, Sparkles, Users, X } from 'lucide-react'
 import { MODE_WORD, teammateChatMode } from './TeammateChatMode'
 import { formatRelativeIso } from '../../utils/relativeTime'
 import { TID } from '../../testids'
@@ -44,7 +44,7 @@ const status = (row:TeamPanelAgent) => row.task_state==='needs_you' ? 'needs you
 const runtime = (row:TeamPanelAgent, includeHelper=false) => [person(row),row.place==='mac'?'Mac':'Server',row.cli||row.engine,includeHelper&&row.client_build&&`AgentWorks ${row.client_build}${row.update_needed?' · Update needed':''}`,row.model_id,row.reasoning_effort].filter(Boolean).join(' · ')
 
 /** Shared Mac/web live panel; detail views replace the right panel, not inline disclosures. */
-export function TeamPanel({scope,connection,target,agents,onAsk,people=[],selectedPerson,onPersonSelect,onNavigate,view='live',shared=[],onShared,files,onlineProjects=[],onOpenProject,onCatchUp}: {
+export function TeamPanel({scope,connection,target,agents,onAsk,people=[],selectedPerson,onPersonSelect,onNavigate,view='live',shared=[],onShared,sharedChats,files,onlineProjects=[],onOpenProject,onCatchUp}: {
  connection?:string
  target?:TeamTarget
  people?:TeamTabPerson[]; selectedPerson?:string; onPersonSelect?:(id?:string)=>void
@@ -57,6 +57,7 @@ export function TeamPanel({scope,connection,target,agents,onAsk,people=[],select
  scope:string; agents:TeamPanelAgent[]; onAsk:(row:TeamPanelAgent)=>void
  view?:TeamPanelView; onNavigate:(view:TeamPanelView)=>void; shared?:TeamPanelShared[]; onShared?:(row:TeamPanelShared)=>void
  /** The shared folder's sync row (TeamFilesRow), under the working agents in the live view. */
+ sharedChats?:ReactNode
  files?:ReactNode
 }) {
  const [query,setQuery]=useState('')
@@ -88,7 +89,7 @@ export function TeamPanel({scope,connection,target,agents,onAsk,people=[],select
   </span>
  </button>
  const personRow='flex w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left hover:bg-background/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
- const compactAgent=(row:TeamPanelAgent,list=false)=>{
+ const compactAgent=(row:TeamPanelAgent)=>{
   // The name, then one line on what it can be asked about (owner, 11 Dec); the whole text is in the tooltip.
   const line=row.purpose?.trim()
   const state=row.activity==='waiting'?'waiting':working(row)?'running':'idle'
@@ -109,26 +110,16 @@ export function TeamPanel({scope,connection,target,agents,onAsk,people=[],select
    {workedLine&&<span className="block w-full min-w-0 truncate pl-3 text-[11px] text-muted-foreground">{workedLine}</span>}
    {(row.work_context?.team_issue||!!row.overlaps?.length)&&<span className="flex w-full min-w-0 flex-wrap items-center gap-1 pl-3 pt-0.5">{row.work_context&&<WorkContextChip workContext={row.work_context} compact/>}{!!row.overlaps?.length&&<OverlapChip overlaps={row.overlaps} compact/>}</span>}
   </button>
-  // Ask, Summarize, Pair and Fork: icons on hover in the list, full buttons on the person's own page.
   // Pointing at a teammate's agent opens its card beside the row (owner, 12 Dec).
   const card={name:name(row),owner:row.mine?undefined:row.person,purpose:row.purpose,features:row.features,responsibilities:row.responsibilities,limits:row.when_others_ask,examples:row.examples,workContext:row.work_context}
   if(!target||row.mine)return rowButton
-  return <AgentCardOnHover key={row.id} card={card}><div className="group/row relative">{rowButton}<TeamSidebarRowActions target={target} row={row} onAsk={()=>onAsk(row)} icons={list}/></div></AgentCardOnHover>
+  return <AgentCardOnHover key={row.id} card={card}><div className="group/row relative">{rowButton}<TeamSidebarRowActions target={target} row={row} onAsk={()=>onAsk(row)} icons={false}/></div></AgentCardOnHover>
  }
  const selected=selectedUser||selectedProject
  // One row per person, not per agent (owner, 11 Dec): photo, name and what they're on; their agents are one click in.
  const teammates=people.filter(item=>!item.you&&item.note!=='you'&&item.note!=='invited')
- // Under a person: working agents first, then the ones that worked last; three, and the rest one click in. Active Pair
- // chats are in the left menu, helpers under the agent they work for.
- const lastAt=(row:TeamPanelAgent)=>Date.parse(row.last_message_at||'')||0
- const listed=(list:TeamPanelAgent[])=>list.filter(row=>!row.worker&&!row.can_pair_write).sort((a,b)=>Number(working(b))-Number(working(a))||lastAt(b)-lastAt(a))
- // Agents without a line are left out of the list (owner, 11 Dec); they count in the link to the person's page.
- const agentList=(list:TeamPanelAgent[],of:string,more:()=>void)=>{
-  const lined=list.filter(row=>row.purpose?.trim()).slice(0,3),rest=list.length-lined.length
-  return list.length>0&&<div className="space-y-0.5 pl-6">
-  {lined.map(row=>compactAgent(row,true))}
-  {rest>0&&<button type="button" aria-label={`Show all of ${of}'s agents`} onClick={more} className="px-1.5 text-[11px] text-muted-foreground hover:text-primary">{lined.length?`+${rest} more`:`${rest} ${rest===1?'agent':'agents'}`}</button>}
- </div>}
+ const countLabel=(count:number)=> <span className="shrink-0 text-[11px] text-muted-foreground">{count} {count===1?'agent':'agents'}</span>
+ const arrow=<ChevronRight aria-hidden className="h-3 w-3 shrink-0 text-muted-foreground"/>
  const personalWorking=personal.filter(working)
  const personalIdle=personal.filter(row=>!working(row))
  const avatarConnection=connection||personal[0]?.connection||agents[0]?.connection
@@ -152,25 +143,24 @@ export function TeamPanel({scope,connection,target,agents,onAsk,people=[],select
    </section>:<>
     {teammates.length>0&&<div role="group" aria-label="Team people" className="space-y-1.5">
      {teammates.map(item=>{
-      const theirs=listed(rows.filter(row=>row.person_id===item.user_id&&!row.online_project))
+      const count=agents.filter(row=>row.person_id===item.user_id&&!row.worker).length
       return <div key={item.user_id}>
        <button type="button" data-testid={TID.TEAM_MEMBER} data-id={item.user_id} aria-label={`Show ${item.name}'s agents`} title={[item.name,item.doing,item.presence?.line].filter(Boolean).join(' · ')} onClick={()=>onPersonSelect?.(item.user_id)} className={personRow}>
         <span className="relative inline-flex shrink-0"><Avatar {...item} name={item.name} connection={avatarConnection} className="h-6 w-6 shrink-0 aspect-square leading-none text-[10px]"/>{item.presence?.online&&<span role="img" aria-label="Mac online" className="absolute -bottom-px -right-px h-2 w-2 rounded-full border border-background bg-emerald-500"/>}</span>
-        <span className="min-w-0 flex-1"><span className="flex min-w-0 items-baseline gap-1.5"><span className="truncate text-xs font-medium text-foreground">{item.name}</span>{item.presence?.tone==='away'&&<span className="shrink-0 text-[11px] text-amber-600 dark:text-amber-400">Offline</span>}</span>
-         {item.doing&&<span className="block truncate text-[11px] text-muted-foreground">{item.doing}</span>}
-         {!rows.some(row=>row.person_id===item.user_id)&&<span className="block truncate text-[11px] text-muted-foreground">No agents shared yet</span>}</span>
+        <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">{item.name}</span>
+        {countLabel(count)}{arrow}
        </button>
-       {agentList(theirs,item.name,()=>onPersonSelect?.(item.user_id))}
       </div>})}
     </div>}
+    {sharedChats}
     {onlineProjects.map(mate=>{
      // The Team's agents that run on the server are not a person (owner, 11 Dec): a plain heading, no photo.
-     const theirs=listed(agents.filter(row=>row.online_project===mate.project_id))
+     const count=agents.filter(row=>row.online_project===mate.project_id&&!row.worker).length
      return <div key={mate.id} role="group" aria-label={`Always-on agents in ${mate.name}`} className="border-t border-border/60 pt-2">
-      <button type="button" aria-label={`Show always-on agents in ${mate.name}`} title={`${mate.name} · ${mate.line}`} onClick={()=>onPersonSelect?.(mate.id)} className={`${personRow} text-[11px] text-muted-foreground`}>
+      <button type="button" aria-label={`Show always-on agents in ${mate.name}`} title={`${mate.name} · ${mate.line}`} onClick={()=>onPersonSelect?.(mate.id)} className={`${personRow} text-xs`}>
        <span className="min-w-0 flex-1 truncate">Always-on agents{onlineProjects.length>1?` · ${mate.name}`:''}</span>
+       <span>{count}</span>{arrow}
       </button>
-      {agentList(theirs,mate.name,()=>onPersonSelect?.(mate.id))}
      </div>})}
    </>}
    {!selected&&files&&<div className={teammates.length+onlineProjects.length>0?'border-t border-border/60 pt-2':undefined}>{files}</div>}

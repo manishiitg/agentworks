@@ -15,7 +15,7 @@ it('keeps a many-person Team header bounded to three avatars and counts, with fu
   expect(host.textContent).toContain('Design workspace')
   expect(host.querySelector('[aria-label="Show My own face\'s agents"]')).toBeNull()
   expect(host.querySelector('[title]')?.getAttribute('title')).not.toContain('My own face')
-  expect(host.textContent).toContain('+4');expect(host.textContent).toContain('2 working');expect(host.textContent).not.toContain('7 people')
+  expect(host.textContent).toContain('+4');expect(host.textContent).not.toContain('2 working');expect(host.textContent).not.toContain('7 people')
   const stack=host.querySelector('[role="group"][aria-label="Team people"]')!
   expect(stack.children).toHaveLength(4) // Three avatars and one overflow count, never seven names.
   expect(stack.querySelectorAll('button')).toHaveLength(4)
@@ -42,11 +42,11 @@ it('keeps a many-person Team header bounded to three avatars and counts, with fu
   await act(async()=>globe.click());expect(select).toHaveBeenLastCalledWith(undefined)
   await act(async()=>root.render(<TeamPanelHeader expanded={false} view={onlineView} onPersonSelect={select}/>))
   await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Show always-on agents in Server Ops"]')!.click());expect(select).toHaveBeenLastCalledWith('project:proj-1')
-  // Catch me up is just the star (owner, 1 Dec): the count of teammate agents since the last mark is only in the tooltip.
+  // Catch up has a visible label; the count of teammate agents since the last mark is only in the tooltip.
   const catchUpClick=vi.fn()
   await act(async()=>root.render(<TeamPanelHeader view={{...view,catch_up:{new_agents:4}}} onCatchUp={catchUpClick}/>))
   const badgeBtn=host.querySelector<HTMLButtonElement>('[aria-label="Catch me up"]')!
-  expect(badgeBtn.textContent).toBe('');expect(badgeBtn.title).toContain('4')
+  expect(badgeBtn.textContent).toBe('Catch up');expect(badgeBtn.title).toContain('4')
   await act(async()=>badgeBtn.click());expect(catchUpClick).toHaveBeenCalledOnce()
   await act(async()=>root.render(<TeamPanelHeader fallback="Team off"/>))
   expect(host.textContent).toBe('Team off');expect(host.querySelector('[role="img"]')).toBeNull()

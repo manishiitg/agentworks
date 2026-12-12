@@ -1,4 +1,4 @@
-import { ChevronRight, Globe, Loader2, Sparkles } from 'lucide-react'
+import { ChevronRight, Globe, Loader2 } from 'lucide-react'
 import { useState } from 'react'
 import { Avatar } from '../../components/ui/Avatar'
 import type { TeamTabView, TeamReachableAgent } from './teamApi'
@@ -12,7 +12,6 @@ export function TeamPanelHeader({view,connection,fallback='Team',selectedPerson,
  if(!view?.team.on && !view?.shared_in) return <span className="min-w-0 truncate">{fallback}</span>
  const people=(view.people||[]).filter(person=>person.note!=='invited'&&!person.you&&person.note!=='you')
  const names=people.map(person=>person.name).join(', ')
- const working=(view.reachable||[]).filter(row=>row.activity==='running'||row.activity==='waiting').length
  const catchUpBadge=view.catch_up
  const catchUpBusy=catchUpBadge?.run_status==='reading'||catchUpBadge?.run_status==='writing'
  const catchUpCount=catchUpBadge?.new_agents||0
@@ -29,7 +28,7 @@ export function TeamPanelHeader({view,connection,fallback='Team',selectedPerson,
   {person.presence?.online&&<span role="img" aria-label="Mac online" className="absolute -bottom-px -right-px h-1.5 w-1.5 rounded-full border border-background bg-emerald-500"/>}
  </button>
  return <div className="relative flex min-w-0 items-center gap-1.5 px-1 py-1" title={`${people.length} people: ${names}`}>
-  <button type="button" data-testid={!onToggle ? TID.CONTEXT_TEAM : undefined} data-state={expanded?'open':'closed'} onClick={onName||toggle} aria-expanded={!onName&&onToggle?expanded:undefined} title={onName?`Open ${view.team.name||'Team'}`:view.team.name||'Team'} className="min-w-0 truncate text-left text-xs font-medium hover:text-primary">{view.team.name||'Team'}</button>
+  <button type="button" data-testid={!onToggle ? TID.CONTEXT_TEAM : undefined} data-state={expanded?'open':'closed'} onClick={onName||toggle} aria-expanded={!onName&&onToggle?expanded:undefined} title={onName?`Open ${view.team.name||'Team'}`:view.team.name||'Team'} className="min-w-0 truncate text-left text-xs font-medium hover:text-primary">{expanded && view.team.name && view.team.name!=='Team' ? 'Team · ' : ''}{view.team.name||'Team'}</button>
   {/* Open, the panel lists the people itself; the photos are for the folded section. */}
   {!expanded&&people.length>0&&<span role="group" aria-label="Team people" className="inline-flex shrink-0 items-center -space-x-1">
    {people.slice(0,3).map(avatar)}
@@ -43,9 +42,10 @@ export function TeamPanelHeader({view,connection,fallback='Team',selectedPerson,
   </span>}
   <div className="ml-auto inline-flex shrink-0 items-center gap-1">
    {onCatchUp&&<button type="button" aria-label="Catch me up" title={catchUpTitle} onClick={onCatchUp} className="inline-flex h-5 items-center justify-center gap-0.5 rounded px-1 text-muted-foreground hover:bg-muted hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-    {catchUpBusy?<Loader2 aria-hidden="true" className="h-3 w-3 animate-spin text-primary"/>:<Sparkles aria-hidden="true" className={`h-3 w-3 ${catchUpBadge?.has_summary?'text-primary':''}`}/>}
+    {catchUpBusy&&<Loader2 aria-hidden="true" className="h-3 w-3 animate-spin text-primary"/>}
+    <span className="whitespace-nowrap text-xs font-medium text-primary">Catch up</span>
    </button>}
-   <button type="button" data-testid={onToggle ? TID.CONTEXT_TEAM : undefined} data-state={expanded?'open':'closed'} aria-label={expanded?'Collapse Team':'Expand Team'} aria-expanded={expanded} onClick={toggle} className="inline-flex shrink-0 items-center gap-1 text-[10px] text-muted-foreground">{working>0&&<span>{working} working</span>}{needsCount>0&&<span className="text-amber-700 dark:text-amber-300">· {needsCount} Needs you</span>}{onToggle&&<ChevronRight aria-hidden="true" className={`h-3 w-3 ${expanded?'rotate-90':''}`}/>}</button>
+   <button type="button" data-testid={onToggle ? TID.CONTEXT_TEAM : undefined} data-state={expanded?'open':'closed'} aria-label={expanded?'Collapse Team':'Expand Team'} aria-expanded={expanded} onClick={toggle} className="inline-flex shrink-0 items-center gap-1 text-[10px] text-muted-foreground">{needsCount>0&&<span className="text-amber-700 dark:text-amber-300">{needsCount} Needs you</span>}{onToggle&&<ChevronRight aria-hidden="true" className={`h-3 w-3 ${expanded?'rotate-90':''}`}/>}</button>
   </div>
   {more&&!expanded&&<div role="group" aria-label="More Team people" className="absolute left-0 top-full z-20 flex flex-wrap gap-2 rounded-lg border border-border bg-popover p-2">{people.slice(3).map(avatar)}</div>}
  </div>
