@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -114,6 +115,62 @@ func TestAdmitTurnAgentRefsEnforcesLiveReach(t *testing.T) {
 	f.API.admitTurnAgentRefs(ctxA, slashReq)
 	if slashReq.Query != "/plan #agent:beta-helper" {
 		t.Fatalf("slash command was modified: %q", slashReq.Query)
+	}
+
+	// 5. #7480: #person:<user_id> admits any joined Team member even with 0 shared agents,
+	// instructing direct Needs-you messaging, and refuses non-members / pending invites.
+	withMemoryUserDirectory(t, `{"users":[
+		{"id":"`+fixtureUserA+`","username":"alice","can_create":true,"products":["work"]},
+		{"id":"`+fixtureUserB+`","username":"bob","can_create":true,"products":["work"]},
+		{"id":"user-invited","username":"carol","can_create":true,"products":["work"]},
+		{"id":"user-outsider","username":"eve","can_create":true,"products":["work"]}
+	]}`)
+	teamDir, err := crewTeamDir("beta-crew")
+	if err != nil {
+		t.Fatalf("crewTeamDir: %v", err)
+	}
+	if err := os.MkdirAll(teamDir, 0o700); err != nil {
+		t.Fatalf("mkdir teamDir: %v", err)
+	}
+	if err := writeCrewTeamFileAtomic(teamDir, crewTeam{
+		RegistryVersion: 1,
+		ProjectID:       "beta-crew",
+		Name:            "Beta Team",
+		OwnerID:         fixtureUserA,
+		On:              true,
+		People: []crewTeamPerson{
+			{UserID: fixtureUserB, Invited: false},
+			{UserID: "user-invited", Invited: true},
+		},
+	}); err != nil {
+		t.Fatalf("writeCrewTeamFileAtomic: %v", err)
+	}
+	logs := captureLogs(t)
+	personReq := &QueryRequest{
+		Query:          "Ask #person:bob, #person:carol, and #person:eve",
+		SelectedFolder: beta,
+		AgentContextRefs: []agentContextRef{
+			{Target: "person:" + fixtureUserB, Label: "bob"},
+			{Target: "person:user-invited", Label: "carol"},
+			{Target: "person:user-outsider", Label: "eve"},
+		},
+	}
+	f.API.admitTurnAgentRefs(ctxA, personReq)
+	if len(personReq.AgentContextRefs) != 1 || personReq.AgentContextRefs[0].Target != "person:"+fixtureUserB {
+		t.Fatalf("expected only joined Team member %s admitted, got %+v", fixtureUserB, personReq.AgentContextRefs)
+	}
+	if !strings.Contains(personReq.Query, `messages send target="person:`+fixtureUserB+`"`) {
+		t.Fatalf("member without shared agents must instruct direct Needs-you ask, got %q", personReq.Query)
+	}
+	if strings.Contains(personReq.Query, "user-outsider") || strings.Contains(personReq.Query, "user-invited") {
+		t.Fatalf("non-member or invited person leaked into turn note: %q", personReq.Query)
+	}
+	logOut := logs.String()
+	if !strings.Contains(logOut, "event=admitted_person") || !strings.Contains(logOut, "agents=0") {
+		t.Fatalf("expected admitted_person log with agents=0, got %q", logOut)
+	}
+	if !strings.Contains(logOut, "event=refused") || !strings.Contains(logOut, "reason=person_not_in_team") {
+		t.Fatalf("expected refused log with reason=person_not_in_team, got %q", logOut)
 	}
 }
 

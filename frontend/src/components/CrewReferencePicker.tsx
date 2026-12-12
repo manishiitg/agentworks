@@ -15,6 +15,7 @@ import { remoteProjectConnection } from '../utils/remoteSessions'
 import { useConnectedWorkStore } from '../stores/useConnectedWorkStore'
 import { isLocalDeployment } from '../products/productSurfaceConfig'
 import { fetchSiblingSshMachines, type SiblingSshMachine } from '../products/work/siblingSshMachines'
+import { useTeamTab, type TeamTabPerson } from '../products/work/teamApi'
 import {
   parseUnifiedNodeFromWorkspacePath,
   resolveUnifiedHubRoute,
@@ -286,6 +287,8 @@ function buildDirectoryItems(
   rows: DirectoryAgentRow[],
   thisCrewId: string,
   projectsById?: Map<string, { label: string; workspacePath: string }>,
+  teamPeople?: TeamTabPerson[],
+  viewerUserId?: string,
 ): { agents: CrewReference[]; linkedCrewIds: Set<string> } {
   const linkedCrewIds = new Set<string>()
   const agents: CrewReference[] = []
@@ -408,9 +411,11 @@ function buildDirectoryItems(
     }
   }
 
-  // Synthesize one `#person:<owner_id>` reference per teammate with shared Team agents (#7215),
-  // keyed by stable owner user_id (never display name) so same-name teammates don't merge and renames don't break refs.
-  const teamOwners = new Map<string, { ownerId: string; label: string; count: number; online: boolean; teamName: string }>()
+  // Build one `#person:<user_id>` reference per teammate in this project's Team (#7215, #7480),
+  // keyed by stable user_id (never display name) so same-name teammates don't merge and renames don't break refs.
+  // Sources: every joined Team member from the Team view (excluding the viewer and pending invites) plus
+  // any shared-agent counts from admitted `team_agent` rows.
+  const teamOwners = new Map<string, { ownerId: string; label: string; count: number; online: boolean; teamName: string; doing: string }>()
   for (const agent of agents) {
     if (agent.section !== 'team') continue
     const sourceRow = rowByPresetId.get(agent.presetId)
@@ -424,10 +429,38 @@ function buildDirectoryItems(
       existing.online = existing.online || Boolean(agent.online)
       if (!existing.teamName && teamName) existing.teamName = teamName
     } else {
-      teamOwners.set(ownerId, { ownerId, label: ownerLabel, count: 1, online: Boolean(agent.online), teamName })
+      teamOwners.set(ownerId, { ownerId, label: ownerLabel, count: 1, online: Boolean(agent.online), teamName, doing: '' })
+    }
+  }
+  const trimmedViewerId = (viewerUserId || '').trim()
+  for (const person of teamPeople || []) {
+    if (person.you || person.note === 'invited') continue
+    const personId = (person.user_id || '').trim()
+    if (!personId || (trimmedViewerId && personId === trimmedViewerId)) continue
+    const personLabel = (person.name || '').trim()
+    const personDoing = (person.doing || '').trim()
+    const personOnline = Boolean(person.presence?.online || person.active)
+    const existing = teamOwners.get(personId)
+    if (existing) {
+      if (personLabel) existing.label = personLabel
+      existing.online = existing.online || personOnline
+      if (!existing.doing && personDoing) existing.doing = personDoing
+    } else {
+      teamOwners.set(personId, {
+        ownerId: personId,
+        label: personLabel || 'Teammate',
+        count: 0,
+        online: personOnline,
+        teamName: '',
+        doing: personDoing,
+      })
     }
   }
   for (const entry of teamOwners.values()) {
+    const secondaryLabel = entry.count > 0
+      ? (entry.count === 1 ? '1 shared agent' : `${entry.count} shared agents`)
+      : (entry.doing || undefined)
+    const aliases = ['teammate', entry.teamName, entry.doing].filter(Boolean)
     agents.push({
       presetId: `person:${entry.ownerId}`,
       label: entry.label,
@@ -435,10 +468,10 @@ function buildDirectoryItems(
       target: `person:${entry.ownerId}`,
       kind: 'person',
       section: 'team',
-      secondaryLabel: entry.count === 1 ? '1 shared agent' : `${entry.count} shared agents`,
-      badge: entry.teamName ? `Teammate · ${entry.teamName}` : 'Teammate',
+      secondaryLabel,
+      badge: 'Teammate',
       online: entry.online,
-      matchAliases: entry.teamName ? [entry.teamName, 'teammate'] : ['teammate'],
+      matchAliases: aliases,
     })
   }
 
@@ -940,6 +973,8 @@ export function useWarmCrewReferences(projectId?: string) {
 function projectGlobalCacheForView(
   entry: GlobalReferenceCache,
   trimmedProjectId: string,
+  teamPeople?: TeamTabPerson[],
+  viewerUserId?: string,
 ): { projects: CrewReference[]; agents: CrewReference[] } {
   const dirProjectNames = collectDirectoryProjectNames(entry.rawAgents)
   const projectsById = new Map<string, { label: string; workspacePath: string }>()
@@ -949,8 +984,8 @@ function projectGlobalCacheForView(
     projectsById.set(crew.id, { label, workspacePath: crew.workspacePath })
   }
 
-  const { agents, linkedCrewIds } = entry.hasAgents
-    ? buildDirectoryItems(entry.rawAgents, trimmedProjectId, projectsById)
+  const { agents, linkedCrewIds } = entry.hasAgents || (teamPeople && teamPeople.length > 0)
+    ? buildDirectoryItems(entry.hasAgents ? entry.rawAgents : [], trimmedProjectId, projectsById, teamPeople, viewerUserId)
     : { agents: [] as CrewReference[], linkedCrewIds: new Set<string>() }
 
   const projects: CrewReference[] = entry.hasProjects
@@ -1081,6 +1116,8 @@ export function CrewReferencePicker({
     enabled: isOpen && !source,
     route: hubRoute,
   })
+  const teamTab = useTeamTab(isOpen && !source ? trimmedProjectId : undefined, remoteConnId || undefined)
+  const teamPeople = teamTab.view?.team?.on ? teamTab.view.people : undefined
   const [siblingSshMachines, setSiblingSshMachines] = useState<SiblingSshMachine[]>([])
 
   useEffect(() => {
@@ -1163,7 +1200,7 @@ export function CrewReferencePicker({
       return { allAgents: projected.agents, allProjects: projected.projects, cacheStatus: 'ready' as const }
     }
     const entry = hydrateGlobalCache(globalScopeKey, storageKey, Boolean(trimmedProjectId))
-    if ((!entry || (!entry.hasProjects && !entry.hasAgents)) && !unifiedDir.data) {
+    if ((!entry || (!entry.hasProjects && !entry.hasAgents)) && !unifiedDir.data && !teamPeople?.length) {
       return {
         allAgents: [] as CrewReference[],
         allProjects: [] as CrewReference[],
@@ -1171,8 +1208,10 @@ export function CrewReferencePicker({
       }
     }
     const projected = entry && (entry.hasProjects || entry.hasAgents)
-      ? projectGlobalCacheForView(entry, trimmedProjectId)
-      : { agents: [] as CrewReference[], projects: [] as CrewReference[] }
+      ? projectGlobalCacheForView(entry, trimmedProjectId, teamPeople, userID)
+      : teamPeople?.length
+        ? { agents: buildDirectoryItems([], trimmedProjectId, undefined, teamPeople, userID).agents, projects: [] as CrewReference[] }
+        : { agents: [] as CrewReference[], projects: [] as CrewReference[] }
     const extraProjects: CrewReference[] = []
     if (unifiedDir.data) {
       const seenPaths = new Set(projected.projects.map(p => normalizeWorkspacePath(p.workspacePath)))
@@ -1259,7 +1298,7 @@ export function CrewReferencePicker({
       allProjects: agentWorksFirst(visibleProjects, item => !!item.agentWorks),
       cacheStatus: 'ready' as const,
     }
-  }, [isOpen, cacheVersion, globalScopeKey, storageKey, excludedPath, currentConversationKey, trimmedProjectId, remoteConnId, sshRemoteConnId, siblingSshMachines, connectedConnections, connectedInventory, source, unifiedDir.data])
+  }, [isOpen, cacheVersion, globalScopeKey, storageKey, excludedPath, currentConversationKey, trimmedProjectId, remoteConnId, sshRemoteConnId, siblingSshMachines, connectedConnections, connectedInventory, source, unifiedDir.data, teamPeople, userID])
 
   const hasAnyAgents = allAgents.length > 0
   const query = searchQuery.toLowerCase().trim()
