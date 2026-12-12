@@ -59,7 +59,7 @@ import { UpdateProgressToast } from '../../components/UpdateProgressToast'
 import api, { agentApi } from '../../services/api'
 import type { AgentProfileSideChat, PollingEvent } from '../../services/api-types'
 import { agentIdentitySaved } from '../../utils/agentPurposeDraft'
-import { clearSideChatListCache, listProjectSideChats, peekProjectSideChats } from './sideChatListCache'
+import { clearSideChatListCache, listProjectSideChats, peekProjectSideChats, publishProjectChatCreated } from './sideChatListCache'
 import { useWorkChatModels } from './useWorkChatModels'
 import { useAppStore } from '../../stores/useAppStore'
 import { useChatStore, waitForChatStoreHydration, type ChatTab } from '../../stores/useChatStore'
@@ -1016,12 +1016,17 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
       const opener = activeTabId ? chatTabs[activeTabId] : undefined
       const openedFrom = !fresh && opener && belongsToWorkProject(opener, projectId) ? opener.metadata?.agentProfileConversationKey : undefined
       if (!typed) namingUntil.current = Date.now() + 120_000
-      // Without a name it is New agent: the server answers with the person's empty chat here when there is one (#7235).
-      const conversation = await agentApi.resolveAgentProfileConversation(profileId, { conversation_key: key, ...(typed ? { name: typed } : { trigger: fresh ? 'new_target' : 'new_agent' }), ...(openedFrom ? { opened_from: openedFrom } : {}) })
+      // Omit the old reuse trigger so even older machines create the requested key (#7489).
+      const conversation = await agentApi.resolveAgentProfileConversation(profileId, { conversation_key: key, ...(typed ? { name: typed } : fresh ? { trigger: 'new_target' } : {}), ...(openedFrom ? { opened_from: openedFrom } : {}) })
       if (!isChatIdentityCurrent(identity)) return false
-      if (fresh && (conversation.conversation_key !== key || !conversation.session_id || conversation.can_write === false)) {
+      if (conversation.conversation_key !== key || !conversation.session_id || conversation.can_write === false) {
         throw new Error('Could not start a new thread in this project.')
       }
+      const createdChat = { conversation_key: key, conversation_id: conversation.conversation_id, session_id: conversation.session_id, name, can_write: true, pinned: true }
+      if (profileId === 'work') publishProjectChatCreated({
+        identity, projectId, connectionId: projectSession.connectionId || remoteProjectConnection(projectId) || getRawActiveWorkspaceId(), chat: createdChat,
+      })
+      // A concurrent list refresh may already have opened this exact new key.
       const reused = Object.values(useChatStore.getState().chatTabs).find(tab => tab.metadata?.agentProfileConversationKey === conversation.conversation_key)
       if (reused) {
         openAgentTab(reused.tabId)
@@ -1033,7 +1038,7 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
         return
       }
       // The server now holds this chat; show its row at once rather than after the next list.
-      setListed(current => [...(current || []).filter(chat => chat.conversation_key !== conversation.conversation_key), { conversation_key: conversation.conversation_key, conversation_id: conversation.conversation_id, session_id: conversation.session_id, name, can_write: conversation.can_write !== false, pinned: true }])
+      setListed(current => [...(current || []).filter(chat => chat.conversation_key !== key), createdChat])
       const chatStore = useChatStore.getState()
       const tabId = await chatStore.createChatTab(name, {
         ...primary.metadata,
@@ -1045,6 +1050,7 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
         agentProfileTabOwnerID: conversation.tab_owner_id,
         agentProfileTabOwnerName: conversation.tab_owner_name,
         agentProfileTabCanWrite: conversation.can_write,
+        agentProfileTabPinned: true,
         agentProfileConversationKey: conversation.conversation_key,
         agentProfileConversationId: conversation.conversation_id,
         agentProfileMCPSelectionInitialized: true,

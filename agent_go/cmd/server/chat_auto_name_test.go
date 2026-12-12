@@ -75,7 +75,7 @@ func TestUnnamedChatIsNamedFromFirstMessageAndRenameWins(t *testing.T) {
 		t.Fatalf("name after rename = %q", identity.Name)
 	}
 
-	// #7235: New agent pressed again opens the empty chat it already has, instead of piling up empty chats.
+	// #7489: a second New action opens its own chat, even if the previous chat is empty.
 	empty := open("beta:chat:auto3")
 	req := httptest.NewRequest(http.MethodPost, "/api/agent-profiles/work/conversation", strings.NewReader(`{"conversation_key":"beta:chat:auto4","trigger":"new_agent"}`))
 	req = mux.SetURLVars(req.WithContext(ctx), map[string]string{"id": "work"})
@@ -83,8 +83,8 @@ func TestUnnamedChatIsNamedFromFirstMessageAndRenameWins(t *testing.T) {
 	env.api.handleResolveAgentProfileConversation(rec, req)
 	var again AgentProfileConversationResponse
 	_ = json.Unmarshal(rec.Body.Bytes(), &again)
-	if rec.Code != http.StatusOK || again.ConversationKey != empty.ConversationKey {
-		t.Fatalf("New agent with an empty chat open = %d %s, want %s", rec.Code, rec.Body.String(), empty.ConversationKey)
+	if rec.Code != http.StatusOK || again.ConversationKey != "beta:chat:auto4" || again.SessionID == "" || again.SessionID == empty.SessionID {
+		t.Fatalf("expected a distinct new chat, got %d %s", rec.Code, rec.Body.String())
 	}
 
 	for message, want := range map[string]string{"hello": "", "Please: \"summarise this PDF.\"": "Summarise this PDF"} {
