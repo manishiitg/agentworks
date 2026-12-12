@@ -42,6 +42,12 @@
     "outputPath": "src/generated/livefeed.ts"
   },
   {
+    "name": "mcp-config",
+    "kind": "api",
+    "schemaPath": "../agent_go/schemas/mcp-config.schema.json",
+    "outputPath": "src/generated/mcp-config.ts"
+  },
+  {
     "name": "mcp-gateway-admin",
     "kind": "api",
     "schemaPath": "../agent_go/schemas/mcp-gateway-admin.schema.json",

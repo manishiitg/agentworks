@@ -1,0 +1,140 @@
+{
+  "$defs": {
+    "MCPConfigResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "message": {
+          "type": "string"
+        },
+        "servers": {
+          "type": "integer"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "type": "object"
+    },
+    "MCPConfigStatus": {
+      "additionalProperties": false,
+      "properties": {
+        "base_server_names": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "base_servers": {
+          "type": "integer"
+        },
+        "cache_stats": {
+          "type": "object"
+        },
+        "config_path": {
+          "type": "string"
+        },
+        "discovered_servers": {
+          "type": "integer"
+        },
+        "discovery_running": {
+          "type": "boolean"
+        },
+        "last_discovery": {
+          "type": "string"
+        },
+        "mcp_config_locked": {
+          "type": "boolean"
+        },
+        "total_servers": {
+          "type": "integer"
+        },
+        "user_config_path": {
+          "type": "string"
+        },
+        "user_servers": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "config_path",
+        "user_config_path",
+        "base_servers",
+        "base_server_names",
+        "user_servers",
+        "total_servers",
+        "discovered_servers",
+        "discovery_running",
+        "last_discovery",
+        "cache_stats",
+        "mcp_config_locked"
+      ],
+      "type": "object"
+    },
+    "ServerLogEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "level": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "timestamp": {
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "timestamp",
+        "level",
+        "message"
+      ],
+      "type": "object"
+    },
+    "ServerLogsResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "logs": {
+          "additionalProperties": {
+            "items": {
+              "$ref": "#/$defs/ServerLogEntry"
+            },
+            "type": "array"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "logs"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "response": {
+      "$ref": "#/$defs/MCPConfigResponse"
+    },
+    "server_log_entry": {
+      "$ref": "#/$defs/ServerLogEntry"
+    },
+    "server_logs": {
+      "$ref": "#/$defs/ServerLogsResponse"
+    },
+    "status": {
+      "$ref": "#/$defs/MCPConfigStatus"
+    }
+  },
+  "required": [
+    "response",
+    "server_log_entry",
+    "server_logs",
+    "status"
+  ],
+  "title": "MCPConfigSchema",
+  "type": "object"
+}
