@@ -27,6 +27,7 @@ func agySweepStalePrivateHomes() {
 	if err != nil {
 		return
 	}
+	baseHome, _ := os.UserHomeDir()
 	for _, entry := range entries {
 		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), "agentworks-agy-") {
 			continue
@@ -40,6 +41,7 @@ func agySweepStalePrivateHomes() {
 		path := filepath.Join(os.TempDir(), entry.Name())
 		info, err := os.Lstat(path)
 		if err == nil && info.IsDir() && info.Mode().Perm() == 0o700 {
+			agyPreserveCrashLogs(path, baseHome)
 			_ = os.RemoveAll(path)
 		}
 	}
