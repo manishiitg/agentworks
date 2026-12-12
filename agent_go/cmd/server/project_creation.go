@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/gorilla/mux"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentprofiles"
@@ -131,13 +132,20 @@ func (api *StreamingAPI) handleCreateAgentProfileProject(w http.ResponseWriter, 
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
+	started := time.Now()
 	claims := GetUserFromContext(r.Context())
+	userID := ""
+	if claims != nil {
+		userID = claims.UserID
+	}
 	profileID := strings.TrimSpace(mux.Vars(r)["id"])
 	if status, message := projectCreationGate(claims, profileID); status != 0 {
+		log.Printf("[CREW_PROJECT] event=create_refused profile=%s user=%s status=%d reason=permission", logContextValue(profileID), logContextValue(userID), status)
 		writeAgentProfileError(w, status, message)
 		return
 	}
 	if api == nil || api.agentProfiles == nil {
+		log.Printf("[CREW_PROJECT] event=create_refused profile=%s user=%s status=%d reason=unavailable", logContextValue(profileID), logContextValue(userID), http.StatusNotFound)
 		writeAgentProfileError(w, http.StatusNotFound, "Project creation is unavailable")
 		return
 	}
@@ -149,6 +157,7 @@ func (api *StreamingAPI) handleCreateAgentProfileProject(w http.ResponseWriter, 
 		NewFolder bool `json:"new_folder,omitempty"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 2<<20)).Decode(&input); err != nil {
+		log.Printf("[CREW_PROJECT] event=create_refused profile=%s user=%s status=%d reason=invalid_body", logContextValue(profileID), logContextValue(userID), http.StatusBadRequest)
 		writeAgentProfileError(w, http.StatusBadRequest, "Send a project name and its optional settings.")
 		return
 	}
@@ -167,23 +176,30 @@ func (api *StreamingAPI) handleCreateAgentProfileProject(w http.ResponseWriter, 
 		log.Printf("[CREW_PLACE] event=new_folder_made folder=%q", filepath.Base(folder))
 	}
 	if existing, ok := api.existingProjectInFolder(r.Context(), claims, profileID, spec.RootPath); ok {
+		existingID, _ := existing["id"].(string)
+		log.Printf("[CREW_PROJECT] event=create_existing profile=%s project=%s user=%s ms=%d", logContextValue(profileID), logContextValue(existingID), logContextValue(userID), time.Since(started).Milliseconds())
 		writeAgentProfileJSON(w, http.StatusOK, existing)
 		return
 	}
 	spec.Name = startProjectName(spec.Name, spec.RootPath, input.FirstMessage)
 	id, setupErr := api.createWorkspaceFromSpec(r.Context(), claims, profileID, spec, false)
 	if setupErr != nil && id == "" {
+		log.Printf("[CREW_PROJECT] event=create_failed profile=%s user=%s reason=create_error ms=%d err=%v", logContextValue(profileID), logContextValue(userID), time.Since(started).Milliseconds(), setupErr)
 		writeAgentProfileError(w, http.StatusBadRequest, externalCrewCreateError(id, setupErr))
 		return
 	}
 	response, err := api.createdProjectResponse(r.Context(), claims, profileID, id)
 	if err != nil {
+		log.Printf("[CREW_PROJECT] event=create_failed profile=%s project=%s user=%s reason=response_error ms=%d err=%v", logContextValue(profileID), logContextValue(id), logContextValue(userID), time.Since(started).Milliseconds(), err)
 		writeAgentProfileError(w, http.StatusInternalServerError, externalCrewCreateError(id, err))
 		return
 	}
+	warningsCount := 0
 	if setupErr != nil {
 		response["warnings"] = []string{projectCreationWarning(setupErr)}
+		warningsCount = 1
 	}
+	log.Printf("[CREW_PROJECT] event=created profile=%s project=%s user=%s has_folder=%t new_folder=%t warnings=%d ms=%d", logContextValue(profileID), logContextValue(id), logContextValue(userID), strings.TrimSpace(spec.RootPath) != "", input.NewFolder, warningsCount, time.Since(started).Milliseconds())
 	writeAgentProfileJSON(w, http.StatusCreated, response)
 }
 

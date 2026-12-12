@@ -49,6 +49,8 @@ import { collectSidebarMenuProjects, isOpenSidebarProject } from './sidebarMenuP
 import { CREW_PRODUCT } from '../../products/work/projectProduct'
 import { warmRemoteWorkSession } from '../../products/work/workSessions'
 import { prefetchRemoteChatHistory } from '../../products/work/remoteWarmup'
+import { reportClientEvent } from '../../services/clientEvents'
+import { consumeTrackedCreatedProject, hasPendingTrackedCreatedProjects } from './WorkspaceProjectsProvider'
 
 const MAX_PINNED_REMOTE_WARMUP = 6
 const PINNED_REMOTE_WARMUP_DELAY_MS = 400
@@ -230,6 +232,22 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
       window.clearTimeout(timer)
     }
   }, [pinnedRemoteWarmKey])
+  // Close the blind step from New project -> listed in the left menu (#7242).
+  useEffect(() => {
+    if (directory || !hasPendingTrackedCreatedProjects()) return
+    for (const row of rows) {
+      const tracked = consumeTrackedCreatedProject(row.id)
+      if (!tracked) continue
+      console.info('[CREW_PROJECT]', {
+        event: 'menu_listed',
+        project: row.id,
+        connection: row.connection.id,
+        place: tracked.place,
+        ms: Date.now() - tracked.at,
+      })
+      reportClientEvent('project_menu_listed', { project: row.id, detail: tracked.place })
+    }
+  }, [directory, rows])
   const renderProject = (project: typeof rows[number], pinnedShortcut: boolean) => {
     const { location: where, mac, state: crewState, connection, ...rest } = project
     const key = keyFor(project)
@@ -298,7 +316,9 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
       else if (runtimeNeedsUserInput(session)) waitingProjectIds.add(session.crew_project_id)
     }
     const sectionedRows = resolvedSections.flatMap(sec => sec.projects)
+    const openRow = rows.find(isOpenProject)
     const threadProjects = [
+      ...(openRow ? [openRow] : []),
       ...pinnedRows,
       ...sectionedRows,
       ...recentRows,

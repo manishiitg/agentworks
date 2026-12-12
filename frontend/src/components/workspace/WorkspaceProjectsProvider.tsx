@@ -15,6 +15,37 @@ import { parseProductRoute } from '../../utils/productRoutes'
 
 type Crew = Awaited<ReturnType<typeof agentApi.listWorkspaceNavigation>>['workspaces'][number]
 type Project = Pick<Crew, 'id' | 'name' | 'icon' | 'mode' | 'role' | 'owned_by_caller' | 'owner_name' | 'shared_line' | 'location' | 'mac' | 'state' | 'where'> & { kind: 'crew' }
+
+export type WorkspaceProjectPatch =
+  | { op: 'upsert'; project: { id: string; name: string; workspacePath?: string } }
+  | { op: 'rename'; id: string; name: string }
+  | { op: 'remove'; id: string }
+
+export const WORKSPACE_PROJECTS_CHANGED_EVENT = 'agentworks:workspace-projects-changed'
+
+/** Immediately notify the sidebar directory when a local project is created, renamed, or removed (#7242). */
+export function notifyWorkspaceProjectsChanged(patch: WorkspaceProjectPatch) {
+  window.dispatchEvent(new CustomEvent<WorkspaceProjectPatch>(WORKSPACE_PROJECTS_CHANGED_EVENT, { detail: patch }))
+}
+
+const pendingCreatedProjects = new Map<string, { place: string; at: number }>()
+
+/** Tracks a newly created project until the left menu renders it so create -> menu_listed is logged (#7242). */
+export function trackCreatedProjectForMenu(projectId: string, place: string) {
+  if (!projectId) return
+  pendingCreatedProjects.set(projectId, { place, at: Date.now() })
+}
+
+export function consumeTrackedCreatedProject(projectId: string): { place: string; at: number } | undefined {
+  const entry = pendingCreatedProjects.get(projectId)
+  if (entry) pendingCreatedProjects.delete(projectId)
+  return entry
+}
+
+export function hasPendingTrackedCreatedProjects(): boolean {
+  return pendingCreatedProjects.size > 0
+}
+
 const Inventory = createContext<{ projects: Project[]; canBrowse: boolean; loading: boolean; error: boolean; retry: () => void; provided?: boolean }>({
   projects: [], canBrowse: false, loading: false, error: false, retry: () => {}, provided: false,
 })
@@ -32,24 +63,67 @@ export function WorkspaceProjectsProvider({ children }: { children: ReactNode })
   const canBrowse = allowed.includes('work')
   const [directory, setDirectory] = useState<{ scope: string; crews: Crew[]; error: boolean } | null>(null)
   const [refresh, setRefresh] = useState(0)
+  const mutationRev = useRef(0)
   useLiveRefetch(() => setRefresh(value => value + 1), {
     kinds: ['sessions'], fallbackMs: 60000, safetyMs: 60000, minIntervalMs: 5000,
     enabled: canBrowse,
   })
   useEffect(() => {
+    if (!canBrowse) return
+    const onChanged = (event: Event) => {
+      const patch = (event as CustomEvent<WorkspaceProjectPatch>).detail
+      if (!patch) return
+      mutationRev.current += 1
+      setDirectory(current => {
+        const base = current && current.scope === scope ? current.crews : []
+        let next = base
+        if (patch.op === 'upsert') {
+          const idx = base.findIndex(crew => crew.id === patch.project.id)
+          if (idx >= 0) {
+            next = base.map((crew, i) => i === idx ? { ...crew, name: patch.project.name || crew.name } : crew)
+          } else {
+            const added: Crew = {
+              id: patch.project.id,
+              name: patch.project.name || 'New project',
+              profile_id: 'work',
+              mode: 'builder',
+              role: 'owner',
+              owned_by_caller: true,
+              workspace_id: workspace || 'local',
+              workspace_path: patch.project.workspacePath || '',
+            }
+            next = [added, ...base]
+          }
+        } else if (patch.op === 'rename') {
+          next = base.map(crew => crew.id === patch.id ? { ...crew, name: patch.name } : crew)
+        } else if (patch.op === 'remove') {
+          next = base.filter(crew => crew.id !== patch.id)
+        }
+        setWindowProjectList(next.map(crew => crew.id))
+        return { scope, crews: next, error: false }
+      })
+      setRefresh(value => value + 1)
+    }
+    window.addEventListener(WORKSPACE_PROJECTS_CHANGED_EVENT, onChanged)
+    return () => window.removeEventListener(WORKSPACE_PROJECTS_CHANGED_EVENT, onChanged)
+  }, [canBrowse, scope, workspace])
+  useEffect(() => {
     let disposed = false
     const identity = captureChatIdentity()
+    const revAtStart = mutationRev.current
     if (!canBrowse) {
       setDirectory({ scope, crews: [], error: false })
       return
     }
     void agentApi.listWorkspaceNavigation().then(result => {
-      if (!disposed && isChatIdentityCurrent(identity)) {
+      if (!disposed && isChatIdentityCurrent(identity) && mutationRev.current === revAtStart) {
         setWindowProjectList(result.workspaces.map(crew => crew.id))
         setDirectory({ scope, crews: result.workspaces, error: false })
       }
     }).catch(() => {
-      if (!disposed && isChatIdentityCurrent(identity)) setDirectory({ scope, crews: [], error: true })
+      if (!disposed && isChatIdentityCurrent(identity) && mutationRev.current === revAtStart) {
+        setDirectory(current => current?.scope === scope && current.crews.length > 0 ? current : { scope, crews: [], error: true })
+      }
     })
     return () => { disposed = true }
   }, [scope, refresh, canBrowse])

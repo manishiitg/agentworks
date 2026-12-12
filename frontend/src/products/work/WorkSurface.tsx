@@ -70,7 +70,10 @@ import { StartPage, type StartFolder, type StartServer } from './StartPage'
 import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import { prepareCrewOnboarding } from './crewOnboarding'
 import type { CrewOnboarding } from './crewStarterTypes'
-import { projectMenuHistoryScope } from '../../stores/useProjectMenuHistoryStore'
+import { connectedWorkHistoryScope, projectMenuHistoryScope, useProjectMenuHistoryStore } from '../../stores/useProjectMenuHistoryStore'
+import { notifyWorkspaceProjectsChanged, trackCreatedProjectForMenu } from '../../components/workspace/WorkspaceProjectsProvider'
+import { connectedProjectKey } from '../../utils/connectedWorkPresentation'
+import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
 import { setProductCommands } from '../../commands/registry'
 import { toProductCommandDefinitions } from './productCommands'
 import { cachedRemoteWorkSession, createWorkSession, deleteWorkSession, loadRemoteWorkSession, loadWorkSessionsIncludingShared, loadWorkSessionsWithOpenRemote, isWorkSessionRun, updateWorkSessionIdentity, workLLMConfigFromSelection, workLLMSelectionFromConfig, type WorkSession } from './workSessions'
@@ -340,6 +343,38 @@ function useWorkSessions(product: ProjectProductConfig) {
     if (runsOn?.provider) rememberRunsOn(product.profileId, runsOn.provider)
     // A folder that already has a project returns that project (one folder, one project): list it once.
     updateSessions((current) => [session, ...current.filter(item => !(item.product === session.product && item.id === session.id))])
+    // Immediately update the left menu's project inventory and log create -> listed (#7242).
+    const targetConnection = connection || session.connectionId
+    const placeKind = !targetConnection
+      ? 'local'
+      : (useConnectedWorkStore.getState().connections.find(item => item.id === targetConnection)?.kind === 'ssh' ? 'ssh' : 'server')
+    trackCreatedProjectForMenu(session.id, placeKind)
+    console.info('[CREW_PROJECT]', {
+      event: 'created',
+      project: session.id,
+      connection: targetConnection || 'local',
+      place: placeKind,
+      existing: Boolean(session.existing),
+    })
+    reportClientEvent('project_created', {
+      project: session.id,
+      detail: session.existing ? `${placeKind}_existing` : placeKind,
+    })
+    const historyScope = connectedWorkHistoryScope()
+    if (targetConnection) {
+      useConnectedWorkStore.getState().upsertProject(targetConnection, {
+        id: session.id,
+        name: session.title,
+        kind: 'crew',
+        mode: 'builder',
+        role: 'owner',
+        owned_by_caller: true,
+      })
+      if (historyScope) useProjectMenuHistoryStore.getState().visit(historyScope, connectedProjectKey(targetConnection, 'crew', session.id))
+    } else {
+      notifyWorkspaceProjectsChanged({ op: 'upsert', project: { id: session.id, name: session.title, workspacePath: session.workspacePath } })
+      if (historyScope) useProjectMenuHistoryStore.getState().visit(historyScope, connectedProjectKey(getRawActiveWorkspaceId(), 'crew', session.id))
+    }
     setSelectedId(session.id)
     // From the Projects page (/projects) the address must name the new project before New project closes, or the
     // Projects page comes back over it and its first message is lost (#6152). Same screen, no route reload, as when
@@ -365,6 +400,12 @@ function useWorkSessions(product: ProjectProductConfig) {
       }
     }
     await deleteWorkSession(project)
+    const deletedConnection = project.connectionId || remoteProjectConnection(project.id)
+    if (deletedConnection) {
+      useConnectedWorkStore.getState().removeProject(deletedConnection, project.id, 'crew')
+    } else {
+      notifyWorkspaceProjectsChanged({ op: 'remove', id: project.id })
+    }
 
     const chatStore = useChatStore.getState()
     const projectTabs = Object.values(chatStore.chatTabs).filter(tab => tab.metadata?.agentProfileId === origin && belongsToWorkProject(tab, projectId))
@@ -417,6 +458,21 @@ function useWorkSessions(product: ProjectProductConfig) {
     if (!project) throw new Error(`This ${product.itemNoun} is no longer available.`)
     const updated = await updateWorkSessionIdentity(project, patch)
     updateSessions(current => current.map(item => item.product === updated.product && item.id === projectId ? updated : item))
+    if (patch.name?.trim()) {
+      const targetConnection = updated.connectionId || remoteProjectConnection(updated.id)
+      if (targetConnection) {
+        useConnectedWorkStore.getState().upsertProject(targetConnection, {
+          id: updated.id,
+          name: updated.title,
+          kind: 'crew',
+          mode: 'builder',
+          role: 'owner',
+          owned_by_caller: true,
+        })
+      } else {
+        notifyWorkspaceProjectsChanged({ op: 'rename', id: updated.id, name: updated.title })
+      }
+    }
     return updated
   }, [product, sessions, updateSessions])
 
@@ -2301,7 +2357,10 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
           .catch(err => console.error('[LOCAL_PROJECT] imported chat history load failed', err))
       }
     } catch (cause) {
-      setCreateError(localFileError(cause))
+      const errorText = localFileError(cause)
+      console.warn('[CREW_PROJECT]', { event: 'create_failed', connection: connection || 'local', error: errorText })
+      reportClientEvent('project_created', { detail: connection ? 'remote_failed' : 'local_failed' })
+      setCreateError(errorText)
     } finally {
       setCreating(false)
     }

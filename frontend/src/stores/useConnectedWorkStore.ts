@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 import { create } from 'zustand'
 import { useSidebarExpansionStore } from './useSidebarExpansionStore'
 import { connectionDisplayName } from '../utils/connectedWorkPresentation'
-import { desktopRequest, postOnlinePlace, type DesktopConnection, type DesktopInventory, type OnlinePlace } from '../services/desktopConnections'
+import { desktopRequest, postOnlinePlace, type DesktopConnection, type DesktopInventory, type DesktopProject, type OnlinePlace } from '../services/desktopConnections'
 import { agentApi, connectionApiBase, getAuthToken } from '../services/api'
 import type { ActiveSessionInfo, HeaderSummaryResponse } from '../services/api-types'
 import { connectionLiveFeed, liveFeed } from '../services/liveFeed'
@@ -22,6 +22,14 @@ const DIRECTORY_FRESH_MS = 30_000
 const ACTIVITY_FRESH_MS = 5_000
 let directoryAt = 0
 let activityAt = 0
+// Monotonic per-connection mutation counter so an older in-flight inventory read
+// cannot overwrite an optimistic project create/rename/delete (#7242).
+const inventoryMutationRev = new Map<string, number>()
+function bumpInventoryRev(connectionId: string): number {
+  const next = (inventoryMutationRev.get(connectionId) ?? 0) + 1
+  inventoryMutationRev.set(connectionId, next)
+  return next
+}
 
 type ConnectedWorkSet = (fn: (state: { activity: Record<string, LocationActivity> }) => { activity: Record<string, LocationActivity> }) => void
 async function readActivity(id: string, identity: number, set: ConnectedWorkSet) {
@@ -60,6 +68,12 @@ export const useConnectedWorkStore = create<{
   error: string
   /** force: a server was just connected or disconnected; skip the freshness window. */
   refresh: (force?: boolean) => Promise<void>
+  /** Read one connection's project inventory, optionally bypassing backend cache (#7242). */
+  refreshConnectionInventory: (id: string, force?: boolean) => Promise<void>
+  /** Immediately reflect a created or renamed project in that connection's menu inventory (#7242). */
+  upsertProject: (connectionId: string, project: DesktopProject) => void
+  /** Immediately remove a deleted project from that connection's menu inventory (#7242). */
+  removeProject: (connectionId: string, projectId: string, kind?: DesktopProject['kind']) => void
   /** only: refresh just these connections (the others are kept live by their streams). */
   refreshActivity: (only?: (id: string) => boolean) => Promise<void>
   /** One network's agents changed: read its activity again, ignoring the shared freshness window. */
@@ -72,6 +86,7 @@ export const useConnectedWorkStore = create<{
     if (ownerIdentity !== identity) {
       ownerIdentity = identity
       directoryPending = undefined; activityPending = undefined; directoryAt = 0; activityAt = 0
+      inventoryMutationRev.clear()
       set({ identity, connections: [localConnection], onlinePlaces: [], inventory: {}, activity: {}, loaded: false, error: '' })
     }
     // A forced refresh (a machine was just added or removed) must not reuse a read that started before the change.
@@ -97,10 +112,13 @@ export const useConnectedWorkStore = create<{
         // Inventory cards load independently; an unreachable server must not
         // delay the activity monitor's first reads on healthy connections.
         void Promise.allSettled(connections.map(async connection => {
+          const revAtStart = inventoryMutationRev.get(connection.id) ?? 0
           let result: DesktopInventory
-          try { result = await desktopRequest<DesktopInventory>(`/${connection.id}/inventory`) }
+          try { result = await desktopRequest<DesktopInventory>(`/${connection.id}/inventory${force ? '?refresh=true' : ''}`) }
           catch { result = { projects: [], status: 'unavailable' } }
           if (!isChatIdentityCurrent(identity)) return
+          // A newer create/rename/delete on this connection superseded this read (#7242).
+          if ((inventoryMutationRev.get(connection.id) ?? 0) !== revAtStart) return
           // A server's own list says which projects live there (an unreachable server keeps what it said last).
           if (connection.id !== getRawActiveWorkspaceId() && result.status === 'connected') setServerProjectList(connection.id, (result.projects || []).map(project => project.id))
           // An unreachable server keeps its last rows (shown dimmed) so its projects do not vanish from the list (#4331).
@@ -113,6 +131,80 @@ export const useConnectedWorkStore = create<{
     })()
     directoryPending = pending
     try { await pending } finally { if (directoryPending === pending) directoryPending = undefined }
+  },
+  refreshConnectionInventory: async (id, force = false) => {
+    if (!hasDesktopConnections() || !id) return
+    const identity = captureChatIdentity()
+    if (ownerIdentity !== identity) return
+    const revAtStart = inventoryMutationRev.get(id) ?? 0
+    let result: DesktopInventory
+    try { result = await desktopRequest<DesktopInventory>(`/${id}/inventory${force ? '?refresh=true' : ''}`) }
+    catch { result = { projects: [], status: 'unavailable' } }
+    if (!isChatIdentityCurrent(identity)) return
+    if ((inventoryMutationRev.get(id) ?? 0) !== revAtStart) return
+    if (id !== getRawActiveWorkspaceId() && result.status === 'connected') {
+      setServerProjectList(id, (result.projects || []).map(project => project.id))
+    }
+    set(state => ({
+      inventory: {
+        ...state.inventory,
+        [id]: result.status === 'connected' || !state.inventory[id]?.projects?.length
+          ? result
+          : { ...state.inventory[id], status: result.status },
+      },
+    }))
+  },
+  upsertProject: (connectionId, project) => {
+    if (!connectionId || !project.id) return
+    const identity = captureChatIdentity()
+    if (ownerIdentity !== identity) ownerIdentity = identity
+    bumpInventoryRev(connectionId)
+    let nextProjects: DesktopProject[] = []
+    set(state => {
+      const existing = state.inventory[connectionId]
+      const current = existing?.projects || []
+      const matchIndex = current.findIndex(item => item.id === project.id && item.kind === project.kind)
+      nextProjects = matchIndex >= 0
+        ? current.map((item, idx) => idx === matchIndex ? { ...item, ...project } : item)
+        : [project, ...current]
+      return {
+        identity,
+        inventory: {
+          ...state.inventory,
+          [connectionId]: { projects: nextProjects, status: 'connected' },
+        },
+      }
+    })
+    if (connectionId !== getRawActiveWorkspaceId()) {
+      setServerProjectList(connectionId, nextProjects.map(item => item.id))
+    }
+    if (hasDesktopConnections()) {
+      void useConnectedWorkStore.getState().refreshConnectionInventory(connectionId, true)
+    }
+  },
+  removeProject: (connectionId, projectId, kind = 'crew') => {
+    if (!connectionId || !projectId) return
+    const identity = captureChatIdentity()
+    if (ownerIdentity !== identity) return
+    bumpInventoryRev(connectionId)
+    let nextProjects: DesktopProject[] = []
+    set(state => {
+      const existing = state.inventory[connectionId]
+      const current = existing?.projects || []
+      nextProjects = current.filter(item => !(item.id === projectId && item.kind === kind))
+      return {
+        inventory: {
+          ...state.inventory,
+          [connectionId]: existing ? { ...existing, projects: nextProjects } : { projects: nextProjects, status: 'connected' },
+        },
+      }
+    })
+    if (connectionId !== getRawActiveWorkspaceId()) {
+      setServerProjectList(connectionId, nextProjects.map(item => item.id))
+    }
+    if (hasDesktopConnections()) {
+      void useConnectedWorkStore.getState().refreshConnectionInventory(connectionId, true)
+    }
   },
   refreshActivity: async only => {
     if (!hasDesktopConnections()) return

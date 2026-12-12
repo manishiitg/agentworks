@@ -351,3 +351,115 @@ func TestCrewAccessRemoteParallelFollowUpsAndMarkStale(t *testing.T) {
 		t.Fatalf("expected background refresh after markCrewAccessCacheStale")
 	}
 }
+
+// #7242: proxied project create/delete/rename must invalidate the cached remote
+// project inventory immediately, and explicit ?refresh=true inventory reads must
+// bypass unreachable cooldown.
+func TestDesktopProxyProjectCreateInvalidatesInventoryAndForceRefreshBypassesCooldown(t *testing.T) {
+	if !isDesktopProjectInventoryMutation(http.MethodPost, "/api/agent-profiles/work/projects") {
+		t.Fatal("expected POST /api/agent-profiles/work/projects to match project inventory mutation")
+	}
+	if !isDesktopProjectInventoryMutation(http.MethodDelete, "/api/agent-profiles/work/projects/proj-1") {
+		t.Fatal("expected DELETE /api/agent-profiles/work/projects/{id} to match project inventory mutation")
+	}
+	if !isDesktopProjectInventoryMutation(http.MethodPut, "/api/documents/Crew/alpha/product.json") {
+		t.Fatal("expected PUT .../product.json to match project inventory mutation")
+	}
+	if isDesktopProjectInventoryMutation(http.MethodPost, "/api/agent-profiles/work/projects/proj-1/side-chats") {
+		t.Fatal("expected side-chat POST not to match project inventory mutation")
+	}
+	if isDesktopProjectInventoryMutation(http.MethodPost, "/api/workspaces") {
+		t.Fatal("expected /api/workspaces POST not to match project inventory mutation")
+	}
+	if isDesktopProjectInventoryMutation(http.MethodGet, "/api/agent-profiles/work/projects") {
+		t.Fatal("expected GET not to match project inventory mutation")
+	}
+
+	desktopTestEnvironment(t)
+	origCooldown := desktopProxyCooldown
+	desktopProxyCooldown = 5 * time.Second
+	t.Cleanup(func() {
+		desktopProxyCooldown = origCooldown
+		desktopInventoryCacheMu.Lock()
+		desktopInventoryCache = map[string]desktopInventoryCacheEntry{}
+		desktopInventoryRefreshing = map[string]bool{}
+		desktopInventoryCacheMu.Unlock()
+		clearDesktopProxyUnreachable("conn-create")
+	})
+
+	const owner = "owner"
+	var created atomic.Bool
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodPost && r.URL.Path == "/api/agent-profiles/work/projects" {
+			created.Store(true)
+			w.WriteHeader(http.StatusCreated)
+			_, _ = io.WriteString(w, `{"id":"proj-new","workspace_path":"Crew/proj-new"}`)
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/api/workspaces") {
+			if created.Load() {
+				_, _ = io.WriteString(w, `{"workspaces":[{"id":"proj-old","name":"Old"},{"id":"proj-new","name":"New"}]}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"workspaces":[{"id":"proj-old","name":"Old"}]}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"workflows":[]}`)
+	}))
+	defer remote.Close()
+
+	if err := writeDesktopConnections(owner, []desktopConnection{
+		{ID: "conn-create", Server: remote.URL, Token: "tok-create"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	api := &StreamingAPI{}
+	callInventory := func(rawPath string) (int, []desktopProject, string) {
+		t.Helper()
+		r := desktopTestRequest(http.MethodGet, rawPath, "", owner)
+		r = mux.SetURLVars(r, map[string]string{"connection": "conn-create"})
+		w := httptest.NewRecorder()
+		api.handleDesktopConnectionInventory(w, r)
+		var resp struct {
+			Projects []desktopProject `json:"projects"`
+			Status   string           `json:"status"`
+		}
+		_ = json.Unmarshal(w.Body.Bytes(), &resp)
+		return w.Code, resp.Projects, resp.Status
+	}
+
+	// 1. Prime inventory cache with the pre-creation project list.
+	code, projects, status := callInventory("/api/desktop-connections/conn-create/inventory")
+	if code != 200 || status != "connected" || len(projects) != 1 || projects[0].ID != "proj-old" {
+		t.Fatalf("prime inventory: code=%d status=%q projects=%+v", code, status, projects)
+	}
+
+	// 2. Create a project through the desktop proxy: cache must be forgotten immediately.
+	createReq := desktopTestRequest(http.MethodPost, "/api/connections/conn-create/api/agent-profiles/work/projects", `{"name":"New"}`, owner)
+	createReq = mux.SetURLVars(createReq, map[string]string{"connection": "conn-create", "path": "api/agent-profiles/work/projects"})
+	createRec := httptest.NewRecorder()
+	api.handleDesktopConnectionProxy(createRec, createReq)
+	if createRec.Code != http.StatusCreated {
+		t.Fatalf("proxy create failed: code=%d body=%s", createRec.Code, createRec.Body.String())
+	}
+
+	// 3. Immediate inventory read must include the newly created project (no 30s/5m stale hit).
+	code, projects, status = callInventory("/api/desktop-connections/conn-create/inventory")
+	if code != 200 || status != "connected" || len(projects) != 2 {
+		t.Fatalf("post-create inventory: code=%d status=%q projects=%+v", code, status, projects)
+	}
+
+	// 4. Explicit ?refresh=true must bypass unreachable cooldown.
+	forgetDesktopInventory(owner, "conn-create")
+	markDesktopProxyUnreachable("conn-create")
+	code, projects, status = callInventory("/api/desktop-connections/conn-create/inventory")
+	if code != 200 || status != "unavailable" || len(projects) != 0 {
+		t.Fatalf("cooldown non-force inventory: code=%d status=%q projects=%+v", code, status, projects)
+	}
+	code, projects, status = callInventory("/api/desktop-connections/conn-create/inventory?refresh=true")
+	if code != 200 || status != "connected" || len(projects) != 2 {
+		t.Fatalf("force refresh during cooldown: code=%d status=%q projects=%+v", code, status, projects)
+	}
+}
