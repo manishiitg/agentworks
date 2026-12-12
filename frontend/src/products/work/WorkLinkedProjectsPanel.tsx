@@ -10,6 +10,7 @@ import { normalizeWorkspacePath } from '../../utils/workspacePathUtils'
 import { remoteProjectConnection } from '../../utils/remoteSessions'
 import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import { isLocalDeployment } from '../productSurfaceConfig'
+import { fetchSiblingSshMachines, type SiblingSshMachine, type SshMachineIdentity } from './siblingSshMachines'
 
 export interface CrewLinkedProjectItem {
   id: string
@@ -29,6 +30,7 @@ export interface CrewLinkedProjectItem {
   device_id?: string
   machine_name?: string
   machine_offline?: boolean
+  company_server?: string
   remote_workspace_path?: string
   folder?: string
   /** An SSH machine project: what its chats' Team tab ids start with. */
@@ -257,13 +259,17 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
   canEdit?: boolean
 }) {
   const remoteConnId = remoteProjectConnection(projectId)
-  const remoteConn = useConnectedWorkStore(state =>
-    remoteConnId ? state.connections?.find(c => c.id === remoteConnId) : undefined,
+  const connections = useConnectedWorkStore(state => state.connections)
+  const remoteConn = useMemo(
+    () => (remoteConnId ? connections?.find(c => c.id === remoteConnId) : undefined),
+    [connections, remoteConnId],
   )
   const sshConnId = isLocalDeployment() && remoteConn?.kind === 'ssh' ? remoteConn.id : ''
 
   const [data, setData] = useState<CrewLinkedProjectsResponse | null>(null)
   const [localMacAvailable, setLocalMacAvailable] = useState<CrewLinkedProjectItem[]>([])
+  const [currentSshIdentity, setCurrentSshIdentity] = useState<SshMachineIdentity | null>(null)
+  const [siblingSshMachines, setSiblingSshMachines] = useState<SiblingSshMachine[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [busyPath, setBusyPath] = useState<string | null>(null)
@@ -289,8 +295,9 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
       )
       setData(resp)
       if (sshConnId) {
-        try {
-          const [connRes, wsRes] = await Promise.all([
+        const extraItems: CrewLinkedProjectItem[] = []
+        const [macResult, siblingResult] = await Promise.all([
+          Promise.all([
             api.get<{ device_id?: string; machine_name?: string }>('/api/desktop-connections', {
               connection: '',
               skipSessionContext: true,
@@ -300,35 +307,74 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
               { action: 'list' },
               { connection: '', skipSessionContext: true },
             ),
-          ])
+          ]).catch(() => null),
+          fetchSiblingSshMachines(sshConnId, connections).catch(() => ({ current: null, siblings: [] as SiblingSshMachine[] })),
+        ])
+        setCurrentSshIdentity(siblingResult.current)
+        setSiblingSshMachines(siblingResult.siblings)
+        if (macResult) {
+          const [connRes, wsRes] = macResult
           const macDeviceId = (connRes.data?.device_id || '').trim()
           const macName = (connRes.data?.machine_name || '').trim() || 'This Mac'
           if (macDeviceId) {
-            const macItems: CrewLinkedProjectItem[] = (wsRes.data?.workspaces || [])
-              .filter(w => (w.id || '').trim() !== '')
-              .map(w => {
-                const id = (w.id || '').trim()
-                return {
-                  id,
-                  name: (w.name || id).trim(),
-                  workspace_path: `machine:device:${macDeviceId}:${id}`,
-                  owner: (w.owner_name || macName).trim(),
-                  access: 'owner',
-                  icon: (w.icon || '').trim() || undefined,
-                  device_id: macDeviceId,
-                  machine_name: macName,
-                  remote_workspace_path: (w.workspace_path || '').trim() || undefined,
-                  can_link_back: true,
-                }
+            for (const w of wsRes.data?.workspaces || []) {
+              const id = (w.id || '').trim()
+              if (!id) continue
+              extraItems.push({
+                id,
+                name: (w.name || id).trim(),
+                workspace_path: `machine:device:${macDeviceId}:${id}`,
+                owner: (w.owner_name || macName).trim(),
+                access: 'owner',
+                icon: (w.icon || '').trim() || undefined,
+                device_id: macDeviceId,
+                machine_name: macName,
+                remote_workspace_path: (w.workspace_path || '').trim() || undefined,
+                can_link_back: true,
               })
-            setLocalMacAvailable(macItems)
-          } else {
-            setLocalMacAvailable([])
+            }
           }
-        } catch {
-          setLocalMacAvailable([])
         }
+        if (siblingResult.siblings.length > 0) {
+          const siblingWorkspaces = await Promise.all(
+            siblingResult.siblings.map(async sibling => {
+              try {
+                const wsRes = await api.post<{ workspaces?: Array<{ id?: string; name?: string; workspace_path?: string; icon?: string; owner_name?: string }> }>(
+                  '/api/workspaces',
+                  { action: 'list' },
+                  { connection: sibling.connectionId, skipSessionContext: true },
+                )
+                return { sibling, workspaces: wsRes.data?.workspaces || [] }
+              } catch {
+                return { sibling, workspaces: [] }
+              }
+            }),
+          )
+          for (const { sibling, workspaces } of siblingWorkspaces) {
+            for (const w of workspaces) {
+              const id = (w.id || '').trim()
+              if (!id) continue
+              extraItems.push({
+                id,
+                name: (w.name || id).trim(),
+                workspace_path: `machine:device:${sibling.deviceId}:${id}`,
+                owner: (w.owner_name || sibling.machineName).trim(),
+                access: 'owner',
+                icon: (w.icon || '').trim() || undefined,
+                connection_id: sibling.connectionId,
+                device_id: sibling.deviceId,
+                machine_name: sibling.machineName,
+                company_server: sibling.companyServer,
+                remote_workspace_path: (w.workspace_path || '').trim() || undefined,
+                can_link_back: true,
+              })
+            }
+          }
+        }
+        setLocalMacAvailable(extraItems)
       } else {
+        setCurrentSshIdentity(null)
+        setSiblingSshMachines([])
         setLocalMacAvailable([])
       }
     } catch (cause) {
@@ -336,7 +382,7 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
     } finally {
       setLoading(false)
     }
-  }, [projectId, sshConnId])
+  }, [projectId, sshConnId, connections])
 
   useEffect(() => {
     void load()
@@ -413,7 +459,8 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
       if (item.connection_id) {
         dirConfig.connection = item.connection_id
       } else if (item.device_id && sshConnId) {
-        dirConfig.connection = ''
+        const sibling = siblingSshMachines.find(s => s.deviceId === item.device_id)
+        dirConfig.connection = sibling ? sibling.connectionId : ''
       }
       const { data: dir } = await api.get<{ agents?: DirectoryAgentRow[]; has_remote?: boolean }>('/api/agent-directory', dirConfig)
       if (chooserRequestSeq.current !== reqSeq) return
@@ -453,7 +500,7 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
         setChooserLoading(false)
       }
     }
-  }, [chooserTarget, closeChooser, sshConnId])
+  }, [chooserTarget, closeChooser, sshConnId, siblingSshMachines])
 
   const saveChooser = async () => {
     if (!effectiveCanEdit || !chooserTarget || busyPath) return
@@ -470,6 +517,7 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
         if (item.machine_name) payload.machine_name = item.machine_name
         if (item.name) payload.project_name = item.name
         if (item.remote_workspace_path) payload.remote_workspace_path = item.remote_workspace_path
+        if (item.company_server) payload.company_server = item.company_server
       }
       const { data: resp } = await api.post<CrewLinkedProjectsResponse>(
         `/api/crews/${encodeURIComponent(projectId)}/linked-projects`,
@@ -477,15 +525,37 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
         { skipSessionContext: true },
       )
       if (sshConnId && item.device_id) {
-        await api.post(
-          `/api/crews/${encodeURIComponent(item.id)}/linked-projects`,
-          {
-            workspace_path: `machine:ssh:${sshConnId}:${projectId}`,
-            merge_agents: true,
-            skip_link_back: true,
-          },
-          { connection: '', skipSessionContext: true },
-        ).catch(() => undefined)
+        const sibling = siblingSshMachines.find(s => s.deviceId === item.device_id)
+        const peerConnId = item.connection_id || sibling?.connectionId || ''
+        if (peerConnId) {
+          const currentDeviceId = currentSshIdentity?.deviceId || resp?.device_id || data?.device_id || ''
+          if (currentDeviceId) {
+            const backPayload: Record<string, unknown> = {
+              workspace_path: `machine:device:${currentDeviceId}:${projectId}`,
+              machine_name: currentSshIdentity?.machineName || resp?.machine_name || data?.machine_name || remoteConn?.name || 'SSH machine',
+              project_name: resp?.project_name || data?.project_name || projectId,
+              merge_agents: true,
+              skip_link_back: true,
+            }
+            const sharedServer = item.company_server || sibling?.companyServer
+            if (sharedServer) backPayload.company_server = sharedServer
+            await api.post(
+              `/api/crews/${encodeURIComponent(item.id)}/linked-projects`,
+              backPayload,
+              { connection: peerConnId, skipSessionContext: true },
+            ).catch(() => undefined)
+          }
+        } else {
+          await api.post(
+            `/api/crews/${encodeURIComponent(item.id)}/linked-projects`,
+            {
+              workspace_path: `machine:ssh:${sshConnId}:${projectId}`,
+              merge_agents: true,
+              skip_link_back: true,
+            },
+            { connection: '', skipSessionContext: true },
+          ).catch(() => undefined)
+        }
       }
       setData(resp)
       notifyLinkedProjectsChanged(projectId, resp)
@@ -510,14 +580,30 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
         { params: { workspace_path: item.workspace_path }, skipSessionContext: true },
       )
       if (sshConnId && item.device_id) {
-        await api.delete(
-          `/api/crews/${encodeURIComponent(item.id)}/linked-projects`,
-          {
-            connection: '',
-            params: { workspace_path: `machine:ssh:${sshConnId}:${projectId}`, skip_link_back: '1' },
-            skipSessionContext: true,
-          },
-        ).catch(() => undefined)
+        const sibling = siblingSshMachines.find(s => s.deviceId === item.device_id)
+        const peerConnId = item.connection_id || sibling?.connectionId || ''
+        if (peerConnId) {
+          const currentDeviceId = currentSshIdentity?.deviceId || resp?.device_id || data?.device_id || ''
+          if (currentDeviceId) {
+            await api.delete(
+              `/api/crews/${encodeURIComponent(item.id)}/linked-projects`,
+              {
+                connection: peerConnId,
+                params: { workspace_path: `machine:device:${currentDeviceId}:${projectId}`, skip_link_back: '1' },
+                skipSessionContext: true,
+              },
+            ).catch(() => undefined)
+          }
+        } else {
+          await api.delete(
+            `/api/crews/${encodeURIComponent(item.id)}/linked-projects`,
+            {
+              connection: '',
+              params: { workspace_path: `machine:ssh:${sshConnId}:${projectId}`, skip_link_back: '1' },
+              skipSessionContext: true,
+            },
+          ).catch(() => undefined)
+        }
       }
       setData(resp)
       notifyLinkedProjectsChanged(projectId, resp)

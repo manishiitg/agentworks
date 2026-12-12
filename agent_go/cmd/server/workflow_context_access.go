@@ -201,6 +201,21 @@ func authorizeContextPathsWithReadRoots(ctx context.Context, paths []string, ski
 					}
 					return nil, nil, denied
 				}
+			} else if side == linkedMachineSideDevice {
+				if localDevice := desktopMachineID(); localDevice != "" && scopeID == localDevice {
+					log.Printf("[CREW_LINK] event=refused action=turn_machine_ref side=device scope=%s project=%s reason=same_machine", scopeID, targetProjectID)
+					if skipMissing {
+						continue
+					}
+					return nil, nil, denied
+				}
+				if !deviceReachableForTurnRef(ctx, userID, scopeID) {
+					log.Printf("[CREW_LINK] event=refused action=turn_machine_ref side=device scope=%s project=%s reason=different_company_server", scopeID, targetProjectID)
+					if skipMissing {
+						continue
+					}
+					return nil, nil, denied
+				}
 			}
 			log.Printf("[CREW_LINK] event=turn_machine_ref_admitted side=%s scope=%s project=%s", side, scopeID, targetProjectID)
 			seen[folder] = true

@@ -846,3 +846,199 @@ func TestSSHTurnReferencesAndMachineReach(t *testing.T) {
 		t.Fatalf("expected authorizedTurnAgentTargets populated for SSH drill-down, got %v", req.authorizedTurnAgentTargets)
 	}
 }
+
+func TestSSHToSSHCompanyServerLinkingAndTurnRefs(t *testing.T) {
+	f := newMultiUserFixture(t, sharedIdentityLayout())
+	t.Setenv("MULTI_USER_MODE", "false")
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+	t.Setenv("AGENTWORKS_STATE_DIR", f.State)
+	resetDesktopAgentNetworkCacheForTest()
+	t.Cleanup(resetDesktopAgentNetworkCacheForTest)
+
+	owner := fixtureUserA
+	projAPath := f.Layout.CrewPhysical(owner, "ssh-proj-a")
+	f.put(projAPath+"/product.json", `{"schema_version":1,"product":"work","id":"ssh-proj-a","title":"Service A","session_id":"work:project:ssh-proj-a","owner_id":"`+owner+`"}`)
+	f.put(projAPath+"/workflow.json", `{"schema_version":1,"id":"ssh-proj-a","label":"Service A","capabilities":{}}`)
+	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: "ssh-proj-a", OwnerID: owner, ProjectID: "ssh-proj-a"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Mock company server shared by SSH machine A (this host) and SSH machine B (ssh-device-b).
+	companyMux := http.NewServeMux()
+	companyMux.HandleFunc("/api/agent-directory", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"agents": []map[string]any{
+				{
+					"kind":            "connected_agent",
+					"agent_id":        "agent-b-1",
+					"target":          "agent:app-ssh-device-b-conv1",
+					"yours":           true,
+					"device_id":       "ssh-device-b",
+					"machine_name":    "GPU Box B",
+					"crew_id":         "proj-b",
+					"crew_name":       "Service B",
+					"device_tab":      "worker-b",
+					"conversation_id": "conv-b-1",
+					"chat_id":         "proj-b:chat:worker-b",
+					"name":            "Worker B",
+				},
+				{
+					"kind":            "connected_agent",
+					"agent_id":        "agent-b-other",
+					"target":          "agent:app-ssh-device-b-conv2",
+					"yours":           true,
+					"device_id":       "ssh-device-b",
+					"machine_name":    "GPU Box B",
+					"crew_id":         "proj-b-other",
+					"crew_name":       "Other B",
+					"device_tab":      "main",
+					"conversation_id": "conv-b-2",
+					"name":            "Other Worker",
+				},
+			},
+		})
+	})
+	companySrv := httptest.NewServer(companyMux)
+	defer companySrv.Close()
+
+	srvConnID := "srvconn11223344556677889900aabb"
+	companyHost := normalizeCompanyServerHost(companySrv.URL)
+	if err := writeDesktopConnections(owner, []desktopConnection{
+		{
+			ID:     srvConnID,
+			Name:   "Company Server",
+			Server: companySrv.URL,
+			User:   UserInfo{ID: owner, Username: "dev"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := f.Ctx(owner)
+	peerRef := formatLinkedMachineTarget(linkedMachineSideDevice, "ssh-device-b", "proj-b")
+
+	// 1. Sibling SSH machine on the same company server is discovered in available_projects.
+	linked, available := appendLinkedMachineProjects(ctx, owner, projAPath, nil, nil)
+	if len(linked) != 0 {
+		t.Fatalf("expected 0 linked projects initially, got %+v", linked)
+	}
+	foundPeer := false
+	for _, item := range available {
+		if item.WorkspacePath == peerRef && item.CompanyServer == companyHost && item.DeviceID == "ssh-device-b" {
+			foundPeer = true
+		}
+	}
+	if !foundPeer {
+		t.Fatalf("expected sibling SSH project %s on %s in available, got %+v", peerRef, companyHost, available)
+	}
+
+	// 2. Linking with a different company server is refused (reason=different_company_server).
+	if _, _, err := saveLinkedMachineProject(ctx, owner, "ssh-proj-a", projAPath, peerRef, linkedMachineSaveMeta{
+		MachineName:   "GPU Box B",
+		ProjectName:   "Service B",
+		CompanyServer: "other-company.example.com",
+	}, nil, false); err == nil {
+		t.Fatal("expected different company server link to be refused")
+	}
+
+	// 3. Linking on the same company server succeeds and grants agents-only reach.
+	savedItem, _, err := saveLinkedMachineProject(ctx, owner, "ssh-proj-a", projAPath, peerRef, linkedMachineSaveMeta{
+		MachineName:   "GPU Box B",
+		ProjectName:   "Service B",
+		CompanyServer: companyHost,
+	}, nil, false)
+	if err != nil {
+		t.Fatalf("saveLinkedMachineProject same company server: %v", err)
+	}
+	if savedItem.CompanyServer != companyHost {
+		t.Fatalf("expected CompanyServer=%s, got %+v", companyHost, savedItem)
+	}
+
+	reach, err := crewReachFrom(ctx, projAPath)
+	if err != nil {
+		t.Fatalf("crewReachFrom: %v", err)
+	}
+	companyRow := map[string]interface{}{
+		"kind":            "connected_agent",
+		"agent_id":        "agent-b-1",
+		"target":          "network:" + srvConnID + ":agent:app-ssh-device-b-conv1",
+		"yours":           true,
+		"device_id":       "ssh-device-b",
+		"crew_id":         "proj-b",
+		"device_tab":      "worker-b",
+		"conversation_id": "conv-b-1",
+	}
+	if !reach.keepsRow(companyRow, nil, nil, nil) {
+		t.Fatal("expected linked sibling SSH machine row on shared company server to be admitted")
+	}
+	unlinkedSiblingRow := map[string]interface{}{
+		"kind":      "connected_agent",
+		"agent_id":  "agent-b-other",
+		"target":    "network:" + srvConnID + ":agent:app-ssh-device-b-conv2",
+		"yours":     true,
+		"device_id": "ssh-device-b",
+		"crew_id":   "proj-b-other",
+	}
+	if reach.keepsRow(unlinkedSiblingRow, nil, nil, nil) {
+		t.Fatal("expected unlinked project on sibling SSH machine to stay out of reach")
+	}
+
+	// Verify agent count summarizes company-server rows for saved device links.
+	linkedAfter, _ := appendLinkedMachineProjects(ctx, owner, projAPath, nil, nil)
+	if len(linkedAfter) != 1 || linkedAfter[0].AgentCount != 1 {
+		t.Fatalf("expected 1 linked sibling project with AgentCount=1, got %+v", linkedAfter)
+	}
+
+	// 4. Unlink and test one-turn #project reach + different-company refusal.
+	if _, err := removeLinkedMachineProject(ctx, owner, "ssh-proj-a", projAPath, peerRef, true); err != nil {
+		t.Fatalf("removeLinkedMachineProject: %v", err)
+	}
+	baseReach, err := crewReachFrom(ctx, projAPath)
+	if err != nil {
+		t.Fatalf("crewReachFrom after unlink: %v", err)
+	}
+	if baseReach.keepsRow(companyRow, nil, nil, nil) {
+		t.Fatal("unlinked sibling SSH project must not be in reach without # tag")
+	}
+
+	gotPaths, gotRoots, err := authorizeContextPathsWithReadRoots(ctx, []string{peerRef}, false)
+	if err != nil {
+		t.Fatalf("authorizeContextPathsWithReadRoots(%s): %v", peerRef, err)
+	}
+	if len(gotPaths) != 1 || gotPaths[0] != peerRef {
+		t.Fatalf("unexpected authorized peer ref: %v", gotPaths)
+	}
+	if fsFolders := extractWorkflowContextFolders(gotRoots); len(fsFolders) != 0 {
+		t.Fatalf("device ref must never enter filesystem read-only folders, got %v", fsFolders)
+	}
+	otherCompanyRef := formatLinkedMachineTarget(linkedMachineSideDevice, "other-company-device", "proj-x")
+	if _, _, err := authorizeContextPathsWithReadRoots(ctx, []string{otherCompanyRef}, false); err == nil {
+		t.Fatal("expected device not on shared company server to be refused")
+	}
+	taggedReach, err := crewReachFrom(withTurnReachReferences(ctx, gotRoots), projAPath)
+	if err != nil {
+		t.Fatalf("crewReachFrom tagged: %v", err)
+	}
+	if !taggedReach.keepsRow(companyRow, nil, nil, nil) {
+		t.Fatal("expected # tagged sibling SSH project to be in reach for this turn")
+	}
+
+	// 5. #project/agent drill-down rewrites machine:device:<dev>:<proj>:<selector>
+	// to this machine's company-server connection target (network:<srvConn>:agent:...).
+	wantRewritten := "network:" + srvConnID + ":agent:app-ssh-device-b-conv1"
+	req := &QueryRequest{
+		SelectedFolder: projAPath,
+		Query:          "ask #Worker B",
+		AgentContextRefs: []agentContextRef{
+			{Target: peerRef + ":proj-b:chat:worker-b", Label: "Worker B", ProjectID: "proj-b"},
+			{Target: otherCompanyRef + ":worker-x", Label: "Denied", ProjectID: "proj-x"},
+		},
+	}
+	f.API.admitTurnAgentRefs(ctx, req)
+	if len(req.AgentContextRefs) != 1 || req.AgentContextRefs[0].Target != wantRewritten {
+		t.Fatalf("expected rewritten company-server target %s, got %+v", wantRewritten, req.AgentContextRefs)
+	}
+	if len(req.authorizedTurnAgentTargets) == 0 {
+		t.Fatalf("expected authorizedTurnAgentTargets populated for sibling drill-down, got %v", req.authorizedTurnAgentTargets)
+	}
+}

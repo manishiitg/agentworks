@@ -34,9 +34,10 @@ type savedLinkedMachineProject struct {
 	ProjectID    string   `json:"project_id"`
 	ProjectName  string   `json:"project_name,omitempty"`
 	Workspace    string   `json:"workspace_path,omitempty"`
-	Folder       string   `json:"folder,omitempty"` // where its files are on the SSH machine
-	Agents       []string `json:"agents,omitempty"`
-	LinkedBack   bool     `json:"linked_back,omitempty"`
+	Folder        string   `json:"folder,omitempty"` // where its files are on the SSH machine
+	CompanyServer string   `json:"company_server,omitempty"`
+	Agents        []string `json:"agents,omitempty"`
+	LinkedBack    bool     `json:"linked_back,omitempty"`
 	// Team is the linked Mac project's Team, on a machine's side of the link (crew_machine_team.go).
 	Team *linkedMachineTeam `json:"team,omitempty"`
 }
@@ -46,6 +47,7 @@ type linkedMachineSaveMeta struct {
 	ProjectName         string
 	RemoteWorkspacePath string
 	Folder              string
+	CompanyServer       string
 	SkipLinkBack        bool
 	Team                *linkedMachineTeam // nil: not said, keep what is saved
 }
@@ -87,6 +89,23 @@ func parseLinkedMachineTarget(raw string) (side, scopeID, projectID string, ok b
 	return side, scopeID, projectID, true
 }
 
+func parseLinkedDeviceAgentTarget(raw string) (deviceID, projectID, selector string, ok bool) {
+	rest, hasPrefix := strings.CutPrefix(strings.TrimSpace(raw), linkedMachinePrefix+linkedMachineSideDevice+":")
+	if !hasPrefix {
+		return "", "", "", false
+	}
+	deviceID, tail, ok := strings.Cut(rest, ":")
+	if !ok || !validLinkedMachineSegment(deviceID) {
+		return "", "", "", false
+	}
+	projectID, selector, ok = strings.Cut(tail, ":")
+	selector = strings.TrimSpace(selector)
+	if !ok || !validLinkedMachineSegment(projectID) || selector == "" || len(selector) > 256 || strings.ContainsAny(selector, "\r\n\t\x00") {
+		return "", "", "", false
+	}
+	return deviceID, projectID, selector, true
+}
+
 func isLinkedMachineTarget(raw string) bool {
 	return strings.HasPrefix(strings.TrimSpace(raw), linkedMachinePrefix)
 }
@@ -122,6 +141,7 @@ func normalizeSavedLinkedMachineProject(in savedLinkedMachineProject) (savedLink
 	in.ProjectID = strings.TrimSpace(in.ProjectID)
 	in.ProjectName = cleanAgentLabel(in.ProjectName)
 	in.Workspace = strings.TrimSpace(in.Workspace)
+	in.CompanyServer = normalizeCompanyServerHost(in.CompanyServer)
 	in.Agents = normalizeLinkedAgentIDs(in.Agents)
 	switch in.Side {
 	case linkedMachineSideSSH:
@@ -213,6 +233,22 @@ func savedLinkedMachineProjectAccessible(ctx context.Context, sourceRoot string,
 		return false, "invalid_target"
 	}
 	if clean.Side == linkedMachineSideDevice {
+		if clean.CompanyServer != "" {
+			if !IsLocalMode() {
+				return false, "not_local_mode"
+			}
+			owner := ""
+			if claims := GetUserFromContext(ctx); claims != nil && strings.TrimSpace(claims.UserID) != "" {
+				owner = claims.UserID
+			} else if crewOwner, ok := crewProjectOwnerID(sourceRoot); ok && crewOwner != "" {
+				owner = crewOwner
+			} else {
+				owner = GetDefaultUserID()
+			}
+			if owner == "" || !slices.Contains(localCompanyServerHosts(owner), clean.CompanyServer) {
+				return false, "different_company_server"
+			}
+		}
 		return true, ""
 	}
 	if !IsLocalMode() {
@@ -439,17 +475,30 @@ func saveLinkedMachineProject(ctx context.Context, userID, sourceProjectID, sour
 			CanLinkBack:         true,
 		}
 	case linkedMachineSideDevice:
+		if localDevice := desktopMachineID(); localDevice != "" && scopeID == localDevice {
+			log.Printf("[CREW_LINK] event=refused action=link_machine side=device source=%s target=%s by=%s reason=same_machine", canonicalCrewWorkspaceRoot(sourceWorkspace), targetRef, sanitizeUserIDForPath(userID))
+			return crewLinkedProjectItem{}, false, errors.New("cannot cross-machine link a project to the same machine")
+		}
+		wantServer := normalizeCompanyServerHost(meta.CompanyServer)
+		if wantServer != "" {
+			localServers := localCompanyServerHosts(userID)
+			if !slices.Contains(localServers, wantServer) {
+				log.Printf("[CREW_LINK] event=refused action=link_machine side=device source=%s target=%s by=%s reason=different_company_server want_server=%q local_servers=%q", canonicalCrewWorkspaceRoot(sourceWorkspace), targetRef, sanitizeUserIDForPath(userID), wantServer, localServers)
+				return crewLinkedProjectItem{}, false, errors.New("both machines must be signed in to the same company server")
+			}
+		}
 		machineName := firstNonEmptyTrimmed(cleanAgentLabel(meta.MachineName), "Mac")
 		projectName := firstNonEmptyTrimmed(cleanAgentLabel(meta.ProjectName), targetProjectID)
 		entry = savedLinkedMachineProject{
-			Side:        linkedMachineSideDevice,
-			DeviceID:    scopeID,
-			MachineName: machineName,
-			ProjectID:   targetProjectID,
-			ProjectName: projectName,
-			Workspace:   strings.TrimSpace(meta.RemoteWorkspacePath),
-			LinkedBack:  true,
-			Team:        meta.Team,
+			Side:          linkedMachineSideDevice,
+			DeviceID:      scopeID,
+			MachineName:   machineName,
+			ProjectID:     targetProjectID,
+			ProjectName:   projectName,
+			Workspace:     strings.TrimSpace(meta.RemoteWorkspacePath),
+			CompanyServer: wantServer,
+			LinkedBack:    true,
+			Team:          meta.Team,
 		}
 		targetItem = crewLinkedProjectItem{
 			ID:                  targetProjectID,
@@ -459,6 +508,7 @@ func saveLinkedMachineProject(ctx context.Context, userID, sourceProjectID, sour
 			Access:              "owner",
 			DeviceID:            scopeID,
 			MachineName:         machineName,
+			CompanyServer:       wantServer,
 			RemoteWorkspacePath: entry.Workspace,
 			CanLinkBack:         true,
 			LinkedBack:          true,
@@ -497,10 +547,14 @@ func saveLinkedMachineProject(ctx context.Context, userID, sourceProjectID, sour
 			if entry.Team == nil {
 				entry.Team = existing[idx].Team
 			}
+			if entry.CompanyServer == "" {
+				entry.CompanyServer = existing[idx].CompanyServer
+			}
 			if existing[idx].MachineName == entry.MachineName &&
 				existing[idx].ProjectName == entry.ProjectName &&
 				existing[idx].Workspace == entry.Workspace &&
 				existing[idx].Folder == entry.Folder &&
+				existing[idx].CompanyServer == entry.CompanyServer &&
 				existing[idx].LinkedBack == entry.LinkedBack &&
 				reflect.DeepEqual(existing[idx].Team, entry.Team) &&
 				sameStringSet(existing[idx].Agents, entry.Agents) {
@@ -655,6 +709,9 @@ func summarizeRemoteMachineAgents(rows []map[string]interface{}, side, scopeID, 
 			if stringField(row["device_id"]) != scopeID {
 				continue
 			}
+			if _, inner, isNet := splitDesktopAgentNetworkAddress(target); isNet {
+				candidates = append(candidates, inner)
+			}
 			candidates = append(candidates, machineDeviceAgentCandidates(owner, projectID, stringField(row["device_tab"]), stringField(row["conversation_id"]))...)
 		}
 		dedupeKey := strings.ToLower(firstNonEmptyTrimmed(stringField(row["chat_id"]), stringField(row["conversation_id"]), target))
@@ -723,6 +780,7 @@ func appendSavedLinkedMachineProjects(ctx context.Context, userID, sourceWorkspa
 				Access:              "owner",
 				DeviceID:            m.DeviceID,
 				MachineName:         machineName,
+				CompanyServer:       m.CompanyServer,
 				RemoteWorkspacePath: m.Workspace,
 				Folder:              m.Folder,
 				CanLinkBack:         true,
@@ -868,14 +926,39 @@ func appendLinkedMachineProjectsWithStats(ctx context.Context, userID, sourceWor
 		}
 	}
 
-	// 2. On SSH machine (or any host with saved linked Mac/desktop projects): show saved device links.
+	// 2. On SSH machine (or any host with saved device links or a company server):
+	// show saved device links (Mac or sibling SSH machine) and discover sibling
+	// machines signed in to the same company server (#7411).
+	localServers := localCompanyServerHosts(userID)
+	var serverRows []map[string]interface{}
+	serverRowHost := map[int]string{}
+	if IsLocalMode() {
+		for _, srvConn := range localCompanyServerConnections(userID) {
+			srvHost := normalizeCompanyServerHost(srvConn.Server)
+			if srvHost == "" {
+				continue
+			}
+			if rows, ok := desktopAgentNetworkRowsForConnection(ctx, userID, srvConn); ok {
+				for _, row := range rows {
+					serverRowHost[len(serverRows)] = srvHost
+					serverRows = append(serverRows, row)
+				}
+			}
+		}
+	}
+	savedDeviceKeys := map[string]bool{}
 	if len(savedDevice) > 0 {
 		var namedRows []map[string]interface{}
 		if connected, err := listNamedMessageAgents(ctx, userID); err == nil {
 			namedRows, _ = connected["agents"].([]map[string]interface{})
 		}
+		deviceRows := make([]map[string]interface{}, 0, len(namedRows)+len(serverRows))
+		deviceRows = append(deviceRows, namedRows...)
+		deviceRows = append(deviceRows, serverRows...)
 		for _, m := range savedDevice {
+			savedDeviceKeys[m.reachKey()] = true
 			machineName := firstNonEmptyTrimmed(m.MachineName, "Mac")
+			offline := m.CompanyServer != "" && !slices.Contains(localServers, m.CompanyServer)
 			item := crewLinkedProjectItem{
 				ID:                  m.ProjectID,
 				Name:                firstNonEmptyTrimmed(m.ProjectName, m.ProjectID),
@@ -884,6 +967,8 @@ func appendLinkedMachineProjectsWithStats(ctx context.Context, userID, sourceWor
 				Access:              "owner",
 				DeviceID:            m.DeviceID,
 				MachineName:         machineName,
+				MachineOffline:      offline,
+				CompanyServer:       m.CompanyServer,
 				RemoteWorkspacePath: m.Workspace,
 				CanLinkBack:         true,
 				LinkedBack:          true,
@@ -893,8 +978,42 @@ func appendLinkedMachineProjectsWithStats(ctx context.Context, userID, sourceWor
 				item.AgentMode = "specific"
 				item.SelectedAgents = m.Agents
 			}
-			item.AgentCount, item.SelectedAgentNames = summarizeRemoteMachineAgents(namedRows, linkedMachineSideDevice, m.DeviceID, m.ProjectID, userID, m.Agents)
+			if !offline {
+				item.AgentCount, item.SelectedAgentNames = summarizeRemoteMachineAgents(deviceRows, linkedMachineSideDevice, m.DeviceID, m.ProjectID, userID, m.Agents)
+			}
 			linked = append(linked, item)
+		}
+	}
+	if len(serverRows) > 0 {
+		localDevice := desktopMachineID()
+		seenSiblings := map[string]bool{}
+		for idx, row := range serverRows {
+			if row["yours"] != true || row["hidden"] == true {
+				continue
+			}
+			deviceID := stringField(row["device_id"])
+			crewID := stringField(row["crew_id"])
+			if deviceID == "" || crewID == "" || (localDevice != "" && deviceID == localDevice) {
+				continue
+			}
+			key := linkedMachineReachKey(linkedMachineSideDevice, deviceID, crewID)
+			if key == "" || savedDeviceKeys[key] || seenSiblings[key] {
+				continue
+			}
+			seenSiblings[key] = true
+			machineName := firstNonEmptyTrimmed(stringField(row["device_name"]), stringField(row["machine_name"]), "Other machine")
+			srvHost := serverRowHost[idx]
+			available = append(available, crewLinkedProjectItem{
+				ID:            crewID,
+				Name:          firstNonEmptyTrimmed(stringField(row["crew_name"]), crewID),
+				WorkspacePath: formatLinkedMachineTarget(linkedMachineSideDevice, deviceID, crewID),
+				Owner:         machineName,
+				Access:        "owner",
+				DeviceID:      deviceID,
+				MachineName:   machineName,
+				CompanyServer: srvHost,
+				CanLinkBack:   true,
+			})
 		}
 	}
 
@@ -993,6 +1112,131 @@ func companyServerHost(server string) string {
 		return ""
 	}
 	return strings.ToLower(u.Host)
+}
+
+func normalizeCompanyServerHost(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if host := companyServerHost(raw); host != "" {
+		return host
+	}
+	if !strings.Contains(raw, "://") {
+		return companyServerHost("https://" + raw)
+	}
+	return ""
+}
+
+func localCompanyServerConnections(userID string) []desktopConnection {
+	if !IsLocalMode() || strings.TrimSpace(userID) == "" {
+		return nil
+	}
+	connections, err := readDesktopConnections(userID)
+	if err != nil {
+		return nil
+	}
+	var out []desktopConnection
+	for _, c := range connections {
+		if c.Kind != desktopConnectionKindSSH && normalizeCompanyServerHost(c.Server) != "" {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func localCompanyServerHosts(userID string) []string {
+	conns := localCompanyServerConnections(userID)
+	if len(conns) == 0 {
+		return nil
+	}
+	seen := map[string]bool{}
+	out := make([]string, 0, len(conns))
+	for _, c := range conns {
+		host := normalizeCompanyServerHost(c.Server)
+		if host != "" && !seen[host] {
+			seen[host] = true
+			out = append(out, host)
+		}
+	}
+	return out
+}
+
+// deviceReachableForTurnRef checks whether a remote device_id is reachable from this machine,
+// either via a connected Mac's direct app_chat registration or via a shared company server (#7411).
+func deviceReachableForTurnRef(ctx context.Context, userID, deviceID string) bool {
+	if deviceID == "" {
+		return false
+	}
+	if connected, err := listNamedMessageAgents(ctx, userID); err == nil {
+		if rows, ok := connected["agents"].([]map[string]interface{}); ok {
+			for _, row := range rows {
+				if row["yours"] == true && stringField(row["device_id"]) == deviceID {
+					return true
+				}
+			}
+		}
+	}
+	for _, srvConn := range localCompanyServerConnections(userID) {
+		rows, ok := desktopAgentNetworkRowsForConnection(ctx, userID, srvConn)
+		if !ok {
+			continue
+		}
+		for _, row := range rows {
+			if row["yours"] == true && stringField(row["device_id"]) == deviceID {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// findCompanyServerDeviceAgentRow resolves a sibling-machine #agent drill-down target
+// (`machine:device:<deviceID>:<projectID>:<selector>`) against this machine's company-server
+// connections (and local Mac app_chat agents), returning the row whose target is already
+// rewritten to this machine's company-server connection (`network:<srvConn>:agent:...`).
+func findCompanyServerDeviceAgentRow(ctx context.Context, userID, deviceID, projectID, selector string) (map[string]interface{}, bool) {
+	allow := map[string]bool{strings.ToLower(strings.TrimSpace(selector)): true}
+	matchRows := func(rows []map[string]interface{}) (map[string]interface{}, bool) {
+		for _, row := range rows {
+			if row["yours"] != true || row["hidden"] == true {
+				continue
+			}
+			if stringField(row["device_id"]) != deviceID || stringField(row["crew_id"]) != projectID {
+				continue
+			}
+			target := firstNonEmptyTrimmed(stringField(row["target"]), stringField(row["id"]))
+			if target == "" {
+				continue
+			}
+			candidates := directoryRowAgentCandidates(row)
+			if _, inner, isNet := splitDesktopAgentNetworkAddress(target); isNet {
+				candidates = append(candidates, inner)
+			}
+			candidates = append(candidates, machineDeviceAgentCandidates(userID, projectID, stringField(row["device_tab"]), stringField(row["conversation_id"]))...)
+			if machineSelectorMatchesAllowSet(allow, projectID, candidates) {
+				return row, true
+			}
+		}
+		return nil, false
+	}
+	for _, srvConn := range localCompanyServerConnections(userID) {
+		rows, ok := desktopAgentNetworkRowsForConnection(ctx, userID, srvConn)
+		if !ok {
+			continue
+		}
+		if row, found := matchRows(rows); found {
+			return row, true
+		}
+	}
+	if connected, err := listNamedMessageAgents(ctx, userID); err == nil {
+		if rows, ok := connected["agents"].([]map[string]interface{}); ok {
+			if row, found := matchRows(rows); found {
+				return row, true
+			}
+		}
+	}
+	return nil, false
 }
 
 // linkedMachineProjectRows lists, for a chat's project list, the projects on this Mac's SSH machines (and, on a machine,

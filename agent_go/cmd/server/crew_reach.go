@@ -353,6 +353,9 @@ func (r *crewReach) keepsRow(row map[string]any, named map[string]namedMessageAg
 	}
 	if deviceID != "" && deviceCrewID != "" {
 		extra := machineDeviceAgentCandidates(stringField(row["owner_id"]), deviceCrewID, deviceTab, deviceSession)
+		if _, inner, isNet := splitDesktopAgentNetworkAddress(target); isNet {
+			extra = append(extra, inner)
+		}
 		if r.allowsMachineAgent(linkedMachineSideDevice, deviceID, deviceCrewID, append(candidates, extra...)...) {
 			return true
 		}
