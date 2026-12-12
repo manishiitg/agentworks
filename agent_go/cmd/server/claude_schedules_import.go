@@ -34,24 +34,26 @@ func claudeDesktopSchedules(folder string) []folderSchedule {
 // claudeScheduleSeen is what the Claude desktop scan saw, so the sheet can say why it found no schedules (#7241).
 type claudeScheduleSeen struct{ files, tasks, otherFolder int }
 
-func scanClaudeDesktopSchedules(folder string) (out []folderSchedule, seen claudeScheduleSeen) {
-	var files []string
-	out = []folderSchedule{}
+// claudeDesktopTask is one of Claude desktop's scheduled tasks as the app saves it.
+type claudeDesktopTask struct {
+	ID          string `json:"id"`
+	DisplayName string `json:"displayName"`
+	Cron        string `json:"cronExpression"`
+	Enabled     bool   `json:"enabled"`
+	FilePath    string `json:"filePath"`
+	Cwd         string `json:"cwd"`
+}
+
+// readClaudeDesktopTasks reads every scheduled task Claude desktop keeps on this machine, once each, and how many
+// task files it found.
+func readClaudeDesktopTasks() (files int, tasks []claudeDesktopTask) {
 	home, _ := os.UserHomeDir()
-	if home == "" || folder == "" {
-		return nil, seen
+	if home == "" {
+		return 0, nil
 	}
-	// What the scan saw, so "found nothing" can be told apart from "not read" (#7249): on a Linux machine there is no
-	// Claude desktop, and a task whose folder is another one is not this folder's.
-	tasks, otherFolder, unreadable := 0, 0, 0
-	defer func() {
-		seen = claudeScheduleSeen{files: len(files), tasks: tasks, otherFolder: otherFolder}
-		logOnChange("claude_schedules|"+folder, "[FOLDER_SETUP] event=schedules_scanned source=claude_desktop folder=%q files=%d tasks=%d matched=%d other_folder=%d unreadable=%d", filepath.Base(folder), len(files), tasks, len(out), otherFolder, unreadable)
-	}()
-	files, _ = filepath.Glob(filepath.Join(home, "Library", "Application Support", "Claude", "claude-code-sessions", "*", "*", "scheduled-tasks.json"))
-	want := filepath.Clean(folder)
-	seenIDs := map[string]bool{}
-	for _, file := range files {
+	paths, _ := filepath.Glob(filepath.Join(home, "Library", "Application Support", "Claude", "claude-code-sessions", "*", "*", "scheduled-tasks.json"))
+	seen := map[string]bool{}
+	for _, file := range paths {
 		info, err := os.Stat(file)
 		if err != nil || info.Size() > 4<<20 {
 			continue
@@ -61,43 +63,119 @@ func scanClaudeDesktopSchedules(folder string) (out []folderSchedule, seen claud
 			continue
 		}
 		var doc struct {
-			ScheduledTasks []struct {
-				ID          string `json:"id"`
-				DisplayName string `json:"displayName"`
-				Cron        string `json:"cronExpression"`
-				Enabled     bool   `json:"enabled"`
-				FilePath    string `json:"filePath"`
-				Cwd         string `json:"cwd"`
-			} `json:"scheduledTasks"`
+			ScheduledTasks []claudeDesktopTask `json:"scheduledTasks"`
 		}
 		if json.Unmarshal(data, &doc) != nil {
 			continue
 		}
 		for _, task := range doc.ScheduledTasks {
-			tasks++
-			if task.ID == "" || seenIDs[task.ID] || strings.TrimSpace(task.Cron) == "" || task.Cwd == "" {
+			if task.ID != "" && seen[task.ID] {
 				continue
 			}
-			if filepath.Clean(task.Cwd) != want {
-				otherFolder++
-				continue
-			}
-			text, ok := readSetupFile(task.FilePath)
-			if !ok {
-				unreadable++
-				continue
-			}
-			_, body := splitFrontmatter(text)
-			if strings.TrimSpace(body) == "" {
-				unreadable++
-				continue
-			}
-			seenIDs[task.ID] = true
-			out = append(out, folderSchedule{ID: task.ID, ScheduleID: "claude-" + setupSlug(task.ID), From: "Claude desktop", Name: firstNonEmptyTrimmed(task.DisplayName, task.ID), Cron: strings.TrimSpace(task.Cron), Enabled: task.Enabled, Prompt: strings.TrimSpace(body), Note: "Turn it off in Claude afterwards so it doesn't run twice."})
+			seen[task.ID] = true
+			tasks = append(tasks, task)
 		}
 	}
+	return len(paths), tasks
+}
+
+// claudeTaskPrompt is a task's instructions, from its SKILL.md without the frontmatter.
+func claudeTaskPrompt(task claudeDesktopTask) (string, bool) {
+	text, ok := readSetupFile(task.FilePath)
+	if !ok {
+		return "", false
+	}
+	_, body := splitFrontmatter(text)
+	body = strings.TrimSpace(body)
+	return body, body != ""
+}
+
+func claudeTaskSchedule(task claudeDesktopTask, prompt string) folderSchedule {
+	return folderSchedule{ID: task.ID, ScheduleID: "claude-" + setupSlug(task.ID), From: "Claude desktop", Name: firstNonEmptyTrimmed(task.DisplayName, task.ID), Cron: strings.TrimSpace(task.Cron), Enabled: task.Enabled, Prompt: prompt, Note: "Turn it off in Claude afterwards so it doesn't run twice."}
+}
+
+func scanClaudeDesktopSchedules(folder string) (out []folderSchedule, seen claudeScheduleSeen) {
+	out = []folderSchedule{}
+	if folder == "" {
+		return nil, seen
+	}
+	// What the scan saw, so "found nothing" can be told apart from "not read" (#7249): on a Linux machine there is no
+	// Claude desktop, and a task whose folder is another one is not this folder's.
+	files, tasks := readClaudeDesktopTasks()
+	otherFolder, unreadable := 0, 0
+	want := filepath.Clean(folder)
+	for _, task := range tasks {
+		if task.ID == "" || strings.TrimSpace(task.Cron) == "" || task.Cwd == "" {
+			continue
+		}
+		if filepath.Clean(task.Cwd) != want {
+			otherFolder++
+			continue
+		}
+		prompt, ok := claudeTaskPrompt(task)
+		if !ok {
+			unreadable++
+			continue
+		}
+		out = append(out, claudeTaskSchedule(task, prompt))
+	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	seen = claudeScheduleSeen{files: files, tasks: len(tasks), otherFolder: otherFolder}
+	logOnChange("claude_schedules|"+folder, "[FOLDER_SETUP] event=schedules_scanned source=claude_desktop folder=%q files=%d tasks=%d matched=%d other_folder=%d unreadable=%d", filepath.Base(folder), files, len(tasks), len(out), otherFolder, unreadable)
 	return out, seen
+}
+
+// macScheduleForMachine is one of this Mac's Claude desktop tasks offered to a project on an SSH machine (#7280).
+// Claude desktop runs only on the Mac, so the Mac reads its tasks and the machine recreates the mapped ones.
+type macScheduleForMachine struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Detail    string `json:"detail"`
+	Cron      string `json:"cron"`
+	Enabled   bool   `json:"enabled"`
+	MacFolder string `json:"mac_folder"`
+	Mapped    bool   `json:"mapped"`
+	// Prompt is the task's instructions with its Mac folder rewritten to the machine's, for mapped tasks only.
+	Prompt string `json:"prompt,omitempty"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// macSchedulesForMachine maps this Mac's Claude desktop tasks onto a project folder on an SSH machine: a task moves
+// when its Mac folder is the project's Mac copy (macFolder) or has the same folder name; the rest say why not.
+func macSchedulesForMachine(machineFolder, macFolder, machine string) []macScheduleForMachine {
+	_, tasks := readClaudeDesktopTasks()
+	home, _ := os.UserHomeDir()
+	short := func(path string) string {
+		if home != "" && (path == home || strings.HasPrefix(path, home+"/")) {
+			return "~" + strings.TrimPrefix(path, home)
+		}
+		return path
+	}
+	out := []macScheduleForMachine{}
+	for _, task := range tasks {
+		if task.ID == "" || strings.TrimSpace(task.Cron) == "" || task.Cwd == "" {
+			continue
+		}
+		cwd := filepath.Clean(task.Cwd)
+		row := macScheduleForMachine{ID: task.ID, Name: firstNonEmptyTrimmed(task.DisplayName, task.ID), Detail: scheduleDetail(task.Cron), Cron: strings.TrimSpace(task.Cron), Enabled: task.Enabled, MacFolder: short(cwd)}
+		row.Mapped = (macFolder != "" && cwd == filepath.Clean(macFolder)) || filepath.Base(cwd) == filepath.Base(filepath.Clean(machineFolder))
+		if !row.Mapped {
+			row.Reason = fmt.Sprintf("It runs in %s on your Mac, and that folder isn't this project.", short(cwd))
+		} else if prompt, ok := claudeTaskPrompt(task); !ok {
+			row.Mapped, row.Reason = false, "Its instructions on your Mac can't be read."
+		} else {
+			row.Prompt = strings.ReplaceAll(prompt, cwd, machineFolder)
+		}
+		logOnChange("mac_schedule|"+machine+"|"+machineFolder+"|"+task.ID, "[FOLDER_SETUP] event=mac_schedule machine=%q machine_folder=%q task=%q mac_folder=%q mapped=%t reason=%q", machine, filepath.Base(machineFolder), row.Name, filepath.Base(cwd), row.Mapped, row.Reason)
+		out = append(out, row)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Mapped != out[j].Mapped {
+			return out[i].Mapped
+		}
+		return out[i].Name < out[j].Name
+	})
+	return out
 }
 
 // schedulesNote says in plain words why a folder has no schedules to bring in (#7241, bug 11), so an empty

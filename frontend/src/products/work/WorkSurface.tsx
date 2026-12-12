@@ -65,7 +65,7 @@ import { activateTab } from '../../utils/activateTab'
 import { loadWorkProductCommands } from './workData'
 import { CREW_PRODUCT, ProjectProductProvider, type ProjectProductConfig } from './projectProduct'
 import { workProjectActivity } from './workProjectPresentation'
-import { importFolderChats, importFolderSetup, type FolderSetupResult } from './FolderSetup'
+import { importFolderChats, importFolderSetup, type FolderSetupResult, type MacSchedule } from './FolderSetup'
 import { FOLDER_CHAT_IMPORTED_EVENT, type ImportedFolderChat } from './agentStartOption'
 import { StartPage, type StartFolder, type StartServer } from './StartPage'
 import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
@@ -2310,7 +2310,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
   }, [setSplitRatio])
   const resetDashboardPaneWidth = useCallback(() => setSplitRatio(0.5, true), [setSplitRatio])
 
-  const createProject = useCallback(async (title: string, description: string, icon?: string, runsOn?: RunsOnSelection, onboarding?: CrewOnboarding, rootPath?: string, localChats?: { chats: LocalChat[]; claudeDir?: string }, firstMessage?: string, connection?: string, setupIds?: string[]) => {
+  const createProject = useCallback(async (title: string, description: string, icon?: string, runsOn?: RunsOnSelection, onboarding?: CrewOnboarding, rootPath?: string, localChats?: { chats: LocalChat[]; claudeDir?: string; schedules?: MacSchedule[] }, firstMessage?: string, connection?: string, setupIds?: string[]) => {
     if (creating) return
     const user = useAuthStore.getState().user
     const server = useWorkspaceConnectionStore.getState().activeWorkspaceId
@@ -2326,9 +2326,9 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
       // shows what came in. A chat that can't be copied leaves the project as it is, rather than a failed Create.
       let imported: ImportedLocalChat | undefined
       const results: FolderSetupResult[] = []
-      if (setupIds?.length && rootPath) {
+      if ((setupIds?.length || localChats?.schedules?.length) && rootPath) {
         try {
-          results.push(...await importFolderSetup(created.id, setupIds, undefined, connection))
+          results.push(...await importFolderSetup(created.id, setupIds || [], undefined, connection, localChats?.schedules))
           if (!isCurrent()) return
         } catch {
           if (!isCurrent()) return
@@ -2471,7 +2471,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                 <StartPage mode="new" place={startPlace} canChooseFolder={startCanChooseFolder} submitting={creating} error={createError}
                   servers={startServers}
                   onSend={(text: string, folder: StartFolder, server?: StartServer, runsOn?: RunsOnSelection) => { void createProject('', '', undefined, runsOn, undefined, folder, undefined, text, server?.id) }}
-                  onBringInSetup={startCanChooseFolder ? async (ids: string[], folder?: string, server?: StartServer, chats?: { chats: LocalChat[]; claudeDir?: string }) => { if (folder) await createProject('', '', undefined, undefined, undefined, folder, chats, undefined, server?.id, ids) } : undefined} />
+                  onBringInSetup={startCanChooseFolder ? async (ids: string[], folder?: string, server?: StartServer, chats?: { chats: LocalChat[]; claudeDir?: string; schedules?: MacSchedule[] }) => { if (folder) await createProject('', '', undefined, undefined, undefined, folder, chats, undefined, server?.id, ids) } : undefined} />
               </div>
             </div>
           ) : !selected ? (

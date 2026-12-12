@@ -8,18 +8,18 @@ import { RemoteFolderPickerModal } from './RemoteFolderPickerModal'
 
 /** One thing a folder's Claude Code, Codex or Cursor setup can bring in (server: folder_setup_import.go, #6160). */
 export type FolderSetupItem = { id: string; kind: string; name: string; detail?: string; source: string; checked: boolean; note?: string }
-export type FolderSetupScan = { items: FolderSetupItem[]; native?: string[]; summary?: string; /** Why no schedules were found, when none were (#7241). */ schedules_note?: string; /** Why it could not be read, in the server's words. */ error?: string }
+export type FolderSetupScan = { items: FolderSetupItem[]; native?: string[]; summary?: string; /** Why no schedules were found, when none were (#7241). */ schedules_note?: string; /** The folder's path on the machine that scanned it. */ folder?: string; /** Why it could not be read, in the server's words. */ error?: string }
+/** One of this Mac's Claude desktop tasks for a project on an SSH machine (#7280): mapped to the project's folder there, or why not. */
+export type MacSchedule = { id: string; name: string; detail: string; cron: string; enabled: boolean; mac_folder: string; mapped: boolean; prompt?: string; reason?: string }
 export type FolderSetupResult = { id: string; kind: string; name: string; status: 'added' | 'needs_key' | 'failed'; message?: string }
 
-const GROUPS: { kinds: string[]; title: string; line: string }[] = [
-  { kinds: ['rules'], title: 'Instructions', line: 'become this project’s instructions' },
-  { kinds: ['agent'], title: 'Agents', line: 'become project agents in the left menu' },
-  { kinds: ['skill', 'command', 'prompt'], title: 'Skills and commands', line: 'become project skills' },
-  { kinds: ['mcp'], title: 'MCP servers', line: 'connected to this project' },
-  { kinds: ['env'], title: 'Secrets', line: 'saved in this project’s Vault, by name' },
-  { kinds: ['schedule'], title: 'Schedules', line: 'scheduled jobs from Claude desktop, crontab or systemd timers; same time, run here' },
-  { kinds: ['memory', 'scripts'], title: 'Memory and commands to run', line: 'memory goes to MEMORY.md; scripts become saved commands' },
+// One row per kind (owner, 12 Dec, #7280): a tick and a one-line summary; the items are under Details.
+const ROWS: { id: string; kinds: string[]; title: string }[] = [
+  { id: 'setup', kinds: ['rules', 'agent', 'skill', 'command', 'prompt', 'mcp', 'memory', 'scripts'], title: 'Setup' },
+  { id: 'schedules', kinds: ['schedule'], title: 'Schedules' },
+  { id: 'env', kinds: ['env'], title: 'Secrets from .env' },
 ]
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
 /** Scans a folder (before the project exists) or a project's own folder. The server decides what is found. */
 export function useFolderSetupScan(params: { folder?: string; project_id?: string; from?: string } | null, connection?: string): FolderSetupScan | null {
@@ -43,9 +43,28 @@ export function useFolderSetupScan(params: { folder?: string; project_id?: strin
   return scan
 }
 
-/** Brings the chosen items into the project; from: another folder on the project's machine instead of its own (#6205). */
-export function importFolderSetup(projectId: string, ids: string[], from?: string, connection?: string): Promise<FolderSetupResult[]> {
-  return api.post<{ results: FolderSetupResult[] }>('/api/agent-profiles/work/folder-setup', { project_id: projectId, ids, from }, { connection }).then(({ data }) => data.results || [])
+/** Brings the chosen items into the project; from: another folder on the project's machine instead of its own (#6205);
+ * schedules: the Mac's Claude desktop tasks mapped to a project on an SSH machine (#7280). */
+export function importFolderSetup(projectId: string, ids: string[], from?: string, connection?: string, schedules: MacSchedule[] = []): Promise<FolderSetupResult[]> {
+  if (!ids.length && !schedules.length) return Promise.resolve([])
+  return api.post<{ results: FolderSetupResult[] }>('/api/agent-profiles/work/folder-setup', { project_id: projectId, ids, from, schedules: schedules.map(({ id, name, cron, enabled, prompt }) => ({ id, name, cron, enabled, prompt })) }, { connection }).then(({ data }) => data.results || [])
+}
+
+/** This Mac's Claude desktop tasks, mapped onto a project folder on an SSH machine (#7280). Claude desktop runs only on
+ * the Mac, so the Mac's own server reads them; the machine then makes the mapped ones its schedules. */
+export function useMacSchedules(machineFolder: string | undefined, machineName: string | undefined): MacSchedule[] | null {
+  const [list, setList] = useState<MacSchedule[] | null>(null)
+  useEffect(() => {
+    // A machine whose AgentWorks doesn't say its folder yet gets none rather than a wait that never ends.
+    setList(machineFolder ? null : [])
+    if (!machineFolder || !machineName) return
+    const abort = new AbortController()
+    void api.get<{ schedules?: MacSchedule[] }>('/api/agent-profiles/work/folder-setup', { params: { machine_folder: machineFolder, machine: machineName }, connection: 'local', signal: abort.signal })
+      .then(({ data }) => { if (!abort.signal.aborted) setList(data.schedules || []) })
+      .catch(() => { if (!abort.signal.aborted) setList([]) })
+    return () => abort.abort()
+  }, [machineFolder, machineName])
+  return list
 }
 
 const baseName = (path: string) => path.replace(/\/+$/, '').split('/').pop() || path
@@ -134,17 +153,18 @@ export function useProjectSetupImport(projectId?: string, folderLabel = 'this fo
   const pickOther = machine ? async () => { setBrowsing(true) }
     : pick && !connection ? async () => { const folder = await pick().catch(() => null); if (folder) { setFrom(folder); setOpen(true) } } : undefined
   const scan = from ? other : own
+  const macSchedules = useMacSchedules(open && machine ? scan?.folder : undefined, machine?.name)
   const picker = browsing && machine ? <RemoteFolderPickerModal connectionId={machine.id} machineName={machine.name} initialPath={from || '~'}
     onSelect={folder => { setBrowsing(false); setFrom(folder); setOpen(true) }} onClose={() => setBrowsing(false)} /> : null
-  const bringIn = async (ids: string[], chosenChats: LocalChat[]) => {
-    const results = ids.length ? await importFolderSetup(projectId!, ids, from) : []
+  const bringIn = async (ids: string[], chosenChats: LocalChat[], chosenSchedules: MacSchedule[]) => {
+    const results = await importFolderSetup(projectId!, ids, from, undefined, chosenSchedules)
     if (!chosenChats.length || !withChats) return results
     const done = await importFolderChats(chosenChats, { project_id: projectId, ...(from ? { from } : {}), ...(claude.claudeDir ? { claude_dir: claude.claudeDir } : {}) }, withChats.connection)
     // Open the newest last, so it is the one in front.
     for (const chat of [...done.imported].reverse()) await withChats.onImported(chat)
     return [...results, ...done.results]
   }
-  const setupSheet = open && projectId && scan ? <FolderSetupSheet key={from || ''} folder={from ? baseName(from) : folderLabel} scan={scan}
+  const setupSheet = open && projectId && scan ? <FolderSetupSheet key={from || ''} folder={from ? baseName(from) : folderLabel} scan={scan} macSchedules={machine ? macSchedules : undefined} machineName={machine?.name}
     chats={withChats ? { ...chats, claudeFolder: claude.claudeDir, onClaudeFolder: claude.setClaudeDir, onBrowseClaude: claude.onBrowseClaude } : undefined}
     onOtherFolder={pickOther ? () => void pickOther() : undefined}
     onImport={bringIn} onClose={() => { setOpen(false); setFrom(undefined); claude.setClaudeDir(undefined) }} /> : null
@@ -177,81 +197,104 @@ export function FolderSetupSummary({ folder, results, onClose }: { folder: strin
   </div>
 }
 
-/** The checklist: the folder's chats (newest ticked) and everything in its setup, ticked as the server suggests (secrets
- * off), one button to bring it all in (#7241). */
-export function FolderSetupSheet({ folder, scan, chats, onImport, onClose, onOtherFolder }: { folder: string; scan: FolderSetupScan; chats?: FolderSheetChats; onImport: (ids: string[], chats: LocalChat[]) => Promise<FolderSetupResult[] | void>; onClose: () => void; onOtherFolder?: () => void }) {
+/** The sheet: one row per kind (Chats, Setup, Schedules, Secrets), each one tick with a one-line summary; Details lists
+ * the items to untick one by one (owner, 12 Dec, #7280). Chats start with the newest ticked; setup as the server
+ * suggests (secrets off). A project on an SSH machine also gets the Mac's Claude schedules that map to its folder. */
+export function FolderSetupSheet({ folder, scan, chats, macSchedules, machineName, onImport, onClose, onOtherFolder }: { folder: string; scan: FolderSetupScan; chats?: FolderSheetChats; macSchedules?: MacSchedule[] | null; machineName?: string; onImport: (ids: string[], chats: LocalChat[], schedules: MacSchedule[]) => Promise<FolderSetupResult[] | void>; onClose: () => void; onOtherFolder?: () => void }) {
   const [chosen, setChosen] = useState(() => new Set(scan.items.filter(item => item.checked).map(item => item.id)))
   const [chosenChats, setChosenChats] = useState<Set<string>>(new Set())
-  const [allChats, setAllChats] = useState(false)
+  const [chosenMac, setChosenMac] = useState<Set<string>>(new Set())
+  const [details, setDetails] = useState<Record<string, boolean>>({})
   const [typing, setTyping] = useState(false)
   const [typed, setTyped] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [results, setResults] = useState<FolderSetupResult[] | null>(null)
   const list = chats?.list
-  // The newest chat is ticked when the list arrives.
-  useEffect(() => { setChosenChats(new Set(list?.[0] ? [list[0].id] : [])); setAllChats(false) }, [list])
-  const groups = useMemo(() => GROUPS.map(group => ({ ...group, items: scan.items.filter(item => group.kinds.includes(item.kind)) }))
-    .filter(group => group.items.length || (group.kinds.includes('schedule') && scan.schedules_note)), [scan])
-  const toggle = (id: string) => setChosen(previous => { const next = new Set(previous); if (next.has(id)) next.delete(id); else next.add(id); return next })
-  const toggleChat = (id: string) => setChosenChats(previous => { const next = new Set(previous); if (next.has(id)) next.delete(id); else next.add(id); return next })
+  // The newest chat, and every Mac schedule that maps here, start ticked.
+  useEffect(() => { setChosenChats(new Set(list?.[0] ? [list[0].id] : [])) }, [list])
+  const movable = useMemo(() => (macSchedules || []).filter(row => row.mapped), [macSchedules])
+  useEffect(() => { setChosenMac(new Set(movable.map(row => row.id))) }, [movable])
+  const flip = <T,>(set: (fn: (previous: Set<T>) => Set<T>) => void, id: T) => set(previous => { const next = new Set(previous); if (next.has(id)) next.delete(id); else next.add(id); return next })
   const pickedChats = (list || []).filter(chat => chosenChats.has(chat.id))
+  const pickedMac = movable.filter(row => chosenMac.has(row.id))
   const bringIn = async () => {
     setBusy(true); setError('')
-    try { const done = await onImport([...chosen], pickedChats); if (done) setResults(done); else onClose() } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not bring it in. Try again.') } finally { setBusy(false) }
+    try { const done = await onImport([...chosen], pickedChats, pickedMac); if (done) setResults(done); else onClose() } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not bring it in. Try again.') } finally { setBusy(false) }
   }
-  const nChats = pickedChats.length
-  const label = nChats && chosen.size ? `Bring in ${nChats} chat${nChats === 1 ? '' : 's'} and the setup` : nChats ? `Bring in ${nChats} chat${nChats === 1 ? '' : 's'}` : `Bring in ${chosen.size} item${chosen.size === 1 ? '' : 's'}`
-  const shownChats = allChats ? list || [] : (list || []).slice(0, 6)
   const applyTyped = () => { chats?.onClaudeFolder(typed); setTyping(false) }
+  const nothing = chosen.size === 0 && pickedChats.length === 0 && pickedMac.length === 0
+  const box = 'h-3.5 w-3.5 shrink-0 accent-primary'
+  const itemRow = (key: string, on: boolean, toggle: () => void, name: string, detail?: string, note?: string, testId?: string) => <div key={key} data-testid={testId}>
+    <label className="flex cursor-pointer items-center gap-2.5 py-0.5"><input type="checkbox" checked={on} onChange={toggle} className={box} /><span className="min-w-0 flex-1 truncate">{name}{detail && <span className="text-muted-foreground"> · {detail}</span>}</span></label>
+    {note && <p className="pl-6 text-[11.5px] text-muted-foreground">{note}</p>}
+  </div>
+  // Every row: a tick for all of it, its summary, and Details with its items.
+  const row = (id: string, title: string, line: string, state: 'all' | 'some' | 'none', setAll: (on: boolean) => void, body: ReactNode) => <div key={id} data-testid="folder-sheet-row" className="border-t border-border px-4 py-2.5">
+    <div className="flex items-center gap-2.5">
+      <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5"><input type="checkbox" aria-label={title} checked={state !== 'none'} ref={el => { if (el) el.indeterminate = state === 'some' }} onChange={() => setAll(state === 'none')} className={box} />
+        <span className="min-w-0"><span className="block text-sm">{title}</span><span className="block truncate text-xs text-muted-foreground">{line}</span></span></label>
+      <button type="button" onClick={() => setDetails(previous => ({ ...previous, [id]: !previous[id] }))} className="shrink-0 text-xs text-primary hover:underline">{details[id] ? 'Hide' : 'Details'}</button>
+    </div>
+    {details[id] && <div className="ml-6 mt-1.5 space-y-0.5 text-[12.5px]">{body}</div>}
+  </div>
+  const stateOf = (ids: string[], picked: (id: string) => boolean): 'all' | 'some' | 'none' => { const n = ids.filter(picked).length; return n === 0 ? 'none' : n === ids.length ? 'all' : 'some' }
+  const rows: ReactNode[] = []
+  if (chats) {
+    const ids = (list || []).map(chat => chat.id)
+    const newest = list?.[0]
+    rows.push(row('chats', 'Chats', !list ? 'Looking for chats…' : chats.error || (newest ? `Newest: “${newest.title}” · ${pickedChats.length} of ${list.length}` : `No chats in ${folder}`),
+      ids.length ? stateOf(ids, id => chosenChats.has(id)) : 'none', on => setChosenChats(new Set(on ? (newest ? [newest.id] : []) : [])),
+      <>{(list || []).map(chat => itemRow(chat.id, chosenChats.has(chat.id), () => flip(setChosenChats, chat.id), chat.title, `${localChatProgram(chat.provider).name} · ${new Date(chat.updated_at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`, undefined, 'folder-chat-row'))}
+        <p className="pt-1 text-[11.5px] text-muted-foreground">Claude chats from {chats.claudeFolder ? chats.claudeFolder.replace(/^\/(Users|home)\/[^/]+/, '~') : '~/.claude'} · {chats.claudeFolder ? <button type="button" onClick={() => chats.onClaudeFolder(undefined)} className="text-primary hover:underline">Back to ~/.claude</button> : !typing && <button type="button" onClick={() => { setTyped(''); setTyping(true) }} className="text-primary hover:underline">Another Claude folder…</button>}</p>
+        {typing && <form className="flex items-center gap-1.5 pt-1" onSubmit={event => { event.preventDefault(); applyTyped() }}>
+          <input autoFocus value={typed} onChange={event => setTyped(event.target.value)} placeholder="~/.claude-work" aria-label="Claude folder" className="min-w-0 flex-1 rounded-md border border-border bg-background px-2 py-1 text-xs" />
+          <button type="submit" disabled={!typed.trim()} className="rounded-md border border-border px-2 py-1 text-xs disabled:opacity-50">Use</button>
+          {chats.onBrowseClaude && <button type="button" onClick={() => { setTyping(false); chats.onBrowseClaude?.() }} className="rounded-md border border-border px-2 py-1 text-xs">Choose…</button>}
+          <button type="button" onClick={() => setTyping(false)} className="px-1 text-xs text-muted-foreground hover:text-foreground">Cancel</button>
+        </form>}</>))
+  }
+  for (const kind of ROWS) {
+    const items = scan.items.filter(item => kind.kinds.includes(item.kind))
+    const mac = kind.id === 'schedules' ? macSchedules || [] : []
+    if (!items.length && !mac.length && !(kind.id === 'schedules' && (scan.schedules_note || macSchedules === null))) continue
+    const ids = items.map(item => item.id)
+    const macIds = mac.filter(entry => entry.mapped).map(entry => entry.id)
+    const all = [...ids, ...macIds.map(id => `mac:${id}`)]
+    const picked = (id: string) => id.startsWith('mac:') ? chosenMac.has(id.slice(4)) : chosen.has(id)
+    const setAll = (on: boolean) => {
+      setChosen(previous => { const next = new Set(previous); for (const item of items) { if (on && (item.checked || kind.id === 'env')) next.add(item.id); else next.delete(item.id) } return next })
+      if (kind.id === 'schedules') setChosenMac(new Set(on ? macIds : []))
+    }
+    const notMoved = mac.filter(entry => !entry.mapped).length
+    const line = kind.id === 'setup' ? scan.summary || plural(items.length, 'item')
+      : kind.id === 'env' ? items[0]?.name || '.env'
+      : macSchedules === null && !items.length ? 'Looking for Claude schedules on your Mac…'
+      : items.length || mac.length ? [items.length ? plural(items.length, 'schedule') + ' here' : '', macIds.length ? `${macIds.length} from Claude on your Mac` : '', notMoved ? `${notMoved} can’t move` : ''].filter(Boolean).join(' · ')
+      : scan.schedules_note || 'None found'
+    rows.push(row(kind.id, kind.title, line, all.length ? stateOf(all, picked) : 'none', setAll, <>
+      {items.map(item => itemRow(item.id, chosen.has(item.id), () => flip(setChosen, item.id), item.name, item.detail || item.source, item.note))}
+      {mac.map(entry => entry.mapped ? itemRow(`mac:${entry.id}`, chosenMac.has(entry.id), () => flip(setChosenMac, entry.id), entry.name, `${entry.detail} · will run in this project’s folder on ${machineName || 'the machine'} (was ${entry.mac_folder} on your Mac)`)
+        : <p key={`mac:${entry.id}`} className="text-muted-foreground">— {entry.name}: Not brought in. {entry.reason}</p>)}
+      {!items.length && !mac.length && <p className="text-muted-foreground">{scan.schedules_note}</p>}
+    </>))
+  }
   return <div role="dialog" aria-modal="true" aria-label={`Bring in ${folder}`} data-testid="folder-sheet" className="fixed inset-0 z-50 grid place-items-center bg-background/70 p-4 backdrop-blur-sm" onMouseDown={event => { if (event.target === event.currentTarget && !busy) onClose() }}>
-    {results ? <FolderSetupSummary folder={folder} results={results} onClose={onClose} /> : <div className="flex max-h-[85vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-xl">
-      <div className="border-b border-border px-4 pb-3 pt-4">
-        <b>Bring in {folder}</b>
-        <p className="mt-1 text-xs text-muted-foreground">{chats ? 'Its chats become agents you can keep talking to, and its Claude Code, Codex and Cursor setup becomes this project’s.' : 'We looked in this folder for Claude Code, Codex and Cursor setup.'} Untick anything you don’t want. Nothing in the folder changes.{onOtherFolder && <> <button type="button" onClick={onOtherFolder} className="text-primary hover:underline">Choose another folder…</button></>}</p>
-        {scan.native && scan.native.length > 0 && <p className="mt-1 text-xs text-muted-foreground">{scan.native.join(' and ')} {scan.native.length === 1 ? 'is' : 'are'} already read by this project’s coding apps.</p>}
+    {results ? <FolderSetupSummary folder={folder} results={results} onClose={onClose} /> : <div className="flex max-h-[85vh] w-full max-w-md flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-xl">
+      <div className="px-4 pb-2.5 pt-4">
+        <b>Bring in {folder}{machineName ? ` on ${machineName}` : ''}</b>
+        <p className="mt-0.5 text-xs text-muted-foreground">Chats become agents; setup and schedules become this project’s. Nothing in the folder changes.</p>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {chats && <section className="border-b border-border/60 px-4 py-2.5" aria-label="Chats">
-          <h3 className="mb-1 flex justify-between gap-2 text-xs font-semibold">Chats<span className="font-normal text-muted-foreground">each becomes an agent in the left menu</span></h3>
-          <p className="mb-1 text-[11.5px] text-muted-foreground">Claude chats from {chats.claudeFolder ? chats.claudeFolder.replace(/^\/(Users|home)\/[^/]+/, '~') : '~/.claude'} · {typing ? null : <button type="button" onClick={() => { setTyped(chats.claudeFolder || ''); setTyping(true) }} className="text-primary hover:underline">Look in another Claude folder…</button>}
-            {chats.claudeFolder && !typing && <> · <button type="button" onClick={() => chats.onClaudeFolder(undefined)} className="text-primary hover:underline">Back to ~/.claude</button></>}</p>
-          {typing && <form className="mb-1.5 flex items-center gap-1.5" onSubmit={event => { event.preventDefault(); applyTyped() }}>
-            <input autoFocus value={typed} onChange={event => setTyped(event.target.value)} placeholder="~/.claude-work" aria-label="Claude folder" className="min-w-0 flex-1 rounded-md border border-border bg-background px-2 py-1 text-xs" />
-            <button type="submit" disabled={!typed.trim()} className="rounded-md border border-border px-2 py-1 text-xs disabled:opacity-50">Use</button>
-            {chats.onBrowseClaude && <button type="button" onClick={() => { setTyping(false); chats.onBrowseClaude?.() }} className="rounded-md border border-border px-2 py-1 text-xs">Choose…</button>}
-            <button type="button" onClick={() => setTyping(false)} className="px-1 text-xs text-muted-foreground hover:text-foreground">Cancel</button>
-          </form>}
-          {!list ? <p role="status" className="flex items-center gap-2 py-1 text-[13px] text-muted-foreground"><Loader2 className="h-3.5 w-3.5 animate-spin" />Looking for chats…</p>
-            : chats.error ? <p role="alert" className="py-1 text-[13px] text-muted-foreground">{chats.error}</p>
-            : list.length === 0 ? <p className="py-1 text-[13px] text-muted-foreground">No Claude Code, Codex or Cursor chats in {folder}.</p>
-            : <>{shownChats.map(chat => <label key={chat.id} data-testid="folder-chat-row" className="flex cursor-pointer items-center gap-2.5 py-1 text-[13px]">
-              <input type="checkbox" checked={chosenChats.has(chat.id)} onChange={() => toggleChat(chat.id)} className="h-3.5 w-3.5 accent-primary" />
-              <img alt="" src={`/provider-icons/${localChatProgram(chat.provider).icon}`} className="h-3.5 w-3.5 shrink-0 object-contain" />
-              <span className="min-w-0 flex-1 truncate">{chat.title}</span>
-              <span className="shrink-0 text-[11px] text-muted-foreground">{new Date(chat.updated_at).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</span>
-            </label>)}
-            {!allChats && list.length > shownChats.length && <button type="button" onClick={() => setAllChats(true)} className="py-1 text-xs text-primary hover:underline">Show {list.length - shownChats.length} more</button>}</>}
-        </section>}
-        {groups.length === 0 && !chats && <p role={scan.error ? 'alert' : undefined} className="px-4 py-6 text-center text-sm text-muted-foreground">{scan.error || `Nothing to bring in from ${folder}.`}{onOtherFolder ? ' Try another folder.' : ''}</p>}
-        {groups.length === 0 && chats && scan.error && <p role="alert" className="px-4 py-2.5 text-[13px] text-muted-foreground">Setup: {scan.error}</p>}
-        {groups.map(group => <section key={group.title} className="border-b border-border/60 px-4 py-2.5">
-          <h3 className="mb-1 flex justify-between gap-2 text-xs font-semibold">{group.title}<span className="font-normal text-muted-foreground">{group.line}</span></h3>
-          {group.items.length === 0 && group.kinds.includes('schedule') && <p className="py-1 text-[12px] text-muted-foreground">{scan.schedules_note}</p>}
-          {group.items.map(item => <div key={item.id}>
-            <label className="flex cursor-pointer items-center gap-2.5 py-1 text-[13px]">
-              <input type="checkbox" checked={chosen.has(item.id)} onChange={() => toggle(item.id)} className="h-3.5 w-3.5 accent-primary" />
-              <span className="min-w-0 flex-1 truncate" title={item.detail}>{item.name}{item.detail && <span className="text-muted-foreground"> — {item.detail}</span>}</span>
-              <span className="shrink-0 rounded-full border border-border px-2 text-[10.5px] text-muted-foreground">{item.source}</span>
-            </label>
-            {item.note && <p className="-mt-0.5 mb-1 pl-6 text-[11.5px] text-muted-foreground">{item.note}</p>}
-          </div>)}
-        </section>)}
+        {rows.length ? rows : <p role={scan.error ? 'alert' : undefined} className="border-t border-border px-4 py-6 text-center text-sm text-muted-foreground">{scan.error || `Nothing to bring in from ${folder}.`}</p>}
       </div>
       {error && <p role="alert" className="px-4 pt-2 text-xs text-destructive">{error}</p>}
-      <div className="flex items-center justify-between gap-2 bg-muted/40 px-4 py-3">
-        <button type="button" disabled={busy} onClick={onClose} className="text-sm text-muted-foreground hover:text-foreground">Skip</button>
-        <button type="button" disabled={busy || (chosen.size === 0 && nChats === 0)} onClick={() => void bringIn()} className="inline-flex items-center gap-2 rounded-md bg-primary px-3.5 py-1.5 text-sm font-medium text-primary-foreground disabled:opacity-50">{busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}{label}</button>
+      <div className="flex items-center justify-between gap-2 border-t border-border px-4 py-3">
+        {onOtherFolder ? <button type="button" disabled={busy} onClick={onOtherFolder} className="text-xs text-muted-foreground hover:text-foreground">Another folder…</button> : <span />}
+        <span className="flex items-center gap-3">
+          <button type="button" disabled={busy} onClick={onClose} className="text-sm text-muted-foreground hover:text-foreground">Skip</button>
+          <button type="button" disabled={busy || nothing} onClick={() => void bringIn()} className="inline-flex items-center gap-2 rounded-md bg-primary px-3.5 py-1.5 text-sm font-medium text-primary-foreground disabled:opacity-50">{busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}Bring in</button>
+        </span>
       </div>
     </div>}
   </div>

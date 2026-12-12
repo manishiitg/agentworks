@@ -275,6 +275,8 @@ export const checks = [
       } else {
         await seen(page, 'agent-start-setup').click()
         const picker = page.getByTestId('folder-sheet')
+        // Chats are the sheet's first row; its chats are under Details (#7280).
+        await picker.getByTestId('folder-sheet-row').first().getByRole('button', { name: 'Details' }).click()
         await picker.getByTestId('folder-chat-row').first().waitFor()
         const titles = await picker.getByTestId('folder-chat-row').allInnerTexts()
         await picker.getByRole('button', { name: 'Skip' }).click()

@@ -34,4 +34,17 @@ func TestClaudeDesktopSchedulesForFolder(t *testing.T) {
 	if detail := scheduleDetail(got[0].Cron); detail != "Every day at 22:00" {
 		t.Fatalf("detail = %q", detail)
 	}
+	// #7280: a project on an SSH machine gets the Mac's tasks; one in a folder of the same name moves there, with its
+	// Mac paths rewritten; one elsewhere is listed with the reason and no instructions.
+	if err := os.WriteFile(skill, []byte("Check "+folder+"/logs and report.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	machineFolder := "/home/dev/" + filepath.Base(folder)
+	rows := macSchedulesForMachine(machineFolder, "", "devbox")
+	if len(rows) != 2 || !rows[0].Mapped || rows[0].Name != "Daily check" || rows[0].Prompt != "Check "+machineFolder+"/logs and report." {
+		t.Fatalf("mapped = %+v", rows)
+	}
+	if rows[1].Mapped || rows[1].Prompt != "" || rows[1].Reason == "" {
+		t.Fatalf("not mapped = %+v", rows[1])
+	}
 }

@@ -7,7 +7,7 @@ import api, { agentApi } from '../../services/api'
 import { ChatComposerSendButton } from '../../components/chat/ChatComposer'
 import { TID } from '../../testids'
 import { desktopLabels } from '../../utils/desktopPlatform'
-import { FolderSetupSheet, FolderSetupSummary, useClaudeFolderChoice, useFolderChats, useFolderSetupScan, useProjectSetupImport, type FolderSetupResult } from './FolderSetup'
+import { FolderSetupSheet, FolderSetupSummary, useClaudeFolderChoice, useFolderChats, useFolderSetupScan, useMacSchedules, useProjectSetupImport, type FolderSetupResult, type MacSchedule } from './FolderSetup'
 import type { ImportedLocalChat, LocalChat } from './LocalChatPicker'
 import { ConnectSSHModal } from './ConnectSSHModal'
 import { PLACE_BROWSER, PlaceCards, type PlaceCard } from './PlaceCards'
@@ -55,7 +55,7 @@ export function StartPage({ mode, place, projectId, projectFolder, canChooseFold
   /** Bring in a folder (#6160, #7241): its chats and its Claude Code, Codex and Cursor setup, offered once a folder is
    * chosen. Mode new creates the project from the folder first; it returns the results to show, or nothing when the
    * project opens. */
-  onBringInSetup?: (ids: string[], folder?: string, server?: StartServer, chats?: { chats: LocalChat[]; claudeDir?: string }) => Promise<FolderSetupResult[] | void>
+  onBringInSetup?: (ids: string[], folder?: string, server?: StartServer, chats?: { chats: LocalChat[]; claudeDir?: string; schedules?: MacSchedule[] }) => Promise<FolderSetupResult[] | void>
   /** Mode project: a chat brought in from the folder, to open as an agent. */
   onChatImported?: (chat: ImportedLocalChat) => void
   /** What a just-finished setup import brought in, shown once on the new project's page. */
@@ -129,6 +129,8 @@ export function StartPage({ mode, place, projectId, projectFolder, canChooseFold
   const project = useProjectSetupImport(mode === 'project' && onBringInSetup ? projectId : undefined, projectFolder || 'this folder', onChatImported ? { onImported: onChatImported } : undefined)
   // Mode new: the chosen folder's chats, or those in another Claude folder, in the same sheet (#7241).
   const claude = useClaudeFolderChoice(isSSH && liveServer ? { id: liveServer.id, name: liveServer.name } : undefined)
+  // A new project on an SSH machine also gets the Mac's Claude schedules that map to its folder (#7280).
+  const newMacSchedules = useMacSchedules(sheet && isSSH && folder ? folder : undefined, isSSH ? liveServer?.name : undefined)
   const newChats = useFolderChats(sheet && folder ? { root_path: folder, ...(claude.claudeDir ? { claude_dir: claude.claudeDir } : {}) } : null, isSSH ? liveServer?.id : undefined)
   const setupFolder = mode === 'new' ? (folder ? folderName(folder) : '') : projectFolder || ''
   // Mode new on this Mac or an SSH machine: Send waits for a folder choice; an online server project needs none.
@@ -170,9 +172,9 @@ export function StartPage({ mode, place, projectId, projectFolder, canChooseFold
   ].filter(Boolean) as { key: string; icon: typeof Sparkles; label: string; line: string; run: () => void }[]
   return <div className="flex h-full min-h-0 w-full flex-col items-center justify-center gap-4 overflow-y-auto p-6 text-left" data-testid="work-start-page">
     {project.sheet}
-    {sheet && scan && onBringInSetup && <FolderSetupSheet folder={setupFolder} scan={scan}
+    {sheet && scan && onBringInSetup && <FolderSetupSheet folder={setupFolder} scan={scan} macSchedules={isSSH ? newMacSchedules : undefined} machineName={isSSH ? liveServer?.name : undefined}
       chats={{ ...newChats, claudeFolder: claude.claudeDir, onClaudeFolder: claude.setClaudeDir, onBrowseClaude: claude.onBrowseClaude }}
-      onImport={(ids, chats) => onBringInSetup(ids, mode === 'new' ? folder : undefined, isSSH ? liveServer : undefined, chats.length ? { chats, claudeDir: claude.claudeDir } : undefined)} onClose={() => { setSheet(false); claude.setClaudeDir(undefined) }} />}
+      onImport={(ids, chats, schedules) => onBringInSetup(ids, mode === 'new' ? folder : undefined, isSSH ? liveServer : undefined, { chats, claudeDir: claude.claudeDir, schedules })} onClose={() => { setSheet(false); claude.setClaudeDir(undefined) }} />}
     {claude.picker}
     {connectSSHOpen && <ConnectSSHModal
       onConnected={conn => {
