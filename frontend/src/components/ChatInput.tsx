@@ -1549,7 +1549,6 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   const imageUploadInputRef = useRef<HTMLInputElement>(null)
 
   const uploadFilesToChatRef = useRef<(files: File[]) => Promise<void>>(async () => {})
-  const dragCounterRef = useRef(0)
 
   // File selection dialog state
   const [showFileDialog, setShowFileDialog] = useState(false)
@@ -2947,40 +2946,54 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     return () => window.removeEventListener(TERMINAL_FILE_DROP_EVENT, drop)
   }, [tabSessionId, uploadFilesToChat])
 
-  const handleTextareaDragEnter = useCallback((event: React.DragEvent<HTMLTextAreaElement>) => {
+  // Clear the drag overlay if a file drag is cancelled or dropped outside the composer (#7225).
+  useEffect(() => {
+    if (!isDraggingFiles) return
+    const clear = () => setIsDraggingFiles(false)
+    window.addEventListener('dragend', clear)
+    window.addEventListener('drop', clear)
+    window.addEventListener('blur', clear)
+    return () => {
+      window.removeEventListener('dragend', clear)
+      window.removeEventListener('drop', clear)
+      window.removeEventListener('blur', clear)
+    }
+  }, [isDraggingFiles])
+
+  // Attach drag/drop to the full ChatComposerCard with a zero-layout-shift overlay
+  // so hovering over the 1-line textarea never pushes it out from under the cursor (#7225).
+  const handleComposerDragEnter = useCallback((event: React.DragEvent<HTMLDivElement>) => {
     if (!event.dataTransfer?.types?.includes('Files') && !hasChatFileDrag(event)) return
     event.preventDefault()
     event.stopPropagation()
-    dragCounterRef.current += 1
-    setIsDraggingFiles(true)
+    setIsDraggingFiles(prev => (prev ? prev : true))
   }, [])
 
-  const handleTextareaDragOver = useCallback((event: React.DragEvent<HTMLTextAreaElement>) => {
+  const handleComposerDragOver = useCallback((event: React.DragEvent<HTMLDivElement>) => {
     if (!event.dataTransfer?.types?.includes('Files') && !hasChatFileDrag(event)) return
     event.preventDefault()
     event.stopPropagation()
     event.dataTransfer.dropEffect = 'copy'
+    setIsDraggingFiles(prev => (prev ? prev : true))
   }, [])
 
-  const handleTextareaDragLeave = useCallback((event: React.DragEvent<HTMLTextAreaElement>) => {
+  const handleComposerDragLeave = useCallback((event: React.DragEvent<HTMLDivElement>) => {
     if (!event.dataTransfer?.types?.includes('Files') && !hasChatFileDrag(event)) return
     event.preventDefault()
     event.stopPropagation()
-    dragCounterRef.current = Math.max(0, dragCounterRef.current - 1)
-    if (dragCounterRef.current === 0) {
-      setIsDraggingFiles(false)
-    }
+    const nextTarget = event.relatedTarget as Node | null
+    if (nextTarget && event.currentTarget.contains(nextTarget)) return
+    setIsDraggingFiles(false)
   }, [])
 
 
-  const handleTextareaDrop = useCallback(async (event: React.DragEvent<HTMLTextAreaElement>) => {
+  const handleComposerDrop = useCallback(async (event: React.DragEvent<HTMLDivElement>) => {
     // A project file from Files or Changes joins the message as an @file reference, as the @ picker does.
     const projectFile = hasChatFileDrag(event) ? readChatFileDrag(event) : null
     if (projectFile && onlineAgentTab) {
       // A file from this Mac project's Files panel: the online agent gets a copy in its server project.
       event.preventDefault()
       event.stopPropagation()
-      dragCounterRef.current = 0
       setIsDraggingFiles(false)
       await copyMacFileToOnlineChat(projectFile.path)
       return
@@ -2988,7 +3001,6 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     if (projectFile) {
       event.preventDefault()
       event.stopPropagation()
-      dragCounterRef.current = 0
       setIsDraggingFiles(false)
       if (!activeTabId) return
       const caret = textareaRef.current?.selectionStart ?? inputText.length
@@ -3004,10 +3016,9 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       }, 0)
       return
     }
-    if (!event.dataTransfer?.files) return
+    if (!event.dataTransfer?.files?.length) return
     event.preventDefault()
     event.stopPropagation()
-    dragCounterRef.current = 0
     setIsDraggingFiles(false)
     const files = Array.from(event.dataTransfer.files)
     console.info('[CHAT_UPLOAD] files dropped', { count: files.length })
@@ -3347,7 +3358,16 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       {/* The transcript above ends with its own margin; keep the band's top
           padding small so the last message and the composer read as one column. */}
       <ChatComposerArea product={isProductSurface} className={inputPadX}>
-        <ChatComposerForm product={isProductSurface} onSubmit={handleSubmit} aboveCard={<>
+        <ChatComposerForm
+          product={isProductSurface}
+          onSubmit={handleSubmit}
+          cardProps={{
+            onDragEnter: handleComposerDragEnter,
+            onDragOver: handleComposerDragOver,
+            onDragLeave: handleComposerDragLeave,
+            onDrop: handleComposerDrop,
+          }}
+          aboveCard={<>
           {planReady && (
             <PlanReadyBar
               plan={latestPlanText || undefined}
@@ -3476,21 +3496,20 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
               aria-controls={showCommandDialog ? commandListId : showFileDialog ? fileListId : showCrewReferences ? referenceListId : undefined}
               aria-activedescendant={showCrewReferences ? activeReferenceOption : showCommandDialog || showFileDialog ? activeComposerOption : undefined}
               onPaste={event => { closeComposerPickers(); handlePaste(event) }}
-              onDragEnter={handleTextareaDragEnter}
-              onDragOver={handleTextareaDragOver}
-              onDragLeave={handleTextareaDragLeave}
-              onDrop={handleTextareaDrop}
               rows={isProductSurface ? 1 : undefined}
               placeholder={nextPrompt.text || (!isViewOnly && !pendingNativeChoice && !typedAnswer ? composerKeyHint(placeholder, isTurnInFlight, messageLimit) : placeholder)}
               title={nextPrompt.text ? 'Suggested next message. Tab to use; Escape to dismiss.' : undefined}
-              className={isDraggingFiles ? 'ring-2 ring-blue-500 border-blue-500 bg-blue-50/30 dark:bg-blue-900/10' : undefined}
               disabled={inputDisabled}
               data-testid="chat-input-textarea"
               data-chat-composer
             />
             </div>
             {isDraggingFiles && (
-              <div className="text-[11px] text-blue-600 dark:text-blue-400 px-1">
+              <div
+                aria-hidden="true"
+                data-testid="chat-input-drop-overlay"
+                className="pointer-events-none absolute inset-0 z-20 !mt-0 flex items-center justify-center rounded-[inherit] border-2 border-dashed border-primary bg-background/90 px-3 text-center text-xs font-medium text-primary"
+              >
                 {onlineProject && onlineProject.kind !== 'mac' ? `Drop files to send them · copied to ${onlineProject.name} on the server` : 'Drop files to add them to this message'}
               </div>
             )}
