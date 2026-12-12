@@ -1,7 +1,8 @@
 import { Avatar } from '../ui/Avatar'
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { desktopRequest } from '../../services/desktopConnections'
-import { answerTeamInvite, useTeamInvites, type TeamInvite, type TeamJoinPreview } from '../../products/work/teamApi'
+import { reportClientEvent } from '../../services/clientEvents'
+import { answerTeamInvite, useTeamInvites, type TeamInvite } from '../../products/work/teamApi'
 import { openSidebarProject } from './SidebarServerGroup'
 import { productRoutePath } from '../../utils/productRoutes'
 import { hasDesktopConnections } from '../../stores/useConnectedWorkStore'
@@ -10,15 +11,21 @@ import { useAuthStore } from '../../stores/useAuthStore'
 import { connectedWorkHistoryScope, useProjectMenuHistoryStore } from '../../stores/useProjectMenuHistoryStore'
 import { connectedProjectKey } from '../../utils/connectedWorkPresentation'
 
-const inviteKey = (invite: TeamInvite) => `${invite.connection || ''}:${invite.project_id}`
-/** Where the Team lives on this Mac (owner, 7 Dec): required, New folder or a chosen folder. */
-type JoinChoice = {new:true}|{folder:string}
-/** place: the Joined line asks where the project goes in the menu, only when the person uses pins or sections. */
-type Joined = {key:string;line:string;project:string;connection:string;invite:TeamInvite;place?:'sections'|'pins'}
-type InvitesState = {waiting:TeamInvite[];busy:boolean;error:string;joined?:Joined;join:(invite:TeamInvite,choice?:JoinChoice)=>Promise<void>;newFolder:(invite:TeamInvite)=>Promise<{folder:string;moveNotice?:string}>;preview:(invite:TeamInvite,folder:string)=>Promise<TeamJoinPreview>;joinAll:()=>Promise<void>;decline:(invite:TeamInvite)=>Promise<void>;dismissJoined:()=>void}
+/** The server's words for one-tap Join (crew_team_invite_notice.go, owner 12 Dec, #7510). */
+type InviteCopy = NonNullable<TeamInvite['notice']> & {detail?:string;not_now?:string;existing?:string;pick_title?:string;pick_hint?:string;search?:string;same_code?:string;new_instead?:string;back?:string;no_projects?:string;pick_failed?:string;join_failed?:string;projects_loading?:string}
+/** One of the person's projects for "join into a project you already have": the server decides which can take the Team. */
+export type TeamJoinProject = {project_id:string;name:string;folder?:string;can_join:boolean;reason?:string;same_code?:boolean}
+/** Join makes the new folder the server proposes; the picker joins into one of the person's projects. */
+type JoinChoice = {new:true}|{local_project:string}
+type Joined = {key:string;line:string;project:string;connection:string;invite:TeamInvite}
+type InvitesState = {waiting:TeamInvite[];busy:boolean;error:string;joined?:Joined;join:(invite:TeamInvite,choice?:JoinChoice)=>Promise<void>;projects:(invite:TeamInvite)=>Promise<{folder:string;projects:TeamJoinProject[]}>;joinAll:()=>Promise<void>;notNow:(invite:TeamInvite)=>void;dismissJoined:()=>void}
 const TeamInvitesContext = createContext<InvitesState|undefined>(undefined)
-const log=(action:'join'|'decline'|'join_all'|'new_folder'|'chosen_folder'|'place_pin'|'place_section'|'place_leave',project?:string)=>console.info('[TEAM_JOIN]',{event:'invite_line',action,...(project?{project}:{})})
+const inviteKey = (invite: TeamInvite) => `${invite.connection || ''}:${invite.project_id}`
+const copyOf = (invite?: TeamInvite) => invite?.notice as InviteCopy|undefined
 const macInvite=(invite:TeamInvite)=>hasDesktopConnections()&&invite.can_add_to_mac===true
+// Only the steps the server can't see go to its log; it logs the folder, the list, the choice and the join itself.
+const shownBars=new Set<string>()
+const report=(event:'bar_shown'|'not_now'|'join_tapped',invite:TeamInvite,detail='')=>reportClientEvent('team_join',{project:invite.project_id,detail:detail?`${event},${detail}`:event})
 
 export function TeamInviteProvider({ children }: { children: ReactNode }) {
  const person=useAuthStore(state=>state.user?.id),workspace=useWorkspaceConnectionStore(state=>state.activeWorkspaceId)
@@ -26,148 +33,117 @@ export function TeamInviteProvider({ children }: { children: ReactNode }) {
 }
 function ScopedTeamInvites({children}:{children:ReactNode}) {
  const invites=useTeamInvites()
- const [answered,setAnswered]=useState<Record<string,true>>({})
+ // answered: joined or declined here; later: Not now hides the bar until the app starts again.
+ const [answered,setAnswered]=useState<Record<string,true>>({}),[later,setLater]=useState<Record<string,true>>({})
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[joined,setJoined]=useState<Joined>()
  const active=useRef(true),working=useRef(false)
  useEffect(()=>{active.current=true;return()=>{active.current=false}},[])
  useEffect(()=>{const keys=new Set(invites.map(inviteKey));setAnswered(current=>Object.keys(current).some(key=>!keys.has(key))?Object.fromEntries(Object.entries(current).filter(([key])=>keys.has(key))):current)},[invites])
- // A placement question stays until answered; a plain receipt fades.
- useEffect(()=>{if(!joined||joined.place)return;const timer=setTimeout(()=>setJoined(undefined),8000);return()=>clearTimeout(timer)},[joined])
+ useEffect(()=>{if(!joined)return;const timer=setTimeout(()=>setJoined(undefined),8000);return()=>clearTimeout(timer)},[joined])
  const markAnswered=(invite:TeamInvite)=>setAnswered(current=>({...current,[inviteKey(invite)]:true}))
+ const connectionOf=(invite:TeamInvite)=>{const workspace=getRawActiveWorkspaceId();return invite.connection||(workspace!=='local'?workspace:undefined)}
  const joinRoute=(invite:TeamInvite)=>{
-  const workspace=getRawActiveWorkspaceId(),connection=invite.connection||(workspace!=='local'?workspace:undefined)
+  const connection=connectionOf(invite)
   if(!connection)throw new Error(invite.notice?.connection_required)
   return `/${encodeURIComponent(connection)}/crew-teams/${encodeURIComponent(invite.project_id)}/join`
  }
- // The server names New folder's path and previews a chosen folder: link the project there, or make the Team's.
- const newFolder=async(invite:TeamInvite)=>{const data=await desktopRequest<{folder?:string;move_notice?:string}>(`${joinRoute(invite)}?name=${encodeURIComponent(invite.name)}`,'GET');return {folder:data.folder||'',moveNotice:data.move_notice}}
- const preview=async(invite:TeamInvite,folder:string)=>desktopRequest<TeamJoinPreview>(`${joinRoute(invite)}?name=${encodeURIComponent(invite.name)}&folder=${encodeURIComponent(folder)}`,'GET')
- const placement=(key:string):Joined['place']=>{
-  const scope=connectedWorkHistoryScope(),menu=useProjectMenuHistoryStore.getState()
-  if(!scope||(menu.pinned[scope]||[]).includes(key)||(menu.sections[scope]||[]).some(sec=>sec.items.includes(key)))return undefined
-  return (menu.sections[scope]||[]).length?'sections':(menu.pinned[scope]||[]).length?'pins':undefined
- }
+ // The server lists the person's projects (same code first, a project with its own Team greyed) and New folder's path.
+ const projects=async(invite:TeamInvite)=>{const data=await desktopRequest<{folder?:string;projects?:TeamJoinProject[]}>(`${joinRoute(invite)}?name=${encodeURIComponent(invite.name)}&projects=1`,'GET');return {folder:data.folder||'',projects:data.projects||[]}}
+ const open=(project:string,connection:string)=>{if(window.electronAPI?.openDesktopConnection&&connection!==getRawActiveWorkspaceId())void window.electronAPI.openDesktopConnection(connection,productRoutePath({surface:'work',id:project}));else openSidebarProject('crew',project)}
+ // One tap (owner, 12 Dec): Join makes the folder, pins the project in the menu and opens it. No questions first.
  const accept=async(invite:TeamInvite,choice?:JoinChoice)=>{
-  const workspace=getRawActiveWorkspaceId(),connection=invite.connection||(workspace!=='local'?workspace:undefined)
+  const workspace=getRawActiveWorkspaceId(),connection=connectionOf(invite)
   let project=invite.project_id,line=invite.notice?.joined||'',targetConnection=connection||workspace
   if(macInvite(invite)){
-   if(!connection)throw new Error(invite.notice?.connection_required)
-   if(!choice)throw new Error(invite.notice?.where)
-   const result=await desktopRequest<{project_id:string;notice:string}>(joinRoute(invite),'POST',choice)
+   const result=await desktopRequest<{project_id:string;notice:string}>(joinRoute(invite),'POST',choice||{new:true})
    project=result.project_id;line=result.notice;targetConnection='local'
   }else await answerTeamInvite(invite,true)
   if(!active.current)return
   const key=connectedProjectKey(targetConnection,'crew',project)
-  markAnswered(invite);setJoined({key,line,project,connection:targetConnection,invite,place:targetConnection==='local'?placement(key):undefined})
+  const scope=targetConnection==='local'?connectedWorkHistoryScope():''
+  if(scope)useProjectMenuHistoryStore.getState().setPinned(scope,key,true)
+  markAnswered(invite);setJoined({key,line,project,connection:targetConnection,invite})
   window.dispatchEvent(new CustomEvent('agentworks:team-updated'))
+  open(project,targetConnection)
  }
- const run=async(items:TeamInvite[],all=false,choice?:JoinChoice)=>{
+ const run=async(items:TeamInvite[],choice?:JoinChoice)=>{
   if(working.current)return
   working.current=true;setBusy(true);setError('')
-  log(all?'join_all':!choice?'join':'new' in choice?'new_folder':'chosen_folder',all?undefined:items[0]?.project_id)
-  try{for(const invite of items){if(!active.current)break;await accept(invite,choice)}}
-  catch(cause){if(active.current)setError(cause instanceof Error?cause.message:'Could not join. Try again.')}
+  try{for(const invite of items){if(!active.current)break;report('join_tapped',invite,`mode=${choice&&'local_project' in choice?'existing_project':macInvite(invite)?'new_folder':'online'}`);await accept(invite,choice)}}
+  catch(cause){if(active.current)setError(cause instanceof Error?cause.message:copyOf(items[0])?.join_failed||'')}
   finally{working.current=false;if(active.current)setBusy(false)}
  }
- // Decline is the person's answer on the server: it takes them off the Team's roster, so the invite is gone everywhere.
- const decline=async(invite:TeamInvite)=>{
-  if(working.current)return
-  working.current=true;setBusy(true);setError('')
-  log('decline',invite.project_id)
-  try{await answerTeamInvite(invite,false);if(active.current)markAnswered(invite)}
-  catch(cause){if(active.current)setError(cause instanceof Error?cause.message:'Could not decline. Try again.')}
-  finally{working.current=false;if(active.current)setBusy(false)}
- }
- const waiting=invites.filter(invite=>!answered[inviteKey(invite)])
- return <TeamInvitesContext.Provider value={{waiting,busy,error,joined,join:(invite,choice)=>run([invite],false,choice),newFolder,preview,joinAll:()=>run(waiting.filter(invite=>!macInvite(invite)),true),decline,dismissJoined:()=>setJoined(undefined)}}>{children}</TeamInvitesContext.Provider>
+ const notNow=(invite:TeamInvite)=>{report('not_now',invite);setLater(current=>({...current,[inviteKey(invite)]:true}))}
+ const waiting=invites.filter(invite=>!answered[inviteKey(invite)]&&!later[inviteKey(invite)])
+ return <TeamInvitesContext.Provider value={{waiting,busy,error,joined,join:(invite,choice)=>run([invite],choice),projects,joinAll:()=>run(waiting.filter(invite=>!macInvite(invite))),notNow,dismissJoined:()=>setJoined(undefined)}}>{children}</TeamInvitesContext.Provider>
 }
 
-/** One presentation on Mac and web; no overlay, focus capture or chat obstruction. */
+/** A bar across the top of every page, under the app header (owner, 12 Dec): seen with the left menu closed and on a
+ * phone. No overlay, focus capture or chat obstruction. */
 export function TeamInviteLine(){
  const state=useContext(TeamInvitesContext),[review,setReview]=useState(false)
  if(!state)return null
  const {waiting,busy,joined}=state
- const copy=waiting[0]?.notice
- // Join all only where no place is needed (the website); on the Mac each Team needs its own place.
+ const copy=copyOf(waiting[0])
+ // Join all only where no folder is made (the website).
  const joinAll=waiting.length>1&&!waiting.some(macInvite)
- return <div className="relative z-40 shrink-0 text-xs" aria-label="Team invitation notices">
-  {joined&&<JoinedLine joined={joined}/>}
+ return <div className="relative z-40 shrink-0 text-sm" aria-label="Team invitation notices">
+  {joined&&<div role="status" className="flex min-w-0 items-center gap-2 border-b border-border px-4 py-1.5 text-xs"><span aria-hidden="true" className="text-emerald-500">✓</span><span className="min-w-0 flex-1 truncate" title={joined.line}>{joined.line}</span><button type="button" onClick={state.dismissJoined} className="shrink-0 text-muted-foreground">✕</button></div>}
   {waiting.length===1?<TeamInviteRow invite={waiting[0]}/>:waiting.length>1?<>
-   <div className="flex min-w-0 items-center gap-2 border-b border-border px-3 py-1.5"><span className="min-w-0 flex-1 truncate" title={waiting.map(i=>i.name).join(', ')}>{copy?.multiple.replace('{count}',String(waiting.length)).replace('{names}',waiting.map(i=>i.name).join(', '))}</span>{joinAll&&<button type="button" disabled={busy} onClick={()=>void state.joinAll()} className="shrink-0 rounded bg-primary px-2 py-0.5 text-primary-foreground disabled:opacity-50">{copy?.join_all}</button>}<button type="button" aria-expanded={review} onClick={()=>setReview(value=>!value)} className="shrink-0 text-muted-foreground">{copy?.review}</button></div>
+   <div className="flex min-w-0 items-center gap-2 border-b border-border px-4 py-1.5 text-xs"><span className="min-w-0 flex-1 truncate" title={waiting.map(i=>i.name).join(', ')}>{copy?.multiple.replace('{count}',String(waiting.length)).replace('{names}',waiting.map(i=>i.name).join(', '))}</span>{joinAll&&<button type="button" disabled={busy} onClick={()=>void state.joinAll()} className="shrink-0 rounded bg-primary px-2 py-0.5 text-primary-foreground disabled:opacity-50">{copy?.join_all}</button>}<button type="button" aria-expanded={review} onClick={()=>setReview(value=>!value)} className="shrink-0 text-muted-foreground">{copy?.review}</button></div>
    {review&&waiting.map(invite=><TeamInviteRow key={inviteKey(invite)} invite={invite}/>)}
   </>:null}
-  {state.error&&<p role="alert" className="px-3 text-destructive">{state.error}</p>}
- </div>
-}
-
-/** After joining: Open, and where the project goes in the menu when the person uses pins or sections (owner, 7 Dec). */
-function JoinedLine({joined}:{joined:Joined}){
- const state=useContext(TeamInvitesContext)!
- const scope=connectedWorkHistoryScope()
- const sections=useProjectMenuHistoryStore(s=>s.sections[scope])||[]
- const [menu,setMenu]=useState(false),[naming,setNaming]=useState<string>()
- const copy=joined.invite.notice
- const done=(action:'place_pin'|'place_section'|'place_leave')=>{log(action,joined.project);state.dismissJoined()}
- const pin=()=>{useProjectMenuHistoryStore.getState().setPinned(scope,joined.key,true);done('place_pin')}
- const toSection=(id:string)=>{useProjectMenuHistoryStore.getState().assignProjectToSection(scope,joined.key,id);done('place_section')}
- const open=()=>{if(window.electronAPI?.openDesktopConnection&&joined.connection!==getRawActiveWorkspaceId())void window.electronAPI.openDesktopConnection(joined.connection,productRoutePath({surface:'work',id:joined.project}));else openSidebarProject('crew',joined.project)}
- const text=joined.place==='sections'?`${joined.line} ${copy?.place_question||''}`:joined.place==='pins'?`${joined.line} ${copy?.pin_question||''}`:joined.line
- return <div role="status" className="relative flex min-w-0 items-center gap-2 border-b border-border px-3 py-1.5">
-  <span aria-hidden="true" className="text-emerald-500">✓</span><span className="min-w-0 flex-1 truncate" title={text}>{text}</span>
-  {joined.place&&<button type="button" onClick={pin} className="shrink-0 rounded bg-primary px-2 py-0.5 text-primary-foreground">{copy?.pin}</button>}
-  {joined.place==='sections'&&<button type="button" aria-expanded={menu} onClick={()=>setMenu(v=>!v)} className="shrink-0 text-primary">{copy?.add_to_section} ▾</button>}
-  <button type="button" className="shrink-0 text-primary" onClick={open}>{copy?.open}</button>
-  {joined.place&&<button type="button" onClick={()=>done('place_leave')} className="shrink-0 text-muted-foreground">{copy?.leave}</button>}
-  {menu&&<div role="menu" aria-label={copy?.add_to_section} className="absolute right-3 top-full z-50 mt-1 w-56 rounded-md border border-border bg-popover p-1 shadow-lg">
-   {sections.map(sec=><button key={sec.id} type="button" role="menuitem" onClick={()=>toSection(sec.id)} className="block w-full truncate rounded px-2 py-1 text-left hover:bg-accent">{sec.name}</button>)}
-   {naming===undefined?<button type="button" role="menuitem" onClick={()=>setNaming(joined.invite.name)} className="block w-full rounded px-2 py-1 text-left text-primary hover:bg-accent">{copy?.new_section}</button>
-   :<form onSubmit={e=>{e.preventDefault();const id=useProjectMenuHistoryStore.getState().createSection(scope,naming);if(id)toSection(id)}}><input autoFocus aria-label={copy?.new_section} value={naming} onChange={e=>setNaming(e.target.value)} className="w-full rounded border border-border bg-background px-2 py-1"/></form>}
-  </div>}
+  {state.error&&<p role="alert" className="border-b border-border px-4 py-1 text-xs text-destructive">{state.error}</p>}
  </div>
 }
 
 export function TeamInviteRow({invite}:{invite:TeamInvite}){
  const state=useContext(TeamInvitesContext)
- const mac=macInvite(invite)&&!!invite.notice?.where
- const [path,setPath]=useState(''),[moveNotice,setMoveNotice]=useState(''),[chosen,setChosen]=useState<TeamJoinPreview>(),[refusal,setRefusal]=useState('')
- // Ask the server for New folder's path once per invite, not on every render.
- const newFolder=useRef(state?.newFolder);newFolder.current=state?.newFolder
- const latest=useRef(invite);latest.current=invite
- useEffect(()=>{if(!mac||!newFolder.current)return;let live=true;newFolder.current(latest.current).then(res=>{if(live){setPath(res.folder);setMoveNotice(res.moveNotice||'')}},()=>{});return()=>{live=false}},[mac,invite.project_id,invite.connection])
+ const copy=copyOf(invite)
+ const [picking,setPicking]=useState(false)
+ const key=inviteKey(invite)
+ useEffect(()=>{if(shownBars.has(key))return;shownBars.add(key);report('bar_shown',invite)},[key]) // eslint-disable-line react-hooks/exhaustive-deps -- once per invite
  if(!state)return null
- const choose=async()=>{
-  setRefusal('');setChosen(undefined)
-  const folder=await window.electronAPI?.pickWorkflowFolder?.()
-  if(!folder)return
-  try{setChosen(await state.preview(invite,folder))}catch(cause){setRefusal(cause instanceof Error?cause.message:'This folder can\'t take the Team. Choose another folder.')}
- }
- const decline=<button type="button" disabled={state.busy} onClick={()=>void state.decline(invite)} className="shrink-0 text-muted-foreground hover:text-destructive">{invite.notice?.decline}</button>
- if(!mac)return <div role="group" aria-label={`Team invite: ${invite.name}`} className="flex min-w-0 items-center gap-2 border-b border-border px-3 py-1.5 text-xs">
-  <Avatar {...invite} name={invite.owner_name} connection={invite.connection} className="h-4 w-4 shrink-0 text-[8px]"/>
-  <span className="min-w-0 flex-1 truncate" title={invite.notice?.line}>{invite.notice?.line}</span>
-  {/* A Team server without the place copy yet: Join keeps the earlier new-folder behaviour on the Mac. */}
-  <button type="button" disabled={state.busy} onClick={()=>void state.join(invite,macInvite(invite)?{new:true}:undefined)} className="shrink-0 rounded bg-primary px-2 py-0.5 text-primary-foreground disabled:opacity-50">{invite.notice?.join}</button>
-  {decline}
- </div>
- return <div role="group" aria-label={`Team invite: ${invite.name}`} className="border-b border-border bg-muted/30 px-3 py-2 text-xs">
-  {chosen?<>
-   {(chosen.move_notice||moveNotice)&&<p role="note" className="mb-1 text-muted-foreground">{chosen.move_notice||moveNotice}</p>}
-   <p className="mb-1">{chosen.confirm}</p>
-   <p className="mb-1.5 truncate font-mono text-[11px] text-muted-foreground" title={chosen.folder}>{chosen.folder}</p>
+ const mac=macInvite(invite)
+ return <div role="group" aria-label={`Team invite: ${invite.name}`} className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-border bg-muted/30 px-4 py-2.5">
+  <div className="flex min-w-0 items-center gap-2">
+   <Avatar {...invite} name={invite.owner_name} connection={invite.connection} className="h-7 w-7 shrink-0 text-[11px]"/>
+   <div className="min-w-0"><p className="truncate font-semibold" title={copy?.line}>{picking?copy?.pick_title:copy?.line}</p><p className="truncate text-xs text-muted-foreground">{picking?copy?.pick_hint:copy?.detail}</p></div>
+  </div>
+  {picking?<button type="button" onClick={()=>setPicking(false)} className="ml-auto text-xs text-muted-foreground">{copy?.back}</button>:<>
    <div className="flex flex-wrap items-center gap-2">
-    <button type="button" disabled={state.busy} onClick={()=>void state.join(invite,{folder:chosen.folder})} className="rounded bg-primary px-2 py-0.5 text-primary-foreground disabled:opacity-50">{chosen.use}</button>
-    <button type="button" disabled={state.busy} onClick={()=>void choose()} className="text-muted-foreground">{invite.notice?.choose_another}</button>
+    <button type="button" disabled={state.busy} onClick={()=>void state.join(invite)} className="rounded-md bg-primary px-4 py-1 font-medium text-primary-foreground disabled:opacity-50">{copy?.join}</button>
+    <button type="button" disabled={state.busy} onClick={()=>state.notNow(invite)} className="px-1 text-xs text-muted-foreground">{copy?.not_now}</button>
    </div>
-  </>:<>
-   <p className="mb-1.5 flex min-w-0 items-center gap-1.5"><Avatar {...invite} name={invite.owner_name} connection={invite.connection} className="h-4 w-4 shrink-0 text-[8px]"/><span className="min-w-0 truncate" title={invite.notice?.line}>{invite.notice?.line}</span></p>
-   <p className="mb-1.5">{invite.notice?.where}</p>
-   {moveNotice&&<p role="note" className="mb-1.5 text-muted-foreground">{moveNotice}</p>}
-   <div className="flex flex-wrap items-center gap-2">
-    <button type="button" disabled={state.busy||!path} onClick={()=>void state.join(invite,{new:true})} className="flex flex-col items-start rounded-md border border-primary bg-background px-2 py-1 text-left disabled:opacity-50"><span className="font-medium">{invite.notice?.new_folder}</span><span className="font-mono text-[11px] text-muted-foreground">{path}</span></button>
-    <button type="button" disabled={state.busy} onClick={()=>void choose()} className="flex flex-col items-start rounded-md border border-border bg-background px-2 py-1 text-left disabled:opacity-50"><span className="font-medium">{invite.notice?.choose_folder}</span><span className="text-[11px] text-muted-foreground">{invite.notice?.choose_hint}</span></button>
-    <span className="ml-auto">{decline}</span>
-   </div>
+   {mac&&<button type="button" disabled={state.busy} onClick={()=>setPicking(true)} className="text-xs text-primary disabled:opacity-50">{copy?.existing}</button>}
   </>}
-  {refusal&&<p role="alert" className="mt-1.5 text-destructive">{refusal}</p>}
+  {picking&&<ProjectPicker invite={invite}/>}
+ </div>
+}
+
+/** Join into a project you already have: the server's list, searchable; picking one links the Team to it. */
+function ProjectPicker({invite}:{invite:TeamInvite}){
+ const state=useContext(TeamInvitesContext)!
+ const copy=copyOf(invite)
+ const [list,setList]=useState<{folder:string;projects:TeamJoinProject[]}>(),[failed,setFailed]=useState(''),[query,setQuery]=useState('')
+ const load=useRef(state.projects);load.current=state.projects
+ useEffect(()=>{let live=true;load.current(invite).then(res=>{if(live)setList(res)},cause=>{if(live)setFailed(cause instanceof Error&&cause.message?cause.message:copy?.pick_failed||'')});return()=>{live=false}},[invite.project_id,invite.connection]) // eslint-disable-line react-hooks/exhaustive-deps -- once per invite
+ const needle=query.trim().toLowerCase()
+ const shown=(list?.projects||[]).filter(p=>!needle||p.name.toLowerCase().includes(needle)||(p.folder||'').toLowerCase().includes(needle))
+ const row='flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent'
+ return <div className="basis-full">
+  <div className="max-w-md rounded-lg border border-border bg-background p-1.5">
+   <input aria-label={copy?.search} placeholder={copy?.search} value={query} onChange={e=>setQuery(e.target.value)} className="mb-1 w-full rounded-md border border-border bg-muted/30 px-2 py-1 text-xs"/>
+   {failed?<p role="alert" className="px-2 py-1 text-xs text-destructive">{failed}</p>:!list?<p className="px-2 py-1 text-xs text-muted-foreground">{copy?.projects_loading}</p>:!list.projects.length&&<p className="px-2 py-1 text-xs text-muted-foreground">{copy?.no_projects}</p>}
+   <div className="max-h-64 overflow-y-auto">
+    {shown.map(p=><button key={p.project_id} type="button" disabled={state.busy||!p.can_join} title={p.reason||p.folder} onClick={()=>void state.join(invite,{local_project:p.project_id})} className={row}>
+     <span className="min-w-0 flex-1"><span className="block truncate">{p.name}</span><span className="block truncate text-[11px] text-muted-foreground">{p.can_join?p.folder:p.reason}</span></span>
+     {p.same_code&&p.can_join&&<span className="shrink-0 rounded-full bg-emerald-500/15 px-2 text-[11px] text-emerald-600 dark:text-emerald-400">{copy?.same_code}</span>}
+    </button>)}
+    {list&&<button type="button" disabled={state.busy} onClick={()=>void state.join(invite,{new:true})} className={row}>
+     <span className="min-w-0 flex-1"><span className="block">{copy?.new_instead}</span><span className="block truncate font-mono text-[11px] text-muted-foreground">{list.folder}</span></span>
+    </button>}
+   </div>
+  </div>
  </div>
 }

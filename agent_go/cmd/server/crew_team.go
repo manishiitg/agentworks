@@ -45,6 +45,8 @@ type crewTeamInvite struct {
 	CanAddToMac bool `json:"can_add_to_mac"`
 	// Folder is what the Team shares, so the Mac can accept an existing folder whose shared paths are still free.
 	Folder crewTeamFolder `json:"folder"`
+	// Repos lets the invited person's Mac suggest their project with the same code first (#7510).
+	Repos []string `json:"repos,omitempty"`
 }
 
 // crewTeamFolder is what the Team shares (owner, 5 Nov): one or more chosen folders inside the Crew. Files
@@ -156,11 +158,14 @@ type crewTeam struct {
 	Projects []crewTeamProject `json:"projects"`
 	Folder   crewTeamFolder    `json:"folder"`
 	// FolderNote is a server/migration-authored setup note, never accepted from a settings caller.
-	FolderNote   string `json:"folder_note,omitempty"`
-	Revision     uint64 `json:"revision"`
-	OwnerName    string `json:"owner_name,omitempty"`
-	CanManage    bool   `json:"can_manage"`
-	FolderAccess bool   `json:"folder_access"`
+	FolderNote string `json:"folder_note,omitempty"`
+	// Repos are the code repositories (canonical git origin keys) in the Team's project, written by the owner's Mac
+	// or this server, so a joiner's project with the same code is suggested first (#7510).
+	Repos        []string `json:"repos,omitempty"`
+	Revision     uint64   `json:"revision"`
+	OwnerName    string   `json:"owner_name,omitempty"`
+	CanManage    bool     `json:"can_manage"`
+	FolderAccess bool     `json:"folder_access"`
 	// Where the caller's own agents in this Crew work, for a member: "mac" or "web" (crew_team_where.go; never saved).
 	Where       string `json:"where,omitempty"`
 	MachineKind string `json:"machine_kind,omitempty"`
@@ -1224,6 +1229,15 @@ func (api *StreamingAPI) handleCrewTeam(w http.ResponseWriter, r *http.Request) 
 	}
 	folderChanged := !previous.Folder.same(input.Folder)
 	input.FolderNote = previous.FolderNote
+	// The code repositories come from where the project's files are: the owner's Mac sends them; a Crew on this
+	// server is read here. Any other caller keeps the saved ones.
+	if repos := crewTeamCleanRepos(input.Repos); len(repos) > 0 && claims.UserID == owner {
+		input.Repos = repos
+	} else if roots, found, err := crewStorageRoots(crewProjectRootByID(project)); err == nil && found && !crewRelayTwin(project) {
+		input.Repos = crewFolderRepos(roots.Files)
+	} else {
+		input.Repos = previous.Repos
+	}
 	if folderChanged {
 		input.FolderNote = ""
 	}
@@ -1422,7 +1436,7 @@ func (api *StreamingAPI) listCrewTeams(w http.ResponseWriter, r *http.Request) {
 		if isMember {
 			out = append(out, t.view(claims.UserID))
 		} else {
-			invites = append(invites, crewTeamInvite{userAvatarFields: avatarFieldsFor(t.OwnerID, t.ProjectID), ProjectID: t.ProjectID, Name: t.Name, OwnerName: shareOwnerLabel(t.OwnerID), CanAddToMac: t.Folder.shared(), Folder: t.Folder, Notice: crewTeamInvitePresentation(t)})
+			invites = append(invites, crewTeamInvite{userAvatarFields: avatarFieldsFor(t.OwnerID, t.ProjectID), ProjectID: t.ProjectID, Name: t.Name, OwnerName: shareOwnerLabel(t.OwnerID), CanAddToMac: t.Folder.shared(), Folder: t.Folder, Repos: t.Repos, Notice: crewTeamInvitePresentation(t)})
 		}
 	}
 	logAtMostEvery("crew_team_list|"+claims.UserID, logOnChangeRepeat, "[CREW_TEAM_LIST] actor=%s total_dirs=%d full_decodes=%d header_skipped=%d early_stops=%d old_order=%d header_bytes=%d ms=%d", logUsernameForUserID(claims.UserID), len(entries), fullDecodes, headerSkipped, earlyStops, oldOrder, headerBytes, time.Since(started).Milliseconds())
@@ -1550,6 +1564,8 @@ func (api *StreamingAPI) runDesktopCrewTeam(w http.ResponseWriter, r *http.Reque
 				return
 			}
 		}
+		// The code in this project, so an invited person's project with the same code is suggested first (#7510).
+		input.Repos = crewFolderRepos(roots.Files)
 
 	}
 	var out crewTeam

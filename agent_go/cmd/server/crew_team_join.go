@@ -112,22 +112,23 @@ func crewTeamJoinFolderOK(folder string, shared *crewTeamFolder) (string, error)
 }
 
 // crewTeamJoinShared is what the Team shares, from the invite (or the Team, when already a member); nil if unknown.
-func crewTeamJoinShared(r *http.Request, user string, c desktopConnection, project string) *crewTeamFolder {
+// repos is the Team's code, so the person's project with the same code is suggested first.
+func crewTeamJoinShared(r *http.Request, user string, c desktopConnection, project string) (shared *crewTeamFolder, repos []string) {
 	var list struct {
 		Invites []crewTeamInvite `json:"invites"`
 	}
 	if crewTeamRemoteJSON(r.Context(), user, c, http.MethodGet, "/api/crew-teams", nil, &list) == nil {
 		for _, invite := range list.Invites {
 			if invite.ProjectID == project && invite.CanAddToMac {
-				return &invite.Folder
+				return &invite.Folder, crewTeamCleanRepos(invite.Repos)
 			}
 		}
 	}
 	var team crewTeam
 	if crewTeamRemoteJSON(r.Context(), user, c, http.MethodGet, "/api/crew-teams/"+url.PathEscape(project), nil, &team) == nil && team.Folder.shared() {
-		return &team.Folder
+		return &team.Folder, crewTeamCleanRepos(team.Repos)
 	}
-	return nil
+	return nil, nil
 }
 
 func (api *StreamingAPI) handleDesktopCrewTeamJoin(w http.ResponseWriter, r *http.Request) {
@@ -163,6 +164,25 @@ func (api *StreamingAPI) joinCrewTeamOnMac(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		reply := map[string]any{"folder": folder}
+		// Join into a project you already have (#7510): the person's projects, the one with the Team's code first.
+		if r.URL.Query().Get("projects") == "1" {
+			c, cErr := desktopConnectionFor(claims.UserID, connectionID)
+			if cErr != nil {
+				externalError(w, 409, "team_connection_required", cErr.Error())
+				return
+			}
+			_, repos := crewTeamJoinShared(r, claims.UserID, c, project)
+			projects := api.crewTeamJoinProjects(r.Context(), claims, repos)
+			suggested, blocked := false, 0
+			for _, p := range projects {
+				suggested = suggested || p.SameCode && p.CanJoin
+				if !p.CanJoin {
+					blocked++
+				}
+			}
+			log.Printf("[TEAM_JOIN] project=%s person=%s event=existing_list_shown projects=%d cannot_join=%d team_repos=%d suggested=%t", project, claims.UserID, len(projects), blocked, len(repos), suggested)
+			reply["projects"] = projects
+		}
 		if c, cErr := desktopConnectionFor(claims.UserID, connectionID); cErr == nil {
 			if moveNotice := crewTeamJoinMoveNotice(r.Context(), claims.UserID, c, project, r.URL.Query().Get("name")); moveNotice != "" {
 				reply["move_notice"] = moveNotice
@@ -184,8 +204,9 @@ func (api *StreamingAPI) joinCrewTeamOnMac(w http.ResponseWriter, r *http.Reques
 	}
 	// A place is required (owner, 7 Dec): New folder, a chosen folder, or one of the person's projects.
 	input.Folder = strings.TrimSpace(input.Folder)
+	mode := crewTeamJoinMode(input)
 	if !input.New && input.Folder == "" && input.LocalProject == "" {
-		log.Printf("[TEAM_JOIN] request_id=%s project=%s event=join_refused place=mac machine_kind=%s reason=folder_required", crewTeamJoinRequestID(r.Context()), project, currentMachineKind())
+		log.Printf("[TEAM_JOIN] request_id=%s project=%s person=%s event=join_refused place=mac machine_kind=%s reason=folder_required", crewTeamJoinRequestID(r.Context()), project, claims.UserID, currentMachineKind())
 		externalError(w, 400, "folder_required", "Choose where the Team lives on "+machineLabel+": New folder, or Choose a folder.")
 		return
 	}
@@ -194,7 +215,9 @@ func (api *StreamingAPI) joinCrewTeamOnMac(w http.ResponseWriter, r *http.Reques
 	}
 	// A chosen folder that is one of the person's projects links that project (the former "Use my project").
 	if input.LocalProject == "" && input.Folder != "" {
-		input.LocalProject = api.crewTeamJoinProjectAt(r.Context(), claims, input.Folder)
+		if input.LocalProject = api.crewTeamJoinProjectAt(r.Context(), claims, input.Folder); input.LocalProject != "" {
+			mode = "existing_project"
+		}
 	}
 	// Use my project (#5277): the project's own folder takes the Team's shared folders.
 	var target *crewTeamJoinTarget
@@ -209,7 +232,7 @@ func (api *StreamingAPI) joinCrewTeamOnMac(w http.ResponseWriter, r *http.Reques
 			}
 		}
 		if err != nil {
-			log.Printf("[TEAM_JOIN] request_id=%s project=%s local_project=%s event=target_refused reason=%q", crewTeamJoinRequestID(r.Context()), project, input.LocalProject, err)
+			log.Printf("[TEAM_JOIN] request_id=%s project=%s person=%s local_project=%s event=target_refused mode=%s reason=%q", crewTeamJoinRequestID(r.Context()), project, claims.UserID, input.LocalProject, mode, err)
 			externalError(w, 409, "invalid_project", strings.TrimSuffix(err.Error(), ".")+".")
 			return
 		}
@@ -218,12 +241,15 @@ func (api *StreamingAPI) joinCrewTeamOnMac(w http.ResponseWriter, r *http.Reques
 	// Check the chosen folder before accepting: a refused folder keeps the invite open, so the person picks another
 	// on the same card instead of having joined with no folder. A linked project's folder is never empty; it is
 	// checked against the Team's shared folders once they are known (below).
-	shared := crewTeamJoinShared(r, claims.UserID, c, project)
+	shared, repos := crewTeamJoinShared(r, claims.UserID, c, project)
+	// suggested: the chosen project has the Team's code, so it was the one the list suggested first.
+	suggested := target != nil && crewReposOverlap(crewFolderRepos(target.Folder), repos)
 	if input.Folder != "" && (target == nil || shared != nil) {
 		if _, err := crewTeamJoinFolderOK(input.Folder, shared); err != nil {
 			if target != nil {
 				err = fmt.Errorf("%s: %s", target.Name, err)
 			}
+			log.Printf("[TEAM_JOIN] request_id=%s project=%s person=%s event=join_refused mode=%s reason=invalid_folder", crewTeamJoinRequestID(r.Context()), project, claims.UserID, mode)
 			externalError(w, 400, "invalid_folder", strings.ToUpper(err.Error()[:1])+err.Error()[1:]+".")
 			return
 		}
@@ -233,7 +259,13 @@ func (api *StreamingAPI) joinCrewTeamOnMac(w http.ResponseWriter, r *http.Reques
 	if target != nil {
 		kind = "existing"
 	}
-	log.Printf("[TEAM_JOIN] request_id=%s project=%s event=target_chosen target=%s local_project=%s new_folder=%t", crewTeamJoinRequestID(r.Context()), project, kind, input.LocalProject, input.New)
+	event := "new_folder"
+	if target != nil {
+		event = "existing_chosen"
+	} else if !input.New {
+		event = "folder_chosen"
+	}
+	log.Printf("[TEAM_JOIN] request_id=%s project=%s person=%s event=%s target=%s local_project=%s mode=%s suggested=%t", crewTeamJoinRequestID(r.Context()), project, claims.UserID, event, kind, input.LocalProject, mode, suggested)
 	crewTeamJoining.Store(key, true)
 	defer crewTeamJoining.Delete(key)
 	var team crewTeam
@@ -305,7 +337,7 @@ func (api *StreamingAPI) joinCrewTeamOnMac(w http.ResponseWriter, r *http.Reques
 	if moveNotice != "" {
 		out["move_notice"] = moveNotice
 	}
-	log.Printf("[TEAM_JOIN] request_id=%s project=%s local_project=%s event=paired place=mac machine_kind=%s", crewTeamJoinRequestID(r.Context()), project, local, currentMachineKind())
+	log.Printf("[TEAM_JOIN] request_id=%s project=%s person=%s local_project=%s event=joined mode=%s suggested=%t place=mac machine_kind=%s", crewTeamJoinRequestID(r.Context()), project, claims.UserID, local, mode, suggested, currentMachineKind())
 	log.Printf("[CREW_TEAM_LOCAL] project=%s event=joined_on_mac folder_set=%t place=mac machine_kind=%s", project, out["folder"] != nil, currentMachineKind())
 	go api.crewTeamJoinSetup(r.Context(), claims, c, project, team.Name, local, false)
 	externalJSON(w, out)
@@ -333,6 +365,18 @@ func crewTeamJoinMoveNotice(ctx context.Context, user string, c desktopConnectio
 		}
 	}
 	return crewTeamMoveNotice(firstNonEmptyTrimmed(team.Name, fallbackTeamName), desktopMacDisplayName(), prevMachine)
+}
+
+// crewTeamJoinMode names the person's choice in the join logs: one-tap Join makes a new folder, or the Team joins a
+// project they already have (also when a chosen folder turns out to be one); "folder" is a chosen empty folder.
+func crewTeamJoinMode(input crewTeamJoinChoice) string {
+	switch {
+	case input.LocalProject != "":
+		return "existing_project"
+	case input.New:
+		return "new_folder"
+	}
+	return "folder"
 }
 
 // Both the screen and the chat submit the same choice to the join handler: where the shared folder goes.

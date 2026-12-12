@@ -18,12 +18,16 @@ import (
 var clientEventKinds = map[string]bool{
 	"network_offline": true, "network_online": true, "page_hidden": true, "page_visible": true,
 	"reconnect_attempt": true, "reconnect_gave_up": true, "send_stuck": true, "file_open_failed": true, "mac_off_notice": true, "app_reloaded": true,
-	"project_opened": true, // a project on another connection opened here: detail is what opened it
-	"project_created": true, // a project was created from New project: detail is local/ssh/server (+ _existing / _failed)
+	"project_opened":      true, // a project on another connection opened here: detail is what opened it
+	"project_created":     true, // a project was created from New project: detail is local/ssh/server (+ _existing / _failed)
 	"project_menu_listed": true, // a newly created project appeared in the left menu: detail is local/ssh/server
-	"notify_open": true, // a Web Push notification tap opened a chat/Needs-you route: detail carries mode, ms, tab hit, event count
-	"screen_error": true, // a screen crash or uncaught error: detail is where it was caught; message, top of stack and page path
+	"notify_open":         true, // a Web Push notification tap opened a chat/Needs-you route: detail carries mode, ms, tab hit, event count
+	"screen_error":        true, // a screen crash or uncaught error: detail is where it was caught; message, top of stack and page path
+	"team_join":           true, // a Team invite step only the screen sees (#7510): detail is bar_shown, not_now, join_tapped or welcome_shown
 }
+
+// clientTeamJoinEvents are the invite steps the server can't see; it logs the rest where it decides.
+var clientTeamJoinEvents = map[string]bool{"bar_shown": true, "not_now": true, "join_tapped": true, "welcome_shown": true}
 
 var (
 	clientEventID     = regexp.MustCompile(`^[A-Za-z0-9._:=-]{0,160}$`)
@@ -73,7 +77,14 @@ func handleClientEvent(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	if in.Kind == "screen_error" {
+	if in.Kind == "team_join" {
+		event, rest, _ := strings.Cut(in.Detail, ",")
+		if !clientTeamJoinEvents[event] {
+			externalError(w, 400, "invalid_event", "Send a known event kind with IDs and a short code.")
+			return
+		}
+		log.Printf("[TEAM_JOIN] event=%s project=%s person=%s source=screen device=%s %s", event, logContextValue(in.Project), user, clientDeviceClass(r.UserAgent()), strings.ReplaceAll(rest, ",", " "))
+	} else if in.Kind == "screen_error" {
 		log.Printf("[CLIENT_EVENT] username=%s device=%s project=%s kind=screen_error detail=%s route=%q message=%q stack=%q", logUsernameForUserID(user), clientDeviceClass(r.UserAgent()), logContextValue(in.Project), logContextValue(in.Detail), clientEventText(in.Route, 1, 200), clientEventText(in.Message, 1, 300), clientEventText(in.Stack, 4, 800))
 	} else {
 		log.Printf("[CLIENT_EVENT] username=%s device=%s project=%s conversation=%s submission=%s kind=%s detail=%s", logUsernameForUserID(user), clientDeviceClass(r.UserAgent()), logContextValue(in.Project), logContextValue(in.Conversation), logContextValue(in.Submission), in.Kind, logContextValue(in.Detail))
