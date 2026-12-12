@@ -337,9 +337,15 @@ func (api *StreamingAPI) handleLogin(w http.ResponseWriter, r *http.Request) {
 		userID = hex.EncodeToString(hash[:16])
 	}
 
-	if rec := directoryUserFor(userID, extUser.Username, extUser.Email); rec != nil && rec.Disabled {
+	rec := directoryUserFor(userID, extUser.Username, extUser.Email)
+	if rec != nil && rec.Disabled {
 		log.Printf("[AUTH] Login refused for disabled user %s", extUser.Username)
 		http.Error(w, `{"error": "This account is disabled"}`, http.StatusForbidden)
+		return
+	}
+	if adminOnlySignInRefused(providerName, rec, extUser.Email) {
+		w.WriteHeader(http.StatusForbidden)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": adminOnlyRefusalMessage()})
 		return
 	}
 	if publicNetworkSSOOnly() {
@@ -509,6 +515,20 @@ func (api *StreamingAPI) handleAuthCallback(w http.ResponseWriter, r *http.Reque
 	if userID == "" {
 		hash := sha256.Sum256([]byte(fmt.Sprintf("%s:%s", extUser.Provider, extUser.Username)))
 		userID = hex.EncodeToString(hash[:16])
+	}
+
+	// An admins-only provider (AUTH_ADMIN_ONLY_PROVIDERS) admits only the administrator account this sign-in
+	// resolves to, checked before anything is linked or created.
+	if providerAdminOnly(stateEntry.Provider) {
+		var existing *UserRecord
+		if dir, err := loadUserDirectory(); err == nil && dir != nil {
+			existing = dir.findForExternal(userID, extUser)
+		}
+		if adminOnlySignInRefused(stateEntry.Provider, existing, extUser.Email) {
+			w.WriteHeader(http.StatusForbidden)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": adminOnlyRefusalMessage()})
+			return
+		}
 	}
 
 	// A sign-in creates an account only for a configured administrator bootstrapping their own record, an
