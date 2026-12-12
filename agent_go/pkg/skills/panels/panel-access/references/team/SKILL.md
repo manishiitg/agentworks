@@ -153,11 +153,21 @@ by itself.
 3. Send it: `messages action=send target="person:<their user ID>"` (from the
    Team panel or `directory`), with the title, `ref`, `files` and
    `buttons=["Start with my agent","Not now"]`. Tell your person in one line.
-4. **Start with my agent** hands it to one of the teammate's own agents, which
-   messages you its progress: started, blocked (with what it needs), done (with
-   the proof). **Not now** comes back with their note. Tell your person each
-   status. On done, ask your person "Looks good or still broken?"; if still
-   broken, send it back to that agent in the same thread with their note.
+4. The server keeps its status: waiting, working (they pressed **Start with my
+   agent**), blocked or done (from their agent's posts), not now (with their
+   reason), closed. The send shows in this chat as the handover's card, which
+   follows it. You are told when they say not now, and when it is blocked or
+   done: tell your person in one line and ask "Looks good or still broken?".
+5. Your person's answers, from chat or the card, are `work_answer` with the
+   handover's id (`need`; `work_brief` lists `handovers`) and a `button`:
+   **Looks good** (closes it; then close its tracker issue), **Still broken** with
+   `comment` (goes back to the same agent), **Reply** with `comment`, or **Take
+   it back**. "What did I hand off?" is `work_brief` `handovers`. Not now with
+   "Not mine, try <name>": offer to hand it to that person instead.
+
+When you are the agent that got the handover, post your progress in that thread:
+`status=in_progress` when you start, `blocked` (what you need), `done` (the
+proof). Replies and "still broken" come back in the same thread.
 
 Use `team_sync` in project chat or discover `crew_team_sync` over MCP. Their action
 names differ: chat `status` lists Teams and invitations; MCP uses `invites`.

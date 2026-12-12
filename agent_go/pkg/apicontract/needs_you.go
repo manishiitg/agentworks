@@ -31,6 +31,8 @@ type TeamNeed struct {
 	Mine      bool           `json:"mine,omitempty"`
 	State     string         `json:"state"`
 	At        time.Time      `json:"at"`
+	// Replies on a handover (#7449), from either side, worded for the viewer ("You: …", "Riya: …").
+	Replies []string `json:"replies,omitempty"`
 }
 
 // SoloNeedItem is an async Needs-you card addressed directly to a project's owner

@@ -112,6 +112,7 @@ import { ShowFullContentButton, chatArtifactRef, useChatArtifactText } from './C
 import { WebSearchToolCallDisplay } from './events/tools/ToolCallSpecialRender/WebSearchToolCallDisplay'
 import { isWebSearchToolCall } from '../utils/webSearchToolCall'
 import { isAgentMessageSendToolCall, parseAgentMessageSend, sentMessageFallbackName } from '../utils/agentMessageSend'
+import { HandoverCard } from '../products/work/HandoverCard'
 import { AgentMessageIdentity } from './AgentMessageIdentity'
 import { AgentInboxMessage, agentInboxMessage } from './AgentInboxMessage'
 import { AgentSetupDraft, parseAgentDraft } from './chat/AgentSetupDraft'
@@ -1705,7 +1706,7 @@ const MessageSentCard: React.FC<{ pair: PairedToolCall }> = ({ pair }) => {
   const view = useMemo(() => parseAgentMessageSend(pair.name, pair.args, pair.result, pair.status), [pair.name, pair.args, pair.result, pair.status])
   if (!view) return null
   const state = view.state
-  return (
+  const row = (
     <div data-testid="terminal-clear-message-sent" className="my-1 w-[min(100%,52rem)] rounded-lg border border-border/60 px-3 py-2">
       <button
         type="button"
@@ -1725,6 +1726,8 @@ const MessageSentCard: React.FC<{ pair: PairedToolCall }> = ({ pair }) => {
       )}
     </div>
   )
+  // A handover to a teammate (#7449) is one card here that follows it; the plain row stays when it can't be read.
+  return view.handoverProject && view.messageID ? <HandoverCard project={view.handoverProject} id={view.messageID} fallback={row} /> : row
 }
 
 // turnWorking: the turn is still working. A step that has not ended stays live then even when thinking or reply text

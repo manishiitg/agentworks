@@ -53,8 +53,10 @@ export function catchUpPrompt(c: CatchUpChoice) {
   const ask = `${c.button.prompt.trim().replace(/[.!?]$/, '')}.${extra}`
   if (c.kind === 'me') {
     const scope = c.allTeams ? 'all my Teams' : teamWords(c.teams)
+    // Handovers come first (#7449): work_brief lists them with the status the server keeps.
     return `Catch me up on what matters to me in ${scope}, ${sinceWords[c.since]}: ${ask}\n` +
-      `Use the Team's shared work (team_sync search${c.allTeams ? ' with project="all"' : ''}), give each point its source and time, and say what you couldn't check.`
+      `Start with my handovers (team_sync work_brief lists them): ones handed to me that I haven't started, and ones I handed off that are done (to check), blocked or not now. ` +
+      `Then use the Team's shared work (team_sync search${c.allTeams ? ' with project="all"' : ''}), give each point its source and time, and say what you couldn't check.`
   }
   const who = [...c.people, ...(c.teams.length ? [teamWords(c.teams)] : [])]
   const person = c.people.length ? ' (project="all", person set to each person, so their work in every Team counts)' : ''

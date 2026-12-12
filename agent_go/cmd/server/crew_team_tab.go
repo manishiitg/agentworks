@@ -74,6 +74,11 @@ type crewTeamTabReply struct {
 	PairRequests []crewTeamPairRequestView `json:"pair_requests,omitempty"`
 	// Trackers are where the Team tracks work: its Ship it file's tracker and those found from its agents' work.
 	Trackers []apicontract.TeamTracker `json:"trackers,omitempty"`
+	// Handovers (#7449) are the viewer's open handovers in this Team, sent or handed to them, newest first (at most 10);
+	// HandoversNeedMe counts those waiting on the viewer: handed to them and not started, or sent and done (to check),
+	// blocked or not now. The chat header's Team box and the people rows read them.
+	Handovers       []apicontract.TeamHandover `json:"handovers,omitempty"`
+	HandoversNeedMe int                        `json:"handovers_need_me,omitempty"`
 }
 
 type crewTeamTabOnlineProject = apicontract.TeamOnlineProject
@@ -455,6 +460,13 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 	out.Sync = crewTeamTabSyncFor(t, viewer)
 	out.PairRequests = t.pendingPairRequestsForOwner(viewer, time.Now().UTC())
 	out.Trackers = crewTeamTrackers(t, time.Now())
+	handovers, needMe := agentTeamHandovers(ctx, t, viewer)
+	handoverPersonLines(handovers, out.People)
+	if len(handovers) > handoverListMax {
+		handovers = handovers[:handoverListMax]
+	}
+	out.Handovers, out.HandoversNeedMe = handovers, needMe
+	logOnChange("team_tab_handovers|"+t.ProjectID+"|"+viewer, "[TEAM_HANDOVER] event=shown project=%s viewer=%s open=%d need_me=%d", t.ProjectID, viewer, len(handovers), needMe)
 	out.CanAddFolder = view.CanManage
 	out.CanRemoveFolder = view.CanManage && viewer == t.OwnerID && len(t.Folder.Folders) > 1
 

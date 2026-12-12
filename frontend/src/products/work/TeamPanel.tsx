@@ -12,6 +12,7 @@ import { ArrowLeft, ChevronRight, Globe, Pencil, Sparkles, Users, X } from 'luci
 import { MODE_WORD, teammateChatMode } from './TeammateChatMode'
 import { formatRelativeIso } from '../../utils/relativeTime'
 import { TID } from '../../testids'
+import { OPEN_HANDOVER_EVENT } from './handoverDraft'
 
 const teamAgentSharing = (row: TeamPanelAgent) => row.can_pair_write ? 'chat-together' : row.chat_share === 'agent' ? 'agent-only' : row.chat_share === 'summaries' ? 'summaries' : 'full-chat'
 
@@ -152,6 +153,8 @@ export function TeamPanel({scope,overlaps=[],connection,target,agents,onAsk,peop
         <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">{item.name}</span>
         {countLabel(count)}{arrow}
        </button>
+       {/* A handover between you and them (#7449), in the server's words; a tap shows its card when this chat has it, else their agents. */}
+       {item.handover_line&&<button type="button" onClick={()=>{if(window.dispatchEvent(new CustomEvent(OPEN_HANDOVER_EVENT,{cancelable:true,detail:{id:item.handover_id}})))onPersonSelect?.(item.user_id)}} title={item.handover_line} className="block w-full truncate rounded px-1.5 pl-[2.25rem] text-left text-[11px] text-muted-foreground hover:text-primary">{item.handover_line}</button>}
       </div>})}
     </div>}
     {sharedChats}
