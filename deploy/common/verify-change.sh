@@ -23,19 +23,29 @@
 #      semantic theme contract, tsc -b, Verify-Vitest files, and `npm run build` with Verify-Frontend-Build: true;
 #      when both Go and website checks are needed, they run in parallel with separate non-interleaved failure logs;
 #   5. prints VERIFY: PASSED or VERIFY: FAILED.
+# Batching (#7357): a verify that cannot get a slot at once waits in <builds-dir>/.verify-queue/<sha>.<pid>.req. Whoever gets a
+# slot takes the queued requests that use the same verify-change.sh (up to VERIFY_BATCH_MAX, default 8, itself included; a
+# frontend-only slot takes frontend-only requests) and checks them together: main with each commit merged in
+# (frontend/src/version.ts conflicts take main's; any other conflict sends that commit back to be verified alone), the shared
+# steps once (go build, vet of the union of changed packages, macOS CLI, frontend tsc/build), then each commit's own
+# Verify-Deploy / Verify-Test / Verify-Vitest lines and MCP E2E guardrail. A shared failure splits the batch: each commit is
+# verified alone as before. Every caller still prints its own VERIFY: PASSED/FAILED; [VERIFY_BATCH] lines (also appended to
+# <builds-dir>/.verify-logs/verify-batch.log) record queued/started/result/split with wait times.
+# verify-batch-protocol: 1
 # Not run here: golangci-lint (new issues only) and Verify-Browser; use scripts/verify-remote.sh (GitHub) when those matter.
 # Tests run as an unprivileged account (VERIFY_AS, default nobody): as root, permission tests would pass or fail for the wrong reason.
 # Go, npm and node_modules caches live in <builds-dir>/.verify-cache (kept between runs; only verification uses them).
 set -euo pipefail
 umask 022
 
-URL=""; SHA=""; BUILDS="${BUILDS_DIR:-/srv/_builds}"; INNER=0; WORK=""
+URL=""; SHA=""; BUILDS="${BUILDS_DIR:-/srv/_builds}"; INNER=0; WORK=""; BATCH=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --url) URL="$2"; shift 2 ;;
     --sha) SHA="$2"; shift 2 ;;
     --builds-dir) BUILDS="$2"; shift 2 ;;
     --inner) INNER=1; shift ;;
+    --batch) BATCH=1; shift ;;
     --work) WORK="$2"; shift 2 ;;
     *) echo "Unknown argument: $1" >&2; exit 2 ;;
   esac
@@ -44,7 +54,7 @@ done
 USER_AS="${VERIFY_AS:-nobody}"
 export PATH="$BUILDS/.toolchain/go/bin:$HOME/.local/go/bin:/usr/local/go/bin:$PATH"
 STARTED="${VERIFY_STARTED:-$(date +%s)}"
-step() { echo "==> [${SHA:0:8}] $* ($(( $(date +%s) - STARTED ))s)"; }
+step() { echo "==> [${STEP_LABEL:-${SHA:0:8}}] $* ($(( $(date +%s) - STARTED ))s)"; }
 
 sha256_file() {
   if command -v sha256sum >/dev/null 2>&1; then
@@ -160,58 +170,247 @@ print(
 GOCACHE_TRIM
 }
 
-# Acquire a slot lock on fd 8 according to the commit's workload:
+# One non-blocking try for a slot lock on fd 8 according to the commit's workload:
 #   - go:       one of VERIFY_SLOTS (default 4) locks .verify.lock.<n>
 #   - frontend: one of VERIFY_FRONTEND_SLOTS (default 2) locks .verify-frontend.lock.<n>
-#   - none:     no slot lock needed (docs / Verify-Deploy only)
 # While any deploy holds its lock (<builds>/.deploys/*), both Go and frontend share .verify.lock.1..VERIFY_DEPLOY_SLOTS (default 2).
-acquire_verify_slot() { # mode (go|frontend|none) -> sets slot and opens fd 8 when locked
-  local mode="$1"
+try_verify_slot() { # mode (go|frontend) -> 0 with slot set and fd 8 held, or 1 (slots_in_use says how many were tried)
+  local mode="$1" lock_prefix n
+  deploy_active=false
   slot=""
-  [[ "$mode" != none ]] || return 0
-  local waited=0 announced=0 wait_step="${VERIFY_SLOT_WAIT_SECONDS:-5}" wait_timeout="${VERIFY_SLOT_TIMEOUT_SECONDS:-1800}"
-  while [[ -z "$slot" ]]; do
-    local deploy_active=false slots lock_prefix
-    if compgen -G "$BUILDS/.deploys/*" >/dev/null; then
-      deploy_active=true
+  if compgen -G "$BUILDS/.deploys/*" >/dev/null; then
+    deploy_active=true
+  fi
+  if [[ "$deploy_active" == true ]]; then
+    slots_in_use="${VERIFY_DEPLOY_SLOTS:-2}"
+    lock_prefix="$BUILDS/.verify.lock"
+  elif [[ "$mode" == frontend ]]; then
+    slots_in_use="${VERIFY_FRONTEND_SLOTS:-2}"
+    lock_prefix="$BUILDS/.verify-frontend.lock"
+  else
+    slots_in_use="${VERIFY_SLOTS:-4}"
+    lock_prefix="$BUILDS/.verify.lock"
+  fi
+  for n in $(seq 1 "$slots_in_use"); do
+    exec 8>"${lock_prefix}.${n}"
+    if flock -n 8; then
+      if [[ "$mode" == frontend && "$deploy_active" == false ]]; then
+        slot="frontend-$n"
+      else
+        slot="$n"
+      fi
+      return 0
     fi
-    if [[ "$deploy_active" == true ]]; then
-      slots="${VERIFY_DEPLOY_SLOTS:-2}"
-      lock_prefix="$BUILDS/.verify.lock"
-    elif [[ "$mode" == frontend ]]; then
-      slots="${VERIFY_FRONTEND_SLOTS:-2}"
-      lock_prefix="$BUILDS/.verify-frontend.lock"
-    else
-      slots="${VERIFY_SLOTS:-4}"
-      lock_prefix="$BUILDS/.verify.lock"
-    fi
-    for n in $(seq 1 "$slots"); do
-      exec 8>"${lock_prefix}.${n}"
-      if flock -n 8; then
-        if [[ "$mode" == frontend && "$deploy_active" == false ]]; then
-          slot="frontend-$n"
-        else
-          slot="$n"
+    exec 8>&-
+  done
+  return 1
+}
+
+# ---- verify queue (#7357) -------------------------------------------------------------------------------------------------
+# Entry <queue>/<sha>.<pid>: .req while waiting (url, sha, mode, enqueued, pid, alone, reason), renamed to .claimed by the run
+# that verifies it (rename = atomic claim; it appends leader=<pid>), then .log and .rc hold the result for the waiting caller.
+batch_note() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) [VERIFY_BATCH] $*" >> "$BUILDS/.verify-logs/verify-batch.log" 2>/dev/null || true; }
+batch_log() { echo "[VERIFY_BATCH] $*"; batch_note "$@"; }
+req_field() { sed -n "s/^$2=//p" "$1" 2>/dev/null | head -n 1; }
+alive() { [[ -n "$1" ]] && kill -0 "$1" 2>/dev/null; }
+
+enqueue_self() {
+  local tmp="$QUEUE/.tmp-$$-$RANDOM"
+  printf 'url=%s\nsha=%s\nmode=%s\nenqueued=%s\npid=%s\nalone=0\n' "$URL" "$SHA" "$slot_mode" "$enqueued" "$$" > "$tmp"
+  mv -f "$tmp" "$REQ.req"
+}
+
+requeue() { # entry alone reason: give a claimed entry back to the queue (alone=1: only its own caller verifies it, alone)
+  local tmp="$QUEUE/.tmp-$$-$RANDOM"
+  sed -e '/^leader=/d' -e '/^alone=/d' -e '/^reason=/d' "$1.claimed" > "$tmp"
+  printf 'alone=%s\nreason=%s\n' "$2" "$3" >> "$tmp"
+  mv -f "$tmp" "$1.req"
+  rm -f "$1.claimed"
+}
+
+# Wait in the queue until a batch reports this commit's result (printed, then exit with it), or until this run gets a slot
+# itself (returns holding it; own_alone/own_reason come from its entry).
+wait_in_queue() {
+  local wait_step="${VERIFY_SLOT_WAIT_SECONDS:-5}" wait_timeout="${VERIFY_SLOT_TIMEOUT_SECONDS:-1800}" unclaimed=0 unsure=0 rc
+  enqueued="$(date +%s)"
+  enqueue_self
+  step "Waiting for a free $slot_mode verify slot ($slots_in_use in use)"
+  batch_log "event=queued sha=${SHA:0:8} mode=$slot_mode slots=$slots_in_use"
+  while true; do
+    if [[ -f "$REQ.rc" ]]; then
+      rc="$(cat "$REQ.rc")"
+      if [[ "$rc" == 0 ]]; then cat "$REQ.log"; else cat "$REQ.log" >&2; fi
+      exit "$rc"
+    elif [[ -f "$REQ.req" ]]; then
+      unsure=0
+      if try_verify_slot "$slot_mode"; then
+        if mv "$REQ.req" "$REQ.claimed" 2>/dev/null; then
+          own_alone="$(req_field "$REQ.claimed" alone)"
+          own_reason="$(req_field "$REQ.claimed" reason)"
+          return 0
         fi
-        break
+        exec 8>&-
+        slot=""
+        continue
       fi
-      exec 8>&-
-    done
-    if [[ -z "$slot" ]]; then
-      if [[ "$announced" == 0 ]]; then
-        step "Waiting for a free $mode verify slot ($slots in use)"
-        announced=1
-      fi
-      waited="$(python3 -c 'import sys; print(float(sys.argv[1]) + float(sys.argv[2]))' "$waited" "$wait_step")"
-      if python3 -c 'import sys; raise SystemExit(0 if float(sys.argv[1]) >= float(sys.argv[2]) else 1)' "$waited" "$wait_timeout"; then
+      unclaimed="$(awk -v a="$unclaimed" -v b="$wait_step" 'BEGIN { print a + b }')"
+      if awk -v a="$unclaimed" -v b="$wait_timeout" 'BEGIN { exit !(a >= b) }'; then
+        batch_log "event=timeout sha=${SHA:0:8} waited_s=$(( $(date +%s) - enqueued )) reason=no_free_slot"
         echo "No free verify slot for ${wait_timeout}s" >&2
         exit 1
       fi
-      sleep "$wait_step"
+    elif [[ -f "$REQ.claimed" ]] && alive "$(req_field "$REQ.claimed" leader)"; then
+      unsure=0
+    else
+      # The run that claimed it is gone (or two renames are in flight): after three checks, queue it again.
+      unsure=$((unsure + 1))
+      if [[ "$unsure" -ge 3 ]]; then
+        if [[ -f "$REQ.claimed" ]]; then requeue "$REQ" "$(req_field "$REQ.claimed" alone)" leader_gone; else enqueue_self; fi
+        batch_log "event=requeued sha=${SHA:0:8} reason=leader_gone"
+        unsure=0
+      fi
+    fi
+    sleep "$wait_step"
+  done
+}
+
+# Take queued requests that can be verified with this run's commit (sets members: entry paths without suffix).
+claim_queued() {
+  local cap="${VERIFY_BATCH_MAX:-8}" count=1 own_blob f name m_sha
+  members=""
+  [[ -d "$QUEUE" ]] || return 0
+  find "$QUEUE" -maxdepth 1 -type f -mmin +1440 -delete 2>/dev/null || true
+  own_blob="$(git -C "$WORK/repo" rev-parse -q --verify "HEAD:deploy/common/verify-change.sh")" || return 0
+  for f in $(for f in "$QUEUE"/*.req; do if [[ -f "$f" ]]; then echo "$(req_field "$f" enqueued) $f"; fi; done | sort -n | cut -d' ' -f2-); do
+    [[ "$count" -lt "$cap" ]] || break
+    name="${f%.req}"
+    [[ "$name" != "$REQ" ]] || continue
+    if ! alive "$(req_field "$f" pid)"; then rm -f "$f"; continue; fi
+    [[ "$(req_field "$f" alone)" != 1 ]] || continue
+    [[ "$slot_mode" == go || "$(req_field "$f" mode)" == frontend ]] || continue
+    m_sha="$(req_field "$f" sha)"
+    # Batch only commits that carry this run's verifier: the batch runs one copy of it for all of them.
+    [[ "$(git -C "$MIRROR" rev-parse -q --verify "$m_sha:deploy/common/verify-change.sh" 2>/dev/null || true)" == "$own_blob" ]] || continue
+    mv "$f" "$name.claimed" 2>/dev/null || continue
+    echo "leader=$$" >> "$name.claimed"
+    members="$members $name"
+    count=$((count + 1))
+  done
+}
+
+batch_git() { git -C "$BATCH_REPO" -c user.name=verify -c user.email=verify@example.invalid "$@"; }
+merge_into_batch() { # sha -> 0 when merged into $BATCH_REPO (a conflict only in frontend/src/version.ts takes main's), 1 otherwise
+  local conflicts
+  if batch_git merge -q --no-ff --no-edit -m "verify batch: ${1:0:8}" "$1" >/dev/null 2>&1; then
+    return 0
+  fi
+  conflicts="$(batch_git diff --name-only --diff-filter=U 2>/dev/null || true)"
+  if [[ "$conflicts" == "frontend/src/version.ts" ]] && batch_git checkout -q --ours -- frontend/src/version.ts \
+     && batch_git add frontend/src/version.ts && batch_git commit -q --no-edit >/dev/null 2>&1; then
+    return 0
+  fi
+  batch_git merge --abort >/dev/null 2>&1 || batch_git reset -q --hard HEAD >/dev/null 2>&1 || true
+  return 1
+}
+
+run_inner() { # work_dir [--batch]: the checks as the unprivileged account, with this run's copy of the verifier
+  local work="$1"; shift
+  if [[ "$(id -u)" == 0 ]]; then
+    runuser -u "$USER_AS" -- env "PATH=$PATH" "HOME=$work/home" "VERIFY_STARTED=$STARTED" "VERIFY_CACHE=$CACHE" "VERIFY_SLOT=${slot:-none}" \
+      bash "$WORK/verify-change.sh" --inner --work "$work" --url "$URL" --sha "$SHA" --builds-dir "$BUILDS" "$@"
+  else
+    env "PATH=$PATH" "HOME=$work/home" "VERIFY_STARTED=$STARTED" "VERIFY_CACHE=$CACHE" "VERIFY_SLOT=${slot:-none}" \
+      bash "$WORK/verify-change.sh" --inner --work "$work" --url "$URL" --sha "$SHA" --builds-dir "$BUILDS" "$@"
+  fi
+}
+
+# Verify this commit together with the claimed members. Exits with this commit's result, or returns when this commit must be
+# verified alone (own_reason says why); members that cannot stay in the batch go back to the queue.
+run_batch() {
+  local B="$WORK/b" batch_id idx=0 name m_sha size started_at shas m_rc result enq line
+  batch_id="$(date -u +%H%M%S)-${SHA:0:6}"
+  started_at="$(date +%s)"
+  mkdir -p "$B/m"
+  BATCH_REPO="$B/repo"
+  git clone -q --shared --no-checkout "$MIRROR" "$B/repo"
+  git -C "$B/repo" -c advice.detachedHead=false checkout -q --detach origin/main
+  if ! merge_into_batch "$SHA"; then
+    for name in $members; do requeue "$name" 0 ""; done
+    batch_log "event=split sha=${SHA:0:8} batch=$batch_id reason=merge_conflict"
+    own_reason=merge_conflict
+    rm -rf "$B"
+    return 0
+  fi
+  echo "0 $SHA self ${enqueued:-$slot_wait_started}" > "$B/members.txt"
+  for name in $members; do
+    m_sha="$(req_field "$name.claimed" sha)"
+    if merge_into_batch "$m_sha"; then
+      idx=$((idx + 1))
+      echo "$idx $m_sha $name $(req_field "$name.claimed" enqueued)" >> "$B/members.txt"
+    else
+      batch_log "event=split sha=${m_sha:0:8} batch=$batch_id reason=merge_conflict"
+      requeue "$name" 1 merge_conflict
     fi
   done
-  step "Acquired verify slot $slot"
-  echo "[VERIFY_SLOT] event=acquired sha=${SHA:0:8} mode=$mode slot=$slot deploy_active=$deploy_active slots=$slots waited_s=$waited"
+  size="$(wc -l < "$B/members.txt" | tr -d ' ')"
+  if [[ "$size" == 1 ]]; then
+    rm -rf "$B"
+    return 0
+  fi
+  shas="$(awk '{ printf "%s%s", (NR > 1 ? "," : ""), substr($2, 1, 8) }' "$B/members.txt")"
+  while read -r idx m_sha name enq; do
+    mkdir -p "$B/m/$idx"
+    git -C "$B/repo" diff --name-only "$(git -C "$B/repo" merge-base origin/main "$m_sha")" "$m_sha" > "$B/m/$idx/changed.txt"
+    git -C "$B/repo" log -1 --format=%B "$m_sha" > "$B/m/$idx/message.txt"
+    batch_note "event=claimed sha=${m_sha:0:8} batch=$batch_id waited_s=$(( started_at - enq ))"
+  done < "$B/members.txt"
+  # The shared steps see the union of the changed files and of the Verify-* lines (they run no tests; each commit's own
+  # lines run later with its own message). The website build runs when any commit would have run it alone.
+  cat "$B"/m/*/changed.txt | sort -u > "$B/changed.txt"
+  grep -hE '^Verify-(Test|Vitest|Deploy):' "$B"/m/*/message.txt > "$B/message.txt" || true
+  for d in "$B"/m/*; do
+    if grep -q '^frontend/' "$d/changed.txt" && grep -q 'Verify-Frontend-Build: true' "$d/message.txt"; then
+      echo 'Verify-Frontend-Build: true' >> "$B/message.txt"
+      break
+    fi
+  done
+  batch_log "event=started batch=$batch_id size=$size shas=$shas slot=${slot:-none}"
+  if [[ "$(id -u)" == 0 ]]; then
+    chown -R "$USER_AS:$GROUP_AS" "$B"
+  fi
+  run_inner "$B" --batch || true
+  if [[ "$(cat "$B/shared.rc" 2>/dev/null || echo 1)" != 0 ]]; then
+    cp "$B/shared.log" "$BUILDS/.verify-logs/batch-$batch_id.log" 2>/dev/null || true
+    echo "Batch $batch_id ($shas) failed at a shared step; each commit is verified alone. Shared log: $BUILDS/.verify-logs/batch-$batch_id.log"
+    tail -n 20 "$B/shared.log" 2>/dev/null || true
+    while read -r idx m_sha name enq; do
+      batch_log "event=split sha=${m_sha:0:8} batch=$batch_id size=$size reason=shared_failed"
+      [[ "$name" == self ]] || requeue "$name" 1 shared_failed
+    done < "$B/members.txt"
+    own_reason=shared_failed
+    rm -rf "$B"
+    return 0
+  fi
+  while read -r idx m_sha name enq; do
+    m_rc="$(cat "$B/m/$idx/rc" 2>/dev/null || echo 1)"
+    result=passed; [[ "$m_rc" == 0 ]] || result=failed
+    line="event=result sha=${m_sha:0:8} batch=$batch_id size=$size waited_s=$(( started_at - enq )) total_s=$(( $(date +%s) - enq )) result=$result"
+    {
+      echo "==> Verified in batch $batch_id: main with $size waiting commits merged in ($shas)"
+      cat "$B/shared.log"
+      echo "--- own checks of ${m_sha:0:8} ---"
+      cat "$B/m/$idx/own.log" 2>/dev/null || echo "VERIFY: FAILED at: batch checks did not finish"
+      echo "[VERIFY_BATCH] $line"
+    } > "$B/m/$idx/result.log"
+    batch_note "$line"
+    if [[ "$name" != self ]]; then
+      cp "$B/m/$idx/result.log" "$name.log.tmp" && mv -f "$name.log.tmp" "$name.log"
+      echo "$m_rc" > "$name.rc.tmp" && mv -f "$name.rc.tmp" "$name.rc"
+    fi
+  done < "$B/members.txt"
+  m_rc="$(cat "$B/m/0/rc" 2>/dev/null || echo 1)"
+  if [[ "$m_rc" == 0 ]]; then cat "$B/m/0/result.log"; else cat "$B/m/0/result.log" >&2; fi
+  exit "$m_rc"
 }
 
 # Create/own only top-level cache directories (O(1), never recursive chown -R over $CACHE).
@@ -241,7 +440,10 @@ if [[ "$INNER" == 0 ]]; then
   # Full logs of failing steps stay for two days (the scratch folder is deleted with the run).
   install -d -m 1777 "$BUILDS/.verify-logs"
   find "$BUILDS/.verify-logs" -type f -mtime +2 -delete 2>/dev/null || true
-  trap 'rm -rf "$WORK"' EXIT
+  QUEUE="$BUILDS/.verify-queue"
+  install -d -m 0755 "$QUEUE"
+  REQ="$QUEUE/$SHA.$$"
+  trap 'rm -rf "$WORK"; rm -f "$REQ.req" "$REQ.claimed" "$REQ.log" "$REQ.rc"' EXIT
   step "Fetching the commit and main"
   MIRROR="$BUILDS/.verify-mirror"
   (
@@ -269,7 +471,18 @@ if [[ "$INNER" == 0 ]]; then
   elif [[ "$frontend_needed" == true ]]; then
     slot_mode="frontend"
   fi
-  acquire_verify_slot "$slot_mode"
+  slot=""; slots_in_use=0; deploy_active=false; enqueued=""; own_alone=0; own_reason=""; members=""
+  slot_wait_started="$(date +%s)"
+  if [[ "$slot_mode" != none ]]; then
+    if ! try_verify_slot "$slot_mode"; then
+      wait_in_queue
+    fi
+    step "Acquired verify slot $slot"
+  fi
+  waited_s=$(( $(date +%s) - ${enqueued:-$slot_wait_started} ))
+  if [[ "$slot_mode" != none ]]; then
+    echo "[VERIFY_SLOT] event=acquired sha=${SHA:0:8} mode=$slot_mode slot=$slot deploy_active=$deploy_active slots=$slots_in_use waited_s=$waited_s"
+  fi
 
   GROUP_AS=""
   if [[ "$(id -u)" == 0 ]]; then
@@ -289,16 +502,21 @@ if [[ "$INNER" == 0 ]]; then
     chown "$USER_AS:$GROUP_AS" "$WORK/verify-change.sh"
   fi
   step "Verifier hashes: checkout=$(sha256_file "$WORK/repo/deploy/common/verify-change.sh") inner=$(sha256_file "$WORK/verify-change.sh")"
-  # Not exec: the trap must still remove the scratch folder and the lock (fd 8) stays held.
-  slot_env="${slot:-none}"
-  if [[ "$(id -u)" == 0 ]]; then
-    runuser -u "$USER_AS" -- env "PATH=$PATH" "HOME=$WORK/home" "VERIFY_STARTED=$STARTED" "VERIFY_CACHE=$CACHE" "VERIFY_SLOT=$slot_env" \
-      bash "$WORK/verify-change.sh" --inner --work "$WORK" --url "$URL" --sha "$SHA" --builds-dir "$BUILDS"
-  else
-    env "PATH=$PATH" "HOME=$WORK/home" "VERIFY_STARTED=$STARTED" "VERIFY_CACHE=$CACHE" "VERIFY_SLOT=$slot_env" \
-      bash "$WORK/verify-change.sh" --inner --work "$WORK" --url "$URL" --sha "$SHA" --builds-dir "$BUILDS"
+  # Whoever holds a slot takes the waiting requests along (a request sent back to be verified alone takes none).
+  if [[ "$slot_mode" != none && "$own_alone" != 1 ]] && grep -qx '# verify-batch-protocol: 1' "$WORK/verify-change.sh"; then
+    claim_queued
   fi
-  exit $?
+  if [[ -n "$members" ]]; then
+    run_batch
+  fi
+  # Not exec: the trap must still remove the scratch folder and the lock (fd 8) stays held.
+  rc=0
+  run_inner "$WORK" || rc=$?
+  result=passed; [[ "$rc" == 0 ]] || result=failed
+  if [[ "$slot_mode" != none ]]; then
+    batch_log "event=result sha=${SHA:0:8} batch=none size=1 waited_s=$waited_s total_s=$(( $(date +%s) - ${enqueued:-$slot_wait_started} )) result=$result${own_reason:+ reason=$own_reason}"
+  fi
+  exit "$rc"
 fi
 
 # ---- inner (unprivileged): the checks ------------------------------------------------------------------------------------------
@@ -307,10 +525,14 @@ CACHE="${VERIFY_CACHE:?}"
 export GOMODCACHE="$CACHE/gomod" npm_config_cache="$CACHE/npm"
 export GOWORK=off GOTOOLCHAIN=local GOFLAGS="-modcacherw" NODE_OPTIONS=--max-old-space-size=4096
 cd "$WORK/repo"
-base="$(git merge-base HEAD origin/main)"
-git diff --name-only "$base" HEAD > "$WORK/changed.txt"
-git log -1 --format=%B > "$WORK/message.txt"
-echo "changed files:"; sed 's/^/  /' "$WORK/changed.txt"
+# VERIFY_PHASE: all (one commit), shared (a batch's build/vet/tsc on the merged tree) or own (one batch commit's own lines).
+CHANGED="$WORK/changed.txt"; MESSAGE="$WORK/message.txt"; MEMBER_DIR="$WORK"
+if [[ "$BATCH" == 0 ]]; then
+  base="$(git merge-base HEAD origin/main)"
+  git diff --name-only "$base" HEAD > "$CHANGED"
+  git log -1 --format=%B > "$MESSAGE"
+fi
+echo "changed files:"; sed 's/^/  /' "$CHANGED"
 
 fail() { echo; echo "VERIFY: FAILED at: $*" >&2; exit 1; }
 run() { # run <label> <command...>: prints the last lines of the output when it fails
@@ -503,26 +725,36 @@ run_go_checks() {
   # a concurrent verification is still linking (a shared cache wiped mid-build failed with "no such file", 2026-10-29).
   export GOCACHE="$CACHE/go-build-${VERIFY_SLOT:?}"
   mkdir -p "$GOCACHE"
+  cd "$WORK/repo/agent_go"
+  if [[ "${VERIFY_PHASE:-all}" != own ]]; then
+    go_shared_checks
+  fi
+  if [[ "${VERIFY_PHASE:-all}" != shared ]]; then
+    go_own_checks
+  fi
+}
+
+# Build, vet and the macOS CLI check: once per batch (their cost is the same for one commit or several).
+go_shared_checks() {
   # Keep 4 Go slots bounded to the same ~12 GiB disk budget as the old 2x6 GiB cap (#3035), trimming oldest files first
   # down to target size instead of wiping the whole cache to zero.
   trim_gocache "$GOCACHE" "${VERIFY_GOCACHE_MAX_MIB:-3072}" "${VERIFY_GOCACHE_TARGET_MIB:-2048}"
 
   local agent_go_build_needed=true
-  if ! grep -qE '^(agent_go|workspace|mcpagent|multi-llm-provider-go)/' "$WORK/changed.txt" \
-     && ! { grep -E '^Verify-Test:' "$WORK/message.txt" || true; } | sed 's/^Verify-Test:[[:space:]]*//' | grep -qvE '^mcp-gateway '; then
-    if grep -q '^mcp-gateway/' "$WORK/changed.txt"; then
+  if ! grep -qE '^(agent_go|workspace|mcpagent|multi-llm-provider-go)/' "$CHANGED" \
+     && ! { grep -E '^Verify-Test:' "$MESSAGE" || true; } | sed 's/^Verify-Test:[[:space:]]*//' | grep -qvE '^mcp-gateway '; then
+    if grep -q '^mcp-gateway/' "$CHANGED"; then
       agent_go_build_needed=false
     fi
   fi
 
-  cd "$WORK/repo/agent_go"
   if [[ "$agent_go_build_needed" == true ]]; then
     run "go build ./..." go build ./...
   fi
-  if grep -q '^mcp-gateway/' "$WORK/changed.txt" && [[ -d "$WORK/repo/mcp-gateway" ]]; then
+  if grep -q '^mcp-gateway/' "$CHANGED" && [[ -d "$WORK/repo/mcp-gateway" ]]; then
     run "go build (mcp-gateway) ./..." env VERIFY_DIR="$WORK/repo/mcp-gateway" bash -c 'cd "$VERIFY_DIR" && go build ./...'
   fi
-  pkgs="$(sed -n 's#^agent_go/\(.*\)/[^/]*\.go$#./\1#p' "$WORK/changed.txt" | sort -u)"
+  pkgs="$(sed -n 's#^agent_go/\(.*\)/[^/]*\.go$#./\1#p' "$CHANGED" | sort -u)"
   existing=""
   nested_mods=""
   for pkg in $pkgs; do
@@ -547,14 +779,14 @@ run_go_checks() {
   done
   # The engine libraries are their own modules (agent_go/go.mod replaces them with these folders): vet their changed packages there.
   for module in mcpagent multi-llm-provider-go mcp-gateway; do
-    pkgs="$(sed -n "s#^$module/\(.*\)/[^/]*\.go\$#./\1#p; s#^$module/[^/]*\.go\$#.#p" "$WORK/changed.txt" | sort -u)"
+    pkgs="$(sed -n "s#^$module/\(.*\)/[^/]*\.go\$#./\1#p; s#^$module/[^/]*\.go\$#.#p" "$CHANGED" | sort -u)"
     existing=""
     for pkg in $pkgs; do [[ -d "$WORK/repo/$module/$pkg" ]] && existing="$existing $pkg"; done
     [[ -z "$existing" ]] || run "go vet ($module)$existing" env VERIFY_DIR="$WORK/repo/$module" bash -c 'cd "$VERIFY_DIR" && go vet "$@"' bash $existing
   done
   # Cross-build and vet the macOS CLI only when ./cmd/agentworks or one of its real dependencies changed,
   # using a separate darwin GOCACHE so cross-compile objects never evict hot Linux build cache entries.
-  if macos_cli_needed "$WORK/changed.txt" "$WORK/repo"; then
+  if macos_cli_needed "$CHANGED" "$WORK/repo"; then
     local darwin_cache="$CACHE/go-build-darwin-${VERIFY_SLOT:?}"
     mkdir -p "$darwin_cache"
     trim_gocache "$darwin_cache" "${VERIFY_DARWIN_GOCACHE_MAX_MIB:-1536}" "${VERIFY_DARWIN_GOCACHE_TARGET_MIB:-1024}"
@@ -580,19 +812,22 @@ run_go_checks() {
   else
     echo "macOS CLI skipped: no changed file affects ./cmd/agentworks or its dependencies."
   fi
+}
 
+# The commit's own Verify-Test lines and MCP E2E guardrail (per commit in a batch).
+go_own_checks() {
   local mcp_e2e_regex='^(agent_go/cmd/server/(.*(mcp|oauth|vault|bridge).*|server_routes\.go)|agent_go/pkg/mcpoauth/|mcp-gateway/|mcpagent/(agent/(coding_agents_bridge|connection_session|conversation|session|tool_discovery).*|cmd/mcpbridge/|executor/|mcpcache/|mcpclient/|oauth/)|multi-llm-provider-go/(internal/(clisandbox|slotfs)/|pkg/codingready/))'
   local auto_mcp_e2e=false
-  if [[ "${VERIFY_SKIP_AUTO_MCP_E2E:-0}" != "1" ]] && grep -qE "$mcp_e2e_regex" "$WORK/changed.txt"; then
+  if [[ "${VERIFY_SKIP_AUTO_MCP_E2E:-0}" != "1" ]] && grep -qE "$mcp_e2e_regex" "$CHANGED"; then
     auto_mcp_e2e=true
   fi
-  if grep -qE '^Verify-Test:' "$WORK/message.txt" || [[ "$auto_mcp_e2e" == true ]]; then
-    (cd "$WORK/repo/workspace" && go build -o "$WORK/landlock-runner" ./cmd/landlock-runner) >/dev/null 2>&1 || true
+  if grep -qE '^Verify-Test:' "$MESSAGE" || [[ "$auto_mcp_e2e" == true ]]; then
+    [[ -x "$WORK/landlock-runner" ]] || (cd "$WORK/repo/workspace" && go build -o "$WORK/landlock-runner" ./cmd/landlock-runner) >/dev/null 2>&1 || true
     [[ ! -x "$WORK/landlock-runner" ]] || export AGENTWORKS_LANDLOCK_RUNNER="$WORK/landlock-runner"
   fi
-  # Exercise hosted-folder access outside the launcher's private /tmp grant.
-  mkdir -p "$WORK/linux-test-root"
-  export AGENTWORKS_LINUX_TEST_ROOT="$WORK/linux-test-root"
+  # Exercise hosted-folder access outside the launcher's private /tmp grant (one folder per commit in a batch).
+  mkdir -p "$MEMBER_DIR/linux-test-root"
+  export AGENTWORKS_LINUX_TEST_ROOT="$MEMBER_DIR/linux-test-root"
   step "Verifier inner: sha256=$(sha256_file "${BASH_SOURCE[0]}") AGENTWORKS_LINUX_TEST_ROOT=$AGENTWORKS_LINUX_TEST_ROOT"
   while IFS= read -r line; do
     [[ -n "$line" ]] || continue
@@ -603,7 +838,7 @@ run_go_checks() {
         run "go test ($module) $args" env VERIFY_DIR="$WORK/repo/$module" VERIFY_ARGS="$args" bash -c 'cd "$VERIFY_DIR" && eval "go test $VERIFY_ARGS -count=1"' ;;
       *) run "go test $line" env VERIFY_ARGS="$line" bash -c 'eval "go test $VERIFY_ARGS -count=1"' ;;
     esac
-  done < <(grep -E '^Verify-Test:' "$WORK/message.txt" | sed 's/^Verify-Test:[[:space:]]*//' || true)
+  done < <(grep -E '^Verify-Test:' "$MESSAGE" | sed 's/^Verify-Test:[[:space:]]*//' || true)
 
   # Layer 1 MCP E2E guardrail: when any MCP/bridge/OAuth/Vault/sandbox/slotfs/codingready
   # file changes, automatically run the fast cross-module MCP E2E suite so cross-layer
@@ -629,58 +864,95 @@ run_go_checks() {
 run_frontend_checks() {
   export VERIFY_TRACK="frontend"
   export VERIFY_STEP_LOG="$WORK/step-frontend.log"
+  local phase="${VERIFY_PHASE:-all}"
   cd "$WORK/repo/frontend"
-  prepare_frontend_node_modules "$WORK/repo/frontend"
-  run "semantic theme contract" npm run check:theme-contract
-  run "tsc -b" npx tsc -b
-  files="$(grep -E '^Verify-Vitest:' "$WORK/message.txt" | sed 's/^Verify-Vitest:[[:space:]]*//' | tr '\n' ' ' || true)"
-  if [[ -n "${files// }" ]]; then run "vitest $files" npx vitest run $files; else echo "No Verify-Vitest lines; type check only."; fi
-  if grep -q '^frontend/' "$WORK/changed.txt" && grep -q 'Verify-Frontend-Build: true' "$WORK/message.txt"; then
+  if [[ "$phase" != own ]]; then
+    prepare_frontend_node_modules "$WORK/repo/frontend"
+    run "semantic theme contract" npm run check:theme-contract
+    run "tsc -b" npx tsc -b
+  elif [[ ! -d node_modules ]]; then
+    prepare_frontend_node_modules "$WORK/repo/frontend"
+  fi
+  if [[ "$phase" != shared ]]; then
+    files="$(grep -E '^Verify-Vitest:' "$MESSAGE" | sed 's/^Verify-Vitest:[[:space:]]*//' | tr '\n' ' ' || true)"
+    if [[ -n "${files// }" ]]; then run "vitest $files" npx vitest run $files; else echo "No Verify-Vitest lines; type check only."; fi
+  fi
+  if [[ "$phase" != own ]] && grep -q '^frontend/' "$CHANGED" && grep -q 'Verify-Frontend-Build: true' "$MESSAGE"; then
     run "website build" npm run build
   fi
 }
 
-detect_needed_checks "$WORK/changed.txt" "$WORK/message.txt"
+run_checks() { # the checks for $CHANGED / $MESSAGE in this VERIFY_PHASE
+  detect_needed_checks "$CHANGED" "$MESSAGE"
 
-while IFS= read -r file; do
-  [[ -n "$file" ]] || continue
-  [[ "$file" =~ ^deploy/(common|rootless-linux)/test_[a-z0-9_]+\.py$ && -f "$WORK/repo/$file" ]] || fail "Invalid deployment check: $file"
-  run "deployment check $file" python3 "$WORK/repo/$file"
-done < <(grep -E '^Verify-Deploy:' "$WORK/message.txt" | sed 's/^Verify-Deploy:[[:space:]]*//' || true)
+  if [[ "${VERIFY_PHASE:-all}" != shared ]]; then
+    while IFS= read -r file; do
+      [[ -n "$file" ]] || continue
+      [[ "$file" =~ ^deploy/(common|rootless-linux)/test_[a-z0-9_]+\.py$ && -f "$WORK/repo/$file" ]] || fail "Invalid deployment check: $file"
+      run "deployment check $file" python3 "$WORK/repo/$file"
+    done < <(grep -E '^Verify-Deploy:' "$MESSAGE" | sed 's/^Verify-Deploy:[[:space:]]*//' || true)
+  fi
 
-if [[ "$go_needed" == true && "$frontend_needed" == true ]]; then
-  step "Running Go and frontend checks in parallel"
-  fe_out="$WORK/track-frontend.out"
-  fe_pid=""
-  trap '[[ -z "${fe_pid:-}" ]] || kill "$fe_pid" 2>/dev/null || true' EXIT
-  ( run_frontend_checks ) >"$fe_out" 2>&1 &
-  fe_pid=$!
-  go_rc=0
-  ( run_go_checks ) || go_rc=$?
-  fe_rc=0
-  wait "$fe_pid" || fe_rc=$?
-  fe_pid=""
-  trap - EXIT
-  if [[ "$fe_rc" != 0 ]]; then
-    echo "--- frontend checks (failed) ---" >&2
-    cat "$fe_out" >&2
-  else
-    echo "--- frontend checks ---"
-    cat "$fe_out"
+  if [[ "$go_needed" == true && "$frontend_needed" == true ]]; then
+    step "Running Go and frontend checks in parallel"
+    fe_out="$WORK/track-frontend.out"
+    fe_pid=""
+    trap '[[ -z "${fe_pid:-}" ]] || kill "$fe_pid" 2>/dev/null || true' EXIT
+    ( run_frontend_checks ) >"$fe_out" 2>&1 &
+    fe_pid=$!
+    go_rc=0
+    ( run_go_checks ) || go_rc=$?
+    fe_rc=0
+    wait "$fe_pid" || fe_rc=$?
+    fe_pid=""
+    trap - EXIT
+    if [[ "$fe_rc" != 0 ]]; then
+      echo "--- frontend checks (failed) ---" >&2
+      cat "$fe_out" >&2
+    else
+      echo "--- frontend checks ---"
+      cat "$fe_out"
+    fi
+    if [[ "$go_rc" != 0 && "$fe_rc" != 0 ]]; then
+      fail "Go and frontend checks"
+    elif [[ "$go_rc" != 0 ]]; then
+      exit "$go_rc"
+    elif [[ "$fe_rc" != 0 ]]; then
+      exit "$fe_rc"
+    fi
+  elif [[ "$go_needed" == true ]]; then
+    ( run_go_checks )
+  elif [[ "$frontend_needed" == true ]]; then
+    ( run_frontend_checks )
   fi
-  if [[ "$go_rc" != 0 && "$fe_rc" != 0 ]]; then
-    fail "Go and frontend checks"
-  elif [[ "$go_rc" != 0 ]]; then
-    exit "$go_rc"
-  elif [[ "$fe_rc" != 0 ]]; then
-    exit "$fe_rc"
+
+  [[ "$go_needed" == true || "$frontend_needed" == true ]] || grep -q '^Verify-Deploy:' "$MESSAGE" || echo "Nothing to verify: no Go or website changes and no Verify-Test or Verify-Vitest line."
+}
+
+if [[ "$BATCH" == 1 ]]; then
+  # A batch (the outer wrote members.txt, the union changed.txt/message.txt and m/<n>/{changed,message}.txt): the shared steps
+  # once on the merged tree; when they pass, each commit's own lines with its own files and message. Results go to files the
+  # outer reads; background + wait keeps `set -e` active inside each part.
+  ( STEP_LABEL="batch"; VERIFY_PHASE=shared; run_checks ) > "$WORK/shared.log" 2>&1 < /dev/null &
+  rc=0; wait $! || rc=$?
+  echo "$rc" > "$WORK/shared.rc"
+  if [[ "$rc" == 0 ]]; then
+    while read -r idx msha _; do
+      (
+        SHA="$msha"; CHANGED="$WORK/m/$idx/changed.txt"; MESSAGE="$WORK/m/$idx/message.txt"; MEMBER_DIR="$WORK/m/$idx"
+        VERIFY_PHASE=own
+        echo "changed files:"; sed 's/^/  /' "$CHANGED"
+        run_checks
+        echo
+        step "VERIFY: PASSED"
+      ) > "$WORK/m/$idx/own.log" 2>&1 < /dev/null &
+      rc=0; wait $! || rc=$?
+      echo "$rc" > "$WORK/m/$idx/rc"
+    done < "$WORK/members.txt"
   fi
-elif [[ "$go_needed" == true ]]; then
-  ( run_go_checks )
-elif [[ "$frontend_needed" == true ]]; then
-  ( run_frontend_checks )
+  exit 0
 fi
 
-[[ "$go_needed" == true || "$frontend_needed" == true ]] || grep -q '^Verify-Deploy:' "$WORK/message.txt" || echo "Nothing to verify: no Go or website changes and no Verify-Test or Verify-Vitest line."
+run_checks
 echo
 step "VERIFY: PASSED"

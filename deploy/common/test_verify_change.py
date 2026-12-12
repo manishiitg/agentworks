@@ -5,6 +5,7 @@
 - Cached frontend/node_modules keyed by package-lock.json hash with isolated .tmp/.vite and pruning
 - Non-recursive cache ownership (no chown -R on $CACHE)
 - Parallel Go + frontend checks with clean failure logs and exit codes
+- Verify batching (#7357): queued requests verified together, split and merge-conflict fallbacks
 """
 import fcntl
 import hashlib
@@ -79,6 +80,14 @@ if [[ -n "${FAKE_BARRIER_DIR:-}" && "$1" == "build" && "${2:-}" == "./..." ]]; t
     sleep 0.05
   done
   [[ -f "$FAKE_BARRIER_DIR/fe.ready" ]] || { echo "Go did not overlap with frontend" >&2; exit 1; }
+fi
+if [[ "$1" == "build" && -f ../BREAK_A && -f ../BREAK_B ]]; then
+  echo "simulated build failure that only happens when A and B are merged together"
+  exit 1
+fi
+if [[ "$1" == "test" && "$*" == *FailMe* ]]; then
+  echo "--- FAIL: TestFailMe"
+  exit 1
 fi
 if [[ "${FAKE_GO_FAIL:-0}" == "1" && "$1" == "build" ]]; then
   echo "--- FAIL: TestFakeGoBuild"
@@ -245,6 +254,121 @@ class VerifyChangeTest(unittest.TestCase):
             text=True,
             env=env,
         )
+
+    def run_batch(self, shas, extra_env=None):
+        """Start one verify per sha while the only slot is held, wait until all are queued, then free the slot."""
+        env = {
+            **os.environ,
+            "PATH": f"{self.bin}:{os.environ['PATH']}",
+            "BUILD_DISK_MIN_FREE_GIB": "0",
+            "FAKE_LOG_DIR": str(self.logs),
+            "VERIFY_SLOTS": "1",
+            "VERIFY_SLOT_WAIT_SECONDS": "0.05",
+            "VERIFY_SLOT_TIMEOUT_SECONDS": "120",
+            **(extra_env or {}),
+        }
+        (self.logs / "go.log").write_text("")
+        queue = self.builds / ".verify-queue"
+        lock = hold_lock(self.builds / ".verify.lock.1")
+        procs = []
+        try:
+            for sha in shas:
+                procs.append(subprocess.Popen(
+                    ["bash", str(SCRIPT), "--url", str(self.origin), "--sha", sha, "--builds-dir", str(self.builds)],
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
+                ))
+            deadline = time.monotonic() + 60
+            while len(list(queue.glob("*.req"))) < len(shas):
+                self.assertLess(time.monotonic(), deadline, "requests did not queue")
+                time.sleep(0.05)
+        finally:
+            lock.close()
+        results = []
+        for p in procs:
+            out, err = p.communicate(timeout=180)
+            results.append((p.returncode, out, err))
+        return results
+
+    def test_batch_verifies_queued_commits_together(self):
+        shas = [
+            self.make_commit({
+                f"agent_go/pkg/b{n}/b.go": f"package b{n}\n",
+                "frontend/src/version.ts": f"export const VERSION = '{n}';\n",
+            }, f"change {n}\n\nVerify-Test: ./pkg/b{n} -run TestB{n}")
+            for n in (1, 2, 3)
+        ]
+        results = self.run_batch(shas)
+        for rc, out, err in results:
+            self.assertEqual(rc, 0, out + err)
+            self.assertIn("VERIFY: PASSED", out)
+            self.assertIn("size=3", out)
+            self.assertIn("[VERIFY_BATCH] event=result", out)
+            self.assertIn("result=passed", out)
+        go_log = (self.logs / "go.log").read_text()
+        # One build and one vet of the union for the three commits; each commit's own test line still runs.
+        self.assertEqual(go_log.count("go build ./... (cwd="), 1, go_log)
+        self.assertEqual(go_log.count("go vet ./pkg/b1 ./pkg/b2 ./pkg/b3"), 1, go_log)
+        for n in (1, 2, 3):
+            self.assertIn(f"go test ./pkg/b{n} -run TestB{n} -count=1", go_log)
+        events = (self.builds / ".verify-logs/verify-batch.log").read_text()
+        self.assertEqual(events.count("event=queued"), 3, events)
+        self.assertEqual(events.count("event=started"), 1, events)
+        self.assertEqual(events.count("event=result"), 3, events)
+        self.assertEqual(list((self.builds / ".verify-queue").glob("*.*")), [])
+
+    def test_batch_own_test_failure_fails_only_that_commit(self):
+        bad = self.make_commit({"agent_go/pkg/c1/c.go": "package c1\n"}, "bad\n\nVerify-Test: ./pkg/c1 -run FailMe")
+        good = self.make_commit({"agent_go/pkg/c2/c.go": "package c2\n"}, "good\n\nVerify-Test: ./pkg/c2 -run TestC2")
+        (bad_rc, bad_out, bad_err), (good_rc, good_out, good_err) = self.run_batch([bad, good])
+        self.assertNotEqual(bad_rc, 0, bad_out + bad_err)
+        self.assertIn("TestFailMe", bad_err)
+        self.assertIn("VERIFY: FAILED at: go test ./pkg/c1 -run FailMe", bad_err)
+        self.assertIn("result=failed", bad_err)
+        self.assertEqual(good_rc, 0, good_out + good_err)
+        self.assertIn("result=passed", good_out)
+        self.assertIn("size=2", good_out)
+        self.assertEqual((self.logs / "go.log").read_text().count("go build ./... (cwd="), 1)
+
+    def test_batch_shared_failure_splits_and_verifies_each_alone(self):
+        a = self.make_commit({"BREAK_A": "a\n", "agent_go/pkg/d1/d.go": "package d1\n"}, "a")
+        b = self.make_commit({"BREAK_B": "b\n", "agent_go/pkg/d2/d.go": "package d2\n"}, "b")
+        results = self.run_batch([a, b])
+        for rc, out, err in results:
+            self.assertEqual(rc, 0, out + err)
+            self.assertIn("VERIFY: PASSED", out)
+            self.assertIn("reason=shared_failed", out)
+            self.assertIn("batch=none size=1", out)
+        # One failed batch build, then one build per commit alone.
+        self.assertEqual((self.logs / "go.log").read_text().count("go build ./... (cwd="), 3)
+        self.assertIn("event=split", (self.builds / ".verify-logs/verify-batch.log").read_text())
+
+    def test_batch_merge_conflict_verifies_that_commit_alone(self):
+        a = self.make_commit({"agent_go/cmd/server/main.go": "package main\nfunc main() { _ = 'a' }\n"}, "a")
+        b = self.make_commit({"agent_go/cmd/server/main.go": "package main\nfunc main() { _ = 'b' }\n"}, "b")
+        results = self.run_batch([a, b])
+        outputs = ""
+        for rc, out, err in results:
+            self.assertEqual(rc, 0, out + err)
+            self.assertIn("VERIFY: PASSED", out)
+            outputs += out
+        self.assertIn("reason=merge_conflict", outputs)
+        events = (self.builds / ".verify-logs/verify-batch.log").read_text()
+        self.assertIn("event=split", events)
+        self.assertIn("reason=merge_conflict", events)
+
+    def test_dead_queued_request_is_dropped(self):
+        queue = self.builds / ".verify-queue"
+        queue.mkdir()
+        dead = subprocess.Popen(["true"])
+        dead.wait()
+        stale = queue / ("f" * 40 + ".1")
+        (queue / ("f" * 40 + ".1.req")).write_text(
+            f"url=x\nsha={'f' * 40}\nmode=go\nenqueued=1\npid={dead.pid}\nalone=0\n")
+        sha = self.make_commit({"agent_go/cmd/server/main.go": "package main\nfunc main() { _ = 7 }\n"})
+        res = self.run_verify(sha)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("batch=none size=1", res.stdout)
+        self.assertFalse(Path(str(stale) + ".req").exists())
 
     def test_bash_syntax_and_no_recursive_cache_chown(self):
         subprocess.run(["bash", "-n", str(SCRIPT)], check=True)
