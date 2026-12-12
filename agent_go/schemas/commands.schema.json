@@ -1,0 +1,132 @@
+{
+  "$defs": {
+    "CommandFrontmatter": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "icon": {
+          "type": "string"
+        },
+        "modes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "show_on_card": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "description",
+        "show_on_card"
+      ],
+      "type": "object"
+    },
+    "CreateCommandRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "content"
+      ],
+      "type": "object"
+    },
+    "ListCommandsResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "commands": {
+          "items": {
+            "$ref": "#/$defs/UserCommand"
+          },
+          "type": "array"
+        },
+        "total": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "commands",
+        "total"
+      ],
+      "type": "object"
+    },
+    "UpdateCommandRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "content"
+      ],
+      "type": "object"
+    },
+    "UserCommand": {
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "type": "string"
+        },
+        "file_path": {
+          "type": "string"
+        },
+        "folder_name": {
+          "type": "string"
+        },
+        "frontmatter": {
+          "$ref": "#/$defs/CommandFrontmatter"
+        }
+      },
+      "required": [
+        "frontmatter",
+        "content",
+        "folder_name",
+        "file_path"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "command": {
+      "$ref": "#/$defs/UserCommand"
+    },
+    "create_request": {
+      "$ref": "#/$defs/CreateCommandRequest"
+    },
+    "frontmatter": {
+      "$ref": "#/$defs/CommandFrontmatter"
+    },
+    "list_response": {
+      "$ref": "#/$defs/ListCommandsResponse"
+    },
+    "update_request": {
+      "$ref": "#/$defs/UpdateCommandRequest"
+    }
+  },
+  "required": [
+    "command",
+    "create_request",
+    "frontmatter",
+    "list_response",
+    "update_request"
+  ],
+  "title": "CommandsSchema",
+  "type": "object"
+}
