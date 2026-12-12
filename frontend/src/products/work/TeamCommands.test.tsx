@@ -26,7 +26,7 @@ it('shares a command as text only and adds a teammate command under a name you d
   if(method==='GET')return JSON.stringify(suffix?.includes('aaa')?file:{...file,name:'standup'})
   return ''
  })
- vi.mocked(commandsApi.listCommands).mockResolvedValue({total:1,commands:[{folder_name:'review',file_path:'',content:'My own review.',frontmatter:{name:'review',description:'Mine'}}]})
+ vi.mocked(commandsApi.listCommands).mockResolvedValue({total:1,commands:[{folder_name:'review',file_path:'',content:'My own review.',frontmatter:{name:'review',description:'Mine',show_on_card:false}}]})
  await act(async()=>{root.render(<TeamCommands target={{project:'crew',folderId:'f'}} folder="docs"/>);for(let i=0;i<6;i++)await Promise.resolve()})
  expect(host.textContent).toContain('Shared by Colleague')
  expect(host.querySelector('[aria-label="Add standup to my commands"]')).toBeNull()
@@ -48,7 +48,7 @@ it('marks only a copy that really differs and asks the agent, not the screen, to
  const file={kind:'command',name:'review',description:'Review my changes',prompt:'Review the files you changed.'}
  vi.mocked(teamRequest).mockImplementation(async(_t,suffix)=>suffix==='/files'?{files:[{path:'docs/commands/aaa.json',hash:'h1',author:'Colleague',mine:false}]}:JSON.stringify(file))
  const render=async(content:string)=>{
-  vi.mocked(commandsApi.listCommands).mockResolvedValue({total:1,commands:[{folder_name:'review',file_path:'',content,frontmatter:{name:'review',description:'Review my changes'}}]})
+  vi.mocked(commandsApi.listCommands).mockResolvedValue({total:1,commands:[{folder_name:'review',file_path:'',content,frontmatter:{name:'review',description:'Review my changes',show_on_card:false}}]})
   await act(async()=>{root.render(<TeamCommands target={{project:'crew',folderId:'f'}} folder="docs"/>);for(let i=0;i<6;i++)await Promise.resolve()})
  }
  await render('Review the files you changed.\n\n{{context}}\n')
