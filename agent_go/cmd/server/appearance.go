@@ -239,7 +239,7 @@ func appearanceGuide() map[string]any {
 		"background_image":  map[string]any{"asset_id": "Own uploaded image ID", "fit": "cover/contain/tile", "position_x": "0–100, usually50", "position_y": "0–100, usually50", "brightness": "0.25–1.5; usually0.6 for dark or1 for light", "import": "import_image image_file={crew_id,path}, optional blur_px0–20 baked into copy. PNG/JPEG/WebP <=5MB, <=16M pixels; resized only above3840x2160. Original untouched. On your own Mac, import_image can instead use image_path with one absolute or ~/ path, behind the existing OS-owner gate. No picker UI or host scan. Clear other background fields with null."},
 		"material_surfaces": map[string]string{
 			"page": "opacity 0-1", "panel": "opacity 0-1, blur 0-24 px", "popover": "opacity 0-1, blur 0-24 px",
-			"sidebar": "opacity 0-1, blur 0-24 px", "composer": "opacity 0-1, blur 0-24 px",
+			"sidebar": "opacity 0-1 (0.72-0.85 blends over shaders/images/gradients; 1 for solid), blur 0-24 px (0 over motion); custom CSS on [data-theme-surface=\"sidebar\"] paints directly on the sidebar surface", "composer": "opacity 0-1, blur 0-24 px",
 		},
 		"hooks":         appearanceHookSelectors(),
 		"hook_guide":    appearanceHookGuide,

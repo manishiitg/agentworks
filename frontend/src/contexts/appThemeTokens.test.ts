@@ -181,3 +181,21 @@ it('keeps native row sizing for normal density and exposes --aw-message-fg for p
   roomy.layout = { density: 'roomy' }
   expect(appearanceControlCSS(roomy, 'dark')).toContain('padding-block:4px;min-height:34px')
 })
+
+// #7210: left menu must have one visible sidebar surface (bg-surface-sidebar on [data-theme-surface="sidebar"])
+// with no opaque inner <aside aria-label="Projects"> override or double-stacked backdrop alpha.
+it('keeps the left sidebar on a single theme surface without opaque inner overrides', () => {
+  const materialsCss = readFileSync(new URL('../components/appearance/appearanceMaterials.css', import.meta.url), 'utf8')
+  const indexCss = readFileSync(new URL('../index.css', import.meta.url), 'utf8')
+  const appSidebar = readFileSync(new URL('../components/workspace/AppSidebar.tsx', import.meta.url), 'utf8')
+  const chatsSidebar = readFileSync(new URL('../components/workspace/WorkspaceChatsSidebar.tsx', import.meta.url), 'utf8')
+
+  expect(materialsCss).not.toContain('[data-app-sidebar] aside')
+  expect(materialsCss).toContain(':where(html[data-appearance-backdrop] [data-theme-surface="sidebar"])')
+  expect(indexCss).not.toContain('aside[aria-label="Projects"]')
+  expect(appSidebar).toContain('data-theme-surface="sidebar"')
+  expect(appSidebar).toContain('bg-surface-sidebar')
+  expect(chatsSidebar).toContain('bg-transparent')
+  expect(chatsSidebar).not.toContain('bg-muted/20')
+  expect(chatsSidebar).not.toContain('bg-background/60')
+})
