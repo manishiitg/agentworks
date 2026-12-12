@@ -356,6 +356,53 @@ func (s *session) turn(ctx context.Context, prompt, rawPrompt string, recordAnsw
 	var settledText string
 	var settledUsage *llmtypes.Usage
 	var holdTick <-chan time.Time
+	var heldCutoffNote string
+	var liveChildCheckedAt time.Time
+	var lastLiveChild bool
+	var liveChildExtendedLogged bool
+	checkCommandChildAlive := func() bool {
+		if !liveChildCheckedAt.IsZero() && time.Since(liveChildCheckedAt) < holdLiveChildCheckEvery {
+			return lastLiveChild
+		}
+		liveChildCheckedAt = time.Now()
+		lastLiveChild = hasLiveCommandChild(s.rpc.pid(), s.rpc.ignoredMCPCommands)
+		return lastLiveChild
+	}
+	// commandSilenceExceeded decides whether an open background command has been silent past its allowed window:
+	// holdCommandQuiet when no command child process is alive, or up to holdCommandLiveMax while a live command
+	// child process is still running (e.g. long silent builds/tests redirected to a log file).
+	commandSilenceExceeded := func(silent, cmdSilent time.Duration) (exceeded, liveChild bool) {
+		replyQuiet := min(holdReplyQuiet, holdCommandQuiet)
+		if silent < replyQuiet || cmdSilent < holdCommandQuiet {
+			return false, false
+		}
+		liveChild = checkCommandChildAlive()
+		if liveChild && holdCommandLiveMax > holdCommandQuiet && cmdSilent < holdCommandLiveMax {
+			if !liveChildExtendedLogged {
+				liveChildExtendedLogged = true
+				log.Printf("[ACP_CLI] session=%s agent=%s action=hold_extended reason=live_command_child silent_for=%s command_silent_for=%s max_wait=%s", s.rpc.owner, s.agent.ID, silent.Round(time.Second), cmdSilent.Round(time.Second), holdCommandLiveMax)
+			}
+			return false, true
+		}
+		return true, liveChild
+	}
+	appendCutoffNote := func(answer, note string) string {
+		if note == "" {
+			return answer
+		}
+		sep := "\n\n"
+		if strings.TrimSpace(answer) == "" {
+			sep = ""
+		}
+		if blockOpen {
+			text.WriteString(sep + note)
+			emitContentDelta(sep + note)
+		} else {
+			text.WriteString(note)
+			emitContentDelta(note)
+		}
+		return answer + sep + note
+	}
 	// holdReason says what still keeps a settled turn open, "" when nothing does.
 	holdReason := func() string {
 		if questions.Waiting() {
@@ -394,11 +441,12 @@ func (s *session) turn(ctx context.Context, prompt, rawPrompt string, recordAnsw
 		}
 		if commands {
 			cmdSilent := time.Since(newestCmdUpdate)
-			replyQuiet := min(holdReplyQuiet, holdCommandQuiet)
-			if silent < replyQuiet || cmdSilent < holdCommandQuiet {
+			exceeded, liveChild := commandSilenceExceeded(silent, cmdSilent)
+			if !exceeded {
 				return "command"
 			}
-			log.Printf("[ACP_CLI] session=%s agent=%s action=hold_ended reason=command_silent silent_for=%s command_silent_for=%s", s.rpc.owner, s.agent.ID, silent.Round(time.Second), cmdSilent.Round(time.Second))
+			heldCutoffNote = silentCommandCutoffNote(cmdSilent, liveChild)
+			log.Printf("[ACP_CLI] session=%s agent=%s action=hold_ended reason=command_silent silent_for=%s command_silent_for=%s live_child=%t", s.rpc.owner, s.agent.ID, silent.Round(time.Second), cmdSilent.Round(time.Second), liveChild)
 		}
 		return ""
 	}
@@ -409,6 +457,9 @@ func (s *session) turn(ctx context.Context, prompt, rawPrompt string, recordAnsw
 			answer = settledText
 		}
 		answer = finishAnswer(answer)
+		if heldCutoffNote != "" {
+			answer = appendCutoffNote(answer, heldCutoffNote)
+		}
 		log.Printf("[ACP_CLI] session=%s agent=%s action=completed reason=hold_settled", s.rpc.owner, s.agent.ID)
 		return s.response(answer, settledUsage)
 	}
@@ -449,6 +500,8 @@ func (s *session) turn(ctx context.Context, prompt, rawPrompt string, recordAnsw
 			}
 		case msg := <-events:
 			lastProgress = time.Now()
+			liveChildCheckedAt = time.Time{}
+			liveChildExtendedLogged = false
 			kind := handle(msg)
 			switch kind {
 			case "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update":
@@ -517,6 +570,7 @@ func (s *session) turn(ctx context.Context, prompt, rawPrompt string, recordAnsw
 			}
 			reason := ""
 			var cmdSilent time.Duration
+			var liveChild bool
 			if !cmdOpen {
 				if silent < silentPromptAfter {
 					continue
@@ -524,8 +578,9 @@ func (s *session) turn(ctx context.Context, prompt, rawPrompt string, recordAnsw
 				reason = "silent_prompt_reply_finished"
 			} else {
 				cmdSilent = time.Since(newestCmdUpdate)
-				replyQuiet := min(holdReplyQuiet, holdCommandQuiet)
-				if silent < replyQuiet || cmdSilent < holdCommandQuiet {
+				var exceeded bool
+				exceeded, liveChild = commandSilenceExceeded(silent, cmdSilent)
+				if !exceeded {
 					continue
 				}
 				if pending != nil {
@@ -545,13 +600,15 @@ func (s *session) turn(ctx context.Context, prompt, rawPrompt string, recordAnsw
 			// The agent's record shows the reply done, but its prompt never answered (or stayed held open only by
 			// a silent background command): end the turn with that reply, and stop the process so the stuck command
 			// is cleaned up and the next message starts cleanly on the same conversation.
+			answer := finishAnswer(text.String())
 			if cmdOpen {
-				log.Printf("[ACP_CLI] session=%s agent=%s action=completed reason=%s silent_for=%s command_silent_for=%s", s.rpc.owner, s.agent.ID, reason, silent.Round(time.Second), cmdSilent.Round(time.Second))
+				answer = appendCutoffNote(answer, silentCommandCutoffNote(cmdSilent, liveChild))
+				log.Printf("[ACP_CLI] session=%s agent=%s action=completed reason=%s silent_for=%s command_silent_for=%s live_child=%t", s.rpc.owner, s.agent.ID, reason, silent.Round(time.Second), cmdSilent.Round(time.Second), liveChild)
 			} else {
 				log.Printf("[ACP_CLI] session=%s agent=%s action=completed reason=%s silent_for=%s", s.rpc.owner, s.agent.ID, reason, silent.Round(time.Second))
 			}
 			s.rpc.finish(errors.New("agent finished its reply but never ended its prompt"))
-			return s.response(finishAnswer(text.String()), steeredUsage), nil
+			return s.response(answer, steeredUsage), nil
 		case req := <-steers:
 			if cancelled {
 				req.reply <- errSteerNotTaken("the turn is stopping")
@@ -566,6 +623,9 @@ func (s *session) turn(ctx context.Context, prompt, rawPrompt string, recordAnsw
 			lastProgress = time.Now()
 			// A message sent while the turn is held steers into it: the new prompt owns the turn (T3 Code #39767).
 			settled, replyOpen = false, false
+			heldCutoffNote = ""
+			liveChildCheckedAt = time.Time{}
+			liveChildExtendedLogged = false
 			seq++
 			params := req.params
 			if params == nil {

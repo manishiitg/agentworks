@@ -40,22 +40,30 @@ func (e *RPCError) Error() string { return fmt.Sprintf("(%d): %s", e.Code, e.Mes
 // conn is one agent process. Every frame it reads goes to events in order;
 // the session's pump hands responses to their waiting call.
 type conn struct {
-	process *llmtypes.AgentProcess
-	stderr  *clisandbox.StderrTail
-	owner   string
-	agent   string
-	cmd     *exec.Cmd
-	stdin   io.WriteCloser
-	writeMu sync.Mutex
-	mu      sync.Mutex
-	pending map[string]chan message
-	err     error
-	next    atomic.Uint64
-	events  chan message
-	done    chan struct{}
-	exited  chan struct{}
-	stop    context.CancelFunc
-	once    sync.Once
+	process            *llmtypes.AgentProcess
+	stderr             *clisandbox.StderrTail
+	owner              string
+	agent              string
+	cmd                *exec.Cmd
+	ignoredMCPCommands map[string]bool
+	stdin              io.WriteCloser
+	writeMu            sync.Mutex
+	mu                 sync.Mutex
+	pending            map[string]chan message
+	err                error
+	next               atomic.Uint64
+	events             chan message
+	done               chan struct{}
+	exited             chan struct{}
+	stop               context.CancelFunc
+	once               sync.Once
+}
+
+func (c *conn) pid() int {
+	if c == nil || c.cmd == nil || c.cmd.Process == nil {
+		return 0
+	}
+	return c.cmd.Process.Pid
 }
 
 func newConn(owner, agent string, stdin io.WriteCloser) *conn {

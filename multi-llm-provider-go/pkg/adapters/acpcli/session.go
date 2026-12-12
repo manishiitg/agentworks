@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -312,6 +313,17 @@ func startAgentProcess(agent Agent, opts *llmtypes.CallOptions, owner, workdir s
 	}
 	c := newConn(owner, agent.ID, stdin)
 	c.cmd, c.stderr, c.stop = cmd, stderr, stop
+	if len(servers) > 0 {
+		ignored := make(map[string]bool, len(servers))
+		for _, srv := range servers {
+			if base := filepath.Base(strings.TrimSpace(srv.Command)); base != "" && base != "." {
+				ignored[base] = true
+			}
+		}
+		if len(ignored) > 0 {
+			c.ignoredMCPCommands = ignored
+		}
+	}
 	go c.read(stdout)
 	go func() {
 		err := cmd.Wait()
