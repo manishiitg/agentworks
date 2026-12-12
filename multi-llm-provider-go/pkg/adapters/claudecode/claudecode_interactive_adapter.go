@@ -215,14 +215,16 @@ func claudeCredentialFingerprint(oauthToken string) string {
 // login for subscription/account state; on a machine with multiple Claude
 // accounts that can charge or rate-limit the wrong account even though the
 // workflow token reached this adapter.
-// claudeSkillScopeEnv keeps a managed Claude to the skills the product
+// claudeManagedEnv keeps a managed Claude to the skills the product
 // attaches. Claude also offers its own built-in skills (schedule, loop, run,
 // init, ...) and account-synced ones (artifact-*, dataviz, ...) which compete
 // with AgentWorks's own (schedules, triggers, dashboards) and are unrelated to
 // the product. Project skills in <cwd>/.claude/skills are unaffected (server A,
 // 2026-09-29).
-func claudeSkillScopeEnv() []string {
-	return []string{"CLAUDE_CODE_DISABLE_BUNDLED_SKILLS=1", "CLAUDE_CODE_DISABLE_POLICY_SKILLS=1"}
+func claudeManagedEnv() []string {
+	// The installed AgentWorks hook must not register our child as a second
+	// terminal chat. This is launch-local, including SDK resume and tmux.
+	return []string{"CLAUDE_CODE_DISABLE_BUNDLED_SKILLS=1", "CLAUDE_CODE_DISABLE_POLICY_SKILLS=1", "AGENTWORKS_AUTO_ATTACH=0", "AGENTWORKS_MANAGED_CLAUDE=1"}
 }
 
 // claudeAddSkillScopeSettings adds to a launch's --settings what the env
@@ -1120,7 +1122,7 @@ func (c *ClaudeCodeInteractiveAdapter) startSession(ctx context.Context, session
 		// the adapter cannot dismiss in tmux mode and would cause a timeout.
 		prepareClaudeUserConfig(workingDir, c.oauthToken, llmtypes.CLIHomeEnvironment(opts)["HOME"])
 	}
-	finalEnv := append(claudeInteractiveFinalEnv(c.oauthToken), claudeSkillScopeEnv()...)
+	finalEnv := append(claudeInteractiveFinalEnv(c.oauthToken), claudeManagedEnv()...)
 	if claudeArgsHavePluginDir(args) {
 		modDir, err := prepareClaudeModSessionDir(sessionName)
 		if err != nil {

@@ -393,3 +393,31 @@ func TestQueuedDeliveryIDsOnlyRealMessages(t *testing.T) {
 		t.Fatalf("a prompt without an AgentWorks delivery confirmed %v", ids)
 	}
 }
+
+func TestManagedClaudeDoesNotAttachOrDrain(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("AGENTWORKS_MANAGED_CLAUDE", "1")
+	for _, event := range []string{"SessionStart", "UserPromptSubmit", "PostToolUse", "Stop", "SessionEnd"} {
+		var stdout, stderr bytes.Buffer
+		input := `{"session_id":"928b88ae-2bc6-437c-95dc-9551fbb35d81","hook_event_name":"` + event + `","prompt":"/agentworks attach name \\"Unclosed"}`
+		if code := run(context.Background(), []string{"plugin", "hook", "claude"}, strings.NewReader(input), &stdout, &stderr, os.Getenv); code != 0 || stdout.Len() != 0 || stderr.Len() != 0 {
+			t.Fatalf("%s ran terminal hook: %d %s %s", event, code, stdout.String(), stderr.String())
+		}
+	}
+}
+
+func TestClaudeAutoDiscoverySkipsSDK(t *testing.T) {
+	for _, tc := range []struct {
+		entry string
+		want  bool
+	}{{"sdk-ts", false}, {"cli", true}, {"claude-desktop", true}, {"", true}} {
+		var rec claudeSessionRecord
+		if err := json.Unmarshal([]byte(`{"entrypoint":"`+tc.entry+`"}`), &rec); err != nil {
+			t.Fatal(err)
+		}
+		s := liveAgentSession{provider: "claude", entrypoint: rec.Entrypoint}
+		if s.autoConnectable() != tc.want {
+			t.Errorf("auto-connect for %q = %v", tc.entry, !tc.want)
+		}
+	}
+}

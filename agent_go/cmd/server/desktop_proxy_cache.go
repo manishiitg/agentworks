@@ -505,6 +505,10 @@ func fetchDesktopProxyGET(ctx context.Context, owner string, c desktopConnection
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 		invalidateDesktopProxyCacheOnAuthStatus(owner, c.ID, path, resp.StatusCode)
 	}
+	if resp.StatusCode == http.StatusOK && IsLocalMode() && strings.HasPrefix(path, "/api/crew-teams/") && strings.HasSuffix(path, "/terminal-agents") {
+		project := strings.TrimSuffix(strings.TrimPrefix(path, "/api/crew-teams/"), "/terminal-agents")
+		body = filterPairedClaudeMenu(ctx, owner, c.Server, project, body)
+	}
 	return desktopProxyFetchResult{
 		status:  resp.StatusCode,
 		headers: cloneProxyHeaders(resp.Header),

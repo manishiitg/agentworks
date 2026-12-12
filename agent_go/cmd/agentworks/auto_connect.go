@@ -225,7 +225,7 @@ func savedChatReconnector(root string, o *options, discover func(context.Context
 		for _, attachment := range saved {
 			var found *liveAgentSession
 			for i := range live {
-				if live[i].provider == attachment.Provider && live[i].session == attachment.SessionID {
+				if live[i].provider == attachment.Provider && live[i].session == attachment.SessionID && live[i].autoConnectable() {
 					found = &live[i]
 					break
 				}
@@ -285,6 +285,10 @@ func connectLiveChats(ctx context.Context, o *options) {
 	for _, s := range sessions {
 		if ctx.Err() != nil {
 			return
+		}
+		if !s.autoConnectable() {
+			log.Printf("[BRIDGE-RECOVERY] event=auto_connect_skipped provider=claude session=%s reason=sdk_session", s.session)
+			continue
 		}
 		if err := autoConnectChat(ctx, root, o, agentworksclient.LocalBridgeRequest{Provider: s.provider, SessionID: s.session, HostKey: s.host, NativeRemote: s.remote}, s.cwd); err != nil {
 			fmt.Fprintf(o.stderr, "AgentWorks could not connect one %s chat: %v\n", s.provider, err)

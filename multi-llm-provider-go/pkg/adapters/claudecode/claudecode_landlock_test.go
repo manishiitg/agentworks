@@ -51,8 +51,8 @@ func TestClaudeMirrorLandlockReadsWritesArrays(t *testing.T) {
 // A managed Claude offers only the product's skills, not its own built-ins
 // (which compete with AgentWorks's schedules and dashboards).
 func TestClaudeSkillScopeEnvHidesBuiltInSkills(t *testing.T) {
-	env := claudeSkillScopeEnv()
-	want := map[string]bool{"CLAUDE_CODE_DISABLE_BUNDLED_SKILLS=1": false, "CLAUDE_CODE_DISABLE_POLICY_SKILLS=1": false}
+	env := claudeManagedEnv()
+	want := map[string]bool{"CLAUDE_CODE_DISABLE_BUNDLED_SKILLS=1": false, "CLAUDE_CODE_DISABLE_POLICY_SKILLS=1": false, "AGENTWORKS_AUTO_ATTACH=0": false, "AGENTWORKS_MANAGED_CLAUDE=1": false}
 	for _, entry := range env {
 		if _, ok := want[entry]; ok {
 			want[entry] = true
