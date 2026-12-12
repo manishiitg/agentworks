@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/livefeed"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
+	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
 const (
@@ -29,8 +31,8 @@ const (
 
 // unifiedLinkNode identifies one endpoint in the canonical company-server link graph (#7439).
 type unifiedLinkNode struct {
-	HostKind  string `json:"host_kind"`            // "server" | "device"
-	DeviceID  string `json:"device_id,omitempty"`  // required when host_kind == "device"
+	HostKind  string `json:"host_kind"`           // "server" | "device"
+	DeviceID  string `json:"device_id,omitempty"` // required when host_kind == "device"
 	ProjectID string `json:"project_id"`
 }
 
@@ -67,6 +69,17 @@ type unifiedDirectoryProject struct {
 	WorkspacePath string `json:"workspace_path,omitempty"`
 	CompanyServer string `json:"company_server"`
 	AgentCount    int    `json:"agent_count"`
+	// Paired names the other half when this project is a Mac project paired with its online copy on this server
+	// (#7454): the two are one project, listed once, and never linked to each other.
+	Paired *unifiedProjectPair `json:"paired,omitempty"`
+}
+
+// unifiedProjectPair is the other half of a paired project: where it lives and its ID there.
+type unifiedProjectPair struct {
+	HostKind    string `json:"host_kind"` // "server" | "device"
+	DeviceID    string `json:"device_id,omitempty"`
+	ProjectID   string `json:"project_id"`
+	MachineName string `json:"machine_name,omitempty"`
 }
 
 type unifiedDirectoryAgent struct {
@@ -256,6 +269,88 @@ func writeUnifiedLinkGraphLocked(userID string, doc unifiedLinkGraphDoc) error {
 	return fsutil.WriteFileAtomic(path, encoded, 0o600)
 }
 
+// unifiedServerTwinPeer is the Mac project a server project is the online copy of (#6952, #7028) and that Mac's name,
+// or "" when the server project is a project of its own.
+func unifiedServerTwinPeer(projectID string) (string, string) {
+	if strings.TrimSpace(projectID) == "" {
+		return "", ""
+	}
+	b, err := crewroot.ReadSync(projectID)
+	if err != nil || b == nil || b.Side != "server" || b.Editing != "local" {
+		return "", ""
+	}
+	return strings.TrimSpace(b.PeerProjectID), strings.TrimSpace(b.MacName)
+}
+
+// unifiedCallerAppAgents are this person's listed app chats: the devices and device projects they may name in a link.
+func unifiedCallerAppAgents(snap agentMessageStore, userID string) []namedMessageAgent {
+	var out []namedMessageAgent
+	for _, a := range snap.Agents {
+		if a.UserID != userID || a.Attachment == nil || a.Attachment.DeliveryRoute != appAgentDeliveryRoute || !appAgentListed(a) {
+			continue
+		}
+		if strings.TrimSpace(a.Attachment.DeviceID) == "" {
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+// unifiedAgentTwinProject is the server project an app chat's Mac project is paired with, as the Mac reported it
+// ("" when the Mac project is not paired).
+func unifiedAgentTwinProject(a namedMessageAgent) string {
+	if a.Attachment == nil || a.Attachment.RuntimeInfo == nil {
+		return ""
+	}
+	team := strings.TrimSpace(a.Attachment.RuntimeInfo.TeamProject)
+	if team == "" || team == strings.TrimSpace(a.Attachment.RuntimeInfo.CrewID) {
+		return "" // an unpaired Mac project names itself as its Team
+	}
+	return team
+}
+
+// unifiedNodesPaired reports a server project and a device project that are the two halves of one paired project:
+// the server project is the device project's online copy, by the server's pairing record or by what the Mac reported.
+func unifiedNodesPaired(callerAgents []namedMessageAgent, a, b unifiedLinkNode) bool {
+	server, device := a, b
+	if server.HostKind != unifiedHostKindServer {
+		server, device = b, a
+	}
+	if server.HostKind != unifiedHostKindServer || device.HostKind != unifiedHostKindDevice {
+		return false
+	}
+	if peer, _ := unifiedServerTwinPeer(server.ProjectID); peer != "" && peer == device.ProjectID {
+		return true
+	}
+	for _, ag := range callerAgents {
+		if strings.TrimSpace(ag.Attachment.DeviceID) == device.DeviceID && ag.Attachment.RuntimeInfo != nil &&
+			strings.TrimSpace(ag.Attachment.RuntimeInfo.CrewID) == device.ProjectID && unifiedAgentTwinProject(ag) == server.ProjectID {
+			return true
+		}
+	}
+	return false
+}
+
+// unifiedPairedDeviceProject is the caller's listed Mac project whose online copy is this server project, or nil.
+func unifiedPairedDeviceProject(projects map[string]*unifiedDirectoryProject, twinOf map[string]string, serverProjectID, twinPeer string) *unifiedDirectoryProject {
+	for _, key := range slices.Sorted(maps.Keys(projects)) {
+		p := projects[key]
+		if p.HostKind != unifiedHostKindDevice || p.Paired != nil {
+			continue
+		}
+		if (twinPeer != "" && p.ProjectID == twinPeer) || twinOf[key] == serverProjectID {
+			return p
+		}
+	}
+	return nil
+}
+
+func unifiedLinkRefused(w http.ResponseWriter, userID string, from, to unifiedLinkNode, status int, reason, message string) {
+	log.Printf("[UNIFIED_HUB] event=link_refused user=%s from=%s to=%s reason=%s", sanitizeUserIDForPath(userID), from.canonicalKey(), to.canonicalKey(), reason)
+	externalErrorWithReason(w, status, reason, reason, message)
+}
+
 func etagMatches(headerValue, wantETag string) bool {
 	if strings.TrimSpace(headerValue) == "" || wantETag == "" {
 		return false
@@ -324,24 +419,35 @@ func (api *StreamingAPI) handleUnifiedLinks(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		if from.canonicalKey() == to.canonicalKey() {
-			log.Printf("[CREW_LINK] event=refused action=unified_link user=%s from=%s to=%s reason=same_project", sanitizeUserIDForPath(userID), from.canonicalKey(), to.canonicalKey())
-			externalError(w, http.StatusBadRequest, "invalid_request", "Cannot link a project to itself.")
+			unifiedLinkRefused(w, userID, from, to, http.StatusBadRequest, "same_project", "A project can't be linked to itself. Pick another of your projects.")
 			return
 		}
 		if reqServer := normalizeCompanyServerHost(body.CompanyServer); reqServer != "" && serverOrigin != "" && reqServer != serverOrigin {
-			log.Printf("[CREW_LINK] event=refused action=unified_link user=%s from=%s to=%s want_server=%q server=%q reason=different_company_server", sanitizeUserIDForPath(userID), from.canonicalKey(), to.canonicalKey(), reqServer, serverOrigin)
-			externalError(w, http.StatusForbidden, "different_company_server", "Both projects must belong to this company server.")
+			log.Printf("[UNIFIED_HUB] event=link_refused user=%s from=%s to=%s want_server=%q server=%q reason=different_company_server", sanitizeUserIDForPath(userID), from.canonicalKey(), to.canonicalKey(), reqServer, serverOrigin)
+			externalErrorWithReason(w, http.StatusForbidden, "different_company_server", "different_company_server", "Both projects must belong to this company server.")
 			return
 		}
-		// Verify caller owns any server-hosted endpoint (strictly same-user, no Team escalation).
+		// A link is strictly one person's own (#7454): a server project in it must be one the caller is the main owner
+		// of. Co-owners, Users and Team members link their own projects instead, so a Team never reaches into a
+		// person's link graph or, through it, their devices.
 		for _, node := range []unifiedLinkNode{from, to} {
-			if node.HostKind == unifiedHostKindServer {
-				root := crewProjectRootByID(node.ProjectID)
-				if root == "" || !crewProjectOwnedByCaller(userID, root) {
-					log.Printf("[CREW_LINK] event=refused action=unified_link user=%s node=%s reason=not_owner", sanitizeUserIDForPath(userID), node.canonicalKey())
-					externalError(w, http.StatusForbidden, "forbidden", "Only the project owner can link this project.")
-					return
-				}
+			if node.HostKind != unifiedHostKindServer {
+				continue
+			}
+			if root := crewProjectRootByID(node.ProjectID); root == "" || !crewProjectOwnedByCallerStrict(userID, root) {
+				unifiedLinkRefused(w, userID, from, to, http.StatusForbidden, "not_owner", "Only the project's owner can link it. Link one of your own projects, or ask the owner.")
+				return
+			}
+		}
+		if from.HostKind != to.HostKind {
+			snap, snapErr := readAgentMessageSnapshot(r.Context())
+			if snapErr != nil {
+				externalError(w, http.StatusServiceUnavailable, "directory_unavailable", "Could not read your devices. Try again.")
+				return
+			}
+			if unifiedNodesPaired(unifiedCallerAppAgents(snap, userID), from, to) {
+				unifiedLinkRefused(w, userID, from, to, http.StatusBadRequest, "paired_project", "These are the same project: one is on your computer and the other is its online copy. Link it to a different project instead.")
+				return
 			}
 		}
 		edgeID := canonicalUnifiedEdgeID(from, to)
@@ -508,20 +614,12 @@ func (api *StreamingAPI) handleUnifiedDirectory(w http.ResponseWriter, r *http.R
 
 	devicesByID := map[string]*unifiedDirectoryDevice{}
 	projectsByKey := map[string]*unifiedDirectoryProject{}
+	twinOf := map[string]string{} // device project key -> the server project its Mac reported as its online copy
 	agents := make([]unifiedDirectoryAgent, 0)
 
 	// 1. Caller's own active app_chat devices and their projects/agents (revoked grants excluded by appAgentListed).
-	for _, a := range snap.Agents {
-		if a.UserID != userID || a.Attachment == nil || a.Attachment.DeliveryRoute != appAgentDeliveryRoute {
-			continue
-		}
-		if !appAgentListed(a) {
-			continue
-		}
+	for _, a := range unifiedCallerAppAgents(snap, userID) {
 		deviceID := strings.TrimSpace(a.Attachment.DeviceID)
-		if deviceID == "" {
-			continue
-		}
 		crewID := ""
 		crewName := ""
 		deviceTab := ""
@@ -557,6 +655,9 @@ func (api *StreamingAPI) handleUnifiedDirectory(w http.ResponseWriter, r *http.R
 				proj.MachineName = deviceName
 			}
 			proj.AgentCount++
+			if twin := unifiedAgentTwinProject(a); twin != "" && twinOf[pKey] == "" {
+				twinOf[pKey] = twin
+			}
 		}
 		agents = append(agents, unifiedDirectoryAgent{
 			HostKind:       unifiedHostKindDevice,
@@ -573,7 +674,10 @@ func (api *StreamingAPI) handleUnifiedDirectory(w http.ResponseWriter, r *http.R
 		})
 	}
 
-	// 2. Caller's owned server-side Crew projects (same-user only; Team visibility stays separate).
+	// 2. Caller's owned server-side Crew projects (same-user only; Team visibility stays separate). A server project
+	// that is the online copy of one of the caller's Mac projects is that same project (#7454): it is listed once, as
+	// the Mac project, carrying the pair; while the Mac's chats are not registered it is listed as the online copy.
+	var pairs []string
 	if ownersReg := defaultProjectOwners(); ownersReg != nil {
 		if allOwners, allErr := ownersReg.All(); allErr == nil {
 			for _, rec := range allOwners {
@@ -585,17 +689,34 @@ func (api *StreamingAPI) handleUnifiedDirectory(w http.ResponseWriter, r *http.R
 					continue
 				}
 				pKey := unifiedHostKindServer + "::" + rec.ProjectID
-				if _, exists := projectsByKey[pKey]; !exists {
-					projectsByKey[pKey] = &unifiedDirectoryProject{
-						HostKind:      unifiedHostKindServer,
-						ProjectID:     rec.ProjectID,
-						Name:          readProjectDisplayName(r.Context(), root, rec.ProjectID),
-						WorkspacePath: canonicalCrewWorkspaceRoot(root),
-						CompanyServer: serverOrigin,
-					}
+				if _, exists := projectsByKey[pKey]; exists {
+					continue
 				}
+				peer, macName := unifiedServerTwinPeer(rec.ProjectID)
+				if dev := unifiedPairedDeviceProject(projectsByKey, twinOf, rec.ProjectID, peer); dev != nil {
+					dev.Paired = &unifiedProjectPair{HostKind: unifiedHostKindServer, ProjectID: rec.ProjectID}
+					pairs = append(pairs, rec.ProjectID+"=device:"+dev.DeviceID+":"+dev.ProjectID)
+					continue
+				}
+				proj := &unifiedDirectoryProject{
+					HostKind:      unifiedHostKindServer,
+					ProjectID:     rec.ProjectID,
+					Name:          readProjectDisplayName(r.Context(), root, rec.ProjectID),
+					WorkspacePath: canonicalCrewWorkspaceRoot(root),
+					CompanyServer: serverOrigin,
+				}
+				if peer != "" {
+					proj.Paired = &unifiedProjectPair{HostKind: unifiedHostKindDevice, ProjectID: peer, MachineName: macName}
+					pairs = append(pairs, rec.ProjectID+"=device_not_registered:"+peer)
+				}
+				projectsByKey[pKey] = proj
 			}
 		}
+	}
+	slices.Sort(pairs)
+	pairLogKey := "unified_hub|paired|" + userID
+	if _, logged := logOnChangeLast.Load(pairLogKey); len(pairs) > 0 || logged {
+		logOnChange(pairLogKey, "[UNIFIED_HUB] event=paired_projects_listed_once user=%s pairs=%d %s", sanitizeUserIDForPath(userID), len(pairs), strings.Join(pairs, ","))
 	}
 
 	devices := make([]unifiedDirectoryDevice, 0, len(devicesByID))
