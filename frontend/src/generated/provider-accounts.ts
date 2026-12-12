@@ -221,6 +221,7 @@ export interface ProviderAccountStatus {
 }
 export interface ProviderAccountView {
   accent_color?: string;
+  accent_color_default?: boolean;
   allowed_models?: string[];
   auth_method: string;
   availability?: ServerAccountAvailability;

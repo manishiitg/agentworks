@@ -176,9 +176,12 @@ export default function AccountManageDrawer({
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
-  // Overview drafts: name (user accounts), accent color, paused state
+  // Overview drafts: name (user accounts), picked accent color (auto-assigned defaults stay blank so editing
+  // another field never freezes a default as picked), paused state.
+  const savedPickedColor = effectiveRecord.accent_color_default ? '' : (effectiveRecord.accent_color || '')
+  const autoAccentColor = effectiveRecord.accent_color_default ? (effectiveRecord.accent_color || '') : ''
   const [nameDraft, setNameDraft] = useState(effectiveRecord.display_name || '')
-  const [colorDraft, setColorDraft] = useState(effectiveRecord.accent_color || '')
+  const [colorDraft, setColorDraft] = useState(savedPickedColor)
   const [pausedDraft, setPausedDraft] = useState(Boolean(effectiveRecord.paused))
   const [credentialDraft, setCredentialDraft] = useState('')
   const [replacingKey, setReplacingKey] = useState(false)
@@ -207,7 +210,7 @@ export default function AccountManageDrawer({
 
   useEffect(() => {
     setNameDraft(effectiveRecord.display_name || '')
-    setColorDraft(effectiveRecord.accent_color || '')
+    setColorDraft(savedPickedColor)
     setPausedDraft(Boolean(effectiveRecord.paused))
     setAvailabilityDraft(effectiveRecord.availability?.available_to ?? 'all')
     setSharingDraft(effectiveRecord.sharing ?? { mode: 'private' })
@@ -216,7 +219,7 @@ export default function AccountManageDrawer({
     setByokPicks(effectiveRecord.allowed_models ?? [])
     setPeopleDirty(false)
     setLimitsDirty(false)
-  }, [effectiveRecord.id, effectiveRecord.display_name, effectiveRecord.accent_color, effectiveRecord.paused, effectiveRecord.availability, effectiveRecord.sharing, effectiveRecord.token_limits, effectiveRecord.allowed_models])
+  }, [effectiveRecord.id, effectiveRecord.display_name, savedPickedColor, effectiveRecord.paused, effectiveRecord.availability, effectiveRecord.sharing, effectiveRecord.token_limits, effectiveRecord.allowed_models])
 
   // Escape key closes drawer
   useEffect(() => {
@@ -303,7 +306,7 @@ export default function AccountManageDrawer({
 
   const overviewDirty = canManage && (
     (!effectiveIsServer && nameDraft.trim() !== (effectiveRecord.display_name || '')) ||
-    colorDraft !== (effectiveRecord.accent_color || '') ||
+    colorDraft !== savedPickedColor ||
     pausedDraft !== Boolean(effectiveRecord.paused) ||
     (replacingKey && credentialDraft.trim().length > 0)
   )
@@ -408,7 +411,8 @@ export default function AccountManageDrawer({
     setBusy(true); setError(null); setNotice(null)
     try {
       if (effectiveIsServer) {
-        const changes = { accent_color: colorDraft, paused: pausedDraft }
+        const changes: { accent_color?: string; paused: boolean } = { paused: pausedDraft }
+        if (colorDraft !== savedPickedColor) changes.accent_color = colorDraft
         if (isViaServer && remoteApi) {
           await remoteApi.updateAccount(effectiveAccountId, changes)
         } else {
@@ -417,12 +421,12 @@ export default function AccountManageDrawer({
       } else {
         const trimmedName = nameDraft.trim()
         if (!trimmedName) { setError('Account name is required.'); setBusy(false); return }
-        const changes = {
+        const changes: { display_name: string; accent_color?: string; paused: boolean; credential?: string } = {
           display_name: trimmedName,
-          accent_color: colorDraft,
           paused: pausedDraft,
           ...(replacingKey && credentialDraft.trim() ? { credential: credentialDraft.trim() } : {}),
         }
+        if (colorDraft !== savedPickedColor) changes.accent_color = colorDraft
         if (isViaServer && remoteApi) {
           await remoteApi.updateAccount(effectiveAccountId, changes)
         } else {
@@ -833,29 +837,34 @@ export default function AccountManageDrawer({
                       />
                     )}
                     <div className="flex flex-wrap items-center gap-2">
-                      {ACCOUNT_ACCENT_COLORS.map(hex => (
-                        <button
-                          key={hex}
-                          type="button"
-                          aria-label={`Color ${hex}`}
-                          aria-pressed={colorDraft === hex}
-                          onClick={() => setColorDraft(current => current === hex ? '' : hex)}
-                          className={`flex h-6 w-6 items-center justify-center rounded-full border-2 transition-transform ${colorDraft === hex ? 'scale-110 border-foreground' : 'border-transparent'}`}
-                          style={{ backgroundColor: hex }}
-                        >
-                          {colorDraft === hex && <Check className="h-3 w-3 text-primary-foreground" />}
-                        </button>
-                      ))}
+                      {ACCOUNT_ACCENT_COLORS.map(hex => {
+                        const isPicked = colorDraft.toLowerCase() === hex.toLowerCase()
+                        const isAuto = !colorDraft && autoAccentColor.toLowerCase() === hex.toLowerCase()
+                        return (
+                          <button
+                            key={hex}
+                            type="button"
+                            aria-label={`Color ${hex}`}
+                            aria-pressed={isPicked}
+                            onClick={() => setColorDraft(current => current.toLowerCase() === hex.toLowerCase() ? '' : hex)}
+                            className={`flex h-6 w-6 items-center justify-center rounded-full border-2 transition-transform ${isPicked ? 'scale-110 border-foreground' : isAuto ? 'border-foreground/50 ring-2 ring-foreground/20' : 'border-transparent'}`}
+                            style={{ backgroundColor: hex }}
+                          >
+                            {isPicked && <Check className="h-3 w-3 text-primary-foreground" />}
+                          </button>
+                        )
+                      })}
                       {colorDraft && (
                         <button type="button" onClick={() => setColorDraft('')} className="text-xs text-muted-foreground hover:text-foreground">
-                          Clear
+                          {autoAccentColor ? 'Auto' : 'Clear'}
                         </button>
                       )}
                     </div>
                     <div className="inline-flex items-center gap-2 rounded-lg border border-border bg-card px-2.5 py-1 text-xs">
-                      {colorDraft && <span className="h-2 w-2 rounded-full" style={{ backgroundColor: colorDraft }} />}
+                      {(colorDraft || autoAccentColor) && <span className="h-2 w-2 rounded-full" style={{ backgroundColor: colorDraft || autoAccentColor }} />}
                       <span className="text-muted-foreground">In chat picker:</span>
                       <span className="font-medium">{effectiveIsServer ? title : (nameDraft.trim() || title)}</span>
+                      {!colorDraft && autoAccentColor && <span className="text-[11px] text-muted-foreground">(auto)</span>}
                     </div>
                   </div>
                 )}
@@ -1361,7 +1370,7 @@ export default function AccountManageDrawer({
                   onClick={() => {
                     if (tab === 'overview') {
                       setNameDraft(effectiveRecord.display_name || '')
-                      setColorDraft(effectiveRecord.accent_color || '')
+                      setColorDraft(savedPickedColor)
                       setPausedDraft(Boolean(effectiveRecord.paused))
                       setCredentialDraft(''); setReplacingKey(false)
                     } else if (tab === 'people') {

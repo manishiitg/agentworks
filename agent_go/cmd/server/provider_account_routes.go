@@ -52,10 +52,11 @@ type providerAccountView struct {
 	Configured *bool `json:"configured,omitempty"`
 	// Identity is who the account is signed in as (an email or plan name
 	// the CLI reports), so people can see whose login a shared account uses.
-	Identity     string     `json:"identity,omitempty"`
-	CanManage    bool       `json:"can_manage"`
-	Health       string     `json:"health,omitempty"`
-	LastWorkedAt *time.Time `json:"last_worked_at,omitempty"`
+	Identity           string     `json:"identity,omitempty"`
+	CanManage          bool       `json:"can_manage"`
+	Health             string     `json:"health,omitempty"`
+	LastWorkedAt       *time.Time `json:"last_worked_at,omitempty"`
+	AccentColorDefault bool       `json:"accent_color_default,omitempty"`
 }
 
 // serverAccountEnvNames lists the installation variables that carry a
@@ -241,6 +242,7 @@ func (api *StreamingAPI) listProviderAccountViews(ctx context.Context, userID st
 	}
 	api.fillProviderAccountConfigured(ctx, views, records)
 	fillProviderAccountHealth(views)
+	applyProviderViewAccentColors(userID, views)
 	return views, nil
 }
 

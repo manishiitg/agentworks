@@ -76,6 +76,42 @@ func (api *StreamingAPI) serveAccountLimits(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	accountSettings, _ := loadProviderAccountSettings(ctx)
+	keys := MergedProviderAPIKeys(ctx)
+	run := api.describeProviderAccountRun(ctx, providerAccountScope{Principal: userID})
+
+	// Resolve effective accent colours across the full visible set of accounts in this
+	// place (including synced company accounts) so /api/provider-accounts/limits shows
+	// the exact same dots as /api/provider-connections.
+	colorInputs := []accountAccentColorInput{}
+	for _, provider := range serverAccountProviders() {
+		configured, _ := providerAuthConfigured(provider, keys)
+		c := configured
+		colorInputs = append(colorInputs, accountAccentColorInput{
+			ID:          "global:" + provider,
+			Provider:    provider,
+			Relation:    "server",
+			AccentColor: accountSettings.AccentColors[provider],
+			Configured:  &c,
+		})
+	}
+	for _, record := range records {
+		if !providerEnabled(record.Provider) {
+			continue
+		}
+		own := record.OwnerUserID == userID
+		if !admin && !own && (personalProviderConnectionsLocked(record.Provider) || api.userAccountAdmission(ctx, record, userID, run) == "") {
+			continue
+		}
+		colorInputs = append(colorInputs, accountAccentColorInput{
+			ID:            record.ID,
+			Provider:      record.Provider,
+			Relation:      "user",
+			ViaConnection: record.ViaConnection,
+			AccentColor:   record.AccentColor,
+		})
+	}
+	resolvedColors := resolveAccountAccentColors(userID, colorInputs)
+
 	views := []accountLimitsView{}
 	var spends map[string]*accountSpend
 	appendView := func(id, provider, name, owner, probePrincipal, accentColor string, paused, server bool) {
@@ -108,9 +144,9 @@ func (api *StreamingAPI) serveAccountLimits(w http.ResponseWriter, r *http.Reque
 		if !admin && !api.serverAccountAvailableToCaller(ctx, userID, provider) {
 			continue
 		}
-		appendView("global:"+provider, provider, adminManagedProviderAccountName, "Shared server account", userID, accountSettings.AccentColors[provider], accountSettings.Paused[provider], true)
+		id := "global:" + provider
+		appendView(id, provider, adminManagedProviderAccountName, "Shared server account", userID, resolvedColors[id].Color, accountSettings.Paused[provider], true)
 	}
-	run := api.describeProviderAccountRun(ctx, providerAccountScope{Principal: userID})
 	for _, record := range records {
 		if !providerEnabled(record.Provider) {
 			continue
@@ -132,7 +168,7 @@ func (api *StreamingAPI) serveAccountLimits(w http.ResponseWriter, r *http.Reque
 			// neither credentials nor a runtime handle leave this handler.
 			probePrincipal = record.OwnerUserID
 		}
-		appendView(record.ID, record.Provider, record.DisplayName, logUsernameForUserID(record.OwnerUserID), probePrincipal, record.AccentColor, record.Paused, false)
+		appendView(record.ID, record.Provider, record.DisplayName, logUsernameForUserID(record.OwnerUserID), probePrincipal, resolvedColors[record.ID].Color, record.Paused, false)
 	}
 	// Accounts that need someone come first; the rest keep their order.
 	sort.SliceStable(views, func(i, j int) bool {
