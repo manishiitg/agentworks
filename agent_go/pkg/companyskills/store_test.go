@@ -51,18 +51,6 @@ func TestPublishGetListDeleteAndScriptPermissions(t *testing.T) {
 		t.Fatal("expected non-admin overwrite of script skill to be refused")
 	}
 
-	// The company's page look is set by administrators only (#7189).
-	lookFiles := []SkillFileInput{{Path: "SKILL.md", Content: "---\nname: page-look\ndescription: Company page look\n---\nAccent #0f9d8a\n"}}
-	if _, err := store.Publish("priya", false, PageLookSlug, lookFiles); err == nil {
-		t.Fatal("expected non-admin page look publish to be refused")
-	}
-	if _, err := store.Publish("admin", true, PageLookSlug, lookFiles); err != nil {
-		t.Fatalf("admin page look publish failed: %v", err)
-	}
-	if err := store.Delete("admin", true, PageLookSlug); err != nil {
-		t.Fatalf("admin page look delete failed: %v", err)
-	}
-
 	// Executables are rejected even for admin.
 	elf := append(append([]SkillFileInput{}, textFiles...), SkillFileInput{Path: "assets/prog", ContentBase64: base64.StdEncoding.EncodeToString([]byte{0x7f, 'E', 'L', 'F', 1, 2, 3, 4})})
 	if _, err := store.Publish("admin", true, "bad-exec", elf); err == nil {

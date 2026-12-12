@@ -368,7 +368,7 @@ func (api *StreamingAPI) listAccessibleDashboards(w http.ResponseWriter, r *http
 	})
 	start, end := dashboardPageBounds(rows, limit, offset)
 	out := map[string]any{"dashboards": rows[start:end], "total": len(rows), "next_offset": end, "has_more": end < len(rows), "unavailable_projects": failed, "authentication": "Sign in with current project access; URLs grant no access.", "note": "Dashboards of an unshared project stay owner-only. For HTML pages use document_path with validation/preview/link."}
-	if look := dashboardPageLook(r.Context(), ""); look != nil {
+	if look := dashboardPageLook(); look != nil {
 		out["page_look"] = look
 	}
 	externalJSON(w, out)

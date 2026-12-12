@@ -695,7 +695,7 @@ func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request
 		}
 		var look map[string]any
 		if !args.SkipQuestionResources {
-			look = dashboardPageLook(r.Context(), target.Root)
+			look = dashboardPageLook()
 		}
 		writeDashboardPage(w, rows, args.Limit, args.Offset, look)
 		return
