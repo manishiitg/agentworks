@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   ChevronRight,
   CircleHelp,
+  Folder,
   Laptop,
   MessageSquare,
   MoreHorizontal,
@@ -508,11 +509,24 @@ export function MobileCompanion({
       setSwitcherOpen(false)
       setMoreOpen(false)
     }
+    const onOpenMobileTab = (event: Event) => {
+      const next = (event as CustomEvent<{ tab?: MobileCompanionTab }>).detail?.tab
+      if (next !== 'needs' && next !== 'chats' && next !== 'chat') return
+      if (next === 'chat' && tabRef.current !== 'chat') {
+        setPrevHomeTab(tabRef.current)
+      }
+      tabRef.current = next
+      setTab(next)
+      setSwitcherOpen(false)
+      setMoreOpen(false)
+    }
     window.addEventListener('popstate', syncFromUrl)
     window.addEventListener('agentworks:open-agent-chat', onOpenAgentChat)
+    window.addEventListener('agentworks:open-mobile-tab', onOpenMobileTab)
     return () => {
       window.removeEventListener('popstate', syncFromUrl)
       window.removeEventListener('agentworks:open-agent-chat', onOpenAgentChat)
+      window.removeEventListener('agentworks:open-mobile-tab', onOpenMobileTab)
     }
   }, [])
 
@@ -1316,11 +1330,12 @@ export function MobileCompanion({
           <button
             type="button"
             onClick={() => setTab(prevHomeTab)}
-            aria-label="Back"
+            aria-label={prevHomeTab === 'chats' ? 'Back to Chats' : 'Back to Needs you'}
             data-testid="mobile-chat-back-button"
-            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-foreground transition-transform hover:bg-muted active:scale-95"
+            className="inline-flex h-11 shrink-0 items-center gap-1 rounded-xl px-2 text-sm font-semibold text-foreground transition-transform hover:bg-muted active:scale-95"
           >
-            <ArrowLeft className="h-5 w-5" aria-hidden="true" />
+            <ArrowLeft className="h-5 w-5 shrink-0" aria-hidden="true" />
+            <span className="max-[359px]:hidden">{prevHomeTab === 'chats' ? 'Chats' : 'Needs you'}</span>
           </button>
 
           {/* Center identity: tappable agent title (opens quick switcher) + compact Team sharing pill (#6909) */}
@@ -2199,6 +2214,48 @@ export function MobileCompanion({
       {/* More Actions Bottom Sheet (from Chat header •••) */}
       <BottomSheet open={moreOpen} title={currentAgentName} onClose={() => setMoreOpen(false)}>
         <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-background">
+          {prevHomeTab !== 'needs' && (
+            <button
+              type="button"
+              onClick={() => {
+                setMoreOpen(false)
+                setTab('needs')
+              }}
+              data-testid="mobile-more-needs-row"
+              className="flex min-h-14 w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/60 active:bg-muted"
+            >
+              <div className="flex min-w-0 items-center gap-3">
+                <ShieldQuestion className="h-5 w-5 shrink-0 text-primary" />
+                <div className="min-w-0">
+                  <p className="text-[15px] font-semibold text-foreground">Needs you</p>
+                  <p className="truncate text-[13px] text-muted-foreground">
+                    {unifiedNeeds.length > 0
+                      ? `${unifiedNeeds.length} ${unifiedNeeds.length === 1 ? 'item waiting' : 'items waiting'}`
+                      : 'Approvals, questions & finished turns'}
+                  </p>
+                </div>
+              </div>
+              <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setMoreOpen(false)
+              window.dispatchEvent(new Event('open-app-sidebar'))
+            }}
+            data-testid="mobile-more-projects-row"
+            className="flex min-h-14 w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/60 active:bg-muted"
+          >
+            <div className="flex min-w-0 items-center gap-3">
+              <Folder className="h-5 w-5 shrink-0 text-muted-foreground" />
+              <div className="min-w-0">
+                <p className="text-[15px] font-semibold text-foreground">Projects &amp; menu</p>
+                <p className="truncate text-[13px] text-muted-foreground">Switch project or open sidebar</p>
+              </div>
+            </div>
+            <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          </button>
           <button
             type="button"
             onClick={() => {

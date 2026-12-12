@@ -811,6 +811,7 @@ describe('MobileCompanion Needs-you cards (#6387)', () => {
 
       // Tap Back -> must return to Chats, not Needs you.
       const backBtn = host.querySelector('[data-testid="mobile-chat-back-button"]') as HTMLButtonElement
+      expect(backBtn.textContent).toContain('Chats')
       await act(async () => {
         backBtn.click()
       })
@@ -822,5 +823,58 @@ describe('MobileCompanion Needs-you cards (#6387)', () => {
       host.remove()
     }
     expect(useMobileChatVisibilityStore.getState()).toMatchObject({ mounted: false, tab: null })
+  })
+
+  it('labels Back as Needs you when opened from Chat and responds to agentworks:open-mobile-tab (#7442)', async () => {
+    window.history.replaceState({}, '', '/projects/proj-1?agent=agent-a&mobile_tab=chat')
+    mocks.chatTabs = {
+      'tab-a': {
+        tabId: 'tab-a',
+        name: 'API Helper',
+        sessionId: 'sess-a',
+        isStreaming: false,
+        metadata: {
+          agentProfileId: 'work',
+          agentProfileProjectId: 'proj-1',
+          agentProfileConversationKey: 'proj-1:chat:agent-a',
+        },
+        createdAt: 1,
+        lastAccessedAt: 1,
+      } as ChatTab,
+    }
+    mocks.activeSessionsCache = []
+
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(
+          <MobileCompanion
+            projectId="proj-1"
+            projectName="Billing API"
+            activeTabId="tab-a"
+            activeSessionId="sess-a"
+            chatOnly={false}
+            chat={<div data-testid="chat-slot">Chat</div>}
+          />,
+        )
+      })
+
+      const backBtn = host.querySelector('[data-testid="mobile-chat-back-button"]') as HTMLButtonElement | null
+      expect(backBtn).toBeTruthy()
+      expect(backBtn!.textContent).toContain('Needs you')
+      expect(backBtn!.getAttribute('aria-label')).toBe('Back to Needs you')
+
+      // Custom event from the mobile drawer jumps directly to Needs you.
+      await act(async () => {
+        window.dispatchEvent(new CustomEvent('agentworks:open-mobile-tab', { detail: { tab: 'needs' } }))
+      })
+      expect(host.querySelector('[data-testid="mobile-needs-tab"]')).toBeTruthy()
+      expect(useMobileChatVisibilityStore.getState()).toMatchObject({ mounted: true, tab: 'needs' })
+    } finally {
+      await act(async () => root.unmount())
+      host.remove()
+    }
   })
 })

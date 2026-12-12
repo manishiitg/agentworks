@@ -12,6 +12,7 @@ import { usePointerDrag } from '../../hooks/usePointerDrag'
 
 import { useAppStore } from '../../stores/useAppStore'
 import { useProductSurfaceStore } from '../../stores/useProductSurfaceStore'
+import { useMobileChatVisibilityStore } from '../../stores/useMobileChatVisibilityStore'
 import { useMobileViewport } from '../../hooks/useMobileViewport'
 
 // Warm navigation code alongside the shell; mounting still follows authentication.
@@ -45,6 +46,7 @@ export function AppSidebar() {
   const product = useProductSurfaceStore(state => state.productSurface)
   const page = useAppStore(state => `${state.adminPage}:${state.showSchedulesOverview}`)
   const isMobile = useMobileViewport()
+  const mobileChatOpen = useMobileChatVisibilityStore(state => state.mounted && state.tab === 'chat')
   const [mobileOpen, setMobileOpen] = useState(false)
   const drawer = useRef<HTMLDivElement>(null)
   useEffect(() => setMobileOpen(false), [product, page])
@@ -173,8 +175,9 @@ export function AppSidebar() {
           }}
           className="absolute inset-y-0 -right-1 z-50 hidden w-2 cursor-col-resize touch-none hover:bg-primary/15 focus-visible:bg-primary/15 focus-visible:outline-none md:block" />}
       </div>
-      {/* One sidebar button: while the phone drawer is open, its own close button is the only one. */}
-      {(isMobile ? !mobileOpen : !open) && (leadingTarget ? createPortal(leading, leadingTarget) : <div data-terminal-focus-chrome="header" className="absolute left-3 top-2 z-40 rounded-lg bg-background/95">{leading}</div>)}
+      {/* One sidebar button: while the phone drawer is open, its own close button is the only one.
+          While full-screen mobile Chat is active, its Back button owns the top-left slot so the floating toggle never covers it (#7442). */}
+      {(isMobile ? (!mobileOpen && !mobileChatOpen) : !open) && (leadingTarget ? createPortal(leading, leadingTarget) : <div data-terminal-focus-chrome="header" className="absolute left-3 top-2 z-40 rounded-lg bg-background/95">{leading}</div>)}
   </CompactProductNavigationContext.Provider>
 }
 
