@@ -1305,11 +1305,19 @@ export const agentApi = {
     // Axios omits a false header; the interceptor preserves this opt-out.
     const identity = captureChatIdentity()
     const headers: Record<string, string | false> = { 'X-Session-ID': existingSessionId || false }
-    const response = await api.post(
-      `/api/agent-profiles/${encodeURIComponent(profileId)}/conversation`,
-      request,
-      { headers, skipSessionContext: existingSessionId === null },
-    )
+    const url = `/api/agent-profiles/${encodeURIComponent(profileId)}/conversation`
+    const config = { headers, skipSessionContext: existingSessionId === null }
+    const response = await api.post(url, request, config).catch((error: unknown) => {
+      // Older connected machines reject trigger during JSON decoding, before any chat
+      // exists. Only retry this refusal, never a send, timeout or uncertain result.
+      if (!axios.isAxiosError(error) || !error.config?.connection || error.response?.status !== 400 ||
+          error.response.data?.error !== 'invalid product conversation request: json: unknown field "trigger"' ||
+          profileId !== 'work' || request.trigger !== 'new_target' || !request.conversation_key) throw error
+      assertChatIdentityCurrent(identity)
+      const connection = error.config.connection
+      console.info('[CREW_PLACE]', { event: 'new_target_retry', reason: 'unsupported_trigger', connection, conversation: request.conversation_key })
+      return api.post(url, { ...request, trigger: undefined }, { ...config, connection, chatIdentityGeneration: identity })
+    })
     if (response.data.session_id) clearChatAccess(response.data.session_id, identity)
     return response.data
   },
