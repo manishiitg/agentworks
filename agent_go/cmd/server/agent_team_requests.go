@@ -64,17 +64,16 @@ func (api *StreamingAPI) agentTeamOfCaller(ctx context.Context, userID string, c
 			t, row, found, err = appAgentTeamRow(ctx, userID, caller.NamedAgentID)
 		}
 	case caller.Stamp.Type == triggerCallerCrew && caller.Chat != nil:
-		t, err = readCrewTeam(caller.Stamp.ID)
-		if err == nil {
-			row, found = t.registeredAgent(userID, caller.Chat.Key)
-		}
+		t, row, found = messageCallerTeam(userID, caller.Stamp.ID, caller.Chat.Key)
 	}
 	if err != nil {
 		return t, row, agentMessageEndpoint{}, err
 	}
-	if !found || row.OwnerID != userID || !t.On || !t.member(userID) || !crewTeamAccountActive(userID) || ownerOfCrewProjectID(t.ProjectID) != t.OwnerID {
+	if !found || !teamRequestSender(t, row, userID) || ownerOfCrewProjectID(t.ProjectID) != t.OwnerID {
+		log.Printf("[TEAM_HANDOVER] event=sender outcome=refused reason=not_current_sender project=%s team=%s user=%s agent=%s", caller.Stamp.ID, t.ProjectID, userID, row.ID)
 		return t, row, agentMessageEndpoint{}, admissionRefused("Only an agent in a Team can ask its people. Join this agent to the Team first.")
 	}
+	log.Printf("[TEAM_HANDOVER] event=sender outcome=resolved reason=registered_chat project=%s team=%s user=%s agent=%s shared=%t", caller.Stamp.ID, t.ProjectID, userID, row.ID, row.InTeam)
 	e := callerMessageEndpoint(userID, caller)
 	// The Team row travels on the endpoint. A Crew chat's TeamAgentID is also its
 	// In-team identity for sending, so it is set only when In team.
@@ -87,11 +86,16 @@ func (api *StreamingAPI) agentTeamOfCaller(ctx context.Context, userID string, c
 
 // sendAgentTeamRequest creates a request to a person in the Team: their Needs-you card.
 func (api *StreamingAPI) sendAgentTeamRequest(ctx context.Context, userID string, caller triggerLinkCaller, rawTarget, message, submission string, args map[string]interface{}) (map[string]interface{}, error) {
-	who, _ := agentTeamTarget(rawTarget)
 	t, row, asker, err := api.agentTeamOfCaller(ctx, userID, caller)
 	if err != nil {
 		return nil, err
 	}
+	return api.sendResolvedTeamRequest(ctx, t, row, asker, rawTarget, message, submission, args)
+}
+
+func (api *StreamingAPI) sendResolvedTeamRequest(ctx context.Context, t crewTeam, row crewTeamRegisteredAgent, asker agentMessageEndpoint, rawTarget, message, submission string, args map[string]interface{}) (map[string]interface{}, error) {
+	userID := asker.UserID
+	who, _ := agentTeamTarget(rawTarget)
 	fields, err := agentTaskFieldsFromArgs(args)
 	if err != nil {
 		return nil, err
@@ -104,6 +108,7 @@ func (api *StreamingAPI) sendAgentTeamRequest(ctx context.Context, userID string
 		return nil, err
 	}
 	if !row.InTeam && forID != userID {
+		log.Printf("[TEAM_HANDOVER] event=send outcome=refused reason=private_agent team=%s user=%s agent=%s", t.ProjectID, userID, row.ID)
 		return nil, admissionRefused("This agent isn't shared with the Team, so it can only ask its own person. Share it with the Team first.")
 	}
 	if stringToolArg(args, "status") != "" {
@@ -168,7 +173,7 @@ func (api *StreamingAPI) sendAgentTeamRequest(ctx context.Context, userID string
 	if err != nil {
 		return nil, err
 	}
-	log.Printf("[AGENT_TASK] inbox=%s request=%s reply= state=new->open title=%q ref=%q to=%s team=%s asker_agent_id=%s", c.ID, m.ID, m.Title, m.Ref, dest.Kind, t.ProjectID, row.ID)
+	log.Printf("[AGENT_TASK] inbox=%s request=%s reply= state=new->open to=%s team=%s asker_agent_id=%s", c.ID, m.ID, dest.Kind, t.ProjectID, row.ID)
 	agentTeamRequestChanged(t)
 	go notifyTeamNeedCreated(forID, t.ProjectID, m.ID, firstNonEmptyTrimmed(row.Name, asker.Label, "An agent"))
 	out := agentMessageReceipt(c.ID, m)
@@ -358,7 +363,7 @@ func agentTeamRequests(ctx context.Context, t crewTeam, viewer string) []agentTe
 		if state != "open" {
 			return
 		}
-		r := agentTeamRequest{InboxID: c.ID, MessageID: m.ID, Title: m.Title, Ref: m.Ref, Files: m.Files, Text: m.Text, Buttons: m.Buttons, For: labels[dest.UserID], ForMe: dest.UserID == viewer, Agent: firstNonEmptyTrimmed(asker.Name, asker.Tab), Person: labels[asker.OwnerID], State: state, At: m.SentAt, agentID: asker.ID, forID: dest.UserID, personID: asker.OwnerID}
+		r := agentTeamRequest{InboxID: c.ID, MessageID: m.ID, Title: m.Title, Ref: m.Ref, Files: m.Files, Text: m.Text, Buttons: m.Buttons, For: labels[dest.UserID], ForMe: dest.UserID == viewer, Agent: firstNonEmptyTrimmed(asker.Name, asker.Tab), Person: labels[c.Endpoints[0].UserID], State: state, At: m.SentAt, agentID: asker.ID, forID: dest.UserID, personID: c.Endpoints[0].UserID}
 		r.links, r.files = agentTaskLinksAndFiles(c, m)
 		r.replies = handoverReplies(c, viewer, labels)
 		out = append(out, r)
@@ -399,17 +404,36 @@ func appAgentTeamRow(ctx context.Context, userID, named string) (crewTeam, crewT
 	return t, crewTeamRegisteredAgent{}, false, nil
 }
 
-// agentTeamAskerRow is the Team agent behind a request's asking endpoint, In team or the person's own.
+// A project can own a registry row, but only a current Team person can
+// send a person request. The project's own identity has no chat maker.
+func teamRequestSender(t crewTeam, row crewTeamRegisteredAgent, user string) bool {
+	return t.On && t.member(user) && (row.OwnerID == user || crewTeamProjectOwnedBy(t, row.OwnerID, user)) && crewTeamMemberCurrent(t, row.OwnerID)
+}
+
+// Resolve the stored endpoint within this Team. Never substitute a different
+// chat for a missing stable ID or match a chat key from another project.
 func agentTeamAskerRow(t crewTeam, e agentMessageEndpoint) (crewTeamRegisteredAgent, bool) {
-	if row, ok := t.Agents[e.TeamAgentID]; ok && e.TeamAgentID != "" && row.OwnerID == e.UserID && t.member(row.OwnerID) && crewTeamAccountActive(row.OwnerID) {
-		return row, true
+	if e.TeamProjectID != "" && e.TeamProjectID != t.ProjectID {
+		return crewTeamRegisteredAgent{}, false
+	}
+	matches := func(row crewTeamRegisteredAgent) bool {
+		if e.Kind == triggerCallerCrew && crewTeamRowProject(t, row.OwnerID) != e.ID {
+			return false
+		}
+		return teamRequestSender(t, row, e.UserID)
+	}
+	if e.TeamAgentID != "" {
+		row, ok := t.Agents[e.TeamAgentID]
+		if ok && matches(row) {
+			return row, true
+		}
+		return crewTeamRegisteredAgent{}, false
 	}
 	for _, row := range t.Agents {
-		if row.OwnerID != e.UserID || !t.member(row.OwnerID) || !crewTeamAccountActive(row.OwnerID) {
-			continue
-		}
-		if e.NamedAgentID != "" && row.Terminal != nil && row.Terminal.NamedAgentID == e.NamedAgentID || e.NamedAgentID == "" && e.Kind == triggerCallerCrew && e.ID == t.ProjectID && e.ChatKey != "" && e.ChatKey == row.ChatKey {
-			return row, true
+		if e.NamedAgentID != "" && row.Terminal != nil && row.Terminal.NamedAgentID == e.NamedAgentID || e.NamedAgentID == "" && e.Kind == triggerCallerCrew && e.ChatKey != "" && e.ChatKey == row.ChatKey {
+			if matches(row) {
+				return row, true
+			}
 		}
 	}
 	return crewTeamRegisteredAgent{}, false
@@ -643,11 +667,12 @@ func (api *StreamingAPI) agentTeamToolSend(ctx context.Context, userID string, c
 		return out, true, err
 	}
 	if inbox == "" {
-		if _, _, _, teamErr := api.agentTeamOfCaller(ctx, userID, caller); teamErr != nil {
+		t, row, asker, teamErr := api.agentTeamOfCaller(ctx, userID, caller)
+		if teamErr != nil {
 			out, err := api.sendAgentSoloRequest(ctx, userID, caller, target, message, submission, args)
 			return out, true, err
 		}
-		out, err := api.sendAgentTeamRequest(ctx, userID, caller, target, message, submission, args)
+		out, err := api.sendResolvedTeamRequest(ctx, t, row, asker, target, message, submission, args)
 		return out, true, err
 	}
 	if strings.EqualFold(strings.TrimSpace(stringToolArg(args, "status")), "done") {
