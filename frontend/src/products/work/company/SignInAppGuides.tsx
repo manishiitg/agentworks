@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { ChevronRight, Copy, ExternalLink } from 'lucide-react'
+import { ChevronRight, Copy, Download, ExternalLink } from 'lucide-react'
 import { Button } from '../../../components/ui/Button'
 import type { SignInApp } from './SignInAppsPanel'
 
@@ -46,13 +46,13 @@ export function CopyBox({ text, shown, label }: { text: string; shown?: string; 
   </div>
 }
 
-function Guide({ steps, startOpen, children }: { steps: number; startOpen: boolean; children: ReactNode }) {
+function Guide({ steps, startOpen, title = 'Step-by-step setup', note = 'every permission AgentWorks asks for', children }: { steps: number; startOpen: boolean; title?: string; note?: string; children: ReactNode }) {
   const [open, setOpen] = useState(startOpen)
   return <div className="rounded-md border border-border">
     <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)}
       className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-foreground hover:bg-muted/50">
       <ChevronRight aria-hidden="true" className={`h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform ${open ? 'rotate-90' : ''}`}/>
-      Step-by-step setup<span className="font-normal text-muted-foreground">· {steps} steps · every permission AgentWorks asks for</span>
+      {title}<span className="font-normal text-muted-foreground">· {steps} steps · {note}</span>
     </button>
     {open && <ol className="space-y-3 border-t border-border p-3">{children}</ol>}
   </div>
@@ -158,9 +158,68 @@ const SLACK_GROUPS: Group[] = [
   { label: 'People', match: s => s.startsWith('users:') },
 ]
 
+/**
+ * Slack from a manifest (#7300): the server builds the app manifest from the same scopes this guide lists and this
+ * server's redirect URL, so Create New App → From a manifest sets the name, redirect URL and every user scope at once.
+ * Slack's MCP Server switch is not a manifest field, so that step stays. Open until the app is set up.
+ */
+function SlackManifestSetup({ manifest, scopes, startOpen }: { manifest: string; scopes: number; startOpen: boolean }) {
+  const [open, setOpen] = useState(startOpen)
+  const [copied, setCopied] = useState('')
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(manifest); setCopied('Copied.') } catch { setCopied('Could not copy. Open “See the manifest” and copy it from there.') }
+  }
+  const download = () => {
+    const url = URL.createObjectURL(new Blob([manifest], { type: 'application/x-yaml' }))
+    const a = document.createElement('a')
+    a.href = url; a.download = 'slack-app-manifest.yaml'; a.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+  return <div className={`rounded-md border ${open ? 'border-primary/50 bg-primary/[0.03]' : 'border-border'}`} data-testid="slack-manifest-setup">
+    <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)}
+      className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-foreground hover:bg-muted/50">
+      <ChevronRight aria-hidden="true" className={`h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform ${open ? 'rotate-90' : ''}`}/>
+      Fastest: create the app from a manifest
+      <span className="rounded-full border border-primary/40 px-1.5 text-[10.5px] font-semibold text-primary">Recommended</span>
+    </button>
+    {open && <div className="space-y-2 border-t border-border p-3">
+      <p className="text-xs text-muted-foreground">The name, this server’s redirect URL and {scopes ? `all ${scopes}` : 'the'} user scopes are already filled in.</p>
+      <ol className="space-y-3">
+        <Step n={1} title="Copy the app manifest">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="button" size="xs" onClick={() => void copy()}><Copy aria-hidden="true" className="h-3.5 w-3.5"/>Copy app manifest (YAML)</Button>
+            <Button type="button" size="xs" variant="outline" onClick={download}><Download aria-hidden="true" className="h-3.5 w-3.5"/>Download .yaml</Button>
+          </div>
+          {copied && <p role="status" className="text-[11px] text-muted-foreground">{copied}</p>}
+        </Step>
+        <Step n={2} title="Create the app from it">
+          <p><Ext href="https://api.slack.com/apps">api.slack.com/apps</Ext> → <b className="text-foreground">Create New App → From a manifest</b>, pick your workspace, choose <b className="text-foreground">YAML</b>, paste, then <b className="text-foreground">Create</b>.</p>
+        </Step>
+        <Step n={3} title="Turn on the Slack MCP Server">
+          <p>Under <b className="text-foreground">Agents &amp; AI Apps</b>, turn on <b className="text-foreground">Slack MCP Server</b>. Slack has no manifest setting for this yet.</p>
+        </Step>
+        <Step n={4} title="Install the app to your workspace">
+          <p><b className="text-foreground">OAuth &amp; Permissions → Install to Workspace</b>.</p>
+          <Gotcha>If your workspace requires app approval, a Slack admin approves the app in <b>Manage apps</b> first.</Gotcha>
+        </Step>
+        <Step n={5} title="Copy the Client ID and Client Secret below">
+          <p>From <b className="text-foreground">Basic Information → App Credentials</b>.</p>
+        </Step>
+      </ol>
+      <details>
+        <summary className="cursor-pointer text-[11px] text-muted-foreground">See the manifest</summary>
+        <pre className="mt-1 max-h-48 overflow-auto rounded-md border border-border bg-muted/40 p-2 text-[11px] text-foreground">{manifest}</pre>
+      </details>
+    </div>}
+  </div>
+}
+
 export function SlackSetupGuide({ app, redirectURI }: { app?: SignInApp; redirectURI: string }) {
   const scopes = app?.scopes ?? []
-  return <Guide steps={6} startOpen={!app?.configured}>
+  const manifest = app?.manifest?.trim() ? app.manifest : ''
+  return <div className="space-y-2">
+  {manifest && <SlackManifestSetup manifest={manifest} scopes={scopes.length} startOpen={!app?.configured}/>}
+  <Guide steps={6} startOpen={!manifest && !app?.configured} title={manifest ? 'Step-by-step setup instead' : undefined} note={manifest ? 'if you’d rather not use a manifest' : undefined}>
     <Step n={1} title="Create a Slack app for your workspace">
       <p><Ext href="https://api.slack.com/apps">api.slack.com/apps</Ext> → <b className="text-foreground">Create New App → From scratch</b>, name it (for example AgentWorks) and pick your workspace.</p>
     </Step>
@@ -184,4 +243,5 @@ export function SlackSetupGuide({ app, redirectURI }: { app?: SignInApp; redirec
       <p>From <b className="text-foreground">Basic Information → App Credentials</b>. They are not the bot token or the app token.</p>
     </Step>
   </Guide>
+  </div>
 }

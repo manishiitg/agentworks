@@ -9,7 +9,7 @@ import { errorText, parseGoogleClientFile } from './signInApps'
 import { GoogleSetupGuide, SlackSetupGuide } from './SignInAppGuides'
 
 /** One provider's sign-in app as GET /api/admin/mcp-apps lists it (never the secret). */
-export type SignInApp = { key: string; label?: string; configured: boolean; client_id?: string; updated_at?: string; set_during_deploy?: boolean; scopes?: string[]; servers?: string[] }
+export type SignInApp = { key: string; label?: string; configured: boolean; client_id?: string; updated_at?: string; set_during_deploy?: boolean; scopes?: string[]; servers?: string[]; manifest?: string }
 type Setup = { apps: SignInApp[]; redirect_uri: string }
 type Key = 'google' | 'slack' | 'github'
 

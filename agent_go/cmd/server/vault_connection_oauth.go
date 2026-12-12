@@ -544,7 +544,7 @@ func (api *StreamingAPI) capLayerConnectionAccess(ctx context.Context, userID, o
 		return "", errors.New("Vault management requires an administrator account")
 	}
 	if operation == "sign_in_apps" {
-		data, _ := json.Marshal(map[string]any{"apps": api.adminSignInApps(), "redirect_uri": api.mcpToolOAuthRedirect(ctx, userID)})
+		data, _ := json.Marshal(map[string]any{"apps": withSlackAppManifest(api.adminSignInApps(), api.mcpToolOAuthRedirect(ctx, userID)), "redirect_uri": api.mcpToolOAuthRedirect(ctx, userID)})
 		return string(data), nil
 	}
 	if operation == "company_apps" {
