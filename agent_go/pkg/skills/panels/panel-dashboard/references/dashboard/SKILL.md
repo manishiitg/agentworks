@@ -8,9 +8,28 @@ Page look: `dashboard action=list` returns `page_look`, the look every page foll
 
 Dashboard work stays in the project's dashboard list. “Move this dashboard to React” means the hosted dashboard, not a separate Vite app or localhost server. Read the React section in the detailed procedure; a successful npm build alone is not a completed dashboard. Do not claim it is done until dashboard action=list shows it and dashboard action=link returns its link.
 
-For 3D dashboards, interactive Artifacts or camera motion, read [the 3D starter](references/scene.md). It includes a self-contained camera and a seekable tour. Choose a compatible renderer for the task.
+For 3D scenes in dashboards or Artifacts, including camera motion, read [the 3D starter](references/scene.md). It includes a self-contained camera and a seekable tour. Choose a compatible renderer for the task.
 
-Before authoring a dashboard, Read [the detailed procedure](references/authoring.md).
+Before authoring a dashboard, read [the detailed procedure](references/authoring.md).
+
+### Design the first screen
+
+Decide what the reader should understand or do first. Give that finding, control or visual the most space. Use the page look for type, colour and spacing. Align supporting material to a common edge. Reserve the accent for the primary action or the series that matters. Remove repeated titles, decorative badges and panels that add no grouping. Keep a useful existing design intact.
+
+For an Artifact, choose a structure that fits the content. These examples are starting points.
+
+- **Proposal or decision.** Lead with the recommendation and the tradeoff. For a rollout proposal, put scope and timing beside a short milestone line, then show costs, risks and the decision needed. Separate estimates from confirmed figures. Use a readable text column with wider figures and captions.
+- **Comparison or report.** For a vendor review, align price, coverage and limitations by criterion. Mark the consequential difference in words and link evidence beside it. On a phone keep each value paired with its option and unit. Use a table when exact lookup matters.
+- **Interactive explanation.** For a capacity model, put one labelled input beside the diagram it changes. Show the starting assumptions, update the result and its explanation together, and provide Reset. Make the initial state informative without interaction.
+- **Product mockup.** Start inside the actual task, with representative examples clearly identified. Match surrounding navigation, density and terminology. Let the reader try the main action, see its result and return. Keep changes local and avoid controls that appear to save real records.
+
+Use relevant supplied visuals or a purpose-built diagram with legible labels. Keep text selectable. Include image alternatives, visible keyboard focus and a text cue for colour-coded status. At narrow widths stack in reading order, keep actions near their subject and confine horizontal scrolling to wide tables or diagrams.
+
+### Review every page before handing it over
+
+Validate and preview the saved revision at desktop and mobile widths. Check both themes when supported. Look at the screenshots at reading size. Can you identify the point immediately? Check the longest label, contrast, chart legends, clipped controls and the bottom of the page. Try the primary local interaction by keyboard and pointer. Avoid triggering real business actions during a visual check. Correct problems on the same page and inspect the revised result.
+
+If preview cannot connect, use an available browser to open the saved link and inspect the rendered content. A loading screen proves nothing. Report which widths, themes or interactions remain unchecked if you cannot inspect them. A successful save alone gives no visual evidence.
 
 To inspect an earlier version, open the exact revision from get's history; dashboard action=restore goes back to it. A save reaches pages people already have open by itself within seconds, so don't ask anyone to refresh (a public link's frozen copy and a teammate's Team copy are the exceptions). Preview must finish with visible content: a loading result, missing screenshot or remaining visible Loading text is not a successful check.
 

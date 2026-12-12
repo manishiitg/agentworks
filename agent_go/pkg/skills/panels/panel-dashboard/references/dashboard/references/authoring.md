@@ -111,8 +111,8 @@ do not ask them to choose fonts, spacing, card layouts or a template. Ask only
 for missing business meaning or data access that changes what the page can show.
 A dashboard request includes designing the page, not just arranging text blocks.
 Follow the page look (`page_look` from dashboard action=list) unless the person asks for
-something else or supplies an existing visual direction. Present dark previews first, and refine
-the composition after seeing its desktop and mobile previews. Their explicit preferences always take priority.
+something else or supplies an existing visual direction. Review the chosen theme first, then refine
+the composition after seeing desktop and mobile previews. Their explicit preferences always take priority.
 
 Choose an editable starting composition, then adapt or combine it:
 
@@ -156,6 +156,15 @@ Check real content length, useful chart dimensions, whitespace, contrast and
 mobile reading order. Refine the page where the screenshot looks rough even if
 validation and ui_checks pass. Report missing data plainly; never fill a real
 business page with fictional values to make it look complete.
+
+### Choose the evidence for the decision
+
+For “How are orders doing?”, lead with the measured period and result. Plot orders over time, then let the reader inspect the breakdown behind a change. For “Which orders need attention?”, lead with the filtered work table and its next action. Omit a chart that would push that work below the fold.
+
+- Use lines for trends, sorted horizontal bars for category comparisons and a table for precise values. Start magnitude bars at zero. Label units and time zones where relevant. Distinguish missing observations from zero and partial periods from completed ones.
+- Compare like periods and label the baseline. A rate moving from 8% to 10% rose by 2 percentage points. Keep the denominator visible when it changes.
+- Give the main chart room. Directly label important values or add a short text summary so the conclusion survives touch screens and keyboard use. Keep series colours consistent across views. On a phone reduce tick density before reducing text size.
+- Make filter scope explicit. Check that a period change updates the headline, plot and table together. Show active filters and an easy way to clear them. Distinguish no matches, no data and a failed request. Preserve useful filters on retry.
 
 ## Dashboard UI workflow
 

@@ -13,6 +13,14 @@ and export mechanics. Use the shared floating MotionControls toolbar by default;
 this does not prescribe the page layout or palette. Honor requests for different
 controls, styling or placement.
 
+### Plan the sequence
+
+Choose a readable opening, one meaningful change and a settled result. For a ten-second comparison, show the baseline for two seconds, reveal the change over five, then hold the labelled outcome for three. Adjust to the material. Keep the scale, colours and landmark positions stable so the viewer can follow the same items. Stagger only when order carries meaning.
+
+Drive the scene, caption and highlighted value from the same absolute progress. Ease camera and layout transitions. Keep a time axis faithful to elapsed data time and mark jumps between observations. Under reduced motion offer the key result without requiring movement. Keep captions clear of the toolbar at phone width.
+
+Seek to the middle, rewind and return to the same point. Check that labels and marks match both times. For requested video, inspect opening, middle and last frames of the actual MP4 for missing layers, jumps and a readable ending.
+
 ### Make motion easy to find
 
 A page is a motion dashboard when its code uses `report.motion.create` or the
