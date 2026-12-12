@@ -14,6 +14,7 @@ vi.mock('./MacSharedAgents', () => ({
   openCrewAccess: vi.fn(),
 }))
 vi.mock('./teamApi', () => ({
+  crewChatPresence: vi.fn().mockResolvedValue({people: []}),
   crewPairManage: vi.fn().mockResolvedValue({}),
   crewPairRequest: vi.fn().mockResolvedValue({}),
   teamAgentForTab: vi.fn(),

@@ -5,7 +5,6 @@ import { randomUUID } from '../../utils/randomUUID'
 import { remoteProjectConnection } from '../../utils/remoteSessions'
 import { hasDesktopConnections, useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import { TeammateChatIdentity } from '../../products/work/TeammateChatIdentity'
-import { ChatPresencePills } from '../../products/work/ChatPresencePills'
 import { OverlapChip } from '../../products/work/OverlapChip'
 import { AgentPlacePill } from '../../products/work/AgentPlacePill'
 import { LocalMcpImportDialog } from '../../products/work/LocalMcpImport'
@@ -464,7 +463,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
     ? teamAgentForTab(teamState, openTab.metadata?.agentProfileConversationKey, openTab.tabId === canonicalTabId, true)
     : undefined
   const chatAccess = ownTeamRow && openTab && canControl(openTab) && isAgentTab(openTab)
-    ? <ChatShareButton key={ownTeamRow.id || ownTeamRow.key} state={teamState} agent={ownTeamRow} projectId={placeProject} />
+    ? <ChatShareButton key={ownTeamRow.id || ownTeamRow.key} state={teamState} agent={ownTeamRow} sessionId={openTab.sessionId ?? undefined} projectId={placeProject} />
     : null
   const openAgent = crewAgents.find(agent => agent.tabId === openTab?.tabId)
   // An agent running elsewhere has the same header (owner, 9 Dec, #6765): its own name, then one pill saying where.
@@ -788,15 +787,12 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
       {surface === 'work' && (nativeHeader ? nativeHeader.node  : watchingOther ? <TeammateChatIdentity tabId={openTab?.tabId} /> : <AgentHeaderLine agent={headerAgent} chatAccess={chatAccess} workerFor={headerAgent?.worker ? crewAgents.find(agent => agent.key && agent.key === headerAgent.forkedFrom)?.name || 'its parent chat' : undefined} crewName={projectName} projectId={placeProject} onOpenIdentity={onOpenIdentity} />)}
       {surface === 'work' && !nativeHeader && openTab?.metadata?.agentProfileOnlineProject && <AgentPlacePill tab={openTab} />}
       {/* New agent lives in the left-menu + icon (#7274); crew-new-agent event and ⌥⇧T shortcut remain active. */}
-      {/* Agent copies waiting for you and live teammates here sit at the header's right end (#4863). */}
+      {/* Work overlaps remain separate from Team presence. */}
       <div className="ml-auto flex shrink-0 items-center gap-1.5">
         {ownTeamRow && openTab && (() => {
-          // Conversation invites are independent of agent sharing (#7216).
-          const showPresence = Boolean(teamState.target && (Object.keys(ownTeamRow.chat_access || {}).length || (ownTeamRow.in_team && ownTeamRow.chat_share !== 'agent')))
           const showOverlap = Boolean(teamState.target && ownTeamRow.overlaps?.length)
           return <>
             {showOverlap && teamState.target && <OverlapChip overlaps={ownTeamRow.overlaps} interactive target={teamState.target} team={teamState} projectId={openTab.metadata?.agentProfileProjectId} myBranch={ownTeamRow.work_context?.branch} />}
-            {showPresence && teamState.target && <ChatPresencePills target={teamState.target} agentId={ownTeamRow.id} sessionId={openTab.sessionId ?? undefined} isOwner chatTogether={Boolean(ownTeamRow.can_pair_write)} />}
           </>
         })()}
       </div>

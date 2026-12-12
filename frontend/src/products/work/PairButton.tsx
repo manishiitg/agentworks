@@ -1,3 +1,5 @@
+import { useChatPresence } from './useChatPresence'
+import { TID } from '../../testids'
 import { ChatAccess } from './ChatAccess'
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -16,7 +18,8 @@ import {
 
 const ProfileNudge = lazy(() => import('./ProfileNudge'))
 
-export function ChatShareButton({ state, agent, projectId }: {
+export function ChatShareButton({ state, agent, projectId, sessionId }: {
+  sessionId?: string
   state: TeamTabState
   agent: TeamTabAgent
   projectId?: string
@@ -83,25 +86,31 @@ export function ChatShareButton({ state, agent, projectId }: {
       document.removeEventListener('keydown', escape, true)
     }
   }, [open])
+  const shared = Object.keys(agent.chat_access || {}).length > 0 || (agent.in_team && agent.chat_share !== 'agent')
+  const live = useChatPresence(shared && agent.mine && agent.kind !== 'terminal' ? target : undefined, agent.id, sessionId)
   if (!target || !agent.mine || agent.kind === 'terminal') return null
 
   const people = view?.people || []
   const grants = agent.chat_access || {}
   const invited = people.filter(p => !p.you && p.user_id !== agent.owner_id && p.note !== 'invited' && (grants['*'] || grants[p.user_id]))
   const pending = view?.pair_requests?.filter(r => r.agent_id === agent.id && r.status === 'pending').length || 0
+  const here = live.filter(p => p.user_id !== agent.owner_id && p.user_id !== me?.user_id)
+  const activeIds = new Set(here.map(p => p.user_id))
+  const faces = [...here, ...invited.filter(p => !activeIds.has(p.user_id))]
   const limit = 2
-  const label = 'Team · ' + (grants['*'] ? 'Chat shared with team' : invited.length ? 'Chat shared with ' + invited.length : 'Private chat')
+  const label = 'Team · ' + (grants['*'] ? 'Chat shared with team' : invited.length ? 'Chat shared with ' + invited.length : 'Private chat') + (here.length ? ' · Here now: ' + here.map(p => p.name).join(', ') : '')
   const close = () => { setOpen(false); trigger.current?.focus() }
   return <>
     <button ref={trigger} type="button" data-testid="chat-share-button" aria-haspopup="dialog" aria-expanded={open}
       aria-label={pending ? label + ', ' + pending + ' pair requests' : label} title={label}
       onClick={() => setOpen(value => !value)} className="inline-flex h-7 border border-border shrink-0 items-center justify-center gap-1 rounded-lg px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground max-md:h-10 max-md:min-w-10">
       <Users aria-hidden className="h-3.5 w-3.5" />Team
-      {invited.length > 0 && <span className="flex items-center -space-x-1.5">
-        {invited.slice(0, limit).map(p => <span key={p.user_id} title={p.name} className="rounded-full ring-2 ring-background">
+      {faces.length > 0 && <span className="flex items-center -space-x-1.5">
+        {faces.slice(0, limit).map(p => <span key={p.user_id} title={activeIds.has(p.user_id) ? p.name + ' is here' : p.name} className="relative inline-flex rounded-full ring-2 ring-background">
           <Avatar {...p} connection={target.connection} className="h-4 w-4 text-[8px]" />
+          {activeIds.has(p.user_id) && <span aria-hidden className="absolute -bottom-px -right-px h-1.5 w-1.5 rounded-full bg-emerald-500 ring-1 ring-background" />}
         </span>)}
-        {invited.length > limit && <span className="rounded-full bg-muted px-1 py-0.5 text-[10px]">+{invited.length-limit}</span>}
+        {faces.length > limit && <span className="rounded-full bg-muted px-1 py-0.5 text-[10px]">+{faces.length-limit}</span>}
       </span>}
       {pending > 0 && <span className="rounded-full bg-primary px-1.5 text-[10px] text-primary-foreground">{pending}</span>}
     </button>
@@ -110,7 +119,10 @@ export function ChatShareButton({ state, agent, projectId }: {
         className="fixed z-[110] w-[364px] max-w-[calc(100vw-24px)] overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-xl outline-none">
         <button type="button" className="absolute right-2 top-2 rounded-md p-2 text-muted-foreground hover:bg-muted" aria-label="Close chat access" onClick={close}><X className="h-4 w-4" /></button>
           {offer === scope && me && agent.in_team ? <Suspense fallback={null}><ProfileNudge key={scope} connection={connection} user={me.user_id} close={close} /></Suspense> : view?.team?.on || view?.shared_in
-            ? <ChatAccess projectId={projectId} target={target} agent={agent} people={people} requests={view?.pair_requests} close={close} />
+            ? <>
+              {here.length > 0 && <div data-testid={TID.CHAT_PRESENCE} data-count={here.length} className="mb-2 break-words pr-7 text-xs text-muted-foreground">Here now · {here.map(p => p.name).join(', ')}</div>}
+              <ChatAccess projectId={projectId} target={target} agent={agent} people={people} requests={view?.pair_requests} close={close} />
+            </>
             : <p className="pr-7 text-xs">{view?.team?.change_on_mac ? 'Turn on Team on your Mac to share this chat.' : 'Turn on Team to invite someone.'}
               {!view?.team?.change_on_mac && projectId && <button type="button" className="ml-2 text-primary" onClick={()=>{close();openCrewAccess(projectId,'','team','people')}}>Open Team</button>}</p>}
       </div>, document.body)}

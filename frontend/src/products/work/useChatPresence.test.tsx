@@ -2,7 +2,7 @@
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { ChatPresencePills } from './ChatPresencePills'
+import { useChatPresence } from './useChatPresence'
 import { crewChatPresence } from './teamApi'
 
 vi.mock('./teamApi', async (importOriginal) => {
@@ -16,6 +16,11 @@ vi.mock('./teamApi', async (importOriginal) => {
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
+function Probe() {
+  useChatPresence({project:'proj-403'},'agent-1','sess-1')
+  return null
+}
+
 beforeEach(() => { vi.useFakeTimers() })
 afterEach(() => { vi.useRealTimers(); vi.clearAllMocks() })
 
@@ -28,7 +33,7 @@ it('stops polling chat-presence after a 403 refusal', async () => {
   const root = createRoot(host)
   try {
     await act(async () => {
-      root.render(<ChatPresencePills target={{ project: 'proj-403' }} agentId="agent-1" sessionId="sess-1" />)
+      root.render(<Probe />)
       await Promise.resolve()
     })
     expect(crewChatPresence).toHaveBeenCalledTimes(1)
