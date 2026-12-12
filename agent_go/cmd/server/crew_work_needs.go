@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"log"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -22,6 +23,35 @@ const crewWorkAskAgentButton = "Ask my agent"
 // crewWorkDismissButton closes any Needs-you card without answering it (owner, 5 Dec): a card
 // otherwise waits for one of the asker's own buttons. The asker is told, so it stops waiting.
 const crewWorkDismissButton = "Dismiss"
+
+// A handover (#7449): a teammate's agent hands work to a person with these two buttons. "Start with my agent" hands it
+// to one of the person's own agents, like Ask my agent; "Not now" closes it like Dismiss, and the person's note goes
+// back to the sender. The receiver always decides: nothing starts by itself.
+const (
+	crewWorkStartButton  = "Start with my agent"
+	crewWorkNotNowButton = "Not now"
+)
+
+// crewWorkSpecialButtons are the buttons the server acts on; an agent's spelling is normalised to these.
+var crewWorkSpecialButtons = []string{crewWorkAskAgentButton, crewWorkStartButton, crewWorkNotNowButton, crewWorkDismissButton}
+
+// crewWorkHandsToAgent: the buttons that hand a request to one of the person's own agents.
+func crewWorkHandsToAgent(button string) bool {
+	button = strings.TrimSpace(button)
+	return strings.EqualFold(button, crewWorkAskAgentButton) || strings.EqualFold(button, crewWorkStartButton)
+}
+
+// crewWorkHandover: a request sent as a handover (it offers Start with my agent).
+func crewWorkHandover(buttons []string) bool {
+	return slices.ContainsFunc(buttons, func(b string) bool { return strings.EqualFold(b, crewWorkStartButton) })
+}
+
+func crewWorkNotNowText(name, title, note string) string {
+	if note = strings.TrimSpace(note); note == "" {
+		note = "no note"
+	}
+	return fmt.Sprintf("%s: not now — %s\n\n(About %q.) Tell your person. Don't hand it to %s again unless your person asks.", name, note, title, name)
+}
 
 func crewWorkDismissing(button string, buttons []string) bool {
 	return strings.EqualFold(strings.TrimSpace(button), crewWorkDismissButton) && !slices.ContainsFunc(buttons, func(b string) bool { return strings.EqualFold(b, crewWorkDismissButton) })
@@ -91,8 +121,8 @@ func crewWorkNeedButtons(raw []string) ([]string, error) {
 		if b == "" {
 			continue
 		}
-		if strings.EqualFold(b, crewWorkAskAgentButton) {
-			b = crewWorkAskAgentButton
+		if at := slices.IndexFunc(crewWorkSpecialButtons, func(s string) bool { return strings.EqualFold(s, b) }); at >= 0 {
+			b = crewWorkSpecialButtons[at]
 		}
 		if utf8.RuneCountInString(b) > 24 || strings.ContainsAny(b, "\r\n") {
 			return nil, fmt.Errorf("Keep each button to a few words (up to 24 characters)")
@@ -107,11 +137,18 @@ func crewWorkNeedButtons(raw []string) ([]string, error) {
 	return out, nil
 }
 
-// crewWorkAnswerHelper picks the person's own agent for an "Ask my agent" answer:
-// the one named, else their only one. With several it returns the list to choose from.
+// crewWorkAnswerHelper picks the person's own agent for an "Ask my agent" or "Start with my agent" answer:
+// the one named, else their only one. With several it returns the list to choose from. Only the person's
+// own agents can take it, never a teammate's.
 func crewWorkAnswerHelper(ctx context.Context, team crewTeam, person string, in crewWorkInput) (*crewTeamReachableAgent, map[string]any, error) {
-	if !strings.EqualFold(strings.TrimSpace(in.Button), crewWorkAskAgentButton) {
+	if !crewWorkHandsToAgent(in.Button) {
 		return nil, nil, nil
+	}
+	refuse := func(reason string, err error) (*crewTeamReachableAgent, map[string]any, error) {
+		if strings.EqualFold(strings.TrimSpace(in.Button), crewWorkStartButton) {
+			log.Printf("[TEAM_HANDOVER] event=start outcome=refused reason=%s project=%s request=%s person=%s helper=%q", reason, team.ProjectID, in.Need, person, in.Helper)
+		}
+		return nil, nil, err
 	}
 	rows := crewTeamOwnSourceRows(ctx, team, person)
 	pick := func(ref string) *crewTeamReachableAgent {
@@ -126,11 +163,11 @@ func crewWorkAnswerHelper(ctx context.Context, team crewTeam, person string, in 
 		if row := pick(ref); row != nil {
 			return row, nil, nil
 		}
-		return nil, nil, fmt.Errorf("Choose one of your own agents in this Team")
+		return refuse("not_own_agent", fmt.Errorf("Choose one of your own agents in this Team"))
 	}
 	switch len(rows) {
 	case 0:
-		return nil, nil, fmt.Errorf("None of your agents is in this Team yet, so there is nobody to hand this to. Answer with another button, or add one of your agents to the Team")
+		return refuse("no_own_agent", fmt.Errorf("None of your agents is in this Team yet, so there is nobody to hand this to. Answer with another button, or add one of your agents to the Team"))
 	case 1:
 		return &rows[0], nil, nil
 	}

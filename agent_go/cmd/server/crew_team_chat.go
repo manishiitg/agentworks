@@ -51,7 +51,7 @@ func (api *StreamingAPI) registerCrewTeamChatTool(reg definitionToolRegistrar, g
 		"need":              map[string]any{"type": "string", "description": "work_answer: the request's id (from work_brief waiting_on_your_person)."},
 		"button":            map[string]any{"type": "string", "description": "work_answer: the button your person chose."},
 		"comment":           map[string]any{"type": "string", "description": "work_answer: the note your person wrote, sent back with the button (or alone, with no button)."},
-		"helper":            map[string]any{"type": "string", "description": "work_answer with Ask my agent: which of your agents handles it (id or name)."},
+		"helper":            map[string]any{"type": "string", "description": "work_answer with Ask my agent or Start with my agent: which of your agents handles it (id or name)."},
 		"network":           map[string]any{"type": "string", "description": "Company name, if this Mac is connected to several companies and this project has no connection."},
 		"agent_key":         map[string]any{"type": "string", "description": "agent_visibility, agent_rule: one of your own agents, by its key from agents (agent_rule also takes its name)."},
 		"in_team":           map[string]any{"type": "boolean", "description": "agent_visibility, agent_rule: Shared with team (true) or Private (false) for your own agent."},

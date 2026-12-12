@@ -50,14 +50,18 @@ export function NeedCard({need,onAnswer,openFile}:{need:TeamNeed;onAnswer?:NeedA
  const [busy,setBusy]=useState('')
  const [note,setNote]=useState('')
  const [full,setFull]=useState(false)
- const [choose,setChoose]=useState<TeamNeedAnswer['choose_agent']>()
+ // The picker remembers which button asked for it: Ask my agent, or a handover's Start with my agent (#7449).
+ const [choose,setChoose]=useState<{button:string;agents:NonNullable<TeamNeedAnswer['choose_agent']>}>()
  const click=async(button:string,helper?:string)=>{
   if(!onAnswer)return
   setBusy(button);setNote('')
-  try {const out=await onAnswer(need.id,button,helper);setChoose(out.choose_agent);if(!out.choose_agent){setNote(out.note||'')}}
+  try {const out=await onAnswer(need.id,button,helper);setChoose(out.choose_agent?{button,agents:out.choose_agent}:undefined);if(!out.choose_agent){setNote(out.note||'')}}
   catch(e){setNote(teamError(e))}
   finally{setBusy('')}
  }
+ // A handover (#7449) offers Start with my agent and its own Not now, which closes it like Dismiss.
+ const handover=need.buttons.some(label=>label.toLowerCase()==='start with my agent')
+ const ownAgentTitle=(label:string)=>label==='Ask my agent'?`Hand this to one of your own agents: it handles it and answers ${need.agent} for you`:label==='Start with my agent'?`One of your own agents starts on it and tells ${need.agent} how it goes`:undefined
  const long=(need.message?.length||0)>280
  const answering=need.for_me&&!!onAnswer
  const button='rounded-md px-2.5 py-1 text-xs font-medium disabled:opacity-50'
@@ -74,12 +78,12 @@ export function NeedCard({need,onAnswer,openFile}:{need:TeamNeed;onAnswer?:NeedA
   {need.links||need.files?<div className="mt-1"><TaskAttachments links={need.links} files={need.files} open={openFile&&(file=>openFile(need.id,file))}/></div>:null}
   {answering?<>
    <div className="mt-2 flex flex-wrap items-center gap-1.5">
-    {need.buttons.map((label,i)=><button key={label} type="button" data-testid={needButtonTestId(label)} title={label==='Ask my agent'?`Hand this to one of your own agents: it handles it and answers ${need.agent} for you`:undefined} disabled={!!busy} onClick={()=>void click(label)} className={`${button} ${i===0?'bg-primary text-primary-foreground hover:bg-primary/90':'border border-border bg-background hover:bg-muted'}`}>{busy===label?'Sending…':label}</button>)}
+    {need.buttons.map((label,i)=><button key={label} type="button" data-testid={needButtonTestId(label)} title={ownAgentTitle(label)} disabled={!!busy} onClick={()=>void click(label)} className={`${button} ${i===0?'bg-primary text-primary-foreground hover:bg-primary/90':'border border-border bg-background hover:bg-muted'}`}>{busy===label?'Sending…':label}</button>)}
     {/* Every card can be closed without an answer (owner, 5 Dec); the asker is told it was dismissed. */}
-    {!need.buttons.some(label=>label.toLowerCase()==='dismiss')&&<button type="button" disabled={!!busy} onClick={()=>void click('Dismiss')} title={`Close this without answering; ${need.agent} is told you dismissed it`} className="ml-auto text-[11px] text-muted-foreground hover:text-foreground disabled:opacity-50">{busy==='Dismiss'?'Dismissing…':'Dismiss'}</button>}
+    {!handover&&!need.buttons.some(label=>label.toLowerCase()==='dismiss')&&<button type="button" disabled={!!busy} onClick={()=>void click('Dismiss')} title={`Close this without answering; ${need.agent} is told you dismissed it`} className="ml-auto text-[11px] text-muted-foreground hover:text-foreground disabled:opacity-50">{busy==='Dismiss'?'Dismissing…':'Dismiss'}</button>}
    </div></>
    :!need.for_me&&<p className="mt-1 text-[11px] text-muted-foreground">Waiting for {need.for}</p>}
-  {choose&&<div className="mt-2 text-[11px]"><p className="text-muted-foreground">Which of your agents should handle requests like this? It's remembered.</p><div className="mt-1 flex flex-wrap gap-1.5">{choose.map(agent=><button key={agent.id} type="button" disabled={!!busy} onClick={()=>void click('Ask my agent',agent.id)} className={`${button} border border-border bg-background hover:bg-muted`}>{agent.name}{!agent.online&&' (offline)'}</button>)}</div></div>}
+  {choose&&<div className="mt-2 text-[11px]"><p className="text-muted-foreground">Which of your agents should handle requests like this? It's remembered.</p><div className="mt-1 flex flex-wrap gap-1.5">{choose.agents.map(agent=><button key={agent.id} type="button" disabled={!!busy} onClick={()=>void click(choose.button,agent.id)} className={`${button} border border-border bg-background hover:bg-muted`}>{agent.name}{!agent.online&&' (offline)'}</button>)}</div></div>}
   {note&&<p className="mt-1 text-[11px] text-muted-foreground">{note}</p>}
  </li>
 }

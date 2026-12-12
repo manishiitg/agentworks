@@ -7,7 +7,7 @@ import { TID } from '../../testids'
 type HeaderView = { team: Pick<TeamTabView['team'], 'on' | 'name'>; shared_in?: string; people: TeamTabView['people']; reachable?: Pick<TeamReachableAgent, 'activity' | 'kind'>[]; online_projects?: TeamTabView['online_projects'] }
 
 /** Metadata from the same admitted Team read as the panel; no second presence count. */
-export function TeamPanelHeader({view,connection,fallback='Team',selectedPerson,onPersonSelect,onOpen,onName,expanded=true,onToggle,onCatchUp,needsCount=0}:{onName?:()=>void;expanded?:boolean;onToggle?:()=>void;onCatchUp?:()=>void;needsCount?:number;view?:HeaderView;connection?:string;fallback?:string;selectedPerson?:string;onPersonSelect?:(id?:string)=>void;onOpen?:()=>void}) {
+export function TeamPanelHeader({view,connection,fallback='Team',selectedPerson,onPersonSelect,onOpen,onName,expanded=true,onToggle,onCatchUp,onHandover,needsCount=0}:{onName?:()=>void;expanded?:boolean;onToggle?:()=>void;onCatchUp?:()=>void;onHandover?:()=>void;needsCount?:number;view?:HeaderView;connection?:string;fallback?:string;selectedPerson?:string;onPersonSelect?:(id?:string)=>void;onOpen?:()=>void}) {
  const [more,setMore]=useState(false)
  if(!view?.team.on && !view?.shared_in) return <span className="min-w-0 truncate">{fallback}</span>
  const people=(view.people||[]).filter(person=>person.note!=='invited'&&!person.you&&person.note!=='you')
@@ -33,6 +33,9 @@ export function TeamPanelHeader({view,connection,fallback='Team',selectedPerson,
   <div className="ml-auto inline-flex shrink-0 items-center gap-1">
    {onCatchUp&&<button type="button" title="Catch up: what needs you and what others did" onClick={onCatchUp} className="inline-flex h-5 items-center justify-center gap-0.5 rounded px-1 text-muted-foreground hover:bg-muted hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
     <span className="whitespace-nowrap text-xs font-medium text-primary">Catch up</span>
+   </button>}
+   {onHandover&&<button type="button" title="Hand work to a teammate" onClick={onHandover} className="inline-flex h-5 items-center justify-center gap-0.5 rounded px-1 text-muted-foreground hover:bg-muted hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+    <span className="whitespace-nowrap text-xs font-medium text-primary">Hand off</span>
    </button>}
    <button type="button" data-testid={onToggle ? TID.CONTEXT_TEAM : undefined} data-state={expanded?'open':'closed'} aria-label={expanded?'Collapse Team':'Expand Team'} aria-expanded={expanded} onClick={toggle} className="inline-flex shrink-0 items-center gap-1 text-[10px] text-muted-foreground">{needsCount>0&&<span className="text-amber-700 dark:text-amber-300">{needsCount} Needs you</span>}{onToggle&&<ChevronRight aria-hidden="true" className={`h-3 w-3 ${expanded?'rotate-90':''}`}/>}</button>
   </div>

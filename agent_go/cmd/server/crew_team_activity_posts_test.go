@@ -197,6 +197,21 @@ func TestCrewTeamTasksBindOwnAgentAndFollowRequestThreads(t *testing.T) {
 	if !slices.ContainsFunc(views.Work, func(p crewTeamActivityPost) bool { return p.ID == "request:"+askID && p.Event == "answered" }) || len(views.Doing) != 0 || len(views.Decisions) != 0 {
 		t.Fatalf("Activity from a request thread: %+v", views)
 	}
+	// #7449: a handover's Start with my agent hands the work only to the receiver's own agent, never the sender's.
+	handover, err := f.api.sendAgentTeamRequest(ctx, "owner", chatOf(own), "person:other", "Checkout button does nothing on phones", "handover-other", map[string]any{"buttons": []any{"start with my agent", "Not now"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handoverID, handoverInbox := handover["message_id"].(string), handover["inbox_id"].(string)
+	if _, err := otherTool.exec(otherCtx, map[string]any{"action": "work_answer", "need": handoverID, "button": "Start with my agent", "helper": own}); err == nil || stateOf(handoverInbox) != "open" {
+		t.Fatalf("a handover started with the sender's agent: %v", err)
+	}
+	if _, err := otherTool.exec(otherCtx, map[string]any{"action": "work_answer", "need": handoverID, "button": "Start with my agent", "helper": foreign}); err != nil {
+		t.Fatalf("the receiver could not start the handover with their own agent: %v", err)
+	}
+	if reply := threadOf(handoverInbox).Messages[1]; stateOf(handoverInbox) != "done" || !strings.Contains(reply.Text, "started it with") {
+		t.Fatalf("Start is not the reply that tells the sender: %+v", reply)
+	}
 	// #3469: another person's ask runs in the agent's own chat, with its source from trusted ask provenance being that
 	// very chat. It cannot choose another chat as its source.
 	shared := &singleToolCaptureRegistrar{}
