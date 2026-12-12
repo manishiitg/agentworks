@@ -2,127 +2,69 @@ import { ChatAccess } from './ChatAccess'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Users, X } from 'lucide-react'
-import { actOnAgentFork } from '../../components/chat/agentForkApi'
+import { Avatar } from '../../components/ui/Avatar'
 import { useMobileViewport } from '../../hooks/useMobileViewport'
 import { useChatStore } from '../../stores/useChatStore'
 import { openCrewAccess } from './MacSharedAgents'
 import {
   crewPairRequest,
-  teamAgentForTab,
   teamError,
-  useTeamTab,
+  type TeamTabState,
   type TeamPairRequest,
   type TeamTabAgent,
-  type TeamTabPerson,
   type TeamTarget,
 } from './teamApi'
 
-export function OwnerPairButton({
-  target,
-  projectId,
-  agent,
-  people,
-  teamOn,
-  teamOnMac = false,
-  sharedIn,
-  requests,
-  variant = 'header',
-  placement = 'bottom',
-}: {
-  target?: TeamTarget
-  projectId?: string
+export function ChatShareButton({ state, agent, projectId }: {
+  state: TeamTabState
   agent: TeamTabAgent
-  people: TeamTabPerson[]
-  teamOn: boolean
-  /** The project's Team is changed on the owner's Mac, so it can't be turned on here. */
-  teamOnMac?: boolean
-  sharedIn?: string
-  requests?: TeamPairRequest[]
-  variant?: 'header' | 'composer'
-  placement?: 'bottom' | 'top'
+  projectId?: string
 }) {
   const phone = useMobileViewport()
   const [open, setOpen] = useState(false)
-  const [copySendingId, setCopySendingId] = useState<string | null>(null)
-  const [copyError, setCopyError] = useState('')
-  const [position, setPosition] = useState({ left: 0, top: 0 })
-  const btnRef = useRef<HTMLButtonElement>(null)
-  const panelRef = useRef<HTMLDivElement>(null)
-
-  const teammates = people.filter(p => !p.you && p.note !== 'invited')
-  const pending = requests?.filter(r=>r.agent_id===agent.id && r.status==='pending').length || 0
-  const count = Object.keys(agent.chat_access || {}).length
+  const dialog = useRef<HTMLDialogElement>(null)
+  const { target, view } = state
   useEffect(() => {
-    if (!open) return
-    const onDown = (event: PointerEvent) => {
-      const node = event.target as Node
-      if (!btnRef.current?.contains(node) && !panelRef.current?.contains(node)) setOpen(false)
-    }
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false) }
-    document.addEventListener('pointerdown', onDown)
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('pointerdown', onDown)
-      document.removeEventListener('keydown', onKey)
-    }
+    if (open) dialog.current?.showModal()
   }, [open])
+  if (!target || !agent.mine || agent.kind === 'terminal') return null
 
-  useLayoutEffect(() => {
-    if (!open || phone) return
-    const place = () => {
-      const trigger = btnRef.current?.getBoundingClientRect()
-      const panel = panelRef.current?.getBoundingClientRect()
-      if (trigger && panel) {
-        const preferTop = placement === 'top' || trigger.bottom + 6 + panel.height > window.innerHeight - 12
-        const top = preferTop
-          ? Math.max(12, trigger.top - panel.height - 6)
-          : Math.min(trigger.bottom + 6, Math.max(12, window.innerHeight - panel.height - 12))
-        setPosition({
-          left: Math.max(12, Math.min(trigger.right - panel.width, window.innerWidth - panel.width - 12)),
-          top,
-        })
-      }
-    }
-    place()
-    window.addEventListener('resize', place)
-    return () => window.removeEventListener('resize', place)
-  }, [open, placement, pending, teammates.length, phone, count])
-
-  const runSendCopyTo = async (person: TeamTabPerson) => {
-    if (!target || copySendingId) return
-    setCopySendingId(person.user_id)
-    setCopyError('')
-    try {
-      await actOnAgentFork(target, 'send', { agent_id: agent.id, recipient_id: person.user_id })
-      useChatStore.getState?.()?.addToast?.(`Copy sent to ${person.name} — they can accept it in their project.`, 'success')
-      setOpen(false)
-    } catch (cause) {
-      setCopyError(teamError(cause) || `Could not send copy to ${person.name}. Try again.`)
-    } finally {
-      setCopySendingId(null)
-    }
-  }
-
-  if (!target) return null
-  const content = <div ref={panelRef} data-testid={phone ? 'mobile-pair-sheet' : undefined} data-workspace-collapse-ignore="true"
-    style={phone ? undefined : position} className={'overflow-y-auto border border-border bg-popover p-4 text-popover-foreground shadow-xl '+(phone ? 'max-h-[85dvh] w-full rounded-t-2xl pb-8' : 'fixed z-[101] max-h-[65vh] w-80 max-w-[calc(100vw-24px)] rounded-xl')}>
-    <div className="mb-2 flex items-center justify-between gap-3"><strong className="truncate text-sm">{agent.name}</strong><button type="button" aria-label="Close sharing" onClick={()=>setOpen(false)}><X className="h-4 w-4"/></button></div>
-    {teamOn || sharedIn ? <>
-      <ChatAccess key={agent.id} target={target} agent={agent} people={people} requests={requests} initialOpen={!count && !pending} />
-      <details className="mt-3 border-t border-border pt-2 text-xs"><summary className="cursor-pointer">Send a separate copy</summary>
-        {teammates.map(p=><div key={p.user_id} className="mt-2 flex justify-between gap-2"><span className="truncate">{p.name}</span><button type="button" className="shrink-0 text-primary" disabled={!!copySendingId} onClick={()=>void runSendCopyTo(p)}>Send copy</button></div>)}
-        {copyError && <p role="alert">{copyError}</p>}
-      </details>
-    </> : <p className="text-xs">{teamOnMac ? 'Turn on Team on your Mac to share this chat.' : 'Turn on Team to invite someone.'}
-      {!teamOnMac && projectId && <button type="button" className="ml-2 text-primary" onClick={()=>{setOpen(false);openCrewAccess(projectId,'','team','people')}}>Open Team</button>}</p>}
-  </div>
+  const people = view?.people || []
+  const grants = agent.chat_access || {}
+  const invited = people.filter(p => !p.you && p.user_id !== agent.owner_id && p.note !== 'invited' && (grants['*'] || grants[p.user_id]))
+  const pending = view?.pair_requests?.filter(r => r.agent_id === agent.id && r.status === 'pending').length || 0
+  const limit = phone ? 1 : 3
+  const close = () => setOpen(false)
   return <>
-    <button type="button" ref={btnRef} data-testid="chat-pair-button" aria-haspopup="dialog" aria-expanded={open} onClick={()=>setOpen(!open)}
-      className={'inline-flex shrink-0 items-center gap-1 rounded-full border border-border px-2 text-xs hover:bg-muted '+(variant==='composer'?'h-6 max-md:h-7':'h-7')}>
-      <Users aria-hidden className="h-3 w-3"/>{count?'Shared chat':'Share chat'}{pending>0 && <span className="text-primary">{pending}</span>}
+    <button type="button" data-testid="chat-share-button" aria-haspopup="dialog" aria-expanded={open}
+      onClick={() => setOpen(true)} className="inline-flex shrink-0 items-center gap-1.5 rounded-lg text-xs">
+      {invited.length > 0 && <span className="flex items-center -space-x-1.5">
+        {invited.slice(0, limit).map(p => <span key={p.user_id} title={p.name} className="rounded-full ring-2 ring-background">
+          <Avatar {...p} connection={target.connection} className="h-6 w-6 text-[10px]" />
+        </span>)}
+        {invited.length > limit && <span className="rounded-full bg-muted px-1 py-0.5 text-[10px]">+{invited.length-limit}</span>}
+      </span>}
+      <span className="inline-flex h-8 items-center gap-1 rounded-lg bg-primary px-2.5 font-medium text-primary-foreground hover:opacity-90">
+        <Users aria-hidden className="hidden h-3.5 w-3.5 sm:block" />Share
+        {pending > 0 && <span aria-label={pending+' participation requests'}>{pending}</span>}
+      </span>
     </button>
-    {open && createPortal(<div role="dialog" aria-label="Share chat" data-mobile-sheet={phone?'':undefined}
-      className={phone?'fixed inset-0 z-[100] flex items-end bg-overlay/60':''}>{content}</div>,document.body)}
+    {open && createPortal(
+      <dialog ref={dialog} aria-label="Share chat" data-mobile-sheet={phone ? '' : undefined}
+        data-workspace-collapse-ignore="true" onClose={close} onClick={e => { if (e.target === e.currentTarget) close() }}
+        className={'fixed max-h-[85dvh] overflow-y-auto border border-border bg-popover text-popover-foreground shadow-xl backdrop:bg-overlay/60 '+
+          (phone ? 'inset-x-0 bottom-0 top-auto m-0 w-full max-w-full rounded-t-2xl' : 'inset-0 m-auto w-[26rem] max-w-[calc(100vw-24px)] rounded-xl')}>
+        <div className="p-5" data-testid={phone ? 'mobile-share-sheet' : undefined}>
+          <div className="mb-3 flex items-center justify-between gap-3">
+            <strong className="truncate text-sm">Share “{agent.name}”</strong>
+            <button type="button" aria-label="Close sharing" onClick={close}><X className="h-4 w-4"/></button>
+          </div>
+          {view?.team?.on || view?.shared_in
+            ? <ChatAccess target={target} agent={agent} people={people} requests={view?.pair_requests} close={close} />
+            : <p className="text-xs">{view?.team?.change_on_mac ? 'Turn on Team on your Mac to share this chat.' : 'Turn on Team to invite someone.'}
+              {!view?.team?.change_on_mac && projectId && <button type="button" className="ml-2 text-primary" onClick={()=>{close();openCrewAccess(projectId,'','team','people')}}>Open Team</button>}</p>}
+        </div>
+      </dialog>, document.body)}
   </>
 }
 
@@ -273,34 +215,5 @@ export function AskToPairButton({
         document.body,
       )}
     </>
-  )
-}
-
-/** Composer-mounted owner Pair button: uses the shared Team tab cache and opens upward above ChatInput. */
-export function ComposerPairButton({
-  projectId,
-  conversationKey,
-  isDefault,
-}: {
-  projectId: string
-  conversationKey?: string
-  isDefault: boolean
-}) {
-  const teamState = useTeamTab(projectId)
-  const ownTeamRow = teamAgentForTab(teamState, conversationKey, isDefault, true)
-  if (!ownTeamRow || ownTeamRow.kind === 'terminal') return null
-  return (
-    <OwnerPairButton
-      target={teamState.target}
-      projectId={projectId}
-      agent={ownTeamRow}
-      people={teamState.view?.people || []}
-      teamOn={Boolean(teamState.view?.team?.on)}
-      teamOnMac={Boolean(teamState.view?.team?.change_on_mac)}
-      sharedIn={teamState.view?.shared_in}
-      requests={teamState.view?.pair_requests}
-      variant="composer"
-      placement="top"
-    />
   )
 }

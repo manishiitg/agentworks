@@ -170,7 +170,7 @@ import { useChatContextView } from '../products/work/useChatContextView'
 import { ContextRing } from './chat/ContextRing'
 import { PhoneComposerOptions } from './chat/PhoneComposerOptions'
 import { TID } from '../testids'
-import { ComposerPairButton } from '../products/work/PairButton'
+
 import { isPlanToggleKey, PLAN_START_MESSAGE, planNeedsStartButton } from '../utils/planMode'
 import { latestPlanReplyEvent, planReplyText } from '../utils/planSummary'
 import { findRestorableEarlyCancel, type EarlyCancelTarget } from '../utils/earlyCancelRestore'
@@ -3921,13 +3921,6 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                   || (activeTab?.metadata?.agentProfileChatProvider === currentOption?.provider ? activeTab?.metadata?.agentProfileChatConnectionID : undefined), currentOption?.provider)} sessionId={activeTab?.metadata?.agentProfileCanOpenModels ? tabSessionId || undefined : undefined} />
               </div>
               <div className="ml-auto flex shrink-0 max-md:flex-nowrap md:min-w-0 md:max-w-full md:flex-wrap items-center justify-end gap-1">
-                {agentProfileId === 'work' && agentProfileProjectId && !isViewOnly && activeTab?.metadata?.agentProfileTabCanWrite !== false && !activeTab?.metadata?.isScheduledRun && !activeTab?.metadata?.isBotRun && (
-                  <ComposerPairButton
-                    projectId={agentProfileProjectId}
-                    conversationKey={activeTab?.metadata?.agentProfileConversationKey}
-                    isDefault={activeTab?.metadata?.agentProfileIsDefaultAgent === true || activeTab?.metadata?.agentProfileConversationKey === agentProfileProjectId}
-                  />
-                )}
                 <div className="flex items-center gap-1">
                     <div data-tour="chat-send-controls" data-testid="tour-chat-send-controls" className="flex items-center gap-1">
                       {/* A visible Stop while the turn runs; the menus kept it out of sight (owner pressed Escape looking for it). */}

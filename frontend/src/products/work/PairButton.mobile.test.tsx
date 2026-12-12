@@ -30,7 +30,8 @@ vi.mock('./teamApi', () => ({
   useTeamTab: () => ({}),
 }))
 
-import { OwnerPairButton } from './PairButton'
+import { crewPairManage } from './teamApi'
+import { ChatShareButton } from './PairButton'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
@@ -39,42 +40,43 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-describe('OwnerPairButton on phones (#6909)', () => {
-  it('renders the composer Pair pill and opens a full-width mobile bottom sheet on phones', async () => {
+describe('ChatShareButton on phones (#6909)', () => {
+  it('opens from the header and defaults an individual invitation to view', async () => {
     const host = document.createElement('div')
     document.body.appendChild(host)
     const root = createRoot(host)
     try {
       await act(async () => {
         root.render(
-          <OwnerPairButton
-            target={{ project: 'proj-1', connection: 'local' }}
+          <ChatShareButton
             projectId="proj-1"
             agent={{ id: 'agent-1', key: 'agent-1', name: 'Builder', mine: true, in_team: true } as never}
-            people={[
+            state={{ target: { project: 'proj-1', connection: 'local' }, error: '', view: {team:{on:true}, people:[
               { user_id: 'u1', name: 'Alex Chen', active: true },
               { user_id: 'me', name: 'Owner', you: true },
-            ] as never}
-            teamOn
-            variant="composer"
-            placement="top"
+            ]} as never }}
           />,
         )
       })
 
-      const btn = host.querySelector('[data-testid="chat-pair-button"]') as HTMLButtonElement | null
+      const btn = host.querySelector('[data-testid="chat-share-button"]') as HTMLButtonElement | null
       expect(btn).toBeTruthy()
-      expect(btn!.textContent).toContain('Share chat')
+      expect(btn!.textContent).toContain('Share')
 
       await act(async () => {
         btn!.click()
       })
 
-      const sheet = document.body.querySelector('[data-testid="mobile-pair-sheet"]')
+      const sheet = document.body.querySelector('[data-testid="mobile-share-sheet"]')
       expect(sheet).toBeTruthy()
       expect(sheet!.closest('[data-mobile-sheet]')).not.toBeNull()
       expect(sheet!.textContent).toContain('Everyone on the Team')
-      expect(sheet!.textContent).toContain('Alex Chen')
+      const who = sheet!.querySelector<HTMLSelectElement>('[aria-label="Invite to this chat"]')!
+      expect(who.value).toBe('')
+      await act(async () => { who.value='u1'; who.dispatchEvent(new Event('change',{bubbles:true})) })
+      await act(async () => [...sheet!.querySelectorAll('button')].find(b => b.textContent === 'Send invite')!.click())
+      expect(crewPairManage).toHaveBeenCalledWith({project:'proj-1',connection:'local'}, {agent_id:'agent-1',action:'view',scope:'chosen',people:['u1']})
+      expect(document.body.querySelector('[data-mobile-sheet]')).toBeNull()
     } finally {
       await act(async () => root.unmount())
       host.remove()

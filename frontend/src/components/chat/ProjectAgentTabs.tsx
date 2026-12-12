@@ -1,3 +1,4 @@
+import { ChatShareButton } from '../../products/work/PairButton'
 import { takeSidebarProjectAction, useSidebarProjectAction } from '../../products/work/sidebarProjectActions'
 import { AGENT_START_OPTION_EVENT, type AgentStartOption } from '../../products/work/agentStartOption'
 import { randomUUID } from '../../utils/randomUUID'
@@ -798,8 +799,8 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
           // Conversation invites are independent of agent sharing (#7216).
           const showPresence = Boolean(teamState.target && (Object.keys(ownTeamRow.chat_access || {}).length || (ownTeamRow.in_team && ownTeamRow.chat_share !== 'agent')))
           const showOverlap = Boolean(teamState.target && ownTeamRow.overlaps?.length)
-          if (!showPresence && !showOverlap) return null
           return <>
+            {canControl(openTab) && isAgentTab(openTab) && <ChatShareButton key={ownTeamRow.id || ownTeamRow.key} state={teamState} agent={ownTeamRow} projectId={placeProject} />}
             {showOverlap && teamState.target && <OverlapChip overlaps={ownTeamRow.overlaps} interactive target={teamState.target} team={teamState} projectId={openTab.metadata?.agentProfileProjectId} myBranch={ownTeamRow.work_context?.branch} />}
             {showPresence && teamState.target && <ChatPresencePills target={teamState.target} agentId={ownTeamRow.id} sessionId={openTab.sessionId ?? undefined} isOwner chatTogether={Boolean(ownTeamRow.can_pair_write)} />}
           </>
