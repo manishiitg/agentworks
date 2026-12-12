@@ -12,6 +12,28 @@ import { useMacProjectModelSourcesStore } from './useWorkChatModels'
 /** Fallback set of programs whose models come from the selected account itself; servers also advertise `account_models` in `providerManifest[].capabilities` (#6808). */
 export const ACCOUNT_LISTED_PROVIDERS = new Set(['cursor-cli', 'agy-cli'])
 
+const REASONING_EFFORT_RANK: Record<string, number> = {
+  minimal: 1,
+  low: 2,
+  medium: 3,
+  high: 4,
+  xhigh: 5,
+  max: 6,
+  ultra: 7,
+  persistent: 8,
+}
+
+export function filterReasoningLevelsByMaxEffort<T extends { id: string }>(levels: T[], maxEffort?: string): T[] {
+  const cap = (maxEffort || '').trim().toLowerCase()
+  const maxRank = REASONING_EFFORT_RANK[cap]
+  if (!maxRank || levels.length === 0) return levels
+  const kept = levels.filter(level => {
+    const rank = REASONING_EFFORT_RANK[level.id.trim().toLowerCase()]
+    return !rank || rank <= maxRank
+  })
+  return kept.length > 0 ? kept : levels
+}
+
 interface CachedAccountModels {
   models: DynamicModelEntry[]
   error: string
@@ -435,8 +457,14 @@ export function useWorkModelChoices({ options, accounts, providerManifest }: Ret
       model_id: id, model_name: label, provider: option.provider || '', context_window: 0, input_cost_per_1m: 0, output_cost_per_1m: 0,
     })), allowedModelsFor(option.provider, switchAccountFor(option)))
   }
-  const levelsForModel = (modelId: string, option = selectedOption) => modelReasoningLevels(option,
-    modelCatalog.find(model => model.provider === option?.provider && model.model_id === modelId))
+  const levelsForModel = (modelId: string, option = selectedOption) => {
+    const base = modelReasoningLevels(option,
+      modelCatalog.find(model => model.provider === option?.provider && model.model_id === modelId))
+    const activeAccount = option?.id === selectedOption?.id
+      ? inUseAccount
+      : (option ? accounts?.find(account => account.id === (switchAccountFor(option) || `global:${option.provider}`)) : undefined)
+    return filterReasoningLevelsByMaxEffort(base, activeAccount?.max_effort)
+  }
   const effortForModel = (modelId: string, requested: string | undefined, option = selectedOption) => {
     const levels = levelsForModel(modelId, option)
     return [requested, defaultForOption(option).reasoningEffort, levels[0]?.id]

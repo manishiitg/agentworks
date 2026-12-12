@@ -126,4 +126,20 @@ func TestWithProxyMaxEffortClaudeAndPiEnforcement(t *testing.T) {
 	if !changed || !strings.Contains(string(out), `"reasoning_effort":"low"`) {
 		t.Fatalf("pi-cli clamp: got (%s, changed=%v)", string(out), changed)
 	}
+
+	// 5. Generation path guard must skip Anthropic count_tokens so output_config is never injected there.
+	if isProxyGenerationPath("v1/messages/count_tokens") || isProxyGenerationPath("messages/count_tokens") || isProxyGenerationPath("count_tokens") {
+		t.Fatal("count_tokens must not be treated as a generation path")
+	}
+	if !isProxyGenerationPath("v1/messages") || !isProxyGenerationPath("v1/responses") || !isProxyGenerationPath("chat/completions") {
+		t.Fatal("generation endpoints must be treated as generation paths")
+	}
+
+	// 6. Synced company account name uses custom server label when set, falling back to default.
+	if got := serverAccountOnMacName("Acme", "claude-code", false, "Engineering Claude"); got != "Acme · Engineering Claude" {
+		t.Fatalf("custom company label = %q, want 'Acme · Engineering Claude'", got)
+	}
+	if got := serverAccountOnMacName("Acme", "claude-code", false, adminManagedProviderAccountName); got != "Acme · Claude Code (company)" {
+		t.Fatalf("default company label = %q, want 'Acme · Claude Code (company)'", got)
+	}
 }

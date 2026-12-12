@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AvailabilityFields, resetShareTargetsCache } from './SharingEditor'
 import AccountManageDrawer, { accountDisplayName } from './AccountManageDrawer'
 import ProviderAccounts from './ProviderAccounts'
+import { filterReasoningLevelsByMaxEffort } from '../../products/work/useWorkModelChoices'
 import { llmConfigService, type ProviderConnection } from '../../services/llm-config-api'
 
 let container: HTMLDivElement
@@ -192,5 +193,12 @@ describe('CompanyAccountSetupUx (#7305, #7306, #7307)', () => {
       await Promise.resolve()
     })
     expect(updateServerSpy).toHaveBeenCalledWith('claude-code', { max_effort: 'medium' })
+  })
+
+  it('#7307 filterReasoningLevelsByMaxEffort caps composer efforts per active account while keeping uncapped accounts intact', () => {
+    const levels = [{ id: 'low' }, { id: 'medium' }, { id: 'high' }, { id: 'max' }]
+    expect(filterReasoningLevelsByMaxEffort(levels, 'medium').map(l => l.id)).toEqual(['low', 'medium'])
+    expect(filterReasoningLevelsByMaxEffort(levels, '').map(l => l.id)).toEqual(['low', 'medium', 'high', 'max'])
+    expect(filterReasoningLevelsByMaxEffort(levels, undefined).map(l => l.id)).toEqual(['low', 'medium', 'high', 'max'])
   })
 })
