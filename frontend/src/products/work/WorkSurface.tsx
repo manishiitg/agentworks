@@ -125,7 +125,7 @@ import { hasProductCreateAccess } from '../../utils/workflowPermissions'
 import { isLocalDeployment } from '../productSurfaceConfig'
 import { getActiveWorkspaceProfile, getWorkspaceScopedStorageKey, useWorkspaceConnectionStore } from '../../stores/useWorkspaceConnectionStore'
 import { EntityIdentityIcon } from '../../components/ui/EntityIdentityIcon'
-import ConfirmationDialog from '../../components/ui/ConfirmationDialog'
+import DeleteProjectDialog, { type DeleteProjectInfo, type DeleteProjectPlaceKind } from './DeleteProjectDialog'
 import { ProjectAgentTabs } from '../../components/chat/ProjectAgentTabs'
 
 const WORK_SPLIT_PREFERENCE_KEY = 'work_workspace_split_ratio'
@@ -395,7 +395,11 @@ function useWorkSessions(product: ProjectProductConfig) {
     return session
   }, [product, allowedProducts, setSelectedId, updateSessions])
 
-  const remove = useCallback(async (projectId: string, origin: WorkSession['product'] = product.profileId) => {
+  const remove = useCallback(async (
+    projectId: string,
+    origin: WorkSession['product'] = product.profileId,
+    options?: { deleteFolder?: boolean },
+  ) => {
     const project = sessions.find(item => item.product === origin && item.id === projectId)
     if (!project) throw new Error(`This ${product.itemNoun} is no longer available.`)
     // Shared rows fail in deleteWorkSession below; skip the session stop for
@@ -408,7 +412,7 @@ function useWorkSessions(product: ProjectProductConfig) {
         if (status !== 404) throw cause
       }
     }
-    await deleteWorkSession(project)
+    const deleteResult = await deleteWorkSession(project, options)
     const deletedConnection = project.connectionId || remoteProjectConnection(project.id)
     if (deletedConnection) {
       useConnectedWorkStore.getState().removeProject(deletedConnection, project.id, 'crew')
@@ -432,6 +436,7 @@ function useWorkSessions(product: ProjectProductConfig) {
     if (origin === product.profileId && selectedProjectIdFor(product) === projectId) {
       replaceProductSelection(() => setSelectedId(remaining.find(item => item.product === product.profileId)?.id ?? null))
     }
+    return deleteResult
   }, [product, sessions, setSelectedId, updateSessions])
 
   const updateNativeAgentTools = useCallback(async (projectId: string, enabled: boolean) => {
@@ -1558,6 +1563,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
   useEffect(() => () => useCommandDialogStore.getState().setNewProjectOpen(false), [])
   const [deleteCandidate, setDeleteCandidate] = useState<WorkSession | null>(null)
   const [deletingProjectId, setDeletingProjectId] = useState<string | null>(null)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
   const [justPinnedProject, setJustPinnedProject] = useState<{ projectId: string; scope: string; key: string } | null>(null)
   const justPinnedIsPinned = useProjectMenuHistoryStore(state =>
     justPinnedProject ? (state.pinned[justPinnedProject.scope] || []).includes(justPinnedProject.key) : false
@@ -2093,6 +2099,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
     }
     window.dispatchEvent(new Event('close-app-sidebar'))
     setCreateOpen(false)
+    setDeleteError(null)
     setDeleteCandidate(selected)
   }, [selected, isShared, product.hasIdentity])
   const sidebarProjectAction = useSidebarProjectAction(state => state.request)
@@ -2180,7 +2187,10 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
   const changeSelectedSkills = useCallback((skills: string[]) => updateSelections(workspaceProjectId!, { selectedSkills: skills }), [workspaceProjectId, updateSelections])
   const changeSelectedGlobalSecrets = useCallback((secrets: string[]) => updateSelections(workspaceProjectId!, { selectedGlobalSecrets: secrets }), [workspaceProjectId, updateSelections])
   const changeProjectIdentity = useCallback((patch: ProductIdentityPatch) => updateIdentity(workspaceProjectId!, patch), [workspaceProjectId, updateIdentity])
-  const requestDeleteProject = useCallback(() => setDeleteCandidate(selected ?? null), [selected])
+  const requestDeleteProject = useCallback(() => {
+    setDeleteError(null)
+    setDeleteCandidate(selected ?? null)
+  }, [selected])
 
   useEffect(() => {
     useModeStore.getState().setModeCategory('multi-agent')
@@ -2413,21 +2423,68 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
   }, [canCreateProjects, refuseCreate])
   useProductCreateRequest('work', openCreateProject)
 
-  const deleteProject = useCallback(async () => {
+  const deleteProject = useCallback(async ({ deleteFolder, info }: { deleteFolder: boolean; info: DeleteProjectInfo | null }) => {
     if (!deleteCandidate || deletingProjectId) return
     setDeletingProjectId(deleteCandidate.id)
+    setDeleteError(null)
     try {
-      await remove(deleteCandidate.id, deleteCandidate.product)
+      const result = await remove(deleteCandidate.id, deleteCandidate.product, { deleteFolder })
+      const title = deleteCandidate.title
+      const folderPath = info?.folder_path
       setDeleteCandidate(null)
-      useChatStore.getState().addToast(`Deleted ${product.noun} “${deleteCandidate.title}”.`, 'success')
+      if (result.folderDeleteError) {
+        useChatStore.getState().addToast(
+          `Removed ${product.noun} “${title}” from AgentWorks, but could not remove its folder: ${result.folderDeleteError}`,
+          'warning',
+        )
+      } else if (info?.folder_backed) {
+        if (deleteFolder && result.folderDeleted) {
+          useChatStore.getState().addToast(
+            result.folderTrashed
+              ? `Deleted ${product.noun} “${title}” and moved ${folderPath || 'its folder'} to Trash.`
+              : `Deleted ${product.noun} “${title}” and its folder.`,
+            'success',
+          )
+        } else {
+          useChatStore.getState().addToast(
+            folderPath
+              ? `Removed ${product.noun} “${title}” from AgentWorks. Your files at ${folderPath} were kept.`
+              : `Removed ${product.noun} “${title}” from AgentWorks. Your files were kept.`,
+            'success',
+          )
+        }
+      } else {
+        useChatStore.getState().addToast(`Deleted ${product.noun} “${title}” and its server files.`, 'success')
+      }
     } catch (cause) {
       const serverMessage = (cause as { response?: { data?: { error?: string } } })?.response?.data?.error
       const message = serverMessage || (cause instanceof Error ? cause.message : `Could not delete ${product.noun}.`)
+      setDeleteError(message)
       useChatStore.getState().addToast(`Failed to delete ${product.noun}: ${message}`, 'error')
     } finally {
       setDeletingProjectId(null)
     }
   }, [deleteCandidate, deletingProjectId, product.noun, remove])
+
+  const stopDeleteCandidateTurn = useCallback(async (target: WorkSession) => {
+    try {
+      await agentApi.stopSession(target.sessionId, true)
+    } catch (cause) {
+      const status = (cause as { response?: { status?: number } })?.response?.status
+      if (status !== 404) throw cause
+    }
+  }, [])
+
+  const deleteCandidateConnectionId = deleteCandidate?.connectionId || (deleteCandidate ? remoteProjectConnection(deleteCandidate.id) : undefined)
+  const deleteCandidateConnection = deleteCandidateConnectionId
+    ? connections.find(item => item.id === deleteCandidateConnectionId)
+    : undefined
+  const deletePlaceKind: DeleteProjectPlaceKind = deleteCandidateConnection
+    ? (deleteCandidateConnection.kind === 'ssh' ? 'ssh' : 'online')
+    : (startCanChooseFolder ? 'mac' : 'online')
+  const deletePlaceLabel = deleteCandidateConnection
+    ? (deleteCandidateConnection.kind === 'ssh' ? `${deleteCandidateConnection.name} (SSH)` : deleteCandidateConnection.name)
+    : (startCanChooseFolder ? 'This Mac' : startPlace)
 
   const topBarControl = useMemo(() => (
     <WorkTopBarControl
@@ -2459,21 +2516,18 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
         reduced
         activityMonitorInWorkspace={Boolean(selected) && !showProviders && !showSchedulesOverview && !adminPage}
       />
-      <ConfirmationDialog
-        isOpen={deleteCandidate !== null}
-        onClose={() => { if (!deletingProjectId) setDeleteCandidate(null) }}
-        onConfirm={() => { void deleteProject() }}
-        title={`Delete ${product.noun}`}
-        message={deleteCandidate
-          ? deleteCandidate.filesPath && deleteCandidate.filesPath !== deleteCandidate.workspacePath
-            ? `Delete ${product.noun} “${deleteCandidate.title}” and its setup, chat history, dashboards and database? Your selected folder and files will stay. Remove this project from every workflow before deleting it. This cannot be undone.`
-            : `Delete ${product.noun} “${deleteCandidate.title}” and permanently remove its project files, chat history, ${product.hasIdentity ? 'schedules, triggers, bots, ' : ''}dashboard, and database?${product.profileId === 'work' ? ' Remove this project from every workflow before deleting it.' : ''} This cannot be undone.`
-          : ''}
-        confirmText={`Delete ${product.noun}`}
-        loadingText={`Deleting ${product.noun}…`}
-        type="danger"
-        isLoading={deletingProjectId !== null}
-        requireText={deleteCandidate ? deleteCandidate.title : undefined}
+      <DeleteProjectDialog
+        project={deleteCandidate}
+        noun={product.noun}
+        hasIdentity={product.hasIdentity}
+        placeLabel={deletePlaceLabel}
+        placeKind={deletePlaceKind}
+        isDeleting={deletingProjectId !== null}
+        error={deleteError}
+        onClearError={() => setDeleteError(null)}
+        onClose={() => { if (!deletingProjectId) { setDeleteCandidate(null); setDeleteError(null) } }}
+        onConfirm={options => { void deleteProject(options) }}
+        onStopActiveTurn={stopDeleteCandidateTurn}
       />
       <div
         data-ui-workspace={selected?.workspacePath}

@@ -351,6 +351,104 @@ func (api *StreamingAPI) handleDeleteAgentProfileConversation(w http.ResponseWri
 	writeAgentProfileJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "deleted_paths": result.DeletedPaths})
 }
 
+type ProjectDeleteInfo struct {
+	FolderBacked        bool     `json:"folder_backed"`
+	FolderPath          string   `json:"folder_path,omitempty"`
+	CanDeleteFolder     bool     `json:"can_delete_folder"`
+	TrashSupported      bool     `json:"trash_supported"`
+	ProtectedReason     string   `json:"protected_reason,omitempty"`
+	FileCount           int      `json:"file_count,omitempty"`
+	FileCountCapped     bool     `json:"file_count_capped,omitempty"`
+	IsGitRepo           bool     `json:"is_git_repo,omitempty"`
+	UncommittedCount    int      `json:"uncommitted_count,omitempty"`
+	ActiveTurn          bool     `json:"active_turn,omitempty"`
+	BlockingWorkflows   []string `json:"blocking_workflows,omitempty"`
+	WorkflowCheckFailed bool     `json:"workflow_check_failed,omitempty"`
+}
+
+func (api *StreamingAPI) resolveDeletableProject(r *http.Request) (userID, actingFor string, coOwner bool, profile agentprofiles.Profile, binding productConversationBinding, status int, errMsg string) {
+	if api.agentProfiles == nil {
+		return "", "", false, agentprofiles.Profile{}, productConversationBinding{}, http.StatusServiceUnavailable, "agent profiles are unavailable"
+	}
+	userID = productWorkspaceUserID(r.Context())
+	var err error
+	profile, err = api.agentProfiles.Resolve(strings.TrimSpace(mux.Vars(r)["id"]), 0, userID)
+	if err != nil || !userAllowedProduct(GetUserFromContext(r.Context()), profile.Product) {
+		return "", "", false, agentprofiles.Profile{}, productConversationBinding{}, http.StatusNotFound, "agent profile not found"
+	}
+	projectID := strings.TrimSpace(mux.Vars(r)["project_id"])
+	// actingFor is whose Crew this is: the caller, or the MAIN owner when the caller deletes as a co-owner (owner,
+	// 2026-10-16: co-owners may delete). Its chats, registry entry and connections are the main owner's.
+	actingFor, coOwner = userID, false
+	binding, err = resolveProductConversationBinding(r.Context(), userID, profile, projectID)
+	if err != nil && isProjectProfileID(profile.ID) {
+		if crew, crewErr := resolveCrewProjectBinding(r.Context(), userID, profile, projectID, ""); crewErr == nil && crew.CoOwner {
+			binding, err, actingFor, coOwner = crew.Binding, nil, crew.OwnerID, true
+		}
+	}
+	if err != nil {
+		return "", "", false, agentprofiles.Profile{}, productConversationBinding{}, http.StatusNotFound, "project not found"
+	}
+	return userID, actingFor, coOwner, profile, binding, 0, ""
+}
+
+// handleGetAgentProfileProjectDeleteInfo returns preflight facts for the Delete
+// Project dialog: whether the project is backed by a local folder, whether that
+// folder may be trashed/deleted, bounded file/git metadata, and active blockers.
+func (api *StreamingAPI) handleGetAgentProfileProjectDeleteInfo(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	_, actingFor, _, profile, binding, status, errMsg := api.resolveDeletableProject(r)
+	if status != 0 {
+		writeAgentProfileError(w, status, errMsg)
+		return
+	}
+
+	info := ProjectDeleteInfo{
+		TrashSupported: localDeleteSupportsTrash(),
+	}
+	if roots, bound, rootErr := localCrewRemovalRoots(binding.WorkspacePath); rootErr == nil && bound {
+		info.FolderBacked = true
+		info.FolderPath = formatLocalDisplayPath(roots.Files)
+		blocked, reason := localCrewFolderDeleteGuard(roots.Files)
+		info.CanDeleteFolder = !blocked
+		if blocked {
+			info.ProtectedReason = reason
+		}
+		info.FileCount, info.FileCountCapped, info.IsGitRepo, info.UncommittedCount = inspectLocalCrewFolder(r.Context(), roots.Files)
+	}
+
+	store := defaultProductConversationRegistryStore()
+	if current, hasCurrent, previous, err := store.history(r.Context(), actingFor, profile, binding); err == nil {
+		records := append([]ProductConversationRecord(nil), previous...)
+		if hasCurrent {
+			records = append([]ProductConversationRecord{current}, records...)
+		}
+		for _, record := range records {
+			if api.sessionStillWorkingAfterIdleRelease(record.SessionID) {
+				info.ActiveTurn = true
+				break
+			}
+		}
+	}
+
+	if strings.EqualFold(profile.ID, crewProfileID) {
+		blocking, err := crewBlockingWorkflows(r.Context(), profile.ID, binding.ResourceID, binding.WorkspacePath)
+		if err != nil {
+			log.Printf("[CREW_DELETE] event=delete_info_workflow_check_failed project=%s err=%v", binding.ResourceID, err)
+			info.WorkflowCheckFailed = true
+		} else if len(blocking) > 0 {
+			info.BlockingWorkflows = blocking
+		}
+	}
+
+	log.Printf("[CREW_DELETE] event=delete_info project=%s profile=%s folder_backed=%t can_delete_folder=%t protected=%t active_turn=%t blocking_workflows=%d",
+		binding.ResourceID, profile.ID, info.FolderBacked, info.CanDeleteFolder, info.ProtectedReason != "", info.ActiveTurn, len(info.BlockingWorkflows))
+	writeAgentProfileJSON(w, http.StatusOK, info)
+}
+
 // handleDeleteAgentProfileProject permanently removes one authenticated keyed
 // product project, including its workspace and durable conversation slot. It is
 // intentionally separate from deleting an earlier chat: the live slot may only
@@ -360,30 +458,15 @@ func (api *StreamingAPI) handleDeleteAgentProfileProject(w http.ResponseWriter, 
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	if api.agentProfiles == nil {
-		writeAgentProfileError(w, http.StatusServiceUnavailable, "agent profiles are unavailable")
-		return
-	}
-	userID := productWorkspaceUserID(r.Context())
-	profile, err := api.agentProfiles.Resolve(strings.TrimSpace(mux.Vars(r)["id"]), 0, userID)
-	if err != nil || !userAllowedProduct(GetUserFromContext(r.Context()), profile.Product) {
-		writeAgentProfileError(w, http.StatusNotFound, "agent profile not found")
+	userID, actingFor, coOwner, profile, binding, status, errMsg := api.resolveDeletableProject(r)
+	if status != 0 {
+		writeAgentProfileError(w, status, errMsg)
 		return
 	}
 	projectID := strings.TrimSpace(mux.Vars(r)["project_id"])
-	// actingFor is whose Crew this is: the caller, or the MAIN owner when the caller deletes as a co-owner (owner,
-	// 2026-10-16: co-owners may delete). Its chats, registry entry and connections are the main owner's.
-	actingFor, coOwner := userID, false
-	binding, err := resolveProductConversationBinding(r.Context(), userID, profile, projectID)
-	if err != nil && isProjectProfileID(profile.ID) {
-		if crew, crewErr := resolveCrewProjectBinding(r.Context(), userID, profile, projectID, ""); crewErr == nil && crew.CoOwner {
-			binding, err, actingFor, coOwner = crew.Binding, nil, crew.OwnerID, true
-		}
-	}
-	if err != nil {
-		writeAgentProfileError(w, http.StatusNotFound, "project not found")
-		return
-	}
+	deleteFolderRaw := strings.TrimSpace(r.URL.Query().Get("delete_folder"))
+	deleteFolder := strings.EqualFold(deleteFolderRaw, "true") || deleteFolderRaw == "1"
+
 	store := defaultProductConversationRegistryStore()
 	current, hasCurrent, previous, err := store.history(r.Context(), actingFor, profile, binding)
 	if err != nil {
@@ -396,19 +479,33 @@ func (api *StreamingAPI) handleDeleteAgentProfileProject(w http.ResponseWriter, 
 	}
 	for _, record := range records {
 		if api.sessionStillWorkingAfterIdleRelease(record.SessionID) {
+			log.Printf("[CREW_DELETE] event=delete_refused project=%s profile=%s reason=active_turn delete_folder=%t", binding.ResourceID, profile.ID, deleteFolder)
 			writeAgentProfileError(w, http.StatusConflict, "Project is still working; stop it before deleting the project")
 			return
 		}
 	}
 	if strings.EqualFold(profile.ID, crewProfileID) {
-		used, err := crewUsedByWorkflow(r.Context(), profile.ID, binding.ResourceID, binding.WorkspacePath)
+		blocking, err := crewBlockingWorkflows(r.Context(), profile.ID, binding.ResourceID, binding.WorkspacePath)
 		if err != nil {
-			log.Printf("[CREW_DELETE] could not check workflow dependencies for project %s: %v", binding.ResourceID, err)
+			log.Printf("[CREW_DELETE] event=delete_refused project=%s profile=%s reason=workflow_check_failed err=%v", binding.ResourceID, profile.ID, err)
 			writeAgentProfileError(w, http.StatusServiceUnavailable, "Could not check workflow dependencies. Try deleting the project again later.")
 			return
 		}
-		if used {
+		if len(blocking) > 0 {
+			log.Printf("[CREW_DELETE] event=delete_refused project=%s profile=%s reason=used_by_workflow workflows=%d", binding.ResourceID, profile.ID, len(blocking))
 			writeAgentProfileError(w, http.StatusConflict, "Remove this project from every workflow before deleting it.")
+			return
+		}
+	}
+	localRoots, bound, rootErr := localCrewRemovalRoots(binding.WorkspacePath)
+	if rootErr != nil {
+		writeAgentProfileError(w, http.StatusInternalServerError, "delete project folder: "+rootErr.Error())
+		return
+	}
+	if bound && deleteFolder {
+		if blocked, reason := localCrewFolderDeleteGuard(localRoots.Files); blocked {
+			log.Printf("[CREW_DELETE] event=delete_refused project=%s profile=%s reason=protected_folder delete_folder=true", binding.ResourceID, profile.ID)
+			writeAgentProfileError(w, http.StatusBadRequest, reason)
 			return
 		}
 	}
@@ -427,9 +524,7 @@ func (api *StreamingAPI) handleDeleteAgentProfileProject(w http.ResponseWriter, 
 	}
 	client := workspace.NewClient(getWorkspaceAPIURL(), workspace.WithUserID(actingFor))
 	var deleteErr error
-	if _, bound, rootErr := localCrewRemovalRoots(binding.WorkspacePath); rootErr != nil {
-		deleteErr = rootErr
-	} else if bound {
+	if bound {
 		deleteErr = removeLocalCrew(binding.WorkspacePath)
 	} else {
 		deleteErr = client.DeleteFolder(deleteCtx, binding.WorkspacePath)
@@ -510,7 +605,28 @@ func (api *StreamingAPI) handleDeleteAgentProfileProject(w http.ResponseWriter, 
 	if coOwner {
 		log.Printf("[CREW_DELETE] project=%s deleted by=%s as co-owner of %s", projectID, sanitizeUserIDForPath(userID), actingFor)
 	}
-	writeAgentProfileJSON(w, http.StatusOK, map[string]interface{}{"success": true})
+	folderDeleted, folderTrashed, folderDeleteErr := !bound, false, ""
+	if bound && deleteFolder {
+		trashed, _, err := deleteLocalCrewFolder(localRoots.Files)
+		if err != nil {
+			folderDeleteErr = err.Error()
+			log.Printf("[CREW_DELETE] event=folder_delete_failed project=%s profile=%s err=%v", binding.ResourceID, profile.ID, err)
+		} else {
+			folderDeleted = true
+			folderTrashed = trashed
+		}
+	}
+	log.Printf("[CREW_DELETE] event=project_deleted project=%s profile=%s folder_backed=%t delete_folder=%t folder_deleted=%t folder_trashed=%t actor=%s",
+		binding.ResourceID, profile.ID, bound, deleteFolder, folderDeleted, folderTrashed, sanitizeUserIDForPath(actingFor))
+	resp := map[string]interface{}{
+		"success":        true,
+		"folder_deleted": folderDeleted,
+		"folder_trashed": folderTrashed,
+	}
+	if folderDeleteErr != "" {
+		resp["folder_delete_error"] = folderDeleteErr
+	}
+	writeAgentProfileJSON(w, http.StatusOK, resp)
 }
 
 // resumeProductConversation owns saved-history verification and slot switching

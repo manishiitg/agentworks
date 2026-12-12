@@ -92,15 +92,34 @@ export async function createWorkSession(title: string, description: string, prod
   return project
 }
 
-export async function deleteWorkSession(session: WorkSession): Promise<void> {
+export interface DeleteWorkSessionResult {
+  folderDeleted: boolean
+  folderTrashed: boolean
+  folderDeleteError?: string
+}
+
+export async function deleteWorkSession(
+  session: WorkSession,
+  options?: { deleteFolder?: boolean },
+): Promise<DeleteWorkSessionResult> {
   if (isWorkSessionRun(session)) throw new Error('Shared projects can only be deleted by their owner.')
+  const connection = session.connectionId || remoteProjectConnection(session.id)
   invalidateRemoteWorkSession(session.id)
   try {
-    await agentApi.deleteAgentProfileProject(session.product, session.id)
+    const result = await agentApi.deleteAgentProfileProject(session.product, session.id, {
+      deleteFolder: options?.deleteFolder,
+      connection,
+    })
+    return {
+      folderDeleted: Boolean(result?.folder_deleted),
+      folderTrashed: Boolean(result?.folder_trashed),
+      folderDeleteError: result?.folder_delete_error,
+    }
   } catch (cause) {
     // A folder removed outside the project action is already gone. Let the
     // caller finish closing its tabs and clearing the cached project entry.
     if ((cause as { response?: { status?: number } })?.response?.status !== 404) throw cause
+    return { folderDeleted: false, folderTrashed: false }
   }
 }
 
