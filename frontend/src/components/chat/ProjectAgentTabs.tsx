@@ -1,12 +1,10 @@
-import { ChatShareButton } from '../../products/work/PairButton'
+import { TeamBox } from '../../products/work/TeamBox'
 import { takeSidebarProjectAction, useSidebarProjectAction } from '../../products/work/sidebarProjectActions'
 import { AGENT_START_OPTION_EVENT, type AgentStartOption } from '../../products/work/agentStartOption'
 import { randomUUID } from '../../utils/randomUUID'
 import { remoteProjectConnection } from '../../utils/remoteSessions'
 import { hasDesktopConnections, useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import { TeammateChatIdentity } from '../../products/work/TeammateChatIdentity'
-import { HandoverSheet } from '../../products/work/HandoverSheet'
-import { handoverPeople } from '../../products/work/handoverDraft'
 import { OverlapChip } from '../../products/work/OverlapChip'
 import { AgentPlacePill } from '../../products/work/AgentPlacePill'
 import { LocalMcpImportDialog } from '../../products/work/LocalMcpImport'
@@ -17,7 +15,7 @@ import { continueInTerminal } from './TerminalResume'
 import { forkChatTab } from '../../utils/forkChatTab'
 import { createPortal } from 'react-dom'
 import { Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type ReactNode } from 'react'
-import { ArrowDown, ArrowUp, ArrowUpRight, ChevronDown, GripVertical, Info, Loader2, MoreHorizontal, Pencil, Plus, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronDown, GripVertical, Info, Loader2, MoreHorizontal, Pencil, Plus, X } from 'lucide-react'
 import type { AgentProfileSideChat } from '../../services/api-types'
 import { useChatStore, type ChatTab } from '../../stores/useChatStore'
 import { useProductSurfaceStore } from '../../stores/useProductSurfaceStore'
@@ -257,7 +255,6 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
   // Someone else's Mac Crew (a teammate's view) names its owner's Mac, from the server's Team reading.
   const teamState = useTeamTab(placeProject)
   const team = teamState.view
-  const [handover, setHandover] = useState(false)
   // Agents here are shared with a Team: this project's own, or (its own off) the Team that has this server project.
   const sharesWithTeam = Boolean(team?.team.on || team?.shared_in)
   // This Mac's own project: paired with its Team (localProject) or the Mac app's Crew before pairing (unbound).
@@ -467,8 +464,10 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
   const ownTeamRow = surface === 'work' && !nativeHeader && !watchingOther && openTab
     ? teamAgentForTab(teamState, openTab.metadata?.agentProfileConversationKey, openTab.tabId === canonicalTabId, true)
     : undefined
-  const chatAccess = ownTeamRow && openTab && canControl(openTab) && isAgentTab(openTab)
-    ? <ChatShareButton key={ownTeamRow.id || ownTeamRow.key} state={teamState} agent={ownTeamRow} sessionId={openTab.sessionId ?? undefined} projectId={placeProject} />
+  // The Team box (owner, 12 Dec, #7449) replaces the separate Hand off button and the Team sharing pill: one place in
+  // an own chat's top bar for handing off, catching up, asking a teammate and whether this chat is Team or Private.
+  const chatAccess = surface === 'work' && !nativeHeader && !watchingOther && openTab && placeProject && teamState.target && team?.team.on
+    ? <TeamBox key={openTab.tabId} state={teamState} agent={ownTeamRow && canControl(openTab) && isAgentTab(openTab) ? ownTeamRow : undefined} projectId={placeProject} tabId={openTab.tabId} sessionId={openTab.sessionId ?? undefined} />
     : null
   const openAgent = crewAgents.find(agent => agent.tabId === openTab?.tabId)
   // An agent running elsewhere has the same header (owner, 9 Dec, #6765): its own name, then one pill saying where.
@@ -790,10 +789,6 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
       {/* Crew always uses the same current-agent header. Other products keep their tabs. */}
       {!phone && surface !== 'work' && <ProjectWorkspaceTitle name={projectName} surface={surface} />}
       {surface === 'work' && (nativeHeader ? nativeHeader.node  : watchingOther ? <TeammateChatIdentity tabId={openTab?.tabId} /> : <AgentHeaderLine agent={headerAgent} chatAccess={chatAccess} workerFor={headerAgent?.worker ? crewAgents.find(agent => agent.key && agent.key === headerAgent.forkedFrom)?.name || 'its parent chat' : undefined} crewName={projectName} projectId={placeProject} onOpenIdentity={onOpenIdentity} />)}
-      {/* Hand off (owner, 12 Dec, #7449): a handover is from one agent's chat, so it sits in this chat's top bar, not the Team panel. */}
-      {surface === 'work' && !nativeHeader && !watchingOther && placeProject && teamState.target && team?.team.on && <button type="button" onClick={() => setHandover(true)} title="Hand work from this chat to a teammate"
-        className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-10"><ArrowUpRight aria-hidden="true" className="h-3.5 w-3.5" /><span>Hand off</span></button>}
-      {handover && placeProject && <HandoverSheet projectId={placeProject} people={handoverPeople(team || undefined)} tracker={team?.trackers?.[0]?.name} onClose={() => setHandover(false)} />}
       {surface === 'work' && !nativeHeader && openTab?.metadata?.agentProfileOnlineProject && <AgentPlacePill tab={openTab} />}
       {/* New agent lives in the left-menu + icon (#7274); crew-new-agent event and ⌥⇧T shortcut remain active. */}
       {/* Work overlaps remain separate from Team presence. */}
