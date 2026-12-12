@@ -481,7 +481,7 @@ func (c *ClaudeCodeInteractiveAdapter) generateContentStructuredOnce(ctx context
 			c.clearNativeGoal(ctx, owner, messages, opts)
 		}
 	}
-	environment := append(claudeStructuredProcessEnv(os.Environ(), opts, c.oauthToken), claudeSkillScopeEnv()...)
+	environment := append(claudeStructuredProcessEnv(os.Environ(), opts, c.oauthToken), claudeManagedEnv()...)
 	var cmd *exec.Cmd
 	var lines <-chan string
 	var reader *claudeLineReader

@@ -117,6 +117,14 @@ func pluginCommand(o *options) *cobra.Command {
 		if err != nil {
 			return err
 		}
+		// An app chat has its own bridge. Do not refresh or drain a legacy
+		// terminal attachment even when this native session is resumed.
+		if args[0] == "claude" && os.Getenv("AGENTWORKS_MANAGED_CLAUDE") == "1" {
+			if input.Event == "SessionStart" {
+				hookLog(root, "event=auto_connect_skipped provider=claude session=%s reason=managed_launch", input.SessionID)
+			}
+			return nil
+		}
 		if args[0] == "pi" {
 			root, err = piBridgeRoot()
 			if err != nil {

@@ -403,7 +403,16 @@ func agentRoster(raw json.RawMessage, local agentworksclient.LocalBridgeReply) s
 	return b.String()
 }
 
-type liveAgentSession struct{ provider, session, host, remote, cwd, name string }
+type liveAgentSession struct {
+	provider, session, host, remote, cwd, name string
+	entrypoint                                 string
+}
+
+// SDK children appear in Claude's live-session catalog too. Keep explicit
+// selection available, but don't claim these as independent terminal chats.
+func (s liveAgentSession) autoConnectable() bool {
+	return s.provider != "claude" || s.entrypoint != "sdk-ts"
+}
 
 func attachPluginCommand(o *options) *cobra.Command {
 	var provider, session, remote, name, on, also string
@@ -1107,7 +1116,7 @@ func discoverLiveAgents(ctx context.Context, root string, o *options, only ...ag
 		if e != nil {
 			continue
 		}
-		found = append(found, liveAgentSession{provider: "claude", session: r.SessionID, host: host, remote: remote, cwd: r.Cwd, name: names["claude:"+r.SessionID]})
+		found = append(found, liveAgentSession{provider: "claude", session: r.SessionID, host: host, remote: remote, cwd: r.Cwd, entrypoint: r.Entrypoint, name: names["claude:"+r.SessionID]})
 	}
 	// The database is only a candidate catalog. Every candidate must be confirmed
 	// by a running desktop owner supporting untrusted input before it is selectable.

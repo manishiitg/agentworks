@@ -63,20 +63,25 @@ func (api *StreamingAPI) handleCrewOwnTerminalAgents(w http.ResponseWriter, r *h
 			providerName = "Codex"
 			provider = "codex-cli"
 		}
+		row := crewOwnTerminalAgent{InTeam: t.On && a.InTeam, ID: a.ID, Name: firstNonEmptyTrimmed(named.Label, named.Name), Provider: provider, ProviderName: providerName, Address: "agent:" + named.Name}
+		if named.Attachment != nil && named.Attachment.ClientApp == "desktop" {
+			row.App = "desktop"
+		}
+		if IsLocalMode() && generatedClaudeRow(row) && legacyClaudeAlias(row.Name, a.ChatKey) {
+			logHiddenClaudeAlias(t.ProjectID, row.ID)
+			continue
+		}
 		online := namedAgentOnline(named)
 		presence := "Offline"
 		if online {
 			presence = "online"
 		}
 
-		app := ""
-		if named.Attachment != nil && named.Attachment.ClientApp == "desktop" {
-			app = "desktop"
-		}
+		row.Online, row.Presence = online, presence
 		// Pre-check menu staleness (>3h without a turn, #6242): stale offline rows are
 		// always shown Offline below, so probing their Mac for 3s only discards the result (#6902).
 		_, isStale := crewOwnTerminalMenuStale(named, "Offline", probeNow)
-		out = append(out, crewOwnTerminalAgent{InTeam: t.On && a.InTeam, ID: a.ID, Name: firstNonEmptyTrimmed(named.Label, named.Name), Provider: provider, ProviderName: providerName, App: app, Address: "agent:" + named.Name, Online: online, Presence: presence})
+		out = append(out, row)
 		staleByIndex = append(staleByIndex, !online && isStale)
 	}
 	// One short deadline for every non-stale offline row together, not N sequential Mac waits.
