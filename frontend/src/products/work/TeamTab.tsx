@@ -26,6 +26,8 @@ import { TeamHubToday } from './TeamHubToday'
 import { TeamHubLiveBoard } from './TeamHubLiveBoard'
 import { useTeamSetupsList } from './useTeamSetupsList'
 import ProfileSettings from '../../components/workspace/ProfileSettings'
+import { InviteShareList } from './InviteShareList'
+import { applyInviteShares, shareableAgents, useInviteShareTicks } from './inviteShares'
 
 type Person = AvatarFields & { id: string; username: string; email?: string }
 
@@ -566,7 +568,7 @@ function SSHJoinTeamCard({
 
 /** A confirm box the server writes (owner, 8 Dec, approved mockup "team-people-simple-mockup"): its title, what
  * happens, what stays, and the one button that does it. Nothing is saved until that button. */
-export function TeamConfirmDialog({ confirm, saving, error, onCancel, onConfirm }: { confirm: TeamConfirm; saving: boolean; error: string; onCancel: () => void; onConfirm: () => void }) {
+export function TeamConfirmDialog({ confirm, saving, error, onCancel, onConfirm, children }: { confirm: TeamConfirm; saving: boolean; error: string; onCancel: () => void; onConfirm: () => void; children?: ReactNode }) {
   useEffect(() => {
     const key = (event: KeyboardEvent) => { if (event.key === 'Escape' && !saving) onCancel() }
     document.addEventListener('keydown', key)
@@ -590,6 +592,7 @@ export function TeamConfirmDialog({ confirm, saving, error, onCancel, onConfirm 
           <p className={label}>What stays</p>
           <ul className="list-disc space-y-1 pl-5 text-[13px] text-emerald-700 dark:text-emerald-400">{confirm.stays.map(line => <li key={line}>{line}</li>)}</ul>
         </>}
+        {children}
         {error && <p role="alert" className="mt-3.5 text-xs text-destructive">{error}</p>}
         <div className="mt-4 flex justify-end gap-2">
           <Button variant="outline" size="sm" disabled={saving} onClick={onCancel}>Cancel</Button>
@@ -603,7 +606,7 @@ export function TeamConfirmDialog({ confirm, saving, error, onCancel, onConfirm 
 type PeopleAsk = { person: string; level: CrewPeopleChange['level']; preview: TeamConfirm }
 
 /** One People change: first the server's box (what happens, what stays); only its button saves it. */
-function usePeopleChange(target: TeamTarget, onApplied: () => void) {
+function usePeopleChange(target: TeamTarget, onApplied: () => void, beforeApplied?: (ask: PeopleAsk) => Promise<string>) {
   const [note, setNote] = useState('')
   const [ask, setAsk] = useState<PeopleAsk>()
   const [askError, setAskError] = useState('')
@@ -620,7 +623,9 @@ function usePeopleChange(target: TeamTarget, onApplied: () => void) {
     setAskError('')
     try {
       const reply = await changeCrewPerson(target, { person: ask.person, level: ask.level, confirm: true })
-      setAsk(undefined); setNote(reply.note || ''); onApplied()
+      // An invite also saves the inviter's "Share your agents" ticks; a refused share shows as the note.
+      const shareFailure = beforeApplied ? await beforeApplied(ask) : ''
+      setAsk(undefined); setNote(shareFailure || reply.note || ''); onApplied()
     } catch (cause) {
       setAskError(teamFailure(cause).message)
     }
@@ -724,7 +729,9 @@ function AddPerson({ target, pending, known, onPick }: { target: TeamTarget; pen
  * While the Team is stopped the owner gets Start Team here. */
 function PeopleCard({ view, target, projectId }: { view: TeamTabView; target: TeamTarget; projectId: string }) {
   const { team } = view
-  const change = usePeopleChange(target, () => undefined)
+  // Inviting someone lists the inviter's agents here, all ticked (owner, 12 Dec, #7510).
+  const shares = useInviteShareTicks(shareableAgents(view.agents))
+  const change = usePeopleChange(target, () => undefined, ask => ask.level === 'works' ? applyInviteShares(target, shares.agents, shares.ticked) : Promise.resolve(''))
   const { pending, error, setError, run, note, setNote, ask, askError, propose, apply, cancel } = change
   const people = usePeopleView(target, setError)
   const start = () => run('team', async () => {
@@ -753,7 +760,9 @@ function PeopleCard({ view, target, projectId }: { view: TeamTabView; target: Te
       {people.can_add && !closed && <AddPerson target={target} pending={pending} known={known} onPick={id => void propose(id, 'works')} />}
     </>}
     {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
-    {ask && <TeamConfirmDialog confirm={ask.preview} saving={pending === 'confirm'} error={askError} onCancel={cancel} onConfirm={() => void apply()} />}
+    {ask && <TeamConfirmDialog confirm={ask.preview} saving={pending === 'confirm'} error={askError} onCancel={cancel} onConfirm={() => void apply()}>
+      {ask.level === 'works' && <InviteShareList agents={shares.agents} ticked={shares.ticked} toggle={shares.toggle} disabled={pending === 'confirm'} />}
+    </TeamConfirmDialog>}
   </section>
 }
 

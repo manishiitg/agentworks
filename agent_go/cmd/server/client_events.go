@@ -24,6 +24,7 @@ var clientEventKinds = map[string]bool{
 	"notify_open":         true, // a Web Push notification tap opened a chat/Needs-you route: detail carries mode, ms, tab hit, event count
 	"screen_error":        true, // a screen crash or uncaught error: detail is where it was caught; message, top of stack and page path
 	"team_join":           true, // a Team invite step only the screen sees (#7510): detail is bar_shown, not_now, join_tapped or welcome_shown
+	"team_invite_share":   true, // the invite window's "Share your agents" ticks were saved (#7510): detail is applied=,unticked=,failed= counts
 }
 
 // clientTeamJoinEvents are the invite steps the server can't see; it logs the rest where it decides.
@@ -77,7 +78,9 @@ func handleClientEvent(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	if in.Kind == "team_join" {
+	if in.Kind == "team_invite_share" {
+		log.Printf("[CREW_TEAM] event=invite_share_list project=%s actor=%s source=screen %s", logContextValue(in.Project), logUsernameForUserID(user), strings.ReplaceAll(in.Detail, ",", " "))
+	} else if in.Kind == "team_join" {
 		event, rest, _ := strings.Cut(in.Detail, ",")
 		if !clientTeamJoinEvents[event] {
 			externalError(w, 400, "invalid_event", "Send a known event kind with IDs and a short code.")

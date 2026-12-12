@@ -10,6 +10,7 @@ import { getRawActiveWorkspaceId, useWorkspaceConnectionStore } from '../../stor
 import { useAuthStore } from '../../stores/useAuthStore'
 import { connectedWorkHistoryScope, useProjectMenuHistoryStore } from '../../stores/useProjectMenuHistoryStore'
 import { connectedProjectKey } from '../../utils/connectedWorkPresentation'
+import { JoinWelcome, type JoinWelcomeInfo } from './JoinWelcome'
 
 /** The server's words for one-tap Join (crew_team_invite_notice.go, owner 12 Dec, #7510). */
 type InviteCopy = NonNullable<TeamInvite['notice']> & {detail?:string;not_now?:string;existing?:string;pick_title?:string;pick_hint?:string;search?:string;same_code?:string;new_instead?:string;back?:string;no_projects?:string;pick_failed?:string;join_failed?:string;projects_loading?:string}
@@ -17,8 +18,8 @@ type InviteCopy = NonNullable<TeamInvite['notice']> & {detail?:string;not_now?:s
 export type TeamJoinProject = {project_id:string;name:string;folder?:string;can_join:boolean;reason?:string;same_code?:boolean}
 /** Join makes the new folder the server proposes; the picker joins into one of the person's projects. */
 type JoinChoice = {new:true}|{local_project:string}
-type Joined = {key:string;line:string;project:string;connection:string;invite:TeamInvite}
-type InvitesState = {waiting:TeamInvite[];busy:boolean;error:string;joined?:Joined;join:(invite:TeamInvite,choice?:JoinChoice)=>Promise<void>;projects:(invite:TeamInvite)=>Promise<{folder:string;projects:TeamJoinProject[]}>;joinAll:()=>Promise<void>;notNow:(invite:TeamInvite)=>void;dismissJoined:()=>void}
+type Joined = JoinWelcomeInfo&{key:string}
+type InvitesState = {waiting:TeamInvite[];busy:boolean;error:string;joined?:Joined;join:(invite:TeamInvite,choice?:JoinChoice,existing?:string)=>Promise<void>;projects:(invite:TeamInvite)=>Promise<{folder:string;projects:TeamJoinProject[]}>;joinAll:()=>Promise<void>;notNow:(invite:TeamInvite)=>void;dismissJoined:()=>void}
 const TeamInvitesContext = createContext<InvitesState|undefined>(undefined)
 const inviteKey = (invite: TeamInvite) => `${invite.connection || ''}:${invite.project_id}`
 const copyOf = (invite?: TeamInvite) => invite?.notice as InviteCopy|undefined
@@ -39,7 +40,6 @@ function ScopedTeamInvites({children}:{children:ReactNode}) {
  const active=useRef(true),working=useRef(false)
  useEffect(()=>{active.current=true;return()=>{active.current=false}},[])
  useEffect(()=>{const keys=new Set(invites.map(inviteKey));setAnswered(current=>Object.keys(current).some(key=>!keys.has(key))?Object.fromEntries(Object.entries(current).filter(([key])=>keys.has(key))):current)},[invites])
- useEffect(()=>{if(!joined)return;const timer=setTimeout(()=>setJoined(undefined),8000);return()=>clearTimeout(timer)},[joined])
  const markAnswered=(invite:TeamInvite)=>setAnswered(current=>({...current,[inviteKey(invite)]:true}))
  const connectionOf=(invite:TeamInvite)=>{const workspace=getRawActiveWorkspaceId();return invite.connection||(workspace!=='local'?workspace:undefined)}
  const joinRoute=(invite:TeamInvite)=>{
@@ -51,31 +51,33 @@ function ScopedTeamInvites({children}:{children:ReactNode}) {
  const projects=async(invite:TeamInvite)=>{const data=await desktopRequest<{folder?:string;projects?:TeamJoinProject[]}>(`${joinRoute(invite)}?name=${encodeURIComponent(invite.name)}&projects=1`,'GET');return {folder:data.folder||'',projects:data.projects||[]}}
  const open=(project:string,connection:string)=>{if(window.electronAPI?.openDesktopConnection&&connection!==getRawActiveWorkspaceId())void window.electronAPI.openDesktopConnection(connection,productRoutePath({surface:'work',id:project}));else openSidebarProject('crew',project)}
  // One tap (owner, 12 Dec): Join makes the folder, pins the project in the menu and opens it. No questions first.
- const accept=async(invite:TeamInvite,choice?:JoinChoice)=>{
+ const accept=async(invite:TeamInvite,choice?:JoinChoice,existing?:string)=>{
   const workspace=getRawActiveWorkspaceId(),connection=connectionOf(invite)
-  let project=invite.project_id,line=invite.notice?.joined||'',targetConnection=connection||workspace
+  let project=invite.project_id,folder:string|undefined,targetConnection=connection||workspace
   if(macInvite(invite)){
-   const result=await desktopRequest<{project_id:string;notice:string}>(joinRoute(invite),'POST',choice||{new:true})
-   project=result.project_id;line=result.notice;targetConnection='local'
+   const result=await desktopRequest<{project_id:string;folder?:string}>(joinRoute(invite),'POST',choice||{new:true})
+   project=result.project_id;folder=result.folder;targetConnection='local'
   }else await answerTeamInvite(invite,true)
   if(!active.current)return
   const key=connectedProjectKey(targetConnection,'crew',project)
   const scope=targetConnection==='local'?connectedWorkHistoryScope():''
   if(scope)useProjectMenuHistoryStore.getState().setPinned(scope,key,true)
-  markAnswered(invite);setJoined({key,line,project,connection:targetConnection,invite})
+  // The welcome reads the joined project's Team; this window's own server needs no connection.
+  const welcomeConnection=targetConnection==='local'||targetConnection===workspace?undefined:targetConnection
+  markAnswered(invite);setJoined({key,project,connection:welcomeConnection,inviter:invite.owner_name,team:invite.name,folder,existing:choice&&'local_project' in choice?existing:undefined})
   window.dispatchEvent(new CustomEvent('agentworks:team-updated'))
   open(project,targetConnection)
  }
- const run=async(items:TeamInvite[],choice?:JoinChoice)=>{
+ const run=async(items:TeamInvite[],choice?:JoinChoice,existing?:string)=>{
   if(working.current)return
   working.current=true;setBusy(true);setError('')
-  try{for(const invite of items){if(!active.current)break;report('join_tapped',invite,`mode=${choice&&'local_project' in choice?'existing_project':macInvite(invite)?'new_folder':'online'}`);await accept(invite,choice)}}
+  try{for(const invite of items){if(!active.current)break;report('join_tapped',invite,`mode=${choice&&'local_project' in choice?'existing_project':macInvite(invite)?'new_folder':'online'}`);await accept(invite,choice,existing)}}
   catch(cause){if(active.current)setError(cause instanceof Error?cause.message:copyOf(items[0])?.join_failed||'')}
   finally{working.current=false;if(active.current)setBusy(false)}
  }
  const notNow=(invite:TeamInvite)=>{report('not_now',invite);setLater(current=>({...current,[inviteKey(invite)]:true}))}
  const waiting=invites.filter(invite=>!answered[inviteKey(invite)]&&!later[inviteKey(invite)])
- return <TeamInvitesContext.Provider value={{waiting,busy,error,joined,join:(invite,choice)=>run([invite],choice),projects,joinAll:()=>run(waiting.filter(invite=>!macInvite(invite))),notNow,dismissJoined:()=>setJoined(undefined)}}>{children}</TeamInvitesContext.Provider>
+ return <TeamInvitesContext.Provider value={{waiting,busy,error,joined,join:(invite,choice,existing)=>run([invite],choice,existing),projects,joinAll:()=>run(waiting.filter(invite=>!macInvite(invite))),notNow,dismissJoined:()=>setJoined(undefined)}}>{children}</TeamInvitesContext.Provider>
 }
 
 /** A bar across the top of every page, under the app header (owner, 12 Dec): seen with the left menu closed and on a
@@ -88,7 +90,7 @@ export function TeamInviteLine(){
  // Join all only where no folder is made (the website).
  const joinAll=waiting.length>1&&!waiting.some(macInvite)
  return <div className="relative z-40 shrink-0 text-sm" aria-label="Team invitation notices">
-  {joined&&<div role="status" className="flex min-w-0 items-center gap-2 border-b border-border px-4 py-1.5 text-xs"><span aria-hidden="true" className="text-emerald-500">✓</span><span className="min-w-0 flex-1 truncate" title={joined.line}>{joined.line}</span><button type="button" onClick={state.dismissJoined} className="shrink-0 text-muted-foreground">✕</button></div>}
+  {joined&&<JoinWelcome key={joined.key} info={joined} onClose={state.dismissJoined}/>}
   {waiting.length===1?<TeamInviteRow invite={waiting[0]}/>:waiting.length>1?<>
    <div className="flex min-w-0 items-center gap-2 border-b border-border px-4 py-1.5 text-xs"><span className="min-w-0 flex-1 truncate" title={waiting.map(i=>i.name).join(', ')}>{copy?.multiple.replace('{count}',String(waiting.length)).replace('{names}',waiting.map(i=>i.name).join(', '))}</span>{joinAll&&<button type="button" disabled={busy} onClick={()=>void state.joinAll()} className="shrink-0 rounded bg-primary px-2 py-0.5 text-primary-foreground disabled:opacity-50">{copy?.join_all}</button>}<button type="button" aria-expanded={review} onClick={()=>setReview(value=>!value)} className="shrink-0 text-muted-foreground">{copy?.review}</button></div>
    {review&&waiting.map(invite=><TeamInviteRow key={inviteKey(invite)} invite={invite}/>)}
@@ -136,7 +138,7 @@ function ProjectPicker({invite}:{invite:TeamInvite}){
    <input aria-label={copy?.search} placeholder={copy?.search} value={query} onChange={e=>setQuery(e.target.value)} className="mb-1 w-full rounded-md border border-border bg-muted/30 px-2 py-1 text-xs"/>
    {failed?<p role="alert" className="px-2 py-1 text-xs text-destructive">{failed}</p>:!list?<p className="px-2 py-1 text-xs text-muted-foreground">{copy?.projects_loading}</p>:!list.projects.length&&<p className="px-2 py-1 text-xs text-muted-foreground">{copy?.no_projects}</p>}
    <div className="max-h-64 overflow-y-auto">
-    {shown.map(p=><button key={p.project_id} type="button" disabled={state.busy||!p.can_join} title={p.reason||p.folder} onClick={()=>void state.join(invite,{local_project:p.project_id})} className={row}>
+    {shown.map(p=><button key={p.project_id} type="button" disabled={state.busy||!p.can_join} title={p.reason||p.folder} onClick={()=>void state.join(invite,{local_project:p.project_id},p.name)} className={row}>
      <span className="min-w-0 flex-1"><span className="block truncate">{p.name}</span><span className="block truncate text-[11px] text-muted-foreground">{p.can_join?p.folder:p.reason}</span></span>
      {p.same_code&&p.can_join&&<span className="shrink-0 rounded-full bg-emerald-500/15 px-2 text-[11px] text-emerald-600 dark:text-emerald-400">{copy?.same_code}</span>}
     </button>)}
