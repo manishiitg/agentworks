@@ -105,12 +105,11 @@ func (*chatPolicyTestDefinition) AttachedSkills() []*llmtypes.Skill { return nil
 
 func TestMergeWorkflowCapabilitiesUpdatePreservesConnectionSelections(t *testing.T) {
 	existing := WorkflowCapabilities{
-		GitHubConnectionID:     "22222222222222222222222222222222",
-		GmailConnectionID:      "gmail_001",
-		GmailBlockedRecipients: []string{"blocked@example.com"},
-		SlackConnectionID:      "slack-1",
-		BrowserMode:            "extension",
-		Notifications:          &WorkflowNotificationConfig{WakeTab: &WorkflowWakeTab{CrewID: "crew-1", ChatID: "chat-1"}},
+		GitHubConnectionID: "22222222222222222222222222222222",
+		GmailConnectionID:  "gmail_001",
+		SlackConnectionID:  "slack-1",
+		BrowserMode:        "extension",
+		Notifications:      &WorkflowNotificationConfig{WakeTab: &WorkflowWakeTab{CrewID: "crew-1", ChatID: "chat-1"}},
 	}
 	incoming := &WorkflowCapabilities{
 		BrowserMode:       "headless",
@@ -122,9 +121,6 @@ func TestMergeWorkflowCapabilitiesUpdatePreservesConnectionSelections(t *testing
 	}
 	if merged.GmailConnectionID != existing.GmailConnectionID {
 		t.Fatalf("GmailConnectionID = %q, want %q", merged.GmailConnectionID, existing.GmailConnectionID)
-	}
-	if len(merged.GmailBlockedRecipients) != 1 || merged.GmailBlockedRecipients[0] != "blocked@example.com" {
-		t.Fatalf("GmailBlockedRecipients = %v, want preserved", merged.GmailBlockedRecipients)
 	}
 	if merged.Notifications == nil || merged.Notifications.WakeTab == nil || merged.Notifications.WakeTab.CrewID != "crew-1" {
 		t.Fatalf("Notifications = %+v, want preserved", merged.Notifications)

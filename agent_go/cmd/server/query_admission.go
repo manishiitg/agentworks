@@ -57,14 +57,13 @@ func (api *StreamingAPI) admitQueryTarget(ctx context.Context, req *QueryRequest
 			req.notificationItemWorkspace = personalConnectionItemRoot(currentUserID, req.SelectedFolder)
 		}
 	}
-	req.notificationMailConnectionID, req.notificationMailBlockedRecipients = "", nil
+	req.notificationMailConnectionID = ""
 	if req.notificationItemWorkspace != "" && strings.HasPrefix(req.SelectedFolder, "Workflow/") {
 		manifest, found, err := ReadWorkflowManifest(ctx, req.SelectedFolder)
 		if err != nil || !found {
 			return nil, WorkflowAccessNone, &queryAdmissionError{err: fmt.Errorf("This workflow's mail settings are unavailable; open its project and try again.")}
 		}
 		req.notificationMailConnectionID = manifest.Capabilities.GmailConnectionID
-		req.notificationMailBlockedRecipients = append([]string(nil), manifest.Capabilities.GmailBlockedRecipients...)
 	}
 	crewReadOnly := readOnlyForRequest(access, *req) || crewGuestCallerForTurn(*req, currentUserID) != ""
 	// The server selects grants only after resolving and authorizing the project.

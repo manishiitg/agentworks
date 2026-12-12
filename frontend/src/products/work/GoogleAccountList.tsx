@@ -75,7 +75,7 @@ export function GoogleAccountList({ connections, activeId, busyId, readOnly, can
                   {conn.ready === false ? 'Sign in again' : 'Change access'}
                 </button>
                 <MoreMenu disabled={busy || (readOnly && !removalAllowed)} label={`More for ${displayEmail}`} items={[
-                  { label: 'Send a test email', disabled: !manageAllowed || busy, onSelect: () => onSendTest(conn) },
+                  { label: 'Send me a test email', disabled: !manageAllowed || busy, onSelect: () => onSendTest(conn) },
                   ...(onSetDefault ? [{ label: 'Make default', disabled: !manageAllowed || busy || conn.is_default || !conn.enabled || conn.personal, onSelect: () => onSetDefault(conn) }] : []),
                   { label: 'Reconnect', disabled: !reconnectAllowed || busy, onSelect: () => onReconnect(conn) },
                   { label: conn.enabled ? 'Turn off' : 'Turn on', disabled: !manageAllowed || busy, onSelect: () => onToggle(conn) },

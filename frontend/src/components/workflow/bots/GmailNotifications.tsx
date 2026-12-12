@@ -6,23 +6,14 @@ import { changeGoogleAccountAccess } from '../../../products/work/googleAccountA
 import type { GmailConnection } from '../../../services/api-types'
 import { ChevronRight, Loader2 } from 'lucide-react'
 import { agentApi } from '../../../services/api'
-import { Button } from '../../ui/Button'
-import { Card } from '../../ui/Card'
-import { Input } from '../../ui/Input'
-import { Label } from '../../ui/label'
-import { Textarea } from '../../ui/Textarea'
-import { ToggleRow } from '../../ui/ToggleRow'
-import { READ_ONLY_TITLE } from '../../../hooks/useCanWriteWorkflow'
 import type { WorkflowBots } from './useWorkflowBots'
 import { StatusBanner } from './StatusBanner'
 import { GoogleAccountList } from '../../../products/work/GoogleAccountList'
 import PersonalAccountsPanel from '../../integrations/PersonalAccountsPanel'
 
 type GmailNotificationsBots = Pick<WorkflowBots,
-  | 'gmailConnectionsReadOnly' | 'gmailSettingsReadOnly' | 'canRemoveGmailConnection'
-  | 'gmailConfig' | 'setGmailConfig' | 'gmailBlockedText' | 'setGmailBlockedText'
-  | 'gmailLoading' | 'gmailSaving' | 'gmailTesting' | 'gmailError' | 'gmailSuccess' | 'gmailTestResult'
-  | 'gmailBlockedDefaults' | 'gmailDefaultIsBlocked' | 'gmailCanEnable' | 'gmailHasChanges' | 'saveGmail' | 'testGmail'
+  | 'gmailConnectionsReadOnly' | 'canRemoveGmailConnection'
+  | 'gmailLoading' | 'gmailError'
   | 'gmailConnections' | 'gmailConnectionsBusy'
   | 'runGmailConnectionAction'
   | 'gmailOAuthClientError' | 'removeGmailMailboxAndClient' | 'loadGmailConnections'
@@ -42,10 +33,8 @@ export function GmailNotifications({ bots, workspacePath, signInSetup }: {
     return () => window.removeEventListener('focus', refresh)
   }, [signInUrl, bots.loadGmailConnections])
   const {
-    gmailConnectionsReadOnly: readOnly, gmailSettingsReadOnly, canRemoveGmailConnection,
-    gmailConfig, setGmailConfig, gmailBlockedText, setGmailBlockedText,
-    gmailLoading, gmailSaving, gmailTesting, gmailError, gmailSuccess, gmailTestResult,
-    gmailBlockedDefaults, gmailDefaultIsBlocked, gmailCanEnable, gmailHasChanges, saveGmail, testGmail,
+    gmailConnectionsReadOnly: readOnly, canRemoveGmailConnection,
+    gmailLoading, gmailError,
     gmailConnections, gmailConnectionsBusy,
     runGmailConnectionAction,
     gmailOAuthClientError, removeGmailMailboxAndClient,
@@ -85,7 +74,7 @@ export function GmailNotifications({ bots, workspacePath, signInSetup }: {
         connections={companyAccounts}
         activeId={activeCompanyId}
         busyId={gmailConnectionsBusy} readOnly={readOnly} canRemove={canRemoveGmailConnection}
-        onSendTest={conn => runGmailConnectionAction(conn.id, () => agentApi.testGmailConnectionById(conn.id, gmailConfig.default_to || undefined))}
+        onSendTest={conn => runGmailConnectionAction(conn.id, () => agentApi.testGmailConnectionById(conn.id))}
         onSetDefault={conn => runGmailConnectionAction(conn.id, () => agentApi.setDefaultGmailConnection(conn.id))}
         onToggle={conn => runGmailConnectionAction(conn.id, () => agentApi.updateGmailConnection(conn.id, { enabled: !conn.enabled }))}
         onReconnect={reconnect} onRemove={handleRemoveMailbox} onChangeAccess={conn => changeGoogleAccountAccess(conn, workspacePath || '')}
@@ -132,59 +121,20 @@ export function GmailNotifications({ bots, workspacePath, signInSetup }: {
           {(companyAccounts.length > 0 || hasAttachedPersonal) && (
             <p className="px-0.5 text-xs text-muted-foreground">Shared with people who can run or edit this project. Removing an account here leaves other projects connected.</p>
           )}
-          <div className="border-t border-border/70 pt-2">
-            <details className="group">
-              <summary className="flex cursor-pointer list-none items-center justify-between rounded-md px-1.5 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted/60 hover:text-foreground [&::-webkit-details-marker]:hidden">
-                <span className="inline-flex items-center gap-1.5">
-                  <ChevronRight aria-hidden="true" className="h-3.5 w-3.5 transition-transform group-open:rotate-90" />
-                  <span>Advanced</span>
-                </span>
-                <span className="font-normal">Delivery {gmailConfig.enabled ? 'On' : 'Off'}{gmailSettingsReadOnly ? ' · Admin managed' : signInSetup ? ' · Sign-in app' : ''}</span>
-              </summary>
-              <div className="mt-2 space-y-3">
-                <div className="space-y-3 rounded-lg border border-border/75 bg-muted/35 p-3">
-                  <div>
-                    <p className="text-xs font-medium text-foreground">Company delivery defaults</p>
-                    <p className="mt-0.5 text-xs text-muted-foreground">Company sender and recipients for workflow emails. Personal Google accounts work independently.</p>
-                  </div>
-                  {gmailSettingsReadOnly && <p className="text-xs text-muted-foreground" role="status">Company settings are managed by an administrator.</p>}
-                  {gmailError && <StatusBanner tone="error">{gmailError}</StatusBanner>}
-                  {gmailSuccess && <StatusBanner tone="success">{gmailSuccess}</StatusBanner>}
-                  <Card className="p-3">
-                    <ToggleRow
-                      label="Workflow email notifications (company default)"
-                      description="Use the company sender for workflow summaries."
-                      checked={gmailConfig.enabled}
-                      onCheckedChange={checked => setGmailConfig({ ...gmailConfig, enabled: checked })}
-                      disabled={gmailSettingsReadOnly || (!gmailConfig.enabled && !gmailCanEnable)}
-                      disabledTitle={gmailSettingsReadOnly ? READ_ONLY_TITLE : undefined}
-                    />
-                    {!gmailConfig.enabled && !gmailCanEnable && <p className="mt-2 text-xs text-warning">Company sender not ready. Personal accounts are unaffected.</p>}
-                  </Card>
-                  <Card className="space-y-3 p-3">
-                    <div>
-                      <Label className="mb-1.5 block text-xs">Default recipients</Label>
-                      {/* Deliberately type="text": type="email" rejects a comma-separated
-                          list, which is the whole point of this field. */}
-                      <Input type="text" inputMode="email" value={gmailConfig.default_to || ''} onChange={event => setGmailConfig({ ...gmailConfig, default_to: event.target.value })} disabled={gmailSettingsReadOnly} placeholder="you@example.com, teammate@example.com" aria-label="Default recipients" />
-                      <p className="mt-1 text-xs text-muted-foreground">Fallback recipients · Separate addresses with commas.</p>
-                    </div>
-                    <div>
-                      <Label className="mb-1.5 block text-xs">Disallowed recipients</Label>
-                      <Textarea value={gmailBlockedText} onChange={event => setGmailBlockedText(event.target.value)} disabled={gmailSettingsReadOnly} rows={3} placeholder="blocked@example.com, no-notify@example.com" className="font-mono" aria-label="Disallowed recipients" />
-                      {gmailDefaultIsBlocked && <p className="mt-1 text-xs text-destructive">{gmailBlockedDefaults.join(', ')} {gmailBlockedDefaults.length === 1 ? 'is' : 'are'} both a default recipient and disallowed.</p>}
-                    </div>
-                  </Card>
-                  <Button variant="outline" size="sm" onClick={testGmail} disabled={gmailSettingsReadOnly || gmailTesting || !gmailConfig.default_to || gmailDefaultIsBlocked} title={gmailSettingsReadOnly ? READ_ONLY_TITLE : undefined} className="w-full">{gmailTesting ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />Sending…</> : 'Send test email'}</Button>
-                  {gmailTestResult && <Card className={`p-3 text-xs ${gmailTestResult.success ? 'border-success/35 bg-success/10 text-success' : 'border-destructive/35 bg-destructive/10 text-destructive'}`}>{gmailTestResult.message}</Card>}
-                  <div className="flex justify-end">
-                    <Button size="sm" onClick={saveGmail} disabled={gmailSettingsReadOnly || !gmailHasChanges || gmailSaving || gmailLoading || gmailDefaultIsBlocked || (gmailConfig.enabled && !gmailCanEnable)} title={gmailSettingsReadOnly ? READ_ONLY_TITLE : undefined}>{gmailSaving ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />Saving…</> : 'Save'}</Button>
-                  </div>
-                </div>
-                {signInSetup}
-              </div>
-            </details>
-          </div>
+          {gmailError && <StatusBanner tone="error">{gmailError}</StatusBanner>}
+          {signInSetup && (
+            <div className="border-t border-border/70 pt-2">
+              <details className="group">
+                <summary className="flex cursor-pointer list-none items-center justify-between rounded-md px-1.5 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted/60 hover:text-foreground [&::-webkit-details-marker]:hidden">
+                  <span className="inline-flex items-center gap-1.5">
+                    <ChevronRight aria-hidden="true" className="h-3.5 w-3.5 transition-transform group-open:rotate-90" />
+                    <span>Google sign-in app</span>
+                  </span>
+                </summary>
+                <div className="mt-2">{signInSetup}</div>
+              </details>
+            </div>
+          )}
         </>
       )}
     </div>

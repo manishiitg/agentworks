@@ -364,10 +364,9 @@ func cloneNotificationDestination(dest *services.NotificationDestination) *servi
 	}
 	if dest.Gmail != nil {
 		clone.Gmail = &services.GmailDest{
-			Workspace:         dest.Gmail.Workspace,
-			Email:             dest.Gmail.Email,
-			ConnectionIDs:     append([]string(nil), dest.Gmail.ConnectionIDs...),
-			BlockedRecipients: append([]string(nil), dest.Gmail.BlockedRecipients...),
+			Workspace:     dest.Gmail.Workspace,
+			Email:         dest.Gmail.Email,
+			ConnectionIDs: append([]string(nil), dest.Gmail.ConnectionIDs...),
 		}
 	}
 	// Content is treated as read-only by connectors, so sharing the pointer is

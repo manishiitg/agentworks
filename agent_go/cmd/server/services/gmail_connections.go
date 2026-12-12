@@ -266,8 +266,7 @@ func migrateGmailConnections(cfg *GmailConfig) {
 	}
 	// Nothing worth carrying: a blank or never-configured install stays empty
 	// rather than gaining a placeholder connection that names no account.
-	if !cfg.Enabled &&
-		strings.TrimSpace(cfg.ConfigHome) == "" &&
+	if strings.TrimSpace(cfg.ConfigHome) == "" &&
 		strings.TrimSpace(cfg.CredentialsFile) == "" &&
 		strings.TrimSpace(cfg.Token) == "" {
 		return
@@ -1085,98 +1084,6 @@ func stringSlicesEqual(a, b []string) bool {
 		}
 	}
 	return true
-}
-
-// shouldAutoEnableGmail decides whether an authenticated gws is reason enough
-// to switch the channel on by itself. The operator asked for exactly that
-// (2026-09-03): gws present, authenticated, Gmail scope granted -> enabled,
-// no toggle to find. A deliberate disable in the settings form is respected.
-func shouldAutoEnableGmail(cfg *GmailConfig, st GmailAuthStatus) bool {
-	if cfg == nil || cfg.Enabled || cfg.ManuallyDisabled {
-		return false
-	}
-	return st.GwsInstalled && st.Authenticated && st.HasGmailScope
-}
-
-// EnableIfAuthenticated switches the Gmail channel on when the effective
-// sending account is authenticated with the Gmail scope, persists that, and
-// registers the connector with the live NotificationManager so workflow summary delivery
-// offers Gmail on the next turn without a restart. Reports whether it did.
-func (g *GmailService) EnableIfAuthenticated(ctx context.Context) (bool, error) {
-	cfg := g.GetConfig()
-	if cfg.Enabled || cfg.ManuallyDisabled {
-		return false, nil
-	}
-	st := g.EffectiveAuthStatus(ctx)
-	if !shouldAutoEnableGmail(cfg, st) {
-		return false, nil
-	}
-	enabled := false
-	err := g.UpdateConfig(ctx, func(cfg *GmailConfig) (bool, error) {
-		if !shouldAutoEnableGmail(cfg, st) {
-			return false, nil
-		}
-		cfg.Enabled = true
-		enabled = true
-		return true, nil
-	})
-	if err != nil || !enabled {
-		return false, err
-	}
-	if nm := GetNotificationManager(); nm != nil && g.IsEnabled() {
-		nm.RegisterConnector(g)
-	}
-	return true, nil
-}
-
-// autoDefaultGmailRecipient reports the address a fresh config should default
-// its recipient to: the account's own authenticated sending address, and only
-// when no recipient has ever been set. A running gws login already answers
-// "which Google account", so a human should not have to retype that same
-// address into a second field before Gmail can actually deliver anything.
-// Never overrides an existing value -- an operator who wants a different
-// recipient, or an empty one, is respected once DefaultTo has been set once.
-func autoDefaultGmailRecipient(cfg *GmailConfig, st GmailAuthStatus) (string, bool) {
-	if cfg == nil || strings.TrimSpace(cfg.DefaultTo) != "" {
-		return "", false
-	}
-	if !st.Authenticated || !st.HasGmailScope {
-		return "", false
-	}
-	email := strings.TrimSpace(st.Email)
-	if email == "" {
-		return "", false
-	}
-	return email, true
-}
-
-// AutoDefaultRecipientIfMissing sets DefaultTo to the authenticated sending
-// address the first time gws is connected and no recipient has been
-// configured yet, so a fresh connection is usable without an extra manual
-// step. Reports whether it did.
-func (g *GmailService) AutoDefaultRecipientIfMissing(ctx context.Context) (bool, error) {
-	cfg := g.GetConfig()
-	if strings.TrimSpace(cfg.DefaultTo) != "" {
-		return false, nil
-	}
-	st := g.EffectiveAuthStatus(ctx)
-	if _, ok := autoDefaultGmailRecipient(cfg, st); !ok {
-		return false, nil
-	}
-	updated := false
-	err := g.UpdateConfig(ctx, func(cfg *GmailConfig) (bool, error) {
-		email, ok := autoDefaultGmailRecipient(cfg, st)
-		if !ok {
-			return false, nil
-		}
-		cfg.DefaultTo = email
-		updated = true
-		return true, nil
-	})
-	if err != nil || !updated {
-		return false, err
-	}
-	return true, nil
 }
 
 // PrivateDuplicatesOf lists the other private connections of the same Code and person that are

@@ -43,24 +43,11 @@ func gmailConfigFilePath() string {
 	return "config/gmail-config.json"
 }
 
-// GmailConfig is the on-disk configuration for the Gmail channel.
+// GmailConfig is the on-disk configuration for the Gmail channel. It says who
+// mail is sent FROM (the connected accounts); who it goes TO is always the
+// explicit address the caller names (owner, 12 Dec: one sender, no default or
+// blocked recipient lists, #7390).
 type GmailConfig struct {
-	Enabled bool `json:"enabled"`
-
-	// DefaultTo is the workspace-wide fallback recipient list (the equivalent of
-	// Slack's default channel). Used when a notification carries no explicit
-	// destination hint and the target user has no Gmail preference set. It may
-	// name several addresses separated by commas; they are all addressed on the
-	// same message.
-	DefaultTo string `json:"default_to"`
-
-	// BlockedRecipients is a denylist for outbound Gmail recipients. Explicit
-	// destination hints, per-user Gmail preferences, To overrides, and CC
-	// recipients matching this list are removed from the message; everyone else
-	// on it still receives it. A message whose every recipient is blocked has
-	// nowhere to go and is skipped.
-	BlockedRecipients []string `json:"blocked_recipients,omitempty"`
-
 	// GwsPath is the path to the gws binary. Empty means "gws" on $PATH.
 	GwsPath string `json:"gws_path,omitempty"`
 
@@ -117,9 +104,7 @@ type GmailConfig struct {
 	// send path resolves connections, so an un-migrated file keeps working and
 	// adding connections changes nothing on its own.
 	//
-	// Recipient policy (DefaultTo, BlockedRecipients) stays account-wide and
-	// deliberately does NOT move onto a connection: this registry governs who
-	// mail is sent FROM, never who it goes TO.
+	// This registry governs who mail is sent FROM, never who it goes TO.
 	Connections []GmailConnection `json:"connections,omitempty"`
 
 	// DefaultConnectionID names the connection used when a send selects none.
@@ -131,23 +116,16 @@ type GmailConfig struct {
 	// AdoptHostAccount seeded from the host's own gws login, so an empty
 	// registry is not re-seeded from it on the next listing.
 	HostAccountDismissed bool `json:"host_account_dismissed,omitempty"`
-
-	// ManuallyDisabled records that the operator switched the channel off in
-	// the settings form. EnableIfAuthenticated then leaves it off: an
-	// authenticated gws is otherwise reason enough to enable the channel
-	// without a separate toggle, but not to override a deliberate choice.
-	ManuallyDisabled bool `json:"manually_disabled,omitempty"`
 }
 
 // GmailService implements NotificationConnector (and UserNotificationConnector)
 // by invoking `gws gmail +send`.
 type GmailService struct {
-	mu        sync.RWMutex
-	writeMu   sync.Mutex // serializes config read-modify-write; always acquire before mu
-	config    *GmailConfig
-	enabled   bool
-	defaultTo string
-	gwsPath   string
+	mu      sync.RWMutex
+	writeMu sync.Mutex // serializes config read-modify-write; always acquire before mu
+	config  *GmailConfig
+	enabled bool
+	gwsPath string
 	// useGog and gogPath mirror gwsPath/gws usage for the gog backend
 	// (gmail_gog.go), selected by GmailConfig.UseGogBackend.
 	useGog  bool
@@ -224,7 +202,7 @@ func loadGmailConfigFromDisk() (*GmailConfig, error) {
 		return nil, err
 	}
 	if !exists {
-		return &GmailConfig{Enabled: false}, nil
+		return &GmailConfig{}, nil
 	}
 	var cfg GmailConfig
 	if err := json.Unmarshal([]byte(data), &cfg); err != nil {
@@ -263,20 +241,18 @@ func (g *GmailService) ReloadConfig(ctx context.Context) error {
 	g.gwsPath = gwsPath
 	g.gogPath = gogPath
 	g.useGog = cfg.UseGogBackend
-	g.defaultTo = strings.TrimSpace(cfg.DefaultTo)
 	// Config changes can point at a different account (ConfigHome, Token,
 	// CredentialsFile), so a cached status may describe the previous one.
 	// Invalidate per connection rather than wholesale: a connection whose auth
 	// knobs are unchanged keeps its cached status, so editing one account does
 	// not force every other one back to a spinner.
 	g.authCaches = retainedGmailAuthCaches(g.authCaches, previous, cfg)
-	g.enabled = cfg.Enabled && binaryOK
+	g.enabled = binaryOK
 
-	if cfg.Enabled && !g.enabled {
-		log.Printf("[GMAIL] Service disabled: enabled=%v, hasDefaultTo=%v, gws=%s, gog=%s, binaryFound=%v",
-			cfg.Enabled, g.defaultTo != "", gwsPath, gogPath, binaryOK)
-	} else if g.enabled {
-		log.Printf("[GMAIL] Service enabled: default_to=%s, blocked_recipients=%d, gws=%s, gog=%s", g.defaultTo, len(cfg.BlockedRecipients), gwsPath, gogPath)
+	if !g.enabled {
+		log.Printf("[GMAIL] event=service_state enabled=false reason=binary_missing gws=%s gog=%s", gwsPath, gogPath)
+	} else {
+		log.Printf("[GMAIL] event=service_state enabled=true connections=%d gws=%s gog=%s", len(cfg.Connections), gwsPath, gogPath)
 	}
 	return nil
 }
@@ -289,7 +265,6 @@ func (g *GmailService) GetConfig() *GmailConfig {
 		return &GmailConfig{}
 	}
 	c := *g.config
-	c.BlockedRecipients = append([]string(nil), g.config.BlockedRecipients...)
 	// Deep-copy connections too: a shallow struct copy would hand callers the
 	// same backing array, letting a registry edit mutate live service state
 	// before SaveConfig validates it.
@@ -619,119 +594,14 @@ func (g *GmailService) IsEnabled() bool {
 	return g.enabled
 }
 
-// pickRecipient resolves where this Gmail notification should land.
-// Precedence:
-//  1. dest.Gmail.Email (explicit per-request hint)
-//  2. per-user preference (looked up via dest.UserID)
-//  3. workspace-wide default (g.defaultTo)
-//
-// Blocked addresses are removed from the resolved list rather than failing the
-// whole send: a denylist means "never email this person", not "if this person
-// appears, email nobody". Returns "" when Gmail has no destination at all, or
-// when every resolved recipient was blocked — the caller treats that as
-// "skip silently", which is correct because there is genuinely nowhere to send.
+// pickRecipient is the address the caller named for this email. There is no
+// fallback (no default recipients, per-user preference or the sender's own
+// inbox): a notification nobody addressed is not sent (#7390).
 func (g *GmailService) pickRecipient(dest *NotificationDestination) string {
-	return g.pickRecipientWithContext(context.Background(), dest)
-}
-
-func (g *GmailService) pickRecipientWithContext(ctx context.Context, dest *NotificationDestination) string {
-	candidate := ""
-	if dest != nil && dest.Gmail != nil && strings.TrimSpace(dest.Gmail.Email) != "" {
-		candidate = strings.TrimSpace(dest.Gmail.Email)
-	} else if dest != nil && dest.UserID != "" {
-		if pref := getNotificationPreferences(dest.UserID); pref != nil && pref.GmailEmail != "" && !pref.GmailDisabled {
-			candidate = strings.TrimSpace(pref.GmailEmail)
-		}
-	}
-	if candidate == "" {
-		g.mu.RLock()
-		candidate = g.defaultTo
-		g.mu.RUnlock()
-	}
-	if candidate == "" {
-		// Last resort: the configured sending account's own inbox. Never pick
-		// an arbitrary connection or override an explicitly supplied denylisted To.
-		cfg := g.GetConfig()
-		if len(cfg.Connections) > 0 {
-			id := cfg.DefaultConnectionID
-			if dest != nil && dest.Gmail != nil && len(dest.Gmail.ConnectionIDs) > 0 {
-				if len(dest.Gmail.ConnectionIDs) != 1 {
-					return ""
-				}
-				id = dest.Gmail.ConnectionIDs[0]
-			}
-			if conn, ok := g.GetConnection(id); ok && conn.Enabled && conn.Status == GmailConnectionConnected {
-				candidate = strings.TrimSpace(conn.Email)
-			}
-		} else {
-			authCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-			status := g.AuthStatus(authCtx)
-			cancel()
-			if status.Authenticated && status.HasGmailScope {
-				candidate = strings.TrimSpace(status.Email)
-			}
-		}
-	}
-	recipients, dropped := g.filterRecipients([]string{candidate}, destBlockedRecipients(dest)...)
-	if len(dropped) > 0 {
-		// Worth a line: a message going to fewer people than configured is
-		// invisible otherwise, and this is the only place it is decided.
-		log.Printf("[GMAIL] Skipped %d blocked To recipient(s): %s", len(dropped), strings.Join(dropped, ", "))
-	}
-	if len(recipients) == 0 {
+	if dest == nil || dest.Gmail == nil {
 		return ""
 	}
-	return strings.Join(recipients, ", ")
-}
-
-// filterCCRecipients drops blocked CC addresses and keeps the rest.
-func (g *GmailService) filterCCRecipients(cc []string, extraBlocked ...string) []string {
-	allowed, dropped := g.filterRecipients(cc, extraBlocked...)
-	if len(dropped) > 0 {
-		log.Printf("[GMAIL] Skipped %d blocked CC recipient(s): %s", len(dropped), strings.Join(dropped, ", "))
-	}
-	return allowed
-}
-
-// filterRecipients removes every recipient in the account-wide blocked list OR
-// in extraBlocked (a per-notification/per-workflow denylist). The two lists are
-// unioned — extraBlocked can only add to the block set, never remove from it.
-func (g *GmailService) filterRecipients(recipients []string, extraBlocked ...string) (allowed, dropped []string) {
-	blocked := g.blockedRecipients()
-	if len(extraBlocked) > 0 {
-		blocked = append(append([]string(nil), blocked...), extraBlocked...)
-	}
-	return filterRecipientsAgainstList(recipients, blocked)
-}
-
-// destBlockedRecipients extracts the per-notification Gmail denylist carried on
-// the destination hint (nil-safe), used to augment the account-wide blocked list.
-func destBlockedRecipients(dest *NotificationDestination) []string {
-	if dest != nil && dest.Gmail != nil {
-		return dest.Gmail.BlockedRecipients
-	}
-	return nil
-}
-
-// filterRecipientsAgainstList splits a recipient list into the addresses that
-// may be emailed and the ones a denylist excludes. It never fails the send:
-// dropping one blocked address must not silence the message for everyone else
-// on the list, which is what an all-or-nothing check did once recipient lists
-// could hold more than one person.
-func filterRecipientsAgainstList(recipients []string, blockedRecipients []string) (allowed, dropped []string) {
-	recipients = normalizeEmailList(recipients)
-	blocked := map[string]bool{}
-	for _, recipient := range normalizeEmailList(blockedRecipients) {
-		blocked[recipient] = true
-	}
-	for _, recipient := range recipients {
-		if blocked[recipient] {
-			dropped = append(dropped, recipient)
-			continue
-		}
-		allowed = append(allowed, recipient)
-	}
-	return allowed, dropped
+	return strings.Join(splitEmailListPreservingCase(dest.Gmail.Email), ", ")
 }
 
 // SendNotification implements NotificationConnector. It renders the feedback
@@ -743,7 +613,7 @@ func (g *GmailService) SendNotification(ctx context.Context, uniqueID string, me
 	if !g.IsEnabledForDestination(dest) {
 		return "", nil
 	}
-	to := g.pickRecipientWithContext(ctx, dest)
+	to := g.pickRecipient(dest)
 	if to == "" {
 		return "", nil
 	}
@@ -770,7 +640,6 @@ func (g *GmailService) SendNotification(ctx context.Context, uniqueID string, me
 		htmlBody = gc.HTMLBody
 		attachments = gc.Attachments
 	}
-	cc = g.filterCCRecipients(cc, destBlockedRecipients(dest)...)
 
 	return g.deliverNotification(ctx, dest, destGmailConnectionIDs(dest), destWorkflowName(dest), to, cc, subject, body, htmlBody, attachments)
 }
@@ -780,7 +649,7 @@ func (g *GmailService) SendUserNotification(ctx context.Context, message string,
 	if !g.IsEnabledForDestination(dest) {
 		return "", nil
 	}
-	to := g.pickRecipientWithContext(ctx, dest)
+	to := g.pickRecipient(dest)
 	if to == "" {
 		return "", nil
 	}
@@ -803,7 +672,6 @@ func (g *GmailService) SendUserNotification(ctx context.Context, message string,
 	if strings.TrimSpace(body) == "" && strings.TrimSpace(htmlBody) == "" && len(attachments) == 0 {
 		return "", nil
 	}
-	cc = g.filterCCRecipients(cc, destBlockedRecipients(dest)...)
 	return g.deliverNotification(ctx, dest, destGmailConnectionIDs(dest), destWorkflowName(dest), to, cc, subject, body, htmlBody, attachments)
 }
 
@@ -1012,54 +880,44 @@ func writeBase64Wrapped(w io.Writer, data []byte) error {
 	return nil
 }
 
-// SendTest sends a one-off test email, bypassing the enabled gate so the UI's
-// "test connection" button works before the channel is saved/enabled. It still
-// requires gws to be installed and authenticated.
-func (g *GmailService) SendTest(ctx context.Context, to string) (string, error) {
-	return g.sendTest(ctx, "", to, nil, false)
+// ownAddress is the sending account's own address, the recipient of
+// "Send me a test email".
+func (g *GmailService) ownAddress(ctx context.Context, connectionID string) string {
+	cfg := g.GetConfig()
+	if len(cfg.Connections) > 0 {
+		id := strings.TrimSpace(connectionID)
+		if id == "" {
+			id = cfg.DefaultConnectionID
+		}
+		if conn, ok := g.GetConnection(id); ok && conn.Enabled {
+			return strings.TrimSpace(conn.Email)
+		}
+		return ""
+	}
+	authCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	if status := g.AuthStatus(authCtx); status.Authenticated && status.HasGmailScope {
+		return strings.TrimSpace(status.Email)
+	}
+	return ""
 }
 
 // SendTestFromConnection sends a test through one specific connection, so the
 // user can verify the exact account they selected rather than the default.
 func (g *GmailService) SendTestFromConnection(ctx context.Context, connectionID, to string) (string, error) {
-	return g.sendTest(ctx, connectionID, to, nil, false)
+	return g.sendTest(ctx, connectionID, to)
 }
 
-// SendTestWithBlockedRecipients sends a one-off test email while validating
-// against the caller's draft denylist. The settings UI uses this before saving
-// so the test reflects what is currently typed in the form.
-func (g *GmailService) SendTestWithBlockedRecipients(ctx context.Context, to string, blockedRecipients []string) (string, error) {
-	return g.sendTest(ctx, "", to, blockedRecipients, true)
-}
-
-func (g *GmailService) sendTest(ctx context.Context, connectionID, to string, blockedRecipients []string, hasBlockedOverride bool) (string, error) {
-	to = strings.TrimSpace(to)
+// sendTest sends a one-off test. With no address it goes to the sending
+// account's own inbox ("Send me a test email").
+func (g *GmailService) sendTest(ctx context.Context, connectionID, to string) (string, error) {
+	to = strings.Join(splitEmailListPreservingCase(to), ", ")
 	if to == "" {
-		dest := &NotificationDestination{Gmail: &GmailDest{}}
-		if connectionID != "" {
-			dest.Gmail.ConnectionIDs = []string{connectionID}
-		}
-		to = g.pickRecipientWithContext(ctx, dest)
+		to = g.ownAddress(ctx, connectionID)
 	}
 	if to == "" {
-		return "", fmt.Errorf("no recipient: set a default address first")
+		return "", fmt.Errorf("this Google account has no email address to send the test to; sign in again in Google apps")
 	}
-	var recipients, dropped []string
-	if hasBlockedOverride {
-		recipients, dropped = filterRecipientsAgainstList([]string{to}, blockedRecipients)
-	} else {
-		recipients, dropped = g.filterRecipients([]string{to})
-	}
-	// Unlike a real notification, a test is an explicit action the user just
-	// asked for, so a blocked address is reported instead of quietly skipped.
-	if len(recipients) == 0 {
-		if len(dropped) > 0 {
-			return "", fmt.Errorf("every test recipient is in the blocked recipients list: %s", strings.Join(dropped, ", "))
-		}
-		return "", fmt.Errorf("no recipient: set a default address first")
-	}
-	to = strings.Join(recipients, ", ")
-
 	cfg, resolvedID, err := g.resolveSendConfig(connectionID)
 	if err != nil {
 		return "", err
@@ -1081,13 +939,6 @@ func normalizeGmailConfig(cfg *GmailConfig) *GmailConfig {
 		return &GmailConfig{}
 	}
 	out := *cfg
-	// DefaultTo holds one OR MORE addresses. Split it the same way the send path
-	// splits recipients so a pasted "a@x.com, b@x.com" is stored canonically
-	// rather than as one malformed address that never delivers. Case is kept:
-	// the local part of an address is case-sensitive in principle, and the send
-	// path lowercases only for denylist comparison.
-	out.DefaultTo = strings.Join(splitEmailListPreservingCase(out.DefaultTo), ", ")
-	out.BlockedRecipients = normalizeEmailList(out.BlockedRecipients)
 	// Registry upkeep runs on every read and write, so a pre-registry install
 	// migrates on first load with no separate job, and hand-edited files get
 	// their invariants repaired rather than rejected.
@@ -1132,16 +983,6 @@ func normalizeEmailList(values []string) []string {
 		}
 	}
 	return out
-}
-
-func (g *GmailService) blockedRecipients() []string {
-	g.mu.RLock()
-	cfg := g.config
-	g.mu.RUnlock()
-	if cfg == nil {
-		return nil
-	}
-	return normalizeEmailList(append([]string(nil), cfg.BlockedRecipients...))
 }
 
 // gmailChildEnv builds the environment for the gws child process, layering the

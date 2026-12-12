@@ -12,9 +12,9 @@ import (
 	llmtypes "github.com/manishiitg/multi-llm-provider-go/llmtypes"
 )
 
-// send_email addresses named people through the existing Gmail account and recipient rules.
+// send_email addresses named people through the Google account the project uses.
 
-const sendEmailDescription = "Send one email to the recipients you name, by Gmail only. `to` is required (at least one address); `subject` is required; give a plain `body` or an email-safe `html` body (INLINE styles only; Gmail strips <style>, <head> and class CSS). Attach existing server files with `attachments` (absolute paths). The workflow's blocked-recipients list and the account's disallowed-recipients list still apply. This sends to the named recipients."
+const sendEmailDescription = "Send one email to the recipients you name, by Gmail only. `to` is required (at least one address); `subject` is required; give a plain `body` or an email-safe `html` body (INLINE styles only; Gmail strips <style>, <head> and class CSS). Attach existing server files with `attachments` (absolute paths). It sends from the Google account this project uses, to exactly the recipients you name."
 
 func createSendEmailTool() llmtypes.Tool {
 	list := func(description string) map[string]interface{} {
@@ -101,13 +101,12 @@ func handleSendEmail(ctx context.Context, args map[string]interface{}) (string, 
 		Gmail:   &services.GmailDest{Email: strings.Join(to, ", ")},
 		Content: &services.NotificationContent{Gmail: content},
 	}
-	// Keep the workflow's sender and denylist; never its recipients or other channels.
+	// Keep the workflow's sender; never its recipients or other channels.
 	if base != nil {
 		dest.UserID, dest.WorkflowName, dest.WorkspacePath = base.UserID, base.WorkflowName, base.WorkspacePath
 		if base.Gmail != nil {
 			dest.Gmail.Workspace = base.Gmail.Workspace
 			dest.Gmail.ConnectionIDs = append([]string(nil), base.Gmail.ConnectionIDs...)
-			dest.Gmail.BlockedRecipients = append([]string(nil), base.Gmail.BlockedRecipients...)
 		}
 	}
 	if dest.Gmail.Workspace != "" {

@@ -598,7 +598,6 @@ func TestProjectScheduleUpdatePreservesGitHubConnectionAndUnmodelledManifestFiel
     "github_connection_id": "11111111111111111111111111111111",
     "slack_connection_id": "slack-bot-1",
     "gmail_connection_id": "gmail_001",
-    "gmail_blocked_recipients": ["blocked@example.com"],
     "browser_cdp_port": 9222,
     "notifications": {"wake_tab": {"crew_id": "crew-1", "chat_id": "chat-1"}},
     "selected_secrets": ["CUSTOM_SECRET"],
@@ -651,9 +650,6 @@ func TestProjectScheduleUpdatePreservesGitHubConnectionAndUnmodelledManifestFiel
 	}
 	if caps["gmail_connection_id"] != "gmail_001" {
 		t.Fatalf("gmail_connection_id = %v, want preserved", caps["gmail_connection_id"])
-	}
-	if _, ok := caps["gmail_blocked_recipients"]; !ok {
-		t.Fatalf("gmail_blocked_recipients lost: %s", raw)
 	}
 	if caps["browser_cdp_port"] != float64(9222) {
 		t.Fatalf("browser_cdp_port = %v, want 9222", caps["browser_cdp_port"])

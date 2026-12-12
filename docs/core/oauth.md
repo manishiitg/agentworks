@@ -378,7 +378,12 @@ drafts and sends; Drive, Docs, Sheets, Slides and Calendar read and edit; the
 project uses the account at once. Choose access… keeps the per-app form. If
 Google left an app out (a box unticked on Google's page), the card names it
 and offers "Sign in again to add …". Logged as `[GOOGLE_ACCOUNTS]
-event=one_click_connect services=`. Apps people can't connect on the
+event=one_click_connect services=`. **Email has one sender (#7390):** every
+email (`send_email`, workflows, the Google tools) goes from the Google account
+the project uses to exactly the addresses the agent names. There is no
+company on/off switch, no default recipients and no blocked-recipients list,
+and no reminder emails for unanswered questions. "Send me a test email" in an
+account's ⋯ menu sends to that account (`[GMAIL] event=test_send`). Apps people can't connect on the
 server (no catalog sign-in) are left out of the list and flagged on
 Company › Apps. **GitHub** on the list is each person's own GitHub
 connection for the project (the one that clones, pushes and runs `gh` for

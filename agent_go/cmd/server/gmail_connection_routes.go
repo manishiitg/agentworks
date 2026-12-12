@@ -334,7 +334,6 @@ func listGmailConnectionsHandler(api *StreamingAPI) http.HandlerFunc {
 		} else if adopted {
 			log.Printf("[GMAIL] adopted the host's authenticated gws account as the default connection")
 		}
-		autoConfigureGmailIfAuthenticated(r.Context(), svc)
 		scope := services.GmailUseScope{}
 		var scopeErr error
 		if workspace := r.URL.Query().Get("workspace_path"); workspace != "" {
@@ -559,10 +558,11 @@ func testGmailConnectionSendHandler(api *StreamingAPI) http.HandlerFunc {
 
 		msgID, err := svc.SendTestFromConnection(r.Context(), id, to)
 		if err != nil {
-			log.Printf("[GMAIL] test send via %s failed: %v", id, err)
+			log.Printf("[GMAIL] event=test_send account=%s own_inbox=%t ok=false reason=send_failed", id, to == "")
 			writeGmailTest(w, false, fmt.Sprintf("Test failed: %v", err))
 			return
 		}
+		log.Printf("[GMAIL] event=test_send account=%s own_inbox=%t ok=true", id, to == "")
 		// Name the account in the confirmation: the whole point of a
 		// per-connection test is knowing which identity actually sent.
 		sender := conn.DisplayName

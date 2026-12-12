@@ -1690,13 +1690,12 @@ type productProjectManifest struct {
 	Triggers             []productWebhookTrigger    `json:"triggers,omitempty"`
 	WorkflowContextPaths []string                   `json:"workflow_context_paths,omitempty"`
 	Capabilities         struct {
-		GitHubConnectionID     string                         `json:"github_connection_id,omitempty"`
-		SlackConnectionID      string                         `json:"slack_connection_id,omitempty"`
-		GmailConnectionID      string                         `json:"gmail_connection_id,omitempty"`
-		GmailBlockedRecipients []string                       `json:"gmail_blocked_recipients,omitempty"`
-		LLMConfig              *workflowtypes.PresetLLMConfig `json:"llm_config,omitempty"`
-		Notifications          *WorkflowNotificationConfig    `json:"notifications,omitempty"`
-		SelectedServers        []string                       `json:"selected_servers,omitempty"`
+		GitHubConnectionID string                         `json:"github_connection_id,omitempty"`
+		SlackConnectionID  string                         `json:"slack_connection_id,omitempty"`
+		GmailConnectionID  string                         `json:"gmail_connection_id,omitempty"`
+		LLMConfig          *workflowtypes.PresetLLMConfig `json:"llm_config,omitempty"`
+		Notifications      *WorkflowNotificationConfig    `json:"notifications,omitempty"`
+		SelectedServers    []string                       `json:"selected_servers,omitempty"`
 		// ChosenVaultAppsOnly is "Use all my apps automatically" off (PLAT-856-394).
 		ChosenVaultAppsOnly bool     `json:"chosen_vault_apps_only,omitempty"`
 		SelectedSkills      []string `json:"selected_skills,omitempty"`
