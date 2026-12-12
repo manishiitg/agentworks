@@ -36,7 +36,7 @@ import {
 } from '../../services/notifications'
 import { useChatStore, type ChatTab } from '../../stores/useChatStore'
 import { PhoneAgentSlack, useCrewAgentsStore } from '../chat/AgentCard'
-import { AgentShareIcon, agentTeamShareFromRow, describeAgentShare, onlyMeShare } from '../chat/AgentInTeamMark'
+
 import { AgentPlaceMark } from '../chat/AgentIcon'
 import { useProductNavigationToolbarStore } from '../../stores/useProductNavigationToolbarStore'
 import { useLiveRefetch } from '../../hooks/useLiveRefetch'
@@ -1014,7 +1014,6 @@ export function MobileCompanion({
   const currentAgentName = currentTab?.name?.trim() || agentRoster.find(a => a.isCurrent)?.name || 'Chat'
   const currentAgentStatus = agentRoster.find(a => a.isCurrent)?.status || (currentTab?.isStreaming ? 'running' : 'idle')
 
-  // Team sharing control for the phone chat header (#6909): mirrors desktop AgentCard share pill and opens HeaderAgentSharing.
   const [shareSheetOpen, setShareSheetOpen] = useState(false)
   useEffect(() => {
     setShareSheetOpen(false)
@@ -1030,13 +1029,7 @@ export function MobileCompanion({
   const activeTeamRow = activeCanControl
     ? teamAgentForTab(teamState, activeConvKey, activeIsDefault, true)
     : undefined
-  const activeTeamShare = sharesWithTeam ? agentTeamShareFromRow(activeTeamRow) : undefined
-  const activeOnlyMe = Boolean(sharesWithTeam && activeTeamRow?.mine && !activeTeamRow.in_team)
-  const headerShareDisplay = activeTeamShare
-    ? describeAgentShare(activeTeamShare)
-    : activeOnlyMe
-      ? onlyMeShare
-      : null
+  const canOpenAgentAccess = tab === 'chat' && sharesWithTeam && activeTeamRow?.mine
 
   // Open a tab or session in Chat view (routes through openAgentTab so ?agent= updates before activation
   // and WorkSurface never snaps back to the previously opened chat).
@@ -1237,7 +1230,9 @@ export function MobileCompanion({
           />
           <span className="min-w-0 flex-1">
             <span className="block truncate text-[13px] font-semibold leading-tight text-foreground">
-              {currentAgentName}
+              {canOpenAgentAccess ? <button type="button" data-testid="mobile-header-share-button"
+                aria-label={`Who can ask ${currentAgentName}`} aria-haspopup="dialog" aria-expanded={shareSheetOpen}
+                className="block max-w-full truncate text-left" onClick={() => setShareSheetOpen(true)}>{currentAgentName} ⌄</button> : currentAgentName}
             </span>
             <span className="flex items-center gap-1 truncate text-[11px] leading-tight text-muted-foreground">
               <span className="truncate">{projectName}</span>
@@ -1253,24 +1248,6 @@ export function MobileCompanion({
           </span>
         </div>
 
-        {/* Team sharing control (#6909): an icon only, so the name keeps room (owner, 10 Dec); opens the same
-            HeaderAgentSharing card as the computer. The agent's Slack button sits beside it while it watches Slack. */}
-        {tab === 'chat' && headerShareDisplay && activeTeamRow && (
-          <button
-            type="button"
-            onClick={() => setShareSheetOpen(true)}
-            aria-label={headerShareDisplay.tooltip}
-            aria-expanded={shareSheetOpen}
-            aria-haspopup="dialog"
-            title={headerShareDisplay.tooltip}
-            data-testid="mobile-header-share-button"
-            className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-              headerShareDisplay.tone === 'only-me' ? 'text-muted-foreground hover:text-foreground' : 'text-primary'
-            }`}
-          >
-            <AgentShareIcon info={headerShareDisplay} className="h-4 w-4 shrink-0" />
-          </button>
-        )}
         {tab === 'chat' && activeTeamRow && currentTab && !currentTab.metadata?.isScheduledRun && !currentTab.metadata?.isBotRun &&
           <ChatShareButton key={activeTeamRow.id || activeTeamRow.key} state={teamState} agent={activeTeamRow} projectId={projectId} />}
         {tab === 'chat' && <PhoneAgentSlack tabId={activeTabId} />}
@@ -2173,7 +2150,7 @@ export function MobileCompanion({
       {/* Team Sharing Bottom Sheet (#6909): renders the same server-backed HeaderAgentSharing card as desktop */}
       <BottomSheet
         open={shareSheetOpen && Boolean(activeTeamRow)}
-        title={`Sharing · ${currentAgentName}`}
+        title={currentAgentName}
         onClose={() => setShareSheetOpen(false)}
       >
         {activeTeamRow && (

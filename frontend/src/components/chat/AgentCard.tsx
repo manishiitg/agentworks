@@ -7,7 +7,7 @@ import { Archive, ArchiveRestore, ArrowDown, ArrowUp, ChevronDown, Clock, Cloud,
 import { create } from 'zustand'
 import { useChatStore } from '../../stores/useChatStore'
 import { AGENT_KEY, AgentPlaceMark, enabledAgentAutomations } from './AgentIcon'
-import { AgentShareIcon, describeAgentShare, onlyMeShare, type AgentTeamShare } from './AgentInTeamMark'
+import type { AgentTeamShare } from './AgentInTeamMark'
 import { AgentDetailSection } from './AgentDetailSection'
 import { BotCard, botSummary } from '../../products/work/bots/BotCard'
 import { BotAvatar } from '../../products/work/bots/BotAvatar'
@@ -138,7 +138,7 @@ export function PhoneAgentSlack({ tabId }: { tabId: string | null }) {
   return watching && info ? <AgentHoverCard info={info} clickToOpen phoneHeader /> : null
 }
 
-export function AgentHoverCard({ info, children, side = 'below', clickToOpen = false, actions, sidebarHidden, shortcut, onRename, automationShortcut = false, shareShortcut = false, phoneHeader = false }: { info?: AgentCardInfo; children?: ReactNode | ((detailsOpen: boolean) => ReactNode); side?: 'below' | 'right'; clickToOpen?: boolean; actions?: CrewAgentActions; sidebarHidden?: boolean; shortcut?: number; onRename?: () => void; automationShortcut?: boolean; shareShortcut?: boolean; /** The phone's header (#6909): only the Slack watch, as an icon. */ phoneHeader?: boolean }) {
+export function AgentHoverCard({ info, children, side = 'below', clickToOpen = false, actions, sidebarHidden, shortcut, onRename, automationShortcut = false, shareShortcut = false, phoneHeader = false }: { info?: AgentCardInfo; children?: ReactNode | ((detailsOpen: boolean, sharingOpen: boolean) => ReactNode); side?: 'below' | 'right'; clickToOpen?: boolean; actions?: CrewAgentActions; sidebarHidden?: boolean; shortcut?: number; onRename?: () => void; automationShortcut?: boolean; shareShortcut?: boolean; /** The phone's header (#6909): only the Slack watch, as an icon. */ phoneHeader?: boolean }) {
   const [automationsOpen, setAutomationsOpen] = useState(false)
   const [renameDraft, setRenameDraft] = useState<string | null>(null)
   const [forking, setForking] = useState(false)
@@ -205,10 +205,9 @@ export function AgentHoverCard({ info, children, side = 'below', clickToOpen = f
     window.addEventListener(openSlackWatchesEvent, listener)
     return () => window.removeEventListener(openSlackWatchesEvent, listener)
   }, [phoneHeader, automationShortcut, info?.slackWatchSession?.sessionId])
-  const content = typeof children === 'function' ? children(at?.view === 'details') : children
+  const content = typeof children === 'function' ? children(at?.view === 'details', at?.view === 'sharing') : children
   if (!info) return <>{content}</>
   const enabled = enabledAgentAutomations(info.setup)
-  const shareInfo = shareShortcut && !info.owner ? describeAgentShare(info.teamShare) ?? (info.onlyMe ? onlyMeShare : null) : null
   const bot = info.setup?.bot
   const open = (view: 'details' | 'automations' | 'sharing' | 'slack' = 'details', onBot = false) => {
     const rect = anchor.current?.getBoundingClientRect()
@@ -246,21 +245,10 @@ export function AgentHoverCard({ info, children, side = 'below', clickToOpen = f
       onClick={clickToOpen && !phoneHeader ? event => {
         window.clearTimeout(timer.current)
         trigger.current = (event.target as Element).closest('button')
-        if (at?.view === 'details') dismiss(); else open()
+        const view = trigger.current?.hasAttribute('data-agent-access') ? 'sharing' : 'details'
+        if (at?.view === view) dismiss(); else open(view)
       } : undefined}>
       {content}
-      {shareInfo && <button type="button" aria-label={shareInfo.tooltip} aria-expanded={at?.view === 'sharing'} aria-haspopup="dialog"
-        title={`${shareInfo.tooltip} — click to edit`}
-        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-10 max-md:w-10"
-        onClick={event => {
-          event.stopPropagation()
-          trigger.current = event.currentTarget
-          if (at?.view === 'sharing') dismiss()
-          else if (info.sharing) open('sharing')
-          else info.onSharing?.()
-        }}>
-        <AgentShareIcon info={shareInfo} className="h-3.5 w-3.5 shrink-0" />
-      </button>}
       {(automationShortcut || phoneHeader) && manageableWatches.length > 0 && info.slackWatchSession && (() => {
         const hasError = activeWatches.some(w => w.last_status === 'error')
         const hasOngoing = activeWatches.some(w => Boolean(w.github_pr) || w.reply_wait?.ongoing || (!w.reply_wait && !w.github_pr))
@@ -321,7 +309,7 @@ export function AgentHoverCard({ info, children, side = 'below', clickToOpen = f
         }}><BotAvatar bot={{ ...bot, name: info.name }} className="h-4 w-4 text-[10px]" />{bot.functions ? `Bot · ${bot.functions}` : 'Bot'}</button>}
     </span>
     {at && createPortal(<>{sheet && <div ref={backdrop} aria-hidden="true" className="fixed inset-0 z-[100] bg-black/40" onClick={event => { event.stopPropagation(); dismiss() }} />}
-    <div ref={box} tabIndex={clickToOpen ? -1 : undefined} role="dialog" aria-label={at.view === 'automations' ? `Automations for ${info.name}` : at.view === 'sharing' ? `Sharing for ${info.name}` : at.view === 'slack' ? `Watch Slack for ${info.name}` : info.name} style={sheet ? undefined : { top: at.top, left: at.left }} onClick={event => event.stopPropagation()}
+    <div ref={box} tabIndex={clickToOpen ? -1 : undefined} role="dialog" aria-label={at.view === 'automations' ? `Automations for ${info.name}` : at.view === 'sharing' ? `Sharing for ${info.name}` : at.view === 'slack' ? `Watch Slack for ${info.name}` : info.name} style={sheet ? undefined : { top: at.top, left: at.left, maxWidth: at.view === 'sharing' ? '22rem' : undefined }} onClick={event => event.stopPropagation()}
       onPointerEnter={() => window.clearTimeout(timer.current)} onPointerLeave={event => { if (!clickToOpen && event.pointerType === 'mouse') later(200, dismiss) }}
       className={sheet
         ? 'fixed inset-x-0 bottom-0 z-[100] max-h-[80dvh] overflow-y-auto overscroll-contain rounded-t-2xl border-t border-border bg-popover p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] text-sm shadow-lg'
@@ -356,7 +344,7 @@ export function AgentHoverCard({ info, children, side = 'below', clickToOpen = f
         <AgentAutomationList items={enabled} empty="No enabled automations." />
       </> : at.view === 'sharing' && info.sharing ? <>
         <div className="mb-1 flex items-center justify-between gap-2">
-          <p className="min-w-0 flex-1 truncate text-sm font-semibold">Sharing</p>
+          <p className="min-w-0 flex-1 truncate text-sm font-semibold">{info.name}</p>
           {close('Close sharing')}
         </div>
         <HeaderAgentSharing {...info.sharing} defaultOpen bare status={!info.owner ? <AgentOnlineCopyStatus setup={info.setup} /> : undefined} />
@@ -387,9 +375,9 @@ export function AgentHoverCard({ info, children, side = 'below', clickToOpen = f
           {automationsOpen && <AgentAutomationList items={info.setup?.automations ?? []} empty="Nothing starts this agent on its own yet." explain />}
           {addAutomation}
         </div>)}
-      {((!shareShortcut && actions?.forkTo) || actions?.continueOnline || actions?.terminal || onRename || (clickToOpen && (info.onWatchUpdates || info.onWatchSlack || actions?.fork || actions?.forkToProject || actions?.rename || actions?.setSidebarHidden || info.onRemove)) || (shareShortcut && !shareInfo && info.sharing) || (!info.sharing && info.onSharing)) && (() => {
+      {((!shareShortcut && actions?.forkTo) || actions?.continueOnline || actions?.terminal || onRename || (clickToOpen && (info.onWatchUpdates || info.onWatchSlack || actions?.fork || actions?.forkToProject || actions?.rename || actions?.setSidebarHidden || info.onRemove)) || (!info.sharing && info.onSharing)) && (() => {
         const menuRow = 'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-foreground/90 hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-wait disabled:opacity-70 max-md:min-h-10 max-md:text-sm'
-        const hasUpperAction = Boolean((!shareShortcut && actions?.forkTo) || actions?.continueOnline || (clickToOpen && (info.onWatchUpdates || info.onWatchSlack || actions?.fork || actions?.forkToProject)) || actions?.terminal || onRename || (clickToOpen && actions?.rename) || (clickToOpen && actions?.setSidebarHidden) || (shareShortcut && !shareInfo && info.sharing) || (!info.sharing && info.onSharing))
+        const hasUpperAction = Boolean((!shareShortcut && actions?.forkTo) || actions?.continueOnline || (clickToOpen && (info.onWatchUpdates || info.onWatchSlack || actions?.fork || actions?.forkToProject)) || actions?.terminal || onRename || (clickToOpen && actions?.rename) || (clickToOpen && actions?.setSidebarHidden) || (!info.sharing && info.onSharing))
         return <div className={clickToOpen ? 'mt-1 flex flex-col gap-0.5 border-t border-border pt-1.5' : 'flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border pt-2 max-md:[&>button]:min-h-10'}>
         {renameDraft !== null ? <input autoFocus aria-label={`New name for ${info.name}`} value={renameDraft} onChange={event => setRenameDraft(event.target.value)}
           onKeyDown={event => {
@@ -418,7 +406,6 @@ export function AgentHoverCard({ info, children, side = 'below', clickToOpen = f
           {clickToOpen && actions?.setSidebarHidden && <button type="button" onClick={() => finish(() => actions.setSidebarHidden!(!sidebarHidden))} className={menuRow}>
             {sidebarHidden ? <><ArchiveRestore aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />Unarchive</> : <><Archive aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />Archive</>}
           </button>}
-          {shareShortcut && !shareInfo && info.sharing && <button type="button" onClick={() => open('sharing')} className={clickToOpen ? menuRow : 'text-primary hover:underline'}>Share…</button>}
           {!info.sharing && info.onSharing && <button type="button" onClick={() => finish(info.onSharing!)} className={clickToOpen ? menuRow : 'text-primary hover:underline'}>{info.sharedWith ? 'Sharing…' : 'Share…'}</button>}
           {clickToOpen && info.onRemove && <>
             {hasUpperAction && <div className="my-1 border-t border-border" />}
@@ -469,6 +456,7 @@ export function AgentHeaderLine({ agent: row, workerFor, crewName, projectId, on
   const info = row?.info
   const name = row?.name
   const canRename = Boolean(row?.actions?.rename && name)
+  const accessByName = Boolean(info?.sharing && !info.owner)
   const [headerRename, setHeaderRename] = useState<string | null>(null)
   const skipRenameBlur = useRef(false)
   useEffect(() => { setHeaderRename(null) }, [row?.tabId])
@@ -490,8 +478,11 @@ export function AgentHeaderLine({ agent: row, workerFor, crewName, projectId, on
       {onReturn ? <button type="button" data-testid={TID.BREADCRUMB_AGENT} data-id={agentRowId} onClick={onReturn} title={`Back to your ${name}`} aria-label={`Back to your ${name}`}
         className="block min-w-0 max-w-48 sm:max-w-xs md:max-w-[28rem] lg:max-w-[36rem] truncate rounded-sm font-semibold text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{name}</button>
       : info ? <AgentHoverCard info={info} clickToOpen automationShortcut shareShortcut shortcut={row?.shortcut} actions={row?.actions} sidebarHidden={row?.sidebarHidden}>
-        {open => canRename ? <span className="inline-flex min-w-0 items-center gap-0.5">
-          {headerRename !== null ? <input autoFocus data-testid={TID.AGENT_RENAME_INPUT} aria-label={`Rename ${name}`} value={headerRename} onClick={event => event.stopPropagation()}
+        {(open, sharingOpen) => canRename || accessByName ? <span className="inline-flex min-w-0 items-center gap-0.5">
+          {accessByName ? <button type="button" data-testid={TID.BREADCRUMB_AGENT} data-id={agentRowId} data-agent-access
+            aria-label={`Who can ask ${name}`} title={`Who can ask ${name}`} aria-expanded={sharingOpen} aria-haspopup="dialog"
+            className="min-w-0 max-w-48 sm:max-w-xs md:max-w-[28rem] lg:max-w-[36rem] truncate rounded-md px-1.5 py-1 font-semibold hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-10">{name}</button>
+          : headerRename !== null ? <input autoFocus data-testid={TID.AGENT_RENAME_INPUT} aria-label={`Rename ${name}`} value={headerRename} onClick={event => event.stopPropagation()}
             onChange={event => setHeaderRename(event.target.value)}
             onKeyDown={event => {
               if (event.key === 'Escape') { event.stopPropagation(); skipRenameBlur.current = true; setHeaderRename(null) }
