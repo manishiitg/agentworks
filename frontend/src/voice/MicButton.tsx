@@ -119,6 +119,7 @@ export const MicButton = forwardRef(function MicButton({
   const shortcutTipDismissed = useChatDisplayStore(state => state.voiceShortcutTipDismissed)
   const dismissShortcutTip = useChatDisplayStore(state => state.dismissVoiceShortcutTip)
   const holdSpaceEmpty = useChatDisplayStore(state => state.voiceHoldSpaceEmpty)
+  const autoSendHold = useChatDisplayStore(state => state.voiceAutoSendHold)
   const autoSendPhone = useChatDisplayStore(state => state.voiceAutoSendPhone)
   // The capabilities snapshot is fetched once at app start. If the engine was still loading then,
   // it says "loading" for the rest of the session, and every remount (each workflow or Crew switch)
@@ -131,6 +132,7 @@ export const MicButton = forwardRef(function MicButton({
   const [engine, setEngine] = useState<VoiceEngineStatus | undefined>(initialStatus)
   const [setupError, setSetupError] = useState<string | null>(null)
   const [triggerMode, setTriggerMode] = useState<DictationTrigger>('click')
+  const triggerModeRef = useRef<DictationTrigger>('click')
   const [touchSlideCancel, setTouchSlideCancel] = useState(false)
   const [elapsedSec, setElapsedSec] = useState(0)
   const finishWhenListeningRef = useRef(false)
@@ -245,7 +247,11 @@ export const MicButton = forwardRef(function MicButton({
     finishWhenListeningRef.current = false
     clearTouchPress()
     const text = (await stop()).trim()
-    if (text) onText(text, autoSubmitOnStop?.() ?? false)
+    const wasKeyboardHold = triggerModeRef.current === 'hold-alt' || triggerModeRef.current === 'hold-space'
+    const shouldAutoSubmit = autoSubmitOnStop
+      ? autoSubmitOnStop()
+      : (wasKeyboardHold && useChatDisplayStore.getState().voiceAutoSendHold)
+    if (text) onText(text, shouldAutoSubmit)
   }, [stop, onText, autoSubmitOnStop, clearTouchPress])
 
   const cancelDictation = useCallback(() => {
@@ -258,6 +264,7 @@ export const MicButton = forwardRef(function MicButton({
 
   const lockHandsFree = useCallback(() => {
     clearTouchPress()
+    triggerModeRef.current = 'click'
     setTriggerMode('click')
   }, [clearTouchPress])
 
@@ -290,6 +297,7 @@ export const MicButton = forwardRef(function MicButton({
   const begin = useCallback(async (trigger: DictationTrigger = 'click') => {
     setSetupError(null)
     finishWhenListeningRef.current = false
+    triggerModeRef.current = trigger
     setTriggerMode(trigger)
     if (trigger !== 'click') dismissShortcutTip()
     if (setup === 'ready') { void start(); return }
@@ -628,9 +636,9 @@ export const MicButton = forwardRef(function MicButton({
   const liveModeHint = touchDevice
     ? ''
     : triggerMode === 'hold-alt'
-      ? 'Release ⌥ to finish · Esc cancels'
+      ? (autoSendHold ? 'Release ⌥ to send · Esc cancels' : 'Release ⌥ to finish · Esc cancels')
       : triggerMode === 'hold-space'
-        ? 'Release Space to finish · Esc cancels'
+        ? (autoSendHold ? 'Release Space to send · Esc cancels' : 'Release Space to finish · Esc cancels')
         : 'Enter or ⌥ to finish · Esc cancels'
 
   const bannerClass = 'flex items-center gap-2 rounded-xl border border-border bg-card px-3 py-1.5 text-xs text-foreground shadow-sm'

@@ -791,17 +791,21 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     return () => window.cancelAnimationFrame(frame)
   }, [activeTabId])
 
-  const handleVoiceText = useCallback((text: string) => {
+  const handleVoiceText = useCallback((text: string, autoSubmit = false) => {
     const base = localInputText
     const joined = base && !base.endsWith(' ') && !base.endsWith('\n') ? `${base} ${text}` : `${base}${text}`
     writeComposerText(joined)
     if (text.trim()) {
       dictatedDraftRef.current = true
     }
-    // On a phone, auto-send spoken messages when enabled in Settings → Voice (on by default);
-    // otherwise keep the transcript in the box so the user can review and edit before sending.
+    // Auto-send when requested by desktop Hold ⌥ / Hold Space release (Settings → Voice)
+    // or on phones when Send automatically on phone is enabled; otherwise keep the transcript
+    // in the box so the user can review and edit before sending.
     const autoSendPhone = useChatDisplayStore.getState().voiceAutoSendPhone
-    if (autoSendPhone && window.matchMedia('(max-width: 767px), (pointer: coarse)').matches && text.trim()) {
+    const shouldAutoSend = Boolean(text.trim()) && (
+      autoSubmit || (autoSendPhone && window.matchMedia('(max-width: 767px), (pointer: coarse)').matches)
+    )
+    if (shouldAutoSend) {
       markNextSubmissionVoice()
       const submitTabId = activeTabId
       if (voiceSubmitTimeoutRef.current !== null) window.clearTimeout(voiceSubmitTimeoutRef.current)
