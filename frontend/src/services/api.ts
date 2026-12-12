@@ -1544,9 +1544,42 @@ export const agentApi = {
     return response.data
   },
 
-  deleteAgentProfileProject: async (profileId: string, projectId: string): Promise<{ success: boolean }> => {
+  getAgentProfileProjectDeleteInfo: async (
+    profileId: string,
+    projectId: string,
+    connection?: string,
+  ): Promise<{
+    folder_backed: boolean
+    folder_path?: string
+    can_delete_folder: boolean
+    trash_supported: boolean
+    protected_reason?: string
+    file_count?: number
+    file_count_capped?: boolean
+    is_git_repo?: boolean
+    uncommitted_count?: number
+    active_turn?: boolean
+    blocking_workflows?: string[]
+    workflow_check_failed?: boolean
+  }> => {
+    const response = await api.get(
+      `/api/agent-profiles/${encodeURIComponent(profileId)}/projects/${encodeURIComponent(projectId)}/delete-info`,
+      connection ? { connection } : undefined,
+    )
+    return response.data
+  },
+
+  deleteAgentProfileProject: async (
+    profileId: string,
+    projectId: string,
+    options?: { deleteFolder?: boolean; connection?: string },
+  ): Promise<{ success: boolean; folder_deleted?: boolean; folder_trashed?: boolean; folder_delete_error?: string }> => {
     const response = await api.delete(
       `/api/agent-profiles/${encodeURIComponent(profileId)}/projects/${encodeURIComponent(projectId)}`,
+      {
+        ...(options?.deleteFolder ? { params: { delete_folder: 'true' } } : {}),
+        ...(options?.connection ? { connection: options.connection } : {}),
+      },
     )
     return response.data
   },
