@@ -61,6 +61,10 @@ vi.mock('../../components/workspace/ChatChangesRow', () => ({
   },
 }))
 
+vi.mock('../../components/integrations/CompanyAppsConnections', () => ({
+  CompanyAppsConnections: () => <div>Company apps and Vault</div>,
+}))
+import { WorkContextSubmenu } from './WorkContextSubmenu'
 import { WorkContextPanel } from './WorkContextPanel'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
@@ -99,37 +103,28 @@ it('scopes ChatChangesRow storageKey by server, user, and workspace path', async
 })
 
 it('hides the bottom footer and ⋯ button, placing project tools inside ← Connections (#5769, #6657)', async () => {
-  const search = vi.fn()
-  window.addEventListener('open-quick-switcher', search)
-  try {
-    await act(async () => root.render(
-      <WorkContextPanel workspacePath="Crew/demo" projectId="demo" panels={panels} onOpen={f.opened} />,
-    ))
-    expect(host.querySelector('footer')).toBeNull()
-    expect(host.textContent).not.toContain('Full menu')
-    expect(host.querySelector('[data-testid="context-more"]')).toBeNull()
-    const connBtn = host.querySelector<HTMLButtonElement>('[data-testid="context-connections"]')!
-    expect(connBtn).toBeTruthy()
-    await act(async () => connBtn.click())
-    expect(host.querySelector('h2')?.textContent).toContain('Connections')
-    // Chat history was removed (#6492) and Workflows moved into Automations (#6657).
-    expect(host.textContent).not.toContain('Chat history')
-    const filesBtn = [...host.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Files')!
-    await act(async () => filesBtn.click())
-    expect(f.target).toHaveBeenCalledWith('files', 'browse')
-    expect(f.opened).toHaveBeenCalledWith('files')
+  await act(async () => root.render(
+    <WorkContextPanel workspacePath="Crew/demo" projectId="demo" panels={panels} onOpen={f.opened} />,
+  ))
+  expect(host.querySelector('footer')).toBeNull()
+  expect(host.textContent).not.toContain('Full menu')
+  expect(host.querySelector('[data-testid="context-more"]')).toBeNull()
+  const connBtn = host.querySelector<HTMLButtonElement>('[data-testid="context-connections"]')!
+  expect(connBtn).toBeTruthy()
+  await act(async () => connBtn.click())
+  expect(host.querySelector('h2')?.textContent).toContain('Connections')
+  // Chat history was removed (#6492) and Workflows moved into Automations (#6657).
+  expect(host.textContent).not.toContain('Chat history')
+  const filesBtn = [...host.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Files')!
+  await act(async () => filesBtn.click())
+  expect(f.target).toHaveBeenCalledWith('files', 'browse')
+  expect(f.opened).toHaveBeenCalledWith('files')
 
-    const searchBtn = host.querySelector<HTMLButtonElement>('[data-testid="context-all-tools"]')!
-    await act(async () => searchBtn.click())
-    expect(search).toHaveBeenCalledOnce()
-    expect(search.mock.calls[0][0].detail).toEqual({ query: '@panels ' })
+  expect(host.querySelector('[data-testid="context-all-tools"]')).toBeNull()
 
-    const backBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Back to workspace"]')!
-    await act(async () => backBtn.click())
-    expect(host.querySelector('[data-testid="context-connections"]')).toBeTruthy()
-  } finally {
-    window.removeEventListener('open-quick-switcher', search)
-  }
+  const backBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Back to workspace"]')!
+  await act(async () => backBtn.click())
+  expect(host.querySelector('[data-testid="context-connections"]')).toBeTruthy()
 })
 
 it('renders 3 icons (Connections, Automations, Artifacts) on own Mac projects and keeps Settings under Connections (#5754, #7423, #7507)', async () => {
@@ -221,4 +216,22 @@ it('shows 3 icons on own online projects and keeps 4th Sharing icon on teammate-
   } finally {
     runtimeWindow.__APP_RUNTIME_CONFIG__ = previous
   }
+})
+
+it('puts only available setup rows below company connections (#7518)', async () => {
+  const items = ['cli', 'connected', 'mac-folders', 'linked-projects'].map(label => ({
+    id: 'mcp:' + label, label, icon: Globe, group: 'Integrations' as const,
+  }))
+  const open = vi.fn()
+  const menu = (rows: typeof items) => <WorkContextSubmenu view="integrations" scope="test" workspacePath="Crew/demo"
+    inventory={items} integrations={rows} apps={[]} documents={[]} browser={{ connected: false, label: '' }}
+    workflowMenuRow={null} onOpen={open} onOpenAutomation={vi.fn()} onBack={vi.fn()} />
+  await act(async () => root.render(menu(items)))
+  expect(host.textContent).toMatch(/connected.*Company apps and Vault.*Project setup/)
+  const buttons = host.querySelectorAll<HTMLButtonElement>('section[aria-label="Project setup"] button')
+  expect(Array.from(buttons, button => button.textContent)).toEqual(['cli', 'mac-folders', 'linked-projects'])
+  await act(async () => buttons[0].click())
+  expect(open).toHaveBeenCalledWith(items[0])
+  await act(async () => root.render(menu(items.filter(item => item.label === 'connected'))))
+  expect(host.textContent).not.toContain('Project setup')
 })

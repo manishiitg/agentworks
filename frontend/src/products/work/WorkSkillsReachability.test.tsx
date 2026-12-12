@@ -310,7 +310,7 @@ it('projects sidebar hiding only for owned agents and keeps the selected tab in 
  expect(f.state.activeTabId).toBe('hidden-second')
 })
 
-it('exposes All tools search and Terminal from the ← More submenu only when offered', async () => {
+it('omits All tools and keeps Terminal in Connections only when offered', async () => {
  const menu: ProductPanel<WorkWorkspaceView>[] = [
   { id: 'files', label: 'Files', icon: BookOpen },
   { id: 'database', label: 'Database', icon: BookOpen },
@@ -319,26 +319,18 @@ it('exposes All tools search and Terminal from the ← More submenu only when of
  ]
  const page = (available: ProductPanel<WorkWorkspaceView>[]) => <WorkContextPanel
    workspacePath="Crew/example" projectId="example" panels={available} onOpen={f.opened} />
- const search = vi.fn()
- window.addEventListener('open-quick-switcher', search)
- try {
-  await act(async () => root.render(page(menu)))
-  expect(host.querySelector('footer')).toBeNull()
-  expect(host.querySelector('[data-testid="context-more"]')).toBeNull()
-  await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="context-connections"]')!.click())
-  expect(host.querySelector('h2')?.textContent).toContain('Connections')
-  expect(host.textContent).toContain('Database')
-  expect(host.textContent).toContain('Terminal')
-  const searchButton = host.querySelector<HTMLButtonElement>('[data-testid="context-all-tools"]')!
-  await act(async () => searchButton.click())
-  expect(search.mock.calls[0][0].detail).toEqual({ query: '@panels ' })
-  await click('Terminal')
-  expect(f.opened).toHaveBeenCalledWith('shell')
-  await act(async () => root.render(page(menu.filter(item => item.id !== 'shell'))))
-  expect(host.textContent).not.toContain('Terminal')
- } finally {
-  window.removeEventListener('open-quick-switcher', search)
- }
+ await act(async () => root.render(page(menu)))
+ expect(host.querySelector('footer')).toBeNull()
+ expect(host.querySelector('[data-testid="context-more"]')).toBeNull()
+ await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="context-connections"]')!.click())
+ expect(host.querySelector('h2')?.textContent).toContain('Connections')
+ expect(host.textContent).toContain('Database')
+ expect(host.textContent).toContain('Terminal')
+ expect(host.querySelector('[data-testid="context-all-tools"]')).toBeNull()
+ await click('Terminal')
+ expect(f.opened).toHaveBeenCalledWith('shell')
+ await act(async () => root.render(page(menu.filter(item => item.id !== 'shell'))))
+ expect(host.textContent).not.toContain('Terminal')
 })
 
 // #6300: Give it a name on an empty local chat renames that chat in place instead of creating a second one and prompting to remove "New chat".
