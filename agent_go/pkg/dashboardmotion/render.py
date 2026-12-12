@@ -37,12 +37,17 @@ def export():
     if missing_tools:
         raise RuntimeError("Video export is not available on this server yet. Missing tools: " + ", ".join(missing_tools))
     root = Path.cwd().resolve()
-    source = root / config["composition_path"]
-    output = root / config["output_path"]
-    # The transport supplies canonical paths and a folder guard. Keep the copy
-    # within that same source, including on non-sandboxed development hosts.
+    # The shell names where the granted folders really are (in a Crew, db/ and
+    # motion/ sit in .agentworks/): read [composition], write [output, cache].
+    granted = json.loads(os.environ.get("AGENTWORKS_GUARD_PATHS") or "{}")
+    reads, writes = granted.get("read") or [], granted.get("write") or []
+    source = Path(reads[0]) if reads else root / config["composition_path"]
+    output = Path(writes[0]) if writes else root / config["output_path"]
+    cache = Path(writes[1]) if len(writes) > 1 else root / config["cache_path"]
+    # Keep the copy within the granted source, including on non-sandboxed
+    # development hosts without a folder guard.
     source = source.resolve(strict=True)
-    source.relative_to(root)
+    source.relative_to(Path(reads[0]).resolve() if reads else root)
     if not (source / "index.html").is_file():
         raise ValueError("Save the animation's index.html in the composition folder first.")
     total = 0
@@ -67,7 +72,7 @@ def export():
         (project / "snapshot.json").write_bytes(snapshot_bytes)
     # Reuse a workspace-local package cache, separate from immutable source.
     env = os.environ.copy()
-    env["npm_config_cache"] = str(root / config["cache_path"])
+    env["npm_config_cache"] = str(cache)
     if not env.get("HYPERFRAMES_BROWSER_PATH") and env.get("AGENT_BROWSER_EXECUTABLE_PATH"):
         env["HYPERFRAMES_BROWSER_PATH"] = env["AGENT_BROWSER_EXECUTABLE_PATH"]
     version = config["renderer_version"]

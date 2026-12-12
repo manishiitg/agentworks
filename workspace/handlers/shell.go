@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
@@ -47,6 +48,28 @@ func resolveGuardWritePath(wp, docsDir string) (string, error) {
 		return "", fmt.Errorf("write path must be within the workspace boundary and cannot contain directory traversal")
 	}
 	return physicalPath, nil
+}
+
+// guardPhysicalPaths is the guard's read and write folders as they are on disk, in order, as JSON
+// {"read":[...],"write":[...]}. Entries that do not resolve inside the workspace are left out.
+func guardPhysicalPaths(guard *models.FolderGuardConfig, docsDir string) string {
+	resolve := func(in []string) []string {
+		out := []string{}
+		for _, p := range in {
+			if physical, err := resolveGuardWritePath(p, docsDir); err == nil && physical != "" {
+				out = append(out, physical)
+			}
+		}
+		return out
+	}
+	if guard == nil {
+		return ""
+	}
+	raw, err := json.Marshal(map[string][]string{"read": resolve(guard.ReadPaths), "write": resolve(guard.WritePaths)})
+	if err != nil {
+		return ""
+	}
+	return string(raw)
 }
 
 // isExistingHostGrant reports whether a write path outside the workspace
@@ -271,6 +294,15 @@ func ExecuteShellCommand(c *gin.Context) {
 				}
 				log.Printf("[SHELL ISOLATOR] Warning: failed to pre-create write path %s: %v", physicalPath, mkErr)
 			}
+		}
+
+		// Tell the command where its granted folders really are: in a Crew, db/ and motion/ sit in .agentworks/, so
+		// a platform script that joins a granted path onto its working folder finds nothing (dashboard video export).
+		if guardPaths := guardPhysicalPaths(req.FolderGuard, docsDir); guardPaths != "" {
+			if req.ExtraEnv == nil {
+				req.ExtraEnv = map[string]string{}
+			}
+			req.ExtraEnv["AGENTWORKS_GUARD_PATHS"] = guardPaths
 		}
 
 		// The per-call environment a slot's command needs is part of the request that runs it as that account.
@@ -691,7 +723,7 @@ func isAllowedShellExtraEnvKey(key string) bool {
 		strings.HasPrefix(key, "SCRIPT_") ||
 		strings.HasPrefix(key, "RUNLOOP_") ||
 		strings.HasPrefix(key, "REPORT_") ||
-		key == "DB_PATH" ||
+		key == "DB_PATH" || key == "AGENTWORKS_GUARD_PATHS" ||
 		key == "WORKFLOW_CODE_ROOT" || key == "WORKFLOW_CODE_DEPS" || key == "WORKFLOW_DATA_ROOT" || key == "PYTHONPATH" ||
 		key == "PYTHONDONTWRITEBYTECODE" ||
 		// Paths and flags the platform sets for a workflow's code steps (code_layout.go codeRuntimeEnv). Dropping them
