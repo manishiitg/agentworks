@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"log"
 	"os"
 	"strings"
 	"sync"
@@ -10,6 +11,7 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/costledger"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/costobserver"
+	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/agycli"
 )
 
 // How an account is paid for, decided by the server from its saved key or
@@ -78,8 +80,14 @@ func serverAccountBilling(provider string, stored *StoredProviderKeys) string {
 		// A Cursor API key still draws on the Cursor plan.
 		return billingSubscription
 	case "agy-cli":
-		if env("GEMINI_API_KEY") != "" {
-			return billingAPIKey
+		geminiKey := env("GEMINI_API_KEY")
+		if geminiKey != "" {
+			home, _ := os.UserHomeDir()
+			if agycli.UsesAPIKey(home, geminiKey) {
+				log.Printf("[ACCOUNT_BILLING] event=agy_global_billing billing=%s has_gemini_key=true reason=api_key_mode", billingAPIKey)
+				return billingAPIKey
+			}
+			log.Printf("[ACCOUNT_BILLING] event=agy_global_billing billing=%s has_gemini_key=true reason=google_oauth_present", billingSubscription)
 		}
 		return billingSubscription
 	case "pi-cli":

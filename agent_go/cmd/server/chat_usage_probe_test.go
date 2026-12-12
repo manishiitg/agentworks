@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -126,6 +128,14 @@ func TestNonInteractiveCLIEnvForcesDumbTerm(t *testing.T) {
 }
 
 func TestChatUsageProbeNoteCoversAllProvidersAndFailures(t *testing.T) {
+	googleHome := t.TempDir()
+	cliDir := filepath.Join(googleHome, ".gemini", "antigravity-cli")
+	if err := os.MkdirAll(cliDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cliDir, "antigravity-oauth-token"), []byte("oauth-token"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	cases := []struct {
 		name     string
 		provider string
@@ -141,6 +151,7 @@ func TestChatUsageProbeNoteCoversAllProvidersAndFailures(t *testing.T) {
 		{"cursor sdk memory store", "cursor-cli", []string{"AGENT_CLI_CREDENTIAL_STORE=memory", "CURSOR_AUTH_TOKEN="}, "", cursorAPIKeyPlanNote},
 		{"cursor sdk with explicit auth token", "cursor-cli", []string{"AGENT_CLI_CREDENTIAL_STORE=memory", "CURSOR_AUTH_TOKEN=tok"}, "", ""},
 		{"agy gemini key", "agy-cli", []string{"GEMINI_API_KEY=k"}, "", agyAPIKeyPlanNote},
+		{"agy google oauth with ambient gemini key", "agy-cli", []string{"HOME=" + googleHome, "GEMINI_API_KEY=k"}, "", ""},
 		{"timeout failure", "agy-cli", []string{"HOME=/h"}, "timeout", "Plan use check timed out. Try again shortly."},
 		{"not signed in", "agy-cli", []string{"HOME=/h"}, "not_signed_in", "Sign in to this account to see its plan use."},
 		{"sign in expired", "agy-cli", []string{"HOME=/h"}, "sign_in_expired", "Sign in to this account to see its plan use."},

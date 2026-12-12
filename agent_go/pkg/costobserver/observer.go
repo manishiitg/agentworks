@@ -720,7 +720,7 @@ func InferWorkflowScope(agentMode string, hasRunFolder bool, identifiers ...stri
 // API-equivalent estimate, not a charge (billing basis subscription_shadow).
 func IsSubscriptionCodingProvider(provider string) bool {
 	switch strings.ToLower(strings.TrimSpace(provider)) {
-	case "claude-code", "claude_code", "codex-cli", "codex_cli", "cursor-cli", "cursor_cli":
+	case "claude-code", "claude_code", "codex-cli", "codex_cli", "cursor-cli", "cursor_cli", "agy-cli", "agy_cli", "muse-cli", "muse_cli":
 		return true
 	default:
 		return false

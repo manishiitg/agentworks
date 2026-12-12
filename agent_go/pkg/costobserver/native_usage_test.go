@@ -83,3 +83,39 @@ func TestPiGoogleAIUltraMarkedPlanIncludedNotUnpriced(t *testing.T) {
 		t.Fatalf("billedPerUse flipped plan_included entry: basis=%q pricing=%q", kept.BillingBasis, kept.PricingSource)
 	}
 }
+
+func TestIsSubscriptionCodingProviderIncludesAgyAndMuse(t *testing.T) {
+	for _, provider := range []string{"claude-code", "codex-cli", "cursor-cli", "agy-cli", "agy_cli", "muse-cli", "muse_cli"} {
+		if !IsSubscriptionCodingProvider(provider) {
+			t.Errorf("IsSubscriptionCodingProvider(%q) = false, want true", provider)
+		}
+	}
+	if IsSubscriptionCodingProvider("pi-cli") {
+		t.Errorf("IsSubscriptionCodingProvider(pi-cli) = true, want false")
+	}
+
+	// Genuine API-key accounts on agy-cli still flip to token_estimate via billedPerUse.
+	SetPerUseAccount(func(provider, accountID string) bool {
+		return provider == "agy-cli" && accountID == "acct-key"
+	})
+	defer SetPerUseAccount(nil)
+
+	subEntry := billedPerUse(costledger.Entry{
+		Provider:      "agy-cli",
+		AccountID:     "acct-google",
+		BillingBasis:  "subscription_shadow",
+		PricingSource: "model_registry",
+	})
+	if subEntry.BillingBasis != "subscription_shadow" {
+		t.Fatalf("Google subscription entry basis = %q, want subscription_shadow", subEntry.BillingBasis)
+	}
+	keyEntry := billedPerUse(costledger.Entry{
+		Provider:      "agy-cli",
+		AccountID:     "acct-key",
+		BillingBasis:  "subscription_shadow",
+		PricingSource: "model_registry",
+	})
+	if keyEntry.BillingBasis != "token_estimate" {
+		t.Fatalf("API-key agy entry basis = %q, want token_estimate", keyEntry.BillingBasis)
+	}
+}

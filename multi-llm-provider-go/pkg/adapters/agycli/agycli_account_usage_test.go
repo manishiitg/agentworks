@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -123,6 +124,30 @@ func TestAgyAccountUsageSkipsCLIWhenGeminiAPIKeySet(t *testing.T) {
 	usage, err := ReadAccountUsage(context.Background(), []string{"HOME=" + t.TempDir(), "GEMINI_API_KEY=example"})
 	if err != nil || len(usage.Windows) != 0 || called {
 		t.Fatalf("expected API-key account to skip agy usage probe, got usage=%+v err=%v called=%t", usage, err, called)
+	}
+
+	// A Google-signed-in home still probes plan limits even when an ambient GEMINI_API_KEY is exported,
+	// and strips GEMINI_API_KEY from the probe subprocess environment.
+	googleHome := t.TempDir()
+	cliDir := filepath.Join(googleHome, ".gemini", "antigravity-cli")
+	if err := os.MkdirAll(cliDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cliDir, "antigravity-oauth-token"), []byte("oauth-token"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var seenEnv []string
+	runAgyUsageCommand = func(_ context.Context, env []string) ([]byte, []byte, error) {
+		called = true
+		seenEnv = env
+		return []byte(`{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-5h","window":"5h","remaining_fraction":0.9,"reset_time":"2026-12-13T12:00:00Z"}]}]}}}`), nil, nil
+	}
+	usage, err = ReadAccountUsage(context.Background(), []string{"HOME=" + googleHome, "GEMINI_API_KEY=ambient-key"})
+	if err != nil || !called || len(usage.Windows) == 0 {
+		t.Fatalf("Google-signed-in home with ambient GEMINI_API_KEY should probe usage, got usage=%+v err=%v called=%t", usage, err, called)
+	}
+	if agyEnvValue(seenEnv, "GEMINI_API_KEY") != "" {
+		t.Fatalf("expected GEMINI_API_KEY stripped from agy usage env, got %v", seenEnv)
 	}
 }
 

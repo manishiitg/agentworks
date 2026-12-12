@@ -29,14 +29,73 @@ type agyLogin struct {
 	keyMode bool
 }
 
+// UsesAPIKey reports whether an Antigravity CLI home + GEMINI_API_KEY pair runs in Gemini API-key mode
+// rather than on a Google subscription login. Antigravity itself only bills GEMINI_API_KEY when settings.json
+// sets modelProvider="gemini". When a host exports GEMINI_API_KEY for other tools (direct Gemini API, image
+// generation, Pi) while the user is signed into Antigravity with Google OAuth, stay on Google sign-in instead
+// of treating the default account as API-key billed. Headless hosts and saved API-key accounts that have no
+// stored Google sign-in still run in key mode.
+func UsesAPIKey(home, geminiAPIKey string) bool {
+	if strings.TrimSpace(geminiAPIKey) == "" {
+		return false
+	}
+	home = strings.TrimSpace(home)
+	if home == "" {
+		return true
+	}
+	if strings.EqualFold(agySettingsModelProvider(home), "gemini") {
+		return true
+	}
+	return !agyHasStoredGoogleLogin(home)
+}
+
+// agySettingsModelProvider reads the configured modelProvider from <home>/.gemini/antigravity-cli/settings.json.
+func agySettingsModelProvider(home string) string {
+	raw, err := os.ReadFile(agySettingsPath(home))
+	if err != nil {
+		return ""
+	}
+	var settings struct {
+		ModelProvider string `json:"modelProvider"`
+	}
+	if err := json.Unmarshal(raw, &settings); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(settings.ModelProvider)
+}
+
+// agyHasStoredGoogleLogin reports whether home holds a stored Antigravity Google OAuth login file.
+func agyHasStoredGoogleLogin(home string) bool {
+	for _, rel := range []string{
+		filepath.Join(".gemini", "antigravity-cli", "antigravity-oauth-token"),
+		filepath.Join(".gemini", "antigravity-cli", "oauth_creds.json"),
+		filepath.Join(".gemini", "oauth_creds.json"),
+	} {
+		if info, err := os.Stat(filepath.Join(home, rel)); err == nil && !info.IsDir() && info.Size() > 0 {
+			return true
+		}
+	}
+	if entries, err := os.ReadDir(filepath.Join(home, ".gemini", "antigravity-acp")); err == nil {
+		for _, entry := range entries {
+			if !entry.IsDir() {
+				if info, err := entry.Info(); err == nil && info.Size() > 0 {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 // agyLoginFor reads the run's account. An account carries its own HOME and, for a key account, its own
 // GEMINI_API_KEY; an account signed in with Google never falls back to the server's key. Without an account the
-// server's home and environment decide, as before.
+// server's home and environment decide via UsesAPIKey so an ambient GEMINI_API_KEY does not override a Google login.
 func agyLoginFor(opts *llmtypes.CallOptions) agyLogin {
 	if home := strings.TrimSpace(llmtypes.ProviderAccountEnvironment(opts)["HOME"]); home != "" {
 		return agyLogin{home: home, keyMode: strings.TrimSpace(llmtypes.ProviderAccountCredentialValue(opts, "GEMINI_API_KEY")) != ""}
 	}
-	return agyLogin{keyMode: os.Getenv("GEMINI_API_KEY") != ""}
+	base, _ := os.UserHomeDir()
+	return agyLogin{keyMode: UsesAPIKey(base, os.Getenv("GEMINI_API_KEY"))}
 }
 
 // agyAccountEnv makes an account's agy keep its Google sign-in in a file in that account's home. agy 1.5 otherwise
@@ -162,7 +221,8 @@ func agyHome(accountHome ...string) (string, error) {
 }
 
 func agyIsolatedHomeWithConversations(servers []agyMCPServer, conversationHome string, workingDirs ...string) (string, func(), error) {
-	return agyIsolatedHomeIn(servers, conversationHome, agyLogin{keyMode: os.Getenv("GEMINI_API_KEY") != ""}, workingDirs...)
+	base, _ := os.UserHomeDir()
+	return agyIsolatedHomeIn(servers, conversationHome, agyLogin{keyMode: UsesAPIKey(base, os.Getenv("GEMINI_API_KEY"))}, workingDirs...)
 }
 
 func agyIsolatedHomeIn(servers []agyMCPServer, conversationHome string, login agyLogin, workingDirs ...string) (string, func(), error) {
