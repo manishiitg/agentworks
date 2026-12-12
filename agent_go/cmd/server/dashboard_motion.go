@@ -17,6 +17,10 @@ import (
 
 const dashboardMotionTimeout = 10 * time.Minute
 
+// dashboardMotionCache keeps the renderer's npm packages between exports. It sits beside the exports, where a
+// project's slot command may write; a chat-private folder (.sandbox-cache) is never writable by a slot command.
+const dashboardMotionCache = "db/assets/motion/.cache"
+
 // Export is an authoring execution, like preview. It never grants a Run person
 // shell access or invokes a product run as a side effect of loading a page.
 func validDashboardMotionPath(composition string) bool {
@@ -25,7 +29,7 @@ func validDashboardMotionPath(composition string) bool {
 
 func dashboardMotionGuard(claims *UserClaims, target dashboardTarget, composition, id string) (*workspace.FolderGuardConfig, error) {
 	output := "db/assets/motion/" + id
-	cache := ".sandbox-cache/dashboard-motion"
+	cache := dashboardMotionCache
 	guard := &workspace.FolderGuardConfig{Enabled: true, ReadPaths: []string{path.Join(target.Root, composition)}, WritePaths: []string{path.Join(target.Root, output), path.Join(target.Root, cache)}}
 	if grants := dashboardFileGuard(claims); grants != nil {
 		if !grants.Allows(composition, false) || !grants.Allows(output, true) || !grants.Allows(cache, true) {
@@ -65,7 +69,7 @@ func (api *StreamingAPI) renderDashboardMotion(parentCtx context.Context, claims
 		return nil, err
 	}
 	output := "db/assets/motion/" + id
-	cache := ".sandbox-cache/dashboard-motion"
+	cache := dashboardMotionCache
 	config := map[string]any{"composition_path": composition, "output_path": output, "cache_path": cache, "caller": claims.UserID, "renderer_version": dashboardmotion.RendererVersion}
 	var previewToken string
 	if faithful {
