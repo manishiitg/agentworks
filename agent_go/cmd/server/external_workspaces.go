@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -502,11 +503,13 @@ func (api *StreamingAPI) listExternalWorkspaces(w http.ResponseWriter, r *http.R
 				}
 				item.Location = apicontract.SidebarProjectLocationMac
 				device, name := crewMacDisplayIdentity(binding.OwnerID, doc.ID, relay.PairID, relay.MacID, relay.MacName)
+				machineKind, _ := crewMachineForProject(doc.ID)
 				item.Mac = &apicontract.SidebarMacInfo{
-					DeviceID: device,
-					Name:     name,
-					Online:   !lastSeen.IsZero() && time.Since(lastSeen) <= crewRelayDropAfter,
-					LastSeen: seenAt,
+					DeviceID:    device,
+					Name:        name,
+					MachineKind: machineKind,
+					Online:      !lastSeen.IsZero() && time.Since(lastSeen) <= crewRelayDropAfter,
+					LastSeen:    seenAt,
 				}
 				if state := readCrewMacState(doc.ID); state != nil {
 					item.State = state
@@ -514,6 +517,19 @@ func (api *StreamingAPI) listExternalWorkspaces(w http.ResponseWriter, r *http.R
 			}
 			items = append(items, item)
 		}
+	}
+	if navigation {
+		macRelays := 0
+		for _, item := range items {
+			if item.Location == apicontract.SidebarProjectLocationMac {
+				macRelays++
+			}
+		}
+		device := clientDeviceClass(r.UserAgent())
+		directTunnel := isDirectTunnelRequest(r)
+		logOnChange("workspaces_nav|"+claims.UserID+"|"+device+"|"+strconv.FormatBool(directTunnel),
+			"[WORKSPACES_LIST] event=navigation user=%s device=%s direct_tunnel=%t items=%d mac_relays=%d",
+			sanitizeUserIDForPath(claims.UserID), device, directTunnel, len(items), macRelays)
 	}
 	externalJSON(w, apicontract.WorkspaceNavigationResponse{Workspaces: items})
 }

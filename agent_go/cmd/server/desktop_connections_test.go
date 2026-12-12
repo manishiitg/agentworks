@@ -465,6 +465,65 @@ func TestDesktopInventorySkipsOwnOnlineCopy(t *testing.T) {
 	}
 }
 
+func TestDesktopInventorySkipsSavedSSHMachineRelayTwinAndPreservesLocation(t *testing.T) {
+	desktopTestEnvironment(t)
+	t.Setenv("MULTI_USER_MODE", "false")
+	const owner = "owner"
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/workspaces" {
+			_, _ = io.WriteString(w, `{"workspaces":[`+
+				`{"id":"ssh-twin","name":"Devbox Repo","mode":"builder","location":"mac","mac":{"device_id":"srv-conn.devbox-device-1","name":"devbox","machine_kind":"linux","online":true}},`+
+				`{"id":"other-box","name":"Other Box Repo","mode":"builder","location":"mac","mac":{"device_id":"srv-conn.other-device-2","name":"otherbox","machine_kind":"linux","online":true}},`+
+				`{"id":"hosted-srv","name":"Hosted Server Project","mode":"builder","location":"server"}`+
+				`]}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"workflows":[]}`)
+	}))
+	defer remote.Close()
+	if err := writeDesktopConnections(owner, []desktopConnection{
+		{ID: "saved", Server: remote.URL, Token: "remote-session"},
+		{ID: "ssh-devbox", Name: "devbox", Kind: desktopConnectionKindSSH, RelayDeviceID: "devbox-device-1", SSH: &desktopSSHConfig{Target: "dev@example.com"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	api := &StreamingAPI{}
+	r := desktopTestRequest("GET", "/api/desktop-connections/saved/inventory", "", owner)
+	r = mux.SetURLVars(r, map[string]string{"connection": "saved"})
+	w := httptest.NewRecorder()
+	api.handleDesktopConnectionInventory(w, r)
+	if w.Code != 200 {
+		t.Fatalf("inventory: %d %s", w.Code, w.Body.String())
+	}
+	var got struct {
+		Projects []desktopProject `json:"projects"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	var sawOther, sawHosted bool
+	for _, p := range got.Projects {
+		if p.ID == "ssh-twin" {
+			t.Fatalf("saved SSH machine relay twin should be skipped from server inventory: %s", w.Body.String())
+		}
+		if p.ID == "other-box" {
+			sawOther = true
+			if p.Location != "mac" || p.Mac == nil || p.Mac.MachineKind != "linux" || p.Mac.Name != "otherbox" {
+				t.Fatalf("expected preserved linux machine metadata on other-box, got %+v", p)
+			}
+		}
+		if p.ID == "hosted-srv" {
+			sawHosted = true
+			if p.Location != "server" {
+				t.Fatalf("expected server location on hosted-srv, got %+v", p)
+			}
+		}
+	}
+	if !sawOther || !sawHosted {
+		t.Fatalf("expected other-box and hosted-srv in inventory, got %+v", got.Projects)
+	}
+}
+
 // #2831: the real saved-connection proxy must upgrade and tunnel binary/control
 // frames without forwarding the local JWT, app proof, cookies or identity.
 func TestDesktopProjectTerminalWebSocketKeepsRemoteRouteAndCredentials(t *testing.T) {

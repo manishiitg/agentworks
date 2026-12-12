@@ -126,3 +126,43 @@ func TestRemoteMachineIDAndTransportContract(t *testing.T) {
 		t.Fatalf("conn[1] = %+v, want transport=server machine_id=%s relay_server_id=srv-1", payload.Connections[1], fresh)
 	}
 }
+
+func TestSyncSSHMachineIDFallsBackToDesktopConnectionsDeviceID(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("MULTI_USER_MODE", "false")
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+	resetRemoteMachineIDCacheForTest()
+	t.Cleanup(resetRemoteMachineIDCacheForTest)
+
+	sshConn := desktopConnection{ID: "ssh-1", Name: "devbox", Kind: desktopConnectionKindSSH, SSH: &desktopSSHConfig{Target: "dev@example.com"}}
+	if err := writeDesktopConnections("default", []desktopConnection{sshConn}); err != nil {
+		t.Fatalf("writeDesktopConnections: %v", err)
+	}
+	sockPath := filepath.Join(t.TempDir(), "legacy-remote.sock")
+	ln, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatalf("listen unix: %v", err)
+	}
+	defer ln.Close()
+	wantMachineID := "m-aabbccddeeff001122334455"
+	wantDeviceID := "legacy-linux-device-99"
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/machine/health", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"machine_id": wantMachineID})
+	})
+	mux.HandleFunc("/api/desktop-connections", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"device_id": wantDeviceID, "machine_id": wantMachineID})
+	})
+	srv := &http.Server{Handler: mux}
+	go func() { _ = srv.Serve(ln) }()
+	defer srv.Close()
+
+	syncSSHMachineIDIfMissing("default", "ssh-1", sockPath, "unix-jwt")
+	updated, err := readDesktopConnections("default")
+	if err != nil {
+		t.Fatalf("readDesktopConnections: %v", err)
+	}
+	if len(updated) != 1 || updated[0].MachineID != wantMachineID || updated[0].RelayDeviceID != wantDeviceID {
+		t.Fatalf("expected machine_id=%q relay_device_id=%q, got %+v", wantMachineID, wantDeviceID, updated)
+	}
+}

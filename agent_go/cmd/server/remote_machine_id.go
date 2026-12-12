@@ -146,8 +146,60 @@ func findDesktopConnectionByMachineID(records []desktopConnection, machineID str
 	return -1
 }
 
+type sshRelayDeviceRef struct {
+	ConnectionID  string
+	RelayDeviceID string
+}
+
+func savedSSHRelayDevices(owner string) []sshRelayDeviceRef {
+	if strings.TrimSpace(owner) == "" {
+		return nil
+	}
+	desktopConnectionsMu.Lock()
+	records, err := readDesktopConnections(owner)
+	desktopConnectionsMu.Unlock()
+	if err != nil {
+		return nil
+	}
+	var out []sshRelayDeviceRef
+	for _, c := range records {
+		if c.Kind == desktopConnectionKindSSH && strings.TrimSpace(c.RelayDeviceID) != "" {
+			out = append(out, sshRelayDeviceRef{
+				ConnectionID:  c.ID,
+				RelayDeviceID: strings.TrimSpace(c.RelayDeviceID),
+			})
+		}
+	}
+	return out
+}
+
+func matchSSHRelayDevice(refs []sshRelayDeviceRef, relayDeviceID string) string {
+	relayDeviceID = strings.TrimSpace(relayDeviceID)
+	if relayDeviceID == "" {
+		return ""
+	}
+	for _, ref := range refs {
+		if relayDeviceID == ref.RelayDeviceID || strings.HasSuffix(relayDeviceID, "."+ref.RelayDeviceID) {
+			return ref.ConnectionID
+		}
+	}
+	return ""
+}
+
 func persistSSHConnectionMachineID(owner, connID, machineID string) (bool, error) {
-	if owner == "" || connID == "" || !validRemoteMachineID(machineID) {
+	return persistSSHConnectionIdentity(owner, connID, machineID, "")
+}
+
+func persistSSHConnectionIdentity(owner, connID, machineID, relayDeviceID string) (bool, error) {
+	if owner == "" || connID == "" {
+		return false, nil
+	}
+	machineID = strings.TrimSpace(machineID)
+	if !validRemoteMachineID(machineID) {
+		machineID = ""
+	}
+	relayDeviceID = strings.TrimSpace(relayDeviceID)
+	if machineID == "" && relayDeviceID == "" {
 		return false, nil
 	}
 	desktopConnectionsMu.Lock()
@@ -159,8 +211,12 @@ func persistSSHConnectionMachineID(owner, connID, machineID string) (bool, error
 	changed := false
 	for i := range records {
 		if records[i].ID == connID && records[i].Kind == desktopConnectionKindSSH {
-			if records[i].MachineID != machineID {
+			if machineID != "" && records[i].MachineID != machineID {
 				records[i].MachineID = machineID
+				changed = true
+			}
+			if relayDeviceID != "" && records[i].RelayDeviceID != relayDeviceID {
+				records[i].RelayDeviceID = relayDeviceID
 				changed = true
 			}
 			break
@@ -172,9 +228,9 @@ func persistSSHConnectionMachineID(owner, connID, machineID string) (bool, error
 	return true, writeDesktopConnections(owner, records)
 }
 
-// syncSSHMachineIDIfMissing reads machine_id once over a ready SSH Unix socket and
-// persists it on the Mac's desktopConnection so SSH and server-relay routes share
-// one canonical identity (#6756).
+// syncSSHMachineIDIfMissing reads machine_id and device_id once over a ready SSH Unix socket and
+// persists them on the Mac's desktopConnection so SSH and server-relay routes share one canonical
+// identity (#6756) and duplicate server relay twins can be skipped (#7236).
 func syncSSHMachineIDIfMissing(owner, connID, localSock, token string) {
 	if owner == "" || connID == "" || localSock == "" || token == "" {
 		return
@@ -189,16 +245,17 @@ func syncSSHMachineIDIfMissing(owner, connID, localSock, token string) {
 		return
 	}
 	found := false
+	needMachineID := true
+	needRelayDeviceID := true
 	for _, c := range records {
 		if c.ID == connID && c.Kind == desktopConnectionKindSSH {
 			found = true
-			if validRemoteMachineID(c.MachineID) {
-				return
-			}
+			needMachineID = !validRemoteMachineID(c.MachineID)
+			needRelayDeviceID = strings.TrimSpace(c.RelayDeviceID) == ""
 			break
 		}
 	}
-	if !found {
+	if !found || (!needMachineID && !needRelayDeviceID) {
 		return
 	}
 	client := &http.Client{
@@ -209,26 +266,45 @@ func syncSSHMachineIDIfMissing(owner, connID, localSock, token string) {
 			},
 		},
 	}
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://unix/api/machine/health", nil)
-	if err != nil {
-		return
+	var machineID, deviceID string
+	if req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://unix/api/machine/health", nil); err == nil {
+		req.Header.Set("Authorization", "Bearer "+token)
+		if resp, err := client.Do(req); err == nil {
+			if resp.StatusCode == http.StatusOK {
+				var health struct {
+					MachineID string `json:"machine_id"`
+					DeviceID  string `json:"device_id"`
+				}
+				if json.NewDecoder(resp.Body).Decode(&health) == nil {
+					machineID = strings.TrimSpace(health.MachineID)
+					deviceID = strings.TrimSpace(health.DeviceID)
+				}
+			}
+			resp.Body.Close()
+		}
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := client.Do(req)
-	if err != nil {
-		return
+	// Older SSH machine binaries expose device_id on GET /api/desktop-connections before /api/machine/health includes it.
+	if needRelayDeviceID && deviceID == "" {
+		if req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://unix/api/desktop-connections", nil); err == nil {
+			req.Header.Set("Authorization", "Bearer "+token)
+			if resp, err := client.Do(req); err == nil {
+				if resp.StatusCode == http.StatusOK {
+					var payload struct {
+						MachineID string `json:"machine_id"`
+						DeviceID  string `json:"device_id"`
+					}
+					if json.NewDecoder(resp.Body).Decode(&payload) == nil {
+						if machineID == "" {
+							machineID = strings.TrimSpace(payload.MachineID)
+						}
+						deviceID = strings.TrimSpace(payload.DeviceID)
+					}
+				}
+				resp.Body.Close()
+			}
+		}
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return
-	}
-	var health struct {
-		MachineID string `json:"machine_id"`
-	}
-	if json.NewDecoder(resp.Body).Decode(&health) != nil || !validRemoteMachineID(health.MachineID) {
-		return
-	}
-	if changed, err := persistSSHConnectionMachineID(owner, connID, health.MachineID); err == nil && changed {
-		log.Printf("[REMOTE_MACHINE] event=machine_id_synced connection=%s machine=%s", connID, health.MachineID)
+	if changed, err := persistSSHConnectionIdentity(owner, connID, machineID, deviceID); err == nil && changed {
+		log.Printf("[REMOTE_MACHINE] event=machine_id_synced connection=%s machine=%s device=%s", connID, machineID, deviceID)
 	}
 }

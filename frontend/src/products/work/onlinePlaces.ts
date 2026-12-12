@@ -20,7 +20,14 @@ import { createWorkSession } from './workSessions'
 export function onlineHostServer(projectId?: string) {
   if (!hasDesktopConnections() || getRawActiveWorkspaceId() !== 'local') return undefined
   const id = remoteProjectConnection(projectId)
-  return id ? useConnectedWorkStore.getState().connections.find(item => item.id === id && item.kind !== 'ssh') : undefined
+  if (!id) return undefined
+  const state = useConnectedWorkStore.getState()
+  const conn = state.connections.find(item => item.id === id && item.kind !== 'ssh')
+  if (!conn) return undefined
+  // A server relay twin of a paired Mac or SSH machine project is not a server-hosted project (#7236).
+  const invProject = projectId ? state.inventory[id]?.projects?.find(item => item.id === projectId) : undefined
+  if (invProject?.location === 'mac') return undefined
+  return conn
 }
 
 function placesOf(projectId: string): OnlinePlace[] {

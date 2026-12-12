@@ -10,10 +10,14 @@ import type { ChatContextView } from '../../services/api-types'
 let view: ChatContextView | null = null
 vi.mock('../../products/work/useChatContextView', () => ({ useChatContextView: () => view }))
 vi.mock('../../products/work/ChatContextItems', () => ({ changeChatContext: vi.fn(async () => null), menuLabelClass: '', menuRowClass: '' }))
-vi.mock('../../services/api', () => ({
-  default: { get: vi.fn(async () => ({ data: { available: true, home: '/Users/me' } })) },
-  workFolderApi: { listWorkFolders: vi.fn(async () => ({ folders: [{ id: '1', alias: 'Downloads', path: '/Users/me/Downloads', access: 'read_write' }] })), addWorkFolder: vi.fn(async () => ({ folder: {} })) },
-}))
+vi.mock('../../services/api', async importOriginal => {
+  const actual = await importOriginal<typeof import('../../services/api')>()
+  return {
+    ...actual,
+    default: { ...actual.default, get: vi.fn(async () => ({ data: { available: true, home: '/Users/me' } })) },
+    workFolderApi: { listWorkFolders: vi.fn(async () => ({ folders: [{ id: '1', alias: 'Downloads', path: '/Users/me/Downloads', access: 'read_write' }] })), addWorkFolder: vi.fn(async () => ({ folder: {} })) },
+  }
+})
 vi.mock('../../stores/useWorkflowStore', () => ({ useWorkflowStore: { getState: () => ({ openWorkspaceView: vi.fn() }) } }))
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
@@ -318,4 +322,31 @@ it('composerKeyHint leads with Enter to send/steer and queue hints when project 
   } finally {
     window.matchMedia = originalMatchMedia
   }
+})
+
+// #7236: Linux SSH machine chats never claim "your whole Mac" or offer Mac Folders Change.
+it('shows the remote Linux machine name and hides Mac folder controls for SSH machine chats (#7236)', async () => {
+  vi.mocked(workFolderApi.listWorkFolders).mockClear()
+  view = {
+    session_id: 'ssh-s1',
+    can_compact: false,
+    can_new_chat: true,
+    access: {
+      mode: 'project',
+      effective: 'project',
+      on_server: true,
+      machine_kind: 'linux',
+      machine_name: 'devbox',
+      options: [
+        { mode: 'project', available: true },
+        { mode: 'auto_review', available: false, why: 'Only on a personal Mac.' },
+      ],
+    },
+  }
+  await openMenu(<ChatModeMenu sessionId="ssh-s1" projectId="ssh-proj-1" onPlanToggle={() => {}} />)
+  await act(async () => { await Promise.resolve() })
+  expect(document.querySelector('[data-testid="chat-mode-reach"]')?.textContent).toContain('Can reach: this project on devbox')
+  expect(document.querySelector('[data-testid="chat-mode-manage-folders"]')).toBeNull()
+  expect(document.querySelector('[data-testid="chat-mode-whole-mac"]')).toBeNull()
+  expect(workFolderApi.listWorkFolders).not.toHaveBeenCalled()
 })

@@ -8,13 +8,13 @@
 export type SidebarChatLocation = "mac";
 export type AgentGroupOp = "move" | "move_under" | "new" | "rename" | "ungroup";
 export type SidebarProjectKind = "crew" | "goal";
+export type SidebarProjectLocation = "mac" | "server";
 export type SidebarProjectMode = "builder" | "run";
 export type TeamPairScope = "chosen" | "whole_team";
 export type TeamOverviewPeriod = "day" | "week";
 export type TeamPairRequestStatus = "pending" | "declined";
 export type DesktopInventoryStatus = "connected" | "sign_in" | "unavailable";
 export type SidebarMacStateValue = "idle" | "waiting" | "working";
-export type SidebarProjectLocation = "mac" | "server";
 export type SidebarProfileID = "work";
 export type SidebarProjectWhere = "mac" | "web";
 
@@ -123,6 +123,8 @@ export interface DesktopProject {
   id: string;
   kind: SidebarProjectKind;
   listed_in?: string;
+  location?: SidebarProjectLocation;
+  mac?: SidebarMacInfo;
   mode?: SidebarProjectMode;
   name: string;
   owned_by_caller?: boolean;
@@ -130,6 +132,13 @@ export interface DesktopProject {
   role?: string;
   shared_line?: string;
   team_live?: TeamLiveView;
+}
+export interface SidebarMacInfo {
+  device_id: string;
+  last_seen?: string;
+  machine_kind?: string;
+  name: string;
+  online: boolean;
 }
 export interface TeamLiveView {
   agents: TeamLiveAgent[];
@@ -374,12 +383,6 @@ export interface SidebarMacCrewState {
   at?: string;
   last_line?: string;
   state: SidebarMacStateValue;
-}
-export interface SidebarMacInfo {
-  device_id: string;
-  last_seen?: string;
-  name: string;
-  online: boolean;
 }
 export interface SidebarMessagePreview {
   last_message?: string;

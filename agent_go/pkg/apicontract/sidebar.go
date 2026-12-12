@@ -258,12 +258,13 @@ type AgentGroupsResponse struct {
 	Skipped []AgentGroupMoveSkipped `json:"skipped,omitempty"`
 }
 
-// SidebarMacInfo identifies the Mac device hosting a relayed Crew.
+// SidebarMacInfo identifies the machine hosting a relayed Crew.
 type SidebarMacInfo struct {
-	DeviceID string `json:"device_id"`
-	Name     string `json:"name"`
-	Online   bool   `json:"online"`
-	LastSeen string `json:"last_seen,omitempty"`
+	DeviceID    string `json:"device_id"`
+	Name        string `json:"name"`
+	MachineKind string `json:"machine_kind,omitempty"`
+	Online      bool   `json:"online"`
+	LastSeen    string `json:"last_seen,omitempty"`
 }
 
 // SidebarMacCrewState is the last state reported by a Mac-hosted Crew.
@@ -312,8 +313,10 @@ type DesktopProject struct {
 	ID            string             `json:"id"`
 	Name          string             `json:"name"`
 	Kind          SidebarProjectKind `json:"kind"`
-	Mode          SidebarProjectMode `json:"mode,omitempty"`
-	Role          string             `json:"role,omitempty"`
+	Mode          SidebarProjectMode     `json:"mode,omitempty"`
+	Role          string                 `json:"role,omitempty"`
+	Location      SidebarProjectLocation `json:"location,omitempty"`
+	Mac           *SidebarMacInfo        `json:"mac,omitempty"`
 	// ListedIn is this computer's project whose list already shows this project's chats (#6751): the left menu
 	// leaves the row out; the Projects page keeps it.
 	ListedIn string `json:"listed_in,omitempty"`

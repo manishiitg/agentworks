@@ -1,6 +1,8 @@
 import { captureChatIdentity, isChatIdentityCurrent } from '../../../utils/chatIdentity'
 import { useAuthStore } from '../../../stores/useAuthStore'
-import { useWorkspaceConnectionStore } from '../../../stores/useWorkspaceConnectionStore'
+import { hasDesktopConnections, useConnectedWorkStore } from '../../../stores/useConnectedWorkStore'
+import { getRawActiveWorkspaceId, useWorkspaceConnectionStore } from '../../../stores/useWorkspaceConnectionStore'
+import { registerRemoteProject, registerRemoteSession } from '../../../utils/remoteSessions'
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { schedulerApi } from '../../../api/scheduler'
 import { agentApi } from '../../../services/api'
@@ -71,6 +73,13 @@ export function useScheduleRunsData({ onClose, onJobsLoaded, workflowScope, enti
   const dataScope = `${workspace}:${user || ''}`
   const [jobsScope, setJobsScope] = useState(dataScope)
   const request = useRef(0)
+  const jobConnectionMapRef = useRef<Map<string, string>>(new Map())
+  const sshConnectionsKey = useConnectedWorkStore(state =>
+    state.connections
+      .filter(c => c.kind === 'ssh')
+      .map(c => `${c.id}:${c.name}:${c.ssh_state || ''}`)
+      .join(','),
+  )
   const [jobs, setJobs] = useState<ScheduledJob[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -180,22 +189,75 @@ export function useScheduleRunsData({ onClose, onJobsLoaded, workflowScope, enti
       }).catch(() => {})
       const resp = await pendingJobs
       if (!current()) return
-      const elapsed = Math.round(performance.now() - started)
-      if (elapsed >= 400) console.info('[SCHEDULES_LOAD]', { stage: 'jobs', elapsed_ms: elapsed, count: resp.jobs.length })
-      const scheduleJobs = timeScheduledJobs(productProfileId && entityType === 'product'
-        ? resp.jobs.filter(job => job.entity_type === 'product'
+      const filterJobs = (rawJobs: ScheduledJob[]) => timeScheduledJobs(productProfileId && entityType === 'product'
+        ? rawJobs.filter(job => job.entity_type === 'product'
           ? job.id.startsWith(`product-project:${productProfileId}:`)
           : globalCrew && job.entity_type === 'workflow' && Boolean(job.crew_workspace_path))
-        : resp.jobs)
+        : rawJobs)
+      const localJobs = filterJobs(resp.jobs)
+      const nextConnectionMap = new Map<string, string>()
+      const mergedJobs: ScheduledJob[] = [...localJobs]
+      let sshMachinesChecked = 0
+      let sshJobsFound = 0
+      let sshFailed = 0
+      if (globalCrew && hasDesktopConnections() && getRawActiveWorkspaceId() === 'local') {
+        const sshConnections = useConnectedWorkStore.getState().connections.filter(
+          c => c.kind === 'ssh' && c.ssh_state !== 'offline',
+        )
+        sshMachinesChecked = sshConnections.length
+        if (sshConnections.length > 0) {
+          const settled = await Promise.allSettled(
+            sshConnections.map(async conn => {
+              const remoteResp = await schedulerApi.listJobs({
+                entity_type: undefined,
+                limit: WORKFLOW_SCHEDULE_PANEL_LIMIT,
+                connection: conn.id,
+              })
+              return { conn, jobs: filterJobs(remoteResp.jobs || []) }
+            }),
+          )
+          if (!current()) return
+          const seenIds = new Set(mergedJobs.map(j => j.id))
+          for (const outcome of settled) {
+            if (outcome.status !== 'fulfilled') {
+              sshFailed++
+              continue
+            }
+            const { conn, jobs: machineJobs } = outcome.value
+            const machineName = conn.name || conn.id
+            for (const job of machineJobs) {
+              if (seenIds.has(job.id)) continue
+              seenIds.add(job.id)
+              nextConnectionMap.set(job.id, conn.id)
+              const baseLabel = job.workflow_label || job.name || 'Project'
+              const taggedLabel = baseLabel.includes(machineName) ? baseLabel : `${baseLabel} · ${machineName}`
+              mergedJobs.push({ ...job, workflow_label: taggedLabel })
+              sshJobsFound++
+            }
+          }
+        }
+      }
+      jobConnectionMapRef.current = nextConnectionMap
+      const elapsed = Math.round(performance.now() - started)
+      if (elapsed >= 400 || sshMachinesChecked > 0) {
+        console.info('[SCHEDULES_LOAD]', {
+          stage: 'jobs',
+          elapsed_ms: elapsed,
+          local: localJobs.length,
+          ssh_machines: sshMachinesChecked,
+          ssh_jobs: sshJobsFound,
+          ssh_failed: sshFailed,
+        })
+      }
       setJobsScope(dataScope)
-      setJobs(scheduleJobs)
-      onJobsLoaded?.(scheduleJobs)
+      setJobs(mergedJobs)
+      onJobsLoaded?.(mergedJobs)
     } catch {
       if (current()) setError('Failed to load automation schedules')
     } finally {
       if (showLoading && current()) setIsLoading(false)
     }
-  }, [entityType, productProfileId, onJobsLoaded, scopePath, dataScope, isWorkflowScoped])
+  }, [entityType, productProfileId, onJobsLoaded, scopePath, dataScope, isWorkflowScoped, sshConnectionsKey])
 
   useEffect(() => {
     if (!active) return
@@ -505,22 +567,24 @@ export function useScheduleRunsData({ onClose, onJobsLoaded, workflowScope, enti
   }, [loadJobs, active])
 
   const handleToggle = async (job: ScheduledJob) => {
+    const conn = jobConnectionMapRef.current.get(job.id)
     try {
       const updated = job.enabled
-        ? await schedulerApi.disableJob(job.id)
-        : await schedulerApi.enableJob(job.id)
-      setJobs(prev => prev.map(j => j.id === job.id ? retainDurationAverage(updated, j) : j))
+        ? await schedulerApi.disableJob(job.id, conn)
+        : await schedulerApi.enableJob(job.id, conn)
+      setJobs(prev => prev.map(j => j.id === job.id ? retainDurationAverage({ ...updated, workflow_label: j.workflow_label || updated.workflow_label }, j) : j))
     } catch { /* ignore */ }
   }
 
   // destination is "chat" (main chat), "isolated", "new" (Goals) or a tab's chat id (the server lists the choices).
   const handleRunDestination = async (job: ScheduledJob, destination: string) => {
+    const conn = jobConnectionMapRef.current.get(job.id)
     try {
       const request: UpdateScheduledJobRequest = destination === 'isolated' || destination === 'new'
         ? { run_destination: destination as 'isolated' | 'new' }
         : { run_destination: 'chat', chat_id: destination === 'chat' ? '' : destination }
-      const updated = await schedulerApi.updateJob(job.id, request)
-      setJobs(previous => previous.map(candidate => candidate.id === job.id ? retainDurationAverage(updated, candidate) : candidate))
+      const updated = await schedulerApi.updateJob(job.id, request, conn)
+      setJobs(previous => previous.map(candidate => candidate.id === job.id ? retainDurationAverage({ ...updated, workflow_label: candidate.workflow_label || updated.workflow_label }, candidate) : candidate))
       const label = job.run_destinations?.find(item => item.id === destination)?.label
       useChatStore.getState().addToast(destination === 'isolated'
         ? `“${job.name}” will run in its own automation conversation.`
@@ -546,12 +610,15 @@ export function useScheduleRunsData({ onClose, onJobsLoaded, workflowScope, enti
     setBulkUpdatingGroupKey(group.key)
     try {
       const updated = await Promise.all(
-        targets.map(j => shouldPause ? schedulerApi.disableJob(j.id) : schedulerApi.enableJob(j.id))
+        targets.map(j => {
+          const conn = jobConnectionMapRef.current.get(j.id)
+          return shouldPause ? schedulerApi.disableJob(j.id, conn) : schedulerApi.enableJob(j.id, conn)
+        })
       )
       const updatedById = new Map(updated.map(u => [u.id, u]))
       setJobs(prev => prev.map(j => {
         const updated = updatedById.get(j.id)
-        return updated ? retainDurationAverage(updated, j) : j
+        return updated ? retainDurationAverage({ ...updated, workflow_label: j.workflow_label || updated.workflow_label }, j) : j
       }))
     } catch (e) {
       console.error('Failed to toggle workflow schedules:', e)
@@ -563,8 +630,9 @@ export function useScheduleRunsData({ onClose, onJobsLoaded, workflowScope, enti
 
   const handleDelete = async (job: ScheduledJob) => {
     if (!window.confirm(`Remove schedule for "${job.name}"?`)) return
+    const conn = jobConnectionMapRef.current.get(job.id)
     try {
-      await schedulerApi.deleteJob(job.id)
+      await schedulerApi.deleteJob(job.id, conn)
       setJobs(prev => prev.filter(j => j.id !== job.id))
       useChatStore.getState().addToast(`Removed schedule "${job.name}"`, 'success')
     } catch (error) {
@@ -583,8 +651,9 @@ export function useScheduleRunsData({ onClose, onJobsLoaded, workflowScope, enti
 
   const handleTrigger = async (job: ScheduledJob) => {
     setTriggering(job.id)
+    const conn = jobConnectionMapRef.current.get(job.id)
     try {
-      const result = await schedulerApi.triggerJob(job.id)
+      const result = await schedulerApi.triggerJob(job.id, conn)
       useChatStore.getState().addToast(
         result.session_id === 'queued'
           ? `“${job.name}” was queued for a run.`
@@ -612,8 +681,9 @@ export function useScheduleRunsData({ onClose, onJobsLoaded, workflowScope, enti
 
   const handleStopRun = async (job: ScheduledJob) => {
     if (!window.confirm('Stop this running execution?')) return
+    const conn = jobConnectionMapRef.current.get(job.id)
     try {
-      await schedulerApi.stopJob(job.id)
+      await schedulerApi.stopJob(job.id, conn)
       // Refresh after a brief delay to let status propagate
       setTimeout(() => {
         loadJobs()
@@ -637,8 +707,9 @@ export function useScheduleRunsData({ onClose, onJobsLoaded, workflowScope, enti
     setExpandedRunHistoryJobIds(current => new Set(current).add(job.id))
     if (runsByJob[job.id]) return
     setRunsLoadingJobIds(current => new Set(current).add(job.id))
+    const conn = jobConnectionMapRef.current.get(job.id)
     try {
-      const response = await schedulerApi.getJobRuns(job.id, 200)
+      const response = await schedulerApi.getJobRuns(job.id, 200, 0, conn)
       setRunsByJob(current => ({ ...current, [job.id]: response.runs || [] }))
     } catch {
       setExpandedRunHistoryJobIds(current => {
@@ -663,6 +734,11 @@ export function useScheduleRunsData({ onClose, onJobsLoaded, workflowScope, enti
   const openScheduledRun = useCallback(async (run: ScheduledJobRun, job: ScheduledJob) => {
     const sessionId = run.session_id
     if (!sessionId) return
+    const jobConn = jobConnectionMapRef.current.get(job.id)
+    if (jobConn) {
+      registerRemoteSession(sessionId, jobConn)
+      if (run.open?.crew_project_id) registerRemoteProject(run.open.crew_project_id, jobConn)
+    }
 
     const chatStore = useChatStore.getState()
     const existingTab = Object.values(chatStore.chatTabs).find(t => t.sessionId === sessionId)

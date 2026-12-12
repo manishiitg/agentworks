@@ -72,3 +72,16 @@ func TestChatModeViewOffersAutoAndAutoReviewOnly(t *testing.T) {
 		t.Fatalf("server view = %+v", view)
 	}
 }
+
+func TestChatModeViewReportsLinuxMachineIdentity(t *testing.T) {
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+	t.Setenv("MULTI_USER_MODE", "false")
+	oldOS := cliHostOS
+	cliHostOS = "linux"
+	t.Cleanup(func() { cliHostOS = oldOS })
+
+	view := chatAccessViewFor("", "claude-code", false)
+	if !view.OnServer || view.MachineKind != "linux" || view.MachineName == "" {
+		t.Fatalf("linux personal view = %+v, want OnServer=true MachineKind=linux non-empty MachineName", view)
+	}
+}

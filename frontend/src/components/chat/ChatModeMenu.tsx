@@ -9,6 +9,9 @@ import api, { workFolderApi } from '../../services/api'
 import type { ChatAccessMode, ChatMessageLimitView, ChatReplyStyle, ChatUnrelatedTask, WorkFolderGrant } from '../../services/api-types'
 import { useWorkflowStore } from '../../stores/useWorkflowStore'
 import { useChatStore } from '../../stores/useChatStore'
+import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
+import { useSessionSSHMachine } from '../../products/work/chatMachinePlace'
+import { remoteProjectConnection } from '../../utils/remoteSessions'
 import { TID } from '../../testids'
 import { desktopLabels } from '../../utils/desktopPlatform'
 
@@ -197,7 +200,16 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
     }
   }, [sessionId])
 
-  const reach = useReach(open && !access?.on_server, reachReload)
+  const sessionSSH = useSessionSSHMachine(sessionId)
+  const projectConnId = projectId ? remoteProjectConnection(projectId) : undefined
+  const projectSSH = useConnectedWorkStore(state =>
+    projectConnId ? state.connections.find(item => item.id === projectConnId && item.kind === 'ssh') : undefined,
+  )
+  const sshMachine = sessionSSH || projectSSH
+  const isRemoteLinux = access?.machine_kind === 'linux' || Boolean(sshMachine)
+  const remoteMachineName = access?.machine_name || sshMachine?.name || ''
+  const hideMacFolders = Boolean(access?.on_server || isRemoteLinux)
+  const reach = useReach(open && !hideMacFolders, reachReload)
   const mode: ChatAccessMode = access?.mode || 'project'
   const current: Row['id'] = plan?.on ? 'plan' : goal?.on ? 'goal' : mode
   const row = ROWS.find(item => item.id === current) || ROWS[0]
@@ -435,18 +447,24 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
           {access && <div className="space-y-1.5 border-t border-border bg-muted/30 px-2.5 py-2">
             <div className="flex items-center justify-between gap-2 text-[11.5px] text-muted-foreground">
               <span className="min-w-0 flex-1 truncate" data-testid="chat-mode-reach"
-                title={`Set in Folders on ${desktopLabels().thisComputer}. Every chat reaches the same folders; the mode does not change them.`}>
-                Can reach: {access.on_server
-                  ? 'this project’s folders'
-                  : wholeMac
-                    ? desktopLabels().yourWholeComputer
-                    : `this project${others.length ? ` · ${others.map(folder => folder.alias || folder.path).join(' · ')}` : ''}`}
+                title={isRemoteLinux
+                  ? `Runs on ${remoteMachineName || 'this remote machine'}. Every chat in this project reaches the same project folders.`
+                  : access.on_server
+                    ? 'Runs on the server. Every chat in this project reaches the same project folders.'
+                    : `Set in Folders on ${desktopLabels().thisComputer}. Every chat reaches the same folders; the mode does not change them.`}>
+                Can reach: {isRemoteLinux
+                  ? (remoteMachineName ? `this project on ${remoteMachineName}` : 'this project’s folders')
+                  : access.on_server
+                    ? 'this project’s folders'
+                    : wholeMac
+                      ? desktopLabels().yourWholeComputer
+                      : `this project${others.length ? ` · ${others.map(folder => folder.alias || folder.path).join(' · ')}` : ''}`}
               </span>
-              <button type="button" data-testid="chat-mode-manage-folders" onClick={openFolders}
-                className="shrink-0 text-[11.5px] font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Change</button>
+              {!hideMacFolders && <button type="button" data-testid="chat-mode-manage-folders" onClick={openFolders}
+                className="shrink-0 text-[11.5px] font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Change</button>}
             </div>
             {/* One click to the whole Mac (owner, 26 Nov), the same grant as Folders on this Mac's "Your whole Mac". */}
-            {!access.on_server && reach?.home && !wholeMac && <button type="button" data-testid="chat-mode-whole-mac" disabled={granting}
+            {!hideMacFolders && reach?.home && !wholeMac && <button type="button" data-testid="chat-mode-whole-mac" disabled={granting}
               onClick={() => void giveWholeMac()}
               className="w-full rounded-md border border-border bg-card px-2 py-1.5 text-left text-[11.5px] hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
               <span className="block font-medium text-foreground">Give access to {desktopLabels().yourWholeComputer}</span>

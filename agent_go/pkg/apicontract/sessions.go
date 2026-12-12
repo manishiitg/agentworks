@@ -334,10 +334,12 @@ type ChatAccessOption struct {
 }
 
 type ChatAccessView struct {
-	Mode      ChatAccessMode     `json:"mode"`
-	Effective ChatAccessMode     `json:"effective"`
-	Options   []ChatAccessOption `json:"options"`
-	OnServer  bool               `json:"on_server,omitempty"`
+	Mode        ChatAccessMode     `json:"mode"`
+	Effective   ChatAccessMode     `json:"effective"`
+	Options     []ChatAccessOption `json:"options"`
+	OnServer    bool               `json:"on_server,omitempty"`
+	MachineKind string             `json:"machine_kind,omitempty"`
+	MachineName string             `json:"machine_name,omitempty"`
 }
 
 type ChatRepliesView struct {

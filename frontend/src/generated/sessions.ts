@@ -149,6 +149,8 @@ export interface ChatAccessOption {
 }
 export interface ChatAccessView {
   effective: ChatAccessMode;
+  machine_kind?: string;
+  machine_name?: string;
   mode: ChatAccessMode;
   on_server?: boolean;
   options: ChatAccessOption[];

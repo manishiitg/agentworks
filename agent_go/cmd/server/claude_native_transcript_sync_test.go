@@ -153,3 +153,25 @@ func TestFilterNativeContinuityMessagesDropsAgySystemInstructionsRow(t *testing.
 		t.Fatalf("Agy's system prompt row leaked, or a real user message was dropped: %+v", filtered)
 	}
 }
+
+func TestReadNewClaudeTranscriptMessagesKeepsFinalLineWithoutNewlineOrTimestamp(t *testing.T) {
+	dir := t.TempDir()
+	transcriptPath := filepath.Join(dir, "session.jsonl")
+	raw := `{"type":"user","timestamp":"2026-12-12T08:00:00.000Z","message":{"role":"user","content":"First question"}}` + "\n" +
+		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Reply without timestamp"}]}}` + "\n" +
+		`{"type":"assistant","timestamp":"2026-12-12T08:01:00.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Final message without trailing newline"}]}}`
+	if err := os.WriteFile(transcriptPath, []byte(raw), 0o644); err != nil {
+		t.Fatalf("write transcript: %v", err)
+	}
+
+	messages, _, err := readNewClaudeTranscriptMessages(transcriptPath, time.Time{})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(messages) != 3 {
+		t.Fatalf("expected 3 messages (including empty timestamp and final line without newline), got %d: %+v", len(messages), messages)
+	}
+	if got := builderConversationMessageText(messages[2]); got != "Final message without trailing newline" {
+		t.Fatalf("last message = %q, want final line preserved", got)
+	}
+}

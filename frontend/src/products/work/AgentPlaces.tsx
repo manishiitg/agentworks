@@ -28,11 +28,17 @@ function machinePlace(machine: SSHMachineChoice, away: string): AgentPlace {
   return { id: `ssh:${machine.connectionId}`, kind: 'ssh', name: machine.machineName, line: reason || away, unavailable: Boolean(reason), machine, needsFolder: machine.linked.length === 0 }
 }
 
-/** Where a new agent of a project on this Mac may run: here, its Team's online projects, the machines it may use. */
+/** Where a new agent of a project on this Mac (or an SSH machine) may run: here, its Team's online projects, the machines it may use. */
 function useAgentPlaces(projectId: string) {
   const teamState = useTeamTab(projectId)
+  const projectConnId = remoteProjectConnection(projectId)
+  const sshConn = useConnectedWorkStore(state =>
+    projectConnId ? state.connections.find(item => item.id === projectConnId && item.kind === 'ssh') : undefined,
+  )
+  const isSSHProject = Boolean(sshConn || teamState.target?.sshConnection)
   // This Mac's own project: paired with its Team (localProject) or the Mac app's project before pairing (unbound).
-  const onThisMac = Boolean(teamState.target?.localProject || teamState.unbound)
+  // Never treat an SSH machine project as running on this Mac (#7236).
+  const onThisMac = !isSSHProject && Boolean(teamState.target?.localProject || teamState.unbound)
   const [machines, setMachines] = useState<SSHMachineChoice[]>([])
   const sshStates = useConnectedWorkStore(state => state.connections.filter(item => item.kind === 'ssh').map(item => `${item.id}:${item.ssh_state || ''}`).join(','))
   const server = useConnectedWorkStore(state => state.connections.find(item => item.id === teamState.target?.connection && item.kind !== 'ssh')?.server)
@@ -51,22 +57,31 @@ function useAgentPlaces(projectId: string) {
   const labels = desktopLabels()
   const away = `Keeps going with ${labels.yourComputer} closed`
   const online = (teamState.view?.online_projects || []).filter(item => item.can_make_agents && item.project_id)
-  const places: AgentPlace[] = !onThisMac ? [] : [
-    { id: 'mac', kind: 'mac', name: labels.ThisComputer, line: `While ${labels.yourComputer} is on`, own: true },
-    ...online.map(item => ({ id: `online:${item.project_id}`, kind: 'online' as const, name: online.length > 1 ? `Online · ${item.name}` : 'Online', line: away, onlineProject: item.project_id })),
-    ...(online.length === 0 && teamState.target?.connection ? [{ id: 'online:new', kind: 'online' as const, name: 'Online', line: away }] : []),
-    ...machines.map(machine => machinePlace(machine, away)),
-  ]
-  return { places, target: teamState.target, server, readMachines: async () => { const items = await listSSHMachineChoices(projectId); setMachines(items); return items } }
+  const sshOwnId = `ssh:${sshConn?.id || teamState.target?.sshConnection || 'self'}`
+  const sshHasOnlineChoice = online.length > 0 || Boolean(teamState.target?.connection)
+  const places: AgentPlace[] = isSSHProject
+    ? (sshHasOnlineChoice ? [
+        { id: sshOwnId, kind: 'ssh', name: sshConn?.name || 'This machine', line: away, own: true },
+        ...online.map(item => ({ id: `online:${item.project_id}`, kind: 'online' as const, name: online.length > 1 ? `Online · ${item.name}` : 'Online', line: away, onlineProject: item.project_id })),
+        ...(online.length === 0 && teamState.target?.connection ? [{ id: 'online:new', kind: 'online' as const, name: 'Online', line: away }] : []),
+      ] : [])
+    : !onThisMac ? [] : [
+      { id: 'mac', kind: 'mac', name: labels.ThisComputer, line: `While ${labels.yourComputer} is on`, own: true },
+      ...online.map(item => ({ id: `online:${item.project_id}`, kind: 'online' as const, name: online.length > 1 ? `Online · ${item.name}` : 'Online', line: away, onlineProject: item.project_id })),
+      ...(online.length === 0 && teamState.target?.connection ? [{ id: 'online:new', kind: 'online' as const, name: 'Online', line: away }] : []),
+      ...machines.map(machine => machinePlace(machine, away)),
+    ]
+  return { places, target: teamState.target, server, ownPlaceId: isSSHProject ? sshOwnId : 'mac', readMachines: async () => { const items = await listSSHMachineChoices(projectId); setMachines(items); return items } }
 }
 
 /** The same for an online project in the Mac app (#6952): online, this Mac, the person's machines. */
 function useOnlineProjectPlaces(projectId: string) {
   const onlinePlaces = useConnectedWorkStore(state => state.onlinePlaces)
   const sshStates = useConnectedWorkStore(state => state.connections.filter(item => item.kind === 'ssh').map(item => `${item.id}:${item.ssh_state || ''}`).join(','))
-  // Which server it is on can be known a moment after the project opens, with the connection list.
+  // Which server it is on (and whether it is a paired machine relay twin) can arrive with the inventory.
   useConnectedWorkStore(state => state.connections)
   const connection = remoteProjectConnection(projectId)
+  useConnectedWorkStore(state => (connection ? state.inventory[connection] : undefined))
   const server = onlineHostServer(projectId)
   const hosted = Boolean(server)
   const [machines, setMachines] = useState<SSHMachineChoice[]>([])
@@ -144,7 +159,7 @@ export function AgentPlaces({ tabId, projectId, projectName, current }: { tabId:
   const [busy, setBusy] = useState<string>()
   const [adding, setAdding] = useState(false)
   if (places.length === 0) return null
-  const here = current?.kind === 'ssh' ? `ssh:${current.connection}` : current?.kind === 'mac' || (!current && !onlineHost) ? 'mac' : current ? `online:${current.id}` : 'online'
+  const here = current?.kind === 'ssh' ? `ssh:${current.connection}` : current?.kind === 'mac' ? 'mac' : !current && !onlineHost ? mac.ownPlaceId : current ? `online:${current.id}` : 'online'
   const chosen = picked ?? here
   const start = async (place: AgentPlace, folder?: string) => {
     if (busy) return
