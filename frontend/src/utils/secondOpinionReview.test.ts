@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
-vi.mock('../services/api', () => ({ default: {}, agentApi: {} }))
-vi.mock('../stores/useChatStore', () => ({ useChatStore: { getState: () => ({ chatTabs: {}, addToast: () => {} }) } }))
+const apiMocks = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn() }))
+const mockTabs = vi.hoisted(() => ({} as Record<string, { metadata?: Record<string, unknown> }>))
+vi.mock('../services/api', () => ({ default: { post: apiMocks.post, get: apiMocks.get }, agentApi: {} }))
+vi.mock('../stores/useChatStore', () => ({ useChatStore: { getState: () => ({ chatTabs: mockTabs, addToast: () => {} }) } }))
 vi.mock('./forkChatTab', () => ({ forkChatTab: async () => true }))
 
 import {
@@ -11,6 +13,9 @@ import {
   parseReviewFindings,
   parseFindingLocation,
   parseReviewSlashArgs,
+  pollSecondOpinion,
+  startSecondOpinion,
+  useSecondOpinionStore,
   withListedModels,
 } from './secondOpinionReview'
 import type { AgentProfileProviderOption } from './agentProfileCapabilities'
@@ -149,5 +154,95 @@ describe('secondOpinionReview', () => {
     expect(post?.comments[1]).toMatchObject({ path: '', line: 0 })
     expect(post?.comments[1].body).toContain('(Docs)')
     expect(buildPRReviewPost({ structured: true, rawAnswer: '', findings: [] }, 'x', 'COMMENT')).toBeNull()
+  })
+
+  it('prefers local global login over synced company account and respects allowed_models when only synced exists (#7377)', () => {
+    const profileOptions: AgentProfileProviderOption[] = [
+      { id: 'codex-cli', label: 'Codex', provider: 'codex-cli', model_id: 'gpt-6.3-astra' },
+    ]
+    const manifest: ProviderManifestEntry[] = [
+      {
+        id: 'codex-cli',
+        display_name: 'Codex',
+        integration_kind: 'coding_agent',
+        runtime_available: true,
+        usable: true,
+        models: [
+          { provider: 'codex-cli', model_id: 'gpt-6.3-astra', model_name: 'GPT-6.3 Astra' },
+          { provider: 'codex-cli', model_id: 'gpt-6.1-sol', model_name: 'GPT-6.1 Sol' },
+        ],
+      } as ProviderManifestEntry,
+    ]
+
+    // Both local global:codex-cli and a newer synced company account (via_connection) exist:
+    // /review must prefer local global:codex-cli (connectionId=undefined) so gpt-6.3-astra stays allowed.
+    const bothAccounts: ProviderConnection[] = [
+      { id: 'global:codex-cli', provider: 'codex-cli', scope: 'global', usable: true, configured: true } as ProviderConnection,
+      { id: 'synced-company-1', provider: 'codex-cli', scope: 'user', relation: 'own', via_connection: 'srv-1', usable: true, configured: true, updated_at: '2026-12-12T10:00:00Z', allowed_models: ['gpt-6.1-sol'] } as ProviderConnection,
+    ]
+    const withLocal = buildReviewModelOptions(profileOptions, bothAccounts, 'claude-code', 'claude-opus-4-6', manifest)
+    expect(withLocal.options[0].connectionId).toBeUndefined()
+    expect(withLocal.options[0].modelId).toBe('gpt-6.3-astra')
+    expect(withLocal.options[0].label).toBe('Codex · GPT-6.3 Astra')
+
+    // Only the restricted synced company account exists: pick it and constrain modelId + list to allowed_models.
+    const syncedOnly = buildReviewModelOptions(profileOptions, [bothAccounts[1]], 'claude-code', 'claude-opus-4-6', manifest)
+    expect(syncedOnly.options[0].connectionId).toBe('synced-company-1')
+    expect(syncedOnly.options[0].modelId).toBe('gpt-6.1-sol')
+    expect(syncedOnly.options[0].label).toBe('Codex · GPT-6.1 Sol')
+    expect(syncedOnly.options[0].models.map(m => m.id)).toEqual(['gpt-6.1-sol'])
+  })
+
+  it('updates modelLabel when backend substitutes model_id and surfaces server.error verbatim (#7377)', async () => {
+    apiMocks.post.mockReset()
+    apiMocks.get.mockReset()
+    mockTabs['tab-r'] = { metadata: { agentProfileConversationKey: 'proj:chat:src' } }
+    useSecondOpinionStore.setState({ byTab: {} })
+
+    apiMocks.post.mockResolvedValue({
+      data: {
+        conversation_key: 'proj:chat:review-1',
+        session_id: 'sess-r1',
+        name: 'Review (gpt-6.1-sol): chat',
+        model_id: 'gpt-6.1-sol',
+        provider: 'codex-cli',
+      },
+    })
+    await startSecondOpinion('tab-r', {
+      id: 'codex-cli',
+      engine: 'codex-cli',
+      provider: 'codex-cli',
+      modelId: 'gpt-6.3-astra',
+      label: 'Codex · GPT-6.3 Astra',
+      providerLabel: 'Codex',
+      models: [
+        { id: 'gpt-6.3-astra', name: 'GPT-6.3 Astra' },
+        { id: 'gpt-6.1-sol', name: 'GPT-6.1 Sol' },
+      ],
+      subtitle: '',
+      isDifferentProvider: true,
+      recommended: true,
+    })
+
+    const started = useSecondOpinionStore.getState().byTab['tab-r']?.items[0]
+    expect(started?.modelId).toBe('gpt-6.1-sol')
+    expect(started?.modelLabel).toBe('Codex · GPT-6.1 Sol')
+
+    apiMocks.get.mockResolvedValue({
+      data: {
+        items: [{
+          conversation_key: 'proj:chat:review-1',
+          session_id: 'sess-r1',
+          status: 'failed',
+          model_id: 'gpt-6.1-sol',
+          error: 'codex-cli model not available: unknown provider for model gpt-6.1-sol',
+        }],
+      },
+    })
+    const again = await pollSecondOpinion('tab-r', started!)
+    expect(again).toBe(false)
+    const finished = useSecondOpinionStore.getState().byTab['tab-r']?.items[0]
+    expect(finished?.status).toBe('failed')
+    expect(finished?.error).toBe('codex-cli model not available: unknown provider for model gpt-6.1-sol')
   })
 })

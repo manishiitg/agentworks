@@ -320,7 +320,8 @@ func classifyKind(err error) Kind {
 
 	if status == 404 || containsAny(msg,
 		"model not found", "model_not_found", "no such model",
-		"unknown model", "does not exist or you do not have access",
+		"unknown model", "model not available", "unknown provider for model",
+		"does not exist or you do not have access",
 	) {
 		return KindModelNotFound
 	}

@@ -3,9 +3,11 @@ package codexcli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
+	"github.com/manishiitg/multi-llm-provider-go/llmerrors"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 )
 
@@ -63,5 +65,48 @@ func TestCodexBadRequestSaysWhetherAccountHasModel(t *testing.T) {
 		if strings.Contains(err.Error(), "example.com") {
 			t.Fatalf("error must not carry the account email: %v", err)
 		}
+	}
+}
+
+// #7377: Codex modelNotFound / unlisted model must classify as model_not_found (never unknown),
+// while preserving errors.As(*CodexTurnError).
+func TestWrapCodexTurnErrorClassifiesModelNotFound(t *testing.T) {
+	cases := []struct {
+		name     string
+		err      *CodexTurnError
+		wantKind llmerrors.Kind
+	}{
+		{
+			name:     "modelNotFound info",
+			err:      &CodexTurnError{Message: "unknown provider for model gpt-6.1-sol", Info: "modelNotFound", Model: "gpt-6.1-sol", Status: 400},
+			wantKind: llmerrors.KindModelNotFound,
+		},
+		{
+			name:     "unlisted model",
+			err:      &CodexTurnError{Message: "Bad Request", Model: "gpt-test", ModelListed: "no", Status: 400},
+			wantKind: llmerrors.KindModelNotFound,
+		},
+		{
+			name:     "unauthorized",
+			err:      &CodexTurnError{Message: "Unauthorized", Info: "unauthorized", Model: "gpt-test", Status: 401},
+			wantKind: llmerrors.KindAuth,
+		},
+		{
+			name:     "server_overloaded capacity",
+			err:      &CodexTurnError{Message: "Selected model is at capacity.", Info: codexErrorInfoServerOverloaded, Model: "gpt-test"},
+			wantKind: llmerrors.KindRateLimit,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			wrapped := wrapCodexTurnError(tc.err)
+			if got := llmerrors.KindOf(wrapped); got != tc.wantKind {
+				t.Fatalf("KindOf = %s, want %s (err=%v)", got, tc.wantKind, wrapped)
+			}
+			var unwrapped *CodexTurnError
+			if !errors.As(wrapped, &unwrapped) || unwrapped != tc.err {
+				t.Fatalf("errors.As(*CodexTurnError) did not unwrap original error")
+			}
+		})
 	}
 }

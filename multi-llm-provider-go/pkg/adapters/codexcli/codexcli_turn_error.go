@@ -2,9 +2,12 @@ package codexcli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/manishiitg/multi-llm-provider-go/llmerrors"
 )
 
 // codexErrorInfoServerOverloaded is the structured code Codex records on a failed turn
@@ -77,6 +80,38 @@ func (e *CodexTurnError) reason() string {
 // Capacity reports whether Codex classified the failure as the model being at capacity.
 func (e *CodexTurnError) Capacity() bool {
 	return strings.TrimSpace(e.Info) == codexErrorInfoServerOverloaded
+}
+
+// wrapCodexTurnError wraps a CodexTurnError with a structured llmerrors.Error when Codex gave
+// a known error class (modelNotFound, unlisted model, unauthorized, server_overloaded) so
+// downstream classification never falls back to kind=unknown. Unwrap preserves errors.As(*CodexTurnError).
+func wrapCodexTurnError(err error) error {
+	var turnErr *CodexTurnError
+	if !errors.As(err, &turnErr) || turnErr == nil {
+		return err
+	}
+	var already *llmerrors.Error
+	if errors.As(err, &already) {
+		return err
+	}
+	var kind llmerrors.Kind
+	switch {
+	case turnErr.Capacity():
+		kind = llmerrors.KindRateLimit
+	case turnErr.ModelListed == "no" || turnErr.Info == "modelNotFound":
+		kind = llmerrors.KindModelNotFound
+	case turnErr.Info == "unauthorized" || turnErr.Status == 401:
+		kind = llmerrors.KindAuth
+	default:
+		return err
+	}
+	return &llmerrors.Error{
+		Kind:     kind,
+		Provider: "codex-cli",
+		Model:    turnErr.Model,
+		Status:   turnErr.Status,
+		Err:      turnErr,
+	}
 }
 
 // codexRejectedRequest: a failure that may mean the account can't use the model

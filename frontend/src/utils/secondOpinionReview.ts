@@ -6,7 +6,7 @@ import { forkChatTab } from './forkChatTab'
 import { readyCodingProviders } from './providerCatalogFilter'
 import type { AgentProfileProviderOption } from './agentProfileCapabilities'
 import type { ProviderConnection, ProviderManifestEntry } from '../services/llm-config-api'
-import { filterAllowedModels } from './allowedModels'
+import { allowedModelOrFirst, filterAllowedModels, isModelAllowed } from './allowedModels'
 import { onChatIdentityInvalidate } from './chatIdentity'
 
 // Second-model adversarial review ("Review with…" / /review).
@@ -181,12 +181,25 @@ function providerShortLabel(option: AgentProfileProviderOption, manifestEntry?: 
   return raw || option.id
 }
 
-function ownDefaultConnection(accounts: ProviderConnection[] | null, provider: string): string | undefined {
-  return accounts
-    ?.filter(account => account.provider === provider
+/**
+ * Picks the default usable account for a provider, matching useWorkModelChoices (#6224, #7377):
+ * 1. Newest local own account (excludes accounts synced from a connected server via_connection).
+ * 2. Local/server global:<provider> login when configured (returns undefined so the server picks it).
+ * 3. Fallback to the first configured usable account (e.g. a synced company account when no local login exists).
+ */
+function defaultReviewConnection(accounts: ProviderConnection[] | null, provider: string): string | undefined {
+  if (!accounts?.length) return undefined
+  const usable = accounts.filter(account => account.provider === provider && account.usable !== false)
+  const localOwn = usable
+    .filter(account => !account.via_connection
       && (account.relation ?? (account.scope === 'global' ? 'server' : 'own')) === 'own'
-      && account.usable !== false && account.configured !== false)
+      && account.configured !== false)
     .sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')))[0]?.id
+  if (localOwn) return localOwn
+  if (usable.some(account => account.id === `global:${provider}` && account.configured !== false)) {
+    return undefined
+  }
+  return usable.find(account => account.configured !== false)?.id || usable[0]?.id
 }
 
 function preferredProviderRank(provider: string, currentProvider: string | undefined): number {
@@ -238,17 +251,20 @@ export function buildReviewModelOptions(
 
     const manifestEntry = readyById.get(provider) ?? providerManifest.find(entry => entry.id === provider)
     const isSame = Boolean(currentProvider && provider === currentProvider)
-    const modelId = isSame
+    const connectionId = defaultReviewConnection(accounts, provider)
+    const allowed = accounts?.find(account => account.id === (connectionId || `global:${provider}`))?.allowed_models
+    const rawModelId = isSame
       ? (currentModelId || option.model_id || manifestEntry?.models?.[0]?.model_id || '')
       : (option.model_id || manifestEntry?.models?.[0]?.model_id || '')
+    const modelId = allowedModelOrFirst(rawModelId, allowed) || ''
     const modelName = manifestEntry?.models?.find(m => m.model_id === modelId)?.model_name || modelId
     const baseLabel = providerShortLabel(option, manifestEntry)
     const displayLabel = reviewOptionLabel(baseLabel, modelName)
-    const connectionId = ownDefaultConnection(accounts, provider)
-    const allowed = accounts?.find(account => account.id === (connectionId || `global:${provider}`))?.allowed_models
     const models = filterAllowedModels(manifestEntry?.models ?? [], allowed)
       .map(model => ({ id: model.model_id, name: model.model_name || model.model_id }))
-    if (modelId && !models.some(model => model.id === modelId)) models.unshift({ id: modelId, name: modelName })
+    if (modelId && isModelAllowed(modelId, allowed) && !models.some(model => model.id === modelId)) {
+      models.unshift({ id: modelId, name: modelName })
+    }
 
     if (isSame) {
       sameProviderOption = {
@@ -459,13 +475,18 @@ export async function startSecondOpinion(
       },
     })
     if (pr) rememberReviewPR(data.conversation_key, pr)
+    const resolvedModelId = data.model_id || pick.modelId
+    const resolvedModelLabel = data.model_id && data.model_id !== pick.modelId
+      ? `${reviewOptionLabel(pick.providerLabel, pick.models.find(m => m.id === data.model_id)?.name || data.model_id)}${pick.isDifferentProvider ? '' : ' (fresh chat)'}`
+      : undefined
     updateItem(tabId, id, {
       status: 'reviewing',
       conversationKey: data.conversation_key,
       sessionId: data.session_id,
       name: data.name,
       prompt: data.prompt || REVIEW_PROMPT_ANCHOR,
-      ...(data.model_id ? { modelId: data.model_id } : {}),
+      ...(resolvedModelId ? { modelId: resolvedModelId } : {}),
+      ...(resolvedModelLabel ? { modelLabel: resolvedModelLabel } : {}),
       ...(data.provider ? { provider: data.provider } : {}),
       ...(data.review_guidelines_applied ? { reviewGuidelinesApplied: true, reviewGuidelinesSource: data.review_guidelines_source } : {}),
     })
@@ -550,17 +571,30 @@ export async function pollSecondOpinion(tabId: string, item: ReviewItem): Promis
     updateItem(tabId, item.id, { status: 'failed', error: 'The review copy is gone. Run the review again.' })
     return false
   }
+  const modelPatch: Partial<ReviewItem> = {}
+  if (server.model_id && server.model_id !== item.modelId) {
+    modelPatch.modelId = server.model_id
+    const freshSuffix = item.modelLabel.endsWith(' (fresh chat)') ? ' (fresh chat)' : ''
+    const base = freshSuffix ? item.modelLabel.slice(0, -freshSuffix.length) : item.modelLabel
+    const sep = base.indexOf(' · ')
+    const providerPrefix = sep > 0 ? base.slice(0, sep) : ''
+    modelPatch.modelLabel = providerPrefix
+      ? `${reviewOptionLabel(providerPrefix, server.model_id)}${freshSuffix}`
+      : `${server.model_id}${freshSuffix}`
+  }
   const answer = (server.answer ?? '').trim()
   if (server.status === 'done' && answer) {
     const parsed = parseReviewFindings(answer)
-    updateItem(tabId, item.id, { status: 'done', rawAnswer: answer, summary: parsed.summary, findings: parsed.findings, structured: parsed.structured })
+    updateItem(tabId, item.id, { ...modelPatch, status: 'done', rawAnswer: answer, summary: parsed.summary, findings: parsed.findings, structured: parsed.structured })
     return false
   }
   if (server.status === 'failed' || server.status === 'done') {
-    updateItem(tabId, item.id, { status: 'failed', error: server.error || 'The review ended without an answer.' })
+    updateItem(tabId, item.id, { ...modelPatch, status: 'failed', error: server.error || 'The review ended without an answer.' })
     return false
   }
-  if (answer && answer !== item.rawAnswer) updateItem(tabId, item.id, { rawAnswer: answer })
+  if ((answer && answer !== item.rawAnswer) || Object.keys(modelPatch).length > 0) {
+    updateItem(tabId, item.id, { ...modelPatch, ...(answer && answer !== item.rawAnswer ? { rawAnswer: answer } : {}) })
+  }
   return true
 }
 

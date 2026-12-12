@@ -226,12 +226,19 @@ function defaultProviderRank(provider: string): number {
   return 6
 }
 
-function ownDefaultConnection(accounts: ProviderConnection[] | null, provider: string): string | undefined {
-  return accounts
-    ?.filter(account => account.provider === provider
+function defaultDiscussConnection(accounts: ProviderConnection[] | null, provider: string): string | undefined {
+  if (!accounts?.length) return undefined
+  const usable = accounts.filter(account => account.provider === provider && account.usable !== false)
+  const localOwn = usable
+    .filter(account => !account.via_connection
       && (account.relation ?? (account.scope === 'global' ? 'server' : 'own')) === 'own'
-      && account.usable !== false && account.configured !== false)
+      && account.configured !== false)
     .sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')))[0]?.id
+  if (localOwn) return localOwn
+  if (usable.some(account => account.id === `global:${provider}` && account.configured !== false)) {
+    return undefined
+  }
+  return usable.find(account => account.configured !== false)?.id || usable[0]?.id
 }
 
 /**
@@ -285,7 +292,7 @@ export function buildDiscussModelChoices(params: {
     const providerLabel = (option.label || manifestEntry?.display_name || provider).trim()
     const prefInfo = preferredByProvider.get(provider) ?? preferredByProvider.get(option.id)
     const pref = prefInfo?.pref
-    const connectionId = pref?.connection_id || ownDefaultConnection(accounts, provider)
+    const connectionId = pref?.connection_id || defaultDiscussConnection(accounts, provider)
     const allowed = accounts?.find(account => account.id === (connectionId || `global:${provider}`))?.allowed_models
 
     const rawModels: { id: string; name: string }[] = filterAllowedModels(manifestEntry?.models ?? [], allowed)

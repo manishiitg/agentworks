@@ -69,6 +69,8 @@ func TestClassifyKinds(t *testing.T) {
 
 		// Model not found
 		{"openai 404", errors.New("status code: 404 The model `gpt-9` does not exist or you do not have access to it"), KindModelNotFound},
+		{"codex model not available", errors.New("codex-cli model not available: unknown provider for model gpt-6.1-sol (pick another model)"), KindModelNotFound},
+		{"proxy unknown provider for model", errors.New("unknown provider for model gpt-6.1-sol"), KindModelNotFound},
 
 		// Server / outage
 		{"status 500", errors.New("status code: 500 internal server error"), KindServerError},

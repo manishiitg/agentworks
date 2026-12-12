@@ -152,7 +152,12 @@ func (api *StreamingAPI) btwQuestionState(ctx context.Context, tab crewOwnerChat
 	case asked && item.Answer != "":
 		item.Status = "done"
 	case asked:
-		item.Status, item.Error = "failed", btwCopyNoun(kind)+" ended without an answer."
+		item.Status = "failed"
+		if failure := scheduledTurnFailure(api.eventStore, record.SessionID, item.AskedAt); failure != "" {
+			item.Error = failure
+		} else {
+			item.Error = btwCopyNoun(kind) + " ended without an answer."
+		}
 	case marker && time.Since(item.AskedAt) < btwStartGrace:
 		item.Status = "answering"
 	default:
@@ -161,7 +166,7 @@ func (api *StreamingAPI) btwQuestionState(ctx context.Context, tab crewOwnerChat
 	if kind == "review" {
 		item.Question = "" // the review prompt is long and the panel keeps its own label
 	}
-	logOnChange(kind+"|"+record.SessionID, "[CHAT_BTW] event=status kind=%s session=%s marker=%t asked=%t answer_found=%t running=%t messages=%d status=%s", kind, record.SessionID, marker, asked, item.Answer != "", running, messages, item.Status)
+	logOnChange(kind+"|"+record.SessionID, "[CHAT_BTW] event=status kind=%s session=%s marker=%t asked=%t answer_found=%t running=%t messages=%d status=%s error=%q", kind, record.SessionID, marker, asked, item.Answer != "", running, messages, item.Status, truncateForLog(item.Error, 200))
 	return item
 }
 

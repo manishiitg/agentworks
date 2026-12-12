@@ -828,7 +828,7 @@ func (c *CodexCLIAdapter) consumeAppTurnWithCapacityRetry(ctx context.Context, s
 				}
 				c.logger.Infof("[CODEX_RETRY] owner=%s thread=%s turn=%s attempts=%d action=%s reason=%s", owner, thread, turn, attempt, outcome, reason)
 			}
-			return response, turnErr
+			return response, wrapCodexTurnError(turnErr)
 		}
 		delay := codexCapacityRetryWait(attempt)
 		retry = &llmtypes.NativeRetry{Provider: "codex-cli", NativeSessionID: thread, NativeTurnID: turn, Phase: "start", Attempt: attempt + 1, MaxAttempts: 5, DelayMS: delay.Milliseconds()}

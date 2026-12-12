@@ -189,4 +189,22 @@ describe('chatDiscuss', () => {
     expect(text).toContain('Skip Redis distributed locks')
     expect(text).toContain('Minority view to keep in mind: Codex recommends adding a receipt outbox')
   })
+
+  it('prefers local global login over synced company account in /discuss (#7377)', () => {
+    const profileOptions: AgentProfileProviderOption[] = [
+      { id: 'codex-cli', label: 'Codex', provider: 'codex-cli', model_id: 'gpt-6.3' },
+    ]
+    const accounts: ProviderConnection[] = [
+      { id: 'global:codex-cli', provider: 'codex-cli', scope: 'global', usable: true, configured: true } as ProviderConnection,
+      { id: 'synced-company-1', provider: 'codex-cli', scope: 'user', relation: 'own', via_connection: 'srv-1', usable: true, configured: true, updated_at: '2026-12-12T10:00:00Z', allowed_models: ['gpt-6.1-sol'] } as ProviderConnection,
+    ]
+    const { choices } = buildDiscussModelChoices({
+      profileOptions,
+      accounts,
+      providerManifest: sampleManifest,
+    })
+    expect(choices).toHaveLength(1)
+    expect(choices[0].connectionId).toBeUndefined()
+    expect(choices[0].modelId).toBe('gpt-6.3')
+  })
 })
