@@ -3,6 +3,7 @@ package skills
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"io/fs"
@@ -16,7 +17,7 @@ import (
 // browser path. OpenRoot keeps skill references inside that source.
 type NativeSource struct {
 	Root, Directory, Label, Prefix string
-	RegistryVersion                string
+	RegistryVersion, RegistryKey   string
 }
 
 type DiscoveredSkill struct {
@@ -174,12 +175,38 @@ func nativeOrdinaryPath(root *os.Root, name string) bool {
 // ReadNativeRegistry keeps discovery inside the admitted account and never
 // follows a registry symlink or reads an unbounded file.
 func ReadNativeRegistry(config string) ([]byte, error) {
+	return readNativeMetadata(config, "plugins/installed_plugins.json")
+}
+
+// NativeProjectPackage recognizes only the conventional skills/ layout.
+// Do not interpret manifest commands, absolute paths or custom folder pointers.
+func NativeProjectPackage(root string) (string, string, string) {
+	for _, name := range []string{".codex-plugin/plugin.json", ".claude-plugin/plugin.json", "gemini-extension.json"} {
+		data, err := readNativeMetadata(root, name)
+		if err != nil {
+			continue
+		}
+		var m struct {
+			Name, Version string
+			Skills        string
+		}
+		if json.Unmarshal(data, &m) != nil || (m.Skills != "" && strings.TrimSuffix(strings.TrimPrefix(m.Skills, "./"), "/") != "skills") || len(m.Version) > 100 {
+			continue
+		}
+		if _, err := ValidateSkillName(m.Name); err == nil && m.Name != "" {
+			return name, m.Name, m.Version
+		}
+	}
+	return "", "", ""
+}
+
+func readNativeMetadata(config, name string) ([]byte, error) {
 	root, err := os.OpenRoot(config)
 	if err != nil {
 		return nil, err
 	}
 	defer root.Close()
-	const name = "plugins/installed_plugins.json"
+
 	if !nativeOrdinaryPath(root, name) {
 		return nil, fmt.Errorf("registry unavailable")
 	}

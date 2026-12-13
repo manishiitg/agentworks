@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -83,6 +84,15 @@ func IsRepository(source string) bool {
 func Inspect(ctx context.Context, r Request) (Bundle, error) {
 	data := r.Archive
 	source, sub, choice := "zip", "", r.Choice
+	if len(data) > 0 && strings.HasPrefix(r.Source, "native:") {
+		if len(r.Source) != 71 {
+			return Bundle{}, errors.New("invalid local reference")
+		}
+		if _, err := hex.DecodeString(r.Source[7:]); err != nil {
+			return Bundle{}, errors.New("invalid local reference")
+		}
+		source = r.Source
+	}
 	if len(data) == 0 {
 		raw := strings.TrimSuffix(strings.TrimSpace(r.Source), "/")
 		if name, repo, ok := strings.Cut(raw, "@"); ok && slug.MatchString(name) && IsRepository(repo) {

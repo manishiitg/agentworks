@@ -64,13 +64,13 @@ func projectPluginRequest(ctx context.Context, root string, input pluginbundle.R
 	return result, nil
 }
 
-func pluginPackagesHandler(w http.ResponseWriter, r *http.Request) {
+func (api *StreamingAPI) pluginPackagesHandler(w http.ResponseWriter, r *http.Request) {
 	var input pluginbundle.Request
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 24<<20)).Decode(&input) != nil {
 		http.Error(w, "Choose a package up to 16 MiB.", 400)
 		return
 	}
-	result, err := projectPluginRequest(r.Context(), r.URL.Query().Get("workspace_path"), input)
+	result, err := api.requestPluginSource(r.Context(), r.URL.Query().Get("workspace_path"), input)
 	if err != nil {
 		http.Error(w, err.Error(), 400)
 		return
@@ -80,7 +80,7 @@ func pluginPackagesHandler(w http.ResponseWriter, r *http.Request) {
 
 type pluginToolCallKey struct{}
 
-func pluginTool(ctx context.Context, root string, args map[string]any) (string, error) {
+func (api *StreamingAPI) pluginTool(ctx context.Context, root string, args map[string]any) (string, error) {
 	ctx = context.WithValue(ctx, pluginToolCallKey{}, true)
 	input := pluginbundle.Request{Scope: stringToolArg(args, "plugin_scope"), Action: stringToolArg(args, "plugin_action"), Source: stringToolArg(args, "source"), Choice: stringToolArg(args, "plugin_choice"), ID: stringToolArg(args, "plugin_id"), Digest: stringToolArg(args, "plugin_digest"), Base: stringToolArg(args, "plugin_base")}
 	if input.Action == "" {
@@ -94,10 +94,79 @@ func pluginTool(ctx context.Context, root string, args map[string]any) (string, 
 			}
 		}
 	}
-	result, err := projectPluginRequest(ctx, root, input)
+	result, err := api.requestPluginSource(ctx, root, input)
 	if err != nil {
 		return "", err
 	}
 	raw, err := json.Marshal(result)
 	return string(raw), err
+}
+
+// requestPluginSource is the public ingress. A native reference is only a
+// lookup key: it cannot supply a path, package bytes, or an account grant.
+func (api *StreamingAPI) requestPluginSource(ctx context.Context, root string, input pluginbundle.Request) (map[string]any, error) {
+	if !strings.HasPrefix(input.Source, "native:") {
+		return projectPluginRequest(ctx, root, input)
+	}
+	actor := personalPluginActor(ctx, root)
+	if !localDesktopImportAllowed() || actor == "" || len(input.Archive) != 0 || input.ID == "" || input.Choice != "" || (input.Action != "inspect" && input.Action != "install") || ctx.Value(pluginToolCallKey{}) != nil && !isOwnerOriginatedTurn(chatSessionIDFromContext(ctx), actor) {
+		log.Printf("[PLUGINS] event=refresh_refused reason=invalid_native_request")
+		return nil, fmt.Errorf("check for updates from the original project and account")
+	}
+	// Only refresh an existing installation in exactly its original scope.
+	catalog, err := projectPluginRequest(ctx, root, pluginbundle.Request{Action: "list"})
+	if err != nil {
+		return nil, err
+	}
+	raw, _ := json.Marshal(catalog)
+	var cat setupCatalog
+	if json.Unmarshal(raw, &cat) != nil {
+		return nil, fmt.Errorf("plugin list unavailable")
+	}
+	if !nativeInstalled(cat, input) {
+		return nil, fmt.Errorf("refresh the installed plugin list before checking this source")
+	}
+	groups, _, _, err := api.localPluginGroups(ctx, actor, root)
+	if err != nil {
+		return nil, err
+	}
+	archive, err := nativeRefreshArchive(groups, input)
+	if err != nil {
+		log.Printf("[PLUGINS] event=refresh_refused project=%s reason=native_source_unavailable", root)
+		return nil, err
+	}
+	input.Archive = archive
+	return projectPluginRequest(ctx, root, input)
+}
+func nativeInstalled(cat setupCatalog, input pluginbundle.Request) bool {
+	records := cat.Installed
+	if input.Scope == "personal" {
+		records = cat.Personal
+	} else if input.Scope != "project" {
+		return false
+	}
+	for _, p := range records {
+		if p.Current.ID == input.ID && p.Current.Source == input.Source {
+			return input.Action == "inspect" || input.Base != "" && input.Base == p.Current.Digest
+		}
+	}
+	return false
+}
+func nativeRefreshArchive(groups []setupGroup, input pluginbundle.Request) ([]byte, error) {
+	var match *setupGroup
+	for i, g := range groups {
+		if g.Scope != input.Scope || g.Reference != input.Source {
+			continue
+		}
+		if match != nil {
+			return nil, fmt.Errorf("multiple local versions found; keep one version in the original app first")
+		}
+		match = &groups[i]
+	}
+	if match != nil {
+		if data, err := setupArchive(*match); err == nil {
+			return data, nil
+		}
+	}
+	return nil, fmt.Errorf("local source unavailable or unsupported; check the original app and account. Installed files were kept")
 }

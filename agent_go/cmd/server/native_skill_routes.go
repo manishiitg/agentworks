@@ -132,7 +132,7 @@ func admittedRegistrySources(config, label, project string) []skills.NativeSourc
 			if len(entry.Version) > 100 {
 				entry.Version = ""
 			}
-			out = append(out, skills.NativeSource{RegistryVersion: entry.Version, Root: config, Directory: path.Join(filepath.ToSlash(rel), "skills"), Label: prefix + key + " · " + label, Prefix: strings.Split(key, "@")[0] + ":"})
+			out = append(out, skills.NativeSource{RegistryVersion: entry.Version, RegistryKey: key, Root: config, Directory: path.Join(filepath.ToSlash(rel), "skills"), Label: prefix + key + " · " + label, Prefix: strings.Split(key, "@")[0] + ":"})
 		}
 	}
 	return out
