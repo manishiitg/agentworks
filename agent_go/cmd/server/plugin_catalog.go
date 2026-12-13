@@ -32,10 +32,9 @@ type resolvedCatalogPlugin struct {
 // nil refs is explicit discovery; an empty, non-nil set (including a
 // note-only fork) must never expand into the catalog.
 func resolveCatalogPlugins(ctx context.Context, root string, refs []catalogPluginRef) ([]resolvedCatalogPlugin, error) {
-	person := catalogPrincipal(ctx, root)
-	if person == "" {
-		log.Printf("[PLUGINS] event=catalog_refused reason=recipient_project_required")
-		return nil, errors.New("open your own project to check published plugins")
+	person, reason := catalogCaller(ctx, root)
+	if reason != "" {
+		return nil, catalogCallerError("resolve", reason)
 	}
 	if refs != nil && len(refs) == 0 {
 		return []resolvedCatalogPlugin{}, nil
@@ -140,10 +139,13 @@ func joinCatalogPlugins(visible []companyskills.SkillSummary, refs []catalogPlug
 const catalogBundlePrefix = "company-plugin:"
 
 func requestCatalogBundle(ctx context.Context, root string, input pluginbundle.Request) (map[string]any, error) {
-	owner := catalogPrincipal(ctx, root)
+	owner, reason := catalogCaller(ctx, root)
+	if reason != "" {
+		return nil, catalogCallerError(input.Action, reason)
+	}
 	slug := strings.TrimPrefix(input.Source, catalogBundlePrefix)
-	if owner == "" || len(input.Archive) != 0 || input.Choice != "" || slug == "" || companyskills.NormalizeSlug(slug) != slug || (input.Action != "inspect" && input.Action != "install") {
-		log.Printf("[PLUGINS] event=catalog_refused reason=invalid_source_or_caller")
+	if len(input.Archive) != 0 || input.Choice != "" || slug == "" || companyskills.NormalizeSlug(slug) != slug || (input.Action != "inspect" && input.Action != "install") {
+		log.Printf("[PLUGINS] event=catalog_refused reason=invalid_source")
 		return nil, errors.New("inspect a published plugin from your own project")
 	}
 	// Resolve on BOTH preview and install. Package bytes and the reviewed
@@ -274,10 +276,45 @@ func withCatalogReader(ctx context.Context, owner, root string) context.Context 
 }
 
 func catalogPrincipal(ctx context.Context, root string) string {
-	person := personalPluginActor(ctx, root)
-	u := GetUserFromContext(ctx)
-	if person == "" || u == nil || u.ExecutionPrincipal != nil || u.Scope != "" || u.BotRouteGrant != "" || u.Provider == "bot_owner" || u.Provider == "bot_route" || u.Provider == slackDMProvider || !crewProjectOwnedByCallerStrict(person, root) || ctx.Value(pluginToolCallKey{}) != nil && !isOwnerOriginatedTurn(chatSessionIDFromContext(ctx), person) {
-		return ""
-	}
+	person, _ := catalogCaller(ctx, root)
 	return person
+}
+
+// Keep the same caller checks for discovery, inspection and installation.
+// A Team listing alone cannot establish who initiated this agent turn.
+func catalogCaller(ctx context.Context, root string) (string, string) {
+	u := GetUserFromContext(ctx)
+	switch {
+	case u == nil || mySkillsPerson(ctx) == "":
+		return "", "personal_session_required"
+	case crewAskInputFromContext(ctx) != nil || ctx.Value(crewMacSharedAskKey{}) != nil:
+		return "", "shared_ask"
+	case ctx.Value(directWebhookExecutionKey{}) != nil || u.ExecutionPrincipal != nil || u.Scope != "" || u.BotRouteGrant != "" || u.Provider == "bot_owner" || u.Provider == "bot_route" || u.Provider == slackDMProvider:
+		return "", "delegated_caller"
+	case workflowAccessForClaims(u) == WorkflowAccessRead:
+		return "", "workflow_read"
+	}
+	person := personalPluginActor(ctx, root)
+	if person == "" {
+		return "", "project_owner_required"
+	}
+	if !crewProjectOwnedByCallerStrict(person, root) {
+		return "", "project_ownership_unverified"
+	}
+	if ctx.Value(pluginToolCallKey{}) != nil && !isOwnerOriginatedTurn(chatSessionIDFromContext(ctx), person) {
+		return "", "owner_turn_required"
+	}
+	return person, ""
+}
+
+func catalogCallerError(action, reason string) error {
+	log.Printf("[PLUGINS] event=catalog_refused action=%q reason=%s", action, reason)
+	switch reason {
+	case "owner_turn_required", "shared_ask", "delegated_caller", "workflow_read":
+		return errors.New("Send the plugin request directly from your own chat in the project. A forwarded or automated request cannot install plugins for you.")
+	case "personal_session_required":
+		return errors.New("Sign in to AgentWorks and open your own project to check this plugin.")
+	default:
+		return errors.New("Open a project you own, or ask this project's owner to check and install the plugin.")
+	}
 }
