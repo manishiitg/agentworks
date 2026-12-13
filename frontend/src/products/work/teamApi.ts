@@ -386,10 +386,10 @@ export async function readTeamTabState(target: TeamTarget): Promise<TeamTabState
 // One read of the Team tab per Crew for the whole page (the Team tab, the left menu, tabs, watching lines): every
 // screen shares it. Live notices coalesce into a visible refresh at most every 15 s: the server sends one when a teammate's agent starts or
 // stops and when the Team changes, and relays it to Macs (crew_team_push.go). The existing 60 s fallback covers missed notices.
-type TabEntry = { state: TeamTabState; listeners: Set<(state: TeamTabState) => void>; load: () => Promise<void>; retry: () => void; stop: () => void; stoppedOnRefusal: boolean }
+type TabEntry = { state: TeamTabState; listeners: Set<(state: TeamTabState) => void>; load: (explicit?: boolean) => Promise<void>; retry: () => void; stop: () => void; stoppedOnRefusal: boolean }
 const tabCache = new Map<string, TabEntry>()
 
-function watchTeamTab(project: string, key: string, workspace: string, listener: (state: TeamTabState) => void) {
+function watchTeamTab(project: string, key: string, workspace: string, listener: (state: TeamTabState) => void, sidebarOpen = false) {
   let entry = tabCache.get(key)
   if (!entry) {
     // A turn sends many crew_panel notices. Never recursively re-read after a slow
@@ -432,8 +432,9 @@ function watchTeamTab(project: string, key: string, workspace: string, listener:
       document.addEventListener('visibilitychange', reload)
       unlive = liveFeed.subscribe(['crew_panel', 'sessions', 'schedules'], null, reload, project)
     }
-    created.load = async () => {
-      if (reading || document.hidden) return
+    created.load = async (explicit = false) => {
+      if (reading || (document.hidden && !explicit)) return
+      if (explicit && document.hidden) console.info('[CREW_TEAM] event=sidebar_initial_read', { project, hidden: true })
       lastRead = Date.now()
       reading = true
       try {
@@ -476,7 +477,7 @@ function watchTeamTab(project: string, key: string, workspace: string, listener:
       created.stoppedOnRefusal = false
       clearStoppedForProjects(project, lastTargetProject)
       startPolling()
-      void created.load()
+      void created.load(true)
     }
     // The person's own change (saveTeam and the like) shows at once; other notices wait for the shared window.
     const teamUpdated = (event: Event) => {
@@ -503,7 +504,11 @@ function watchTeamTab(project: string, key: string, workspace: string, listener:
   const retryErrored = watched.listeners.size > 0 && Boolean(watched.state.error) && !watched.stoppedOnRefusal
   watched.listeners.add(listener)
   listener(watched.state)
-  if (retryErrored) void watched.load()
+  // A passive subscriber may have mounted in a hidden tab and deferred its first read.
+  // Opening the sidebar needs that read now, without restarting hidden polling or a stopped refusal.
+  if (sidebarOpen && document.hidden && !watched.state.view && !watched.state.unbound && !watched.stoppedOnRefusal) {
+    void watched.load(true)
+  } else if (retryErrored) void watched.load()
   return () => {
     watched.listeners.delete(listener)
     if (watched.listeners.size) return
@@ -512,7 +517,7 @@ function watchTeamTab(project: string, key: string, workspace: string, listener:
   }
 }
 
-export function useTeamTab(project?: string, connection?: string): TeamTabState & { retry: () => void } {
+export function useTeamTab(project?: string, connection?: string, surface?: 'sidebar'): TeamTabState & { retry: () => void } {
   const workspace = useWorkspaceConnectionStore(s => s.activeWorkspaceId)
   const user = useAuthStore(s => s.user?.id)
   const source = connection ?? (workspace === 'local' ? remoteProjectConnection(project) : undefined) ?? workspace
@@ -520,8 +525,8 @@ export function useTeamTab(project?: string, connection?: string): TeamTabState 
   const [loaded, setLoaded] = useState<{ key: string; state: TeamTabState }>()
   useEffect(() => {
     if (!project || !user) return
-    return watchTeamTab(project, key, source, state => setLoaded({ key, state }))
-  }, [project, source, user, key])
+    return watchTeamTab(project, key, source, state => setLoaded({ key, state }), surface === 'sidebar')
+  }, [project, source, user, key, surface])
   // Try again is the person asking: it forgets remembered refusals so the server answers afresh (#3790).
   const retry = useCallback(() => {
     const existing = tabCache.get(key)

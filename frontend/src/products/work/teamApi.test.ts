@@ -146,6 +146,32 @@ async function flushMicrotasks() {
   for (let i = 0; i < 10; i++) await Promise.resolve()
 }
 
+it('loads a sidebar opened after a hidden passive subscription without resuming background polling (#7568)', async () => {
+  vi.useFakeTimers()
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+  const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+    remoteFetchResponse(200, { team: { on: true, folder: { id: 'folder' } }, agents: [] }),
+  )
+  function Probe({ open }: { open: boolean }) {
+    const state = useTeamTab('hidden-team', 'conn-1', open ? 'sidebar' : undefined)
+    return React.createElement('span', null, state.target?.folderId)
+  }
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  try {
+    const passive = React.createElement(Probe, { open: false })
+    await act(async () => { root.render(React.createElement(React.Fragment, null, passive)) })
+    expect(fetchMock).not.toHaveBeenCalled()
+    await act(async () => { root.render(React.createElement(React.Fragment, null, passive, React.createElement(Probe, { open: true }))) })
+    await act(async () => { await flushMicrotasks() })
+    expect(host.textContent).toBe('folderfolder')
+    await act(async () => { vi.advanceTimersByTime(120000); await flushMicrotasks() })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  } finally {
+    await act(async () => root.unmount())
+  }
+})
+
 it('stops watchTeamTab timers, liveFeed, and second-subscriber retry on steady 403 and re-arms on retry or matching update (#5871)', async () => {
   vi.useFakeTimers()
   const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(

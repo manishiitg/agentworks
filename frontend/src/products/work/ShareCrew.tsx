@@ -32,7 +32,7 @@ const toOwnAgent = (projectId: string, draft: string) => {
  * sends their change to the existing routes. The same page for the owner and every teammate.
  */
 export function ShareCrew({ projectId, onBack, goOnline, people, workspacePath }: { projectId: string; workspacePath?: string; onBack?: () => void; goOnline?: TeamGoOnline; people?: ReactNode }) {
-  const state = useTeamTab(projectId)
+  const state = useTeamTab(projectId, undefined, 'sidebar')
   const { target } = state
   const [page, setPage] = useState<CrewSharePage>()
   const [error, setError] = useState('')
@@ -55,6 +55,10 @@ export function ShareCrew({ projectId, onBack, goOnline, people, workspacePath }
   if (state.unbound) return <TeamTab projectId={projectId} goOnline={goOnline} onBack={onBack} />
   // Someone who can't read the Team tab still reaches who can use this online project.
   if (people && (!page || !target) && (error || state.error)) return <div><ProjectPageHeader title="People" onBack={onBack}/><div className={PROJECT_PAGE_BODY}>{people}</div></div>
+  if (!target && state.error) return <div role="alert" className="p-4 text-sm text-muted-foreground">
+    <p>{state.error}</p>
+    <button type="button" className="mt-2 underline" onClick={state.retry}>Try again</button>
+  </div>
   if (!page || !target) return error ? <p role="alert" className="p-4 text-xs text-muted-foreground">{error}</p> : <p role="status" className="p-4 text-sm text-muted-foreground">{teamSettlingServer(projectId) ? `Putting this project online on ${teamSettlingServer(projectId)}…` : 'Loading…'}</p>
   const option = page.options.find(item => item.key === 'team')
   if (!option) return null
