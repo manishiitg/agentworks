@@ -305,7 +305,7 @@ func (api *StreamingAPI) registerMultiAgentSkillToolsIn(registrar interface {
 			"type": "object",
 			"properties": map[string]interface{}{
 				"plugin_scope":  map[string]any{"type": "string", "enum": []string{"project", "personal"}, "description": "Default project. Use personal only when asked for all your own projects on this host. Inspect and confirm in the same scope. For personal changes use the base from personal, not installed. Project pins win."},
-				"plugin_action": map[string]any{"type": "string", "enum": []string{"list", "inspect", "install", "rollback", "remove"}, "description": "Project package action. Use source=plugins for list, rollback or remove."},
+				"plugin_action": map[string]any{"type": "string", "enum": []string{"list", "inspect", "install", "rollback", "remove", "hide", "show"}, "description": "Hide/show a personal plugin in this project only using source=plugins, plugin_scope=personal, plugin_id and current plugin_base. Use source=plugins for list, rollback or remove."},
 				"plugin_id":     map[string]any{"type": "string", "description": "Exact package id returned by inspection."},
 				"plugin_choice": map[string]any{"type": "string", "description": "One entry from choices, if prompted."},
 				"plugin_digest": map[string]any{"type": "string", "description": "Reviewed preview digest for installation."},

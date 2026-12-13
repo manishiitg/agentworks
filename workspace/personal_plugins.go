@@ -28,6 +28,8 @@ func (w skillWorkspace) personalStore(actor string) (skillWorkspace, bool) {
 	return w, true
 }
 
+func visibilityKey(project string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(project))) }
+
 type effectivePackage struct {
 	pluginRecord
 	store skillWorkspace
@@ -64,7 +66,7 @@ func (w skillWorkspace) effectivePackages(actor string) ([]effectivePackage, err
 	}
 	taken := projectAliases(project)
 	for id, p := range idx {
-		if _, pinned := project[id]; pinned {
+		if _, pinned := project[id]; pinned || p.HiddenIn[visibilityKey(w.crew.ID)] {
 			continue
 		}
 		skills := p.Current.Skills
@@ -84,6 +86,9 @@ func (w skillWorkspace) effectivePackages(actor string) ([]effectivePackage, err
 func (w skillWorkspace) managePackages(actor string, r pluginbundle.Request, b pluginbundle.Bundle) (pluginResult, error) {
 	personal, ok := w.personalStore(actor)
 	private := r.Scope == "personal"
+	if !private && (r.Action == "hide" || r.Action == "show") {
+		return pluginResult{}, errors.New("only personal plugins can be hidden")
+	}
 	if private && !ok || !private && r.Scope != "" && r.Scope != "project" {
 		return pluginResult{}, errors.New("plugin scope unavailable")
 	}
@@ -92,6 +97,7 @@ func (w skillWorkspace) managePackages(actor string, r pluginbundle.Request, b p
 	}
 	list := pluginbundle.Request{Action: "list", IncludeInventory: r.IncludeInventory}
 	projectReq, personalReq := r, list
+	personalReq.Scope = "personal"
 	if private {
 		projectReq, personalReq = list, r
 	}
@@ -124,12 +130,18 @@ func (w skillWorkspace) managePackages(actor string, r pluginbundle.Request, b p
 		for _, p := range project.Installed {
 			pins[p.Current.ID] = p
 		}
+		hidden := map[string]bool{}
+		for _, p := range own.Installed {
+			hidden[p.Current.ID] = p.Hidden
+		}
 		taken := projectAliases(pins)
 		for id, v := range own.Inventory {
 			v.Scope = "personal"
 			_, pinned := pins[id]
 			for alias := range v.Guides {
-				if pinned || taken[strings.ToLower(alias)] {
+				if hidden[id] {
+					v.Guides[alias] = "hidden"
+				} else if pinned || taken[strings.ToLower(alias)] {
 					v.Guides[alias] = "project_override"
 				}
 			}

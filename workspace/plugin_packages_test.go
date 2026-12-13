@@ -87,7 +87,8 @@ func TestPluginReleaseLifecycle(t *testing.T) {
 	r.ID = p.ID
 	r.Digest = p.Digest
 	r.Selected = []string{"demo"}
-	a := change(r).Installed[0].Current
+	first := change(r).Installed[0]
+	a := first.Current
 	// The view is opt-in and must agree with the actual workspace documents.
 	if change(pluginbundle.Request{Action: "list"}).Inventory != nil {
 		t.Fatal("ordinary package list scanned guides")
@@ -175,6 +176,9 @@ func TestPluginReleaseLifecycle(t *testing.T) {
 	}
 	call("/plugins", r, 400)
 	restored := change(pluginbundle.Request{Action: "rollback", ID: p.ID, Base: b.Digest})
+	if first.Activation == "" || first.Activation == restored.Installed[0].Activation {
+		t.Fatal("rollback restored approval identity")
+	}
 	if restored.Installed[0].Current.Digest != a.Digest {
 		t.Fatal("rollback lost selection")
 	}
@@ -304,6 +308,18 @@ func TestPersonalPluginScopes(t *testing.T) {
 		t.Fatal("support missing")
 	}
 	call("second", "other", "/files", files, 404)
+	visibility := map[string]any{"action": "personal:hide", "scope": "personal", "id": own.Current.ID, "base": own.Current.Digest}
+	call("first", "other", "/plugins", visibility, 400)
+	hidden := call("first", "owner", "/plugins", visibility, 200)
+	if !strings.Contains(hidden, `"hidden":true`) || strings.Contains(hidden, "hidden_in") {
+		t.Fatal("private preferences not projected")
+	}
+	check("first", "owner", false)
+	check("second", "owner", true)
+	call("first", "owner", "/files", files, 404)
+	visibility["action"] = "personal:show"
+	call("first", "owner", "/plugins", visibility, 200)
+	check("first", "owner", true)
 	pin := install("project", "other")
 	check("first", "owner", false)
 	check("second", "owner", true)

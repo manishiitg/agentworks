@@ -76,3 +76,21 @@ it('reviews an independent personal copy and warns before revealing it', async (
   expect(host.querySelectorAll('button').length).toBeGreaterThan(2)
   await act(async () => root.unmount())
 })
+
+it('hides a personal plugin just in this project, then offers to show it again', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const current: PackageRelease = { id: 'sample', version: '1', source: 'example/sample', choice: '', name: 'sample', digest: 'personal', skills: [] }
+  const api = vi.mocked(skillsApi.packages)
+  const result = { personal_available: true, installed: [], personal: [{ current }] }
+  api.mockResolvedValueOnce(result).mockResolvedValueOnce({ ...result, personal: [{ current, hidden: true }] }).mockResolvedValueOnce(result)
+  await act(async () => root.render(<PluginPackagesPanel workspacePath="Crew/example" onChanged={vi.fn()} />))
+  for (const action of ['hide', 'show']) {
+    const button = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.trim().toLowerCase() === action + ' in this project')
+    expect(button).toBeTruthy()
+    await act(async () => { button!.click() })
+    expect(api).toHaveBeenLastCalledWith('Crew/example', expect.objectContaining({ action, scope: 'personal', id: 'sample', base: 'personal' }))
+  }
+  await act(async () => root.unmount())
+})

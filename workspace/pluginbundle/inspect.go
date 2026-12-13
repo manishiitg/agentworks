@@ -51,15 +51,16 @@ type Skill struct {
 	Setup       bool     `json:"setup,omitempty"`
 }
 type Release struct {
-	Format      string   `json:"format,omitempty"`
-	Unavailable []string `json:"unavailable,omitempty"`
-	ID          string   `json:"id"`
-	Source      string   `json:"source"`
-	Choice      string   `json:"choice"`
-	Name        string   `json:"name"`
-	Version     string   `json:"version"`
-	Digest      string   `json:"digest"`
-	Skills      []Skill  `json:"skills"`
+	ComponentDigest string   `json:"component_digest,omitempty"`
+	Format          string   `json:"format,omitempty"`
+	Unavailable     []string `json:"unavailable,omitempty"`
+	ID              string   `json:"id"`
+	Source          string   `json:"source"`
+	Choice          string   `json:"choice"`
+	Name            string   `json:"name"`
+	Version         string   `json:"version"`
+	Digest          string   `json:"digest"`
+	Skills          []Skill  `json:"skills"`
 }
 type Bundle struct {
 	Release
@@ -469,6 +470,20 @@ func parse(t tree, choice, source string) (Bundle, error) {
 		b.Skills = append(b.Skills, item)
 	}
 	sort.Slice(b.Skills, func(i, j int) bool { return b.Skills[i].Name < b.Skills[j].Name })
+	// Optional components stay disabled. Bind the exact package tree (including
+	// nested helpers and dependency locks) without storing command text or environment.
+	if len(b.Unavailable) > 0 {
+		keys := make([]string, 0, len(t))
+		for name := range t {
+			keys = append(keys, name)
+		}
+		sort.Strings(keys)
+		h := sha256.New()
+		for _, name := range keys {
+			fmt.Fprintf(h, "%d:%s:%x;", len(name), name, sha256.Sum256(t[name]))
+		}
+		b.ComponentDigest = fmt.Sprintf("%x", h.Sum(nil))
+	}
 	b.Source = source
 	b.Name = m.Name
 	b.Choice = choice
