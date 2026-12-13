@@ -14,26 +14,16 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 )
 
-// Worker forward for next cards and plain-text person replies (#6139, updated 13 Dec):
-// - A worker chat's reply that ends with a next card (the ```next block, chat_reply_style.go) counts down like a
-//   question card — whether the person, a schedule, or another agent started the turn. When nobody picks in time,
-//   the card's summary, question and answers go to the parent, which picks one (or "nothing for now") and messages
-//   the worker.
-// - A worker chat's plain-text reply (no next card, no open question) on a person-typed turn also counts down and
-//   sends a capped digest to the parent so nothing the person kicked off goes unacknowledged; the parent is told
-//   to only message the worker back if action is actually needed (no ping-pong).
-// The same per-worker wait setting (default 15m, 0 = off), left-menu countdown, Send now / Keep for me, and
-// one-level-up cap apply. A new turn in the worker, or the person writing, stops it.
+// Worker forward for next cards (#6139, updated 13 Dec): a worker chat's reply that ends with a next card
+// (the ```next block, chat_reply_style.go) counts down like a question card — whether the person, a schedule,
+// or another agent started the turn. When nobody picks in time, the card's summary, question and answers go to
+// the parent, which picks one (or "nothing for now") and messages the worker. The same per-worker wait setting
+// (default 15m, 0 = off), card line, left-menu countdown, Send now / Keep for me, and one-level-up cap apply.
+// Plain-text replies without a next card or question card do not forward. A new turn in the worker, or the
+// person writing, stops it.
 
-// workerNextCardPromptID is the next-card / plain-reply forward id on the forward route (one active per chat).
+// workerNextCardPromptID is the next card's id on the forward route (a chat has one next card at a time).
 const workerNextCardPromptID = "next-card"
-
-const (
-	workerForwardKindNextCard = "next_card"
-	workerForwardKindReply    = "reply"
-	workerReplyQueryMaxRunes  = 400
-	workerReplyBodyMaxRunes   = 1500
-)
 
 // workerNextCardSettle is how long after a turn ends its reply is read, so the stored completion is there.
 var workerNextCardSettle = 2 * time.Second
@@ -43,7 +33,6 @@ var workerNextCardSettle = 2 * time.Second
 var workerNextCardRestoreOverdueDelay = 15 * time.Second
 
 type workerNextCard struct {
-	Kind          string // "next_card" (default) or "reply" (plain-text person reply)
 	EventID       string // the stored reply
 	At            time.Time
 	Minutes       int
@@ -54,13 +43,11 @@ type workerNextCard struct {
 	Summary       string
 	Question      string
 	Options       []string
-	UserQuery     string // for Kind=="reply": capped person prompt
-	ReplyText     string // for Kind=="reply": capped worker reply
 	timer         *time.Timer
 }
 
 type persistedWorkerNextCard struct {
-	Kind          string    `json:"kind,omitempty"`
+	Kind          string    `json:"kind,omitempty"` // legacy persisted field; non-next_card entries are pruned on startup
 	EventID       string    `json:"event_id,omitempty"`
 	At            time.Time `json:"at"`
 	Minutes       int       `json:"minutes"`
@@ -71,20 +58,6 @@ type persistedWorkerNextCard struct {
 	Summary       string    `json:"summary,omitempty"`
 	Question      string    `json:"question,omitempty"`
 	Options       []string  `json:"options,omitempty"`
-	UserQuery     string    `json:"user_query,omitempty"`
-	ReplyText     string    `json:"reply_text,omitempty"`
-}
-
-func truncateWorkerForwardRunes(text string, maxRunes int) string {
-	text = strings.TrimSpace(text)
-	if maxRunes <= 0 || len(text) <= maxRunes {
-		return text
-	}
-	runes := []rune(text)
-	if len(runes) <= maxRunes {
-		return text
-	}
-	return strings.TrimSpace(string(runes[:maxRunes])) + "…"
 }
 
 var (
@@ -112,7 +85,6 @@ func saveWorkerNextCardsLocked() {
 			continue
 		}
 		payload[sid] = persistedWorkerNextCard{
-			Kind:          firstNonEmptyTrimmed(card.Kind, workerForwardKindNextCard),
 			EventID:       card.EventID,
 			At:            card.At.UTC(),
 			Minutes:       card.Minutes,
@@ -123,8 +95,6 @@ func saveWorkerNextCardsLocked() {
 			Summary:       card.Summary,
 			Question:      card.Question,
 			Options:       append([]string(nil), card.Options...),
-			UserQuery:     card.UserQuery,
-			ReplyText:     card.ReplyText,
 		}
 	}
 	raw, _ := json.Marshal(payload)
@@ -170,19 +140,18 @@ func (api *StreamingAPI) recoverWorkerNextCards() (restored, pruned int) {
 	dirty := false
 	for sid, rec := range saved {
 		sid = strings.TrimSpace(sid)
-		kind := firstNonEmptyTrimmed(rec.Kind, workerForwardKindNextCard)
-		if sid == "" || strings.TrimSpace(rec.ParentKey) == "" || rec.At.IsZero() {
+		legacyKind := strings.TrimSpace(rec.Kind)
+		if sid == "" || strings.TrimSpace(rec.ParentKey) == "" || rec.At.IsZero() || (legacyKind != "" && legacyKind != "next_card") {
 			dirty = true
 			pruned++
 			continue
 		}
-		if kind == workerForwardKindNextCard && rec.EventID != "" && isDismissedNextCard(sid, rec.EventID) {
+		if rec.EventID != "" && isDismissedNextCard(sid, rec.EventID) {
 			dirty = true
 			pruned++
 			continue
 		}
 		card := &workerNextCard{
-			Kind:          kind,
 			EventID:       rec.EventID,
 			At:            rec.At.UTC(),
 			Minutes:       rec.Minutes,
@@ -193,8 +162,6 @@ func (api *StreamingAPI) recoverWorkerNextCards() (restored, pruned int) {
 			Summary:       rec.Summary,
 			Question:      rec.Question,
 			Options:       append([]string(nil), rec.Options...),
-			UserQuery:     rec.UserQuery,
-			ReplyText:     rec.ReplyText,
 		}
 		delay := card.At.Sub(now)
 		if delay < workerNextCardRestoreOverdueDelay {
@@ -209,7 +176,7 @@ func (api *StreamingAPI) recoverWorkerNextCards() (restored, pruned int) {
 		workerNextCards[sessionID] = card
 		workerNextCardsMu.Unlock()
 		restored++
-		log.Printf("[WORKER_FORWARD] event=waiting session=%s prompt=%s parent=%s minutes=%d kind=%s reason=restored", sessionID, workerNextCardPromptID, card.ParentKey, card.Minutes, kind)
+		log.Printf("[WORKER_FORWARD] event=waiting session=%s prompt=%s parent=%s minutes=%d kind=next_card reason=restored", sessionID, workerNextCardPromptID, card.ParentKey, card.Minutes)
 	}
 	if dirty {
 		workerNextCardsMu.Lock()
@@ -238,7 +205,7 @@ func parseWorkerNextCard(text string) *workerNextCard {
 }
 
 // workerNextCardAfterTurn ensures the session's active next card is populated and starts a worker chat's
-// countdown once a turn ends with a next card — or with a plain-text reply to a person-typed turn.
+// countdown once a turn ends with a next card.
 func (api *StreamingAPI) workerNextCardAfterTurn(sessionID, trigger string, personTurn bool) {
 	if api == nil || api.eventStore == nil || strings.TrimSpace(sessionID) == "" || api.sessionTurnRunning(sessionID) {
 		return
@@ -259,28 +226,11 @@ func (api *StreamingAPI) workerNextCardAfterTurn(sessionID, trigger string, pers
 				options = append(options, opt.Text)
 			}
 			card = &workerNextCard{
-				Kind:     workerForwardKindNextCard,
 				EventID:  parsed.EventID,
 				Summary:  parsed.Summary,
 				Question: parsed.Question,
 				Options:  options,
 			}
-		}
-	}
-	if card == nil && personTurn {
-		// Don't start a plain-reply countdown if a question/plan approval card is already waiting.
-		if waiting, _, _, _ := api.deriveSessionUserInputState(sessionID); waiting {
-			return
-		}
-		eventID, replyText, userQuery, ok := latestTurnPlainReply(rows)
-		if !ok {
-			return
-		}
-		card = &workerNextCard{
-			Kind:      workerForwardKindReply,
-			EventID:   eventID,
-			UserQuery: truncateWorkerForwardRunes(userQuery, workerReplyQueryMaxRunes),
-			ReplyText: truncateWorkerForwardRunes(replyText, workerReplyBodyMaxRunes),
 		}
 	}
 	if card == nil {
@@ -301,12 +251,11 @@ func (api *StreamingAPI) workerNextCardAfterTurn(sessionID, trigger string, pers
 	if workspacePath == "" {
 		workspacePath = strings.TrimSpace(tab.Record.WorkspacePath)
 	}
-	kind := firstNonEmptyTrimmed(card.Kind, workerForwardKindNextCard)
 	parentName := workerParentName(ctx, owner, tab.ProfileID, tab.Identity.ForkedFrom)
-	plan := planWorkerForwardFor(tab.Identity, parentName, kind, trigger, false, false, personTurn)
+	plan := planWorkerForwardFor(tab.Identity, parentName, "next_card", trigger, false, false, personTurn)
 	if plan.Reason != "" {
 		if plan.Reason != "not_worker" {
-			log.Printf("[WORKER_FORWARD] event=kept session=%s prompt=%s parent=%s reason=%s kind=%s", sessionID, workerNextCardPromptID, plan.ParentKey, plan.Reason, kind)
+			log.Printf("[WORKER_FORWARD] event=kept session=%s prompt=%s parent=%s reason=%s kind=next_card", sessionID, workerNextCardPromptID, plan.ParentKey, plan.Reason)
 		}
 		return
 	}
@@ -320,7 +269,7 @@ func (api *StreamingAPI) workerNextCardAfterTurn(sessionID, trigger string, pers
 	workerNextCards[sessionID] = card
 	saveWorkerNextCardsLocked()
 	workerNextCardsMu.Unlock()
-	log.Printf("[WORKER_FORWARD] event=waiting session=%s prompt=%s parent=%s minutes=%d kind=%s options=%d", sessionID, workerNextCardPromptID, plan.ParentKey, plan.Minutes, kind, len(card.Options))
+	log.Printf("[WORKER_FORWARD] event=waiting session=%s prompt=%s parent=%s minutes=%d kind=next_card options=%d", sessionID, workerNextCardPromptID, plan.ParentKey, plan.Minutes, len(card.Options))
 	api.observeRuntimeSnapshot(sessionID)
 	api.publishSessionChanged(sessionID)
 }
@@ -357,14 +306,13 @@ func (api *StreamingAPI) dropWorkerNextCard(sessionID, reason string) bool {
 	if card.timer != nil {
 		card.timer.Stop()
 	}
-	kind := firstNonEmptyTrimmed(card.Kind, workerForwardKindNextCard)
-	log.Printf("[WORKER_FORWARD] event=kept session=%s prompt=%s parent=%s reason=%s kind=%s", sessionID, workerNextCardPromptID, card.ParentKey, reason, kind)
+	log.Printf("[WORKER_FORWARD] event=kept session=%s prompt=%s parent=%s reason=%s kind=next_card", sessionID, workerNextCardPromptID, card.ParentKey, reason)
 	api.observeRuntimeSnapshot(sessionID)
 	api.publishSessionChanged(sessionID)
 	return true
 }
 
-// forwardNextCardToParent sends the card or plain reply to the parent (via timer or person) unless dropped first.
+// forwardNextCardToParent sends the card to the parent (via timer or person) unless dropped first.
 func (api *StreamingAPI) forwardNextCardToParent(sessionID string, card *workerNextCard, via string) bool {
 	if via == "timer" && api != nil && api.sessionTurnRunning(sessionID) {
 		workerNextCardsMu.Lock()
@@ -386,24 +334,12 @@ func (api *StreamingAPI) forwardNextCardToParent(sessionID string, card *workerN
 	if card.timer != nil {
 		card.timer.Stop()
 	}
-	kind := firstNonEmptyTrimmed(card.Kind, workerForwardKindNextCard)
-	if kind == workerForwardKindReply {
-		// Plain-text replies do not store workerForwardsOut: the parent is asked to only message the worker
-		// back when action is needed, so the worker must not sit stuck in "Waiting on parent".
-		log.Printf("[WORKER_FORWARD] event=forwarded session=%s prompt=%s parent=%s via=%s minutes=%d kind=%s", sessionID, workerNextCardPromptID, card.ParentKey, via, card.Minutes, kind)
-		api.observeRuntimeSnapshot(sessionID)
-		api.publishSessionChanged(sessionID)
-		go api.tellParentFromWorker(context.Background(), card.Owner, sessionID, workerNextCardPromptID, card.ParentKey, func(name, address string) string {
-			return workerPlainReplyText(name, address, card, via)
-		})
-		return true
-	}
 	if persistDismissedNextCard(sessionID, card.EventID) {
 		log.Printf("[NEXT_CARD] event=resolved session=%s reason=forwarded saved=true event_id=%s", sessionID, card.EventID)
 	}
 	setActiveNextCard(sessionID, nil, "forwarded")
 	workerForwardsOut.Store(sessionID, workerForwardOut{PromptID: workerNextCardPromptID, Parent: card.Parent, ParentKey: card.ParentKey, Owner: card.Owner})
-	log.Printf("[WORKER_FORWARD] event=forwarded session=%s prompt=%s parent=%s via=%s minutes=%d kind=%s", sessionID, workerNextCardPromptID, card.ParentKey, via, card.Minutes, kind)
+	log.Printf("[WORKER_FORWARD] event=forwarded session=%s prompt=%s parent=%s via=%s minutes=%d kind=next_card", sessionID, workerNextCardPromptID, card.ParentKey, via, card.Minutes)
 	api.observeRuntimeSnapshot(sessionID)
 	api.publishSessionChanged(sessionID)
 	go api.tellParentFromWorker(context.Background(), card.Owner, sessionID, workerNextCardPromptID, card.ParentKey, func(name, address string) string {
@@ -423,26 +359,6 @@ func workerNextCardText(workerName, address string, card *workerNextCard, via st
 	}
 	lines = append(lines, card.Question, "Options: "+strings.Join(card.Options, " / "))
 	return strings.Join(lines, "\n") + "\n\nPick one, or tell it \"Nothing for now\" when it should stop. " + fmt.Sprintf(workerForwardRules, address)
-}
-
-const workerPlainReplyRules = "Review it and acknowledge briefly in your own chat. " +
-	"Only message the worker back (messages action=ask target=%s) if there is an unanswered question, a blocker, or a clear next step within your authority (from your brief, your chat, the repo and the decisions log); otherwise do not message the worker back. " +
-	"If it needs the person's decision (money, access, sharing or Team membership, logins or secrets, deleting or migrating data, client-server deploys, anything outward-facing, or what they said they decide), send the person a Needs-you card (messages, target=person:<name>, with buttons) with your recommendation. " +
-	"Don't pass it further up."
-
-func workerPlainReplyText(workerName, address string, card *workerNextCard, via string) string {
-	why := fmt.Sprintf("The person didn't reply in %d min, so it comes to you to review.", card.Minutes)
-	if via == "person" {
-		why = "The person sent this reply to you to review."
-	}
-	lines := []string{fmt.Sprintf("[Reply from your worker %s] %s", workerName, why)}
-	if card.UserQuery != "" {
-		lines = append(lines, "Person asked: "+card.UserQuery)
-	}
-	if card.ReplyText != "" {
-		lines = append(lines, "Worker replied:\n"+card.ReplyText)
-	}
-	return strings.Join(lines, "\n\n") + "\n\n" + fmt.Sprintf(workerPlainReplyRules, address)
 }
 
 // workerNextCardAction runs the card's Send to parent now (now), Keep for me (keep), and Dismiss (dismiss).

@@ -74,19 +74,3 @@ it('shows a next card\'s countdown and that it was sent', async () => {
     await act(async () => root.unmount())
   }
 })
-
-it('shows a standalone countdown strip for a plain-text worker reply', async () => {
-  const { NextCardForwardLine } = await import('./WorkerForwardLine')
-  const host = document.createElement('div'), root = createRoot(host)
-  const actions: string[] = []
-  try {
-    const forwardAt = new Date(Date.now() + 8 * 60000 - 1000).toISOString()
-    await act(async () => root.render(<NextCardForwardLine kind="reply" forwardAt={forwardAt} parent="chat & coding agents" onAction={async action => { actions.push(action) }} />))
-    const strip = host.querySelector('[data-testid="worker-reply-forward-line"]')
-    expect(strip?.textContent).toContain("Sends to chat & coding agents in 8 min if you don't reply.")
-    await act(async () => { [...host.querySelectorAll('button')].find(b => b.textContent === 'Send to chat & coding agents now')!.click() })
-    expect(actions).toEqual(['now'])
-  } finally {
-    await act(async () => root.unmount())
-  }
-})

@@ -430,55 +430,6 @@ func latestTurnNextCard(rows []storeevents.Event) *apicontract.RuntimeNextCard {
 	return nil
 }
 
-func userMessageCleanText(event storeevents.Event) string {
-	text := strings.TrimSpace(chatRulesEventField(event, "content"))
-	if text == "" {
-		return ""
-	}
-	for _, marker := range []string{"\n\n⚙️ Chat settings:", "\n\n⚙️ Turn context:"} {
-		if idx := strings.Index(text, marker); idx >= 0 {
-			text = strings.TrimSpace(text[:idx])
-		}
-	}
-	return text
-}
-
-// latestTurnPlainReply returns the most recent completed reply when it did NOT end with a ```next card
-// and belongs to a person-typed turn, along with the person's prompt for that turn.
-func latestTurnPlainReply(rows []storeevents.Event) (eventID, replyText, userQuery string, ok bool) {
-	for i := len(rows) - 1; i >= 0; i-- {
-		switch rows[i].Type {
-		case "user_message":
-			return "", "", "", false
-		case "unified_completion", "llm_generation_end":
-			text := completionEventText(rows[i])
-			if text == "" {
-				continue
-			}
-			if parseNextCard(text) != nil {
-				return "", "", "", false
-			}
-			// Find the nearest user_message for this turn (before any earlier non-empty completion).
-			for j := i - 1; j >= 0; j-- {
-				switch rows[j].Type {
-				case "user_message":
-					if isNonPersonUserMessageEvent(rows[j]) {
-						return "", "", "", false
-					}
-					userQuery = userMessageCleanText(rows[j])
-					return rows[i].ID, text, userQuery, true
-				case "unified_completion", "llm_generation_end":
-					if completionEventText(rows[j]) != "" {
-						return rows[i].ID, text, "", true
-					}
-				}
-			}
-			return rows[i].ID, text, "", true
-		}
-	}
-	return "", "", "", false
-}
-
 // lastReplyNextCard returns the structured next card on the chat's latest person-facing reply,
 // walking past intervening pure peer agent-to-agent / non-person turns so another agent messaging
 // the chat never hides the person's unanswered Next steps card.
