@@ -3,9 +3,6 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"github.com/manishiitg/coding-agent-loop/workspace/pluginbundle"
-	unifiedevents "github.com/manishiitg/mcpagent/events"
-	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -13,6 +10,8 @@ import (
 	"github.com/gorilla/mux"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/accesstokens"
+	"github.com/manishiitg/coding-agent-loop/workspace/pluginbundle"
+	unifiedevents "github.com/manishiitg/mcpagent/events"
 )
 
 func TestPluginPinIsolation(t *testing.T) {
