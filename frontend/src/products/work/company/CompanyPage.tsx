@@ -8,7 +8,7 @@ import { openProductWorkspace } from '../../../utils/productWorkspaceNavigation'
 import { BrainMark } from '../../knowledgebase/BrainMark'
 import { VaultMark } from '../../mcp-gateway/VaultMark'
 import { CompanyKeysPanel } from '../../mcp-gateway/CompanyKeysPanel'
-import { BotChatPage, BotsDirectory, useBots } from '../bots/BotsPage'
+import { BotsDirectory, useBots } from '../bots/BotsPage'
 import { useCompanyPageStore, type CompanyTab } from './companyPageStore'
 import { CompanyAppsPanel } from './CompanyAppsPanel'
 import { CompanySkillsPanel } from './CompanySkillsPanel'
@@ -27,11 +27,6 @@ const TeamsOverviewPage = lazy(() => import('../../../components/workspace/Teams
  * through (#6306); the server's admin check decides, the tab only hides it.
  */
 export default function CompanyPage() {
-  const chat = useCompanyPageStore(state => state.chat)
-  return chat ? <BotChatPage key={chat} botId={chat} /> : <CompanyTabs />
-}
-
-function CompanyTabs() {
   const tab = useCompanyPageStore(state => state.tab)
   const show = useCompanyPageStore(state => state.show)
   const close = useCompanyPageStore(state => state.setOpen)

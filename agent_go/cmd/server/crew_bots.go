@@ -82,8 +82,8 @@ func crewBotAdmits(rec projectOwnerRecord, key, user string) bool {
 	return false
 }
 
-// crewBotAdmitsAny says whether a bot of the project at root admits user. It opens the project to them in Run mode,
-// as any shared project does, but the project is not listed in their Projects: they reach it through Bots.
+// crewBotAdmitsAny says whether a bot of the project at root admits user. It lets them resolve the project to call the
+// bot's functions; it never lets them chat with it (#7844). The project is not listed in their Projects.
 func crewBotAdmitsAny(root, user string) bool {
 	rec, ok := crewOwnerRecordAt(root)
 	if !ok {
@@ -115,27 +115,6 @@ func crewBotAgent(ctx context.Context, rec projectOwnerRecord, key string) (crew
 		}
 	}
 	return crewOwnerChat{}, false
-}
-
-// crewBotSharedAgents are the bots of the project at root that admit caller, as shared agents (for the project's Ask
-// chat and ask_crew with chat_id).
-func crewBotSharedAgents(ctx context.Context, caller, root string) []sharedCrewAgent {
-	rec, ok := crewOwnerRecordAt(root)
-	if !ok {
-		return nil
-	}
-	out := []sharedCrewAgent{}
-	for _, key := range crewBotKeys(rec) {
-		if !crewBotAdmits(rec, key, caller) {
-			continue
-		}
-		tab, found := crewBotAgent(ctx, rec, key)
-		if !found {
-			continue
-		}
-		out = append(out, sharedCrewAgent{ChatID: key, Name: firstNonEmptyTrimmed(tab.Identity.Name, tab.Record.Title, "Agent"), Purpose: tab.Identity.Purpose, Examples: tab.Identity.Examples, Selected: true, OwnerName: crewOwnerDisplayName(tab.OwnerID), tab: tab})
-	}
-	return out
 }
 
 func crewBotKeys(rec projectOwnerRecord) []string {
@@ -173,12 +152,12 @@ func (o crewBotOffer) view(schema bool) crewBotFunction {
 	return out
 }
 
-// crewBotOffers lists what a bot of the project at root may offer besides Ask: the project's agent functions, then the
+// crewBotOffers lists what a bot of the project at root may offer: the project's agent functions, then the
 // functions of each of its workflows. A workflow function whose name is already taken is left out (logged), since
 // callers name a bot function by its name alone.
 func crewBotOffers(ctx context.Context, rec projectOwnerRecord, root string) []crewBotOffer {
 	out := []crewBotOffer{}
-	taken := map[string]bool{"ask": true}
+	taken := map[string]bool{}
 	target := triggerTarget{Kind: triggerCallerCrew, Path: root, CrewID: rec.ProjectID, CrewProfile: rec.Product, CrewOwner: rec.OwnerID}
 	if functions, err := readCrewFunctions(ctx, target); err == nil {
 		for _, fn := range offeredCrewFunctions(ctx, target, functions) {
@@ -236,10 +215,7 @@ type crewBotView struct {
 }
 
 func crewBotFunctionsFor(ctx context.Context, rec projectOwnerRecord, root string, bot crewBot) []crewBotFunction {
-	out := []crewBotFunction{{Name: "ask", Description: "Ask it anything in your own chat."}}
-	if len(bot.Functions) == 0 {
-		return out
-	}
+	out := []crewBotFunction{}
 	for _, offer := range crewBotOffers(ctx, rec, root) {
 		if containsID(bot.Functions, offer.fn.Name) {
 			out = append(out, offer.view(true))
@@ -456,9 +432,6 @@ func applyCrewBotChangeChecked(ctx context.Context, caller string, change crewBo
 		offers := crewBotOffers(ctx, rec, root)
 		names := []string{}
 		for _, name := range *change.Functions {
-			if name == "ask" {
-				continue
-			}
 			if _, found := findCrewBotOffer(offers, name); !found {
 				return nil, fmt.Errorf("The project has no function %q.", name)
 			}
@@ -637,7 +610,7 @@ func (api *StreamingAPI) crewBotCall(w http.ResponseWriter, r *http.Request, cal
 	}
 	if !containsID(rec.Bots[botID].Functions, function) {
 		log.Printf("[CREW_BOT] event=call_refused bot=%s user=%s function=%q reason=function_not_offered offered=%d", botID, caller, function, len(rec.Bots[botID].Functions))
-		externalError(w, 404, "not_found", "This bot has no such function. Ask it in its chat instead.")
+		externalError(w, 404, "not_found", "This bot has no such function. See bots action=list for its functions.")
 		return
 	}
 	if args == nil {
@@ -712,8 +685,6 @@ func crewBotWorkflowCallReadable(claims *UserClaims, call *crewFunctionCall) boo
 // GET  /api/bots/agent?workspace=&agent=  the maker's card for one agent
 // PUT  /api/bots/agent                    save the maker's change
 // POST /api/bots/call                     call one of a bot's functions
-// POST /api/bots/ask                      ask a bot (a Mac project's agents, through the Mac's sign-in)
-// GET  /api/bots/read?inbox_id=           read the bot's answer to an ask
 // GET  /api/bots/avatar?bot=&revision=   the bot's photo, for someone it admits
 func (api *StreamingAPI) handleCrewBots(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
@@ -732,22 +703,6 @@ func (api *StreamingAPI) handleCrewBots(w http.ResponseWriter, r *http.Request) 
 	switch {
 	case r.Method == http.MethodGet && strings.HasSuffix(path, "/bots/avatar"):
 		serveCrewBotAvatar(w, r, caller)
-	case r.Method == http.MethodPost && strings.HasSuffix(path, "/bots/ask"):
-		var body struct {
-			Bot          string `json:"bot"`
-			Message      string `json:"message"`
-			InboxID      string `json:"inbox_id"`
-			SubmissionID string `json:"submission_id"`
-		}
-		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10))
-		decoder.DisallowUnknownFields()
-		if decoder.Decode(&body) != nil || decoder.Decode(new(any)) != io.EOF {
-			externalError(w, 400, "invalid_arguments", "invalid bot ask")
-			return
-		}
-		api.externalBotsCall(w, r, map[string]any{"action": "ask", "bot": body.Bot, "message": body.Message, "inbox_id": body.InboxID, "submission_id": body.SubmissionID})
-	case r.Method == http.MethodGet && strings.HasSuffix(path, "/bots/read"):
-		api.externalBotsCall(w, r, map[string]any{"action": "read", "inbox_id": r.URL.Query().Get("inbox_id")})
 	case r.Method == http.MethodGet && strings.HasSuffix(path, "/bots"):
 		externalJSON(w, map[string]any{"bots": crewBotsFor(r.Context(), caller)})
 	case r.Method == http.MethodGet && strings.HasSuffix(path, "/bots/agent"):
@@ -803,14 +758,12 @@ const crewBotsUseLine = " Before asking people for help with something outside t
 
 func externalBotsDefinition(add func(string, string, bool, bool, map[string]any, ...string)) {
 	strList := map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
-	add(externalBotsTool, "Bots: agents of projects on the server that their makers share for others to use without joining the project. list: the bots shared with you and your own (each with its id, icon, name, purpose, project and functions; ask is always one). ask (bot, message, optional inbox_id): ask a bot; read (inbox_id) returns its answer (the same as messages action=read). call (bot, function, input): call one of its functions by name; read the result with functions action=status. Makers: get (crew_id, agent) shows whether one of your agents in that project is a bot and what can be chosen; set (crew_id, agent, on, and any of icon, name, purpose, everyone, people, teams, functions) makes it a bot, changes it or stops it (on=false). Only the person who made the agent (the project's owner or a co-owner) sets it. everyone=true shares it with anyone at the company; otherwise people (user ids) and teams (team_id from get's team_choices). functions are the project's functions other agents may call by name, its workflows' functions included (a call runs that workflow). Every bot shared with you works in all your projects and over MCP; there is nothing to add first. A bot is not co-owners or Users (people who work in the project: crew_owners) and not the dashboard (shared by its link).", true, false, map[string]any{
-		"action":        map[string]any{"type": "string", "enum": []any{"list", "ask", "read", "call", "get", "set"}},
-		"bot":           externalString("ask, call: the bot's id from list."),
-		"message":       externalString("ask: your message."),
-		"inbox_id":      externalString("ask: the inbox from an earlier ask, to continue it. read: the inbox ask returned."),
+	add(externalBotsTool, "Bots: agents of projects on the server that their makers share for others to use without joining the project. list: the bots shared with you and your own (each with its id, icon, name, purpose, project and functions). call (bot, function, input): call one of its functions by name; read the result with functions action=status. Makers: get (crew_id, agent) shows whether one of your agents in that project is a bot and what can be chosen; set (crew_id, agent, on, and any of icon, name, purpose, everyone, people, teams, functions) makes it a bot, changes it or stops it (on=false). Only the person who made the agent (the project's owner or a co-owner) sets it. everyone=true shares it with anyone at the company; otherwise people (user ids) and teams (team_id from get's team_choices). functions are the project's functions other agents may call by name, its workflows' functions included (a call runs that workflow). Every bot shared with you works in all your projects and over MCP; there is nothing to add first. A bot is not co-owners or Users (people who work in the project: crew_owners) and not the dashboard (shared by its link).", true, false, map[string]any{
+		"action":        map[string]any{"type": "string", "enum": []any{"list", "call", "get", "set"}},
+		"bot":           externalString("call: the bot's id from list."),
 		"function":      externalString("call: the function's name from list."),
 		"input":         map[string]any{"type": "object", "description": "call: the function's input."},
-		"submission_id": externalString("ask, call: optional retry key."),
+		"submission_id": externalString("call: optional retry key."),
 		"crew_id":       externalString("get, set: the project's id."),
 		"agent":         externalString("get, set: your agent in that project, by name or chat id."),
 		"on":            map[string]any{"type": "boolean", "description": "set: true makes it a bot, false stops it."},
@@ -864,36 +817,6 @@ func (api *StreamingAPI) externalBotsCall(w http.ResponseWriter, r *http.Request
 	switch str("action") {
 	case "list":
 		externalJSON(w, map[string]any{"bots": crewBotsFor(r.Context(), caller)})
-	case "ask":
-		bot := str("bot")
-		if token != nil && !token.Allows("crews:run") {
-			log.Printf("[CREW_BOT] event=ask_refused bot=%s user=%s reason=token_scope need=crews:run", bot, caller)
-			externalError(w, 403, "insufficient_scope", "Asking a bot needs a connection that may run projects.")
-			return
-		}
-		projectID, _, _ := strings.Cut(bot, codeChatSideMarker)
-		rec, ok := crewOwnerRecordAt(crewProjectRootByID(projectID))
-		if !ok || !crewBotAdmits(rec, bot, caller) {
-			log.Printf("[CREW_BOT] event=ask_refused bot=%s user=%s reason=not_shared record=%t", bot, caller, ok)
-			externalError(w, 404, "not_found", "This bot is not shared with you. See bots action=list.")
-			return
-		}
-		log.Printf("[CREW_BOT] event=ask_admitted bot=%s user=%s project=%s everyone=%t", bot, caller, rec.ProjectID, rec.Bots[bot].Everyone)
-		// Asking a bot is a question: it expects an answer, so the bot's chat is told a reply is wanted.
-		call := map[string]any{"crew_id": projectID, "chat_id": bot, "message": str("message"), "expects_reply": true}
-		for _, key := range []string{"inbox_id", "submission_id"} {
-			if v := str(key); v != "" {
-				call[key] = v
-			}
-		}
-		api.externalCrewCall(w, r, "ask_crew", call)
-	case "read":
-		// The bot's answer to an ask, from the inbox the ask returned (the same as messages action=read).
-		if str("inbox_id") == "" {
-			externalError(w, 400, "invalid_arguments", "read needs the inbox_id from ask.")
-			return
-		}
-		api.externalAgentMessages(w, r, map[string]any{"action": "read", "inbox_id": str("inbox_id")})
 	case "call":
 		if token != nil && !token.Allows("crews:run") {
 			log.Printf("[CREW_BOT] event=call_refused bot=%s user=%s function=%q reason=token_scope need=crews:run", str("bot"), caller, str("function"))

@@ -23,7 +23,7 @@ var externalCrewTools = map[string]bool{
 	// Git review reads (external_crew_git.go), the Files review panel's reads.
 	"crew_git_status": true, "crew_git_diff": true, "crew_git_branch_compare": true, "crew_git_branch_diff": true,
 	"list_crews": true, "get_crew": true, "list_crew_files": true, "search_crew_files": true, "read_crew_file": true,
-	"ask_crew": true, "write_crew_file": true,
+	"write_crew_file": true,
 	// Authoring (external_crew_authoring.go): export reads; the rest need crews:write.
 	"create_crew": true, "update_crew": true, "export_crew": true, "import_crew": true,
 	// Costs of a Crew you own (external_crew_costs.go).
@@ -369,10 +369,6 @@ func (api *StreamingAPI) externalCrewCall(w http.ResponseWriter, r *http.Request
 		api.externalCrewGit(w, r, crew.Binding.WorkspacePath, name, args)
 	case "get_crew":
 		externalJSON(w, externalCrewDescription(ctx, crew, manifest, summary))
-	case "ask_crew":
-		target := triggerTarget{Kind: triggerCallerCrew, Path: crew.Binding.WorkspacePath, Label: label, CrewID: manifest.ID, CrewProfile: manifest.Product, CrewOwner: crew.OwnerID}
-		r = r.WithContext(context.WithValue(r.Context(), productAskChannelKey{}, true))
-		api.externalSendMessage(w, r, args, target)
 	case "project_functions_call":
 		target := triggerTarget{Kind: triggerCallerCrew, Path: crew.Binding.WorkspacePath, Label: label, CrewID: manifest.ID, CrewProfile: manifest.Product, CrewOwner: crew.OwnerID}
 		functions, err := readCrewFunctions(ctx, target)

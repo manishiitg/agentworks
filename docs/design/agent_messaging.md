@@ -52,8 +52,8 @@ to start a new external model turn. Polling is the supported baseline.
 
 Use `messages` action=send with a Crew/workflow target and `message` to start or
 continue. Reuse the returned `inbox_id` on continuation and the same
-`submission_id` after an uncertain delivery. `ask_crew` and workflow `chat` are
-conversational send aliases, without `call_id` or automatic final-answer capture.
+`submission_id` after an uncertain delivery. Workflow `chat` is a
+conversational send alias, without `call_id` or automatic final-answer capture.
 
 ### Ask is always open
 

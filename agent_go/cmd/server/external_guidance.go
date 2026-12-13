@@ -515,7 +515,7 @@ func externalPreparation(claims *UserClaims) []string {
 	if canRun {
 		steps = append(steps, "To run a saved Python workflow, use runs action=start with its declared inputs. Read the returned run record and its outputs/logs using the evidence operations named in the reply.")
 	}
-	if claims == nil || externalTokenAllows(claims, externalTool{Name: "ask_crew"}) {
+	if claims == nil || claims.AccessToken == nil || claims.AccessToken.Allows("crews:run") {
 		steps = append(steps, "To talk to a project, use workspace action=ask with crew_id and message. Read messages action=read using the returned inbox_id; reuse that inbox for the same conversation. This is separate from a workflow run.")
 	}
 	if claims != nil && externalTokenAllows(claims, externalTool{Name: "workflow_google_account"}) {

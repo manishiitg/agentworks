@@ -1,7 +1,8 @@
 # Bots
 
-A bot is one agent of a project on the server that its maker shares so other people (and their agents) can use it
-without joining the project. Each person who uses it gets their own private chat with it. A bot is not People
+A bot is one agent of a project on the server that its maker shares so other people's agents can call its functions
+without joining the project. Nobody chats with a bot or asks it questions; to work with the agent itself, a person
+joins the project as a User. A bot is not People
 (co-owners and Users work *in* the project: `crew_owners`) and not the dashboard (shared by its link).
 
 One bot is one agent chat. A project with five agents has five bots only if all five are switched on; there is no
@@ -14,8 +15,7 @@ Use the `bots` tool (in a project chat, `get` and `set` default to this project)
 
 ## When a bot is worth it
 
-A bot is an agent with the access and know-how for one area, offered to others: Ask for open questions in that area,
-functions for set jobs. Suggest one only when that access or know-how is hard to hand to everyone (server logs, a
+A bot is an agent with the access and know-how for one area, offered to others as functions for set jobs. Suggest one only when that access or know-how is hard to hand to everyone (server logs, a
 database, a code checkout, built-up skills and memory). Otherwise suggest the simpler option:
 
 - regular updates for a team: a schedule or Watcher that posts to Slack (panel-automations), no bot;
@@ -32,7 +32,7 @@ Only the agent's maker (the project's owner or a co-owner) can do this. Read fir
    - who can use it: `everyone=true` (anyone at the company), or `people` (user ids) and `teams` (team ids from
      `get`);
    - `functions`: the names other people's agents may call. A new bot starts with every offered function ticked
-     (the server decides); send the list only to keep some back. Ask is always on and is not in the list;
+     (the server decides); send the list only to keep some back;
    - `name` and `purpose`: one plain sentence on what it does and when to use it, for example "Reproduces a reported
      bug, files the ticket and hands the fix to the debugging bot";
    - picture: `icon` (one emoji), or `avatar_icon` with `avatar_color`. A photo is set from the bot card in the app.
@@ -43,7 +43,6 @@ back before saying it is done.
 
 ## What runs when someone uses it
 
-- **Ask:** a private chat with the agent, as the caller, with the project's setup.
 - **A function:** runs as the bot's agent (its name, purpose, instructions and model) in a fresh chat per call, with
   the function's typed inputs. A workflow function runs that workflow. The function's own caller list still decides,
   and the call and its cost are the caller's.
@@ -54,7 +53,6 @@ procedure), then tick it with `set`.
 ## Use someone else's bot
 
 - `list`: bots shared with you and your own, each with its id, purpose and functions.
-- `ask` (`bot`, `message`, optional `inbox_id` to continue) then `read` (`inbox_id`) for the answer.
 - `call` (`bot`, `function`, `input`), then read the result with `functions action=status`.
 
 Pick the bot by its purpose, or the one the person names.

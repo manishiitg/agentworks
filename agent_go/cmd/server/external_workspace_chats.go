@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -45,6 +46,12 @@ func (api *StreamingAPI) externalWorkspaceConversation(w http.ResponseWriter, r 
 		conn, extToken := workspaceRelayProvenance(r)
 		call := crewChatCall{Operation: "workspace", Action: action, Args: raw, Caller: externalCallerTabName(r.Context(), claims), CallerConnection: conn, CallerExternalToken: extToken}
 		writeCrewChatResult(w, callCrewMacFor(r.Context(), claims.UserID, manifest.ID, call, externalCrewWait(args)+40*time.Second))
+		return
+	}
+	// Only the project's own people chat with it (#7844): someone a bot admits calls the bot's functions instead.
+	if !project.OwnedByCaller {
+		log.Printf("[CREW_ACCESS] event=chat_refused project=%s user=%s action=%s reason=not_project_member", manifest.ID, logUsernameForUserID(claims.UserID), action)
+		externalError(w, 403, "not_project_member", "Only people who work in this project can chat with it. Call one of its bot's functions with bots action=call, or ask its owner to add you.")
 		return
 	}
 

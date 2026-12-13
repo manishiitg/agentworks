@@ -263,7 +263,7 @@ func (api *StreamingAPI) externalWorkspaceCall(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	member := map[string]string{"ask": "ask_crew", "update": "update_crew", "export": "export_crew", "import": "import_crew"}[action]
+	member := map[string]string{"update": "update_crew", "export": "export_crew", "import": "import_crew"}[action]
 	if chatAction := map[string]string{"chats": "list", "read_chat": "read", "open_chat": "side_open", "rename_chat": "side_rename", "close_chat": "side_close", "new_chat": "new", "delete_chat": "delete", "stop": "stop", "chat_tools": "tools", "chat_tool": "tool"}[action]; chatAction != "" {
 		memberArgs["action"] = chatAction
 		member = "manage_crew_chats"
