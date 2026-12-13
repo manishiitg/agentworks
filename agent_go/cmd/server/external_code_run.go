@@ -143,12 +143,13 @@ type codeChatEventRecord struct {
 			ToolName    string `json:"tool_name"`
 			ServerName  string `json:"server_name"`
 			Metadata    struct {
-				TurnID         string `json:"turn_id"`
-				SenderLabel    string `json:"sender_label"`
-				SenderUserID   string `json:"sender_user_id"`
-				SharedMessage  string `json:"shared_message_id"`
-				DisplayContent string `json:"display_content"`
-				Source         string `json:"source"`
+				TurnID          string `json:"turn_id"`
+				SenderLabel     string `json:"sender_label"`
+				SenderUserID    string `json:"sender_user_id"`
+				SharedMessage   string `json:"shared_message_id"`
+				ClientMessageID string `json:"client_message_id"`
+				DisplayContent  string `json:"display_content"`
+				Source          string `json:"source"`
 			} `json:"metadata"`
 		} `json:"data"`
 	} `json:"data"`
