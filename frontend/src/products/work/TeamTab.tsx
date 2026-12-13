@@ -185,7 +185,6 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
   const [personId, setPersonId] = useState<string>()
   const [liveRefusalNote, setLiveRefusalNote] = useState('')
   const [catchUpPeople, setCatchUpPeople] = useState<string[]>()
-  const [summaryAsked, setSummaryAsked] = useState(false) // Open summary in Always-on agents: Catch up opens on it
   useEffect(() => { setPersonId(undefined); setLiveRefusalNote('') }, [projectId, section?.tab])
   useEffect(() => {
     const show = (event: Event) => setNotice(String((event as CustomEvent).detail || ''))
@@ -238,7 +237,6 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
     }
     setPersonId(undefined)
     setCatchUpPeople(undefined)
-    setSummaryAsked(false)
     setSection({ project: projectId, tab })
   }
   if (team.on) wentOnline.delete(projectId)
@@ -280,7 +278,7 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
         </div>}
         {moreLinks.includes(selected) && <button type="button" className="text-xs font-medium text-primary hover:underline" onClick={() => choose('more')}>‹ More</button>}
         {resolving && <p role="status" className="text-xs text-muted-foreground">Loading…</p>}
-        {!resolving && selected === 'today' && <TeamHubToday onTeamSent={activity.markSent} target={target} projectId={projectId} teamState={state} view={view} initialPeople={catchUpPeople} showSummary={summaryAsked} />}
+        {!resolving && selected === 'today' && <TeamHubToday onTeamSent={activity.markSent} target={target} projectId={projectId} teamState={state} view={view} initialPeople={catchUpPeople} />}
         {current === 'people' && inline?.roster(users => { choose('today'); setCatchUpPeople(users) })}
         {current === 'people' && !inline && <>
           {online ? people : team.on && personId && view.people.some(p => p.user_id === personId && p.note !== 'invited')
@@ -317,7 +315,7 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
         {selected === 'deploys' && <TeamReleaseProcess target={target} projectId={projectId} folder={team.folder.folders?.find(item=>!item.file)?.path} view={view} refreshKey={setups.version} />}
         {selected === 'setups' && (setups.error?<p role="alert" className="text-sm text-destructive">{setups.error}</p>:<TeamKit onPlugins={inline?.onPlugins} workspacePath={workspacePath} key={`${captureChatIdentity()}:${target.connection||''}:${target.project}`} target={target} projectId={projectId} list={setups.data} refreshKey={setups.version} folder={team.folder.folders?.find(item=>!item.file)?.path}/>)}
         {selected === 'online' && liveRefusalNote && <p role="status" className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-foreground">{liveRefusalNote}</p>}
-        {selected === 'online' && <TeamAlwaysOnAgents target={target} projectId={projectId} view={view} onSelectTab={tab => setSection({ project: projectId, tab })} onOpenSummary={() => { setSummaryAsked(true); setSection({ project: projectId, tab: 'today' }) }} onRefusalNote={setLiveRefusalNote} />}
+        {selected === 'online' && <TeamAlwaysOnAgents target={target} projectId={projectId} view={view} onSelectTab={tab => setSection({ project: projectId, tab })} onRefusalNote={setLiveRefusalNote} />}
         {selected === 'settings' && <>
           <h3 className="font-semibold">Team settings</h3>
           {inline ? <PeopleCard view={view} target={target} projectId={projectId} onPerson={id => { choose('people'); inline.select(id) }} />

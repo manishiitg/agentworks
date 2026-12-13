@@ -43,13 +43,13 @@ export function AddSetupStep({target, draft, pluginActions}: {pluginActions?:Rea
     <button type="button" className={link} disabled={busy} aria-expanded={menu} onClick={()=>{setMenu(!menu);setPlugin(false);setChoices(undefined);setSelected('');setError('')}}>{menu?'Cancel':'+ Add a step'}</button>
     {menu && <div className="grid w-full min-w-0 gap-2 rounded-xl border border-border p-3 text-left">
       {plugin ? pluginActions : !choices ? <>
-        <button type="button" className={link+' text-left'} disabled={busy} onClick={()=>void request()}>{busy?'Loading…':'Read an Artifact'}</button>
-        <button type="button" className={link+' text-left'} disabled={busy} onClick={()=>{setMenu(false);draft()}}>Run a setup with an agent</button>
-        {pluginActions && <button type="button" className={link+' text-left'} disabled={busy} onClick={()=>setPlugin(true)}>Add a plugin</button>}
-      </> : !choices.length ? <p>Share an Artifact with this Team from Artifacts first, then come back here.</p> : <>
-        <label htmlFor="team-reading-choice">Choose an Artifact already shared with this Team</label>
+        <button type="button" className={link+' text-left'} disabled={busy} onClick={()=>void request()}>{busy?'Loading…':'Share something to read'}</button>
+        <button type="button" className={link+' text-left'} disabled={busy} onClick={()=>{setMenu(false);draft()}}>Guide teammates through a task</button>
+        {pluginActions && <button type="button" className={link+' text-left'} disabled={busy} onClick={()=>setPlugin(true)}>Recommend a tool</button>}
+      </> : !choices.length ? <p>No shared guides yet. Open Artifacts and share a page with this Team first.</p> : <>
+        <label htmlFor="team-reading-choice">Choose a page shared with your Team (an Artifact)</label>
         <select id="team-reading-choice" className="w-full min-w-0 rounded-md border border-border bg-background p-2" disabled={busy} value={selected} onChange={e=>setSelected(e.target.value)}>
-          <option value="">Select an Artifact</option>
+          <option value="">Choose a page</option>
           {choices.map(item=><option key={item.path} value={item.path}>{item.title}</option>)}
         </select>
         {chosen && <small className="[overflow-wrap:anywhere]">{chosen.path}</small>}

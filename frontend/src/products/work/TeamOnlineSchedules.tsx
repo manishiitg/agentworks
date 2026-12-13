@@ -2,28 +2,19 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { CalendarClock, Loader2 } from 'lucide-react'
 import { Switch } from '../../components/ui/Switch'
 import { useChatStore } from '../../stores/useChatStore'
-import { isLocalDeployment } from '../productSurfaceConfig'
 import {
   changeTeamOnlineSchedule,
   isSteadyTeamRefusal,
   runTeamOnlineSchedule,
-  saveTeamDigestInstructions,
-  saveTeamDigestSchedule,
   teamFailure,
   teamOnlineSchedules,
-  teamRequest,
-  type TeamDigestCadence,
-  type TeamDigestScheduleWhere,
-  type TeamDigestView,
   type TeamOnlineSchedule,
   type TeamOnlineSchedulesView,
   type TeamTabView,
   type TeamTarget,
 } from './teamApi'
 import { SCHEDULE_DAYS, cronOf, myTimeZone, ranAt, sameTimeZone, simpleWhen, whenLine } from './scheduleWhen'
-import { SUMMARY_CADENCES, onTeamSummaryScheduleOpen, teamSummaryWhen } from './teamSummarySchedule'
 
-const SUMMARY = 'team-summary'
 const button = 'whitespace-nowrap rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-50'
 const primaryButton = 'inline-flex items-center gap-1 whitespace-nowrap rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50'
 const field = 'rounded-md border border-input bg-background px-2 py-1 text-xs text-foreground'
@@ -31,24 +22,20 @@ const toast = (message: string) => useChatStore.getState().addToast(message, 'in
 
 /**
  * Team › Always-on agents › Schedules (owner, 10 Dec, approved `online-schedules` mockup): every schedule that runs
- * online, managed in one place. Team summary is always the first row; the switch pauses a row, Run now runs it once,
+ * online, managed in one place. The switch pauses a row, Run now runs it once,
  * Edit changes when it runs and what it does. The server says who may run and change each one.
  */
-export function TeamOnlineSchedules({ target, projectId, view, onOpenProject, onOpenSummary, onNote }: {
+export function TeamOnlineSchedules({ target, view, onOpenProject, onNote }: {
   target: TeamTarget
-  projectId: string
   view: TeamTabView
   onOpenProject: (onlineProjectId: string) => void
-  onOpenSummary: () => void
   onNote: (note: string) => void
 }) {
   const [data, setData] = useState<TeamOnlineSchedulesView | null>(null)
-  const [summary, setSummary] = useState<TeamDigestView | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState('')
   const [open, setOpen] = useState('')
-  const summaryRef = useRef<HTMLDivElement>(null)
   const seqRef = useRef(0)
   const inFlightRef = useRef(false)
   const stoppedRef = useRef(false)
@@ -58,14 +45,10 @@ export function TeamOnlineSchedules({ target, projectId, view, onOpenProject, on
     stoppedRef.current = false
     const seq = ++seqRef.current
     inFlightRef.current = true
-    const [schedules, digest] = await Promise.allSettled([
-      teamOnlineSchedules(target),
-      teamRequest<TeamDigestView>(target, '/digest'),
-    ])
+    const [schedules] = await Promise.allSettled([teamOnlineSchedules(target)])
     if (seqRef.current !== seq) return
     inFlightRef.current = false
     if (schedules.status === 'fulfilled') setData(schedules.value)
-    if (digest.status === 'fulfilled') setSummary(digest.value)
     if (schedules.status === 'rejected') stoppedRef.current = isSteadyTeamRefusal(schedules.reason)
     setError(schedules.status === 'rejected' ? teamFailure(schedules.reason).message || 'Could not load the schedules.' : '')
     setLoading(false)
@@ -73,7 +56,6 @@ export function TeamOnlineSchedules({ target, projectId, view, onOpenProject, on
 
   useEffect(() => {
     setData(null)
-    setSummary(null)
     setLoading(true)
     setError('')
     stoppedRef.current = false
@@ -86,13 +68,8 @@ export function TeamOnlineSchedules({ target, projectId, view, onOpenProject, on
     }
   }, [load])
 
-  useEffect(() => onTeamSummaryScheduleOpen(projectId, () => setOpen(SUMMARY)), [projectId])
-  useEffect(() => {
-    if (open === SUMMARY && summary) summaryRef.current?.scrollIntoView?.({ block: 'nearest' })
-  }, [open, summary])
-
-  const schedules = (data?.schedules || []).filter(item => !item.team_summary && item.job_id !== summary?.config.schedule_job_id)
-  const running = schedules.some(item => item.running) || summary?.config.last_run_status === 'running'
+  const schedules = (data?.schedules || []).filter(item => !item.team_summary)
+  const running = schedules.some(item => item.running)
   useEffect(() => {
     if (!running) return
     const timer = window.setInterval(() => { if (!document.hidden && !inFlightRef.current) void load() }, 4000)
@@ -137,27 +114,6 @@ export function TeamOnlineSchedules({ target, projectId, view, onOpenProject, on
         </div>
       ) : <>
         <div className="divide-y divide-border">
-          {summary && (
-            <div ref={summaryRef}>
-              <SummaryRow
-                summary={summary} paused={!!data?.scheduler_paused} busy={busy === SUMMARY} open={open === SUMMARY}
-                canUseMac={isLocalDeployment() && !!target.connection}
-                onOpenSummary={onOpenSummary}
-                onToggleOpen={() => setOpen(open === SUMMARY ? '' : SUMMARY)}
-                onRun={action => void act(SUMMARY, async () => {
-                  const next = await teamRequest<TeamDigestView>(target, '/digest/run', 'POST', { action })
-                  if (next.config.last_run_status === 'nothing_new') toast('Nothing new since the last Team summary.')
-                })}
-                onSave={async ({ instructions, ...settings }) => {
-                  const saved = await act(SUMMARY, async () => {
-                    if (instructions !== undefined) await saveTeamDigestInstructions(target, instructions, summary.instructions.hash)
-                    await saveTeamDigestSchedule(target, projectId, { ...settings, team_name: view.team.name || summary.team_name })
-                  })
-                  if (saved) setOpen('')
-                }}
-              />
-            </div>
-          )}
           {schedules.map(item => {
             const key = `${item.online_project_id}:${item.id}`
             return <ScheduleRow key={key} item={item} paused={!!data?.scheduler_paused} busy={busy === key} open={open === key}
@@ -289,95 +245,6 @@ function ScheduleForm({ item, busy, onCancel, onSave }: { item: TeamOnlineSchedu
           ? <textarea aria-label="What it does" rows={4} value={message} onChange={event => setMessage(event.target.value)} className={`${field} w-full resize-y`} />
           : <p className="text-xs text-foreground">{item.description || `Ask an agent in ${item.online_project} to change what it does.`}</p>}
       </Labelled>
-    </EditForm>
-  )
-}
-
-type SummaryChange = { enabled?: boolean; cadence?: TeamDigestCadence; time?: string; timezone?: string; where?: TeamDigestScheduleWhere; instructions?: string }
-
-function SummaryRow({ summary, paused, busy, open, canUseMac, onOpenSummary, onToggleOpen, onRun, onSave }: {
-  summary: TeamDigestView
-  paused: boolean
-  busy: boolean
-  open: boolean
-  canUseMac: boolean
-  onOpenSummary: () => void
-  onToggleOpen: () => void
-  onRun: (action: 'run' | 'cancel') => void
-  onSave: (change: SummaryChange) => void
-}) {
-  const { config, placement } = summary
-  const onMac = config.schedule_mode === 'mac'
-  const hasOnline = !!(placement.has_online_project || placement.online_project_id)
-  const where: TeamDigestScheduleWhere = onMac || (!hasOnline && canUseMac) ? 'mac' : 'online'
-  // The first turn-on takes the viewer's own timezone; afterwards the saved one stays.
-  const first = !config.updated_at
-  const when = teamSummaryWhen(first ? { ...config, timezone: myTimeZone() } : config)
-  const running = config.last_run_status === 'running'
-  const failed = config.last_run_status === 'failed' || config.last_run_status === 'refused'
-  const hasSummary = summary.available_dates.length > 0
-  const ran = ranAt(config.last_run_at)
-  const place = onMac && config.enabled ? ` · on ${config.runner_person ? `${config.runner_person}’s` : 'your'} Mac, only while it’s on` : ''
-  return (
-    <Row name="Team summary" on={config.enabled} canEdit busy={busy} open={open} onToggleOpen={onToggleOpen}
-      onSwitch={enabled => onSave({ enabled, where, ...(first ? { timezone: myTimeZone() } : {}) })}
-      lines={[
-        config.enabled ? `${when}${place}` : first ? 'Off · writes what your Team did, once a day' : pausedLine(when),
-        running ? <span className="text-emerald-600 dark:text-emerald-400">Running now…</span>
-          : failed ? <><span className="text-destructive">Failed</span> {ran}{config.last_run_error && ` · ${config.last_run_error}`}</>
-            : (ran || hasSummary) && <>{ran && `Ran ${ran}`}{ran && hasSummary && ' · '}{hasSummary && link('Open summary', onOpenSummary)}</>,
-      ]}
-      actions={running
-        ? <button type="button" disabled={busy} onClick={() => onRun('cancel')} className={button}>Stop</button>
-        : config.enabled && !paused && <button type="button" disabled={busy} onClick={() => onRun('run')} className={button}>Run now</button>}>
-      <SummaryForm summary={summary} where={where} hasOnline={hasOnline} canUseMac={canUseMac || onMac} busy={busy} onCancel={onToggleOpen} onSave={onSave} />
-    </Row>
-  )
-}
-
-function SummaryForm({ summary, where: savedWhere, hasOnline, canUseMac, busy, onCancel, onSave }: {
-  summary: TeamDigestView
-  where: TeamDigestScheduleWhere
-  hasOnline: boolean
-  canUseMac: boolean
-  busy: boolean
-  onCancel: () => void
-  onSave: (change: SummaryChange) => void
-}) {
-  const { config, instructions } = summary
-  const first = !config.updated_at
-  const saved = instructions.exists ? instructions.content || '' : ''
-  const [cadence, setCadence] = useState<TeamDigestCadence>(config.cadence || 'daily')
-  const [time, setTime] = useState(config.time || '08:00')
-  const [zone, setZone] = useState(first ? myTimeZone() : config.timezone || myTimeZone())
-  const [where, setWhere] = useState(savedWhere)
-  const [says, setSays] = useState(saved)
-  return (
-    <EditForm busy={busy} canSave={!!time} onCancel={onCancel} onSave={() => onSave({
-      // Saving it for the first time turns it on.
-      enabled: first || config.enabled, cadence, time, timezone: zone, where,
-      ...(says !== saved ? { instructions: says } : {}),
-    })}>
-      <Labelled label="When">
-        <WhenFields days={cadence} dayOptions={SUMMARY_CADENCES} time={time} zone={zone} savedZone={first ? undefined : config.timezone} onDays={value => setCadence(value as TeamDigestCadence)} onTime={setTime} onZone={setZone} />
-      </Labelled>
-      {!instructions.truncated && <Labelled label="What it does">
-        <textarea aria-label="What it does" rows={4} value={says} onChange={event => setSays(event.target.value)}
-          placeholder="Says what each person on the Team got done, what is blocked and what was decided. Add anything to focus on."
-          className={`${field} w-full resize-y`} />
-      </Labelled>}
-      {canUseMac && <Labelled label="Where it runs">
-        <div role="radiogroup" aria-label="Where it runs" className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-foreground">
-          <label className={`inline-flex items-center gap-1.5 ${hasOnline ? '' : 'text-muted-foreground'}`}>
-            <input type="radio" name="team-summary-where" checked={where === 'online'} disabled={!hasOnline} onChange={() => setWhere('online')} />
-            Online, even when your Mac is off{hasOnline ? '' : ' (needs an online project)'}
-          </label>
-          <label className="inline-flex items-center gap-1.5">
-            <input type="radio" name="team-summary-where" checked={where === 'mac'} onChange={() => setWhere('mac')} />
-            Your Mac, only while it’s on
-          </label>
-        </div>
-      </Labelled>}
     </EditForm>
   )
 }

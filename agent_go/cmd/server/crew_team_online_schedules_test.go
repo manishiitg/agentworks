@@ -335,12 +335,16 @@ func TestCrewTeamOnlineSchedulesAccessAndRun(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if s := row(owner, digest.Schedule.ID); !s.TeamSummary || s.CanEdit {
-			t.Fatalf("the Team summary is changed through its digest settings: %+v", s)
+		jobs, err := f.api.projectActions.JobsForUserProject(ownerCtx, "owner", "online-ops")
+		if err != nil {
+			t.Fatal(err)
 		}
-		if rec := change(digest.Schedule.ID, `{"enabled":false}`, owner); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "team_summary") {
-			t.Fatalf("Team summary changed around its settings: status=%d body=%s", rec.Code, rec.Body.String())
+		for _, job := range jobs {
+			if job.Schedule.ID == digest.Schedule.ID {
+				t.Fatal("retired digest reached the dispatcher")
+			}
 		}
+
 	})
 
 	// (d) Disabled schedule and globally paused scheduler are refused cleanly.

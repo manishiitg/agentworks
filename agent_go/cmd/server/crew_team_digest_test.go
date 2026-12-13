@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -239,9 +238,8 @@ func TestTeamDigestCustomInstructions(t *testing.T) {
 	}
 }
 
-// #5666: Daily team digest can be scheduled on a member's Mac when a Team has no online project (while explicit
-// where="online" still refuses with a clear hint, and invalid where returns 400).
-func TestCrewTeamDigestScheduleSupportsMacAndOnlineModes(t *testing.T) {
+// #7703: even previously enabled timers cannot launch a digest.
+func TestCrewTeamDigestScheduleRetired(t *testing.T) {
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	t.Setenv("MULTI_USER_MODE", "true")
@@ -266,41 +264,12 @@ func TestCrewTeamDigestScheduleSupportsMacAndOnlineModes(t *testing.T) {
 	api := &StreamingAPI{}
 	claims := &UserClaims{UserID: "owner-1", Username: "Maya"}
 
-	putConfig := func(body string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodPut, "/api/crew-teams/"+project+"/digest/config", strings.NewReader(body))
-		req = mux.SetURLVars(req.WithContext(context.WithValue(req.Context(), UserContextKey, claims)), map[string]string{"project": project})
-		w := httptest.NewRecorder()
-		api.handleCrewTeamDigestConfig(w, req)
-		return w
-	}
-
-	// 1. Scheduling on Mac works even without an online project and records Mac ownership on the Team.
-	w := putConfig(`{"enabled":true,"cadence":"weekdays","time":"09:00","timezone":"UTC","where":"mac"}`)
-	if w.Code != http.StatusOK {
-		t.Fatalf("mac schedule expected 200, got %d: %s", w.Code, w.Body.String())
-	}
-	var saved crewTeamDigestConfig
-	if err := json.Unmarshal(w.Body.Bytes(), &saved); err != nil {
-		t.Fatal(err)
-	}
-	if !saved.Enabled || saved.ScheduleMode != "mac" || saved.RunnerUserID != "owner-1" || saved.RunnerPerson == "" {
-		t.Fatalf("unexpected saved mac digest config: %+v", saved)
-	}
-	placement := crewTeamDigestPlacementOf(team, nil, saved)
-	if placement.Where != "owner_mac" || placement.HasOnlineProject || !strings.Contains(placement.WhereLine, "Scheduled on") {
-		t.Fatalf("unexpected mac placement: %+v", placement)
-	}
-
-	// 2. Explicit where="online" without an online project refuses with 409 and explains This Mac.
-	wOnline := putConfig(`{"enabled":true,"where":"online"}`)
-	if wOnline.Code != http.StatusConflict || !strings.Contains(wOnline.Body.String(), "This Mac") {
-		t.Fatalf("online without project expected 409 mentioning This Mac, got %d: %s", wOnline.Code, wOnline.Body.String())
-	}
-
-	// 3. Invalid where returns 400.
-	wBad := putConfig(`{"enabled":true,"where":"cloud9"}`)
-	if wBad.Code != http.StatusBadRequest {
-		t.Fatalf("invalid where expected 400, got %d: %s", wBad.Code, wBad.Body.String())
+	req := httptest.NewRequest(http.MethodPost, "/api/crew-teams/"+project+"/digest/run", strings.NewReader(`{"scheduled":true}`))
+	req = mux.SetURLVars(req.WithContext(context.WithValue(req.Context(), UserContextKey, claims)), map[string]string{"project": project})
+	w := httptest.NewRecorder()
+	api.handleCrewTeamDigestRun(w, req)
+	if w.Code != http.StatusGone || !strings.Contains(w.Body.String(), "scheduler_retired") {
+		t.Fatalf("scheduled run: %d %s", w.Code, w.Body.String())
 	}
 }
 
@@ -404,38 +373,12 @@ func TestTeamDigestAgentLimitedToPickedPeopleBecomesPrivate(t *testing.T) {
 	}
 }
 
-// #6020: scheduled digest runs must be skipped when paused, switched to another mode, owned by another Mac member,
-// or already running, while manual Run now stays allowed.
 func TestTeamDigestScheduledRunGuard(t *testing.T) {
 	const project = "proj-digest-sched-guard"
-	if reason, _ := crewTeamScheduledDigestSkipReason(project, "u-a", "mac", crewTeamDigestConfig{Enabled: false, ScheduleMode: "mac", RunnerUserID: "u-a"}); reason != "digest_disabled" {
-		t.Fatalf("paused digest should skip with digest_disabled, got %q", reason)
-	}
-	if reason, _ := crewTeamScheduledDigestSkipReason(project, "u-a", "mac", crewTeamDigestConfig{Enabled: true, ScheduleMode: "online"}); reason != "schedule_mode_changed" {
-		t.Fatalf("mode mismatch should skip with schedule_mode_changed, got %q", reason)
-	}
-	if reason, _ := crewTeamScheduledDigestSkipReason(project, "u-a", "mac", crewTeamDigestConfig{Enabled: true, ScheduleMode: "mac", RunnerUserID: "u-b"}); reason != "not_schedule_owner" {
-		t.Fatalf("wrong Mac owner should skip with not_schedule_owner, got %q", reason)
-	}
-	if reason, _ := crewTeamScheduledDigestSkipReason(project, "u-a", "mac", crewTeamDigestConfig{Enabled: true, ScheduleMode: "mac", RunnerUserID: "u-a"}); reason != "" {
-		t.Fatalf("matching enabled Mac owner should be allowed, got %q", reason)
-	}
-	crewTeamDigestCancel.Store(project, crewTeamRunCancelEntry{cancel: func() {}})
-	t.Cleanup(func() { crewTeamDigestCancel.Delete(project) })
-	if reason, _ := crewTeamScheduledDigestSkipReason(project, "u-a", "mac", crewTeamDigestConfig{Enabled: true, ScheduleMode: "mac", RunnerUserID: "u-a"}); reason != "already_running" {
-		t.Fatalf("concurrent scheduled run should skip with already_running, got %q", reason)
-	}
-	// Review of ec2c32943a: only a stale schedule turns the Mac's local digest schedule off; a Run now collision
-	// (already_running) or an unknown reason keeps it.
-	for reason, stale := range map[string]bool{"digest_disabled": true, "schedule_mode_changed": true, "not_schedule_owner": true, "already_running": false, "": false} {
-		if got := crewTeamDigestSkipMeansStaleSchedule(reason); got != stale {
-			t.Fatalf("skip reason %q: stale=%t want %t", reason, got, stale)
-		}
-	}
 	// A person's own schedule named like the digest is not the Team's digest; the origin marker decides.
 	own := productschedule.Schedule{Name: crewTeamDigestScheduleName, Messages: []string{"Write my own daily notes."}}
 	team := productschedule.Schedule{Name: "Renamed", Messages: []string{crewTeamDigestSchedulePrompt("Example Team", project)}}
-	if crewTeamDigestScheduleOf(own, project) || !crewTeamDigestScheduleOf(team, project) || crewTeamDigestScheduleOf(team, "other-team") {
+	if retiredTeamDigestTimer(own) || !retiredTeamDigestTimer(team) || crewTeamDigestScheduleOf(own, project) || !crewTeamDigestScheduleOf(team, project) || crewTeamDigestScheduleOf(team, "other-team") {
 		t.Fatal("the digest schedule must be matched by its origin marker, not its name")
 	}
 }

@@ -27,7 +27,7 @@ import (
 )
 
 // Daily team digest (#5143, #6033):
-// One scheduled job per Team (default every day at 08:00) that reads
+// A manual digest request reads
 // ONLY new turns since its last run across Team agents (skipping Private ones), and writes:
 //   - team/digests/<YYYY-MM-DD>.md (Highlights, per-person Done/In progress/Blocked; team/DIGEST.md may change it)
 // When nothing is new, it writes nothing and spends zero turns.
@@ -52,25 +52,21 @@ type crewTeamDigestInstructionsView = apicontract.TeamDigestInstructionsFile
 type crewTeamDigestBriefing = apicontract.TeamDigestBriefing
 
 type crewTeamDigestView struct {
-	ProjectID        string                         `json:"project_id"`
-	TeamName         string                         `json:"team_name"`
-	GeneratedAt      string                         `json:"generated_at"`
-	Config           crewTeamDigestConfig           `json:"config"`
-	Placement        crewTeamDigestPlacement        `json:"placement"`
-	Counts           crewTeamDigestAgentCounts      `json:"counts"`
-	SelectedDate     string                         `json:"selected_date,omitempty"`
-	DigestPath       string                         `json:"digest_path,omitempty"`
-	DigestContent    string                         `json:"digest_content,omitempty"`
-	DigestBriefing   *crewTeamDigestBriefing        `json:"digest_briefing,omitempty"`
-	AvailableDates   []crewTeamDigestEntry          `json:"available_dates"`
-	Instructions     crewTeamDigestInstructionsView `json:"instructions"`
-	OwnAgents        []crewTeamWriterAgent          `json:"own_agents,omitempty"`
-	LastPrompt       string                         `json:"last_prompt,omitempty"`
-	Next             string                         `json:"next,omitempty"`
-	ScheduledSkipped bool                           `json:"scheduled_skipped,omitempty"`
-	// ScheduledSkipReason is why a scheduled run was skipped (crewTeamScheduledDigestSkipReason), so a Mac turns its
-	// local schedule off only when the schedule itself is stale, never for a run-now collision.
-	ScheduledSkipReason string `json:"scheduled_skip_reason,omitempty"`
+	ProjectID      string                         `json:"project_id"`
+	TeamName       string                         `json:"team_name"`
+	GeneratedAt    string                         `json:"generated_at"`
+	Config         crewTeamDigestConfig           `json:"config"`
+	Placement      crewTeamDigestPlacement        `json:"placement"`
+	Counts         crewTeamDigestAgentCounts      `json:"counts"`
+	SelectedDate   string                         `json:"selected_date,omitempty"`
+	DigestPath     string                         `json:"digest_path,omitempty"`
+	DigestContent  string                         `json:"digest_content,omitempty"`
+	DigestBriefing *crewTeamDigestBriefing        `json:"digest_briefing,omitempty"`
+	AvailableDates []crewTeamDigestEntry          `json:"available_dates"`
+	Instructions   crewTeamDigestInstructionsView `json:"instructions"`
+	OwnAgents      []crewTeamWriterAgent          `json:"own_agents,omitempty"`
+	LastPrompt     string                         `json:"last_prompt,omitempty"`
+	Next           string                         `json:"next,omitempty"`
 }
 
 type crewTeamDigestCollectedAgent struct {
@@ -267,6 +263,10 @@ func readCrewTeamDigestConfigLocked(project string) crewTeamDigestConfig {
 	if err != nil {
 		return cfg
 	}
+	// Historical files and manual digest requests remain available, but there is no automatic runner.
+	norm.Enabled = false
+	norm.ScheduleJobID, norm.RunnerProject, norm.ScheduleMode = "", "", ""
+	norm.RunnerUserID, norm.RunnerPerson = "", ""
 	return norm
 }
 
@@ -572,111 +572,6 @@ func (api *StreamingAPI) handleCrewTeamDigest(w http.ResponseWriter, r *http.Req
 	externalJSON(w, view)
 }
 
-// GET / PUT /api/crew-teams/{project}/digest/config
-func (api *StreamingAPI) handleCrewTeamDigestConfig(w http.ResponseWriter, r *http.Request) {
-	claims := GetUserFromContext(r.Context())
-	project := mux.Vars(r)["project"]
-	if !crewTeamClaims(claims, project, r.Method == http.MethodPut) {
-		logOnChangeEvery("team_digest_refused:"+project+"\x00\x00forbidden", logOnChangeSteady, "[TEAM_DIGEST] project=%s event=refused reason=forbidden", project)
-		externalError(w, http.StatusForbidden, "team_forbidden", "Open this Team from your own AgentWorks account.")
-		return
-	}
-	t, err := readCrewTeam(project)
-	if err != nil || !crewTeamReachOpen(t, claims.UserID) {
-		logOnChangeEvery("team_digest_refused:"+project+"\x00"+claims.UserID+"\x00not_member", logOnChangeSteady, "[TEAM_DIGEST] project=%s viewer=%s event=refused reason=not_member", project, claims.UserID)
-		externalError(w, http.StatusNotFound, "team_not_found", "This Team isn't open to you.")
-		return
-	}
-	w.Header().Set("Cache-Control", "no-store")
-	if r.Method == http.MethodGet {
-		externalJSON(w, readCrewTeamDigestConfig(project))
-		return
-	}
-
-	var req struct {
-		Enabled  *bool  `json:"enabled,omitempty"`
-		Cadence  string `json:"cadence,omitempty"`
-		Time     string `json:"time,omitempty"`
-		Timezone string `json:"timezone,omitempty"`
-		Where    string `json:"where,omitempty"` // "online" | "mac"
-	}
-	if r.Body != nil {
-		raw, rerr := io.ReadAll(io.LimitReader(r.Body, 16<<10))
-		if rerr != nil || json.Unmarshal(raw, &req) != nil {
-			externalError(w, http.StatusBadRequest, "invalid_config", "Invalid Daily digest settings.")
-			return
-		}
-	}
-	prev := readCrewTeamDigestConfig(project)
-	next := prev
-	if req.Enabled != nil {
-		next.Enabled = *req.Enabled
-	}
-	if strings.TrimSpace(req.Cadence) != "" {
-		next.Cadence = apicontract.TeamDigestCadence(req.Cadence)
-	}
-	if strings.TrimSpace(req.Time) != "" {
-		next.Time = req.Time
-	}
-	if strings.TrimSpace(req.Timezone) != "" {
-		next.Timezone = req.Timezone
-	}
-	whereRaw := strings.ToLower(strings.TrimSpace(req.Where))
-	switch whereRaw {
-	case "":
-		if next.ScheduleMode == "" {
-			if len(t.Projects) > 0 {
-				next.ScheduleMode = "online"
-			} else {
-				next.ScheduleMode = "mac"
-			}
-		}
-	case "online", "online_project":
-		next.ScheduleMode = "online"
-	case "mac", "owner_mac", "this_mac":
-		next.ScheduleMode = "mac"
-	default:
-		log.Printf("[TEAM_DIGEST] project=%s actor=%s event=refused reason=invalid_where where=%q", project, claims.UserID, req.Where)
-		externalError(w, http.StatusBadRequest, "invalid_config", "where must be online or mac.")
-		return
-	}
-	norm, err := normalizeCrewTeamDigestConfig(next)
-	if err != nil {
-		log.Printf("[TEAM_DIGEST] project=%s actor=%s event=refused reason=invalid_config", project, claims.UserID)
-		externalError(w, http.StatusBadRequest, "invalid_config", err.Error())
-		return
-	}
-	if norm.Enabled && strings.EqualFold(norm.ScheduleMode, "mac") {
-		norm.RunnerUserID = claims.UserID
-		norm.RunnerPerson = firstNonEmptyTrimmed(shareOwnerLabel(claims.UserID), claims.Username, claims.UserID)
-	} else {
-		norm.RunnerUserID = ""
-		norm.RunnerPerson = ""
-	}
-	// The server keeps the one normal schedule in the online project in step with this setting (or records Mac ownership when schedule_mode=mac).
-	jobID, online, err := api.syncCrewTeamDigestSchedule(r.Context(), t, claims.UserID, prev, norm)
-	if err != nil {
-		externalError(w, http.StatusConflict, "digest_schedule", err.Error())
-		return
-	}
-	norm.ScheduleJobID, norm.RunnerProject = jobID, online
-	norm.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-	norm.UpdatedBy = claims.UserID
-
-	saved, err := updateCrewTeamDigestConfig(project, func(c *crewTeamDigestConfig) {
-		*c = norm
-	})
-	if err != nil {
-		log.Printf("[TEAM_DIGEST] project=%s actor=%s event=config_save_failed error=%q", project, claims.UserID, err.Error())
-		externalError(w, http.StatusInternalServerError, "digest_unavailable", "Could not save Daily digest settings.")
-		return
-	}
-	log.Printf("[TEAM_DIGEST] project=%s actor=%s event=config_saved mode=%s enabled=%t cadence=%s time=%s tz=%q",
-		project, logUsernameForUserID(claims.UserID), saved.ScheduleMode, saved.Enabled, saved.Cadence, saved.Time, saved.Timezone)
-	publishCrewPanelChanged(project)
-	externalJSON(w, saved)
-}
-
 // POST /api/crew-teams/{project}/digest/run
 func (api *StreamingAPI) handleCrewTeamDigestRun(w http.ResponseWriter, r *http.Request) {
 	claims := GetUserFromContext(r.Context())
@@ -694,10 +589,10 @@ func (api *StreamingAPI) handleCrewTeamDigestRun(w http.ResponseWriter, r *http.
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	var req struct {
-		Action       string `json:"action,omitempty"` // "run" (default) | "cancel"
-		Force        bool   `json:"force,omitempty"`
-		Scheduled    bool   `json:"scheduled,omitempty"`     // true when triggered by a server-verified scheduled turn (#6020)
-		ScheduleMode string `json:"schedule_mode,omitempty"` // "mac" | "online"
+		Action    string `json:"action,omitempty"` // "run" (default) | "cancel"
+		Force     bool   `json:"force,omitempty"`
+		Scheduled bool   `json:"scheduled,omitempty"` // true when triggered by a server-verified scheduled turn (#6020)
+
 	}
 	if r.Body != nil {
 		raw, _ := io.ReadAll(io.LimitReader(r.Body, 16<<10))
@@ -717,17 +612,9 @@ func (api *StreamingAPI) handleCrewTeamDigestRun(w http.ResponseWriter, r *http.
 		return
 	}
 	if req.Scheduled {
-		cfg := readCrewTeamDigestConfig(project)
-		if reason, msg := crewTeamScheduledDigestSkipReason(project, claims.UserID, req.ScheduleMode, cfg); reason != "" {
-			log.Printf("[TEAM_DIGEST] project=%s actor=%s event=scheduled_run_skipped reason=%s req_mode=%s cfg_mode=%s runner=%s enabled=%t",
-				project, claims.UserID, reason, req.ScheduleMode, cfg.ScheduleMode, cfg.RunnerUserID, cfg.Enabled)
-			view := api.buildCrewTeamDigestView(r.Context(), t, people, claims.UserID, "")
-			view.ScheduledSkipped = true
-			view.ScheduledSkipReason = reason
-			view.Next = msg
-			externalJSON(w, view)
-			return
-		}
+		log.Printf("[TEAM_DIGEST] project=%s actor=%s event=scheduled_run_skipped reason=scheduler_retired", project, claims.UserID)
+		externalError(w, http.StatusGone, "scheduler_retired", "Use Catch up and choose Repeat instead.")
+		return
 	}
 	ready := api.startCrewTeamDigestRun(r.Context(), claims, t, people, req.Force)
 	select {
@@ -742,37 +629,6 @@ func (api *StreamingAPI) handleCrewTeamDigestRun(w http.ResponseWriter, r *http.
 		view.Next = "Nothing new since the last digest; no agent turn was spent."
 	}
 	externalJSON(w, view)
-}
-
-// crewTeamDigestSkipMeansStaleSchedule: a skipped scheduled digest run means the Mac's local schedule is stale only
-// for these reasons; already_running (a Run now collision) and anything unknown keep it.
-func crewTeamDigestSkipMeansStaleSchedule(reason string) bool {
-	switch reason {
-	case "digest_disabled", "schedule_mode_changed", "not_schedule_owner":
-		return true
-	}
-	return false
-}
-
-func crewTeamScheduledDigestSkipReason(project, actor, reqMode string, cfg crewTeamDigestConfig) (reason, message string) {
-	if !cfg.Enabled {
-		return "digest_disabled", "Daily team digest is paused; skipped this scheduled run."
-	}
-	cfgMode := strings.ToLower(strings.TrimSpace(cfg.ScheduleMode))
-	if cfgMode == "" {
-		cfgMode = "online"
-	}
-	wantMode := strings.ToLower(strings.TrimSpace(reqMode))
-	if wantMode != "" && cfgMode != wantMode {
-		return "schedule_mode_changed", "Daily team digest schedule moved to another place; skipped this scheduled run."
-	}
-	if cfgMode == "mac" && cfg.RunnerUserID != "" && cfg.RunnerUserID != actor {
-		return "not_schedule_owner", "Daily team digest is scheduled on another member's Mac; skipped this scheduled run."
-	}
-	if _, active := crewTeamDigestCancel.Load(project); active {
-		return "already_running", "Daily team digest is already running; skipped duplicate scheduled run."
-	}
-	return "", ""
 }
 
 func (api *StreamingAPI) cancelCrewTeamDigestRun(ctx context.Context, claims *UserClaims, project string) {
