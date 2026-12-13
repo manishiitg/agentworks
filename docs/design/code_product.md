@@ -53,7 +53,7 @@ nobody looks for a "Workbench" button that doesn't exist.
 | Reaching others | Crews and workflows (as caller) | Crews and workflows the person can access (as caller); never another Code |
 | MCP servers used inside | Yes, shared per server/Crew | Yes, the shared platform ones (as Crew); private per-Code servers later |
 | Skills | Yes, shared | Yes, but private: ones added or created in a Code stay in it |
-| Exposed over MCP (`ask_crew`, functions) | Yes | No |
+| Exposed over MCP (functions) | Yes | No |
 | Bots | Slack channels and DMs, WhatsApp, Gmail | Slack DMs and WhatsApp only, 1:1 with a person; no Slack channels or group chats, no Gmail |
 | Triggers | Yes | Message-only, owner-created, run as the owner (2026-09-29) |
 | Schedules | Message-only | Message-only, owner-created, run as the owner (2026-09-29) |

@@ -18,7 +18,7 @@ export function botsServers(): BotServer[] | undefined {
 }
 
 
-/** A function of a bot: other agents call it by name ("ask", its chat, is always first). */
+/** A function of a bot: other agents call it by name. */
 export type BotFunction = { name: string; description?: string; /** The project workflow it runs, for a workflow function. */ workflow?: string; input_schema?: { properties?: Record<string, { type?: string; description?: string }>; required?: string[] } }
 
 /** A bot as GET /api/bots lists it (#4545). The server decides who sees which bot. */

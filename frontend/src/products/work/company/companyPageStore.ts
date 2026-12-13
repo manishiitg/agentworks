@@ -4,16 +4,14 @@ import { create } from 'zustand'
 export type CompanyTab = 'bots' | 'skills' | 'teams' | 'vault' | 'dashboards' | 'costs' | 'signin'
 
 /**
- * The Company page, over the workspace (the left menu's Company row): what the whole company shares, in tabs. With
- * `chat` it is your own private chat with one bot, opened from its card on the Bots tab. It closes when another place
- * opens.
+ * The Company page, over the workspace (the left menu's Company row): what the whole company shares, in tabs. It
+ * closes when another place opens.
  */
 export const useCompanyPageStore = create<{
-  open: boolean; tab: CompanyTab; chat: string | null
-  setOpen: (open: boolean) => void; show: (tab?: CompanyTab) => void; openChat: (bot: string) => void
+  open: boolean; tab: CompanyTab
+  setOpen: (open: boolean) => void; show: (tab?: CompanyTab) => void
 }>(set => ({
-  open: false, tab: 'bots', chat: null,
-  setOpen: open => set(open ? { open } : { open, chat: null }),
-  show: tab => set(state => ({ open: true, chat: null, tab: tab ?? state.tab })),
-  openChat: bot => set({ open: true, tab: 'bots', chat: bot }),
+  open: false, tab: 'bots',
+  setOpen: open => set({ open }),
+  show: tab => set(state => ({ open: true, tab: tab ?? state.tab })),
 }))

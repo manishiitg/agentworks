@@ -431,7 +431,6 @@ chat:
       - project_functions_calls
       - project_functions_define
       - project_functions_delete
-      - ask_crew
       # Crew authoring (crews:write; only the owner edits; export is crews:read).
       - create_crew
       - update_crew

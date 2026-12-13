@@ -59,9 +59,8 @@ current contracts in detail):
 | Mode | Runs as the caller in Run mode | Runs under the target's published contract |
 | Result | Replies in the caller's conversation | A `call_id`, status and a typed result |
 
-`ask` is the single conversational access point. The app chat of a non-owner,
-dashboard Ask (including shared links), Slack mentions, WhatsApp, MCP ask and,
-later, Gmail should all reach it through the same server path (WhatsApp's path
+`ask` is the single conversational access point. A project User's own chat,
+Slack mentions, WhatsApp and, later, Gmail should all reach it through the same server path (WhatsApp's path
 still needs confirming against this rule). A channel only formats
 and delivers; it never decides what is allowed. Before answering from files,
 an ask checks the product's shared functions and prefers one that fits. It runs
@@ -95,9 +94,9 @@ product's files or internals directly.
 ## Where things stand
 
 - Built: Crew and workflow functions callable from workflows, Code and MCP;
-  published Relay functions; Slack and WhatsApp connectors; dashboard Ask for
-  Crew, workflow and Relay dashboards and shared links; the Run-mode ask
-  checking functions first; agent-to-agent messages.
+  published Relay functions; Slack and WhatsApp connectors; agent-to-agent
+  messages. Asking a project from outside it (MCP `ask_crew`, dashboard and bot
+  Ask) was removed (#7844): only its people chat with it.
 - Available in Code, Crew, workflows and Relays: Watchers, person-owned Python
   checks that call the current product's existing entry point without a model
   turn for detection. One time disables after acceptance; Keep watching continues.

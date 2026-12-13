@@ -23,7 +23,7 @@ export function SidebarActions() {
   const mobileTab = useMobileChatVisibilityStore(state => (state.mounted ? state.tab : null))
   const items = quickNavigationItems(user, product)
   const schedules = items.find(item => item.action === 'schedules')
-  const companyPage = useCompanyPageStore(state => state.open && !state.chat)
+  const companyPage = useCompanyPageStore(state => state.open)
   const setCompanyOpen = useCompanyPageStore(state => state.setOpen)
   const showCompany = useCompanyPageStore(state => state.show)
   // A Mac keeps its signed-in servers current, so the Company page's Bots tab shows their bots.

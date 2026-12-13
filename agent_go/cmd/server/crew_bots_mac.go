@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -121,39 +120,22 @@ func (api *StreamingAPI) registerMacProjectBotsTool(reg definitionToolRegistrar,
 				return "", err
 			}
 			return reply(map[string]any{"bots": shared})
-		case "ask", "call":
+		case "call":
 			c, err := macBotServer(ctx, owner, str("bot"))
 			if err != nil {
 				return "", err
 			}
 			var out map[string]any
-			if str("action") == "ask" {
-				err = macServerJSON(ctx, owner, c, http.MethodPost, "/api/bots/ask", map[string]string{"bot": str("bot"), "message": str("message"), "inbox_id": str("inbox_id"), "submission_id": str("submission_id")}, &out)
-			} else {
-				input, _ := args["input"].(map[string]any)
-				err = macServerJSON(ctx, owner, c, http.MethodPost, "/api/bots/call", map[string]any{"bot": str("bot"), "function": str("function"), "args": input, "submission_id": str("submission_id")}, &out)
-			}
+			input, _ := args["input"].(map[string]any)
+			err = macServerJSON(ctx, owner, c, http.MethodPost, "/api/bots/call", map[string]any{"bot": str("bot"), "function": str("function"), "args": input, "submission_id": str("submission_id")}, &out)
 			if err != nil {
 				return "", err
 			}
 			return reply(out)
-		case "read":
-			// The answer is on the server the ask went to; try each sign-in until one has it.
-			conns, err := macSignIns(owner)
-			if err != nil {
-				return "", err
-			}
-			for _, c := range conns {
-				var out map[string]any
-				if err = macServerJSON(ctx, owner, c, http.MethodGet, "/api/bots/read?inbox_id="+url.QueryEscape(str("inbox_id")), nil, &out); err == nil {
-					return reply(out)
-				}
-			}
-			return "", err
 		case "get", "set":
 			return "", fmt.Errorf("Bots are made from agents of projects on a server. This project is on your Mac: its agents use bots, they don't make them.")
 		default:
-			return "", fmt.Errorf("action must be list, ask, read or call.")
+			return "", fmt.Errorf("action must be list or call.")
 		}
 	}, time.Minute, "workspace_advanced")
 }

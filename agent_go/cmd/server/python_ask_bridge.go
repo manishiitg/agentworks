@@ -33,7 +33,7 @@ func (api *StreamingAPI) bindPythonAskExecutors(executors map[string]interface{}
 		if len(matches) != 1 {
 			return "", fmt.Errorf("Choose a project you can access by its exact name or ID.")
 		}
-		requestArgs := map[string]interface{}{"crew_id": matches[0], "chat_id": externalArg(args, "chat_id"), "message": externalArg(args, "message"), "submission_id": externalArg(args, "submission_id")}
+		requestArgs := map[string]interface{}{"chat_id": externalArg(args, "chat_id"), "message": externalArg(args, "message"), "submission_id": externalArg(args, "submission_id")}
 		crew, manifest, _, allowed := api.externalCrewResolve(ctx, &actor, matches[0])
 		if !allowed {
 			return "", fmt.Errorf("Choose a project you can access by its exact name or ID.")
@@ -48,9 +48,10 @@ func (api *StreamingAPI) bindPythonAskExecutors(executors map[string]interface{}
 		if err := requireLinkedOwnCrew(ctx, actor.UserID, caller, target); err != nil {
 			return "", err
 		}
-		request, _ := http.NewRequestWithContext(ctx, http.MethodPost, "/api/external/call", nil)
+		// A workflow asks its own linked project through the same send path as a product ask (no outside ask tool, #7844).
+		request, _ := http.NewRequestWithContext(context.WithValue(ctx, productAskChannelKey{}, true), http.MethodPost, "/api/external/call", nil)
 		response := &internalResponseCapture{header: http.Header{}}
-		api.externalCrewCall(response, request, "ask_crew", requestArgs)
+		api.externalSendMessage(response, request, requestArgs, target)
 		if response.status >= 400 {
 			var failure struct {
 				Error struct {

@@ -43,6 +43,12 @@ func (api *StreamingAPI) admitQueryTarget(ctx context.Context, req *QueryRequest
 	if isCrewProjectPath(req.SelectedFolder) && !crewProjectOwnedByCaller(currentUserID, req.SelectedFolder) && !isProjectProfileID(req.AgentProfileID) {
 		return nil, WorkflowAccessNone, &queryAdmissionError{err: fmt.Errorf("another person's project requires its verified Work conversation")}
 	}
+	// Nobody chats with a project from outside it (#7844): a person a bot admits only calls its functions. Function calls,
+	// agent messages and Slack bot turns run as the project's owner, so they never reach this.
+	if isCrewReaderTurn(*req, currentUserID) && strings.TrimSpace(req.BotPlatform) == "" && strings.TrimSpace(req.CrewGuestCaller) == "" && !req.PinRunMode {
+		log.Printf("[CREW_ACCESS] event=chat_refused session=%s user=%s project=%q reason=not_project_member", sessionID, logUsernameForUserID(currentUserID), req.SelectedFolder)
+		return nil, WorkflowAccessNone, &queryAdmissionError{err: fmt.Errorf("Only people who work in this project can chat with it. Ask its owner to add you, or use its bot's functions.")}
+	}
 	access, err := api.conversationTargetAccess(ctx, *req)
 	if err != nil {
 		return nil, WorkflowAccessNone, &queryAdmissionError{err: err}

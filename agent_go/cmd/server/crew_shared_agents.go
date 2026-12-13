@@ -73,7 +73,7 @@ func crewShareAgents(ctx context.Context, caller, root string, includeUnselected
 		return nil, err
 	}
 	selected := crewSharedAgentKeys(root)
-	// Selected agents go to the project's own Run audience; a person who reaches it only through a bot sees that bot.
+	// Selected agents go to the project's own people; a person a bot admits only calls its functions (#7844).
 	if !includeUnselected && caller != owner && !crewSharedWith(root, caller) && !crewIsProjectUser(root, caller) {
 		selected = nil
 	}
@@ -91,13 +91,6 @@ func crewShareAgents(ctx context.Context, caller, root string, includeUnselected
 			continue
 		}
 		agents = append(agents, sharedCrewAgent{ChatID: key, Name: firstNonEmptyTrimmed(tab.Identity.Name, tab.Record.Title, "Builder"), Purpose: tab.Identity.Purpose, Examples: tab.Identity.Examples, Selected: shared, CanEditPurpose: includeUnselected && tab.OwnerID == caller, OwnerName: crewOwnerDisplayName(tab.OwnerID), tab: tab})
-	}
-	if !includeUnselected {
-		for _, bot := range crewBotSharedAgents(ctx, caller, root) {
-			if !slices.ContainsFunc(agents, func(a sharedCrewAgent) bool { return a.ChatID == bot.ChatID }) {
-				agents = append(agents, bot)
-			}
-		}
 	}
 	return agents, nil
 }
@@ -166,7 +159,7 @@ func sharedCrewAgentChat(ctx context.Context, user, root, chatID string) (*codeC
 			}
 		}
 	}
-	if !crewSharedWith(root, user) && !crewProjectOwnedByCaller(user, root) && !crewBotAdmitsAny(root, sanitizeUserIDForPath(user)) {
+	if !crewSharedWith(root, user) && !crewProjectOwnedByCaller(user, root) {
 		return nil, false
 	}
 	agents, err := crewShareAgents(ctx, user, root, false)

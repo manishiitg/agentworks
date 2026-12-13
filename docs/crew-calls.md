@@ -27,8 +27,8 @@ External callers use MCP `messages` action=send or `agentworks messages send`.
 The send receipt returns `inbox_id`, `conversation_id` and `message_id`. Keep the
 inbox for that external agent/conversation. Read explicitly sent replies with
 `messages` action=read or `agentworks messages read --inbox <id>` using
-`after` / `next_cursor`. Optional reads wait up to 25 seconds. `ask_crew` and
-workflow `chat` are send aliases with these same semantics.
+`after` / `next_cursor`. Optional reads wait up to 25 seconds. Workflow `chat` is a send alias with these
+same semantics. (`ask_crew`, asking a project from outside it, was removed in #7844.)
 
 A Crew's **Agent messaging** switch is on by default. Off refuses all incoming
 programmatic conversational messages, including replies in established

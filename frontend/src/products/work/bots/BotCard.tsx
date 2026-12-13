@@ -31,8 +31,8 @@ function Switch({ on, disabled, label, onChange }: { on: boolean; disabled?: boo
 }
 
 /**
- * Make one of your agents a bot (#4545): people add it to their projects and chat with it privately, without joining
- * this project; other agents call the functions you pick by name. The server checks that you may change it and saves it.
+ * Make one of your agents a bot (#4545): people's agents call the functions you pick by name, without joining this
+ * project. Nobody chats with a bot (#7844). The server checks that you may change it and saves it.
  */
 type BotCardProps = { workspace: string; agentKey: string; onAsk?: (message: string) => void; onSummary?: (summary: string) => void } & { onlineId?: string; connection?: string }
 
@@ -86,7 +86,7 @@ function BotSettings({ workspace, agentKey, onAsk, onSummary, connection = folde
       <span className="min-w-0 flex-1 font-medium">{state.on ? 'It is a bot' : 'Make it a bot'}</span>
       {onAsk && <button type="button" title="Ask AI to set up this bot" aria-label="Ask AI to set up this bot" onClick={() => onAsk(SETUP_ASK)} className="rounded-md px-1.5 py-0.5 text-primary hover:bg-muted">✦</button>}
     </div>
-    <p className="text-[11px] text-muted-foreground">People you share it with chat with it privately, and their agents use it in any project. It runs with this project's setup; they pay for their use.</p>
+    <p className="text-[11px] text-muted-foreground">The agents of people you share it with call its functions in any project. It runs with this project's setup; they pay for their use.</p>
     {!state.on && <p className="text-[11px] text-muted-foreground">Worth it when this agent has access or know-how others don't. For regular updates, a schedule that posts to Slack is simpler.</p>}
     {state.on && <>
       <div className="rounded-lg border border-border p-2">
@@ -127,7 +127,7 @@ function BotSettings({ workspace, agentKey, onAsk, onSummary, connection = folde
       </div>}
       <section aria-label="Functions" className="space-y-1.5">
         <p><span className="font-medium">Functions</span> <span className="text-[11px] text-muted-foreground">· what other agents can call by name</span></p>
-        <p className="text-[11px] text-muted-foreground">People just chat with the bot. Their agents, in any of their projects or over MCP, can also call these.</p>
+        <p className="text-[11px] text-muted-foreground">Their agents call these in any of their projects or over MCP.</p>
         {state.available_functions.map(fn => <div key={fn.name} className="rounded-lg border border-border px-2 py-1.5">
           <div className="flex items-center gap-2"><code className="min-w-0 flex-1 truncate font-semibold">{fn.name}</code>
             {fn.workflow && <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground" title="Runs this project workflow">Workflow · {fn.workflow}</span>}
@@ -138,7 +138,7 @@ function BotSettings({ workspace, agentKey, onAsk, onSummary, connection = folde
         </div>)}
         <p className="rounded-md bg-muted px-2 py-1.5 text-[11px] text-muted-foreground">{shared.length > 0
           ? <>How people use it: in a project with this bot, they tell their agent <i>"use {state.name} to …"</i>, and the agent calls <code>{shared[0].name}</code>.</>
-          : 'No functions yet. People can still chat with it; add one so other agents can call it by name.'}</p>
+          : 'No functions yet. Add one so other agents can call it by name.'}</p>
         {onAsk && <button type="button" onClick={() => onAsk(FUNCTION_ASK)} className="rounded-md border border-border px-2 py-1 hover:bg-muted">＋ Add a function</button>}
       </section>
     </>}
