@@ -28,7 +28,7 @@ vi.mock('./useCrewPanel',()=>({useCrewPanel:()=>({data:{sections:[{id:'connectio
 vi.mock('./ActivitySection',()=>({CrewActivitySection:({onNeedsCount}:any)=>{React.useEffect(()=>{onNeedsCount?.(f.needsCount)},[onNeedsCount,f.needsCount]);return null}}))
 vi.mock('./CrewTeamPanel',()=>({CrewTeamPanel:({panelView='live',onPanelView,collapsed}:any)=>{return collapsed?null:<section aria-label="Team pane">{panelView==='live'?<button onClick={()=>onPanelView('agents')}>All agents</button>:<><button onClick={()=>onPanelView('live')}>Back to Team</button><h2>All Team agents</h2></>}</section>}}))
 vi.mock('./YourComputerPanel',()=>({cloudStateIcon:()=>BookOpen,useYourComputerSummary:()=>undefined,useCrewLivesOnMac:()=>false,useCrewAsking:()=>[],openCrewAccess:()=>{},openCrewAskThread:()=>{}}))
-vi.mock('./teamApi',()=>({useTeamTab:()=>f.team,teamAgentForTab:()=>undefined,agentSetupForTab:()=>f.agentSetup}))
+vi.mock('./teamApi',()=>({useTeamTab:()=>f.team,useChatTeam:()=>({state:f.team}),teamRequest:async()=>({agents:{},manage:false}),teamAgentForTab:()=>undefined,agentSetupForTab:()=>f.agentSetup}))
 vi.mock('../../components/chat/TerminalResume',()=>({continueInTerminal:()=>{}}))
 vi.mock('../../components/chat/AgentWorksChatTabItem',()=>({AgentWorksChatTabItem:()=>null}))
 vi.mock('../../components/workspace/SidebarCrewAgents',()=>({SidebarCrewAgents:()=>null}))
@@ -122,21 +122,15 @@ it('retains the caller-provided own-only action and feature-filtered Skills dest
  expect(crewProjectMenuItems({panels,enabledPanels:new Set()}).some(item=>item.id==='memory:skills')).toBe(false)
 })
 
-it('replaces the right-panel body for Team detail links and resets the view across account/server scopes',async()=>{
- f.team={view:{team:{on:true}}}
+// #7552 retired the expandable Team panel. Team projects retain the regular project tools.
+it('keeps the tools strip without a duplicate Team pane when switching Team projects',async()=>{
+ f.team={view:{team:{on:true},people:[],reachable:[]}}
  const menu=[...panels,{id:'mcp',label:'Access',icon:BookOpen} as ProductPanel<WorkWorkspaceView>]
- const page=()=> <WorkContextPanel workspacePath="Crew/example" projectId="example" panels={menu} onOpen={f.opened}/>
- await act(async()=>root.render(page()))
- expect(host.querySelector('[data-testid="context-tools-strip"]')).not.toBeNull()
- await click('All agents')
- expect(host.textContent).toContain('All Team agents')
- expect(host.querySelector('[data-testid="context-tools-strip"]')).toBeNull()
- await click('Back to Team')
- expect(host.querySelector('[data-testid="context-tools-strip"]')).not.toBeNull()
- await click('All agents');f.server='another-server'
- await act(async()=>root.render(page()))
- expect(host.textContent).not.toContain('All Team agents')
- expect(host.querySelector('[data-testid="context-tools-strip"]')).not.toBeNull()
+ for (const id of ['example','another-team']) {
+  await act(async()=>root.render(<WorkContextPanel workspacePath={`Crew/${id}`} projectId={id} panels={menu} onOpen={f.opened}/>))
+  expect(host.querySelector('[data-testid="context-tools-strip"]')).not.toBeNull()
+  expect(host.querySelector('[aria-label="Team pane"]')).toBeNull()
+ }
 })
 
 // #2798: closing the sidebar must not remove the active agent's details entry.
@@ -255,36 +249,6 @@ it('bounds and centers the agent creation shell across its modes without changin
  // The named agent replaces the empty chat it was started from.
  expect(f.closed).toHaveBeenCalledWith('empty')
  expect(document.querySelector('[role="dialog"]')).toBeNull()
-})
-
-// #2893: collapse is a viewer/Team preference, not a pause of current Needs-you reads.
-it('remembers the Team one-line view per person and Team while keeping the current counts',async()=>{
- const menu=[...panels,{id:'mcp',label:'Access',icon:BookOpen} as ProductPanel<WorkWorkspaceView>]
- f.team={view:{team:{on:true,name:'Design'},people:[],reachable:[{kind:'agent',activity:'running'}]}}
- f.needsCount=2
- const page=(id='collapse-team')=><WorkContextPanel workspacePath={`Crew/${id}`} projectId={id} panels={menu} onOpen={f.opened}/>
- const toggle=(label:string)=>host.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!
- await act(async()=>root.render(page()))
- expect(host.querySelector('[aria-label="Team pane"]')).not.toBeNull()
- expect(toggle('Collapse Team').textContent).toContain('1 working')
- expect(toggle('Collapse Team').textContent).toContain('2 Needs you')
- await act(async()=>toggle('Collapse Team').click())
- expect(host.querySelector('[aria-label="Team pane"]')).toBeNull()
- expect(toggle('Expand Team').getAttribute('aria-expanded')).toBe('false')
- f.needsCount=3;await act(async()=>root.render(page()))
- expect(toggle('Expand Team').textContent).toContain('3 Needs you')
- await act(async()=>root.render(null));await act(async()=>root.render(page()))
- expect(host.querySelector('[aria-label="Team pane"]')).toBeNull()
- await act(async()=>root.render(page('another-team')))
- expect(host.querySelector('[aria-label="Team pane"]')).not.toBeNull()
- await act(async()=>root.render(page()))
- expect(host.querySelector('[aria-label="Team pane"]')).toBeNull()
- const previous=f.user.id;f.user.id='another-person'
- try{await act(async()=>root.render(page()));expect(host.querySelector('[aria-label="Team pane"]')).not.toBeNull()}
- finally{f.user.id=previous}
- await act(async()=>root.render(page()))
- await act(async()=>toggle('Expand Team').click())
- expect(host.querySelector('[aria-label="Team pane"]')).not.toBeNull()
 })
 
 // #3092: hiding is a sidebar preference for owned agents, not a change to the tab or its saved order.
