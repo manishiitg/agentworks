@@ -101,16 +101,36 @@ def read_inbox(server, inbox, wait=20):
         return {}, text
 
 
-def ask(server, crew, message, budget=180, chat_id=None, retry=True):
-    """Ask the Crew (or, with --code, the Code project) and wait for the answer it sends back (up to `budget` seconds).
+def ask_project(server, crew, message, budget, submission):
+    """Ask the owner's own Crew in its chat (workspace action=ask) and read that chat's answer to this ask (read_chat)."""
+    workspace = "work:" + crew
+    code, result, text = call(server, "workspace", {"action": "ask", "workspace_id": workspace, "message": message, "submission_id": submission, "wait_seconds": 25}, timeout=120)
+    if not isinstance(result, dict) or not result.get("chat_id"):
+        return text
+    answers, deadline = [], time.time() + budget
+    while True:
+        if result.get("status") == "failed":
+            return "the turn failed: " + str((result.get("error") or {}).get("message", ""))
+        answers += [str(m.get("text", "")) for m in result.get("messages") or [] if m.get("role") == "assistant"]
+        if answers and not result.get("working"):
+            return "\n".join(answers)
+        if time.time() >= deadline:
+            return "\n".join(answers) or f"no answer within {budget} s"
+        code, page, text = call(server, "workspace", {"action": "read_chat", "workspace_id": workspace, "chat_id": result["chat_id"], "query_id": result.get("query_id", ""), "after": result.get("next_after", 0), "wait_seconds": 25}, timeout=120)
+        if not isinstance(page, dict):
+            return text
+        result = {**page, "chat_id": result["chat_id"], "query_id": page.get("query_id") or result.get("query_id", "")}
 
-    An ask is asynchronous: it returns an inbox id, and the agent's chat answer is not forwarded, so the message tells the agent to
-    answer with send_message into that inbox. `chat_id` is kept for old callers and ignored: each ask starts its own conversation."""
+
+def ask(server, crew, message, budget=180, chat_id=None, retry=True):
+    """Ask the Crew (or, with --code, the Code project) and wait for the answer (up to `budget` seconds).
+
+    A Crew is asked in its own chat and its answer read back from that chat. A Code ask is asynchronous: it returns an inbox
+    id, and the message tells the agent to answer with send_message into that inbox. `chat_id` is kept for old callers and ignored."""
     submission = "qa-" + uuid.uuid4().hex[:12]
-    if CODE["on"]:
-        code, result, text = call(server, "code", {"action": "ask", "project_id": crew, "message": message + REPLY_NOTE, "submission_id": submission})
-    else:
-        code, result, text = call(server, "ask_crew", {"crew_id": crew, "message": message + REPLY_NOTE, "submission_id": submission})
+    if not CODE["on"]:
+        return ask_project(server, crew, message, budget, submission)
+    code, result, text = call(server, "code", {"action": "ask", "project_id": crew, "message": message + REPLY_NOTE, "submission_id": submission})
     inbox = result.get("inbox_id") if isinstance(result, dict) else None
     if not inbox:
         return text
