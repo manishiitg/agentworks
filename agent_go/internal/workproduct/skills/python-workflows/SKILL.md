@@ -11,6 +11,8 @@ A new workflow is a Python script: a `script.json` that declares its inputs and 
 
 If it powers an app, link it to the app and publish together using `panel-dashboard` → Share from a Mac. Do not transfer it twice. For a standalone local Python workflow use `dashboard action=publish_online` with `dashboard_id=workflow:<workflow ID>` and `placement=team`. Review destinations with `mode=review`, then review the exact `online_project` and show its audience. Publish with the same IDs and placement, `mode=publish`, reviewed `revision`, `review_key`, `expected_revision` from `target_revision` if present, and only selected workflow timers. Check the saved destination and pending schedules. Use the sole eligible linked Team project automatically; ask only if multiple destinations are possible and the request is unclear.
 
+After Share, verify the destination workflow and its linked agent, not just the app or source chat. If `setup_pending` is true, the copy was saved but setup has not finished. Schedules stayed on the Mac. Check status before retrying; do not create another copy or enable a second timer. Verify requested schedule moves separately from the workflow run. A cloud mark indicates online placement, not a successful run. Use the internal project trigger for an authorized test, never a public webhook.
+
 For an existing online workflow check its own sharing controls. Verify the requested access and return only a link supplied for that destination. For Runs and Setup, use the destination project, not a fabricated /d/ or public app URL. Do not change project-wide app access to share a workflow or claim that a successful copy proves it ran.
 
 ## Several workflows per project
