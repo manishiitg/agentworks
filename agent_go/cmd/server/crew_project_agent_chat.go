@@ -235,6 +235,16 @@ func projectAgentUserText(raw string) (string, string) {
 			}
 		}
 	}
+	// The first turn from another person can prepend whenOthersAskNote.
+	// Only drop that envelope when followed by the matching Pair header.
+	if first, rest, ok := strings.Cut(text, "\n\n"); ok {
+		note, _, _ := strings.Cut(first, "\n")
+		asker, owner, found := strings.Cut(strings.TrimPrefix(note, "["), " is asking, not ")
+		if found && strings.HasPrefix(note, "[") && strings.HasSuffix(owner, ".]") &&
+			strings.HasPrefix(rest, crewPairChatPrompt(asker, "")+"\n\n") {
+			text = rest
+		}
+	}
 	if first, body, ok := strings.Cut(text, "\n\n"); ok && strings.HasPrefix(first, "[Teammate message from ") && strings.HasSuffix(first, " in your shared chat — reply directly in this chat]") {
 		name := strings.TrimSuffix(strings.TrimPrefix(first, "[Teammate message from "), " in your shared chat — reply directly in this chat]")
 		return body, name

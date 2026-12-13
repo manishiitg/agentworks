@@ -446,3 +446,37 @@ it('keeps a shared send across a stale read, then replaces it once with the attr
     host.remove()
   }
 }, 20000) // Imports the full chat surface on a cold build host.
+
+// #7835: the chat visible over a paired Mac tab owns both media requests.
+it.each(['linked-server', undefined])('opens project attachments on the displayed server (%s), not the paired Mac', async connection => {
+  const { ProjectAgentChat } = await import('../products/work/ProjectAgents')
+  const { useChatStore } = await import('../stores/useChatStore')
+  const { connectionApiBase, getApiBaseUrl } = await import('../services/api')
+  const team = await import('../products/work/teamApi')
+  const path = 'Crew/example/uploads/chart.png'
+  const read = vi.spyOn(team, 'teamRequest').mockResolvedValue({
+    working: false, lines: [{role:'user',text:'Chart\n\n📁 Files in context: ' + path}],
+  })
+  const fetchImage = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('image', {headers:{'Content-Type':'image/png'}}))
+  const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:chart')
+  const { activeTabId, chatTabs } = useChatStore.getState()
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  try {
+    useChatStore.setState({activeTabId:'background', chatTabs:{...chatTabs, background:{sessionId:'paired-mac-other'} as typeof chatTabs[string]}})
+    await act(async () => root.render(<ProjectAgentChat target={{project:'example', connection}} selection={{tab:'example',title:'Shared agent'}} close={vi.fn()}/>))
+    const thumbnail = host.querySelector<HTMLImageElement>('img[alt="chart.png"]')
+    expect(thumbnail?.src).toBe('blob:chart')
+    await act(async () => thumbnail!.click())
+    expect(host.querySelector<HTMLImageElement>('[role="dialog"] img')?.src).toBe('blob:chart')
+    const base = connection ? connectionApiBase(connection) : getApiBaseUrl()
+    const expected = base + '/api/public/file?' + new URLSearchParams({path:btoa(path)})
+    expect(fetchImage.mock.calls.map(([url]) => String(url)).filter(url => url.includes('/file?'))).toEqual([expected, expected])
+  } finally {
+    await act(async () => root.unmount())
+    useChatStore.setState({activeTabId, chatTabs})
+    read.mockRestore()
+    fetchImage.mockRestore()
+    create.mockRestore()
+  }
+}, 20000)

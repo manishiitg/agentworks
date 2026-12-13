@@ -813,4 +813,12 @@ func TestProjectAgentUserText(t *testing.T) {
 	if got, sender := projectAgentUserText(wrapped); got != message || sender != "Colleague" {
 		t.Fatalf("shared message: %q", got)
 	}
+	note := whenOthersAskNote("Colleague", "Owner", "Use the project account.")
+	withFile := message + filesInContextMarker + " Crew/example/uploads/chart.png"
+	if got, sender := projectAgentUserText(note + "\n\n" + crewPairChatPrompt("Colleague", withFile)); got != withFile || sender != "Colleague" {
+		t.Fatalf("shared attachment lost its text or sender: %q %q", got, sender)
+	}
+	if got, _ := projectAgentUserText(note + "\n\n" + message); got != note+"\n\n"+message {
+		t.Fatal("removed a quoted note without a Pair header")
+	}
 }
