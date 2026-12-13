@@ -35,8 +35,9 @@ export function Word({ id, open, setOpen, label, options, value, onPick, footer 
 /** Catch up (owner, 12 Dec, #7405): two kinds, For me and What others did, asked as one sentence with tappable words.
  * It sends one request to the person's own agent, once or on a schedule the agent sets up, and the agent answers in
  * its chat. The person's own shortcuts (a name and the prompt for what they want back) are saved on the server. */
-export function CatchUpSheet({ inline = false, teams, here, initialKind = 'me', initialTeams, initialPeople, projectId, isShared, sharedWith, onTeamSent, onClose }: {
+export function CatchUpSheet({ inline = false, questionField, teams, here, initialKind = 'me', initialTeams, initialPeople, projectId, isShared, sharedWith, onTeamSent, onClose }: {
   inline?: boolean
+  questionField?: (value: string, change: (value: string) => void) => ReactNode
   teams: CatchUpTeam[]
   /** The Team Catch up opened from; without one (Teams overview), For me starts on all Teams. */
   here?: string
@@ -138,12 +139,65 @@ export function CatchUpSheet({ inline = false, teams, here, initialKind = 'me', 
     footer={<button type="button" onClick={() => { setEditing({ name: '', prompt: '' }); setOpen('') }} className="mt-1 flex w-full items-center gap-2 rounded-lg border-t border-border px-2.5 py-2 text-left text-primary hover:bg-muted"><Plus className="h-3.5 w-3.5" />Make your own…</button>} />
 
   const selectClass = 'mt-1 block w-full min-w-0 rounded-lg border border-border bg-background px-2 py-2 text-xs text-foreground'
-  const content = <>
-    {inline ? <>
+  const shortcuts = <>
+      <div className={inline ? 'flex flex-wrap items-center gap-2' : 'flex flex-wrap items-center gap-1.5 px-5 pt-2.5 text-xs sm:px-6'}>
+        {!inline && <span className="text-muted-foreground">Your shortcuts:</span>}
+        {!inline && mine.filter(b => b.kind === kind).map(b => <button key={b.id} type="button" onClick={() => { setButton(b.id); setEditing(null) }}
+          className={`rounded-full border px-2.5 py-1 ${picked?.id === b.id ? 'border-primary text-primary' : 'border-border bg-background hover:border-primary'}`}>{b.name}</button>)}
+        <button type="button" onClick={() => setEditing(editing && !editing.id ? null : { name: '', prompt: '' })} className="inline-flex items-center gap-1 rounded-full border border-dashed border-primary/60 px-2.5 py-1 text-primary hover:bg-primary/10"><Plus className="h-3 w-3" />{inline ? 'New shortcut' : 'New'}</button>
+        {picked?.custom && !editing && <>
+          <button type="button" onClick={() => setEditing({ id: picked.id, name: picked.name, prompt: picked.prompt })} className="ml-1 text-primary hover:underline">Edit</button>
+          <button type="button" onClick={() => void remove(picked.id)} className="text-muted-foreground hover:text-destructive">Remove</button>
+        </>}
+      </div>
+      {editing && <div className={inline ? "space-y-2" : "mx-5 mt-2.5 space-y-2 rounded-xl bg-muted/60 p-3.5 sm:mx-6"}>
+        <p className="text-sm font-semibold">{editing.id ? 'Edit shortcut' : 'New shortcut'}<span className="ml-1 font-normal text-muted-foreground">· name it and say what you want back. It shows in every Team.</span></p>
+        <input aria-label="Shortcut name" value={editing.name} maxLength={40} onChange={event => setEditing({ ...editing, name: event.target.value })} placeholder="Name, for example: Customer promises" className={`${field} h-9`} />
+        <textarea aria-label="What should your agent look for" value={editing.prompt} maxLength={600} rows={3} onChange={event => setEditing({ ...editing, prompt: event.target.value })}
+          placeholder={me ? 'What should your agent look for? For example: anything we promised customers, to whom and by when' : 'What should your agent tell you? For example: what they shipped and anything left half done'} className={`${field} py-2`} />
+        <div className="flex justify-end gap-2">
+          <button type="button" onClick={() => setEditing(null)} className="rounded-lg px-3 py-1.5 text-sm text-muted-foreground hover:bg-background">Cancel</button>
+          <button type="button" disabled={!editing.name.trim() || !editing.prompt.trim()} onClick={() => void saveEdit()} className="rounded-lg border border-primary px-3 py-1.5 text-sm font-medium text-primary disabled:opacity-50">Save shortcut</button>
+        </div>
+      </div>}
+      {failure && <p role="alert" className="px-6 pt-2 text-xs text-destructive">{failure}</p>}
+
+  </>
+  const sendButton = (
+        <button type="button" disabled={!ready} onClick={() => go(true)} className={inline ? "w-full rounded-lg bg-primary py-2 text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50" : "ml-auto rounded-xl bg-primary px-5 py-2.5 text-[15px] font-semibold text-primary-foreground shadow-sm hover:bg-primary/90 disabled:opacity-50"}>{repeat !== null ? 'Schedule it →' : 'Catch me up →'}</button>
+  )
+  const options = <>
+      {repeat !== null && <div className={inline ? "space-y-1" : "mx-5 mt-2.5 rounded-xl border border-primary/30 bg-primary/5 p-3.5 sm:mx-6"}>
+        <p className="text-sm"><span className="font-semibold">Repeat this</span><span className="text-muted-foreground"> · say when, any way you like. Your agent sets it up and you can change it by asking.</span></p>
+        <input aria-label="When should it repeat" value={repeat} onChange={event => setRepeat(event.target.value)} placeholder={inline ? "Every weekday at 9" : "every weekday at 9 · three times a day · every other day"} className={`${field} mt-2 h-9`} />
+      </div>}
+      {!to && <p role="alert" className="px-6 pt-2.5 text-xs text-destructive">{agents.length ? 'Pick which of your agents gets it (below).' : 'Open one of your agents first, then Catch up.'}</p>}
+      {!inline && shared && <p className="mx-5 mt-2.5 text-xs text-warning sm:mx-6">This chat is shared{sharedWith ? ` with ${sharedWith}` : ' with the Team'}, so teammates may see this.
+        {projectId && <button type="button" onClick={() => setTo(NEW_CHAT)} className="ml-1 font-medium text-primary hover:underline">Use a private chat</button>}</p>}
+      {message && <details className={inline ? "text-xs" : "mx-5 mt-2.5 text-xs sm:mx-6"}><summary className="cursor-pointer text-primary">See exactly what your agent gets</summary>
+        <p className="mt-1.5 whitespace-pre-wrap rounded-lg bg-muted px-3 py-2">{message}</p></details>}
+
+      <div className={inline ? 'flex flex-wrap items-center gap-2' : 'flex flex-wrap items-center gap-2 px-5 pb-5 pt-4 sm:px-6'}>
+        <label className={inline ? 'block w-full' : 'inline-flex max-w-full items-center gap-1.5 rounded-full border border-border bg-background py-1 pl-3 pr-1 text-sm'}>{inline ? 'Send to' : <Bot className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />}
+          <select aria-label="Send to" value={to} onChange={event => setTo(event.target.value)} className={inline ? selectClass : "max-w-[14rem] truncate bg-transparent py-1 pr-1 text-sm outline-none"}>
+            {!to && <option value="" disabled>Pick an agent</option>}
+            {agents.map(tab => <option key={tab.tabId} value={tab.tabId}>{tab.name}{tab.tabId === active ? ' (open now)' : ''}{isShared?.(tab) ? ' · chat shared' : ''}</option>)}
+            {projectId && <option value={NEW_CHAT}>a new private chat</option>}
+          </select></label>
+        <button type="button" aria-pressed={repeat !== null} onClick={() => setRepeat(repeat === null ? '' : null)}
+          className={`${inline ? "w-full justify-center rounded-lg text-xs" : "rounded-full text-sm"} inline-flex items-center gap-1.5 border px-3 py-1.5 ${repeat !== null ? 'border-primary font-medium text-primary' : 'border-border bg-background hover:bg-muted'}`}><Repeat className="h-4 w-4" aria-hidden="true" />Repeat</button>
+        <button type="button" disabled={!ready} onClick={() => go(false)} className="px-2 py-1.5 text-sm text-muted-foreground hover:text-foreground disabled:opacity-50">Edit first</button>
+        {!inline && sendButton}
+      </div>
+  </>
+  if (inline) return <div className="team-catch-inline min-w-0 space-y-2 text-xs text-muted-foreground">
+      <select aria-label="Since" className="max-w-full cursor-pointer bg-transparent text-foreground" value={since} onChange={e => setSince(e.target.value as typeof since)}>
+        {CATCH_UP_SINCE.map(([value,label]) => <option key={value} value={value}>{value === 'since_last' ? 'Since my last catch up' : label.charAt(0).toUpperCase() + label.slice(1)}</option>)}
+      </select>
       <div role="radiogroup" aria-label="Catch up on" className="grid grid-cols-[2fr_3fr] gap-1">
         {(['me','others'] as const).map(value => <button key={value} type="button" role="radio" aria-checked={kind === value}
-          onClick={() => switchKind(value)} className="rounded-lg border border-border px-1 py-2 text-xs font-medium aria-checked:border-primary aria-checked:bg-primary/10 aria-checked:text-primary">
-          {value === 'me' ? 'For me' : 'What others did'}
+          onClick={() => switchKind(value)} className="rounded-lg border border-border px-1 py-1.5 text-xs font-medium aria-checked:border-primary aria-checked:bg-primary/10 aria-checked:text-primary">
+          {value === 'me' ? 'For me' : 'Team activity'}
         </button>)}
       </div>
       {!me && <label className="block">Who
@@ -153,17 +207,27 @@ export function CatchUpSheet({ inline = false, teams, here, initialKind = 'me', 
           {people.map(([id,name]) => <option key={id} value={'p:'+id}>{name}</option>)}
         </select>
       </label>}
-      <label className="block">Show me
-        <select className={selectClass} value={picked?.id || ''} onChange={e => { setButton(e.target.value); setEditing(null) }}>
-          {buttons.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
-        </select>
-      </label>
-      <label className="block">Since
-        <select className={selectClass} value={since} onChange={e => setSince(e.target.value as typeof since)}>
-          {CATCH_UP_SINCE.map(([value,label]) => <option key={value} value={value}>{label}</option>)}
-        </select>
-      </label>
-    </> : <>
+      {questionField?.(extra, setExtra)}
+      {sendButton}
+      <p className="flex flex-wrap gap-x-1">
+        {shared ? <><span className="text-warning">Shared{sharedWith ? ' with ' + sharedWith : ' chat'}</span>
+          <button type="button" className="text-primary hover:underline" onClick={() => setTo(NEW_CHAT)}>Use private chat</button></>
+          : to === NEW_CHAT ? 'New private chat' : !target ? 'Choose a chat in Customize' : to === active ? 'Current chat' : null}
+        {target && to !== active && <span className="truncate">To: {target.name}</span>}
+      </p>
+      <details className="space-y-2 border-t border-border pt-2">
+        <summary className="cursor-pointer font-medium text-foreground">Customize{picked && picked.id !== buttons[0]?.id ? ' · ' + picked.name : ''}{repeat !== null ? ' · Repeat' : ''}</summary>
+        <label className="block">Show me
+          <select className={selectClass} value={picked?.id || ''} onChange={e => { setButton(e.target.value); setEditing(null) }}>
+            {buttons.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+          </select>
+        </label>
+        {shortcuts}
+        {options}
+      </details>
+  </div>
+  const content = <>
+
       <div className="flex items-start gap-3 px-5 pb-1 pt-5 sm:px-6">
         <div className="flex-1"><h2 className="text-xl font-semibold tracking-tight">Catch up</h2><p className="text-sm text-muted-foreground">Your agent reads the Team’s work and answers in your chat.</p></div>
         <button type="button" aria-label="Close" onClick={onClose} className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted"><X className="h-4 w-4" /></button>
@@ -186,55 +250,11 @@ export function CatchUpSheet({ inline = false, teams, here, initialKind = 'me', 
             options={[...people.map(([id, name]) => ({ value: `p:${id}`, label: name.startsWith('Project: ') ? `${name.slice(9)} (online project)` : name })), ...teams.map(t => ({ value: `t:${t.name}`, label: `the ${t.name} Team` }))]} /> do <span className="whitespace-nowrap">since {sinceWord}?</span> Show me {askWord}</>}
       </div>
 
-    </>}
-      <div className={inline ? 'flex flex-wrap items-center gap-2' : 'flex flex-wrap items-center gap-1.5 px-5 pt-2.5 text-xs sm:px-6'}>
-        {!inline && <span className="text-muted-foreground">Your shortcuts:</span>}
-        {!inline && mine.filter(b => b.kind === kind).map(b => <button key={b.id} type="button" onClick={() => { setButton(b.id); setEditing(null) }}
-          className={`rounded-full border px-2.5 py-1 ${picked?.id === b.id ? 'border-primary text-primary' : 'border-border bg-background hover:border-primary'}`}>{b.name}</button>)}
-        <button type="button" onClick={() => setEditing(editing && !editing.id ? null : { name: '', prompt: '' })} className="inline-flex items-center gap-1 rounded-full border border-dashed border-primary/60 px-2.5 py-1 text-primary hover:bg-primary/10"><Plus className="h-3 w-3" />{inline ? 'New shortcut' : 'New'}</button>
-        {picked?.custom && !editing && <>
-          <button type="button" onClick={() => setEditing({ id: picked.id, name: picked.name, prompt: picked.prompt })} className="ml-1 text-primary hover:underline">Edit</button>
-          <button type="button" onClick={() => void remove(picked.id)} className="text-muted-foreground hover:text-destructive">Remove</button>
-        </>}
-      </div>
-      {editing && <div className="mx-5 mt-2.5 space-y-2 rounded-xl bg-muted/60 p-3.5 sm:mx-6">
-        <p className="text-sm font-semibold">{editing.id ? 'Edit shortcut' : 'New shortcut'}<span className="ml-1 font-normal text-muted-foreground">· name it and say what you want back. It shows in every Team.</span></p>
-        <input aria-label="Shortcut name" value={editing.name} maxLength={40} onChange={event => setEditing({ ...editing, name: event.target.value })} placeholder="Name, for example: Customer promises" className={`${field} h-9`} />
-        <textarea aria-label="What should your agent look for" value={editing.prompt} maxLength={600} rows={3} onChange={event => setEditing({ ...editing, prompt: event.target.value })}
-          placeholder={me ? 'What should your agent look for? For example: anything we promised customers, to whom and by when' : 'What should your agent tell you? For example: what they shipped and anything left half done'} className={`${field} py-2`} />
-        <div className="flex justify-end gap-2">
-          <button type="button" onClick={() => setEditing(null)} className="rounded-lg px-3 py-1.5 text-sm text-muted-foreground hover:bg-background">Cancel</button>
-          <button type="button" disabled={!editing.name.trim() || !editing.prompt.trim()} onClick={() => void saveEdit()} className="rounded-lg border border-primary px-3 py-1.5 text-sm font-medium text-primary disabled:opacity-50">Save shortcut</button>
-        </div>
-      </div>}
-      {failure && <p role="alert" className="px-6 pt-2 text-xs text-destructive">{failure}</p>}
-
+    {shortcuts}
       <label className="mx-5 mt-3.5 flex items-center gap-2.5 rounded-xl bg-muted/50 px-3.5 sm:mx-6"><MessageSquare className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-        <input aria-label="Anything else" value={extra} onChange={event => setExtra(event.target.value)} placeholder={inline ? "Anything else?" : "Anything else? For example: only the release work"} className="h-10 min-w-0 flex-1 bg-transparent text-sm outline-none" /></label>
-      {repeat !== null && <div className="mx-5 mt-2.5 rounded-xl border border-primary/30 bg-primary/5 p-3.5 sm:mx-6">
-        <p className="text-sm"><span className="font-semibold">Repeat this</span><span className="text-muted-foreground"> · say when, any way you like. Your agent sets it up and you can change it by asking.</span></p>
-        <input aria-label="When should it repeat" value={repeat} onChange={event => setRepeat(event.target.value)} placeholder={inline ? "Every weekday at 9" : "every weekday at 9 · three times a day · every other day"} className={`${field} mt-2 h-9`} />
-      </div>}
-      {!to && <p role="alert" className="px-6 pt-2.5 text-xs text-destructive">{agents.length ? 'Pick which of your agents gets it (below).' : 'Open one of your agents first, then Catch up.'}</p>}
-      {shared && <p className="mx-5 mt-2.5 text-xs text-warning sm:mx-6">This chat is shared{sharedWith ? ` with ${sharedWith}` : ' with the Team'}, so teammates may see this.
-        {projectId && <button type="button" onClick={() => setTo(NEW_CHAT)} className="ml-1 font-medium text-primary hover:underline">Use a private chat</button>}</p>}
-      {message && <details className="mx-5 mt-2.5 text-xs sm:mx-6"><summary className="cursor-pointer text-primary">See exactly what your agent gets</summary>
-        <p className="mt-1.5 whitespace-pre-wrap rounded-lg bg-muted px-3 py-2">{message}</p></details>}
-
-      <div className={inline ? 'flex flex-wrap items-center gap-2' : 'flex flex-wrap items-center gap-2 px-5 pb-5 pt-4 sm:px-6'}>
-        <label className={inline ? 'block w-full' : 'inline-flex max-w-full items-center gap-1.5 rounded-full border border-border bg-background py-1 pl-3 pr-1 text-sm'}>{inline ? 'Send to' : <Bot className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />}
-          <select aria-label="Send to" value={to} onChange={event => setTo(event.target.value)} className={inline ? selectClass : "max-w-[14rem] truncate bg-transparent py-1 pr-1 text-sm outline-none"}>
-            {!to && <option value="" disabled>Pick an agent</option>}
-            {agents.map(tab => <option key={tab.tabId} value={tab.tabId}>{tab.name}{tab.tabId === active ? ' (open now)' : ''}{isShared?.(tab) ? ' · chat shared' : ''}</option>)}
-            {projectId && <option value={NEW_CHAT}>a new private chat</option>}
-          </select></label>
-        <button type="button" aria-pressed={repeat !== null} onClick={() => setRepeat(repeat === null ? '' : null)}
-          className={`${inline ? "w-full justify-center rounded-lg text-xs" : "rounded-full text-sm"} inline-flex items-center gap-1.5 border px-3 py-1.5 ${repeat !== null ? 'border-primary font-medium text-primary' : 'border-border bg-background hover:bg-muted'}`}><Repeat className="h-4 w-4" aria-hidden="true" />Repeat</button>
-        <button type="button" disabled={!ready} onClick={() => go(false)} className="px-2 py-1.5 text-sm text-muted-foreground hover:text-foreground disabled:opacity-50">Edit first</button>
-        <button type="button" disabled={!ready} onClick={() => go(true)} className="ml-auto rounded-xl bg-primary px-5 py-2.5 text-[15px] font-semibold text-primary-foreground shadow-sm hover:bg-primary/90 disabled:opacity-50">{repeat !== null ? 'Schedule it →' : 'Catch me up →'}</button>
-      </div>
+        <input aria-label="Anything else" value={extra} onChange={event => setExtra(event.target.value)} placeholder={"Anything else? For example: only the release work"} className="h-10 min-w-0 flex-1 bg-transparent text-sm outline-none" /></label>
+      {options}
   </>
-  if (inline) return <div className="team-catch-inline min-w-0 space-y-2.5 text-xs text-muted-foreground">{content}</div>
   return <div role="dialog" aria-modal="true" aria-label="Catch up" className="fixed inset-0 z-50 grid place-items-end bg-background/70 backdrop-blur-sm sm:place-items-center sm:p-4"
     onMouseDown={event => { if (event.target === event.currentTarget) onClose?.() }} onClick={() => setOpen('')} onKeyDown={event => { if (event.key === 'Escape') { if (open) setOpen(''); else onClose?.() } }}>
     <div className="max-h-[92vh] w-full overflow-y-auto rounded-t-2xl border border-border bg-popover text-popover-foreground shadow-2xl sm:max-w-2xl sm:rounded-2xl">

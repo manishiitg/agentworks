@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Palette } from 'lucide-react'
 import { shortAgo } from '../../components/chat/AgentIcon'
 import api from '../../services/api'
 import { useAppearanceStore } from '../../stores/useAppearanceStore'
@@ -74,8 +73,8 @@ export function TeamThemes({ target, folder }: { target: TeamTarget; folder?: st
     return `Stopped sharing “${theme.name}”. Copies teammates already added stay with them.`
   })
   if (!shared.length && !saved.length && !line) return null
-  return <section aria-label="Shared themes" className="mt-4 space-y-2 border-t border-border pt-3 text-xs">
-    <h4 className="flex items-center gap-2 text-sm font-semibold"><Palette className="h-4 w-4 text-muted-foreground" aria-hidden="true" />Themes</h4>
+  return <details aria-label="Shared themes" className="mt-4 space-y-2 border-t border-border pt-3 text-xs">
+    <summary className="cursor-pointer font-medium">Themes</summary>
 
     <ul className="space-y-1.5">{shared.map(theme => <li key={theme.path} className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-muted/20 px-3 py-2">
       <span className="min-w-0 w-full"><span className="block [overflow-wrap:anywhere] text-[13px] font-medium">{theme.name}</span><span className="block text-[11px] text-muted-foreground [overflow-wrap:anywhere]">{[theme.mine ? 'Shared by you' : theme.author && `Shared by ${theme.author}`, shortAgo(theme.modified_at)].filter(Boolean).join(' · ')}</span></span>
@@ -90,5 +89,5 @@ export function TeamThemes({ target, folder }: { target: TeamTarget; folder?: st
       <button type="button" disabled={busy || !choice} onClick={() => void share()} className="rounded-lg border border-border px-2.5 py-1 hover:bg-muted disabled:opacity-50">Share with the Team</button>
     </details>}
     {line && <p role="status" className="text-xs text-muted-foreground">{line}</p>}
-  </section>
+  </details>
 }

@@ -51,14 +51,14 @@ function parseTeamQuickSearches(raw: string): TeamQuickSearchChip[] | null {
 export function TeamHubSearchBar({
   target,
   onAskInChat,
-  bare = false,
+  searchInput, setSearchInput,
 }: {
   target: TeamTarget
   onAskInChat: (prompt: string) => void
-  /** Inside the Catch up hero: no frame of its own, and the box reads as a second way to ask. */
-  bare?: boolean
+  searchInput: string
+  setSearchInput: (value: string) => void
 }) {
-  const [searchInput, setSearchInput] = useState('')
+  const [quickOpen, setQuickOpen] = useState(false)
   const [searching, setSearching] = useState(false)
   const [searchError, setSearchError] = useState('')
   const [searchResult, setSearchResult] = useState<TeamSearchResult | null>(null)
@@ -110,38 +110,40 @@ export function TeamHubSearchBar({
   }
 
   return (
-    <div className={bare ? 'space-y-2' : 'space-y-2 rounded-xl border border-border bg-muted/20 p-3'}>
+    <div className="space-y-2">
       <form
         className="flex flex-wrap items-center gap-2"
         onSubmit={e => {
           e.preventDefault()
           const q = searchInput.trim()
-          if (!q) return
+          if (!q || searching) return
           void runSearch({ query: q, label: `Results for "${q}"` })
         }}
       >
         <div className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-border bg-background px-2.5 py-1.5">
-          <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <button type="button" aria-label="Quick searches" title="Quick searches" aria-expanded={quickOpen} onClick={() => setQuickOpen(!quickOpen)}>
+            <Search className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+          </button>
           <input
             type="text"
-            aria-label="Search Team digests and synced chats"
-            placeholder={bare ? 'Search this Team…' : 'Search digests and synced chats…'}
+            aria-label="Ask your agent or search shared work"
+            placeholder="Ask or search shared work…"
             value={searchInput}
-            onChange={e => setSearchInput(e.target.value)}
+            onChange={e => { setSearchInput(e.target.value); setSearchResult(null); setSearchError('') }}
             className="min-w-0 w-full bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
           />
         </div>
-        <button
-          type="submit"
+        {searchInput.trim() && <button
+          type="submit" title="Search shared work without asking your agent"
           disabled={searching || !searchInput.trim()}
-          className="inline-flex items-center gap-1 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+          className="inline-flex items-center gap-1 rounded-lg border border-border px-2 py-1.5 text-xs font-medium text-foreground hover:opacity-90 disabled:opacity-50"
         >
           {searching ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
           Search
-        </button>
+        </button>}
       </form>
 
-      <div className="flex flex-wrap items-center gap-1.5">
+      {quickOpen && <div className="flex flex-wrap items-center gap-1.5">
         {quickSearches.map((chip, idx) => (
           <button
             key={`${chip.label}-${idx}`}
@@ -168,7 +170,7 @@ export function TeamHubSearchBar({
           <Plus className="h-3 w-3" aria-hidden="true" />
           Add more
         </button>
-      </div>
+      </div>}
 
       {searchError && (
         <p role="alert" className="text-xs text-destructive">
@@ -182,7 +184,7 @@ export function TeamHubSearchBar({
             <strong className="flex-1 text-foreground">{searchLabel || 'Search results'}</strong>
             <button
               type="button"
-              onClick={() => { setSearchResult(null); setSearchInput('') }}
+              onClick={() => { setSearchResult(null) }}
               className="rounded border border-border px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
             >
               Clear

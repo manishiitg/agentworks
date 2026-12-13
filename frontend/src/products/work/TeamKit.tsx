@@ -139,8 +139,8 @@ export function TeamKit({ target, projectId, list, refreshKey, folder, workspace
       </section>}
       {line && <p role="status" className="text-muted-foreground">{line}</p>}
       {folder !== undefined && <TeamSchedules target={target} folder={folder} />}
-      {yours.length > 0 && <details aria-label="Already yours" className="border-t border-border pt-2">
-        <summary className="cursor-pointer font-medium">Already yours · {yours.length}</summary>
+      {yours.length > 0 && <details aria-label="Included for everyone" className="border-t border-border pt-2">
+        <summary className="cursor-pointer font-medium">Included for everyone · {yours.length}</summary>
         {renderItems(yours)}
       </details>}
     </TeamSetups>
