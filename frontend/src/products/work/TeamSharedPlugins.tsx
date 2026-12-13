@@ -58,12 +58,14 @@ export function TeamSharedPlugins({ target, projectId, workspacePath, setup }: {
     const update = () => { if (!document.hidden) void refresh() }
     update()
     document.addEventListener('visibilitychange', update)
+    window.addEventListener('agentworks:team-updated', update)
     window.addEventListener('focus', update)
     const timer = window.setInterval(update, 60000)
     return () => {
       request.current++
       window.clearInterval(timer)
       document.removeEventListener('visibilitychange', update)
+      window.removeEventListener('agentworks:team-updated', update)
       window.removeEventListener('focus', update)
     }
   }, [refresh])

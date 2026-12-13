@@ -259,13 +259,16 @@ type manifestRecord struct {
 }
 
 type Store struct {
-	root     string
-	mu       sync.RWMutex
-	manifest map[string]SkillSummary
-	teamRefs []string
-	gen      atomic.Uint64
-	count    atomic.Int64
-	teamACLs atomic.Int64
+	// OnTeamShare runs after a committed catalog write, in write order. Set
+	// before serving callers; the callback must not re-enter the store.
+	OnTeamShare func(before, after SkillSummary)
+	root        string
+	mu          sync.RWMutex
+	manifest    map[string]SkillSummary
+	teamRefs    []string
+	gen         atomic.Uint64
+	count       atomic.Int64
+	teamACLs    atomic.Int64
 }
 
 func cloneSkillSummary(s SkillSummary) SkillSummary {
@@ -790,6 +793,9 @@ func (s *Store) PublishWithOptions(actor Actor, slug string, files []SkillFileIn
 	}
 	s.setManifestLocked(m.Skills)
 	s.gen.Add(1)
+	if s.OnTeamShare != nil {
+		s.OnTeamShare(prev, summary)
+	}
 	log.Printf("[COMPANY_SKILLS] event=publish slug=%s version=%s display_version=%s files=%d has_scripts=%t access=%s allowed_users=%d allowed_teams=%d actor=%s", summary.Slug, summary.Version, summary.DisplayVersion, summary.FileCount, summary.HasScripts, summary.Access, len(summary.AllowedUsers), len(summary.AllowedTeams), actor.UserID)
 	out := cloneSkillSummary(summary)
 	return &out, nil
@@ -828,6 +834,7 @@ func (s *Store) UpdateAccess(actor Actor, slug, access string, allowedUsers []st
 		log.Printf("[COMPANY_SKILLS] event=update_access_refused slug=%s actor=%s reason=forbidden", slug, actor.UserID)
 		return nil, csErr("FORBIDDEN", "Only the original publisher or an administrator can change access for this company skill.")
 	}
+	before := prev
 	prev.Access = normAccess
 	if normAccess == AccessUsers {
 		prev.AllowedUsers = NormalizeAllowedUsers(allowedUsers)
@@ -850,6 +857,9 @@ func (s *Store) UpdateAccess(actor Actor, slug, access string, allowedUsers []st
 	}
 	s.setManifestLocked(m.Skills)
 	s.gen.Add(1)
+	if s.OnTeamShare != nil {
+		s.OnTeamShare(before, prev)
+	}
 	log.Printf("[COMPANY_SKILLS] event=update_access slug=%s actor=%s access=%s allowed_users=%d allowed_teams=%d", slug, actor.UserID, prev.Access, len(prev.AllowedUsers), len(prev.AllowedTeams))
 	out := cloneSkillSummary(prev)
 	return &out, nil
@@ -897,6 +907,9 @@ func (s *Store) DeleteFor(actor Actor, slug string) error {
 	}
 	s.setManifestLocked(m.Skills)
 	s.gen.Add(1)
+	if s.OnTeamShare != nil {
+		s.OnTeamShare(prev, SkillSummary{})
+	}
 	log.Printf("[COMPANY_SKILLS] event=delete slug=%s actor=%s", slug, actor.UserID)
 	return nil
 }
