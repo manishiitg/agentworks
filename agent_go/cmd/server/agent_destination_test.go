@@ -1,0 +1,51 @@
+package server
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/conditiontrigger"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/productschedule"
+)
+
+// #7535: a teammate's job, a workflow or a dedicated chat is not part of
+// the owner's move, even if the saved source tab matches.
+func TestDestinationInventoryOnlySourceChat(t *testing.T) {
+	chat := "p" + codeChatSideMarker + "a"
+	watch := &conditiontrigger.Config{}
+	manifest := productProjectManifest{ID: "p", Schedules: []productschedule.Schedule{
+		{ChatKey: chat, Enabled: true},
+		{ChatKey: chat, Condition: watch},
+		{ChatKey: chat, RunAs: "member", Enabled: true},
+		{ChatKey: chat, Isolated: true},
+		{ChatKey: chat, WorkflowID: "flow"},
+		{ChatKey: "p" + codeChatSideMarker + "b", Condition: watch},
+		{Enabled: true, Condition: watch},
+	}}
+	if got := chatAutomationInventory(manifest, chat); got != (agentAutomationInventory{Schedules: 1, PausedWatchers: 1}) {
+		t.Fatalf("side chat: %+v", got)
+	}
+	if got := chatAutomationInventory(manifest, "p"); got != (agentAutomationInventory{Watchers: 1}) {
+		t.Fatalf("main chat: %+v", got)
+	}
+}
+
+// A provider being offered is not proof of the same account. Neither local
+// nor remote account identifiers belong in the plan passed to the agent.
+func TestDestinationProviderIsNotAccountMatch(t *testing.T) {
+	needs := requirementsFromChat(ProductConversationRecord{Provider: "codex-cli", ConnectionID: "private-source"})
+	place := aiPlaceView{Reachable: true, Tools: []aiPlaceToolView{
+		{Provider: "claude-code", State: "yours"},
+		{Provider: "codex-cli", State: "company", AccountID: "private-target"},
+	}}
+	report := agentDestinationReport{Source: needs, ProviderState: destinationProviderState(place, needs.Provider)}
+	data, err := json.Marshal(report)
+	if err != nil || strings.Contains(string(data), "private-") || report.SameAccountVerified || report.ProviderState != "company" {
+		t.Fatal("incorrect destination scope")
+	}
+	place.Reachable = false
+	if destinationProviderState(place, needs.Provider) != "unreachable" {
+		t.Fatal("stale provider advertised while offline")
+	}
+}

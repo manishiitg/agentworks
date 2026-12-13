@@ -109,6 +109,7 @@ type continueOnlinePlan struct {
 	Steps  []continueOnlineStep `json:"steps,omitempty"`
 	Done   *continueOnlineDone  `json:"done,omitempty"`
 
+	requirements agentRequirements
 	history      []llmtypes.MessageContent
 	conn         desktopConnection
 	team         string
@@ -174,6 +175,7 @@ func (api *StreamingAPI) collectContinueOnline(ctx context.Context, userID, macP
 	plan := &continueOnlinePlan{Chat: firstNonEmptyTrimmed(record.Title, "Agent"), macProject: macProject, macRoot: roots.Virtual, files: roots.Files, Repos: []continueOnlineRepo{}, Files: []continueOnlineFile{}, Setup: []continueOnlineFile{}, Skipped: []string{}}
 	plan.macName = continueOnlineProjectName(ctx, record.WorkspacePath, roots)
 	plan.sourceKey = chatKey
+	plan.requirements = requirementsFromChat(record)
 	data, err := ReadChatHistoryConversation(userID, record.SessionID, record.WorkspacePath)
 	if err == nil {
 		var saved struct {
