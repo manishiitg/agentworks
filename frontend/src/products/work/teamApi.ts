@@ -1021,3 +1021,7 @@ export function teamSearch(
     : target
   return teamRequest<TeamSearchResult>(effectiveTarget, suffix)
 }
+
+export function crewSidebarWorkflows(target: TeamTarget) {
+  return teamRequest<Array<{id: string; title: string; workspacePath: string; projectId: string}>>(teamBaseTarget(target), '/workflows-tab')
+}
