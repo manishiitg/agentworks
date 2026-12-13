@@ -135,7 +135,7 @@ export function TeamKit({ target, projectId, list, refreshKey, folder, workspace
         {heading('Already yours', 'Available to every agent in this Team.')}
         <ul className="space-y-1.5">{yours.map(item => <KitRow key={item.id} item={item} names={names} target={target} projectId={projectId} onChanged={setLine} />)}</ul>
       </section>}
-      <details aria-label="Your agent sets up" className={group}>
+      {(setUp.length > 0 || error) && <details aria-label="Your agent sets up" className={group}>
         <summary className="cursor-pointer font-semibold">Your agent sets up</summary>
         <p className="text-muted-foreground">Sign in or provide a key by name when asked.</p>
         {error && !view && <p role="alert" className="text-xs text-destructive">{error}</p>}
@@ -147,7 +147,7 @@ export function TeamKit({ target, projectId, list, refreshKey, folder, workspace
           {view && <button type="button" aria-pressed={byPerson} onClick={() => setByPerson(!byPerson)} className="rounded-lg border border-border px-2.5 py-1 text-xs text-muted-foreground hover:bg-muted">{byPerson ? 'Back to the list' : 'Who has what'}</button>}
         </div>
         {line && <p role="status" className="text-xs text-muted-foreground">{line}</p>}
-      </details>
+      </details>}
       <details aria-label="Add if you want" className={group}>
         <summary className="cursor-pointer font-semibold">Add if you want</summary>
         {workspacePath?.startsWith('Crew/') && <details className="rounded-xl border border-border bg-muted/20 px-3 py-2">
