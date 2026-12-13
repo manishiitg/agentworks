@@ -331,6 +331,10 @@ func (w skillWorkspace) changePlugin(req pluginbundle.Request, b pluginbundle.Bu
 			record.HiddenIn = old.HiddenIn
 			idx[id] = record
 		}
+		if err := idx.validateGuidePins(req.Scope); err != nil {
+			log.Printf("[PLUGINS] event=refused package=%s reason=invalid_guide_pins action=%s", id, req.Action)
+			return out, err
+		}
 		data, err := json.Marshal(idx)
 		if err != nil {
 			return out, err
@@ -430,4 +434,59 @@ func (w skillWorkspace) pluginFiles(s pluginbundle.Skill) (map[string][]byte, er
 		return nil, errors.New("invalid skill files")
 	}
 	return files, nil
+}
+
+// Validate the proposed index before its atomic replacement. Installing a
+// dependent never installs another package or grants any runtime authority.
+func (idx pluginIndex) validateGuidePins(scope string) error {
+	visiting := map[string]bool{}
+	depths := map[string]int{}
+	var visit func(string, int) (int, error)
+	visit = func(id string, level int) (int, error) {
+		if visiting[id] || level > 8 {
+			return 0, errors.New("cyclic or too deeply nested project guide pins")
+		}
+		if d, ok := depths[id]; ok {
+			return d, nil
+		}
+		visiting[id] = true
+		depth := 0
+		for child, digest := range idx[id].Current.GuidePins {
+			if scope == "personal" {
+				return 0, errors.New("guide pins require a project installation")
+			}
+			record, ok := idx[child]
+			if !ok || !pluginKey.MatchString(child) || !pluginKey.MatchString(digest) || record.Current.Digest != digest {
+				return 0, fmt.Errorf("plugin %s needs project guide %s at its reviewed digest; install the exact guide first or remove the dependent before changing it", id, child)
+			}
+			r := record.Current
+			if r.ID != child || r.ComponentDigest != "" || len(r.Unavailable) > 0 || len(r.Skills) == 0 {
+				return 0, errors.New("only installed guide-only releases can satisfy pins")
+			}
+			for _, skill := range r.Skills {
+				if skill.Setup || len(skill.Scripts) > 0 {
+					return 0, errors.New("pinned guides cannot require scripts or setup")
+				}
+			}
+			d, err := visit(child, level+1)
+			if err != nil {
+				return 0, err
+			}
+			depth = max(depth, d+1)
+			if depth > 8 {
+				return 0, errors.New("too many nested project guide pins")
+			}
+		}
+		delete(visiting, id)
+		depths[id] = depth
+		return depth, nil
+	}
+	for id, p := range idx {
+		if len(p.Current.GuidePins) > 0 {
+			if _, err := visit(id, 0); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

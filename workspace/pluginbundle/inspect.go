@@ -26,6 +26,7 @@ import (
 
 const MaxArchive = 16 << 20
 
+var pinHash = regexp.MustCompile(`^[a-f0-9]{64}$`)
 var slug = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,99}$`)
 var repoPattern = regexp.MustCompile(`^(?:https://github\.com/)?([A-Za-z0-9_-]+/[A-Za-z0-9_.-]+)(?:/tree/([A-Za-z0-9_.-]+)(/[^?#]*)?)?/?$`)
 
@@ -62,6 +63,8 @@ type Release struct {
 	Version         string   `json:"version"`
 	Digest          string   `json:"digest"`
 	Skills          []Skill  `json:"skills"`
+
+	GuidePins map[string]string `json:"guide_pins,omitempty"`
 }
 type Bundle struct {
 	Release
@@ -377,6 +380,24 @@ func parse(t tree, choice, source string) (Bundle, error) {
 		}
 		var fields map[string]any
 		_ = json.Unmarshal(t[selected], &fields)
+		// AgentWorks pins are references to existing project guides only.
+		// Never interpret a native dependency spec as a package to fetch.
+		if aw, ok := fields["agentworks"].(map[string]any); ok {
+			if raw, found := aw["guidePins"]; found {
+				pins, ok := raw.(map[string]any)
+				if !ok || len(pins) == 0 || len(pins) > 16 {
+					return b, errors.New("expected one to sixteen project guide pins")
+				}
+				b.GuidePins = map[string]string{}
+				for id, val := range pins {
+					digest, _ := val.(string)
+					if !pinHash.MatchString(id) || !pinHash.MatchString(digest) {
+						return b, errors.New("guide pins need exact installed IDs and digests")
+					}
+					b.GuidePins[id] = digest
+				}
+			}
+		}
 		b.Format = selected
 		b.Unavailable, err = components(fields, t)
 		if err != nil {

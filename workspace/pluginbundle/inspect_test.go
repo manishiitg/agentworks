@@ -12,6 +12,21 @@ import (
 func guide(name string) []byte {
 	return []byte("---\nname: " + name + "\ndescription: example\n---\nBody")
 }
+func TestPluginGuidePinManifest(t *testing.T) {
+	id := fmt.Sprintf("%064x", 1)
+	for _, val := range []string{id, "latest", "../unsafe"} {
+		raw := fmt.Sprintf(`{"name":"parent","agentworks":{"guidePins":{"%s":"%s"}}}`, id, val)
+		b, err := parse(tree{"plugin.json": []byte(raw), "skills/demo/SKILL.md": guide("demo")}, "", "zip")
+		if val == id {
+			if err != nil || b.GuidePins[id] != val {
+				t.Fatal("missing pin", err)
+			}
+		} else if err == nil {
+			t.Fatal("accepted unpinned dependency")
+		}
+	}
+}
+
 func TestDeclaredSkillsOnly(t *testing.T) {
 	files := tree{".claude-plugin/marketplace.json": []byte(`{"plugins":[{"name":"tools","source":"./"}]}`)}
 	var roots []string
