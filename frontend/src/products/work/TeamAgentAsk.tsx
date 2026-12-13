@@ -7,7 +7,7 @@ import { ChatComposerArea, ChatComposerAttachmentTiles, ChatComposerBand, ChatCo
 import { ComposerAttachButton } from '../../components/chat/ComposerActionsMenu'
 import { getClipboardImageFiles } from '../../components/clipboardImages'
 import { CodingCliIcon } from '../../components/chat/CodingCliIcon'
-import { TodoBar } from '../../components/chat/TodoBar'
+import { TodoBar, TranscriptTodoBar } from '../../components/chat/TodoBar'
 import { MarkdownRenderer } from '../../components/ui/MarkdownRenderer'
 import { cn } from '../../lib/utils'
 import axios from 'axios'
@@ -280,8 +280,9 @@ function createOptimisticPairUserMessage(
  * (instant optimistic send, attachments, image paste/drop, compact Send button) and lets the teammate cancel only
  * their own unstarted queued messages. Owner controls stay locked/hidden. */
 export function SharedChatComposer({
- tabId, sessionId, target, agentId, name, person, place, working, runtime, joined, startedAt, actions, onPairEnded, sendProject,
+ tabId, sessionId, target, agentId, name, person, place, working, runtime, joined, startedAt, actions, onPairEnded, sendProject, projectEvents,
 }: {
+ projectEvents?: import('../../services/api-types').PollingEvent[]
  sendProject?: (text: string, files: File[], submission: string, mode: 'steer' | 'queue') => Promise<void>
  tabId: string; sessionId?: string; target: TeamTarget; agentId: string; name: string; person: string; place: string; working: boolean; runtime?: AskAgentRuntime; joined?: boolean; startedAt?: string; actions?: ReactNode; onPairEnded: (message: string, code?: string) => void
 }) {
@@ -562,7 +563,7 @@ export function SharedChatComposer({
   </div>}
   <ChatComposerBand product className="border-t-0 shadow-none">
    <ChatComposerArea product className="px-3">
-    {sessionId && <TodoBar key={sessionId} sessionId={sessionId} busy={working} />}
+    {projectEvents ? <TranscriptTodoBar events={projectEvents} busy={working} /> : sessionId && <TodoBar key={sessionId} sessionId={sessionId} busy={working} />}
     {error && <p role="alert" className="mb-1 px-1 text-xs text-destructive">{error}</p>}
     <div ref={setMicBannerHost} className="relative" />
     <ChatComposerForm product className={modeBoxClass('pairing')} onSubmit={event => { event.preventDefault(); void send() }}>

@@ -375,14 +375,22 @@ it('keeps a shared send across a stale read, then replaces it once with the attr
   let finish!: () => void
   let id = ''
   let fresh = false
+  let complete = false
+  const activity = [
+    {type:'streaming_chunk',data:{source:'transcript',content:'Checking the totals'}},
+    {type:'coding_agent_plan',data:{plan_id:'steps',items:[{id:'one',text:'Read totals',status:'running'}]}},
+    {type:'tool_call_start',data:{tool_name:'lookup',tool_call_id:'t1'}},
+    {type:'tool_call_end',data:{tool_name:'lookup',tool_call_id:'t1'}},
+  ]
   const read = vi.spyOn(team, 'teamRequest').mockImplementation(async (_target, _path, method, body) => {
     if (method === 'POST') {
       id = (body as {submission_id:string}).submission_id
       await new Promise<void>(resolve => {finish = resolve})
       return {delivery_status:'queued_for_turn'}
     }
-    return {model_id:'example-model', cursor:1, revision:fresh?'two':'one', working:!fresh,
-      lines:fresh ? [...old,{role:'user',mine:true,client_id:id,text:'New question'},{role:'assistant',text:'Latest answer'}] : old}
+    const answer = complete ? [{role:'assistant',text:'Latest answer'}] : []
+    return {model_id:'example-model', cursor:1, revision:complete?'three':fresh?'two':'one', working:!complete,
+      lines:fresh ? [...old,{role:'user',mine:true,client_id:id,text:'New question',activity},...answer] : old}
   })
   const host = document.createElement('div')
   document.body.append(host)
@@ -404,7 +412,13 @@ it('keeps a shared send across a stale read, then replaces it once with the attr
     fresh = true
     await act(async () => {await vi.advanceTimersByTimeAsync(500)})
     expect(host.textContent?.match(/New question/g)).toHaveLength(1)
+    expect(host.textContent).toContain('Checking the totals')
+    expect(host.querySelector('[data-testid="todo-bar"]')?.textContent).toContain('Read totals')
+    expect(host.querySelector('[data-testid="terminal-work-summary"]')).toBeTruthy()
+    complete = true
+    await act(async () => {await vi.advanceTimersByTimeAsync(500)})
     expect(host.textContent).toContain('Latest answer')
+    expect(host.textContent?.match(/Checking the totals/g)).toHaveLength(1)
   } finally {
     await act(async () => root.unmount())
     follow.mockRestore()

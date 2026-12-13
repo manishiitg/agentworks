@@ -479,7 +479,24 @@ function prepareQueuedChatMessages(queuedMessages: string[]) {
     return { message: combinedMessage, isAutoNotification: humanMessages.length === 0 && freshAutoMessages.length > 0 }
 }
 
+// Both Pair and project seats render this same conversation. The latter has
+// an authorized event window, not a tab/session in the signed-in user's store.
+type ConversationProps = Omit<React.ComponentProps<typeof TerminalEventTranscript>, 'terminal' | 'searchable'>
+
+function ConversationTranscript(props: ConversationProps) {
+  return <PerfProfiler id="message_list"><TerminalEventTranscript {...props} searchable terminal={null} /></PerfProfiler>
+}
+
+function ConversationFrame({ children, contentRef, compact, full, custom, active }: {
+  children: ReactNode; contentRef?: React.Ref<HTMLDivElement>; compact?: boolean; full: boolean; custom?: boolean; active?: boolean
+}) {
+  return <div ref={contentRef} className={`flex-1 ${full ? 'overflow-hidden' : 'overflow-y-auto'} overflow-x-hidden min-w-0 relative overscroll-y-none ${compact ? 'text-sm' : ''}`} style={{ scrollBehavior: 'auto' }}>
+    <div className={`min-w-0 ${full ? 'flex h-full flex-col' : 'min-h-full'} ${custom ? '' : compact ? 'px-2 pb-2' : active ? 'pl-2 pr-0 pb-4' : 'pl-2 pr-1.5 pb-4'}`}>{children}</div>
+  </div>
+}
+
 interface ChatAreaProps {
+  sharedTranscript?: Pick<ConversationProps, 'events' | 'scrollKey' | 'runtimeActivity' | 'streamingText' | 'streamingStatus' | 'loading' | 'error' | 'onRetry'>
   // WorkflowLayout hosts inspection links in the shared chat strip.
   inspectionNavigation?: 'inline' | 'shared'
   // New chat handler
@@ -3641,9 +3658,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
           (the rail + log scroll independently), so this wrapper
           must NOT scroll — otherwise the whole page scrolls
           around the fixed-height terminal box. */}
-      <div ref={chatContentRef} className={`flex-1 ${shouldUseFullHeightContent ? 'overflow-hidden' : 'overflow-y-auto'} overflow-x-hidden min-w-0 relative overscroll-y-none ${compact ? 'text-sm' : ''}`} style={{ scrollBehavior: 'auto' }}>
-
-        <div className={`min-w-0 ${shouldUseFullHeightContent ? 'flex h-full flex-col' : 'min-h-full'} ${ContentRenderer ? '' : compact ? 'px-2 pb-2' : hasActiveTranscript ? 'pl-2 pr-0 pb-4' : 'pl-2 pr-1.5 pb-4'}`}>
+      <ConversationFrame contentRef={chatContentRef} compact={compact} full={shouldUseFullHeightContent} custom={!!ContentRenderer} active={hasActiveTranscript}>
           {/* A Crew on a Mac that is off shows what the server kept; the rest of the history is on the Mac. */}
           {macChatOff && multiAgentSurface !== 'landing' && <p className="px-1 pt-3 text-center text-[11px] text-muted-foreground">Earlier messages are on your Mac.</p>}
           {/* Loading indicator for historical events */}
@@ -3834,9 +3849,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
 
             {/* The app chat is always event-backed. */}
             {multiAgentSurface === 'active' && activeTab?.sessionId && (<>
-              <PerfProfiler id="message_list">
-              <TerminalEventTranscript
-                    searchable
+              <ConversationTranscript
                     scrollKey={transcriptReadingKey(activeTab.tabId, activeSessionId)}
                     nextStepsSlot={activeTab.tabId}
                     quoteTabId={hideInput || !!activeTab?.metadata?.isViewOnly || observingOwnerTab || isReadOnlyRunView ? undefined : activeTab.tabId}
@@ -3844,7 +3857,6 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
                     hasPinnedBackgroundTask={hasPinnedBackgroundTask}
                     canBackgroundCommand={Boolean(activeSessionId && canBackgroundBySession[activeSessionId] && !hideInput && !activeTab?.metadata?.isViewOnly && !observingOwnerTab && !isReadOnlyRunView)}
                     events={transcriptEvents}
-                    terminal={null}
                     onAnswerCodingAgentQuestion={activeTab?.metadata?.isViewOnly || (observingOwnerTab && !pairCardAnswer) || isReadOnlyRunView ? undefined : answerCodingAgentQuestion}
                     closedCodingAgentQuestions={closedCodingAgentQuestions}
             dockedCodingAgentQuestion={canDockCodingAgentQuestion ? dockedCodingAgentPrompt?.promptId : undefined}
@@ -3867,14 +3879,12 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
                     onLoadOlder={historyPagination?.hasMore ? loadOlderConversationPage : undefined}
                     onRetry={historyRestore.error ? historyRestore.retry : loadOlderConversationPage}
                   />
-              </PerfProfiler>
               <ReplyQuote tabId={activeTab.tabId} disabled={hideInput || !!activeTab?.metadata?.isViewOnly || observingOwnerTab || isReadOnlyRunView} />
               </>
             )}
           </>
         )}
-        </div>
-      </div>
+      </ConversationFrame>
 
       {!hideInput && !observingOwnerTab && <ChatToolChanges sessionId={activeSessionId ?? undefined} streaming={activeTabIsStreaming} />}
       <ChatLinkStatus sessionId={activeSessionId ?? undefined} tabId={activeTab?.tabId} macProjectId={!observingOwnerTab && activeTab?.metadata?.agentProfileChatLocation === 'mac' ? activeTab?.metadata?.agentProfileProjectId : undefined} />
@@ -3985,8 +3995,16 @@ ChatAreaInner.displayName = 'ChatAreaInner'
 // Main ChatArea component
 const ChatArea = forwardRef<ChatAreaRef, ChatAreaProps>((props, ref) => {
  const activeTabId = useChatStore(state => state.activeTabId)
- const tabId = props.tabId === undefined ? activeTabId : props.tabId
- return <PerfProfiler id="chat_area"><StepInspectionTabs tabId={tabId ?? null} navigation={props.inspectionNavigation}><ChatAreaInner {...props} ref={ref} /></StepInspectionTabs></PerfProfiler>
+ const shared = props.sharedTranscript
+ const tabId = shared ? null : props.tabId === undefined ? activeTabId : props.tabId
+ return <PerfProfiler id="chat_area"><StepInspectionTabs tabId={tabId ?? null} navigation={props.inspectionNavigation}>
+   {shared ? <div className="flex min-h-0 flex-1 flex-col h-full min-w-0" data-testid={TID.AGENT_RUN_STATUS} data-chat-find-scope
+     data-status={shared.error ? 'error' : shared.runtimeActivity?.state === 'running' ? 'running' : 'idle'}>
+     <ConversationFrame compact={props.compact} full active>
+       <ConversationTranscript {...shared} hasStreamingStatus={!!shared.streamingStatus} hasStreamingText={!!shared.streamingText} />
+     </ConversationFrame>
+   </div> : <ChatAreaInner {...props} ref={ref} />}
+ </StepInspectionTabs></PerfProfiler>
 })
 
 ChatArea.displayName = 'ChatArea'

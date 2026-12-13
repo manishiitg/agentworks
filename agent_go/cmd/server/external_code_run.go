@@ -138,10 +138,17 @@ type codeChatEventRecord struct {
 	Data      struct {
 		HierarchyLevel int `json:"hierarchy_level"`
 		Data           struct {
-			Content     string `json:"content"`
-			FinalResult string `json:"final_result"`
-			ToolName    string `json:"tool_name"`
-			ServerName  string `json:"server_name"`
+			Content     string          `json:"content"`
+			FinalResult string          `json:"final_result"`
+			ToolName    string          `json:"tool_name"`
+			ServerName  string          `json:"server_name"`
+			ToolCallID  string          `json:"tool_call_id"`
+			Duration    json.RawMessage `json:"duration"`
+			PlanID      string          `json:"plan_id"`
+			Items       json.RawMessage `json:"items"`
+			Source      string          `json:"source"`
+			IsDelta     bool            `json:"is_delta"`
+			IsToolCall  bool            `json:"is_tool_call"`
 			Metadata    struct {
 				TurnID          string `json:"turn_id"`
 				SenderLabel     string `json:"sender_label"`

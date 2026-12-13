@@ -177,10 +177,31 @@ func TestProjectChatLiveReceipts(t *testing.T) {
 		if len(lines) != 1 || lines[0].Text != "hello" || (lines[0].ClientID == "pair-"+uuid) != (viewer == "other") {
 			t.Fatalf("missing attributed input for %s: %+v", viewer, lines)
 		}
-		tail := projectLiveEvents(first, rows)
+		// #7829: a saved prompt followed by live work must retain the same
+		// activity after reload, without exposing tool payloads or private steps.
+		tool := &agentevents.ToolCallStartEvent{ToolName: "lookup", ToolCallID: "internal-id", ToolParams: agentevents.ToolParams{Arguments: "internal arguments"}}
+		plan := &agentevents.CodingAgentPlanEvent{CodingAgentPlan: llmtypes.CodingAgentPlan{PlanID: "internal-plan", Items: []llmtypes.CodingAgentPlanItem{{ID: "a", Status: "running", Text: "Check totals"}}}}
+		updates := []storeEvents.Event{
+			{Type: "tool_call_start", Timestamp: now.Add(time.Millisecond), Data: agentevents.NewAgentEvent(tool)},
+			{Type: "tool_call_end", Timestamp: now.Add(2 * time.Millisecond), Data: agentevents.NewAgentEvent(&agentevents.ToolCallEndEvent{ToolName: "lookup", ToolCallID: "internal-id", Result: "internal output"})},
+			{Type: "coding_agent_plan", Timestamp: now.Add(3 * time.Millisecond), Data: agentevents.NewAgentEvent(plan)},
+			{Type: "streaming_chunk", Timestamp: now.Add(4 * time.Millisecond), Data: agentevents.NewAgentEvent(&agentevents.StreamingChunkEvent{Source: "terminal", Content: "internal terminal"})},
+			{Type: "streaming_chunk", Timestamp: now.Add(5 * time.Millisecond), Data: agentevents.NewAgentEvent(&agentevents.StreamingChunkEvent{Source: "transcript", Content: "Checking totals"})},
+		}
+		tail := projectLiveEvents(first, append(updates, rows[1:]...))
 		all := joinProjectLiveLines(lines, projectChatLines(nil, tail, viewer))
 		if len(all) != 2 || all[1].Text != "world" {
 			t.Fatalf("stale answer or duplicate: %+v", all)
+		}
+		if n := attachProjectActivity(all, first, tail); n != 4 {
+			t.Fatalf("visible work: %+v", all)
+		}
+		got, _ := json.Marshal(all)
+		restored := projectChatLines(nil, append(first, tail...), viewer)
+		attachProjectActivity(restored, append(first, tail...))
+		want, _ := json.Marshal(restored)
+		if string(got) != string(want) || strings.Contains(string(got), "internal") || !strings.Contains(string(got), "Checking totals") || !strings.Contains(string(got), "Check totals") || !strings.Contains(string(got), "lookup") || (viewer == "peer" && strings.Contains(string(got), uuid)) {
+			t.Fatalf("live/restored activity or visibility mismatch: %s / %s", got, want)
 		}
 		if again := projectLiveEvents(append(first, tail...), rows); len(again) != 0 {
 			t.Fatal("saved turn repeated")

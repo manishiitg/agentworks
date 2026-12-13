@@ -108,9 +108,10 @@ func (api *StreamingAPI) handleProjectAgents(w http.ResponseWriter, r *http.Requ
 		lines := projectChatLines(saved.History, saved.Events, claims.UserID)
 		working := api.sessionTurnRunning(a.Session)
 		partial := ""
+		var tail []codeChatEventRecord
 		if api.eventStore != nil {
-			rows := api.eventStore.GetEvents(a.Session, storeEvents.GetEventsOptions{SinceIndex: max(-1, cursor-200), IncludeStreaming: true}).Events
-			tail := projectLiveEvents(saved.Events, rows)
+			rows := api.eventStore.GetEvents(a.Session, storeEvents.GetEventsOptions{SinceIndex: max(-1, cursor-storeEvents.MaxPollingLimit), IncludeStreaming: true}).Events
+			tail = projectLiveEvents(saved.Events, rows)
 			if len(tail) > 0 {
 				lines = joinProjectLiveLines(lines, projectChatLines(nil, tail, claims.UserID))
 			}
@@ -118,7 +119,20 @@ func (api *StreamingAPI) handleProjectAgents(w http.ResponseWriter, r *http.Requ
 				partial = preview.LastMessage
 			}
 		}
-		logOnChange("project_agent_history|"+a.Session+"|"+claims.UserID, "[PROJECT_AGENT] event=history project=%q session=%q viewer=%q lines=%d working=%t model=%q", project, a.Session, claims.UserID, len(lines), working, model)
+		activity := attachProjectActivity(lines, saved.Events, tail)
+		// Whole transcript blocks are already durable updates, never echo them
+		// as a second streaming bubble. Only deltas need a transient preview.
+		if working && api.eventStore != nil && len(lines) > 0 {
+			last := &lines[len(lines)-1]
+			if n := len(last.Activity); n > 0 && last.Activity[n-1].Data["content"] == partial {
+				partial = ""
+			}
+			if phase, label, at := api.eventStore.TurnPhaseSnapshot(a.Session); phase != "" && last.submission != "" {
+				since := at.UTC().Format(time.RFC3339Nano)
+				last.Activity = append(last.Activity, projectChatActivity{Type: "turn_phase", At: since, Data: map[string]any{"phase": phase, "text": redaction.Text(label), "since": since}})
+			}
+		}
+		logOnChange("project_agent_history|"+a.Session+"|"+claims.UserID, "[PROJECT_AGENT] event=history project=%q session=%q viewer=%q lines=%d working=%t model=%q activity=%d", project, a.Session, claims.UserID, len(lines), working, model, activity)
 		rev := appDigest(lines)
 		out := map[string]any{"model_id": model, "working": working, "partial": partial, "revision": rev, "cursor": cursor}
 		if r.URL.Query().Get("revision") != rev {
@@ -188,13 +202,23 @@ func projectAgentUserText(raw string) (string, string) {
 }
 
 // Saved history lags the chat stream, especially while several sends are
-// queued. Only project-attributed top-level inputs and their final responses
+// queued. Only project-attributed top-level inputs, activity and final responses
 // may extend it. A pasted user envelope cannot create a receipt.
 func projectLiveEvents(saved []codeChatEventRecord, live []storeEvents.Event) []codeChatEventRecord {
 	var last time.Time
 	seen := make(map[string]bool)
+	active := false
 	for _, row := range saved {
-		if row.Type != "user_message" && row.Type != "unified_completion" {
+		if row.Data.HierarchyLevel != 0 {
+			continue
+		}
+		switch row.Type {
+		case "user_message":
+			active = projectSubmission(row) != ""
+		case "unified_completion":
+			active = false
+		}
+		if row.Type != "user_message" && row.Type != "unified_completion" && !projectActivityKind(row.Type) {
 			continue
 		}
 		if at, err := time.Parse(time.RFC3339Nano, row.Timestamp); err == nil && at.After(last) {
@@ -205,15 +229,16 @@ func projectLiveEvents(saved []codeChatEventRecord, live []storeEvents.Event) []
 		}
 	}
 	var tail []codeChatEventRecord
-	active := false
 	for _, event := range live {
-		if event.Data == nil || event.Data.HierarchyLevel != 0 || (event.Type != "user_message" && event.Type != "unified_completion") {
+		if event.Data == nil || event.Data.HierarchyLevel != 0 || (event.Type != "user_message" && event.Type != "unified_completion" && !projectActivityKind(event.Type)) {
+			continue
+		}
+		if !event.Timestamp.After(last) {
 			continue
 		}
 		if event.Type == "user_message" {
 			active = false
-		}
-		if event.Type == "unified_completion" && !active {
+		} else if !active {
 			continue
 		}
 		var row codeChatEventRecord
@@ -224,21 +249,19 @@ func projectLiveEvents(saved []codeChatEventRecord, live []storeEvents.Event) []
 		row.Type = event.Type
 		row.Timestamp = event.Timestamp.UTC().Format(time.RFC3339Nano)
 		if event.Type == "user_message" {
-			m := row.Data.Data.Metadata
-			if m.Source != "team_pair" || m.DisplayContent == "" || m.SenderUserID == "" || !strings.HasPrefix(m.ClientMessageID, "project-"+m.SenderUserID+"-") {
+			id := projectSubmission(row)
+			if id == "" {
 				continue
 			}
 			active = true
-			if seen[m.ClientMessageID] {
+			if seen[id] {
 				continue
 			}
-			seen[m.ClientMessageID] = true
-		} else {
+			seen[id] = true
+		} else if event.Type == "unified_completion" {
 			active = false
 		}
-		if event.Timestamp.After(last) {
-			tail = append(tail, row)
-		}
+		tail = append(tail, row)
 	}
 	return tail
 }
@@ -262,12 +285,14 @@ func joinProjectLiveLines(lines, tail []projectChatLine) []projectChatLine {
 
 // Only allow display text and viewer-relative attribution across the project boundary.
 type projectChatLine struct {
-	Role     string `json:"role"`
-	Text     string `json:"text"`
-	Sender   string `json:"sender,omitempty"`
-	Mine     bool   `json:"mine,omitempty"`
-	ClientID string `json:"client_id,omitempty"`
-	At       string `json:"at,omitempty"`
+	Role       string `json:"role"`
+	Text       string `json:"text"`
+	Sender     string `json:"sender,omitempty"`
+	Mine       bool   `json:"mine,omitempty"`
+	ClientID   string `json:"client_id,omitempty"`
+	At         string `json:"at,omitempty"`
+	submission string
+	Activity   []projectChatActivity `json:"activity,omitempty"`
 }
 
 func projectChatLines(history []llmtypes.MessageContent, events []codeChatEventRecord, viewer string) []projectChatLine {
@@ -292,13 +317,10 @@ func projectChatLines(history []llmtypes.MessageContent, events []codeChatEventR
 			if row.Sender == "" {
 				row.Sender = label
 			}
+			row.submission = projectSubmission(e)
 			row.Mine = viewer != "" && item.SenderID == viewer
-			if row.Mine && meta.Source == "team_pair" {
-				if suffix, ok := strings.CutPrefix(meta.ClientMessageID, "project-"+viewer+"-"); ok {
-					if id, err := uuid.Parse(suffix); err == nil {
-						row.ClientID = "pair-" + id.String()
-					}
-				}
+			if row.Mine && row.submission != "" {
+				row.ClientID = "pair-" + strings.TrimPrefix(row.submission, "project-"+viewer+"-")
 			}
 		}
 		row.Text = redaction.Text(row.Text)
