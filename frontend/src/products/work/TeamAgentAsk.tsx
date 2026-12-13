@@ -485,6 +485,9 @@ export function SharedChatComposer({
   try {
    if (sendProject) {
     await sendProject(text, pendingFiles, submissionId, deliveryMode)
+    // Project chats don't poll a personal Pair queue. Retire only this pending
+    // send on acknowledgement; the project transcript owns delivery from here.
+    if (deliveryMode === 'queue') setQueued(old => old.filter(row => row.id !== submissionId))
     return
    }
    const attachments = pendingFiles.length
