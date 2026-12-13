@@ -1,3 +1,4 @@
+import { currentConversationOverlay } from './terminalConversationSelection'
 import { rememberPluginDraft } from '../../utils/pluginDraftNotice'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
@@ -8,6 +9,7 @@ import { teamRequest, type TeamTarget } from './teamApi'
 
 type Plugin = { id: string; name: string; digest: string; version?: string; notice?: string }
 const states: Record<string, string> = {
+  update_client: 'Update AgentWorks on this computer to check this plugin.',
   installed: 'Installed', different_version: 'Different version', partial: 'Partly installed',
   local_changes: 'Local changes', name_conflict: 'Name conflict', hidden: 'Hidden',
   policy_blocked: 'Blocked by policy', available: 'Available',
@@ -23,6 +25,7 @@ export function TeamSharedPlugins({ target, projectId, workspacePath, setup }: {
   const [error, setError] = useState('')
   const request = useRef(0)
   const refresh = useCallback(async (dismiss?: string, install?: Plugin) => {
+    const covered = install && currentConversationOverlay(projectId)
     const tab = useChatStore.getState().activeTabId
     const sequence = ++request.current
     try {
@@ -32,22 +35,32 @@ export function TeamSharedPlugins({ target, projectId, workspacePath, setup }: {
       if (sequence !== request.current) return
       setItems([...plugins].sort((a, b) => Number(!!b.notice) - Number(!!a.notice)))
       setError('')
+      const labels: Record<string, string> = {}
+      if (setup && workspacePath && !sshConnection && plugins.length) {
+        const resolved = await skillsApi.packages(workspacePath, { action: 'resolve' }).catch(() => null)
+        if (sequence !== request.current) return
+        for (const row of resolved?.plugins ?? []) labels[row.id + ':' + row.digest] = row.state
+        for (const item of plugins) {
+          const key = item.id + ':' + item.digest
+          // A pre-GitHub desktop may describe a bundle as a standalone skill.
+          // Diagnose only. Never substitute that reference for the shared one.
+          if (!labels[key] && item.id.startsWith('company-plugin:') && labels[key.replace(/^company-plugin:/,'company:')]) {
+            labels[key] = 'update_client'
+          }
+        }
+      }
+      setStatus(labels)
       if (install) {
         const current = plugins.find(p => p.id === install.id && p.digest === install.digest)
         if (!current) return setError('That plugin changed or is no longer shared.')
+        const state = labels[current.id + ':' + current.digest]
+        if (state === 'update_client' || state === 'installed' || state === 'policy_blocked') return
         const prompt = `Help me install this shared plugin in this project: ${JSON.stringify({ id: current.id, digest: current.digest })}. Check access, the version and what is installed here first. Explain the changes and ask me to confirm before installing. After installation, verify it works and tell me about any remaining setup.`
-        if (!tab || tab !== useChatStore.getState().activeTabId ||
+        if (covered || currentConversationOverlay(projectId) || !tab || tab !== useChatStore.getState().activeTabId ||
             !ownWritableTabs(projectId).some(t => t.tabId === tab) || !fillOwnTabDraft(tab, prompt)) {
           setError('Open your own chat in this project to install a plugin.')
         } else rememberPluginDraft(projectId, current.id, current.digest)
       }
-      if (!setup || !workspacePath || sshConnection || !plugins.length) return
-      // Installation belongs to this workspace, not the Team server or the publisher.
-      const resolved = await skillsApi.packages(workspacePath, { action: 'resolve' }).catch(() => null)
-      if (sequence !== request.current) return
-      const labels: Record<string, string> = {}
-      for (const row of resolved?.plugins ?? []) labels[row.id + ':' + row.digest] = row.state
-      setStatus(labels)
     } catch {
       if (sequence !== request.current) return
       setItems([])
@@ -86,7 +99,7 @@ export function TeamSharedPlugins({ target, projectId, workspacePath, setup }: {
         </div>
         <div className="flex flex-wrap items-center justify-between gap-1">
           <span className="text-muted-foreground">{states[state] || 'Status unknown'}</span>
-          {state !== 'installed' && state !== 'policy_blocked' && <button type="button" className="py-1 text-primary hover:underline" onClick={() => void refresh(undefined, item)}>{label}</button>}
+          {state !== 'update_client' && state !== 'installed' && state !== 'policy_blocked' && <button type="button" className="py-1 text-primary hover:underline" onClick={() => void refresh(undefined, item)}>{label}</button>}
         </div>
       </div>
     })}

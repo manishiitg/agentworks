@@ -1,10 +1,11 @@
+import { useShownTerminalConversation } from './terminalConversationSelection'
 import { AddSetupStep, ReadingStep } from './TeamReading'
 import { randomUUID } from '../../utils/randomUUID'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Components } from 'react-markdown'
 import { teamRequest, type TeamTarget } from './teamApi'
 import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
-import { fillLastAgentDraft, ownWritableTabs } from '../../utils/agentPurposeDraft'
+import { fillOwnTabDraft, ownWritableTabs } from '../../utils/agentPurposeDraft'
 import { useChatStore } from '../../stores/useChatStore'
 import { PlainMarkdown } from '../../components/ui/PlainMarkdown'
 import { TID } from '../../testids'
@@ -98,12 +99,13 @@ export function TeamSetups({target,projectId,list,refreshKey,children,progressDe
  const [showOther,setShowOther]=useState(false)
  const [showPeople,setShowPeople]=useState(false)
  const [detail,setDetail]=useState<Detail>()
- const active=useChatStore(state=>state.activeTabId)
+ const shown=useShownTerminalConversation(projectId)
+ const active=useChatStore(state=>shown ? undefined : state.activeTabId)
  const meta=useChatStore(state=>active ? state.chatTabs[active]?.metadata : undefined)
  const own=active && ownWritableTabs(projectId).some(tab=>tab.tabId===active)
  const conversation=own ? meta?.agentProfileConversationId : undefined
  const chatKey=own ? meta?.agentProfileConversationKey : undefined
- const scope=JSON.stringify([target.connection,target.sshConnection,target.project,active,conversation,chatKey])
+ const scope=JSON.stringify([target.connection,target.sshConnection,target.project,shown?.target.project,shown?.agent.id,active,conversation,chatKey])
  const [loaded,setLoaded]=useState<{scope:string;rows:Target[]}>()
  const [choice,setChoice]=useState<{scope:string;id:string}>()
  const targets=loaded?.scope===scope ? loaded.rows : []
@@ -149,7 +151,7 @@ export function TeamSetups({target,projectId,list,refreshKey,children,progressDe
  const markdown=useMemo(()=>teamMarkdown(target,detail?.instruction.path||'',setError),[target.project,target.connection,target.folderId,detail?.instruction.path])
  const draft=(edit=false)=>{
   const prompt=`${edit?`Edit Team setup ${selected}`:'Share this as a Team setup'} in Team ${target.project}. Use team_sync (crew_team_sync over MCP, crew_id=${target.project}). ${edit?'Read setup_get and current revisions first.':'Ask what instructions and checklist I want to share, and who it is for (everyone, or chosen people from team_sync people).'} Keep instructions in a Markdown file in the existing Team shared folder. Store only its path and revision with setup_share/setup_edit. Required keys are names only. For a skill or command, reference its plugin by name and approved source in the instructions, never copy standalone files. Ask each person to review the plugin before installing it in their project. Do not publish, widen access or transfer credentials; list each MCP or skill by name in the setup's keys with kind mcp or skill. A key or secret never goes in the setup or its files: add it once to the Team vault with way_add (the Team's way of working) and list only its name. Nothing installs by itself; people apply it with their own agent. People never tick boxes; their own agents verify and update setup_checklist.`
-  if(!fillLastAgentDraft(projectId,prompt)) useChatStore.getState().addToast('Open one of your own agent chats in this project, then try again. Nothing was sent.','info')
+  if(!own || !active || !fillOwnTabDraft(active,prompt)) useChatStore.getState().addToast('Open one of your own agent chats in this project, then try again. Nothing was sent.','info')
  }
  const apply=async(step?:Detail)=>{
   if(!agent||busy)return

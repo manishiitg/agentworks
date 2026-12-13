@@ -136,7 +136,8 @@ type codeChatEventRecord struct {
 	Type      string `json:"type"`
 	Timestamp string `json:"timestamp"`
 	Data      struct {
-		Data struct {
+		HierarchyLevel int `json:"hierarchy_level"`
+		Data           struct {
 			Content     string `json:"content"`
 			FinalResult string `json:"final_result"`
 			ToolName    string `json:"tool_name"`

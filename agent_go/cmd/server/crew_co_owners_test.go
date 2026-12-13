@@ -563,7 +563,7 @@ func TestServerCoOwnersReachEachOthersAgents(t *testing.T) {
 	}
 	// #7763: a saved app transcript can have UI events without model history.
 	path := externalCommandCrewState + "/builder/conversation/2026-10-24/session-" + otherChat.SessionID + "-conversation.json"
-	f.write(t, path, `{"ui_events":[{"sequence":1,"timestamp":"2026-10-24T01:00:00Z","type":"user_message","data":{"data":{"content":"[AGENTWORKS CONVERSATION CONTINUITY]\ninternal\n[/AGENTWORKS CONVERSATION CONTINUITY]\n\n[USER MESSAGE]\nRemember sales 4200\n\n⚙️ Chat settings: Reminder: internal\n\n⚙️ Turn context: Current local time: internal"}}},{"sequence":2,"timestamp":"2026-10-24T01:00:01Z","type":"unified_completion","data":{"data":{"final_result":"Recorded sales 4200"}}},{"sequence":3,"type":"user_message","data":{"data":{"content":"internal envelope","metadata":{"source":"team_pair","sender_label":"Colleague","display_content":"Break it down"}}}},{"sequence":4,"type":"tool_call_start","data":{"data":{"tool_name":"internal tool"}}}]}`)
+	f.write(t, path, `{"ui_events":[{"sequence":1,"timestamp":"2026-10-24T01:00:00Z","type":"user_message","data":{"data":{"content":"[AGENTWORKS CONVERSATION CONTINUITY]\ninternal\n[/AGENTWORKS CONVERSATION CONTINUITY]\n\n[USER MESSAGE]\nRemember sales 4200\n\n⚙️ Chat settings: Reminder: internal\n\n⚙️ Turn context: Current local time: internal"}}},{"sequence":2,"timestamp":"2026-10-24T01:00:01Z","type":"unified_completion","data":{"data":{"final_result":"Recorded sales 4200"}}},{"sequence":3,"type":"user_message","data":{"data":{"content":"internal envelope","metadata":{"source":"team_pair","sender_label":"Colleague","sender_user_id":"other","display_content":"Break it down"}}}},{"sequence":4,"type":"tool_call_start","data":{"data":{"tool_name":"internal tool"}}}]}`)
 	projectRequest := func(person, method, query string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, "/project-agents"+query, strings.NewReader(`{"message":"What were sales?"}`))
 		req = req.WithContext(context.WithValue(req.Context(), UserContextKey, &UserClaims{UserID: person, Username: person}))
@@ -598,7 +598,7 @@ func TestServerCoOwnersReachEachOthersAgents(t *testing.T) {
 		t.Fatalf("project agent list: %d %s", w.Code, w.Body.String())
 	}
 	for _, person := range []string{"owner", "other"} {
-		if w := projectRequest(person, "GET", "?tab=helper"); w.Code != 200 || !strings.Contains(w.Body.String(), "Remember sales 4200") || !strings.Contains(w.Body.String(), "Recorded sales 4200") || !strings.Contains(w.Body.String(), "Colleague: Break it down") || strings.Contains(w.Body.String(), "internal") {
+		if w := projectRequest(person, "GET", "?tab=helper"); w.Code != 200 || !strings.Contains(w.Body.String(), "Remember sales 4200") || !strings.Contains(w.Body.String(), "Recorded sales 4200") || !strings.Contains(w.Body.String(), `"sender":"Colleague"`) || !strings.Contains(w.Body.String(), `"text":"Break it down"`) || strings.Contains(w.Body.String(), `"mine":true`) != (person == "other") || strings.Contains(w.Body.String(), "internal") {
 			t.Errorf("shared pre-promotion messages for %s: %d %s", person, w.Code, w.Body.String())
 		}
 	}
@@ -807,7 +807,7 @@ func TestServerUnifiedAgentSharingAndInTeamRow(t *testing.T) {
 func TestProjectAgentUserText(t *testing.T) {
 	const message = "Keep this paragraph.\n\n⚙️ Chat settings: is a label in the manual."
 	wrapped := continuityNoticeOpen + "\nprivate\n" + continuityNoticeClose + sessionModeSplit + crewPairChatPrompt("Colleague", message) + "\n\n" + turnContextMarker + " Current local time: today"
-	if got := projectAgentUserText(wrapped); got != "Colleague: "+message {
+	if got, sender := projectAgentUserText(wrapped); got != message || sender != "Colleague" {
 		t.Fatalf("shared message: %q", got)
 	}
 }

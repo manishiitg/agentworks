@@ -230,6 +230,10 @@ func (api *StreamingAPI) handleCrewTeamTab(w http.ResponseWriter, r *http.Reques
 	t, recordedLocal := crewTeamRecordMemberLocalMac(r.Context(), r, t, claims.UserID)
 	w.Header().Set("Cache-Control", "no-store")
 	reply := crewTeamTabForWithPlace(r.Context(), t, claims.UserID, recordedLocal)
+	if r.URL.Query().Get("share_destinations") == "1" {
+		externalJSON(w, api.shareDestinations(r.Context(), claims, t, reply.OnlineProjects))
+		return
+	}
 	if crewOwnerOnlineOfMacCrew(r, t.ProjectID, claims.UserID) {
 		reply.changeOnMac(t.ProjectID)
 	}

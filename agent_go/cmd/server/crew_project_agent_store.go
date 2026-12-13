@@ -137,9 +137,16 @@ func projectAgentForViewer(ctx context.Context, project, person, key string) (pr
 	}
 	rows, err := readProjectAgents(project)
 	a, ok := rows[key]
-	if err != nil || !ok || a.Session == "" {
+	if err != nil || !ok {
 		return projectAgentBinding{}, false
 	}
+	return a, projectAgentBindingCurrent(ctx, project, key, a)
+}
+
+func projectAgentBindingCurrent(ctx context.Context, project, key string, a projectAgentBinding) bool {
+	if a.Session == "" || !strings.HasPrefix(key, project+codeChatSideMarker) {
+		return false
+	}
 	rec, _, found, err := defaultProductConversationRegistryStore().lookupEntryWithIdentity(ctx, a.StorageUser, crewProfileID, key)
-	return a, err == nil && found && rec.SessionID == a.Session && canonicalCrewWorkspaceRoot(rec.WorkspacePath) == canonicalCrewWorkspaceRoot(crewProjectRootByID(project))
+	return err == nil && found && rec.SessionID == a.Session && canonicalCrewWorkspaceRoot(rec.WorkspacePath) == canonicalCrewWorkspaceRoot(crewProjectRootByID(project))
 }

@@ -3,6 +3,7 @@ import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { TeamSharedPlugins } from './TeamSharedPlugins'
+import { skillsApi } from '../../api/skills'
 import { teamRequest } from './teamApi'
 import { fillOwnTabDraft } from '../../utils/agentPurposeDraft'
 
@@ -28,5 +29,12 @@ it('rechecks a Team share before drafting in the current chat and drops a revoke
   await act(async () => host.querySelector('button')!.click())
   expect(fillOwnTabDraft).toHaveBeenCalledTimes(1)
   expect(host.textContent).not.toContain('Guide')
+  vi.mocked(teamRequest).mockResolvedValue({plugins:[{id:'company-plugin:guide',digest:'abc',name:'Bundle'}]})
+  vi.mocked(skillsApi.packages).mockResolvedValue({plugins:[{id:'company:guide',digest:'abc',name:'Guide',state:'available'}]} as Awaited<ReturnType<typeof skillsApi.packages>>)
+  await act(async () => root.render(<TeamSharedPlugins projectId="local" workspacePath="Crew/local" target={{project:'team'}} setup />))
+  expect(host.textContent).toContain('Update AgentWorks')
+  expect(host.textContent).not.toContain('Install in chat')
   await act(async () => root.unmount())
 })
+
+vi.mock('./terminalConversationSelection',()=>({currentConversationOverlay:()=>undefined,useShownTerminalConversation:()=>undefined}))

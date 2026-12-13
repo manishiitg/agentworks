@@ -159,10 +159,7 @@ func crewTeamPlugins(team crewTeam, person, dismiss string) (any, error) {
 			if !slices.Contains(item.AllowedTeams, project) || item.Slug == "" || item.Version == "" {
 				continue
 			}
-			id := companySkillSourcePrefix + item.Slug
-			if item.IsPlugin() {
-				id = catalogBundlePrefix + item.Slug
-			}
+
 			event := notices[item.Slug]
 			if event != "" {
 				event = pluginNoticeID(person, item.Slug, item.Version, event)
@@ -173,7 +170,7 @@ func crewTeamPlugins(team crewTeam, person, dismiss string) (any, error) {
 				event = ""
 				changed = true
 			}
-			rows = append(rows, teamPluginRow{catalogPluginRef{id, item.Version}, item.Name, item.CatalogVersion(), event})
+			rows = append(rows, teamPluginRow{catalogReference(item), item.Name, item.CatalogVersion(), event})
 		}
 		return changed
 	})
@@ -294,11 +291,8 @@ func (api *StreamingAPI) handlePluginNotices(w http.ResponseWriter, r *http.Requ
 				changed = true
 				continue
 			}
-			id := companySkillSourcePrefix + item.Slug
-			if item.IsPlugin() {
-				id = catalogBundlePrefix + item.Slug
-			}
-			rows = append(rows, chatPluginNotice{catalogPluginRef{id, item.Version}, item.Name, event, audience, item.Description, item.PublishedByName})
+
+			rows = append(rows, chatPluginNotice{catalogReference(item), item.Name, event, audience, item.Description, item.PublishedByName})
 		}
 		return changed
 	})

@@ -20,6 +20,10 @@ export function closeTerminalConversation() { useTerminalConversationSelection.s
 export function shownTerminalConversation(selection: TerminalConversationSelection | undefined, projectId: string | undefined, connection = getRawActiveWorkspaceId()) {
   return selection && projectId && selection.projectId === projectId && isChatIdentityCurrent(selection.identity) && selection.workspace === connection ? selection : undefined
 }
+// Recheck after asynchronous lookups too: the personal tab can stay active behind this conversation.
+export function currentConversationOverlay(projectId: string) {
+  return shownTerminalConversation(useTerminalConversationSelection.getState().selection, projectId)
+}
 export function useShownTerminalConversation(projectId: string | undefined, connection?: string) {
   return shownTerminalConversation(useTerminalConversationSelection(state => state.selection), projectId, connection)
 }

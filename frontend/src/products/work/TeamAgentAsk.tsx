@@ -282,7 +282,7 @@ function createOptimisticPairUserMessage(
 export function SharedChatComposer({
  tabId, sessionId, target, agentId, name, person, place, working, runtime, joined, startedAt, actions, onPairEnded, sendProject,
 }: {
- sendProject?: (text: string, files: File[]) => Promise<void>
+ sendProject?: (text: string, files: File[], submission: string, mode: 'steer' | 'queue') => Promise<void>
  tabId: string; sessionId?: string; target: TeamTarget; agentId: string; name: string; person: string; place: string; working: boolean; runtime?: AskAgentRuntime; joined?: boolean; startedAt?: string; actions?: ReactNode; onPairEnded: (message: string, code?: string) => void
 }) {
  const authUser = useAuthStore(s => s.user)
@@ -484,7 +484,7 @@ export function SharedChatComposer({
 
   try {
    if (sendProject) {
-    await sendProject(text, pendingFiles)
+    await sendProject(text, pendingFiles, submissionId, deliveryMode)
     return
    }
    const attachments = pendingFiles.length
@@ -610,8 +610,8 @@ export function SharedChatComposer({
       </span>
       <span className="flex shrink-0 items-center gap-1 max-md:gap-1.5">
        {micMounted && <MicButton ref={micRef} profileId="" onText={handleVoiceText} onStateChange={setMicState} chatBusy={working} bannerHost={micBannerHost} shortcutEnabled takesShortcuts canHoldSpace={canHoldSpaceForVoice} />}
-       {working && <Button type="button" variant="ghost" size="icon" data-testid={TID.COMPOSER_STOP} aria-label={`Stop ${name}`} title={`Stop ${name}'s current turn`} disabled={stopping} onClick={() => void stopTurn()} className="h-6 w-6 rounded-full p-0 bg-diff-del/15 text-diff-del hover:bg-diff-del/25 hover:text-diff-del max-md:h-10 max-md:w-10 max-md:bg-destructive max-md:text-destructive-foreground max-md:hover:bg-destructive/90 max-md:hover:text-destructive-foreground max-md:[&_svg]:!h-4 max-md:[&_svg]:!w-4">{stopping ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" /> : <Square className="h-3 w-3" fill="currentColor" aria-hidden="true" />}</Button>}
-       <Button type="submit" variant="ghost" size="xs" data-testid={TID.TEAM_ASK_SEND} data-disabled={!canSend ? 'true' : undefined} aria-label={uploadingFiles > 0 ? 'Sending' : `Send to ${name}`} title={working ? `Send to ${name} (Enter to steer, ⌘↵ to queue)` : `Send to ${name} (Enter)`} disabled={!canSend} className={cn('w-6 border border-border px-0 text-primary hover:bg-muted [&_svg]:size-3.5 max-md:h-10 max-md:w-10 max-md:rounded-full max-md:border-0 max-md:bg-primary max-md:text-primary-foreground max-md:hover:bg-primary/90 max-md:hover:text-primary-foreground max-md:disabled:bg-muted max-md:disabled:text-muted-foreground', working && !canSend && 'max-md:hidden')}>
+       {working && !sendProject && <Button type="button" variant="ghost" size="icon" data-testid={TID.COMPOSER_STOP} aria-label={`Stop ${name}`} title={`Stop ${name}'s current turn`} disabled={stopping} onClick={() => void stopTurn()} className="h-6 w-6 rounded-full p-0 bg-diff-del/15 text-diff-del hover:bg-diff-del/25 hover:text-diff-del max-md:h-10 max-md:w-10 max-md:bg-destructive max-md:text-destructive-foreground max-md:hover:bg-destructive/90 max-md:hover:text-destructive-foreground max-md:[&_svg]:!h-4 max-md:[&_svg]:!w-4">{stopping ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" /> : <Square className="h-3 w-3" fill="currentColor" aria-hidden="true" />}</Button>}
+       <Button type="submit" variant="ghost" size="xs" data-testid={TID.TEAM_ASK_SEND} data-disabled={!canSend ? 'true' : undefined} aria-label={uploadingFiles > 0 ? 'Sending' : `Send to ${name}`} title={working ? `Send to ${name} (Enter to steer, ⌘↵ to queue)` : `Send to ${name} (Enter)`} disabled={!canSend} className={cn('w-6 border border-border px-0 text-primary hover:bg-muted [&_svg]:size-3.5 max-md:h-10 max-md:w-10 max-md:rounded-full max-md:border-0 max-md:bg-primary max-md:text-primary-foreground max-md:hover:bg-primary/90 max-md:hover:text-primary-foreground max-md:disabled:bg-muted max-md:disabled:text-muted-foreground', working && !sendProject && !canSend && 'max-md:hidden')}>
         {uploadingFiles > 0 && !canSend ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />}
        </Button>
       </span>

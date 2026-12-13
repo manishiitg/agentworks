@@ -167,8 +167,9 @@ function useNativeIdentity(selection: TerminalConversationSelection) {
 export function TerminalConversationHeader({ selection, close, projectName }: { selection: TerminalConversationSelection; close: () => void; projectName?: string }) {
   if (selection.kind === 'project') return <div data-agent-header className="flex min-w-0 items-center gap-2 text-sm">
     <button type="button" aria-label="Back to chat" onClick={close}><ArrowLeft size={16}/></button>
+    {projectName && <span className="truncate text-muted-foreground">{projectName} ›</span>}
     <strong className="truncate">{selection.agent.name}</strong>
-    <span className="truncate text-xs text-muted-foreground">Project agent · Online · Project model</span>
+    <span className="shrink-0 text-xs text-muted-foreground" title="Runs online with the project's model and connections">Shared online</span>
   </div>
   return <NativeConversationHeader selection={selection} close={close} projectName={projectName} />
 }

@@ -4,6 +4,8 @@ import {createRoot} from 'react-dom/client'
 import {afterEach,expect,it,vi} from 'vitest'
 import {TeamSetups,type TeamSetupList} from './TeamSetups'
 import {teamRequest} from './teamApi'
+const overlay = vi.hoisted(()=>vi.fn())
+vi.mock('./terminalConversationSelection',()=>({useShownTerminalConversation:overlay}))
 vi.mock('./teamApi',()=>({teamRequest:vi.fn()}))
 vi.mock('../../utils/agentPurposeDraft',()=>({fillLastAgentDraft:vi.fn(()=>true),ownWritableTabs:()=>[{tabId:'open'}]}))
 vi.mock('../../stores/useChatStore',()=>({useChatStore:Object.assign((select:(s:unknown)=>unknown)=>select({activeTabId:'open',chatTabs:{open:{metadata:{agentProfileConversationId:'current'}}}}),{getState:()=>({addToast:vi.fn()})})}))
@@ -117,7 +119,8 @@ it('lets a member skip an undone setup step and undo it without marking it done'
 })
 
 it('requires an explicit choice even for a single unrelated connected agent',async()=>{
- vi.mocked(teamRequest).mockResolvedValue({agents:[{id:'another',name:'Another',online:true}]})
+ overlay.mockReturnValue({agent:{id:'shared'},target:{project:'linked'}})
+ vi.mocked(teamRequest).mockImplementation(async(_t,_s,_m,body)=>({agents:[{id:'another',name:'Another',online:true,current:Boolean((body as {current_conversation?:string}).current_conversation)}]}))
  const batch={to_do:2,setups:[...list.setups,{...list.setups[0],id:'second',title:'Second'}]}
  await act(async()=>root.render(<TeamSetups target={{project:'crew'}} projectId="crew" list={batch} refreshKey={1}/>))
  const picker=host.querySelector<HTMLSelectElement>('[name=team-setup-agent]')!

@@ -266,6 +266,11 @@ func crewTeamMessageTimeAfter(a, b string) bool {
 // The same visible assistant stream used by chat, not tools, reasoning, terminal
 // frames or child agents. Call only after the current Team gate.
 func crewTeamStreamingPreview(rows []storeEvents.Event) crewTeamMessagePreview {
+	return teamVisibleReply(rows, crewTeamMessageLine)
+}
+
+// The shared conversation uses the same content allowlist without the sidebar's 80-character limit.
+func teamVisibleReply(rows []storeEvents.Event, display func(string) string) crewTeamMessagePreview {
 	var out crewTeamMessagePreview
 	text := ""
 	delta := false
@@ -294,11 +299,11 @@ func crewTeamStreamingPreview(rows []storeEvents.Event) crewTeamMessagePreview {
 				text = fields.Content
 			}
 			delta = fields.IsDelta
-			out = crewTeamMessagePreview{LastMessage: crewTeamMessageLine(text), LastMessageAt: event.Timestamp.UTC().Format(time.RFC3339Nano), Typing: true}
+			out = crewTeamMessagePreview{LastMessage: display(text), LastMessageAt: event.Timestamp.UTC().Format(time.RFC3339Nano), Typing: true}
 		case "llm_generation_end":
 			data, err := json.Marshal(event.Data.Data)
 			if err == nil && json.Unmarshal(data, &fields) == nil && fields.Content != "" {
-				out = crewTeamMessagePreview{LastMessage: crewTeamMessageLine(fields.Content), LastMessageAt: event.Timestamp.UTC().Format(time.RFC3339Nano)}
+				out = crewTeamMessagePreview{LastMessage: display(fields.Content), LastMessageAt: event.Timestamp.UTC().Format(time.RFC3339Nano)}
 			}
 			delta = false
 			out.Typing = false

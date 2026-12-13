@@ -7,11 +7,15 @@ import (
 	"log"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
+	storeEvents "github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/redaction"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 )
 
@@ -37,7 +41,11 @@ func (api *StreamingAPI) handleProjectAgents(w http.ResponseWriter, r *http.Requ
 		}
 		agents := map[string]string{}
 		for k, a := range rows {
-			agents[crewAgentKeyTab(k)] = a.Title
+			if projectAgentBindingCurrent(ctx, project, k, a) {
+				agents[crewAgentKeyTab(k)] = a.Title
+			} else {
+				logOnChange("project_agent_binding|"+project+"|"+k, "[PROJECT_AGENT] event=list_skipped project=%q chat=%q reason=stale_binding", project, k)
+			}
 		}
 		externalJSON(w, map[string]any{"agents": agents, "manage": crewServerProjectBuilder(project, claims.UserID)})
 		return
@@ -51,8 +59,31 @@ func (api *StreamingAPI) handleProjectAgents(w http.ResponseWriter, r *http.Requ
 	}
 	root := crewProjectRootByID(project)
 	if !write {
-		// Read only human/assistant text. Never expose system prompts, tool arguments,
-		// personal runtime metadata or another tab occupying the old address.
+		// The event subscription is a wake-up, not a grant to read the raw event stream.
+		cursor := -1
+		if api.eventStore != nil {
+			sub := api.eventStore.Subscribe(a.Session)
+			defer api.eventStore.Unsubscribe(a.Session, sub)
+			cursor, _ = api.eventStore.GetLatestEventIndex(a.Session)
+			if r.URL.Query().Get("after") == strconv.Itoa(cursor) {
+				wait := 5 * time.Second
+				if api.sessionTurnRunning(a.Session) {
+					wait = time.Second
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-sub.Ch:
+				case <-time.After(wait):
+				}
+				if current, valid := projectAgentForViewer(ctx, project, claims.UserID, key); !valid || current != a || !crewTeamClaims(claims, project, false) {
+					log.Printf("[PROJECT_AGENT] event=refused project=%q reason=access_changed", project)
+					externalError(w, 403, "agent_unavailable", "Refresh Project agents to see available chats.")
+					return
+				}
+				cursor, _ = api.eventStore.GetLatestEventIndex(a.Session)
+			}
+		}
 		raw, found := api.readServerChatJSONForTeamSearch(a.StorageUser, a.Session, root)
 		var saved struct {
 			History []llmtypes.MessageContent `json:"conversation_history"`
@@ -62,58 +93,31 @@ func (api *StreamingAPI) handleProjectAgents(w http.ResponseWriter, r *http.Requ
 			externalError(w, 409, "history_pending", "Waiting for the conversation to be saved.")
 			return
 		}
-		lines := []chatHistoryLine{}
-		for _, m := range saved.History {
-			role := strings.ToLower(string(m.Role))
-			text := crewTeamMessageText(m)
-			switch role {
-			case "human", "user":
-				role = "user"
-				text = projectAgentUserText(text)
-			case "assistant", "ai":
-				role = "assistant"
-			default:
-				continue
-			}
-			if text != "" {
-				lines = append(lines, chatHistoryLine{Line: len(lines) + 1, Role: role, Text: redaction.Text(text)})
+		lines := projectChatLines(saved.History, saved.Events, claims.UserID)
+		working := api.sessionTurnRunning(a.Session)
+		partial := ""
+		if working && api.eventStore != nil {
+			rows := api.eventStore.GetEvents(a.Session, storeEvents.GetEventsOptions{SinceIndex: max(-1, cursor-200), IncludeStreaming: true}).Events
+			preview := teamVisibleReply(rows, redaction.Text)
+			if preview.Typing {
+				partial = preview.LastMessage
 			}
 		}
-		// Some app chats persist only UI events. Prefer full model history
-		// when available: replaying both would duplicate every exchange.
-		if len(lines) == 0 {
-			for _, event := range saved.Events {
-				item, ok := codeTurnItemFromEvent(event, strings.TrimSpace)
-				if !ok || item.Role == "tool" {
-					continue
-				}
-				if item.Role == "you" {
-					item.Role = "user"
-					meta := event.Data.Data.Metadata
-					if meta.Source == "team_pair" {
-						item.Sender = meta.SenderLabel
-						item.Text = meta.DisplayContent
-					}
-					item.Text = projectAgentUserText(item.Text)
-					if item.Sender != "" && item.Text != "" {
-						item.Text = item.Sender + ": " + item.Text
-					}
-				}
-				if item.Text != "" {
-					lines = append(lines, chatHistoryLine{Line: len(lines) + 1, Role: item.Role, Text: redaction.Text(item.Text)})
-				}
-			}
-			if len(saved.Events) > 0 {
-				logOnChange("project_agent_history|"+a.Session, "[PROJECT_AGENT] event=history project=%q session=%q source=ui_events lines=%d", project, a.Session, len(lines))
-			}
+		logOnChange("project_agent_history|"+a.Session, "[PROJECT_AGENT] event=history project=%q session=%q lines=%d working=%t", project, a.Session, len(lines), working)
+		rev := appDigest(lines)
+		out := map[string]any{"working": working, "partial": partial, "revision": rev, "cursor": cursor}
+		if r.URL.Query().Get("revision") != rev {
+			out["lines"] = lines
 		}
-		externalJSON(w, map[string]any{"lines": lines})
+		externalJSON(w, out)
 		return
 	}
 	var in struct {
-		Message string `json:"message"`
+		Message      string `json:"message"`
+		SubmissionID string `json:"submission_id"`
+		DeliveryMode string `json:"delivery_mode"`
 	}
-	if json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&in) != nil || strings.TrimSpace(in.Message) == "" || crewPairChatOwnerOnlySlash(in.Message) {
+	if json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&in) != nil || strings.TrimSpace(in.Message) == "" || !validChatDeliveryMode(in.DeliveryMode) || crewPairChatOwnerOnlySlash(in.Message) {
 		externalError(w, 400, "invalid_message", "Type a message, not a setup command.")
 		return
 	}
@@ -125,16 +129,19 @@ func (api *StreamingAPI) handleProjectAgents(w http.ResponseWriter, r *http.Requ
 	}
 	sender := claims.UserID
 	name := firstNonEmptyTrimmed(crewPersonShortName(sender), sender)
-	id := uuid.NewString()
+	id := "project-" + uuid.NewString()
+	if parsed, err := uuid.Parse(strings.TrimPrefix(in.SubmissionID, "pair-")); err == nil {
+		id = "project-" + sender + "-" + parsed.String()
+	}
 	ctx = context.WithValue(ctx, UserContextKey, &UserClaims{UserID: a.StorageUser, Username: a.StorageUser})
 	ctx = context.WithValue(ctx, crewMacSharedAskKey{}, &crewMacSharedAsk{Sender: sender, SenderName: name, Owner: rec})
 	log.Printf("[PROJECT_AGENT] event=send project=%q user=%q chat=%q", project, sender, key)
-	api.dispatchSharedChat(w, ctx, a.Session, sender, name, in.Message, id, nil, AgentProfileChatRequest{ConversationKey: key})
+	api.dispatchSharedChat(w, ctx, a.Session, sender, name, in.Message, id, nil, AgentProfileChatRequest{ConversationKey: key, DeliveryMode: apicontract.ChatDeliveryMode(in.DeliveryMode)})
 }
 
 // Strip only generated envelopes on the shared read path, including transcripts
 // saved before sharing. Do not flatten the person's paragraphs or rewrite storage.
-func projectAgentUserText(raw string) string {
+func projectAgentUserText(raw string) (string, string) {
 	text := strings.TrimSpace(raw)
 	for {
 		before := text
@@ -143,7 +150,7 @@ func projectAgentUserText(raw string) string {
 			if _, rest, ok := strings.Cut(text, continuityNoticeClose+sessionModeSplit); ok {
 				text = strings.TrimSpace(rest)
 			} else if strings.HasSuffix(text, continuityNoticeClose) {
-				return ""
+				return "", ""
 			}
 		}
 		if text == before {
@@ -160,7 +167,93 @@ func projectAgentUserText(raw string) string {
 	}
 	if first, body, ok := strings.Cut(text, "\n\n"); ok && strings.HasPrefix(first, "[Teammate message from ") && strings.HasSuffix(first, " in your shared chat — reply directly in this chat]") {
 		name := strings.TrimSuffix(strings.TrimPrefix(first, "[Teammate message from "), " in your shared chat — reply directly in this chat]")
-		return name + ": " + body
+		return body, name
 	}
-	return text
+	return text, ""
+}
+
+// Only allow display text and viewer-relative attribution across the project boundary.
+type projectChatLine struct {
+	Role   string `json:"role"`
+	Text   string `json:"text"`
+	Sender string `json:"sender,omitempty"`
+	Mine   bool   `json:"mine,omitempty"`
+	At     string `json:"at,omitempty"`
+}
+
+func projectChatLines(history []llmtypes.MessageContent, events []codeChatEventRecord, viewer string) []projectChatLine {
+	visible := []projectChatLine{}
+	for _, e := range events {
+		item, ok := codeTurnItemFromEvent(e, strings.TrimSpace)
+		if !ok || item.Role == "tool" || e.Data.HierarchyLevel != 0 {
+			continue
+		}
+		row := projectChatLine{Role: item.Role, At: item.At, Text: item.Text}
+		if row.Role == "you" {
+			row.Role = "user"
+			meta := e.Data.Data.Metadata
+			if meta.Source == "team_pair" {
+				row.Text = meta.DisplayContent
+				row.Sender = meta.SenderLabel
+			} else {
+				row.Sender = item.Sender
+			}
+			body, label := projectAgentUserText(row.Text)
+			row.Text = body
+			if row.Sender == "" {
+				row.Sender = label
+			}
+			row.Mine = viewer != "" && item.SenderID == viewer
+		}
+		row.Text = redaction.Text(row.Text)
+		row.Sender = redaction.Text(row.Sender)
+		if row.Text != "" {
+			visible = append(visible, row)
+		}
+	}
+	if len(history) == 0 {
+		return visible
+	}
+	// Match saved model turns to their UI receipts from the newest end. An
+	// incomplete event window must not drop pre-promotion history or duplicate it.
+	type matchKey struct{ role, text string }
+	receipts := map[matchKey][]projectChatLine{}
+	for _, row := range visible {
+		k := matchKey{row.Role, row.Text}
+		receipts[k] = append(receipts[k], row)
+	}
+	lines := []projectChatLine{}
+	for _, m := range history {
+		row := projectChatLine{Text: crewTeamMessageText(m)}
+		switch strings.ToLower(string(m.Role)) {
+		case "human", "user":
+			row.Role = "user"
+			row.Text, row.Sender = projectAgentUserText(row.Text)
+			row.Sender = redaction.Text(row.Sender)
+		case "assistant", "ai":
+			row.Role = "assistant"
+		default:
+			continue
+		}
+		row.Text = redaction.Text(row.Text)
+		if row.Text != "" {
+			lines = append(lines, row)
+		}
+	}
+	if len(lines) == 0 {
+		return visible
+	}
+	for i := len(lines) - 1; i >= 0; i-- {
+		k := matchKey{lines[i].Role, lines[i].Text}
+		matches := receipts[k]
+		if n := len(matches); n > 0 {
+			match := matches[n-1]
+			receipts[k] = matches[:n-1]
+			if match.Sender == "" {
+				match.Sender = lines[i].Sender
+			}
+			lines[i] = match
+		}
+	}
+	return lines
 }

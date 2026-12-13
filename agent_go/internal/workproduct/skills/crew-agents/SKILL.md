@@ -326,6 +326,7 @@ Workflow `ask_agent("Crew", ...)` remains a product Ask call as the caller perso
 - Expand the local Team project → **Project agents** → the agent under its linked online project. Open the shared conversation there, not a new tab on the website. If missing, check the Mac build, signed-in server, Team link and current membership before suggesting any access change.
 - The creator, if also an online project owner or co-owner, can use **Share** on their online chat. Review all owners, direct users and linked Teams. Confirmation shares the **entire existing conversation** and shared memory, including with future project members. This is not a personal Team/Private visibility change, fork, or handoff to a teammate.
 - Everyone with project access uses the same conversation. Files attached here are shared with the project; uploads use the sender's access. The model and account come from the project, not the sender. Do not offer personal account setup for a shared agent.
+- Check shared chat from both accounts: one project entry, same earlier messages, correct sender labels, reply and attachment delivery. Reconnect should restore the same chat. A list entry or website health check alone does not prove this. Shared project membership is not a Pair invitation.
 - Personal online tabs keep their cloud mark. Reorder and choose parents within the same project. Developer mode exposes **Fork to project** on the same server and **Continue in my terminal** for eligible personal Claude chats.
 
 ## Continue online and Continue in my terminal

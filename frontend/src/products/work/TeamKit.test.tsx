@@ -38,3 +38,5 @@ it('shows who has each item and sends Apply and Connect to the person own agent'
  await act(async()=>button('Connect Example app').click())
  expect(sendToOpenChat).toHaveBeenLastCalledWith('crew',expect.stringContaining('Example app'))
 })
+
+vi.mock('./terminalConversationSelection',()=>({currentConversationOverlay:()=>undefined,useShownTerminalConversation:()=>undefined}))

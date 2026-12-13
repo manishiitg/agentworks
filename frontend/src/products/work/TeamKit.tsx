@@ -1,7 +1,8 @@
+import { currentConversationOverlay } from './terminalConversationSelection'
 import { useEffect, useState } from 'react'
 import { KeyRound, ListChecks, Plug, ScrollText, Sparkles } from 'lucide-react'
 import { shortAgo } from '../../components/chat/AgentIcon'
-import { fillLastAgentDraft, sendToOpenChat } from '../../utils/agentPurposeDraft'
+import { fillOwnTabDraft, ownWritableTabs, sendToOpenChat } from '../../utils/agentPurposeDraft'
 import { useChatStore } from '../../stores/useChatStore'
 import { changeTeamWay, teamFailure, teamKit, type TeamKitItem, type TeamKitView, type TeamTarget } from './teamApi'
 import { TeamSetups, type TeamSetupList } from './TeamSetups'
@@ -75,7 +76,7 @@ function KitRow({ item, names, target, projectId, onChanged }: { item: TeamKitIt
       {!!item.people?.length && <ul className="grid grid-cols-2 gap-x-3 gap-y-0.5">{item.people.map(p => <li key={p.person_id} className={p.state === 'have' ? 'text-emerald-500' : p.state === 'missing' ? 'text-amber-500' : 'text-muted-foreground'}>
         {p.state === 'have' ? '✓' : p.state === 'missing' ? '–' : '?'} {names[p.person_id] || 'Someone'}{p.total ? ` · ${p.done ?? 0} of ${p.total}` : p.state === 'unknown' ? ' · not checked yet' : ''}</li>)}</ul>}
       <div className="flex flex-wrap gap-2">
-        {item.kind === 'sign_in' && item.mine === 'missing' && <button type="button" className="rounded-lg border border-border px-2.5 py-1 hover:bg-muted" onClick={() => { if (!sendToOpenChat(projectId, `Help me connect my ${item.name} account so I can use it with this Team.`)) useChatStore.getState().addToast('Open one of your own agent chats in this project, then try again.', 'info') }}>Connect {item.name}</button>}
+        {item.kind === 'sign_in' && item.mine === 'missing' && <button type="button" className="rounded-lg border border-border px-2.5 py-1 hover:bg-muted" onClick={() => { if (currentConversationOverlay(projectId) || !sendToOpenChat(projectId, `Help me connect my ${item.name} account so I can use it with this Team.`)) useChatStore.getState().addToast('Open one of your own agent chats in this project, then try again.', 'info') }}>Connect {item.name}</button>}
         {(item.kind === 'app' || item.kind === 'key') && <button type="button" disabled={busy} className="rounded-lg border border-border px-2.5 py-1 hover:bg-muted disabled:opacity-50" aria-label={`Remove ${item.name} from the Team`} onClick={() => void remove()}>Remove from the Team</button>}
       </div>
     </div>}
@@ -105,11 +106,12 @@ export function TeamKit({ target, projectId, list, refreshKey, folder, workspace
   const names = Object.fromEntries((view?.people ?? []).map(p => [p.person_id, p.you ? 'You' : p.name]))
   const sharePlugin = () => {
     const prompt = `Help me share a plugin as an onboarding step for Team ${target.project}. Ask which plugin and who the step is for. Check that its approved source is accessible to those people. Show me the source, included skills and commands, audience and checklist before sharing. After I confirm, use team_sync setup_share with instructions in the Team folder that reference the plugin, not copied files. Each recipient reviews and installs the plugin themselves. Do not grant access, install anything or share credentials.`
-    if (!fillLastAgentDraft(projectId, prompt)) setLine('Open one of your agent chats here to draft a plugin step.')
+    const tab = useChatStore.getState().activeTabId
+    if (currentConversationOverlay(projectId) || !tab || !ownWritableTabs(projectId).some(t=>t.tabId===tab) || !fillOwnTabDraft(tab, prompt)) setLine('Open one of your agent chats here to draft a plugin step.')
   }
   const apply = () => {
     if (!view?.apply_ask) return
-    if (sendToOpenChat(projectId, view.apply_ask)) setLine('Asked your agent to set up what you are missing. It ticks each item once it has checked it.')
+    if (!currentConversationOverlay(projectId) && sendToOpenChat(projectId, view.apply_ask)) setLine('Asked your agent to set up what you are missing. It ticks each item once it has checked it.')
     else useChatStore.getState().addToast('Open one of your own agent chats in this project, then try again. Nothing was sent.', 'info')
   }
   // Steps lead the Kit. Keep shared resources and personal connections available on demand.
