@@ -273,6 +273,12 @@ func TestAppPublishChecksTeamAndOnlineOwner(t *testing.T) {
 	if w := save("other"); w.Code != 409 || !strings.Contains(w.Body.String(), "you own") {
 		t.Fatalf("member: %d %s", w.Code, w.Body)
 	}
+	if w := save("owner"); w.Code != 409 || !strings.Contains(w.Body.String(), "beyond its Team") {
+		t.Fatalf("company audience: %d %s", w.Code, w.Body)
+	}
+	if err := defaultProjectOwners().SetPrivate("work", "test-team", true); err != nil {
+		t.Fatal(err)
+	}
 	if w := save("owner"); w.Code != 200 || !strings.Contains(w.Body.String(), "target_revision") {
 		t.Fatalf("owner: %d %s", w.Code, w.Body)
 	}

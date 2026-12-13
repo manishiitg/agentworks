@@ -51,8 +51,9 @@ export function PublishApp({ page }: { page: ProjectDashboardPage }) {
       setReview(data)
       if (!data.url && !data.projects?.length) setError('Add an online project to this Team first.')
     } catch (cause) {
-      const response = (cause as { response?: { data?: { message?: string; error?: string } } }).response?.data
-      setError(response?.message || response?.error || (publish ? 'Could not confirm publication. Check the online project before retrying.' : 'Could not load the Team. Check your server connection.'))
+      const response = (cause as { response?: { data?: { message?: string; error?: string | { message?: string } } } }).response?.data
+      const detail = typeof response?.error === 'string' ? response.error : response?.error?.message
+      setError(response?.message || detail || (publish ? 'Could not confirm publication. Check the online project before retrying.' : 'Could not load the Team. Check your server connection.'))
     } finally { setBusy(false) }
   }
 
