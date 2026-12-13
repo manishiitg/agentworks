@@ -89,7 +89,7 @@ func (api *StreamingAPI) continueOnlinePlanTool(ctx context.Context, userID, mac
 
 // continueOnlinePropose is continue_online_propose: code's plan with the Mac agent's changes, checked against the
 // rules, saved as this chat's card.
-func (api *StreamingAPI) continueOnlinePropose(ctx context.Context, userID, sessionID, macProject, chatKey, chatName, note string, changes []any) (map[string]any, error) {
+func (api *StreamingAPI) continueOnlinePropose(ctx context.Context, userID, sessionID, macProject, chatKey, chatName, note string, changes []any, keepAI bool) (map[string]any, error) {
 	if strings.TrimSpace(note) == "" {
 		log.Printf("[CONTINUE_ONLINE] event=propose_refused project=%s reason=empty_handoff_note", macProject)
 		return nil, fmt.Errorf("pass handoff_note: what the online agent needs to carry on (the task, where it stands, decisions made, what is next, keys it needs by name)")
@@ -118,6 +118,15 @@ func (api *StreamingAPI) continueOnlinePropose(ctx context.Context, userID, sess
 	if plan.Problem != "" {
 		log.Printf("[CONTINUE_ONLINE] event=propose_refused project=%s reason=%q", macProject, plan.Problem)
 		return nil, fmt.Errorf("%s", plan.Problem)
+	}
+	if keepAI {
+		report := agentDestinationReport{Source: plan.requirements}
+		api.resolveDestinationAI(ctx, userID, plan.conn, &report)
+		if report.model == nil {
+			log.Printf("[AGENT_DESTINATION] event=preserve_refused project=%s actor=%s reason=%s", macProject, userID, report.AccountReason)
+			return nil, fmt.Errorf("I could not verify the same AI account on this server. No move started. Check AI accounts on the destination first.")
+		}
+		plan.model = report.model
 	}
 	roots := crewroot.Roots{Files: plan.files}
 	problems := []string{}
@@ -487,6 +496,14 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 		})
 		finish(n, "Made "+plan.ProjectName)
 	}
+	// Do not let a destination ignore an explicit account choice.
+	if plan.model != nil {
+		if check, err := plan.checkOnlineProject(ctx, userID); err != nil || !check.SupportsAIChoice {
+			n := step("Checking the online account")
+			fail(n, "account_check_unavailable", "destination cannot confirm account selection", "This server could not confirm support for your AI account. Check the connection and server version.")
+			return
+		}
+	}
 	branches := []continueOnlineRepo{}
 	for _, repo := range plan.Repos {
 		if stopped() {
@@ -557,7 +574,7 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 	}
 	n := step("Starting the online agent with the conversation")
 	var reply continueOnlineReply
-	err := api.continueOnlineRemote(ctx, userID, plan.conn, plan.team, map[string]any{"project_id": plan.ProjectID, "name": plan.Chat, "source": plan.macName, "source_key": plan.sourceKey, "mac_project": plan.macProject, "branches": metaBranches, "message": continueOnlineFirstMessage(plan, branches, copied, problems), "history": history}, &reply)
+	err := api.continueOnlineRemote(ctx, userID, plan.conn, plan.team, map[string]any{"project_id": plan.ProjectID, "name": plan.Chat, "source": plan.macName, "source_key": plan.sourceKey, "mac_project": plan.macProject, "branches": metaBranches, "message": continueOnlineFirstMessage(plan, branches, copied, problems), "history": history, "ai": plan.model}, &reply)
 	if err != nil {
 		errDetail := laptopActionErrorText(err.Error())
 		fail(n, "start_agent_failed", errDetail, "The online agent could not be started: "+errDetail+". Try again.")

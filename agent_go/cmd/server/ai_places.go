@@ -232,6 +232,11 @@ func fetchRemoteProviderManifest(ctx context.Context, owner string, c desktopCon
 }
 
 func (api *StreamingAPI) buildRemoteAIPlace(ctx context.Context, userID string, c desktopConnection, localCaps map[string]aiPlaceLocalCapability) aiPlaceView {
+	place, _ := api.remoteAIPlaceAccounts(ctx, userID, c, localCaps)
+	return place
+}
+
+func (api *StreamingAPI) remoteAIPlaceAccounts(ctx context.Context, userID string, c desktopConnection, localCaps map[string]aiPlaceLocalCapability) (aiPlaceView, []providerAccountView) {
 	kind := "online"
 	if c.Kind == desktopConnectionKindSSH {
 		kind = "machine"
@@ -240,7 +245,7 @@ func (api *StreamingAPI) buildRemoteAIPlace(ctx context.Context, userID string, 
 	views, status, err := remoteAccountViews(ctx, userID, c)
 	if err != nil || status != http.StatusOK {
 		log.Printf("[AI_PLACE] event=place_unreachable actor=%s place=%s kind=%s status=%d reason=remote_error", userID, c.ID, kind, status)
-		return aiPlaceView{ID: c.ID, Kind: kind, Name: name, Reachable: false, Tools: []aiPlaceToolView{}}
+		return aiPlaceView{ID: c.ID, Kind: kind, Name: name, Reachable: false, Tools: []aiPlaceToolView{}}, nil
 	}
 	manifest := fetchRemoteProviderManifest(ctx, userID, c)
 	tools := make([]aiPlaceToolView, 0, len(aiPlaceToolOrder))
@@ -248,7 +253,7 @@ func (api *StreamingAPI) buildRemoteAIPlace(ctx context.Context, userID string, 
 		tool := evaluateAIPlaceTool(ctx, c.ID, kind, name, provider, views, manifest, localCaps, false)
 		tools = append(tools, tool)
 	}
-	return aiPlaceView{ID: c.ID, Kind: kind, Name: name, Reachable: true, Tools: tools}
+	return aiPlaceView{ID: c.ID, Kind: kind, Name: name, Reachable: true, Tools: tools}, views
 }
 
 func evaluateAIPlaceTool(

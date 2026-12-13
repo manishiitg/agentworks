@@ -188,7 +188,7 @@ func (api *StreamingAPI) registerServerProjectFilesTool(registrar definitionTool
 				result, err = api.continueOnlinePlanTool(ctx, userID, roots.ID, self.Self.Key, self.Self.Name)
 			} else {
 				changes, _ := args["changes"].([]any)
-				result, err = api.continueOnlinePropose(ctx, userID, sessionID, roots.ID, self.Self.Key, self.Self.Name, stringToolArg(args, "handoff_note"), changes)
+				result, err = api.continueOnlinePropose(ctx, userID, sessionID, roots.ID, self.Self.Key, self.Self.Name, stringToolArg(args, "handoff_note"), changes, args["keep_ai_account"] == true)
 			}
 			if err != nil {
 				return "", err
@@ -242,8 +242,9 @@ func (api *StreamingAPI) registerServerProjectFilesTool(registrar definitionTool
 	}
 	parameters := map[string]interface{}{
 		"type": "object", "required": []string{"action"}, "properties": map[string]interface{}{
-			"action":       map[string]interface{}{"type": "string", "enum": []string{"projects", "create_project", "create_agent", "continue_online_plan", "continue_online_propose", "continue_online_answer", "list", "search", "read", "write"}, "description": "projects lists the server projects you can open; create_project makes a new online project for this project's Team (name); create_agent makes a named agent in a server project you own or co-own (project, name); continue_online_plan shows what moving this chat online would take; continue_online_propose saves your changes and handoff note (changes, handoff_note) and starts the move by itself when you changed nothing and no GitHub key is missing, else shows the plan card for the person to check; continue_online_answer answers the online agent's question during the handoff (project, chat_id, message); list, search, read and write work on one project's files."},
-			"handoff_note": map[string]interface{}{"type": "string", "description": "continue_online_propose: your note for the online agent: the task, where it stands, decisions made, what is next, and keys or access it will need (names only, never values)."},
+			"action":          map[string]interface{}{"type": "string", "enum": []string{"projects", "create_project", "create_agent", "continue_online_plan", "continue_online_propose", "continue_online_answer", "list", "search", "read", "write"}, "description": "projects lists the server projects you can open; create_project makes a new online project for this project's Team (name); create_agent makes a named agent in a server project you own or co-own (project, name); continue_online_plan shows what moving this chat online would take; continue_online_propose saves your changes and handoff note (changes, handoff_note) and starts the move by itself when you changed nothing and no GitHub key is missing, else shows the plan card for the person to check; continue_online_answer answers the online agent's question during the handoff (project, chat_id, message); list, search, read and write work on one project's files."},
+			"keep_ai_account": map[string]interface{}{"type": "boolean", "description": "continue_online_propose: require the same server-backed AI account and carry the model and effort. Use when the plan verifies the same route or the person requires it. A mismatch stops the move; never retry without it unless the person chooses another account."},
+			"handoff_note":    map[string]interface{}{"type": "string", "description": "continue_online_propose: your note for the online agent: the task, where it stands, decisions made, what is next, and keys or access it will need (names only, never values)."},
 			"changes": map[string]interface{}{"type": "array", "description": "continue_online_propose: your changes to the plan, each with a reason.", "items": map[string]interface{}{"type": "object", "required": []string{"path", "action", "reason"}, "properties": map[string]interface{}{
 				"path":   map[string]interface{}{"type": "string", "description": "A line from continue_online_plan (a repository, <repo>/<file> or a copied file), or for add a file on this Mac."},
 				"action": map[string]interface{}{"type": "string", "enum": []string{"drop", "keep", "add"}},
