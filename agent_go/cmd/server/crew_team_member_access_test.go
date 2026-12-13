@@ -151,7 +151,7 @@ func TestCrewTeamMemberAccessChangesOnlyOwnParticipation(t *testing.T) {
 		}
 	}
 	// When others ask (owner, 5 Nov): only the agent's own person sets its rule; others see it, read-only.
-	// #7509 (owner, 12 Dec): back in team needs no purpose or limits.
+	// #7509 (owner, 12 Dec): back in team needs no purpose or limits; a purpose only gates live asks.
 	if w := call("member", "agent-visibility", `{"agent_key":"`+key+`","in_team":true}`); w.Code != 200 {
 		t.Fatalf("back in team without a purpose: %d %s", w.Code, w.Body.String())
 	}
