@@ -63,6 +63,9 @@ type continueToMacFile struct {
 }
 
 type continueToMacPayload struct {
+	SourceRuntime     *agentRequirements        `json:"source_runtime,omitempty"`
+	CompanySkills     []string                  `json:"source_company_skills,omitempty"`
+	Destination       *returnDestinationReport  `json:"destination_check,omitempty"`
 	OnlineProject     string                    `json:"online_project"`
 	OnlineProjectName string                    `json:"online_project_name"`
 	ChatID            string                    `json:"chat_id"`
@@ -232,6 +235,15 @@ func (api *StreamingAPI) handleContinueToMac(w http.ResponseWriter, r *http.Requ
 		Files:             files,
 		Running:           api.sessionStartedBy(record.SessionID, claims.UserID),
 		Stopped:           meta != nil && meta.StoppedAt != "",
+	}
+	if r.Method == http.MethodGet && crewTeamClaims(claims, project, false) {
+		needs := requirementsFromChat(record)
+		out.SourceRuntime = &needs
+		for _, name := range needs.selected {
+			if slug, ok := companySkillSlug(name); ok && slug != "" {
+				out.CompanySkills = append(out.CompanySkills, "company:"+slug)
+			}
+		}
 	}
 	if r.Method == http.MethodPost {
 		// Owner decision (9 Dec, #6721): the online agent stops when work comes back; its chat stays readable.
@@ -499,6 +511,11 @@ func (api *StreamingAPI) handleContinueOnMac(w http.ResponseWriter, r *http.Requ
 		}
 	}
 	payload.WorktreeNeeded = anyWorktree
+	// Preview only. Never echo a remote response as our own readiness result.
+	payload.Destination = nil
+	if r.Method == http.MethodGet && payload.SourceRuntime != nil && payload.OnlineProject == onlineProject && payload.ChatID == chatID && crewTeamClaims(claims, project, false) && (claims.AccessToken == nil || claims.AccessToken.FileGuard == nil) {
+		payload.Destination = api.returnDestinationCheck(r.Context(), claims.UserID, conn, onlineProject, macRoots.Virtual, *payload.SourceRuntime, payload.CompanySkills)
+	}
 
 	if r.Method == http.MethodGet {
 		log.Printf("[CONTINUE_ONLINE] event=back_to_mac_checked project=%s online_project=%s chat=%s messages=%d branches=%d files=%d worktree_needed=%t", project, onlineProject, chatID, payload.MessageCount, len(payload.Branches), len(payload.Files), anyWorktree)
