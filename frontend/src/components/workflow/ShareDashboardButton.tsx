@@ -26,7 +26,7 @@ type PublicLink = {
   dialog?: { title: string; body: string; warning: string; note: string; cancel: string; confirm: string }
 }
 type ShareState = {
-  access?: Access; summary?: string; people?: Person[]; can_share: boolean; share_blocked?: string; needs_dashboard?: boolean; local_only?: boolean
+  access?: Access; summary?: string; people?: Person[]; can_share: boolean; share_blocked?: string; needs_dashboard?: boolean; local_only?: boolean; on_device?: boolean; inherited?: string; owner?: boolean
   /** Goals and Flows keep an owner list; a Crew's builders are its Team. */
   has_owners?: boolean
   /** The page this share is about: the open one, else the project's main page. */
@@ -122,7 +122,11 @@ export function ShareDashboardButton({ workspacePath, documentPath, label = 'Sha
     document.addEventListener('keydown', escape)
     return () => document.removeEventListener('keydown', escape)
   }, [open, close])
-  if (!state) return isPanel ? <div className="text-sm">{error ? <p role="alert">{error} <button type="button" className="underline" onClick={() => setAttempt(n => n + 1)}>Try again</button></p> : <p role="status" className="text-muted-foreground">Loading access…</p>}</div> : null
+  if (!state) return (isPanel || error) ? <div className="text-sm">{error ? <p role="alert">{error} <button type="button" className="underline" onClick={() => setAttempt(n => n + 1)}>Try again</button></p> : <p role="status" className="text-muted-foreground">Loading access…</p>}</div> : null
+  if (!isPanel && state.on_device && state.owner) return <details className="relative text-sm">
+    <summary className="cursor-pointer">Share</summary>
+    <p className="absolute right-0 z-50 mt-1 w-64 rounded-md border bg-background p-3 shadow">{state.share_blocked}</p>
+  </details>
   if (!state.can_share && !state.local_only) return isPanel ? <p className="text-sm text-muted-foreground">{state.share_blocked || 'Ask a project owner to change access.'}</p> : null
   if (variant === 'row') return <Row icon={Users} detail={state.summary || ''} onClick={() => onOpen?.()}>{label}</Row>
   const emails = (state.people || []).map(person => person.email).filter((value): value is string => !!value)
@@ -155,11 +159,11 @@ export function ShareDashboardButton({ workspacePath, documentPath, label = 'Sha
     try {
       const { data } = await api.post<{ dashboards?: { dashboard_id?: string; document_path?: string; short_url?: string; url?: string }[] }>('/api/dashboards', { workspace: workspacePath, action: 'list' })
       const rows = (data.dashboards || []).filter(row => row.short_url || row.url)
-      const row = (documentPath && rows.find(item => item.document_path === documentPath)) || rows.find(item => item.dashboard_id === 'overview') || rows[0]
+      const row = documentPath ? rows.find(item => item.document_path === documentPath) : rows.find(item => item.dashboard_id === 'overview') || rows[0]
       const link = row?.short_url || row?.url
       if (!link) { setError('There is no page to link to yet.'); return }
       await navigator.clipboard.writeText(link)
-      setNotice(state?.local_only ? 'Link copied. It opens on this Mac.' : 'Link copied. People still need access to open it.')
+      setNotice(state?.local_only ? 'Link copied. It opens on this computer.' : 'Link copied. People still need access to open it.')
     } catch (cause) { setError(errorText(cause, 'Could not copy the link.')) }
   }
   // A project only on this Mac (no online copy, no Team) shares nothing: its link stays local (owner, 8 Dec).
@@ -236,7 +240,8 @@ export function ShareDashboardButton({ workspacePath, documentPath, label = 'Sha
         <h3 className="font-semibold">Who can open it</h3>
         <button type="button" onClick={() => void copyLink()} className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs hover:bg-muted"><Link2 aria-hidden="true" className="h-3.5 w-3.5" />Copy link</button>
       </div>
-      {state.pages_only && <p className="text-xs text-muted-foreground">Team, Specific people and Whole company apply to all pages in this project. A public link shares a snapshot of this page.</p>}
+      {state.inherited && <p className="text-xs text-muted-foreground">{state.inherited}</p>}
+      {state.pages_only && <p className="text-xs text-muted-foreground">Signed-in access applies to all pages in this project.{state.public_link && ' A public copy is a snapshot of this page only.'}</p>}
       <div role="radiogroup" aria-label="Who can open it" className="space-y-1.5">
         {(state.choices || []).map(choice => <label key={choice.access} className={`flex cursor-pointer items-start gap-2.5 rounded-md border p-2.5 ${selected === choice.access ? 'border-primary bg-primary/5' : 'border-border hover:bg-muted'}`}>
           <input type="radio" name={`share-${scope}`} value={choice.access} checked={selected === choice.access} disabled={busy} onChange={() => choose(choice.access)} className="mt-0.5 accent-primary" />

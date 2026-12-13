@@ -1,4 +1,4 @@
-import { reviewTeamProject } from './teamShareProject'
+import { localShareSource, reviewTeamProject } from './teamShareProject'
 import { useRef, useState } from 'react'
 import { Share, X } from 'lucide-react'
 import api from '../../services/api'
@@ -35,7 +35,7 @@ const empty: Selection = { linked_agents: [], linked_functions: [], tables: [], 
 const field = 'mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-sm'
 
 export function canPublishLocalApp(page: ProjectDashboardPage) {
-  return isLocalDeployment() && !page.connection && page.path?.startsWith('db/reports/managed/')
+  return localShareSource(isLocalDeployment(), page.connection) && page.path?.startsWith('db/reports/managed/')
 }
 
 export function PublishApp({ page, share = false }: { page: ProjectDashboardPage; share?: boolean }) {
@@ -161,12 +161,12 @@ export function PublishApp({ page, share = false }: { page: ProjectDashboardPage
       </div> : <div className="space-y-4">
         {!editing && (review.projects?.length ?? 0) > 1 && <label className="block">Online Team project
           <select className={field} value={project} disabled={busy} onChange={event => void request(event.target.value)}>
-            <option value="">Select a project</option>
+            <option value="">Choose an online project</option>
             {review.projects?.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
         </label>}
         {review.revision && (editing || review.review_key) && <>
-          <p className="rounded-md bg-muted p-3 text-xs">{editing ? 'Choose what this app uses. Nothing is sent when you save these links. Leave everything clear for a standalone app.' : review.audience + '. This updates linked workflow code and functions. Existing online data stays in place.'}</p>
+          <p className="rounded-md bg-muted p-3 text-xs">{editing ? 'Choose what this app uses. Nothing is sent when you save these links. Leave everything clear for a standalone app.' : 'Who can use it: ' + review.audience + '. This updates linked workflow code and functions. Existing online data stays in place.'}</p>
           {choices('workflows', 'Python workflows', review.workflows)}
           {choices('linked_functions', 'Project functions', names(review.functions))}
           {(editing || required) && <label className="block">Required online functions
@@ -196,7 +196,7 @@ export function PublishApp({ page, share = false }: { page: ProjectDashboardPage
           {choices('assets', 'Referenced files', names(review.assets))}
           <p className="text-xs text-muted-foreground">Linked agents check the installed app before schedules move. Open their destination chats for results. New assistants receive only the app instructions above. Chat history and credentials stay here. Set up connections, Watchers and webhooks separately.</p>
         </>}
-        {error && <p role="alert" className="text-destructive">{error}</p>}
+        {error && <p role="alert" className="text-destructive">{error} <button type="button" disabled={busy} className="underline" onClick={()=>void request('')}>Refresh review</button></p>}
         <footer className="flex items-center justify-end gap-3">
           {busy && <span role="status">Checking destination and app…</span>}
           {error && <button type="button" disabled={busy} onClick={() => void request(project,false,editing)}>Refresh review</button>}

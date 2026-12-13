@@ -1,4 +1,4 @@
-import { reviewTeamProject } from './teamShareProject'
+import { localShareSource, reviewTeamProject } from './teamShareProject'
 import { useRef, useState } from 'react'
 import api from '../../services/api'
 import { externalCallPath } from '../../api/externalCall'
@@ -26,7 +26,7 @@ export function MoveWorkflow({page}: {page: ProjectWorkflowPage}) {
   const connectionId = page.connection || getRawActiveWorkspaceId()
   const connection = useConnectedWorkStore(state => state.connections.find(c => c.id === connectionId))
   if (connectionId !== 'local' && (!connection || connection.kind === 'ssh')) return null
-  if (!isLocalDeployment() || connectionId !== 'local') {
+  if (!localShareSource(isLocalDeployment(), connectionId)) {
     return <ShareDashboardButton workspacePath={page.workspacePath} />
   }
 
@@ -58,7 +58,7 @@ export function MoveWorkflow({page}: {page: ProjectWorkflowPage}) {
       setReview(data)
     } catch (cause) {
       const detail=(cause as {response?:{data?:{error?:{message?:string}}}}).response?.data?.error?.message
-      setError(detail || 'Could not confirm setup. Check the destination and its schedules before retrying.')
+      setError(detail || (publish ? 'Could not confirm setup. Check the destination and its schedules before retrying.' : 'Could not load the Team. Check your server connection.'))
     } finally { setBusy(false) }
   }
 
@@ -68,20 +68,20 @@ export function MoveWorkflow({page}: {page: ProjectWorkflowPage}) {
       <h2 className="font-semibold">{page.title}</h2>
       {(review.projects?.length ?? 0) > 1 && <label className="block">Online Team project
         <select disabled={busy||review.saved} value={destination} onChange={e=>void request(e.target.value)} className="mt-1 w-full rounded-md border bg-background p-2">
-          <option value="">Choose a project</option>
+          <option value="">Choose an online project</option>
           {review.projects?.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
         </select>
       </label>}
-      {review.audience && <p className="break-words rounded bg-muted p-3">{review.audience}</p>}
+      {review.audience && <p className="break-words rounded bg-muted p-3"><strong>Who can use it</strong><br />{review.audience}</p>}
       {review.saved ? <p>Workflow installed. {review.setup_pending ? 'Setup verification is pending. Check the destination assistant’s chat for the result. No schedules moved.' : 'The receiving agent checked setup. See its chat for details.'}</p> : <>
-        <p>The receiving agent checks the saved Python code and inputs without running it. Apps, data, logins and the original workflow stay here.</p>
+        <p>The receiving agent checks the saved Python code and inputs without running it. Runs use the online project’s connections. Apps, data, logins and the original workflow stay here.</p>
         {!!review.timers?.length && <fieldset disabled={busy}><legend>Move schedules after setup passes</legend>
           {review.timers.map(t=><label className="block py-1" key={t.id}><input type="checkbox" checked={timers.includes(t.id)} onChange={e=>setTimers(e.target.checked?[...timers,t.id]:timers.filter(id=>id!==t.id))}/> {t.name}</label>)}
         </fieldset>}
       </>}
       {!!review.pending?.length && <p role="alert">Unconfirmed: {review.pending.join(', ')}. Check both locations.</p>}
       {busy && <div role="status">Checking setup…</div>}
-      {error && <p role="alert" className="text-destructive">{error}</p>}
+      {error && <p role="alert" className="text-destructive">{error} <button type="button" disabled={busy} className="underline" onClick={()=>void request('')}>Refresh review</button></p>}
       <footer className="flex justify-end gap-3">
         <button type="button" disabled={busy} onClick={()=>modal.current?.close()}>Close</button>
         {!review.saved && !error && <button type="button" disabled={busy||!review.review_key} onClick={()=>void request(destination,true)} className="rounded-md bg-primary px-3 py-2 text-primary-foreground disabled:opacity-50">Share workflow</button>}

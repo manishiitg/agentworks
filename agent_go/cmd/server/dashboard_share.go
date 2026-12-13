@@ -89,7 +89,9 @@ type runShareState struct {
 	ShareBlocked string `json:"share_blocked,omitempty"`
 	// LocalOnly says the project is only on this Mac (no online copy, no Team): its link stays local and nothing is
 	// shared (owner, 8 Dec). The screen offers Copy link only.
-	LocalOnly bool `json:"local_only,omitempty"`
+	LocalOnly bool   `json:"local_only,omitempty"`
+	OnDevice  bool   `json:"on_device,omitempty"`
+	Inherited string `json:"inherited,omitempty"`
 	// Note says anything the owner should know about what the share did.
 	Note   string            `json:"note,omitempty"`
 	Agents []sharedCrewAgent `json:"agents,omitempty"`
@@ -156,14 +158,14 @@ func dashboardShareChoices(kind string, public bool) []dashboardShareChoice {
 		{dashboardAccessCompany, "Whole company", "Anyone at the company with the link, signed in."},
 	}
 	if public {
-		choices = append(choices, dashboardShareChoice{dashboardAccessPublic, "Anyone with the link", "A frozen copy of this page that anyone can open without signing in. It changes only when you update it."})
+		choices = append(choices, dashboardShareChoice{dashboardAccessPublic, "Publish a public copy", "Anyone with this link can open a frozen copy without signing in. It has no live actions."})
 	}
 	return choices
 }
 
 func dashboardShareAction(action string) bool { return action == "share" || action == "share_status" }
 
-const dashboardLocalOnlyBlocked = "This project is only on your Mac, so its pages stay on this Mac: Copy link opens them in your browser here. To share them, put the project online or start a Team."
+const dashboardLocalOnlyBlocked = "This project is only on your computer, so its pages stay here: Copy link opens them in your browser here. To share them, put the project online or start a Team."
 
 // dashboardShareLocalOnly: on the Mac app, a project with no online copy (so no Team and no company server) has no
 // one to share with; its link stays local (owner, 8 Dec).
@@ -542,7 +544,8 @@ func (api *StreamingAPI) handleDashboardShare(w http.ResponseWriter, r *http.Req
 	state.HasOwners = target.Kind != "crew" || crewLivesOnServer(target.ID)
 	state.CanShare = state.Owner && dashboardAuthoringAllowed(claims, &target) && !macTwin && !localOnly
 	if macTwin {
-		state.ShareBlocked = macCrewShareBlocked
+		state.OnDevice = true
+		state.ShareBlocked = "This project lives on another device. Open it there and choose Share to put the item online for your Team."
 	}
 	if localOnly {
 		state.LocalOnly, state.ShareBlocked = true, dashboardLocalOnlyBlocked
@@ -574,10 +577,15 @@ func (api *StreamingAPI) handleDashboardShare(w http.ResponseWriter, r *http.Req
 	}
 	state.Summary = dashboardShareSummary(state.Access, len(state.People))
 	if localOnly {
-		state.Summary = "Only on this Mac"
+		state.Summary = "Only on this computer"
 	}
 	if state.CanShare {
 		state.Choices = dashboardShareChoices(target.Kind, publicOK)
+		if target.Kind == "crew" {
+			state.Inherited = "People in this project, including its linked Teams, already have access. Sharing pages does not add members."
+		} else {
+			state.Inherited = "Owners keep editing access. People added here can run the workflow and see results, not edit it."
+		}
 	}
 	// The Share window polls this; log what it shows only when it changes.
 	logOnChange("dashboard_share:"+sanitizeUserIDForPath(claims.UserID)+":"+target.Root+":"+state.DashboardID, "[DASHBOARD_SHARE] event=state user_id=%s kind=%s project=%s dashboard=%s access=%s people=%d public_pages=%d can_share=%t local_only=%t", sanitizeUserIDForPath(claims.UserID), target.Kind, target.ID, state.DashboardID, state.Access, len(state.People), len(state.PublicPages), state.CanShare, state.LocalOnly)

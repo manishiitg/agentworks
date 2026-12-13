@@ -41,7 +41,9 @@ call’s effort where its model supports the level. Unsupported choices return
 a named error; omit it to keep the existing default. A continued conversation
 keeps its original reasoning choice, recorded with its run.
 
-## Share from a Mac
+## Share from a Mac or Windows PC
+
+Use the item’s host, not the screen you opened it on. Manage online access in place, including from desktop. For a local item shown through a web relay, open Share on the source computer. If the server is offline, reconnect and review again. A refusal is not a missing link: ask the owner for access. If unlinked, start the Team or ask the online project owner to link it in Access → Users. Never add members to share one item. Explain who can run and see results separately from who can edit. Check destination connections and disclose schedule changes before sharing. Pending setup is not success.
 
 For an app-backed workflow use the app's linked workflow selection in
 `panel-dashboard`; publish them together, not twice. For a standalone Python
@@ -51,7 +53,7 @@ to list projects, then review the exact `online_project` and show its audience.
 Use `mode=publish` with the same IDs and placement, latest `review_key`,
 `revision`, `expected_revision` from `target_revision` when present and only
 the chosen workflow timers. Check the saved destination and pending schedules.
-If unavailable, use Share on the Mac workflow page. Use the sole linked Team project automatically; ask only if several are possible and the choice is unclear.
+If unavailable, use Share on the source computer’s workflow page. Use the sole linked Team project automatically; ask only if several are possible and the choice is unclear.
 
 For a workflow already online, check access in the destination project.
 Use its Runs and Setup page, not a made-up public URL or a local link.
