@@ -1895,6 +1895,8 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	api.appendSourceNotice(r.Context(), &req, sessionID)
+
 	var qPreAcceptMS, qAdmitMS, qAccountMS, qGoalMS, qAcceptMS, qIdleMS, qRetainedMS, qRetainedPrepWallMS, qRetainedPolicyMS, qRetainedSecretsMS, qLiveDeliverMS, qLaneMS int64
 	rCtx, journalWait := events.WithJournalWaitTracker(r.Context())
 	r = r.WithContext(rCtx)

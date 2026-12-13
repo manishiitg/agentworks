@@ -16,7 +16,7 @@ import (
 
 func crewChecklistAction(action string) bool {
 	switch action {
-	case "setup_list", "setup_get", "setup_kit", "setup_share", "setup_edit", "setup_remove", "setup_checklist", "setup_targets", "setup_apply", "setup_skip":
+	case "context", "context_save", "context_remove", "context_version", "setup_list", "setup_get", "setup_kit", "setup_share", "setup_edit", "setup_remove", "setup_checklist", "setup_targets", "setup_apply", "setup_skip":
 		return true
 	}
 	return false
@@ -24,7 +24,7 @@ func crewChecklistAction(action string) bool {
 
 // crewChecklistReadAction is a setup action that only reads: anyone in the Team may call it, also through a shared agent.
 func crewChecklistReadAction(action string) bool {
-	return action == "setup_list" || action == "setup_get" || action == "setup_targets" || action == "setup_kit"
+	return action == "context" || action == "context_version" || action == "setup_list" || action == "setup_get" || action == "setup_targets" || action == "setup_kit"
 }
 
 type crewChecklistInput struct {
@@ -50,12 +50,14 @@ func (api *StreamingAPI) crewChecklistAction(ctx context.Context, claims *UserCl
 	if len(externalArg(args, "setup_id")) > 128 {
 		return nil, fmt.Errorf("Choose a setup from setup_list")
 	}
-	write := action == "setup_share" || action == "setup_edit" || action == "setup_remove" || action == "setup_checklist" || action == "setup_apply" || action == "setup_skip"
+	write := action == "context_save" || action == "context_remove" || action == "setup_share" || action == "setup_edit" || action == "setup_remove" || action == "setup_checklist" || action == "setup_apply" || action == "setup_skip"
 	team, err := crewChecklistTeam(claims, project, write)
 	if err != nil {
 		return nil, err
 	}
 	switch action {
+	case "context", "context_save", "context_remove", "context_version":
+		return api.teamSourceAction(ctx, claims, team, action, args)
 	case "setup_kit":
 		return api.crewTeamKit(ctx, claims, project, team)
 	case "setup_targets":
