@@ -162,7 +162,7 @@ it('hides and shows own agents without moving or clearing the active chat or its
  f.hidden = new Set(['closed','h'])
  f.active = 'b'
  const select = vi.fn((tabId: string) => { f.active = tabId })
- const render = () => root.render(<SidebarCrewAgents projectId="crew" onSelect={select}/>)
+ const render = () => root.render(<SidebarCrewAgents projectId="crew" onSelect={select} beforeArchive={<span>Project apps</span>}/>)
  const click = async (label: string) => await act(async () => {
   const target = [...host.querySelectorAll('button')].find(row => row.getAttribute('aria-label') === label || row.textContent === label)
   expect(target, label).toBeTruthy()
@@ -178,6 +178,7 @@ it('hides and shows own agents without moving or clearing the active chat or its
   expect(select).not.toHaveBeenCalled()
   expect([...host.querySelectorAll('[role="listitem"]')].map(row => row.textContent)).toEqual(['First'])
   expect(hiddenRows()).toEqual([])
+  expect(host.textContent).toMatch(/Project apps.*Archived · 3/)
   await click('Archived · 3')
   expect(hiddenRows()).toEqual(['Second41m','Closed fixture','Third'])
   expect(host.querySelector('[aria-current="page"]')?.textContent).toBe('Second41m')

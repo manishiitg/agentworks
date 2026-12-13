@@ -1093,10 +1093,11 @@ function ExpandableCrew({ projectId, connectionId, selected, initialOpen, childr
   } : undefined
   return <div ref={selectedRef} className={expanded ? 'mt-2.5 pb-1 first:mt-0 last:pb-0' : undefined}>
     {children(expanded, () => toggle(key, initialOpen), activityLabel, undefined, () => { if (!expanded) toggle(key, initialOpen) }, prefetchDefault)}
-    {expanded && <SidebarCrewAgents projectId={projectId} selected={selected} hiddenExpansion={hiddenExpansion} loaded={loaded} />}
-    {expanded && (here || connectionId !== 'local') && <ProjectAgents key={key} project={projectId} connection={here ? undefined : connectionId} />}
-    {expanded && <SidebarProjectWorkflows projectId={projectId} connection={here ? undefined : connectionId} />}
-    {expanded && <SidebarProjectDashboards projectId={projectId} connection={here ? undefined : connectionId} />}
+    {expanded && <SidebarCrewAgents projectId={projectId} selected={selected} hiddenExpansion={hiddenExpansion} loaded={loaded} beforeArchive={<>
+      {(here || connectionId !== 'local') && <ProjectAgents key={key} project={projectId} connection={here ? undefined : connectionId} />}
+      <SidebarProjectWorkflows projectId={projectId} connection={here ? undefined : connectionId} />
+      <SidebarProjectDashboards projectId={projectId} connection={here ? undefined : connectionId} />
+    </>} />}
   </div>
 }
 
