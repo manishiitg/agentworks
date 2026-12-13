@@ -1,4 +1,7 @@
 import { useState } from 'react'
+import { Sparkle } from 'lucide-react'
+import { useCatchUpActivity } from './useCatchUpActivity'
+import { useTeamSetupsList } from './useTeamSetupsList'
 import { teamCanReadChat } from './catchUpDraft'
 import { CatchUpSheet } from './CatchUpSheet'
 import { FolderSync, Globe, LayoutDashboard, Link2, TriangleAlert, Users, type LucideIcon } from 'lucide-react'
@@ -34,6 +37,18 @@ const lineButton = 'flex w-full items-start gap-2 rounded-md px-1.5 py-1 text-le
 
 export function crewTeamTitle(accessTree: CrewAccessLine[], item: CrewMenuItem): string {
   return accessTree.find(line => line.kind === 'team')?.title || item.label
+}
+
+// Only mounted instead of the tab body, never polling alongside it.
+function FoldedTeamHints({state, projectId, expand}: {state: TeamTabState; projectId: string; expand: () => void}) {
+  const { fresh } = useCatchUpActivity(state.view, state.target)
+  const { data } = useTeamSetupsList(state.target, projectId, !!state.view?.team.on && !state.error)
+  const count = data?.to_do ?? 0
+  if (!fresh && !count) return null
+  return <button type="button" onClick={expand} className="inline-flex items-center gap-1.5 rounded px-1 py-1 text-[11px] font-medium hover:bg-muted">
+    {fresh && <span title="New shared work from teammates"><Sparkle role="img" aria-label="New shared work from teammates" fill="currentColor" className="h-2.5 w-2.5 text-success" /></span>}
+    {count > 0 && <span className="text-primary">Setup {count}</span>}
+  </button>
 }
 
 export function WorkContextAccessFooter({
@@ -118,7 +133,7 @@ export function WorkContextAccessFooter({
   // Catch up asks a few things, then sends to the person's own agent here (#7405); a person's Catch up picks them.
   const startCatchUp = (users?: string[]) => setCatchUp({ users })
   // A linked online project can show a roster without hosting its own Team.
-  const renderAccessRow = (item: CrewMenuItem) => item.id === 'mcp:team' && teamActive ? <div key={item.id}><TeamPanelHeader onName={inline ? undefined : () => openCrewAccess(projectId, '', 'team')} view={teamState.view} connection={teamState.target?.connection} selectedPerson={selectedPerson} onPersonSelect={onSelectPerson} expanded={showTeam} onToggle={onToggleTeamCollapsed} onCatchUp={!inline && canCatchUp ? () => startCatchUp()  : undefined} needsCount={needsCount} /><PendingAgentForks state={teamState} place="menu" /></div>
+  const renderAccessRow = (item: CrewMenuItem) => item.id === 'mcp:team' && teamActive ? <div key={item.id}><TeamPanelHeader hints={inline && !showTeam && teamState.view?.team.on && <FoldedTeamHints state={teamState} projectId={projectId} expand={onToggleTeamCollapsed} />} onName={inline ? undefined : () => openCrewAccess(projectId, '', 'team')} view={teamState.view} connection={teamState.target?.connection} selectedPerson={selectedPerson} onPersonSelect={onSelectPerson} expanded={showTeam} onToggle={onToggleTeamCollapsed} onCatchUp={!inline && canCatchUp ? () => startCatchUp()  : undefined} needsCount={needsCount} /><PendingAgentForks state={teamState} place="menu" /></div>
     : noTeamYet && item.id === 'mcp:team' ? (teamHidden ? null : <div key={item.id}>
       {/* No Team yet (owner, 18 Nov; ⓘ card and Hide into Connections, #3780). */}
       <SetupPrompt icon={item.icon} testId={TID.CONTEXT_TEAM} actionTestId={TID.TEAM_START} title={crewTeamTitle(accessTree, item)} line={TEAM_SETUP_LINE} action="Start a Team" onAction={() => onOpen(item)} onHide={onHideTeam}
