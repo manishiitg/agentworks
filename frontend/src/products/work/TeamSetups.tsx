@@ -210,7 +210,7 @@ export function TeamSetups({target,projectId,list,refreshKey,children,progressDe
    <h3 className="text-sm font-semibold">Team onboarding</h3>
    <AddSetupStep pluginActions={pluginActions} target={target} draft={()=>draft()}/>
   </div>
-  {!rows.length && list && <p className="text-muted-foreground">Add an Artifact to read, a plugin or an agent setup.</p>}
+  {!rows.length && list && <p className="text-muted-foreground">Share a guide, walk teammates through a task or recommend a tool.</p>}
   {!list?<p>Loading setup steps…</p>:!rows.length?null:<>
    {list.to_do > 0
     ? <p className="text-muted-foreground">{list.to_do} {list.to_do === 1 ? 'step' : 'steps'} left for you</p>

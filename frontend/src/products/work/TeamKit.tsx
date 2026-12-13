@@ -117,10 +117,10 @@ export function TeamKit({ target, projectId, list, refreshKey, folder, workspace
   const setUp = items.filter(item => !item.everyone)
   const yours = items.filter(item => item.everyone)
   const pluginActions = <>
-    <p className="text-muted-foreground">Recommend a plugin that bundles skills and commands. Each teammate chooses whether to install it.</p>
+    <p className="text-muted-foreground">A plugin gives teammates tools their agents can use. Each person chooses whether to install it.</p>
     {onPlugins ? <button type="button" className="text-left text-primary hover:underline" onClick={onPlugins}>Open plugins →</button>
       : workspacePath?.startsWith('Crew/') && <DefaultPluginsPanel workspacePath={workspacePath} />}
-    <button type="button" onClick={sharePlugin} className="rounded-lg bg-primary px-3 py-2 font-medium text-primary-foreground">Draft a plugin step</button>
+    <button type="button" onClick={sharePlugin} className="rounded-lg bg-primary px-3 py-2 font-medium text-primary-foreground">Draft a recommendation</button>
   </>
   const renderItems = (rows: TeamKitItem[]) => <ul className="space-y-1.5">{rows.map(item =>
     <KitRow key={item.id} item={item} names={names} target={target} projectId={projectId} onChanged={setLine} />

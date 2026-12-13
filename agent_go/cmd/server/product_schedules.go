@@ -442,6 +442,12 @@ func (s *ProjectActionDispatcher) projectJobsForUserFiltered(ctx context.Context
 			continue
 		}
 		for _, sched := range manifest.Schedules {
+			// Retire generated digest timers at discovery, before both cron dispatch and Run now.
+			// Do not rewrite stored schedules or touch personal jobs with the same name.
+			if isProjectProfileID(profile.ID) && retiredTeamDigestTimer(sched) {
+				logOnChangeEvery("retired_digest:"+manifest.ID+":"+sched.ID, logOnChangeSteady, "[TEAM_DIGEST] event=schedule_skipped project=%s schedule=%s reason=scheduler_retired", manifest.ID, sched.ID)
+				continue
+			}
 			runAs, jobStates := userID, states
 			if member := strings.TrimSpace(sched.RunAs); member != "" && member != userID {
 				// A Team member's own chat schedule runs as them and keeps its clock in their state.

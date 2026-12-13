@@ -993,42 +993,6 @@ export async function changeTeamWay(target: TeamTarget, change: { op: 'add' | 'r
   return view
 }
 
-export type TeamDigestScheduleWhere = 'online' | 'mac'
-
-/** Saves Daily team digest schedule settings. On a paired Mac project this routes through the local Mac backend so both
- * the Team server config and this Mac project's local schedule stay in sync. */
-/** What the Team summary focuses on: the Team's own team/DIGEST.md. */
-export function saveTeamDigestInstructions(target: TeamTarget, text: string, base = ''): Promise<unknown> {
-  return teamRequest(target, `/file?path=${encodeURIComponent('team/DIGEST.md')}&base=${encodeURIComponent(base)}&transfer=${encodeURIComponent(crypto.randomUUID())}`, 'PUT', text, true)
-}
-
-export async function saveTeamDigestSchedule(
-  target: TeamTarget,
-  localProjectId: string,
-  body: {
-    enabled?: boolean
-    cadence?: TeamDigestCadence
-    time?: string
-    timezone?: string
-    where?: TeamDigestScheduleWhere
-    team_name?: string
-  },
-): Promise<TeamDigestConfig> {
-  let saved: TeamDigestConfig
-  if (isLocalDeployment() && target.connection && localProjectId) {
-    const res = await api.put<TeamDigestConfig>(
-      `/api/crew-teams/${encodeURIComponent(localProjectId)}/mac-digest-schedule`,
-      body,
-      { skipSessionContext: true },
-    )
-    saved = res.data
-  } else {
-    saved = await teamRequest<TeamDigestConfig>(target, '/digest/config', 'PUT', body)
-  }
-  changed(localProjectId || target.localProject || target.project)
-  return saved
-}
-
 export type TeamSearchResult = TeamSearchReply | TeamSearchAllReply
 
 /** Fast read-only Team search across one Team or all Teams (project="all"). */

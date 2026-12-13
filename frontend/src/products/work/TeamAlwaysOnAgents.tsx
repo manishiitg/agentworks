@@ -20,14 +20,12 @@ export function TeamAlwaysOnAgents({
   projectId,
   view,
   onSelectTab,
-  onOpenSummary,
   onRefusalNote,
 }: {
   target: TeamTarget
   projectId: string
   view: TeamTabView
   onSelectTab: (tab: CrewTeamSection) => void
-  onOpenSummary: () => void
   onRefusalNote: (note: string) => void
 }) {
   const [expandAgents, setExpandAgents] = useState(false)
@@ -164,7 +162,7 @@ export function TeamAlwaysOnAgents({
 
   return (
     <div className="space-y-4">
-      <TeamOnlineSchedules target={target} projectId={projectId} view={view} onOpenProject={openOnlineProject} onOpenSummary={onOpenSummary} onNote={onRefusalNote} />
+      <TeamOnlineSchedules target={target} view={view} onOpenProject={openOnlineProject} onNote={onRefusalNote} />
 
       <section aria-label="Always-on agents" className="space-y-2.5 rounded-xl border border-border bg-card p-4">
         <div className="flex flex-wrap items-center gap-2">
