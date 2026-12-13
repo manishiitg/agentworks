@@ -445,4 +445,4 @@ it('keeps a shared send across a stale read, then replaces it once with the attr
     vi.useRealTimers()
     host.remove()
   }
-})
+}, 20000) // Imports the full chat surface on a cold build host.

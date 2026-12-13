@@ -132,10 +132,13 @@ type codeTurnItem struct {
 // codeChatTranscript reads a Code chat's saved events as plain lines: what was asked, the answer of each turn and the
 // names of the tools used (never their output). after is the last seq already seen; the returned last is the newest seq.
 type codeChatEventRecord struct {
-	Sequence  int    `json:"sequence"`
-	Type      string `json:"type"`
-	Timestamp string `json:"timestamp"`
-	Data      struct {
+	SessionID     string `json:"session_id,omitempty"`
+	ExecutionID   string `json:"execution_id,omitempty"`
+	ExecutionKind string `json:"execution_kind,omitempty"`
+	Sequence      int    `json:"sequence"`
+	Type          string `json:"type"`
+	Timestamp     string `json:"timestamp"`
+	Data          struct {
 		HierarchyLevel int `json:"hierarchy_level"`
 		Data           struct {
 			Content     string          `json:"content"`

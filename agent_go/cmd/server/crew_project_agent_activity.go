@@ -9,6 +9,23 @@ import (
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 )
 
+// #7833: AgentStart nests the main user message and ConversationTurn
+// nests work and completion again. Trace depth is not execution ownership.
+// Never treat an unowned nested event, child or workflow as the main agent.
+func mainChatEvent(session, execution, kind string, depth int) bool {
+	switch kind {
+	case "main_agent", "main", "chat":
+		return session != "" && execution == "main:"+session || depth == 0 && execution == ""
+	case "":
+		return depth == 0 && (execution == "" || (session != "" && execution == "main:"+session))
+	}
+	return false
+}
+
+func (e codeChatEventRecord) mainChat() bool {
+	return mainChatEvent(e.SessionID, e.ExecutionID, e.ExecutionKind, e.Data.HierarchyLevel)
+}
+
 // Match only receipts stamped by the project dispatch path. A promoted personal
 // chat shares its earlier messages, not the owner's private tool activity.
 func projectSubmission(e codeChatEventRecord) string {
@@ -115,7 +132,7 @@ func attachProjectActivity(lines []projectChatLine, windows ...[]codeChatEventRe
 	count := 0
 	for _, events := range windows {
 		for _, e := range events {
-			if e.Data.HierarchyLevel != 0 {
+			if !e.mainChat() {
 				continue
 			}
 			switch e.Type {

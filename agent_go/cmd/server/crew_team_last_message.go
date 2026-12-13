@@ -266,16 +266,23 @@ func crewTeamMessageTimeAfter(a, b string) bool {
 // The same visible assistant stream used by chat, not tools, reasoning, terminal
 // frames or child agents. Call only after the current Team gate.
 func crewTeamStreamingPreview(rows []storeEvents.Event) crewTeamMessagePreview {
-	return teamVisibleReply(rows, crewTeamMessageLine)
+	return teamVisibleReply(rows, crewTeamMessageLine, "")
 }
 
 // The shared conversation uses the same content allowlist without the sidebar's 80-character limit.
-func teamVisibleReply(rows []storeEvents.Event, display func(string) string) crewTeamMessagePreview {
+func teamVisibleReply(rows []storeEvents.Event, display func(string) string, projectSession string) crewTeamMessagePreview {
 	var out crewTeamMessagePreview
 	text := ""
 	delta := false
 	for _, event := range rows {
-		if event.Data == nil || event.Data.HierarchyLevel != 0 {
+		if event.Data == nil {
+			continue
+		}
+		if projectSession != "" {
+			if event.SessionID != projectSession || !mainChatEvent(event.SessionID, event.ExecutionID, event.ExecutionKind, event.Data.HierarchyLevel) {
+				continue
+			}
+		} else if event.Data.HierarchyLevel != 0 {
 			continue
 		}
 		var fields struct {

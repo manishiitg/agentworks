@@ -59,8 +59,13 @@ func TestDeliveredAttributionKeepsServerClientID(t *testing.T) {
 	userMessageEventData(&asked).Metadata = map[string]interface{}{"client_message_id": "shared:p:b:1"}
 	store.AddEvent(session, asked)
 	clear()
-	for _, row := range durableRows(t, store, session) {
-		if got := userMessageMetadata(t, row)["sender_user_id"]; (row.ID == "asked") != (got == "b") {
+	// PLAT-746-331: the journal keys both rows by submission, not observer ID.
+	rows := durableRows(t, store, session)
+	if len(rows) != 2 || rows[0].ID != ClientUserMessageEventID("browser-1") || rows[1].ID != ClientUserMessageEventID("shared:p:b:1") {
+		t.Fatal("lost client identity")
+	}
+	for _, row := range rows {
+		if got := userMessageMetadata(t, row)["sender_user_id"]; (row.ID == ClientUserMessageEventID("shared:p:b:1")) != (got == "b") {
 			t.Fatalf("%s: sender %v", row.ID, got)
 		}
 	}
