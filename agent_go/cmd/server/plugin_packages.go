@@ -117,6 +117,19 @@ func (api *StreamingAPI) pluginTool(ctx context.Context, root string, args map[s
 // requestPluginSource is the public ingress. A native reference is only a
 // lookup key: it cannot supply a path, package bytes, or an account grant.
 func (api *StreamingAPI) requestPluginSource(ctx context.Context, root string, input pluginbundle.Request) (map[string]any, error) {
+	if input.Action == "resolve" {
+		var refs []catalogPluginRef
+		if input.ID != "" {
+			refs = []catalogPluginRef{{input.ID, input.Digest}}
+		} else if input.Digest != "" {
+			return nil, fmt.Errorf("choose the company:slug for this digest")
+		}
+		rows, err := resolveCatalogPlugins(ctx, root, refs)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"plugins": rows}, nil
+	}
 	if !strings.HasPrefix(input.Source, "native:") {
 		return projectPluginRequest(ctx, root, input)
 	}
