@@ -59,3 +59,13 @@ func TestTeamContextHintDoesNotAdvanceUnreadCursor(t *testing.T) {
 		t.Fatal("already current")
 	}
 }
+
+func TestTeamContextGitHubSkipsLocalAndForeignOrigins(t *testing.T) {
+	sources := teamGitHubSources([]string{"Example/App", "local/clone", "gitlab.com/example/app", "../bad"}, []string{
+		"https://github.com/example/app/issues", "https://github.com/Example/Docs/issues/",
+		"https://github.com.example.org/example/another/issues", "https://github.com/example/%2e%2e/issues", "https://linear.app/example/issue",
+	})
+	if len(sources) != 2 || sources[0].URL != "https://github.com/example/app" || sources[1].URL != "https://github.com/example/docs" {
+		t.Fatalf("wrong GitHub references: %+v", sources)
+	}
+}

@@ -200,9 +200,48 @@ func (api *StreamingAPI) teamSourceAction(ctx context.Context, c *UserClaims, t 
 	return v, nil
 }
 
+// Use only Team-visible repository keys and trackers. Never inspect a member's
+// private clones or list repositories with their personal GitHub connection.
+// normalizeGitRepoID stores GitHub as owner/repo and other hosts as host/owner/repo.
+func teamGitHubSources(repos []string, trackers []string) []teamSource {
+	seen := map[string]bool{}
+	var out []teamSource
+	add := func(repo string) {
+		repo = strings.ToLower(repo)
+		if !validGitHubRepo(repo) || strings.HasPrefix(repo, "local/") || seen[repo] {
+			return
+		}
+		seen[repo] = true
+		out = append(out, teamSource{ID: "github:" + repo, Kind: "GitHub", Title: repo, URL: "https://github.com/" + repo, Purpose: "Issues, pull requests and commits"})
+	}
+	for _, repo := range crewTeamCleanRepos(repos) {
+		add(repo)
+	}
+	for _, raw := range trackers {
+		u, err := url.Parse(raw)
+		if err != nil || u.Scheme != "https" || !strings.EqualFold(u.Host, "github.com") || u.User != nil {
+			continue
+		}
+		parts := strings.Split(strings.Trim(u.EscapedPath(), "/"), "/")
+		if len(parts) == 2 || len(parts) == 3 && parts[2] == "issues" {
+			add(parts[0] + "/" + parts[1])
+		}
+	}
+	return out
+}
+
 // Native entries always come from live, viewer-filtered readers, not the shared book.
 func (api *StreamingAPI) discoverTeamSources(ctx context.Context, c *UserClaims, t crewTeam, v *teamSourceView) {
 	ctx = context.WithValue(ctx, UserContextKey, c)
+	if t.On {
+		var trackers []string
+		for _, tracker := range crewTeamTrackers(t, time.Now()) {
+			trackers = append(trackers, tracker.URL)
+		}
+		repos := teamGitHubSources(t.Repos, trackers)
+		v.Available = append(v.Available, repos...)
+		logOnChange("context_repos|"+t.ProjectID+"|"+c.UserID, "[TEAM_CONTEXT] event=github_discovery project=%s person=%s origins=%d trackers=%d shown=%d", t.ProjectID, c.UserID, len(t.Repos), len(trackers), len(repos))
+	}
 	for _, p := range teamAgentsByPerson(ctx, t, c.UserID) {
 		for _, a := range p.Agents {
 			if a.InTeam && a.ID != "" {
