@@ -16,6 +16,7 @@ type Review = {
   local_agents?: Choice[]
   functions?: string[]
   agent_routes?: Record<string,string>
+  timer_workflows?: Record<string,string>
   timer_agents?: Record<string,string>
   projects?: Choice[]
   revision?: string
@@ -40,6 +41,7 @@ export function PublishApp({ page }: { page: ProjectDashboardPage }) {
   const [review, setReview] = useState<Review>({})
   const [required,setRequired] = useState('')
   const [editing,setEditing] = useState(false)
+  const [roles,setRoles] = useState<Record<string,string>>({})
   const [routes,setRoutes] = useState<Record<string,string>>({})
   const [selected, setSelected] = useState<Selection>(empty)
   const [approved, setApproved] = useState(false)
@@ -58,13 +60,14 @@ export function PublishApp({ page }: { page: ProjectDashboardPage }) {
       setReview(target ? { projects: review.projects } : {})
       setSelected(empty)
       setRoutes({})
+      setRoles({})
     }
     try {
       const { data } = await api.post<Review>('/api/dashboards', {
         action: 'publish_online', mode: edit ? (publish ? 'save_links' : 'links') : (publish ? 'publish' : 'review'), workspace: page.workspace,
         dashboard_id: page.path!.split('/')[3], online_project: target,
-        ...(publish ? { ...selected, review_key:review.review_key, required_functions: required.split(',').map(v=>v.trim()).filter(Boolean), agent_routes: routes, revision: review.revision, expected_revision: review.target_revision } : {}),
-      }, { timeout: 120000 })
+        ...(publish ? { ...selected, review_key:review.review_key, required_functions: required.split(',').map(v=>v.trim()).filter(Boolean), agent_routes: routes, app_roles:roles, revision: review.revision, expected_revision: review.target_revision } : {}),
+      }, { timeout: 210000 })
       if (edit && publish) { modal.current?.close(); return }
       initialKey.current = data.review_key
       setReview(data)
@@ -117,8 +120,10 @@ export function PublishApp({ page }: { page: ProjectDashboardPage }) {
     return <label key={key} className="block">{label}
       <select className={field} disabled={busy} value={value} onChange={e=>setRoutes({...routes,[key]:e.target.value})}>
         <option value="">Select an agent</option>
+        {(!key.startsWith('timer:') || value.startsWith('new:')) && <option value={key.startsWith('timer:') ? value : 'new:'+key}>Set up an app assistant</option>}
         {review.agents?.map(a=><option value={a.id} key={a.id}>{a.name}</option>)}
       </select>
+      {!key.startsWith('timer:') && value==='new:'+key && <textarea className={field} maxLength={2000} disabled={busy} value={roles[key]||''} placeholder="What should the assistant do for this app? Do not include private information." onChange={e=>setRoles({...roles,[key]:e.target.value})}/>}
     </label>
   }
   return <>
@@ -155,8 +160,9 @@ export function PublishApp({ page }: { page: ProjectDashboardPage }) {
           {editing && <button type="button" className="text-xs text-primary" disabled={busy} onClick={()=>{setSelected(empty); setRequired('')}}>Clear all links</button>}
           {choices('linked_agents', 'Agents', review.local_agents)}
           {!editing && selected.linked_agents.map(id=>route(id,'Destination for '+(review.local_agents?.find(a=>a.id===id)?.name || 'missing agent'),routes[id]||''))}
-          {choices('timers', editing ? 'Message schedules' : 'Move message schedules off this Mac', review.timers)}
-          {!editing && selected.timers.map(id=>route('timer:'+id,'Deliver '+(review.timers?.find(t=>t.id===id)?.name || 'schedule')+' to',recipient(id)))}
+          {choices('timers', editing ? 'Message schedules' : 'Move message schedules off this Mac', review.timers?.filter(t=>!review.timer_workflows?.[t.id]))}
+          {choices('timers', editing ? 'Workflow schedules' : 'Move workflow schedules off this Mac', review.timers?.filter(t=>review.timer_workflows?.[t.id]).map(t=>({...t,name:t.name+' → '+review.workflows?.find(w=>w.id===review.timer_workflows?.[t.id])?.name}))}
+          {!editing && selected.timers.filter(id=>!review.timer_workflows?.[id]).map(id=>route('timer:'+id,'Deliver '+(review.timers?.find(t=>t.id===id)?.name || 'schedule')+' to',recipient(id)))}
           {choices('tables', 'Tables · all rows on first publish', names(review.tables))}
           {!editing && !!selected.tables.length && (!review.table_review ?
             <button type="button" className="underline" disabled={busy} onClick={()=>void inspectRows()}>Review selected rows</button> :
@@ -168,13 +174,13 @@ export function PublishApp({ page }: { page: ProjectDashboardPage }) {
               <label><input type="checkbox" checked={approved} disabled={busy} onChange={e=>setApproved(e.target.checked)}/> Include these rows for {review.audience}</label>
             </div>)}
           {choices('assets', 'Referenced files', names(review.assets))}
-          <p className="text-xs text-muted-foreground">Agents use existing online tabs. Chat history and credentials stay here. Set up connections, Watchers and webhooks separately.</p>
+          <p className="text-xs text-muted-foreground">Linked agents check the installed app before schedules move. Open their destination chats for results. New assistants receive only the app instructions above. Chat history and credentials stay here. Set up connections, Watchers and webhooks separately.</p>
         </>}
         {error && <p role="alert" className="text-destructive">{error}</p>}
         <footer className="flex items-center justify-end gap-3">
           {busy && <span role="status">Working…</span>}
           {error && <button type="button" disabled={busy} onClick={() => void request(project,false,editing)}>Refresh review</button>}
-          <button type="button" className="rounded-md bg-primary px-3 py-2 text-primary-foreground disabled:opacity-50" disabled={busy || !!error || !review.revision || (!editing && (!review.review_key || (!!selected.tables.length && !approved) || selected.timers.some(id=>!recipient(id)) || selected.linked_agents.some(id=>!routes[id])))} onClick={() => void request(project, true, editing)}>{editing ? 'Save links' : review.personal_machine ? 'Send to dev box' : review.target_revision ? 'Update online app' : 'Publish to Team'}</button>
+          <button type="button" className="rounded-md bg-primary px-3 py-2 text-primary-foreground disabled:opacity-50" disabled={busy || !!error || !review.revision || (!editing && (!review.review_key || (!!selected.tables.length && !approved) || selected.timers.some(id=>!review.timer_workflows?.[id] && !recipient(id)) || selected.linked_agents.some(id=>!routes[id] || (routes[id]==='new:'+id && !roles[id]?.trim()))))} onClick={() => void request(project, true, editing)}>{editing ? 'Save links' : review.personal_machine ? 'Send to dev box' : review.target_revision ? 'Update online app' : 'Publish to Team'}</button>
         </footer>
       </div>}
     </dialog>

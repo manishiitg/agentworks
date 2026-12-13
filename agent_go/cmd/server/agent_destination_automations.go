@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -101,8 +102,21 @@ func portableTimer(s productschedule.Schedule) bool {
 // Use the scheduler's canonical date form. Replaying past occurrences or
 // dropping a per-date payload would change what the person scheduled.
 func destinationTimerRequest(s productschedule.Schedule, now time.Time) (CreateScheduleRequest, bool) {
+	return appTimerRequest(s, now, "")
+}
+
+// A workflow clock can only follow its installed workflow, never a chat.
+func appTimerRequest(s productschedule.Schedule, now time.Time, workflow string) (CreateScheduleRequest, bool) {
 	req := CreateScheduleRequest{EntityType: "product", ProductProfileID: crewProfileID, Name: s.Name, Description: s.Description, Messages: s.Messages, Timezone: s.Timezone}
-	if s.Condition != nil || s.WorkflowID != "" || s.Isolated || s.New || s.CadenceHours != 0 || s.QuietMinutes != 0 || len(s.Messages) != 1 || strings.TrimSpace(s.Messages[0]) == "" || (s.When != nil && s.When.After != nil) {
+	if s.WorkflowID != "" {
+		if workflow == "" || len(s.Messages) != 0 || s.ChatKey != "" {
+			return req, false
+		}
+		req.TargetWorkflowID, req.InputPreset, req.Inputs, req.RouteSelections = workflow, s.InputPreset, s.Inputs, s.RouteSelections
+	} else if workflow != "" || s.Isolated || len(s.Messages) != 1 || strings.TrimSpace(s.Messages[0]) == "" {
+		return req, false
+	}
+	if s.Condition != nil || s.New || s.CadenceHours != 0 || s.QuietMinutes != 0 || (s.When != nil && s.When.After != nil) {
 		return req, false
 	}
 	if s.When != nil && len(s.When.Dates) > 0 {
@@ -146,6 +160,9 @@ func destinationTimerRequest(s productschedule.Schedule, now time.Time) (CreateS
 }
 
 func stagedTimerMatches(req CreateScheduleRequest, got ScheduledJobResponse) bool {
+	if got.TargetWorkflowID != req.TargetWorkflowID || got.InputPreset != req.InputPreset || !maps.Equal(got.Inputs, req.Inputs) || !maps.Equal(got.RouteSelections, req.RouteSelections) {
+		return false
+	}
 	if got.Timezone != req.Timezone || got.CronExpression != req.CronExpression || !slices.Equal(got.Messages, req.Messages) {
 		return false
 	}
@@ -213,8 +230,11 @@ func (api *StreamingAPI) moveChatTimer(ctx context.Context, user, session, proje
 // Verify the paused destination before touching the original timer. Once the
 // enable request is sent its outcome can be unknown: never resume both.
 func stageChatTimer(ctx context.Context, user string, conn desktopConnection, dest, tab string, s productschedule.Schedule, pause func() bool) (string, error) {
-	req, ok := destinationTimerRequest(s, time.Now())
-	if !ok {
+	return stageAppTimer(ctx, user, conn, dest, tab, "", s, pause)
+}
+func stageAppTimer(ctx context.Context, user string, conn desktopConnection, dest, tab, workflow string, s productschedule.Schedule, pause func() bool) (string, error) {
+	req, ok := appTimerRequest(s, time.Now(), workflow)
+	if !ok || (workflow == "") == (tab == "") {
 		return "", fmt.Errorf("this schedule cannot move without changing its timing or input")
 	}
 	req.ProductProjectID, req.ChatID = dest, tab
@@ -223,7 +243,12 @@ func stageChatTimer(ctx context.Context, user string, conn desktopConnection, de
 		return "", fmt.Errorf("could not confirm the paused online schedule; check the destination. The Mac schedule is unchanged")
 	}
 	log.Printf("[AGENT_DESTINATION] event=timer_staged actor=%s project=%s tab=%s schedule=%s", user, dest, tab, created.ID)
-	if created.ID == "" || created.WorkflowID != dest || created.ChatKey != dest+codeChatSideMarker+tab || created.Enabled || !stagedTimerMatches(req, created) || !portableTimer(s) {
+	key := ""
+	if tab != "" {
+		key = dest + codeChatSideMarker + tab
+	}
+	_, current := appTimerRequest(s, time.Now(), workflow)
+	if created.ID == "" || created.WorkflowID != dest || created.ChatKey != key || created.Enabled || !stagedTimerMatches(req, created) || !current {
 		return "", fmt.Errorf("the online schedule did not match this chat and time. Check it before enabling; the Mac schedule is unchanged")
 	}
 	if !s.Enabled {
@@ -233,7 +258,7 @@ func stageChatTimer(ctx context.Context, user string, conn desktopConnection, de
 		return "", fmt.Errorf("could not confirm the Mac pause; the online schedule remains paused")
 	}
 	var active ScheduledJobResponse
-	if err := crewTeamRemoteJSON(ctx, user, conn, http.MethodPost, "/api/scheduler/jobs/"+url.PathEscape(created.ID)+"/enable", nil, &active); err != nil || !active.Enabled || active.ID != created.ID || active.ChatKey != created.ChatKey || !stagedTimerMatches(req, active) {
+	if err := crewTeamRemoteJSON(ctx, user, conn, http.MethodPost, "/api/scheduler/jobs/"+url.PathEscape(created.ID)+"/enable", nil, &active); err != nil || !active.Enabled || active.ID != created.ID || active.WorkflowID != dest || active.ChatKey != created.ChatKey || !stagedTimerMatches(req, active) {
 		return "", fmt.Errorf("the Mac schedule is paused. Check whether the online schedule is on before resuming either one")
 	}
 	return created.ID, nil

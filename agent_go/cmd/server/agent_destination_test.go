@@ -98,17 +98,27 @@ func TestDestinationAccountRoute(t *testing.T) {
 
 // No duplicate runs: the remote clock cannot start until the old one stops.
 func TestDestinationTimerCutover(t *testing.T) {
-	for _, mode := range []string{"active", "paused", "wrong_chat", "pause_failed", "lost_reply"} {
+	for _, mode := range []string{"active", "paused", "wrong_chat", "pause_failed", "lost_reply", "workflow", "wrong_workflow"} {
 		t.Run(mode, func(t *testing.T) {
 			s := productschedule.Schedule{ID: "source", Name: "Daily", Enabled: mode != "paused", CronExpression: "0 9 * * *", Timezone: "Asia/Kolkata", Messages: []string{"Check"}}
+			tab, wf, key := "tab", "", "target"+codeChatSideMarker+"tab"
+			if mode == "workflow" || mode == "wrong_workflow" {
+				tab, wf, key = "", "installed", ""
+				s.WorkflowID = "source-id"
+				s.Messages = nil
+				s.Inputs = map[string]string{"region": "west"}
+			}
 			paused, enabled := false, false
 			remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				reply := ScheduledJobResponse{WorkflowID: "target", ChatKey: "target" + codeChatSideMarker + "tab", ID: "remote", Messages: s.Messages, CronExpression: s.CronExpression, Timezone: s.Timezone}
+				reply := ScheduledJobResponse{WorkflowID: "target", ChatKey: key, TargetWorkflowID: wf, Inputs: s.Inputs, ID: "remote", Messages: s.Messages, CronExpression: s.CronExpression, Timezone: s.Timezone}
 				switch r.URL.Path {
 				case "/api/scheduler/jobs":
 					var in CreateScheduleRequest
-					if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Enabled || in.ChatID != "tab" || in.ProductProjectID != "target" || in.Timezone != s.Timezone || in.CronExpression != s.CronExpression {
+					if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Enabled || in.ChatID != tab || in.TargetWorkflowID != wf || in.ProductProjectID != "target" || in.Timezone != s.Timezone || in.CronExpression != s.CronExpression {
 						t.Error("not staged paused in the selected target")
+					}
+					if mode == "wrong_workflow" {
+						reply.TargetWorkflowID = "unrelated"
 					}
 					if mode == "wrong_chat" {
 						reply.ChatKey = "another"
@@ -128,8 +138,8 @@ func TestDestinationTimerCutover(t *testing.T) {
 				_ = json.NewEncoder(w).Encode(reply)
 			}))
 			defer remote.Close()
-			_, err := stageChatTimer(context.Background(), "owner", desktopConnection{Server: remote.URL}, "target", "tab", s, func() bool { paused = mode != "pause_failed"; return paused })
-			if (err == nil) != (mode == "active" || mode == "paused") || enabled != (mode == "active" || mode == "lost_reply") || paused != enabled {
+			_, err := stageAppTimer(context.Background(), "owner", desktopConnection{Server: remote.URL}, "target", tab, wf, s, func() bool { paused = mode != "pause_failed"; return paused })
+			if (err == nil) != (mode == "active" || mode == "paused" || mode == "workflow") || enabled != (mode == "active" || mode == "lost_reply" || mode == "workflow") || paused != enabled {
 				t.Fatalf("mode=%s paused=%t enabled=%t err=%v", mode, paused, enabled, err)
 			}
 		})
