@@ -21,7 +21,7 @@ it('shows an inspect step, sends only the chosen skills and retains the selectio
   const api = vi.mocked(skillsApi.packages)
   api.mockResolvedValueOnce({ installed: [] })
     .mockResolvedValueOnce({ installed: [], preview })
-    .mockResolvedValueOnce({ installed: [{ current }] })
+    .mockResolvedValueOnce({ installed: [{ current }], inventory: { demo: { scope: 'project', digest: current.digest, guides: { one: 'local_override' } } } })
     .mockResolvedValueOnce({ installed: [{ current }], preview: { ...preview, version: '2', digest: 'update' } })
     .mockRejectedValueOnce(new Error('package changed'))
   const click = async (text: string) => {
@@ -38,6 +38,8 @@ it('shows an inspect step, sends only the chosen skills and retains the selectio
   await act(async () => host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[1].click())
   await click('Install 1 skill')
   expect(api).toHaveBeenLastCalledWith('Crew/example', expect.objectContaining({ action: 'install', selected: ['one'], digest: 'preview' }))
+  expect(host.textContent).toContain('This project only')
+  expect(host.textContent).toContain('A local skill takes this name.')
   await click('Check for updates')
   await click('Update 1 skill')
   expect(api).toHaveBeenLastCalledWith('Crew/example', expect.objectContaining({ base: 'installed', digest: 'update', selected: ['one'] }))

@@ -283,13 +283,16 @@ func TestBrainSkillSourceReportsEditsSinceInstall(t *testing.T) {
 }
 
 // A Crew bound to a laptop folder keeps its skills in <folder>/.agentworks/skills
-// and its settings in private storage. The inventory read only the docs folder,
+// and its settings in .agentworks/settings. The inventory read only the docs folder,
 // so a saved skill there could not be selected (skills action=select refused it).
 func TestWorkspaceSkillsReadABoundCrewsResourceRoot(t *testing.T) {
 	base := t.TempDir()
 	base, _ = filepath.EvalSymlinks(base)
 	docs, project, state := filepath.Join(base, "docs"), filepath.Join(base, "project"), filepath.Join(base, "state")
-	private := filepath.Join(docs, "_system", "crew-data", "stable-id")
+	resources := filepath.Join(project, ".agentworks")
+	if err := os.MkdirAll(docs, 0755); err != nil {
+		t.Fatal(err)
+	}
 	write := func(path, data string) {
 		t.Helper()
 		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
@@ -304,7 +307,7 @@ func TestWorkspaceSkillsReadABoundCrewsResourceRoot(t *testing.T) {
 	write(filepath.Join(project, ".agentworks", "skills", "review", "notes.md"), "notes")
 	write(filepath.Join(project, ".claude", "skills", "native", "SKILL.md"), skill("native"))
 	write(filepath.Join(project, "skills", "unrelated", "SKILL.md"), skill("unrelated"))
-	write(filepath.Join(private, "workflow.json"), `{"capabilities":{"selected_skills":["review"]}}`)
+	write(filepath.Join(resources, "settings", "workflow.json"), `{"capabilities":{"selected_skills":["review"]}}`)
 	raw, _ := json.Marshal(map[string]any{"projects": map[string]any{"work/example": map[string]any{"product": "work", "folder": "example", "owner_id": "owner", "project_id": "stable-id", "local_root": project}}})
 	write(filepath.Join(state, "ownership", "projects.json"), string(raw))
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
@@ -336,7 +339,7 @@ func TestWorkspaceSkillsReadABoundCrewsResourceRoot(t *testing.T) {
 	for _, doc := range inventory.Documents {
 		paths[doc.Name] = doc.FilePath
 		if doc.Name == "review" && (len(doc.UsedBy) != 1 || doc.UsedBy[0] != "Main chat") {
-			t.Fatalf("selection in private workflow.json not reported: %+v", doc)
+			t.Fatalf("selection in settings/workflow.json not reported: %+v", doc)
 		}
 	}
 	if len(paths) != 2 || paths["review"] != "skills/review/SKILL.md" || paths["native"] != "_files/.claude/skills/native/SKILL.md" {
@@ -346,16 +349,18 @@ func TestWorkspaceSkillsReadABoundCrewsResourceRoot(t *testing.T) {
 		t.Fatal("bound Crew skill bundle missing its files")
 	}
 	// A migrated workflow selects definitions in Files and skill bundles in
-	// its private runtime, with no remaining old Workflow directory.
+	// its project runtime, with no remaining old Workflow directory.
 	binding := map[string]string{"id": "sequence", "crew_id": "stable-id", "crew_root": "Crew/example", "workspace_path": "Workflow/sequence", "kind": "workflow", "runtime_root": "workflows/sequence"}
 	encoded, _ := json.Marshal(binding)
 	key := fmt.Sprintf("%x.json", sha256.Sum256([]byte("Workflow/sequence")))
 	write(filepath.Join(state, "ownership/crew-executables", key), string(encoded))
 	write(filepath.Join(project, ".agentworks/workflows/sequence/workflow.json"), `{"capabilities":{"selected_skills":["workflow-review"]}}`)
-	write(filepath.Join(private, "workflows/sequence/skills/workflow-review/SKILL.md"), skill("workflow-review"))
-	write(filepath.Join(private, "workflows/sequence/skills/workflow-review/references/login/SKILL.md"), "local login guide")
-	write(filepath.Join(private, "workflows/sequence/skills/workflow-review/references/_global/SKILL.md"), "local shared guide")
-	write(filepath.Join(private, "workflows/sequence/skills/review/SKILL.md"), skill("review")+"Workflow override")
+	// Scripts read the settings record, not the workflow definition.
+	write(filepath.Join(project, ".agentworks/settings/workflows/sequence/workflow.json"), `{"capabilities":{"selected_skills":["workflow-review"]}}`)
+	write(filepath.Join(resources, "workflows/sequence/skills/workflow-review/SKILL.md"), skill("workflow-review"))
+	write(filepath.Join(resources, "workflows/sequence/skills/workflow-review/references/login/SKILL.md"), "local login guide")
+	write(filepath.Join(resources, "workflows/sequence/skills/workflow-review/references/_global/SKILL.md"), "local shared guide")
+	write(filepath.Join(resources, "workflows/sequence/skills/review/SKILL.md"), skill("review")+"Workflow override")
 	for _, kind := range []string{"workflow", "script"} {
 		binding["kind"] = kind
 		encoded, _ = json.Marshal(binding)

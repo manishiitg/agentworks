@@ -88,6 +88,55 @@ func TestPluginReleaseLifecycle(t *testing.T) {
 	r.Digest = p.Digest
 	r.Selected = []string{"demo"}
 	a := change(r).Installed[0].Current
+	// The view is opt-in and must agree with the actual workspace documents.
+	if change(pluginbundle.Request{Action: "list"}).Inventory != nil {
+		t.Fatal("ordinary package list scanned guides")
+	}
+	checkGuide := func(release pluginbundle.Release, want string) {
+		t.Helper()
+		view := change(pluginbundle.Request{Action: "list", IncludeInventory: true}).Inventory[release.ID]
+		alias := release.Skills[0].Alias
+		if view.Scope != "project" || view.Digest != release.Digest || len(view.Guides) != 1 || view.Guides[alias] != want {
+			t.Fatalf("unexpected view: %+v", view)
+		}
+		var list struct {
+			Documents []workspaceSkillDocument `json:"documents"`
+		}
+		if err := json.Unmarshal([]byte(call("/list", map[string]any{}, 200)), &list); err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, d := range list.Documents {
+			if d.Name == alias && d.SourceType == "plugin" {
+				found = true
+			}
+		}
+		if found != (want == "available") {
+			t.Fatalf("discovery mismatch for %s", want)
+		}
+	}
+	checkGuide(a, "available")
+	shadow := filepath.Join(dir, "skills", a.Skills[0].Alias)
+	if err := os.Mkdir(shadow, 0700); err != nil {
+		t.Fatal(err)
+	}
+	checkGuide(a, "local_override")
+	if err := os.Remove(shadow); err != nil {
+		t.Fatal(err)
+	}
+	guide := filepath.Join(dir, ".plugin-packages", a.Skills[0].GuideHash)
+	original, err := os.ReadFile(guide)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(guide, []byte("tampered"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	checkGuide(a, "content_unavailable")
+	if err := os.WriteFile(guide, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	checkGuide(a, "available")
 	pinned := map[string]any{"name": a.Skills[0].Alias, "plugin_path": pluginDocumentPath(a.ID, a.Digest, a.Skills[0].Alias)}
 	call("/files", pinned, 200)
 	if len(a.Skills) != 1 {
@@ -119,6 +168,7 @@ func TestPluginReleaseLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := change(r).Installed[0].Current
+	checkGuide(b, "available")
 	call("/files", pinned, 409)
 	if b.Version != "2" {
 		t.Fatal("update lost")
@@ -128,6 +178,7 @@ func TestPluginReleaseLifecycle(t *testing.T) {
 	if restored.Installed[0].Current.Digest != a.Digest {
 		t.Fatal("rollback lost selection")
 	}
+	checkGuide(a, "available")
 	edited := filepath.Join(dir, ".plugin-packages", b.Skills[0].Hash)
 	if err := os.WriteFile(edited, []byte("user edit"), 0600); err != nil {
 		t.Fatal(err)

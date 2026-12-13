@@ -57,8 +57,14 @@ export interface PackageRelease {
   skills: PackageSkill[]
 }
 
-export interface PluginRecord { current: PackageRelease; previous?: PackageRelease }
+export interface PluginInventory {
+  scope: 'project'
+  digest: string
+  guides: Record<string, 'available' | 'local_override' | 'content_unavailable'>
+}
+export interface PluginRecord { inventory?: PluginInventory; current: PackageRelease; previous?: PackageRelease }
 export interface PackageAction {
+  include_inventory?: boolean
   action: 'list' | 'inspect' | 'install' | 'remove' | 'rollback'
   source?: string
   archive?: string
@@ -68,7 +74,7 @@ export interface PackageAction {
   digest?: string
   selected?: string[]
 }
-export interface PackageResponse { installed: PluginRecord[]; preview?: PackageRelease & { choices?: string[] } }
+export interface PackageResponse { inventory?: Record<string, PluginInventory>; installed: PluginRecord[]; preview?: PackageRelease & { choices?: string[] } }
 
 export const skillsApi = {
   packages: async (workspacePath: string, request: PackageAction): Promise<PackageResponse> => {

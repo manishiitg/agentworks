@@ -26,9 +26,30 @@ type pluginRecord struct {
 	Previous *pluginbundle.Release `json:"previous,omitempty"`
 }
 type pluginIndex map[string]pluginRecord
+
+// Report only discovery status, never account, execution or native readiness.
+// Not persisted in the release index or included in a digest.
+type pluginInventory struct {
+	Scope  string            `json:"scope"`
+	Digest string            `json:"digest"`
+	Guides map[string]string `json:"guides"`
+}
+
+func (w skillWorkspace) pluginGuide(local map[string]bool, s pluginbundle.Skill) ([]byte, string) {
+	if local[s.Alias] {
+		return nil, "local_override"
+	}
+	guide, err := w.pluginBlob(s.GuideHash)
+	if err != nil {
+		return nil, "content_unavailable"
+	}
+	return guide, "available"
+}
+
 type pluginResult struct {
-	Installed []pluginRecord       `json:"installed"`
-	Preview   *pluginbundle.Bundle `json:"preview,omitempty"`
+	Inventory map[string]pluginInventory `json:"inventory,omitempty"`
+	Installed []pluginRecord             `json:"installed"`
+	Preview   *pluginbundle.Bundle       `json:"preview,omitempty"`
 }
 
 var pluginKey = regexp.MustCompile(`^[a-f0-9]{64}$`)
@@ -301,6 +322,23 @@ func (w skillWorkspace) changePlugin(req pluginbundle.Request, b pluginbundle.Bu
 		}
 	default:
 		return out, errors.New("unknown plugin action")
+	}
+	// Only explicit management requests inspect guides. Ordinary catalog listings
+	// and chat startup do not rescan roots or read any package blobs.
+	if req.IncludeInventory && len(idx) > 0 {
+		local := w.localSkillNames()
+		out.Inventory = make(map[string]pluginInventory, len(idx))
+		for id, p := range idx {
+			v := pluginInventory{Scope: "project", Digest: p.Current.Digest, Guides: map[string]string{}}
+			for _, skill := range p.Current.Skills {
+				_, status := w.pluginGuide(local, skill)
+				v.Guides[skill.Alias] = status
+				if status != "available" {
+					log.Printf("[PLUGINS] event=guide_unavailable package=%s digest=%s alias=%q reason=%s", id, p.Current.Digest, skill.Alias, status)
+				}
+			}
+			out.Inventory[id] = v
+		}
 	}
 	out.Installed = []pluginRecord{}
 	for _, p := range idx {

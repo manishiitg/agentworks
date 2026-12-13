@@ -348,31 +348,7 @@ func handleWorkspaceSkillList(c *gin.Context) {
 	// and the skill's own prose do not establish who installed a file.
 	lock, _ := skillConfig(dir, "skills-lock.json")
 	lockSkills, _ := lock["skills"].(map[string]interface{})
-	names := map[string]bool{}
-	scan := func(top string, roots []string) {
-		for _, root := range roots {
-			base := filepath.Join(top, filepath.FromSlash(root))
-			if refuseSymlinkComponents(top, base) != nil {
-				continue
-			}
-			entries, _ := os.ReadDir(base)
-			for _, entry := range entries {
-				if entry.IsDir() && safeSkillName(entry.Name()) {
-					names[entry.Name()] = true
-				}
-			}
-		}
-	}
-	scan(dir, workspaceSkillRoots)
-	if w.native != "" {
-		scan(w.native, nativeSkillRoots())
-	}
-	if w.parent != nil {
-		scan(w.parent.dir, workspaceSkillRoots)
-		if w.parent.native != "" {
-			scan(w.parent.native, nativeSkillRoots())
-		}
-	}
+	names := w.localSkillNames()
 	documents := []workspaceSkillDocument{}
 	for name := range names {
 		locations := w.readLocations(name)
@@ -401,11 +377,11 @@ func handleWorkspaceSkillList(c *gin.Context) {
 	if idx, err := w.pluginIndex(); err == nil {
 		for _, p := range idx {
 			for _, s := range p.Current.Skills {
-				if names[s.Alias] {
+				guide, status := w.pluginGuide(names, s)
+				if status == "local_override" {
 					continue
 				}
-				guide, err := w.pluginBlob(s.GuideHash)
-				if err != nil {
+				if status != "available" {
 					log.Printf("[PLUGINS] event=skip project=%s package=%s reason=content_missing", req.WorkspacePath, p.Current.ID)
 					continue
 				}
@@ -793,4 +769,34 @@ func handleWorkspaceSkillSource(c *gin.Context) {
 
 func pluginDocumentPath(id, digest, alias string) string {
 	return "plugins/" + id + "/" + digest + "/" + alias + "/SKILL.md"
+}
+
+// Keep the package inventory and discovery on the same local override rules.
+func (w skillWorkspace) localSkillNames() map[string]bool {
+	names := map[string]bool{}
+	scan := func(top string, roots []string) {
+		for _, root := range roots {
+			base := filepath.Join(top, filepath.FromSlash(root))
+			if refuseSymlinkComponents(top, base) != nil {
+				continue
+			}
+			entries, _ := os.ReadDir(base)
+			for _, entry := range entries {
+				if entry.IsDir() && safeSkillName(entry.Name()) {
+					names[entry.Name()] = true
+				}
+			}
+		}
+	}
+	scan(w.dir, workspaceSkillRoots)
+	if w.native != "" {
+		scan(w.native, nativeSkillRoots())
+	}
+	if w.parent != nil {
+		scan(w.parent.dir, workspaceSkillRoots)
+		if w.parent.native != "" {
+			scan(w.parent.native, nativeSkillRoots())
+		}
+	}
+	return names
 }
