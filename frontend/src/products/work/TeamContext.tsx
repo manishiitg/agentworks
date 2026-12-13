@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Bot, ChevronRight, FileText, Hash, Layers, PanelsTopLeft, Plus, RefreshCw, Workflow } from 'lucide-react'
+import { ChevronRight, FileText, Hash, Layers, PanelsTopLeft, Plus, RefreshCw, Workflow } from 'lucide-react'
 import { sendToOpenChat } from '../../utils/agentPurposeDraft'
 import { teamFailure, teamRequest, type TeamTarget } from './teamApi'
 
@@ -10,7 +10,7 @@ const link = 'rounded px-1 py-1 text-xs font-medium text-primary hover:underline
 const empty = { id: '', title: '', kind: '', url: '', purpose: '' }
 
 function SourceRow({ item, open }: { item: Source; open: () => void }) {
-  const Icon = ({ Slack: Hash, App: PanelsTopLeft, Agent: Bot, Workflow, Linear: Layers }[item.kind]) ?? FileText
+  const Icon = ({ Slack: Hash, App: PanelsTopLeft, Workflow, Linear: Layers }[item.kind]) ?? FileText
   return <button type="button" onClick={open} className="flex w-full items-center gap-2 rounded-md py-2.5 text-left hover:bg-muted">
     <Icon className="h-4 w-4 shrink-0 text-primary" />
     <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
@@ -21,7 +21,7 @@ function SourceRow({ item, open }: { item: Source; open: () => void }) {
   </button>
 }
 
-export function TeamContext({ target, projectId }: { target: TeamTarget; projectId: string }) {
+export function TeamContext({ target, projectId, onAgents }: { target: TeamTarget; projectId: string; onAgents: () => void }) {
   const [catalog, setCatalog] = useState<Catalog>()
   const [selected, select] = useState<Source>()
   const [editing, edit] = useState(false)
@@ -92,9 +92,19 @@ export function TeamContext({ target, projectId }: { target: TeamTarget; project
     </>}
     {error}
   </div>
-  const groups: [string, Source[]][] = [['Added by the Team', catalog.sources], ['Available in this project', catalog.available ?? []]]
-  const count = groups.reduce((total, [, items]) => total + items.length, 0)
-  const shown = groups.map(([name, items]) => ({ name, items: items.filter(i => [i.title, i.kind, i.purpose].join(' ').toLowerCase().includes(query.trim().toLowerCase())) }))
+  const available = catalog.available ?? []
+  const groups = [
+    { name: 'Apps', items: available.filter(item => item.kind === 'App') },
+    { name: 'Workflows', items: available.filter(item => item.kind === 'Workflow') },
+  ]
+  const count = catalog.sources.length + groups.reduce((total, group) => total + group.items.length, 0)
+  const term = query.trim().toLowerCase()
+  const matches = (item: Source) => [item.title, item.kind, item.purpose].join(' ').toLowerCase().includes(term)
+  const sources = catalog.sources.filter(matches)
+  const shown = groups.map(group => ({ ...group, items: group.items.filter(matches) })).filter(group => group.items.length)
+  const rows = (items: Source[]) => <div className="divide-y divide-border">{items.map(item =>
+    <SourceRow key={item.kind + ':' + item.id} item={item} open={() => show(item)} />
+  )}</div>
   return <div className="space-y-2 text-sm">
     <div className="flex flex-wrap items-center gap-1">
       <h3 className="font-semibold">Context</h3>
@@ -104,10 +114,11 @@ export function TeamContext({ target, projectId }: { target: TeamTarget; project
     <p className="text-xs text-muted-foreground">Tell agents where to look. Adding a source doesn’t change who can open it.</p>
     {catalog.unavailable?.map(kind => <p key={kind} className="text-xs text-muted-foreground">{kind} couldn’t load. Try refreshing.</p>)}
     {(count > 8 || query) && <input className={field} type="search" aria-label="Find a source" placeholder="Find a source" value={query} onChange={e => search(e.target.value)} />}
-    {!shown.some(group => group.items.length) && <p className="text-xs">{query ? 'No matches' : 'Start with a channel, project or document.'}</p>}
-    {shown.map(group => group.items.length > 0 && <section key={group.name}>
-      <h4 className="pt-2 text-xs font-medium text-muted-foreground">{group.name}</h4>
-      <div className="divide-y divide-border">{group.items.map(item => <SourceRow key={item.kind + ':' + item.id} item={item} open={() => show(item)} />)}</div>
-    </section>)}
+    {sources.length > 0 ? rows(sources) : !term ? <p className="text-xs">Start with a channel, project or document.</p> : !shown.length && <p className="text-xs">No matches</p>}
+    {shown.map(group => <details key={group.name + (term ? '-search' : '')} open={!!term} className="border-t border-border">
+      <summary className="cursor-pointer py-2 text-sm font-medium">{group.name} · {group.items.length}</summary>
+      {rows(group.items)}
+    </details>)}
+    {!term && <button type="button" className={link} onClick={onAgents}>Always-on agents →</button>}
   </div>
 }
