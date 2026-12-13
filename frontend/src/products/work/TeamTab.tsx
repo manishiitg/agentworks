@@ -1,3 +1,4 @@
+import { TeamContext } from './TeamContext'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { TeamInstructions } from './TeamInstructions'
 import { captureChatIdentity } from '../../utils/chatIdentity'
@@ -133,12 +134,12 @@ export function teamSettlingServer(projectId: string): string {
   return entry && Date.now() - entry.at < SETTLE_MS ? entry.server : ''
 }
 
-type TeamDestination = CrewTeamSection | 'more' | 'settings'
+type TeamDestination = CrewTeamSection | 'more' | 'settings' | 'context'
 const teamTabs: TeamDestination[] = ['today', 'people', 'setups', 'more']
-const moreLinks: TeamDestination[] = ['online', 'sync', 'instructions', 'settings']
+const moreLinks: TeamDestination[] = ['context', 'online', 'sync', 'instructions', 'settings']
 const labels: Record<TeamDestination, string> = {
   setups: 'Setup', people: 'People', today: 'Catch up', more: 'More',
-  online: 'Always-on agents', sync: 'Files', instructions: 'Instructions',
+  context: 'Context', online: 'Always-on agents', sync: 'Files', instructions: 'Instructions',
   settings: 'Team settings', live: 'Working now', agents: 'Search agents',
 }
 
@@ -309,6 +310,7 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
             <section aria-label="Agents" className="pt-2">{agents}</section>
           </details>}
         </>}
+        {selected === 'context' && <TeamContext key={[captureChatIdentity(), target.connection, target.sshConnection, target.project].join(':')} target={target} projectId={projectId} />}
         {selected === 'instructions' && <TeamInstructions target={target} projectId={projectId} refreshKey={setups.version} />}
         {selected === 'setups' && (setups.error?<p role="alert" className="text-sm text-destructive">{setups.error}</p>:<TeamKit onPlugins={inline?.onPlugins} workspacePath={workspacePath} key={`${captureChatIdentity()}:${target.connection||''}:${target.project}`} target={target} projectId={projectId} list={setups.data} refreshKey={setups.version} folder={team.folder.folders?.find(item=>!item.file)?.path}/>)}
         {selected === 'online' && liveRefusalNote && <p role="status" className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-foreground">{liveRefusalNote}</p>}

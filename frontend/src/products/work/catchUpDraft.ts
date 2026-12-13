@@ -55,14 +55,14 @@ export function catchUpPrompt(c: CatchUpChoice) {
   if (c.kind === 'me') {
     const scope = c.allTeams ? 'all my Teams' : teamWords(c.teams)
     return `Catch me up on what matters to me in ${scope}, ${sinceWords[c.since]}: ${ask}\n` +
-      `Use the Team's shared work (team_sync search${c.allTeams ? ' with project="all"' : ''}), give each point its source and time, and say what you couldn't check.`
+      `Use the Team's shared work (team_sync search${c.allTeams ? ' with project="all"' : ''}), give each point its source and time, and say what you couldn't check. For relevant sources, use team_sync action=context only for the requested Teams. Keep private results out of shared chats.`
   }
   const who = [...c.people, ...(c.teams.length ? [teamWords(c.teams)] : [])]
   const person = c.teamProjects?.length
     ? ` separately for only the selected Teams (project IDs in order: ${c.teamProjects.join(', ')}). Do not include any other Team`
     : c.people.length ? ' (project="all", person set to each person, so their work in every Team counts)' : ''
   return `What did ${names(who)} do, ${sinceWords[c.since]}? Tell me ${ask}\n` +
-    `Use team_sync search${person}, give each point its Team, source and time, and say what you couldn't check.`
+    `Use team_sync search${person}, give each point its Team, source and time, and say what you couldn't check. For relevant sources, use team_sync action=context only for the requested Teams. Keep private results out of shared chats.`
 }
 
 /** Repeat on a schedule (owner, 12 Dec: "less UI, more agents"): the person says when in their own words (any time or
