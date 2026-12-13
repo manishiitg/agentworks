@@ -291,3 +291,21 @@ func TestAppSeedPreservesIDsAndRejectsExistingTables(t *testing.T) {
 		t.Fatal("accepted mismatched table")
 	}
 }
+
+// #7565: published tabs can share prefixes, or one destination can be
+// another source. Neither case should change the wrong agent ID.
+func TestAppLinksRouteDistinctAgents(t *testing.T) {
+	routes := map[string]string{"a": "ab", "ab": "b"}
+	if got := remapAgentIDs(`["a",'ab',"abc"]`, routes); got != `["ab",'b',"abc"]` {
+		t.Fatal(got)
+	}
+	available := appPublishResult{LocalAgents: []appChoice{{ID: "a"}, {ID: "ab"}}}
+	links := appLinks{Agents: []string{"a", "ab"}}
+	if err := links.check(available); err != nil {
+		t.Fatal(err)
+	}
+	links.Timers = []string{"other-project"}
+	if links.check(available) == nil {
+		t.Fatal("unavailable schedule accepted")
+	}
+}

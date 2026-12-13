@@ -20,20 +20,21 @@ import (
 // A publication always targets a named project. The desktop binding identifies
 // the Team, which can contain several independently administered projects.
 type appPublishOptions struct {
-	Assets    []string    `json:"assets,omitempty"`
-	Online    string      `json:"online_project,omitempty"`
-	Team      string      `json:"publish_team,omitempty"`
-	Tables    []string    `json:"tables,omitempty"`
-	Workflows []string    `json:"workflows,omitempty"`
-	Timers    []string    `json:"timers,omitempty"`
-	Agent     string      `json:"online_agent,omitempty"`
-	Release   *appRelease `json:"release,omitempty"`
+	appLinks
+	Routes  map[string]string `json:"agent_routes,omitempty"`
+	Online  string            `json:"online_project,omitempty"`
+	Team    string            `json:"publish_team,omitempty"`
+	Agent   string            `json:"online_agent,omitempty"`
+	Release *appRelease       `json:"release,omitempty"`
 }
 type appRelease struct {
-	Assets    map[string][]byte
-	Page      dashboards.Snapshot
-	Tables    []appSeed
-	Workflows []appWorkflow
+	Required    []string
+	Functions   []crewFunctionSpec
+	AgentRoutes map[string]string
+	Assets      map[string][]byte
+	Page        dashboards.Snapshot
+	Tables      []appSeed
+	Workflows   []appWorkflow
 }
 type appWorkflow struct {
 	Definition workflow.CrewScriptDefinition
@@ -44,17 +45,22 @@ type appChoice struct {
 	Name string `json:"name"`
 }
 type appPublishResult struct {
-	Assets    []string          `json:"assets,omitempty"`
-	Agents    []appChoice       `json:"agents,omitempty"`
-	Projects  []appChoice       `json:"projects,omitempty"`
-	Workflows []appChoice       `json:"workflows,omitempty"`
-	Timers    []appChoice       `json:"timers,omitempty"`
-	Tables    []string          `json:"tables,omitempty"`
-	Revision  string            `json:"revision,omitempty"`
-	Target    string            `json:"target_revision,omitempty"`
-	Audience  string            `json:"audience,omitempty"`
-	Link      string            `json:"url,omitempty"`
-	Moved     map[string]string `json:"moved,omitempty"`
+	Links       appLinks          `json:"links"`
+	LocalAgents []appChoice       `json:"local_agents,omitempty"`
+	Functions   []string          `json:"functions,omitempty"`
+	Routes      map[string]string `json:"agent_routes,omitempty"`
+	TimerAgents map[string]string `json:"timer_agents,omitempty"`
+	Assets      []string          `json:"assets,omitempty"`
+	Agents      []appChoice       `json:"agents,omitempty"`
+	Projects    []appChoice       `json:"projects,omitempty"`
+	Workflows   []appChoice       `json:"workflows,omitempty"`
+	Timers      []appChoice       `json:"timers,omitempty"`
+	Tables      []string          `json:"tables,omitempty"`
+	Revision    string            `json:"revision,omitempty"`
+	Target      string            `json:"target_revision,omitempty"`
+	Audience    string            `json:"audience,omitempty"`
+	Link        string            `json:"url,omitempty"`
+	Moved       map[string]string `json:"moved,omitempty"`
 }
 
 func appReleaseID(team, project, id string) string {
@@ -67,46 +73,64 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 	if !IsLocalMode() || claims.UserID != GetDefaultUserID() || claims.Scope != "" || t.Kind != "crew" || !dashboardAuthoringAllowed(claims, &t) || !crewTeamClaims(claims, t.ID, true) || dashboardFileGuard(claims) != nil {
 		return out, fmt.Errorf("Open the app as its builder in the local project")
 	}
-	local, binding, conn, err := api.desktopCrewChatBinding(ctx, t.ID)
-	if err != nil {
-		return out, fmt.Errorf("Connect this project to its Team and sign in first")
-	}
-	team := binding.PeerProjectID
-	var view struct {
-		Projects []crewTeamTabOnlineProject `json:"online_projects"`
-	}
-	if err = crewTeamRemoteJSON(ctx, local.UserID, conn, "GET", "/api/crew-teams/"+url.PathEscape(team)+"/tab", nil, &view); err != nil {
-		return out, err
-	}
-	found := false
-	for _, p := range view.Projects {
-		if p.ProjectID != "" {
-			out.Projects = append(out.Projects, appChoice{p.ProjectID, p.Name})
-			found = found || in.Online == p.ProjectID
-		}
-	}
-	if in.Online == "" && mode != "publish" {
-		return out, nil
-	}
-	if !found {
-		return out, fmt.Errorf("Choose an online project in this Team")
-	}
 	src, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: t.Root, Action: "get", ID: id, Edit: true})
 	if err != nil || src.Snapshot == nil || src.Dashboard == nil || src.Snapshot.Artifact {
 		return out, fmt.Errorf("Select a saved project app. Use Team sharing for an Artifact")
 	}
 	out.Revision = src.Dashboard.Revision
-	destID := appReleaseID(team, t.ID, id)
 	unlock := lockPublication("publish-timers:" + t.ID)
 	defer unlock()
 	timers, err := openAppReceipt("timers:" + t.ID)
 	if err != nil {
 		return out, err
 	}
-	request := map[string]any{"action": "receive_app", "online_project": in.Online, "publish_team": team, "dashboard_id": destID}
+	localOnly := mode == "links" || mode == "save_links"
+	if !localOnly && mode != "review" && mode != "publish" {
+		return out, fmt.Errorf("Choose links, save_links, review or publish")
+	}
 	var dest appPublishResult
-	if err = crewTeamRemoteJSON(ctx, local.UserID, conn, "POST", "/api/dashboards", request, &dest); err != nil {
-		return out, err
+	var request map[string]any
+	var routes *appReceipt
+	var conn desktopConnection
+	var team, connection, localUser string
+	if !localOnly {
+		local, binding, remoteConn, err := api.desktopCrewChatBinding(ctx, t.ID)
+		if err != nil {
+			return out, fmt.Errorf("Connect this project to its Team and sign in first")
+		}
+		team, connection, localUser = binding.PeerProjectID, binding.ConnectionID, local.UserID
+		conn = remoteConn
+		var view struct {
+			Projects []crewTeamTabOnlineProject `json:"online_projects"`
+		}
+		if err = crewTeamRemoteJSON(ctx, local.UserID, conn, "GET", "/api/crew-teams/"+url.PathEscape(team)+"/tab", nil, &view); err != nil {
+			return out, err
+		}
+		found := false
+		for _, p := range view.Projects {
+			if p.ProjectID != "" {
+				out.Projects = append(out.Projects, appChoice{p.ProjectID, p.Name})
+				found = found || in.Online == p.ProjectID
+			}
+		}
+		if in.Online == "" && mode != "publish" {
+			return out, nil
+		}
+		if !found {
+			return out, fmt.Errorf("Choose an online project in this Team")
+		}
+		destID := appReleaseID(team, t.ID, id)
+		request = map[string]any{"action": "receive_app", "online_project": in.Online, "publish_team": team, "dashboard_id": destID}
+
+		if err = crewTeamRemoteJSON(ctx, local.UserID, conn, "POST", "/api/dashboards", request, &dest); err != nil {
+			return out, err
+		}
+
+		routes, err = openAppReceipt("routes:" + connection + ":" + team + ":" + in.Online + ":" + destID)
+		if err != nil {
+			return out, err
+		}
+		out.Routes = routes.IDs
 	}
 	out.Target, out.Audience = dest.Target, dest.Audience
 	out.Agents = dest.Agents
@@ -114,7 +138,25 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 	if publishing && (revision != out.Revision || expected != dest.Target) {
 		return out, fmt.Errorf("The local or online app changed. Review the latest versions")
 	}
-	release := appRelease{Page: *src.Snapshot}
+	links, file, e := readAppLinks(t.ID, id)
+	if e != nil {
+		return out, e
+	}
+	out.Links = links
+	out.LocalAgents, err = appAgents(ctx, claims.UserID, t)
+	if err != nil {
+		return out, err
+	}
+	out.TimerAgents = map[string]string{}
+	release := appRelease{Required: in.Required, Page: *src.Snapshot}
+	out.Functions, release.Functions, err = appFunctionSpecs(ctx, t, claims.UserID, in.Functions)
+	if err != nil {
+		return out, err
+	}
+	if dest.Target != "" {
+		out.Links.Tables = nil
+	}
+
 	client := api.reportPreviewWorkspaceClient(ctx, claims, t.Root)
 	out.Assets = appAssets(release.Page.Files)
 	if publishing {
@@ -188,6 +230,12 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 	for _, job := range jobs {
 		s := job.Schedule
 		if _, already := timers.IDs[s.ID]; already {
+			for i, v := range out.Links.Timers {
+				if v == s.ID {
+					out.Links.Timers = append(out.Links.Timers[:i], out.Links.Timers[i+1:]...)
+					break
+				}
+			}
 			continue
 		}
 		if job.UserID != claims.UserID || job.ProjectID != t.ID || job.Profile.ID != crewProfileID || s.WorkflowID != "" || !portableTimer(s) {
@@ -196,10 +244,24 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 		if _, ok := destinationTimerRequest(s, time.Now()); !ok {
 			continue
 		}
+		if tab, ok := strings.CutPrefix(scheduleChatKey(job), t.ID+codeChatSideMarker); ok && appSelected(appChoiceIDs(out.LocalAgents), tab) {
+			out.TimerAgents[s.ID] = tab
+		}
 		out.Timers = append(out.Timers, appChoice{s.ID, s.Name})
 		if appSelected(in.Timers, s.ID) {
 			selected = append(selected, job)
 		}
+	}
+	if mode == "save_links" {
+		log.Printf("[APP_PUBLISH] event=links_requested project=%q app=%q workflows=%d functions=%d agents=%d timers=%d tables=%d assets=%d", t.ID, id, len(in.Workflows), len(in.Required)+len(in.Functions), len(in.Agents), len(in.Timers), len(in.Tables), len(in.Assets))
+		if revision != out.Revision {
+			return out, fmt.Errorf("App changed. Open app links again")
+		}
+		if e := in.appLinks.check(out); e != nil {
+			return out, e
+		}
+		out.Links = in.appLinks
+		return out, saveLinkedApp(file, in.appLinks)
 	}
 	if !publishing {
 		return out, nil
@@ -207,40 +269,61 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 	if len(selected) != len(in.Timers) || len(release.Workflows) != len(in.Workflows) {
 		return out, fmt.Errorf("A selected dependency changed. Review the app again")
 	}
-	agentOK := false
-	for _, a := range out.Agents {
-		agentOK = agentOK || a.ID == in.Agent
+	if e := in.appLinks.check(out); e != nil {
+		return out, e
 	}
-	if len(selected) > 0 && !agentOK {
-		return out, fmt.Errorf("Choose the destination agent for scheduled messages")
+	release.AgentRoutes = map[string]string{}
+	for _, id := range in.Agents {
+		if !appSelected(appChoiceIDs(out.Agents), in.Routes[id]) {
+			return out, fmt.Errorf("Match each linked agent to an online agent")
+		}
+		release.AgentRoutes[id] = in.Routes[id]
+	}
+	recipient := func(id string) string {
+		if v := in.Routes["timer:"+id]; v != "" {
+			return v
+		}
+		if v := release.AgentRoutes[out.TimerAgents[id]]; v != "" {
+			return v
+		}
+		return in.Agent
+	}
+	for _, id := range in.Timers {
+		if !appSelected(appChoiceIDs(out.Agents), recipient(id)) {
+			return out, fmt.Errorf("Choose a recipient for each scheduled message")
+		}
 	}
 	request["release"], request["expected_revision"] = release, expected
 	raw, _ := json.Marshal(request)
 	if len(raw) > 16<<20 {
 		return out, fmt.Errorf("The release exceeds 16 MiB. Move larger data separately first")
 	}
-	if err = crewTeamRemoteJSON(ctx, local.UserID, conn, "POST", "/api/dashboards", request, &dest); err != nil {
+	if err = crewTeamRemoteJSON(ctx, localUser, conn, "POST", "/api/dashboards", request, &dest); err != nil {
 		return out, err
 	}
 	if dest.Link == "" {
 		return out, fmt.Errorf("The server did not confirm the app. Check the destination before retrying")
 	}
 	out.Target, out.Link = dest.Target, dest.Link
+	routes.IDs = release.AgentRoutes
+	if e := routes.save(); e != nil {
+		return out, e
+	}
 	out.Moved = map[string]string{}
 	for _, job := range selected {
 		// Persist intent before the remote call. A lost response must never blindly start a second timer.
-		timers.IDs[job.Schedule.ID] = "pending:" + binding.ConnectionID + ":" + team + ":" + in.Online + ":" + in.Agent
+		timers.IDs[job.Schedule.ID] = "pending:" + connection + ":" + team + ":" + in.Online + ":" + recipient(job.Schedule.ID)
 		if e := timers.save(); e != nil {
 			return out, e
 		}
-		online, e := stageChatTimer(ctx, claims.UserID, conn, in.Online, in.Agent, job.Schedule, func() bool {
+		online, e := stageChatTimer(ctx, claims.UserID, conn, in.Online, recipient(job.Schedule.ID), job.Schedule, func() bool {
 			paused, e := api.projectActions.SetEnabled(ctx, claims.UserID, job.ID(), false)
 			return e == nil && !paused.Schedule.Enabled
 		})
 		if e != nil {
 			return out, fmt.Errorf("App saved. Check online schedules before retrying. %w", e)
 		}
-		timers.IDs[job.Schedule.ID] = binding.ConnectionID + ":" + team + ":" + in.Online + ":" + in.Agent + ":" + online
+		timers.IDs[job.Schedule.ID] = connection + ":" + team + ":" + in.Online + ":" + recipient(job.Schedule.ID) + ":" + online
 		if e := timers.save(); e != nil {
 			return out, e
 		}
@@ -292,7 +375,7 @@ func (api *StreamingAPI) receiveOnlineApp(r *http.Request, c *UserClaims, id, ex
 			out.Agents = append(out.Agents, appChoice{tab, a.Name})
 		}
 	}
-	unlock := lockPublication("app:" + t.ID + ":" + id)
+	unlock := lockPublication("app:" + t.ID)
 	defer unlock()
 	list, e := dashboardWorkspaceRequest(ctx, dashboards.Request{Action: "list", Root: t.Root, Edit: true})
 	if e != nil {
@@ -336,9 +419,29 @@ func (api *StreamingAPI) receiveOnlineApp(r *http.Request, c *UserClaims, id, ex
 			}
 		}
 	}
+	if len(rel.Required) > 0 {
+		funcs, e := readCrewFunctions(ctx, appFunctionTarget(t, c.UserID))
+		if e != nil {
+			return out, e
+		}
+		for _, name := range rel.Required {
+			if _, exists := findCrewFunction(funcs, name); !exists {
+				return out, fmt.Errorf("Set up the required function %s in the online project first", name)
+			}
+		}
+	}
+	for local, remote := range rel.AgentRoutes {
+		if local == "" || !appSelected(appChoiceIDs(out.Agents), remote) {
+			return out, fmt.Errorf("Review the online agent matches")
+		}
+	}
+	var onlineWorkflows []string
+	for _, wf := range crewWorkflowsOf(t.Root) {
+		onlineWorkflows = append(onlineWorkflows, wf.ID)
+	}
 	for _, wf := range rel.Workflows {
-		if _, exists := receipt.IDs[wf.Definition.ID]; exists {
-			return out, fmt.Errorf("This workflow was already imported. Clear its selection to reuse it")
+		if old := receipt.IDs[wf.Definition.ID]; old != "" && !appSelected(onlineWorkflows, old) {
+			return out, fmt.Errorf("Linked online workflow is missing")
 		}
 		if len(wf.Definition.Secrets) > 0 {
 			return out, fmt.Errorf("Set up workflows requiring secrets in the online project before publishing")
@@ -379,9 +482,21 @@ func (api *StreamingAPI) receiveOnlineApp(r *http.Request, c *UserClaims, id, ex
 	for _, wf := range rel.Workflows {
 		old := wf.Definition.ID
 		var created crewExecutableBinding
-		body := map[string]string{"name": wf.Definition.Name, "description": wf.Definition.Description, "kind": "script"}
-		if e = crewPanelRead(r, api.handleCrewExecutables, "POST", "/api/crew-executables", nil, url.Values{"crew_id": {t.ID}}, body, &created); e != nil || created.ID == "" {
-			return out, fmt.Errorf("Could not create online workflow. Check the destination for existing names and earlier imports")
+		if existing := receipt.IDs[old]; existing != "" {
+			for _, v := range crewWorkflowsOf(t.Root) {
+				if v.ID == existing {
+					created = v
+					break
+				}
+			}
+			if created.ID == "" {
+				return out, fmt.Errorf("Online workflow not found")
+			}
+		} else {
+			body := map[string]string{"name": wf.Definition.Name, "description": wf.Definition.Description, "kind": "script"}
+			if e = crewPanelRead(r, api.handleCrewExecutables, "POST", "/api/crew-executables", nil, url.Values{"crew_id": {t.ID}}, body, &created); e != nil || created.ID == "" {
+				return out, fmt.Errorf("Could not create online workflow. Check the destination for existing names and earlier imports")
+			}
 		}
 		for name, text := range wf.Files {
 			if e = writeCrewScriptFile(ctx, &created, name, text); e != nil {
@@ -410,7 +525,13 @@ func (api *StreamingAPI) receiveOnlineApp(r *http.Request, c *UserClaims, id, ex
 		}
 		receipt.IDs[name] = strings.TrimPrefix(actual, t.Root+"/")
 	}
+	if e = installAppFunctions(ctx, t, c, rel.Functions, receipt); e != nil {
+		return out, e
+	}
 	replaceAppReferences(req.Files, receipt.IDs)
+	for name, text := range req.Files {
+		req.Files[name] = remapAgentIDs(text, rel.AgentRoutes)
+	}
 	saved, e := dashboardWorkspaceRequest(ctx, req)
 	if e != nil || saved.Dashboard == nil {
 		return out, fmt.Errorf("Could not save the app. Check imported dependencies before retrying")
