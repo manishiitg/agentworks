@@ -471,3 +471,132 @@ func TestNextCardPreservedAcrossAgentMessageTurns(t *testing.T) {
 		t.Fatalf("normal person turn should clear relay next_card and silentCompletion, got %+v", active)
 	}
 }
+
+func TestWorkerNextCardForwardedAndParentTurnDoNotResurrect(t *testing.T) {
+	dismissedFile := filepath.Join(t.TempDir(), "next-card-dismissed.json")
+	restorePath := nextCardDismissedPath
+	nextCardDismissedPath = func() (string, error) { return dismissedFile, nil }
+	restoreParentLookup := workerParentLookup
+	const parentKey = "crew-1:chat:parent"
+	const peerKey = "crew-1:chat:peer"
+	const ownerID = "default"
+	workerParentLookup = func(_ *StreamingAPI, sessionID string) (string, string, bool) {
+		if strings.HasPrefix(sessionID, "worker-") {
+			return parentKey, ownerID, true
+		}
+		return "", "", false
+	}
+	t.Cleanup(func() {
+		nextCardDismissedPath = restorePath
+		workerParentLookup = restoreParentLookup
+		nextCardsWaitingMu.Lock()
+		nextCards, nextCardDismissed = map[string]nextCardEntry{}, nil
+		nextCardsWaitingMu.Unlock()
+	})
+	restart := func() {
+		nextCardsWaitingMu.Lock()
+		nextCards, nextCardDismissed = map[string]nextCardEntry{}, nil
+		nextCardsWaitingMu.Unlock()
+	}
+	restart()
+
+	api := &StreamingAPI{
+		eventStore:               events.NewEventStore(200),
+		activeSessions:           make(map[string]*ActiveSessionInfo),
+		trackedWorkflowExecutions: make(map[string]*TrackedWorkflowExecution),
+	}
+	cardReply := "Checked releases.\n\n```next\n{\"summary\":\"SDK 1.5.7 checked\",\"question\":\"Build subagent support?\",\"options\":[\"Yes, build it\",\"Not now\"]}\n```"
+	cardComp := unifiedevents.NewUnifiedCompletionEvent("coding_agent", "retained", "", cardReply, "success", 0, 1)
+
+	// 1. Forwarding a worker's next card to its parent must persist its resolution so a restart never resurrects it.
+	fwdSession := "worker-forwarded"
+	defer workerForwardsOut.Delete(fwdSession)
+	fwdEv := events.Event{ID: "reply-fwd-1", Type: "unified_completion", Timestamp: time.Now(), SessionID: fwdSession, Data: unifiedevents.NewAgentEvent(cardComp)}
+	api.eventStore.AddEvent(fwdSession, fwdEv)
+	api.observeNextCardEvent(fwdSession, fwdEv)
+	workerCard := &workerNextCard{
+		EventID:   "reply-fwd-1",
+		At:        time.Now().Add(time.Hour),
+		Minutes:   15,
+		Parent:    "Parent chat",
+		ParentKey: parentKey,
+		Owner:     ownerID,
+		Question:  "Build subagent support?",
+		Options:   []string{"Yes, build it", "Not now"},
+	}
+	workerNextCardsMu.Lock()
+	workerNextCards[fwdSession] = workerCard
+	workerNextCardsMu.Unlock()
+	if !api.forwardNextCardToParent(fwdSession, workerCard, "timer") {
+		t.Fatal("expected forwardNextCardToParent to succeed")
+	}
+	if api.activeNextCard(fwdSession) != nil {
+		t.Fatal("forwarded card should be cleared immediately")
+	}
+	restart()
+	if got := api.activeNextCard(fwdSession); got != nil {
+		t.Fatalf("forwarded worker card must not resurrect after restart, got %+v", got)
+	}
+
+	// 2. Existing history without a saved dismissal: a parent-to-worker turn (followed by peer agent messages)
+	// must stop lastReplyNextCardForSession from walking back to a pre-parent card on restart.
+	histSession := "worker-historical-parent-answered"
+	histCardEv := events.Event{ID: "reply-old-1", Type: "unified_completion", Timestamp: time.Now(), SessionID: histSession, Data: unifiedevents.NewAgentEvent(cardComp)}
+	api.eventStore.AddEvent(histSession, histCardEv)
+	parentUM := unifiedevents.NewUserMessageEvent(0, "Yes, build it.", "user")
+	parentUM.Metadata = map[string]interface{}{
+		"source":          "agent_message",
+		"sender_chat_key": parentKey,
+		"sender_user_id":  ownerID,
+		"sender_label":    "user · Parent chat",
+	}
+	api.eventStore.AddEvent(histSession, events.Event{ID: "u-parent-1", Type: "user_message", Timestamp: time.Now(), SessionID: histSession, Data: unifiedevents.NewAgentEvent(parentUM)})
+	parentReply := unifiedevents.NewUnifiedCompletionEvent("coding_agent", "retained", "", "Built and merged.", "success", 0, 1)
+	api.eventStore.AddEvent(histSession, events.Event{ID: "reply-built-1", Type: "unified_completion", Timestamp: time.Now(), SessionID: histSession, ReplyToAgentMessageID: "msg-parent-1", Data: unifiedevents.NewAgentEvent(parentReply)})
+	peerUM := unifiedevents.NewUserMessageEvent(0, "FYI: usage PR merged", "user")
+	peerUM.Metadata = map[string]interface{}{
+		"source":          "agent_message",
+		"sender_chat_key": peerKey,
+		"sender_user_id":  ownerID,
+		"sender_label":    "user · Peer chat",
+	}
+	api.eventStore.AddEvent(histSession, events.Event{ID: "u-peer-1", Type: "user_message", Timestamp: time.Now(), SessionID: histSession, Data: unifiedevents.NewAgentEvent(peerUM)})
+	peerReply := unifiedevents.NewUnifiedCompletionEvent("coding_agent", "retained", "", "Noted, nothing needed.", "success", 0, 1)
+	api.eventStore.AddEvent(histSession, events.Event{ID: "reply-peer-1", Type: "unified_completion", Timestamp: time.Now(), SessionID: histSession, ReplyToAgentMessageID: "msg-peer-1", Data: unifiedevents.NewAgentEvent(peerReply)})
+
+	restart()
+	if got := api.activeNextCard(histSession); got != nil {
+		t.Fatalf("card answered by parent turn must not resurrect across later peer turns on restart, got %+v", got)
+	}
+
+	// 3. Live worker session: a peer agent message still preserves the active card,
+	// whereas markWorkerTurn (parent turn) clears and persists resolution across restart.
+	liveSession := "worker-live-peer-then-parent"
+	liveCardEv := events.Event{ID: "reply-live-1", Type: "unified_completion", Timestamp: time.Now(), SessionID: liveSession, Data: unifiedevents.NewAgentEvent(cardComp)}
+	api.eventStore.AddEvent(liveSession, liveCardEv)
+	api.observeNextCardEvent(liveSession, liveCardEv)
+
+	// Peer message arrives -> card stays active live and across restart.
+	api.eventStore.AddEvent(liveSession, events.Event{ID: "u-live-peer", Type: "user_message", Timestamp: time.Now(), SessionID: liveSession, Data: unifiedevents.NewAgentEvent(peerUM)})
+	api.observeNextCardEvent(liveSession, events.Event{ID: "u-live-peer", Type: "user_message", Timestamp: time.Now(), SessionID: liveSession, Data: unifiedevents.NewAgentEvent(peerUM)})
+	api.eventStore.AddEvent(liveSession, events.Event{ID: "reply-live-peer", Type: "unified_completion", Timestamp: time.Now(), SessionID: liveSession, ReplyToAgentMessageID: "msg-peer-2", Data: unifiedevents.NewAgentEvent(peerReply)})
+	api.observeNextCardEvent(liveSession, events.Event{ID: "reply-live-peer", Type: "unified_completion", Timestamp: time.Now(), SessionID: liveSession, ReplyToAgentMessageID: "msg-peer-2", Data: unifiedevents.NewAgentEvent(peerReply)})
+	if got := api.activeNextCard(liveSession); got == nil || got.EventID != "reply-live-1" {
+		t.Fatalf("peer agent message should preserve worker's active card, got %+v", got)
+	}
+	restart()
+	if got := api.activeNextCard(liveSession); got == nil || got.EventID != "reply-live-1" {
+		t.Fatalf("after restart, peer agent message should still preserve worker's active card, got %+v", got)
+	}
+
+	// Parent starts a worker turn -> clears active card immediately and keeps it cleared across restart.
+	endWorkerTurn := api.markWorkerTurn(liveSession, workerTurn{Owner: ownerID, ParentKey: parentKey, ParentName: "Parent chat"})
+	defer endWorkerTurn()
+	if got := api.activeNextCard(liveSession); got != nil {
+		t.Fatalf("markWorkerTurn should clear active card, got %+v", got)
+	}
+	restart()
+	if got := api.activeNextCard(liveSession); got != nil {
+		t.Fatalf("card cleared by markWorkerTurn must not resurrect after restart, got %+v", got)
+	}
+}

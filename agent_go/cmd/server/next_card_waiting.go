@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"log"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"time"
 
 	storeevents "github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
@@ -228,20 +230,115 @@ func (api *StreamingAPI) isSilentCompletionSession(sessionID string) bool {
 	return ok && active != nil && active.isSilentCompletionTurn()
 }
 
-// precedingUserMessageIsNonPerson checks whether the nearest user_message before index idx
-// (within the same turn, before an earlier non-empty completion) is a non-person message.
-func precedingUserMessageIsNonPerson(rows []storeevents.Event, idx int) bool {
+// workerParentLookup resolves a worker session's parent chat key and owner (overridable in tests).
+var workerParentLookup = func(api *StreamingAPI, sessionID string) (string, string, bool) {
+	return api.workerParentForSession(sessionID)
+}
+
+func (api *StreamingAPI) workerParentForSession(sessionID string) (string, string, bool) {
+	if api == nil || api.eventStore == nil || strings.TrimSpace(sessionID) == "" {
+		return "", "", false
+	}
+	owner := strings.TrimSpace(api.eventStore.GetSessionOwner(sessionID))
+	if owner == "" {
+		return "", "", false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	tab, found := chatContextTabForSession(ctx, owner, sessionID)
+	if !found || !tab.Identity.workerOn() {
+		return "", "", false
+	}
+	parentKey := strings.TrimSpace(tab.Identity.ForkedFrom)
+	if parentKey == "" {
+		return "", "", false
+	}
+	return parentKey, owner, true
+}
+
+// isParentWorkerUserMessage reports whether a stored user_message came from this worker chat's own parent
+// (matching the same sender_chat_key + owner rule as workerTurnFor in worker_chats.go).
+func isParentWorkerUserMessage(event storeevents.Event, parentKey, owner string) bool {
+	if event.Type != "user_message" || strings.TrimSpace(parentKey) == "" {
+		return false
+	}
+	meta := userMessageEventMetadata(event)
+	if len(meta) == 0 || meta["source"] != "agent_message" {
+		return false
+	}
+	senderChat, _ := meta["sender_chat_key"].(string)
+	if strings.TrimSpace(senderChat) != strings.TrimSpace(parentKey) {
+		return false
+	}
+	if owner = strings.TrimSpace(owner); owner != "" {
+		senderUser, _ := meta["sender_user_id"].(string)
+		if strings.TrimSpace(senderUser) != "" && strings.TrimSpace(senderUser) != owner {
+			return false
+		}
+	}
+	return true
+}
+
+func (api *StreamingAPI) isParentWorkerUserMessageEvent(sessionID string, event storeevents.Event) bool {
+	if event.Type != "user_message" {
+		return false
+	}
+	meta := userMessageEventMetadata(event)
+	if len(meta) == 0 || meta["source"] != "agent_message" {
+		return false
+	}
+	if senderChat, _ := meta["sender_chat_key"].(string); strings.TrimSpace(senderChat) == "" {
+		return false
+	}
+	parentKey, owner, ok := workerParentLookup(api, sessionID)
+	return ok && isParentWorkerUserMessage(event, parentKey, owner)
+}
+
+func persistDismissedNextCard(sessionID, eventID string) bool {
+	sessionID = strings.TrimSpace(sessionID)
+	eventID = strings.TrimSpace(eventID)
+	if sessionID == "" || eventID == "" {
+		return false
+	}
+	nextCardsWaitingMu.Lock()
+	loadNextCardDismissedLocked()
+	nextCardDismissed[sessionID] = eventID
+	saveNextCardDismissedLocked()
+	nextCardsWaitingMu.Unlock()
+	return true
+}
+
+// precedingUserMessageKind returns the nearest user_message before index idx within the same turn
+// (before an earlier non-empty completion), reporting whether it is a non-person message and whether
+// it is a parent-to-worker turn.
+func precedingUserMessageKind(rows []storeevents.Event, idx int, parentLookup func() (string, string)) (nonPerson bool, parentWorker bool) {
 	for j := idx - 1; j >= 0; j-- {
 		switch rows[j].Type {
 		case "user_message":
-			return isNonPersonUserMessageEvent(rows[j])
+			if !isNonPersonUserMessageEvent(rows[j]) {
+				return false, false
+			}
+			if parentLookup != nil {
+				parentKey, owner := parentLookup()
+				if isParentWorkerUserMessage(rows[j], parentKey, owner) {
+					return true, true
+				}
+			}
+			return true, false
 		case "unified_completion", "llm_generation_end":
 			if completionEventText(rows[j]) != "" {
-				return false
+				return false, false
 			}
 		}
 	}
-	return false
+	return false, false
+}
+
+// precedingUserMessageIsNonPerson checks whether the nearest user_message before index idx
+// (within the same turn, before an earlier non-empty completion) is a non-person message.
+func precedingUserMessageIsNonPerson(rows []storeevents.Event, idx int) bool {
+	nonPerson, _ := precedingUserMessageKind(rows, idx, nil)
+	return nonPerson
 }
 
 // latestTurnNextCard returns the next card only if the most recent reply itself ended with one
@@ -268,16 +365,41 @@ func latestTurnNextCard(rows []storeevents.Event) *apicontract.RuntimeNextCard {
 }
 
 // lastReplyNextCard returns the structured next card on the chat's latest person-facing reply,
-// walking past intervening pure agent-to-agent / non-person turns so another agent messaging
+// walking past intervening pure peer agent-to-agent / non-person turns so another agent messaging
 // the chat never hides the person's unanswered Next steps card.
 func lastReplyNextCard(rows []storeevents.Event) *apicontract.RuntimeNextCard {
+	return lastReplyNextCardWithParentLookup(rows, nil)
+}
+
+func (api *StreamingAPI) lastReplyNextCardForSession(sessionID string, rows []storeevents.Event) *apicontract.RuntimeNextCard {
+	resolved := false
+	parentKey, owner := "", ""
+	ensureParent := func() (string, string) {
+		if !resolved {
+			resolved = true
+			if pk, ow, ok := workerParentLookup(api, sessionID); ok {
+				parentKey, owner = pk, ow
+			}
+		}
+		return parentKey, owner
+	}
+	return lastReplyNextCardWithParentLookup(rows, ensureParent)
+}
+
+func lastReplyNextCardWithParentLookup(rows []storeevents.Event, parentLookup func() (string, string)) *apicontract.RuntimeNextCard {
 	for i := len(rows) - 1; i >= 0; i-- {
 		switch rows[i].Type {
 		case "user_message":
-			if isNonPersonUserMessageEvent(rows[i]) {
-				continue
+			if !isNonPersonUserMessageEvent(rows[i]) {
+				return nil
 			}
-			return nil
+			if parentLookup != nil {
+				parentKey, owner := parentLookup()
+				if isParentWorkerUserMessage(rows[i], parentKey, owner) {
+					return nil
+				}
+			}
+			continue
 		case "unified_completion", "llm_generation_end":
 			text := completionEventText(rows[i])
 			if text == "" {
@@ -288,7 +410,11 @@ func lastReplyNextCard(rows []storeevents.Event) *apicontract.RuntimeNextCard {
 				card.EventID = rows[i].ID
 				return card
 			}
-			if strings.TrimSpace(rows[i].ReplyToAgentMessageID) != "" || precedingUserMessageIsNonPerson(rows, i) {
+			nonPerson, parentWorker := precedingUserMessageKind(rows, i, parentLookup)
+			if parentWorker {
+				return nil
+			}
+			if strings.TrimSpace(rows[i].ReplyToAgentMessageID) != "" || nonPerson {
 				continue
 			}
 			return nil
@@ -306,7 +432,7 @@ func (api *StreamingAPI) activeNextCard(sessionID string) *apicontract.RuntimeNe
 	if known || api == nil || api.eventStore == nil || strings.TrimSpace(sessionID) == "" {
 		return cloneNextCard(entry.card)
 	}
-	card := lastReplyNextCard(api.eventStore.LastEventsRaw(sessionID, 120))
+	card := api.lastReplyNextCardForSession(sessionID, api.eventStore.LastEventsRaw(sessionID, 120))
 	nextCardsWaitingMu.Lock()
 	if existing, known := nextCards[sessionID]; known {
 		nextCardsWaitingMu.Unlock()
@@ -377,6 +503,25 @@ func (api *StreamingAPI) observeNextCardEvent(sessionID string, event storeevent
 	}
 	switch event.Type {
 	case "user_message":
+		if _, isWorkerTurn := workerTurnOf(sessionID); isWorkerTurn || api.isParentWorkerUserMessageEvent(sessionID, event) {
+			eventID := ""
+			nextCardsWaitingMu.Lock()
+			if entry, ok := nextCards[sessionID]; ok && entry.card != nil {
+				eventID = entry.card.EventID
+			}
+			nextCardsWaitingMu.Unlock()
+			saved := persistDismissedNextCard(sessionID, eventID)
+			if saved {
+				log.Printf("[NEXT_CARD] event=resolved session=%s reason=parent_turn saved=true event_id=%s", sessionID, eventID)
+			}
+			if setActiveNextCard(sessionID, nil, "parent_turn") {
+				go func() {
+					api.observeRuntimeSnapshot(sessionID)
+					api.publishSessionChanged(sessionID)
+				}()
+			}
+			return
+		}
 		if isNonPersonUserMessageEvent(event) || api.isSilentCompletionSession(sessionID) {
 			if existing := api.activeNextCard(sessionID); existing != nil {
 				log.Printf("[NEXT_CARD] event=preserved session=%s reason=non_person_message event_id=%s", sessionID, existing.EventID)
@@ -399,11 +544,22 @@ func (api *StreamingAPI) observeNextCardEvent(sessionID string, event storeevent
 			return
 		}
 		card := parseNextCard(text)
-		if card == nil && (strings.TrimSpace(event.ReplyToAgentMessageID) != "" || api.isSilentCompletionSession(sessionID)) {
-			if existing := api.activeNextCard(sessionID); existing != nil {
-				log.Printf("[NEXT_CARD] event=preserved session=%s reason=silent_completion event_id=%s", sessionID, existing.EventID)
+		if card == nil {
+			if _, isWorkerTurn := workerTurnOf(sessionID); isWorkerTurn {
+				if setActiveNextCard(sessionID, nil, "parent_turn_completion") {
+					go func() {
+						api.observeRuntimeSnapshot(sessionID)
+						api.publishSessionChanged(sessionID)
+					}()
+				}
+				return
 			}
-			return
+			if strings.TrimSpace(event.ReplyToAgentMessageID) != "" || api.isSilentCompletionSession(sessionID) {
+				if existing := api.activeNextCard(sessionID); existing != nil {
+					log.Printf("[NEXT_CARD] event=preserved session=%s reason=silent_completion event_id=%s", sessionID, existing.EventID)
+				}
+				return
+			}
 		}
 		reason := "completion_no_card"
 		if card != nil {
@@ -419,27 +575,37 @@ func (api *StreamingAPI) observeNextCardEvent(sessionID string, event storeevent
 	}
 }
 
-// dismissNextCard is the card's ×: it saves which reply's card was dismissed, then clears the active card
-// and any worker countdown.
-func (api *StreamingAPI) dismissNextCard(sessionID string) {
-	eventID := ""
-	nextCardsWaitingMu.Lock()
-	if entry, ok := nextCards[sessionID]; ok && entry.card != nil {
-		eventID = entry.card.EventID
+// resolveNextCard persists the current card's event_id so it never resurrects after a restart,
+// then clears the active card and stops any worker-forward countdown.
+func (api *StreamingAPI) resolveNextCard(sessionID, eventID, reason string) {
+	sessionID = strings.TrimSpace(sessionID)
+	eventID = strings.TrimSpace(eventID)
+	if sessionID == "" {
+		return
 	}
-	nextCardsWaitingMu.Unlock()
+	if eventID == "" {
+		nextCardsWaitingMu.Lock()
+		if entry, ok := nextCards[sessionID]; ok && entry.card != nil {
+			eventID = entry.card.EventID
+		}
+		nextCardsWaitingMu.Unlock()
+	}
 	if eventID == "" && api != nil && api.eventStore != nil {
-		if card := lastReplyNextCard(api.eventStore.LastEventsRaw(sessionID, 120)); card != nil {
+		if card := api.lastReplyNextCardForSession(sessionID, api.eventStore.LastEventsRaw(sessionID, 120)); card != nil {
 			eventID = card.EventID
 		}
 	}
-	if eventID != "" {
-		nextCardsWaitingMu.Lock()
-		loadNextCardDismissedLocked()
-		nextCardDismissed[sessionID] = eventID
-		saveNextCardDismissedLocked()
-		nextCardsWaitingMu.Unlock()
+	saved := persistDismissedNextCard(sessionID, eventID)
+	if reason == "dismissed" {
+		log.Printf("[NEXT_CARD] event=dismissed session=%s saved=%t event_id=%s", sessionID, saved, eventID)
+	} else if saved {
+		log.Printf("[NEXT_CARD] event=resolved session=%s reason=%s saved=true event_id=%s", sessionID, reason, eventID)
 	}
-	log.Printf("[NEXT_CARD] event=dismissed session=%s saved=%t event_id=%s", sessionID, eventID != "", eventID)
-	api.dropWorkerNextCard(sessionID, "dismissed")
+	api.dropWorkerNextCard(sessionID, reason)
+}
+
+// dismissNextCard is the card's ×: it saves which reply's card was dismissed, then clears the active card
+// and any worker countdown.
+func (api *StreamingAPI) dismissNextCard(sessionID string) {
+	api.resolveNextCard(sessionID, "", "dismissed")
 }

@@ -98,10 +98,11 @@ func workerTurnFor(ctx context.Context, owner, sessionID string, tab chatContext
 }
 
 // markWorkerTurn records a worker turn for its session until the returned func ends it. The parent's message that
-// started it answers the worker's open questions, so their cards close.
+// started it answers the worker's open questions and supersedes any active next-steps card.
 func (api *StreamingAPI) markWorkerTurn(sessionID string, w workerTurn) func() {
 	api.closeWorkerQuestions(sessionID, w.ParentName)
 	api.workerForwardAnswered(sessionID, w.ParentName)
+	api.resolveNextCard(sessionID, "", "parent_turn")
 	workerTurns.Store(sessionID, w)
 	return func() { workerTurns.CompareAndDelete(sessionID, w) }
 }

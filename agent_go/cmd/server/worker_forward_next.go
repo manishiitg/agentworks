@@ -66,7 +66,7 @@ func (api *StreamingAPI) workerNextCardAfterTurn(sessionID, trigger string, pers
 		return
 	}
 	rows := api.eventStore.LastEventsRaw(sessionID, 120)
-	parsed := lastReplyNextCard(rows)
+	parsed := api.lastReplyNextCardForSession(sessionID, rows)
 	if parsed == nil {
 		return
 	}
@@ -167,6 +167,9 @@ func (api *StreamingAPI) forwardNextCardToParent(sessionID string, card *workerN
 	workerNextCardsMu.Unlock()
 	if card.timer != nil {
 		card.timer.Stop()
+	}
+	if persistDismissedNextCard(sessionID, card.EventID) {
+		log.Printf("[NEXT_CARD] event=resolved session=%s reason=forwarded saved=true event_id=%s", sessionID, card.EventID)
 	}
 	setActiveNextCard(sessionID, nil, "forwarded")
 	workerForwardsOut.Store(sessionID, workerForwardOut{PromptID: workerNextCardPromptID, Parent: card.Parent, ParentKey: card.ParentKey, Owner: card.Owner})
