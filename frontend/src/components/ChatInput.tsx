@@ -4013,7 +4013,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                   onReviewWith={!reviewRemoved && agentProfileId === 'work' && activeTabId && tabSessionId && !isViewOnly && activeTab?.metadata?.agentProfileTabCanWrite !== false && activeTab?.metadata?.agentProfileConversationKey && !activeTab.metadata.isScheduledRun && !activeTab.metadata.isBotRun
                     ? () => openReviewPicker(activeTabId, { target: 'reply' })
                     : undefined} />}
-                {agentProfileId === 'work' && tabSessionId && <ContextRing sessionId={tabSessionId} busy={isTurnInFlight} />}
+                {developerMode && agentProfileId === 'work' && tabSessionId && <ContextRing sessionId={tabSessionId} busy={isTurnInFlight} />}
                 {agentProfileId === 'work' && chatSlackWorkspace && <span data-testid="chat-slack-chip" className="inline-flex max-w-40 items-center rounded px-1 py-0.5 text-[11px] text-muted-foreground" title={`This chat uses your ${chatSlackWorkspace} Slack instead of the project's. Change it in the project's Slack settings.`}><span className="truncate">Slack: {chatSlackWorkspace}</span></span>}
                 {agentProfileId === 'work' && chatGoogleAccount && <span data-testid="chat-google-chip" className="inline-flex max-w-48 items-center rounded px-1 py-0.5 text-[11px] text-muted-foreground" title={`This chat uses your ${chatGoogleAccount} Google account instead of the project's. Change it in the project's Google apps settings.`}><span className="truncate">Google: {chatGoogleAccount}</span></span>}
                 {agentProfileId === 'work' && !phone && <CodeChatConnectionStatus sessionId={activeTab?.sessionId || ''} />}

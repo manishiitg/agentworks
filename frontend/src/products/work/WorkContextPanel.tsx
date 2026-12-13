@@ -438,8 +438,8 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
   // This chat's context, cost and plan use sit at the very end, after Team and the tools strip (owner, 22 Nov).
   return <WorkspaceContextCard
     hideFooter
-    endContent={((!macElsewhere && !standardMode && reviewSessionId) || sshMachine) ? <>
-      {!macElsewhere && !standardMode && reviewSessionId && <ChatContextSection key={`${scope}:context:${reviewSessionId}`} sessionId={reviewSessionId} enabled={panelVisible} />}
+    endContent={((!macElsewhere && reviewSessionId) || sshMachine) ? <>
+      {!macElsewhere && reviewSessionId && <ChatContextSection key={`${scope}:context:${reviewSessionId}`} sessionId={reviewSessionId} enabled={panelVisible} />}
       {sshMachine && <MachineStateSection key={sshMachine.id} connectionId={sshMachine.id} machineName={sshMachine.name} enabled={panelVisible} />}
     </> : undefined}
     toolsContent={<>
