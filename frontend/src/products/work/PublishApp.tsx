@@ -69,6 +69,7 @@ export function PublishApp({ page }: { page: ProjectDashboardPage }) {
         ...(publish ? { ...selected, review_key:review.review_key, required_functions: required.split(',').map(v=>v.trim()).filter(Boolean), agent_routes: routes, app_roles:roles, revision: review.revision, expected_revision: review.target_revision } : {}),
       }, { timeout: 210000 })
       if (edit && publish) { modal.current?.close(); return }
+      if (target && !publish && review.projects) data.projects = review.projects
       initialKey.current = data.review_key
       setReview(data)
       const links = { ...empty }
@@ -92,7 +93,7 @@ export function PublishApp({ page }: { page: ProjectDashboardPage }) {
       const {data} = await api.post<Review>('/api/dashboards', { action:'publish_online', mode:'review', workspace:page.workspace,
         dashboard_id:page.path!.split('/')[3], online_project:project, tables:selected.tables }, {timeout:120000})
       if (data.revision !== review.revision || data.target_revision !== review.target_revision || !data.table_review?.length) throw new Error()
-      setReview(data)
+      setReview({...data, projects: review.projects, blocked: review.blocked})
     } catch { setError('Could not read the selected rows. Refresh the review before sending.') }
     finally { setBusy(false) }
   }
@@ -140,6 +141,7 @@ export function PublishApp({ page }: { page: ProjectDashboardPage }) {
       <p className="mb-4 mt-1 truncate text-muted-foreground">{page.title}</p>
       {!!review.pending?.length && <p role="alert" className="text-destructive">Schedule move unconfirmed: {review.pending.join(', ')}. Check both locations before restarting either schedule.</p>}
       {review.saved ? <div className="space-y-3">
+        <p>{review.projects?.find(item=>item.id===project)?.name}</p>
         <p>{review.audience}</p>
         {!!Object.keys(review.moved || {}).length && <p>Schedules moved · {Object.keys(review.moved || {}).length}</p>}
         {review.personal_machine ? <p>Open Apps in the dev box project.</p> : <a href={review.url} target="_blank" rel="noreferrer" className="block break-all text-primary underline">Open online app</a>}
@@ -161,7 +163,12 @@ export function PublishApp({ page }: { page: ProjectDashboardPage }) {
           {choices('linked_agents', 'Agents', review.local_agents)}
           {!editing && selected.linked_agents.map(id=>route(id,'Destination for '+(review.local_agents?.find(a=>a.id===id)?.name || 'missing agent'),routes[id]||''))}
           {choices('timers', editing ? 'Message schedules' : 'Move message schedules off this Mac', review.timers?.filter(t=>!review.timer_workflows?.[t.id]))}
-          {choices('timers', editing ? 'Workflow schedules' : 'Move workflow schedules off this Mac', review.timers?.filter(t=>review.timer_workflows?.[t.id]).map(t=>({...t,name:t.name+' → '+review.workflows?.find(w=>w.id===review.timer_workflows?.[t.id])?.name}))}
+          {choices('timers', editing ? 'Workflow schedules' : 'Move workflow schedules off this Mac',
+            review.timers?.filter(timer => review.timer_workflows?.[timer.id]).map(timer => {
+              const workflow = review.workflows?.find(item => item.id === review.timer_workflows?.[timer.id])
+              return { id: timer.id, name: timer.name + ' → ' + (workflow?.name || 'Missing workflow') }
+            })
+          )}
           {!editing && selected.timers.filter(id=>!review.timer_workflows?.[id]).map(id=>route('timer:'+id,'Deliver '+(review.timers?.find(t=>t.id===id)?.name || 'schedule')+' to',recipient(id)))}
           {choices('tables', 'Tables · all rows on first publish', names(review.tables))}
           {!editing && !!selected.tables.length && (!review.table_review ?
@@ -178,7 +185,7 @@ export function PublishApp({ page }: { page: ProjectDashboardPage }) {
         </>}
         {error && <p role="alert" className="text-destructive">{error}</p>}
         <footer className="flex items-center justify-end gap-3">
-          {busy && <span role="status">Working…</span>}
+          {busy && <span role="status">Checking destination and app…</span>}
           {error && <button type="button" disabled={busy} onClick={() => void request(project,false,editing)}>Refresh review</button>}
           <button type="button" className="rounded-md bg-primary px-3 py-2 text-primary-foreground disabled:opacity-50" disabled={busy || !!error || !review.revision || (!editing && (!review.review_key || (!!selected.tables.length && !approved) || selected.timers.some(id=>!review.timer_workflows?.[id] && !recipient(id)) || selected.linked_agents.some(id=>!routes[id] || (routes[id]==='new:'+id && !roles[id]?.trim()))))} onClick={() => void request(project, true, editing)}>{editing ? 'Save links' : review.personal_machine ? 'Send to dev box' : review.target_revision ? 'Update online app' : 'Publish to Team'}</button>
         </footer>
