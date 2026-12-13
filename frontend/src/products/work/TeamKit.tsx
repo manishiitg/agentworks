@@ -106,18 +106,15 @@ function ByPerson({ view }: { view: TeamKitView }) {
 export function TeamKit({ target, projectId, list, refreshKey, folder, workspacePath }: { workspacePath?: string; target: TeamTarget; projectId: string; list?: TeamSetupList; refreshKey: number; folder?: string }) {
   const { view, error } = useTeamKit(target, refreshKey)
   const [byPerson, setByPerson] = useState(false)
-  const [stepOpen, setStepOpen] = useState(false)
   const [line, setLine] = useState('')
   const names = Object.fromEntries((view?.people ?? []).map(p => [p.person_id, p.you ? 'You' : p.name]))
-  const steps = <TeamSetups key={`${target.connection || ''}:${target.project}`} target={target} projectId={projectId} list={list} refreshKey={refreshKey} onOpen={setStepOpen} />
-  if (stepOpen) return steps
   const apply = () => {
     if (!view?.apply_ask) return
     if (sendToOpenChat(projectId, view.apply_ask)) setLine('Asked your agent to set up what you are missing. It ticks each item once it has checked it.')
     else useChatStore.getState().addToast('Open one of your own agent chats in this project, then try again. Nothing was sent.', 'info')
   }
-  // Team instructions have their own tab (owner, 9 Dec); the Kit lists what each person sets up or already has.
-  const items = (view?.items ?? []).filter(item => item.kind !== 'step' && item.kind !== 'instructions')
+  // Steps lead the Kit. Keep shared resources and personal connections available on demand.
+  const items = (view?.items ?? []).filter(item => item.kind !== 'step')
   const setUp = items.filter(item => !item.everyone)
   const yours = items.filter(item => item.everyone)
   const group = 'space-y-1.5'
@@ -130,37 +127,35 @@ export function TeamKit({ target, projectId, list, refreshKey, folder, workspace
     ['Commands', <TeamCommands target={target} folder={folder} />],
   ]
   return <div data-testid={TID.TEAM_KIT} className="space-y-5 text-sm">
-    {view && view.total > 0 && <div className="space-y-2 rounded-xl bg-primary/10 p-3 text-xs font-medium text-primary">
-      <div className="flex flex-wrap justify-between gap-1"><span>{view.missing ? 'Finish your setup' : 'No pending steps'}</span><span>{view.missing} missing of {view.total}</span></div>
-      <progress className="block h-1.5 w-full accent-primary" aria-label="Setup items with no action pending" max={view.total} value={view.total - view.missing} />
-    </div>}
-    <section aria-label="Your agent sets up" className={group}>
-      {heading('Your agent sets up', 'Steps and tools the Team asked for. Your agent does them; you only sign in or give a key by name.')}
-      {error && !view && <p role="alert" className="text-xs text-destructive">{error}</p>}
-      {view && byPerson ? <ByPerson view={view} /> : <>
-        {setUp.length > 0 && <ul className="space-y-1.5">{setUp.map(item => <KitRow key={item.id} item={item} names={names} target={target} projectId={projectId} onChanged={setLine} />)}</ul>}
-        {steps}
-      </>}
-      <div className="flex flex-wrap items-center gap-2 pt-1">
-        {view && view.missing > 0 && <button type="button" onClick={apply} className="rounded-lg bg-primary px-2.5 py-1 text-xs font-semibold text-primary-foreground hover:opacity-90">Set me up</button>}
-        {view && <button type="button" aria-pressed={byPerson} onClick={() => setByPerson(!byPerson)} className="rounded-lg border border-border px-2.5 py-1 text-xs text-muted-foreground hover:bg-muted">{byPerson ? 'Back to the list' : 'Who has what'}</button>}
-      </div>
-      {line && <p role="status" className="text-xs text-muted-foreground">{line}</p>}
-    </section>
-    {yours.length > 0 && <section aria-label="Already yours" className={group}>
-      {heading('Already yours', 'Every agent in the Team has these. Nothing to do. Key values stay in the Vault.')}
-      <ul className="space-y-1.5">{yours.map(item => <KitRow key={item.id} item={item} names={names} target={target} projectId={projectId} onChanged={setLine} />)}</ul>
-    </section>}
-    <section aria-label="Add if you want" className={group}>
-      {heading('Add if you want', 'Copies for your own app. Optional.')}
-      {workspacePath?.startsWith('Crew/') && <details className="rounded-xl border border-border bg-muted/20 px-3 py-2">
-        <summary className="cursor-pointer text-sm font-medium">Project plugins</summary>
-        <DefaultPluginsPanel workspacePath={workspacePath} />
-      </details>}
-      {optional.map(([title, content]) => <details key={title} className="rounded-xl border border-border bg-muted/20 px-3 py-2">
-        <summary className="cursor-pointer text-sm font-medium">{title}</summary>
-        <div className="pt-2">{content}</div>
-      </details>)}
-    </section>
+    <TeamSetups key={`${target.connection || ''}:${target.project}`} target={target} projectId={projectId} list={list} refreshKey={refreshKey}>
+      {view && view.missing > 0 && <p className="text-xs text-muted-foreground">{view.missing} missing for you</p>}
+      <section aria-label="Your agent sets up" className={group}>
+        {heading('Your agent sets up', 'Steps and tools the Team asked for. Your agent does them; you only sign in or give a key by name.')}
+        {error && !view && <p role="alert" className="text-xs text-destructive">{error}</p>}
+        {view && byPerson ? <ByPerson view={view} /> : <>
+          {setUp.length > 0 && <ul className="space-y-1.5">{setUp.map(item => <KitRow key={item.id} item={item} names={names} target={target} projectId={projectId} onChanged={setLine} />)}</ul>}
+        </>}
+        <div className="flex flex-wrap items-center gap-2 pt-1">
+          {view && view.missing > 0 && !list?.to_do && <button type="button" onClick={apply} className="rounded-lg bg-primary px-2.5 py-1 text-xs font-semibold text-primary-foreground hover:opacity-90">Set me up</button>}
+          {view && <button type="button" aria-pressed={byPerson} onClick={() => setByPerson(!byPerson)} className="rounded-lg border border-border px-2.5 py-1 text-xs text-muted-foreground hover:bg-muted">{byPerson ? 'Back to the list' : 'Who has what'}</button>}
+        </div>
+        {line && <p role="status" className="text-xs text-muted-foreground">{line}</p>}
+      </section>
+      {yours.length > 0 && <section aria-label="Already yours" className={group}>
+        {heading('Already yours', 'Every agent in the Team has these. Nothing to do. Key values stay in the Vault.')}
+        <ul className="space-y-1.5">{yours.map(item => <KitRow key={item.id} item={item} names={names} target={target} projectId={projectId} onChanged={setLine} />)}</ul>
+      </section>}
+      <section aria-label="Add if you want" className={group}>
+        {heading('Add if you want', 'Copies for your own app. Optional.')}
+        {workspacePath?.startsWith('Crew/') && <details className="rounded-xl border border-border bg-muted/20 px-3 py-2">
+          <summary className="cursor-pointer text-sm font-medium">Project plugins</summary>
+          <DefaultPluginsPanel workspacePath={workspacePath} />
+        </details>}
+        {optional.map(([title, content]) => <details key={title} className="rounded-xl border border-border bg-muted/20 px-3 py-2">
+          <summary className="cursor-pointer text-sm font-medium">{title}</summary>
+          <div className="pt-2">{content}</div>
+        </details>)}
+      </section>
+    </TeamSetups>
   </div>
 }

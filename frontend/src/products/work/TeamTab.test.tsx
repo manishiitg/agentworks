@@ -67,7 +67,7 @@ it('keeps activity and agent links inside People, and project tools under More (
 // The compact link must select the one existing Team strip, not an in-card page.
 // Owner, 2026-11-17/18: the setup tab (Kit, formerly Todos; Get set up since 8 Dec) stays with no setup steps listed (#3141).
 it('deep-links into Get set up with progress and keeps the tab when the server lists none',async()=>{
- setupState.data={to_do:1,setups:[{id:'setup',title:'Example setup',revision:1,instruction_revision:1,instructions_available:true,done:1,total:2,for_you:true,assigned_to:[],people:[{person_id:'peer',name:'Colleague',done:2,total:2}]}]}
+ setupState.data={to_do:1,setups:[{id:'setup',pending:true,title:'Example setup',revision:1,instruction_revision:1,instructions_available:true,done:1,total:2,for_you:true,assigned_to:[],people:[{person_id:'peer',name:'Colleague',done:2,total:2}]}]}
  const host=document.createElement('div');document.body.append(host);const root=createRoot(host)
  try {
   await act(async()=>{openCrewAccess('setups-project','','team','setups');root.render(<TeamTab projectId="setups-project"/>)})
@@ -75,7 +75,7 @@ it('deep-links into Get set up with progress and keeps the tab when the server l
   expect(tabs().map(tab=>tab.textContent?.replace(/\s+/g,' ').trim())).toEqual(['Get set up1 left','People','Catch up','More'])
   const setup=()=>tabs().find(tab=>tab.textContent?.startsWith('Get set up'))!
   expect(setup().getAttribute('aria-selected')).toBe('true')
-  expect(host.textContent).toContain('Example setup');expect(host.textContent).toContain('you: 1 of 2');expect(host.textContent).toContain('Colleague✓')
+  expect(host.textContent).toContain('Example setup');expect(host.textContent).toContain('1 of 2')
   await act(async()=>setup().dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true})))
   expect(document.activeElement).toBe(tabs()[1])
   setupState.data={setups:[],to_do:0}

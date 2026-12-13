@@ -213,6 +213,39 @@ func TestTeamChecklistApplyStaysOwnAndKeyStatusIsLiveMetadata(t *testing.T) {
 	if strings.Contains(string(raw), `"state"`) || strings.Contains(string(raw), "fixture-private-value") || strings.Contains(string(raw), "fixture-team-value") {
 		t.Fatal("metadata store retained derived status or key values")
 	}
+	// The batch must exclude completed, skipped and other people's steps.
+	skipped, err := saveCrewChecklist(member, "team", crewChecklist{Title: "Skipped", Instruction: instruction, Items: items()}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = setCrewChecklistSkipped(member, "team", skipped.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	finished, err := saveCrewChecklist(member, "team", crewChecklist{Title: "Finished", Instruction: instruction, Items: items()}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = writeCrewChecklistProgress(member, "team", finished.ID, crewChecklistActor{person: "other", agent: "own"}, finished.Revision, receipt.Revision, map[string]bool{finished.Items[0].ID: true}, nil); err != nil {
+		t.Fatal(err)
+	}
+	_, batchFile, err := f.api.remainingSetupMessage(ctx, member, "team")
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, err := base64.StdEncoding.DecodeString(batchFile.Content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var refs []struct {
+		ID string `json:"setup_id"`
+	}
+	if err = json.Unmarshal(content, &refs); err != nil || len(refs) != 1 || refs[0].ID != setup.ID {
+		t.Fatalf("wrong remaining steps: %v %v", refs, err)
+	}
+	if w := call(map[string]any{"action": "setup_apply", "remaining": true, "target_agent_id": own["agent_id"], "submission_id": "apply-rest"}); w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+
 }
 
 // A person's native CLI agent has no app runtime info; it belongs to this Team's project through the Team's own
