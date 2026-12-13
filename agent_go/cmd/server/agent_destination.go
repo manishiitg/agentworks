@@ -34,6 +34,7 @@ type agentDestinationReport struct {
 }
 
 type agentAutomationInventory struct {
+	MovablePR       []string `json:"movable_pr_watch_ids,omitempty"`
 	Movable         []string `json:"movable_timer_ids,omitempty"`
 	Schedules       int      `json:"schedules"`
 	Watchers        int      `json:"watchers"`
@@ -45,6 +46,9 @@ func chatAutomationInventory(jobs []productScheduleJob) agentAutomationInventory
 	var out agentAutomationInventory
 	for _, job := range jobs {
 		s := job.Effective()
+		if portablePRWatch(s) {
+			out.MovablePR = append(out.MovablePR, s.ID)
+		}
 		if portableTimer(s) {
 			out.Movable = append(out.Movable, s.ID)
 		}

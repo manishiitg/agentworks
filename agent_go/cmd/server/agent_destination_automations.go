@@ -103,7 +103,16 @@ func (api *StreamingAPI) moveChatTimer(ctx context.Context, user, session, proje
 	}
 	for _, job := range jobs {
 		s := job.Schedule
-		if s.ID != id || !portableTimer(s) {
+		if s.ID != id {
+			continue
+		}
+		if portablePRWatch(s) {
+			staged = true
+			return stagePRWatch(ctx, user, conn, dest, tab, s, func() bool {
+				return api.pausePRWatch(ctx, user, project, s)
+			})
+		}
+		if !portableTimer(s) {
 			continue
 		}
 		staged = true
@@ -112,7 +121,7 @@ func (api *StreamingAPI) moveChatTimer(ctx context.Context, user, session, proje
 			return err == nil && !paused.Schedule.Enabled
 		})
 	}
-	return "", fmt.Errorf("choose one of this chat's recurring message schedules. Watchers and workflow timers cannot move this way")
+	return "", fmt.Errorf("choose one of this chat's recurring message schedules. Only reporting PR Watchers can move this way")
 }
 
 // Verify the paused destination before touching the original timer. Once the
