@@ -59,7 +59,7 @@ html[data-appearance-backdrop]{--aw-page-opacity:0}
   html[data-appearance-backdrop] [data-workspace-view]:not([data-workspace-view="context"]) > div {
     position: relative;
   }
-  html[data-appearance-backdrop] [data-workspace-view] :is(.project-page-header, header.sticky.top-0) {
+  html[data-appearance-backdrop] [data-workspace-view] :where(.project-page-header, header.sticky.top-0) {
     background-color: hsl(var(--background) / 0.84) !important;
     border-radius: 14px 14px 0 0;
   }
