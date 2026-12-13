@@ -1,3 +1,4 @@
+import { hasPluginDraft, rememberPluginDraft } from '../../utils/pluginDraftNotice'
 import { useEffect, useRef, useState } from 'react'
 import { AlertTriangle, RefreshCw, Plug, X } from 'lucide-react'
 import {
@@ -312,11 +313,15 @@ function SharedPluginNotice({ workspace, project, draft }: { workspace: string; 
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const generation = useRef(0)
-  const [drafted, setDrafted] = useState('')
+  useEffect(() => {
+    const refreshDrafts = () => setRows(current => [...current])
+    window.addEventListener('agentworks:plugin-drafted', refreshDrafts)
+    return () => window.removeEventListener('agentworks:plugin-drafted', refreshDrafts)
+  }, [])
   const [selected, setSelected] = useState('')
   const [expanded, setExpanded] = useState(false)
   const [query, setQuery] = useState('')
-  const visible = rows.filter(item => item.notice !== drafted)
+  const visible = rows.filter(item => !hasPluginDraft(project, item.id, item.digest))
   const active = visible.find(item => item.notice === selected) ?? visible[0]
   const matches = expanded ? visible.filter(item =>
     [item.name, item.description, item.publisher].some(value => value?.toLowerCase().includes(query.trim().toLowerCase()))
@@ -370,7 +375,7 @@ function SharedPluginNotice({ workspace, project, draft }: { workspace: string; 
       const fresh = next.find(item => item.notice === active.notice && item.id === active.id && item.digest === active.digest)
       if (!fresh) setError('This share changed. Check available plugins before continuing.')
       else if (!draft(fresh.id, fresh.digest, fresh.update)) setError('Open your own project chat to continue.')
-      else setDrafted(fresh.notice)
+      else rememberPluginDraft(project, fresh.id, fresh.digest)
     } catch {
       setRows([])
       setError('Could not check shared plugins. Reconnect and try again.')
