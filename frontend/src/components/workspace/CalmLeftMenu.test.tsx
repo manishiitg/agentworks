@@ -16,7 +16,7 @@ vi.mock('../../products/work/teamApi', () => ({
   // A project with no Team binding: its Team's projects are not read anywhere else.
   crewTerminalTarget: (project: string) => Promise.resolve({ project }),
 }))
-vi.mock('../../services/api', () => ({
+vi.mock('../../services/api', async importOriginal => ({  ...await importOriginal<typeof import('../../services/api')>(),
   default: { get: (...args: unknown[]) => mocks.apiGet(...args) },
 }))
 
