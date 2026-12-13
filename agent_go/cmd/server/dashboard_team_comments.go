@@ -27,7 +27,8 @@ const (
 // errNoTeamComments: the Team's server has no such copy yet, or is too old to keep comments.
 var errNoTeamComments = &wf.FileError{Status: 404, Code: "comments_unavailable", Message: "This page takes no comments from the Team yet."}
 
-// crewTeamArtifactCopy is the Team's copy of that name now and who last shared it; rel is "" when there is none.
+// crewTeamArtifactCopy is the Team's copy of that name now and its original maker (who first shared it);
+// rel is "" when there is none. Subsequent edits by other Team writers never reassign the maker (#7599).
 func crewTeamArtifactCopy(t crewTeam, id string) (rel, maker string, err error) {
 	if !dashboardTeamName.MatchString(id + ".html") {
 		return "", "", nil
@@ -37,16 +38,67 @@ func crewTeamArtifactCopy(t crewTeam, id string) (rel, maker string, err error) 
 		return "", "", err
 	}
 	defer l.db.Close()
+	latestAuthor := ""
 	for _, dir := range crewTeamArtifactDirs(t.Folder.Folders) {
-		err = l.db.QueryRow(`SELECT path,author FROM versions WHERE folder=? AND path=? AND hash IS NOT NULL`, l.folder, path.Join(dir, id+".html")).Scan(&rel, &maker)
+		err = l.db.QueryRow(`SELECT path,author FROM versions WHERE folder=? AND path=? AND hash IS NOT NULL`, l.folder, path.Join(dir, id+".html")).Scan(&rel, &latestAuthor)
 		if !errors.Is(err, sql.ErrNoRows) {
-			return rel, maker, err
+			break
 		}
+		err = nil
 	}
-	return "", "", nil
+	if err != nil || rel == "" {
+		return "", "", err
+	}
+	if recorded, ok := lookupArtifactTeamMaker(t.ProjectID, rel); ok {
+		return rel, recorded, nil
+	}
+	// Pre-existing Team copy shared before maker pinning: derive the original sharer from the earliest
+	// non-delete ledger event since the last delete of this path, falling back to versions.author.
+	maker = latestAuthor
+	var firstAuthor string
+	if e := l.db.QueryRow(`SELECT COALESCE(NULLIF(author,''), actor) FROM events WHERE folder=? AND path=? AND hash IS NOT NULL AND ordinal > COALESCE((SELECT MAX(ordinal) FROM events WHERE folder=? AND path=? AND hash IS NULL), -1) ORDER BY ordinal ASC LIMIT 1`, l.folder, rel, l.folder, rel).Scan(&firstAuthor); e == nil && strings.TrimSpace(firstAuthor) != "" {
+		maker = firstAuthor
+	}
+	if maker != "" {
+		recordArtifactTeamMakers(t.ProjectID, []string{rel}, maker)
+	}
+	return rel, maker, nil
 }
 
-// dropArtifactTeamComments takes a Team copy's comments with it when the copy leaves the Team's folder.
+func lookupArtifactTeamMaker(project, rel string) (string, bool) {
+	store, err := openArtifactCommentStore()
+	if err != nil {
+		return "", false
+	}
+	defer store.Close()
+	var maker string
+	if err := store.db.QueryRow(`SELECT maker FROM artifact_team_makers WHERE project=? AND path=?`, project, rel).Scan(&maker); err != nil || strings.TrimSpace(maker) == "" {
+		return "", false
+	}
+	return maker, true
+}
+
+// recordArtifactTeamMakers pins the original sharer of a newly shared Team artifact copy (#7599).
+// INSERT OR IGNORE ensures a teammate re-saving the file never becomes its maker.
+func recordArtifactTeamMakers(project string, paths []string, actor string) {
+	actor = strings.TrimSpace(actor)
+	if len(paths) == 0 || actor == "" {
+		return
+	}
+	store, err := openArtifactCommentStore()
+	if err != nil {
+		log.Printf("[ARTIFACT_COMMENTS] event=team_maker_not_noted project=%s copies=%d reason=%q", project, len(paths), err)
+		return
+	}
+	defer store.Close()
+	for _, rel := range paths {
+		if _, err := store.db.Exec(`INSERT OR IGNORE INTO artifact_team_makers(project,path,maker) VALUES(?,?,?)`, project, rel, actor); err != nil {
+			log.Printf("[ARTIFACT_COMMENTS] event=team_maker_not_noted project=%s copy=%s reason=%q", project, rel, err)
+		}
+	}
+}
+
+// dropArtifactTeamComments takes a Team copy's comments and pinned maker with it when the copy leaves the Team's folder.
 func dropArtifactTeamComments(project string, paths []string) {
 	if len(paths) == 0 {
 		return
@@ -60,6 +112,9 @@ func dropArtifactTeamComments(project string, paths []string) {
 	for _, rel := range paths {
 		if _, err := store.db.Exec(`DELETE FROM artifact_comments WHERE root=? AND dashboard=?`, artifactTeamRoot+project, rel); err != nil {
 			log.Printf("[ARTIFACT_COMMENTS] event=team_comments_kept project=%s copy=%s reason=%q", project, rel, err)
+		}
+		if _, err := store.db.Exec(`DELETE FROM artifact_team_makers WHERE project=? AND path=?`, project, rel); err != nil {
+			log.Printf("[ARTIFACT_COMMENTS] event=team_maker_kept project=%s copy=%s reason=%q", project, rel, err)
 		}
 	}
 }

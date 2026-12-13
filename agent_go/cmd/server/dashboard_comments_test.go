@@ -12,6 +12,7 @@ import (
 
 	"github.com/gorilla/mux"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/common"
+	"github.com/manishiitg/coding-agent-loop/workspace/dashboards"
 )
 
 // Comments on an Artifact (#7168): anyone who can open it comments; only its project's people send to the agent or
@@ -105,11 +106,14 @@ func TestArtifactCommentsGoToTheAgentThatMadeThePage(t *testing.T) {
 	owner := &UserClaims{UserID: "owner", Username: "owner"}
 	ctx := context.WithValue(context.Background(), UserContextKey, owner)
 	entries := map[string]ProductConversationRecord{}
+	agents := map[string]ProductAgentIdentity{}
 	for session, title := range map[string]string{"sess-main": "Main agent", "sess-plan": "Launch agent"} {
 		key := "team" + codeChatSideMarker + session
-		entries[productConversationRegistryEntryKey(crewProfileID, key)] = ProductConversationRecord{ProfileID: crewProfileID, ConversationKey: key, ResourceID: "team", SessionID: session, Title: title, WorkspacePath: externalCommandCrewRoot}
+		entryKey := productConversationRegistryEntryKey(crewProfileID, key)
+		entries[entryKey] = ProductConversationRecord{ProfileID: crewProfileID, ConversationKey: key, ResourceID: "team", SessionID: session, Title: title, WorkspacePath: externalCommandCrewRoot}
+		agents[entryKey] = ProductAgentIdentity{Name: title}
 	}
-	if err := defaultProductConversationRegistryStore().writeDocument(ctx, productConversationRegistryPath("owner"), productConversationRegistryDocument{Version: productConversationRegistryVersion, Entries: entries}); err != nil {
+	if err := defaultProductConversationRegistryStore().writeDocument(ctx, productConversationRegistryPath("owner"), productConversationRegistryDocument{Version: productConversationRegistryVersion, Entries: entries, Agents: agents}); err != nil {
 		t.Fatal(err)
 	}
 	dashboard := func(body map[string]any) *httptest.ResponseRecorder {
@@ -208,5 +212,127 @@ func TestArtifactCommentsGoToTheAgentThatMadeThePage(t *testing.T) {
 	shown, forAgent, _ := strings.Cut(message, agentOnlyMarker)
 	if sentTo != "sess-plan" || strings.Contains(shown, added.ID) || !strings.Contains(forAgent, added.ID) || !strings.Contains(message, "7 October") || list().Status != artifactCommentSent || listed.Agent != "Launch agent" {
 		t.Fatalf("sent to %q: %s %+v", sentTo, message, listed)
+	}
+}
+
+// Regression tests for A1 (co-owner comments must not reach owner's Only-me chat or arbitrary latest_agent)
+// and A2 (non-builder viewers must not see Agent; private chat Title must never leak as Agent name) (#7599).
+func TestArtifactCommentsA1A2VisibilityAndTitlePrivacy(t *testing.T) {
+	f, _ := newExternalCrewCommandFixture(t)
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	t.Setenv("MULTI_USER_MODE", "true")
+	t.Setenv("AUTH_SECRET", "artifact-comments-a1a2-secret")
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"creator","products":["work"]},{"id":"coowner","username":"coowner","role":"editor","products":["work"]},{"id":"viewer","username":"viewer","role":"viewer","products":["work"]}]}`)
+	if _, err := defaultProjectOwners().AddCoOwner("work", "test-team", "coowner"); err != nil {
+		t.Fatal(err)
+	}
+
+	owner := &UserClaims{UserID: "owner", Username: "owner"}
+	coowner := &UserClaims{UserID: "coowner", Username: "coowner"}
+	viewer := &UserClaims{UserID: "viewer", Username: "viewer"}
+	ownerCtx := context.WithValue(context.Background(), UserContextKey, owner)
+	coownerCtx := context.WithValue(context.Background(), UserContextKey, coowner)
+	viewerCtx := context.WithValue(context.Background(), UserContextKey, viewer)
+
+	// Owner has a private (Only-me, InTeam: false) chat whose Title contains sensitive text and no Identity.Name,
+	// plus a non-default visible side chat (to verify latest_agent fallback is removed).
+	privKey := "team" + codeChatSideMarker + "sess-private"
+	privEntryKey := productConversationRegistryEntryKey(crewProfileID, privKey)
+	sideKey := "team" + codeChatSideMarker + "sess-side"
+	sideEntryKey := productConversationRegistryEntryKey(crewProfileID, sideKey)
+	if err := defaultProductConversationRegistryStore().writeDocument(ownerCtx, productConversationRegistryPath("owner"), productConversationRegistryDocument{
+		Version: productConversationRegistryVersion,
+		Entries: map[string]ProductConversationRecord{
+			privEntryKey: {
+				ProfileID:       crewProfileID,
+				ConversationKey: privKey,
+				ResourceID:      "team",
+				SessionID:       "sess-private",
+				Title:           "Secret board acquisition notes",
+				WorkspacePath:   externalCommandCrewRoot,
+				UpdatedAt:       "2026-12-13T05:00:00Z",
+			},
+			sideEntryKey: {
+				ProfileID:       crewProfileID,
+				ConversationKey: sideKey,
+				ResourceID:      "team",
+				SessionID:       "sess-side",
+				Title:           "Side chat",
+				WorkspacePath:   externalCommandCrewRoot,
+				UpdatedAt:       "2026-12-13T05:05:00Z",
+			},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeCrewTeam(crewTeam{
+		ProjectID: "team",
+		OwnerID:   "owner",
+		On:        true,
+		Agents: map[string]crewTeamRegisteredAgent{
+			"priv-agent": {ID: "priv-agent", OwnerID: "owner", ChatKey: privKey, Name: "Private agent", InTeam: false},
+			"side-agent": {ID: "side-agent", OwnerID: "owner", ChatKey: sideKey, Name: "Side agent", InTeam: true},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Owner creates an Artifact from that private chat (so artifact_agents points to owner's Only-me chat).
+	raw, _ := json.Marshal(map[string]any{"action": "create", "workspace": externalCommandCrewRoot, "dashboard_id": "plan", "title": "Plan", "artifact": true, "files": map[string]string{"index.html": "<p>Draft</p>"}})
+	w := httptest.NewRecorder()
+	req := adminRequest(http.MethodPost, "/api/dashboards", string(raw), owner, nil)
+	f.api.handleDashboards(w, req.WithContext(context.WithValue(req.Context(), common.ChatSessionIDKey, "sess-private")))
+	if w.Code != http.StatusOK {
+		t.Fatalf("create artifact: %d %s", w.Code, w.Body.String())
+	}
+
+	target, err := f.api.dashboardTarget(ownerCtx, owner, externalCommandCrewRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := addArtifactComment(coownerCtx, target.Root, "plan", "coowner", "Please update Q4", "Draft", nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// A2: Owner's own view sees CanSend=true, but unnamed private chat falls back to "The agent", NEVER Record.Title.
+	ownerView, err := artifactCommentsView(ownerCtx, owner, target, "plan")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ownerView.CanSend || ownerView.Agent != "The agent" || strings.Contains(ownerView.Agent, "Secret") {
+		t.Fatalf("A2 owner view leaked private title or broke CanSend: %+v", ownerView)
+	}
+
+	// A2: Non-builder viewer must not receive Agent name at all.
+	viewerTarget := target
+	viewerTarget.Edit = false
+	viewerView, err := artifactCommentsView(viewerCtx, viewer, viewerTarget, "plan")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if viewerView.CanSend || viewerView.Agent != "" {
+		t.Fatalf("A2 non-builder viewer received agent info: %+v", viewerView)
+	}
+
+	// A1: Co-owner must NOT see or send comments to owner's Only-me chat (and no latest_agent fallback).
+	if chat, source, ok := artifactCommentAgent(coownerCtx, "coowner", target, "plan"); ok || source != "no_visible_agent" {
+		t.Fatalf("A1 coowner reached owner Only-me chat: ok=%t source=%q chat=%+v", ok, source, chat)
+	}
+	coownerView, err := artifactCommentsView(coownerCtx, coowner, target, "plan")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if coownerView.CanSend || coownerView.Agent != "" {
+		t.Fatalf("A1 coowner view advertised Only-me agent: %+v", coownerView)
+	}
+	sentToPrivate := false
+	prevSend := sendToProjectChat
+	sendToProjectChat = func(_ *StreamingAPI, chat crewOwnerChat, _, _, _ string) error {
+		sentToPrivate = true
+		return nil
+	}
+	t.Cleanup(func() { sendToProjectChat = prevSend })
+	if _, err := f.api.sendArtifactComments(coownerCtx, coowner, target, dashboards.Dashboard{ID: "plan", Title: "Plan"}, nil); err == nil || sentToPrivate {
+		t.Fatalf("A1 coowner sent comment to owner Only-me chat: err=%v sent=%t", err, sentToPrivate)
 	}
 }

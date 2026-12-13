@@ -95,4 +95,26 @@ func TestArtifactCommentsOnATeamCopyBelongToTheTeam(t *testing.T) {
 	if left, err := listArtifactComments(t.Context(), artifactTeamRoot+"team-test", "team/artifacts/plan.html"); err != nil || len(left) != 0 {
 		t.Fatalf("comments outlived the copy: %v %+v", err, left)
 	}
+
+	// A3 (#7599): after a Team copy is deleted, a new sharer becomes maker; a later re-save by another Team
+	// writer must NOT hijack maker privileges or lock out the real maker.
+	call("maker", http.MethodPut, file, "<p>Plan v2</p>", 200)
+	if err := json.Unmarshal([]byte(call("maker", http.MethodGet, "files", "", 200)), &listed); err != nil || len(listed.Files) != 1 {
+		t.Fatalf("Team files v2: %v %+v", err, listed)
+	}
+	// Another Team writer re-saves the Team copy file.
+	call("member", http.MethodPut, file+"&base="+listed.Files[0].Hash, "<p>Plan v2 edited by member</p>", 200)
+	c2 := comments(call("owner", http.MethodPost, plan, `{"action":"add","text":"Check v2"}`, 200))
+	id2 := c2.Comments[0].ID
+	// Member must NOT have become maker (403 on sent/answer and resolving someone else's comment).
+	call("member", http.MethodPost, plan, `{"action":"sent","comment_ids":["`+id2+`"]}`, 403)
+	call("member", http.MethodPost, plan, `{"action":"answer","comment_id":"`+id2+`","text":"Spoofed"}`, 403)
+	call("member", http.MethodPost, plan, `{"action":"resolve","comment_id":"`+id2+`"}`, 403)
+	// Original maker STILL has maker privileges.
+	if got := comments(call("maker", http.MethodPost, plan, `{"action":"sent","comment_ids":["`+id2+`"]}`, 200)); !got.Builder || got.Comments[0].Status != artifactCommentSent {
+		t.Fatalf("A3 real maker locked out after teammate resave: %+v", got)
+	}
+	if got := comments(call("maker", http.MethodPost, plan, `{"action":"answer","comment_id":"`+id2+`","text":"Fixed","agent":"Planner"}`, 200)); got.Comments[0].Status != artifactCommentAnswered {
+		t.Fatalf("A3 real maker cannot answer after teammate resave: %+v", got)
+	}
 }

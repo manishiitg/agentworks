@@ -80,6 +80,8 @@ created_at INTEGER NOT NULL)`,
 		`CREATE INDEX IF NOT EXISTS artifact_comments_page ON artifact_comments(root,dashboard)`,
 		`CREATE TABLE IF NOT EXISTS artifact_agents (
 root TEXT NOT NULL, dashboard TEXT NOT NULL, owner TEXT NOT NULL, chat_key TEXT NOT NULL, PRIMARY KEY(root,dashboard))`,
+		`CREATE TABLE IF NOT EXISTS artifact_team_makers (
+project TEXT NOT NULL, path TEXT NOT NULL, maker TEXT NOT NULL, PRIMARY KEY(project,path))`,
 	} {
 		if _, err = s.db.Exec(statement); err != nil {
 			s.Close()
@@ -268,25 +270,29 @@ func saveArtifactAgent(ctx context.Context, store *mcpOAuthStore, target dashboa
 	}
 }
 
-// artifactCommentAgent is the chat a page's comments go to: the one that last saved it while it exists, else the
-// project's main agent. ok is false where no agent of this server can change the page.
-func artifactCommentAgent(ctx context.Context, target dashboardTarget, id string) (chat crewOwnerChat, source string, ok bool) {
+// artifactCommentAgent is the chat a page's comments go to, listed strictly as the sender/viewer sees
+// them: the chat that last saved the page if visible to viewer, else a visible main agent. Never falls
+// back to an arbitrary latest chat so another person's Only-me chat cannot receive comments (#7599).
+func artifactCommentAgent(ctx context.Context, viewer string, target dashboardTarget, id string) (chat crewOwnerChat, source string, ok bool) {
 	if target.Kind != "crew" {
 		return chat, "not_a_project", false
 	}
 	if published, err := readPublishedProject(ctx, target.Root); err != nil || published != nil {
 		return chat, "published_source", false
 	}
-	projectOwner, found := crewProjectOwnerID(target.Root)
-	if !found {
-		return chat, "no_owner", false
+	viewer = strings.TrimSpace(viewer)
+	if viewer == "" {
+		return chat, "no_visible_agent", false
+	}
+	chats, err := crewOwnerChatRecords(ctx, viewer, crewProfileID, target.ID, target.Root)
+	if err != nil || len(chats) == 0 {
+		return chat, "no_visible_agent", false
 	}
 	if store, err := openArtifactCommentStore(); err == nil {
 		var owner, key string
 		err := store.db.QueryRowContext(ctx, `SELECT owner,chat_key FROM artifact_agents WHERE root=? AND dashboard=?`, target.Root, id).Scan(&owner, &key)
 		store.Close()
 		if err == nil {
-			chats, _ := crewOwnerChatRecords(ctx, owner, crewProfileID, target.ID, target.Root)
 			for _, c := range chats {
 				if c.OwnerID == owner && c.Record.ConversationKey == key {
 					return c, "made_it", true
@@ -294,20 +300,27 @@ func artifactCommentAgent(ctx context.Context, target dashboardTarget, id string
 			}
 		}
 	}
-	chats, err := crewOwnerChatRecords(ctx, projectOwner, crewProfileID, target.ID, target.Root)
-	if err != nil || len(chats) == 0 {
-		return chat, "no_chat", false
-	}
-	for _, c := range chats {
-		if c.Record.IsDefaultAgent {
-			return c, "main_agent", true
+	var fallback *crewOwnerChat
+	for i := range chats {
+		c := &chats[i]
+		if !c.Record.IsDefaultAgent {
+			continue
+		}
+		if c.OwnerID == viewer {
+			return *c, "main_agent", true
+		}
+		if fallback == nil {
+			fallback = c
 		}
 	}
-	return slices.MaxFunc(chats, func(a, b crewOwnerChat) int { return strings.Compare(a.Record.UpdatedAt, b.Record.UpdatedAt) }), "latest_agent", true
+	if fallback != nil {
+		return *fallback, "main_agent", true
+	}
+	return chat, "no_visible_agent", false
 }
 
 func artifactCommentAgentName(chat crewOwnerChat) string {
-	return firstNonEmptyTrimmed(chat.Identity.Name, chat.Record.Title, "The agent")
+	return firstNonEmptyTrimmed(chat.Identity.Name, "The agent")
 }
 
 // agentOnlyMarker starts the part of a message the chat does not show people (frontend chatMessageContent.ts).
@@ -433,7 +446,7 @@ func (api *StreamingAPI) sendArtifactComments(ctx context.Context, claims *UserC
 	if len(comments) == 0 {
 		return refuse(409, "nothing_new", "There are no new comments to send.")
 	}
-	chat, source, ok := artifactCommentAgent(ctx, target, document.ID)
+	chat, source, ok := artifactCommentAgent(ctx, claims.UserID, target, document.ID)
 	if !ok {
 		return refuse(409, source, "No agent here can change this page. Ask the person who made it.")
 	}
@@ -497,10 +510,16 @@ func artifactCommentsView(ctx context.Context, claims *UserClaims, target dashbo
 	for i := range comments {
 		comments[i].CanResolve = builder || comments[i].By == claims.UserID
 	}
-	chat, source, ok := artifactCommentAgent(ctx, target, id)
-	view := artifactCommentsPage{Comments: comments, Me: claims.UserID, Builder: builder, CanSend: builder && ok}
-	if ok {
-		view.Agent = artifactCommentAgentName(chat)
+	view := artifactCommentsPage{Comments: comments, Me: claims.UserID, Builder: builder}
+	var chat crewOwnerChat
+	source := "not_builder"
+	if builder {
+		var ok bool
+		chat, source, ok = artifactCommentAgent(ctx, claims.UserID, target, id)
+		if ok {
+			view.CanSend = true
+			view.Agent = artifactCommentAgentName(chat)
+		}
 	}
 	teamPage, shared := artifactTeamPageOf(claims, target, id)
 	if shared {
@@ -657,7 +676,7 @@ func (api *StreamingAPI) handleDashboardCommentTool(w http.ResponseWriter, r *ht
 			}
 		}
 		if name == "" {
-			if chat, _, ok := artifactCommentAgent(r.Context(), target, id); ok {
+			if chat, _, ok := artifactCommentAgent(r.Context(), claims.UserID, target, id); ok {
 				name = artifactCommentAgentName(chat)
 			}
 		}
