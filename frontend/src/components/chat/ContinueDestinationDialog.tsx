@@ -41,7 +41,7 @@ export function ContinueDestinationDialog({ project, chatKey, tabId, close }: {
       const { ref } = await teamRequest<{ ref: string }>({ project }, route, 'POST', { key: chatKey, place })
       if (!dialog.current?.open) return
       const task = place.kind === 'ssh'
-        ? 'Continue this chat on the selected dev box. Call server_project_files action=continue_on_machine once with a handoff_note covering the task, decisions, progress and next step. The selection supplies the machine and project. Do not transfer files, accounts or schedules. Tell me where the chat opened.'
+        ? 'Continue this chat on the selected dev box. Use server_project_files action=continue_online_plan, review proposed files, setup and branches, then call continue_online_propose once with a handoff_note and any needed changes. The machine uses its own accounts. Never send credentials. Tell me what to review on the card.'
         : CONTINUE_ONLINE_ASK
       const prompt = task + ' Pass server="' + ref + '" on every continuation call. If the selection fails, stop and tell me. Never substitute another destination.'
       if (sendToTab(tabId, prompt)) close()
@@ -63,7 +63,7 @@ export function ContinueDestinationDialog({ project, chatKey, tabId, close }: {
     {choice ? <>
       <div className="break-words font-medium">{choice.project_name}</div>
       <p className="my-3 text-xs leading-5 text-muted-foreground">{choice.kind === 'ssh'
-        ? 'Starts a new chat with recent conversation text and a note. Uses the dev box’s own accounts. Files and schedules stay on your Mac.'
+        ? 'Starts a separate chat with recent conversation text and a note. Review files, setup and Git branches before sending. The box uses its own accounts. Schedules stay on your Mac.'
         : 'Your agent reviews recent work and selected files before continuing on the organization server. You can close your Mac once the chat moves.'}</p>
       <button disabled={busy} onClick={() => void confirm(choice)} className="flex w-full items-center justify-center gap-2 rounded-lg bg-primary px-3 py-2 text-primary-foreground disabled:opacity-60">
         <span className="truncate">{busy ? 'Checking…' : 'Continue on ' + choice.name}</span><ArrowRight size={15} />

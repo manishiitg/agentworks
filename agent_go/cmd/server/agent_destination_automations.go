@@ -161,7 +161,7 @@ func (api *StreamingAPI) moveChatTimer(ctx context.Context, user, session, proje
 	}
 	continueOnlineCards.Lock()
 	plan := continueOnlineCards.plans[continueOnlineCardKey(user, session)]
-	if plan == nil || plan.Status != "moved" || plan.Done == nil || plan.macProject != project || plan.sourceKey != chat || plan.Done.ChatID == "" || plan.Done.Project != plan.ProjectID {
+	if plan == nil || plan.Machine || plan.Status != "moved" || plan.Done == nil || plan.macProject != project || plan.sourceKey != chat || plan.Done.ChatID == "" || plan.Done.Project != plan.ProjectID {
 		continueOnlineCards.Unlock()
 		return "", fmt.Errorf("continue this chat online first, then move its schedule from this same chat")
 	}

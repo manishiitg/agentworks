@@ -10,7 +10,7 @@ type Repo = { name: string; remote: string; branch: string; checkout: string; ch
 
 /** What the Mac says would move (continue_online.go continueOnlinePlan); the card only shows it. */
 type ContinueOnlinePlan = {
-  server: string; project_name: string; new_project: boolean; chat: string; messages: number
+  machine?: boolean; server: string; project_name: string; new_project: boolean; chat: string; messages: number
   repos: Repo[]; files: Line[]; setup: Line[]; skipped: string[]; problem?: string; ready: boolean
   can_add_key?: boolean; owner_name?: string
   id?: string; status?: 'proposed' | 'moving' | 'moved' | 'failed'; note?: string
@@ -117,7 +117,8 @@ function PlanCard({ project, chatKey, tabId, streaming }: { project: string; cha
   }
   const section = 'mt-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground'
   const moving = plan.status === 'moving'
-  const title = plan.status === 'moved' ? `Working online in ${plan.project_name}` : moving ? `Moving to ${plan.project_name}…` : plan.status === 'failed' ? `Move to ${plan.project_name} stopped` : `Move to ${plan.project_name}${plan.new_project ? ' (new)' : ''}`
+  const destination = plan.machine ? `${plan.server} · ${plan.project_name}` : plan.project_name
+  const title = plan.status === 'moved' ? `Chat started in ${destination}` : moving ? `Sending to ${destination}…` : plan.status === 'failed' ? `Transfer to ${destination} stopped` : `Continue in ${destination}${plan.new_project ? ' (new)' : ''}`
   const showPlan = plan.status === 'proposed' || plan.status === 'failed'
   const setupKept = plan.setup.filter(line => !line.dropped).length
   const movedFiles = [
@@ -143,7 +144,7 @@ function PlanCard({ project, chatKey, tabId, streaming }: { project: string; cha
               {plan.can_add_key
                 ? <button type="button" disabled={!!busy} className="underline disabled:opacity-50" onClick={() => void act('add_key')}>{busy === 'add_key' ? 'Adding…' : 'Add GITHUB_TOKEN from your Vault'}</button>
                 : `Ask ${plan.owner_name || 'the project\'s owner'} to add it to ${plan.project_name}'s vault.`}</p>}
-            {repo.fetch === 'unknown' && <p className="mt-1 text-muted-foreground">If it's private, add GITHUB_TOKEN to the new online project's vault after the move.</p>}
+            {repo.fetch === 'unknown' && <p className="mt-1 text-muted-foreground">{plan.machine ? 'Private repositories need GitHub access on the dev box.' : 'For a private repository, add GITHUB_TOKEN to the online project’s vault after the move.'}</p>}
             <ul className="mt-0.5 pl-1">{shown.map(line => lineRow(`${repo.name}/${line.path}`, line.path, line))}</ul>
             {hidden > 0 && <button type="button" className="pl-1 text-[11px] text-primary" onClick={() => setOpen(current => ({ ...current, [repo.name]: true }))}>{count(hidden, 'other change')} stay here (not written by this chat) · show</button>}
           </div>
@@ -174,12 +175,12 @@ function PlanCard({ project, chatKey, tabId, streaming }: { project: string; cha
         <button type="button" disabled={!!busy} className="rounded-md border border-border px-3 py-1.5 hover:bg-muted disabled:opacity-50" onClick={() => void act('stop')}>{busy === 'stop' ? 'Stopping…' : 'Stop'}</button>
       </div>}
       {plan.status === 'moved' && plan.done && <p className="mt-2 text-muted-foreground">
-        {plan.done.agent || 'The online agent'} works in {plan.done.project_name} with your Mac closed; it's under this chat in the left menu. Only you can see it until you share it. Anything you type here now is separate.
+        {plan.done.agent || 'The online agent'} runs in {destination}. Look for it in this project’s left menu. Only you can see it until you share it. Anything you type here now is separate.
         {plan.done.follow_up && startedHere.current !== plan.id && <>{' '}<button type="button" className="text-primary underline" onClick={() => { followed.current = plan.id || ''; sendToTab(tabId, plan.done!.follow_up!) }}>Ask this chat's agent to answer its question</button></>}
       </p>}
       {error && <p role="alert" className="mt-2 text-destructive">{error}</p>}
       {showPlan && <div className="mt-3 flex flex-wrap gap-2">
-        <button type="button" disabled={!!busy} className="rounded-md bg-primary px-3 py-1.5 text-primary-foreground disabled:opacity-50" onClick={() => void act('move')}>{busy === 'move' ? 'Starting…' : plan.status === 'failed' ? 'Try again' : 'Move online'}</button>
+        <button type="button" disabled={!!busy} className="rounded-md bg-primary px-3 py-1.5 text-primary-foreground disabled:opacity-50" onClick={() => void act('move')}>{busy === 'move' ? 'Starting…' : plan.status === 'failed' ? 'Try again' : plan.machine ? 'Send to dev box' : 'Move online'}</button>
         <button type="button" disabled={!!busy} className="rounded-md border border-border px-3 py-1.5 hover:bg-muted disabled:opacity-50" onClick={() => setEditing(value => !value)}>{editing ? 'Done editing' : 'Edit'}</button>
         <button type="button" disabled={!!busy} className="rounded-md px-3 py-1.5 hover:bg-muted disabled:opacity-50" onClick={() => void act('cancel')}>Cancel</button>
         {editing && <span className="self-center text-[11px] text-muted-foreground">Untick what stays here. To add a file, tell the agent.</span>}

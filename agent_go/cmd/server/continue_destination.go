@@ -45,7 +45,7 @@ func (src continueSource) resolve(ref, action string) (*continuePick, error) {
 	}
 	if ok {
 		p := v.(*continuePick)
-		if ref == p.ref && (p.place.Kind == "ssh") == (action == "continue_on_machine") {
+		if ref == p.ref && (action != "continue_on_machine" || p.place.Kind == "ssh") {
 			return p, nil
 		}
 	}

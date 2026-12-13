@@ -85,6 +85,9 @@ func (api *StreamingAPI) continueOnlinePlanTool(ctx context.Context, userID, mac
 		out["destination_check"] = api.agentDestinationCheck(ctx, userID, plan.conn, plan.macRoot, plan.macProject, plan.sourceKey, plan.requirements)
 	}
 	out["next"] = "Review it against what the online agent needs. Then call continue_online_propose once with changes (only if you drop, keep a shell-made change, or add a file, each with a reason) and handoff_note. If you pass no changes and no GitHub key is missing, the move starts by itself on the card; otherwise the card waits for the person's click."
+	if plan.Machine {
+		out["next"] = "Review the proposed files, setup and branches. Use continue_online_propose with the same destination and a handoff note. The machine uses its own accounts. Never include secret values."
+	}
 	return out, nil
 }
 
@@ -119,6 +122,9 @@ func (api *StreamingAPI) continueOnlinePropose(ctx context.Context, userID, sess
 	if plan.Problem != "" {
 		log.Printf("[CONTINUE_ONLINE] event=propose_refused project=%s reason=%q", macProject, plan.Problem)
 		return nil, fmt.Errorf("%s", plan.Problem)
+	}
+	if plan.Machine && keepAI {
+		return nil, fmt.Errorf("a dev box uses its own AI account; sign in there first")
 	}
 	if keepAI {
 		report := agentDestinationReport{Source: plan.requirements}
@@ -175,6 +181,9 @@ func (api *StreamingAPI) continueOnlinePropose(ctx context.Context, userID, sess
 	}
 	out["card"] = "shown above the message box"
 	out["next"] = "The plan card is waiting for the person because you changed the plan or a GitHub key is missing. Tell them in one line what to check and to click Move online. Do not move anything yourself; if they ask for a change, propose again."
+	if plan.Machine {
+		out["next"] = "Review files, setup and branches on the card before sending to the dev box. The machine uses its own accounts."
+	}
 	return out, nil
 }
 
@@ -380,6 +389,9 @@ func (api *StreamingAPI) handleContinueOnlineCard(w http.ResponseWriter, r *http
 // continueOnlineAddKey copies this Mac's GITHUB_TOKEN (the project's GitHub connection, else the person's own Vault
 // key) into the online project's vault, which only its owner and co-owners may change (the server checks).
 func (api *StreamingAPI) continueOnlineAddKey(ctx context.Context, userID string, plan *continueOnlinePlan) error {
+	if plan.Machine {
+		return fmt.Errorf("set up GitHub on the machine; Mac credentials do not move")
+	}
 	if plan.ProjectID == "" {
 		return fmt.Errorf("the online project is made by the move; add GITHUB_TOKEN to its vault after it")
 	}
@@ -468,6 +480,18 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 	if stopped() {
 		return
 	}
+	conn := plan.conn
+	if plan.Machine {
+		n := step("Checking the linked machine project")
+		ctx = context.WithValue(ctx, UserContextKey, &UserClaims{UserID: userID, Username: userID})
+		current, err := handoffMachine(ctx, userID, plan.macProject, plan.conn.ID, plan.ProjectID)
+		if err != nil {
+			fail(n, "machine_unavailable", "linked project unavailable", err.Error())
+			return
+		}
+		conn = current
+		finish(n, "Machine project checked")
+	}
 	if plan.NewProject && plan.ProjectID == "" {
 		n := step("Making " + plan.ProjectName)
 		made, err := api.createOnlineProjectFromMac(ctx, userID, plan.macProject, plan.conn, plan.ProjectName)
@@ -546,7 +570,7 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 				problems = append(problems, file.Path+": could not be read")
 				continue
 			}
-			if _, err := callServerTool(ctx, userID, plan.conn, "files", map[string]any{"action": "write", "crew_id": plan.ProjectID, "path": file.To, "content_base64": base64.StdEncoding.EncodeToString(data)}); err != nil {
+			if _, err := callServerTool(ctx, userID, conn, "files", map[string]any{"action": "write", "crew_id": plan.ProjectID, "path": file.To, "content_base64": base64.StdEncoding.EncodeToString(data)}); err != nil {
 				problems = append(problems, file.Path+": "+err.Error())
 				continue
 			}
@@ -564,7 +588,7 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 		if len(data) <= continueOnlineHistoryLimit {
 			break
 		}
-		history = history[len(history)/4:] // the oldest part goes first
+		history = history[max(1, len(history)/4):] // the oldest part goes first
 	}
 	if stopped() {
 		return
@@ -575,7 +599,13 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 	}
 	n := step("Starting the online agent with the conversation")
 	var reply continueOnlineReply
-	err := api.continueOnlineRemote(ctx, userID, plan.conn, plan.team, map[string]any{"project_id": plan.ProjectID, "name": plan.Chat, "source": plan.macName, "source_key": plan.sourceKey, "mac_project": plan.macProject, "branches": metaBranches, "message": continueOnlineFirstMessage(plan, branches, copied, problems), "history": history, "ai": plan.model}, &reply)
+	message := continueOnlineFirstMessage(plan, branches, copied, problems)
+	var err error
+	if plan.Machine {
+		err = api.sendMachineHandoff(ctx, userID, plan.macProject, conn, plan.ProjectID, machineChatInput{Name: plan.Chat, Note: message, History: history}, &reply)
+	} else {
+		err = api.continueOnlineRemote(ctx, userID, conn, plan.team, continuationInput{ProjectID: plan.ProjectID, Name: plan.Chat, Source: plan.macName, SourceKey: plan.sourceKey, MacProject: plan.macProject, Branches: metaBranches, Message: message, History: history, AI: plan.model}, &reply)
+	}
 	if err != nil {
 		errDetail := laptopActionErrorText(err.Error())
 		fail(n, "start_agent_failed", errDetail, "The online agent could not be started: "+errDetail+". Try again.")
@@ -593,7 +623,7 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 		text += " and working"
 	default:
 		text += "; it asked for something, and this chat's agent answers it"
-		done.FollowUp = fmt.Sprintf("The online agent %q in %s asked:\n\n%s\n\nAnswer it with server_project_files action=continue_online_answer (project=%s, chat_id=%s, message). Copy a missing file first with action=write (project=%s). Repeat until it says it is ready, then tell me in one line where the chat continues.", reply.Name, plan.ProjectName, reply.Reply, plan.ProjectID, reply.ChatID, plan.ProjectID)
+		done.FollowUp = fmt.Sprintf("The online agent %q in %s asked:\n\n%s\n\nAnswer it with server_project_files action=continue_online_answer (project=%s, chat_id=%s, message). Copy a missing file first with action=write (project=%s, server=%s). Use only the destination’s own credentials; never send secret values. Repeat until it says it is ready, then tell me in one line where the chat continues.", reply.Name, plan.ProjectName, reply.Reply, plan.ProjectID, reply.ChatID, plan.ProjectID, conn.ID)
 	}
 	update(func() { plan.Done, plan.Status = done, "moved" })
 	finish(n, text)
