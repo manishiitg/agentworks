@@ -66,13 +66,3 @@ func replaceAppReferences(files map[string]string, ids map[string]string) {
 func workflowReceiptKey(target, team, source, workflow string) string {
 	return "release:" + target + ":" + appReleaseID(team, source, "workflow:"+workflow)
 }
-
-func unsharedWorkflows(ids []string, online map[string]string) []string {
-	var pending []string
-	for _, id := range ids {
-		if online[id] == "" && !appSelected(pending, id) {
-			pending = append(pending, id)
-		}
-	}
-	return pending
-}

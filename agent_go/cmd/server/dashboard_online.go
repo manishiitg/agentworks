@@ -205,14 +205,6 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 	out.stage = "dependencies"
 	out.Links = links
 	teamApp := !localOnly && !standalone && !out.Machine
-	if teamApp {
-		out.Links.Workflows = unsharedWorkflows(links.Workflows, dest.WorkflowRoutes)
-		in.Workflows = unsharedWorkflows(in.Workflows, dest.WorkflowRoutes)
-		out.Links.Timers = nil
-		if len(in.Timers) > 0 {
-			return out, fmt.Errorf("App sharing keeps schedules on this computer. Share schedules separately")
-		}
-	}
 	out.LocalAgents, err = appAgents(ctx, claims.UserID, t)
 	if err != nil {
 		return out, err
@@ -365,6 +357,14 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 			selected = append(selected, job)
 		}
 	}
+	if teamApp {
+		selection, phase := out.Links, "review"
+		if publishing {
+			selection, phase = in.appLinks, "publish"
+		}
+		log.Printf("[APP_PUBLISH] event=links_selected project=%q target=%q app=%q phase=%s workflows=%d agents=%d timers=%d tables=%d assets=%d functions=%d required_functions=%d",
+			t.ID, in.Online, id, phase, len(selection.Workflows), len(selection.Agents), len(selection.Timers), len(selection.Tables), len(selection.Assets), len(selection.Functions), len(selection.Required))
+	}
 	out.stage = "link_validation"
 	if mode == "save_links" || publishing {
 		for _, id := range in.Timers {
@@ -442,9 +442,7 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 	if (!dest.Saved && !dest.SetupPending) || dest.Machine != out.Machine || (!standalone && !out.Machine && dest.Link == "") {
 		return out, fmt.Errorf("The server did not confirm the app. Check the destination before retrying")
 	}
-	if teamApp {
-		log.Printf("[APP_PUBLISH] event=linked_workflows offered=%d shared=%d project=%q target=%q app=%q", len(out.Links.Workflows), len(release.Workflows), t.ID, in.Online, id)
-	}
+
 	out.Target, out.Link = dest.Target, dest.Link
 	release.AgentRoutes = dest.Routes
 	out.Routes = dest.Routes
