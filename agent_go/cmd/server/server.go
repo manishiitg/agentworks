@@ -1992,10 +1992,38 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 	// tokens count toward, and are limited by, the target's owner.
 	botTokenOwner := botRouteTokenOwner(r.Context(), currentUserID, accountScope.WorkspacePath)
 	turnProvider, turnConnectionID := api.finalQueryTurnConnection(r.Context(), req, sessionID)
-	_, accountScopeErr := crewChatUsesPersonalAccountScope(r.Context(), currentUserID, sessionID, req, resolvedProfile, turnProvider, turnConnectionID)
-	if accountScopeErr != nil {
-		http.Error(w, accountScopeErr.Error(), http.StatusConflict)
+	projectOwned, projectErr := projectAgentSession(req.AgentProfileConversationKey, sessionID)
+	if projectErr != nil || projectOwned && !isServerAccountConnection(turnConnectionID) {
+		log.Printf("[PROJECT_AGENT] event=refused session=%q reason=project_account_required", sessionID)
+		externalError(w, 409, "project_account_required", "Check the project's company AI account before continuing.")
 		return
+	}
+	if projectOwned {
+		sender := currentUserID
+		if ask, _ := r.Context().Value(crewMacSharedAskKey{}).(*crewMacSharedAsk); ask != nil && ask.Sender != "" {
+			sender = ask.Sender
+		}
+		project := crewResourceProjectID(req.AgentProfileConversationKey)
+		if !containsID(projectAgentAudience(project), sender) {
+			log.Printf("[PROJECT_AGENT] event=refused session=%q reason=project_access", sessionID)
+			externalError(w, 403, "project_access", "Open a project you have access to.")
+			return
+		}
+		req.AskedBy = sender
+		req.CrewGuestCaller = sender
+		req.PinRunMode = true
+		req.SharedAgentSender = sender
+		req.LaptopConnection = nil
+		req.DisableLiveInputDelivery = true
+		accountScope.Principal = sender
+		botTokenOwner = sender
+		log.Printf("[PROJECT_AGENT] event=turn project=%q user=%q session=%q", project, sender, sessionID)
+	} else {
+		_, accountScopeErr := crewChatUsesPersonalAccountScope(r.Context(), currentUserID, sessionID, req, resolvedProfile, turnProvider, turnConnectionID)
+		if accountScopeErr != nil {
+			http.Error(w, accountScopeErr.Error(), http.StatusConflict)
+			return
+		}
 	}
 	accountScope.TokenOwner = botTokenOwner
 	req.tokenOwner = botTokenOwner
