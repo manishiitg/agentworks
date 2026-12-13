@@ -13,6 +13,12 @@ and export mechanics. Use the shared floating MotionControls toolbar by default;
 this does not prescribe the page layout or palette. Honor requests for different
 controls, styling or placement.
 
+### Choose the view
+
+When the style is open, prefer [3D scenes](scene.md) for motion that benefits from depth. Ask yourself what a change of viewpoint reveals. For a product tour, rotate the product to reveal a hidden control. For a team introduction, follow one task between workstations and hold on the result.
+
+For data playback, let the question drive the view. Trace shipments between continents on a globe when the routes matter. To rank delivery times, use aligned bars. If both matter, link the selected route to its bar and keep values readable while the camera moves. Use recorded locations and times for measured movement. If the data only gives totals, show the totals without inventing paths.
+
 ### Plan the sequence
 
 Choose a readable opening, one meaningful change and a settled result. For a ten-second comparison, show the baseline for two seconds, reveal the change over five, then hold the labelled outcome for three. Adjust to the material. Keep the scale, colours and landmark positions stable so the viewer can follow the same items. Stagger only when order carries meaning.

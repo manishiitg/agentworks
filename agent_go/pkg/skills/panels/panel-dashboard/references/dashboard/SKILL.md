@@ -8,7 +8,7 @@ Page look: `dashboard action=list` returns `page_look`, the look every page foll
 
 Dashboard work stays in the project's dashboard list. “Move this dashboard to React” means the hosted dashboard, not a separate Vite app or localhost server. Read the React section in the detailed procedure; a successful npm build alone is not a completed dashboard. Do not claim it is done until dashboard action=list shows it and dashboard action=link returns its link.
 
-For 3D scenes in dashboards or Artifacts, including camera motion, read [the 3D starter](references/scene.md). It includes a self-contained camera and a seekable tour. Choose a compatible renderer for the task.
+For motion dashboards, prefer 3D when depth helps explain a place, object, route or handoff, even if the person never mentions 3D. Honor their requested style and keep precise comparisons on a flat, shared scale. For 3D scenes in dashboards or Artifacts, including camera motion, read [the 3D starter](references/scene.md). It includes a self-contained camera and a seekable tour. Choose a compatible renderer for the task.
 
 Before authoring a dashboard, read [the detailed procedure](references/authoring.md).
 
@@ -35,7 +35,7 @@ To inspect an earlier version, open the exact revision from get's history; dashb
 
 Dashboards and Artifacts have no chat: no Ask button, chat panel or "ask about this" menu, and a page cannot send messages into a chat. People ask in the project's own chat (or the owner shares an agent as a bot). For an action started from the page, use a function button.
 
-When playback, a motion dashboard or a video export is requested, Read [the detailed procedure](references/motion-guide.md). A page that uses report.motion.create or MotionControls is a motion dashboard automatically (no label to set); it is listed only in the left menu (with a play icon) and opens full width, where the header has Export video (people who build the project) and Videos (everyone who can open it). Use the shared MotionControls toolbar by default (a bare `<MotionControls/>` controls the page's clock), floating within the authored playback area; its placement, appearance and controls stay customizable. MP4 export is optional.
+When playback, a motion dashboard or a video export is requested, read [the detailed procedure](references/motion-guide.md). A page that uses report.motion.create or MotionControls is a motion dashboard automatically (no label to set); it is listed only in the left menu (with a play icon) and opens full width, where the header has Export video (people who build the project) and Videos (everyone who can open it). Use the shared MotionControls toolbar by default (a bare `<MotionControls/>` controls the page's clock), floating within the authored playback area; its placement, appearance and controls stay customizable. MP4 export is optional.
 
 For a list of the current person’s projects, read the “Projects created by the current person” section in references/authoring.md. Use the server-bound `{"$current_user_id":true}` SQL parameter on `created_by_user_id`, across dashboard, chat and MCP; keep existing shared access.
 

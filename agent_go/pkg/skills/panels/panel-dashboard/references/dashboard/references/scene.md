@@ -10,7 +10,7 @@ assets. Keep live data in dashboards. Never embed private data in shared art.
 
 ## Compose a readable scene
 
-Use depth when it explains a spatial relationship. For a warehouse layout, frame the whole floor first, highlight the selected bay and keep the aisle labels anchored as the camera moves. Give the reader a way back to the overview. For comparing quantities alone, use aligned bars.
+For motion dashboards, prefer 3D when position, shape or movement through space carries meaning. For a warehouse layout, frame the whole floor first, highlight the selected bay and keep the aisle labels anchored as the camera moves. Give the reader a way back to the overview. For stock by shelf, use the recorded bay and level to place each highlight. Keep counts in a flat overlay so perspective cannot distort the comparison.
 
 Fit the subject to the available viewport on resize, with space for controls. Keep the horizon stable and avoid moving the camera and the subject together unless needed. Use a key light and soft fill for solid meshes. Check silhouettes against both themes. Keep labels in a readable overlay and hide overlapping secondary labels before shrinking type.
 
