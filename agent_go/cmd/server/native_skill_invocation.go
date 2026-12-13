@@ -149,7 +149,7 @@ func currentNativeSkillChoices(snapshot runtimeSkillsResponse, requestedProvider
 			}
 		}
 		if skill.PluginRelease != "" {
-			if !generated || projectOnly {
+			if !generated || projectOnly || !skills.PluginRuntimeDocumentsOnly(skill) {
 				continue
 			}
 			if out.projected == nil {
@@ -409,6 +409,10 @@ func (api *StreamingAPI) prepareRequestedSkill(r *http.Request, req *QueryReques
 		}
 		if strings.HasPrefix(skill.ID, "plugin:") {
 			name := skill.Name
+			if skill.NativePath != "" && !skills.VerifyPluginProjection(skills.WithPluginActor(request.Context(), personalPluginActor(request.Context(), req.SelectedFolder)), getWorkspaceAPIURL(), req.SelectedFolder, name, skill.pluginPath, snapshot.Directory, skill.NativePath) {
+				log.Printf("[PLUGINS] event=dispatch_refused session=%s provider=%s reason=unverified_projection", session, provider)
+				return r, fmt.Errorf("This plugin's prepared files no longer match its release. Refresh the chat's skills and select it again.")
+			}
 			req.pluginTurn.file = skill.pluginPath
 			req.pluginTurn.attempted = newPluginAttempt()
 			req.requestedSkillName = name

@@ -120,6 +120,12 @@ func loadOneAttachable(workspaceAPIURL, workspacePath, folderName string) (*llmt
 		if err := workspaceSkillCall(context.Background(), workspaceAPIURL, "files", map[string]any{"workspace_path": workspacePath, "name": folderName, "plugin_path": parsed.FilePath}, &result); err != nil {
 			return nil, fmt.Errorf("loading plugin release: %w", err)
 		}
+		for _, file := range result.Files {
+			if !projectionDocument(file.RelPath) || !projectionText(file.Content) {
+				log.Printf("[PLUGINS] event=projection_skipped workspace=%q reason=reader_only_assets", workspacePath)
+				return nil, fmt.Errorf("plugin has non-document assets; use read_skill")
+			}
+		}
 		skill.SupportingFiles = result.Files
 		skill.Metadata = map[string]string{"agentworks-release": PluginProjectionID(parsed.FilePath)}
 
