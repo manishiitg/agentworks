@@ -511,6 +511,13 @@ func TestServerCoOwnersReachEachOthersAgents(t *testing.T) {
 	}
 	ownerChat, otherChat := chat("owner", "team:chat:lead"), chat("other", "team:chat:helper")
 	ownerCtx, otherCtx := internalBotRequestContext(t.Context(), "owner"), internalBotRequestContext(t.Context(), "other")
+	// #7763: seeing a fellow builder's chat is not permission to promote it.
+	if got, reason := ownProjectAgentSource(otherCtx, "team", "other", "helper"); reason != "" || got.SessionID != otherChat.SessionID {
+		t.Fatalf("co-owner's own source: %q", reason)
+	}
+	if _, reason := ownProjectAgentSource(otherCtx, "team", "other", "lead"); reason != "own_side_chat_required" {
+		t.Fatalf("another builder's source: %q", reason)
+	}
 	ownerAddress := bridgeChatAddress("owner", "work", "team", ownerChat.ConversationKey)
 	// A co-owner's own chat is a hosted agent like the owner's (its project is the owner's).
 	otherAgent, err := f.api.registerHostedBridgeChat(otherCtx, "other", hostedBridgeBinding{Profile: crewProfileID, Project: "team", Chat: otherChat.ConversationKey})
