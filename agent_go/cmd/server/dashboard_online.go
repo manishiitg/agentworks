@@ -73,6 +73,7 @@ type appChoice struct {
 	Name string `json:"name"`
 }
 type appPublishResult struct {
+	SetupPending   bool              `json:"setup_pending,omitempty"`
 	TimerWorkflows map[string]string `json:"timer_workflows,omitempty"`
 	WorkflowRoutes map[string]string `json:"workflow_routes,omitempty"`
 
@@ -409,7 +410,7 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 	if err = crewTeamRemoteJSON(ctx, localUser, conn, "POST", "/api/dashboards", request, &dest); err != nil {
 		return out, err
 	}
-	if !dest.Saved || dest.Machine != out.Machine || (!standalone && !out.Machine && dest.Link == "") {
+	if (!dest.Saved && !dest.SetupPending) || dest.Machine != out.Machine || (!standalone && !out.Machine && dest.Link == "") {
 		return out, fmt.Errorf("The server did not confirm the app. Check the destination before retrying")
 	}
 	out.Target, out.Link = dest.Target, dest.Link
@@ -419,6 +420,12 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 	routes.IDs = dest.Routes
 	if e := routes.save(); e != nil {
 		return out, e
+	}
+	// The remote receipt confirms installation, not readiness. Never stage timers here.
+	if dest.SetupPending {
+		out.Saved, out.SetupPending = true, true
+		log.Printf("[APP_PUBLISH] event=setup_pending project=%q target=%q app=%q schedules_kept=%d reason=turn_timeout", t.ID, in.Online, id, len(selected))
+		return out, nil
 	}
 	out.Moved = map[string]string{}
 	for _, job := range selected {
@@ -699,6 +706,10 @@ func (api *StreamingAPI) receiveOnlineApp(r *http.Request, c *UserClaims, id, ex
 			return out, e
 		}
 		if e = api.checkAppAgent(ctx, c.UserID, t.ID, id, out.Routes["workflow"], installed); e != nil {
+			if e == context.DeadlineExceeded {
+				out.SetupPending = true
+				return out, nil
+			}
 			return out, e
 		}
 		out.Saved = true
@@ -741,18 +752,25 @@ func (api *StreamingAPI) receiveOnlineApp(r *http.Request, c *UserClaims, id, ex
 	if e != nil || json.Unmarshal([]byte(validation), &check) != nil || !check.Valid {
 		return out, fmt.Errorf("Saved online, but validation failed. Check queries and file references in the destination. Schedules stayed local")
 	}
+	// Bound the whole group, not just each agent, within the Mac request timeout.
+	checkCtx, cancelChecks := context.WithTimeout(ctx, 100*time.Second)
+	defer cancelChecks()
 	checked := map[string]bool{}
 	for _, tab := range rel.AgentRoutes {
 		if checked[tab] {
 			continue
 		}
-		if err := api.checkAppAgent(ctx, c.UserID, t.ID, id, tab, ""); err != nil {
+		if err := api.checkAppAgent(checkCtx, c.UserID, t.ID, id, tab, ""); err != nil {
+			if err == context.DeadlineExceeded {
+				out.SetupPending = true
+				break
+			}
 			return out, err
 		}
 		checked[tab] = true
 	}
 	if in.Machine {
-		out.Saved = true
+		out.Saved = !out.SetupPending
 		return out, nil
 	}
 	var link struct {
@@ -762,7 +780,7 @@ func (api *StreamingAPI) receiveOnlineApp(r *http.Request, c *UserClaims, id, ex
 		return out, fmt.Errorf("Saved online. Check the app link in the destination")
 	}
 	out.Link = link.URL
-	out.Saved = true
+	out.Saved = !out.SetupPending
 	return out, nil
 }
 
