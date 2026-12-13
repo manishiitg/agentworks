@@ -1,7 +1,10 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -13,21 +16,30 @@ import (
 // the owner's move, even if the saved source tab matches.
 func TestDestinationInventoryOnlySourceChat(t *testing.T) {
 	chat := "p" + codeChatSideMarker + "a"
-	watch := &conditiontrigger.Config{}
-	manifest := productProjectManifest{ID: "p", Schedules: []productschedule.Schedule{
+	native := &conditiontrigger.Config{Target: conditiontrigger.Target{Kind: "agent"}, GitHubPR: &conditiontrigger.GitHubPR{ChatKey: chat}}
+	script := &conditiontrigger.Config{Target: conditiontrigger.Target{Kind: "agent", ChatID: "a"}}
+	job := productScheduleJob{UserID: "owner", ProjectID: "p"}
+	job.Profile.ID = crewProfileID
+	var matches []productScheduleJob
+	for _, s := range []productschedule.Schedule{
 		{ChatKey: chat, Enabled: true},
-		{ChatKey: chat, Condition: watch},
-		{ChatKey: chat, RunAs: "member", Enabled: true},
+		{Condition: native},
+		{Condition: script, Enabled: true},
 		{ChatKey: chat, Isolated: true},
 		{ChatKey: chat, WorkflowID: "flow"},
-		{ChatKey: "p" + codeChatSideMarker + "b", Condition: watch},
-		{Enabled: true, Condition: watch},
-	}}
-	if got := chatAutomationInventory(manifest, chat); got != (agentAutomationInventory{Schedules: 1, PausedWatchers: 1}) {
-		t.Fatalf("side chat: %+v", got)
+		{ChatKey: "p" + codeChatSideMarker + "b"},
+		{ChatKey: chat, Condition: &conditiontrigger.Config{Target: conditiontrigger.Target{Kind: "function"}}},
+	} {
+		job.Schedule = s
+		if destinationJobTargetsChat(job, "owner", "p", chat) {
+			matches = append(matches, job)
+		}
+		if destinationJobTargetsChat(job, "other", "p", chat) || destinationJobTargetsChat(job, "owner", "p", "p") {
+			t.Fatal("another person's or main chat got the job")
+		}
 	}
-	if got := chatAutomationInventory(manifest, "p"); got != (agentAutomationInventory{Watchers: 1}) {
-		t.Fatalf("main chat: %+v", got)
+	if got := chatAutomationInventory(matches); got.Schedules != 1 || got.PausedWatchers != 1 || got.Watchers != 1 || got.PausedSchedules != 0 {
+		t.Fatalf("wrong chat inventory: %+v", got)
 	}
 }
 
@@ -79,5 +91,45 @@ func TestDestinationAccountRoute(t *testing.T) {
 		if id, reason := matchDestinationAccount(tc.route, needs, tc.views); id != tc.want || reason != tc.reason {
 			t.Errorf("route %s want %s, got %s / %s", tc.route, tc.reason, id, reason)
 		}
+	}
+}
+
+// No duplicate runs: the remote clock cannot start until the old one stops.
+func TestDestinationTimerCutover(t *testing.T) {
+	for _, mode := range []string{"active", "paused", "wrong_chat", "pause_failed", "lost_reply"} {
+		t.Run(mode, func(t *testing.T) {
+			s := productschedule.Schedule{ID: "source", Name: "Daily", Enabled: mode != "paused", CronExpression: "0 9 * * *", Timezone: "Asia/Kolkata", Messages: []string{"Check"}}
+			paused, enabled := false, false
+			remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				reply := ScheduledJobResponse{WorkflowID: "target", ChatKey: "target" + codeChatSideMarker + "tab", ID: "remote", CronExpression: s.CronExpression, Timezone: s.Timezone}
+				switch r.URL.Path {
+				case "/api/scheduler/jobs":
+					var in CreateScheduleRequest
+					if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Enabled || in.ChatID != "tab" || in.ProductProjectID != "target" || in.Timezone != s.Timezone || in.CronExpression != s.CronExpression {
+						t.Error("not staged paused in the selected target")
+					}
+					if mode == "wrong_chat" {
+						reply.ChatKey = "another"
+					}
+				case "/api/scheduler/jobs/remote/enable":
+					if !paused {
+						t.Error("both timers could run")
+					}
+					enabled, reply.Enabled = true, true
+					if mode == "lost_reply" {
+						w.WriteHeader(504)
+						return
+					}
+				default:
+					t.Errorf("unexpected endpoint %s", r.URL.Path)
+				}
+				_ = json.NewEncoder(w).Encode(reply)
+			}))
+			defer remote.Close()
+			_, err := stageChatTimer(context.Background(), "owner", desktopConnection{Server: remote.URL}, "target", "tab", s, func() bool { paused = mode != "pause_failed"; return paused })
+			if (err == nil) != (mode == "active" || mode == "paused") || enabled != (mode == "active" || mode == "lost_reply") || paused != enabled {
+				t.Fatalf("mode=%s paused=%t enabled=%t err=%v", mode, paused, enabled, err)
+			}
+		})
 	}
 }
