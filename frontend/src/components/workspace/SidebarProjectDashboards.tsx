@@ -1,11 +1,12 @@
 import { useProjectDisclosure } from './useProjectDisclosure'
 import { useEffect, useRef, useState } from 'react'
-import { ChevronRight, CirclePlay, LayoutGrid } from 'lucide-react'
+import { ChevronRight, CirclePlay, LayoutGrid, Plus } from 'lucide-react'
 import api from '../../services/api'
 import { crewDashboardsTab, crewTerminalTarget } from '../../products/work/teamApi'
 import { useProjectDashboardPage } from '../../products/work/projectDashboardOpen'
 import { useCompanyPageStore } from '../../products/work/company/companyPageStore'
 import { sidebarAgentDisclosureClass, sidebarAgentRowClass } from './sidebarAgentLayout'
+import { startSidebarProjectCreateDraft } from './sidebarProjectCreateDraft'
 
 type Row = { key: string; title: string; workspace: string; path?: string; connection?: string; motion?: boolean }
 
@@ -27,12 +28,17 @@ export function SidebarProjectDashboards({ projectId, connection }: { projectId:
   const { open, toggle } = useProjectDisclosure('apps', projectId, connection)
   const [showAll, setShowAll] = useState(false)
   const [rows, setRows] = useState<Row[]>([])
+  const [loadedFor, setLoadedFor] = useState('')
   const loadedProjectRef = useRef('')
+  const scopeKey = `${connection || ''}|${projectId}`
+  const loaded = loadedFor === scopeKey
   const current = useProjectDashboardPage(state => state.page?.projectId === projectId ? `${state.page.workspace}|${state.page.path || ''}` : undefined)
   useEffect(() => {
     // Load on mount / project switch and refresh when opening, but never refetch on collapse.
-    if (!open && loadedProjectRef.current === projectId) return
-    loadedProjectRef.current = projectId
+    if (!open && loadedProjectRef.current === scopeKey) return
+    const switched = loadedProjectRef.current !== scopeKey
+    loadedProjectRef.current = scopeKey
+    if (switched) setRows([])
     let active = true
     const target = { project: projectId, connection }
     // A Mac project whose Team lives online (owner, 4 Dec): the Team's online projects and their dashboards are on that
@@ -62,10 +68,10 @@ export function SidebarProjectDashboards({ projectId, connection }: { projectId:
       if (workflows.status === 'fulfilled') for (const item of workflows.value.data.dashboards || []) next.push({ key: `${item.workspace_path}|`, title: item.name, workspace: item.workspace_path })
       if (team.status === 'fulfilled') for (const row of team.value) if (!next.some(own => own.key === row.key)) next.push(row)
       setRows(next)
+      setLoadedFor(scopeKey)
     })
     return () => { active = false }
-  }, [projectId, connection, open])
-  if (!rows.length) return null
+  }, [projectId, connection, open, scopeKey])
   const show = (row: Row) => {
     if (current === row.key && useProjectDashboardPage.getState().page?.connection === (row.connection ?? connection)) {
       useProjectDashboardPage.getState().close()
@@ -77,10 +83,10 @@ export function SidebarProjectDashboards({ projectId, connection }: { projectId:
   }
   const visibleRows = showAll ? rows : rows.slice(0, INLINE_DASHBOARD_LIMIT)
   const hasMore = rows.length > INLINE_DASHBOARD_LIMIT
-  return <div role="group" aria-label="Apps" className="-mt-2 mb-2">
+  return <div role="group" aria-label="Apps" className="-mt-1 mb-2">
     <button type="button" aria-expanded={open} onClick={toggle} className={sidebarAgentDisclosureClass}>
       <LayoutGrid aria-hidden="true" className="h-3 w-3 shrink-0" />
-      <span className="truncate">Apps · {rows.length}</span>
+      <span className="truncate">{rows.length > 0 ? `Apps · ${rows.length}` : 'Apps'}</span>
       <ChevronRight aria-hidden="true" className={`ml-auto h-3 w-3 shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} />
     </button>
     {open && <div role="list" className="pl-3">
@@ -92,6 +98,19 @@ export function SidebarProjectDashboards({ projectId, connection }: { projectId:
       {hasMore && <button type="button" onClick={() => setShowAll(value => !value)} className={`${sidebarAgentRowClass} font-medium text-primary hover:bg-muted`}>
         <span>{showAll ? 'Show fewer' : `All ${rows.length} apps…`}</span>
       </button>}
+      {!loaded && rows.length === 0 && (
+        <div className={`${sidebarAgentRowClass} text-xs text-muted-foreground/70`}>Loading…</div>
+      )}
+      {loaded && (
+        <button
+          type="button"
+          onClick={() => startSidebarProjectCreateDraft(projectId, 'app', connection)}
+          className={`${sidebarAgentRowClass} gap-1.5 pr-2 text-muted-foreground hover:bg-muted hover:text-foreground`}
+        >
+          <Plus aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">{rows.length === 0 ? 'Add a new app' : 'New app'}</span>
+        </button>
+      )}
     </div>}
   </div>
 }

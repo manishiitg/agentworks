@@ -3,7 +3,10 @@ import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIden
 import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
 import { currentProductRoute } from '../../utils/productRoutes'
 
-export type SidebarProjectAction = 'new' | 'chat' | 'skills' | 'settings' | 'delete'
+export type SidebarProjectAction = 'new' | 'chat' | 'skills' | 'settings' | 'delete' | 'new-workflow' | 'new-app'
+
+export const NEW_WORKFLOW_DRAFT_PROMPT = 'I want to create a new workflow. Ask me what it should do, then build it.'
+export const NEW_APP_DRAFT_PROMPT = 'I want to create a new app. Ask me what it should do, then build it.'
 type Request = {
   projectId: string
   action: SidebarProjectAction

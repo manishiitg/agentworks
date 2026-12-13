@@ -1,6 +1,6 @@
 import { useProjectDisclosure } from './useProjectDisclosure'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronRight, Workflow } from 'lucide-react'
+import { ChevronRight, Plus, Workflow } from 'lucide-react'
 import api from '../../services/api'
 import type { ActiveWorkflowExecution, RunFolderInfo } from '../../services/api-types'
 import { workflowRunsApi } from '../../api/workflowRuns'
@@ -10,6 +10,7 @@ import { useCompanyPageStore } from '../../products/work/company/companyPageStor
 import { runState } from '../../products/work/runDescriptions'
 import { useLiveRefetch } from '../../hooks/useLiveRefetch'
 import { sidebarAgentDisclosureClass, sidebarAgentRowClass, sidebarSelectedRowClass } from './sidebarAgentLayout'
+import { startSidebarProjectCreateDraft } from './sidebarProjectCreateDraft'
 
 const INLINE_WORKFLOW_LIMIT = 5
 const ACTIVE_POLL_MS = 5_000
@@ -143,8 +144,11 @@ export function SidebarProjectWorkflows({ projectId, connection }: { projectId: 
   const { open, toggle, explicitlyClosed } = useProjectDisclosure('workflows', projectId, connection)
   const [showAll, setShowAll] = useState(false)
   const [rows, setRows] = useState<SidebarWorkflowRow[]>([])
+  const [loadedFor, setLoadedFor] = useState('')
   const [latestRuns, setLatestRuns] = useState<Record<string, RunFolderInfo | undefined>>({})
   const loadedProjectRef = useRef('')
+  const scopeKey = `${connection || ''}|${projectId}`
+  const loaded = loadedFor === scopeKey
   const currentId = useProjectWorkflowPage(state => state.page?.projectId === projectId && state.page.connection === connection ? state.page.workflowId : undefined)
 
   const loadWorkflows = (project: string, conn?: string) => {
@@ -160,12 +164,15 @@ export function SidebarProjectWorkflows({ projectId, connection }: { projectId: 
 
   // Load on mount / project switch and refresh when opening, but never refetch on collapse.
   useEffect(() => {
-    if (!open && loadedProjectRef.current === projectId) return
-    loadedProjectRef.current = projectId
+    if (!open && loadedProjectRef.current === scopeKey) return
+    const switched = loadedProjectRef.current !== scopeKey
+    loadedProjectRef.current = scopeKey
+    if (switched) setRows([])
     let active = true
     void loadWorkflows(projectId, connection).then(next => {
       if (!active) return
       setRows(next)
+      setLoadedFor(scopeKey)
       // Check latest run once for the initial visible slice so recently failed or running workflows surface immediately.
       const slice = next.slice(0, INLINE_WORKFLOW_LIMIT)
       if (!slice.length) return
@@ -183,7 +190,7 @@ export function SidebarProjectWorkflows({ projectId, connection }: { projectId: 
       })
     })
     return () => { active = false }
-  }, [projectId, connection, open])
+  }, [projectId, connection, open, scopeKey])
 
   // Refresh list when workflows are created, renamed, or deleted from chat.
   useLiveRefetch(
@@ -235,8 +242,6 @@ export function SidebarProjectWorkflows({ projectId, connection }: { projectId: 
     return () => { active = false; clearInterval(timer) }
   }, [runningKey, connection])
 
-  if (!rows.length) return null
-
   const statuses = new Map<string, WorkflowRowStatus>()
   for (const row of rows) {
     statuses.set(row.id, workflowRowLiveSummary(latestRuns[row.id], executionById.get(row.id)))
@@ -277,7 +282,7 @@ export function SidebarProjectWorkflows({ projectId, connection }: { projectId: 
   return <div role="group" aria-label="Workflows" className="-mt-1 mb-1">
     <button type="button" aria-expanded={open} onClick={toggle} className={sidebarAgentDisclosureClass}>
       <Workflow aria-hidden="true" className="h-3 w-3 shrink-0" />
-      <span className="truncate">Workflows · {rows.length}</span>
+      <span className="truncate">{rows.length > 0 ? `Workflows · ${rows.length}` : 'Workflows'}</span>
       {runningCount > 0 && (
         <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10.5px] font-medium text-amber-600 dark:text-amber-400">
           <span aria-hidden="true" className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-500" />
@@ -291,7 +296,7 @@ export function SidebarProjectWorkflows({ projectId, connection }: { projectId: 
       )}
       <ChevronRight aria-hidden="true" className={`ml-auto h-3 w-3 shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} />
     </button>
-    {visibleRows.length > 0 && <div role="list" className="pl-3">
+    {(open || visibleRows.length > 0) && <div role="list" className="pl-3">
       {visibleRows.map(row => {
         const info = statuses.get(row.id) ?? { state: 'idle' }
         const isSelected = currentId === row.id
@@ -326,6 +331,19 @@ export function SidebarProjectWorkflows({ projectId, connection }: { projectId: 
       {hasMore && <button type="button" onClick={() => setShowAll(value => !value)} className={`${sidebarAgentRowClass} font-medium text-primary hover:bg-muted`}>
         <span>{showAll ? 'Show fewer' : `All ${rows.length} workflows…`}</span>
       </button>}
+      {open && !loaded && rows.length === 0 && (
+        <div className={`${sidebarAgentRowClass} text-xs text-muted-foreground/70`}>Loading…</div>
+      )}
+      {open && loaded && (
+        <button
+          type="button"
+          onClick={() => startSidebarProjectCreateDraft(projectId, 'workflow', connection)}
+          className={`${sidebarAgentRowClass} gap-1.5 pr-2 text-muted-foreground hover:bg-muted hover:text-foreground`}
+        >
+          <Plus aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">{rows.length === 0 ? 'Add a new workflow' : 'New workflow'}</span>
+        </button>
+      )}
     </div>}
   </div>
 }

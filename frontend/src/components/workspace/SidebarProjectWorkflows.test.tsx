@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   workflowRunsList: vi.fn(),
   openWorkflow: vi.fn(),
   setCompanyOpen: vi.fn(),
+  startCreateDraft: vi.fn(),
 }))
 
 vi.mock('../../stores/useAuthStore', () => ({ useAuthStore: () => 'owner' }))
@@ -28,6 +29,9 @@ vi.mock('../../products/work/company/companyPageStore', () => ({
 }))
 vi.mock('../../hooks/useLiveRefetch', () => ({
   useLiveRefetch: vi.fn(),
+}))
+vi.mock('./sidebarProjectCreateDraft', () => ({
+  startSidebarProjectCreateDraft: (...args: unknown[]) => mocks.startCreateDraft(...args),
 }))
 
 import {
@@ -101,10 +105,21 @@ describe('workflowRowLiveSummary', () => {
 })
 
 describe('SidebarProjectWorkflows (#7543)', () => {
-  it('stays hidden when a project has no workflows', async () => {
+  it('shows Workflows when empty and opens a creation draft from Add a new workflow (#7663)', async () => {
     mocks.apiGet.mockResolvedValue({ data: { executables: [] } })
     await act(async () => root.render(<SidebarProjectWorkflows projectId="demo" />))
-    expect(host.innerHTML).toBe('')
+
+    const toggle = host.querySelector<HTMLButtonElement>('button[aria-expanded]')!
+    expect(toggle).toBeTruthy()
+    expect(toggle.textContent).toBe('Workflows')
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(host.querySelectorAll('[role="listitem"]')).toHaveLength(0)
+
+    await act(async () => toggle.click())
+    const addBtn = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Add a new workflow'))!
+    expect(addBtn).toBeTruthy()
+    await act(async () => addBtn.click())
+    expect(mocks.startCreateDraft).toHaveBeenCalledWith('demo', 'workflow', undefined)
   })
 
   it('caps expanded inline rows at 5 with an All N workflows toggle and does not refetch on collapse', async () => {
@@ -135,6 +150,8 @@ describe('SidebarProjectWorkflows (#7543)', () => {
     const showAll = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('All 7 workflows…'))!
     await act(async () => showAll.click())
     expect(host.querySelectorAll('[role="listitem"]')).toHaveLength(7)
+    const addAnother = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('New workflow'))!
+    expect(addAnother).toBeTruthy()
 
     const execCallsBeforeCollapse = mocks.apiGet.mock.calls.filter(c => c[0] === '/api/crew-executables').length
     await act(async () => toggle.click())
