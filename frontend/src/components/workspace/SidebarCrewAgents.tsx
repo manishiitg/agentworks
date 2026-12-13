@@ -162,14 +162,16 @@ const menuItem = 'flex w-full items-center gap-2 rounded-md px-2 py-1 text-left 
 const nameInput = 'w-full min-w-0 rounded-md border border-primary bg-background px-2 py-1 text-xs max-md:text-base'
 
 /** One agent list for every project in the left menu (open or not): groups, fork trees, marks and disclosures stay identical when switching projects (#5744). */
-export function SidebarCrewAgents({ projectId, selected, popup = false, reordering = false, onSelect, onClosedOpened, hiddenExpansion, loaded, beforeArchive }: { beforeArchive?: ReactNode; projectId: string; selected?: boolean; popup?: boolean; reordering?: boolean; onSelect?: (tabId: string) => void; onClosedOpened?: () => void; hiddenExpansion?: [boolean, (value: boolean) => void]; loaded?: SidebarLoadedAgents }) {
+export function SidebarCrewAgents({ projectId, selected, popup = false, reordering = false, onSelect, onClosedOpened, hiddenExpansion, loaded, beforeArchive, sharedKeys }: { sharedKeys?: ReadonlySet<string>; beforeArchive?: ReactNode; projectId: string; selected?: boolean; popup?: boolean; reordering?: boolean; onSelect?: (tabId: string) => void; onClosedOpened?: () => void; hiddenExpansion?: [boolean, (value: boolean) => void]; loaded?: SidebarLoadedAgents }) {
   const crew = useCrewAgentsStore(state => state)
   const editable = !loaded
   const isSelectedProject = selected ?? editable
   const local = loaded ? loaded.local : true
   const connectionId = loaded?.connectionId
-  const rawAgents = loaded ? loaded.agents : (crew.projectId === projectId ? crew.agents : [])
-  const closedSource = loaded ? loaded.closed : (crew.projectId === projectId ? (crew.closed || []) : [])
+  const rawAgents = (loaded ? loaded.agents : (crew.projectId === projectId ? crew.agents : []))
+    .filter(agent => !agent.key || !sharedKeys?.has(agent.key))
+  const closedSource = (loaded ? loaded.closed : (crew.projectId === projectId ? (crew.closed || []) : []))
+    .filter(agent => !sharedKeys?.has(agent.key))
   const activeTab = useChatStore(useShallow(state => {
     if (!isSelectedProject || !state.activeTabId) {
       return { tabId: null as string | null, projectId: undefined as string | undefined, key: undefined as string | undefined, sessionId: undefined as string | undefined }

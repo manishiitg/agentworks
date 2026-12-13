@@ -9,7 +9,7 @@ import { markSidebarInteraction, revealSidebarTarget, sidebarProjectShortcuts } 
 import { teamSideChats } from '../../products/work/teamApi'
 import { queueTeammateAgent } from '../../products/work/openTeammateAgent'
 import { agentsElsewhere, lastAgentsElsewhere } from '../../products/work/agentsElsewhere'
-import { matchesWorkConversation, workConversationAgent } from '../../utils/workConversationKey'
+import { matchesWorkConversation, workConversationAgent, workConversationKey } from '../../utils/workConversationKey'
 import { openAgentTab } from '../../utils/openAgentTab'
 import { agentApi, getAuthToken, getDesktopApiBaseUrl, getLocalApiBaseUrl } from '../../services/api'
 import type { AgentProfileSideChat } from '../../services/api-types'
@@ -29,7 +29,7 @@ import { isCaptureMode } from '../../utils/captureMode'
 import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
 import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
 import { desktopLabels } from '../../utils/desktopPlatform'
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { connectedLocations, hasDesktopConnections, useConnectedWorkPolling, useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import type { DesktopConnection, DesktopProject } from '../../services/desktopConnections'
 import { SidebarProjectRow, openSidebarProject } from './SidebarServerGroup'
@@ -1026,6 +1026,29 @@ function ExpandableCrew({ projectId, connectionId, selected, initialOpen, childr
     else openProjectInPlace(connectionId, route, 'left_menu_chat')
     window.dispatchEvent(new Event('close-app-sidebar'))
   }
+  // Only suppress the personal shortcut while its matching shared row is actually listed.
+  const [sharedRows, setSharedRows] = useState<Record<string, string[]>>({})
+  const reportRows = useCallback((connection: string | undefined, project: string, tabs: string[]) => {
+    const scope = JSON.stringify([connection, project])
+    setSharedRows(rows => {
+      if (!tabs.length && !rows[scope]) return rows
+      const next = {...rows}
+      if (tabs.length) next[scope] = tabs.map(tab => workConversationKey(project, tab))
+      else delete next[scope]
+      return next
+    })
+  }, [])
+  const sharedKeys = new Set<string>()
+  for (const chat of chats) {
+    const remote = chat.online_project
+    if (remote?.kind && remote.kind !== 'online') continue
+    const scope = JSON.stringify([remote?.connection ?? (here ? undefined : connectionId), remote?.id ?? projectId])
+    if (sharedRows[scope]?.includes(chat.conversation_key)) sharedKeys.add(chat.conversation_key)
+  }
+  const suppressedCount = sharedKeys.size
+  useEffect(() => {
+    if (suppressedCount) console.info('[PROJECT_AGENT] event=personal_duplicates_hidden', {project: projectId, connection: connectionId, count: suppressedCount})
+  }, [connectionId, projectId, suppressedCount])
   const own = chats.filter(chat => chat.can_write !== false)
   const teammateChats = chats.filter(chat => chat.can_write === false)
   // Use the matching tab's latest server-confirmed preference when switching from the live list back to this one.
@@ -1103,10 +1126,10 @@ function ExpandableCrew({ projectId, connectionId, selected, initialOpen, childr
   } : undefined
   return <div ref={selectedRef} className={expanded ? 'mt-2.5 pb-1 first:mt-0 last:pb-0' : undefined}>
     {children(expanded, () => toggle(key, initialOpen), activityLabel, undefined, () => { if (!expanded) toggle(key, initialOpen) }, prefetchDefault)}
-    {expanded && <SidebarCrewAgents projectId={projectId} selected={selected} hiddenExpansion={hiddenExpansion} loaded={loaded} beforeArchive={<>
+    {expanded && <SidebarCrewAgents sharedKeys={sharedKeys} projectId={projectId} selected={selected} hiddenExpansion={hiddenExpansion} loaded={loaded} beforeArchive={<>
       {connectionId === 'local' && hasDesktopConnections()
-        ? <LinkedProjectAgents key={key} project={projectId} />
-        : <ProjectAgents key={key} project={projectId} connection={here ? undefined : connectionId} />}
+        ? <LinkedProjectAgents reportRows={reportRows} key={key} project={projectId} />
+        : <ProjectAgents reportRows={reportRows} key={key} project={projectId} connection={here ? undefined : connectionId} />}
       {developerMode && <SidebarProjectWorkflows projectId={projectId} connection={here ? undefined : connectionId} />}
       <SidebarProjectDashboards projectId={projectId} connection={here ? undefined : connectionId} />
     </>} />}

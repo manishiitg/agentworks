@@ -894,3 +894,18 @@ it('places top-level, nested, and grouped agents directly into any top-level slo
   await act(async () => root.unmount())
  }
 })
+
+// #7813: the promoted entry stays under Project agents, not also in the personal list.
+it('keeps an unrelated namesake when the promoted chat is already listed', async () => {
+ const host = document.createElement('div'), root = createRoot(host)
+ try {
+  await act(async () => root.render(<SidebarCrewAgents projectId="crew" sharedKeys={new Set(['online:chat:a'])}
+    beforeArchive={<span>Project agents</span>} loaded={{local:true, closed:[], agents:[
+     {tabId:'a',key:'online:chat:a',name:'Analyst',isDefault:false},
+     {tabId:'b',key:'online:chat:b',name:'Analyst',isDefault:false},
+    ]}} />))
+  expect(host.querySelectorAll('[role="listitem"]')).toHaveLength(1)
+  expect(host.textContent).toContain('Analyst')
+  expect(host.textContent).toContain('Project agents')
+ } finally {await act(async () => root.unmount())}
+})

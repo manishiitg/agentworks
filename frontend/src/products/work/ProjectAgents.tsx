@@ -11,14 +11,15 @@ import { isLocalDeployment } from '../productSurfaceConfig'
 type Review = { title: string; people: string[]; project_apps: string[]; schedules: string[]; review_key: string }
 type Line = { line: number; role: string; text: string }
 type Selection = { tab: string; title: string; review?: boolean }
-type Props = { project: string; connection?: string; source?: string; label?: string; parentProject?: string }
+type ReportRows = (connection: string | undefined, project: string, tabs: string[]) => void
+type Props = { reportRows?: ReportRows; project: string; connection?: string; source?: string; label?: string; parentProject?: string }
 
 function errorText(error: unknown) {
   return error instanceof Error ? error.message : 'Could not open this agent. Try again.'
 }
 
 /** Use the linked server project, never the local Team ID, for list, read and send. */
-export function LinkedProjectAgents({ project }: {project: string}) {
+export function LinkedProjectAgents({ project, reportRows }: {project: string; reportRows?: ReportRows}) {
   const [targets, setTargets] = useState<Awaited<ReturnType<typeof linkedAgentProjects>>>([])
   useEffect(() => {
     let generation = 0
@@ -38,11 +39,11 @@ export function LinkedProjectAgents({ project }: {project: string}) {
     }
   }, [project])
   return <>{targets.map(({online, connection}) =>
-    <ProjectAgents key={connection + ':' + online.project_id} project={online.project_id} connection={connection} label={online.name} parentProject={project} />
+    <ProjectAgents reportRows={reportRows} key={connection + ':' + online.project_id} project={online.project_id} connection={connection} label={online.name} parentProject={project} />
   )}</>
 }
 
-export function ProjectAgents({ project, connection, source, label, parentProject = project }: Props) {
+export function ProjectAgents({ project, connection, source, label, reportRows, parentProject = project }: Props) {
   const [agents, setAgents] = useState<Record<string, string>>({})
   const [manage, setManage] = useState(false)
   const [open, setOpen] = useState<Selection>()
@@ -83,6 +84,11 @@ export function ProjectAgents({ project, connection, source, label, parentProjec
       window.removeEventListener('focus', refresh)
     }
   }, [project, connection, local, label])
+  useEffect(() => {
+    if (!reportRows || source || local) return
+    reportRows(connection, project, Object.keys(agents))
+    return () => reportRows(connection, project, [])
+  }, [reportRows, source, local, connection, project, agents])
   if (local || (source ? !manage && !agents[source] : !Object.keys(agents).length)) return null
   return <>
     {source ? <button className="flex items-center gap-1 rounded-md px-2 py-1 text-xs hover:bg-muted" onClick={() => agents[source] ? show(source, agents[source]) : setOpen({ tab: source, title: '', review: true })}>
