@@ -172,7 +172,7 @@ export function PublishApp({ page, share = false }: { page: ProjectDashboardPage
           </select>
         </label>}
         {review.revision && (editing || review.review_key) && <>
-          <p className="rounded-md bg-muted p-3 text-xs">{editing ? 'Choose what this app uses. Nothing is sent when you save these links. Leave everything clear for a standalone app.' : 'Who can use it: ' + review.audience + '. This updates linked workflow code and functions. Existing online data stays in place.'}</p>
+          <p className="rounded-md bg-muted p-3 text-xs">{editing ? 'Choose what this app uses. Nothing is sent when you save these links. Leave everything clear for a standalone app.' : 'Who can use it: ' + review.audience + '. Saved links are selected. Uncheck anything to leave it here. Existing online workflows are reused and online data stays in place.'}</p>
           {choices('workflows', 'Python workflows', review.workflows)}
           {choices('linked_functions', 'Project functions', names(review.functions))}
           {(editing || required) && <label className="block">Required online functions
@@ -181,8 +181,8 @@ export function PublishApp({ page, share = false }: { page: ProjectDashboardPage
           {editing && <button type="button" className="text-xs text-primary" disabled={busy} onClick={()=>{setSelected(empty); setRequired('')}}>Clear all links</button>}
           {choices('linked_agents', 'Agents', review.local_agents)}
           {!editing && selected.linked_agents.map(id=>route(id,'Destination for '+(review.local_agents?.find(a=>a.id===id)?.name || 'missing agent'),routes[id]||''))}
-          {choices('timers', editing ? 'Message schedules' : 'Move message schedules off this Mac', review.timers?.filter(t=>!review.timer_workflows?.[t.id]))}
-          {choices('timers', editing ? 'Workflow schedules' : 'Move workflow schedules off this Mac',
+          {choices('timers', editing ? 'Message schedules' : 'Move message schedules off this computer', review.timers?.filter(t=>!review.timer_workflows?.[t.id]))}
+          {choices('timers', editing ? 'Workflow schedules' : 'Move workflow schedules off this computer',
             review.timers?.filter(timer => review.timer_workflows?.[timer.id]).map(timer => {
               const workflow = review.workflows?.find(item => item.id === review.timer_workflows?.[timer.id])
               return { id: timer.id, name: timer.name + ' → ' + (workflow?.name || 'Missing workflow') }
