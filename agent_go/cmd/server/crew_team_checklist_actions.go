@@ -185,10 +185,11 @@ func (api *StreamingAPI) crewChecklistAction(ctx context.Context, claims *UserCl
 			done := crewChecklistDone(setup, progress, current)
 			forYou := crewChecklistFor(setup, claims.UserID)
 			skipped := forYou && done < len(setup.Items) && progress.Skipped
-			if forYou && done < len(setup.Items) && !skipped {
+			pending := forYou && done < len(setup.Items) && !skipped
+			if pending {
 				todo++
 			}
-			summary := map[string]any{"id": setup.ID, "title": setup.Title, "shared_by": shareOwnerLabel(setup.SharedBy), "revision": setup.Revision, "instruction_revision": current, "done": done, "total": len(setup.Items), "instructions_available": current != 0, "for_you": forYou, "skipped": skipped}
+			summary := map[string]any{"id": setup.ID, "title": setup.Title, "shared_by": shareOwnerLabel(setup.SharedBy), "revision": setup.Revision, "instruction_revision": current, "done": done, "total": len(setup.Items), "instructions_available": current != 0, "for_you": forYou, "skipped": skipped, "pending": pending}
 			people := []map[string]any{}
 			assigned := []string{} // names; empty means everyone
 			for person, name := range members {
