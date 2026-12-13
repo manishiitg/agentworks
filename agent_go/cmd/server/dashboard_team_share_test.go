@@ -412,6 +412,18 @@ func TestAppShareLinkedProjectReview(t *testing.T) {
 	offline := v.resolve("source", "two", "network", &unavailable, context.DeadlineExceeded)
 	denied := v.resolve("source", "two", "network", &unavailable, &crewRemoteHTTPError{Status: 403})
 	missing := (appTeamDestinations{Team: v.Team}).resolve("source", "", "network", &unavailable, nil)
+	for _, test := range []struct {
+		err    error
+		reason string
+		status int
+	}{
+		{offline, "timeout", 0}, {denied, "team_access", 403}, {missing, "no_link", 0},
+		{&crewRemoteHTTPError{Status: 409, Message: "private response"}, "remote_refusal", 409},
+	} {
+		if reason, status := appRefusal(test.err); reason != test.reason || status != test.status {
+			t.Fatalf("refusal: %s %d, want %s %d", reason, status, test.reason, test.status)
+		}
+	}
 	if offline == nil || denied == nil || missing == nil || offline.Error() == denied.Error() || offline.Error() == missing.Error() || len(unavailable.Projects) != 0 {
 		t.Fatalf("offline=%v denied=%v missing=%v choices=%v", offline, denied, missing, unavailable.Projects)
 	}

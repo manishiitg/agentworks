@@ -61,9 +61,9 @@ func (api *StreamingAPI) appDestination(ctx context.Context, user, source, pick,
 	} else if placement == "team" {
 		b, err := crewroot.ReadSync(source)
 		if err == nil && b == nil {
-			return zero, "", "", appDestinationError(source, "no_team", "Start Team in this project before sharing.")
+			return zero, "", "", &appDestinationFailure{reason: "no_team", message: "Start Team in this project before sharing."}
 		}
-		return zero, "", "", appDestinationError(source, "binding_unavailable", "Reconnect this project's Team server and check your sign-in, then retry.")
+		return zero, "", "", &appDestinationFailure{reason: "binding_unavailable", message: "Reconnect this project's Team server and check your sign-in, then retry."}
 	}
 	if pick == "" && len(out.Projects) > 0 {
 		return zero, "", "", nil
@@ -81,9 +81,33 @@ type appTeamDestinations struct {
 	Projects []crewTeamTabOnlineProject `json:"online_projects"`
 }
 
-func appDestinationError(source, reason, message string) error {
-	log.Printf("[APP_PUBLISH] event=destination_refused project=%q placement=team reason=%s", source, reason)
-	return errors.New(message)
+type appDestinationFailure struct {
+	reason, message string
+	status          int
+}
+
+func (e *appDestinationFailure) Error() string { return e.message }
+
+// Only local reason codes and numeric upstream statuses are safe for logs.
+// Remote messages can contain user data.
+func appRefusal(err error) (string, int) {
+	var dest *appDestinationFailure
+	var httpErr *crewRemoteHTTPError
+	var transport *crewRemoteTransportError
+	switch {
+	case errors.As(err, &dest):
+		return dest.reason, dest.status
+	case errors.As(err, &httpErr):
+		return "remote_refusal", httpErr.Status
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout", 0
+	case errors.Is(err, context.Canceled):
+		return "canceled", 0
+	case errors.As(err, &transport):
+		return "server_unavailable", 0
+	default:
+		return "check_failed", 0
+	}
 }
 
 // A link is not a grant. The chosen project checks ownership and the
@@ -94,15 +118,20 @@ func (v appTeamDestinations) resolve(source, pick, network string, out *appPubli
 		if errors.As(err, &h) {
 			switch h.Status {
 			case 401:
-				return appDestinationError(source, "sign_in", "Sign in to your Team server again, then retry.")
+				return &appDestinationFailure{status: h.Status, reason: "sign_in", message: "Sign in to your Team server again, then retry."}
 			case 403:
-				return appDestinationError(source, "team_access", "You do not have access to this Team. Ask its owner for access.")
+				return &appDestinationFailure{status: h.Status, reason: "team_access", message: "You do not have access to this Team. Ask its owner for access."}
 			}
+			return &appDestinationFailure{reason: "team_response", status: h.Status, message: "The Team server could not load the project list. Retry."}
 		}
-		return appDestinationError(source, "server_unavailable", "Could not reach the Team server. Check the connection and retry.")
+		reason, _ := appRefusal(err)
+		if reason == "check_failed" {
+			reason = "invalid_team_response"
+		}
+		return &appDestinationFailure{reason: reason, message: "Could not load the Team server’s project list. Check the connection and retry."}
 	}
 	if !v.Team.On {
-		return appDestinationError(source, "team_off", "Start Team in this project before sharing.")
+		return &appDestinationFailure{reason: "team_off", message: "Start Team in this project before sharing."}
 	}
 	seen := map[string]bool{}
 	names := map[string]string{}
@@ -127,10 +156,10 @@ func (v appTeamDestinations) resolve(source, pick, network string, out *appPubli
 		out.Projects = append(out.Projects, appChoice{p.ProjectID, label})
 	}
 	if len(seen) == 0 {
-		return appDestinationError(source, "no_link", "Link an online project. In its Access → Users, add this Team, or ask the project owner to do it.")
+		return &appDestinationFailure{reason: "no_link", message: "Link an online project. In its Access → Users, add this Team, or ask the project owner to do it."}
 	}
 	if pick != "" && !seen[pick] {
-		return appDestinationError(source, "link_removed", "This project is no longer linked. Reopen Share to choose an online project.")
+		return &appDestinationFailure{reason: "link_removed", message: "This project is no longer linked. Reopen Share to choose an online project."}
 	}
 	log.Printf("[APP_PUBLISH] event=team_destinations project=%q choices=%d selected=%q", source, len(seen), pick)
 	return nil
