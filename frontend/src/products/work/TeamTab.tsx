@@ -21,6 +21,7 @@ import { TeamSyncPanel } from './TeamSyncPanel'
 import { openCrewFilesFolder, pendingCrewTeamSection, type CrewTeamSection } from './MacSharedAgents'
 import { CrewWhereRow } from './CrewWorksElsewhere'
 import { TeamWizard } from './TeamWizard'
+import { TeamSharedPlugins } from './TeamSharedPlugins'
 import { TeamKit } from './TeamKit'
 import { TeamAlwaysOnAgents } from './TeamAlwaysOnAgents'
 import { useCatchUpActivity } from './useCatchUpActivity'
@@ -269,6 +270,8 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
     <div className={inline ? "min-w-0 space-y-3 pt-2" : "min-w-0 space-y-3 p-3"}>
       {notice && <p role="alert" className="flex items-start gap-2 rounded-lg border border-destructive/40 px-3 py-2 text-xs text-destructive"><span className="min-w-0 flex-1">{notice}</span><button type="button" aria-label="Dismiss" onClick={() => setNotice('')} className="shrink-0 hover:text-foreground"><X className="h-3.5 w-3.5" /></button></p>}
       <div role={team.on ? 'tabpanel' : undefined} id={tabId + 'content'} aria-labelledby={team.on ? tabId + current : undefined} className="min-w-0 space-y-3">
+        {team.on && <TeamSharedPlugins key={[captureChatIdentity(), projectId, target.connection, target.sshConnection, target.project, workspacePath].join(':')}
+          target={target} projectId={projectId} workspacePath={workspacePath} setup={selected === 'setups'} />}
         {selected === 'more' && <div className="divide-y divide-border">
           {moreLinks.map(link => <button key={link} type="button" onClick={() => choose(link)}
             className="flex w-full items-center justify-between rounded-md px-2 py-3 text-left font-medium hover:bg-muted">
