@@ -47,10 +47,10 @@ export function CompanyAppsPanelRow({ companyApps, onOpenConnections, onHidden, 
       {app.state === 'sign_in_again' ? 'Sign in' : app.state === 'use_here' ? 'Use here' : app.state === 'ask_access' ? 'Ask for access' : 'Connect'}
     </button>
   }
-  const detail = (app: PersonCompanyApp) => app.state === 'connected' ? <span className="text-emerald-600 dark:text-emerald-400">{app.company_account ? 'Connected · company account' : 'Connected'}</span>
+  const detail = (app: PersonCompanyApp) => app.state === 'connected' ? <span className="text-emerald-600 dark:text-emerald-400">{app.company_account ? 'Connected · organization account' : 'Connected'}</span>
     : app.state === 'ask_access' ? <span className="text-amber-600 dark:text-amber-400">You don’t have access yet</span>
     : app.state === 'asked' ? 'Waiting for an admin'
-    : app.state === 'use_here' && app.company_account ? 'Company account, not used here yet'
+    : app.state === 'use_here' && app.company_account ? 'Organization account, not used here yet'
     : app.state === 'use_here' && app.name === 'Brain' ? 'You can read it, not used here yet'
     : app.state === 'sign_in_again' ? <span className="text-amber-600 dark:text-amber-400">Signed out</span>
     : app.state === 'use_here' ? 'Connected, not used here yet' : 'Not connected'

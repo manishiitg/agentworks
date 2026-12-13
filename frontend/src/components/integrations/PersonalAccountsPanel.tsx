@@ -174,7 +174,7 @@ function ProviderAccounts({ provider, workspacePath, tabId, onChanged, heading, 
             </div>
             <div className="min-w-0 flex-1">
               <p className="text-sm font-medium text-foreground">Google apps</p>
-              <p className="mt-0.5 text-xs text-muted-foreground">Let this project use your company Google account.</p>
+              <p className="mt-0.5 text-xs text-muted-foreground">Let this project use your organization Google account.</p>
             </div>
           </div>
           {pending ? googleWait(false) : googleReady ? <>
@@ -246,7 +246,7 @@ function ProviderAccounts({ provider, workspacePath, tabId, onChanged, heading, 
           const displayTitle = account.label || account.google?.display_name || 'Your Google'
           const statusDotClass = account.google?.enabled === false ? 'bg-muted-foreground/50' : account.connected ? 'bg-success' : 'bg-warning'
           const statusLabel = account.google?.enabled === false ? 'Paused' : account.google?.auth?.checking ? 'Checking sign-in…' : account.connected ? 'Connected' : 'Needs sign-in'
-          const roleLabel = account.google?.personal === false ? 'Company account' : 'Personal'
+          const roleLabel = account.google?.personal === false ? 'Organization account' : 'Personal'
           const isOverride = !!data?.project_override
           return (
             <div key={`${account.owner}:${account.id}`} className="min-w-0 rounded-xl border border-border p-3.5">
@@ -345,7 +345,7 @@ function ProviderAccounts({ provider, workspacePath, tabId, onChanged, heading, 
     {error && <div role="alert" className="text-xs text-destructive">{error} <Button variant="ghost" size="xs" onClick={() => void refresh()}>Retry</Button></div>}
     {message && <p role="status" className="text-xs">{message}</p>}
     {!data && !error && <p role="status" className="text-xs text-muted-foreground">Loading accounts…</p>}
-    {!central && provider === 'google' && data?.in_use && <p role="status" className="text-xs">This project uses the Google account <strong>{data.in_use.email}</strong>{data.in_use.company_default ? ' (the company default account)' : ''} for its Google apps.</p>}
+    {!central && provider === 'google' && data?.in_use && <p role="status" className="text-xs">This project uses the Google account <strong>{data.in_use.email}</strong>{data.in_use.company_default ? ' (the organization default account)' : ''} for its Google apps.</p>}
     {data?.accounts.length === 0 && !compact && <p className="text-xs text-muted-foreground">{central ? `No ${label} account saved yet.` : `No saved ${label} account available. Use Connect or manage accounts below.`}</p>}
     {data?.accounts.map(account => {
       const displayTitle = provider === 'slack'
@@ -354,7 +354,7 @@ function ProviderAccounts({ provider, workspacePath, tabId, onChanged, heading, 
       const handle = provider === 'slack' && account.user_name ? `@${account.user_name.replace(/^@/, '')}` : ''
       const statusParts = provider === 'slack'
         ? [account.team_domain, account.connected ? 'Connected' : 'Needs sign-in', !central ? (account.selected ? 'Used here' : 'Not used here') : ''].filter(Boolean).join(' · ')
-        : `${account.google?.enabled === false ? 'Paused' : account.google?.auth?.checking ? 'Checking sign-in…' : account.connected ? 'Connected' : 'Needs sign-in'}${account.google?.personal === false ? ' · Company account' : ''}${!central ? (account.selected ? ' · Used here' : ' · Not used here') : ''}`
+        : `${account.google?.enabled === false ? 'Paused' : account.google?.auth?.checking ? 'Checking sign-in…' : account.connected ? 'Connected' : 'Needs sign-in'}${account.google?.personal === false ? ' · Organization account' : ''}${!central ? (account.selected ? ' · Used here' : ' · Not used here') : ''}`
       return <div key={`${account.owner}:${account.id}`} className="rounded-md border border-border p-3">
         <div className="flex flex-wrap items-center gap-2">
           <div className="min-w-0 flex-1"><p className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 truncate text-sm font-medium" title={displayTitle}><span>{displayTitle}</span>{handle && <span className="font-normal text-muted-foreground">{handle}</span>}</p><p className="mt-1 text-xs text-muted-foreground">{statusParts}</p></div>

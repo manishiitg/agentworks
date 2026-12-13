@@ -584,7 +584,7 @@ export function MachineAITools({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-xs text-muted-foreground">
             {shown.length} {shown.length === 1 ? 'CLI' : 'CLIs'} installed · {totalAccounts} {totalAccounts === 1 ? 'account' : 'accounts'} on {server.name}
-            {companyAccountsCount > 0 ? ` · ${companyAccountsCount} from company server` : ''}
+            {companyAccountsCount > 0 ? ` · ${companyAccountsCount} from organization server` : ''}
           </p>
           <div className="flex items-center gap-1.5">
             <button
@@ -976,13 +976,13 @@ export function MachineAITools({
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className="truncate text-sm font-medium text-foreground">{record.display_name}</span>
                               <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-                                {record.own_on_server ? 'Server login' : 'Company'}
+                                {record.own_on_server ? 'Server login' : 'Organization'}
                               </span>
                             </div>
                             <p className="mt-0.5 text-xs text-muted-foreground">
                               {record.own_on_server
-                                ? `Your server login, used on ${server.name}. Manage it on the company server.`
-                                : `Shared from the linked company server · company limits apply and usage counts there.`}
+                                ? `Your server login, used on ${server.name}. Manage it on the organization server.`
+                                : `Shared from the linked organization server · organization limits apply and usage counts there.`}
                             </p>
                             {((record.allowed_models && record.allowed_models.length > 0) || record.max_effort) && (
                               <p className="mt-0.5 text-[11px] text-muted-foreground">
@@ -1081,7 +1081,7 @@ export function MachineAITools({
         <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
           <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
           {companyAccountsCount > 0
-            ? `Chats on ${server.name} use these machine accounts and its linked company accounts.`
+            ? `Chats on ${server.name} use these machine accounts and its linked organization accounts.`
             : `Chats on ${server.name} use these accounts only.`}
         </p>
       )}
@@ -1125,7 +1125,7 @@ export function MachineAIAccountsModal({
             </div>
             <div className="min-w-0 flex-1">
               <h2 className="text-base font-semibold text-foreground">AI accounts on {server.name}</h2>
-              <p className="text-xs text-muted-foreground">Accounts on {server.name} and its linked company server. Projects on this SSH machine never use your laptop's accounts.</p>
+              <p className="text-xs text-muted-foreground">Accounts on {server.name} and its linked organization server. Projects on this SSH machine never use your laptop's accounts.</p>
             </div>
             <button type="button" aria-label="Close" onClick={onClose} className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground">
               <X className="h-4 w-4" />

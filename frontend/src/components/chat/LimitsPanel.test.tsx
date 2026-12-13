@@ -113,10 +113,10 @@ it('renders readable provider names, humanized limits, tightest bar, switches ch
     expect(host.querySelector('[data-testid="limits-panel"]')).not.toBeNull()
     // Bare "Admin-managed account" must never appear; providers are named explicitly.
     expect(host.textContent).not.toContain('Admin-managed account')
-    expect(host.textContent).toContain('Codex · Company')
-    expect(host.textContent).toContain('OpenRouter · Company')
+    expect(host.textContent).toContain('Codex · Organization')
+    expect(host.textContent).toContain('OpenRouter · Organization')
     // Unconfigured Muse account is hidden.
-    expect(host.textContent).not.toContain('Muse · Company')
+    expect(host.textContent).not.toContain('Muse · Organization')
     // Raw internal window names are humanized and the tightest window (100%) drives the bar width.
     expect(host.textContent).not.toContain('five_hour')
     expect(host.textContent).not.toContain('seven_day')

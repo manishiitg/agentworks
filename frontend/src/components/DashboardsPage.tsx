@@ -101,7 +101,7 @@ export function DashboardsPage({ navigationActive = true, embedded = false }: { 
         {listed?.length === 0 && !search && <div className="rounded-xl border border-dashed border-border px-5 py-10 text-center">
           <Globe2 aria-hidden="true" className="mx-auto mb-3 h-6 w-6 text-muted-foreground" />
           <h3 className="text-sm font-medium">Your {noun}s will appear here</h3>
-          <p className="mt-1 text-sm text-muted-foreground">{embedded ? 'Apps you create or can open through your company will appear here.' : 'Artifacts you create or your team shares will appear here.'}</p>
+          <p className="mt-1 text-sm text-muted-foreground">{embedded ? 'Apps you create or can open through your organization will appear here.' : 'Artifacts you create or your team shares will appear here.'}</p>
         </div>}
         {listed && <div className="space-y-8">{PRODUCT_GROUPS.map(product => {
           const productItems = visible.filter(row => row.product === product.id)

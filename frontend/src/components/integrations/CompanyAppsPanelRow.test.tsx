@@ -77,7 +77,7 @@ it('offers Ask for access and shows a company account as such', async () => {
   apiPost.mockResolvedValue({ data: { name: 'Brain', asked: true, message: 'Asked. An administrator sees it in Organization › Connections.' } })
   const host = await render()
   await act(async () => { (host.querySelector('[aria-expanded="false"]') as HTMLButtonElement).click() })
-  expect(host.querySelector('[data-testid="company-app-panel-Sentry"]')?.textContent).toContain('Connected · company account')
+  expect(host.querySelector('[data-testid="company-app-panel-Sentry"]')?.textContent).toContain('Connected · organization account')
   // Brain shows its own product mark, not a "B" initial tile (owner, 9 Dec).
   const brain = host.querySelector('[data-testid="company-app-panel-Brain"]') as HTMLElement
   expect(brain.querySelector('svg.lucide-brain')).toBeTruthy()

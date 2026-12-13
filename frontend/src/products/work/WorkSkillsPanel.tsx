@@ -102,12 +102,12 @@ export function WorkSkillsPanel({ workspacePath, projectId, tabId, onSelectedSki
     {work && mode !== 'installed' && <WorkspacePanelBack label="Back to Plugins" onBack={() => setMode('installed')} />}
     {!work && showCompanyTab && <div className="flex flex-wrap gap-2 pb-3">
       <button type="button" aria-pressed={mode === 'installed'} className={secondary} onClick={() => setMode('installed')}>Installed</button>
-      <button type="button" aria-pressed={mode === 'company'} className={secondary} onClick={() => setMode('company')}>Company</button>
+      <button type="button" aria-pressed={mode === 'company'} className={secondary} onClick={() => setMode('company')}>Organization</button>
       {discoverButton}
     </div>}
     {mode === 'options' && <div className="flex flex-col items-start gap-3">
       <h3 className="text-sm font-medium">More install options</h3>
-      {showCompanyTab && <button type="button" className={secondary} onClick={() => setMode('company')}>Company</button>}
+      {showCompanyTab && <button type="button" className={secondary} onClick={() => setMode('company')}>Organization</button>}
       <button type="button" className={secondary} onClick={() => openPackages()}>GitHub, marketplace or ZIP</button>
       {discoverButton}
     </div>}
@@ -212,7 +212,7 @@ function CompanySkillsProjectBrowser({ workspacePath, onChanged, onUninstalled }
       ])
       if (companyResp.available === false) {
         setSkills([])
-        setError(companyResp.error_message || 'Company Skills are currently unavailable.')
+        setError(companyResp.error_message || 'Organization Skills are currently unavailable.')
       } else {
         setSkills(companyResp.skills || [])
       }
@@ -222,7 +222,7 @@ function CompanySkillsProjectBrowser({ workspacePath, onChanged, onUninstalled }
       }
       setInstalledMap(map)
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not load company skills.')
+      setError(cause instanceof Error ? cause.message : 'Could not load organization skills.')
     } finally {
       setLoading(false)
     }
@@ -284,26 +284,26 @@ function CompanySkillsProjectBrowser({ workspacePath, onChanged, onUninstalled }
   return (
     <div className="flex flex-col">
       <div className="border-b border-border bg-card px-3 py-2 text-[11px] text-muted-foreground">
-        Installed company skills auto-update when new versions are published (local edits are never overwritten).
+        Installed organization skills auto-update when new versions are published (local edits are never overwritten).
       </div>
       <div className="border-b border-border px-3 py-2">
         <label className="relative block">
           <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-muted-foreground" />
           <input
-            aria-label="Search company skills"
+            aria-label="Search organization skills"
             value={query}
             onChange={e => setQuery(e.target.value)}
-            placeholder="Search company skills or publisher…"
+            placeholder="Search organization skills or publisher…"
             className="h-7 w-full rounded-md border border-input bg-background pl-8 pr-2.5 text-xs text-foreground focus:border-primary focus:outline-none"
           />
         </label>
       </div>
       {error && <p role="alert" className="border-b border-border px-3 py-2 text-xs text-destructive">{error}</p>}
       {loading ? (
-        <p role="status" className="px-3 py-4 text-xs text-muted-foreground">Loading company skills…</p>
+        <p role="status" className="px-3 py-4 text-xs text-muted-foreground">Loading organization skills…</p>
       ) : filtered.length === 0 ? (
         <p className="px-3 py-6 text-center text-xs text-muted-foreground">
-          {skills.length === 0 ? 'No company skills available yet.' : `No company skills match “${query}”.`}
+          {skills.length === 0 ? 'No organization skills available yet.' : `No organization skills match “${query}”.`}
         </p>
       ) : (
         filtered.map(skill => {

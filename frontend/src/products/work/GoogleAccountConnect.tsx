@@ -97,7 +97,7 @@ export function GoogleAccountConnect({ onChanged, canConnect = true, initiallyEx
         let name = source.startsWith('client:') ? source.slice(7) : ''
         if (source === 'upload') {
           name = clientName.trim()
-          if (name === 'platform') throw new Error('Choose a different name; platform is reserved for the company Google app.')
+          if (name === 'platform') throw new Error('Choose a different name; platform is reserved for the organization Google app.')
           if (!/^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/.test(name)) throw new Error('Name the Google app using lowercase letters, numbers and hyphens, up to 64 characters.')
           if (!clientFile) throw new Error('Choose the OAuth client JSON downloaded from Google Cloud.')
           let json: unknown
@@ -163,7 +163,7 @@ export function GoogleAccountConnect({ onChanged, canConnect = true, initiallyEx
           <select aria-label="Google sign-in app" value={source} disabled={readOnly || busy || configured === null}
             onChange={event => { setSource(event.target.value); setError(null) }} className="mt-1 block w-full rounded-md border border-border bg-background p-2 text-xs">
             {configured === null && <option value="">Checking Google apps…</option>}
-            {configured && <option value="company">Company Google app · configured by administrator</option>}
+            {configured && <option value="company">Organization Google app · configured by administrator</option>}
             {clients.map(client => <option key={client.name} value={`client:${client.name}`}>Saved app: {client.name}</option>)}
             <option value="upload">Use my own OAuth JSON</option>
           </select>

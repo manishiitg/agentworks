@@ -147,7 +147,7 @@ export default function TeamsOverviewPage({ embedded = false }: { embedded?: boo
           <p className="min-w-0 flex-1 text-sm text-muted-foreground">{summary ? <>{lead.includes('working') ? <b className="font-semibold text-emerald-700 dark:text-emerald-400">{lead}</b> : lead}{rest.map(part => ` · ${part}`).join('')}</> : loading ? 'Loading Teams…' : 'Nothing happening in your Teams.'}</p>
           {cards.length > 0 && <button type="button" onClick={() => setCatchUp({})} title="Ask your agent to catch you up across your Teams" className="rounded-md px-2 py-1 text-xs font-medium text-primary hover:bg-muted">Catch up</button>}
           <Segmented label="Period" value={period} onChange={setPeriod} options={[['day', 'Today'], ['week', 'This week']]} />
-          <Segmented label="Group" value={view} onChange={setView} options={[['team', 'By Team'], ['person', 'By person'], ...(hasCompany ? [['company', 'Company'] as ['company', string]] : [])]} />
+          <Segmented label="Group" value={view} onChange={setView} options={[['team', 'By Team'], ['person', 'By person'], ...(hasCompany ? [['company', 'Organization'] as ['company', string]] : [])]} />
           <button
             type="button"
             aria-pressed={showInHeader}

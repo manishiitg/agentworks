@@ -95,7 +95,7 @@ function barToneClass(percent: number): string {
 function displayAccountName(account: AccountLimitsView, providerLabel: string, onThisMac = false, machineName?: string): string {
   const name = (account.name || '').trim()
   if (account.shared_server && (!name || name === ADMIN_MANAGED_ACCOUNT_LABEL || name === 'Shared server account')) {
-    return `${providerLabel} · ${machineName || (onThisMac ? 'This Mac' : 'Company')}`
+    return `${providerLabel} · ${machineName || (onThisMac ? 'This Mac' : 'Organization')}`
   }
   return name || providerLabel
 }
@@ -221,7 +221,7 @@ export const LimitsPanel: React.FC<{ tabId: string; busy?: boolean }> = ({ tabId
             account_id: conn.id,
             provider: conn.provider,
             name: conn.display_name,
-            owner: match?.owner || 'Company server',
+            owner: match?.owner || 'Organization server',
             shared_server: !conn.own_on_server,
             accent_color: conn.accent_color || match?.accent_color,
             paused: Boolean(conn.paused || match?.paused),

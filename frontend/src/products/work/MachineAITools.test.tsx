@@ -311,7 +311,7 @@ describe('MachineAITools', () => {
     const companyRow = host.querySelector('[data-testid="machine-company-account-via-company-codex"]')
     expect(companyRow).not.toBeNull()
     expect(companyRow?.textContent).toContain('Company · Codex (company)')
-    expect(companyRow?.textContent).toContain('Company')
+    expect(companyRow?.textContent).toContain('Organization')
     expect(companyRow?.textContent).not.toContain('API key')
     expect(companyRow?.textContent).toContain('33% used')
     expect(companyRow?.textContent).toContain('Your use: 1.2M of 50M today')

@@ -67,7 +67,7 @@ export default function WelcomeAiReadiness({ products, onSetup, crewReadyView }:
   readyRef.current = ready
   const accountSummary = [
     { label: 'Personal', relations: ['own'] },
-    { label: 'Company', relations: ['server'] },
+    { label: 'Organization', relations: ['server'] },
     { label: 'Shared with you', relations: ['shared_with_you', 'shared_with_workflow', 'shared_with_crew'] },
   ].map(group => {
     const providers = new Map<string, string>()

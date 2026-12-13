@@ -69,7 +69,7 @@ export function GmailNotifications({ bots, workspacePath, tabId, signInSetup }: 
     : null
   const companySection = companyAccounts.length > 0 && (
     <div className="space-y-2">
-      {hasAttachedPersonal && <p className="px-0.5 text-xs font-medium text-muted-foreground">Company accounts</p>}
+      {hasAttachedPersonal && <p className="px-0.5 text-xs font-medium text-muted-foreground">Organization accounts</p>}
       <GoogleAccountList
         workspacePath={workspacePath}
         connections={companyAccounts}
@@ -123,7 +123,7 @@ export function GmailNotifications({ bots, workspacePath, tabId, signInSetup }: 
           {(companyAccounts.length > 0 || hasAttachedPersonal) && (
             <p className="px-0.5 text-xs text-muted-foreground">
               {companyAccounts.length > 0 && !hasAttachedPersonal
-                ? 'Company Google accounts are available to everyone who can run or edit this project.'
+                ? 'Organization Google accounts are available to everyone who can run or edit this project.'
                 : 'Your personal Google account works across your projects on your turns. On shared projects, teammates use their own Google account.'}
             </p>
           )}

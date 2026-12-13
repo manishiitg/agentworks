@@ -87,7 +87,7 @@ const CREATABLE_PRODUCTS = ['agentworks', 'work']
 const productLabel = (id: string) => isProductSurface(id) ? PRODUCT_SURFACE_LABELS[id] : id === 'finance' ? 'Finance' : id
 const limitLabel = (n?: number) => n && n > 0 ? formatTokens(n) : 'Unlimited'
 const overrideLabel = (n?: number) => n && n < 0 ? 'Unlimited' : n ? formatTokens(n) : 'Account default'
-const signInLabel = (u: AdminUser) => u.invited || (u.provider && u.provider !== 'password' && u.provider !== 'simple') ? 'Company sign-in' : u.has_password ? 'Password sign-in' : 'No password set'
+const signInLabel = (u: AdminUser) => u.invited || (u.provider && u.provider !== 'password' && u.provider !== 'simple') ? 'Organization sign-in' : u.has_password ? 'Password sign-in' : 'No password set'
 
 /** Account overview. Detailed updates belong to the existing administrator MCP tools. */
 const UsersAdminPanel: React.FC<{ vaultOnly?: boolean }> = ({ vaultOnly = false }) => {

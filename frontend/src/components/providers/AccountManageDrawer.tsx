@@ -109,7 +109,7 @@ export function accountWhoLabel(record: ProviderConnection, onThisMac = false): 
 export function accountAuthLabel(record: ProviderConnection): string {
   const keyService = byokServiceOf(record)
   if (keyService) return `${keyService.label} key`
-  if (record.via_connection) return record.own_on_server ? 'Your server login' : 'Company server'
+  if (record.via_connection) return record.own_on_server ? 'Your server login' : 'Organization server'
   if (record.auth_method === 'server_login') return 'Server login'
   if (record.auth_method === 'cli_login') return 'Browser login'
   if (record.auth_method === 'oauth_token') return 'Token'
@@ -390,7 +390,7 @@ export default function AccountManageDrawer({
   const signOut = async () => {
     if (!effectiveAccountId) return
     const prompt = effectiveIsServer
-      ? `Sign out the company ${providerLabel} account${viaServer ? ` on ${viaServer.name}` : ''}? Chats using it will fail until an admin signs in again.`
+      ? `Sign out the organization ${providerLabel} account${viaServer ? ` on ${viaServer.name}` : ''}? Chats using it will fail until an admin signs in again.`
       : `Sign out ${title}? Chats using it will stop working until you sign in again. The account stays.`
     if (!window.confirm(prompt)) return
     setBusy(true); setError(null)
@@ -428,7 +428,7 @@ export default function AccountManageDrawer({
       }
       onClose()
     } catch (err) {
-      setError(providerApiErrorText(err, 'Could not disconnect company account.'))
+      setError(providerApiErrorText(err, 'Could not disconnect organization account.'))
       setBusy(false)
     }
   }
@@ -567,7 +567,7 @@ export default function AccountManageDrawer({
       onChanged({ refreshRemote: isViaServer })
       onClose()
     } catch (err) {
-      setError(providerApiErrorText(err, 'Could not promote account to company account.'))
+      setError(providerApiErrorText(err, 'Could not promote account to organization account.'))
       setBusy(false)
     }
   }
@@ -698,7 +698,7 @@ export default function AccountManageDrawer({
                 {colorDraft && <span className="h-3 w-3 shrink-0 rounded-full" style={{ backgroundColor: colorDraft }} />}
                 <h3 className="truncate text-base font-semibold">
                   {isServer ? title : (nameDraft.trim() || title)}
-                  {isServer && !onThisMac && <span className="ml-1.5 text-xs font-normal text-muted-foreground">(company)</span>}
+                  {isServer && !onThisMac && <span className="ml-1.5 text-xs font-normal text-muted-foreground">(organization)</span>}
                 </h3>
               </div>
               <button
@@ -834,13 +834,13 @@ export default function AccountManageDrawer({
                       <p className="text-muted-foreground">
                         {record.own_on_server
                           ? `Your own login kept on ${viaServer.name}. Changes apply there and sync to ${machine.thisComputer}.`
-                          : `Changes here update the company ${providerLabel} account on ${viaServer.name} and sync to ${machine.thisComputer}.`}
+                          : `Changes here update the organization ${providerLabel} account on ${viaServer.name} and sync to ${machine.thisComputer}.`}
                       </p>
                     ) : (
                       <p className="text-muted-foreground">
                         {record.own_on_server
                           ? `Your own login kept on that server. Both ${machine.thisComputer} and your online agents use it.`
-                          : `A company account lent to ${machine.thisComputer} from ${viaServer.name}. Only an admin on ${viaServer.name} can change it.`}
+                          : `An organization account lent to ${machine.thisComputer} from ${viaServer.name}. Only an admin on ${viaServer.name} can change it.`}
                       </p>
                     )}
                   </div>
@@ -905,7 +905,7 @@ export default function AccountManageDrawer({
                         type="text"
                         value={nameDraft}
                         onChange={event => setNameDraft(event.target.value)}
-                        placeholder={effectiveIsServer ? `e.g. Company ${providerLabel}` : 'Account name'}
+                        placeholder={effectiveIsServer ? `e.g. Organization ${providerLabel}` : 'Account name'}
                         aria-label="Account name"
                         className="w-full rounded-lg border border-border bg-background px-3 py-1.5 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
                       />
@@ -1165,8 +1165,8 @@ export default function AccountManageDrawer({
                     <p className="font-semibold">Desktop app sharing</p>
                     <p className="text-muted-foreground">
                       {macApp.signed_in_as
-                        ? `People on the desktop app can use this company account (signed in as ${macApp.signed_in_as}).`
-                        : 'Let people use this company account from the AgentWorks desktop app.'}
+                        ? `People on the desktop app can use this organization account (signed in as ${macApp.signed_in_as}).`
+                        : 'Let people use this organization account from the AgentWorks desktop app.'}
                     </p>
                     <div className="flex flex-wrap gap-2">
                       {!macApp.signed_in_as && (
@@ -1196,7 +1196,7 @@ export default function AccountManageDrawer({
 
                 {!canManage && !isViaServer && effectiveIsServer && (
                   <div className="rounded-xl border border-border bg-muted/25 p-3.5 text-xs">
-                    <p className="font-semibold">Managed by your company</p>
+                    <p className="font-semibold">Managed by your organization</p>
                     <p className="mt-1 text-muted-foreground">
                       Only an admin can change company accounts. To use your own login or models, click <strong>Add account</strong> on the AI accounts page to connect a personal account.
                     </p>
@@ -1205,7 +1205,7 @@ export default function AccountManageDrawer({
 
                 {canManage && effectiveIsServer && !effectiveOnThisMac && (
                   <div className="space-y-2 rounded-xl border border-destructive/25 bg-destructive/5 p-3.5 text-xs">
-                    <p className="font-semibold text-destructive">Disconnect company account</p>
+                    <p className="font-semibold text-destructive">Disconnect organization account</p>
                     <p className="text-muted-foreground">
                       Signs out the company {providerLabel} login{viaServer ? ` on ${viaServer.name}` : ''}, clears any saved admin key, and turns off desktop app sharing. Chats using it will stop until an admin signs in again.
                     </p>
@@ -1226,7 +1226,7 @@ export default function AccountManageDrawer({
 
                 {canManage && !effectiveIsServer && effectiveRecord.auth_method === 'server_login' && (isViaServer ? remoteIsAdmin : isAdmin) && (
                   <div className="space-y-2 rounded-xl border border-border bg-muted/25 p-3.5 text-xs">
-                    <p className="font-semibold">Share as company account</p>
+                    <p className="font-semibold">Share as organization account</p>
                     <p className="text-muted-foreground">
                       Move this {providerLabel} login to the company account{viaServer ? ` on ${viaServer.name}` : ''} and turn on desktop app sharing. You can then choose which teammates may use it under People and set token limits. Your personal server copy is removed.
                     </p>
@@ -1388,8 +1388,8 @@ export default function AccountManageDrawer({
                     ) : (
                       <p className="text-xs text-muted-foreground">
                         {effectiveRecord.max_effort
-                          ? `Set to ${maxEffortLabel(effectiveRecord.max_effort)} by a company admin.`
-                          : 'No thinking cap set by company admin.'}
+                          ? `Set to ${maxEffortLabel(effectiveRecord.max_effort)} by an organization admin.`
+                          : 'No thinking cap set by organization admin.'}
                       </p>
                     )}
                   </div>
@@ -1550,8 +1550,8 @@ export default function AccountManageDrawer({
           isOpen
           onClose={() => setConfirmSharedLogin(false)}
           onConfirm={() => { setConfirmSharedLogin(false); void startSetup('authenticate') }}
-          title={`Sign in the company ${providerLabel} account?`}
-          message={`This replaces the shared ${providerLabel} login on this server. Everyone allowed to use the company account will run on the login you sign in with.`}
+          title={`Sign in the organization ${providerLabel} account?`}
+          message={`This replaces the shared ${providerLabel} login on this server. Everyone allowed to use the organization account will run on the login you sign in with.`}
           confirmText="Sign in"
         />
       )}

@@ -38,7 +38,7 @@ function skillSource(skill: Skill) {
   let record: { mine?: string; slug?: string } = {}
   try { record = JSON.parse(skill.brain_source || '{}') } catch { /* not a record this version knows */ }
   if (record.mine) return 'Your own skill'
-  return record.slug ? `Company skill: ${record.slug}` : 'Company skill'
+  return record.slug ? `Organization skill: ${record.slug}` : 'Organization skill'
 }
 
 export default function SkillRow({ skill, onDelete, selected, onToggleSelect, onRequestAdd, readOnly = false, selectionScopeLabel = 'main chat', readable = false, onOpenFile, inclusionLabels = [], platformStatus, onRead, reader = false, defaultDefinitions = [], inventoryOnly = false, place }: SkillRowProps) {

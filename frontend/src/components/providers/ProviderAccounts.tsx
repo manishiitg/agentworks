@@ -619,14 +619,14 @@ export default function ProviderAccounts({ provider, providerLabel, selectedId, 
       {macApp.signing_in && !macApp.signed_in_as && <div className="mt-2 rounded-lg border border-violet-200 bg-violet-50 p-3 text-violet-900 dark:border-violet-500/30 dark:bg-violet-500/10 dark:text-violet-100">
         {macApp.signing_in.needs_callback
           ? <>
-            <p>1. <a className="font-medium underline" href={macApp.signing_in.url} target="_blank" rel="noreferrer">Open the sign-in</a> and approve with the company's {providerLabel || provider} account.</p>
+            <p>1. <a className="font-medium underline" href={macApp.signing_in.url} target="_blank" rel="noreferrer">Open the sign-in</a> and approve with the organization's {providerLabel || provider} account.</p>
             <p className="mt-1">2. Your browser then shows a page that cannot load (an address starting with http://localhost). Copy that whole address and paste it here.</p>
             <form className="mt-2 flex gap-2" onSubmit={event => { event.preventDefault(); void finishMacApp() }}>
               <input aria-label="Address after approving" value={callbackUrl} onChange={event => setCallbackUrl(event.target.value)} placeholder="http://localhost:54545/callback?code=…" className={`${inputClass} flex-1`} />
               <button type="submit" disabled={busy || !callbackUrl.trim()} className={secondaryButtonClass}>Finish</button>
             </form>
           </>
-          : <p>Open <a className="font-medium underline" href={macApp.signing_in.url} target="_blank" rel="noreferrer">{macApp.signing_in.url}</a>{macApp.signing_in.code && <> and enter <strong className="font-mono">{macApp.signing_in.code}</strong></>}, then approve with the company's {providerLabel || provider} account. This updates by itself.</p>}
+          : <p>Open <a className="font-medium underline" href={macApp.signing_in.url} target="_blank" rel="noreferrer">{macApp.signing_in.url}</a>{macApp.signing_in.code && <> and enter <strong className="font-mono">{macApp.signing_in.code}</strong></>}, then approve with the organization's {providerLabel || provider} account. This updates by itself.</p>}
       </div>}
     </div>
   )
@@ -635,7 +635,7 @@ export default function ProviderAccounts({ provider, providerLabel, selectedId, 
     try {
       await llmConfigService.updateServerAccount(provider, { display_name: nextLabel.trim() })
       setServerLabelDraft(null)
-      setNotice({ id: record.id, text: nextLabel.trim() ? `Saved label “${nextLabel.trim()}”.` : 'Reset company account label.' })
+      setNotice({ id: record.id, text: nextLabel.trim() ? `Saved label “${nextLabel.trim()}”.` : 'Reset organization account label.' })
       changed()
     } catch (labelErr) {
       setError(providerApiErrorText(labelErr, 'Could not save account label.'))
@@ -667,10 +667,10 @@ export default function ProviderAccounts({ provider, providerLabel, selectedId, 
                   <input
                     type="text"
                     maxLength={120}
-                    aria-label="Company account label"
+                    aria-label="Organization account label"
                     value={labelValue}
                     onChange={event => setServerLabelDraft(event.target.value)}
-                    placeholder={`Label this company account (e.g. Company ${providerLabel || provider})`}
+                    placeholder={`Label this organization account (e.g. Organization ${providerLabel || provider})`}
                     className="w-64 max-w-full rounded-md border border-border bg-background px-2.5 py-1 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
                   />
                   {labelChanged && (
@@ -833,7 +833,7 @@ export default function ProviderAccounts({ provider, providerLabel, selectedId, 
   // your online agents there.
   const serverRows = (own: boolean) => connections.filter(record => record.via_connection && Boolean(record.own_on_server) === own)
   const serverSection = (own: boolean) => serverRows(own).length > 0 && <div className="mt-5">
-    <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">{own ? 'Signed in once on your server' : "From your company's servers"}</div>
+    <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">{own ? 'Signed in once on your server' : "From your organization's servers"}</div>
     <ul className="divide-y divide-gray-200 dark:divide-gray-700">
       {serverRows(own).map(record => {
         const server = servers.find(item => item.id === record.via_connection)?.name || 'your server'

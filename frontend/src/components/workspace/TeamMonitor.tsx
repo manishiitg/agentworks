@@ -354,7 +354,7 @@ export function TeamMonitor() {
  // A live reload can keep a list fetched before company existed; skip it instead of crashing the app.
  const companySources=sources.filter(source=>source.company?.length)
  const hasCompany=sources.some(source=>source.hasCompany||source.company?.length)
- const views:['team'|'person'|'company',string][]=[['team','By Team'],['person','By person'],...(hasCompany?[['company','Company'] as ['company',string]]:[])]
+ const views:['team'|'person'|'company',string][]=[['team','By Team'],['person','By person'],...(hasCompany?[['company','Organization'] as ['company',string]]:[])]
  const companyView=companySources.map(source=><div key={`company:${source.connectionId}`} className="min-w-0">
    {companySources.length>1&&source.network&&<h4 className={`${section} border-t border-border`}>{source.network}</h4>}
    {source.company.map(p=>{const key=`company:${source.connectionId}:${p.user_id}`,expanded=openPerson===key,projects=p.projects||[],agents=p.agents||[],more=projects.length+agents.length>0
@@ -466,7 +466,7 @@ export function TeamMonitor() {
      {needs.map(({team,need})=><NeedCard key={`${team.key}:${need.id}`} need={need} onAnswer={answer(team)} openFile={(need,file)=>teamRequest<TaskFileContent>(team.target,`/activity?task=${encodeURIComponent(need)}&file=${encodeURIComponent(file.id)}`)}/>)}
     </ol></section>}
     <section aria-label="Your Teams">
-     <div className="flex items-center px-2 pt-1"><h3 className="flex-1 text-[13px] font-semibold">{view==='company'?'Company':'Your Teams'}</h3><span role="radiogroup" aria-label="Group" className="inline-flex rounded-md bg-muted p-0.5 text-[11px]">{views.map(([value,label])=><button key={label} type="button" role="radio" aria-checked={view===value} onClick={()=>setView(value)} className={`rounded px-2 py-0.5 ${view===value?'bg-background text-foreground shadow-sm':'text-muted-foreground'}`}>{label}</button>)}</span></div>
+     <div className="flex items-center px-2 pt-1"><h3 className="flex-1 text-[13px] font-semibold">{view==='company'?'Organization':'Your Teams'}</h3><span role="radiogroup" aria-label="Group" className="inline-flex rounded-md bg-muted p-0.5 text-[11px]">{views.map(([value,label])=><button key={label} type="button" role="radio" aria-checked={view===value} onClick={()=>setView(value)} className={`rounded px-2 py-0.5 ${view===value?'bg-background text-foreground shadow-sm':'text-muted-foreground'}`}>{label}</button>)}</span></div>
      {view!=='company'&&summary&&<p className="px-2 pb-1 text-[11px] text-muted-foreground">{lead.includes('working')?<b className="font-semibold text-emerald-700 dark:text-emerald-400">{lead}</b>:lead}{rest.map(part=>` · ${part}`).join('')}</p>}
      {view==='company'?<><p className="px-2 pb-1 text-[11px] text-muted-foreground">Everyone on the server, in Teams or not</p>{companyView}</>:view==='person'?<>
       {busyPeople.length>0&&<><h4 className={`${section} border-t border-border`}>Working now</h4>{busyPeople.map(personView)}</>}

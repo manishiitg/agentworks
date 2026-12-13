@@ -22,15 +22,15 @@ const SCRIPT_EXTENSIONS = new Set([
 const AGENT_PROMPTS = [
   {
     label: 'Publish a skill',
-    prompt: 'Publish my release-notes skill from this project to Company Skills',
+    prompt: 'Publish my release-notes skill from this project to Organization Skills',
   },
   {
     label: 'Assign specific users',
-    prompt: 'Restrict release-notes in Company Skills to teammate@example.com',
+    prompt: 'Restrict release-notes in Organization Skills to teammate@example.com',
   },
   {
     label: 'Push a new version',
-    prompt: 'Update release-notes in Company Skills from this project',
+    prompt: 'Update release-notes in Organization Skills from this project',
   },
 ]
 
@@ -91,7 +91,7 @@ export function CompanySkillsPanel() {
       const resp = await companySkillsApi.list()
       setData(resp)
     } catch (cause) {
-      setLoadError(errorText(cause, 'Could not load company skills.'))
+      setLoadError(errorText(cause, 'Could not load organization skills.'))
     }
   }, [])
 
@@ -145,7 +145,7 @@ export function CompanySkillsPanel() {
       const removedSlug = removing
       setRemoving(null)
       await load()
-      setNotice(`Removed ${removedSlug} from Company Skills. Projects that already installed a copy keep working.`)
+      setNotice(`Removed ${removedSlug} from Organization Skills. Projects that already installed a copy keep working.`)
     } catch (cause) {
       setError(errorText(cause, `Could not remove ${removing}.`))
       setRemoving(null)
@@ -162,7 +162,7 @@ export function CompanySkillsPanel() {
   const effectiveUserId = data?.current_user_id || currentUserId
 
   return (
-    <section aria-label="Company skills" className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-7">
+    <section aria-label="Organization skills" className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-7">
       {notice && (
         <p
           role="status"
@@ -180,7 +180,7 @@ export function CompanySkillsPanel() {
         </Button>
       </div>
       <p className="mb-4 mt-1 text-sm text-muted-foreground">
-        Shared skill folders you can install into any project from <strong>Project → Plugins → More install options → Company</strong> — installed copies auto-update when new versions are published.
+        Shared skill folders you can install into any project from <strong>Project → Plugins → More install options → Organization</strong> — installed copies auto-update when new versions are published.
       </p>
 
       {loadError && (
@@ -204,7 +204,7 @@ export function CompanySkillsPanel() {
         >
           <p className="text-sm font-medium">Publish, update, and assign skills from any chat</p>
           <p className="mt-1 text-xs text-muted-foreground">
-            Company Skills are managed directly by your agents using the <code className="rounded bg-muted px-1 py-0.5 text-[11px]">company_skills</code> tool. Ask any chat agent in a project where your skill lives:
+            Organization Skills are managed directly by your agents using the <code className="rounded bg-muted px-1 py-0.5 text-[11px]">company_skills</code> tool. Ask any chat agent in a project where your skill lives:
           </p>
           <div className="mt-3 space-y-2">
             {AGENT_PROMPTS.map(item => (
@@ -236,7 +236,7 @@ export function CompanySkillsPanel() {
       {!data && !loadError && <p role="status" className="text-sm text-muted-foreground">Loading…</p>}
 
       {data && skills.length === 0 && (
-        <p className="text-xs text-muted-foreground">No company skills have been published yet.</p>
+        <p className="text-xs text-muted-foreground">No organization skills have been published yet.</p>
       )}
 
       {data && skills.length > 0 && (
@@ -244,18 +244,18 @@ export function CompanySkillsPanel() {
           <label className="relative mb-3 block">
             <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
             <Input
-              aria-label="Search company skills"
+              aria-label="Search organization skills"
               className="pl-8"
-              placeholder="Search company skills or publishers"
+              placeholder="Search organization skills or publishers"
               value={query}
               onChange={event => setQuery(event.target.value)}
             />
           </label>
           <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-            Company skills · {filtered.length}
+            Organization skills · {filtered.length}
           </p>
           {filtered.length === 0 ? (
-            <p className="text-xs text-muted-foreground">No company skills match “{query}”.</p>
+            <p className="text-xs text-muted-foreground">No organization skills match “{query}”.</p>
           ) : (
             filtered.map(skill => {
               const ownerId = skill.published_by || skill.updated_by
@@ -291,9 +291,9 @@ export function CompanySkillsPanel() {
         onConfirm={() => void confirmRemove()}
         isLoading={removingBusy}
         loadingText="Removing…"
-        title={`Remove ${removing ?? ''} from Company Skills?`}
+        title={`Remove ${removing ?? ''} from Organization Skills?`}
         confirmText="Remove"
-        message="It stops showing in Company Skills. Projects that already installed a copy keep working, with auto-updates paused."
+        message="It stops showing in Organization Skills. Projects that already installed a copy keep working, with auto-updates paused."
       />
     </section>
   )

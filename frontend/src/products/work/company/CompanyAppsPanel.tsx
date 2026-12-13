@@ -27,7 +27,7 @@ export function CompanyAppsPanel() {
   const [removing, setRemoving] = useState<string | null>(null)
   const load = useCallback(async () => {
     try { setData(await companyAppsApi.adminList()); setLoadError('') }
-    catch (cause) { setLoadError(errorText(cause, 'Could not load the company’s connections.')) }
+    catch (cause) { setLoadError(errorText(cause, 'Could not load the organization’s connections.')) }
   }, [])
   useEffect(() => { void load() }, [load])
 
@@ -36,7 +36,7 @@ export function CompanyAppsPanel() {
     try {
       await companyAppsApi.add(name)
       await load()
-      setNotice(needsApp ? `${name} added. Set up its company app below so people can connect.` : `${name} added. It now shows in every project’s Connections list.`)
+      setNotice(needsApp ? `${name} added. Set up its organization app below so people can connect.` : `${name} added. It now shows in every project’s Connections list.`)
       if (needsApp) setOpen(name)
     } catch (cause) { setError(errorText(cause, `Could not add ${name}.`)) }
     finally { setBusy('') }
@@ -52,7 +52,7 @@ export function CompanyAppsPanel() {
     setBusy(removing); setError('')
     try {
       await companyAppsApi.remove(removing)
-      setNotice(`${removing} removed from the company’s connections. Accounts people already connected keep working.`)
+      setNotice(`${removing} removed from the organization’s connections. Accounts people already connected keep working.`)
       if (open === removing) setOpen(null)
       await load()
     } catch (cause) { setError(errorText(cause, `Could not remove ${removing}.`)) }
@@ -61,7 +61,7 @@ export function CompanyAppsPanel() {
 
   const q = query.trim().toLowerCase()
   const offered = (data?.catalog || []).filter(app => !q || app.name.toLowerCase().includes(q))
-  return <section aria-label="Company connections">
+  return <section aria-label="Organization connections">
     {notice && <p role="status" className="mb-4 flex items-start gap-2 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300"><CheckCircle2 aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0"/><span>{notice}</span></p>}
     <div className="flex flex-wrap items-center gap-2">
       <h2 className="flex-1 text-base font-semibold">Connections</h2>
@@ -82,13 +82,13 @@ export function CompanyAppsPanel() {
             className="flex items-center gap-2.5 rounded-lg border border-border bg-card p-2.5 text-left hover:border-primary disabled:opacity-60">
             <AppMark name={app.name}/>
             <span className="min-w-0"><span className="block truncate text-sm font-medium">{busy === app.name ? 'Adding…' : app.name}</span>
-              <span className="block text-[11px] text-muted-foreground">{app.needs_company_app ? 'Needs a company app' : 'Ready right away'}</span></span>
+              <span className="block text-[11px] text-muted-foreground">{app.needs_company_app ? 'Needs an organization app' : 'Ready right away'}</span></span>
           </button>)}
         </div>}
     </div>}
     {data && !!data.requests?.length && <div className="mb-5 rounded-lg border border-amber-500/40 bg-amber-500/5 p-3" aria-label="Access requests">
       <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300">Asked for access · {data.requests.length}</p>
-      <p className="mb-2 text-xs text-muted-foreground">Give access in Brain or the company Vault, then mark it done. A request also closes on its own once the person has access.</p>
+      <p className="mb-2 text-xs text-muted-foreground">Give access in Brain or the organization Vault, then mark it done. A request also closes on its own once the person has access.</p>
       {data.requests.map(request => <div key={request.id} data-testid={`company-app-request-${request.id}`} className="flex flex-wrap items-center gap-2 py-1 text-sm">
         <AppMark name={request.app}/>
         <span className="min-w-0 flex-1"><b>{request.person}</b> asked for <b>{request.app}</b>{request.project ? <span className="text-muted-foreground"> from {request.project}</span> : null}</span>
@@ -103,7 +103,7 @@ export function CompanyAppsPanel() {
         <AppMark name={app.name}/>
         <div className="min-w-[160px] flex-1">
           <p className="text-sm font-medium">{app.name}</p>
-          <p className="mt-0.5 text-xs text-muted-foreground">{app.kind === 'brain' ? 'Company knowledge. People read the folders their Brain role allows; give access in Brain.'
+          <p className="mt-0.5 text-xs text-muted-foreground">{app.kind === 'brain' ? 'Organization knowledge. People read the folders their Brain role allows; give access in Brain.'
             : app.ready ? 'Sign-in app set · each person signs in with their own account.' : 'Set up its sign-in app on the Sign-in apps tab to offer it.'}</p>
         </div>
         <span className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${app.kind === 'brain' ? 'border-border text-muted-foreground' : app.ready ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300'}`}>
@@ -123,7 +123,7 @@ export function CompanyAppsPanel() {
     </>}
     {data && <CompanyVaultSharedTable/>}
     <ConfirmationDialog isOpen={removing !== null} onClose={() => setRemoving(null)} onConfirm={() => void remove()} isLoading={!!removing && busy === removing} loadingText="Removing…"
-      title={`Remove ${removing ?? ''} from the company’s connections?`} confirmText="Remove"
+      title={`Remove ${removing ?? ''} from the organization’s connections?`} confirmText="Remove"
       message="It stops showing in projects’ Connections lists. Accounts people already connected keep working."/>
   </section>
 }
@@ -141,10 +141,10 @@ function CompanyAppRow({ app, open, redirectURI, busy, onOpen, onCancel, onRemov
   const company = app.signs_in === 'company'
   const needsSetup = !company && app.needs_company_app && !app.ready
   const canSetUp = !company && app.needs_company_app && !!app.app_key
-  const line = company ? `One company account from the company Vault: ${app.vault_label || app.vault_item}. People it is shared with use it; others can ask for access.`
+  const line = company ? `One organization account from the organization Vault: ${app.vault_label || app.vault_item}. People it is shared with use it; others can ask for access.`
     : !app.in_catalog ? 'People can’t connect it on this server: its catalog entry has no sign-in. Fix the entry, or remove it here.'
     : !app.needs_company_app ? 'People sign in with their own account. Nothing to set up.'
-      : needsSetup ? 'Needs a company app before people can connect.' : 'Company app set · people sign in with their own account.'
+      : needsSetup ? 'Needs an organization app before people can connect.' : 'Organization app set · people sign in with their own account.'
   return <div data-testid={`company-app-${app.name}`} className={`mb-2.5 rounded-lg border bg-card ${open ? 'border-primary' : 'border-border'}`}>
     <div className="flex flex-wrap items-center gap-3 p-3.5">
       <AppMark name={app.name}/>
@@ -154,7 +154,7 @@ function CompanyAppRow({ app, open, redirectURI, busy, onOpen, onCancel, onRemov
             : <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">Ready</span>}</p>
         <p className="mt-0.5 text-xs text-muted-foreground">{line}</p>
       </div>
-      <span className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${company ? 'border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300' : 'border-border text-muted-foreground'}`}>{company ? 'One company account' : 'Each person signs in'}</span>
+      <span className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${company ? 'border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300' : 'border-border text-muted-foreground'}`}>{company ? 'One organization account' : 'Each person signs in'}</span>
       {!choosing && <Button size="sm" variant="outline" onClick={() => setChoosing(true)}>Who signs in</Button>}
       {canSetUp && !open && <Button size="sm" variant={needsSetup ? 'default' : 'outline'} onClick={onOpen}>{needsSetup ? 'Set up' : 'Change'}</Button>}
       <Button size="sm" variant="ghost" className="text-destructive" disabled={busy} onClick={onRemove}>Remove</Button>
@@ -181,7 +181,7 @@ function AppSetupForm({ name, appKey, configured, redirectURI, onSaved, onCancel
   const copy = async () => {
     try { await navigator.clipboard.writeText(redirectURI); setCopied('Copied.') } catch { setCopied('Could not copy. Select the address and copy it.') }
   }
-  return <form aria-label={`${name} company app`} className="space-y-3 border-t border-border p-3.5 text-sm" onSubmit={event => { event.preventDefault(); void save() }}>
+  return <form aria-label={`${name} organization app`} className="space-y-3 border-t border-border p-3.5 text-sm" onSubmit={event => { event.preventDefault(); void save() }}>
     <ol className="list-decimal space-y-2 pl-5 text-xs leading-5">
       <li>Create an OAuth app in {name}’s developer settings and add this redirect address:
         {redirectURI && <div className="mt-1.5 flex items-start gap-2 rounded-md border border-border p-2"><code className="min-w-0 flex-1 break-all text-xs">{redirectURI}</code><Button type="button" variant="ghost" size="xs" aria-label={`Copy ${name} redirect URL`} onClick={() => void copy()}><Copy aria-hidden="true" className="h-3.5 w-3.5"/>Copy</Button></div>}
@@ -205,7 +205,7 @@ function WhoSignsIn({ app, onCancel, onSaved }: { app: AdminCompanyApp; onCancel
   const [error, setError] = useState('')
   useEffect(() => {
     if (!company || items) return
-    companyAppsApi.vaultItems().then(setItems).catch(cause => { setItems([]); setError(errorText(cause, 'Could not read the company Vault.')) })
+    companyAppsApi.vaultItems().then(setItems).catch(cause => { setItems([]); setError(errorText(cause, 'Could not read the organization Vault.')) })
   }, [company, items])
   const picked = items?.find(item => `${item.kind}:${item.id}` === choice)
   const canSave = !busy && (!company || !!picked)
@@ -215,7 +215,7 @@ function WhoSignsIn({ app, onCancel, onSaved }: { app: AdminCompanyApp; onCancel
     try {
       if (company && picked) {
         await companyAppsApi.add(app.name, { signs_in: 'company', vault_kind: picked.kind, vault_item: picked.id })
-        await onSaved(`${app.name} now uses one company account (${picked.label}). People it is shared with in the Vault use it with one click.`)
+        await onSaved(`${app.name} now uses one organization account (${picked.label}). People it is shared with in the Vault use it with one click.`)
       } else {
         await companyAppsApi.add(app.name, { signs_in: 'each' })
         await onSaved(`${app.name}: each person now signs in with their own account.`)
@@ -229,11 +229,11 @@ function WhoSignsIn({ app, onCancel, onSaved }: { app: AdminCompanyApp; onCancel
   </label>
   return <form aria-label={`Who signs in to ${app.name}`} className="space-y-2 border-t border-border p-3.5" onSubmit={event => { event.preventDefault(); void save() }}>
     {option(false, 'Each person', `Everyone connects their own ${app.name} account with one click. Their work shows as them.`)}
-    {option(true, 'One company account', 'Everyone it is shared with in the company Vault uses that account. Nobody signs in, and its key is never shown.')}
+    {option(true, 'One organization account', 'Everyone it is shared with in the organization Vault uses that account. Nobody signs in, and its key is never shown.')}
     {company && <div className="pl-6">
-      {items === null ? <p role="status" className="text-xs text-muted-foreground">Reading the company Vault…</p>
-        : items.length === 0 ? <p className="text-xs text-muted-foreground">The company Vault has no connections or keys yet. Add one in Vault first.</p>
-          : <select aria-label="Company Vault item" value={choice} onChange={event => setChoice(event.target.value)} className="w-full rounded-md border border-border bg-background p-1.5 text-sm">
+      {items === null ? <p role="status" className="text-xs text-muted-foreground">Reading the organization Vault…</p>
+        : items.length === 0 ? <p className="text-xs text-muted-foreground">The organization Vault has no connections or keys yet. Add one in Vault first.</p>
+          : <select aria-label="Organization Vault item" value={choice} onChange={event => setChoice(event.target.value)} className="w-full rounded-md border border-border bg-background p-1.5 text-sm">
             <option value="">Choose a connection or key…</option>
             {items.map(item => <option key={`${item.kind}:${item.id}`} value={`${item.kind}:${item.id}`}>{item.label} · {item.kind === 'mcp' ? 'connection' : 'key'}</option>)}
           </select>}

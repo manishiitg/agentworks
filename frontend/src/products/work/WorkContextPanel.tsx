@@ -334,7 +334,7 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
       : connectionSummaryParts.length > 0
         ? `Connections · ${connectionSummaryParts.join(' · ')}`
         : 'Connections · Set up apps & MCPs'
-  const connectionsTip = companyToConnect > 0 ? `${connectionsHint} · ${companyToConnect} company app${companyToConnect === 1 ? '' : 's'} to connect` : connectionsHint
+  const connectionsTip = companyToConnect > 0 ? `${connectionsHint} · ${companyToConnect} organization service${companyToConnect === 1 ? '' : 's'} to connect` : connectionsHint
 
   const automationsHint = automationChips.length > 0
     ? `Automations · ${automationChips.map(chip => `${chip.count} ${chip.label}`).join(' · ')}`

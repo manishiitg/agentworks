@@ -36,7 +36,7 @@ export function CompanyAppsConnections({ workspacePath, onOpenSetup }: { workspa
       {app.state === 'sign_in_again' ? 'Sign in again' : app.state === 'use_here' ? 'Use here' : app.state === 'ask_access' ? 'Ask for access' : 'Connect'}</button>
     return <div key={app.name} data-testid={`company-app-row-${app.name}`} className={`group/company flex items-center gap-2 rounded-md px-2 py-1.5 text-sm ${isHidden ? 'opacity-70' : ''}`}>
       <span aria-hidden="true" className="shrink-0"><CompanyAppIcon name={app.name} size="xs" /></span>
-      <span className="min-w-0 flex-1 truncate">{app.name}{app.company_account && <span className="text-[11px] text-muted-foreground"> · company account</span>}</span>
+      <span className="min-w-0 flex-1 truncate">{app.name}{app.company_account && <span className="text-[11px] text-muted-foreground"> · organization account</span>}</span>
       <span className="shrink-0 text-xs">{right}</span>
       {!isHidden && <button type="button" title="Hide for me" aria-label={`Hide ${app.name} for me`} onClick={() => void saveView({ name: app.name, hidden: true })}
         className="grid h-5 w-5 shrink-0 place-items-center rounded text-muted-foreground opacity-0 hover:bg-muted hover:text-foreground focus-visible:opacity-100 group-hover/company:opacity-100 [@media(hover:none)]:opacity-100"><Minus aria-hidden="true" className="h-3 w-3"/></button>}
@@ -57,7 +57,7 @@ export function CompanyAppsConnections({ workspacePath, onOpenSetup }: { workspa
         </button>}
         {showHidden && hidden.map(app => row(app, true))}
       </>}
-    {!data.collapsed && <p className="px-2 pt-1 text-[11px] text-muted-foreground">Accounts you connect are your own; company accounts are shared by your admin through the company Vault.</p>}
+    {!data.collapsed && <p className="px-2 pt-1 text-[11px] text-muted-foreground">Accounts you connect are your own; organization accounts are shared by your admin through the organization Vault.</p>}
     {vaultList}
     {note && <p role="status" className="px-2 pt-1 text-[11px] text-muted-foreground">{note}</p>}
     {error && <p role="alert" className="px-2 pt-1 text-[11px] text-destructive">{error}</p>}

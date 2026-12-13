@@ -29,7 +29,7 @@ it('lists each company Vault item with its groups and people', async () => {
   const host = await render()
   expect(apiGet).toHaveBeenCalledWith('/api/admin/company-apps-vault-shared')
   expect(host.querySelector('[data-testid="company-vault-shared-admin-c-linear"]')?.textContent).toBe('LinearconnectionEngineering, Payments3')
-  expect(host.querySelector('[data-testid="company-vault-shared-admin-OPENAI_API_KEY"]')?.textContent).toContain('Everyone · company key')
+  expect(host.querySelector('[data-testid="company-vault-shared-admin-OPENAI_API_KEY"]')?.textContent).toContain('Everyone · organization key')
 })
 
 it('shows nothing when this admin cannot read the company Vault', async () => {

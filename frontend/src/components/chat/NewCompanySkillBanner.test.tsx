@@ -174,14 +174,14 @@ it('shows removed banner when an installed company skill is removed and supports
     createRoot(host).render(<NewCompanySkillBanner workspacePath="Crew/demo" onChanged={onChanged} />)
   })
 
-  expect(host.textContent).toContain('Old skill was removed from Company Skills')
+  expect(host.textContent).toContain('Old skill was removed from Organization Skills')
   await act(async () => {
     button(host, 'Remove from project').click()
   })
   expect(deleteSkill).toHaveBeenCalledWith('old-skill', 'Crew/demo')
   expect(onChanged).toHaveBeenCalledWith('Removed Old skill from this project.')
 
-  expect(host.textContent).toContain('Revoked skill was removed from Company Skills')
+  expect(host.textContent).toContain('Revoked skill was removed from Organization Skills')
   await act(async () => {
     button(host, 'Keep local copy').click()
   })

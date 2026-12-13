@@ -139,5 +139,5 @@ it('shows agent chat publishing instructions when empty or toggled', async () =>
   const host = await render()
   expect(host.textContent).toContain('Publish, update, and assign skills from any chat')
   expect(host.textContent).toContain('company_skills')
-  expect(host.textContent).toContain('Publish my release-notes skill from this project to Company Skills')
+  expect(host.textContent).toContain('Publish my release-notes skill from this project to Organization Skills')
 })

@@ -67,7 +67,7 @@ export function UseMineCard({ tab, empty }: { tab: ChatTab; empty: boolean }) {
 
   if (tool.state === 'company') {
     return <div className={card} data-testid={TID.USE_MINE_CARD} data-state={tool.state}>
-      <span className="text-xs text-muted-foreground">Using the company’s {tool.label}</span>
+      <span className="text-xs text-muted-foreground">Using the organization’s {tool.label}</span>
       <UseMineButton place={place} provider={tool.provider} variant="link" label="Use mine instead" onDone={id => void done(id)} />
     </div>
   }

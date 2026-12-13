@@ -64,7 +64,7 @@ export function ContinueDestinationDialog({ project, chatKey, tabId, close }: {
       <div className="break-words font-medium">{choice.project_name}</div>
       <p className="my-3 text-xs leading-5 text-muted-foreground">{choice.kind === 'ssh'
         ? 'Starts a new chat with recent conversation text and a note. Uses the dev box’s own accounts. Files and schedules stay on your Mac.'
-        : 'Your agent reviews recent work and selected files before continuing on the company server. You can close your Mac once the chat moves.'}</p>
+        : 'Your agent reviews recent work and selected files before continuing on the organization server. You can close your Mac once the chat moves.'}</p>
       <button disabled={busy} onClick={() => void confirm(choice)} className="flex w-full items-center justify-center gap-2 rounded-lg bg-primary px-3 py-2 text-primary-foreground disabled:opacity-60">
         <span className="truncate">{busy ? 'Checking…' : 'Continue on ' + choice.name}</span><ArrowRight size={15} />
       </button>
@@ -76,7 +76,7 @@ export function ContinueDestinationDialog({ project, chatKey, tabId, close }: {
           className="flex w-full items-center gap-3 rounded-lg p-2 text-left enabled:hover:bg-muted disabled:opacity-60">
           <Icon size={18} className="shrink-0" />
           <span className="min-w-0 break-words"><span className="block font-medium">{row.name}</span>
-            <span className="text-xs text-muted-foreground">{row.problem || (row.kind === 'ssh' ? 'SSH · ' : 'Company server · ') + row.project_name}</span>
+            <span className="text-xs text-muted-foreground">{row.problem || (row.kind === 'ssh' ? 'SSH · ' : 'Organization server · ') + row.project_name}</span>
           </span>
         </button>
       })}
