@@ -76,8 +76,17 @@ func (s *ProjectActionDispatcher) executeCrewWorkflowTimer(ctx context.Context, 
 	if err := UpdateScheduleRun(ctx, runsWorkspace, runID, "running", "", nil, folder, conversation.SessionID); err != nil {
 		return "", err
 	}
+	if scheduler == nil {
+		return "", fmt.Errorf("project timer run ledger is unavailable")
+	}
 	scheduler.stateStoreMu.RLock()
-	err = scheduler.stateStore.AssignRunFolder(ctx, runID, folder)
+	store := scheduler.stateStore
+	if store == nil {
+		scheduler.stateStoreMu.RUnlock()
+		scheduleLogf("[CREW_TIMER] event=assign_run_folder_skipped crew=%s schedule=%s run=%s reason=state_store_closed", job.ProjectID, job.Schedule.ID, runID)
+		return "", fmt.Errorf("project timer run ledger is unavailable")
+	}
+	err = store.AssignRunFolder(ctx, runID, folder)
 	scheduler.stateStoreMu.RUnlock()
 	if err != nil {
 		return "", err

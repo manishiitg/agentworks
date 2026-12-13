@@ -61,7 +61,13 @@ func finishCrewTimerEvidence(ctx context.Context, scheduler *SchedulerService, j
 		Reason: reason, ErrorMessage: errText,
 	})
 	scheduler.stateStoreMu.RLock()
-	saved, err := scheduler.stateStore.GetRun(context.WithoutCancel(ctx), runID)
+	store := scheduler.stateStore
+	if store == nil {
+		scheduler.stateStoreMu.RUnlock()
+		scheduleLogf("[CREW_TIMER] event=terminal_persistence_skipped crew=%s schedule=%s run=%s expected=%s reason=state_store_closed", job.ProjectID, job.Schedule.ID, runID, terminal)
+		return fmt.Errorf("Project timer terminal evidence skipped: schedule state store closed")
+	}
+	saved, err := store.GetRun(context.WithoutCancel(ctx), runID)
 	scheduler.stateStoreMu.RUnlock()
 	if err != nil || saved.State != terminal {
 		scheduleLogf("[CREW_TIMER] terminal_persistence_failed crew=%s schedule=%s run=%s expected=%s error=%v", job.ProjectID, job.Schedule.ID, runID, terminal, err)
