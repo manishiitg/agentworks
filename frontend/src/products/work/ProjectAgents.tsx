@@ -1,5 +1,7 @@
 import { openTerminalConversation, useShownTerminalConversation } from './terminalConversationSelection'
 import { SharedChatComposer } from './TeamAgentAsk'
+import { followTranscriptLatest } from '../../components/useTranscriptScroll'
+import { captureChatIdentity } from '../../utils/chatIdentity'
 import { TerminalEventTranscript } from '../../components/TerminalEventTranscript'
 import type { PollingEvent } from '../../services/api-types'
 import { agentApi } from '../../services/api'
@@ -117,6 +119,7 @@ export function ProjectAgents({ project, connection, source, label, reportRows, 
 
 export function ProjectAgentChat({target,selection,close,onShared}: {target: TeamTarget; selection: Selection; close: () => void; onShared?: (tab:string,title:string)=>void}) {
   const {project,connection} = target
+  const scrollKey = JSON.stringify(['project-chat', captureChatIdentity(), connection, project, selection.tab])
   const reviewing = !!selection.review
   const [review,setReview] = useState<Review>()
   const [lines,setLines] = useState<Line[]>()
@@ -193,6 +196,7 @@ export function ProjectAgentChat({target,selection,close,onShared}: {target: Tea
   async function sendProject(text: string, files: File[], submission: string, mode: 'steer' | 'queue') {
     // Only this mounted project chat can own the optimistic row. A POST
     // acknowledges delivery, not a saved transcript or a completed answer.
+    followTranscriptLatest(scrollKey)
     setOutgoing(old => [...old, {role:'user', mine:true, text:text || files.map(f => f.name).join(', '),
       client_id:submission, delivery:'Sending…'}])
     try {
@@ -240,7 +244,7 @@ export function ProjectAgentChat({target,selection,close,onShared}: {target: Tea
         <p className="text-muted-foreground">Instructions and skills stay with this chat. Project owners and co-owners manage setup.</p>
       </> : !error && <p>Checking project access and setup…</p> : <>
         <div className="flex min-h-0 flex-1 flex-col">
-          <TerminalEventTranscript terminal={null} events={events} searchable assistantLabel={title}
+          <TerminalEventTranscript terminal={null} scrollKey={scrollKey} events={events} searchable assistantLabel={title}
             runtimeActivity={working ? {state:'running',label:'running'} : undefined}
             loading={!events && !error} streamingText={partial} hasStreamingText={!!partial}
             streamingStatus={working && !partial ? 'Working…' : ''} hasStreamingStatus={working && !partial} />
