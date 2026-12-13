@@ -58,11 +58,26 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId }: {
   const teamName = view?.team?.name || view?.shared_in || 'This Team'
   const mine = Boolean(agent?.mine && agent.kind !== 'terminal')
   const inTeam = Boolean(agent?.in_team)
-  // Who is reading this chat now (#4863): their faces come first, with a dot.
-  const chatShared = Boolean(agent && (Object.keys(agent.chat_access || {}).length > 0 || agent.in_team))
+  // Paired state (#7538): active Pair session or persistent Pair grant, shown clearly even when the teammate is offline.
+  const grants = agent?.chat_access || {}
+  const pairEveryone = Boolean((agent?.pair?.active && agent.pair.scope === 'whole_team') || grants['*'] === 'participate')
+  const pairedIDs = new Set<string>([
+    ...(agent?.pair?.active ? (agent.pair.people || []).map(person => person.user_id) : []),
+    ...Object.entries(grants).filter(([id, level]) => id !== '*' && level === 'participate').map(([id]) => id),
+  ])
+  const isPaired = Boolean(agent?.pair?.active || pairEveryone || pairedIDs.size > 0)
+  const pairedNames = pairEveryone
+    ? ['everyone']
+    : [
+      ...teammates.filter(person => pairedIDs.has(person.user_id)).map(person => person.name),
+      ...(agent?.pair?.active ? (agent.pair.people || []).filter(person => !teammates.some(t => t.user_id === person.user_id)).map(person => person.name) : []),
+    ]
+  const pairedLine = isPaired ? (pairedNames.length > 0 ? `Paired with ${pairedNames.join(', ')}` : 'Paired') : ''
+  // Who is reading this chat now (#4863): live faces come first, then paired teammates, then the rest.
+  const chatShared = Boolean(agent && (Object.keys(grants).length > 0 || agent.in_team || agent.pair?.active))
   const live = useChatPresence(chatShared && mine ? target : undefined, agent?.id, sessionId)
   const here = new Set(live.filter(person => person.user_id !== me?.user_id).map(person => person.user_id))
-  const faces = [...teammates.filter(person => here.has(person.user_id)), ...teammates.filter(person => !here.has(person.user_id))]
+  const faces = [...teammates].sort((a, b) => Number(here.has(b.user_id)) - Number(here.has(a.user_id)) || Number(pairedIDs.has(b.user_id)) - Number(pairedIDs.has(a.user_id)))
 
   // Sharing your agent with the Team for the first time without a profile picture offers one (as the old Team pill did).
   const meId = me?.user_id
@@ -162,7 +177,7 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId }: {
     ? agent?.purpose?.trim() ? 'Teammates can read this chat and ask its agent.' : 'Teammates can read this chat. Add a purpose so teammates can ask it.'
     : 'Only you see this chat. You can still fork it to a teammate when needed.'
 
-  const label = `Team${mine && !inTeam ? ', this chat is Private' : ''}`
+  const label = `Team${pairedLine ? `, ${pairedLine}` : ''}${mine && !inTeam ? ', this chat is Private' : ''}`
   const segment = (on: boolean) => `rounded-md px-2.5 py-1 text-xs disabled:cursor-not-allowed disabled:opacity-60 ${on ? 'bg-background font-semibold text-primary shadow-sm' : 'text-muted-foreground hover:text-foreground'}`
 
   const menu = teammates.length === 0 ? <>
@@ -176,6 +191,7 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId }: {
       <span className="flex -space-x-1.5">{faces.slice(0, 4).map(person => <span key={person.user_id} className="inline-flex rounded-full ring-2 ring-popover"><Avatar {...person} connection={target?.connection} className="h-4 w-4 text-[8px]" /></span>)}</span>
       <span className="min-w-0 truncate">{teamName} · {teammates.length + 1} people</span>
     </div>
+    {isPaired && <p className="flex items-center gap-1.5 px-2.5 pb-1 text-xs font-medium text-success"><span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-success" />{pairedLine}</p>}
     {here.size > 0 && <p className="px-2.5 pb-1 text-xs text-muted-foreground">Here now · {faces.filter(person => here.has(person.user_id)).map(person => person.name).join(', ')}</p>}
     {mine && agent?.id && <button type="button" className={item} onClick={() => openSheet('fork')}>
       <GitFork aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
@@ -218,7 +234,7 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId }: {
   return <>
     <button ref={trigger} type="button" data-testid="team-box" aria-haspopup="dialog" aria-expanded={open} aria-label={label} title={label}
       onClick={() => setOpen(value => !value)}
-      className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2 text-xs text-muted-foreground hover:border-primary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-9 ${open ? 'border-primary' : 'border-border'}`}>
+      className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-9 ${isPaired ? 'border-success bg-success/10 text-success hover:border-success hover:bg-success/15' : `text-muted-foreground hover:border-primary hover:text-foreground ${open ? 'border-primary' : 'border-border'}`}`}>
       {faces.length > 0
         ? <span className="flex items-center -space-x-1.5">{faces.slice(0, 3).map(person => <span key={person.user_id} className="relative inline-flex rounded-full ring-2 ring-background">
           <Avatar {...person} connection={target?.connection} className="h-5 w-5 text-[9px]" />
@@ -226,6 +242,7 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId }: {
         </span>)}</span>
         : <Users aria-hidden="true" className="h-3.5 w-3.5" />}
       <span className="max-sm:hidden">Team</span>
+      {isPaired && <span className="inline-flex items-center gap-1 rounded-full bg-success/15 px-1.5 text-[11px] font-medium text-success"><span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-success" />Paired</span>}
       {mine && !inTeam && <span className="rounded-full bg-muted px-1.5 text-[11px] max-sm:hidden">Private</span>}
       <ChevronDown aria-hidden="true" className="h-3 w-3 max-sm:hidden" />
     </button>
