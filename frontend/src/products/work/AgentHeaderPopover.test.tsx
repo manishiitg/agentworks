@@ -116,21 +116,23 @@ it('lists teammates before own agents in the actual sharing page',async()=>{
  } finally {await act(async()=>root.unmount())}
 })
 
-// #2925: opening the copy entry never sends; explicit confirmation uses the existing local copy path.
-it('opens an owned agent copy confirmation and sends only to the selected teammate',async()=>{
+// #2925 / #7540: teammate forking lives in the Team box (not the normal agent menu) and sends only to the selected teammate.
+it('hides Send a copy from the normal agent menu and ForkToTeammate sends only to the selected teammate',async()=>{
  const host=document.createElement('div');document.body.append(host);const root=createRoot(host)
  const state:any={target:{project:'server-crew',localProject:'local-crew'},view:{people:[{user_id:'self',name:'Owner',you:true},{user_id:'peer',name:'Teammate'},{user_id:'pending',name:'Invited',note:'invited'}]}}
  function Harness(){
   const [copy,setCopy]=useState(false)
   return <><AgentHoverCard clickToOpen info={{name:'Helper',purpose:'Checks the project.'}} actions={{forkTo:()=>setCopy(true)}}><button>Agent details</button></AgentHoverCard>
+   <button type="button" onClick={()=>setCopy(true)}>Open fork</button>
    {copy&&<ForkToTeammate state={state} agentId="own-agent" name="Helper" close={()=>setCopy(false)}/>}</>
  }
  try {
   await act(async()=>root.render(<Harness/>))
   await act(async()=>host.querySelector('button')!.click())
   const popover=document.querySelector('[role="dialog"]')!
-  await act(async()=>[...popover.querySelectorAll('button')].find(button=>button.textContent==='Send a copy to a teammate…')!.click())
-  const dialog=document.querySelector('[role="dialog"]')!
+  expect(popover.textContent).not.toContain('Send a copy to a teammate…')
+  await act(async()=>[...host.querySelectorAll('button')].find(button=>button.textContent==='Open fork')!.click())
+  const dialog=[...document.querySelectorAll('[role="dialog"]')].find(node=>node.textContent?.includes('Fork Helper to a teammate'))!
   expect(dialog.textContent).toContain('Fork Helper to a teammate')
   expect(teamRequest).not.toHaveBeenCalled()
   const select=dialog.querySelector('select')!
@@ -142,6 +144,6 @@ it('opens an owned agent copy confirmation and sends only to the selected teamma
   expect(teamRequest).toHaveBeenCalledWith({project:'local-crew'},'/agent-fork-local','POST',{operation:'send',agent_id:'own-agent',recipient_id:'peer',pair_with_sender:true,note:undefined})
   expect(dialog.textContent).toContain('Fork sent')
   await act(async()=>[...dialog.querySelectorAll('button')].find(button=>button.textContent==='Done')!.click())
-  expect(document.querySelector('[role="dialog"]')).toBeNull()
+  expect([...document.querySelectorAll('[role="dialog"]')].find(node=>node.textContent?.includes('Fork sent'))).toBeUndefined()
  } finally {await act(async()=>root.unmount());host.remove()}
 })

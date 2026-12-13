@@ -9,7 +9,6 @@ import { TeammateChatIdentity } from '../../products/work/TeammateChatIdentity'
 import { OverlapChip } from '../../products/work/OverlapChip'
 import { AgentPlacePill } from '../../products/work/AgentPlacePill'
 import { LocalMcpImportDialog } from '../../products/work/LocalMcpImport'
-import { ForkToTeammate } from './ForkToTeammate'
 import { ForkToProjectDialog } from '../../products/work/ForkToProjectDialog'
 import { CONTINUE_ONLINE_ASK } from './ContinueOnline'
 import { continueInTerminal } from './TerminalResume'
@@ -97,7 +96,6 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
 }) {
   const activeTabId = useChatStore(state => state.activeTabId)
   const canonicalSessionId = useChatStore(state => state.chatTabs[canonicalTabId]?.sessionId)
-  const [forkTo, setForkTo] = useState<{ id: string; name: string } | null>(null)
   const [forkToProject, setForkToProject] = useState<{ tabId: string; name: string } | null>(null)
   const [newTabName, setNewTabName] = useState<string | null>(null)
   const [addMode, setAddMode] = useState<'new' | 'fork' | null>(null)
@@ -392,11 +390,9 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
     const position = ownedListed.findIndex(chat => chat.conversation_key === key)
     const before = position > 0 ? ownedListed[position - 1].conversation_key : undefined
     const after = position >= 0 ? ownedListed[position + 1]?.conversation_key : undefined
-    const shareSource = canControl(tab) ? teamAgentForTab(teamState, tab.metadata?.agentProfileConversationKey, tab.tabId === canonicalTabId, true) : undefined
     // An agent running elsewhere has no actions that only this Mac's project can do.
     const elsewhere = !!tab.metadata?.agentProfileOnlineProject
     return {
-      forkTo: surface === 'work' && !elsewhere && canControl(tab) && team?.team.on && shareSource?.id ? () => setForkTo({ id: shareSource.id!, name: shareSource.name }) : undefined,
       fork: surface === 'work' && isAgentTab(tab) && canControl(tab) ? () => forkChatTab(tab.tabId) : undefined,
       forkToProject: surface === 'work' && !elsewhere && isAgentTab(tab) && canControl(tab) && placeProject ? () => setForkToProject({ tabId: tab.tabId, name: tabLabel(tab) }) : undefined,
       // Continue online (#6721 v4): no popup; starts right away in this chat.
@@ -839,7 +835,6 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
   return (
     <div className="flex min-w-0 flex-1 items-center gap-1">
       {importMcp && placeProject && <LocalMcpImportDialog projectId={placeProject} onClose={() => setImportMcp(false)} />}
-      {forkTo && <ForkToTeammate state={teamState} agentId={forkTo.id} name={forkTo.name} close={() => setForkTo(null)} />}
       {forkToProject && placeProject && <ForkToProjectDialog tabId={forkToProject.tabId} sourceProjectId={placeProject} name={forkToProject.name} close={() => setForkToProject(null)} />}
       {/* Crew always uses the same current-agent header. Other products keep their tabs. */}
       {!phone && surface !== 'work' && <ProjectWorkspaceTitle name={projectName} surface={surface} />}

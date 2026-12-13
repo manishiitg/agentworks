@@ -357,9 +357,6 @@ export function AgentHoverCard({ info, children, chatAccess, side = 'below', cli
           {close('Close sharing')}
         </div>
         <HeaderAgentSharing {...info.sharing} defaultOpen bare status={!info.owner ? <AgentOnlineCopyStatus setup={info.setup} /> : undefined} />
-        {actions?.forkTo && <div className="mt-2 flex flex-wrap items-center border-t border-border pt-2 max-md:[&>button]:min-h-10">
-          <button type="button" onClick={() => finish(actions.forkTo!)} className="inline-flex items-center gap-1.5 rounded-md py-1 text-left hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><GitFork aria-hidden className="h-3.5 w-3.5" />Send a copy to a teammate…</button>
-        </div>}
       </> : <>
       {(!clickToOpen || sheet) && <div className="flex items-center gap-2 text-sm font-semibold"><p className="min-w-0 flex-1 truncate">{info.name}</p>{shortcut && <kbd className="rounded border border-border px-1 font-sans text-[10px] font-normal text-muted-foreground">{AGENT_KEY}{shortcut}</kbd>}{clickToOpen && close('Close agent details')}</div>}
       {!clickToOpen && developerMode && <AgentModelRow tabId={info.tabId} />}
@@ -384,9 +381,9 @@ export function AgentHoverCard({ info, children, chatAccess, side = 'below', cli
           {automationsOpen && <AgentAutomationList items={info.setup?.automations ?? []} empty="Nothing starts this agent on its own yet." explain />}
           {addAutomation}
         </div>)}
-      {(((!shareShortcut || chatAccess) && actions?.forkTo) || actions?.continueOnline || actions?.terminal || onRename || (clickToOpen && (info.onWatchUpdates || info.onWatchSlack || actions?.fork || actions?.forkToProject || actions?.rename || actions?.setSidebarHidden || info.onRemove)) || (!info.sharing && info.onSharing)) && (() => {
+      {(actions?.continueOnline || actions?.terminal || onRename || (clickToOpen && (info.onWatchUpdates || info.onWatchSlack || actions?.fork || actions?.forkToProject || actions?.rename || actions?.setSidebarHidden || info.onRemove)) || (!info.sharing && info.onSharing)) && (() => {
         const menuRow = 'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-foreground/90 hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-wait disabled:opacity-70 max-md:min-h-10 max-md:text-sm'
-        const hasUpperAction = Boolean(((!shareShortcut || chatAccess) && actions?.forkTo) || actions?.continueOnline || (clickToOpen && (info.onWatchUpdates || info.onWatchSlack || actions?.fork || actions?.forkToProject)) || actions?.terminal || onRename || (clickToOpen && actions?.rename) || (clickToOpen && actions?.setSidebarHidden) || (!info.sharing && info.onSharing))
+        const hasUpperAction = Boolean(actions?.continueOnline || (clickToOpen && (info.onWatchUpdates || info.onWatchSlack || actions?.fork || actions?.forkToProject)) || actions?.terminal || onRename || (clickToOpen && actions?.rename) || (clickToOpen && actions?.setSidebarHidden) || (!info.sharing && info.onSharing))
         return <div className={clickToOpen ? 'mt-1 flex flex-col gap-0.5 border-t border-border pt-1.5' : 'flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border pt-2 max-md:[&>button]:min-h-10'}>
         {renameDraft !== null ? <input autoFocus aria-label={`New name for ${info.name}`} value={renameDraft} onChange={event => setRenameDraft(event.target.value)}
           onKeyDown={event => {
@@ -397,7 +394,6 @@ export function AgentHoverCard({ info, children, chatAccess, side = 'below', cli
           {clickToOpen && (info.onWatchUpdates || info.onWatchSlack) && <button type="button" data-testid="agent-header-watch-slack" onClick={() => finish((info.onWatchUpdates ?? info.onWatchSlack)!)} className={menuRow}>
             <Eye aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />Watch updates…
           </button>}
-          {(!shareShortcut || chatAccess) && actions?.forkTo && <button type="button" onClick={() => finish(actions.forkTo!)} className={clickToOpen ? menuRow : 'inline-flex items-center gap-1.5 rounded-md py-1 text-left hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'}><GitFork aria-hidden className={`h-3.5 w-3.5 shrink-0 ${clickToOpen ? 'text-muted-foreground' : ''}`} />Send a copy to a teammate…</button>}
           {clickToOpen && actions?.fork && <button type="button" disabled={forking} aria-busy={forking} onClick={async () => {
             if (forking) return
             setForking(true)
