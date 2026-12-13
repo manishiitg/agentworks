@@ -14,7 +14,7 @@ when the person asks for them (`include_hidden`).
 
 ## Project tabs versus a CLI's own subagents
 
-In this skill, **Project agents means chat tabs**, not the coding CLI's internal
+The project agents managed with sessions are chat tabs, not the coding CLI's internal
 subagents. Use project tabs for ongoing ownership, named specialists and work the
 person wants to revisit or continue independently. Each tab keeps its own
 conversation; shared project files are not shared live conversation context.
@@ -321,15 +321,18 @@ Every agent-to-agent message, including between tabs in this project, uses Agent
 
 Workflow `ask_agent("Crew", ...)` remains a product Ask call as the caller person in Run mode, not an agent-to-agent message. Use the product Ask service and declared functions for product use; never substitute a product ID for a peer AgentBridge address.
 
+## Shared online agents in the Mac app
+
+- Expand the local Team project → **Project agents** → the agent under its linked online project. Open the shared conversation there, not a new tab on the website. If missing, check the Mac build, signed-in server, Team link and current membership before suggesting any access change.
+- The creator, if also an online project owner or co-owner, can use **Share** on their online chat. Review all owners, direct users and linked Teams. Confirmation shares the **entire existing conversation** and shared memory, including with future project members. This is not a personal Team/Private visibility change, fork, or handoff to a teammate.
+- Everyone with project access uses the same conversation. Files attached here are shared with the project; uploads use the sender's access. The model and account come from the project, not the sender. Do not offer personal account setup for a shared agent.
+- Personal online tabs keep their cloud mark. Reorder and choose parents within the same project. Developer mode exposes **Fork to project** on the same server and **Continue in my terminal** for eligible personal Claude chats.
+
 ## Continue online and Continue in my terminal
 
-- **Continue a Mac chat online:** call `server_project_files action=continue_online_plan`
-  to inspect what code proposes to move, review it against what the online agent
-  needs, then call `server_project_files action=continue_online_propose` with
-  your `changes` and `handoff_note`. Nothing moves until the person clicks **Move
-  online** on the card. If the online agent asks a follow-up question, answer
-  with `server_project_files action=continue_online_answer` (copying any missing
-  file first with `action=write`).
+- **Continue a Mac chat:** this creates a separate destination chat, not a shared agent. Use the selected linked project. Pass the exact picker reference as `server` to `server_project_files action=continue_online_plan` and `action=continue_online_propose`. Check the destination, files, repositories, account and setup first. Only propose a requested transfer: an unchanged plan with no missing GitHub key can start immediately. Machine plans with files, setup or repositories require review. Use `changes` and `handoff_note`; if a review card appears, let the person act on it.
+- Check the destination chat, branch and files before reporting success. For a follow-up use `action=continue_online_answer` with the destination project, chat ID and message. A personal SSH machine uses its own account, not a Team grant.
+- Only on request after continuing online, use `action=move_chat_timer` for an eligible timer or reporting PR Watcher ID returned by the plan. Check both sides: no duplicate active job. Workflow schedules belong to the workflow's Share flow.
 - **AI account on the server:** if the online agent needs the person's own AI
   account on that server (instead of a company account), check `ai_accounts action=list`
   first and set it up from chat (never ask for a login or key value in chat):
