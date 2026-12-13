@@ -19,6 +19,7 @@ import (
 )
 
 type nativeSkillChoice struct {
+	pluginPath  string
 	generated   bool
 	ID          string `json:"id"`
 	Name        string `json:"name"`
@@ -405,6 +406,8 @@ func (api *StreamingAPI) prepareRequestedSkill(r *http.Request, req *QueryReques
 		}
 		if strings.HasPrefix(skill.ID, "plugin:") {
 			name := skill.Name
+			req.pluginTurn.file = skill.pluginPath
+			req.pluginTurn.attempted = newPluginAttempt()
 			req.requestedSkillName = name
 			// Native adapters supply their own slash command. Keep the selection
 			// in agent-only context so it is not sent twice or shown as user prose.

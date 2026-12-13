@@ -112,6 +112,12 @@ func (api *StreamingAPI) bindToolExecutionContextForSession(requestCtx context.C
 		if sharedAsk, ok := requestCtx.Value(crewMacSharedAskKey{}).(*crewMacSharedAsk); ok && sharedAsk != nil && toolSession == authoritySession {
 			ctx = context.WithValue(ctx, crewMacSharedAskKey{}, sharedAsk)
 		}
+		// Never transfer a selected plugin to a child session or a warm CLI's later turn.
+		var pluginTurn pluginReadTurn
+		if !readOnly && toolSession == authoritySession && !callerOwnedBySession && req.pluginTurn.session == toolSession && req.pluginTurn.run != "" {
+			pluginTurn = req.pluginTurn
+		}
+		ctx = context.WithValue(ctx, pluginReadTurnKey{}, pluginTurn)
 		// A delegated or different product binding must not inherit setup authority.
 		ctx = context.WithValue(ctx, vaultBuilderKey{}, nil)
 		ctx = context.WithValue(ctx, knowledgeProjectBuilderKey{}, nil)

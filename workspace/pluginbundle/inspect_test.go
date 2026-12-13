@@ -108,3 +108,13 @@ func TestPluginOptionalComponents(t *testing.T) {
 		t.Fatal("ignored implicit hook")
 	}
 }
+
+func TestPluginPullDeclaration(t *testing.T) {
+	for _, extra := range []string{"", `,"command":"example"`} {
+		files := tree{"plugin.json": []byte(`{"name":"tools","agentworks":{"optionalComponents":["mcpServers"]},"mcpServers":{"github":{"agentworks":"github.pull.read"` + extra + `}}}`), "skills/demo/SKILL.md": guide("demo")}
+		b, err := parse(files, "", "zip")
+		if err != nil || b.PullRead != (extra == "") {
+			t.Fatalf("adapter declaration: %v %v", b.PullRead, err)
+		}
+	}
+}

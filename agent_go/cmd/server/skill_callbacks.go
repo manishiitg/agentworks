@@ -305,7 +305,9 @@ func (api *StreamingAPI) registerMultiAgentSkillToolsIn(registrar interface {
 			"type": "object",
 			"properties": map[string]interface{}{
 				"plugin_scope":  map[string]any{"type": "string", "enum": []string{"project", "personal"}, "description": "Default project. Use personal only when asked for all your own projects on this host. Inspect and confirm in the same scope. For personal changes use the base from personal, not installed. Project pins win."},
-				"plugin_action": map[string]any{"type": "string", "enum": []string{"list", "inspect", "install", "rollback", "remove", "hide", "show"}, "description": "Hide/show a personal plugin in this project only using source=plugins, plugin_scope=personal, plugin_id and current plugin_base. Use source=plugins for list, rollback or remove."},
+				"plugin_action": map[string]any{"type": "string", "enum": []string{"list", "inspect", "install", "rollback", "remove", "hide", "show", "read_pull", "revoke_reads"}, "description": "For an explicitly selected plugin with github.pull.read, read_pull with source=plugins, plugin_repo and plugin_pull asks the owner in chat. revoke_reads needs plugin_id. Hide/show a personal plugin in this project only using source=plugins, plugin_scope=personal, plugin_id and current plugin_base. Use source=plugins for list, rollback or remove."},
+				"plugin_repo":   map[string]any{"type": "string", "description": "Exact owner/repository for read_pull."},
+				"plugin_pull":   map[string]any{"type": "string", "description": "Positive pull number for read_pull."},
 				"plugin_id":     map[string]any{"type": "string", "description": "Exact package id returned by inspection."},
 				"plugin_choice": map[string]any{"type": "string", "description": "One entry from choices, if prompted."},
 				"plugin_digest": map[string]any{"type": "string", "description": "Reviewed preview digest for installation."},

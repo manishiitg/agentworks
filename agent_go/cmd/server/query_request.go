@@ -20,6 +20,7 @@ import (
 // QueryRequest represents an agent query request
 type QueryRequest struct {
 	RequestedSkillID    string                   `json:"requested_skill_id,omitempty"`
+	pluginTurn          pluginReadTurn           // authenticated foreground turn only, never deserialized
 	requestedSkillName  string                   // server-resolved display only; never caller authority
 	admittedAttachments []admittedChatAttachment // server-only; never request JSON
 	PendingAttachments  []pendingChatAttachment  `json:"pending_attachments,omitempty"`

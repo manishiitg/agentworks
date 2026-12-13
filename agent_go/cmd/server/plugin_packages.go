@@ -82,6 +82,18 @@ type pluginToolCallKey struct{}
 
 func (api *StreamingAPI) pluginTool(ctx context.Context, root string, args map[string]any) (string, error) {
 	ctx = context.WithValue(ctx, pluginToolCallKey{}, true)
+	switch stringToolArg(args, "plugin_action") {
+	case "read_pull":
+		return api.readPluginPull(ctx, root, args)
+	case "revoke_reads":
+		actor := personalPluginActor(ctx, root)
+		id := stringToolArg(args, "plugin_id")
+		if actor == "" || id == "" || !isOwnerOriginatedTurn(chatSessionIDFromContext(ctx), actor) {
+			return "", pluginReadDenied("owner_required")
+		}
+		api.pluginReadService().revoke(actor, id)
+		return "Cleared remembered reads for this plugin on this host.", nil
+	}
 	input := pluginbundle.Request{Scope: stringToolArg(args, "plugin_scope"), Action: stringToolArg(args, "plugin_action"), Source: stringToolArg(args, "source"), Choice: stringToolArg(args, "plugin_choice"), ID: stringToolArg(args, "plugin_id"), Digest: stringToolArg(args, "plugin_digest"), Base: stringToolArg(args, "plugin_base")}
 	if input.Action == "" {
 		input.Action = "inspect"
