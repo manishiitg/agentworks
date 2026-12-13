@@ -1,6 +1,7 @@
 import { LoadingIndicator } from './LoadingIndicator'
-import { useEffect, useState, type ReactNode } from 'react'
-import api, { apiUrlForPath, connectionApiBase, getAuthToken } from '../../services/api'
+import { useContext, useEffect, useState, type ReactNode } from 'react'
+import api, { apiUrlForPath, connectionApiBase, getApiBaseUrl, getAuthToken } from '../../services/api'
+import { ProjectMediaConnection } from './ConversationImageRoot'
 import { useChatStore } from '../../stores/useChatStore'
 import { isMacRelayedSessionId } from '../../utils/mobileCompanion'
 import { remoteSessionConnection } from '../../utils/remoteSessions'
@@ -37,8 +38,9 @@ function base64ToBlob(encoded: string, path: string): Blob {
 export function WorkspaceImage({ path, alt, className, renderImage, noun = 'image', sessionId }: { path: string; alt?: string; className?: string; renderImage?: (src: string) => ReactNode; noun?: 'image' | 'video'; sessionId?: string }) {
   const [src, setSrc] = useState<string>()
   const [error, setError] = useState('')
-  const activeSessionId = useChatStore(state => (state.activeTabId ? state.chatTabs[state.activeTabId]?.sessionId : undefined))
-  const effectiveSessionId = sessionId ?? activeSessionId
+  const projectConnection = useContext(ProjectMediaConnection)
+  const activeSessionId = useChatStore(state => (projectConnection === undefined && state.activeTabId ? state.chatTabs[state.activeTabId]?.sessionId : undefined))
+  const effectiveSessionId = projectConnection === undefined ? sessionId ?? activeSessionId : undefined
   useEffect(() => {
     const controller = new AbortController()
     let objectURL: string | undefined
@@ -75,12 +77,14 @@ export function WorkspaceImage({ path, alt, className, renderImage, noun = 'imag
     const query = new URLSearchParams({ path: btoa(raw) })
     const route = `/api/public/file?${query}`
     const token = getAuthToken()
-    const baseUrl = apiUrlForPath(route, path)
+    const baseUrl = projectConnection === undefined ? apiUrlForPath(route, path)
+      : (projectConnection ? connectionApiBase(projectConnection) : getApiBaseUrl()) + route
     const sessionConn = !baseUrl.includes('/api/connections/') ? remoteSessionConnection(effectiveSessionId) : undefined
     const url = sessionConn ? `${connectionApiBase(sessionConn)}${route}` : baseUrl
     void fetch(url, { headers: token ? { Authorization: `Bearer ${token}` } : {}, signal: controller.signal })
       .then(async response => {
         if (response.ok) return response.blob()
+        if (projectConnection !== undefined) console.warn('[PROJECT_AGENT] event=media_failed', {reason:'file_response', linked:!!projectConnection, status:response.status})
         // The server says why (for example: outside the folders attached to your chats).
         const message = await response.json().then((body: { error?: { message?: string } }) => body?.error?.message, () => undefined)
         throw new Error(fallbackError(response.status, message))
@@ -88,7 +92,7 @@ export function WorkspaceImage({ path, alt, className, renderImage, noun = 'imag
       .then(blob => { if (controller.signal.aborted) return; objectURL = URL.createObjectURL(blob); setSrc(objectURL) })
       .catch(error => { if (!controller.signal.aborted) setError(error instanceof Error ? error.message : `${noun === 'video' ? 'Video' : 'Image'} could not be loaded`) })
     return () => { controller.abort(); if (objectURL) URL.revokeObjectURL(objectURL) }
-  }, [path, effectiveSessionId, noun])
+  }, [path, effectiveSessionId, noun, projectConnection])
   return src ? (renderImage ? renderImage(src) : <img src={src} alt={alt} className={className} />) : <span role="status" aria-label={error || `Loading ${noun}`} className={`inline-flex min-h-16 min-w-20 items-center justify-center gap-1.5 rounded bg-muted px-2 text-xs text-muted-foreground ${className ?? ''}`}>
     {!error && <LoadingIndicator aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />}
     {error || `Loading ${noun}…`}

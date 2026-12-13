@@ -3,6 +3,7 @@ import { SharedChatComposer, type AskAgentRuntime } from './TeamAgentAsk'
 import { followTranscriptLatest } from '../../components/useTranscriptScroll'
 import { captureChatIdentity } from '../../utils/chatIdentity'
 import ChatArea from '../../components/ChatArea'
+import { ProjectMediaConnection } from '../../components/ui/ConversationImageRoot'
 import { normalizeTranscriptChunkEvents } from '../../utils/transcriptChunkUpdates'
 import { coalesceNativeHelperActivity } from '../../utils/nativeHelperActivity'
 import { chatRuntimeActivity } from '../../utils/chatRuntimeActivity'
@@ -276,10 +277,12 @@ export function ProjectAgentChat({target,selection,close,onShared,onStatus}: {on
         <p className="text-muted-foreground">Instructions and skills stay with this chat. Project owners and co-owners manage setup.</p>
       </> : !error && <p>Checking project access and setup…</p> : <>
         <div data-teammate-transcript className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          <ChatArea compact tabId={null} sharedTranscript={{
-            events, scrollKey, runtimeActivity:chatRuntimeActivity({isStreaming:working}),
-            loading:!events && !error, streamingText:partial,
-          }} />
+          <ProjectMediaConnection.Provider value={connection ?? null}>
+            <ChatArea compact tabId={null} sharedTranscript={{
+              events, scrollKey, runtimeActivity:chatRuntimeActivity({isStreaming:working}),
+              loading:!events && !error, streamingText:partial,
+            }} />
+          </ProjectMediaConnection.Provider>
         </div>
       </>}
       {error && <div role="alert" className="text-destructive">{error} <button className="underline" onClick={() => {setError('');setRetry(n=>n+1)}}>Refresh</button></div>}
