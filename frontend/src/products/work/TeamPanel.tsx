@@ -39,7 +39,7 @@ const status = (row:TeamPanelAgent) => row.task_state==='needs_you' ? 'needs you
 const runtime = (row:TeamPanelAgent, includeHelper=false) => [person(row),row.place==='mac'?'Mac':'Server',row.cli||row.engine,includeHelper&&row.client_build&&`AgentWorks ${row.client_build}${row.update_needed?' · Update needed':''}`,row.model_id,row.reasoning_effort].filter(Boolean).join(' · ')
 
 /** Shared Mac/web live panel; detail views replace the right panel, not inline disclosures. */
-export function TeamPanel({scope,overlaps=[],connection,target,agents,onAsk,people=[],selectedPerson,onPersonSelect,onNavigate,view='live',shared=[],onShared,sharedChats,files,onlineProjects=[],onOpenProject,onCatchUp}: {
+export function TeamPanel({scope,overlaps=[],connection,target,agents,onAsk,people=[],selectedPerson,onPersonSelect,onNavigate,view='live',shared=[],onShared,files,onlineProjects=[],onOpenProject,onCatchUp}: {
  connection?:string
  target?:TeamTarget
  overlaps?:TeamOverlap[]
@@ -53,7 +53,6 @@ export function TeamPanel({scope,overlaps=[],connection,target,agents,onAsk,peop
  scope:string; agents:TeamPanelAgent[]; onAsk:(row:TeamPanelAgent)=>void
  view?:TeamPanelView; onNavigate:(view:TeamPanelView)=>void; shared?:TeamPanelShared[]; onShared?:(row:TeamPanelShared)=>void
  /** The shared folder's sync row (TeamFilesRow), under the working agents in the live view. */
- sharedChats?:ReactNode
  files?:ReactNode
 }) {
  const [query,setQuery]=useState('')
@@ -157,7 +156,6 @@ export function TeamPanel({scope,overlaps=[],connection,target,agents,onAsk,peop
        </button>
       </div>})}
     </div>}
-    {sharedChats}
     {onlineProjects.map(mate=>{
      // The Team's agents that run on the server are not a person (owner, 11 Dec): a plain heading, no photo.
      const count=agents.filter(row=>row.online_project===mate.project_id&&!row.worker).length
