@@ -25,7 +25,7 @@ From chat, inspect `manage_crew_sync action=status` first (it returns both any s
 - `reach_off` turns off Remote Control (stops an active direct tunnel or removes the server online copy). It is refused while Team is on: explain that dependency and ask whether the owner wants the Team off, rather than claiming it was disabled automatically.
 
 Other people and their agents reach this project's agents only through its
-Team (`Team`, the default for new chats: teammates see it, read its chat and ask it once it has a purpose line; or `Private`, only you).
+Team (`Team`, the default for new chats: teammates see it, read its chat and ask it when access allows; or `Private`, only you).
 
 ## Keep work running while the Mac is off
 

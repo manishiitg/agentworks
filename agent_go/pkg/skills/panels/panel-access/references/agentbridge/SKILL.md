@@ -16,7 +16,7 @@ not automatically a project tab or an AgentBridge identity. Do not substitute on
 kind of agent for another.
 
 A project agent has no Discovery setting: other people reach it only through
-its Team (`Team`, the default for new chats: listed and readable by teammates, and askable once it has a purpose line; or `Private`, only you) or when shared as a Bot
+its Team (`Team`, the default for new chats: listed and readable by teammates, and askable when access allows; or `Private`, only you) or when shared as a Bot
 (`references/bots/SKILL.md`). Same-laptop external agents still use the
 existing network route, not a separate local transport. Always rely on the
 backend's reachable directory and returned access result rather than assuming
