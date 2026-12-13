@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ChevronDown, KeyRound, ListChecks, Plug, ScrollText, Sparkles } from 'lucide-react'
+import { KeyRound, ListChecks, Plug, ScrollText, Sparkles } from 'lucide-react'
 import { shortAgo } from '../../components/chat/AgentIcon'
 import { fillLastAgentDraft, sendToOpenChat } from '../../utils/agentPurposeDraft'
 import { useChatStore } from '../../stores/useChatStore'
@@ -116,8 +116,12 @@ export function TeamKit({ target, projectId, list, refreshKey, folder, workspace
   const items = (view?.items ?? []).filter(item => item.kind !== 'step')
   const setUp = items.filter(item => !item.everyone)
   const yours = items.filter(item => item.everyone)
-  const skills = yours.filter(item => item.section === 'skills')
-  const automatic = yours.filter(item => item.section !== 'skills')
+  const pluginActions = <>
+    <p className="text-muted-foreground">Recommend a plugin that bundles skills and commands. Each teammate chooses whether to install it.</p>
+    {onPlugins ? <button type="button" className="text-left text-primary hover:underline" onClick={onPlugins}>Open plugins →</button>
+      : workspacePath?.startsWith('Crew/') && <DefaultPluginsPanel workspacePath={workspacePath} />}
+    <button type="button" onClick={sharePlugin} className="rounded-lg bg-primary px-3 py-2 font-medium text-primary-foreground">Draft a plugin step</button>
+  </>
   const renderItems = (rows: TeamKitItem[]) => <ul className="space-y-1.5">{rows.map(item =>
     <KitRow key={item.id} item={item} names={names} target={target} projectId={projectId} onChanged={setLine} />
   )}</ul>
@@ -125,7 +129,7 @@ export function TeamKit({ target, projectId, list, refreshKey, folder, workspace
     ? <details><summary className="cursor-pointer font-medium">Connections by person</summary><ByPerson view={view} /></details>
     : null
   return <div data-testid={TID.TEAM_KIT} className="min-w-0 text-sm">
-    <TeamSetups key={`${target.connection || ''}:${target.project}`} target={target} projectId={projectId} list={list} refreshKey={refreshKey} progressDetails={progress}>
+    <TeamSetups key={`${target.connection || ''}:${target.project}`} target={target} projectId={projectId} list={list} refreshKey={refreshKey} progressDetails={progress} pluginActions={pluginActions}>
       {error && !view && <p role="alert" className="text-destructive">{error}</p>}
       {setUp.length > 0 && <section aria-label="Connections" className="space-y-2">
         <h4 className="font-semibold">Connections</h4>
@@ -134,24 +138,10 @@ export function TeamKit({ target, projectId, list, refreshKey, folder, workspace
         {view && view.missing > 0 && !list?.to_do && <button type="button" onClick={apply} className="rounded-lg bg-primary px-2.5 py-1 font-semibold text-primary-foreground">Set me up</button>}
       </section>}
       {line && <p role="status" className="text-muted-foreground">{line}</p>}
-      {(onPlugins || skills.length > 0 || workspacePath?.startsWith('Crew/')) && <section aria-label="Plugins" className="relative rounded-lg border border-border">
-        <details className="group/plugins">
-          <summary className="flex cursor-pointer list-none items-center gap-2 px-2 py-2 pr-16 text-[13px] font-medium [&::-webkit-details-marker]:hidden">
-            <Plug className="h-4 w-4 text-primary" aria-hidden="true" />Plugins
-            <ChevronDown className="h-3 w-3 text-muted-foreground group-open/plugins:rotate-180" aria-hidden="true" />
-          </summary>
-          <div className="space-y-2 border-t border-border p-2">
-            {!onPlugins && workspacePath?.startsWith('Crew/') && <DefaultPluginsPanel workspacePath={workspacePath} />}
-            <button type="button" onClick={sharePlugin} className="block font-medium text-primary hover:underline">Draft a plugin step</button>
-            {skills.length > 0 && <><h4 className="font-medium">Project skills · {skills.length}</h4>{renderItems(skills)}</>}
-          </div>
-        </details>
-        {onPlugins && <button type="button" aria-label="Open plugins" className="absolute right-0 top-0 px-3 py-2 font-medium text-primary hover:underline" onClick={onPlugins}>Open →</button>}
-      </section>}
       {folder !== undefined && <TeamSchedules target={target} folder={folder} />}
-      {automatic.length > 0 && <details aria-label="Already yours" className="border-t border-border pt-2">
-        <summary className="cursor-pointer font-medium">Already yours · {automatic.length}</summary>
-        {renderItems(automatic)}
+      {yours.length > 0 && <details aria-label="Already yours" className="border-t border-border pt-2">
+        <summary className="cursor-pointer font-medium">Already yours · {yours.length}</summary>
+        {renderItems(yours)}
       </details>}
     </TeamSetups>
     {folder !== undefined && <TeamThemes target={target} folder={folder} />}

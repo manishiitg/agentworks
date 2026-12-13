@@ -89,7 +89,7 @@ const SetupPeople = ({rows}:{rows:SetupPerson[]}) => <section aria-label="Who is
 </section>
 
 /** No timer: the parent uses the existing visible Team refresh. Progress is never edited in the browser. */
-export function TeamSetups({target,projectId,list,refreshKey,children,progressDetails}:{progressDetails?:React.ReactNode;children?:React.ReactNode;target:TeamTarget;projectId:string;list?:TeamSetupList;refreshKey:number}) {
+export function TeamSetups({target,projectId,list,refreshKey,children,progressDetails,pluginActions}:{pluginActions?:React.ReactNode;progressDetails?:React.ReactNode;children?:React.ReactNode;target:TeamTarget;projectId:string;list?:TeamSetupList;refreshKey:number}) {
  const rows=list?.setups ?? []
  const pending=rows.filter(row=>row.pending)
  const other=rows.filter(row=>!row.pending)
@@ -208,9 +208,9 @@ export function TeamSetups({target,projectId,list,refreshKey,children,progressDe
  return <div className="space-y-3 text-xs">
   <div className="flex flex-wrap items-center justify-between gap-2">
    <h3 className="text-sm font-semibold">Team onboarding</h3>
-   <AddSetupStep target={target} draft={()=>draft()}/>
+   <AddSetupStep pluginActions={pluginActions} target={target} draft={()=>draft()}/>
   </div>
-  <p className="text-muted-foreground">Read shared Artifacts yourself or run setup steps with your agent.</p>
+  <p className="text-muted-foreground">Read an Artifact, add a plugin or run a setup with your agent.</p>
   {!list?<p>Loading setup steps…</p>:!rows.length?<p className="text-muted-foreground">Add a reading or setup step for your teammates.</p>:<>
    <p className="text-muted-foreground">{list.to_do} left · {rows.filter(row=>row.for_you&&finished(row)).length} done · {rows.filter(row=>row.skipped).length} skipped</p>
    {hasWork&&<div className="grid min-w-0 gap-2">

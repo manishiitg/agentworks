@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from 'react'
+import { lazy, Suspense, useState, type ReactNode } from 'react'
 import ModalPortal from '../../components/ui/ModalPortal'
 import { isChatIdentityCurrent, captureChatIdentity } from '../../utils/chatIdentity'
 import { teamRequest, type TeamTarget } from './teamApi'
@@ -10,7 +10,8 @@ const primary = 'rounded-lg bg-primary px-3 py-2 text-xs font-medium text-primar
 const link = 'text-xs font-medium text-primary hover:underline'
 const changed = () => window.dispatchEvent(new CustomEvent('agentworks:team-updated'))
 
-export function AddSetupStep({target, draft}: {target:TeamTarget;draft:()=>void}) {
+export function AddSetupStep({target, draft, pluginActions}: {pluginActions?:ReactNode;target:TeamTarget;draft:()=>void}) {
+  const [plugin,setPlugin] = useState(false)
   const [menu,setMenu] = useState(false)
   const [choices,setChoices] = useState<Choice[]>()
   const [selected,setSelected] = useState('')
@@ -39,11 +40,12 @@ export function AddSetupStep({target, draft}: {target:TeamTarget;draft:()=>void}
     } finally { setBusy(false) }
   }
   return <>
-    <button type="button" className={link} disabled={busy} aria-expanded={menu} onClick={()=>{setMenu(!menu);setChoices(undefined);setSelected('');setError('')}}>{menu?'Cancel':'+ Add a step'}</button>
+    <button type="button" className={link} disabled={busy} aria-expanded={menu} onClick={()=>{setMenu(!menu);setPlugin(false);setChoices(undefined);setSelected('');setError('')}}>{menu?'Cancel':'+ Add a step'}</button>
     {menu && <div className="grid w-full min-w-0 gap-2 rounded-xl border border-border p-3 text-left">
-      {!choices ? <>
+      {plugin ? pluginActions : !choices ? <>
         <button type="button" className={link+' text-left'} disabled={busy} onClick={()=>void request()}>{busy?'Loading…':'Read an Artifact'}</button>
         <button type="button" className={link+' text-left'} disabled={busy} onClick={()=>{setMenu(false);draft()}}>Run a setup with an agent</button>
+        {pluginActions && <button type="button" className={link+' text-left'} disabled={busy} onClick={()=>setPlugin(true)}>Add a plugin</button>}
       </> : !choices.length ? <p>Share an Artifact with this Team from Artifacts first, then come back here.</p> : <>
         <label htmlFor="team-reading-choice">Choose an Artifact already shared with this Team</label>
         <select id="team-reading-choice" className="w-full min-w-0 rounded-md border border-border bg-background p-2" disabled={busy} value={selected} onChange={e=>setSelected(e.target.value)}>
