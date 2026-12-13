@@ -3,7 +3,12 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 
-const state = vi.hoisted(() => ({ remote: vi.fn(), action: vi.fn() }))
+const state = vi.hoisted(() => ({ remote: vi.fn(), action: vi.fn(), report: () => {} }))
+vi.mock('../../hooks/useLiveRefetch', () => ({
+  useLiveRefetch: (refresh: () => void, options: { kinds: string[] }) => {
+    if (options.kinds.includes('report')) state.report = refresh
+  },
+}))
 vi.mock('./teamApi', () => ({
   useTeamTab: () => ({ target: { project: 'p', connection: 'server' }, error: '', retry: vi.fn() }),
   crewDashboardsTab: state.remote,
@@ -43,5 +48,9 @@ it('deletes a page in one click and Undo brings it back', async () => {
     expect(state.action).toHaveBeenLastCalledWith({ project: 'p', connection: 'server' }, 'plan', 'undelete')
     expect(container.textContent).toContain('Release plan')
     expect(container.textContent).not.toContain('Deleted “Release plan”')
+    // #7858: a chat deletion must disappear without reopening the list.
+    state.remote.mockResolvedValue({ workspace: 'Crew/p', intro: '', can_change: true, filter: 'all', filters: [], items: [] })
+    await act(async () => state.report())
+    expect(container.textContent).not.toContain('Release plan')
   } finally { await act(async () => root.unmount()) }
 })
