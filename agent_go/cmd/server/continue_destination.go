@@ -53,7 +53,7 @@ func (src continueSource) resolve(ref, action string) (*continuePick, error) {
 	return nil, fmt.Errorf("the destination doesn't match this chat's selection; reopen Continue online and choose again")
 }
 
-func machinePlaces(ctx context.Context, user string, c desktopConnection, selected string) []continuePlace {
+func machinePlaces(ctx context.Context, user string, c desktopConnection, selected string, targets []machineChatTarget) []continuePlace {
 	row := continuePlace{Kind: "ssh", Connection: c.ID, Name: sshConnectionDisplayName(c)}
 	reason, _ := desktopAgentNetworkConnSkipReason(user, c)
 	if reason == "" {
@@ -65,7 +65,7 @@ func machinePlaces(ctx context.Context, user string, c desktopConnection, select
 			}
 			var rows []continuePlace
 			for _, p := range projects {
-				if !validDirectRemoteProjectID(p.ID) || (selected != "" && p.ID != selected) {
+				if !linkedChatDestination(targets, c.ID, p.ID) || !validDirectRemoteProjectID(p.ID) || (selected != "" && p.ID != selected) {
 					continue
 				}
 				item := row
@@ -101,7 +101,7 @@ func machinePlaces(ctx context.Context, user string, c desktopConnection, select
 				return rows
 			}
 			reason = "no_projects"
-			row.Problem = "Open a project on this box first."
+			row.Problem = "Check this project’s linked folder on the box."
 		} else {
 			reason = "unreachable"
 		}
@@ -147,23 +147,29 @@ func (api *StreamingAPI) handleContinueDestinations(w http.ResponseWriter, r *ht
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	conns, err := desktopConnectionsOf(user)
+	targets, err := machineChatTargets(ctx, user, project)
 	if err != nil {
-		log.Printf("[AGENT_DESTINATION] event=pick_refused project=%s reason=connections_unavailable", project)
-		externalError(w, 503, "connections_unavailable", "Could not load connections. Try again.")
+		log.Printf("[AGENT_DESTINATION] event=places_unavailable project=%s reason=links_unreadable", project)
+		externalError(w, 503, "links_unreadable", "Could not load linked projects. Try again.")
 		return
+	}
+	var conns []desktopConnection
+	seen := map[string]bool{}
+	for _, target := range targets {
+		c := target.connection
+		if selecting && (in.Place.Kind != "ssh" || c.ID != in.Place.Connection) {
+			continue
+		}
+		if !seen[c.ID] {
+			seen[c.ID] = true
+			conns = append(conns, c)
+		}
 	}
 	var wg sync.WaitGroup
 	groups := make([][]continuePlace, len(conns)+1)
 	for i, c := range conns {
-		if c.Kind != desktopConnectionKindSSH || (selecting && c.ID != in.Place.Connection) {
-			continue
-		}
 		wg.Add(1)
-		go func(i int, c desktopConnection) {
-			defer wg.Done()
-			groups[i+1] = machinePlaces(ctx, user, c, in.Place.Project)
-		}(i, c)
+		go func() { defer wg.Done(); groups[i+1] = machinePlaces(ctx, user, c, in.Place.Project, targets) }()
 	}
 	if !selecting || in.Place.Kind == "server" {
 		plan := &continueOnlinePlan{macProject: project}
