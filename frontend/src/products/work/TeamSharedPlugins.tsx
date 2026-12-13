@@ -1,3 +1,4 @@
+import { rememberPluginDraft } from '../../utils/pluginDraftNotice'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { skillsApi } from '../../api/skills'
@@ -38,7 +39,7 @@ export function TeamSharedPlugins({ target, projectId, workspacePath, setup }: {
         if (!tab || tab !== useChatStore.getState().activeTabId ||
             !ownWritableTabs(projectId).some(t => t.tabId === tab) || !fillOwnTabDraft(tab, prompt)) {
           setError('Open your own chat in this project to install a plugin.')
-        }
+        } else rememberPluginDraft(projectId, current.id, current.digest)
       }
       if (!setup || !workspacePath || sshConnection || !plugins.length) return
       // Installation belongs to this workspace, not the Team server or the publisher.
