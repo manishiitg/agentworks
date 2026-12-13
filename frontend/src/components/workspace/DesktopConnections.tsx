@@ -926,6 +926,14 @@ function ExpandableCrew({ projectId, connectionId, selected, initialOpen, childr
   const here = connectionId === getRawActiveWorkspaceId()
   const developerMode = useDeveloperMode()
   const [reload, setReload] = useState(0)
+  useEffect(() => {
+    if (!expanded || !here) return
+    const refresh = (event: Event) => {
+      if ((event as CustomEvent).detail?.projectId === projectId) setReload(value => value + 1)
+    }
+    window.addEventListener('archive-removed', refresh)
+    return () => window.removeEventListener('archive-removed', refresh)
+  }, [expanded, here, projectId])
   useLiveRefetch(() => setReload(value => value + 1), { kinds: ['sessions', 'crew_panel'], project: projectId, fallbackMs: 60_000, minIntervalMs: 5_000, enabled: expanded && here })
   useEffect(() => {
     if (!expanded) return

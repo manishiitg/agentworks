@@ -73,7 +73,7 @@ func TestAgentRemovalHTTPPreviewsThenRemovesAndSchedulesRunInOwnChat(t *testing.
 	workflow["schedules"] = []any{map[string]any{"id": "script-notify", "name": "Script notification", "chat_id": "team:chat:remove", "enabled": false}}
 	rawWorkflow, _ := json.Marshal(workflow)
 	f.write(t, externalCommandCrewSettings+"/workflow.json", string(rawWorkflow))
-	call := func(input AgentProfileConversationRequest) *httptest.ResponseRecorder {
+	call := func(input any) *httptest.ResponseRecorder {
 		t.Helper()
 		body, _ := json.Marshal(input)
 		req := httptest.NewRequest(http.MethodPost, "/close", bytes.NewReader(body)).WithContext(ctx)
@@ -95,6 +95,30 @@ func TestAgentRemovalHTTPPreviewsThenRemovesAndSchedulesRunInOwnChat(t *testing.
 	}
 	if f.read(t, externalCommandCrewSettings+"/schedules.json") != schedule || !projectChatExists(ctx, "owner", "work", "team", "team:chat:remove") {
 		t.Fatal("preview changed work")
+	}
+	// A bulk request must not fall back to normal removal for a restored
+	// agent, even when its ordinary removal confirmation is still valid.
+	archived := map[string]any{"conversation_key": "team:chat:remove", "archived_project": "team", "preview_removal": true}
+	pin := func(value bool) {
+		t.Helper()
+		if err := store.setSideChatPinned(ctx, "owner", "work", "team", "team:chat:remove", value, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pin(false)
+	if got := call(archived); got.Code != http.StatusOK {
+		t.Fatalf("archive preview: %d %s", got.Code, got.Body.String())
+	}
+	archived["preview_removal"] = false
+	archived["removal_confirmation"] = preview.Confirmation
+	archived["archived_project"] = "other"
+	if call(archived).Code != http.StatusConflict {
+		t.Fatal("wrong project accepted")
+	}
+	pin(true)
+	archived["archived_project"] = "team"
+	if call(archived).Code != http.StatusConflict || !projectChatExists(ctx, "owner", "work", "team", "team:chat:remove") {
+		t.Fatal("restored agent was not protected")
 	}
 	response = call(AgentProfileConversationRequest{ConversationKey: "team:chat:remove", RemovalConfirmation: preview.Confirmation, RemovalChoices: map[string]string{}})
 	if response.Code != http.StatusNoContent {

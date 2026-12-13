@@ -1477,7 +1477,12 @@ func (api *StreamingAPI) handleCloseAgentProfileSideChat(w http.ResponseWriter, 
 	}
 	decoder := json.NewDecoder(io.LimitReader(r.Body, maxAgentProfileRequestBytes))
 	decoder.DisallowUnknownFields()
-	var input AgentProfileConversationRequest
+	// Keep the bulk-only guard in the strict close request. Older servers
+	// reject this field rather than treating the action as an ordinary close.
+	var input struct {
+		AgentProfileConversationRequest
+		ArchivedProject string `json:"archived_project,omitempty"`
+	}
 	if err := decoder.Decode(&input); err != nil {
 		writeAgentProfileError(w, http.StatusBadRequest, "invalid product conversation request: "+err.Error())
 		return
@@ -1529,6 +1534,17 @@ func (api *StreamingAPI) handleCloseAgentProfileSideChat(w http.ResponseWriter, 
 	if err != nil {
 		writeAgentProfileError(w, http.StatusUnprocessableEntity, err.Error())
 		return
+	}
+	// Archive membership may have changed while the confirmation was open.
+	// The existing owner, in-flight turn and removal-plan checks still apply.
+	if input.ArchivedProject != "" {
+		if !plan.archived || profile.ID != crewProfileID ||
+			binding.ResourceID != input.ArchivedProject || binding.ConversationKey != input.ConversationKey {
+			log.Printf("[ARCHIVE] event=remove_refused project=%s reason=archive_mismatch", binding.ResourceID)
+			writeAgentProfileError(w, http.StatusConflict, "This agent is no longer available in this archive. Refresh and try again.")
+			return
+		}
+		log.Printf("[ARCHIVE] event=remove_check project=%s preview=%t archived=true", binding.ResourceID, input.PreviewRemoval)
 	}
 	if input.PreviewRemoval || input.RemovalConfirmation == "" {
 		writeAgentProfileJSON(w, http.StatusOK, plan.preview)

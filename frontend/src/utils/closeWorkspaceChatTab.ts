@@ -41,26 +41,7 @@ export async function closeWorkspaceChatTab(
   const tab = state.chatTabs[tabId]
   if (!tab || !canCloseWorkspaceChatTab(tab, state.chatTabs)) return
   const meta = tab.metadata
-  const projectId = meta?.agentProfileProjectId
   const side = meta?.agentProfileId === 'work' && meta.isViewOnly !== true
-  const fallback =
-    (canonicalTabId !== tabId ? canonicalTabId : undefined) ||
-    Object.values(state.chatTabs)
-      .filter(
-        (item) =>
-          item.tabId !== tabId &&
-          (projectId
-            ? belongsToWorkProject(item, projectId) &&
-              item.metadata?.agentProfileId === meta?.agentProfileId
-            : item.metadata?.mode === 'workflow' &&
-              item.metadata?.presetQueryId === meta?.presetQueryId)
-      )
-      .sort((a, b) => {
-        const primary = (item: ChatTab) =>
-          item.metadata?.phaseId === 'workflow-builder' ||
-          (!!projectId && item.metadata?.agentProfileConversationKey === projectId)
-        return Number(primary(b)) - Number(primary(a)) || a.createdAt - b.createdAt
-      })[0]?.tabId
   const stillCurrent = () =>
     isChatIdentityCurrent(identity) &&
     useChatStore.getState().chatTabs[tabId]?.sessionId === tab.sessionId
@@ -92,6 +73,33 @@ export async function closeWorkspaceChatTab(
     }
   }
   if (!stillCurrent()) return
+  await finishRemovedTab(tab, identity, canonicalTabId)
+}
+
+/** Local cleanup after the server has accepted a single or archived removal. */
+export async function finishRemovedTab(tab: ChatTab, identity: number, canonicalTabId?: string) {
+  const state = useChatStore.getState()
+  const { tabId, metadata: meta } = tab
+  const projectId = meta?.agentProfileProjectId
+  if (!isChatIdentityCurrent(identity) || state.chatTabs[tabId]?.metadata?.agentProfileConversationKey !== meta?.agentProfileConversationKey) return
+  const fallback =
+    (canonicalTabId !== tabId ? canonicalTabId : undefined) ||
+    Object.values(state.chatTabs)
+      .filter(
+        (item) =>
+          item.tabId !== tabId &&
+          (projectId
+            ? belongsToWorkProject(item, projectId) &&
+              item.metadata?.agentProfileId === meta?.agentProfileId
+            : item.metadata?.mode === 'workflow' &&
+              item.metadata?.presetQueryId === meta?.presetQueryId)
+      )
+      .sort((a, b) => {
+        const primary = (item: ChatTab) =>
+          item.metadata?.phaseId === 'workflow-builder' ||
+          (!!projectId && item.metadata?.agentProfileConversationKey === projectId)
+        return Number(primary(b)) - Number(primary(a)) || a.createdAt - b.createdAt
+      })[0]?.tabId
   const selected = useChatStore.getState().activeTabId === tabId
   const surface = useProductSurfaceStore.getState().productSurface
   await useChatStore

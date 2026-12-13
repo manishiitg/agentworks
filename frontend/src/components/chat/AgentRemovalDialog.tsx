@@ -16,14 +16,7 @@ export function requestAgentRemoval(tab: ChatTab): Promise<Decision | null> {
   })
 }
 
-export function AgentRemovalDialog({ projectId }: { projectId: string }) {
-  const pending = useRemoval(state => state.pending)
-  const [preview, setPreview] = useState<Awaited<ReturnType<typeof agentApi.previewAgentRemoval>> | null>(null)
-  const [choices, setChoices] = useState<Record<string, string>>({})
-  const [error, setError] = useState('')
-  const dialogRef = useRef<HTMLDivElement>(null)
-  const mine = pending?.tab.metadata?.agentProfileProjectId === projectId ? pending : null
-  const dependencies = preview?.dependencies || []
+export function removalDependencies(dependencies: Awaited<ReturnType<typeof agentApi.previewAgentRemoval>>['dependencies'], choices: Record<string, string>) {
   const visibleIds = new Set(dependencies.filter(item => !item.when_removed?.length).map(item => item.id))
   for (let changed = true; changed;) {
     changed = false
@@ -33,7 +26,17 @@ export function AgentRemovalDialog({ projectId }: { projectId: string }) {
       }
     }
   }
-  const visibleDependencies = dependencies.filter(item => visibleIds.has(item.id))
+  return dependencies.filter(item => visibleIds.has(item.id))
+}
+
+export function AgentRemovalDialog({ projectId }: { projectId: string }) {
+  const pending = useRemoval(state => state.pending)
+  const [preview, setPreview] = useState<Awaited<ReturnType<typeof agentApi.previewAgentRemoval>> | null>(null)
+  const [choices, setChoices] = useState<Record<string, string>>({})
+  const [error, setError] = useState('')
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const mine = pending?.tab.metadata?.agentProfileProjectId === projectId ? pending : null
+  const visibleDependencies = removalDependencies(preview?.dependencies || [], choices)
   const ready = Boolean(mine && preview && visibleDependencies.every(item => choices[item.id]) && isChatIdentityCurrent(mine.identity))
   useEffect(() => {
     if (!mine) return
