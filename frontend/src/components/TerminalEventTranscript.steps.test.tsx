@@ -331,7 +331,6 @@ it('opens a Codex helper agent from its spawnAgent step', async () => {
     expect(read).toHaveBeenCalledWith('codex-chat', 'call-1')
   } finally {
     await act(async () => root.unmount())
-    follow.mockRestore()
     read.mockRestore()
   }
 })
