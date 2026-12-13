@@ -597,8 +597,12 @@ func TestServerCoOwnersReachEachOthersAgents(t *testing.T) {
 	if w := review(http.MethodPost, preview.ReviewKey); w.Code != 200 {
 		t.Fatalf("promote: %d %s", w.Code, w.Body.String())
 	}
-	if w := projectRequest("owner", "GET", ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"helper"`) {
-		t.Fatalf("project agent list: %d %s", w.Code, w.Body.String())
+	// A shared agent is listed once: both the project owner (its anchor) and the co-owner who shared it already
+	// have it in their own agent list.
+	for _, person := range []string{"owner", "other"} {
+		if w := projectRequest(person, "GET", ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"helper"`) || !strings.Contains(w.Body.String(), `"mine":["helper"]`) {
+			t.Fatalf("project agent list for %s: %d %s", person, w.Code, w.Body.String())
+		}
 	}
 	for _, person := range []string{"owner", "other"} {
 		if w := projectRequest(person, "GET", "?tab=helper"); w.Code != 200 || !strings.Contains(w.Body.String(), `"model_id":"fixture-model"`) || !strings.Contains(w.Body.String(), "Remember sales 4200") || !strings.Contains(w.Body.String(), "Recorded sales 4200") || !strings.Contains(w.Body.String(), `"sender":"Colleague"`) || !strings.Contains(w.Body.String(), `"text":"Break it down"`) || strings.Contains(w.Body.String(), `"mine":true`) != (person == "other") || strings.Contains(w.Body.String(), "internal") {

@@ -162,16 +162,20 @@ const menuItem = 'flex w-full items-center gap-2 rounded-md px-2 py-1 text-left 
 const nameInput = 'w-full min-w-0 rounded-md border border-primary bg-background px-2 py-1 text-xs max-md:text-base'
 
 /** One agent list for every project in the left menu (open or not): groups, fork trees, marks and disclosures stay identical when switching projects (#5744). */
-export function SidebarCrewAgents({ projectId, selected, popup = false, reordering = false, onSelect, onClosedOpened, hiddenExpansion, loaded, beforeArchive, sharedKeys }: { sharedKeys?: ReadonlySet<string>; beforeArchive?: ReactNode; projectId: string; selected?: boolean; popup?: boolean; reordering?: boolean; onSelect?: (tabId: string) => void; onClosedOpened?: () => void; hiddenExpansion?: [boolean, (value: boolean) => void]; loaded?: SidebarLoadedAgents }) {
+export function SidebarCrewAgents({ projectId, selected, popup = false, reordering = false, onSelect, onClosedOpened, hiddenExpansion, loaded, beforeArchive, sharedKeys, sharedRows }: { sharedKeys?: ReadonlySet<string>; sharedRows?: ReactNode; beforeArchive?: ReactNode; projectId: string; selected?: boolean; popup?: boolean; reordering?: boolean; onSelect?: (tabId: string) => void; onClosedOpened?: () => void; hiddenExpansion?: [boolean, (value: boolean) => void]; loaded?: SidebarLoadedAgents }) {
   const crew = useCrewAgentsStore(state => state)
   const editable = !loaded
   const isSelectedProject = selected ?? editable
   const local = loaded ? loaded.local : true
   const connectionId = loaded?.connectionId
+  // A shared server agent is a normal agent (owner, 13 Dec): your own stays in your list with the Team mark; a
+  // teammate's read-only row gives way to its shared row, which lets you chat with it.
+  const markShared = <T extends { key?: string; inTeam?: boolean; teamShare?: { inTeam: boolean } }>(agent: T): T =>
+    agent.key && sharedKeys?.has(agent.key) ? { ...agent, inTeam: true, teamShare: { inTeam: true } } : agent
   const rawAgents = (loaded ? loaded.agents : (crew.projectId === projectId ? crew.agents : []))
-    .filter(agent => !agent.key || !sharedKeys?.has(agent.key))
+    .filter(agent => !agent.ownerId || !agent.key || !sharedKeys?.has(agent.key)).map(markShared)
   const closedSource = (loaded ? loaded.closed : (crew.projectId === projectId ? (crew.closed || []) : []))
-    .filter(agent => !sharedKeys?.has(agent.key))
+    .filter(agent => !agent.owner || !sharedKeys?.has(agent.key)).map(markShared)
   const activeTab = useChatStore(useShallow(state => {
     if (!isSelectedProject || !state.activeTabId) {
       return { tabId: null as string | null, projectId: undefined as string | undefined, key: undefined as string | undefined, sessionId: undefined as string | undefined }
@@ -264,7 +268,7 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
   }))
   // The roster can be incomplete. An absent row does not tell us that sharing
   // changed; keep the saved group so the row can reappear with the next list.
-  if (editable && (crew.projectId !== projectId || !crew.agents.length)) return <><OwnTerminalAgents projectId={projectId} />{beforeArchive}</>
+  if (editable && (crew.projectId !== projectId || !crew.agents.length)) return <><OwnTerminalAgents projectId={projectId} />{sharedRows}{beforeArchive}</>
   const teamRowFor = (agent: CrewAgentRow) => {
     const key = (agent.ownerId ? teammateKeys[agent.tabId] : undefined) || agent.key || ''
     if (agent.ownerId) return teamAgentFor(team?.agents, key)
@@ -927,6 +931,7 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
       })}
       {editable && between(null, true)}
     </>}
+    {sharedRows}
     {editable && draggedGrouped && <div className={`mx-1 my-1 rounded-md border border-dashed px-2 py-2 text-center text-[11px] text-muted-foreground ${dropOn === 'out' ? 'border-primary bg-primary/10' : 'border-border'}`}
       {...dropZone('out', key => { void edit({ op: 'move', key, group: '' }) })}>Drop here to take it out of the group</div>}
     {editable && draggedParent && <div className={`mx-1 my-1 rounded-md border border-dashed px-2 py-2 text-center text-[11px] text-muted-foreground ${dropOn === 'fork-out' ? 'border-primary bg-primary/10' : 'border-border'}`}

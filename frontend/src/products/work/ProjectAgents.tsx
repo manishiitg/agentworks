@@ -11,7 +11,8 @@ import type { PollingEvent } from '../../services/api-types'
 import { agentApi } from '../../services/api'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Cloud, Users, X } from 'lucide-react'
+import { Users, X } from 'lucide-react'
+import { AgentRowLine, agentRowThemeProps } from '../../components/workspace/SidebarAgentRowLine'
 import { linkedAgentProjects, teamRequest, teamFailure, type TeamTarget, type PairQueuedMessage } from './teamApi'
 import type { ProjectChatStatus } from './TerminalConversation'
 import { isLocalDeployment } from '../productSurfaceConfig'
@@ -76,6 +77,7 @@ export function LinkedProjectAgents({ project, reportRows }: {project: string; r
 
 export function ProjectAgents({ project, connection, source, label, reportRows, parentProject = project }: Props) {
   const [agents, setAgents] = useState<Record<string, string>>({})
+  const [mine, setMine] = useState<string[]>([])
   const [manage, setManage] = useState(false)
   const [open, setOpen] = useState<Selection>()
   const shown = useShownTerminalConversation(parentProject)
@@ -89,10 +91,11 @@ export function ProjectAgents({ project, connection, source, label, reportRows, 
     let live = true
     let priorCount = -1
     const refresh = () => {
-      teamRequest<{ agents: Record<string, string>; manage: boolean }>({ project, connection }, '/project-agents')
+      teamRequest<{ agents: Record<string, string>; mine?: string[]; manage: boolean }>({ project, connection }, '/project-agents')
         .then(data => {
           if (!live) return
           setAgents(data.agents)
+          setMine(data.mine ?? [])
           setManage(data.manage)
           const count = Object.keys(data.agents).length
           if (label && count !== priorCount) console.info('[PROJECT_AGENT] event=linked_list', {project, count})
@@ -103,6 +106,7 @@ export function ProjectAgents({ project, connection, source, label, reportRows, 
           if (label && priorCount !== -2) console.info('[PROJECT_AGENT] event=linked_list', {project, reason: 'unavailable'})
           priorCount = -2
           setAgents({})
+          setMine([])
           setManage(false)
         })
     }
@@ -120,16 +124,20 @@ export function ProjectAgents({ project, connection, source, label, reportRows, 
     reportRows(connection, project, Object.keys(agents))
     return () => reportRows(connection, project, [])
   }, [reportRows, source, local, connection, project, agents])
-  if (local || (source ? !manage && !agents[source] : !Object.keys(agents).length)) return null
+  // A project agent is a normal agent that runs on the server and is shared with the project (owner, 13 Dec).
+  // Your own copy is already in your agent list (it opens your normal chat with its controls); list only the rest,
+  // as ordinary agent rows. The header offers Share only for an agent that is not shared yet.
+  const others = Object.entries(agents).filter(([tab]) => !mine.includes(tab))
+  if (local || (source ? !manage || !!agents[source] : !others.length)) return null
   return <>
-    {source ? <button className="flex items-center gap-1 rounded-md px-2 py-1 text-xs hover:bg-muted" onClick={() => agents[source] ? show(source, agents[source]) : setOpen({ tab: source, title: '', review: true })}>
-      <Users size={14} />{agents[source] ? 'Project agent' : 'Share'}
-    </button> : <section className="px-3 py-1 text-sm">
-      <div className="flex items-center gap-2 py-1 text-xs text-muted-foreground"><Users size={14} />Project agents{label && <span className="truncate" title={label}>· {label}</span>}</div>
-      {Object.entries(agents).map(([tab,title]) => <button key={tab} aria-current={shown?.kind === 'project' && shown.target.project === project && shown.target.connection === connection && shown.agent.id === tab ? 'true' : undefined} onClick={() => show(tab,title)} className="aria-current:bg-muted flex w-full items-center gap-2 rounded-md px-2 py-1.5 hover:bg-muted">
-        <span className="truncate">{title}</span><Cloud size={14} className="text-primary" />
-      </button>)}
-    </section>}
+    {source ? <button className="flex items-center gap-1 rounded-md px-2 py-1 text-xs hover:bg-muted" onClick={() => setOpen({ tab: source, title: '', review: true })}>
+      <Users size={14} />Share
+    </button> : others.map(([tab,title]) => {
+      const active = shown?.kind === 'project' && shown.target.project === project && shown.target.connection === connection && shown.agent.id === tab
+      return <div key={tab} {...agentRowThemeProps(null, active)} className="group relative rounded-md">
+        <AgentRowLine agentId={tab} name={title} place="server" placeLabel={label} inTeam={{on:true}} state={null} active={active} onClick={() => show(tab,title)} />
+      </div>
+    })}
     {open && createPortal(<ProjectAgentChat onShared={show} target={{project,connection}} selection={open} close={() => setOpen(undefined)} />, document.body)}
   </>
 }
@@ -288,7 +296,7 @@ export function ProjectAgentChat({target,selection,close,onShared,onStatus}: {on
       {error && <div role="alert" className="text-destructive">{error} <button className="underline" onClick={() => {setError('');setRetry(n=>n+1)}}>Refresh</button></div>}
       {reviewing ? <form onSubmit={e=>{e.preventDefault();void promote()}} className="flex items-center justify-end gap-2">
         <button type="button" onClick={close}>Cancel</button>
-        <button className="rounded-lg bg-primary px-3 py-2 font-medium text-primary-foreground disabled:opacity-50" disabled={pending || !review}>Make project agent</button>
+        <button className="rounded-lg bg-primary px-3 py-2 font-medium text-primary-foreground disabled:opacity-50" disabled={pending || !review}>Share</button>
       </form> : events && <SharedChatComposer tabId={selection.tab} target={target} agentId={selection.tab} name={title}
         person="Project owners" place="online" runtime={runtime} working={working} joined sendProject={sendProject} projectEvents={events}
         projectQueue={[...queue,...outgoing.filter(row=>row.delivery==='Queued').map(row=>({
@@ -299,8 +307,8 @@ export function ProjectAgentChat({target,selection,close,onShared,onStatus}: {on
     {body}
   </div>
   return <div className="fixed inset-0 z-[200] flex items-center justify-center bg-overlay/60 p-4" onKeyDown={e => { if (e.key==='Escape') close() }}>
-    <section role="dialog" aria-modal="true" aria-label="Project agent" className="flex max-h-[85dvh] w-full max-w-xl flex-col gap-4 overflow-auto rounded-xl border bg-background p-5 text-sm text-foreground shadow-xl">
-      <header className="flex items-center justify-between"><h2 className="text-lg font-semibold">{reviewing ? 'Make a project agent?' : title}</h2><button aria-label="Close" onClick={close}><X size={18}/></button></header>
+    <section role="dialog" aria-modal="true" aria-label="Share agent" className="flex max-h-[85dvh] w-full max-w-xl flex-col gap-4 overflow-auto rounded-xl border bg-background p-5 text-sm text-foreground shadow-xl">
+      <header className="flex items-center justify-between"><h2 className="text-lg font-semibold">{reviewing ? 'Share this agent with the project?' : title}</h2><button aria-label="Close" onClick={close}><X size={18}/></button></header>
       {body}
     </section>
   </div>
