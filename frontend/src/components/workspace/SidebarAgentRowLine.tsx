@@ -1,4 +1,4 @@
-import { GripVertical, Users } from 'lucide-react'
+import { Eye, GripVertical, Users } from 'lucide-react'
 import { useEffect, useState, type ComponentProps } from 'react'
 import { AgentInTeamMark, describeAgentShare, type AgentTeamShare } from '../chat/AgentInTeamMark'
 import { AgentMark, AgentPlaceMark, AgentSetupMark, enabledAgentAutomations, shortAgo } from '../chat/AgentIcon'
@@ -10,9 +10,16 @@ import { sidebarAgentRowClass, sidebarContainsActiveRowClass, sidebarNestedAgent
 import { TID } from '../../testids'
 import { minutesUntil } from '../chat/WorkerForwardLine'
 
-/** Pair mark for a teammate's paired chat in the left menu (#6037): a people icon, in the Pairing green while the
- * pairing is live. No dot: in the left menu a dot only means status (green = new reply), owner 7 Dec. */
-function PairedChatMark({ name, pairJoin, active }: { name: string; pairJoin?: 'live' | 'joined' | 'offline' | 'hosting'; active: boolean }) {
+/** Shared/paired mark for a teammate's chat in the left menu (#6037, #7540): a people icon in Pairing green while live,
+ * or a calm eye icon for view-only shared chats. No dot: in the left menu a dot only means status (green = new reply), owner 7 Dec. */
+function PairedChatMark({ name, pairJoin, active }: { name: string; pairJoin?: 'live' | 'joined' | 'offline' | 'hosting' | 'view'; active: boolean }) {
+  if (pairJoin === 'view') {
+    const label = `${name}’s shared chat (view only)`
+    const tone = active ? 'text-primary' : 'text-muted-foreground/80 group-hover:text-foreground/80'
+    return <span role="img" aria-label={label} title={label} className={`inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center transition-colors ${tone}`}>
+      <Eye aria-hidden="true" className="h-3 w-3" strokeWidth={1.75} />
+    </span>
+  }
   const live = pairJoin === 'live' || pairJoin === 'joined'
   const tone = live ? 'text-success/60 group-hover:text-success/80' : active ? 'text-primary' : pairJoin === 'offline' ? 'text-muted-foreground/50' : 'text-muted-foreground/80 group-hover:text-foreground/80'
   const label = pairJoin === 'offline' ? `${name}’s paired chat (offline)` : pairJoin ? `Paired with ${name}` : `${name}’s chat`
@@ -62,8 +69,8 @@ export function AgentRowLine({ agentId, projectId, name, title, workerFor, forwa
   place?: 'mac' | 'server' | 'ssh' | 'laptop'
   placeLabel?: string
   status?: string
-  /** Teammate Chat together joinability (#4952, #6031) or owner's own live Pair session (#5968). */
-  pairJoin?: 'live' | 'joined' | 'offline' | 'hosting'
+  /** Teammate Chat together joinability (#4952, #6031), view-only shared chat (#7540), or owner's own live Pair session (#5968). */
+  pairJoin?: 'live' | 'joined' | 'offline' | 'hosting' | 'view'
   /** Active Slack/Gmail/Google/GitHub watches on this chat (#5723): shown at rest while live. */
   watches?: SessionActiveWatches
   /** When it was last active; left out while it shows a mark or status. */
@@ -88,7 +95,7 @@ export function AgentRowLine({ agentId, projectId, name, title, workerFor, forwa
   // pairing so there is at most one people icon), schedule clock, coding CLI icon and last-active age reveal inline on
   // hover/focus alongside the full row tooltip.
   const share = inTeam ? describeAgentShare(inTeam.share ?? (inTeam.on ? { inTeam: true } : undefined)) : null
-  const pairLine = person ? (pairJoin === 'offline' ? `${person}’s paired chat (offline)` : pairJoin ? `Paired with ${person}` : `${person}’s chat`) : pairJoin === 'hosting' ? 'Pairing live with teammates' : ''
+  const pairLine = person ? (pairJoin === 'view' ? `${person}’s shared chat (view only)` : pairJoin === 'offline' ? `${person}’s paired chat (offline)` : pairJoin ? `Paired with ${person}` : `${person}’s chat`) : pairJoin === 'hosting' ? 'Pairing live with teammates' : ''
   const automations = enabledAgentAutomations(setup)
   const program = codingCliName(provider)
   const draftLine = pendingDraftCount > 0
