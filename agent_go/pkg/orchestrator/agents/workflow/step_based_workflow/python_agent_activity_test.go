@@ -38,3 +38,30 @@ func TestParsePythonAgentActivityReadsCompleteTranscriptLines(t *testing.T) {
 		t.Fatalf("said = %+v", items[3])
 	}
 }
+
+func TestParsePythonAgentActivityThinkingAndCapitalizedToolKeys(t *testing.T) {
+	transcript := strings.Join([]string{
+		`2026-12-13T05:30:01Z [thinking] {"timestamp":"2026-12-13T05:30:01Z","text":"Opening ","delta":true}`,
+		`2026-12-13T05:30:02Z [thinking] {"timestamp":"2026-12-13T05:30:02Z","text":"the portal.","delta":true}`,
+		`2026-12-13T05:30:03Z [tool_call] {"timestamp":"2026-12-13T05:30:03Z","type":"tool_call","tool_call":{"tool_call_id":"agy-step-2","tool_name":"run_command","arguments":"{\"CommandLine\":\"ls -la statements/\"}","status":"running"}}`,
+		`2026-12-13T05:30:04Z [tool_call] {"timestamp":"2026-12-13T05:30:04Z","type":"tool_call","tool_call":{"tool_call_id":"agy-step-3","tool_name":"read_file","arguments":"{\"Path\":\"statements/dec.csv\"}","status":"completed","result":"ok"}}`,
+		`2026-12-13T05:30:05Z [thinking] {"timestamp":"2026-12-13T05:30:05Z","text":"All statements look valid."}`,
+		"",
+	}, "\n")
+	items, _ := parsePythonAgentActivity(strings.NewReader(transcript))
+	if len(items) != 4 {
+		t.Fatalf("got %d items, want 4: %+v", len(items), items)
+	}
+	if items[0].Kind != "thinking" || !items[0].Delta || items[0].Text != "Opening the portal." {
+		t.Fatalf("coalesced thinking = %+v", items[0])
+	}
+	if items[1].Tool != "run_command" || items[1].Text != "ls -la statements/" {
+		t.Fatalf("run_command summary = %+v", items[1])
+	}
+	if items[2].Tool != "read_file" || items[2].Text != "statements/dec.csv" {
+		t.Fatalf("read_file summary = %+v", items[2])
+	}
+	if items[3].Kind != "thinking" || items[3].Delta || items[3].Text != "All statements look valid." {
+		t.Fatalf("whole thinking = %+v", items[3])
+	}
+}

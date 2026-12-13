@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
   getEvidence: vi.fn(),
   getTaskSteps: vi.fn(),
   getGraph: vi.fn(),
-  openFile: vi.fn(),
+  getFileContent: vi.fn(),
 }))
 
 vi.mock('../../api/runAgentActivity', () => ({
@@ -24,9 +24,16 @@ vi.mock('../../api/crewTaskSteps', () => ({
 vi.mock('../../api/crewScriptGraph', () => ({
   crewScriptGraphApi: { get: mocks.getGraph },
 }))
-vi.mock('../../utils/projectFileLinks', () => ({
-  requestOpenProjectFile: mocks.openFile,
-}))
+vi.mock('../../services/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../services/api')>()
+  return {
+    ...actual,
+    agentApi: {
+      ...actual.agentApi,
+      getPlannerFileContent: mocks.getFileContent,
+    },
+  }
+})
 vi.mock('./CrewRunFiles', () => ({
   CrewRunFiles: () => null,
 }))
@@ -48,6 +55,7 @@ beforeEach(() => {
   mocks.getEvidence.mockResolvedValue([])
   mocks.getTaskSteps.mockResolvedValue({})
   mocks.getGraph.mockResolvedValue({ nodes: [], edges: [], errors: [] })
+  mocks.getFileContent.mockResolvedValue({ success: true, data: { content: '' } })
 })
 
 afterEach(async () => {
@@ -132,5 +140,71 @@ describe('CrewLiveRunView (#7543)', () => {
     const stepB = host.querySelector('[data-testid="live-step-p2b"]') as HTMLButtonElement
     await act(async () => stepB.click())
     expect(host.textContent).toContain('4 dead-letter jobs in pdf-export.')
+  })
+
+  it('renders thinking entries and opens the inline Full conversation modal (#7602)', async () => {
+    const folder: RunFolderInfo = {
+      name: 'run-7602',
+      metadata: {
+        created_at: '2026-12-13T09:00:00Z',
+        status: 'running',
+        python_agents: {
+          'python-11111111-2222-3333-4444-555555555555': {
+            id: 'python-11111111-2222-3333-4444-555555555555',
+            name: 'statement-download',
+            started_at: '2026-12-13T09:00:00Z',
+            status: 'running',
+          },
+        },
+      },
+    }
+
+    mocks.getActivity.mockResolvedValue({
+      items: [
+        { at: '2026-12-13T09:00:01Z', kind: 'asked', text: 'Download December statement.' },
+        { at: '2026-12-13T09:00:02Z', kind: 'thinking', text: 'Checking existing downloads first.', delta: true },
+        { at: '2026-12-13T09:00:03Z', kind: 'tool', id: 'agy-step-2', tool: 'run_command', text: 'ls -la statements/', status: 'running' },
+      ],
+      next: 240,
+    })
+
+    mocks.getFileContent.mockResolvedValue({
+      success: true,
+      data: {
+        content: [
+          '2026-12-13T09:00:01Z [user_message] {"timestamp":"2026-12-13T09:00:01Z","text":"Download December statement."}',
+          '2026-12-13T09:00:02Z [thinking] {"timestamp":"2026-12-13T09:00:02Z","text":"Checking existing downloads first.","delta":true}',
+          '2026-12-13T09:00:03Z [tool_call] {"timestamp":"2026-12-13T09:00:03Z","tool_call":{"tool_name":"run_command","arguments":"{\\"CommandLine\\":\\"ls -la statements/\\"}","status":"completed","result":"dec.csv"}}',
+        ].join('\n'),
+      },
+    })
+
+    await act(async () => root.render(<CrewLiveRunView workspacePath="Workflow/wf-bank" folder={folder} tasks={[]} />))
+
+    expect(host.textContent).toContain('Thinking')
+    expect(host.textContent).toContain('Checking existing downloads first.')
+    expect(host.textContent).toContain('ls -la statements/')
+
+    const openBtn = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes('Full conversation')) as HTMLButtonElement
+    expect(openBtn).toBeTruthy()
+    await act(async () => openBtn.click())
+
+    expect(mocks.getFileContent).toHaveBeenCalledWith(
+      'Workflow/wf-bank/runs/run-7602/logs/helpers/python-11111111-2222-3333-4444-555555555555-provider.log',
+    )
+    const modal = host.querySelector('[data-testid="full-conversation-modal"]')
+    expect(modal).toBeTruthy()
+    expect(modal?.textContent).toContain('Download December statement.')
+    expect(modal?.textContent).toContain('dec.csv')
+
+    // Switch to Raw view and verify raw provider log line is displayed.
+    const rawBtn = Array.from(modal!.querySelectorAll('button')).find(b => b.textContent === 'Raw') as HTMLButtonElement
+    await act(async () => rawBtn.click())
+    expect(modal?.textContent).toContain('[tool_call]')
+
+    // Close modal.
+    const closeBtn = modal!.querySelector('button[aria-label="Close full conversation"]') as HTMLButtonElement
+    await act(async () => closeBtn.click())
+    expect(host.querySelector('[data-testid="full-conversation-modal"]')).toBeNull()
   })
 })
