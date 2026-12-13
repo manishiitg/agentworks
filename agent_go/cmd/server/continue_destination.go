@@ -53,26 +53,63 @@ func (src continueSource) resolve(ref, action string) (*continuePick, error) {
 	return nil, fmt.Errorf("the destination doesn't match this chat's selection; reopen Continue online and choose again")
 }
 
-func machinePlaces(ctx context.Context, user string, c desktopConnection) []continuePlace {
+func machinePlaces(ctx context.Context, user string, c desktopConnection, selected string) []continuePlace {
 	row := continuePlace{Kind: "ssh", Connection: c.ID, Name: sshConnectionDisplayName(c)}
 	reason, _ := desktopAgentNetworkConnSkipReason(user, c)
 	if reason == "" {
 		projects, err := fetchSSHConnectionProjects(ctx, user, c)
 		if err == nil {
+			names := map[string]int{}
+			for _, p := range projects {
+				names[p.Name]++
+			}
 			var rows []continuePlace
-			for _, project := range projects {
-				if validDirectRemoteProjectID(project.ID) {
-					row.Project, row.ProjectName = project.ID, project.Name
-					rows = append(rows, row)
+			for _, p := range projects {
+				if !validDirectRemoteProjectID(p.ID) || (selected != "" && p.ID != selected) {
+					continue
 				}
+				item := row
+				item.Project, item.ProjectName = p.ID, p.Name
+				if names[p.Name] > 1 {
+					item.ProjectName += " · " + firstNonEmptyTrimmed(p.Folder, p.WorkspacePath, p.ID)
+				}
+				rows = append(rows, item)
 			}
 			if len(rows) > 0 {
+				// Bound work on large machines. Confirmation only checks the chosen project.
+				var wg sync.WaitGroup
+				for worker := 0; worker < 4 && worker < len(rows); worker++ {
+					wg.Add(1)
+					go func(i int) {
+						defer wg.Done()
+						for ; i < len(rows); i += 4 {
+							item := &rows[i]
+							target := remoteDestinationResources(ctx, user, c, item.Project)
+							if target == nil {
+								item.Problem = "Check access or update AgentWorks on this box."
+							} else if !target.AcceptsMachineChat {
+								item.Problem = "This project can't accept a chat. Check access on the box."
+							}
+							if item.Problem != "" {
+								item.Problem = item.ProjectName + " — " + item.Problem
+								log.Printf("[AGENT_DESTINATION] event=place_disabled connection=%s project=%s reason=machine_not_ready probe_ok=%t", c.ID, item.Project, target != nil)
+							}
+						}
+					}(worker)
+				}
+				wg.Wait()
 				return rows
 			}
 			reason = "no_projects"
 			row.Problem = "Open a project on this box first."
 		} else {
 			reason = "unreachable"
+		}
+	}
+	if reason == "tunnel_not_ready" {
+		if _, detail := sshTunnels.Status(c.ID); strings.Contains(detail, "SSH authentication was refused") {
+			reason = "ssh_auth_refused"
+			row.Problem = "SSH sign-in refused. Check your SSH key or sign in from Settings."
 		}
 	}
 	if row.Problem == "" {
@@ -123,7 +160,10 @@ func (api *StreamingAPI) handleContinueDestinations(w http.ResponseWriter, r *ht
 			continue
 		}
 		wg.Add(1)
-		go func(i int, c desktopConnection) { defer wg.Done(); groups[i+1] = machinePlaces(ctx, user, c) }(i, c)
+		go func(i int, c desktopConnection) {
+			defer wg.Done()
+			groups[i+1] = machinePlaces(ctx, user, c, in.Place.Project)
+		}(i, c)
 	}
 	if !selecting || in.Place.Kind == "server" {
 		plan := &continueOnlinePlan{macProject: project}
@@ -146,18 +186,6 @@ func (api *StreamingAPI) handleContinueDestinations(w http.ResponseWriter, r *ht
 	for _, row := range rows {
 		if !row.matches(in.Place) {
 			continue
-		}
-		if row.Kind == "ssh" {
-			c, err := desktopConnectionFor(user, row.Connection)
-			if err != nil || c.Kind != desktopConnectionKindSSH {
-				break
-			}
-			target := remoteDestinationResources(ctx, user, c, row.Project)
-			if target == nil || !target.AcceptsMachineChat {
-				log.Printf("[AGENT_DESTINATION] event=pick_refused project=%s connection=%s reason=machine_not_ready", project, c.ID)
-				externalError(w, 409, "machine_not_ready", "Check access and update AgentWorks on the dev box, then try again.")
-				return
-			}
 		}
 		src := continueSource{user, project, in.Key}
 		pick := &continuePick{row, "pick:" + uuid.NewString()}
