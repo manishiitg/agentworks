@@ -122,7 +122,7 @@ export function TeamSetups({target,projectId,list,refreshKey,children}:{children
    setAgentError('')
   }).catch(()=>{
    if(!active||!isChatIdentityCurrent(identity))return
-   setTargets([]);setAgent('');setAgentError('Could not load agents. Reopen Get set up to try again.')
+   setTargets([]);setAgent('');setAgentError('Could not load agents. Reopen Setup to try again.')
   })
   return()=>{active=false}
  },[hasWork,refreshKey,target.project,target.connection])
@@ -197,10 +197,11 @@ export function TeamSetups({target,projectId,list,refreshKey,children}:{children
   </li>
  }
  return <div className="space-y-3 text-xs">
-  <div className="flex items-center justify-between gap-2">
-   <h3 className="text-base font-semibold">Setup steps</h3>
+  <div className="flex flex-wrap items-center justify-between gap-2">
+   <h3 className="text-sm font-semibold">Team onboarding</h3>
    <button type="button" className="font-medium text-primary hover:underline" onClick={()=>draft()}>+ Add a step</button>
   </div>
+  <p className="text-muted-foreground">Your team shares setup steps here. Choose a step to get help from your agent.</p>
   {!list?<p>Loading setup steps…</p>:!rows.length?<p className="text-muted-foreground">Add a prompt and a checklist for your teammates.</p>:<>
    <p className="text-muted-foreground">{list.to_do} left · {rows.filter(row=>row.for_you&&finished(row)).length} done · {rows.filter(row=>row.skipped).length} skipped</p>
    {hasWork&&<div className="grid min-w-0 gap-2">

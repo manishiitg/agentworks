@@ -2179,7 +2179,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
     const page = sidebarToolTab.page
     if (page !== 'team' && page !== 'deploys') return
     closeSidebarToolTab()
-    openCrewAccess(selected.id, '', 'team', page === 'deploys' ? 'deploys' : 'setups')
+    openCrewAccess(selected.id, '', 'team', page === 'deploys' ? 'deploys' : undefined)
   }, [selected?.id, isShared, sidebarToolTab])
   useEffect(() => {
     const open = (event: Event) => {

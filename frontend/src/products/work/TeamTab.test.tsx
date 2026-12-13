@@ -42,6 +42,8 @@ it('keeps the inline roster independent of full-page shortcuts and switches in p
   try {
     await act(async () => root.render(<TeamTab projectId="inline" inline={{ roster: () => <span>Roster</span>, select: vi.fn() }} />))
     await act(async () => openCrewAccess('inline', '', 'team', 'sync'))
+    expect(tab('Catch up').getAttribute('aria-selected')).toBe('true')
+    await act(async () => tab('People').click())
     expect(tab('People').getAttribute('aria-selected')).toBe('true')
     expect(host.textContent).toContain('Roster')
     await act(async () => tab('Catch up').click())
@@ -64,7 +66,7 @@ it('keeps activity and agent links inside People, and project tools under More (
   const tab = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(button => button.textContent?.startsWith(name))!
   try {
     await act(async () => root.render(<TeamTab projectId="one" />))
-    expect(tab('Get set up').getAttribute('aria-selected')).toBe('true')
+    expect(tab('Catch up').getAttribute('aria-selected')).toBe('true')
     await act(async () => tab('Catch up').click())
     expect(host.querySelector('section[aria-label="Catch up"]')).not.toBeNull()
     await act(async () => tab('More').click())
@@ -88,22 +90,25 @@ it('keeps activity and agent links inside People, and project tools under More (
 })
 
 // The compact link must select the one existing Team strip, not an in-card page.
-// Owner, 2026-11-17/18: the setup tab (Kit, formerly Todos; Get set up since 8 Dec) stays with no setup steps listed (#3141).
-it('deep-links into Get set up with progress and keeps the tab when the server lists none',async()=>{
+// Owner, 2026-11-17/18: the setup tab (Kit, formerly Todos; Setup since 8 Dec) stays with no setup steps listed (#3141).
+it('deep-links into Setup with progress and keeps the tab when the server lists none',async()=>{
  setupState.data={to_do:1,setups:[{id:'setup',pending:true,title:'Example setup',revision:1,instruction_revision:1,instructions_available:true,done:1,total:2,for_you:true,assigned_to:[],people:[{person_id:'peer',name:'Colleague',done:2,total:2}]}]}
  const host=document.createElement('div');document.body.append(host);const root=createRoot(host)
  try {
+  await act(async()=>root.render(<TeamTab projectId="setups-project"/>))
+  expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Setup (1)')
   await act(async()=>{openCrewAccess('setups-project','','team','setups');root.render(<TeamTab projectId="setups-project"/>)})
   const tabs=()=>[...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
-  expect(tabs().map(tab=>tab.textContent?.replace(/\s+/g,' ').trim())).toEqual(['Get set up1 left','People','Catch up','More'])
-  const setup=()=>tabs().find(tab=>tab.textContent?.startsWith('Get set up'))!
+  expect(tabs().map(tab=>tab.textContent?.replace(/\s+/g,' ').trim())).toEqual(['Catch up','People','Setup (1)','More'])
+  const setup=()=>tabs().find(tab=>tab.textContent?.startsWith('Setup'))!
   expect(setup().getAttribute('aria-selected')).toBe('true')
   expect(host.textContent).toContain('Example setup');expect(host.textContent).toContain('1 of 2')
   await act(async()=>setup().dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true})))
-  expect(document.activeElement).toBe(tabs()[1])
+  expect(document.activeElement).toBe(tabs()[3])
   setupState.data={setups:[],to_do:0}
   await act(async()=>root.render(<TeamTab projectId="setups-project"/>))
-  expect(tabs().some(tab=>tab.textContent?.startsWith('Get set up'))).toBe(true)
+  expect(tabs()[3].getAttribute('aria-selected')).toBe('true')
+  expect(setup()).toBeTruthy()
  } finally {setupState.data={setups:[],to_do:0};await act(async()=>root.unmount());host.remove()}
 })
 

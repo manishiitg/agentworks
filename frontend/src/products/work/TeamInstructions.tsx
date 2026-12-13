@@ -28,9 +28,9 @@ export function TeamInstructions({ target, projectId, refreshKey }: { target: Te
   }
   const draft = (prompt: string) => { if (!fillLastAgentDraft(projectId, prompt)) useChatStore.getState().addToast(NO_CHAT, 'info') }
   const button = 'rounded-lg border border-border px-2.5 py-1 text-xs hover:bg-muted'
-  return <section aria-label="Team instructions" className="space-y-3">
+  return <section aria-label="Team instructions" className="min-w-0 space-y-3 [overflow-wrap:anywhere]">
     <div className="flex flex-wrap items-center gap-2">
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-auto basis-48">
         <h3 className="text-sm font-semibold">Team instructions</h3>
         <p className="text-xs text-muted-foreground">Every agent in the Team reads these live. Anyone in the Team can change them through their agent.</p>
       </div>
@@ -41,7 +41,7 @@ export function TeamInstructions({ target, projectId, refreshKey }: { target: Te
     {text === undefined
       ? <p role="status" className="text-xs text-muted-foreground">Loading…</p>
       : text
-        ? <div className="team-hub-prose prose-sm max-w-none rounded-xl border border-border bg-muted/20 p-4 text-xs text-foreground"><MarkdownRenderer content={text} /></div>
+        ? <div className="team-hub-prose prose-sm min-w-0 max-w-full overflow-x-auto rounded-xl border border-border bg-muted/20 p-2 text-xs text-foreground"><MarkdownRenderer content={text} /></div>
         : <p className="text-xs text-muted-foreground">None yet. Anyone in the Team can add them by asking their agent.</p>}
   </section>
 }
