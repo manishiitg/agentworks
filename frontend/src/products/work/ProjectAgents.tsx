@@ -1,3 +1,5 @@
+import { openTerminalConversation, useShownTerminalConversation } from './terminalConversationSelection'
+import { NativeMessages } from './TerminalConversation'
 import { agentApi } from '../../services/api'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -8,7 +10,7 @@ import { isLocalDeployment } from '../productSurfaceConfig'
 type Review = { title: string; people: string[]; project_apps: string[]; schedules: string[]; review_key: string }
 type Line = { line: number; role: string; text: string }
 type Selection = { tab: string; title: string; review?: boolean }
-type Props = { project: string; connection?: string; source?: string; label?: string }
+type Props = { project: string; connection?: string; source?: string; label?: string; parentProject?: string }
 
 function errorText(error: unknown) {
   return error instanceof Error ? error.message : 'Could not open this agent. Try again.'
@@ -35,14 +37,19 @@ export function LinkedProjectAgents({ project }: {project: string}) {
     }
   }, [project])
   return <>{targets.map(({online, connection}) =>
-    <ProjectAgents key={connection + ':' + online.project_id} project={online.project_id} connection={connection} label={online.name} />
+    <ProjectAgents key={connection + ':' + online.project_id} project={online.project_id} connection={connection} label={online.name} parentProject={project} />
   )}</>
 }
 
-export function ProjectAgents({ project, connection, source, label }: Props) {
+export function ProjectAgents({ project, connection, source, label, parentProject = project }: Props) {
   const [agents, setAgents] = useState<Record<string, string>>({})
   const [manage, setManage] = useState(false)
   const [open, setOpen] = useState<Selection>()
+  const shown = useShownTerminalConversation(parentProject)
+  const show = (tab:string, title:string) => {
+    setOpen(undefined)
+    openTerminalConversation(parentProject, {project,connection}, {id:tab,name:title}, false, 'project')
+  }
   const local = !connection && isLocalDeployment()
   useEffect(() => {
     if (local) return
@@ -77,21 +84,21 @@ export function ProjectAgents({ project, connection, source, label }: Props) {
   }, [project, connection, local, label])
   if (local || (source ? !manage && !agents[source] : !Object.keys(agents).length)) return null
   return <>
-    {source ? <button className="flex items-center gap-1 rounded-md px-2 py-1 text-xs hover:bg-muted" onClick={() => setOpen({ tab: source, title: agents[source], review: !agents[source] })}>
+    {source ? <button className="flex items-center gap-1 rounded-md px-2 py-1 text-xs hover:bg-muted" onClick={() => agents[source] ? show(source, agents[source]) : setOpen({ tab: source, title: '', review: true })}>
       <Users size={14} />{agents[source] ? 'Project agent' : 'Share'}
     </button> : <section className="px-3 py-1 text-sm">
       <div className="flex items-center gap-2 py-1 text-xs text-muted-foreground"><Users size={14} />Project agents{label && <span className="truncate" title={label}>· {label}</span>}</div>
-      {Object.entries(agents).map(([tab,title]) => <button key={tab} onClick={() => setOpen({tab,title})} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 hover:bg-muted">
+      {Object.entries(agents).map(([tab,title]) => <button key={tab} aria-current={shown?.kind === 'project' && shown.target.project === project && shown.target.connection === connection && shown.agent.id === tab ? 'true' : undefined} onClick={() => show(tab,title)} className="aria-current:bg-muted flex w-full items-center gap-2 rounded-md px-2 py-1.5 hover:bg-muted">
         <span className="truncate">{title}</span><Cloud size={14} className="text-primary" />
       </button>)}
     </section>}
-    {open && createPortal(<ProjectAgentDialog target={{project,connection}} selection={open} close={() => setOpen(undefined)} />, document.body)}
+    {open && createPortal(<ProjectAgentChat onShared={show} target={{project,connection}} selection={open} close={() => setOpen(undefined)} />, document.body)}
   </>
 }
 
-function ProjectAgentDialog({target,selection,close}: {target: TeamTarget; selection: Selection; close: () => void}) {
+export function ProjectAgentChat({target,selection,close,onShared}: {target: TeamTarget; selection: Selection; close: () => void; onShared?: (tab:string,title:string)=>void}) {
   const {project,connection} = target
-  const [reviewing,setReviewing] = useState(!!selection.review)
+  const reviewing = !!selection.review
   const [review,setReview] = useState<Review>()
   const [lines,setLines] = useState<Line[]>([])
   const [error,setError] = useState('')
@@ -139,15 +146,13 @@ function ProjectAgentDialog({target,selection,close}: {target: TeamTarget; selec
       await teamRequest(target,path,'POST',reviewing ? {review_key:review?.review_key} : {message})
       if (reviewing) {
         window.dispatchEvent(new Event('project-agents-changed'))
-        setReviewing(false)
+        onShared?.(selection.tab, review!.title)
       } else { setAttachment(undefined); setUploaded(undefined); setDraft(''); setRetry(n => n+1) }
     } catch(e) { setError(errorText(e)); if (reviewing) setReview(undefined) }
     finally { setPending(false) }
   }
   const title = review?.title || selection.title
-  return <div className="fixed inset-0 z-[200] flex items-center justify-center bg-overlay/60 p-4" onKeyDown={e => { if (e.key==='Escape') close() }}>
-    <section role="dialog" aria-modal="true" aria-label="Project agent" className="flex max-h-[85dvh] w-full max-w-xl flex-col gap-4 overflow-auto rounded-xl border bg-background p-5 text-sm text-foreground shadow-xl">
-      <header className="flex items-center justify-between"><h2 className="text-lg font-semibold">{reviewing ? 'Make a project agent?' : title}</h2><button aria-label="Close" onClick={close}><X size={18}/></button></header>
+  const body = <>
       {reviewing ? review ? <>
         <p>Everyone with project access can read <strong>all previous messages</strong> in {title}, type in the same chat and use its shared memory. This includes people who join later.</p>
         <details><summary className="cursor-pointer font-medium">People with access · {review.people.length}</summary><p className="mt-2">{review.people.join(', ')}</p></details>
@@ -155,9 +160,8 @@ function ProjectAgentDialog({target,selection,close}: {target: TeamTarget; selec
         <div><strong>Schedules</strong><p>{review.schedules.length ? review.schedules.join(', ') + ' · No second copy.' : 'No schedules'}</p></div>
         <p className="text-muted-foreground">Instructions and skills stay with this chat. Project owners and co-owners manage setup.</p>
       </> : !error && <p>Checking project access and setup…</p> : <>
-        <div className="text-muted-foreground">Shared with everyone in the project · Uses the project model</div>
-        <div className="min-h-44 space-y-4 overflow-y-auto">
-          {lines.map(line => <div key={line.line} className="whitespace-pre-wrap break-words"><b className="block text-xs text-muted-foreground">{line.role==='assistant' ? title : 'Message'}</b>{line.text}</div>)}
+        <div className="min-h-0 flex-1 overflow-y-auto p-4">
+          <NativeMessages messages={lines.map(line => ({Role:line.role, Parts:[{Text:line.text}]}))} name={title}/>
           <div ref={tail}/>
         </div>
       </>}
@@ -181,6 +185,14 @@ function ProjectAgentDialog({target,selection,close}: {target: TeamTarget; selec
         </>}
         <button className="rounded-lg bg-primary px-3 py-2 font-medium text-primary-foreground disabled:opacity-50" disabled={pending || (reviewing ? !review : !draft.trim() && !attachment)} aria-label={reviewing?'Make project agent':'Send'}>{reviewing ? 'Make project agent' : <Send size={16}/>}</button>
       </form>
+  </>
+  if (!reviewing) return <div className="mx-auto flex h-full min-h-0 w-full max-w-3xl flex-col gap-2 px-4 pb-4 text-sm">
+    {body}
+  </div>
+  return <div className="fixed inset-0 z-[200] flex items-center justify-center bg-overlay/60 p-4" onKeyDown={e => { if (e.key==='Escape') close() }}>
+    <section role="dialog" aria-modal="true" aria-label="Project agent" className="flex max-h-[85dvh] w-full max-w-xl flex-col gap-4 overflow-auto rounded-xl border bg-background p-5 text-sm text-foreground shadow-xl">
+      <header className="flex items-center justify-between"><h2 className="text-lg font-semibold">{reviewing ? 'Make a project agent?' : title}</h2><button aria-label="Close" onClick={close}><X size={18}/></button></header>
+      {body}
     </section>
   </div>
 }

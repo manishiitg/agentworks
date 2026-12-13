@@ -1,3 +1,4 @@
+import { ProjectAgentChat } from './ProjectAgents'
 import { sendWorkspacePaneMessageToChat } from '../../utils/workspacePaneChat'
 import { openProjectInPlace } from '../../utils/openProjectInPlace'
 import type { FolderProject } from './FolderChoice'
@@ -2756,7 +2757,11 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
             const workChatTabsNode = !isShared && selected ? <WorkChatTabs key={selected.id} projectSession={selected} nativeHeader={activeCenterHeader} request={projectRequest} onRequestHandled={clearProjectRequest} hideAddAgent={firstChatPending} projectActionReady={projectReady} onImportAvailabilityChange={setImportAvailability} projectId={selected.id} projectName={projectDisplayName} canonicalTabId={canonicalTabId || ''} profileId={product.profileId} allowSideChats onOpenIdentity={!chatOnly ? () => { setWorkspaceViewTarget('identity', 'general'); selectWorkspaceView('identity') } : undefined} /> : null
             const rawChatContent = (
               <>
-                {terminalConversation ? <TerminalConversation key={`${terminalConversation.identity}:${terminalConversation.target.connection}:${terminalConversation.target.project}:${terminalConversation.agent.id}`} selection={terminalConversation} /> : sidebarToolTab ? (
+                {terminalConversation?.kind === 'project' ? <ProjectAgentChat
+                  key={JSON.stringify([terminalConversation.identity,terminalConversation.target,terminalConversation.agent.id])}
+                  selection={{tab:terminalConversation.agent.id,title:terminalConversation.agent.name}}
+                  target={terminalConversation.target} close={closeTerminalConversation}/>
+                  : terminalConversation ? <TerminalConversation key={`${terminalConversation.identity}:${terminalConversation.target.connection}:${terminalConversation.target.project}:${terminalConversation.agent.id}`} selection={terminalConversation} /> : sidebarToolTab ? (
                   <SidebarToolTabCanvas
                     tab={sidebarToolTab}
                     workspacePath={selected.workspacePath}

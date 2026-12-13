@@ -60,7 +60,7 @@ function NativeToolLine({ row, running }: { row: NativeToolRow; running: boolean
  * Markdown is untrusted, and tool records are closed disclosures, never actions.
  * Looks like an AgentWorks chat (owner, 7 Dec mockup): consecutive tool steps are one group of short lines,
  * the person's messages are right-aligned bubbles and replies carry no name label (the header names the agent). */
-function NativeMessages({ messages, name, working = false }: { messages: Message[]; name: string; working?: boolean }) {
+export function NativeMessages({ messages, name, working = false }: { messages: Message[]; name: string; working?: boolean }) {
   type Item = { kind: 'tools'; key: string; rows: NativeToolRow[] } | { kind: 'message'; key: string; message: Message }
   const items: Item[] = []
   const tools = new Map<string, NativeToolRow>()
@@ -165,6 +165,15 @@ function useNativeIdentity(selection: TerminalConversationSelection) {
  * chat opens in place like your app agents, so it starts with the project name as theirs does, with no back arrow
  * (#6242); a teammate's agent keeps the back arrow its app chats have. Identity only: Fork and Ask to pair sit at the box. */
 export function TerminalConversationHeader({ selection, close, projectName }: { selection: TerminalConversationSelection; close: () => void; projectName?: string }) {
+  if (selection.kind === 'project') return <div data-agent-header className="flex min-w-0 items-center gap-2 text-sm">
+    <button type="button" aria-label="Back to chat" onClick={close}><ArrowLeft size={16}/></button>
+    <strong className="truncate">{selection.agent.name}</strong>
+    <span className="truncate text-xs text-muted-foreground">Project agent · Online · Project model</span>
+  </div>
+  return <NativeConversationHeader selection={selection} close={close} projectName={projectName} />
+}
+
+function NativeConversationHeader({ selection, close, projectName }: { selection: TerminalConversationSelection; close: () => void; projectName?: string }) {
   const { agent, state, hidden, place, line, purpose, workContext, provider, program } = useNativeIdentity(selection)
   const name = agent?.name || selection.agent.name
   // A native chat names its app (owner, 7 Dec mockup): its icon before the name, "Codex · this Mac · Working".
