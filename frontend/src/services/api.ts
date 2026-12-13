@@ -1380,8 +1380,8 @@ export const agentApi = {
   },
 
   /** Saves the order the person dragged a project's side tabs into; answers with the tabs in that order. */
-  orderAgentProfileSideChats: async (profileId: string, projectId: string, conversationKeys: string[]): Promise<AgentProfileSideChat[]> => {
-    const response = await api.post(`/api/agent-profiles/${encodeURIComponent(profileId)}/side-chats/order`, { project_id: projectId, conversation_keys: conversationKeys })
+  orderAgentProfileSideChats: async (profileId: string, projectId: string, conversationKeys: string[], connection?: string): Promise<AgentProfileSideChat[]> => {
+    const response = await api.post(`/api/agent-profiles/${encodeURIComponent(profileId)}/side-chats/order`, { project_id: projectId, conversation_keys: conversationKeys }, { connection })
     return response.data
   },
 
@@ -1417,8 +1417,8 @@ export const agentApi = {
 
   /** Moves a fork out from under the agent it hangs under (forkedFrom ''), or puts it back under that agent (#3504, #5816);
    * the server decides and answers with the project's tabs. */
-  setAgentForkParent: async (profileId: string, projectId: string, conversationKey: string, forkedFrom: string, makeWorker = false): Promise<AgentProfileSideChat[]> => {
-    const response = await api.post(`/api/agent-profiles/${encodeURIComponent(profileId)}/side-chats/fork-parent`, { project_id: projectId, conversation_key: conversationKey, forked_from: forkedFrom, ...(forkedFrom && makeWorker ? { make_worker: true } : {}) })
+  setAgentForkParent: async (profileId: string, projectId: string, conversationKey: string, forkedFrom: string, makeWorker = false, connection?: string): Promise<AgentProfileSideChat[]> => {
+    const response = await api.post(`/api/agent-profiles/${encodeURIComponent(profileId)}/side-chats/fork-parent`, { project_id: projectId, conversation_key: conversationKey, forked_from: forkedFrom, ...(forkedFrom && makeWorker ? { make_worker: true } : {}) }, { connection })
     return response.data
   },
 
@@ -2221,7 +2221,7 @@ export const agentApi = {
 
   // One helper for every chat attachment: the file goes as chunks (plan, the chunks the server lacks, finish), so no
   // single request is big enough to hit the gateway's limit. The server decides what is allowed and where it goes.
-  prepareCrewChatFile: async (file: File, projectId: string, scope?: { sessionId: string; conversationKey: string }): Promise<{ attachment: { hash: string; name: string }; upload: () => Promise<{ filepath: string }> }> => {
+  prepareCrewChatFile: async (file: File, projectId: string, scope?: { sessionId: string; conversationKey: string }, connection?: string): Promise<{ attachment: { hash: string; name: string }; upload: () => Promise<{ filepath: string }> }> => {
     const route = `/api/agent-profiles/work/projects/${encodeURIComponent(projectId)}/uploads`
     const hex = (digest: ArrayBuffer) => Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
     const serverMessage = (error: unknown) => {
@@ -2244,13 +2244,13 @@ export const agentApi = {
       attachment: { hash: version.hash, name: file.name },
       upload: async () => {
         try {
-          const plan = await api.post(`${route}/plan`, { file: version, ...binding })
+          const plan = await api.post(`${route}/plan`, { file: version, ...binding }, { connection })
           const missing = new Set<string>(plan.data.missing)
           const send = pieces.filter(piece => missing.delete(piece.id))
           for (let at = 0; at < send.length; at += UPLOAD_CHUNKS_PER_REQUEST) {
-            await api.put(`${route}/chunks`, uploadFrames(send.slice(at, at + UPLOAD_CHUNKS_PER_REQUEST)), { headers: { 'Content-Type': 'application/octet-stream' } })
+            await api.put(`${route}/chunks`, uploadFrames(send.slice(at, at + UPLOAD_CHUNKS_PER_REQUEST)), { connection, headers: { 'Content-Type': 'application/octet-stream' } })
           }
-          const response = await api.post(route, { name: file.name, file: version, ...binding })
+          const response = await api.post(route, { name: file.name, file: version, ...binding }, { connection })
           return response.data
         } catch (error) {
           throw serverMessage(error)
@@ -2259,8 +2259,8 @@ export const agentApi = {
     }
   },
 
-  uploadCrewChatFile: async (file: File, projectId: string): Promise<{ filepath: string }> => {
-    const prepared = await agentApi.prepareCrewChatFile(file, projectId)
+  uploadCrewChatFile: async (file: File, projectId: string, connection?: string): Promise<{ filepath: string }> => {
+    const prepared = await agentApi.prepareCrewChatFile(file, projectId, undefined, connection)
     return prepared.upload()
   },
 

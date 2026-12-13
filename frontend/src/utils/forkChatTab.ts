@@ -1,3 +1,4 @@
+import { registerRemoteProject } from './remoteSessions'
 import { create } from 'zustand'
 import api from '../services/api'
 import { useChatStore } from '../stores/useChatStore'
@@ -31,7 +32,7 @@ export function dismissChatForkFeedback(tabId: string) {
 export async function forkChatTab(
   tabId: string,
   copy?: { conversationKey: string; name: string },
-  options?: { targetProjectId?: string; name?: string; upToEventId?: string },
+  options?: { connection?: string; targetProjectId?: string; name?: string; upToEventId?: string },
 ): Promise<boolean> {
   const source = useChatStore.getState().chatTabs[tabId]
   if (!source || source.metadata?.agentProfileId !== 'work' || !source.metadata.agentProfileConversationKey || source.metadata.agentProfileTabCanWrite === false || source.metadata.isViewOnly || source.metadata.isScheduledRun || source.metadata.isBotRun) {
@@ -44,7 +45,7 @@ export async function forkChatTab(
   useForkFeedback.setState(state => ({ byTab: { ...state.byTab, [pendingKey]: { pending: true } } }))
   try {
     const targetProject = options?.targetProjectId?.trim() || ''
-    const sourceProject = source.metadata.agentProfileProjectId || ''
+    const sourceProject = source.metadata.agentProfileOnlineProject?.id || source.metadata.agentProfileProjectId || ''
     const crossProject = Boolean(targetProject && targetProject !== sourceProject)
     const body: Record<string, string> = copy
       ? { conversation_key: copy.conversationKey, name: copy.name }
@@ -52,12 +53,13 @@ export async function forkChatTab(
     if (options?.name?.trim()) body.name = options.name.trim()
     if (options?.upToEventId?.trim()) body.up_to_event_id = options.upToEventId.trim()
     if (crossProject) body.target_project = targetProject
-    const { data: chat } = await api.post<ForkedChat>('/api/agent-profiles/work/conversation/fork', body)
+    const { data: chat } = await api.post<ForkedChat>('/api/agent-profiles/work/conversation/fork', body, { connection: options?.connection || source.metadata.agentProfileOnlineProject?.connection })
     if (!isChatIdentityCurrent(identity)) return false
     const store = useChatStore.getState()
     if (crossProject || chat.cross_project) {
       const destProject = chat.project_id || targetProject
       const destAgent = chat.chat_id || chat.conversation_key.split(':chat:')[1] || ''
+      if (options?.connection) registerRemoteProject(destProject, options.connection)
       openAppProduct({ surface: 'work', id: destProject, agent: destAgent || undefined })
       store.addToast(chat.next, 'info')
       return true

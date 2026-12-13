@@ -103,7 +103,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
   const activeTabId = useChatStore(state => state.activeTabId)
   const canonicalSessionId = useChatStore(state => state.chatTabs[canonicalTabId]?.sessionId)
   const [destination, setDestination] = useState<{ tabId: string; project: string; chatKey: string } | null>(null)
-  const [forkToProject, setForkToProject] = useState<{ tabId: string; name: string } | null>(null)
+  const [forkToProject, setForkToProject] = useState<{ tabId: string; name: string; sourceProjectId: string; connection?: string } | null>(null)
   const [newTabName, setNewTabName] = useState<string | null>(null)
   const [addMode, setAddMode] = useState<'new' | 'fork' | null>(null)
   // A new agent's empty chat that Give it a name or Fork replaces once the named or forked agent opens (#6198).
@@ -137,6 +137,11 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
   const defaultListed = useMemo(() => listed.find(chat => chat.is_default_agent), [listed])
   const listedFor = (tab: ChatTab) => (tab.metadata?.agentProfileConversationKey ? listedByKey.get(tab.metadata.agentProfileConversationKey) : undefined) ?? (tab.tabId === canonicalTabId ? defaultListed : undefined)
   const ownedListed = listed.filter(chat => chat.can_write !== false)
+  // Ordering and worker relationships belong to one project, not the aggregate menu.
+  const peersOf = (key?: string) => {
+    const place = ownedListed.find(row => row.conversation_key === key)?.online_project
+    return ownedListed.filter(row => row.online_project?.id === place?.id && row.online_project?.connection === place?.connection)
+  }
   const sideChats = tabs.filter(tab => tab.tabId !== canonicalTabId && !tab.metadata?.isViewOnly)
   const phone = useMobileViewport()
   const developerMode = useDeveloperMode()
@@ -306,6 +311,8 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
     const connection = remoteProjectConnection(placeProject)
     return connection ? state.connections.find(item => item.id === connection)?.user?.id : undefined
   })
+  const projectConnection = remoteProjectConnection(placeProject)
+  const projectSSH = useConnectedWorkStore(state => !!projectConnection && state.connections.some(item => item.id === projectConnection && item.kind === 'ssh'))
   const me = remoteMe ?? localMe
   // An online project (on the website, or a server project opened in the Mac app) is reached only through its Team;
   // agents on this Mac message only this Mac's projects (owner, 28 Nov).
@@ -395,8 +402,8 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
         onAddAutomation: () => { sendToTab(tab.tabId, 'Add an automation for this agent. Ask what I want it to do and when, then use the existing automation tools.') },
         onAutomations: automationsAsk ? () => { sendToTab(tab.tabId, automationsAsk) } : undefined,
         // Bots live on the server (#4545); the server checks the agent is yours.
-        bot: !isLocalDeployment() && !elsewhere && canControl(tab) && tab.metadata?.agentProfileWorkspace && tab.metadata?.agentProfileConversationKey
-          ? { workspace: tab.metadata.agentProfileWorkspace, agentKey: tab.metadata.agentProfileConversationKey, ask: (message: string) => { sendToTab(tab.tabId, message) } } : undefined,
+        bot: (elsewhere ? (!elsewhere.kind || elsewhere.kind === 'online') : (!projectSSH && (projectConnection || !isLocalDeployment()))) && canControl(tab) && tab.metadata?.agentProfileWorkspace && tab.metadata?.agentProfileConversationKey
+          ? { onlineId: elsewhere?.id, connection: elsewhere?.connection ?? projectConnection, workspace: tab.metadata.agentProfileWorkspace, agentKey: tab.metadata.agentProfileConversationKey, ask: (message: string) => { sendToTab(tab.tabId, message) } } : undefined,
         // Chat-first Watch updates / Slack handoff (#5985, #7010, #7046); active pill still reflects live watches (#5963).
         onWatchSlack: surface === 'work' && placeProject && canControl(tab)
           ? () => { sendToTab(tab.tabId, WATCH_SLACK_CHAT_PROMPT) }
@@ -421,24 +428,33 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
   const agentActions = (tab: ChatTab): CrewAgentActions => {
     const key = !canControl(tab) ? undefined : sideChatKey(tab)
     const ownedSideChat = key && ownedListed.some(chat => chat.conversation_key === key)
-    const position = ownedListed.findIndex(chat => chat.conversation_key === key)
-    const before = position > 0 ? ownedListed[position - 1].conversation_key : undefined
-    const after = position >= 0 ? ownedListed[position + 1]?.conversation_key : undefined
-    // An agent running elsewhere has no actions that only this Mac's project can do.
-    const elsewhere = !!tab.metadata?.agentProfileOnlineProject
+    const peers = peersOf(key)
+    const position = peers.findIndex(chat => chat.conversation_key === key)
+    const before = position > 0 ? peers[position - 1].conversation_key : undefined
+    const after = position >= 0 ? peers[position + 1]?.conversation_key : undefined
+    const elsewhere = tab.metadata?.agentProfileOnlineProject
+    const serverChat = !elsewhere?.kind || elsewhere.kind === 'online'
+    const sourceProjectId = elsewhere?.id ?? placeProject
+    const connection = elsewhere?.connection ?? projectConnection
     return {
       fork: surface === 'work' && isAgentTab(tab) && canControl(tab) ? () => forkChatTab(tab.tabId) : undefined,
-      forkToProject: surface === 'work' && !elsewhere && isAgentTab(tab) && canControl(tab) && placeProject ? () => setForkToProject({ tabId: tab.tabId, name: tabLabel(tab) }) : undefined,
+      forkToProject: surface === 'work' && serverChat && isAgentTab(tab) && canControl(tab) && sourceProjectId ? () => setForkToProject({ sourceProjectId, connection, tabId: tab.tabId, name: tabLabel(tab) }) : undefined,
       continueOnline: surface === 'work' && isAgentTab(tab) && canControl(tab) && macProject && !elsewhere && (tab.metadata?.agentProfileConversationKey || tab.tabId === canonicalTabId)
         ? () => setDestination({ tabId: tab.tabId, project: macProject, chatKey: tab.metadata?.agentProfileConversationKey || macProject }) : undefined,
-      terminal: surface === 'work' && !elsewhere && isAgentTab(tab) && canControl(tab) && (tab.metadata?.agentProfileChatProvider || tab.metadata?.agentProfileEngine) === 'claude-code' ? () => continueInTerminal(tab.tabId) : undefined,
+      terminal: surface === 'work' && serverChat && isAgentTab(tab) && canControl(tab) && (tab.metadata?.agentProfileChatProvider || tab.metadata?.agentProfileEngine) === 'claude-code' ? () => continueInTerminal(tab.tabId, connection) : undefined,
       orderKey: key,
       renameDraft: key ? sideChatName(tab) : undefined,
       rename: key ? name => renameSideChat(tab, name) : undefined,
-      moveUp: key && !elsewhere && before ? () => { void moveSideChat(key, before) } : undefined,
-      moveDown: key && !elsewhere && after ? () => { void moveSideChat(key, after) } : undefined,
-      dropHere: key && !elsewhere ? (from, placement = 'before') => { void moveSideChat(from, key, undefined, placement) } : undefined,
-      forkParent: key && !elsewhere && ownedSideChat && onForkParent ? (parentKey, makeWorker) => onForkParent(key, parentKey, makeWorker) : undefined,
+      moveUp: key && before ? () => { void moveSideChat(key, before) } : undefined,
+      moveDown: key && after ? () => { void moveSideChat(key, after) } : undefined,
+      dropHere: key ? (from, placement = 'before') => { void moveSideChat(from, key, undefined, placement) } : undefined,
+      forkParent: key && ownedSideChat && onForkParent ? (parentKey, makeWorker) => {
+        if (parentKey && !peers.some(row => row.conversation_key === parentKey)) {
+          console.info('[CREW_PLACE] event=parent_refused', { project: sourceProjectId, reason: 'different_project' })
+          return Promise.reject(new Error('Choose a parent in the same project.'))
+        }
+        return onForkParent(key, parentKey, makeWorker)
+      } : undefined,
       setWorker: key && ownedSideChat && onSetWorker && listedFor(tab)?.forked_from && listedFor(tab)?.session_id ? on => onSetWorker(key, listedFor(tab)!.session_id, on) : undefined,
       setSidebarHidden: surface === 'work' && key && ownedSideChat && onSetSidebarHidden ? hidden => { void saveSidebarHidden(key, hidden) } : undefined,
     }
@@ -644,13 +660,20 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
     attempt: { key: string; tabId: string; attemptId: string; dropped: boolean } = { key: fromKey, tabId: sideChats.find(tab => sideChatKey(tab) === fromKey)?.tabId || '', attemptId: randomUUID(), dropped: true },
     placement?: 'before' | 'after',
   ) => {
-    const keys = ownedListed.map(chat => chat.conversation_key)
+    const keys = peersOf(fromKey).map(chat => chat.conversation_key)
     const from = keys.indexOf(fromKey)
     const to = keys.indexOf(toKey)
     const targetId = sideChats.find(tab => sideChatKey(tab) === toKey)?.tabId
     const trace = (status: 'drop' | 'no_change' | 'saved' | 'failed') => { if (canonicalSessionId) recordTabReorderTelemetry(canonicalSessionId, attempt.attemptId, status, attempt.tabId, targetId) }
     trace('drop')
-    if (from < 0 || to < 0 || from === to) { trace('no_change'); return }
+    if (from < 0 || to < 0 || from === to) {
+      if (to < 0) {
+        console.info('[CREW_PLACE] event=reorder_refused', { project: placeProject, reason: 'different_project' })
+        useChatStore.getState().addToast('Move chats within the same project.', 'info')
+      }
+      trace('no_change')
+      return
+    }
     if (placement) {
       const next = keys.filter(key => key !== fromKey)
       const targetIndex = next.indexOf(toKey)
@@ -777,7 +800,8 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
               {group.tabs.map(tab => {
                 const key = !canControl(tab) ? undefined : sideChatKey(tab)
                 const label = tabLabel(tab)
-                const position = ownedListed.findIndex(chat => chat.conversation_key === key)
+                const peers = peersOf(key)
+                const position = peers.findIndex(chat => chat.conversation_key === key)
                 return <div
                   key={tab.tabId}
                   data-chat-list-id={tab.tabId}
@@ -811,8 +835,8 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
                       : purposeOf(tab) ? <span className="block truncate text-[11px] font-normal text-muted-foreground">{purposeOf(tab)}</span> : null}
                   </button>}
                   {reordering && key ? <div className="flex shrink-0 items-center">
-                    <button type="button" aria-label={`Move ${label} earlier`} disabled={position <= 0} onClick={() => { const target = ownedListed[position - 1]; if (target) void moveSideChat(key, target.conversation_key) }} className="inline-flex h-7 w-7 items-center justify-center rounded text-muted-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-30"><ArrowUp className="h-3.5 w-3.5" /></button>
-                    <button type="button" aria-label={`Move ${label} later`} disabled={position < 0 || position === ownedListed.length - 1} onClick={() => { const target = ownedListed[position + 1]; if (target) void moveSideChat(key, target.conversation_key) }} className="inline-flex h-7 w-7 items-center justify-center rounded text-muted-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-30"><ArrowDown className="h-3.5 w-3.5" /></button>
+                    <button type="button" aria-label={`Move ${label} earlier`} disabled={position <= 0} onClick={() => { const target = peers[position - 1]; if (target) void moveSideChat(key, target.conversation_key) }} className="inline-flex h-7 w-7 items-center justify-center rounded text-muted-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-30"><ArrowUp className="h-3.5 w-3.5" /></button>
+                    <button type="button" aria-label={`Move ${label} later`} disabled={position < 0 || position === peers.length - 1} onClick={() => { const target = peers[position + 1]; if (target) void moveSideChat(key, target.conversation_key) }} className="inline-flex h-7 w-7 items-center justify-center rounded text-muted-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-30"><ArrowDown className="h-3.5 w-3.5" /></button>
                   </div> : <>
                   {/* Actions show on hover, or after ⋯ (owner, 3 Nov mockup): the rows stay quiet. */}
                   {renaming !== tab.tabId && <button type="button" aria-label={`More for ${label}`} aria-expanded={actionsFor === tab.tabId} onClick={() => setActionsFor(actionsFor === tab.tabId ? null : tab.tabId)} className={`h-7 w-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted ${actionsFor === tab.tabId ? 'hidden' : 'inline-flex group-hover:hidden group-focus-within:hidden'}`}><MoreHorizontal className="h-3.5 w-3.5" /></button>}
@@ -872,7 +896,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
     <div className="flex min-w-0 flex-1 items-center gap-1">
       {importMcp && placeProject && <LocalMcpImportDialog projectId={placeProject} onClose={() => setImportMcp(false)} />}
       {destination && destination.project === macProject && <ContinueDestinationDialog {...destination} close={() => setDestination(null)} />}
-      {forkToProject && placeProject && <ForkToProjectDialog tabId={forkToProject.tabId} sourceProjectId={placeProject} name={forkToProject.name} close={() => setForkToProject(null)} />}
+      {forkToProject && placeProject && <ForkToProjectDialog tabId={forkToProject.tabId} sourceProjectId={forkToProject.sourceProjectId} connection={forkToProject.connection} name={forkToProject.name} close={() => setForkToProject(null)} />}
       {/* Crew always uses the same current-agent header. Other products keep their tabs. */}
       {!phone && surface !== 'work' && <ProjectWorkspaceTitle name={projectName} surface={surface} />}
       {surface === 'work' && (nativeHeader ? nativeHeader.node  : watchingOther ? <TeammateChatIdentity tabId={openTab?.tabId} /> : <AgentHeaderLine agent={headerAgent} chatAccess={chatAccess} workerFor={headerAgent?.worker ? crewAgents.find(agent => agent.key && agent.key === headerAgent.forkedFrom)?.name || 'its parent chat' : undefined} crewName={projectName} projectId={placeProject} onOpenIdentity={onOpenIdentity} />)}

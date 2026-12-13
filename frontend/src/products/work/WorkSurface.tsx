@@ -1403,8 +1403,18 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
       if (!tab) throw new Error('Could not open this agent. Try again.')
       openAgentTab(tab.tabId)
     }}
-    onOrder={async keys => { applyServerOrder(await agentApi.orderAgentProfileSideChats(profileId, projectId, keys.filter(key => !listedElsewhere.some(chat => chat.conversation_key === key)))) }}
-    onForkParent={async (key, parentKey, makeWorker) => { applyServerOrder(await agentApi.setAgentForkParent(profileId, projectId, key, parentKey, Boolean(makeWorker))) }}
+    onOrder={async keys => {
+      const place = listedElsewhere.find(chat => chat.conversation_key === keys[0])?.online_project
+      const rows = await agentApi.orderAgentProfileSideChats(profileId, place?.id ?? projectId, keys, place?.connection)
+      if (place) await syncRef.current()
+      else applyServerOrder(rows)
+    }}
+    onForkParent={async (key, parentKey, makeWorker) => {
+      const place = listedElsewhere.find(chat => chat.conversation_key === key)?.online_project
+      const rows = await agentApi.setAgentForkParent(profileId, place?.id ?? projectId, key, parentKey, Boolean(makeWorker), place?.connection)
+      if (place) await syncRef.current()
+      else applyServerOrder(rows)
+    }}
     onSetWorker={async (key, sessionId, on) => {
       // The left menu's Worker item saves the same switch as the chat's mode menu; the row shows what the server saved.
       const view = await changeChatContext(sessionId, { worker: on })

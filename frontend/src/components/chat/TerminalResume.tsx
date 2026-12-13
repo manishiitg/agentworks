@@ -16,11 +16,11 @@ function ownChat(tabId: string) {
   return m.agentProfileConversationKey
 }
 
-export async function continueInTerminal(tabId: string) {
+export async function continueInTerminal(tabId: string, connection?: string) {
   const key = ownChat(tabId); if (!key) return
   const identity = captureChatIdentity()
   try {
-    const { data } = await api.get<{ command: string }>('/api/external/v1/chats/terminal', { params: { conversation_key: key, action: 'command' } })
+    const { data } = await api.get<{ command: string }>('/api/external/v1/chats/terminal', { connection, params: { conversation_key: key, action: 'command' } })
     if (isChatIdentityCurrent(identity)) useTerminalCommand.setState({ tabId, command: data.command })
   } catch (error) {
     if (!isChatIdentityCurrent(identity)) return

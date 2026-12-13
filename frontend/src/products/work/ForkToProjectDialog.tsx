@@ -19,11 +19,13 @@ interface TargetProjectItem {
 export function ForkToProjectDialog({
   tabId,
   sourceProjectId,
+  connection,
   name,
   close,
 }: {
   tabId: string
   sourceProjectId: string
+  connection?: string
   name: string
   close: () => void
 }) {
@@ -39,7 +41,7 @@ export function ForkToProjectDialog({
     let cancelled = false
     const identity = captureChatIdentity()
     setStatus('loading')
-    void loadProductProjects(WORK_PROJECTS_ROOT, WORK_PROFILE_ID, { includeOwnSharedProjects: true }).then(crews => {
+    void loadProductProjects(WORK_PROJECTS_ROOT, WORK_PROFILE_ID, { includeOwnSharedProjects: true, connection }).then(crews => {
       if (cancelled || !isChatIdentityCurrent(identity)) return
       const items = crews
         .filter(crew => crew.id !== sourceProjectId && (!crew.shared || crew.shared.canBuild === true))
@@ -60,7 +62,7 @@ export function ForkToProjectDialog({
       setStatus('error')
     })
     return () => { cancelled = true }
-  }, [sourceProjectId])
+  }, [sourceProjectId, connection])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -88,7 +90,7 @@ export function ForkToProjectDialog({
     setSubmitting(true)
     setError('')
     try {
-      const ok = await forkChatTab(tabId, undefined, { targetProjectId: selectedId, name: forkName.trim() || undefined })
+      const ok = await forkChatTab(tabId, undefined, { connection, targetProjectId: selectedId, name: forkName.trim() || undefined })
       if (ok) close()
       else setError('Could not fork into this project. Try again.')
     } finally {

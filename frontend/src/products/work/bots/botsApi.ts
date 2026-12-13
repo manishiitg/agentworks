@@ -62,13 +62,13 @@ export async function listBots(): Promise<Bot[]> {
   return loaded.flatMap(({ server, data }) => (data.bots ?? []).map(bot => ({ ...bot, server })))
 }
 
-export async function readBotState(workspace: string, agent: string): Promise<BotState> {
-  const { data } = await api.get<BotState>('/api/bots/agent', { params: { workspace, agent }, connection: folderConnection(workspace) })
+export async function readBotState(workspace: string, agent: string, connection = folderConnection(workspace)): Promise<BotState> {
+  const { data } = await api.get<BotState>('/api/bots/agent', { params: { workspace, agent }, connection })
   return data
 }
 
-export async function saveBot(workspace: string, agent: string, change: BotChange): Promise<BotState> {
-  const { data } = await api.put<BotState>('/api/bots/agent', { workspace, agent, ...change }, { connection: folderConnection(workspace) })
+export async function saveBot(workspace: string, agent: string, change: BotChange, connection = folderConnection(workspace)): Promise<BotState> {
+  const { data } = await api.put<BotState>('/api/bots/agent', { workspace, agent, ...change }, { connection })
   botsChanged()
   return data
 }
