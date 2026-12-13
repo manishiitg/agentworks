@@ -785,9 +785,14 @@ func crewTeamComputeOverlaps(ctx context.Context, team crewTeam, people []crewTe
 			} else if agent.sessionID != "" {
 				sets = getSessionWorkFiles(ctx, agent.sessionID, now)
 			}
-			// Always fold in primary work_context (repo + non-default branch) so
-			// branch overlap works for attached CLIs and agents without local git files too.
-			if wc != nil && wc.Repo != "" && !isDefaultGitBranch(wc.Branch) {
+			// A reply can link a teammate's PR without checking it out (#7756).
+			// Keep direct branch signals (including an attached CLI whose PR was
+			// enriched on read), but never invent a checkout from a PR alone.
+			direct := agent.WorkContext != nil && agent.WorkContext.PRNumber == 0 && wc != nil && agent.WorkContext.Branch == wc.Branch && agent.WorkContext.Repo == wc.Repo
+			if wc != nil && wc.PRNumber > 0 && !direct && len(sets) == 0 {
+				logOnChange("overlap_pr_only|"+team.ProjectID+"|"+agent.ID, "[TEAM_OVERLAP] event=ignored project=%s agent=%s pr=%d reason=pr_without_checkout", team.ProjectID, agent.ID, wc.PRNumber)
+			}
+			if wc != nil && (wc.PRNumber == 0 || direct) && wc.Repo != "" && !isDefaultGitBranch(wc.Branch) {
 				normRepo := strings.ToLower(strings.TrimSpace(wc.Repo))
 				hasRepo := false
 				for _, s := range sets {

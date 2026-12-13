@@ -234,6 +234,17 @@ func TestOverlapDetectionPrivacyAndRules(t *testing.T) {
 		t.Fatalf("expected same-branch overlap for own-auth <-> maya-nav, got %+v", branchOverlaps["own-auth"])
 	}
 
+	// #7756: reading an open PR produced a same-branch warning with zero checkouts.
+	peer := &people[1].Agents[0]
+	peer.WorkContext.PRNumber, peer.WorkContext.PRState = 42, "open"
+	if got := crewTeamComputeOverlaps(context.Background(), team, people, "owner", resolveWC); len(got[peer.ID]) != 0 {
+		t.Fatalf("PR reference fabricated a checkout: %+v", got[peer.ID])
+	}
+	peer.workFiles = []crewTeamWorkFileSet{{Repo: "example/core-app", Branch: "feat/oauth", UpdatedAt: now}}
+	if got := crewTeamComputeOverlaps(context.Background(), team, people, "owner", resolveWC); len(got[peer.ID]) == 0 {
+		t.Fatal("real checkout with an open PR lost its warning")
+	}
+
 	// Ephemeral-only guarantee: WorkFiles must NEVER marshal into *-mac-tabs.json.
 	tab := crewMacTeamTab{
 		Person:    "owner",
@@ -300,5 +311,15 @@ func TestOverlapMainCheckoutNeverCounts(t *testing.T) {
 		if got := overlapsOn(tc.own, tc.peer, tc.file)["own-a"]; len(got) != tc.want {
 			t.Errorf("%s vs %s on %s: %d overlaps, want %d", tc.own, tc.peer, tc.file, len(got), tc.want)
 		}
+	}
+}
+
+func TestTurnCheckoutPRDoesNotPreferUnrelatedOpenPR(t *testing.T) {
+	links := []linkedPullRequest{{Repository: "example/app", Branch: "done", State: "merged"}, {Repository: "example/app", Branch: "other", State: "open"}}
+	if turnCheckoutPR(links, nil) != nil {
+		t.Fatal("ambiguous PR links without a checkout")
+	}
+	if got := turnCheckoutPR(links, []detectedGitCheckout{{repo: "example/app", branch: "done"}}); got != &links[0] {
+		t.Fatal("open PR overrode actual checkout")
 	}
 }
