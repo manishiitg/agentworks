@@ -26,7 +26,7 @@ function config() {
 }
 
 export const workflowRunsApi = {
-  list: (workspacePath: string, options: { status?: 'failed' | 'running'; task?: string; limit: number }) =>
-    axios.get<WorkflowRunsPage>('/api/workflow/runs', { ...config(), params: { workspace_path: workspacePath, status: options.status || undefined, task: options.task || undefined, limit: options.limit } })
+  list: (workspacePath: string, options: { status?: 'failed' | 'running'; task?: string; limit: number; connection?: string }) =>
+    axios.get<WorkflowRunsPage>('/api/workflow/runs', { ...config(), ...(options.connection ? { connection: options.connection } : {}), params: { workspace_path: workspacePath, status: options.status || undefined, task: options.task || undefined, limit: options.limit } })
       .then(response => ({ ...response.data, folders: response.data.folders ?? [], tasks: response.data.tasks ?? [] })),
 }

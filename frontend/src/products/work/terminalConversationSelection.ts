@@ -3,6 +3,7 @@ import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIden
 import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
 import { openAppProduct } from '../../utils/appNavigation'
 import { useProjectDashboardPage } from './projectDashboardOpen'
+import { useProjectWorkflowPage } from './projectWorkflowOpen'
 import type { TeamTarget } from './teamApi'
 
 export type TerminalConversationSelection = {
@@ -26,6 +27,7 @@ export function openTerminalConversation(projectId: string, target: TeamTarget, 
   openAppProduct({ surface: 'work', id: projectId })
   // Opens in the chat area like an app agent: a full-width dashboard or pinned tool tab gives way to it, as openAgentTab does.
   useProjectDashboardPage.getState().close()
+  useProjectWorkflowPage.getState().close()
   if (typeof window !== 'undefined') window.dispatchEvent(new Event('agentworks:close-sidebar-tool-tab'))
   useTerminalConversationSelection.setState({ selection: { projectId, target, agent, owner, kind, identity: captureChatIdentity(), workspace: getRawActiveWorkspaceId() } })
   window.dispatchEvent(new Event('close-app-sidebar'))

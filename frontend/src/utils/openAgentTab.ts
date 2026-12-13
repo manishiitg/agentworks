@@ -1,6 +1,7 @@
 import { closeTerminalConversation } from '../products/work/terminalConversationSelection'
 import { closeSidebarToolTab } from '../products/work/sidebarToolTabs'
 import { useProjectDashboardPage } from '../products/work/projectDashboardOpen'
+import { useProjectWorkflowPage } from '../products/work/projectWorkflowOpen'
 import { queueWorkSession } from '../products/work/queuedWorkSession'
 import { markViewSwitchStart } from './chatDeliveryTelemetry'
 import { useChatStore } from '../stores/useChatStore'
@@ -16,8 +17,9 @@ const notifyAgentChatOpened = () => {
 export function openAgentTab(tabId: string) {
   closeTerminalConversation()
   closeSidebarToolTab()
-  // Clicking an agent, even the one already selected, leaves a full-width dashboard for its chat.
+  // Clicking an agent, even the one already selected, leaves a full-width dashboard or workflow for its chat.
   useProjectDashboardPage.getState().close()
+  useProjectWorkflowPage.getState().close()
   const state = useChatStore.getState()
   const tab = state.chatTabs[tabId]
   if (tab && state.activeTabId !== tabId) markViewSwitchStart(tab.metadata?.agentProfileConversationKey)

@@ -1,0 +1,326 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { ChevronRight, Workflow } from 'lucide-react'
+import api from '../../services/api'
+import type { ActiveWorkflowExecution, RunFolderInfo } from '../../services/api-types'
+import { workflowRunsApi } from '../../api/workflowRuns'
+import type { CrewExecutable } from '../../products/work/CrewExecutableEditor'
+import { useProjectWorkflowPage } from '../../products/work/projectWorkflowOpen'
+import { useCompanyPageStore } from '../../products/work/company/companyPageStore'
+import { runState } from '../../products/work/runDescriptions'
+import { useLiveRefetch } from '../../hooks/useLiveRefetch'
+import { sidebarAgentDisclosureClass, sidebarAgentRowClass, sidebarSelectedRowClass } from './sidebarAgentLayout'
+
+const INLINE_WORKFLOW_LIMIT = 5
+const ACTIVE_POLL_MS = 5_000
+const RUNNING_STEP_POLL_MS = 4_000
+
+export type SidebarWorkflowRow = {
+  id: string
+  title: string
+  workspacePath: string
+}
+
+export type WorkflowRowStatus = {
+  state: 'running' | 'failed' | 'done' | 'idle'
+  subtitle?: string
+  runFolder?: string
+}
+
+/** One compact subtitle line for a running or failed workflow row in the left menu (#7543). */
+export function workflowRowLiveSummary(run: RunFolderInfo | undefined, activeExecution?: ActiveWorkflowExecution): WorkflowRowStatus {
+  const meta = run?.metadata
+  const state = runState(meta)
+  if (activeExecution || state === 'running') {
+    const steps = Object.values(meta?.python_steps ?? {}).sort((a, b) => a.started_at.localeCompare(b.started_at))
+    const runningSteps = steps.filter(step => step.status === 'running')
+    const runningAgents = Object.values(meta?.python_agents ?? {}).filter(agent => agent.status === 'running')
+    let subtitle = 'Running now'
+    if (runningSteps.length > 1) {
+      subtitle = runningAgents.length > 1
+        ? `${runningAgents.length} AI steps running`
+        : `${runningSteps.length} steps running`
+    } else if (runningSteps.length === 1) {
+      const current = runningSteps[0]
+      const index = steps.indexOf(current) + 1
+      subtitle = steps.length > 1 ? `Step ${index}/${steps.length} · ${current.name}` : current.name
+    } else if (runningAgents.length === 1) {
+      subtitle = runningAgents[0].name ? `AI · ${runningAgents[0].name}` : 'AI step running'
+    }
+    return { state: 'running', subtitle, runFolder: activeExecution?.run_folder || run?.name }
+  }
+  if (state === 'failed') {
+    const stepName = meta?.failed_step?.name
+    return {
+      state: 'failed',
+      subtitle: stepName ? `Failed at ${stepName}` : 'Last run failed',
+      runFolder: run?.name,
+    }
+  }
+  if (state === 'finished') {
+    return { state: 'done', runFolder: run?.name }
+  }
+  return { state: 'idle', runFolder: run?.name }
+}
+
+// One shared poller per connection key so expanding several projects never multiplies /api/workflow/active-executions requests.
+type ActiveListener = (executions: ActiveWorkflowExecution[]) => void
+type ActiveChannel = {
+  executions: ActiveWorkflowExecution[]
+  listeners: Set<ActiveListener>
+  timer: ReturnType<typeof setInterval> | null
+  inflight: boolean
+}
+const activeChannels = new Map<string, ActiveChannel>()
+
+function fetchActiveChannel(connectionKey: string, connection?: string) {
+  const channel = activeChannels.get(connectionKey)
+  if (!channel || channel.inflight) return
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+  channel.inflight = true
+  const config = connection ? { connection } : undefined
+  void api.get<{ executions?: ActiveWorkflowExecution[] }>('/api/workflow/active-executions', config)
+    .then(res => {
+      const next = Array.isArray(res.data?.executions) ? res.data.executions : []
+      channel.executions = next
+      for (const listener of channel.listeners) listener(next)
+    })
+    .catch(() => { /* Active status is advisory: keep last known state on transient failure. */ })
+    .finally(() => { channel.inflight = false })
+}
+
+function useSharedActiveExecutions(enabled: boolean, connection?: string): ActiveWorkflowExecution[] {
+  const key = connection || '__local__'
+  const [executions, setExecutions] = useState<ActiveWorkflowExecution[]>(() => activeChannels.get(key)?.executions ?? [])
+  useEffect(() => {
+    if (!enabled) return
+    let channel = activeChannels.get(key)
+    if (!channel) {
+      channel = { executions: [], listeners: new Set(), timer: null, inflight: false }
+      activeChannels.set(key, channel)
+    }
+    const listener: ActiveListener = next => setExecutions(next)
+    channel.listeners.add(listener)
+    setExecutions(channel.executions)
+    fetchActiveChannel(key, connection)
+    if (!channel.timer) {
+      channel.timer = setInterval(() => fetchActiveChannel(key, connection), ACTIVE_POLL_MS)
+    }
+    return () => {
+      const current = activeChannels.get(key)
+      if (!current) return
+      current.listeners.delete(listener)
+      if (current.listeners.size === 0) {
+        if (current.timer) clearInterval(current.timer)
+        activeChannels.delete(key)
+      }
+    }
+  }, [enabled, key, connection])
+  return enabled ? executions : []
+}
+
+/** Reset shared active-execution channels (tests only). */
+export function resetSidebarWorkflowChannelsForTests() {
+  for (const channel of activeChannels.values()) {
+    if (channel.timer) clearInterval(channel.timer)
+  }
+  activeChannels.clear()
+}
+
+function matchesExecution(row: SidebarWorkflowRow, exec: ActiveWorkflowExecution): boolean {
+  if (exec.workspace_path && exec.workspace_path === row.workspacePath) return true
+  if (exec.preset_query_id && exec.preset_query_id === row.id) return true
+  if (exec.workspace_path && exec.workspace_path.includes(row.id)) return true
+  return false
+}
+
+/**
+ * A project's workflows in the left menu (#7543): a quiet footer disclosure matching SidebarProjectDashboards,
+ * capped to 5 inline rows with an "All N workflows…" toggle. When collapsed, any running or failed workflow
+ * auto-surfaces right underneath with its active step or failure line; clicking opens it full width on its live/latest run.
+ */
+export function SidebarProjectWorkflows({ projectId, connection }: { projectId: string; connection?: string }) {
+  const [open, setOpen] = useState(false)
+  const [showAll, setShowAll] = useState(false)
+  const [rows, setRows] = useState<SidebarWorkflowRow[]>([])
+  const [latestRuns, setLatestRuns] = useState<Record<string, RunFolderInfo | undefined>>({})
+  const loadedProjectRef = useRef('')
+  const currentId = useProjectWorkflowPage(state => state.page?.projectId === projectId ? state.page.workflowId : undefined)
+
+  const loadWorkflows = (project: string, conn?: string) => {
+    const config = conn ? { params: { crew_id: project }, connection: conn } : { params: { crew_id: project } }
+    return api.get<{ executables?: CrewExecutable[] }>('/api/crew-executables', config)
+      .then(res => (res.data?.executables ?? []).map(item => ({
+        id: item.id,
+        title: item.manifest?.label?.trim() || item.id,
+        workspacePath: item.workspace_path,
+      })))
+      .catch(() => [] as SidebarWorkflowRow[])
+  }
+
+  // Load on mount / project switch and refresh when opening, but never refetch on collapse.
+  useEffect(() => {
+    if (!open && loadedProjectRef.current === projectId) return
+    loadedProjectRef.current = projectId
+    let active = true
+    void loadWorkflows(projectId, connection).then(next => {
+      if (!active) return
+      setRows(next)
+      // Check latest run once for the initial visible slice so recently failed or running workflows surface immediately.
+      const slice = next.slice(0, INLINE_WORKFLOW_LIMIT)
+      if (!slice.length) return
+      void Promise.allSettled(
+        slice.map(row => workflowRunsApi.list(row.workspacePath, { limit: 1, connection }).then(page => [row.id, page.folders[0]] as const)),
+      ).then(results => {
+        if (!active) return
+        setLatestRuns(prev => {
+          const updated = { ...prev }
+          for (const res of results) {
+            if (res.status === 'fulfilled') updated[res.value[0]] = res.value[1]
+          }
+          return updated
+        })
+      })
+    })
+    return () => { active = false }
+  }, [projectId, connection, open])
+
+  // Refresh list when workflows are created, renamed, or deleted from chat.
+  useLiveRefetch(
+    () => {
+      if (!projectId) return
+      void loadWorkflows(projectId, connection).then(next => setRows(next))
+    },
+    { kinds: ['sessions', 'plan'], refreshOnFocus: false, fallbackMs: 60_000, safetyMs: 120_000, minIntervalMs: 5_000 },
+  )
+
+  const activeExecutions = useSharedActiveExecutions(rows.length > 0, connection)
+
+  const executionById = useMemo(() => {
+    const map = new Map<string, ActiveWorkflowExecution>()
+    for (const row of rows) {
+      const exec = activeExecutions.find(item => matchesExecution(row, item))
+      if (exec) map.set(row.id, exec)
+    }
+    return map
+  }, [rows, activeExecutions])
+
+  const runningRows = useMemo(
+    () => rows.filter(row => executionById.has(row.id) || runState(latestRuns[row.id]?.metadata) === 'running'),
+    [rows, executionById, latestRuns],
+  )
+
+  // Poll live step metadata ONLY for workflows that are currently running so the sidebar shows the active step.
+  const runningKey = runningRows.map(row => row.id).join(',')
+  useEffect(() => {
+    if (!runningKey) return
+    let active = true
+    const poll = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      void Promise.allSettled(
+        runningRows.map(row => workflowRunsApi.list(row.workspacePath, { limit: 1, connection }).then(page => [row.id, page.folders[0]] as const)),
+      ).then(results => {
+        if (!active) return
+        setLatestRuns(prev => {
+          const updated = { ...prev }
+          for (const res of results) {
+            if (res.status === 'fulfilled') updated[res.value[0]] = res.value[1]
+          }
+          return updated
+        })
+      })
+    }
+    poll()
+    const timer = setInterval(poll, RUNNING_STEP_POLL_MS)
+    return () => { active = false; clearInterval(timer) }
+  }, [runningKey, connection])
+
+  if (!rows.length) return null
+
+  const statuses = new Map<string, WorkflowRowStatus>()
+  for (const row of rows) {
+    statuses.set(row.id, workflowRowLiveSummary(latestRuns[row.id], executionById.get(row.id)))
+  }
+
+  const runningCount = rows.filter(row => statuses.get(row.id)?.state === 'running').length
+  const failedCount = rows.filter(row => statuses.get(row.id)?.state === 'failed').length
+  // Auto-surface running or failed workflows right underneath when collapsed (approved mockup decision).
+  const surfacedRows = rows.filter(row => {
+    const st = statuses.get(row.id)?.state
+    return st === 'running' || st === 'failed'
+  })
+
+  const visibleRows = open
+    ? (showAll ? rows : rows.slice(0, INLINE_WORKFLOW_LIMIT))
+    : surfacedRows
+  const hasMore = open && rows.length > INLINE_WORKFLOW_LIMIT
+
+  const openWorkflow = (row: SidebarWorkflowRow) => {
+    const info = statuses.get(row.id)
+    useCompanyPageStore.getState().setOpen(false)
+    useProjectWorkflowPage.getState().open({
+      projectId,
+      workflowId: row.id,
+      workspacePath: row.workspacePath,
+      title: row.title,
+      connection,
+      runFolder: info?.runFolder,
+      tab: 'live',
+    })
+    window.dispatchEvent(new Event('close-app-sidebar'))
+  }
+
+  return <div role="group" aria-label="Workflows" className="-mt-1 mb-1">
+    <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)} className={sidebarAgentDisclosureClass}>
+      <Workflow aria-hidden="true" className="h-3 w-3 shrink-0" />
+      <span className="truncate">Workflows · {rows.length}</span>
+      {runningCount > 0 && (
+        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10.5px] font-medium text-amber-600 dark:text-amber-400">
+          <span aria-hidden="true" className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-500" />
+          {runningCount} running
+        </span>
+      )}
+      {runningCount === 0 && failedCount > 0 && (
+        <span className="inline-flex shrink-0 items-center rounded-full bg-destructive/15 px-1.5 py-0.5 text-[10.5px] font-medium text-destructive">
+          {failedCount} failed
+        </span>
+      )}
+      <ChevronRight aria-hidden="true" className={`ml-auto h-3 w-3 shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} />
+    </button>
+    {visibleRows.length > 0 && <div role="list" className="pl-3">
+      {visibleRows.map(row => {
+        const info = statuses.get(row.id) ?? { state: 'idle' }
+        const isSelected = currentId === row.id
+        const isLive = info.state === 'running' || info.state === 'failed'
+        const dotClass = info.state === 'running'
+          ? 'bg-amber-500 animate-pulse'
+          : info.state === 'failed'
+            ? 'bg-destructive'
+            : info.state === 'done'
+              ? 'bg-emerald-500'
+              : 'bg-muted-foreground/35'
+        return <button
+          key={row.id}
+          role="listitem"
+          type="button"
+          title={info.subtitle ? `${row.title} — ${info.subtitle}` : row.title}
+          onClick={() => openWorkflow(row)}
+          aria-current={isSelected ? 'page' : undefined}
+          className={`${sidebarAgentRowClass} ${isLive ? 'h-auto min-h-[30px] items-start py-1.5' : ''} gap-2 pr-2 hover:bg-muted hover:text-foreground ${isSelected ? sidebarSelectedRowClass : 'text-muted-foreground'}`}
+        >
+          <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${dotClass} ${isLive ? 'mt-1.5' : ''}`} />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate">{row.title}</span>
+            {isLive && info.subtitle && (
+              <span className={`block truncate text-[11px] leading-tight ${info.state === 'failed' ? 'text-destructive' : 'text-muted-foreground'}`}>
+                {info.subtitle}
+              </span>
+            )}
+          </span>
+        </button>
+      })}
+      {hasMore && <button type="button" onClick={() => setShowAll(value => !value)} className={`${sidebarAgentRowClass} font-medium text-primary hover:bg-muted`}>
+        <span>{showAll ? 'Show fewer' : `All ${rows.length} workflows…`}</span>
+      </button>}
+    </div>}
+  </div>
+}

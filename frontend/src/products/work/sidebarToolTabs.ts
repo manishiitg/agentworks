@@ -5,6 +5,7 @@ import { openAppProduct } from '../../utils/appNavigation'
 import { randomUUID } from '../../utils/randomUUID'
 import { readShellTabs } from './codeShellPanelHelpers'
 import { useProjectDashboardPage } from './projectDashboardOpen'
+import { useProjectWorkflowPage } from './projectWorkflowOpen'
 import { closeTerminalConversation } from './terminalConversationSelection'
 
 export type SidebarPreviewMode = 'localhost' | 'browser'
@@ -845,6 +846,7 @@ export const useSidebarToolTabsStore = create<SidebarToolTabsState>((set, get) =
     openAppProduct({ surface: 'work', id: projectId })
     closeTerminalConversation()
     useProjectDashboardPage.getState().close()
+    useProjectWorkflowPage.getState().close()
     set({
       active: {
         projectId,
