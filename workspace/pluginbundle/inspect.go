@@ -88,6 +88,12 @@ func IsRepository(source string) bool {
 func Inspect(ctx context.Context, r Request) (Bundle, error) {
 	data := r.Archive
 	source, sub, choice := "zip", "", r.Choice
+	if len(data) > 0 && strings.HasPrefix(r.Source, "company-plugin:") {
+		if !slug.MatchString(strings.TrimPrefix(r.Source, "company-plugin:")) || r.Choice != "" {
+			return Bundle{}, errors.New("invalid catalog source")
+		}
+		source = r.Source
+	}
 	if len(data) > 0 && strings.HasPrefix(r.Source, "native:") {
 		if len(r.Source) != 71 {
 			return Bundle{}, errors.New("invalid local reference")

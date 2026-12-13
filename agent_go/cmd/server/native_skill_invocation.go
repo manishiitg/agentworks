@@ -223,7 +223,7 @@ func appendCompanySkillChoices(r *http.Request, out *nativeSkillCatalog, request
 	provider := firstNonEmptyTrimmed(requestedProvider, out.Provider)
 	added := 0
 	for _, item := range items {
-		if item.Slug == "" || listed[strings.ToLower(item.Slug)] || (item.Name != "" && listed[strings.ToLower(item.Name)]) {
+		if len(item.PluginGuides) > 0 || item.Slug == "" || listed[strings.ToLower(item.Slug)] || (item.Name != "" && listed[strings.ToLower(item.Name)]) {
 			continue
 		}
 		listed[strings.ToLower(item.Slug)] = true
@@ -259,7 +259,7 @@ func appendProjectSkillChoices(r *http.Request, out *nativeSkillCatalog, request
 	if workspacePath == "" {
 		return
 	}
-	inv, err := skills.DiscoverSkillsFor(skills.WithPluginActor(r.Context(), personalPluginActor(r.Context(), workspacePath)), getWorkspaceAPIURL(), workspacePath)
+	inv, err := skills.DiscoverSkillsFor(withCatalogReader(r.Context(), personalPluginActor(r.Context(), workspacePath), workspacePath), getWorkspaceAPIURL(), workspacePath)
 	if err != nil || inv == nil || len(inv.Skills) == 0 {
 		return
 	}
@@ -388,6 +388,9 @@ func (api *StreamingAPI) prepareRequestedSkill(r *http.Request, req *QueryReques
 			actor := companySkillActor(request.Context(), currentUserIsAdmin(request))
 			ws := strings.TrimSpace(req.SelectedFolder)
 			pkg, err := fetchCompanySkillPackage(request.Context(), actor, ws, slug)
+			if pkg != nil && len(pkg.PluginGuides) > 0 {
+				return r, fmt.Errorf("install the reviewed plugin before selecting its guides")
+			}
 			if err != nil {
 				return r, fmt.Errorf("You no longer have access to company skill %s.", slug)
 			}

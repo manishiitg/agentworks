@@ -408,6 +408,9 @@ func fetchCompanySkillPackage(ctx context.Context, actor companyskills.Actor, wo
 }
 
 func installFetchedCompanySkillPackage(actor companyskills.Actor, workspaceAPIURL, workspacePath string, pkg *companyskills.SkillPackage, forceReset bool) (*companyskills.SkillPackage, error) {
+	if pkg != nil && len(pkg.PluginGuides) > 0 {
+		return nil, fmt.Errorf("inspect %s%s with the plugin installer and choose guides before installing", catalogBundlePrefix, pkg.Slug)
+	}
 	files, err := decodeCompanySkillPackageFiles(pkg)
 	if err != nil {
 		return nil, err
@@ -478,7 +481,9 @@ func syncInstalledCompanySkills(ctx context.Context, actor companyskills.Actor, 
 	}
 	bySlug := make(map[string]companyskills.SkillSummary, len(visible))
 	for _, item := range visible {
-		bySlug[item.Slug] = item
+		if len(item.PluginGuides) == 0 {
+			bySlug[item.Slug] = item
+		}
 	}
 	updated := 0
 	for i := range inv.Skills {
@@ -723,12 +728,13 @@ func externalCompanySkillsDefinition(add func(string, string, bool, bool, map[st
 			"enum":        []any{"minor", "major"},
 			"description": "Optional version bump on publish: minor (default when content changes, e.g. 1.0 -> 1.1) or major (e.g. 1.2 -> 2.0).",
 		},
-		"version": externalString("Optional explicit major.minor version on publish (for example \"1.0\" or \"2.0\")."),
+		"plugin_preview": externalString("For a multi-guide plugin publish without this field first. Show the guides and resolved audience to the owner. Only after approval repeat with the returned plugin_preview and identical arguments."),
+		"version":        externalString("Optional explicit major.minor version on publish (for example \"1.0\" or \"2.0\")."),
 		"files": map[string]any{
 			"type":        "array",
 			"minItems":    1,
 			"maxItems":    companyskills.MaxSkillFiles,
-			"description": "Skill files for publish (must include SKILL.md).",
+			"description": "Standalone SKILL.md and supporting files, or plugin.json (name, description only), skills/<name>/SKILL.md and optional references/*.md or *.txt in each skill. Plugins require explicit access and a reviewed preview.",
 			"items": map[string]any{
 				"type":                 "object",
 				"additionalProperties": false,
@@ -957,6 +963,7 @@ func (api *StreamingAPI) externalCompanySkillsCall(w http.ResponseWriter, r *htt
 				"bump":                    externalArg(args, "bump"),
 				"version":                 externalArg(args, "version"),
 				"require_explicit_access": true,
+				"plugin_preview":          externalArg(args, "plugin_preview"),
 			}
 			summary, err := remoteCompanySkillPublish(r.Context(), actor.UserID, workspace, payload)
 			if err != nil {
@@ -1016,10 +1023,17 @@ func (api *StreamingAPI) externalCompanySkillsCall(w http.ResponseWriter, r *htt
 			externalError(w, http.StatusBadRequest, "INVALID_ARGUMENT", err.Error())
 			return
 		}
+		users := resolveCompanySkillAllowedUsers(parseStringSliceArg(args["allowed_users"]))
+		teams := resolveCompanySkillAllowedTeams(parseStringSliceArg(args["allowed_teams"]))
+		if err := checkGuideAudience(actor, files, users, teams); err != nil {
+			externalError(w, 400, "INVALID_ARGUMENT", err.Error())
+			return
+		}
 		summary, err := store.PublishWithOptions(actor, externalArg(args, "slug"), files, companyskills.PublishOptions{
+			AllowPlugin: true, PluginPreview: externalArg(args, "plugin_preview"),
 			Access:                externalArg(args, "access"),
-			AllowedUsers:          resolveCompanySkillAllowedUsers(parseStringSliceArg(args["allowed_users"])),
-			AllowedTeams:          resolveCompanySkillAllowedTeams(parseStringSliceArg(args["allowed_teams"])),
+			AllowedUsers:          users,
+			AllowedTeams:          teams,
 			Bump:                  externalArg(args, "bump"),
 			DisplayVersion:        externalArg(args, "version"),
 			RequireExplicitAccess: true,
@@ -1220,6 +1234,7 @@ func (api *StreamingAPI) handlePublishCompanySkill(w http.ResponseWriter, r *htt
 		Bump                  string                         `json:"bump,omitempty"`
 		Version               string                         `json:"version,omitempty"`
 		RequireExplicitAccess bool                           `json:"require_explicit_access,omitempty"`
+		PluginPreview         string                         `json:"plugin_preview,omitempty"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<20)).Decode(&req); err != nil {
 		externalError(w, http.StatusBadRequest, "INVALID_ARGUMENT", "Invalid JSON body.")
@@ -1236,6 +1251,7 @@ func (api *StreamingAPI) handlePublishCompanySkill(w http.ResponseWriter, r *htt
 			"bump":                    req.Bump,
 			"version":                 req.Version,
 			"require_explicit_access": req.RequireExplicitAccess,
+			"plugin_preview":          req.PluginPreview,
 		})
 		if err != nil {
 			writeCompanySkillsError(w, err)
@@ -1249,10 +1265,17 @@ func (api *StreamingAPI) handlePublishCompanySkill(w http.ResponseWriter, r *htt
 		writeCompanySkillsError(w, err)
 		return
 	}
+	users := resolveCompanySkillAllowedUsers(req.AllowedUsers)
+	teams := resolveCompanySkillAllowedTeams(req.AllowedTeams)
+	if err := checkGuideAudience(actor, req.Files, users, teams); err != nil {
+		externalError(w, 400, "INVALID_ARGUMENT", err.Error())
+		return
+	}
 	summary, err := store.PublishWithOptions(actor, req.Slug, req.Files, companyskills.PublishOptions{
+		AllowPlugin: true, PluginPreview: req.PluginPreview,
 		Access:                req.Access,
-		AllowedUsers:          resolveCompanySkillAllowedUsers(req.AllowedUsers),
-		AllowedTeams:          resolveCompanySkillAllowedTeams(req.AllowedTeams),
+		AllowedUsers:          users,
+		AllowedTeams:          teams,
 		Bump:                  req.Bump,
 		DisplayVersion:        req.Version,
 		RequireExplicitAccess: req.RequireExplicitAccess,

@@ -6,9 +6,11 @@ import (
 	"errors"
 	"log"
 	"strings"
+	"sync"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/companyskills"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/skills"
+	"github.com/manishiitg/coding-agent-loop/workspace/pluginbundle"
 )
 
 // References are relative to the recipient's linked organization. Team
@@ -21,23 +23,189 @@ type catalogPluginRef struct {
 
 type resolvedCatalogPlugin struct {
 	catalogPluginRef
-	Name           string `json:"name"`
-	State          string `json:"state"`
-	VersionDiffers bool   `json:"version_differs,omitempty"`
+	Guides         []string `json:"guides,omitempty"`
+	Name           string   `json:"name"`
+	State          string   `json:"state"`
+	VersionDiffers bool     `json:"version_differs,omitempty"`
 }
 
 // nil refs is explicit discovery; an empty, non-nil set (including a
 // note-only fork) must never expand into the catalog.
 func resolveCatalogPlugins(ctx context.Context, root string, refs []catalogPluginRef) ([]resolvedCatalogPlugin, error) {
-	person := personalPluginActor(ctx, root)
-	u := GetUserFromContext(ctx)
-	if person == "" || u == nil || u.ExecutionPrincipal != nil || u.Scope != "" || u.BotRouteGrant != "" || u.Provider == "bot_owner" || u.Provider == "bot_route" || u.Provider == slackDMProvider || !crewProjectOwnedByCallerStrict(person, root) || ctx.Value(pluginToolCallKey{}) != nil && !isOwnerOriginatedTurn(chatSessionIDFromContext(ctx), person) {
+	person := catalogPrincipal(ctx, root)
+	if person == "" {
 		log.Printf("[PLUGINS] event=catalog_refused reason=recipient_project_required")
 		return nil, errors.New("open your own project to check published plugins")
 	}
 	if refs != nil && len(refs) == 0 {
 		return []resolvedCatalogPlugin{}, nil
 	}
+	items, err := visiblePluginCatalog(ctx, person, root)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := joinCatalogPlugins(items, refs, func() (*skills.WorkspaceInventory, error) {
+		return skills.DiscoverSkillsFor(skills.WithPluginActor(ctx, person), getWorkspaceAPIURL(), root)
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		if len(row.Guides) == 0 {
+			continue
+		}
+		inventory, err := projectPluginRequest(ctx, root, pluginbundle.Request{Action: "list"})
+		if err != nil {
+			return nil, err
+		}
+		if err := matchCatalogBundles(rows, inventory); err != nil {
+			return nil, err
+		}
+		break
+	}
+	return rows, nil
+}
+
+// Only iterate visible releases. Unpublished, restricted and nonexistent
+// references all disappear, even when there is still a local copy.
+func joinCatalogPlugins(visible []companyskills.SkillSummary, refs []catalogPluginRef, inventory func() (*skills.WorkspaceInventory, error)) ([]resolvedCatalogPlugin, error) {
+	requested := make(map[string][]string, len(refs))
+	for _, ref := range refs {
+		requested[ref.ID] = append(requested[ref.ID], ref.Digest)
+	}
+	out := []resolvedCatalogPlugin{}
+	needsStandalone := false
+	for _, item := range visible {
+		id := companySkillSourcePrefix + item.Slug
+		if len(item.PluginGuides) > 0 {
+			id = catalogBundlePrefix + item.Slug
+		}
+		pins, ok := requested[id]
+		if refs != nil && !ok || item.Slug == "" || item.Version == "" {
+			continue
+		}
+		row := resolvedCatalogPlugin{catalogPluginRef: catalogPluginRef{id, item.Version}, Name: item.Name, Guides: item.PluginGuides, State: "available"}
+		for _, pin := range pins {
+			if pin != "" && pin != item.Version {
+				row.VersionDiffers = true
+			}
+		}
+		out = append(out, row)
+		if len(row.Guides) == 0 {
+			needsStandalone = true
+		}
+	}
+	if !needsStandalone {
+		return out, nil
+	}
+	inv, err := inventory()
+	if err != nil || inv == nil {
+		return nil, errors.New("could not verify installed plugins in this project")
+	}
+	byName := map[string]*skills.Skill{}
+	for i := range inv.Skills {
+		sk := &inv.Skills[i]
+		name := strings.ToLower(sk.FolderName)
+		if _, seen := byName[name]; seen {
+			byName[name] = nil
+		} else {
+			byName[name] = sk
+		}
+	}
+	for i := range out {
+		row := &out[i]
+		if len(row.Guides) > 0 {
+			continue
+		}
+		slug := strings.TrimPrefix(row.ID, companySkillSourcePrefix)
+		sk, found := byName[slug]
+		if !found {
+			continue
+		}
+		var marker companySkillRecord
+		switch {
+		case sk == nil || sk.FolderName != slug || sk.SourceType == "plugin" || json.Unmarshal([]byte(sk.BrainSource), &marker) != nil || marker.resolvedSlug() != slug || marker.Version == "":
+			row.State = "name_conflict"
+		case sk.BrainEdited || sk.ValidationError != "":
+			row.State = "local_changes"
+		case marker.Version != row.Digest:
+			row.State = "different_version"
+		default:
+			row.State = "installed"
+		}
+	}
+	return out, nil
+}
+
+const catalogBundlePrefix = "company-plugin:"
+
+func requestCatalogBundle(ctx context.Context, root string, input pluginbundle.Request) (map[string]any, error) {
+	owner := catalogPrincipal(ctx, root)
+	slug := strings.TrimPrefix(input.Source, catalogBundlePrefix)
+	if owner == "" || len(input.Archive) != 0 || input.Choice != "" || slug == "" || companyskills.NormalizeSlug(slug) != slug || (input.Action != "inspect" && input.Action != "install") {
+		log.Printf("[PLUGINS] event=catalog_refused reason=invalid_source_or_caller")
+		return nil, errors.New("inspect a published plugin from your own project")
+	}
+	// Resolve on BOTH preview and install. Package bytes and the reviewed
+	// selection digest cannot be supplied as evidence of current access.
+	pkg, err := fetchCompanySkillPackage(ctx, companySkillActor(ctx), root, slug)
+	if err != nil || pkg == nil || pkg.Slug != slug || len(pkg.PluginGuides) == 0 {
+		log.Printf("[PLUGINS] event=catalog_refused reason=release_unavailable actor=%s", owner)
+		return nil, errors.New("this published plugin is unavailable")
+	}
+	input.Archive, err = companyskills.PluginArchive(pkg)
+	if err != nil {
+		return nil, err
+	}
+	return projectPluginRequest(withCatalogReader(ctx, owner, root), root, input)
+}
+
+func matchCatalogBundles(rows []resolvedCatalogPlugin, inventory map[string]any) error {
+	type installed struct {
+		Current struct {
+			Source  string `json:"source"`
+			Version string `json:"version"`
+			Skills  []struct {
+				Name string `json:"name"`
+			} `json:"skills"`
+		} `json:"current"`
+		Hidden bool `json:"hidden"`
+	}
+	bySource := map[string]installed{}
+	for _, scope := range []string{"personal", "installed"} {
+		raw, err := json.Marshal(inventory[scope])
+		var packages []installed
+		if err != nil || json.Unmarshal(raw, &packages) != nil {
+			return errors.New("could not verify installed plugin releases")
+		}
+		for _, pkg := range packages {
+			bySource[pkg.Current.Source] = pkg
+		}
+	}
+	for i := range rows {
+		row := &rows[i]
+		if len(row.Guides) == 0 {
+			continue
+		}
+		pkg, ok := bySource[row.ID]
+		if !ok {
+			continue
+		}
+		switch {
+		case pkg.Hidden:
+			row.State = "hidden"
+		case pkg.Current.Version != row.Digest:
+			row.State = "different_version"
+		case len(pkg.Current.Skills) != len(row.Guides):
+			row.State = "partial"
+		default:
+			row.State = "installed"
+		}
+	}
+	return nil
+}
+
+func visiblePluginCatalog(ctx context.Context, person, root string) ([]companyskills.SkillSummary, error) {
 	var items []companyskills.SkillSummary
 	if IsLocalMode() {
 		conn, ok, why := companySkillsRemoteServerFor(person, root)
@@ -60,68 +228,53 @@ func resolveCatalogPlugins(ctx context.Context, root string, refs []catalogPlugi
 			return nil, errors.New("the plugin catalog is unavailable")
 		}
 	}
-	return joinCatalogPlugins(items, refs, func() (*skills.WorkspaceInventory, error) {
-		return skills.DiscoverSkillsFor(skills.WithPluginActor(ctx, person), getWorkspaceAPIURL(), root)
+
+	return items, nil
+}
+
+// One fresh lookup per inventory/read operation, only when it actually
+// encounters an organization bundle. Never reuse across requests or turns.
+func withCatalogReader(ctx context.Context, owner, root string) context.Context {
+	ctx = skills.WithPluginActor(ctx, owner)
+	if owner == "" {
+		return ctx
+	}
+	lookup := sync.OnceValue(func() map[string]string {
+		if !crewProjectOwnedByCallerStrict(owner, root) {
+			return nil
+		}
+		claims := GetUserFromContext(ctx)
+		if claims == nil {
+			ctx = context.WithValue(ctx, UserContextKey, &UserClaims{UserID: owner})
+		} else if claims.UserID != owner {
+			return nil
+		}
+		rows, err := visiblePluginCatalog(ctx, owner, root)
+		if err != nil {
+			return nil
+		}
+		versions := map[string]string{}
+		for _, item := range rows {
+			if len(item.PluginGuides) > 0 {
+				versions[catalogBundlePrefix+item.Slug] = item.Version
+			}
+		}
+		return versions
+	})
+	return skills.WithCatalogCheck(ctx, func(source, version string) bool {
+		ok := version != "" && lookup()[source] == version
+		if !ok {
+			log.Printf("[PLUGINS] event=catalog_refused actor=%s project=%s reason=revoked_offline_or_version_changed", owner, root)
+		}
+		return ok
 	})
 }
 
-// Only iterate visible releases. Unpublished, restricted and nonexistent
-// references all disappear, even when there is still a local copy.
-func joinCatalogPlugins(visible []companyskills.SkillSummary, refs []catalogPluginRef, inventory func() (*skills.WorkspaceInventory, error)) ([]resolvedCatalogPlugin, error) {
-	requested := make(map[string][]string, len(refs))
-	for _, ref := range refs {
-		requested[ref.ID] = append(requested[ref.ID], ref.Digest)
+func catalogPrincipal(ctx context.Context, root string) string {
+	person := personalPluginActor(ctx, root)
+	u := GetUserFromContext(ctx)
+	if person == "" || u == nil || u.ExecutionPrincipal != nil || u.Scope != "" || u.BotRouteGrant != "" || u.Provider == "bot_owner" || u.Provider == "bot_route" || u.Provider == slackDMProvider || !crewProjectOwnedByCallerStrict(person, root) || ctx.Value(pluginToolCallKey{}) != nil && !isOwnerOriginatedTurn(chatSessionIDFromContext(ctx), person) {
+		return ""
 	}
-	out := []resolvedCatalogPlugin{}
-	for _, item := range visible {
-		id := companySkillSourcePrefix + item.Slug
-		pins, ok := requested[id]
-		if refs != nil && !ok || item.Slug == "" || item.Version == "" {
-			continue
-		}
-		row := resolvedCatalogPlugin{catalogPluginRef: catalogPluginRef{id, item.Version}, Name: item.Name, State: "available"}
-		for _, pin := range pins {
-			if pin != "" && pin != item.Version {
-				row.VersionDiffers = true
-			}
-		}
-		out = append(out, row)
-	}
-	if len(out) == 0 {
-		return out, nil
-	}
-	inv, err := inventory()
-	if err != nil || inv == nil {
-		return nil, errors.New("could not verify installed plugins in this project")
-	}
-	byName := map[string]*skills.Skill{}
-	for i := range inv.Skills {
-		sk := &inv.Skills[i]
-		name := strings.ToLower(sk.FolderName)
-		if _, seen := byName[name]; seen {
-			byName[name] = nil
-		} else {
-			byName[name] = sk
-		}
-	}
-	for i := range out {
-		row := &out[i]
-		slug := strings.TrimPrefix(row.ID, companySkillSourcePrefix)
-		sk, found := byName[slug]
-		if !found {
-			continue
-		}
-		var marker companySkillRecord
-		switch {
-		case sk == nil || sk.FolderName != slug || sk.SourceType == "plugin" || json.Unmarshal([]byte(sk.BrainSource), &marker) != nil || marker.resolvedSlug() != slug || marker.Version == "":
-			row.State = "name_conflict"
-		case sk.BrainEdited || sk.ValidationError != "":
-			row.State = "local_changes"
-		case marker.Version != row.Digest:
-			row.State = "different_version"
-		default:
-			row.State = "installed"
-		}
-	}
-	return out, nil
+	return person
 }

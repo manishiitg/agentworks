@@ -3599,7 +3599,7 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 			log.Printf("[RESTART_CONTINUE] session=%s turn=%s action=skip reason=config_write_failed", sessionID, queryID)
 		}
 	}
-	if req.pluginTurn.file != "" && personTypedChatTurn(r.Context(), req, sessionID, crewAskOnly) && isPersonTypedTurnRequest(req) && req.worker == nil && req.AgentMessageID == "" && req.CrewGuestCaller == "" && !req.AgentMessageFromOtherPerson && !req.PinRunMode {
+	if personTypedChatTurn(r.Context(), req, sessionID, crewAskOnly) && isPersonTypedTurnRequest(req) && req.worker == nil && req.AgentMessageID == "" && req.CrewGuestCaller == "" && !req.AgentMessageFromOtherPerson && !req.PinRunMode {
 		req.pluginTurn.session = sessionID
 		req.pluginTurn.run = queryID
 		req.pluginTurn.provider = finalProvider

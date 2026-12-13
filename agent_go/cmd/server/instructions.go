@@ -484,13 +484,13 @@ func installedSkillResolver(workspacePath, session, actor string) mcpagent.Insta
 	return func(skillName, relPath string) (mcpagent.InstalledSkillFile, error) {
 		reader := read
 		if isOwnerOriginatedTurn(session, actor) {
-			reader = skills.NewInstalledSkillReaderFor(skills.WithPluginActor(context.Background(), actor), getWorkspaceAPIURL(), workspacePath)
+			reader = skills.NewInstalledSkillReaderFor(withCatalogReader(context.Background(), actor, workspacePath), getWorkspaceAPIURL(), workspacePath)
 		}
 		file, err := reader(skillName, relPath)
 		if err != nil {
 			return mcpagent.InstalledSkillFile{}, err
 		}
-		if file.CatalogMarker != "" && isOwnerOriginatedTurn(session, actor) {
+		if (file.CatalogMarker != "" || file.CatalogSource != "") && isOwnerOriginatedTurn(session, actor) {
 			recordCatalogRead(actor, workspacePath, session, skillName, file)
 		}
 		return mcpagent.InstalledSkillFile{

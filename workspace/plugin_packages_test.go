@@ -243,6 +243,9 @@ func TestPersonalPluginScopes(t *testing.T) {
 		body, _ := json.Marshal(arg)
 		req := httptest.NewRequest("POST", route, bytes.NewReader(body))
 		req.Header.Set("X-Plugin-Actor", actor)
+		if arg["checked"] == true {
+			req.Header.Set("X-Plugin-Catalog-Check", "1")
+		}
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
 		if rec.Code != want {
@@ -334,6 +337,29 @@ func TestPersonalPluginScopes(t *testing.T) {
 	if !strings.Contains(call("first", "owner", "/list", map[string]any{}, 200), "project-guide") {
 		t.Fatal("pin lost")
 	}
+	catalog := map[string]any{"action": "catalog:inspect", "source": "company-plugin:demo-pack", "archive": buf.Bytes()}
+	call("other", "other", "/plugins", catalog, 400)
+	catalog["checked"] = true
+	var result pluginResult
+	if err := json.Unmarshal([]byte(call("other", "other", "/plugins", catalog, 200)), &result); err != nil || result.Preview == nil {
+		t.Fatal(err)
+	}
+	catalog["digest"] = result.Preview.Digest
+	catalog["selected"] = []string{"demo"}
+	catalog["action"] = "catalog:install"
+	call("other", "other", "/plugins", catalog, 200)
+	check("other", "other", false)
+	call("other", "other", "/files", files, 404)
+	if strings.Contains(call("other", "owner", "/plugins", map[string]any{"action": "list"}, 200), "company-plugin:") {
+		t.Fatal("metadata escaped owner")
+	}
+	if !strings.Contains(call("other", "other", "/list", map[string]any{"checked": true}, 200), "catalog_version") {
+		t.Fatal("missing catalog identity")
+	}
+	if strings.Contains(call("other", "owner", "/list", map[string]any{"checked": true}, 200), "private-guide") {
+		t.Fatal("other actor saw catalog guide")
+	}
+
 }
 
 func TestPluginGuidePins(t *testing.T) {
