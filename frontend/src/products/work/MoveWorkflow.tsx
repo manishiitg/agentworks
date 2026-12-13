@@ -4,6 +4,11 @@ import { externalCallPath } from '../../api/externalCall'
 import { isLocalDeployment } from '../productSurfaceConfig'
 import type { ProjectWorkflowPage } from './projectWorkflowOpen'
 
+import { ShareDashboardButton } from '../../components/workflow/ShareDashboardButton'
+import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
+import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
+
+type Placement = 'team' | 'machine'
 type Choice = { id: string; name: string }
 type Review = {
   projects?: Choice[]; blocked?: string[]; audience?: string
@@ -18,9 +23,21 @@ export function MoveWorkflow({page}: {page: ProjectWorkflowPage}) {
   const [timers, setTimers] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  if (!isLocalDeployment() || page.connection) return null
+  const [placement, setPlacement] = useState<Placement>('team')
+  const connectionId = page.connection || getRawActiveWorkspaceId()
+  const connection = useConnectedWorkStore(state => state.connections.find(c => c.id === connectionId))
+  if (connectionId !== 'local' && (!connection || connection.kind === 'ssh')) return null
+  if (!isLocalDeployment() || connectionId !== 'local') {
+    return <ShareDashboardButton workspacePath={page.workspacePath} />
+  }
 
-  async function request(target:string, publish=false) {
+  function open(next: Placement) {
+    setPlacement(next)
+    modal.current?.showModal()
+    void request('', false, next)
+  }
+
+  async function request(target:string, publish=false, scope=placement) {
     if (busy) return
     setBusy(true)
     setError('')
@@ -33,12 +50,12 @@ export function MoveWorkflow({page}: {page: ProjectWorkflowPage}) {
       const {data} = await api.post<Review>(externalCallPath, {
         name:'publish_dashboard_online', arguments:{
           crew_id:page.projectId, dashboard_id:'workflow:'+page.workflowId,
-          mode:publish ? 'publish' : 'review', online_project:target,
+          placement:scope, mode:publish ? 'publish' : 'review', online_project:target,
           ...(publish ? {timers,revision:review.revision,expected_revision:review.target_revision,review_key:review.review_key} : {}),
         },
       },{timeout:210000})
       setReview(target ? {...data,projects:review.projects,blocked:review.blocked} : data)
-      if (!target && !data.projects?.length) setError('Connect an online project or a personal dev box first.')
+      if (!target && !data.projects?.length) setError(scope === 'team' ? 'Connect a Team online project first.' : 'Link a personal dev box first.')
     } catch (cause) {
       const detail=(cause as {response?:{data?:{error?:{message?:string}}}}).response?.data?.error?.message
       setError(detail || 'Could not confirm setup. Check the destination and its schedules before retrying.')
@@ -46,10 +63,11 @@ export function MoveWorkflow({page}: {page: ProjectWorkflowPage}) {
   }
 
   return <>
-    <button type="button" className="rounded-md border px-3 py-1.5 text-sm hover:bg-muted" onClick={()=>{modal.current?.showModal();void request('')}}>Move with my agent</button>
-    <dialog ref={modal} aria-label="Move workflow" onCancel={e=>{if(busy)e.preventDefault()}} className="m-auto max-h-[85dvh] w-[min(30rem,94vw)] space-y-4 overflow-auto rounded-xl border bg-background p-5 text-sm text-foreground shadow-xl backdrop:bg-overlay/40">
+    <button type="button" className="rounded-md border px-3 py-1.5 text-sm hover:bg-muted" onClick={()=>open('team')}>Share</button>
+    <button type="button" className="rounded-md px-3 py-1.5 text-sm hover:bg-muted" onClick={()=>open('machine')}>Send to dev box</button>
+    <dialog ref={modal} aria-label={placement === 'team' ? 'Share workflow' : 'Send workflow to dev box'} onCancel={e=>{if(busy)e.preventDefault()}} className="m-auto max-h-[85dvh] w-[min(30rem,94vw)] space-y-4 overflow-auto rounded-xl border bg-background p-5 text-sm text-foreground shadow-xl backdrop:bg-overlay/40">
       <h2 className="font-semibold">{page.title}</h2>
-      <label className="block">Destination
+      <label className="block">{placement === 'team' ? 'Team online project' : 'Personal dev box'}
         <select disabled={busy||review.saved} value={destination} onChange={e=>void request(e.target.value)} className="mt-1 w-full rounded-md border bg-background p-2">
           <option value="">Choose a project</option>
           {review.projects?.map(p=><option key={p.id} value={p.id} disabled={review.blocked?.includes(p.id)}>{p.name}</option>)}
@@ -67,7 +85,7 @@ export function MoveWorkflow({page}: {page: ProjectWorkflowPage}) {
       {error && <p role="alert" className="text-destructive">{error}</p>}
       <footer className="flex justify-end gap-3">
         <button type="button" disabled={busy} onClick={()=>modal.current?.close()}>Close</button>
-        {!review.saved && !error && <button type="button" disabled={busy||!review.review_key} onClick={()=>void request(destination,true)} className="rounded-md bg-primary px-3 py-2 text-primary-foreground disabled:opacity-50">Ask agents to set up</button>}
+        {!review.saved && !error && <button type="button" disabled={busy||!review.review_key} onClick={()=>void request(destination,true)} className="rounded-md bg-primary px-3 py-2 text-primary-foreground disabled:opacity-50">{placement === 'team' ? 'Share workflow' : 'Send with my agent'}</button>}
       </footer>
     </dialog>
   </>

@@ -250,6 +250,12 @@ func TestDashboardsTabSkipsUnusedQuestionResources(t *testing.T) {
 // builder can install code. Exercise creation and a stale retry via HTTP.
 func TestAppPublishChecksTeamAndOnlineOwner(t *testing.T) {
 	f, _ := newExternalCrewCommandFixture(t)
+	// A stale destination from the other dialog cannot switch the audience.
+	for placement, pick := range map[string]string{"team": "ssh:box:project", "machine": "online"} {
+		if _, _, _, err := f.api.appDestination(context.Background(), "owner", "source", pick, placement, &appPublishResult{}); err == nil || !strings.Contains(err.Error(), "placement") {
+			t.Fatalf("%s accepted a mismatched destination or failed for the wrong reason: %v", placement, err)
+		}
+	}
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	t.Setenv("PUBLIC_URL", "https://example.com")
 	team := crewTeam{ProjectID: "source", OwnerID: "owner", On: true, People: []crewTeamPerson{{UserID: "other"}}}

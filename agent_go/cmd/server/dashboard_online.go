@@ -22,7 +22,8 @@ import (
 // A publication always targets a named project. The desktop binding identifies
 // the Team, which can contain several independently administered projects.
 type appPublishOptions struct {
-	WorkflowOnly bool `json:"workflow_only,omitempty"`
+	Placement    string `json:"placement,omitempty"`
+	WorkflowOnly bool   `json:"workflow_only,omitempty"`
 
 	Roles map[string]string `json:"app_roles,omitempty"`
 
@@ -127,7 +128,7 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 	if !localOnly {
 		localUser = claims.UserID
 		var target string
-		conn, team, target, err = api.appDestination(ctx, localUser, t.ID, in.Online, &out)
+		conn, team, target, err = api.appDestination(ctx, localUser, t.ID, in.Online, in.Placement, &out)
 		if err != nil {
 			return out, err
 		}
