@@ -5,7 +5,7 @@ import { PagePinMenu } from './PagePinMenu'
 import { PROJECT_PAGE_BODY, ProjectBackButton, ProjectPageHeader } from '../../components/workspace/ProjectPageHeader'
 import { Avatar, type AvatarFields } from '../../components/ui/Avatar'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { ChevronRight, Folder, Loader2, Terminal, X } from 'lucide-react'
+import { ChevronRight, Folder, Loader2, Sparkles, Terminal, X } from 'lucide-react'
 import { useLiveRefetch } from '../../hooks/useLiveRefetch'
 import api, { getAuthToken, getDesktopApiBaseUrl } from '../../services/api'
 import { desktopMachineRequest } from '../../services/desktopConnections'
@@ -23,6 +23,7 @@ import { TeamWizard } from './TeamWizard'
 import { TeamKit } from './TeamKit'
 import { TeamReleaseProcess } from './TeamReleaseProcess'
 import { TeamAlwaysOnAgents } from './TeamAlwaysOnAgents'
+import { useCatchUpActivity } from './useCatchUpActivity'
 import { TeamHubToday } from './TeamHubToday'
 import { CrewTeamPanel } from './CrewTeamPanel'
 import { TeamHubLiveBoard } from './TeamHubLiveBoard'
@@ -169,6 +170,7 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
     const timer = setTimeout(retryTeam, 2000)
     return () => clearTimeout(timer)
   }, [error, projectId, retryTeam])
+  const activity = useCatchUpActivity(view, target)
   const setups=useTeamSetupsList(target,projectId,!!view?.team.on&&!error)
   const requested = section?.project === projectId ? section.tab : undefined
   const remaining = setups.data?.to_do
@@ -263,7 +265,7 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
             document.getElementById(tabId + next)?.focus()
           }}
           className={`flex-auto rounded-md px-1 py-1.5 text-xs font-medium ${!resolving && current === tab ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>
-          {labels[tab]}{tab === 'setups' && !!remaining && <span className="text-primary"> ({remaining})</span>}
+          {labels[tab]}{tab === 'today' && activity.fresh && <span title="New shared work from teammates"><Sparkles role="img" aria-label="New shared work from teammates" className="ml-0.5 inline h-3 w-3 text-success" /></span>}{tab === 'setups' && !!remaining && <span className="text-primary"> ({remaining})</span>}
         </button>)}
       </div>}
     </div>}
@@ -278,7 +280,7 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
         </div>}
         {moreLinks.includes(selected) && <button type="button" className="text-xs font-medium text-primary hover:underline" onClick={() => choose('more')}>‹ More</button>}
         {resolving && <p role="status" className="text-xs text-muted-foreground">Loading…</p>}
-        {!resolving && selected === 'today' && <TeamHubToday target={target} projectId={projectId} teamState={state} view={view} initialPeople={catchUpPeople} showSummary={summaryAsked} />}
+        {!resolving && selected === 'today' && <TeamHubToday onTeamSent={activity.markSent} target={target} projectId={projectId} teamState={state} view={view} initialPeople={catchUpPeople} showSummary={summaryAsked} />}
         {current === 'people' && inline?.roster(users => { choose('today'); setCatchUpPeople(users) })}
         {current === 'people' && !inline && <>
           {online ? people : team.on && personId && view.people.some(p => p.user_id === personId && p.note !== 'invited')

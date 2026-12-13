@@ -14,7 +14,7 @@ const teamViewOverride=vi.hoisted(()=>({agents:[] as any[],reachable:[] as any[]
 vi.mock('./useTeamSetupsList',()=>({useTeamSetupsList:()=>setupState}))
 vi.mock('./teamApi', () => ({
   useTeamTab: (project: string) => ({ target: { project }, view: {
-    team: { on: project !== 'off', name: 'Acme Team', folder: { folders: [] } }, people: [], agents: teamViewOverride.agents, reachable: teamViewOverride.reachable, online_projects: teamViewOverride.online_projects, intro: '',
+    team: { on: project !== 'off', name: 'Acme Team', folder: { folders: [] } }, people: project === 'activity' ? [{ user_id: 'self', name: 'Me', you: true }] : [], agents: teamViewOverride.agents, reachable: teamViewOverride.reachable, online_projects: teamViewOverride.online_projects, intro: '',
   } }),
   crewPeople: vi.fn(() => new Promise(() => {})),
   changeCrewPerson: vi.fn(),
@@ -34,6 +34,25 @@ vi.mock('../../services/liveFeed', () => ({ liveFeed: { subscribe: () => () => {
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
 // The Team Hub tabs are Today, Live, People, Agents, Sync, Release process and Kit; there is no Activity or Decisions tab (#4730, #5666, #6033, #6041, #6077, #6084).
+it('ignores own and unreadable chat activity and keeps the sparkle on tab open (#7637)', async () => {
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const render = () => act(async () => root.render(<TeamTab projectId="activity" />))
+  const cue = () => host.querySelector('[role="tab"] [aria-label="New shared work from teammates"]')
+  const row = { person_id: 'peer', chat_readable: true, last_message_at: '2026-01-01T10:00:00Z' }
+  try {
+    teamViewOverride.reachable = [{ ...row, person_id: 'self' }, { ...row, chat_readable: false }]
+    await render()
+    expect(cue()).toBeNull()
+    teamViewOverride.reachable = [row]
+    await render()
+    expect(cue()).not.toBeNull()
+  } finally {
+    teamViewOverride.reachable = []
+    await act(async () => root.unmount())
+  }
+})
+
 // #7594: a project shortcut must not steal the default sidebar's tab.
 it('keeps the inline roster independent of full-page shortcuts and switches in place', async () => {
   const host = document.createElement('div')
