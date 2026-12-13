@@ -86,6 +86,7 @@ type continueOnlineRepo struct {
 // continueOnlinePlan is what the popup and the plan card show and what the move does. Code collects it, the Mac agent
 // changes it (continue_online_propose), the person moves it from the card; the browser only shows it.
 type continueOnlinePlan struct {
+	Machine     bool                 `json:"machine,omitempty"`
 	Server      string               `json:"server"`
 	ProjectID   string               `json:"project_id,omitempty"`
 	ProjectName string               `json:"project_name"`
@@ -136,6 +137,11 @@ func (plan *continueOnlinePlan) needsKey() bool {
 // shouldAutoStart is true when the move starts by itself without waiting for a click (#6721 v4): the Mac agent kept
 // code's plan as is and no repository needs a GitHub key.
 func (plan *continueOnlinePlan) shouldAutoStart() bool {
+	// The old machine action only carried text. Show the actual payload before
+	// publishing branches or writing files to a linked folder.
+	if plan.Machine && len(plan.Files)+len(plan.Setup)+len(plan.Repos) > 0 {
+		return false
+	}
 	return !plan.agentChanged && !plan.needsKey()
 }
 
@@ -202,6 +208,15 @@ func (api *StreamingAPI) collectContinueOnline(ctx context.Context, userID, macP
 	plan.sourceKey = chatKey
 	plan.requirements = requirementsFromChat(record)
 	plan.history = continuationHistory(userID, record)
+	pick, _ := ctx.Value(continuePickKey{}).(*continuePick)
+	if pick != nil && pick.place.Kind == "ssh" {
+		conn, err := handoffMachine(ctx, userID, macProject, pick.place.Connection, pick.place.Project)
+		if err != nil {
+			return nil, err
+		}
+		plan.Machine, plan.conn, plan.Server, plan.ProjectID, plan.ProjectName = true, conn, sshConnectionDisplayName(conn), pick.place.Project, firstNonEmptyTrimmed(pick.place.ProjectName, "linked project")
+		plan.history = machineConversation(plan.history)
+	}
 	for _, message := range plan.history {
 		if role := string(message.Role); role == "human" || role == "user" || role == "ai" || role == "assistant" {
 			for _, part := range message.Parts {
@@ -215,9 +230,17 @@ func (api *StreamingAPI) collectContinueOnline(ctx context.Context, userID, macP
 	if len(plan.history) == 0 {
 		plan.Problem = "This chat has no saved conversation yet. Send it a message first."
 	}
-	api.continueOnlineDestination(ctx, userID, plan)
+	if !plan.Machine {
+		api.continueOnlineDestination(ctx, userID, plan)
+	}
 	continueOnlineCollectFiles(plan, roots)
-	api.continueOnlineFetchCheck(ctx, userID, plan)
+	if plan.Machine {
+		for i := range plan.Repos {
+			plan.Repos[i].Fetch = "unknown"
+		}
+	} else {
+		api.continueOnlineFetchCheck(ctx, userID, plan)
+	}
 	plan.Ready = plan.Problem == ""
 	return plan, nil
 }
@@ -813,12 +836,35 @@ func continueOnlineGitRaw(dir string, timeout time.Duration, env []string, args 
 }
 
 // continueOnlineAnswer sends the Mac agent's answer to the online agent's question during the handoff.
-func (api *StreamingAPI) continueOnlineAnswer(ctx context.Context, userID, macProject, project, chatID, message string) (map[string]any, error) {
+func (api *StreamingAPI) continueOnlineAnswer(ctx context.Context, userID, sessionID, macProject, project, chatID, message string) (map[string]any, error) {
 	if strings.TrimSpace(project) == "" || strings.TrimSpace(chatID) == "" || strings.TrimSpace(message) == "" {
 		log.Printf("[CONTINUE_ONLINE] event=answer_refused project=%s online_project=%s chat=%s reason=missing_arguments", macProject, strings.TrimSpace(project), strings.TrimSpace(chatID))
 		return nil, fmt.Errorf("pass project and chat_id from the message about the online agent's question, and message")
 	}
+	continueOnlineCards.Lock()
+	plan := continueOnlineCards.plans[continueOnlineCardKey(userID, sessionID)]
+	matched := plan != nil && plan.macProject == macProject && plan.Status == "moved" && plan.ProjectID == project && plan.Done != nil && plan.Done.ChatID == chatID
+	continueOnlineCards.Unlock()
+	if !matched {
+		log.Printf("[CONTINUE_ONLINE] event=answer_refused project=%s reason=handoff_mismatch", macProject)
+		return nil, fmt.Errorf("answer only the destination chat from this handoff")
+	}
+	if plan.Machine {
+		conn, err := handoffMachine(ctx, userID, macProject, plan.conn.ID, project)
+		if err != nil {
+			return nil, err
+		}
+		var reply continueOnlineReply
+		if err := api.sendMachineHandoff(ctx, userID, macProject, conn, project, machineChatInput{ChatID: chatID, Note: message}, &reply); err != nil {
+			return nil, err
+		}
+		return continueOnlineReplyOut(map[string]any{"server": plan.Server, "project": project, "chat_id": chatID}, reply, plan.Server), nil
+	}
 	_, binding, conn, err := api.desktopCrewChatBinding(ctx, macProject)
+	if err == nil && (conn.ID != plan.conn.ID || binding.PeerProjectID != plan.team) {
+		log.Printf("[CONTINUE_ONLINE] event=answer_refused project=%s reason=destination_changed", macProject)
+		return nil, fmt.Errorf("this project’s server connection changed; open the destination chat")
+	}
 	if err != nil {
 		log.Printf("[CONTINUE_ONLINE] event=answer_refused project=%s online_project=%s chat=%s reason=no_team_binding err=%q", macProject, project, chatID, err)
 		return nil, fmt.Errorf("turn on this project's Team and sign in to its server first")
@@ -892,7 +938,7 @@ func continueOnlineFirstMessage(plan *continueOnlinePlan, branches []continueOnl
 	if len(problems) > 0 {
 		b.WriteString("\nCould not be copied:\n- " + strings.Join(problems, "\n- ") + "\n")
 	}
-	b.WriteString("\nFirst check you have what you need to carry on here without the Mac (the checked-out branch, files, keys, access). If something is missing, say exactly what in your reply: the Mac agent reads it and sends it. When you have everything, start your reply with \"Ready, working online\", say in a line what you will do next, and carry on with the task.")
+	b.WriteString("\nFirst check you have what you need to carry on here without the Mac (the checked-out branch, files, keys, access). If something is missing, ask for the file or setup by name in your reply. Never request or send credential values. Use the destination’s own accounts and Vault. If a login or grant is missing, tell the person what to connect. When you have everything, start your reply with \"Ready, working online\", say in a line what you will do next, and carry on with the task.")
 	return b.String()
 }
 

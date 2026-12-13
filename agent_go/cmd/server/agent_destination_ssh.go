@@ -59,6 +59,7 @@ func machineConversation(history []llmtypes.MessageContent) []llmtypes.MessageCo
 }
 
 type machineChatInput struct {
+	ChatID  string                    `json:"chat_id,omitempty"`
 	Name    string                    `json:"name"`
 	Note    string                    `json:"note"`
 	History []llmtypes.MessageContent `json:"history"`
@@ -86,6 +87,16 @@ func (api *StreamingAPI) handleMachineContinuation(w http.ResponseWriter, r *htt
 		externalError(w, 400, "invalid_handoff", "Send conversation text and a handoff note.")
 		return
 	}
+	if in.ChatID != "" {
+		if !crewMacTabID(in.ChatID) || len(in.History) != 0 {
+			externalError(w, 400, "invalid_answer", "Answer the existing chat without resending its history.")
+			return
+		}
+		// startContinuedChat checks the caller's registry before posting to an existing chat.
+		log.Printf("[AGENT_DESTINATION] event=machine_answer user=%s project=%s tab=%s", claims.UserID, project, in.ChatID)
+		api.startContinuedChat(w, r, claims, "", project, continuationInput{ChatID: in.ChatID, ProjectID: project, Message: in.Note})
+		return
+	}
 	history := machineConversation(in.History)
 	if len(history) == 0 {
 		externalError(w, 400, "empty_history", "There is no conversation text to continue.")
@@ -95,36 +106,35 @@ func (api *StreamingAPI) handleMachineContinuation(w http.ResponseWriter, r *htt
 	api.startContinuedChat(w, r, claims, "", project, continuationInput{Name: in.Name, ProjectID: project, Message: in.Note, History: history})
 }
 
-func (api *StreamingAPI) continueOnMachine(ctx context.Context, user, project, chat, chatName string, conn desktopConnection, dest, note string) (continueOnlineReply, error) {
-	var out continueOnlineReply
-	if conn.Kind != desktopConnectionKindSSH || conn.ID == "" || !validDirectRemoteProjectID(dest) || isLinkedMachineTarget(dest) || note == "" {
-		return out, fmt.Errorf("choose a signed-in SSH connection and its project ID, and include a handoff note")
-	}
-	record, _, err := destinationSource(ctx, user, project, chat)
-	if err != nil {
-		return out, err
-	}
+// A chat link alone never grants file access. Re-resolve the personal connection,
+// exact sidebar link and target ownership before using the destination.
+func handoffMachine(ctx context.Context, user, project, connection, dest string) (desktopConnection, error) {
 	targets, err := machineChatTargets(ctx, user, project)
-	if err != nil || !linkedChatDestination(targets, conn.ID, dest) {
-		log.Printf("[AGENT_DESTINATION] event=machine_refused user=%s project=%s connection=%s destination=%s reason=not_linked", user, project, conn.ID, dest)
-		return out, fmt.Errorf("choose a machine project linked to this project; use Fork to project for unrelated work")
+	if err == nil && validDirectRemoteProjectID(dest) && !isLinkedMachineTarget(dest) {
+		for _, t := range targets {
+			if t.connection.ID != connection || t.link.ProjectID != dest {
+				continue
+			}
+			if target := remoteDestinationResources(ctx, user, t.connection, dest); target != nil && target.AcceptsMachineChat {
+				return t.connection, nil
+			}
+			break
+		}
 	}
-	target := remoteDestinationResources(ctx, user, conn, dest)
-	if target == nil || !target.AcceptsMachineChat {
-		log.Printf("[AGENT_DESTINATION] event=machine_refused user=%s project=%s connection=%s reason=destination_not_confirmed", user, project, conn.ID)
-		return out, fmt.Errorf("the SSH machine could not confirm access to your project. Check its connection and version")
-	}
-	in := machineChatInput{Name: firstNonEmptyTrimmed(chatName, record.Title, "From my Mac"), Note: note, History: machineConversation(continuationHistory(user, record))}
-	if len(in.History) == 0 {
-		return out, fmt.Errorf("this chat has no saved conversation text that fits the transfer")
-	}
+	log.Printf("[AGENT_DESTINATION] event=machine_refused user=%s project=%s reason=linked_destination_unavailable", user, project)
+	return desktopConnection{}, fmt.Errorf("choose a connected, linked project you own on this machine")
+}
+
+func (api *StreamingAPI) sendMachineHandoff(ctx context.Context, user, source string, conn desktopConnection, project string, in machineChatInput, out *continueOnlineReply) error {
 	ctx = context.WithValue(ctx, crewTeamTimeoutKey{}, 2*time.Minute)
-	err = crewTeamRemoteJSON(ctx, user, conn, http.MethodPost, "/api/agent-destinations/"+url.PathEscape(dest)+"/continue", in, &out)
-	if err != nil || out.ChatID == "" {
-		log.Printf("[AGENT_DESTINATION] event=machine_refused user=%s project=%s connection=%s reason=chat_unconfirmed", user, project, conn.ID)
-		return out, fmt.Errorf("could not confirm the new chat. Check the machine before trying again")
+	err := crewTeamRemoteJSON(ctx, user, conn, http.MethodPost, "/api/agent-destinations/"+url.PathEscape(project)+"/continue", in, out)
+	if err != nil || out.ChatID == "" || (in.ChatID != "" && in.ChatID != out.ChatID) {
+		log.Printf("[AGENT_DESTINATION] event=machine_refused user=%s project=%s connection=%s reason=chat_unconfirmed", user, source, conn.ID)
+		return fmt.Errorf("could not confirm the chat on the machine; check it before trying again")
 	}
-	api.refreshContinuedMachineChats(user, project)
-	log.Printf("[AGENT_DESTINATION] event=machine_opened user=%s project=%s connection=%s destination=%s tab=%s", user, project, conn.ID, dest, out.ChatID)
-	return out, nil
+	if in.ChatID == "" {
+		api.refreshContinuedMachineChats(user, source)
+		log.Printf("[AGENT_DESTINATION] event=machine_opened user=%s project=%s connection=%s destination=%s tab=%s", user, source, conn.ID, project, out.ChatID)
+	}
+	return nil
 }

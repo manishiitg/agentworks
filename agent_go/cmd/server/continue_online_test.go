@@ -1,8 +1,10 @@
 package server
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -108,6 +110,14 @@ func TestContinueOnlineAutoStartRule(t *testing.T) {
 		want bool
 	}{
 		{
+			name: "machine must not silently upload project memory",
+			plan: continueOnlinePlan{Machine: true, Setup: []continueOnlineFile{{Path: "MEMORY.md"}}},
+			want: false,
+		}, {
+			name: "machine branches require review even on public repositories",
+			plan: continueOnlinePlan{Machine: true, Repos: []continueOnlineRepo{{Name: "repo", Fetch: "ok", Changed: 1}}},
+			want: false,
+		}, {
 			name: "unchanged plan with public or keyed repo auto-starts",
 			plan: continueOnlinePlan{Repos: []continueOnlineRepo{{Name: "app", Changed: 1, Fetch: "ok"}}},
 			want: true,
@@ -286,5 +296,25 @@ func TestContinuePickBoundToChatAndTarget(t *testing.T) {
 	changed.Project = ""
 	if !p.place.matches(p.place) || p.place.matches(changed) {
 		t.Fatal("missing destination fell back to new project")
+	}
+}
+
+// #7535: a follow-up can never target another chat, or fall through to the paired
+// server if the machine handoff is no longer the current one.
+func TestHandoffAnswerBoundToDestination(t *testing.T) {
+	key := continueOnlineCardKey("owner", "machine-answer")
+	continueOnlineCards.Lock()
+	continueOnlineCards.plans[key] = &continueOnlinePlan{Machine: true, macProject: "mac", Status: "moved", ProjectID: "dest", Done: &continueOnlineDone{ChatID: "correct"}}
+	continueOnlineCards.Unlock()
+	defer func() {
+		continueOnlineCards.Lock()
+		delete(continueOnlineCards.plans, key)
+		continueOnlineCards.Unlock()
+	}()
+	for _, tc := range [][3]string{{"machine-answer", "dest", "wrong"}, {"machine-answer", "other", "correct"}, {"unrelated", "dest", "correct"}} {
+		_, err := (&StreamingAPI{}).continueOnlineAnswer(context.Background(), "owner", tc[0], "mac", tc[1], tc[2], "answer")
+		if err == nil || !strings.Contains(err.Error(), "only the destination chat") {
+			t.Fatalf("wrong destination: %v", err)
+		}
 	}
 }

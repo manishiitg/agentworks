@@ -25,6 +25,12 @@ const serverProjectFilesToolName = "server_project_files"
 
 // callServerTool runs one of a server's external tools as the person signed in through conn.
 func callServerTool(ctx context.Context, owner string, conn desktopConnection, tool string, args map[string]any) (map[string]any, error) {
+	if conn.Kind == desktopConnectionKindSSH && tool == "files" && args["action"] == "write" {
+		var out map[string]any
+		ctx = context.WithValue(ctx, crewTeamTimeoutKey{}, 55*time.Second)
+		err := crewTeamRemoteJSON(ctx, owner, conn, http.MethodPost, "/api/external/v1/call", map[string]any{"name": tool, "arguments": args}, &out)
+		return out, err
+	}
 	payload, err := json.Marshal(map[string]any{"name": tool, "arguments": args})
 	if err != nil {
 		return nil, err
@@ -191,7 +197,7 @@ func (api *StreamingAPI) registerServerProjectFilesTool(registrar definitionTool
 				return "", fmt.Errorf("only the project's owner moves a chat online, from their own turn")
 			}
 			if action == "continue_online_answer" {
-				result, err := api.continueOnlineAnswer(ctx, userID, roots.ID, stringToolArg(args, "project"), stringToolArg(args, "chat_id"), stringToolArg(args, "message"))
+				result, err := api.continueOnlineAnswer(ctx, userID, sessionID, roots.ID, stringToolArg(args, "project"), stringToolArg(args, "chat_id"), stringToolArg(args, "message"))
 				if err != nil {
 					return "", err
 				}
@@ -208,30 +214,20 @@ func (api *StreamingAPI) registerServerProjectFilesTool(registrar definitionTool
 				if err != nil {
 					return "", err
 				}
+				if pick == nil && (action == "continue_on_machine" || server != "" || stringToolArg(args, "project") != "") {
+					project := strings.TrimSpace(stringToolArg(args, "project"))
+					c, err := desktopConnectionFor(userID, strings.TrimSpace(server))
+					if err != nil || c.Kind != desktopConnectionKindSSH || !validDirectRemoteProjectID(project) {
+						return "", fmt.Errorf("use the picker reference, or an exact personal machine ID and linked project")
+					}
+					pick = &continuePick{place: continuePlace{Kind: "ssh", Connection: c.ID, Project: project}}
+				}
 				if pick != nil {
 					ctx = context.WithValue(ctx, continuePickKey{}, pick)
 				}
-			}
-			if action == "continue_on_machine" {
-				if args["keep_ai_account"] == true {
-					return "", fmt.Errorf("an SSH machine uses its own account; confirm it there first")
+				if action == "continue_on_machine" {
+					action = "continue_online_propose"
 				}
-				dest := strings.TrimSpace(stringToolArg(args, "project"))
-				if pick != nil {
-					server, dest = pick.place.Connection, pick.place.Project
-				}
-				c, err := desktopConnectionFor(userID, strings.TrimSpace(server))
-				if err != nil || c.Kind != desktopConnectionKindSSH {
-					return "", fmt.Errorf("pass the machine_id from projects as server")
-				}
-				reply, moveErr := api.continueOnMachine(ctx, userID, roots.ID, self.Self.Key, self.Self.Name, c, dest, strings.TrimSpace(stringToolArg(args, "handoff_note")))
-				if moveErr != nil {
-					return "", moveErr
-				}
-				if pick != nil {
-					continuePicks.CompareAndDelete(src, pick)
-				}
-				return out(reply)
 			}
 			if action == "prepare_agent" {
 				target := strings.TrimSpace(stringToolArg(args, "project"))
@@ -320,6 +316,22 @@ func (api *StreamingAPI) registerServerProjectFilesTool(registrar definitionTool
 				request[key] = value
 			}
 		}
+		if c.Kind == desktopConnectionKindSSH {
+			if action != "write" || api.anotherPersonsTurn(sessionID, userID) {
+				return "", fmt.Errorf("only an active handoff can send a missing file to a machine")
+			}
+			continueOnlineCards.Lock()
+			plan := continueOnlineCards.plans[continueOnlineCardKey(userID, sessionID)]
+			allowed := plan != nil && plan.Machine && plan.Status == "moved" && plan.Done != nil && plan.macProject == roots.ID && plan.ProjectID == project && plan.conn.ID == c.ID
+			continueOnlineCards.Unlock()
+			if !allowed {
+				return "", fmt.Errorf("choose the machine and project from the current handoff")
+			}
+			c, err = handoffMachine(ctx, userID, roots.ID, c.ID, project)
+			if err != nil {
+				return "", err
+			}
+		}
 		body, err := callServerTool(ctx, userID, c, "files", request)
 		if err != nil {
 			return "", err
@@ -329,7 +341,7 @@ func (api *StreamingAPI) registerServerProjectFilesTool(registrar definitionTool
 	}
 	parameters := map[string]interface{}{
 		"type": "object", "required": []string{"action"}, "properties": map[string]interface{}{
-			"action":                map[string]interface{}{"type": "string", "enum": []string{"projects", "create_project", "create_agent", "prepare_agent", "continue_on_machine", "continue_online_plan", "continue_online_propose", "continue_online_answer", "move_chat_timer", "list", "search", "read", "write"}, "description": "projects lists the server projects you can open; create_project makes a new online project for this project's Team (name); continue_on_machine: only when the person explicitly asks to continue this chat in a project linked to this Mac project on a specific personal SSH machine, after prepare_agent. Pass the machine_id from projects as server, the project ID and handoff_note. Starts work in a new personal chat with recent conversation text, not files, tools, credentials or automations. Never use a device link as the connection. prepare_agent compares this chat with project before create_agent or after setup. Use project=here for this computer, a linked machine workspace_path for a machine, or a server project ID. A device link checks agent reach only; run here on that device to check its own setup. Missing apps and keys are project-only comparisons, not permission to copy personal credentials. Unknown checks are not readiness. create_agent makes a named agent in a server project you own or co-own (project, name); continue_online_plan shows what moving this chat online would take; continue_online_propose saves your changes and handoff note (changes, handoff_note) and starts the move by itself when you changed nothing and no GitHub key is missing, else shows the plan card for the person to check; continue_online_answer answers the online agent's question during the handoff (project, chat_id, message); list, search, read and write work on one project's files."},
+			"action":                map[string]interface{}{"type": "string", "enum": []string{"projects", "create_project", "create_agent", "prepare_agent", "continue_on_machine", "continue_online_plan", "continue_online_propose", "continue_online_answer", "move_chat_timer", "list", "search", "read", "write"}, "description": "projects lists the server projects you can open; create_project makes a new online project for this project's Team (name); continue_on_machine: only when the person explicitly asks to continue this chat in a project linked to this Mac project on a specific personal SSH machine, after prepare_agent. Pass the machine_id from projects as server, the project ID and handoff_note. Uses the same plan and review as continue_online_propose. For a machine, pass the same server and project to continue_online_plan first. Branches, setup and files are reviewed before sending; history is recent conversation text. Credentials, accounts and automations stay put. Never use a device link as the connection. prepare_agent compares this chat with project before create_agent or after setup. Use project=here for this computer, a linked machine workspace_path for a machine, or a server project ID. A device link checks agent reach only; run here on that device to check its own setup. Missing apps and keys are project-only comparisons, not permission to copy personal credentials. Unknown checks are not readiness. create_agent makes a named agent in a server project you own or co-own (project, name); continue_online_plan shows what moving this chat online would take; continue_online_propose saves your changes and handoff note (changes, handoff_note) and starts the move by itself when you changed nothing and no GitHub key is missing, else shows the plan card for the person to check; continue_online_answer answers the online agent's question during the handoff (project, chat_id, message); list, search, read and write work on one project's files."},
 			"install_company_skill": map[string]interface{}{"type": "string", "description": "prepare_agent only: on explicit request, install and enable one missing Company skill slug in the destination project and verify it. Omit for checks only."},
 			"schedule_id":           map[string]interface{}{"type": "string", "description": "move_chat_timer: only after this chat has continued online and the person requests the move. Choose one movable_timer_ids or movable_pr_watch_ids entry from continue_online_plan. A reporting PR Watcher starts a new history and requires the same GitHub login and PR head. The Mac timer stays disabled for its history. Paused timers stay paused online. Never for Watchers or workflow timers."},
 			"keep_ai_account":       map[string]interface{}{"type": "boolean", "description": "continue_online_propose: require the same server-backed AI account and carry the model and effort. Use when the plan verifies the same route or the person requires it. A mismatch stops the move; never retry without it unless the person chooses another account."},
