@@ -136,14 +136,14 @@ export function MotionDashboardVideoActions({ workspace, page }: { workspace: st
 
   const finished = videos.filter(video => video.status === 'completed')
   const elapsed = recording ? Math.max(0, Math.round((now - recording.started) / 1000)) : 0
-  return <div className="relative flex items-center gap-1.5">
+  return <div className="relative flex flex-col gap-1 border-t border-border pt-1 [&>button]:border-0 [&>button]:shadow-none">
     {canExport && <button type="button" onClick={() => setPanel(panel === 'export' ? null : 'export')} className={headerButton} aria-expanded={panel === 'export'}>
       {recording ? <Loader2 className="h-3.5 w-3.5 animate-spin"/> : <Clapperboard className="h-3.5 w-3.5"/>}{recording ? 'Recording…' : 'Export video'}
     </button>}
     <button type="button" onClick={() => setPanel(panel === 'videos' ? null : 'videos')} className={headerButton} aria-expanded={panel === 'videos'}>
       <Film className="h-3.5 w-3.5"/>Videos ({finished.length})
     </button>
-    {panel && <div className="absolute right-0 top-10 z-40 w-[360px] max-w-[90vw] rounded-lg border border-border bg-popover p-3 text-popover-foreground shadow-lg">
+    {panel && <div className="absolute right-0 top-full z-40 max-h-[55dvh] w-[360px] max-w-[85vw] overflow-y-auto rounded-lg border border-border bg-popover p-3 text-popover-foreground shadow-lg">
       {panel === 'export' && <div className="space-y-3 text-xs">
         <p className="text-sm font-semibold">Export video</p>
         {recording ? <div className="space-y-2">
