@@ -331,6 +331,7 @@ it('opens a Codex helper agent from its spawnAgent step', async () => {
     expect(read).toHaveBeenCalledWith('codex-chat', 'call-1')
   } finally {
     await act(async () => root.unmount())
+    follow.mockRestore()
     read.mockRestore()
   }
 })
@@ -368,6 +369,8 @@ it('keeps a running Antigravity command live when thinking and reply text come a
 // stayed unchanged. Exercise the actual composer and row renderer through ack.
 it('keeps a shared send across a stale read, then replaces it once with the attributed question and answer', async () => {
   const { ProjectAgentChat } = await import('../products/work/ProjectAgents')
+  const scroll = await import('./useTranscriptScroll')
+  const follow = vi.spyOn(scroll, 'followTranscriptLatest')
   const team = await import('../products/work/teamApi')
   const old = [{role:'user',text:'Earlier question'},{role:'assistant',text:'Earlier answer'}]
   let finish!: () => void
@@ -396,6 +399,7 @@ it('keeps a shared send across a stale read, then replaces it once with the attr
     })
     await act(async () => {input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',metaKey:true,bubbles:true,cancelable:true}))})
     expect(host.textContent).toContain('New question')
+    expect(follow).toHaveBeenCalledWith(expect.any(String))
     await act(async () => finish())
     expect(host.textContent).toContain('New question')
     fresh = true
@@ -404,6 +408,7 @@ it('keeps a shared send across a stale read, then replaces it once with the attr
     expect(host.textContent).toContain('Latest answer')
   } finally {
     await act(async () => root.unmount())
+    follow.mockRestore()
     read.mockRestore()
     vi.useRealTimers()
     host.remove()
