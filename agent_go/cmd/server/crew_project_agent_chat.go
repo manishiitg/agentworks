@@ -1,7 +1,6 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -16,7 +15,7 @@ import (
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 )
 
-// Project chat is not a Pair: membership comes from current project seats,
+// Project admission comes from current project seats, not a Pair invitation,
 // including direct Users when there is no linked Team.
 func (api *StreamingAPI) handleProjectAgents(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
@@ -129,14 +128,8 @@ func (api *StreamingAPI) handleProjectAgents(w http.ResponseWriter, r *http.Requ
 	id := uuid.NewString()
 	ctx = context.WithValue(ctx, UserContextKey, &UserClaims{UserID: a.StorageUser, Username: a.StorageUser})
 	ctx = context.WithValue(ctx, crewMacSharedAskKey{}, &crewMacSharedAsk{Sender: sender, SenderName: name, Owner: rec})
-	ctx = context.WithValue(ctx, deliveredAgentMessageKey{}, crewPairAttribution(sender, name, in.Message, id))
-	body, _ := json.Marshal(AgentProfileChatRequest{ConversationKey: key, Message: crewPairChatPrompt(name, in.Message)})
-	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "/api/agent-profiles/work/query", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Session-ID", a.Session)
-	req.Header.Set("Idempotency-Key", id)
 	log.Printf("[PROJECT_AGENT] event=send project=%q user=%q chat=%q", project, sender, key)
-	api.handleAgentProfileChatQuery(w, mux.SetURLVars(req, map[string]string{"id": crewProfileID}))
+	api.dispatchSharedChat(w, ctx, a.Session, sender, name, in.Message, id, nil, AgentProfileChatRequest{ConversationKey: key})
 }
 
 // Strip only generated envelopes on the shared read path, including transcripts

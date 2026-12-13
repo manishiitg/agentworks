@@ -327,9 +327,8 @@ func (api *StreamingAPI) handleCrewTeamPairSend(w http.ResponseWriter, r *http.R
 		externalError(w, http.StatusBadRequest, "attachment_failed", err.Error())
 		return
 	}
-	attribution := crewPairAttribution(admitted.senderID, admitted.senderName, msg, submissionID)
-	payload, _ := json.Marshal(AgentProfileChatRequest{
-		Message:              crewPairPromptWithAttachments(admitted.senderName, msg, attachmentPaths),
+	ctx := context.WithValue(r.Context(), UserContextKey, ownerClaims)
+	api.dispatchSharedChat(w, ctx, rec.SessionID, admitted.senderID, admitted.senderName, msg, submissionID, attachmentPaths, AgentProfileChatRequest{
 		DeliveryMode:         apicontract.ChatDeliveryMode(deliveryMode),
 		ConversationKey:      admitted.agent.ChatKey,
 		RequestedSkillID:     skillID,
@@ -337,11 +336,17 @@ func (api *StreamingAPI) handleCrewTeamPairSend(w http.ResponseWriter, r *http.R
 		WorkflowContextRefs:  refs,
 		AgentContextRefs:     agentRefs,
 	})
-	ctx := context.WithValue(r.Context(), UserContextKey, ownerClaims)
-	ctx = context.WithValue(ctx, deliveredAgentMessageKey{}, attribution)
+}
+
+// Both audiences use the same online turn. Admission, storage identity and
+// permitted context are resolved by the caller, never by a client mode flag.
+func (api *StreamingAPI) dispatchSharedChat(w http.ResponseWriter, ctx context.Context, session, sender, name, message, submissionID string, paths []string, turn AgentProfileChatRequest) {
+	ctx = context.WithValue(ctx, deliveredAgentMessageKey{}, crewPairAttribution(sender, name, message, submissionID))
+	turn.Message = crewPairPromptWithAttachments(name, message, paths)
+	payload, _ := json.Marshal(turn)
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "/api/agent-profiles/work/query", bytes.NewReader(payload))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Session-ID", rec.SessionID)
+	req.Header.Set("X-Session-ID", session)
 	req.Header.Set("Idempotency-Key", submissionID)
 	req = mux.SetURLVars(req, map[string]string{"id": crewProfileID})
 	api.handleAgentProfileChatQuery(w, req)

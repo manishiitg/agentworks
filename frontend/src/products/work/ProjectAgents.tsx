@@ -1,9 +1,10 @@
 import { openTerminalConversation, useShownTerminalConversation } from './terminalConversationSelection'
+import { SharedChatComposer } from './TeamAgentAsk'
 import { NativeMessages } from './TerminalConversation'
 import { agentApi } from '../../services/api'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Cloud, Paperclip, Send, Users, X } from 'lucide-react'
+import { Cloud, Users, X } from 'lucide-react'
 import { linkedAgentProjects, teamRequest, type TeamTarget } from './teamApi'
 import { isLocalDeployment } from '../productSurfaceConfig'
 
@@ -103,7 +104,6 @@ export function ProjectAgentChat({target,selection,close,onShared}: {target: Tea
   const [lines,setLines] = useState<Line[]>([])
   const [error,setError] = useState('')
   const [pending,setPending] = useState(false)
-  const [draft,setDraft] = useState('')
   const [retry,setRetry] = useState(0)
   const tail = useRef<HTMLDivElement>(null)
   const tab = encodeURIComponent(selection.tab)
@@ -129,26 +129,29 @@ export function ProjectAgentChat({target,selection,close,onShared}: {target: Tea
     return () => { controller.abort(); window.clearTimeout(timer) }
   }, [project,connection,path,reviewing,retry])
   useEffect(() => { tail.current?.scrollIntoView({block:'nearest'}) }, [lines.length])
-  const [attachment, setAttachment] = useState<File>()
-  const [uploaded, setUploaded] = useState<string>()
-  async function submit() {
-    if (pending || (reviewing ? !review : !draft.trim() && !attachment)) return
+  // Keep uploads scoped to the signed-in sender. Reuse successful uploads on retry.
+  const uploads = useRef(new WeakMap<File, string>())
+  async function sendProject(text: string, files: File[]) {
+    const paths: string[] = []
+    for (const file of files) {
+      const saved = uploads.current.get(file) || (await agentApi.uploadCrewChatFile(file, project, connection)).filepath
+      if (!saved) throw new Error('The file did not arrive. Attach it again.')
+      uploads.current.set(file, saved)
+      paths.push(saved)
+    }
+    const message = paths.length ? [text, '📁 Files in context: ' + paths.join(', ')].filter(Boolean).join('\n\n') : text
+    await teamRequest(target, path, 'POST', {message})
+    setError('')
+    setRetry(n => n + 1)
+  }
+  async function promote() {
+    if (pending || !review) return
     setPending(true); setError('')
     try {
-      // Upload as the signed-in sender, not as the agent's creator. Reuse the file if only delivery failed.
-      let message = draft
-      if (!reviewing && attachment) {
-        const path = uploaded || (await agentApi.uploadCrewChatFile(attachment, project, connection)).filepath
-        if (!path) throw new Error('The file did not arrive. Attach it again.')
-        setUploaded(path)
-        message = [draft, '📁 Files in context: ' + path].filter(Boolean).join('\n\n')
-      }
-      await teamRequest(target,path,'POST',reviewing ? {review_key:review?.review_key} : {message})
-      if (reviewing) {
-        window.dispatchEvent(new Event('project-agents-changed'))
-        onShared?.(selection.tab, review!.title)
-      } else { setAttachment(undefined); setUploaded(undefined); setDraft(''); setRetry(n => n+1) }
-    } catch(e) { setError(errorText(e)); if (reviewing) setReview(undefined) }
+      await teamRequest(target,path,'POST',{review_key:review.review_key})
+      window.dispatchEvent(new Event('project-agents-changed'))
+      onShared?.(selection.tab, review.title)
+    } catch(e) { setError(errorText(e)); setReview(undefined) }
     finally { setPending(false) }
   }
   const title = review?.title || selection.title
@@ -166,25 +169,12 @@ export function ProjectAgentChat({target,selection,close,onShared}: {target: Tea
         </div>
       </>}
       {error && <div role="alert" className="text-destructive">{error} <button className="underline" onClick={() => {setError('');setRetry(n=>n+1)}}>Refresh</button></div>}
-      {attachment && <div className="flex items-center gap-2 text-sm">
-        <span className="truncate">{uploaded ? 'Uploaded' : 'Share with everyone in this project'} · {attachment.name}</span>
-        <button disabled={pending} aria-label="Remove attachment" onClick={() => { setAttachment(undefined); setUploaded(undefined) }}><X size={16}/></button>
-      </div>}
-      <form onSubmit={e=>{e.preventDefault();void submit()}} className="flex items-center justify-end gap-2">
-        {reviewing ? <button type="button" onClick={close}>Cancel</button> : <>
-          <label className="cursor-pointer p-2" title="Attach a file for everyone in this project">
-            <Paperclip size={16}/>
-            <input type="file" className="sr-only" aria-label="Attach file" disabled={pending}
-              onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) { setAttachment(file); setUploaded(undefined) } }}/>
-          </label>
-          <textarea rows={draft.includes('\n') ? 5 : 1} className="min-w-0 flex-1 rounded-lg border bg-transparent p-2"
-            aria-label="Message project agent" placeholder="Message everyone and the agent" value={draft} disabled={pending}
-            onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void submit() }
-            }}/>
-        </>}
-        <button className="rounded-lg bg-primary px-3 py-2 font-medium text-primary-foreground disabled:opacity-50" disabled={pending || (reviewing ? !review : !draft.trim() && !attachment)} aria-label={reviewing?'Make project agent':'Send'}>{reviewing ? 'Make project agent' : <Send size={16}/>}</button>
-      </form>
+      {reviewing ? <form onSubmit={e=>{e.preventDefault();void promote()}} className="flex items-center justify-end gap-2">
+        <button type="button" onClick={close}>Cancel</button>
+        <button className="rounded-lg bg-primary px-3 py-2 font-medium text-primary-foreground disabled:opacity-50" disabled={pending || !review}>Make project agent</button>
+      </form> : <SharedChatComposer tabId={selection.tab} target={target} agentId={selection.tab} name={title}
+        person="Project owners" place="online" working={false} joined sendProject={sendProject}
+        actions={<span className="text-xs text-muted-foreground">Shared with project</span>} onPairEnded={setError} />}
   </>
   if (!reviewing) return <div className="mx-auto flex h-full min-h-0 w-full max-w-3xl flex-col gap-2 px-4 pb-4 text-sm">
     {body}
