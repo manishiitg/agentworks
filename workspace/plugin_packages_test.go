@@ -88,6 +88,8 @@ func TestPluginReleaseLifecycle(t *testing.T) {
 	r.Digest = p.Digest
 	r.Selected = []string{"demo"}
 	a := change(r).Installed[0].Current
+	pinned := map[string]any{"name": a.Skills[0].Alias, "plugin_path": pluginDocumentPath(a.ID, a.Digest, a.Skills[0].Alias)}
+	call("/files", pinned, 200)
 	if len(a.Skills) != 1 {
 		t.Fatal("selection ignored")
 	}
@@ -117,6 +119,7 @@ func TestPluginReleaseLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := change(r).Installed[0].Current
+	call("/files", pinned, 409)
 	if b.Version != "2" {
 		t.Fatal("update lost")
 	}

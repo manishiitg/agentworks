@@ -19,6 +19,7 @@ import (
 )
 
 type nativeSkillChoice struct {
+	generated   bool
 	ID          string `json:"id"`
 	Name        string `json:"name"`
 	Description string `json:"description"`
@@ -28,6 +29,8 @@ type nativeSkillChoice struct {
 }
 
 type nativeSkillCatalog struct {
+	projected map[string]preparedPlugin
+	adapter   pluginAdapter
 	Skills    []nativeSkillChoice `json:"skills"`
 	Provider  string              `json:"provider"`
 	Prepared  bool                `json:"prepared"`
@@ -137,8 +140,26 @@ func currentNativeSkillChoices(snapshot runtimeSkillsResponse, requestedProvider
 		if snapshot.Provider == "claude-code" && !claudecode.NativeSkillInvocable(name) {
 			continue
 		}
+		generated := false
+		for _, f := range skill.Files {
+			if f.Path == path.Join(path.Dir(skill.FilePath), ".agentworks-managed") && f.Error == "" {
+				generated = true
+				break
+			}
+		}
+		if skill.PluginRelease != "" {
+			if !generated || projectOnly {
+				continue
+			}
+			if out.projected == nil {
+				out.projected = map[string]preparedPlugin{}
+				out.adapter.Transport = snapshot.Transport
+			}
+			out.projected[name] = preparedPlugin{release: skill.PluginRelease, body: skill.Content, file: native.Path}
+			continue
+		}
 		hash := sha256.Sum256([]byte(snapshot.SessionID + "\x00" + snapshot.Provider + "\x00" + snapshot.Directory + "\x00" + skill.FilePath))
-		out.Skills = append(out.Skills, nativeSkillChoice{ID: hex.EncodeToString(hash[:16]), Name: name, Description: skill.Frontmatter.Description, Source: "Prepared for this chat", Provider: snapshot.Provider, NativePath: native.Path})
+		out.Skills = append(out.Skills, nativeSkillChoice{generated: generated, ID: hex.EncodeToString(hash[:16]), Name: name, Description: skill.Frontmatter.Description, Source: "Prepared for this chat", Provider: snapshot.Provider, NativePath: native.Path})
 	}
 	for _, skill := range out.Skills {
 		listed[skill.Name] = true
@@ -241,6 +262,20 @@ func appendProjectSkillChoices(r *http.Request, out *nativeSkillCatalog, request
 	if err != nil || inv == nil || len(inv.Skills) == 0 {
 		return
 	}
+	// A legacy managed copy without a release marker cannot take precedence.
+	aliases := map[string]bool{}
+	for _, s := range inv.Skills {
+		if s.SourceType == "plugin" {
+			aliases[strings.ToLower(s.FolderName)] = true
+		}
+	}
+	kept := out.Skills[:0]
+	for _, c := range out.Skills {
+		if !c.generated || !aliases[strings.ToLower(c.Name)] {
+			kept = append(kept, c)
+		}
+	}
+	out.Skills = kept
 	listed := make(map[string]bool, len(out.Skills)*2)
 	for _, existing := range out.Skills {
 		if n := strings.ToLower(strings.TrimSpace(existing.Name)); n != "" {
@@ -251,6 +286,10 @@ func appendProjectSkillChoices(r *http.Request, out *nativeSkillCatalog, request
 		}
 	}
 	provider := firstNonEmptyTrimmed(requestedProvider, out.Provider)
+	if len(out.projected) > 0 && provider == out.Provider {
+		versions := probeCodingCLIVersions(r.Context(), []string{provider})
+		out.adapter = pluginAdapterFor(provider, out.adapter.Transport, versions[provider])
+	}
 	added := 0
 	for _, sk := range inv.Skills {
 		if sk.Builtin || sk.Managed || sk.ValidationError != "" {
@@ -272,8 +311,9 @@ func appendProjectSkillChoices(r *http.Request, out *nativeSkillCatalog, request
 		source := "Project skill"
 		selector := projectSkillSourcePrefix + folder
 		if sk.SourceType == "plugin" {
-			source = "Plugin · " + sk.Source
-			selector = fmt.Sprintf("plugin:%x", sha256.Sum256([]byte(sk.FilePath)))
+			out.Skills = append(out.Skills, out.pluginChoice(sk, provider))
+			added++
+			continue
 		}
 		out.Skills = append(out.Skills, nativeSkillChoice{
 			ID:          selector,
@@ -366,8 +406,15 @@ func (api *StreamingAPI) prepareRequestedSkill(r *http.Request, req *QueryReques
 		if strings.HasPrefix(skill.ID, "plugin:") {
 			name := skill.Name
 			req.requestedSkillName = name
+			if skill.NativePath != "" {
+				log.Printf("[PLUGINS] event=skill_requested session=%s provider=%s transport=%s version=%q host=%s mode=native id=%s", session, provider, catalog.adapter.Transport, catalog.adapter.Version, catalog.adapter.Host, skill.ID)
+				if strings.TrimSpace(req.Query) == "" {
+					req.Query = "[Skill requested: " + name + "]"
+				}
+				return r.WithContext(llmtypes.WithNativeSkill(r.Context(), session, llmtypes.NativeSkill{Name: name, Path: skill.NativePath})), nil
+			}
 			req.Query = fmt.Sprintf("[Plugin skill requested. Load %q with read_skill and follow its instructions. Load supporting files through the same skill.]\n\n%s", name, req.Query)
-			log.Printf("[PLUGINS] event=skill_requested session=%s provider=%s name=%q", session, provider, name)
+			log.Printf("[PLUGINS] event=skill_requested session=%s provider=%s host=%s mode=reader id=%s reason=no_matching_native_release", session, provider, pluginHost(), skill.ID)
 			return r, nil
 		}
 		if strings.HasPrefix(skill.ID, projectSkillSourcePrefix) {

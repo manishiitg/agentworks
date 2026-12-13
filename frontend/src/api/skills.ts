@@ -53,6 +53,9 @@ export interface PackageSkill {
 }
 
 export interface PackageRelease {
+  format?: string
+  unavailable?: string[]
+  adapters?: { provider: string; version?: string; host: string; transport: string; native_if_prepared: boolean; reason: string }[]
   id: string
   name: string
   version: string

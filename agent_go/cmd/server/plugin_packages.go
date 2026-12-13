@@ -30,6 +30,12 @@ func projectPluginRequest(ctx context.Context, root string, input pluginbundle.R
 		log.Printf("[PLUGINS] event=refused user=%s project=%s reason=package_check", user.UserID, ref.Root)
 		return nil, err
 	}
+	if input.Action == "inspect" {
+		if preview, ok := result["preview"].(map[string]any); ok && preview["skills"] != nil {
+			preview["adapters"] = pluginAdapters(ctx)
+			log.Printf("[PLUGINS] event=compatibility project=%s host=%s package=%v digest=%v", ref.Root, pluginHost(), preview["id"], preview["digest"])
+		}
+	}
 	if input.Action != "list" {
 		log.Printf("[PLUGINS] event=package action=%q user=%s project=%s selected=%d", input.Action, user.UserID, ref.Root, len(input.Selected))
 	}

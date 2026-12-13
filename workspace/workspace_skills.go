@@ -409,7 +409,7 @@ func handleWorkspaceSkillList(c *gin.Context) {
 					log.Printf("[PLUGINS] event=skip project=%s package=%s reason=content_missing", req.WorkspacePath, p.Current.ID)
 					continue
 				}
-				documents = append(documents, workspaceSkillDocument{Name: s.Alias, FilePath: "plugins/" + p.Current.ID + "/" + p.Current.Digest + "/" + s.Alias + "/SKILL.md", Content: string(guide), Source: p.Current.Name, SourceType: "plugin", UsedBy: used[s.Alias]})
+				documents = append(documents, workspaceSkillDocument{Name: s.Alias, FilePath: pluginDocumentPath(p.Current.ID, p.Current.Digest, s.Alias), Content: string(guide), Source: p.Current.Name, SourceType: "plugin", UsedBy: used[s.Alias]})
 			}
 		}
 	}
@@ -594,7 +594,8 @@ func handleWorkspaceSkillImport(c *gin.Context) {
 func handleWorkspaceSkillFiles(c *gin.Context) {
 	var req struct {
 		workspaceSkillRequest
-		Guide bool `json:"guide"` // SKILL.md too
+		PluginPath string `json:"plugin_path"`
+		Guide      bool   `json:"guide"` // SKILL.md too
 	}
 	if err := c.ShouldBindJSON(&req); err != nil || !safeSkillName(req.Name) {
 		c.JSON(400, gin.H{"error": "invalid skill request"})
@@ -608,6 +609,10 @@ func handleWorkspaceSkillFiles(c *gin.Context) {
 		return
 	}
 	locations := w.readLocations(req.Name)
+	if req.PluginPath != "" && len(locations) > 0 {
+		c.JSON(409, gin.H{"error": "plugin shadowed by a local skill"})
+		return
+	}
 	if len(locations) == 0 {
 		idx, err := w.pluginIndex()
 		if err != nil {
@@ -618,6 +623,10 @@ func handleWorkspaceSkillFiles(c *gin.Context) {
 			for _, s := range p.Current.Skills {
 				if s.Alias != req.Name {
 					continue
+				}
+				if req.PluginPath != "" && req.PluginPath != pluginDocumentPath(p.Current.ID, p.Current.Digest, s.Alias) {
+					c.JSON(409, gin.H{"error": "plugin release changed"})
+					return
 				}
 				files, err := w.pluginFiles(s)
 				if err != nil {
@@ -780,4 +789,8 @@ func handleWorkspaceSkillSource(c *gin.Context) {
 		}
 	}
 	c.JSON(200, gin.H{"success": true})
+}
+
+func pluginDocumentPath(id, digest, alias string) string {
+	return "plugins/" + id + "/" + digest + "/" + alias + "/SKILL.md"
 }

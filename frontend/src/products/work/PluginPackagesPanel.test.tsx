@@ -12,6 +12,8 @@ it('shows an inspect step, sends only the chosen skills and retains the selectio
   const root = createRoot(host)
   const changed = vi.fn()
   const preview: PackageRelease = {
+    unavailable: ['hooks'],
+    adapters: [{ provider: 'codex-cli', version: '1.0', transport: 'app-server', host: 'local-darwin', native_if_prepared: true, reason: 'requires_matching_release' }],
     id: 'demo', version: '1', source: 'example/demo', choice: '', name: 'demo', digest: 'preview',
     skills: ['one', 'two'].map(name => ({ name, description: 'skill', files: 2, scripts: ['scripts/check.sh'], hash: name, alias: name })),
   }
@@ -30,6 +32,8 @@ it('shows an inspect step, sends only the chosen skills and retains the selectio
   await act(async () => root.render(<PluginPackagesPanel workspacePath="Crew/example" onChanged={changed} />))
   await act(async () => { host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
   expect(host.textContent).toContain('scripts/check.sh')
+  expect(host.textContent).toContain('local-darwin')
+  expect(host.textContent).toContain('hooks')
   expect(changed).not.toHaveBeenCalled()
   await act(async () => host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[1].click())
   await click('Install 1 skill')

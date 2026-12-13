@@ -49,13 +49,15 @@ type Skill struct {
 	Setup       bool     `json:"setup,omitempty"`
 }
 type Release struct {
-	ID      string  `json:"id"`
-	Source  string  `json:"source"`
-	Choice  string  `json:"choice"`
-	Name    string  `json:"name"`
-	Version string  `json:"version"`
-	Digest  string  `json:"digest"`
-	Skills  []Skill `json:"skills"`
+	Format      string   `json:"format,omitempty"`
+	Unavailable []string `json:"unavailable,omitempty"`
+	ID          string   `json:"id"`
+	Source      string   `json:"source"`
+	Choice      string   `json:"choice"`
+	Name        string   `json:"name"`
+	Version     string   `json:"version"`
+	Digest      string   `json:"digest"`
+	Skills      []Skill  `json:"skills"`
 }
 type Bundle struct {
 	Release
@@ -205,7 +207,7 @@ type manifest struct {
 	Dependencies json.RawMessage `json:"dependencies"`
 }
 
-var manifests = []string{".claude-plugin/plugin.json", ".codex-plugin/plugin.json", "plugin.json"}
+var manifests = []string{".claude-plugin/plugin.json", ".codex-plugin/plugin.json", "plugin.json", "gemini-extension.json"}
 
 func pluginRoot(t tree, choice string) (tree, []string, string, error) {
 	for _, p := range []string{".claude-plugin/marketplace.json", ".agents/plugins/marketplace.json", ".codex-plugin/marketplace.json"} {
@@ -253,21 +255,58 @@ func pluginRoot(t tree, choice string) (tree, []string, string, error) {
 	return t, nil, choice, nil
 }
 
-func extension(fields map[string]any) string {
-	for k, v := range fields {
-		switch k {
-		case "hooks", "mcpServers", "lspServers", "agents", "commands", "servers", "requiredPlugins", "mcp", "apps", "dependencies":
-			if v != nil && fmt.Sprint(v) != "[]" && fmt.Sprint(v) != "map[]" {
-				return k
+// Runtime components are never installed as part of the skill adapter.
+// Only explicit optional declarations may be omitted. Dependencies always block.
+func components(fields map[string]any, t tree) ([]string, error) {
+	found := map[string]bool{}
+	var scan func(map[string]any)
+	scan = func(obj map[string]any) {
+		for k, v := range obj {
+			switch k {
+			case "hooks", "mcpServers", "lspServers", "agents", "commands", "servers", "requiredPlugins", "mcp", "apps", "dependencies", "subagents", "languageServers":
+				if v != nil && fmt.Sprint(v) != "[]" && fmt.Sprint(v) != "map[]" {
+					found[k] = true
+				}
 			}
-		}
-		if nested, ok := v.(map[string]any); ok {
-			if name := extension(nested); name != "" {
-				return name
+			if nested, ok := v.(map[string]any); ok {
+				scan(nested)
 			}
 		}
 	}
-	return ""
+	scan(fields)
+	for file := range t {
+		switch {
+		case file == ".mcp.json":
+			found["mcpServers"] = true
+		case file == ".lsp.json":
+			found["lspServers"] = true
+		case strings.HasPrefix(file, "hooks/"):
+			found["hooks"] = true
+		case strings.HasPrefix(file, "commands/"):
+			found["commands"] = true
+		case strings.HasPrefix(file, "agents/"):
+			found["agents"] = true
+		}
+	}
+	extra, _ := fields["agentworks"].(map[string]any)
+	optional, _ := extra["optionalComponents"].([]any)
+	var disabled []string
+	for name := range found {
+		disabled = append(disabled, name)
+	}
+	sort.Strings(disabled)
+	for _, name := range disabled {
+		ok := false
+		for _, v := range optional {
+			if v == name {
+				ok = true
+			}
+		}
+		if !ok || name == "dependencies" || name == "requiredPlugins" {
+			return nil, fmt.Errorf("requires %s support; choose an individual skill folder instead", name)
+		}
+	}
+	return disabled, nil
 }
 
 func parse(t tree, choice, source string) (Bundle, error) {
@@ -288,6 +327,11 @@ func parse(t tree, choice, source string) (Bundle, error) {
 	for _, p := range manifests {
 		if t[p] != nil {
 			candidates = append(candidates, p)
+		}
+	}
+	if len(candidates) == 0 && t["SKILL.md"] == nil {
+		if _, err := components(nil, t); err != nil {
+			return b, err
 		}
 	}
 	var m manifest
@@ -320,13 +364,10 @@ func parse(t tree, choice, source string) (Bundle, error) {
 		}
 		var fields map[string]any
 		_ = json.Unmarshal(t[selected], &fields)
-		if key := extension(fields); key != "" {
-			return b, fmt.Errorf("requires %s support; choose an individual skill folder instead", key)
-		}
-		for p := range t {
-			if p == ".mcp.json" || p == ".lsp.json" || strings.HasPrefix(p, "hooks/") || strings.HasPrefix(p, "agents/") || strings.HasPrefix(p, "commands/") {
-				return b, errors.New("this plugin includes runtime extensions; choose a skill-only package")
-			}
+		b.Format = selected
+		b.Unavailable, err = components(fields, t)
+		if err != nil {
+			return b, err
 		}
 		switch v := m.Skills.(type) {
 		case nil:
@@ -342,8 +383,10 @@ func parse(t tree, choice, source string) (Bundle, error) {
 			return b, errors.New("unsupported skills declaration")
 		}
 	} else if t["SKILL.md"] != nil {
+		b.Format = "single"
 		roots = []string{"."}
 	} else {
+		b.Format = "collection"
 		roots = []string{"*"}
 	}
 	dirs := map[string]bool{}
@@ -406,6 +449,9 @@ func parse(t tree, choice, source string) (Bundle, error) {
 		}
 		item := Skill{Name: name, Alias: name, Description: meta.Description, Files: len(files), Setup: strings.HasPrefix(name, "setup-") && (meta.Invocable == nil || *meta.Invocable)}
 		for f := range files {
+			if strings.HasSuffix(f, "/SKILL.md") || strings.EqualFold(f, "SKILL.md") && f != "SKILL.md" {
+				return b, fmt.Errorf("nested or duplicate skill document in %s", dir)
+			}
 			if strings.HasPrefix(f, ".git/") || strings.HasPrefix(f, ".env") || strings.HasPrefix(f, ".agentworks") || f == ".company-skill-source.json" || f == ".brain-source.json" {
 				return b, fmt.Errorf("remove private files from %s", dir)
 			}

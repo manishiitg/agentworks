@@ -81,6 +81,14 @@ export function PluginPackagesPanel({ workspacePath, onChanged, packageId }: { w
       {preview ? <>
         <strong className="break-all">{preview.name} · {label(preview)}</strong>
         <p className="break-all text-xs text-muted-foreground">{preview.source === 'zip' ? 'Local ZIP · Publisher unverified' : 'GitHub · ' + preview.source} · This project</p>
+        {!!preview.unavailable?.length && <p role="status">Optional features staying off · {preview.unavailable.join(', ')}</p>}
+        {!!preview.adapters?.length && <details className="text-xs">
+          <summary className="cursor-pointer">CLI compatibility · {preview.adapters[0].host}</summary>
+          <p className="my-2 text-muted-foreground">Only selected skills are installed. AgentWorks can read them when native invocation is unavailable. Account access is checked in chat.</p>
+          {preview.adapters.map(a => <p key={a.provider} className="break-words py-0.5">
+            <strong>{a.provider}</strong> · {a.version || 'Version unverified'} · {a.native_if_prepared ? 'Native when prepared' : a.reason === 'update_required' ? 'Update required for native use' : 'AgentWorks reader'}
+          </p>)}
+        </details>}
         {previous && <p>Current release · {label(previous)}</p>}
         <p className="rounded-md bg-muted p-2 text-xs">Review the source before installing. Scripts are stored as files. Nothing runs during installation.</p>
         <div className="flex gap-2">
