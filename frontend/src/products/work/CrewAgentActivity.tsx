@@ -16,14 +16,15 @@ const CLI_LABELS: Record<string, string> = {
   'muse-cli': 'Muse',
 }
 
-/** Human-readable CLI + model label for an AI step (#7648). */
-export function formatAgentCli(provider?: string, model?: string): { cli: string; full: string } | null {
+/** Human-readable CLI + model label for an AI step (#7648, #7675). */
+export function formatAgentCli(provider?: string, model?: string): { cli: string; model: string; full: string } | null {
   const rawProvider = provider?.trim() || ''
   const rawModel = model?.trim() || ''
   if (!rawProvider && !rawModel) return null
   const cli = rawProvider ? (CLI_LABELS[rawProvider] ?? rawProvider) : rawModel
-  const full = rawProvider && rawModel ? `${cli} · ${rawModel}` : cli
-  return { cli, full }
+  const displayModel = rawProvider && rawModel ? rawModel : ''
+  const full = displayModel ? `${cli} · ${displayModel}` : cli
+  return { cli, model: displayModel, full }
 }
 
 /** Adds newly read items; a tool's end record replaces its start, where it first appeared. */
