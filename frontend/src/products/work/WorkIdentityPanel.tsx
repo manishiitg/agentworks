@@ -268,7 +268,7 @@ export function WorkIdentityPanel({ workspacePath, projectId, shared, projectTit
   // as extra tabs in the project settings header.
   const settingsTabs = visibleTabs.filter(option => option.value === 'general' || option.value === 'memory')
   const isSettingsTab = activeTab === 'general' || activeTab === 'memory'
-  const panelTitle = visibleTabs.find(option => option.value === activeTab)?.label ?? 'Settings'
+  const panelTitle = activeTab === 'skills' && product.profileId === 'work' ? 'Plugins' : visibleTabs.find(option => option.value === activeTab)?.label ?? 'Settings'
   useEffect(() => {
     console.info('[PROJECT_SETTINGS] event=panel_shown', { project: projectId, panel: activeTab })
   }, [projectId, activeTab])

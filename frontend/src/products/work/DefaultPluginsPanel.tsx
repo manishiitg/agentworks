@@ -1,15 +1,15 @@
 import { useState } from 'react'
 import { refreshPlugins, useDefaultPlugins } from '../../commands/defaultPlugins'
 
-export function DefaultPluginsPanel({ workspacePath }: { workspacePath: string }) {
+export function DefaultPluginsPanel({ workspacePath, command }: { workspacePath: string; command?: string }) {
   const { catalog, saving, error } = useDefaultPlugins(workspacePath)
   const [confirm, setConfirm] = useState('')
   const button = 'rounded-md border border-border px-2 py-1 text-xs hover:bg-muted disabled:opacity-50'
-  return <section className="space-y-3 p-3 text-sm" aria-label="Default plugins">
+  return <section className="space-y-3 p-3 text-sm" aria-label="Built-in commands">
     <p className="text-xs text-muted-foreground">Included with AgentWorks. Changes apply to everyone in this project. Existing chats stay intact.</p>
     {error && <div role="alert">{error} <button type="button" className={button} onClick={() => void refreshPlugins(workspacePath)}>Retry</button></div>}
     {!catalog && !error && <p>Loading plugins…</p>}
-    {catalog?.plugins.map(plugin => {
+    {catalog?.plugins.filter(p => !command || p.command === command).map(plugin => {
       const change = () => {
         setConfirm('')
         void refreshPlugins(workspacePath, { id: plugin.id, installed: !plugin.installed })

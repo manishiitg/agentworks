@@ -23,6 +23,7 @@ interface SkillsManagerPanelProps {
   onAddViaChat?: (skill: Skill) => void
   onBeforeUninstall?: () => Promise<void>
   onUninstalled?: (folderName: string) => Promise<void> | void
+  renderInventory?: (skills: Skill[], open: (name: string) => void) => React.ReactNode
   headerAction?: React.ReactNode
   /** Crew presents one inventory, including legacy project skill files. */
   additionalSkills?: Skill[]
@@ -43,7 +44,7 @@ export default function SkillsManagerPanel({
   selectedSkills = [], onToggleSkill, workspacePath,
   emptySelectionText = 'No skills installed here. Ask the agent to add or create one.',
   selectionScopeLabel = 'main chat', manageOwnScroll = true,
-  onAddViaChat, onBeforeUninstall, onUninstalled, headerAction,
+  onAddViaChat, onBeforeUninstall, onUninstalled, headerAction, renderInventory,
   additionalSkills = [], groupBySource = true, showRefresh = false, onOpenFile,
   profileId, profileVersion, customOnly = false, allowManage = false,
 }: SkillsManagerPanelProps) {
@@ -203,7 +204,7 @@ export default function SkillsManagerPanel({
   const reading = inventory.find(skill => skill.folder_name === viewedSkill)
   return (
     <div className={`${manageOwnScroll ? 'flex min-h-0 flex-1 flex-col' : 'flex flex-col'} gap-2`}>
-      {(headerAction || showRefresh) && <WorkspacePanelActions>
+      {(!renderInventory || !reading) && (headerAction || showRefresh) && <WorkspacePanelActions>
         {headerAction}
         {showRefresh && <button type="button" onClick={() => { void loadSkills() }} disabled={uninstalling || isLoading}
           title="Refresh skills" aria-label="Refresh skills"
@@ -217,11 +218,11 @@ export default function SkillsManagerPanel({
         {(isLoading && loadedScope !== scope) ? <div className="flex gap-2 py-4 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading skills...</div>
           : loadedScope === scope && <div className="space-y-6">
             {reading ? <section ref={readerView} tabIndex={-1} aria-label={`Skill instructions: ${reading.frontmatter.name}`} className="outline-none">
-              <WorkspacePanelBack label="Back to Skills" onBack={() => setViewedSkill(null)} />
+              <WorkspacePanelBack label={renderInventory ? "Back to Plugins" : "Back to Skills"} onBack={() => setViewedSkill(null)} />
               {row(reading, true)}
             </section> : <>
             {!customOnly && profileId && defaults && !defaults.modesReported && <p className="text-xs text-muted-foreground">This server reports profile defaults only. Builder and Run inclusion is unavailable.</p>}
-            {groups.map(group => <section key={group.title || 'skills'} aria-label={group.title || 'Installed skills'}>
+            {renderInventory ? renderInventory(inventory, setViewedSkill) : groups.map(group => <section key={group.title || 'skills'} aria-label={group.title || 'Installed skills'}>
               {group.title && <div className="mb-3"><h3 className="text-sm font-semibold">{group.title} <span className="ml-1 text-xs font-normal text-muted-foreground">{group.skills.length}</span></h3><p className="mt-1 text-xs leading-5 text-muted-foreground">{group.description}</p></div>}
               {group.skills.length ? <div className="overflow-hidden rounded-lg border border-border">{[...group.skills].sort((a, b) => a.frontmatter.name.localeCompare(b.frontmatter.name)).map(skill => row(skill))}</div> : <p className="rounded-lg border border-dashed border-border px-3 py-4 text-xs text-muted-foreground">{group.title === 'Platform skills' ? 'No platform skills available.' : emptySelectionText}</p>}
             </section>)}

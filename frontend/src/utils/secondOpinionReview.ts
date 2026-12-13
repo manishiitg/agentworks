@@ -184,7 +184,7 @@ function sourceTab(tabId: string) {
 }
 
 export function reviewUnavailableReason(tabId: string): string | null {
-  if (pluginRemoved('review', tabId)) return 'This command was removed. Restore it in Skills → Default plugins.'
+  if (pluginRemoved('review', tabId)) return 'This command was removed. Restore it in Plugins → Manage built-ins.'
   return sourceTab(tabId) ? null : 'Open one of your own project chats to ask another model to review it.'
 }
 

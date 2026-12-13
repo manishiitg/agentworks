@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Lock, Search } from 'lucide-react'
 import { companySkillsApi, formatCompanySkillVersion, type CompanySkillPackage, type CompanySkillSummary } from '../../api/companySkills'
-import { skillsApi } from '../../api/skills'
+import { WorkspacePanelBack, useWorkspacePanelChatDraft } from '../../components/workspace/WorkspacePanelNavigation'
+import { useDefaultPlugins } from '../../commands/defaultPlugins'
+import { InstalledPlugins } from './InstalledPlugins'
+import { skillsApi, type PluginRecord } from '../../api/skills'
 import DiscoverSkillsDialog from '../../components/skills/DiscoverSkillsDialog'
 import SkillsManagerPanel from '../../components/skills/SkillsManagerPanel'
 import { useChatStore } from '../../stores/useChatStore'
@@ -23,10 +26,16 @@ export function WorkSkillsPanel({ workspacePath, projectId, tabId, onSelectedSki
   const product = useProjectProduct()
   const [discover, setDiscover] = useState(false)
   const [revision, setRevision] = useState(0)
-  const [mode, setMode] = useState<'installed' | 'company' | 'plugins' | 'packages'>('installed')
+  const [mode, setMode] = useState<'installed' | 'company' | 'plugins' | 'packages' | 'options'>('installed')
+  const work = product.profileId === 'work'
+  const draft = useWorkspacePanelChatDraft(tabId)
+  const [drafting, setDrafting] = useState(false)
+  const [command, setCommand] = useState<string>()
+  const [packageId, setPackageId] = useState<string>()
   const [localCompanyAvailable, setLocalCompanyAvailable] = useState(false)
   const local = isLocalDeployment()
   useEffect(() => {
+    if (work && mode !== 'options') return
     if (!local) {
       setLocalCompanyAvailable(false)
       return
@@ -40,7 +49,7 @@ export function WorkSkillsPanel({ workspacePath, projectId, tabId, onSelectedSki
         if (!cancelled) setLocalCompanyAvailable(false)
       })
     return () => { cancelled = true }
-  }, [local, workspacePath])
+  }, [local, workspacePath, mode, work])
   const showCompanyTab = !local || localCompanyAvailable
   const selectedSkills = useChatStore(state => state.chatTabs[tabId]?.config.selectedSkills || EMPTY_SKILLS)
   const pendingSkillSaves = useRef<Promise<void>>(Promise.resolve())
@@ -75,57 +84,55 @@ export function WorkSkillsPanel({ workspacePath, projectId, tabId, onSelectedSki
     }
   }
 
+  const installInChat = async () => {
+    setDrafting(true)
+    try {
+      await draft('Show me what this plugin includes and ask before installing it in this project.\n\nPlugin name or link: ')
+    } catch (cause) {
+      useChatStore.getState().addToast(cause instanceof Error ? cause.message : 'Could not open project chat.', 'error')
+    } finally {
+      setDrafting(false)
+    }
+  }
+  const secondary = 'rounded-md border border-border px-2.5 py-1.5 text-xs font-medium hover:bg-muted'
+  const openPackages = (id?: string) => { setPackageId(id); setMode('packages') }
+  const openDefaults = (name?: string) => { setCommand(name); setMode('plugins') }
+  const discoverButton = <button type="button" onClick={() => setDiscover(true)} className={secondary}>Discover &amp; import…</button>
   return <>
-    {(showCompanyTab || product.profileId === 'work') && (
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
-        <div role="tablist" aria-label="Project skills source" className="inline-flex flex-wrap rounded-md bg-muted p-0.5 text-xs">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === 'installed'}
-            onClick={() => setMode('installed')}
-            className={`rounded px-2.5 py-1 font-medium transition-colors ${mode === 'installed' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
-          >
-            Installed
-          </button>
-          {showCompanyTab && <button
-            type="button"
-            role="tab"
-            aria-selected={mode === 'company'}
-            onClick={() => setMode('company')}
-            className={`rounded px-2.5 py-1 font-medium transition-colors ${mode === 'company' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
-          >
-            Company
-          </button>}
-          {product.profileId === 'work' && <button type="button" role="tab" aria-selected={mode === 'packages'}
-            onClick={() => setMode('packages')}
-            className={`rounded px-2.5 py-1 font-medium ${mode === 'packages' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>
-            Plugins
-          </button>}
-          {product.profileId === 'work' && <button type="button" role="tab" aria-selected={mode === 'plugins'}
-            onClick={() => setMode('plugins')}
-            className={`rounded px-2.5 py-1 font-medium ${mode === 'plugins' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>
-            Default plugins
-          </button>}
-        </div>
-        <button type="button" onClick={() => setDiscover(true)} className="rounded-md border border-border px-2.5 py-1 text-xs hover:bg-muted">
-          Discover &amp; import…
-        </button>
-      </div>
-    )}
-
-    {mode === 'packages' && product.profileId === 'work' ? (
-      <PluginPackagesPanel key={workspacePath} workspacePath={workspacePath} onChanged={() => {
+    {work && mode !== 'installed' && <WorkspacePanelBack label="Back to Plugins" onBack={() => setMode('installed')} />}
+    {!work && showCompanyTab && <div className="flex flex-wrap gap-2 pb-3">
+      <button type="button" aria-pressed={mode === 'installed'} className={secondary} onClick={() => setMode('installed')}>Installed</button>
+      <button type="button" aria-pressed={mode === 'company'} className={secondary} onClick={() => setMode('company')}>Company</button>
+      {discoverButton}
+    </div>}
+    {mode === 'options' && <div className="flex flex-col items-start gap-3">
+      <h3 className="text-sm font-medium">More install options</h3>
+      {showCompanyTab && <button type="button" className={secondary} onClick={() => setMode('company')}>Company</button>}
+      <button type="button" className={secondary} onClick={() => openPackages()}>GitHub, marketplace or ZIP</button>
+      {discoverButton}
+    </div>}
+    {mode === 'options' ? null : mode === 'packages' && work ? (
+      <PluginPackagesPanel packageId={packageId} key={workspacePath} workspacePath={workspacePath} onChanged={() => {
         const store = useChatStore.getState()
         for (const tab of Object.values(store.chatTabs)) {
           if (tab.metadata?.agentProfileProjectId === projectId) store.setTabMetadata(tab.tabId, { agentProfileRuntimeDirty: true })
         }
         setRevision(value => value + 1)
       }} />
-    ) : mode === 'plugins' && product.profileId === 'work' ? <DefaultPluginsPanel key={workspacePath} workspacePath={workspacePath} /> : mode === 'installed' || !showCompanyTab ? (
+    ) : mode === 'plugins' && work ? <DefaultPluginsPanel command={command} key={workspacePath} workspacePath={workspacePath} /> : mode === 'installed' || (!work && !showCompanyTab) ? (
       <SkillsManagerPanel
         key={revision}
-        headerAction={showCompanyTab || product.profileId === 'work' ? undefined : <button type="button" onClick={() => setDiscover(true)} className="rounded-md border border-border px-3 py-1.5 text-sm hover:bg-muted">Discover &amp; import…</button>}
+        headerAction={work ? (
+          <button type="button" disabled={drafting} onClick={() => void installInChat()} className="rounded-md bg-primary px-3 py-2 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50">Install in chat</button>
+        ) : showCompanyTab ? undefined : discoverButton}
+        renderInventory={work ? (skills, openSkill) => <>
+          <ProjectPluginList key={workspacePath} workspacePath={workspacePath} skills={skills} openSkill={openSkill}
+            openPackage={openPackages} openCommand={openDefaults} />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <button type="button" className={secondary} onClick={() => openDefaults()}>Manage built-ins</button>
+            <button type="button" className="py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground" onClick={() => setMode('options')}>More install options</button>
+          </div>
+        </> : undefined}
         compact
         manageOwnScroll={false}
         customOnly
@@ -151,6 +158,33 @@ export function WorkSkillsPanel({ workspacePath, projectId, tabId, onSelectedSki
 
     {discover && <DiscoverSkillsDialog key={workspacePath} workspacePath={workspacePath} close={() => setDiscover(false)} onImported={() => setRevision(value => value + 1)} />}
   </>
+}
+
+function ProjectPluginList({ workspacePath, ...props }: {
+  workspacePath: string
+} & Omit<React.ComponentProps<typeof InstalledPlugins>, 'catalog' | 'packages' | 'pending'>) {
+  const { catalog, error } = useDefaultPlugins(workspacePath)
+  const [records, setRecords] = useState<PluginRecord[]>()
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    if (!catalog?.can_manage) return
+    let generation = 0
+    const load = () => {
+      const request = ++generation
+      void skillsApi.packages(workspacePath, { action: 'list' }).then(result => {
+        if (request === generation) { setRecords(result.installed); setFailed(false) }
+      }).catch(() => { if (request === generation) setFailed(true) })
+    }
+    load()
+    window.addEventListener('focus', load)
+    return () => { generation++; window.removeEventListener('focus', load) }
+  }, [workspacePath, catalog?.can_manage])
+  const pending = !error && !failed && (!catalog || (catalog.can_manage && !records))
+  return <div>
+    {pending && <p role="status" className="text-xs text-muted-foreground">Loading plugins…</p>}
+    {(error || failed) && <p role="alert" className="mb-2 text-xs text-destructive">Some plugins couldn’t load. Refresh to try again.</p>}
+    <InstalledPlugins {...props} catalog={catalog} packages={catalog?.can_manage ? records ?? [] : []} pending={pending} />
+  </div>
 }
 
 function CompanySkillsProjectBrowser({ workspacePath, onChanged, onUninstalled }: {

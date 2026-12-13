@@ -36,7 +36,7 @@ export function crewProjectMenuItems({ panels, allowedProducts, enabledPanels, p
   add('dashboard', 'Build', 'Artifacts', LayoutDashboard)
   add('workflow', 'Build', 'Workflow', Route)
   add('schedules', 'Build', 'Automations', Zap)
-  if (!enabledPanels || enabledPanels.has('skills')) add('memory', 'Integrations', 'Skills', Sparkles, 'skills')
+  if (!enabledPanels || enabledPanels.has('skills')) add('memory', 'Integrations', 'Plugins', Sparkles, 'skills')
   add('files', 'Build', 'Files', Files)
   add('database', 'Build', 'Database', Database)
   // A project on an SSH machine runs there: it has no browser of its own, can't reach this Mac's

@@ -24,7 +24,7 @@ export interface ProductPanel<Id extends string = string> { id: Id; label: strin
 export const WORK_PANELS: Record<'views' | 'ops' | 'setup', ProductPanel<WorkWorkspaceView>[]> = {
   views: [
     { id: 'dashboard', label: 'Artifacts', icon: LayoutDashboard },
-    { id: 'memory', label: 'Memory & skills', icon: Brain },
+    { id: 'memory', label: 'Memory & plugins', icon: Brain },
     { id: 'browser', label: 'Browser', icon: Monitor },
     { id: 'workflow', label: 'Workflow', icon: Route },
     { id: 'schedules', label: 'Automations', icon: Zap },
@@ -112,7 +112,7 @@ export const WORKFLOW_PANEL_SECTIONS: Partial<Record<string, PanelSection[]>> = 
 }
 export const WORK_PANEL_SECTIONS: Partial<Record<string, PanelSection[]>> = {
   mcp: [{ id: 'laptop', label: 'Local laptop', keywords: 'computer folders terminal' }, { id: 'slack-account', label: 'Slack account', keywords: 'personal slack' }, ...INTEGRATION_SECTIONS.filter(section => section.id !== 'skills')], identity: WORK_IDENTITY_SECTIONS, schedules: [{ id: 'workflows', label: 'Workflows', keywords: 'steps sequence plan' }, ...AUTOMATION_SECTIONS.filter(section => section.id !== 'bots' && section.id !== 'chats')],
-  memory: [{ id: 'memory', label: 'Memory' }, { id: 'skills', label: 'Skills' }],
+  memory: [{ id: 'memory', label: 'Memory' }, { id: 'skills', label: 'Plugins' }],
 }
 export const VAULT_PANEL_SECTIONS: Partial<Record<string, PanelSection[]>> = { people: VAULT_PEOPLE_SECTIONS }
 

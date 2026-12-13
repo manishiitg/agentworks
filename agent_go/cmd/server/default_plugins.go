@@ -53,7 +53,7 @@ func allowDefaultPlugin(w http.ResponseWriter, r *http.Request, root, command st
 	for _, p := range defaultPlugins {
 		if p.Command == command && removed[p.ID] {
 			log.Printf("[PLUGINS] event=refused project=%s command=%s reason=removed", root, command)
-			externalError(w, 403, "plugin_removed", "This command was removed. Ask a project owner to restore it in Skills → Default plugins.")
+			externalError(w, 403, "plugin_removed", "This command was removed. Ask a project owner to restore it in Plugins → Manage built-ins.")
 			return false
 		}
 	}

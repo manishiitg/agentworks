@@ -11,7 +11,7 @@ export const CREW_STARTER_TYPES = [
       { id: 'files', label: 'Files' },
       { id: 'mcp:connected', label: 'MCPs' },
       { id: 'shell', label: 'Terminal' },
-      { id: 'memory:skills', label: 'Skills' },
+      { id: 'memory:skills', label: 'Plugins' },
     ],
   },
   {
@@ -44,7 +44,7 @@ export const CREW_STARTER_TYPES = [
     example: 'Help process invoices, answer support questions or onboard customers.',
     shortcuts: [
       { id: 'identity:general', label: 'Instructions & identity' },
-      { id: 'memory:skills', label: 'Skills' },
+      { id: 'memory:skills', label: 'Plugins' },
       { id: 'files', label: 'Files' },
       { id: 'mcp:team', label: 'Team' },
     ],
@@ -56,7 +56,7 @@ export const CREW_STARTER_TYPES = [
     example: 'Use skills and Python code for precise steps, then run on a schedule or an event.',
     shortcuts: [
       { id: 'schedules', label: 'Automations' },
-      { id: 'memory:skills', label: 'Skills' },
+      { id: 'memory:skills', label: 'Plugins' },
     ],
   },
   {
