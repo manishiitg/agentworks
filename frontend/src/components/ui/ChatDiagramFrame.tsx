@@ -1,10 +1,12 @@
-import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { Check, Copy, Download, Loader2 } from 'lucide-react'
 import { diagramPng, downloadDiagram } from './exportChatDiagram'
 
 export function useDiagramViewportWidth(viewportRef: RefObject<HTMLDivElement | null>, active = true) {
   const [width, setWidth] = useState<number | null>(null)
-  useLayoutEffect(() => {
+  // Measure in a passive effect (not useLayoutEffect) so mounting diagrams
+  // inside message_list never forces synchronous commit-phase nested updates (#7593).
+  useEffect(() => {
     if (!active) return
     const host = viewportRef.current
     if (!host) return

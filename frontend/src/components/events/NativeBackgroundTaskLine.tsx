@@ -62,21 +62,28 @@ export function backgroundTaskLine(record: Record<string, unknown>, now: number)
 // formats elapsed time; it never ends a task or assigns a parent's tokens.
 export function NativeBackgroundTaskLine({ record, sessionId }: { record: Record<string, unknown>; sessionId?: string }) {
   const showTools = useChatDisplayStore(state => state.showTools)
+  const hiddenRunningCommand = record.kind === 'background_command' && record.state === 'started'
+  const needsHelperOwnershipCheck = Boolean(
+    sessionId && !hiddenRunningCommand && record.kind === 'helper' && record.provider === 'claude-code',
+  )
   // A subagent's own conversation is read by the chat's own person only (the subagent route); in someone else's chat
   // (watching or pairing, the server's can_write=false) the line stays plain text (#6280).
-  const othersChat = useChatStore(state => !!sessionId && Object.values(state.chatTabs).some(tab => tab.sessionId === sessionId && tab.metadata?.agentProfileTabCanWrite === false))
+  const othersChat = useChatStore(state =>
+    needsHelperOwnershipCheck && Object.values(state.chatTabs).some(tab => tab.sessionId === sessionId && tab.metadata?.agentProfileTabCanWrite === false),
+  )
   const [open, setOpen] = useState(false)
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
-    if (record.state !== 'started') return
+    if (record.state !== 'started' || hiddenRunningCommand) return
     setNow(Date.now())
-    const timer = setInterval(() => setNow(Date.now()), 1000)
+    const timer = setInterval(() => { if (!document.hidden) setNow(Date.now()) }, 1000)
     return () => clearInterval(timer)
-  }, [record.work_id, record.state])
-  const line = backgroundTaskLine(record, now)
+  }, [record.work_id, record.state, hiddenRunningCommand])
   // A running background command is shown once, in the line above the message box with its Stop; the chat gets its
   // line when it ends (owner, 26 Nov: "one background task shows 3 times").
-  if (!line || (record.kind === 'background_command' && record.state === 'started')) return null
+  if (hiddenRunningCommand) return null
+  const line = backgroundTaskLine(record, now)
+  if (!line) return null
   const dot = record.state === 'started' && <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-primary/70" aria-hidden="true" />
   const command = record.kind === 'background_command' && typeof record.command_label === 'string' ? record.command_label.trim() : ''
   const title = command && showTools ? command : (record.kind === 'helper' || showTools) && typeof record.name === 'string' ? record.name : undefined

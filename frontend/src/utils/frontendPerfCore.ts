@@ -96,6 +96,22 @@ const MAX_EVENTS_PER_WINDOW = 100
 const SAFE_IDENT_RE = /^[A-Za-z0-9_.:/-]{1,48}$/
 const TOKEN_LIKE_SEGMENT_RE = /^(?:eyJ[A-Za-z0-9_-]{12,}|[A-Za-z0-9_-]{36,})$/
 
+// Passive hover events queued behind an unrelated long task are not user
+// interactions and otherwise flood slow_interaction logs (#7593).
+export const PASSIVE_HOVER_EVENT_TYPES: ReadonlySet<string> = new Set([
+  'pointerenter',
+  'pointerleave',
+  'pointerover',
+  'pointerout',
+  'mouseover',
+  'mouseout',
+])
+
+export function isPassiveHoverEvent(eventType: string | null | undefined): boolean {
+  if (typeof eventType !== 'string' || !eventType) return false
+  return PASSIVE_HOVER_EVENT_TYPES.has(eventType.trim().toLowerCase())
+}
+
 function round1(value: number): number {
   if (!Number.isFinite(value)) return 0
   return Math.round(value * 10) / 10
@@ -301,6 +317,7 @@ export class FrontendPerfCollector {
     presentationDelayMs?: number
   }): void {
     if (!Number.isFinite(entry.durationMs) || entry.durationMs < this.interactionThresholdMs) return
+    if (isPassiveHoverEvent(entry.eventType)) return
     if (this.slowInteractions.length >= MAX_EVENTS_PER_WINDOW) return
     this.slowInteractions.push({
       ts: this.nowIso(),

@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   describeSafeTarget,
   FrontendPerfCollector,
+  isPassiveHoverEvent,
   scrubAttributionName,
   scrubRoute,
   type FrontendPerfRecord,
@@ -116,6 +117,17 @@ describe('frontendPerfCore', () => {
       target: textarea,
       durationMs: 12, // below 40ms threshold -> ignored
     })
+    for (const hoverEvent of ['pointerenter', 'pointerleave', 'pointerover', 'pointerout', 'mouseover', 'mouseout']) {
+      expect(isPassiveHoverEvent(hoverEvent)).toBe(true)
+      collector.recordSlowInteraction({
+        eventType: hoverEvent,
+        target: plainDiv,
+        durationMs: 1200, // passive hover -> ignored (#7593)
+      })
+    }
+    expect(isPassiveHoverEvent('pointerdown')).toBe(false)
+    expect(isPassiveHoverEvent('click')).toBe(false)
+    expect(isPassiveHoverEvent('keydown')).toBe(false)
 
     const records = collector.drain(false)
     const serialized = JSON.stringify(records)
