@@ -72,7 +72,7 @@ func personTypedChatTurn(ctx context.Context, req QueryRequest, sessionID string
 //     askOnly/PinRunMode), bots (BotPlatform), webhooks/API/function triggers, and any agent message passed on
 //     from a blocked turn.
 func personOwnVaultTurn(ctx context.Context, req QueryRequest, sessionID string, askOnly bool) bool {
-	if shared, err := projectAgentSession(req.AgentProfileConversationKey, sessionID); shared || err != nil {
+	if projectAgentSession(req.AgentProfileConversationKey, sessionID) {
 		return false
 	}
 	if sender := strings.TrimSpace(req.SharedAgentSender); sender != "" {

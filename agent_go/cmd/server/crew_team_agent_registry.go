@@ -60,6 +60,22 @@ func crewTeamDefaultInTeam(choice *bool) bool {
 	return true // every new chat in a Team project starts Team: listed and readable (owner, 12 Dec, #7509; replaces #7404 Private)
 }
 
+// crewTeamNewAgentInTeam is how person's new agent in t starts. An online project's agent (on its own record, or a
+// Team's copy of it) follows the online rule (crewServerNewAgentInTeam); a Mac Team's: an explicit choice wins,
+// otherwise Team unless its maker chose Private for their new agents.
+func crewTeamNewAgentInTeam(t crewTeam, person string, choice *bool) bool {
+	saved := crewTeamNewAgentDefault(t, person)
+	if !IsLocalMode() && crewLivesOnServer(t.ProjectID) {
+		return crewServerNewAgentInTeam(t.ProjectID, person, choice, saved)
+	}
+	if project, ok := crewTeamMemberProjectID(person); ok && project != t.ProjectID {
+		if maker := crewTeamProjectMaker(person); maker != "" && !IsLocalMode() {
+			return crewServerNewAgentInTeam(project, maker, choice, saved)
+		}
+	}
+	return crewTeamDefaultInTeam(choice) && saved != crewShareOnlyMe
+}
+
 // A new agent has no rule of its own: no limits (it helps teammates as it helps its person). Saved agents keep theirs.
 func crewTeamDefaultRule() crewTeamAgentRule {
 	return crewTeamAgentRule{}
@@ -101,7 +117,7 @@ func assignCrewTeamAgentIDsFastReadOnly(t crewTeam, filename string, people []cr
 	}
 	acceptedByPerson := make([][]crewTeamAgent, len(people))
 	for i := range people {
-		if !t.memberOrProject(people[i].UserID) && !crewServerProjectBuilder(t.ProjectID, people[i].UserID) {
+		if !t.memberOrProject(people[i].UserID) && !crewServerProjectMaker(t.ProjectID, people[i].UserID) {
 			continue
 		}
 		accepted := make([]crewTeamAgent, 0, len(people[i].Agents))
@@ -209,7 +225,7 @@ func assignCrewTeamAgentIDsWithDefaultCtx(ctx context.Context, t crewTeam, peopl
 		byChat[chat] = id
 	}
 	for i := range people {
-		if !current.memberOrProject(people[i].UserID) && !crewServerProjectBuilder(current.ProjectID, people[i].UserID) {
+		if !current.memberOrProject(people[i].UserID) && !crewServerProjectMaker(current.ProjectID, people[i].UserID) {
 			people[i].Agents = nil
 			continue
 		}
@@ -258,8 +274,7 @@ func assignCrewTeamAgentIDsWithDefaultCtx(ctx context.Context, t crewTeam, peopl
 			record, ok := current.Agents[id]
 			if !ok {
 				id = crewTeamAgentIDPrefix + uuid.NewString()
-				// An explicit choice wins; otherwise a new chat is Team unless its maker chose Private for their new agents.
-				inTeam := crewTeamDefaultInTeam(a.initialInTeam) && crewTeamNewAgentDefault(current, people[i].UserID) != crewShareOnlyMe
+				inTeam := crewTeamNewAgentInTeam(current, people[i].UserID, a.initialInTeam)
 				record = crewTeamRegisteredAgent{ID: id, OwnerID: people[i].UserID, Tab: tab, InTeam: inTeam, Rule: crewTeamDefaultRule()}
 				created = append(created, record)
 				changed = true

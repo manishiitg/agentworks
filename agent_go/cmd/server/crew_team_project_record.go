@@ -109,7 +109,7 @@ func crewTeamNewAgentDefault(t crewTeam, owner string) string {
 func crewTeamProjectRecordTarget(ctx context.Context, project, person, key string) (string, string, string) {
 	online, isProject := crewTeamMemberProjectID(person)
 	maker := crewTeamProjectMaker(person)
-	if !isProject || maker == "" || online == project || !crewServerProjectBuilder(online, maker) {
+	if !isProject || maker == "" || online == project || !crewServerProjectMaker(online, maker) {
 		return project, person, key
 	}
 	t, err := readCrewTeamRecord(project)
@@ -147,15 +147,15 @@ func crewServerNotifyLinkedTeams(project string) {
 	queueCrewOfflineLinkedCopies(project)
 }
 
-// setCrewTeamProjectAgentDefault saves how maker's new agents in the online project start ("" is the Team default),
-// on the project's own record.
+// setCrewTeamProjectAgentDefault saves how maker's new agents in the online project start (only_me or whole_team;
+// "" is the online default, crewServerAgentsStartInTeam), on the project's own record.
 func setCrewTeamProjectAgentDefault(project, maker, value string) error {
 	dir, err := crewTeamDir(project)
 	if err != nil {
 		return err
 	}
 	if _, err = os.Stat(filepath.Join(dir, "team.json")); os.IsNotExist(err) {
-		if value != crewShareOnlyMe {
+		if value == "" {
 			return nil
 		}
 		owner := ownerOfCrewProjectID(project)
@@ -168,14 +168,14 @@ func setCrewTeamProjectAgentDefault(project, maker, value string) error {
 		mu := crewTeamRecordMutex(dir)
 		mu.Lock()
 		defer mu.Unlock()
-		t := crewTeam{RegistryVersion: 1, ProjectID: project, OwnerID: owner, People: []crewTeamPerson{}, Agents: map[string]crewTeamRegisteredAgent{}, AgentDefaults: map[string]string{maker: crewShareOnlyMe}, Revision: 1}
+		t := crewTeam{RegistryVersion: 1, ProjectID: project, OwnerID: owner, People: []crewTeamPerson{}, Agents: map[string]crewTeamRegisteredAgent{}, AgentDefaults: map[string]string{maker: value}, Revision: 1}
 		return writeCrewTeamFileAtomic(dir, t)
 	}
 	_, err = updateCrewTeam(project, func(t *crewTeam) (bool, error) {
 		if t.AgentDefaults[maker] == value {
 			return false, nil
 		}
-		if value == crewShareOnlyMe {
+		if value != "" {
 			if t.AgentDefaults == nil {
 				t.AgentDefaults = map[string]string{}
 			}

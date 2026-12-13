@@ -2763,7 +2763,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                 {terminalConversation?.kind === 'project' ? <ProjectAgentChat
                   key={JSON.stringify([terminalConversation.identity,terminalConversation.target,terminalConversation.agent.id])}
                   selection={{tab:terminalConversation.agent.id,title:terminalConversation.agent.name}}
-                  target={terminalConversation.target} onStatus={updateProjectHeader} close={closeTerminalConversation}/>
+                  target={terminalConversation.target} onStatus={updateProjectHeader}/>
                   : terminalConversation ? <TerminalConversation key={`${terminalConversation.identity}:${terminalConversation.target.connection}:${terminalConversation.target.project}:${terminalConversation.agent.id}`} selection={terminalConversation} /> : sidebarToolTab ? (
                   <SidebarToolTabCanvas
                     tab={sidebarToolTab}

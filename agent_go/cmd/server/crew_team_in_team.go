@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentworksclient"
 	wf "github.com/manishiitg/coding-agent-loop/workspace/workflowfiles"
 )
 
@@ -149,6 +150,10 @@ func setCrewTeamAgentPurpose(ctx context.Context, project, person, key, purpose 
 	if err != nil {
 		return err
 	}
+	// An online project whose agents were never switched may have no Team folder yet.
+	if err = agentworksclient.EnsurePrivateDirectory(dir); err != nil {
+		return err
+	}
 	unlock, err := wf.LockWorkspace(ctx, dir)
 	if err != nil {
 		return err
@@ -201,7 +206,7 @@ func crewTeamOwnRows(ctx context.Context, t crewTeam, person string) []crewTeamA
 func crewTeamOwnAgent(ctx context.Context, project, person, key string) (crewTeam, string, error) {
 	t, err := readCrewTeam(project)
 	if err != nil || ownerOfCrewProjectID(project) != t.OwnerID {
-		if crewServerProjectBuilder(project, person) {
+		if crewServerProjectMaker(project, person) {
 			return crewServerEnsureOwnAgent(ctx, project, person, key)
 		}
 		return t, "", errCrewTeamAgentNotYours
@@ -234,7 +239,7 @@ func crewTeamOwnAgent(ctx context.Context, project, person, key string) (crewTea
 		log.Printf("[CREW_TEAM] project=%s event=agent_matched user=%s key=%q agent=%s by=name", project, logUsernameForUserID(person), key, named[0].ID)
 		return t, named[0].ID, nil
 	}
-	if crewServerProjectBuilder(project, person) {
+	if crewServerProjectMaker(project, person) {
 		return crewServerEnsureOwnAgent(ctx, project, person, key)
 	}
 	tabs := []string{}
@@ -268,6 +273,10 @@ func setCrewTeamAgentChoice(ctx context.Context, project, person, key string, in
 	project, person, key = crewTeamProjectRecordTarget(ctx, project, person, key)
 	dir, err := crewTeamDir(project)
 	if err != nil {
+		return err
+	}
+	// An online project whose agents were never switched may have no Team folder yet.
+	if err = agentworksclient.EnsurePrivateDirectory(dir); err != nil {
 		return err
 	}
 	unlock, err := wf.LockWorkspace(ctx, dir)

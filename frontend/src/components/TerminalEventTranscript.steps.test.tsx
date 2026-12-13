@@ -402,7 +402,7 @@ it('keeps a shared send across a stale read, then replaces it once with the attr
   const root = createRoot(host)
   vi.useFakeTimers()
   try {
-    await act(async () => root.render(<ProjectAgentChat target={{project:'example'}} selection={{tab:'example',title:'Shared agent'}} close={vi.fn()}/>))
+    await act(async () => root.render(<ProjectAgentChat target={{project:'example'}} selection={{tab:'example',title:'Shared agent'}}/>))
     expect(host.textContent).toContain('example-model')
     const input = host.querySelector('textarea')!
     await act(async () => {
@@ -464,7 +464,7 @@ it.each(['linked-server', undefined])('opens project attachments on the displaye
   const root = createRoot(host)
   try {
     useChatStore.setState({activeTabId:'background', chatTabs:{...chatTabs, background:{sessionId:'paired-mac-other'} as typeof chatTabs[string]}})
-    await act(async () => root.render(<ProjectAgentChat target={{project:'example', connection}} selection={{tab:'example',title:'Shared agent'}} close={vi.fn()}/>))
+    await act(async () => root.render(<ProjectAgentChat target={{project:'example', connection}} selection={{tab:'example',title:'Shared agent'}}/>))
     const thumbnail = host.querySelector<HTMLImageElement>('img[alt="chart.png"]')
     expect(thumbnail?.src).toBe('blob:chart')
     await act(async () => thumbnail!.click())

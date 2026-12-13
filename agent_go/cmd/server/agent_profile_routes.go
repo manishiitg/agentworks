@@ -1210,10 +1210,7 @@ func prepareProductConversationTurn(ctx context.Context, userID string, profile 
 			input.Engine, input.ModelID, input.ReasoningEffort = own.Engine, own.ModelID, own.ReasoningEffort
 		}
 	}
-	projectOwned, bindingErr := projectAgentSession(conversation.ConversationKey, conversation.SessionID)
-	if bindingErr != nil {
-		return QueryRequest{}, fmt.Errorf("could not check project agent setup")
-	}
+	projectOwned := projectAgentSession(conversation.ConversationKey, conversation.SessionID)
 	if projectOwned || crewSetupLocked(conversation.WorkspacePath, userID) {
 		// A project User (crew_setup_lock.go) always runs on the project's default model, whatever the
 		// request or a saved per-chat choice says (crew_setup_lock.go). The account is theirs or the company's, never
