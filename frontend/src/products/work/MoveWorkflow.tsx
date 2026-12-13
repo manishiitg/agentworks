@@ -12,7 +12,7 @@ type Placement = 'team' | 'machine'
 type Choice = { id: string; name: string }
 type Review = {
   projects?: Choice[]; blocked?: string[]; audience?: string
-  timers?: Choice[]; saved?: boolean; pending?: string[]
+  timers?: Choice[]; setup_pending?: boolean; saved?: boolean; pending?: string[]
   revision?: string; target_revision?: string; review_key?: string
 }
 
@@ -75,7 +75,7 @@ export function MoveWorkflow({page}: {page: ProjectWorkflowPage}) {
         </select>
       </label>
       {review.audience && <p className="break-words rounded bg-muted p-3">{review.audience}</p>}
-      {review.saved ? <p>Workflow installed. The receiving agent checked setup. See its chat for details.</p> : <>
+      {review.saved ? <p>Workflow installed. {review.setup_pending ? 'Setup verification is pending. Check the destination assistant’s chat for the result. No schedules moved.' : 'The receiving agent checked setup. See its chat for details.'}</p> : <>
         <p>The receiving agent checks the saved Python code and inputs without running it. Apps, data, logins and the original workflow stay here.</p>
         {!!review.timers?.length && <fieldset disabled={busy}><legend>Move schedules after setup passes</legend>
           {review.timers.map(t=><label className="block py-1" key={t.id}><input type="checkbox" checked={timers.includes(t.id)} onChange={e=>setTimers(e.target.checked?[...timers,t.id]:timers.filter(id=>id!==t.id))}/> {t.name}</label>)}

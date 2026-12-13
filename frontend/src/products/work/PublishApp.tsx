@@ -8,7 +8,7 @@ type Choice = { id: string; name: string }
 type Review = {
   review_key?: string
   table_review?: {Name:string; Columns:string[]; Rows:string}[]
-  saved?: boolean
+  setup_pending?: boolean; saved?: boolean
   pending?: string[]
   personal_machine?: boolean
   blocked?: string[]
@@ -153,6 +153,7 @@ export function PublishApp({ page, share = false }: { page: ProjectDashboardPage
       {review.saved ? <div className="space-y-3">
         <p>{review.projects?.find(item=>item.id===project)?.name}</p>
         <p>{review.audience}</p>
+        {review.setup_pending && <p role="status">App saved. Setup verification is pending. Check the destination assistant’s chat for the result. No schedules moved.</p>}
         {!!Object.keys(review.moved || {}).length && <p>Schedules moved · {Object.keys(review.moved || {}).length}</p>}
         {review.personal_machine ? <p>Open Apps in the dev box project.</p> : <a href={review.url} target="_blank" rel="noreferrer" className="block break-all text-primary underline">Open online app</a>}
       </div> : <div className="space-y-4">

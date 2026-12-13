@@ -376,3 +376,18 @@ func TestAppWorkflowRouteUsesOnlySelectedOwner(t *testing.T) {
 		}
 	}
 }
+
+// #7742: the caller stopped waiting while the assistant kept checking.
+func TestAppAgentWaitDeadlineIsNotSetupFailure(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 0)
+	defer cancel()
+	if got := appAgentCheckResult(ctx, "", ctx.Err()); got != "turn_timeout" {
+		t.Fatal(got)
+	}
+	if got := appAgentCheckResult(ctx, "Missing connection", nil); got != "agent_blocked" {
+		t.Fatal(got)
+	}
+	if got := appAgentCheckResult(ctx, "APP_READY\nChecked saved data", nil); got != "" {
+		t.Fatal(got)
+	}
+}
