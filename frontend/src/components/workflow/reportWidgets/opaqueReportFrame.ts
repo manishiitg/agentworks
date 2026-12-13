@@ -115,10 +115,7 @@ export class OpaqueReportFrame {
     source.search = ''; source.hash = ''
     const origin = new URL(options.runtimeUrl ? '.' : '/', source).href
     const head = `<base href="${origin}"><meta name="referrer" content="no-referrer"><script id="aw-native-document-config" type="application/json">${config}</script><script defer src="${source}"></script>`
-    let document = context.kind === 'html' ? html : withReportBootstrap(html)
-    const match = document.match(/<head[^>]*>/i)
-    if (match?.index !== undefined) { const end = match.index + match[0].length; document = document.slice(0, end) + head + document.slice(end) }
-    else document = head + document
+    const document = withReportBootstrap(html, head, context.kind)
     // Unlike an app-origin Blob, this URL stays opaque if someone opens the
     // document outside its sandbox, even while authored resources are loading.
     const bytes = new TextEncoder().encode(document)

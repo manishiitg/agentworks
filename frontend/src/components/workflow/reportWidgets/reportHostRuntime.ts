@@ -116,23 +116,15 @@ export const REPORT_BOOTSTRAP = `<script>(function(){
   window.report = api;
 })();</script>`
 
-// Placed immediately after <head> when present so it precedes any author script;
-// falls back to prepending for a fragment without a full document shell.
-export function withReportBootstrap(html: string): string {
-  if (html.includes('window.__reportQueuedCallbacks')) return html
-  const platformStyles = reportDaisyUiHead(html)
-  const bootstrap = platformStyles + REPORT_BOOTSTRAP
-  const headOpen = html.match(/<head[^>]*>/i)
-  if (headOpen?.index !== undefined) {
-    const at = headOpen.index + headOpen[0].length
-    return html.slice(0, at) + bootstrap + html.slice(at)
-  }
-  const htmlOpen = html.match(/<html[^>]*>/i)
-  if (htmlOpen?.index !== undefined) {
-    const at = htmlOpen.index + htmlOpen[0].length
-    return html.slice(0, at) + bootstrap + html.slice(at)
-  }
-  return bootstrap + html
+// Only inspect the document opening. A script can contain literal <header>
+// or even a complete HTML template (#7553).
+export function withReportBootstrap(html: string, head: string, kind: 'report' | 'html'): string {
+  const bootstrap = kind === 'report' && !html.includes('window.__reportQueuedCallbacks')
+    ? reportDaisyUiHead(html) + REPORT_BOOTSTRAP
+    : ''
+  const opening = /^(?:\s|<!--[\s\S]*?-->|<!doctype\s[^>]*>|<html(?:\s[^>]*)?>)*(?:<head(?:\s[^>]*)?>)?/i
+  const at = html.match(opening)?.[0].length ?? 0
+  return html.slice(0, at) + head + bootstrap + html.slice(at)
 }
 
 // App theme tokens (HSL triplets) exposed to the HTML report as CSS variables so
