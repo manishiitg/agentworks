@@ -113,7 +113,19 @@ func loadOneAttachable(workspaceAPIURL, workspacePath, folderName string) (*llmt
 
 	// Walk the skill folder for supporting files. Failures here are
 	// non-fatal — SKILL.md alone is still a valid attach.
-	skill.SupportingFiles = loadSkillSupportingFilesIn(workspaceAPIURL, workspacePath, folderName)
+	if parsed.SourceType == "plugin" {
+		var result struct {
+			Files []llmtypes.SkillFile `json:"files"`
+		}
+		if err := workspaceSkillCall(context.Background(), workspaceAPIURL, "files", map[string]any{"workspace_path": workspacePath, "name": folderName, "plugin_path": parsed.FilePath}, &result); err != nil {
+			return nil, fmt.Errorf("loading plugin release: %w", err)
+		}
+		skill.SupportingFiles = result.Files
+		skill.Metadata = map[string]string{"agentworks-release": PluginProjectionID(parsed.FilePath)}
+
+	} else {
+		skill.SupportingFiles = loadSkillSupportingFilesIn(workspaceAPIURL, workspacePath, folderName)
+	}
 	log.Printf("[SKILL_SOURCE] workspace=%q name=%q source=workspace file=%q sha256=%x", workspacePath, folderName, parsed.FilePath, sha256.Sum256([]byte(parsed.Content)))
 	return skill, nil
 }
@@ -167,4 +179,12 @@ func loadSkillSupportingFilesIn(workspaceAPIURL, workspacePath, folderName strin
 		return nil
 	}
 	return result.Files
+}
+
+// Bind the projection to its immutable release and alias, including all assets.
+func PluginProjectionID(filePath string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(filePath)))
+}
+func PluginBodyMatches(sk Skill, body string) bool {
+	return strings.TrimSpace(lazySkillBody(sk.FilePath, sk.FolderName, sk.Content)) == strings.TrimSpace(body)
 }

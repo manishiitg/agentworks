@@ -2,6 +2,7 @@ package skills
 
 import (
 	"fmt"
+	"gopkg.in/yaml.v3"
 	"io"
 	"io/fs"
 	"os"
@@ -19,6 +20,7 @@ type RuntimeFile struct {
 }
 
 type RuntimeSkill struct {
+	PluginRelease string `json:"-"`
 	Skill
 	Files []RuntimeFile `json:"files"`
 }
@@ -98,6 +100,17 @@ func ReadRuntimeInventory(dir string) (*RuntimeInventory, error) {
 				skill.ValidationError = readErr.Error()
 			}
 			item := RuntimeSkill{Skill: *skill, Files: []RuntimeFile{}}
+			if strings.Contains(body, "agentworks-release:") {
+				var marker struct {
+					Metadata struct {
+						Release string `yaml:"agentworks-release"`
+					} `yaml:"metadata"`
+				}
+				header, _, _ := strings.Cut(strings.TrimPrefix(body, "---"), "\n---")
+				if yaml.Unmarshal([]byte(header), &marker) == nil {
+					item.PluginRelease = marker.Metadata.Release
+				}
+			}
 			_ = fs.WalkDir(root.FS(), folder, func(file string, d fs.DirEntry, err error) error {
 				if file == folder {
 					return nil

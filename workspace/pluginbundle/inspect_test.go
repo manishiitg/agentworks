@@ -82,3 +82,24 @@ func TestPluginArchiveBounds(t *testing.T) {
 		}
 	}
 }
+
+func TestPluginOptionalComponents(t *testing.T) {
+	files := tree{"gemini-extension.json": []byte(`{"name":"tools","skills":"./skills","agentworks":{"optionalComponents":["hooks","mcpServers"]},"mcpServers":{"example":{}}}`), "skills/demo/SKILL.md": guide("demo"), "hooks/hooks.json": []byte("{}")}
+	b, err := parse(files, "", "zip")
+	if err != nil || fmt.Sprint(b.Unavailable) != "[hooks mcpServers]" || len(b.Files) != 1 || len(b.Files["demo"]) != 1 {
+		t.Fatalf("disabled %v, files %v: %v", b.Unavailable, len(b.Files), err)
+	}
+	files["skills/demo/extra/SKILL.md"] = guide("nested")
+	if _, err := parse(files, "", "zip"); err == nil {
+		t.Fatal("nested skill exposed")
+	}
+	delete(files, "skills/demo/extra/SKILL.md")
+	files["gemini-extension.json"] = []byte(`{"name":"tools","skills":"./skills"}`)
+	if _, err := parse(files, "", "zip"); err == nil {
+		t.Fatal("ignored required hook")
+	}
+	delete(files, "gemini-extension.json")
+	if _, err := parse(files, "", "zip"); err == nil {
+		t.Fatal("ignored implicit hook")
+	}
+}
