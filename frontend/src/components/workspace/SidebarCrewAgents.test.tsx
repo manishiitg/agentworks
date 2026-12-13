@@ -388,6 +388,18 @@ it("keeps a teammate's grouped paired agent in its group when its tab is not ope
  } finally { f.closedExtra = []; f.groups = {}; f.teamAgentsByKey = {}; await act(async () => root.unmount()) }
 })
 
+// #7839: a paired teammate chat listed under this project's Team key is not added again as a shared-with-you row.
+it('lists a paired teammate chat once when the Team also lists it as shared', async () => {
+ const host = document.createElement('div'), root = createRoot(host)
+ f.teamAgentsByKey = { 'crew:team:m': { id: 'm1', can_pair_write: true } }
+ f.team = { view: { agents: [{ id: 'm1', key: 'm', name: 'native agents', chat_invited: true, owner_id: 'teammate' }] } }
+ f.extra = [{ tabId: 't', key: 'crew:team:m', name: 'native agents', ownerId: 'teammate', owner: 'Maya' }]
+ try {
+  await act(async () => root.render(<SidebarCrewAgents projectId="crew" onSelect={f.select}/>))
+  expect(host.textContent?.split('native agents').length).toBe(2)
+ } finally { f.extra = []; f.team = {}; f.teamAgentsByKey = {}; await act(async () => root.unmount()) }
+})
+
 // #3504: the person moves a fork out from under its agent from its menu or by dragging it out; a note offers putting it
 // back, and a refused move says so with Try again.
 it('moves a fork out of its agent from the menu or by dragging, and puts it back', async () => {
