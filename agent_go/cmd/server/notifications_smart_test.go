@@ -21,6 +21,16 @@ func setupSmartNotifyEnv(t *testing.T, user string, prefs notifyPrefs, devices [
 	t.Setenv("AGENTWORKS_LOCAL_MODE", "0")
 	resetNotifySmartStateForTest()
 	t.Cleanup(resetNotifySmartStateForTest)
+	clearFocusForUser := func() {
+		notifyFocus.Range(func(k, value any) bool {
+			if entry, ok := value.(notifyFocusEntry); ok && entry.user == user {
+				notifyFocus.Delete(k)
+			}
+			return true
+		})
+	}
+	clearFocusForUser()
+	t.Cleanup(clearFocusForUser)
 
 	var mu sync.Mutex
 	var sent []notifyMessage
@@ -42,6 +52,18 @@ func setupSmartNotifyEnv(t *testing.T, user string, prefs notifyPrefs, devices [
 		out := make([]notifyMessage, len(sent))
 		copy(out, sent)
 		return out
+	}
+}
+
+func waitForNotifyCount(t *testing.T, getSent func() []notifyMessage, want int, timeout time.Duration) []notifyMessage {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		sent := getSent()
+		if len(sent) >= want || time.Now().After(deadline) {
+			return sent
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 
@@ -95,8 +117,7 @@ func TestNotifySmartMacActiveDelayedFallbackAndCancel(t *testing.T) {
 	if len(getSent()) != 0 {
 		t.Fatalf("expected 0 immediate pushes while active on Mac, got %d", len(getSent()))
 	}
-	time.Sleep(400 * time.Millisecond)
-	sent := getSent()
+	sent := waitForNotifyCount(t, getSent, 1, 2*time.Second)
 	if len(sent) != 1 || sent[0].Title != "Backend API needs you" {
 		t.Fatalf("expected 1 escalated fallback push, got %+v", sent)
 	}
@@ -271,8 +292,7 @@ func TestNotifySmartFinishedBurstCoalescing(t *testing.T) {
 	if len(getSent()) != 1 {
 		t.Fatalf("expected subsequent finished turns to buffer, got %d", len(getSent()))
 	}
-	time.Sleep(90 * time.Millisecond)
-	sent := getSent()
+	sent := waitForNotifyCount(t, getSent, 2, 2*time.Second)
 	if len(sent) != 2 {
 		t.Fatalf("expected 1 coalesced summary push after window (2 total), got %d: %+v", len(sent), sent)
 	}
@@ -470,8 +490,7 @@ func TestNotifySmartDelayedNotificationsRecheckAccess(t *testing.T) {
 		t.Fatal("expected own item to enter coalesce batch")
 	}
 
-	time.Sleep(100 * time.Millisecond)
-	sent := getSent()
+	sent := waitForNotifyCount(t, getSent, 2, 2*time.Second)
 	if len(sent) != 2 {
 		t.Fatalf("expected 1 filtered batch push (2 total), got %d: %+v", len(sent), sent)
 	}
@@ -573,8 +592,7 @@ func TestNotifySmartTeamNeedPerRequestCancelAndPendingCheck(t *testing.T) {
 	})
 
 	// Even without cancelling req-answered's timer, delivery-time pending check must skip it while req-open still fires.
-	time.Sleep(130 * time.Millisecond)
-	sent := getSent()
+	sent := waitForNotifyCount(t, getSent, 1, 2*time.Second)
 	if len(sent) != 1 || sent[0].Title != "Open request" {
 		t.Fatalf("expected only still-open request to fire delayed alert, got %+v", sent)
 	}
@@ -625,5 +643,115 @@ func TestNotifySettingsUpdatePhoneModeAndQuietHours(t *testing.T) {
 	api.handleNotifications(badRec, badReq)
 	if badRec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for invalid quiet_start, got %d", badRec.Code)
+	}
+}
+
+type blockingUserDirectoryStub struct {
+	delay time.Duration
+	mu    sync.Mutex
+	calls int
+}
+
+func (s *blockingUserDirectoryStub) record() {
+	s.mu.Lock()
+	s.calls++
+	s.mu.Unlock()
+	if s.delay > 0 {
+		time.Sleep(s.delay)
+	}
+}
+
+func (s *blockingUserDirectoryStub) Version(context.Context) (string, error) {
+	s.record()
+	return "1", nil
+}
+
+func (s *blockingUserDirectoryStub) Load(context.Context) (*userDirectory, string, error) {
+	s.record()
+	return &userDirectory{}, "1", nil
+}
+
+func (s *blockingUserDirectoryStub) Save(context.Context, *userDirectory) error {
+	s.record()
+	return nil
+}
+
+func TestNotifySmartScheduleDoesNotBlockOnUserDirectoryStore(t *testing.T) {
+	origDelay := notifyPhoneFallbackDelay
+	origGap := notifyFinishedCoalesceGap
+	origWin := notifyFinishedCoalesceWindow
+	notifyPhoneFallbackDelay = 120 * time.Millisecond
+	notifyFinishedCoalesceGap = 5 * time.Second
+	notifyFinishedCoalesceWindow = 120 * time.Millisecond
+	t.Cleanup(func() {
+		notifyPhoneFallbackDelay = origDelay
+		notifyFinishedCoalesceGap = origGap
+		notifyFinishedCoalesceWindow = origWin
+	})
+
+	stub := &blockingUserDirectoryStub{delay: 300 * time.Millisecond}
+	prevStore := userDirectoryStore
+	userDirectoryStore = stub
+	t.Cleanup(func() { userDirectoryStore = prevStore })
+
+	webDev := notifyDevice{ID: "phone-noblock", Kind: notifyKindWeb, Label: "iPhone · Safari", Sound: true}
+	api, getSent := setupSmartNotifyEnv(t, "u-noblock", notifyPrefs{}, []notifyDevice{webDev})
+
+	macTrue := true
+	api.notifySend(context.Background(), notifyJob{
+		event:     notifyEventNeedsYou,
+		session:   "sess-noblock",
+		owner:     "u-noblock",
+		macActive: &macTrue,
+		direct: []notifyDirect{{
+			user:    "u-noblock",
+			webOnly: true,
+			msg:     notifyMessage{Title: "Builder needs you", Body: "Approve?", Route: "/projects/p1", Session: "sess-noblock"},
+		}},
+	})
+	if len(getSent()) != 0 {
+		t.Fatalf("expected 0 immediate pushes while deferred, got %d", len(getSent()))
+	}
+	if !notifyCancelPhoneFallback("u-noblock", "sess-noblock", "focused") {
+		t.Fatal("expected deferred fallback to be cancelled before firing")
+	}
+
+	// Finished burst coalescing must also avoid blocking userDirectoryStore lookups after arming its timer.
+	// Prime the burst window first (immediate send), then reset stub counter before testing the coalesced timer path.
+	macFalse := false
+	api.notifySend(context.Background(), notifyJob{
+		event:     notifyEventFinished,
+		session:   "sess-nb-1",
+		owner:     "u-noblock",
+		macActive: &macFalse,
+		direct: []notifyDirect{{
+			user:    "u-noblock",
+			webOnly: true,
+			msg:     notifyMessage{Title: "First finished", Body: "Done", Route: "/projects/p1", Session: "sess-nb-1"},
+		}},
+	})
+	stub.mu.Lock()
+	stub.calls = 0
+	stub.mu.Unlock()
+	api.notifySend(context.Background(), notifyJob{
+		event:     notifyEventFinished,
+		session:   "sess-nb-2",
+		owner:     "u-noblock",
+		macActive: &macFalse,
+		direct: []notifyDirect{{
+			user:    "u-noblock",
+			webOnly: true,
+			msg:     notifyMessage{Title: "Second finished", Body: "Done", Route: "/projects/p1", Session: "sess-nb-2"},
+		}},
+	})
+	if len(getSent()) != 1 {
+		t.Fatalf("expected second finished turn to buffer without firing immediately, got %d", len(getSent()))
+	}
+
+	stub.mu.Lock()
+	calls := stub.calls
+	stub.mu.Unlock()
+	if calls != 0 {
+		t.Fatalf("expected 0 userDirectoryStore calls on notification timer schedule/cancel paths, got %d", calls)
 	}
 }
