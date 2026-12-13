@@ -200,6 +200,7 @@ chat:
       - delete_dashboard
       - undelete_dashboard
       - share_dashboard_with_team
+      - publish_dashboard_online
       - restore_dashboard
       - get_dashboard_link
       # External MCP presents these native aliases as share action=get/set.
@@ -353,6 +354,7 @@ chat:
       - delete_dashboard
       - undelete_dashboard
       - share_dashboard_with_team
+      - publish_dashboard_online
       - restore_dashboard
       - get_dashboard_link
       # External MCP presents these native aliases as share action=get/set.

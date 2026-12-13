@@ -126,7 +126,7 @@ func dashboardScopeAllowed(claims *UserClaims, action string) bool {
 	if claims == nil || userAccessForClaims(claims).Disabled {
 		return false
 	}
-	if (dashboardMutation(action) || action == "share" || action == dashboardTeamAction || dashboardOwnersWrite(action) || dashboardExportAction(action)) && !userAccessForClaims(claims).CanEdit {
+	if (dashboardMutation(action) || action == "share" || action == dashboardTeamAction || action == "publish_online" || dashboardOwnersWrite(action) || dashboardExportAction(action)) && !userAccessForClaims(claims).CanEdit {
 		return false
 	}
 	if claims.AccessToken == nil {
@@ -135,7 +135,7 @@ func dashboardScopeAllowed(claims *UserClaims, action string) bool {
 	if !claims.AccessToken.Allows("dashboards:read") {
 		return false
 	}
-	if (dashboardMutation(action) || action == "share" || action == dashboardTeamAction || dashboardOwnersWrite(action) || dashboardExportAction(action)) && !dashboardAuthoringAllowed(claims, nil) {
+	if (dashboardMutation(action) || action == "share" || action == dashboardTeamAction || action == "publish_online" || dashboardOwnersWrite(action) || dashboardExportAction(action)) && !dashboardAuthoringAllowed(claims, nil) {
 		return false
 	}
 	if (action == "preview" || dashboardExportAction(action)) && !claims.AccessToken.Allows("runs:execute") {
@@ -434,6 +434,7 @@ func dashboardError(w http.ResponseWriter, err error) {
 // The authenticated transport supplies claims; JSON cannot set roles or edit rights.
 func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request) {
 	var args struct {
+		appPublishOptions
 		CommentID             string            `json:"comment_id"`
 		Text                  string            `json:"text"`
 		ExportID              string            `json:"export_id"`
@@ -483,6 +484,10 @@ func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request
 			logDashboardShareRefusal(claims, dashboardTarget{Root: args.Workspace}, args.Access, "scope", dashboardFailure(403, "dashboard access and project authoring consent required"), nil)
 		}
 		externalError(w, 403, "insufficient_scope", "dashboard access or explicit dashboard consent required; preview and exports additionally require runs:execute")
+		return
+	}
+	if args.Action == "receive_app" {
+		api.appPublishCall(w, r, claims, dashboardTarget{}, args.ID, args.Mode, args.Revision, args.Expected, args.appPublishOptions, true)
 		return
 	}
 	if args.Action == "catalog" {
@@ -582,6 +587,10 @@ func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request
 		if len(parts) > 2 {
 			args.Revision = parts[1]
 		}
+	}
+	if args.Action == "publish_online" {
+		api.appPublishCall(w, r, claims, target, args.ID, args.Mode, args.Revision, args.Expected, args.appPublishOptions, false)
+		return
 	}
 	req := dashboards.Request{Root: target.Root, Action: args.Action, ID: args.ID, Title: args.Title, Artifact: args.Artifact, Files: args.Files, Edits: args.Edits, Remove: args.Remove, ExpectedRevision: args.Expected, Revision: args.Revision, DocumentPath: args.Document, Edit: canEdit}
 	if claims.AccessToken != nil {
