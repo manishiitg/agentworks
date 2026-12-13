@@ -304,6 +304,50 @@ func TestTeamChecklistUsesCurrentMembershipFilesAndOwnAgent(t *testing.T) {
 	if rec = request(narrow, share); rec.Code != 403 {
 		t.Fatal("read connection shared a setup", rec.Body.String())
 	}
+	// #7669: a member can read their Team copy without an agent. Neither
+	// agents nor a stale viewer can mark this version read on their behalf.
+	const page = "<html><title>Overview</title></html>"
+	file, err := chunkReader(strings.NewReader(page), int64(len(page)), false, func(id string, b []byte) error { return putChunk(chunkStore, id, b) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	const rel = "team/artifacts/overview.html"
+	receipt, err := commitCrewTeamChanges(t.Context(), "team", "owner", "reading", crewTransferDigest("reading"), []crewTeamChange{{Path: rel, After: &file}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	readStep, err := saveCrewChecklist(owner, "team", crewChecklist{Title: "Overview", Instruction: crewChecklistInstruction{Path: rel, Revision: receipt.Revision}, Items: []crewChecklistItem{{Label: "Read"}}}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	argsRead := map[string]any{"action": "reading_open", "setup_id": readStep.ID, "setup_revision": readStep.Revision, "instruction_revision": receipt.Revision}
+	if got := request(login("outsider"), argsRead); got.Code != 403 {
+		t.Fatal("non-member read the Artifact")
+	}
+	if got := request(member, argsRead); got.Code != 200 || !strings.Contains(got.Body.String(), "Overview") {
+		t.Fatal(got.Code, got.Body.String())
+	}
+	if _, err := writeCrewChecklistProgress(member, "team", readStep.ID, crewChecklistActor{person: "other", agent: "own"}, readStep.Revision, receipt.Revision, map[string]bool{readStep.Items[0].ID: true}, nil); err == nil || !strings.Contains(err.Error(), "Only a person") {
+		t.Fatal("agent acknowledgement", err)
+	}
+	argsRead["action"] = "reading_done"
+	argsRead["instruction_revision"] = receipt.Revision + 1
+	if got := request(member, argsRead); got.Code != 403 {
+		t.Fatal("accepted a stale acknowledgement")
+	}
+	argsRead["instruction_revision"] = receipt.Revision
+	if got := request(member, argsRead); got.Code != 200 {
+		t.Fatal(got.Code, got.Body.String())
+	}
+	latest, err := readCrewChecklists("team")
+	if err != nil {
+		t.Fatal(err)
+	}
+	updatedStep := latest.Setups[readStep.ID]
+	if crewChecklistDone(updatedStep, updatedStep.Progress["other"], receipt.Revision) != 1 || len(updatedStep.Progress) != 1 {
+		t.Fatal("wrong reading progress")
+	}
+
 }
 
 // An MCP or skill is installed in a person's own app, so the Team never reads it: it shows only what that person's own

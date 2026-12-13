@@ -115,7 +115,7 @@ func (api *StreamingAPI) remainingSetupMessage(ctx context.Context, claims *User
 	}
 	var refs []map[string]any
 	for _, row := range value.(map[string]any)["setups"].([]map[string]any) {
-		if row["pending"] != true {
+		if row["pending"] != true || row["reading"] == true {
 			continue
 		}
 		refs = append(refs, map[string]any{"setup_id": row["id"], "setup_revision": row["revision"], "instruction_revision": row["instruction_revision"]})
@@ -144,6 +144,9 @@ func (api *StreamingAPI) singleSetupMessage(ctx context.Context, claims *UserCla
 		return "", nil, err
 	}
 	view := value.(map[string]any)
+	if view["reading"] == true {
+		return "", nil, fmt.Errorf("Read this Artifact yourself in Team Setup")
+	}
 	if forYou, _ := view["for_you"].(bool); !forYou {
 		return "", nil, fmt.Errorf("This setup step is for other people, so there is nothing for you to apply")
 	}
