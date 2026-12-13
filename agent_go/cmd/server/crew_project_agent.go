@@ -3,8 +3,10 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"log"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/gorilla/mux"
@@ -29,7 +31,7 @@ func ownProjectAgentSource(ctx context.Context, project, person, tab string) (Pr
 	if !crewServerProjectBuilder(project, person) {
 		return ProductConversationRecord{}, "builder_required"
 	}
-	if tab == "" || strings.ContainsAny(tab, ":/\\") {
+	if !crewMacTabID(tab) || strings.ContainsAny(tab, ":/\\") {
 		return ProductConversationRecord{}, "invalid_tab"
 	}
 	key := project + codeChatSideMarker + tab
@@ -37,13 +39,15 @@ func ownProjectAgentSource(ctx context.Context, project, person, tab string) (Pr
 	if err != nil {
 		return ProductConversationRecord{}, "registry_unavailable"
 	}
-	if !found || chat.OwnerID != person || chat.Record.IsDefaultAgent || key == crewOwnerDefaultChatKey(project, person) {
+	if hiddenFromTabStrip(key) || crewFunctionTabKey(key) || !found || chat.OwnerID != person || chat.Record.IsDefaultAgent || key == crewOwnerDefaultChatKey(project, person) {
 		return ProductConversationRecord{}, "own_side_chat_required"
 	}
+	chat.Record.Title = firstNonEmptyTrimmed(chat.Identity.Name, chat.Record.Title, "Agent")
 	return chat.Record, ""
 }
 
 type projectAgentReview struct {
+	ReviewKey string   `json:"review_key"`
 	Title     string   `json:"title"`
 	People    []string `json:"people"`
 	Apps      []string `json:"project_apps"`
@@ -76,7 +80,9 @@ func (api *StreamingAPI) handleProjectAgentReview(w http.ResponseWriter, r *http
 		return
 	}
 	out := projectAgentReview{Title: record.Title, People: []string{}, Apps: []string{}, Schedules: []string{}}
-	for _, id := range projectAgentAudience(project) {
+	people := projectAgentAudience(project)
+	slices.Sort(people)
+	for _, id := range people {
 		out.People = append(out.People, crewPersonShortName(id))
 	}
 	if vaultConfigured() {
@@ -98,6 +104,26 @@ func (api *StreamingAPI) handleProjectAgentReview(w http.ResponseWriter, r *http
 		if job.UserID == person && scheduleChatKey(job) == record.ConversationKey {
 			out.Schedules = append(out.Schedules, job.Schedule.Name)
 		}
+	}
+	slices.Sort(out.Apps)
+	slices.Sort(out.Schedules)
+	out.ReviewKey = projectAgentReviewKey(record, people, out)
+	if r.Method == http.MethodPost {
+		var in struct {
+			ReviewKey string `json:"review_key"`
+		}
+		if json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&in) != nil || in.ReviewKey != out.ReviewKey {
+			refuse(409, "review_changed", "Review the current audience and setup before sharing.")
+			return
+		}
+		if err := api.saveProjectAgent(ctx, project, person, record); err != nil {
+			refuse(409, "promotion_unavailable", "Could not make this a project agent. Check Project agents and refresh.")
+			return
+		}
+		log.Printf("[PROJECT_AGENT] event=promoted project=%q user=%q chat=%q people=%d", project, person, record.ConversationKey, len(people))
+		publishCrewPanelChanged(project)
+		externalJSON(w, map[string]bool{"shared": true})
+		return
 	}
 	log.Printf("[PROJECT_AGENT] event=review project=%q user=%q chat=%q people=%d apps=%d schedules=%d", project, person, record.ConversationKey, len(out.People), len(out.Apps), len(out.Schedules))
 	w.Header().Set("Cache-Control", "no-store")

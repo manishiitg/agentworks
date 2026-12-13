@@ -59,6 +59,9 @@ func chatSlackConnectionFor(ctx context.Context, owner, sessionID string) (chatC
 	if !found {
 		return tab, "", false
 	}
+	if shared, err := projectAgentSession(tab.Record.ConversationKey, sessionID); shared || err != nil {
+		return tab, "", false
+	}
 	return tab, strings.TrimSpace(tab.Identity.SlackConnectionID), true
 }
 

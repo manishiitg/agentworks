@@ -3,6 +3,8 @@ package server
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"github.com/gorilla/mux"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -559,6 +561,26 @@ func TestServerCoOwnersReachEachOthersAgents(t *testing.T) {
 	if back, err := f.api.resolveBridgeMessageAgent(ownerCtx, &UserClaims{UserID: "owner", Username: "owner"}, bridgeChatAddress("other", "work", "team", otherChat.ConversationKey), ""); err != nil || back.ShareOwnerUserID != "other" {
 		t.Fatalf("owner to co-owner's agent: %+v %v", back, err)
 	}
+	// Promotion of a co-owner's agent must not depend on their continued seat.
+	f.api.projectActions = NewProjectActionDispatcher(f.api, f.api.agentProfiles)
+	review := func(method, reviewKey string) *httptest.ResponseRecorder {
+		body, _ := json.Marshal(map[string]string{"review_key": reviewKey})
+		req := httptest.NewRequest(method, "/review?tab=helper", bytes.NewReader(body)).WithContext(otherCtx)
+		w := httptest.NewRecorder()
+		f.api.handleProjectAgentReview(w, mux.SetURLVars(req, map[string]string{"project": "team"}))
+		return w
+	}
+	got := review(http.MethodGet, "")
+	var preview projectAgentReview
+	if got.Code != 200 || json.Unmarshal(got.Body.Bytes(), &preview) != nil || preview.ReviewKey == "" || len(preview.People) != 2 {
+		t.Fatalf("review %d %s", got.Code, got.Body.String())
+	}
+	if w := review(http.MethodPost, "outdated"); w.Code != 409 {
+		t.Fatalf("stale audience: %d", w.Code)
+	}
+	if w := review(http.MethodPost, preview.ReviewKey); w.Code != 200 {
+		t.Fatalf("promote: %d %s", w.Code, w.Body.String())
+	}
 	// As a User the same person reaches nobody else's agent, and the old thread stops both ways.
 	if _, err := defaultProjectOwners().RemoveCoOwner("work", "test-team", "other"); err != nil {
 		t.Fatal(err)
@@ -575,6 +597,30 @@ func TestServerCoOwnersReachEachOthersAgents(t *testing.T) {
 			t.Fatalf("a thread outlived the co-owner seat (from %d)", from)
 		}
 	}
+	// #7763: a direct User sees only promoted conversations; revocation acts immediately.
+	if _, ok := projectAgentForViewer(otherCtx, "team", "other", ownerChat.ConversationKey); ok {
+		t.Fatal("private chat exposed")
+	}
+	if err := f.api.saveProjectAgent(ownerCtx, "team", "owner", ownerChat); err != nil {
+		t.Fatal(err)
+	}
+	if a, ok := projectAgentForViewer(otherCtx, "team", "other", ownerChat.ConversationKey); !ok || a.Session != ownerChat.SessionID {
+		t.Fatal("direct User lost the shared history")
+	}
+	if personOwnVaultTurn(ownerCtx, QueryRequest{AgentProfileConversationKey: ownerChat.ConversationKey}, ownerChat.SessionID, false) {
+		t.Fatal("project agent inherited a personal Vault")
+	}
+	if _, err := defaultProjectOwners().RemoveUser("work", "test-team", "other"); err != nil {
+		t.Fatal(err)
+	}
+	resetCrewOwnerCache()
+	if _, ok := projectAgentForViewer(otherCtx, "team", "other", ownerChat.ConversationKey); ok {
+		t.Fatal("project agent outlived access")
+	}
+	if a, ok := projectAgentForViewer(ownerCtx, "team", "owner", otherChat.ConversationKey); !ok || a.StorageUser != "owner" || a.Session != otherChat.SessionID {
+		t.Fatal("co-owner departure lost the project agent")
+	}
+
 }
 
 // #4940 (owner, 30 Nov): server projects use the same 4-level agent sharing model as Mac Teams (Only me, Agent only,

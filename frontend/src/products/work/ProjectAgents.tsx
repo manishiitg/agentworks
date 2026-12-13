@@ -1,0 +1,121 @@
+import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { Cloud, Send, Users, X } from 'lucide-react'
+import { teamRequest, type TeamTarget } from './teamApi'
+import { isLocalDeployment } from '../productSurfaceConfig'
+
+type Review = { title: string; people: string[]; project_apps: string[]; schedules: string[]; review_key: string }
+type Line = { line: number; role: string; text: string }
+type Selection = { tab: string; title: string; review?: boolean }
+type Props = { project: string; connection?: string; source?: string }
+
+function errorText(error: unknown) {
+  return error instanceof Error ? error.message : 'Could not open this agent. Try again.'
+}
+
+export function ProjectAgents({ project, connection, source }: Props) {
+  const [agents, setAgents] = useState<Record<string, string>>({})
+  const [manage, setManage] = useState(false)
+  const [open, setOpen] = useState<Selection>()
+  const local = !connection && isLocalDeployment()
+  useEffect(() => {
+    if (local) return
+    let live = true
+    const refresh = () => {
+      teamRequest<{ agents: Record<string, string>; manage: boolean }>({ project, connection }, '/project-agents')
+        .then(data => { if (live) { setAgents(data.agents); setManage(data.manage) } })
+        .catch(() => { if (live) { setAgents({}); setManage(false) } })
+    }
+    refresh()
+    window.addEventListener('project-agents-changed', refresh)
+    window.addEventListener('focus', refresh)
+    return () => {
+      live = false
+      window.removeEventListener('project-agents-changed', refresh)
+      window.removeEventListener('focus', refresh)
+    }
+  }, [project, connection, local])
+  if (local || (source ? !manage && !agents[source] : !Object.keys(agents).length)) return null
+  return <>
+    {source ? <button className="flex items-center gap-1 rounded-md px-2 py-1 text-xs hover:bg-muted" onClick={() => setOpen({ tab: source, title: agents[source], review: !agents[source] })}>
+      <Users size={14} />{agents[source] ? 'Project agent' : 'Share'}
+    </button> : <section className="px-3 py-1 text-sm">
+      <div className="flex items-center gap-2 py-1 text-xs text-muted-foreground"><Users size={14} />Project agents</div>
+      {Object.entries(agents).map(([tab,title]) => <button key={tab} onClick={() => setOpen({tab,title})} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 hover:bg-muted">
+        <span className="truncate">{title}</span><Cloud size={14} className="text-primary" />
+      </button>)}
+    </section>}
+    {open && createPortal(<ProjectAgentDialog target={{project,connection}} selection={open} close={() => setOpen(undefined)} />, document.body)}
+  </>
+}
+
+function ProjectAgentDialog({target,selection,close}: {target: TeamTarget; selection: Selection; close: () => void}) {
+  const {project,connection} = target
+  const [reviewing,setReviewing] = useState(!!selection.review)
+  const [review,setReview] = useState<Review>()
+  const [lines,setLines] = useState<Line[]>([])
+  const [error,setError] = useState('')
+  const [pending,setPending] = useState(false)
+  const [draft,setDraft] = useState('')
+  const [retry,setRetry] = useState(0)
+  const tail = useRef<HTMLDivElement>(null)
+  const tab = encodeURIComponent(selection.tab)
+  const path = (reviewing ? '/project-agent/review' : '/project-agents') + '?tab=' + tab
+  useEffect(() => {
+    const controller = new AbortController()
+    const signal = controller.signal
+    let timer: number | undefined
+    const load = async () => {
+      try {
+        if (reviewing) setReview(await teamRequest<Review>({project,connection},path,'GET',undefined,false,signal))
+        else {
+          const data = await teamRequest<{lines:Line[]}>({project,connection},path,'GET',undefined,false,signal)
+          if (!signal.aborted) setLines(data.lines)
+        }
+      } catch (e) {
+        if (!signal.aborted) { setLines([]); setReview(undefined); setError(errorText(e)) }
+        return
+      }
+      if (!reviewing && !signal.aborted) timer = window.setTimeout(load, 4000)
+    }
+    void load()
+    return () => { controller.abort(); window.clearTimeout(timer) }
+  }, [project,connection,path,reviewing,retry])
+  useEffect(() => { tail.current?.scrollIntoView({block:'nearest'}) }, [lines.length])
+  async function submit() {
+    if (pending || (reviewing ? !review : !draft.trim())) return
+    setPending(true); setError('')
+    try {
+      await teamRequest(target,path,'POST',reviewing ? {review_key:review?.review_key} : {message:draft})
+      if (reviewing) {
+        window.dispatchEvent(new Event('project-agents-changed'))
+        setReviewing(false)
+      } else { setDraft(''); setRetry(n => n+1) }
+    } catch(e) { setError(errorText(e)); if (reviewing) setReview(undefined) }
+    finally { setPending(false) }
+  }
+  const title = review?.title || selection.title
+  return <div className="fixed inset-0 z-[200] flex items-center justify-center bg-overlay/60 p-4" onKeyDown={e => { if (e.key==='Escape') close() }}>
+    <section role="dialog" aria-modal="true" aria-label="Project agent" className="flex max-h-[85dvh] w-full max-w-xl flex-col gap-4 overflow-auto rounded-xl border bg-background p-5 text-sm text-foreground shadow-xl">
+      <header className="flex items-center justify-between"><h2 className="text-lg font-semibold">{reviewing ? 'Make a project agent?' : title}</h2><button aria-label="Close" onClick={close}><X size={18}/></button></header>
+      {reviewing ? review ? <>
+        <p>Everyone with project access can read <strong>all previous messages</strong> in {title}, type in the same chat and use its shared memory. This includes people who join later.</p>
+        <details><summary className="cursor-pointer font-medium">People with access · {review.people.length}</summary><p className="mt-2">{review.people.join(', ')}</p></details>
+        <div><strong>Project accounts only</strong><p>{review.project_apps.join(', ') || 'No project apps'} · Company AI account. Personal logins aren’t shared.</p></div>
+        <div><strong>Schedules</strong><p>{review.schedules.length ? review.schedules.join(', ') + ' · No second copy.' : 'No schedules'}</p></div>
+        <p className="text-muted-foreground">Instructions and skills stay with this chat. Project owners and co-owners manage setup.</p>
+      </> : !error && <p>Checking project access and setup…</p> : <>
+        <div className="text-muted-foreground">Shared conversation · Everyone with project access</div>
+        <div className="min-h-44 space-y-4 overflow-y-auto">
+          {lines.map(line => <div key={line.line} className="whitespace-pre-wrap break-words"><b className="block text-xs text-muted-foreground">{line.role==='assistant' ? title : 'Message'}</b>{line.text}</div>)}
+          <div ref={tail}/>
+        </div>
+      </>}
+      {error && <div role="alert" className="text-destructive">{error} <button className="underline" onClick={() => {setError('');setRetry(n=>n+1)}}>Refresh</button></div>}
+      <form onSubmit={e=>{e.preventDefault();void submit()}} className="flex items-center justify-end gap-2">
+        {reviewing ? <button type="button" onClick={close}>Cancel</button> : <input className="min-w-0 flex-1 rounded-lg border bg-transparent p-2" aria-label="Message project agent" placeholder="Message everyone and the agent" value={draft} disabled={pending} onChange={e=>setDraft(e.target.value)}/>}
+        <button className="rounded-lg bg-primary px-3 py-2 font-medium text-primary-foreground disabled:opacity-50" disabled={pending || (reviewing ? !review : !draft.trim())} aria-label={reviewing?'Make project agent':'Send'}>{reviewing ? 'Make project agent' : <Send size={16}/>}</button>
+      </form>
+    </section>
+  </div>
+}

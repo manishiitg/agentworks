@@ -24,6 +24,9 @@ func chatGoogleConnectionFor(ctx context.Context, owner, sessionID string) (chat
 	if !found {
 		return tab, "", false
 	}
+	if shared, err := projectAgentSession(tab.Record.ConversationKey, sessionID); shared || err != nil {
+		return tab, "", false
+	}
 	return tab, strings.TrimSpace(tab.Identity.GoogleConnectionID), true
 }
 

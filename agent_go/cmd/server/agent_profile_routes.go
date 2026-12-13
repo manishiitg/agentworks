@@ -555,6 +555,10 @@ func (api *StreamingAPI) handleAgentProfileChatQuery(w http.ResponseWriter, r *h
 		return
 	}
 	stages.mark("resolve")
+	if ask, _ := r.Context().Value(crewMacSharedAskKey{}).(*crewMacSharedAsk); ask != nil && ask.Owner.SessionID != "" && ask.Owner.SessionID != conversation.SessionID {
+		externalError(w, 409, "session_changed", "The agent changed. Open the chat again.")
+		return
+	}
 	if err := crewTabWriteError(r.Context(), productWorkspaceUserID(r.Context()), profile.ID, conversation.ConversationKey, conversation.WorkspacePath); err != nil {
 		externalError(w, http.StatusForbidden, "tab_owner", err.Error())
 		return
@@ -1206,7 +1210,11 @@ func prepareProductConversationTurn(ctx context.Context, userID string, profile 
 			input.Engine, input.ModelID, input.ReasoningEffort = own.Engine, own.ModelID, own.ReasoningEffort
 		}
 	}
-	if crewSetupLocked(conversation.WorkspacePath, userID) {
+	projectOwned, bindingErr := projectAgentSession(conversation.ConversationKey, conversation.SessionID)
+	if bindingErr != nil {
+		return QueryRequest{}, fmt.Errorf("could not check project agent setup")
+	}
+	if projectOwned || crewSetupLocked(conversation.WorkspacePath, userID) {
 		// A project User (crew_setup_lock.go) always runs on the project's default model, whatever the
 		// request or a saved per-chat choice says (crew_setup_lock.go). The account is theirs or the company's, never
 		// the project owner's personal one (decisions log, 24 Nov).
@@ -1254,6 +1262,12 @@ func prepareProductConversationTurn(ctx context.Context, userID string, profile 
 	// resolve it, and recorded on the chat below. Before, the first turn recorded none and ran on
 	// the person's own account, and the second pinned the server account: a restart and a silent
 	// move onto the shared account (PLAT-676).
+	if projectOwned && query.Provider != "" {
+		query.ConnectionID = serverDefaultConnectionID(query.Provider)
+		if query.LLMConfig != nil {
+			query.LLMConfig.Primary.ConnectionID = query.ConnectionID
+		}
+	}
 	filledAccount := false
 	if strings.TrimSpace(query.ConnectionID) == "" && strings.TrimSpace(query.Provider) != "" {
 		query.ConnectionID = productChatDefaultAccount(ctx, userID, profile, query.Provider)
