@@ -238,7 +238,7 @@ func getSkillFor(ctx context.Context, workspaceAPIURL, workspacePath, folderName
 	if err != nil {
 		return nil, err
 	}
-	inventory, err := DiscoverSkillsFor(ctx, workspaceAPIURL, workspacePath)
+	inventory, err := discoverSkillDocuments(ctx, workspaceAPIURL, workspacePath, name)
 	if err != nil {
 		return nil, err
 	}

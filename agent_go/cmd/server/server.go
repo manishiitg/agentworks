@@ -5400,7 +5400,7 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 				// read_skill can also serve a skill installed in this workspace
 				// but not attached, so a router skill names the specialists and
 				// the agent asks by name instead of shelling out to a path.
-				if err := llmAgent.SetInstalledSkillResolver(chatWorkingFolder, installedSkillResolver(chatWorkingFolder, sessionID, pluginActor)); err != nil {
+				if err := llmAgent.SetInstalledSkillResolver(chatWorkingFolder, selectedSkillResolver(chatWorkingFolder, sessionID, pluginActor, req.requestedSkillName, req.pluginTurn.file)); err != nil {
 					logfWithContext(queryLogCtx, "[SKILLS] Failed to configure installed-skill resolver: %v", err)
 				}
 			}

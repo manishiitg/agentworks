@@ -480,10 +480,19 @@ func buildWorkflowContextPromptWithLabels(paths []string, labels map[string]stri
 // the kind of divergence that only shows up as an agent behaving differently
 // in a workflow than in chat.
 func installedSkillResolver(workspacePath, session, actor string) mcpagent.InstalledSkillResolver {
+	return selectedSkillResolver(workspacePath, session, actor, "", "")
+}
+func selectedSkillResolver(workspacePath, session, actor, selected, release string) mcpagent.InstalledSkillResolver {
 	read := skills.NewInstalledSkillReader(getWorkspaceAPIURL(), workspacePath)
 	return func(skillName, relPath string) (mcpagent.InstalledSkillFile, error) {
 		reader := read
-		if isOwnerOriginatedTurn(session, actor) {
+		if release != "" && strings.TrimSpace(skillName) == selected {
+			ctx := context.Background()
+			if isOwnerOriginatedTurn(session, actor) {
+				ctx = withCatalogReader(ctx, actor, workspacePath)
+			}
+			reader = skills.SelectedPluginReader(ctx, getWorkspaceAPIURL(), workspacePath, selected, release)
+		} else if isOwnerOriginatedTurn(session, actor) {
 			reader = skills.NewInstalledSkillReaderFor(withCatalogReader(context.Background(), actor, workspacePath), getWorkspaceAPIURL(), workspacePath)
 		}
 		file, err := reader(skillName, relPath)
