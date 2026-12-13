@@ -44,8 +44,7 @@
 
 /* Generic see-through app wrappers for personal materials. Never fade text. */
 html[data-appearance-backdrop]{--aw-page-opacity:0}
-/* Frost only the paint layer: filtering the pane itself traps fixed menus.
-   The two flex children (tabs and body) paint after it without a z-index. */
+/* Paint the glass before both the header and the body. Filtering the pane itself traps fixed menus. */
 @layer aw-shell-order {
   html[data-appearance-backdrop] [data-workspace-view]:not([data-workspace-view="context"])::before {
     content: "";
@@ -56,7 +55,7 @@ html[data-appearance-backdrop]{--aw-page-opacity:0}
     background-color: hsl(var(--background) / 0.58);
     box-shadow: inset 0 0 0 1px hsl(var(--foreground) / 0.07);
   }
-  html[data-appearance-backdrop] [data-workspace-view]:not([data-workspace-view="context"]) > div {
+  html[data-appearance-backdrop] [data-workspace-view]:not([data-workspace-view="context"]) > :where(header, div) {
     position: relative;
   }
   html[data-appearance-backdrop] [data-workspace-view] :where(.project-page-header, header.sticky.top-0) {
