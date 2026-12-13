@@ -53,7 +53,7 @@ export function ContinueDestinationDialog({ project, chatKey, tabId, close }: {
     }
   }
 
-  return <dialog ref={dialog} aria-labelledby="continue-title" className="m-auto w-[350px] max-w-[94vw] rounded-xl border border-border bg-popover p-4 text-sm text-popover-foreground shadow-xl backdrop:bg-black/40"
+  return <dialog ref={dialog} aria-labelledby="continue-title" className="m-auto w-[350px] max-w-[94vw] rounded-xl border border-border bg-popover p-4 text-sm text-popover-foreground shadow-xl backdrop:bg-foreground/20"
     onCancel={e => { e.preventDefault(); if (!busy) close() }}>
     <div className="mb-3 flex items-center gap-2">
       {choice && <button disabled={busy} aria-label="Back" onClick={() => { choose(undefined); retry(n => n + 1) }}><ArrowLeft size={16} /></button>}
