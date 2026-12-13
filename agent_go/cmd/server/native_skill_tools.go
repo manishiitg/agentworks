@@ -32,7 +32,7 @@ func (api *StreamingAPI) registerNativeSkillTools(reg nativeSkillRegistrar, disa
 		if disabled != nil && disabled(operation.name) {
 			continue
 		}
-		properties := map[string]interface{}{"provider": map[string]any{"type": "string", "description": "Selected program, for example claude-code or codex-cli."}}
+		properties := map[string]interface{}{"provider": map[string]any{"type": "string", "description": "Selected program, for example claude-code or codex-cli. Use plugins to discover local skill packages or import a confirmed package id in its listed scope."}}
 		required := []string{"provider"}
 		// session_id is reserved for routing and stripped before tool validation.
 		if !operation.invocation {
@@ -45,6 +45,9 @@ func (api *StreamingAPI) registerNativeSkillTools(reg nativeSkillRegistrar, disa
 			r, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://internal.invalid", nil)
 			if err != nil {
 				return "", err
+			}
+			if externalArg(args, "provider") == "plugins" && !isOwnerOriginatedTurn(chatSessionIDFromContext(ctx), mySkillsPerson(ctx)) {
+				return "", fmt.Errorf("Use your own desktop chat for plugin discovery.")
 			}
 			query := url.Values{"workspace_path": {root}, "provider": {externalArg(args, "provider")}}
 			handler := api.nativeSkillsRoute(operation.write)

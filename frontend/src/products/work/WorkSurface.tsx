@@ -69,6 +69,7 @@ import { activateTab } from '../../utils/activateTab'
 import { loadWorkProductCommands } from './workData'
 import { CREW_PRODUCT, ProjectProductProvider, type ProjectProductConfig } from './projectProduct'
 import { workProjectActivity } from './workProjectPresentation'
+import { PluginOnboarding } from './PluginOnboarding'
 import { importFolderChats, importFolderSetup, type FolderSetupResult, type MacSchedule } from './FolderSetup'
 import { FOLDER_CHAT_IMPORTED_EVENT, type ImportedFolderChat } from './agentStartOption'
 import { StartPage, type StartFolder, type StartServer } from './StartPage'
@@ -1595,6 +1596,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
   }, [product])
   const [creating, setCreating] = useState(false)
   const [createOpen, setCreateOpen] = useState(false)
+  const [pluginSetup, setPluginSetup] = useState<{ workspace: string; current: () => boolean } | null>(null)
   const [setupDone, setSetupDone] = useState<{ projectId: string; results: FolderSetupResult[] } | null>(null)
   // New project: Import a chat lists the chosen folder's chats (owner, 28 Nov: only after a folder is chosen).
   const startWorkspace = useWorkspaceConnectionStore(state => state.profiles.find(profile => profile.id === state.activeWorkspaceId))
@@ -2485,6 +2487,9 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
         results.push(...done.results)
         imported = done.imported[0]
       }
+      if (rootPath && !newFolder && !connection && !created.connectionId && !created.existing && product.profileId === 'work') {
+        setPluginSetup({ workspace: created.workspacePath, current: isCurrent })
+      }
       if (results.length) setSetupDone({ projectId: created.id, results })
       if (onboarding) {
         const next = await prepareCrewOnboarding({
@@ -2640,6 +2645,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
           activityMonitorInWorkspace={Boolean(selected) && !showProviders && !showSchedulesOverview && !adminPage}
         />
       </PerfProfiler>
+      {pluginSetup?.current() && <PluginOnboarding key={pluginSetup.workspace} workspace={pluginSetup.workspace} close={() => setPluginSetup(null)} />}
       <DeleteProjectDialog
         project={deleteCandidate}
         noun={product.noun}
