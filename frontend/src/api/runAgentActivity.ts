@@ -9,8 +9,10 @@ export interface AgentActivityItem {
   id?: string
   tool?: string
   text: string
+  args?: string
   status?: 'running' | 'completed' | 'error'
   result?: string
+  full_result?: string
   delta?: boolean
 }
 

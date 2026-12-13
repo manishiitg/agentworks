@@ -38,6 +38,8 @@ type pythonHelperReply struct {
 	LogComplete    bool        `json:"log_complete"`
 	LogError       string      `json:"log_error,omitempty"`
 	LogKind        string      `json:"log_kind,omitempty"`
+	Provider       string      `json:"provider,omitempty"`
+	Model          string      `json:"model,omitempty"`
 }
 
 type pythonHelperCall struct {
@@ -377,6 +379,7 @@ func (hcpo *StepBasedWorkflowOrchestrator) pythonAutomationHandler(parent contex
 			agentEvidence.CompletedAt = time.Now().UTC().Format(time.RFC3339Nano)
 			agentEvidence.DurationMs = time.Since(agentStarted).Milliseconds()
 			agentEvidence.ConversationID, agentEvidence.Status = call.Reply.ConversationID, "completed"
+			agentEvidence.Provider, agentEvidence.Model = call.Reply.Provider, call.Reply.Model
 			if !call.Reply.OK {
 				agentEvidence.Status, agentEvidence.Detail = "failed", call.Reply.Error
 			}

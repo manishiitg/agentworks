@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   getEvidence: vi.fn(),
   getTaskSteps: vi.fn(),
   getGraph: vi.fn(),
+  getRunFiles: vi.fn(),
   getFileContent: vi.fn(),
 }))
 
@@ -24,6 +25,9 @@ vi.mock('../../api/crewTaskSteps', () => ({
 vi.mock('../../api/crewScriptGraph', () => ({
   crewScriptGraphApi: { get: mocks.getGraph },
 }))
+vi.mock('../../api/crewRunFiles', () => ({
+  crewRunFilesApi: { get: mocks.getRunFiles },
+}))
 vi.mock('../../services/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../services/api')>()
   return {
@@ -34,9 +38,6 @@ vi.mock('../../services/api', async (importOriginal) => {
     },
   }
 })
-vi.mock('./CrewRunFiles', () => ({
-  CrewRunFiles: () => null,
-}))
 vi.mock('./CrewRunLog', () => ({
   CrewRunLog: () => null,
 }))
@@ -55,6 +56,7 @@ beforeEach(() => {
   mocks.getEvidence.mockResolvedValue([])
   mocks.getTaskSteps.mockResolvedValue({})
   mocks.getGraph.mockResolvedValue({ nodes: [], edges: [], errors: [] })
+  mocks.getRunFiles.mockResolvedValue([])
   mocks.getFileContent.mockResolvedValue({ success: true, data: { content: '' } })
 })
 
@@ -75,8 +77,8 @@ describe('buildLiveRunSteps (#7543)', () => {
           s2: { execution_id: 's2', id: 's2', name: 'Analyze', started_at: '2026-12-13T09:00:05Z', status: 'running' },
         },
         python_agents: {
-          a1: { id: 'a1', name: 'Log analyst', step_execution_id: 's2', started_at: '2026-12-13T09:00:06Z', status: 'running' },
-          a2: { id: 'a2', name: 'Helper outside step', started_at: '2026-12-13T09:00:08Z', status: 'completed' },
+          a1: { id: 'a1', name: 'Log analyst', provider: 'agy-cli', model: 'gemini-4-hydrogen-high', step_execution_id: 's2', started_at: '2026-12-13T09:00:06Z', status: 'running' },
+          a2: { id: 'a2', name: 'Helper outside step', provider: 'claude-code', model: 'claude-sonnet-5-5', started_at: '2026-12-13T09:00:08Z', status: 'completed' },
         },
       },
     }
@@ -89,8 +91,8 @@ describe('buildLiveRunSteps (#7543)', () => {
   })
 })
 
-describe('CrewLiveRunView (#7543)', () => {
-  it('shows parallel steps grouped, streams live AI agent activity, and switches steps on click', async () => {
+describe('CrewLiveRunView (#7543, #7648)', () => {
+  it('shows parallel steps grouped with CLI badges and switches steps on click', async () => {
     const folder: RunFolderInfo = {
       name: 'run-par',
       metadata: {
@@ -102,8 +104,8 @@ describe('CrewLiveRunView (#7543)', () => {
           p2b: { execution_id: 'p2b', id: 'p2b', name: 'Inspect worker queue', started_at: '2026-12-13T09:00:04Z', status: 'running', parallel_group: 'pg-1' },
         },
         python_agents: {
-          agA: { id: 'agA', name: 'API analyst', step_execution_id: 'p2a', started_at: '2026-12-13T09:00:05Z', status: 'running' },
-          agB: { id: 'agB', name: 'Worker analyst', step_execution_id: 'p2b', started_at: '2026-12-13T09:00:05Z', status: 'running' },
+          agA: { id: 'agA', name: 'API analyst', provider: 'agy-cli', model: 'gemini-4-hydrogen-high', step_execution_id: 'p2a', started_at: '2026-12-13T09:00:05Z', status: 'running' },
+          agB: { id: 'agB', name: 'Worker analyst', provider: 'claude-code', model: 'claude-sonnet-5-5', step_execution_id: 'p2b', started_at: '2026-12-13T09:00:05Z', status: 'running' },
         },
       },
     }
@@ -114,7 +116,7 @@ describe('CrewLiveRunView (#7543)', () => {
           items: [
             { at: '2026-12-13T09:00:05Z', kind: 'asked', text: 'Check API latency spikes.' },
             { at: '2026-12-13T09:00:07Z', kind: 'said', text: 'Found p95 jump on /api/checkout.' },
-            { at: '2026-12-13T09:00:08Z', kind: 'tool', id: 't1', tool: 'query_metrics', text: 'route=/api/checkout', status: 'running' },
+            { at: '2026-12-13T09:00:08Z', kind: 'tool', id: 't1', tool: 'query_metrics', text: 'route=/api/checkout', args: '{"route":"/api/checkout"}', status: 'running' },
           ],
           next: 120,
         })
@@ -131,80 +133,86 @@ describe('CrewLiveRunView (#7543)', () => {
 
     expect(host.textContent).toContain('Running in parallel')
     expect(host.textContent).toContain('1 of 3 done')
-    // Auto-selects the first running step (Inspect API errors) and renders its live agent stream.
+    expect(host.textContent).toContain('AGY · gemini-4-hydrogen-high')
     expect(host.textContent).toContain('Found p95 jump on /api/checkout.')
-    expect(host.textContent).toContain('query_metrics')
     expect(host.textContent).toContain('Agent is working… waiting for query_metrics')
+    // No redundant Full conversation button.
+    expect(host.textContent).not.toContain('Full conversation')
 
-    // Clicking the parallel sibling step switches the live agent pane to Worker analyst.
+    // Clicking the parallel sibling step switches to Claude Code Worker analyst.
     const stepB = host.querySelector('[data-testid="live-step-p2b"]') as HTMLButtonElement
     await act(async () => stepB.click())
+    expect(host.textContent).toContain('Claude Code · claude-sonnet-5-5')
     expect(host.textContent).toContain('4 dead-letter jobs in pdf-export.')
   })
 
-  it('renders thinking entries and opens the inline Full conversation modal (#7602)', async () => {
+  it('shows unified inline tool args/output, Raw toggle, and opens created files on click (#7648)', async () => {
     const folder: RunFolderInfo = {
-      name: 'run-7602',
+      name: 'run-7648',
       metadata: {
         created_at: '2026-12-13T09:00:00Z',
-        status: 'running',
+        status: 'completed',
         python_agents: {
           'python-11111111-2222-3333-4444-555555555555': {
             id: 'python-11111111-2222-3333-4444-555555555555',
-            name: 'statement-download',
+            name: 'AGY Scout',
+            provider: 'agy-cli',
+            model: 'gemini-4-hydrogen-high',
             started_at: '2026-12-13T09:00:00Z',
-            status: 'running',
+            status: 'completed',
           },
         },
       },
     }
 
+    mocks.getRunFiles.mockResolvedValue([
+      { name: 'agy_note.json', path: 'Workflow/wf-1/runs/run-7648/agy_note.json', size: 142 },
+    ])
+
     mocks.getActivity.mockResolvedValue({
       items: [
-        { at: '2026-12-13T09:00:01Z', kind: 'asked', text: 'Download December statement.' },
-        { at: '2026-12-13T09:00:02Z', kind: 'thinking', text: 'Checking existing downloads first.', delta: true },
-        { at: '2026-12-13T09:00:03Z', kind: 'tool', id: 'agy-step-2', tool: 'run_command', text: 'ls -la statements/', status: 'running' },
+        { at: '2026-12-13T09:00:01Z', kind: 'asked', text: 'Write agy_note.json.' },
+        { at: '2026-12-13T09:00:02Z', kind: 'thinking', text: 'Planning output JSON.', delta: true },
+        {
+          at: '2026-12-13T09:00:03Z',
+          kind: 'tool',
+          id: 'agy-step-2',
+          tool: 'write_file',
+          text: 'agy_note.json',
+          args: '{"Path":"agy_note.json","Content":"{\\"ok\\":true}"}',
+          status: 'completed',
+          result: 'Created file.',
+          full_result: 'Created file agy_note.json (142 bytes).',
+        },
       ],
       next: 240,
     })
 
-    mocks.getFileContent.mockResolvedValue({
-      success: true,
-      data: {
-        content: [
-          '2026-12-13T09:00:01Z [user_message] {"timestamp":"2026-12-13T09:00:01Z","text":"Download December statement."}',
-          '2026-12-13T09:00:02Z [thinking] {"timestamp":"2026-12-13T09:00:02Z","text":"Checking existing downloads first.","delta":true}',
-          '2026-12-13T09:00:03Z [tool_call] {"timestamp":"2026-12-13T09:00:03Z","tool_call":{"tool_name":"run_command","arguments":"{\\"CommandLine\\":\\"ls -la statements/\\"}","status":"completed","result":"dec.csv"}}',
-        ].join('\n'),
-      },
+    mocks.getFileContent.mockImplementation((path: string) => {
+      if (path.endsWith('agy_note.json')) {
+        return Promise.resolve({ success: true, data: { content: '{"cli":"agy-cli","ok":true}' } })
+      }
+      return Promise.resolve({ success: true, data: { content: '2026-12-13T09:00:03Z [tool_call] {"tool_name":"write_file"}' } })
     })
 
-    await act(async () => root.render(<CrewLiveRunView workspacePath="Workflow/wf-bank" folder={folder} tasks={[]} />))
+    await act(async () => root.render(<CrewLiveRunView workspacePath="Workflow/wf-1" folder={folder} tasks={[]} />))
 
-    expect(host.textContent).toContain('Thinking')
-    expect(host.textContent).toContain('Checking existing downloads first.')
-    expect(host.textContent).toContain('ls -la statements/')
+    // Expand tool card inline to see full JSON args + full output.
+    const toolBtn = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes('write_file')) as HTMLButtonElement
+    await act(async () => toolBtn.click())
+    expect(host.textContent).toContain('Arguments')
+    expect(host.textContent).toContain('Created file agy_note.json (142 bytes).')
 
-    const openBtn = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes('Full conversation')) as HTMLButtonElement
-    expect(openBtn).toBeTruthy()
-    await act(async () => openBtn.click())
+    // Click the matching file chip on the tool row -> opens inline preview pane with formatted JSON.
+    const chip = host.querySelector('[data-testid="tool-file-chip-agy_note.json"]') as HTMLButtonElement
+    expect(chip).toBeTruthy()
+    await act(async () => chip.click())
+    expect(mocks.getFileContent).toHaveBeenCalledWith('Workflow/wf-1/runs/run-7648/agy_note.json')
+    expect(host.querySelector('[data-testid="project-file-preview"]')?.textContent).toContain('"cli": "agy-cli"')
 
-    expect(mocks.getFileContent).toHaveBeenCalledWith(
-      'Workflow/wf-bank/runs/run-7602/logs/helpers/python-11111111-2222-3333-4444-555555555555-provider.log',
-    )
-    const modal = host.querySelector('[data-testid="full-conversation-modal"]')
-    expect(modal).toBeTruthy()
-    expect(modal?.textContent).toContain('Download December statement.')
-    expect(modal?.textContent).toContain('dec.csv')
-
-    // Switch to Raw view and verify raw provider log line is displayed.
-    const rawBtn = Array.from(modal!.querySelectorAll('button')).find(b => b.textContent === 'Raw') as HTMLButtonElement
-    await act(async () => rawBtn.click())
-    expect(modal?.textContent).toContain('[tool_call]')
-
-    // Close modal.
-    const closeBtn = modal!.querySelector('button[aria-label="Close full conversation"]') as HTMLButtonElement
-    await act(async () => closeBtn.click())
-    expect(host.querySelector('[data-testid="full-conversation-modal"]')).toBeNull()
+    // Switch agent bar to Raw -> loads raw provider log inline.
+    const rawTab = Array.from(host.querySelectorAll('button[role="tab"]')).find(b => b.textContent === 'Raw') as HTMLButtonElement
+    await act(async () => rawTab.click())
+    expect(host.querySelector('[data-testid="agent-raw-log"]')?.textContent).toContain('[tool_call]')
   })
 })

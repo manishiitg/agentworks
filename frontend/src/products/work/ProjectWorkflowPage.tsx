@@ -1,5 +1,5 @@
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react'
-import { ArrowLeft, Play, Square, Workflow, X } from 'lucide-react'
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ChevronDown, Play, SlidersHorizontal, Square, Workflow, X } from 'lucide-react'
 import { isAxiosError } from 'axios'
 import api, { agentApi } from '../../services/api'
 import type { ActiveWorkflowExecution, RunFolderInfo } from '../../services/api-types'
@@ -10,15 +10,18 @@ import { formatCost, formatDuration } from '../../components/workflow/costs/help
 import { useLiveRefetch } from '../../hooks/useLiveRefetch'
 import { useChatStore } from '../../stores/useChatStore'
 import { openAgentTab } from '../../utils/openAgentTab'
+import { OPEN_PROJECT_FILE_EVENT, registerProjectFileOpener, type OpenProjectFileRequest } from '../../utils/projectFileLinks'
 import { openWorkspacePaneChatWithDraft } from '../../utils/workspacePaneChat'
 import { CrewExecutableEditor, type CrewExecutable, workflowTaskNames } from './CrewExecutableEditor'
 import { CrewLiveRunView } from './CrewLiveRunView'
 import { CrewWorkflowRuns, noRunsView, type RunsView } from './CrewWorkflowRuns'
+import { ProjectFilePreviewPane } from './ProjectFileModal'
 import { failureLine, howStarted, runState } from './runDescriptions'
 import { useProjectWorkflowPage, type ProjectWorkflowPage as OpenWorkflowPage } from './projectWorkflowOpen'
 import { useRunWatch } from './useRunWatch'
 
-type WorkflowTab = 'live' | 'runs' | 'steps'
+type PrimaryTab = 'runs' | 'setup'
+type RunFilter = 'all' | 'failed' | 'running'
 
 function startedAt(folder: RunFolderInfo): string {
   return folder.metadata?.started_at || folder.metadata?.created_at || ''
@@ -35,6 +38,13 @@ function runWhenTitle(folder: RunFolderInfo): string {
   return `${at.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })} ${time}`
 }
 
+function runStatusDot(status: string): string {
+  if (status === 'running') return 'bg-amber-500 animate-pulse'
+  if (status === 'failed') return 'bg-destructive'
+  if (status === 'finished') return 'bg-emerald-500'
+  return 'bg-muted-foreground/45'
+}
+
 function extractError(cause: unknown, fallback: string): string {
   if (isAxiosError(cause)) {
     const data = cause.response?.data
@@ -49,9 +59,22 @@ function extractError(cause: unknown, fallback: string): string {
   return cause instanceof Error ? cause.message : fallback
 }
 
+function coerceInputValue(raw: string, type?: string): unknown {
+  if (type === 'boolean') return raw === 'true'
+  if (type === 'integer') {
+    const parsed = Number.parseInt(raw, 10)
+    return Number.isNaN(parsed) ? raw : parsed
+  }
+  if (type === 'number') {
+    const parsed = Number.parseFloat(raw)
+    return Number.isNaN(parsed) ? raw : parsed
+  }
+  return raw
+}
+
 /**
- * Full-width workflow view opened directly from the left menu (#7543): opens on the active live run (or latest run)
- * with a split Step rail + Live agent activity view, plus tabs for Runs history and Steps.
+ * Full-width workflow workspace (#7543, #7648): 2 top tabs (Runs | Setup), single smart Run control,
+ * compact top run-switcher bar, and inline right-side file preview for created files.
  */
 export default function ProjectWorkflowPage() {
   const page = useProjectWorkflowPage(state => state.page)
@@ -61,15 +84,25 @@ export default function ProjectWorkflowPage() {
 
 function WorkflowPageBody({ page }: { page: OpenWorkflowPage }) {
   const close = useProjectWorkflowPage(state => state.close)
-  const [tab, setTab] = useState<WorkflowTab>(page.tab ?? 'live')
-  const [stepsSubSection, setStepsSubSection] = useState<'steps' | 'starts' | 'files'>('steps')
+  const [tab, setTab] = useState<PrimaryTab>(page.tab === 'steps' ? 'setup' : 'runs')
+  const [setupSection, setSetupSection] = useState<'steps' | 'starts' | 'files'>('steps')
+  const [showCosts, setShowCosts] = useState(false)
   const [runsView, setRunsView] = useState<RunsView>(noRunsView)
   const [pinnedRunFolder, setPinnedRunFolder] = useState<string | null>(page.runFolder ?? null)
+  const [runMenuOpen, setRunMenuOpen] = useState(false)
+  const [runFilter, setRunFilter] = useState<RunFilter>('all')
+  const [startMenuOpen, setStartMenuOpen] = useState(false)
+  const [customInputsOpen, setCustomInputsOpen] = useState(false)
+  const [customDraft, setCustomDraft] = useState<Record<string, string>>({})
+  const [openFilePath, setOpenFilePath] = useState<string | null>(null)
   const [executable, setExecutable] = useState<CrewExecutable | null>(null)
   const [actionBusy, setActionBusy] = useState<'start' | 'stop' | null>(null)
   const [actionError, setActionError] = useState('')
   const [activeExec, setActiveExec] = useState<ActiveWorkflowExecution | null>(null)
   const [runTotals, setRunTotals] = useState<Record<string, number>>({})
+
+  const startMenuRef = useRef<HTMLDivElement>(null)
+  const runMenuRef = useRef<HTMLDivElement>(null)
 
   // Pick a project chat tab for "Ask in chat" / "Retry" drafts.
   const projectChatTabId = useChatStore(state => {
@@ -83,6 +116,37 @@ function WorkflowPageBody({ page }: { page: OpenWorkflowPage }) {
   const newestFirst = (a: RunFolderInfo, b: RunFolderInfo) => startedAt(b).localeCompare(startedAt(a))
   const { running: runningRun, starting, watch } = useRunWatch(folders, workspace.refresh)
 
+  // Register file opener so clicking any created file or #workspace link opens the inline preview pane (#7648).
+  useEffect(() => {
+    const unregister = registerProjectFileOpener(page.workspacePath)
+    const onOpenFile = (event: Event) => {
+      const detail = (event as CustomEvent<OpenProjectFileRequest>).detail
+      if (!detail?.path) return
+      setOpenFilePath(detail.path)
+    }
+    window.addEventListener(OPEN_PROJECT_FILE_EVENT, onOpenFile)
+    return () => {
+      window.removeEventListener(OPEN_PROJECT_FILE_EVENT, onOpenFile)
+      unregister()
+    }
+  }, [page.workspacePath])
+
+  // Close popovers on outside click.
+  useEffect(() => {
+    if (!startMenuOpen && !runMenuOpen) return
+    const onPointerDown = (event: MouseEvent) => {
+      if (startMenuOpen && startMenuRef.current && !startMenuRef.current.contains(event.target as Node)) {
+        setStartMenuOpen(false)
+        setCustomInputsOpen(false)
+      }
+      if (runMenuOpen && runMenuRef.current && !runMenuRef.current.contains(event.target as Node)) {
+        setRunMenuOpen(false)
+      }
+    }
+    window.addEventListener('mousedown', onPointerDown)
+    return () => window.removeEventListener('mousedown', onPointerDown)
+  }, [startMenuOpen, runMenuOpen])
+
   // Load workflow metadata (inputs, presets, files, label).
   useEffect(() => {
     let active = true
@@ -91,7 +155,10 @@ function WorkflowPageBody({ page }: { page: OpenWorkflowPage }) {
       .then(res => {
         if (!active) return
         const found = (res.data?.executables ?? []).find(item => item.id === page.workflowId || item.workspace_path === page.workspacePath)
-        if (found) setExecutable(found)
+        if (found) {
+          setExecutable(found)
+          setCustomDraft(Object.fromEntries((found.inputs ?? []).map(inp => [inp.name, inp.value ?? ''])))
+        }
       })
       .catch(() => undefined)
     return () => { active = false }
@@ -104,7 +171,7 @@ function WorkflowPageBody({ page }: { page: OpenWorkflowPage }) {
     { kinds: ['sessions', 'plan'], workflow: page.workspacePath, fallbackMs: 15_000, minIntervalMs: 1_500 },
   )
 
-  // Track active execution session_id so Stop run works directly.
+  // Track active execution session_id so Stop works directly.
   const refreshActive = useCallback(() => {
     void agentApi.getActiveExecutions(page.workspacePath)
       .then(res => {
@@ -135,7 +202,14 @@ function WorkflowPageBody({ page }: { page: OpenWorkflowPage }) {
   const sortedFolders = useMemo(() => [...folders].sort(newestFirst), [folders])
   const latestRun = runningRun ?? sortedFolders[0]
   const shownRun = (pinnedRunFolder ? sortedFolders.find(item => item.name === pinnedRunFolder) : undefined) ?? latestRun
-  const isViewingOlderRun = Boolean(pinnedRunFolder && latestRun && shownRun && shownRun.name !== latestRun.name)
+
+  const failedCount = useMemo(() => sortedFolders.filter(f => runState(f.metadata) === 'failed').length, [sortedFolders])
+  const runningCount = useMemo(() => sortedFolders.filter(f => runState(f.metadata) === 'running').length, [sortedFolders])
+  const filteredFolders = useMemo(() => {
+    if (runFilter === 'failed') return sortedFolders.filter(f => runState(f.metadata) === 'failed')
+    if (runFilter === 'running') return sortedFolders.filter(f => runState(f.metadata) === 'running')
+    return sortedFolders
+  }, [sortedFolders, runFilter])
 
   // Step-level cost breakdown for the shown run.
   const stepCostsData = useCostsData({ workspacePath: page.workspacePath, selectedRunFolder: shownRun?.name ?? null, runOnly: true })
@@ -155,6 +229,10 @@ function WorkflowPageBody({ page }: { page: OpenWorkflowPage }) {
   const updatesTab = useChatStore(state => updatesSessionId ? Object.values(state.chatTabs).find(item => item.sessionId === updatesSessionId) : undefined)
 
   const taskNames = useMemo(() => workflowTaskNames(executable?.inputs), [executable?.inputs])
+  const presets = executable?.input_presets ?? []
+  const declaredInputs = executable?.inputs ?? []
+  const hasRunChoices = presets.length > 0 || taskNames.length > 0 || declaredInputs.length > 0
+
   const title = executable?.manifest?.label?.trim() || page.title
   const runStatus = shownRun ? runState(shownRun.metadata) : (starting || activeExec ? 'running' : 'idle')
   const isRunning = runStatus === 'running' || Boolean(runningRun) || Boolean(activeExec) || starting
@@ -175,22 +253,41 @@ function WorkflowPageBody({ page }: { page: OpenWorkflowPage }) {
     }
   }
 
-  const handleRunNow = async () => {
+  const startWorkflow = async (opts?: { preset?: string; inputs?: Record<string, unknown>; label?: string }) => {
     setActionError('')
     setActionBusy('start')
+    setStartMenuOpen(false)
+    setCustomInputsOpen(false)
     try {
-      await callExternal('runs', { action: 'start', workflow_id: page.workflowId })
+      await callExternal('runs', {
+        action: 'start',
+        workflow_id: page.workflowId,
+        ...(opts?.preset ? { input_preset: opts.preset } : {}),
+        ...(opts?.inputs ? { inputs: opts.inputs } : {}),
+      })
       setPinnedRunFolder(null)
-      setTab('live')
+      setShowCosts(false)
+      setTab('runs')
       watch()
       void workspace.refresh()
       refreshActive()
-      useChatStore.getState().addToast(`Started ${title}`, 'info')
+      useChatStore.getState().addToast(`Started ${opts?.label ? `${title} (${opts.label})` : title}`, 'info')
     } catch (cause) {
       setActionError(extractError(cause, 'Could not start this workflow. Try running it from your project chat.'))
     } finally {
       setActionBusy(null)
     }
+  }
+
+  const handleCustomSubmit = () => {
+    const typed: Record<string, unknown> = {}
+    for (const inp of declaredInputs) {
+      const raw = customDraft[inp.name]
+      if (raw !== undefined && raw !== '') {
+        typed[inp.name] = coerceInputValue(raw, inp.type)
+      }
+    }
+    void startWorkflow({ inputs: typed, label: 'custom inputs' })
   }
 
   const handleStopRun = async () => {
@@ -233,14 +330,6 @@ function WorkflowPageBody({ page }: { page: OpenWorkflowPage }) {
         ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
         : 'border-border bg-muted text-muted-foreground'
 
-  const statusDotTone = runStatus === 'running'
-    ? 'bg-amber-500 animate-pulse'
-    : runStatus === 'failed'
-      ? 'bg-destructive'
-      : runStatus === 'finished'
-        ? 'bg-emerald-500'
-        : 'bg-muted-foreground/40'
-
   const statusLabel = runStatus === 'running'
     ? (durationText ? `Running · ${durationText}` : 'Running')
     : runStatus === 'failed'
@@ -253,30 +342,30 @@ function WorkflowPageBody({ page }: { page: OpenWorkflowPage }) {
 
   return (
     <div data-testid="project-workflow-page" className="flex h-full min-h-0 w-full flex-col bg-background">
-      {/* Top header */}
-      <header className="flex flex-wrap items-center gap-2.5 border-b border-border bg-card px-5 py-3">
-        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+      {/* Compact full-width header */}
+      <header className="flex flex-wrap items-center gap-2 border-b border-border bg-card px-4 py-2.5">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
           <Workflow aria-hidden="true" className="h-4 w-4 shrink-0 text-muted-foreground" />
-          <h1 className="truncate text-[16px] font-semibold text-foreground" title={title}>{title}</h1>
+          <h1 className="truncate text-[15px] font-semibold text-foreground" title={title}>{title}</h1>
           <span className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium tabular-nums ${statusPillTone}`}>
-            <span aria-hidden="true" className={`h-2 w-2 rounded-full ${statusDotTone}`} />
+            <span aria-hidden="true" className={`h-2 w-2 rounded-full ${runStatusDot(runStatus)}`} />
             {statusLabel}
           </span>
         </div>
 
+        {/* 2 primary tabs: Runs | Setup (#7648) */}
         <div className="inline-flex rounded-lg border border-border bg-muted p-0.5" role="tablist" aria-label="Workflow views">
           {([
-            ['live', isRunning ? 'Live run' : 'Latest run'],
             ['runs', folders.length > 0 ? `Runs (${folders.length})` : 'Runs'],
-            ['steps', 'Steps'],
+            ['setup', 'Setup'],
           ] as const).map(([id, label]) => (
             <button
               key={id}
               type="button"
               role="tab"
               aria-selected={tab === id}
-              onClick={() => setTab(id)}
-              className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+              onClick={() => { setTab(id); setShowCosts(false) }}
+              className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
                 tab === id
                   ? 'bg-card text-foreground shadow-sm'
                   : 'text-muted-foreground hover:text-foreground'
@@ -287,6 +376,7 @@ function WorkflowPageBody({ page }: { page: OpenWorkflowPage }) {
           ))}
         </div>
 
+        {/* Single smart Run / Stop control (#7648 Q2+Q7) */}
         {isRunning ? (
           <button
             type="button"
@@ -295,25 +385,146 @@ function WorkflowPageBody({ page }: { page: OpenWorkflowPage }) {
             className="inline-flex items-center gap-1.5 rounded-md border border-destructive/45 bg-card px-3 py-1.5 text-xs font-medium text-destructive transition-colors hover:bg-destructive/10 disabled:opacity-50"
           >
             <Square aria-hidden="true" className="h-3 w-3" />
-            {actionBusy === 'stop' ? 'Stopping…' : 'Stop run'}
+            {actionBusy === 'stop' ? 'Stopping…' : 'Stop'}
           </button>
-        ) : runStatus === 'failed' && canResume && shownRun ? (
-          <button
-            type="button"
-            onClick={() => void askInChat(`Resume the run "${shownRun.name}". Only the failed part "${failedStepName}" should run again; keep the other results.`)}
-            className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition-colors hover:brightness-105"
-          >
-            Retry from {failedStepName}
-          </button>
+        ) : hasRunChoices ? (
+          <div ref={startMenuRef} className="relative inline-flex">
+            <button
+              type="button"
+              disabled={actionBusy === 'start'}
+              onClick={() => void startWorkflow()}
+              className="inline-flex items-center gap-1.5 rounded-l-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition-colors hover:brightness-105 disabled:opacity-50"
+            >
+              <Play aria-hidden="true" className="h-3 w-3" />
+              {actionBusy === 'start' ? 'Starting…' : 'Run'}
+            </button>
+            <button
+              type="button"
+              aria-label="Choose preset or inputs"
+              aria-expanded={startMenuOpen}
+              disabled={actionBusy === 'start'}
+              onClick={() => { setStartMenuOpen(v => !v); setCustomInputsOpen(false) }}
+              className="inline-flex items-center rounded-r-md border-l border-primary-foreground/25 bg-primary px-2 py-1.5 text-primary-foreground transition-colors hover:brightness-105 disabled:opacity-50"
+            >
+              <ChevronDown aria-hidden="true" className="h-3.5 w-3.5" />
+            </button>
+
+            {startMenuOpen && (
+              <div
+                data-testid="workflow-run-menu"
+                className="absolute right-0 top-full z-40 mt-1.5 w-72 overflow-hidden rounded-xl border border-border bg-card shadow-xl"
+              >
+                {!customInputsOpen ? (
+                  <div className="p-1.5">
+                    {presets.length > 0 && (
+                      <>
+                        <p className="px-2 py-1 text-[10.5px] font-semibold uppercase tracking-wide text-muted-foreground">Presets</p>
+                        {presets.map(preset => (
+                          <button
+                            key={preset.name}
+                            type="button"
+                            onClick={() => void startWorkflow({ preset: preset.name, label: preset.name })}
+                            className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-foreground hover:bg-muted"
+                          >
+                            <span className="truncate font-medium">{preset.name}</span>
+                            <Play aria-hidden="true" className="h-3 w-3 shrink-0 text-muted-foreground" />
+                          </button>
+                        ))}
+                      </>
+                    )}
+                    {presets.length === 0 && taskNames.length > 0 && (
+                      <>
+                        <p className="px-2 py-1 text-[10.5px] font-semibold uppercase tracking-wide text-muted-foreground">Tasks</p>
+                        {taskNames.map(taskName => (
+                          <button
+                            key={taskName}
+                            type="button"
+                            onClick={() => void startWorkflow({ inputs: { task: taskName }, label: taskName })}
+                            className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-foreground hover:bg-muted"
+                          >
+                            <span className="truncate font-medium">{taskName}</span>
+                            <Play aria-hidden="true" className="h-3 w-3 shrink-0 text-muted-foreground" />
+                          </button>
+                        ))}
+                      </>
+                    )}
+                    {declaredInputs.length > 0 && (
+                      <div className="mt-1 border-t border-border pt-1">
+                        <button
+                          type="button"
+                          onClick={() => setCustomInputsOpen(true)}
+                          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+                        >
+                          <SlidersHorizontal aria-hidden="true" className="h-3.5 w-3.5" />
+                          Custom inputs…
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="space-y-2.5 p-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-foreground">Run with custom inputs</span>
+                      <button type="button" onClick={() => setCustomInputsOpen(false)} className="text-[11px] text-muted-foreground hover:text-foreground">Back</button>
+                    </div>
+                    <div className="space-y-2">
+                      {declaredInputs.map(inp => {
+                        const enumVals = Array.isArray(inp.schema?.enum) ? inp.schema!.enum!.map(String) : []
+                        const val = customDraft[inp.name] ?? ''
+                        return (
+                          <label key={inp.name} className="block space-y-1 text-xs">
+                            <span className="font-medium text-foreground">{inp.name}</span>
+                            {enumVals.length > 0 ? (
+                              <select
+                                value={val}
+                                onChange={e => setCustomDraft(prev => ({ ...prev, [inp.name]: e.target.value }))}
+                                className="w-full rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground"
+                              >
+                                {enumVals.map(opt => <option key={opt} value={opt}>{opt}</option>)}
+                              </select>
+                            ) : inp.type === 'boolean' ? (
+                              <select
+                                value={val || 'false'}
+                                onChange={e => setCustomDraft(prev => ({ ...prev, [inp.name]: e.target.value }))}
+                                className="w-full rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground"
+                              >
+                                <option value="false">false</option>
+                                <option value="true">true</option>
+                              </select>
+                            ) : (
+                              <input
+                                type={inp.type === 'integer' || inp.type === 'number' ? 'number' : 'text'}
+                                value={val}
+                                placeholder={inp.description || inp.value || ''}
+                                onChange={e => setCustomDraft(prev => ({ ...prev, [inp.name]: e.target.value }))}
+                                className="w-full rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground"
+                              />
+                            )}
+                          </label>
+                        )
+                      })}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleCustomSubmit}
+                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:brightness-105"
+                    >
+                      <Play aria-hidden="true" className="h-3 w-3" /> Start run
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         ) : (
           <button
             type="button"
             disabled={actionBusy === 'start'}
-            onClick={() => void handleRunNow()}
+            onClick={() => void startWorkflow()}
             className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition-colors hover:brightness-105 disabled:opacity-50"
           >
             <Play aria-hidden="true" className="h-3 w-3" />
-            {actionBusy === 'start' ? 'Starting…' : 'Run now'}
+            {actionBusy === 'start' ? 'Starting…' : 'Run'}
           </button>
         )}
 
@@ -328,28 +539,104 @@ function WorkflowPageBody({ page }: { page: OpenWorkflowPage }) {
         </button>
       </header>
 
-      {/* Compact metadata strip when a run is shown */}
-      {tab === 'live' && shownRun && (
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-border bg-background px-5 py-2 text-xs tabular-nums text-muted-foreground">
-          {isViewingOlderRun && (
+      {/* Compact top run-switcher bar inside Runs tab (#7648 Q6) */}
+      {tab === 'runs' && sortedFolders.length > 0 && shownRun && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border bg-card/50 px-4 py-2 text-xs">
+          <div ref={runMenuRef} className="relative">
             <button
               type="button"
-              onClick={() => setPinnedRunFolder(null)}
-              className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
+              data-testid="run-switcher-button"
+              aria-expanded={runMenuOpen}
+              onClick={() => setRunMenuOpen(v => !v)}
+              className="inline-flex items-center gap-2 rounded-lg border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted"
             >
-              <ArrowLeft aria-hidden="true" className="h-3 w-3" /> Back to latest run
+              <span aria-hidden="true" className={`h-2 w-2 rounded-full ${runStatusDot(runStatus)}`} />
+              <span className="tabular-nums">{runWhenTitle(shownRun)}</span>
+              {shownRun.metadata?.input_preset && (
+                <span className="max-w-[200px] truncate text-muted-foreground">· {shownRun.metadata.input_preset}</span>
+              )}
+              {durationText && <span className="tabular-nums text-muted-foreground">· {durationText}</span>}
+              <ChevronDown aria-hidden="true" className="h-3.5 w-3.5 text-muted-foreground" />
             </button>
-          )}
-          <span>
-            Started <strong className="font-medium text-foreground">{[runWhenTitle(shownRun), howStarted(shownRun.metadata)].filter(Boolean).join(' · ')}</strong>
+
+            {runMenuOpen && (
+              <div
+                data-testid="run-switcher-menu"
+                className="absolute left-0 top-full z-40 mt-1.5 w-80 overflow-hidden rounded-xl border border-border bg-card shadow-xl"
+              >
+                <div className="flex items-center gap-1 border-b border-border p-2">
+                  {([
+                    ['all', `All (${sortedFolders.length})`],
+                    ['failed', `Failed (${failedCount})`],
+                    ['running', `Running (${runningCount})`],
+                  ] as const).map(([f, label]) => (
+                    <button
+                      key={f}
+                      type="button"
+                      onClick={() => setRunFilter(f)}
+                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                        runFilter === f
+                          ? 'bg-primary text-primary-foreground'
+                          : 'bg-muted text-muted-foreground hover:text-foreground'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <div className="max-h-72 overflow-y-auto p-1">
+                  {filteredFolders.length === 0 ? (
+                    <p className="px-3 py-4 text-center text-xs text-muted-foreground">No matching runs.</p>
+                  ) : (
+                    filteredFolders.map(folder => {
+                      const st = runState(folder.metadata)
+                      const dur = folder.metadata?.duration_ms ? formatDuration(folder.metadata.duration_ms) : ''
+                      const cost = runTotals[folder.name]
+                      const selected = folder.name === shownRun.name
+                      return (
+                        <button
+                          key={folder.name}
+                          type="button"
+                          onClick={() => {
+                            setPinnedRunFolder(folder.name === latestRun?.name ? null : folder.name)
+                            setShowCosts(false)
+                            setRunMenuOpen(false)
+                          }}
+                          className={`flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left text-xs ${
+                            selected ? 'bg-primary/10 text-foreground' : 'hover:bg-muted/70'
+                          }`}
+                        >
+                          <span aria-hidden="true" className={`mt-1 h-2 w-2 shrink-0 rounded-full ${runStatusDot(st)}`} />
+                          <span className="min-w-0 flex-1">
+                            <span className="flex items-center justify-between gap-2">
+                              <span className="font-medium text-foreground">{runWhenTitle(folder)}</span>
+                              <span className="tabular-nums text-[11px] text-muted-foreground">
+                                {[dur, cost !== undefined && cost > 0 ? formatCost(cost) : ''].filter(Boolean).join(' · ')}
+                              </span>
+                            </span>
+                            <span className="block truncate text-[11px] text-muted-foreground">
+                              {[folder.metadata?.input_preset, howStarted(folder.metadata)].filter(Boolean).join(' · ') || folder.name}
+                            </span>
+                          </span>
+                        </button>
+                      )
+                    })
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <span className="tabular-nums text-muted-foreground">
+            {howStarted(shownRun.metadata)}
           </span>
           {shownCost !== undefined && shownCost > 0 && (
-            <span>
-              Cost {runStatus === 'running' ? 'so far ' : ''}<strong className="font-medium text-foreground">{formatCost(shownCost)}</strong>
+            <span className="tabular-nums text-muted-foreground">
+              Cost <strong className="font-medium text-foreground">{formatCost(shownCost)}</strong>
             </span>
           )}
           {updatesSessionId && (
-            <span>
+            <span className="text-muted-foreground">
               Updates →{' '}
               {updatesTab ? (
                 <button type="button" onClick={() => openAgentTab(updatesTab.tabId)} className="font-medium text-primary hover:underline">
@@ -360,20 +647,27 @@ function WorkflowPageBody({ page }: { page: OpenWorkflowPage }) {
               )}
             </span>
           )}
+          <button
+            type="button"
+            onClick={() => setShowCosts(v => !v)}
+            className="ml-auto font-medium text-primary hover:underline"
+          >
+            {showCosts ? 'Back to run' : 'History & costs'}
+          </button>
         </div>
       )}
 
-      {/* Main scrollable body */}
-      <div className="min-h-0 flex-1 overflow-auto p-5">
-        <div className="mx-auto max-w-6xl space-y-4">
+      {/* Full-width scrollable workspace (#7648 Q1) */}
+      <div className="min-h-0 flex-1 overflow-auto px-4 py-3">
+        <div className="w-full space-y-3">
           {(actionError || workspace.error) && (
-            <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/40 bg-destructive/5 px-4 py-3 text-xs text-destructive">
+            <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/40 bg-destructive/5 px-4 py-2.5 text-xs text-destructive">
               <span>{actionError || workspace.error}</span>
               <button type="button" onClick={() => setActionError('')} className="font-medium hover:underline">Dismiss</button>
             </div>
           )}
 
-          {tab === 'live' && shownRun && runStatus === 'failed' && (
+          {tab === 'runs' && !showCosts && shownRun && runStatus === 'failed' && (
             <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/40 bg-destructive/5 px-4 py-3">
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-semibold text-foreground">{failedStepName ? `Failed at ${failedStepName}` : 'This run failed'}</p>
@@ -393,10 +687,10 @@ function WorkflowPageBody({ page }: { page: OpenWorkflowPage }) {
                 ) : (
                   <button
                     type="button"
-                    onClick={() => void handleRunNow()}
+                    onClick={() => void startWorkflow()}
                     className="rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:brightness-105"
                   >
-                    Run again from the start
+                    Run again
                   </button>
                 )}
                 <button
@@ -410,15 +704,15 @@ function WorkflowPageBody({ page }: { page: OpenWorkflowPage }) {
             </div>
           )}
 
-          {tab === 'live' && shownRun && runStatus === 'stopped' && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3">
+          {tab === 'runs' && !showCosts && shownRun && runStatus === 'stopped' && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-2.5">
               <div>
                 <p className="text-sm font-semibold text-foreground">Stopped{failedStepName ? ` at ${failedStepName}` : ''}</p>
                 <p className="text-xs text-muted-foreground">Finished steps and their files are kept.</p>
               </div>
               <button
                 type="button"
-                onClick={() => void handleRunNow()}
+                onClick={() => void startWorkflow()}
                 className="rounded-md border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted"
               >
                 Run again
@@ -426,9 +720,31 @@ function WorkflowPageBody({ page }: { page: OpenWorkflowPage }) {
             </div>
           )}
 
-          {tab === 'live' && (
+          {tab === 'runs' && showCosts && (
+            <CrewWorkflowRuns
+              workflowId={page.workflowId}
+              workspacePath={page.workspacePath}
+              script
+              tasks={taskNames}
+              folders={folders}
+              loading={workspace.loading || !workspace.state}
+              view={runsView}
+              onView={next => {
+                if (next.run && !next.costs && !next.detail) {
+                  setPinnedRunFolder(next.run)
+                  setShowCosts(false)
+                  return
+                }
+                setRunsView(next)
+              }}
+              onRefresh={workspace.refresh}
+              onAsk={askInChat}
+            />
+          )}
+
+          {tab === 'runs' && !showCosts && (
             workspace.loading && !workspace.state ? (
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-[270px_minmax(0,1fr)]">
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-[260px_minmax(0,1fr)]">
                 <div className="space-y-2.5 rounded-xl border border-border bg-card p-4">
                   <div className="h-3 w-1/2 animate-pulse rounded bg-muted" />
                   <div className="h-10 animate-pulse rounded bg-muted" />
@@ -446,18 +762,21 @@ function WorkflowPageBody({ page }: { page: OpenWorkflowPage }) {
                 folder={shownRun}
                 tasks={taskNames}
                 stepCostById={stepCostById}
+                openFilePath={openFilePath}
+                onOpenFile={setOpenFilePath}
+                onCloseFile={() => setOpenFilePath(null)}
               />
             ) : (
               <div className="mx-auto max-w-md rounded-xl border border-border bg-card px-6 py-8 text-center">
                 <Workflow aria-hidden="true" className="mx-auto h-5 w-5 text-primary" />
                 <h2 className="mt-2 text-sm font-semibold text-foreground">No runs yet</h2>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  Start a run now, or set up a schedule in Steps so it runs automatically. Live steps and agent tool calls will show here as it runs.
+                  Start a run from the top bar, or configure a schedule in Setup. Live steps, agent activity, and created files appear here as it runs.
                 </p>
                 <button
                   type="button"
                   disabled={actionBusy === 'start'}
-                  onClick={() => void handleRunNow()}
+                  onClick={() => void startWorkflow()}
                   className="mt-4 inline-flex items-center gap-1.5 rounded-md bg-primary px-3.5 py-1.5 text-xs font-medium text-primary-foreground hover:brightness-105 disabled:opacity-50"
                 >
                   <Play aria-hidden="true" className="h-3 w-3" /> Run now
@@ -466,43 +785,21 @@ function WorkflowPageBody({ page }: { page: OpenWorkflowPage }) {
             )
           )}
 
-          {tab === 'runs' && (
-            <CrewWorkflowRuns
-              workflowId={page.workflowId}
-              workspacePath={page.workspacePath}
-              script
-              tasks={taskNames}
-              folders={folders}
-              loading={workspace.loading || !workspace.state}
-              view={runsView}
-              onView={next => {
-                if (next.run && !next.costs && !next.detail) {
-                  setPinnedRunFolder(next.run)
-                  setTab('live')
-                  return
-                }
-                setRunsView(next)
-              }}
-              onRefresh={workspace.refresh}
-              onAsk={askInChat}
-            />
-          )}
-
-          {tab === 'steps' && (
+          {tab === 'setup' && (
             executable ? (
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center gap-1.5">
                   {([
-                    ['steps', 'Tasks & steps'],
+                    ['steps', 'Steps'],
                     ['starts', 'Schedules & webhooks'],
-                    ['files', 'Code files'],
+                    ['files', 'Code'],
                   ] as const).map(([key, label]) => (
                     <button
                       key={key}
                       type="button"
-                      onClick={() => setStepsSubSection(key)}
+                      onClick={() => setSetupSection(key)}
                       className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
-                        stepsSubSection === key
+                        setupSection === key
                           ? 'border-foreground bg-foreground text-background'
                           : 'border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground'
                       }`}
@@ -515,12 +812,14 @@ function WorkflowPageBody({ page }: { page: OpenWorkflowPage }) {
                   <CrewExecutableEditor
                     item={executable}
                     chatTabId={projectChatTabId}
-                    section={stepsSubSection}
+                    section={setupSection}
                     runs={runsView}
                     onRuns={setRunsView}
+                    simplified
                     onOpenRun={folder => {
                       setPinnedRunFolder(folder)
-                      setTab('live')
+                      setShowCosts(false)
+                      setTab('runs')
                     }}
                   />
                 </Suspense>
@@ -531,6 +830,11 @@ function WorkflowPageBody({ page }: { page: OpenWorkflowPage }) {
           )}
         </div>
       </div>
+
+      {/* File preview drawer when opening code/files from Setup or History (#7648) */}
+      {openFilePath && (tab !== 'runs' || showCosts) && (
+        <ProjectFilePreviewPane path={openFilePath} onClose={() => setOpenFilePath(null)} mode="drawer" />
+      )}
     </div>
   )
 }
