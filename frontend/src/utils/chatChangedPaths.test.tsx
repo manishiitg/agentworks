@@ -62,4 +62,10 @@ it('stops chat_checkouts polling on snapshots_supported=false and on HTTP 403', 
   await act(async () => { window.dispatchEvent(new Event('chat-file-review-changed')) })
   await flush()
   expect(apiMock.get).toHaveBeenCalledTimes(2)
+
+  // A different workspacePath for the same 403 sessionId (e.g. Mac vs server project slug)
+  // must also be suppressed immediately without issuing another request (#7364).
+  await act(async () => { root!.render(<Probe workspacePath="Crew/mac-slug" sessionId="sess-2" />) })
+  await flush()
+  expect(apiMock.get).toHaveBeenCalledTimes(2)
 })

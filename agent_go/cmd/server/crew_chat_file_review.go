@@ -186,7 +186,7 @@ func (api *StreamingAPI) serveChatFileReview(w http.ResponseWriter, r *http.Requ
 	// callers stop polling /api/workspace-snapshots without browser-side policy (#6312).
 	if !project && strings.HasPrefix(sessionID, pairedMacSessionPrefix) {
 		switch op {
-		case "reply_card", "chat_checkouts", "snapshots", "snapshot_compare":
+		case "reply_card", "chat_checkouts", "snapshots", "snapshot_compare", "review_threads":
 			actor := sanitizeUserIDForPath(GetUserIDFromContext(r.Context()))
 			logOnChange("file_review_paired_mac|"+actor+"|"+sessionID+"|"+op,
 				"[FILE_REVIEW] actor=%s session=%s op=%s snapshots_supported=false reason=paired_mac_session", actor, sessionID, op)
@@ -207,6 +207,13 @@ func (api *StreamingAPI) serveChatFileReview(w http.ResponseWriter, r *http.Requ
 					"can_edit":            false,
 					"groups":              []any{},
 					"actions":             []any{},
+				})
+			case "review_threads":
+				externalJSON(w, map[string]any{
+					"snapshots_supported": false,
+					"reason":              "paired_mac_session",
+					"threads":             []any{},
+					"can_review":          false,
 				})
 			default:
 				externalJSON(w, map[string]any{

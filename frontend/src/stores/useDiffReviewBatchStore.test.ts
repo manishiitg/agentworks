@@ -12,6 +12,7 @@ vi.mock('./useChatStore', () => ({
 
 import { deliverDiffReviewBatch, loadReviewThreads, reviewThreadAction, useDiffReviewBatchStore, type ReviewThread } from './useDiffReviewBatchStore'
 import { diffReviewBatchKey } from '../utils/diffReviewBatch'
+import { resetUnsupportedSnapshotSessionsForTest } from '../utils/chatChangedPaths'
 
 const key = diffReviewBatchKey('tab', 'chat')
 const thread = (id: string, state: ReviewThread['state']): ReviewThread => ({
@@ -22,6 +23,7 @@ const flush = () => new Promise(resolve => setTimeout(resolve, 0))
 describe('server-saved review threads (#5302)', () => {
   beforeEach(() => {
     useDiffReviewBatchStore.setState({ batches: {}, sessions: {}, saved: {} })
+    resetUnsupportedSnapshotSessionsForTest()
     get.mockReset(); post.mockReset(); sendMock.mockReset()
   })
   afterEach(() => { vi.clearAllMocks() })
@@ -82,5 +84,21 @@ describe('server-saved review threads (#5302)', () => {
     post.mockRejectedValueOnce(new Error('Only resolved comments can be reopened.'))
     await expect(reviewThreadAction('chat', 'reopen', ['a'])).rejects.toThrow('reopened')
     expect(useDiffReviewBatchStore.getState().sessions.chat.threads[0].state).toBe('resolved')
+  })
+
+  it('stops loading review_threads after 403 or snapshots_supported=false (#7364)', async () => {
+    get.mockRejectedValueOnce({ response: { status: 403 } })
+    await loadReviewThreads('tab', 'paired-mac-403', 'Crew/server-slug')
+    expect(get).toHaveBeenCalledTimes(1)
+
+    // Subsequent call (even with a different workspacePath) makes zero requests.
+    await loadReviewThreads('tab', 'paired-mac-403', 'Crew/mac-slug')
+    expect(get).toHaveBeenCalledTimes(1)
+
+    get.mockResolvedValueOnce({ data: { snapshots_supported: false, threads: [], can_review: false } })
+    await loadReviewThreads('tab', 'paired-mac-unsupported', 'Crew/server-slug')
+    expect(get).toHaveBeenCalledTimes(2)
+    await loadReviewThreads('tab', 'paired-mac-unsupported', 'Crew/server-slug')
+    expect(get).toHaveBeenCalledTimes(2)
   })
 })

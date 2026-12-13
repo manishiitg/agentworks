@@ -20,7 +20,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/
 import { githubConnectionChanged } from '../../utils/githubConnectionEvents'
 import { useMobileViewport } from '../../hooks/useMobileViewport'
 import { TID } from '../../testids'
-import { isSnapshotPollingForbidden, isSnapshotSessionUnsupported, markSnapshotSessionUnsupported, useChatCheckouts } from '../../utils/chatChangedPaths'
+import { isSnapshotSessionUnsupported, markSnapshotSessionUnsupported, runSnapshotSessionRequest, subscribeUnsupportedSnapshotSession, useChatCheckouts } from '../../utils/chatChangedPaths'
 import { ChatCheckoutsList, chatCheckoutsLabel } from './ChatCheckoutsList'
 import { NewCheckoutsCard } from './NewCheckoutsCard'
 
@@ -196,6 +196,9 @@ function ScopedFileChanges({ reference, panel, showFiles }: { reference: ReplyFi
     markSnapshotSessionUnsupported(reference.workspacePath, reference.sessionId)
     setSnapshotsUnsupported(true)
   }
+  useEffect(() => subscribeUnsupportedSnapshotSession(reference.sessionId, () => {
+    setSnapshotsUnsupported(true)
+  }), [reference.sessionId])
   const [sharedOpen, setSharedOpen] = useState(false)
   const [diffsOpen, setDiffsOpen] = useState(false)
   const chatTabId = useChatStore(state => Object.values(state.chatTabs).find(tab => tab.sessionId === reference.sessionId)?.tabId)
@@ -216,21 +219,19 @@ function ScopedFileChanges({ reference, panel, showFiles }: { reference: ReplyFi
     const controller = new AbortController()
     if (!hasSummary && !snapshotsUnsupported) {
       setLoadFailed(false)
-      void api.get<ReviewResult & { snapshots_supported?: boolean }>(endpoint, { params: { ...paramsFor(reference), session_id: reference.sessionId, op: 'snapshot_compare' }, signal: controller.signal })
-        .then(response => {
+      void runSnapshotSessionRequest(reference.workspacePath, reference.sessionId, controller.signal, () =>
+        api.get<ReviewResult & { snapshots_supported?: boolean }>(endpoint, { params: { ...paramsFor(reference), session_id: reference.sessionId, op: 'snapshot_compare' }, signal: controller.signal }),
+      )
+        .then(outcome => {
           if (controller.signal.aborted) return
-          if (response.data?.snapshots_supported === false) {
+          if (outcome.skipped || !outcome.response.data) {
             markSnapshotsUnsupported()
             return
           }
-          setResult(response.data)
+          setResult(outcome.response.data)
         })
-        .catch(cause => {
+        .catch(() => {
           if (controller.signal.aborted) return
-          if (isSnapshotPollingForbidden(cause)) {
-            markSnapshotsUnsupported()
-            return
-          }
           setLoadFailed(true)
         })
     }
@@ -275,20 +276,18 @@ function ScopedFileChanges({ reference, panel, showFiles }: { reference: ReplyFi
     if (!hasSummary || lookUpPullRequests || snapshotsUnsupported) return
     const controller = new AbortController()
     // This viewer's actions, without the GitHub lookup.
-    void api.get<ReplyCard>(endpoint, { params: { ...paramsFor(reference), session_id: reference.sessionId, op: 'reply_card' }, signal: controller.signal })
-      .then(response => {
+    void runSnapshotSessionRequest(reference.workspacePath, reference.sessionId, controller.signal, () =>
+      api.get<ReplyCard>(endpoint, { params: { ...paramsFor(reference), session_id: reference.sessionId, op: 'reply_card' }, signal: controller.signal }),
+    )
+      .then(outcome => {
         if (controller.signal.aborted) return
-        if (response.data?.snapshots_supported === false) {
+        if (outcome.skipped || !outcome.response.data) {
           markSnapshotsUnsupported()
           return
         }
-        setCard(response.data)
+        setCard(outcome.response.data)
       })
-      .catch(cause => {
-        if (!controller.signal.aborted && isSnapshotPollingForbidden(cause)) {
-          markSnapshotsUnsupported()
-        }
-      })
+      .catch(() => {})
     return () => { controller.abort() }
   }, [reference.workspacePath, reference.snapshotId, reference.sessionId, hasSummary, lookUpPullRequests, settleRead, snapshotsUnsupported])
   const undoParams = (op: string) => ({ ...paramsFor(reference), session_id: reference.sessionId, op, ...(revertCheckoutId ? { checkout_id: revertCheckoutId } : {}) })
@@ -322,21 +321,19 @@ function ScopedFileChanges({ reference, panel, showFiles }: { reference: ReplyFi
   useEffect(() => {
     if (!lookUpPullRequests || snapshotsUnsupported) return
     const controller = new AbortController()
-    void api.get<ReplyCard>(endpoint, { params: { ...paramsFor(reference), session_id: reference.sessionId, op: 'reply_card', pull_requests: true }, signal: controller.signal })
-      .then(response => {
+    void runSnapshotSessionRequest(reference.workspacePath, reference.sessionId, controller.signal, () =>
+      api.get<ReplyCard>(endpoint, { params: { ...paramsFor(reference), session_id: reference.sessionId, op: 'reply_card', pull_requests: true }, signal: controller.signal }),
+    )
+      .then(outcome => {
         if (controller.signal.aborted) return
-        if (response.data?.snapshots_supported === false) {
+        if (outcome.skipped || !outcome.response.data) {
           markSnapshotsUnsupported()
           return
         }
-        setChecked(response.data)
-        setCard(response.data)
+        setChecked(outcome.response.data)
+        setCard(outcome.response.data)
       })
-      .catch(cause => {
-        if (!controller.signal.aborted && isSnapshotPollingForbidden(cause)) {
-          markSnapshotsUnsupported()
-        }
-      })
+      .catch(() => {})
     return () => { controller.abort() }
   }, [lookUpPullRequests, reference.workspacePath, reference.snapshotId, reference.sessionId, githubRevision, settleRead, snapshotsUnsupported])
   // Reviews and checks often finish after the person opens the card. Refresh

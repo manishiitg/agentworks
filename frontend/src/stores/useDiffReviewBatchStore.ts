@@ -6,6 +6,13 @@ import { openWorkspacePaneChatWithDraft, sendWorkspacePaneMessageToChat } from '
 import { reviewEndpoint } from '../components/workspace/chatFileReviewData'
 import { onReviewThreadsChanged } from '../utils/reviewThreadSignals'
 import {
+  clearUnsupportedSnapshotSessions,
+  isSnapshotPollingForbidden,
+  isSnapshotSessionUnsupported,
+  markSnapshotSessionUnsupported,
+  runSnapshotSessionRequest,
+} from '../utils/chatChangedPaths'
+import {
   diffReviewBatchKey,
   formatDiffReviewBatchMessage,
   type DiffReviewComment,
@@ -58,7 +65,7 @@ let nextCommentSeq = 1
 // Batch keys are `${tabId}:${sessionId}`; tab ids never contain a colon.
 const sessionOfKey = (key: string) => key.slice(key.indexOf(':') + 1)
 
-type ThreadsResponse = Partial<ReviewThreadsResponse>
+type ThreadsResponse = Partial<ReviewThreadsResponse> & { snapshots_supported?: boolean }
 
 async function postThread(sessionId: string, workspacePath: string, body: ReviewThreadRequest): Promise<void> {
   const { data } = await api.post<ThreadsResponse>(reviewEndpoint, body, {
@@ -226,17 +233,22 @@ const loading = new Map<string, Promise<void>>()
 
 onChatIdentityInvalidate(() => {
   loading.clear()
+  clearUnsupportedSnapshotSessions()
   useDiffReviewBatchStore.setState({ batches: {}, sessions: {}, saved: {} })
 })
 
 /** Loads a chat's saved review threads; its saved drafts join the tab's
  * pending comments. Concurrent calls for one chat share one request. */
 export function loadReviewThreads(tabId: string, sessionId: string, workspacePath: string): Promise<void> {
-  if (!sessionId || !workspacePath) return Promise.resolve()
+  if (!sessionId || !workspacePath || isSnapshotSessionUnsupported(workspacePath, sessionId)) return Promise.resolve()
   const inFlight = loading.get(sessionId)
   if (inFlight) return inFlight
-  const request = api.get<ThreadsResponse>(reviewEndpoint, { params: { workspace_path: workspacePath, session_id: sessionId, op: 'review_threads' } })
-    .then(({ data }) => {
+  const request = runSnapshotSessionRequest(workspacePath, sessionId, undefined, () =>
+    api.get<ThreadsResponse>(reviewEndpoint, { params: { workspace_path: workspacePath, session_id: sessionId, op: 'review_threads' } }),
+  )
+    .then((outcome) => {
+      if (outcome.skipped || !outcome.response.data) return
+      const data = outcome.response.data
       const threads = applyThreads(sessionId, workspacePath, data)
       const drafts = threads.filter((thread) => thread.state === 'draft')
       if (drafts.length === 0) return
@@ -253,7 +265,12 @@ export function loadReviewThreads(tabId: string, sessionId: string, workspacePat
         }
       })
     })
-    .catch(() => { /* No saved threads for this chat (or not yet): pending comments stay local. */ })
+    .catch((cause) => {
+      if (isSnapshotPollingForbidden(cause)) {
+        markSnapshotSessionUnsupported(workspacePath, sessionId)
+      }
+      /* No saved threads for this chat (or not yet): pending comments stay local. */
+    })
     .finally(() => { loading.delete(sessionId) })
   loading.set(sessionId, request)
   return request
@@ -270,10 +287,19 @@ export async function reviewThreadAction(sessionId: string, action: ReviewThread
 // chat's threads (the agent's turn marked some addressed).
 onReviewThreadsChanged((sessionId) => {
   const session = useDiffReviewBatchStore.getState().sessions[sessionId]
-  if (!session) return
-  void api.get<ThreadsResponse>(reviewEndpoint, { params: { workspace_path: session.workspacePath, session_id: sessionId, op: 'review_threads' } })
-    .then(({ data }) => { applyThreads(sessionId, session.workspacePath, data) })
-    .catch(() => {})
+  if (!session || isSnapshotSessionUnsupported(session.workspacePath, sessionId)) return
+  void runSnapshotSessionRequest(session.workspacePath, sessionId, undefined, () =>
+    api.get<ThreadsResponse>(reviewEndpoint, { params: { workspace_path: session.workspacePath, session_id: sessionId, op: 'review_threads' } }),
+  )
+    .then((outcome) => {
+      if (outcome.skipped || !outcome.response.data) return
+      applyThreads(sessionId, session.workspacePath, outcome.response.data)
+    })
+    .catch((cause) => {
+      if (isSnapshotPollingForbidden(cause)) {
+        markSnapshotSessionUnsupported(session.workspacePath, sessionId)
+      }
+    })
 })
 
 async function resolveSavedComparisonContexts(
