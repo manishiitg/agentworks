@@ -260,7 +260,7 @@ func TestSlackWaitSendTarget(t *testing.T) {
 	if _, _, _, _, _, ok := slackSendTarget(map[string]interface{}{"channel_id": "C0CHAN0001"}, `{"message_link":"https://evil.example.com/archives/C0CHAN0001/p1796284443679519"}`); ok {
 		t.Fatal("only a slack.com link names the sent message")
 	}
-	if !isSlackSendTool("slack_c-abc__slack_send_message") || isSlackSendTool("slack_send_message_draft") || isSlackSendTool("slack_read_thread") {
+	if !isSlackSendTool("slack_c-abc__slack_send_message") || !isSlackSendTool("slack_post_message") || !isSlackSendTool("slack_c-abc__slack_schedule_message") || isSlackSendTool("slack_send_message_draft") || isSlackSendTool("slack_read_thread") {
 		t.Fatal("send tool detection wrong")
 	}
 }

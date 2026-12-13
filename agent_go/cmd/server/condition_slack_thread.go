@@ -823,9 +823,17 @@ func slackWaitPreview(args map[string]interface{}) string {
 	return strings.TrimRight(string(cut), " ,:;-–—") + "…"
 }
 
+// isSlackSendTool is the single list of outbound Slack message-delivery tools
+// (immediate send, legacy post, or scheduled future delivery). Draft creation
+// (slack_send_message_draft) does not deliver a message and returns false.
 func isSlackSendTool(tool string) bool {
 	_, base := slackToolBase(tool)
-	return base == slackSendTool
+	switch strings.ToLower(strings.TrimSpace(base)) {
+	case slackSendTool, "slack_post_message", "slack_schedule_message":
+		return true
+	default:
+		return false
+	}
 }
 
 // slackSendTee passes a Slack send's answer through unchanged and keeps its first 64 KiB for noteSlackSend.
