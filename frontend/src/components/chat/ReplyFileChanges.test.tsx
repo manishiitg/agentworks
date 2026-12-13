@@ -203,3 +203,41 @@ it('stops polling and suppresses sibling requests when backend signals snapshots
   await flush()
   expect(apiMock.get).toHaveBeenCalledTimes(2)
 })
+
+it('gates simultaneous sibling cards on a 403 session into a single request across workspacePaths (#7364)', async () => {
+  apiMock.get.mockRejectedValue({ response: { status: 403 } })
+  const githubGroup = {
+    checkout_id: 'repo-1',
+    kind: 'repo' as const,
+    root: 'app',
+    name: 'app',
+    branch: 'feat/fix',
+    github_repo: 'example/app',
+    new_checkout: false,
+    total_files: 1,
+    files: [{ path: 'app/a.ts', status: 'M' as const, added: 1, removed: 0 }],
+    more_count: 0,
+  }
+  const refA: ReplyFileChangesRef = {
+    snapshotId: 'snap-1',
+    workspacePath: 'Crew/server-slug',
+    sessionId: 'paired-mac-burst',
+    summary: { files: 1, added: 1, removed: 0, groups: [githubGroup] },
+  }
+  const refB: ReplyFileChangesRef = { ...refA, snapshotId: 'snap-2', workspacePath: 'Crew/mac-slug' }
+  const refC: ReplyFileChangesRef = { ...refA, snapshotId: 'snap-3', workspacePath: 'Crew/mac-slug' }
+
+  host = document.createElement('div')
+  document.body.appendChild(host)
+  root = createRoot(host)
+  await act(async () => {
+    root!.render(<>
+      <ReplyFileChanges reference={refA} />
+      <ReplyFileChanges reference={refB} />
+      <ReplyFileChanges reference={refC} />
+    </>)
+  })
+  await flush()
+
+  expect(apiMock.get).toHaveBeenCalledTimes(1)
+})

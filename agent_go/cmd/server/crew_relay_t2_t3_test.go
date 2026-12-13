@@ -105,7 +105,7 @@ func TestCrewRelayConfirmedOwnerUsesLogOnChange(t *testing.T) {
 func TestServeChatFileReviewPairedMacSignalsSnapshotsUnsupported(t *testing.T) {
 	api := &StreamingAPI{}
 	roots := crewroot.Roots{Virtual: "Crew/example"}
-	for _, op := range []string{"reply_card", "chat_checkouts"} {
+	for _, op := range []string{"reply_card", "chat_checkouts", "review_threads"} {
 		req := httptest.NewRequest(http.MethodGet, "/api/workspace-snapshots?workspace_path=Crew/example&session_id=paired-mac-proj-1&op="+op, nil)
 		rec := httptest.NewRecorder()
 		api.serveChatFileReview(rec, req, roots, "", op, "snap-1", "", filesnapshots.Store{}, func(string) bool { return true })
