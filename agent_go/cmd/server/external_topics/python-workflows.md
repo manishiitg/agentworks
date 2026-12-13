@@ -51,8 +51,7 @@ to list projects, then review the exact `online_project` and show its audience.
 Use `mode=publish` with the same IDs and placement, latest `review_key`,
 `revision`, `expected_revision` from `target_revision` when present and only
 the chosen workflow timers. Check the saved destination and pending schedules.
-If unavailable, use Share on the Mac workflow page. A private dev box
-(`placement=machine`) does not share with the Team.
+If unavailable, use Share on the Mac workflow page. Use the sole linked Team project automatically; ask only if several are possible and the choice is unclear.
 
 For a workflow already online, check access in the destination project.
 Use its Runs and Setup page, not a made-up public URL or a local link.
