@@ -83,6 +83,18 @@ type pluginToolCallKey struct{}
 func (api *StreamingAPI) pluginTool(ctx context.Context, root string, args map[string]any) (string, error) {
 	ctx = context.WithValue(ctx, pluginToolCallKey{}, true)
 	switch stringToolArg(args, "plugin_action") {
+	case "used":
+		owner := personalPluginActor(ctx, root)
+		session := chatSessionIDFromContext(ctx)
+		if owner == "" || !isOwnerOriginatedTurn(session, owner) {
+			return "", pluginReadDenied("owner_required")
+		}
+		rows, err := resolveCatalogPlugins(ctx, root, confirmedCatalogReads(owner, root, session, false))
+		if err != nil {
+			return "", err
+		}
+		raw, err := json.Marshal(map[string]any{"confirmed_guide_reads": rows})
+		return string(raw), err
 	case "read_pull":
 		return api.readPluginPull(ctx, root, args)
 	case "revoke_reads":
