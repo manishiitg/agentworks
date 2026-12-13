@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import api from '../../services/api'
-import { teamSideChats } from './teamApi'
+import { linkedAgentProjects, teamRequest, teamSideChats } from './teamApi'
 vi.mock('../../services/api', () => ({ default: { get: vi.fn() }, getAuthToken: () => 'test', onAuthTokenChange: vi.fn(), getDesktopApiBaseUrl: () => 'http://desktop', getLocalApiBaseUrl: () => 'http://local' }))
 vi.mock('../../utils/desktopConnection', () => ({ getRawActiveWorkspaceId: () => 'local' }))
 vi.mock('../../stores/useConnectedWorkStore', () => ({ hasDesktopConnections: () => true, useConnectedWorkStore: {} }))
@@ -33,5 +33,21 @@ it('lists a teammate\'s chat in an online project of the Team under the key and 
     expect(await teamSideChats('work', 'mac-proj')).toEqual([
       expect.objectContaining({ conversation_key: 'mac-proj:team:srv-proj:chat:helper', tab_owner_id: 'project:srv-proj/teammate', can_write: false }),
     ])
+  } finally { vi.unstubAllGlobals() }
+})
+
+// #7787: the Team copy locates the project, but the project itself authorizes access.
+it('opens the linked project list on the Mac without requiring agent creation rights', async () => {
+  vi.mocked(api.get).mockResolvedValue({ data: { binding: { connection_id: 'saved', peer_project_id: 'team-copy', side: 'local' } } } as never)
+  const fetch = vi.fn()
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ online_projects: [{ project_id: 'shared', name: 'Shared', can_make_agents: false }] }) })
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ agents: { demo: 'Demo' } }) })
+  vi.stubGlobal('fetch', fetch)
+  try {
+    const [target] = await linkedAgentProjects('mac-local')
+    const result = await teamRequest({connection: target.connection, project: target.online.project_id}, '/project-agents')
+    expect(result).toEqual({agents: {demo: 'Demo'}})
+    expect(fetch.mock.calls[0][0]).toContain('/saved/api/crew-teams/team-copy/tab')
+    expect(fetch.mock.calls[1][0]).toContain('/saved/api/crew-teams/shared/project-agents')
   } finally { vi.unstubAllGlobals() }
 })

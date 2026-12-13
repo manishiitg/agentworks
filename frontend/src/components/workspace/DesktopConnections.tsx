@@ -38,7 +38,7 @@ import { PinnedCrewOrderMenu } from './PinnedCrewOrderMenu'
 import { useCrewAgentsStore, type CrewAgentRow, type CrewClosedAgent } from '../chat/AgentCard'
 import { SidebarCrewAgents, type SidebarLoadedAgents } from './SidebarCrewAgents'
 import { SidebarProjectDashboards } from './SidebarProjectDashboards'
-import { ProjectAgents } from '../../products/work/ProjectAgents'
+import { LinkedProjectAgents, ProjectAgents } from '../../products/work/ProjectAgents'
 import { SidebarProjectWorkflows } from './SidebarProjectWorkflows'
 import { useDeveloperMode } from '../../products/work/useDeveloperTools'
 import { ArrowLeftRight, Cloud, Folder, LayoutGrid, ListPlus, Pin, Search, Server, X } from 'lucide-react'
@@ -1104,7 +1104,9 @@ function ExpandableCrew({ projectId, connectionId, selected, initialOpen, childr
   return <div ref={selectedRef} className={expanded ? 'mt-2.5 pb-1 first:mt-0 last:pb-0' : undefined}>
     {children(expanded, () => toggle(key, initialOpen), activityLabel, undefined, () => { if (!expanded) toggle(key, initialOpen) }, prefetchDefault)}
     {expanded && <SidebarCrewAgents projectId={projectId} selected={selected} hiddenExpansion={hiddenExpansion} loaded={loaded} beforeArchive={<>
-      {(here || connectionId !== 'local') && <ProjectAgents key={key} project={projectId} connection={here ? undefined : connectionId} />}
+      {connectionId === 'local' && hasDesktopConnections()
+        ? <LinkedProjectAgents key={key} project={projectId} />
+        : <ProjectAgents key={key} project={projectId} connection={here ? undefined : connectionId} />}
       {developerMode && <SidebarProjectWorkflows projectId={projectId} connection={here ? undefined : connectionId} />}
       <SidebarProjectDashboards projectId={projectId} connection={here ? undefined : connectionId} />
     </>} />}
