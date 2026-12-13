@@ -47,6 +47,7 @@ func TestCatalogPluginJoin(t *testing.T) {
 
 func TestCatalogPluginRecipient(t *testing.T) {
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir()) // The organization catalog lives outside the Team state root.
 	f, _ := newExternalCrewCommandFixture(t, func(r *gin.Engine) {
 		r.POST("/api/skills/workspace/list", func(c *gin.Context) { c.JSON(200, gin.H{"documents": []any{}}) })
 	})
