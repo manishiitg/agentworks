@@ -2,7 +2,10 @@ import { openTerminalConversation, useShownTerminalConversation } from './termin
 import { SharedChatComposer } from './TeamAgentAsk'
 import { followTranscriptLatest } from '../../components/useTranscriptScroll'
 import { captureChatIdentity } from '../../utils/chatIdentity'
-import { TerminalEventTranscript } from '../../components/TerminalEventTranscript'
+import ChatArea from '../../components/ChatArea'
+import { normalizeTranscriptChunkEvents } from '../../utils/transcriptChunkUpdates'
+import { coalesceNativeHelperActivity } from '../../utils/nativeHelperActivity'
+import { chatRuntimeActivity } from '../../utils/chatRuntimeActivity'
 import type { PollingEvent } from '../../services/api-types'
 import { agentApi } from '../../services/api'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -12,17 +15,28 @@ import { linkedAgentProjects, teamRequest, teamFailure, type TeamTarget } from '
 import { isLocalDeployment } from '../productSurfaceConfig'
 
 type Review = { title: string; people: string[]; project_apps: string[]; schedules: string[]; review_key: string }
-type Line = { role: string; text: string; sender?: string; mine?: boolean; at?: string; client_id?: string; delivery?: string }
+type Activity = {type: string; timestamp?: string; data: Record<string, unknown>}
+type Line = { activity?: Activity[]; role: string; text: string; sender?: string; mine?: boolean; at?: string; client_id?: string; delivery?: string }
 type Transcript = { lines?: Line[]; model_id?: string; working: boolean; partial?: string; revision: string; cursor: number }
 
 // Feed only the project's display projection into the normal chat renderer.
 // Do not borrow the personal tab's session, controls, tools or event store.
-function sharedMessage(row: Line, index: number): PollingEvent {
-  const type = row.role === 'user' ? 'user_message' : 'unified_completion'
-  const data = row.role === 'user'
-    ? {content:row.text, metadata: {source:'team_pair', sender_label:row.mine ? (row.delivery ? 'You · ' + row.delivery : 'You') : row.sender || 'Project member', project_peer:!row.mine}}
-    : {final_result:row.text}
-  return { id: row.client_id || 'shared:' + index, sequence: index + 1, type, timestamp:row.at, data:{type, data} }
+function sharedEvents(lines: Line[]): PollingEvent[] {
+  const events: PollingEvent[] = []
+  for (const [index,row] of lines.entries()) {
+    const id = row.client_id || 'shared:' + index
+    const sender = row.mine ? (row.delivery ? 'You · ' + row.delivery : 'You') : row.sender || 'Project member'
+    const type = row.role === 'user' ? 'user_message' : 'unified_completion'
+    const data = row.role === 'user'
+      ? {content:row.text, metadata:{source:'team_pair', sender_label:sender}}
+      : {final_result:row.text}
+    events.push({id, sequence:events.length + 1, type, timestamp:row.at, data:{type, data}})
+    row.activity?.forEach((step, i) => {
+      events.push({id:id + ':' + i, sequence:events.length + 1, type:step.type, timestamp:step.timestamp,
+        data:{type:step.type, data:step.data}})
+    })
+  }
+  return coalesceNativeHelperActivity(normalizeTranscriptChunkEvents(events))
 }
 type Selection = { tab: string; title: string; review?: boolean }
 type ReportRows = (connection: string | undefined, project: string, tabs: string[]) => void
@@ -125,7 +139,7 @@ export function ProjectAgentChat({target,selection,close,onShared}: {target: Tea
   const [lines,setLines] = useState<Line[]>()
   const [outgoing,setOutgoing] = useState<Line[]>([])
   const [model,setModel] = useState('')
-  const events = useMemo(() => lines && [...lines, ...outgoing].map(sharedMessage), [lines, outgoing])
+  const events = useMemo(() => lines && sharedEvents([...lines, ...outgoing]), [lines, outgoing])
   const clearChat = () => { setLines(undefined); setOutgoing([]); setModel('') }
   const [working,setWorking] = useState(false)
   const [partial,setPartial] = useState('')
@@ -243,11 +257,11 @@ export function ProjectAgentChat({target,selection,close,onShared}: {target: Tea
         <div><strong>Schedules</strong><p>{review.schedules.length ? review.schedules.join(', ') + ' · No second copy.' : 'No schedules'}</p></div>
         <p className="text-muted-foreground">Instructions and skills stay with this chat. Project owners and co-owners manage setup.</p>
       </> : !error && <p>Checking project access and setup…</p> : <>
-        <div className="flex min-h-0 flex-1 flex-col">
-          <TerminalEventTranscript terminal={null} scrollKey={scrollKey} events={events} searchable assistantLabel={title}
-            runtimeActivity={working ? {state:'running',label:'running'} : undefined}
-            loading={!events && !error} streamingText={partial} hasStreamingText={!!partial}
-            streamingStatus={working && !partial ? 'Working…' : ''} hasStreamingStatus={working && !partial} />
+        <div data-teammate-transcript className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <ChatArea compact tabId={null} sharedTranscript={{
+            events, scrollKey, runtimeActivity:chatRuntimeActivity({isStreaming:working}),
+            loading:!events && !error, streamingText:partial,
+          }} />
         </div>
       </>}
       {error && <div role="alert" className="text-destructive">{error} <button className="underline" onClick={() => {setError('');setRetry(n=>n+1)}}>Refresh</button></div>}
@@ -255,10 +269,10 @@ export function ProjectAgentChat({target,selection,close,onShared}: {target: Tea
         <button type="button" onClick={close}>Cancel</button>
         <button className="rounded-lg bg-primary px-3 py-2 font-medium text-primary-foreground disabled:opacity-50" disabled={pending || !review}>Make project agent</button>
       </form> : events && <SharedChatComposer tabId={selection.tab} target={target} agentId={selection.tab} name={title}
-        person="Project owners" place="online" runtime={model ? {model_id:model} : undefined} working={working} joined sendProject={sendProject}
+        person="Project owners" place="online" runtime={model ? {model_id:model} : undefined} working={working} joined sendProject={sendProject} projectEvents={events}
         actions={<span className="text-xs text-muted-foreground">Shared with project</span>} onPairEnded={setError} />}
   </>
-  if (!reviewing) return <div className="mx-auto flex h-full min-h-0 w-full flex-col gap-2 px-4 pb-4 text-sm">
+  if (!reviewing) return <div className="relative flex min-h-0 flex-1 flex-col">
     {body}
   </div>
   return <div className="fixed inset-0 z-[200] flex items-center justify-center bg-overlay/60 p-4" onKeyDown={e => { if (e.key==='Escape') close() }}>

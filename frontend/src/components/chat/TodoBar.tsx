@@ -11,6 +11,10 @@ import { latestTodo } from '../../utils/todoBar'
  */
 export function TodoBar({ sessionId, busy, onContinue }: { sessionId: string; busy: boolean; onContinue?: () => void }) {
   const events = useChatStore(state => state.tabEvents?.[sessionId])
+  return <TranscriptTodoBar events={events} busy={busy} onContinue={onContinue} />
+}
+
+export function TranscriptTodoBar({ events, busy, onContinue }: { events: Parameters<typeof latestTodo>[0]; busy: boolean; onContinue?: () => void }) {
   const todo = useMemo(() => latestTodo(events), [events])
   const [open, setOpen] = useState(false)
   const [hidden, setHidden] = useState('')
