@@ -29,10 +29,23 @@ type nextCardEntry struct {
 	card *apicontract.RuntimeNextCard // nil = known to have no active card
 }
 
+type persistedNextCard struct {
+	Owner         string                       `json:"owner,omitempty"`
+	WorkspacePath string                       `json:"workspace_path,omitempty"`
+	Card          *apicontract.RuntimeNextCard `json:"card"`
+}
+
+type pendingNextCardSession struct {
+	SessionID     string
+	Owner         string
+	WorkspacePath string
+}
+
 var (
 	nextCardsWaitingMu sync.Mutex
 	nextCards          = map[string]nextCardEntry{} // present = known in this process
 	nextCardDismissed  map[string]string            // chat -> dismissed reply event id; loaded on first use
+	nextCardActive     map[string]persistedNextCard // chat -> currently active card; persisted across restarts
 )
 
 var nextCardDismissedPath = func() (string, error) {
@@ -43,6 +56,14 @@ var nextCardDismissedPath = func() (string, error) {
 	return filepath.Join(root, "next-card-dismissed.json"), nil
 }
 
+var nextCardActivePath = func() (string, error) {
+	p, err := nextCardDismissedPath()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(filepath.Dir(p), "next-card-active.json"), nil
+}
+
 func cloneNextCard(card *apicontract.RuntimeNextCard) *apicontract.RuntimeNextCard {
 	if card == nil {
 		return nil
@@ -50,6 +71,10 @@ func cloneNextCard(card *apicontract.RuntimeNextCard) *apicontract.RuntimeNextCa
 	cp := *card
 	cp.Options = append([]apicontract.RuntimeNextCardOption(nil), card.Options...)
 	return &cp
+}
+
+func isValidPersistedNextCard(card *apicontract.RuntimeNextCard) bool {
+	return card != nil && strings.TrimSpace(card.Question) != "" && len(card.Options) > 0
 }
 
 func loadNextCardDismissedLocked() {
@@ -79,6 +104,47 @@ func saveNextCardDismissedLocked() {
 	if err != nil {
 		log.Printf("[NEXT_CARD] event=dismiss_save_failed reason=write err=%v", err)
 	}
+}
+
+func loadNextCardActiveLocked() {
+	if nextCardActive != nil {
+		return
+	}
+	nextCardActive = map[string]persistedNextCard{}
+	path, err := nextCardActivePath()
+	if err != nil {
+		return
+	}
+	if raw, err := os.ReadFile(path); err == nil {
+		_ = json.Unmarshal(raw, &nextCardActive)
+	}
+}
+
+func saveNextCardActiveLocked() {
+	path, err := nextCardActivePath()
+	if err != nil {
+		log.Printf("[NEXT_CARD] event=active_save_failed reason=no_state_root err=%v", err)
+		return
+	}
+	raw, _ := json.Marshal(nextCardActive)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err == nil {
+		err = fsutil.WriteFileAtomic(path, raw, 0o600)
+	}
+	if err != nil {
+		log.Printf("[NEXT_CARD] event=active_save_failed reason=write err=%v", err)
+	}
+}
+
+func isDismissedNextCard(sessionID, eventID string) bool {
+	sessionID = strings.TrimSpace(sessionID)
+	eventID = strings.TrimSpace(eventID)
+	if sessionID == "" || eventID == "" {
+		return false
+	}
+	nextCardsWaitingMu.Lock()
+	defer nextCardsWaitingMu.Unlock()
+	loadNextCardDismissedLocked()
+	return nextCardDismissed[sessionID] == eventID
 }
 
 // parseNextCard reads a reply's trailing ```next JSON block into a structured RuntimeNextCard.
@@ -472,16 +538,134 @@ func lastReplyNextCardWithParentLookup(rows []storeevents.Event, parentLookup fu
 	return nil
 }
 
-// activeNextCard returns the chat's active next-steps card, rebuilding it once from the stored last reply
-// when this process has not seen the chat yet.
+func (api *StreamingAPI) nextCardSessionMeta(sessionID string, allowLookup bool) (owner, workspacePath string) {
+	sessionID = strings.TrimSpace(sessionID)
+	if api == nil || sessionID == "" {
+		return "", ""
+	}
+	if active, ok := api.getActiveSession(sessionID); ok && active != nil {
+		owner = strings.TrimSpace(active.UserID)
+		workspacePath = strings.TrimSpace(active.WorkspacePath)
+	}
+	if owner == "" && api.eventStore != nil {
+		owner = strings.TrimSpace(api.eventStore.GetSessionOwner(sessionID))
+	}
+	if allowLookup && workspacePath == "" && owner != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if tab, found := chatContextTabForSession(ctx, owner, sessionID); found {
+			workspacePath = strings.TrimSpace(tab.Record.WorkspacePath)
+		}
+	}
+	return owner, workspacePath
+}
+
+// recoverNextCardsAndWorkerCountdowns restores persisted active Next steps cards and re-arms pending
+// worker-forward countdown timers at server startup without scanning SQLite.
+func (api *StreamingAPI) recoverNextCardsAndWorkerCountdowns() {
+	if api == nil {
+		return
+	}
+	activeCount := 0
+	prunedActive := 0
+	nextCardsWaitingMu.Lock()
+	loadNextCardDismissedLocked()
+	loadNextCardActiveLocked()
+	dirty := false
+	for sid, entry := range nextCardActive {
+		if strings.TrimSpace(sid) == "" || !isValidPersistedNextCard(entry.Card) ||
+			(entry.Card.EventID != "" && nextCardDismissed[sid] == entry.Card.EventID) {
+			delete(nextCardActive, sid)
+			dirty = true
+			prunedActive++
+			continue
+		}
+		if _, exists := nextCards[sid]; !exists {
+			nextCards[sid] = nextCardEntry{card: cloneNextCard(entry.Card)}
+		}
+		activeCount++
+	}
+	if dirty {
+		saveNextCardActiveLocked()
+	}
+	nextCardsWaitingMu.Unlock()
+
+	countdownCount, prunedCountdowns := api.recoverWorkerNextCards()
+	if activeCount > 0 || countdownCount > 0 || prunedActive > 0 || prunedCountdowns > 0 {
+		log.Printf("[NEXT_CARD] event=startup_restored active=%d countdowns=%d pruned=%d", activeCount, countdownCount, prunedActive+prunedCountdowns)
+	}
+}
+
+// listPendingNextCardSessions returns sessions that currently have an active Next steps card or a
+// running worker-forward countdown so /api/sessions/active includes them immediately after restart.
+func (api *StreamingAPI) listPendingNextCardSessions() []pendingNextCardSession {
+	bySession := map[string]pendingNextCardSession{}
+	nextCardsWaitingMu.Lock()
+	loadNextCardDismissedLocked()
+	loadNextCardActiveLocked()
+	for sid, entry := range nextCardActive {
+		if strings.TrimSpace(sid) == "" || !isValidPersistedNextCard(entry.Card) {
+			continue
+		}
+		if entry.Card.EventID != "" && nextCardDismissed[sid] == entry.Card.EventID {
+			continue
+		}
+		bySession[sid] = pendingNextCardSession{
+			SessionID:     sid,
+			Owner:         strings.TrimSpace(entry.Owner),
+			WorkspacePath: strings.TrimSpace(entry.WorkspacePath),
+		}
+	}
+	nextCardsWaitingMu.Unlock()
+
+	for _, item := range listPendingWorkerCountdownSessions() {
+		if existing, ok := bySession[item.SessionID]; ok {
+			if existing.Owner == "" {
+				existing.Owner = item.Owner
+			}
+			if existing.WorkspacePath == "" {
+				existing.WorkspacePath = item.WorkspacePath
+			}
+			bySession[item.SessionID] = existing
+			continue
+		}
+		bySession[item.SessionID] = item
+	}
+	out := make([]pendingNextCardSession, 0, len(bySession))
+	for _, item := range bySession {
+		out = append(out, item)
+	}
+	return out
+}
+
+// activeNextCard returns the chat's active next-steps card, using persisted active state when available
+// and falling back once to rebuilding from the stored last reply when this process has not seen the chat yet.
 func (api *StreamingAPI) activeNextCard(sessionID string) *apicontract.RuntimeNextCard {
 	nextCardsWaitingMu.Lock()
 	entry, known := nextCards[sessionID]
+	if !known && strings.TrimSpace(sessionID) != "" {
+		loadNextCardActiveLocked()
+		if saved, ok := nextCardActive[sessionID]; ok {
+			loadNextCardDismissedLocked()
+			if isValidPersistedNextCard(saved.Card) && (saved.Card.EventID == "" || nextCardDismissed[sessionID] != saved.Card.EventID) {
+				cloned := cloneNextCard(saved.Card)
+				nextCards[sessionID] = nextCardEntry{card: cloned}
+				nextCardsWaitingMu.Unlock()
+				return cloneNextCard(cloned)
+			}
+			delete(nextCardActive, sessionID)
+			saveNextCardActiveLocked()
+		}
+	}
 	nextCardsWaitingMu.Unlock()
 	if known || api == nil || api.eventStore == nil || strings.TrimSpace(sessionID) == "" {
 		return cloneNextCard(entry.card)
 	}
 	card := api.lastReplyNextCardForSession(sessionID, api.eventStore.LastEventsRaw(sessionID, 120))
+	owner, workspacePath := "", ""
+	if card != nil {
+		owner, workspacePath = api.nextCardSessionMeta(sessionID, true)
+	}
 	nextCardsWaitingMu.Lock()
 	if existing, known := nextCards[sessionID]; known {
 		nextCardsWaitingMu.Unlock()
@@ -496,6 +680,13 @@ func (api *StreamingAPI) activeNextCard(sessionID string) *apicontract.RuntimeNe
 		} else {
 			active = cloneNextCard(card)
 			reason = "card"
+			loadNextCardActiveLocked()
+			nextCardActive[sessionID] = persistedNextCard{
+				Owner:         owner,
+				WorkspacePath: workspacePath,
+				Card:          cloneNextCard(active),
+			}
+			saveNextCardActiveLocked()
 		}
 	}
 	nextCards[sessionID] = nextCardEntry{card: active}
@@ -513,6 +704,12 @@ func (api *StreamingAPI) nextCardWaiting(sessionID string) bool {
 // setActiveNextCard records the active card (or nil to clear it) and logs state changes.
 // A saved dismissal blocks resurrecting the same reply's card; a new user turn drops any saved dismissal.
 func setActiveNextCard(sessionID string, card *apicontract.RuntimeNextCard, reason string) bool {
+	return setActiveNextCardWithMeta(sessionID, card, reason, "", "")
+}
+
+func setActiveNextCardWithMeta(sessionID string, card *apicontract.RuntimeNextCard, reason, owner, workspacePath string) bool {
+	owner = strings.TrimSpace(owner)
+	workspacePath = strings.TrimSpace(workspacePath)
 	nextCardsWaitingMu.Lock()
 	prev, hadPrev := nextCards[sessionID]
 	if reason == "new_turn" || reason == "person_message" || reason == "user_message" {
@@ -528,6 +725,22 @@ func setActiveNextCard(sessionID string, card *apicontract.RuntimeNextCard, reas
 		if card.EventID == "" || nextCardDismissed[sessionID] != card.EventID {
 			next = cloneNextCard(card)
 		}
+	}
+	loadNextCardActiveLocked()
+	if next != nil {
+		prevPersisted := nextCardActive[sessionID]
+		nextPersisted := persistedNextCard{
+			Owner:         firstNonEmptyTrimmed(owner, prevPersisted.Owner),
+			WorkspacePath: firstNonEmptyTrimmed(workspacePath, prevPersisted.WorkspacePath),
+			Card:          cloneNextCard(next),
+		}
+		if !reflect.DeepEqual(prevPersisted, nextPersisted) {
+			nextCardActive[sessionID] = nextPersisted
+			saveNextCardActiveLocked()
+		}
+	} else if _, hadPersisted := nextCardActive[sessionID]; hadPersisted {
+		delete(nextCardActive, sessionID)
+		saveNextCardActiveLocked()
 	}
 	changed := !hadPrev && next != nil || (hadPrev && !reflect.DeepEqual(prev.card, next))
 	nextCards[sessionID] = nextCardEntry{card: next}
@@ -611,11 +824,13 @@ func (api *StreamingAPI) observeNextCardEvent(sessionID string, event storeevent
 			}
 		}
 		reason := "completion_no_card"
+		owner, workspacePath := "", ""
 		if card != nil {
 			card.EventID = event.ID
 			reason = "completion"
+			owner, workspacePath = api.nextCardSessionMeta(sessionID, false)
 		}
-		if setActiveNextCard(sessionID, card, reason) {
+		if setActiveNextCardWithMeta(sessionID, card, reason, owner, workspacePath) {
 			go func() {
 				api.observeRuntimeSnapshot(sessionID)
 				api.publishSessionChanged(sessionID)

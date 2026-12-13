@@ -2,11 +2,16 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 )
 
 // Worker forward for next cards and plain-text person replies (#6139, updated 13 Dec):
@@ -33,20 +38,41 @@ const (
 // workerNextCardSettle is how long after a turn ends its reply is read, so the stored completion is there.
 var workerNextCardSettle = 2 * time.Second
 
+// workerNextCardRestoreOverdueDelay gives the server a brief settle window after startup before firing
+// any persisted countdown whose due time already passed while the server was down.
+var workerNextCardRestoreOverdueDelay = 15 * time.Second
+
 type workerNextCard struct {
-	Kind      string // "next_card" (default) or "reply" (plain-text person reply)
-	EventID   string // the stored reply
-	At        time.Time
-	Minutes   int
-	Parent    string
-	ParentKey string
-	Owner     string
-	Summary   string
-	Question  string
-	Options   []string
-	UserQuery string // for Kind=="reply": capped person prompt
-	ReplyText string // for Kind=="reply": capped worker reply
-	timer     *time.Timer
+	Kind          string // "next_card" (default) or "reply" (plain-text person reply)
+	EventID       string // the stored reply
+	At            time.Time
+	Minutes       int
+	Parent        string
+	ParentKey     string
+	Owner         string
+	WorkspacePath string
+	Summary       string
+	Question      string
+	Options       []string
+	UserQuery     string // for Kind=="reply": capped person prompt
+	ReplyText     string // for Kind=="reply": capped worker reply
+	timer         *time.Timer
+}
+
+type persistedWorkerNextCard struct {
+	Kind          string    `json:"kind,omitempty"`
+	EventID       string    `json:"event_id,omitempty"`
+	At            time.Time `json:"at"`
+	Minutes       int       `json:"minutes"`
+	Parent        string    `json:"parent,omitempty"`
+	ParentKey     string    `json:"parent_key"`
+	Owner         string    `json:"owner,omitempty"`
+	WorkspacePath string    `json:"workspace_path,omitempty"`
+	Summary       string    `json:"summary,omitempty"`
+	Question      string    `json:"question,omitempty"`
+	Options       []string  `json:"options,omitempty"`
+	UserQuery     string    `json:"user_query,omitempty"`
+	ReplyText     string    `json:"reply_text,omitempty"`
 }
 
 func truncateWorkerForwardRunes(text string, maxRunes int) string {
@@ -65,6 +91,133 @@ var (
 	workerNextCardsMu sync.Mutex
 	workerNextCards   = map[string]*workerNextCard{}
 )
+
+var workerNextCardsPath = func() (string, error) {
+	p, err := nextCardDismissedPath()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(filepath.Dir(p), "worker-next-cards.json"), nil
+}
+
+func saveWorkerNextCardsLocked() {
+	path, err := workerNextCardsPath()
+	if err != nil {
+		log.Printf("[WORKER_FORWARD] event=countdown_save_failed reason=no_state_root err=%v", err)
+		return
+	}
+	payload := make(map[string]persistedWorkerNextCard, len(workerNextCards))
+	for sid, card := range workerNextCards {
+		if card == nil || strings.TrimSpace(sid) == "" || strings.TrimSpace(card.ParentKey) == "" || card.At.IsZero() {
+			continue
+		}
+		payload[sid] = persistedWorkerNextCard{
+			Kind:          firstNonEmptyTrimmed(card.Kind, workerForwardKindNextCard),
+			EventID:       card.EventID,
+			At:            card.At.UTC(),
+			Minutes:       card.Minutes,
+			Parent:        card.Parent,
+			ParentKey:     card.ParentKey,
+			Owner:         card.Owner,
+			WorkspacePath: card.WorkspacePath,
+			Summary:       card.Summary,
+			Question:      card.Question,
+			Options:       append([]string(nil), card.Options...),
+			UserQuery:     card.UserQuery,
+			ReplyText:     card.ReplyText,
+		}
+	}
+	raw, _ := json.Marshal(payload)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err == nil {
+		err = fsutil.WriteFileAtomic(path, raw, 0o600)
+	}
+	if err != nil {
+		log.Printf("[WORKER_FORWARD] event=countdown_save_failed reason=write err=%v", err)
+	}
+}
+
+func listPendingWorkerCountdownSessions() []pendingNextCardSession {
+	workerNextCardsMu.Lock()
+	defer workerNextCardsMu.Unlock()
+	out := make([]pendingNextCardSession, 0, len(workerNextCards))
+	for sid, card := range workerNextCards {
+		if card == nil || strings.TrimSpace(sid) == "" {
+			continue
+		}
+		out = append(out, pendingNextCardSession{
+			SessionID:     sid,
+			Owner:         strings.TrimSpace(card.Owner),
+			WorkspacePath: strings.TrimSpace(card.WorkspacePath),
+		})
+	}
+	return out
+}
+
+func (api *StreamingAPI) recoverWorkerNextCards() (restored, pruned int) {
+	path, err := workerNextCardsPath()
+	if err != nil {
+		return 0, 0
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil || len(raw) == 0 {
+		return 0, 0
+	}
+	saved := map[string]persistedWorkerNextCard{}
+	if err := json.Unmarshal(raw, &saved); err != nil {
+		return 0, 0
+	}
+	now := time.Now()
+	dirty := false
+	for sid, rec := range saved {
+		sid = strings.TrimSpace(sid)
+		kind := firstNonEmptyTrimmed(rec.Kind, workerForwardKindNextCard)
+		if sid == "" || strings.TrimSpace(rec.ParentKey) == "" || rec.At.IsZero() {
+			dirty = true
+			pruned++
+			continue
+		}
+		if kind == workerForwardKindNextCard && rec.EventID != "" && isDismissedNextCard(sid, rec.EventID) {
+			dirty = true
+			pruned++
+			continue
+		}
+		card := &workerNextCard{
+			Kind:          kind,
+			EventID:       rec.EventID,
+			At:            rec.At.UTC(),
+			Minutes:       rec.Minutes,
+			Parent:        rec.Parent,
+			ParentKey:     rec.ParentKey,
+			Owner:         rec.Owner,
+			WorkspacePath: rec.WorkspacePath,
+			Summary:       rec.Summary,
+			Question:      rec.Question,
+			Options:       append([]string(nil), rec.Options...),
+			UserQuery:     rec.UserQuery,
+			ReplyText:     rec.ReplyText,
+		}
+		delay := card.At.Sub(now)
+		if delay < workerNextCardRestoreOverdueDelay {
+			delay = workerNextCardRestoreOverdueDelay
+		}
+		sessionID := sid
+		workerNextCardsMu.Lock()
+		if old := workerNextCards[sessionID]; old != nil && old.timer != nil {
+			old.timer.Stop()
+		}
+		card.timer = time.AfterFunc(delay, func() { api.forwardNextCardToParent(sessionID, card, "timer") })
+		workerNextCards[sessionID] = card
+		workerNextCardsMu.Unlock()
+		restored++
+		log.Printf("[WORKER_FORWARD] event=waiting session=%s prompt=%s parent=%s minutes=%d kind=%s reason=restored", sessionID, workerNextCardPromptID, card.ParentKey, card.Minutes, kind)
+	}
+	if dirty {
+		workerNextCardsMu.Lock()
+		saveWorkerNextCardsLocked()
+		workerNextCardsMu.Unlock()
+	}
+	return restored, pruned
+}
 
 // parseWorkerNextCard reads a reply's trailing next card into the worker-forwarding representation.
 func parseWorkerNextCard(text string) *workerNextCard {
@@ -91,9 +244,10 @@ func (api *StreamingAPI) workerNextCardAfterTurn(sessionID, trigger string, pers
 		return
 	}
 	rows := api.eventStore.LastEventsRaw(sessionID, 120)
+	owner, workspacePath := api.nextCardSessionMeta(sessionID, false)
 	var card *workerNextCard
 	if parsed := api.lastReplyNextCardForSession(sessionID, rows); parsed != nil {
-		if setActiveNextCard(sessionID, parsed, "turn_end") {
+		if setActiveNextCardWithMeta(sessionID, parsed, "turn_end", owner, workspacePath) {
 			api.observeRuntimeSnapshot(sessionID)
 			api.publishSessionChanged(sessionID)
 		}
@@ -132,7 +286,9 @@ func (api *StreamingAPI) workerNextCardAfterTurn(sessionID, trigger string, pers
 	if card == nil {
 		return
 	}
-	owner := api.eventStore.GetSessionOwner(sessionID)
+	if owner == "" {
+		owner = api.eventStore.GetSessionOwner(sessionID)
+	}
 	if owner == "" {
 		return
 	}
@@ -141,6 +297,9 @@ func (api *StreamingAPI) workerNextCardAfterTurn(sessionID, trigger string, pers
 	tab, found := chatContextTabForSession(ctx, owner, sessionID)
 	if !found || strings.TrimSpace(tab.Identity.ForkedFrom) == "" {
 		return
+	}
+	if workspacePath == "" {
+		workspacePath = strings.TrimSpace(tab.Record.WorkspacePath)
 	}
 	kind := firstNonEmptyTrimmed(card.Kind, workerForwardKindNextCard)
 	parentName := workerParentName(ctx, owner, tab.ProfileID, tab.Identity.ForkedFrom)
@@ -151,7 +310,7 @@ func (api *StreamingAPI) workerNextCardAfterTurn(sessionID, trigger string, pers
 		}
 		return
 	}
-	card.Minutes, card.Parent, card.ParentKey, card.Owner = plan.Minutes, plan.Parent, plan.ParentKey, owner
+	card.Minutes, card.Parent, card.ParentKey, card.Owner, card.WorkspacePath = plan.Minutes, plan.Parent, plan.ParentKey, owner, workspacePath
 	card.At = time.Now().Add(time.Duration(plan.Minutes) * workerForwardUnit)
 	workerNextCardsMu.Lock()
 	if old := workerNextCards[sessionID]; old != nil && old.timer != nil {
@@ -159,6 +318,7 @@ func (api *StreamingAPI) workerNextCardAfterTurn(sessionID, trigger string, pers
 	}
 	card.timer = time.AfterFunc(time.Until(card.At), func() { api.forwardNextCardToParent(sessionID, card, "timer") })
 	workerNextCards[sessionID] = card
+	saveWorkerNextCardsLocked()
 	workerNextCardsMu.Unlock()
 	log.Printf("[WORKER_FORWARD] event=waiting session=%s prompt=%s parent=%s minutes=%d kind=%s options=%d", sessionID, workerNextCardPromptID, plan.ParentKey, plan.Minutes, kind, len(card.Options))
 	api.observeRuntimeSnapshot(sessionID)
@@ -182,7 +342,10 @@ func (api *StreamingAPI) dropWorkerNextCard(sessionID, reason string) bool {
 	cleared := reason != "keep_for_me" && setActiveNextCard(sessionID, nil, reason)
 	workerNextCardsMu.Lock()
 	card := workerNextCards[sessionID]
-	delete(workerNextCards, sessionID)
+	if card != nil {
+		delete(workerNextCards, sessionID)
+		saveWorkerNextCardsLocked()
+	}
 	workerNextCardsMu.Unlock()
 	if card == nil {
 		if cleared {
@@ -203,12 +366,22 @@ func (api *StreamingAPI) dropWorkerNextCard(sessionID, reason string) bool {
 
 // forwardNextCardToParent sends the card or plain reply to the parent (via timer or person) unless dropped first.
 func (api *StreamingAPI) forwardNextCardToParent(sessionID string, card *workerNextCard, via string) bool {
+	if via == "timer" && api != nil && api.sessionTurnRunning(sessionID) {
+		workerNextCardsMu.Lock()
+		if workerNextCards[sessionID] == card {
+			delete(workerNextCards, sessionID)
+			saveWorkerNextCardsLocked()
+		}
+		workerNextCardsMu.Unlock()
+		return false
+	}
 	workerNextCardsMu.Lock()
 	if workerNextCards[sessionID] != card || card == nil {
 		workerNextCardsMu.Unlock()
 		return false
 	}
 	delete(workerNextCards, sessionID)
+	saveWorkerNextCardsLocked()
 	workerNextCardsMu.Unlock()
 	if card.timer != nil {
 		card.timer.Stop()

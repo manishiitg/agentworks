@@ -623,6 +623,32 @@ func (api *StreamingAPI) collectActiveSessions(ctx context.Context) []*ActiveSes
 		seenSessionIDs[workflow.SessionID] = struct{}{}
 	}
 
+	// Include idle chats with a pending Next steps card or active worker-forward countdown so
+	// left-menu Pick badges and countdowns survive a Mac app / server restart immediately without
+	// scanning SQLite or waiting for each chat to be opened.
+	for _, pending := range api.listPendingNextCardSessions() {
+		if _, exists := seenSessionIDs[pending.SessionID]; exists {
+			continue
+		}
+		if directScoped && (pending.WorkspacePath == "" || !directRemote.AllowsWorkspacePath(pending.WorkspacePath)) {
+			continue
+		}
+		if IsMultiUserMode() && strings.TrimSpace(pending.Owner) == "" {
+			continue
+		}
+		synthetic := &ActiveSessionInfo{
+			SessionID:     pending.SessionID,
+			UserID:        pending.Owner,
+			WorkspacePath: pending.WorkspacePath,
+			Status:        "idle",
+		}
+		if !monitorSessionVisibleTo(ctx, synthetic) {
+			continue
+		}
+		activeSessions = append(activeSessions, api.buildActiveSessionInfoSummaryWithContext(synthetic, retainedTmux, crewExecByWorkspace))
+		seenSessionIDs[pending.SessionID] = struct{}{}
+	}
+
 	// Synthesize live running/waiting and recently finished relayed Mac turns belonging strictly to currentUserID so
 	// phone/web Active, Needs-you, and Recently finished views reflect cross-project Mac work immediately (#4936, #4973).
 	if !IsLocalMode() && currentUserID != "" {

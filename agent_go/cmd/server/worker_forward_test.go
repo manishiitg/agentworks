@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -168,7 +169,15 @@ func TestWorkerForwardNextCard(t *testing.T) {
 	dismissedFile := filepath.Join(t.TempDir(), "next-card-dismissed.json")
 	restorePath := nextCardDismissedPath
 	nextCardDismissedPath = func() (string, error) { return dismissedFile, nil }
-	t.Cleanup(func() { nextCardDismissedPath = restorePath })
+	nextCardsWaitingMu.Lock()
+	nextCards, nextCardDismissed, nextCardActive = map[string]nextCardEntry{}, nil, nil
+	nextCardsWaitingMu.Unlock()
+	t.Cleanup(func() {
+		nextCardDismissedPath = restorePath
+		nextCardsWaitingMu.Lock()
+		nextCards, nextCardDismissed, nextCardActive = map[string]nextCardEntry{}, nil, nil
+		nextCardsWaitingMu.Unlock()
+	})
 	defer workerForwardsOut.Delete(session)
 	start := func() *workerNextCard {
 		c := &workerNextCard{At: time.Now().Add(time.Hour), Minutes: 15, Parent: "Release planner", ParentKey: "parent", Question: "What next?", Options: []string{"Deploy"}}
@@ -243,7 +252,7 @@ func TestWorkerForwardNextCard(t *testing.T) {
 	// at unified_completion, clears it on user_message, rebuilds it across restarts, and keeps dismissals saved.
 	restart := func() {
 		nextCardsWaitingMu.Lock()
-		nextCards, nextCardDismissed = map[string]nextCardEntry{}, nil
+		nextCards, nextCardDismissed, nextCardActive = map[string]nextCardEntry{}, nil, nil
 		nextCardsWaitingMu.Unlock()
 	}
 	chat := "chat-pick-after-restart"
@@ -311,12 +320,12 @@ func TestNextCardPreservedAcrossAgentMessageTurns(t *testing.T) {
 	t.Cleanup(func() {
 		nextCardDismissedPath = restorePath
 		nextCardsWaitingMu.Lock()
-		nextCards, nextCardDismissed = map[string]nextCardEntry{}, nil
+		nextCards, nextCardDismissed, nextCardActive = map[string]nextCardEntry{}, nil, nil
 		nextCardsWaitingMu.Unlock()
 	})
 	resetCards := func() {
 		nextCardsWaitingMu.Lock()
-		nextCards, nextCardDismissed = map[string]nextCardEntry{}, nil
+		nextCards, nextCardDismissed, nextCardActive = map[string]nextCardEntry{}, nil, nil
 		nextCardsWaitingMu.Unlock()
 	}
 	resetCards()
@@ -494,12 +503,12 @@ func TestWorkerNextCardForwardedAndParentTurnDoNotResurrect(t *testing.T) {
 		nextCardDismissedPath = restorePath
 		workerParentLookup = restoreParentLookup
 		nextCardsWaitingMu.Lock()
-		nextCards, nextCardDismissed = map[string]nextCardEntry{}, nil
+		nextCards, nextCardDismissed, nextCardActive = map[string]nextCardEntry{}, nil, nil
 		nextCardsWaitingMu.Unlock()
 	})
 	restart := func() {
 		nextCardsWaitingMu.Lock()
-		nextCards, nextCardDismissed = map[string]nextCardEntry{}, nil
+		nextCards, nextCardDismissed, nextCardActive = map[string]nextCardEntry{}, nil, nil
 		nextCardsWaitingMu.Unlock()
 	}
 	restart()
@@ -662,6 +671,15 @@ func TestWorkerPlainReplyForward(t *testing.T) {
 	}
 
 	// Forwarding a plain reply clears the countdown and does NOT set workerAwaitingParent (no stuck waiting state).
+	dismissedFile := filepath.Join(t.TempDir(), "next-card-dismissed.json")
+	restorePath := nextCardDismissedPath
+	nextCardDismissedPath = func() (string, error) { return dismissedFile, nil }
+	t.Cleanup(func() {
+		nextCardDismissedPath = restorePath
+		nextCardsWaitingMu.Lock()
+		nextCards, nextCardDismissed, nextCardActive = map[string]nextCardEntry{}, nil, nil
+		nextCardsWaitingMu.Unlock()
+	})
 	api := &StreamingAPI{eventStore: events.NewEventStore(50)}
 	session := "worker-plain-reply-fwd"
 	workerNextCardsMu.Lock()
@@ -686,5 +704,139 @@ func TestWorkerPlainReplyForward(t *testing.T) {
 	}
 	if at, _ := workerNextCardDue(session); at != nil {
 		t.Fatal("keep should cancel plain reply countdown")
+	}
+}
+
+func TestNextCardsAndWorkerCountdownsSurviveRestart(t *testing.T) {
+	dir := t.TempDir()
+	restoreDismissed := nextCardDismissedPath
+	restoreOverdue := workerNextCardRestoreOverdueDelay
+	nextCardDismissedPath = func() (string, error) { return filepath.Join(dir, "next-card-dismissed.json"), nil }
+	workerNextCardRestoreOverdueDelay = 25 * time.Millisecond
+
+	clearMemory := func() {
+		nextCardsWaitingMu.Lock()
+		nextCards, nextCardDismissed, nextCardActive = map[string]nextCardEntry{}, nil, nil
+		nextCardsWaitingMu.Unlock()
+		workerNextCardsMu.Lock()
+		for sid, c := range workerNextCards {
+			if c != nil && c.timer != nil {
+				c.timer.Stop()
+			}
+			delete(workerNextCards, sid)
+		}
+		workerNextCardsMu.Unlock()
+	}
+	clearMemory()
+	t.Cleanup(func() {
+		clearMemory()
+		nextCardDismissedPath = restoreDismissed
+		workerNextCardRestoreOverdueDelay = restoreOverdue
+	})
+
+	api := &StreamingAPI{
+		eventStore:                events.NewEventStore(50),
+		activeSessions:            make(map[string]*ActiveSessionInfo),
+		trackedWorkflowExecutions: make(map[string]*TrackedWorkflowExecution),
+	}
+
+	// 1. Save an active Next steps card (alice) and a plain-reply worker countdown (alice) + another user's card (bob).
+	cardAlice := &apicontract.RuntimeNextCard{
+		EventID:  "ev-alice-1",
+		Summary:  "Ready to ship",
+		Question: "Deploy now?",
+		Options:  []apicontract.RuntimeNextCardOption{{Text: "Deploy"}, {Text: "Wait"}},
+	}
+	setActiveNextCardWithMeta("sess-alice-card", cardAlice, "completion", "alice", "Crew/proj-alice")
+
+	cardBob := &apicontract.RuntimeNextCard{
+		EventID:  "ev-bob-1",
+		Summary:  "Bob work",
+		Question: "Ship Bob?",
+		Options:  []apicontract.RuntimeNextCardOption{{Text: "Yes"}},
+	}
+	setActiveNextCardWithMeta("sess-bob-card", cardBob, "completion", "bob", "Crew/proj-bob")
+
+	futureAt := time.Now().Add(10 * time.Minute).UTC()
+	overdueAt := time.Now().Add(-2 * time.Minute).UTC()
+	workerNextCardsMu.Lock()
+	workerNextCards["sess-alice-reply"] = &workerNextCard{
+		Kind:          workerForwardKindReply,
+		EventID:       "ev-alice-reply-1",
+		At:            futureAt,
+		Minutes:       15,
+		Parent:        "Parent Alice",
+		ParentKey:     "crew:chat:parent-alice",
+		Owner:         "alice",
+		WorkspacePath: "Crew/proj-alice",
+		UserQuery:     "Fix the bug",
+		ReplyText:     "Fixed in main.",
+	}
+	workerNextCards["sess-alice-overdue"] = &workerNextCard{
+		Kind:          workerForwardKindReply,
+		EventID:       "ev-alice-overdue-1",
+		At:            overdueAt,
+		Minutes:       15,
+		Parent:        "Parent Alice",
+		ParentKey:     "crew:chat:parent-alice",
+		Owner:         "alice",
+		WorkspacePath: "Crew/proj-alice",
+		UserQuery:     "Overdue ask",
+		ReplyText:     "Done earlier.",
+	}
+	saveWorkerNextCardsLocked()
+	workerNextCardsMu.Unlock()
+
+	// 2. Simulate full server restart: wipe all in-memory maps and recover from disk (no SQLite events exist).
+	clearMemory()
+	api.recoverNextCardsAndWorkerCountdowns()
+
+	// Verify multi-user isolation in collectActiveSessions: alice sees her idle pending sessions, never bob's.
+	t.Setenv("MULTI_USER_MODE", "true")
+	aliceCtx := context.WithValue(context.Background(), UserContextKey, &UserClaims{UserID: "alice", Username: "alice"})
+	sessions := api.collectActiveSessions(aliceCtx)
+	byID := map[string]*ActiveSessionInfo{}
+	for _, s := range sessions {
+		byID[s.SessionID] = s
+	}
+	if _, leaked := byID["sess-bob-card"]; leaked {
+		t.Fatal("multi-user isolation violated: bob's persisted next card leaked to alice")
+	}
+	aliceCardSession := byID["sess-alice-card"]
+	if aliceCardSession == nil || aliceCardSession.Status != "idle" || aliceCardSession.RuntimeState == nil ||
+		aliceCardSession.RuntimeState.NextCard == nil || aliceCardSession.RuntimeState.NextCard.EventID != "ev-alice-1" ||
+		!aliceCardSession.RuntimeState.NextCardWaiting {
+		t.Fatalf("expected restored idle session with NextCard for sess-alice-card, got %+v", aliceCardSession)
+	}
+	aliceReplySession := byID["sess-alice-reply"]
+	if aliceReplySession == nil || aliceReplySession.Status != "idle" || aliceReplySession.RuntimeState == nil ||
+		aliceReplySession.RuntimeState.ForwardAt == nil || aliceReplySession.RuntimeState.ForwardParent != "Parent Alice" {
+		t.Fatalf("expected restored idle session with ForwardAt for sess-alice-reply, got %+v", aliceReplySession)
+	}
+
+	// 3. Re-armed overdue timer fires shortly after startup and clears itself from memory + disk.
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		if at, _ := workerNextCardDue("sess-alice-overdue"); at == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if at, _ := workerNextCardDue("sess-alice-overdue"); at != nil {
+		t.Fatal("overdue restored worker countdown should have fired and cleared itself")
+	}
+
+	// 4. Dismissing sess-alice-card and keeping sess-alice-reply removes both from disk across another restart.
+	api.dismissNextCard("sess-alice-card")
+	if err := api.workerQuestionForwardAction("sess-alice-reply", workerNextCardPromptID, "keep"); err != nil {
+		t.Fatalf("keep restored countdown: %v", err)
+	}
+	clearMemory()
+	api.recoverNextCardsAndWorkerCountdowns()
+	sessionsAfter := api.collectActiveSessions(aliceCtx)
+	for _, s := range sessionsAfter {
+		if s.SessionID == "sess-alice-card" || s.SessionID == "sess-alice-reply" || s.SessionID == "sess-alice-overdue" {
+			t.Fatalf("cleared card/countdown resurrected after second restart: %+v", s)
+		}
 	}
 }

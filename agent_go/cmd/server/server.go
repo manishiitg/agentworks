@@ -1458,6 +1458,7 @@ func runServer(cmd *cobra.Command, args []string) {
 	// recovered turn sees the normal runtime capabilities.
 	api.recoverConversationTurnQueue(schedulerCtx)
 	api.recoverAgentMessages()
+	api.recoverNextCardsAndWorkerCountdowns()
 	if os.Getenv("SCHEDULER_ENABLED") == "false" {
 		log.Printf("[SCHEDULER] Disabled via SCHEDULER_ENABLED=false — skipping cron execution on this machine")
 	} else {
