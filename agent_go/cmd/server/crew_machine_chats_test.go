@@ -66,3 +66,11 @@ func TestDirectTunnelReachesOnlyChatsElsewhere(t *testing.T) {
 		}
 	}
 }
+
+// #7601: both boxes are connected but only their exact linked folders belong in this sidebar.
+func TestMachineContinuationRequiresExactLinkedFolder(t *testing.T) {
+	targets := []machineChatTarget{{desktopConnection{ID: "box-a"}, savedLinkedMachineProject{ProjectID: "work"}}, {desktopConnection{ID: "box-b"}, savedLinkedMachineProject{ProjectID: "demo"}}}
+	if !linkedChatDestination(targets, "box-a", "work") || linkedChatDestination(targets, "box-a", "demo") || linkedChatDestination(targets, "box-b", "work") || linkedChatDestination(nil, "box-a", "work") {
+		t.Fatal("continuation did not respect the source project's machine links")
+	}
+}

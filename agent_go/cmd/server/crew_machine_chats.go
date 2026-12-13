@@ -79,11 +79,12 @@ func (m crewMachineProject) rows(project string) []AgentProfileSideChat {
 const crewMachineChatsFresh = 10 * time.Second
 
 type crewMachineChatsState struct {
-	mu       sync.Mutex
-	loaded   bool
-	reading  bool
-	readAt   time.Time
-	projects []crewMachineProject
+	mu               sync.Mutex
+	loaded           bool
+	reading          bool
+	refreshAfterRead bool
+	readAt           time.Time
+	projects         []crewMachineProject
 }
 
 var crewMachineChatsStates sync.Map // Mac project -> *crewMachineChatsState
@@ -132,6 +133,8 @@ func (api *StreamingAPI) crewMachineProjects(ctx context.Context, owner, project
 		state.mu.Lock()
 		changed := !reflect.DeepEqual(state.projects, next)
 		state.projects, state.reading, state.readAt = next, false, time.Now()
+		again := state.refreshAfterRead
+		state.refreshAfterRead = false
 		state.mu.Unlock()
 		if changed {
 			if path, err := crewMachineChatsPath(project); err == nil {
@@ -149,6 +152,9 @@ func (api *StreamingAPI) crewMachineProjects(ctx context.Context, owner, project
 			api.refreshMacSharedPurposes(follow, project)
 			api.queueCrewOfflineMachineChats(owner, project, current, next)
 		}
+		if again {
+			api.refreshContinuedMachineChats(owner, project)
+		}
 	}()
 	if !first {
 		return current
@@ -163,15 +169,24 @@ func (api *StreamingAPI) crewMachineProjects(ctx context.Context, owner, project
 	return state.projects
 }
 
-// readCrewMachineProjects lists the linked machine projects' chats now. A machine that doesn't answer keeps its last
-// list; one whose link or connection is gone is left out.
-func readCrewMachineProjects(ctx context.Context, owner, project string, previous []crewMachineProject) []crewMachineProject {
+// A continuation can only land where this project's sidebar already reads chats.
+// Always resolve current links, not cached rows retained during an outage.
+type machineChatTarget struct {
+	connection desktopConnection
+	link       savedLinkedMachineProject
+}
+
+func linkedChatDestination(targets []machineChatTarget, connection, project string) bool {
+	return slices.ContainsFunc(targets, func(t machineChatTarget) bool { return t.connection.ID == connection && t.link.ProjectID == project })
+}
+
+func machineChatTargets(ctx context.Context, owner, project string) ([]machineChatTarget, error) {
 	linked, err := readSavedLinkedMachineProjects(ctx, crewProjectRootByID(project))
 	if err != nil {
 		logOnChange("machine_chats|"+project, "[CREW_PLACE] project=%s event=machine_chats_kept reason=links_unreadable", project)
-		return previous
+		return nil, err
 	}
-	var out []crewMachineProject
+	var out []machineChatTarget
 	for _, link := range linked {
 		var (
 			connection desktopConnection
@@ -194,6 +209,35 @@ func readCrewMachineProjects(ctx context.Context, owner, project string, previou
 			logOnChange(logKey, "[CREW_PLACE] project=%s event=machine_chats_left_out target_project=%s connection=%s reason=not_connected", project, link.ProjectID, firstNonEmptyTrimmed(link.ConnectionID, link.DeviceID))
 			continue
 		}
+		out = append(out, machineChatTarget{connection, link})
+	}
+	return out, nil
+}
+
+func (api *StreamingAPI) refreshContinuedMachineChats(owner, project string) {
+	v, _ := crewMachineChatsStates.LoadOrStore(project, &crewMachineChatsState{})
+	state := v.(*crewMachineChatsState)
+	state.mu.Lock()
+	state.readAt = time.Time{}
+	reading := state.reading
+	state.refreshAfterRead = reading
+	state.mu.Unlock()
+	if !reading {
+		api.crewMachineProjects(context.Background(), owner, project)
+	}
+}
+
+// readCrewMachineProjects lists the linked machine projects' chats now. A machine that doesn't answer keeps its last
+// list; one whose link or connection is gone is left out.
+func readCrewMachineProjects(ctx context.Context, owner, project string, previous []crewMachineProject) []crewMachineProject {
+	targets, err := machineChatTargets(ctx, owner, project)
+	if err != nil {
+		return previous
+	}
+	var out []crewMachineProject
+	for _, target := range targets {
+		connection, link := target.connection, target.link
+		logKey := "machine_chats|" + project + "|" + link.ProjectID
 		entry := crewMachineProject{ConnectionID: connection.ID, ProjectID: link.ProjectID, MachineName: sshConnectionDisplayName(connection)}
 		var listed []AgentProfileSideChat
 		err = crewTeamRemoteJSON(ctx, owner, connection, http.MethodGet, "/api/agent-profiles/"+crewProfileID+"/side-chats?project_id="+url.QueryEscape(link.ProjectID), nil, &listed)
