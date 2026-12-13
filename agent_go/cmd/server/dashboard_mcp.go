@@ -141,6 +141,7 @@ func dashboardToolDefinitions(add func(string, string, bool, bool, map[string]an
 		"crew_id":            externalString("Local project ID."),
 		"dashboard_id":       externalString("App ID, or workflow:<workflow ID> to transfer one Python workflow without a dashboard. Review, then publish with reviewed revision and review_key and selected workflow timers only. A destination agent checks setup."),
 		"mode":               map[string]any{"type": "string", "enum": []any{"links", "save_links", "review", "publish"}},
+		"placement":          map[string]any{"type": "string", "enum": []any{"team", "machine"}, "description": "Use team for Share or machine for a private dev box. Keep the same placement for review and publish."},
 		"online_project":     externalString("Exact destination ID from review."),
 		"review_key":         externalString("From the same review with the selected tables."),
 		"revision":           externalString("Reviewed local revision."),
