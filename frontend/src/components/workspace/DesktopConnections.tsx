@@ -1026,7 +1026,7 @@ function ExpandableCrew({ projectId, connectionId, selected, initialOpen, childr
     else openProjectInPlace(connectionId, route, 'left_menu_chat')
     window.dispatchEvent(new Event('close-app-sidebar'))
   }
-  // Only suppress the personal shortcut while its matching shared row is actually listed.
+  // Keys of shared server agents listed right now: own rows get the Team mark, a teammate's row gives way to the shared row.
   const [sharedRows, setSharedRows] = useState<Record<string, string[]>>({})
   const reportRows = useCallback((connection: string | undefined, project: string, tabs: string[]) => {
     const scope = JSON.stringify([connection, project])
@@ -1045,10 +1045,11 @@ function ExpandableCrew({ projectId, connectionId, selected, initialOpen, childr
     const scope = JSON.stringify([remote?.connection ?? (here ? undefined : connectionId), remote?.id ?? projectId])
     if (sharedRows[scope]?.includes(chat.conversation_key)) sharedKeys.add(chat.conversation_key)
   }
-  const suppressedCount = sharedKeys.size
+  const teammateHidden = chats.filter(chat => chat.can_write === false && sharedKeys.has(chat.conversation_key)).length
+  const ownMarked = sharedKeys.size - teammateHidden
   useEffect(() => {
-    if (suppressedCount) console.info('[PROJECT_AGENT] event=personal_duplicates_hidden', {project: projectId, connection: connectionId, count: suppressedCount})
-  }, [connectionId, projectId, suppressedCount])
+    if (ownMarked || teammateHidden) console.info('[PROJECT_AGENT] event=shared_rows_merged', {project: projectId, connection: connectionId, own_marked: ownMarked, teammate_hidden: teammateHidden})
+  }, [connectionId, projectId, ownMarked, teammateHidden])
   const own = chats.filter(chat => chat.can_write !== false)
   const teammateChats = chats.filter(chat => chat.can_write === false)
   // Use the matching tab's latest server-confirmed preference when switching from the live list back to this one.
@@ -1126,10 +1127,10 @@ function ExpandableCrew({ projectId, connectionId, selected, initialOpen, childr
   } : undefined
   return <div ref={selectedRef} className={expanded ? 'mt-2.5 pb-1 first:mt-0 last:pb-0' : undefined}>
     {children(expanded, () => toggle(key, initialOpen), activityLabel, undefined, () => { if (!expanded) toggle(key, initialOpen) }, prefetchDefault)}
-    {expanded && <SidebarCrewAgents sharedKeys={sharedKeys} projectId={projectId} selected={selected} hiddenExpansion={hiddenExpansion} loaded={loaded} beforeArchive={<>
-      {connectionId === 'local' && hasDesktopConnections()
+    {expanded && <SidebarCrewAgents sharedKeys={sharedKeys} projectId={projectId} selected={selected} hiddenExpansion={hiddenExpansion} loaded={loaded} sharedRows={
+      connectionId === 'local' && hasDesktopConnections()
         ? <LinkedProjectAgents reportRows={reportRows} key={key} project={projectId} />
-        : <ProjectAgents reportRows={reportRows} key={key} project={projectId} connection={here ? undefined : connectionId} />}
+        : <ProjectAgents reportRows={reportRows} key={key} project={projectId} connection={here ? undefined : connectionId} />} beforeArchive={<>
       {developerMode && <SidebarProjectWorkflows projectId={projectId} connection={here ? undefined : connectionId} />}
       <SidebarProjectDashboards projectId={projectId} connection={here ? undefined : connectionId} />
     </>} />}

@@ -40,14 +40,23 @@ func (api *StreamingAPI) handleProjectAgents(w http.ResponseWriter, r *http.Requ
 			return
 		}
 		agents := map[string]string{}
+		// A project agent is a normal agent shared with the project (owner, 13 Dec): the people who already have
+		// it in their own agent list see it there, so the menu lists it once.
+		mine := []string{}
+		store := defaultProductConversationRegistryStore()
 		for k, a := range rows {
 			if projectAgentBindingCurrent(ctx, project, k, a) {
 				agents[crewAgentKeyTab(k)] = a.Title
+				if own, _, found, err := store.lookupEntryWithIdentity(ctx, claims.UserID, crewProfileID, k); err == nil && found && own.SessionID == a.Session {
+					mine = append(mine, crewAgentKeyTab(k))
+				}
 			} else {
 				logOnChange("project_agent_binding|"+project+"|"+k, "[PROJECT_AGENT] event=list_skipped project=%q chat=%q reason=stale_binding", project, k)
 			}
 		}
-		externalJSON(w, map[string]any{"agents": agents, "manage": crewServerProjectBuilder(project, claims.UserID)})
+		slices.Sort(mine)
+		logOnChange("project_agent_list|"+project+"|"+claims.UserID, "[PROJECT_AGENT] event=list_shown project=%q viewer=%q shared=%d in_own_list=%d", project, claims.UserID, len(agents), len(mine))
+		externalJSON(w, map[string]any{"agents": agents, "mine": mine, "manage": crewServerProjectBuilder(project, claims.UserID)})
 		return
 	}
 	key := project + codeChatSideMarker + tab

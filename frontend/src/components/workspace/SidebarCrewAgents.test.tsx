@@ -895,17 +895,19 @@ it('places top-level, nested, and grouped agents directly into any top-level slo
  }
 })
 
-// #7813: the promoted entry stays under Project agents, not also in the personal list.
-it('keeps an unrelated namesake when the promoted chat is already listed', async () => {
+// #7837: a shared server agent is a normal agent. Your own row stays (with its namesake); a teammate's
+// read-only row gives way to the shared row listed in sharedRows.
+it('keeps your shared agent in the list and lets a teammate row give way to the shared row', async () => {
  const host = document.createElement('div'), root = createRoot(host)
  try {
-  await act(async () => root.render(<SidebarCrewAgents projectId="crew" sharedKeys={new Set(['online:chat:a'])}
-    beforeArchive={<span>Project agents</span>} loaded={{local:true, closed:[], agents:[
+  await act(async () => root.render(<SidebarCrewAgents projectId="crew" sharedKeys={new Set(['online:chat:a','online:chat:c'])}
+    sharedRows={<span>Shared row</span>} loaded={{local:true, closed:[], agents:[
      {tabId:'a',key:'online:chat:a',name:'Analyst',isDefault:false},
      {tabId:'b',key:'online:chat:b',name:'Analyst',isDefault:false},
+     {tabId:'c',key:'online:chat:c',name:'Helper',isDefault:false,ownerId:'teammate',owner:'Teammate'},
     ]}} />))
-  expect(host.querySelectorAll('[role="listitem"]')).toHaveLength(1)
-  expect(host.textContent).toContain('Analyst')
-  expect(host.textContent).toContain('Project agents')
+  expect(host.querySelectorAll('[role="listitem"]')).toHaveLength(2)
+  expect(host.textContent).not.toContain('Helper')
+  expect(host.textContent).toContain('Shared row')
  } finally {await act(async () => root.unmount())}
 })
