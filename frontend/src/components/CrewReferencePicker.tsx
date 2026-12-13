@@ -908,10 +908,14 @@ export function useWarmCrewReferences(projectId?: string) {
   useEffect(() => {
     if (!trimmedProjectId) return
 
-    const existingEntry = hydrateGlobalCache(globalScopeKey, storageKey, true)
-    if (!existingEntry || !existingEntry.hasAgents || Date.now() - existingEntry.updatedAt >= REFERENCE_BG_REFRESH_MS / 2) {
-      void refreshGlobalReferences(globalScopeKey, storageKey, true, false, true, remoteConnId || undefined)
-    }
+    // Defer initial localStorage hydration / background fetch off the tab-switch
+    // paint frame so remounting ChatInput stays fast (#7609).
+    const warmTimerId = window.setTimeout(() => {
+      const existingEntry = hydrateGlobalCache(globalScopeKey, storageKey, true)
+      if (!existingEntry || !existingEntry.hasAgents || Date.now() - existingEntry.updatedAt >= REFERENCE_BG_REFRESH_MS / 2) {
+        void refreshGlobalReferences(globalScopeKey, storageKey, true, false, true, remoteConnId || undefined)
+      }
+    }, 0)
 
     const active = activeWarmersByScope.get(globalScopeKey)
     if (active) {
@@ -959,6 +963,7 @@ export function useWarmCrewReferences(projectId?: string) {
     }
 
     return () => {
+      window.clearTimeout(warmTimerId)
       const entry = activeWarmersByScope.get(globalScopeKey)
       if (!entry) return
       entry.count -= 1

@@ -2733,11 +2733,16 @@ export const useChatStore = create<ChatState>()(
             const previousTab = state.chatTabs[state.activeTabId]
             if (previousTab?.sessionId) {
               const events = state.tabEvents[previousTab.sessionId] || []
+              const countsUnchanged =
+                previousTab.lastViewedEventCount === events.length &&
+                previousTab.lastViewedEventCounts !== undefined
               updates[state.activeTabId] = {
                 ...previousTab,
                 lastAccessedAt: Date.now(),
                 lastViewedEventCount: events.length, // @deprecated - kept for compat
-                lastViewedEventCounts: computePerModeCounts(events)
+                lastViewedEventCounts: countsUnchanged
+                  ? previousTab.lastViewedEventCounts
+                  : computePerModeCounts(events),
               }
             }
           }
@@ -2746,12 +2751,17 @@ export const useChatStore = create<ChatState>()(
           const newTab = state.chatTabs[tabId]
           if (newTab?.sessionId) {
             const events = state.tabEvents[newTab.sessionId] || []
+            const countsUnchanged =
+              newTab.lastViewedEventCount === events.length &&
+              newTab.lastViewedEventCounts !== undefined
             updates[tabId] = {
               ...newTab,
               lastAccessedAt: Date.now(),
               hasUnreadCompletion: false,
               lastViewedEventCount: events.length, // @deprecated - kept for compat
-              lastViewedEventCounts: computePerModeCounts(events)
+              lastViewedEventCounts: countsUnchanged
+                ? newTab.lastViewedEventCounts
+                : computePerModeCounts(events),
             }
           } else if (newTab) {
             updates[tabId] = {
@@ -2762,11 +2772,16 @@ export const useChatStore = create<ChatState>()(
           }
 
           // Clean up orphaned tab events (sessions no longer referenced by any tab)
-          const referencedSessionIds = new Set(
-            Object.values({ ...state.chatTabs, ...updates })
-              .map(tab => tab.sessionId)
-              .filter(Boolean)
-          )
+          // without cloning state.chatTabs on every switch (#7609).
+          const tabEventSessionIds = Object.keys(newTabEvents)
+          let referencedSessionIds: Set<string> | null = null
+          if (tabEventSessionIds.length > 0) {
+            referencedSessionIds = new Set<string>()
+            for (const key in state.chatTabs) {
+              const sid = state.chatTabs[key]?.sessionId
+              if (sid) referencedSessionIds.add(sid)
+            }
+          }
           let newTabHistoryLoaded = state.tabHistoryLoaded
           let newCompletedStreaming = state.completedStreamingText
           let newStreamingText = state.streamingText
@@ -2776,8 +2791,8 @@ export const useChatStore = create<ChatState>()(
           let newSseLink = state.sseLink
           let newMessageStates = state.messageStates
           let newExecutionStreaming = state.executionStreaming
-          for (const sessionId of Object.keys(newTabEvents)) {
-            if (!referencedSessionIds.has(sessionId)) {
+          for (const sessionId of tabEventSessionIds) {
+            if (referencedSessionIds && !referencedSessionIds.has(sessionId)) {
               if (newTabEvents === state.tabEvents) {
                 newTabEvents = { ...newTabEvents }
                 newTabEventIndices = { ...newTabEventIndices }

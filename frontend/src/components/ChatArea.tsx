@@ -668,14 +668,18 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
   // FIX: Derive a stable string key from tab IDs + session IDs + modes. This key only
   // changes when tabs are created/deleted or sessions are assigned — NOT when tab properties
   // tabsWithSessions, tabsWithActiveSessions) recompute only when this key changes.
+  const tabSessionKeyCacheRef = useRef<{ tabs: Record<string, ChatTab> | null; key: string }>({ tabs: null, key: '' })
   const tabSessionKey = useChatStore(state => {
     const tabs = state.chatTabs
+    if (tabSessionKeyCacheRef.current.tabs === tabs) return tabSessionKeyCacheRef.current.key
     const parts: string[] = []
     for (const id of Object.keys(tabs)) {
       const t = tabs[id]
       parts.push(`${id}:${t.sessionId || ''}:${t.metadata?.mode || ''}`)
     }
-    return parts.sort().join(',')
+    const key = parts.sort().join(',')
+    tabSessionKeyCacheRef.current = { tabs, key }
+    return key
   })
 
   // Determine which servers to use based on mode category
@@ -1133,19 +1137,38 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
   // while the resume is genuinely loading (see the two guards below), so an empty
   // resumed tab falls through to the previous-chats list.
   const activeTabHasRestoredConversation = !!activeTab?.config?.restoredConversationPath
-  // Subscribe to the session cache for lifecycle only. The transcript itself is
-  // sourced from the session event stream; it does not inspect terminal state.
-  const activeSessionsCache = useChatStore((state) => state.activeSessionsCache)
-  const activeSessionIds = useMemo(() => {
-    return new Set(activeSessionsCache.map(s => s.session_id))
-  }, [activeSessionsCache])
-  const activeRuntimeSessionIds = useMemo(() => {
-    return new Set(
-      activeSessionsCache
-        .filter(session => sessionStreamingState(session).isActive)
-        .map(session => session.session_id),
-    )
-  }, [activeSessionsCache])
+  // Subscribe only to primitive session-ID keys derived from activeSessionsCache
+  // so unrelated background-agent polls or token-count ticks never re-render ChatArea (#7609).
+  const activeSessionIdsKeyCacheRef = useRef<{ cache: unknown; key: string }>({ cache: null, key: '' })
+  const activeSessionIdsKey = useChatStore(state => {
+    if (activeSessionIdsKeyCacheRef.current.cache === state.activeSessionsCache) {
+      return activeSessionIdsKeyCacheRef.current.key
+    }
+    const key = state.activeSessionsCache.map(s => s.session_id).sort().join('\0')
+    activeSessionIdsKeyCacheRef.current = { cache: state.activeSessionsCache, key }
+    return key
+  })
+  const activeSessionIds = useMemo(
+    () => new Set(activeSessionIdsKey ? activeSessionIdsKey.split('\0') : []),
+    [activeSessionIdsKey],
+  )
+  const activeRuntimeSessionIdsKeyCacheRef = useRef<{ cache: unknown; key: string }>({ cache: null, key: '' })
+  const activeRuntimeSessionIdsKey = useChatStore(state => {
+    if (activeRuntimeSessionIdsKeyCacheRef.current.cache === state.activeSessionsCache) {
+      return activeRuntimeSessionIdsKeyCacheRef.current.key
+    }
+    const key = state.activeSessionsCache
+      .filter(session => sessionStreamingState(session).isActive)
+      .map(session => session.session_id)
+      .sort()
+      .join('\0')
+    activeRuntimeSessionIdsKeyCacheRef.current = { cache: state.activeSessionsCache, key }
+    return key
+  })
+  const activeRuntimeSessionIds = useMemo(
+    () => new Set(activeRuntimeSessionIdsKey ? activeRuntimeSessionIdsKey.split('\0') : []),
+    [activeRuntimeSessionIdsKey],
+  )
   // A tab observing a specific scheduled/bot run is a read-only view of THAT
   // run, never a fresh chat. The chat-surface resolver keeps such tabs in
   // restoring (while events load) or active (once present) and never lets them
@@ -1158,11 +1181,15 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
   // Dock a pending prompt above the message box only where this person can answer it and the
   // message box is shown; otherwise it stays in the transcript as before.
   const canDockCodingAgentQuestion = !hideInput && !observingOwnerTab && !activeTab?.metadata?.isViewOnly && !isReadOnlyRunView
+  const dockedPromptSession = useChatStore(state =>
+    canDockCodingAgentQuestion && dockedCodingAgentPrompt && activeSessionId
+      ? state.activeSessionsCache.find(session => session.session_id === activeSessionId)
+      : undefined,
+  )
   const dockedPromptStepStat = useMemo(() => {
     if (!canDockCodingAgentQuestion || !dockedCodingAgentPrompt) return null
-    const currentSession = activeSessionId ? activeSessionsCache.find(session => session.session_id === activeSessionId) : undefined
-    return extractLastStepStats(transcriptEvents, currentSession)
-  }, [canDockCodingAgentQuestion, dockedCodingAgentPrompt, activeSessionId, activeSessionsCache, transcriptEvents])
+    return extractLastStepStats(transcriptEvents, dockedPromptSession)
+  }, [canDockCodingAgentQuestion, dockedCodingAgentPrompt, dockedPromptSession, transcriptEvents])
   // While a plan or a question waits, the message box answers it in the person's own words instead of being
   // locked (#3711): changes to a plan, or a typed answer to every question.
   const typedAnswerPrompt = canDockCodingAgentQuestion && dockedCodingAgentPrompt && takesTypedAnswer(dockedCodingAgentPrompt) ? dockedCodingAgentPrompt : undefined
