@@ -8,7 +8,6 @@ import (
 	"log"
 	"net/http"
 	"net/url"
-	"slices"
 	"strings"
 	"time"
 
@@ -22,6 +21,49 @@ import (
 func (api *StreamingAPI) macCrewTabs(ctx context.Context, claims *UserClaims, project string) ([]AgentProfileSideChat, error) {
 	tabs, _, err := api.macCrewAgents(ctx, claims, project)
 	return tabs, err
+}
+
+// macCrewTabExists checks whether tabKey is an active side tab owned by claims
+// in project using a single-entry registry lookup instead of building the full
+// side-chats HTTP list (schedules, last messages, models, JSON round-trip) (#7634).
+func (api *StreamingAPI) macCrewTabExists(ctx context.Context, claims *UserClaims, project, tabKey string) (bool, error) {
+	_, id, ok := strings.Cut(tabKey, codeChatSideMarker)
+	if !ok || !crewMacTabID(id) || !strings.HasPrefix(tabKey, project+codeChatSideMarker) {
+		return false, nil
+	}
+	if hiddenFromTabStrip(tabKey) || !isSideChatConversationKey(tabKey) {
+		return false, nil
+	}
+	r, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://localhost/api/agent-profiles/work/side-chats?with_default=1&project_id="+url.QueryEscape(project), nil)
+	r = mux.SetURLVars(r, map[string]string{"id": "work"})
+	capture := &internalResponseCapture{}
+	userID, slot, slotOK := api.agentProfileConversationSlot(capture, r, project)
+	if !slotOK {
+		return false, fmt.Errorf("this project's tabs could not be read on your Mac")
+	}
+	if !limitsSideChats(slot.profile.ID) {
+		return false, nil
+	}
+	if claims != nil && claims.UserID != "" && userID != claims.UserID {
+		return false, nil
+	}
+	record, found, err := defaultProductConversationRegistryStore().lookupEntry(ctx, userID, slot.profile.ID, tabKey)
+	if err != nil {
+		return false, err
+	}
+	if !found || record.ResourceID != project {
+		return false, nil
+	}
+	if record.IsDefaultAgent || record.ConversationKey == crewOwnerDefaultChatKey(project, userID) {
+		return false, nil
+	}
+	if !workspacePathsMatchForUser(userID, record.WorkspacePath, slot.binding.WorkspacePath) {
+		return false, nil
+	}
+	if !crewOwnerChatVisible(ctx, userID, userID, project, slot.binding.WorkspacePath, record) {
+		return false, nil
+	}
+	return true, nil
 }
 
 // macCrewAgents is the owner's side tabs and their default agent chat, each with its purpose.
@@ -834,8 +876,8 @@ func (api *StreamingAPI) desktopMacSharedAgent(ctx context.Context, claims *User
 
 	// The shared tab must still exist on this Mac.
 	if tabKey := macSharedAgentChatKey(project, call.Tab); call.Tab != macDefaultTab {
-		tabs, err := api.macCrewTabs(ctx, claims, project)
-		if err != nil || !slices.ContainsFunc(tabs, func(tab AgentProfileSideChat) bool { return tab.ConversationKey == tabKey }) {
+		exists, err := api.macCrewTabExists(ctx, claims, project, tabKey)
+		if err != nil || !exists {
 			return refuse("no_tab")
 		}
 	}
@@ -922,46 +964,59 @@ func (api *StreamingAPI) desktopMacSharedAgent(ctx context.Context, claims *User
 	}
 	since, _ := time.Parse(time.RFC3339Nano, agent.Since)
 	wait := min(max(args.WaitSeconds, 0), 25)
-	deadline := time.Now().Add(time.Duration(wait) * time.Second)
+	started := time.Now()
+	deadline := started.Add(time.Duration(wait) * time.Second)
+	var (
+		prevStatFP       string
+		hasPrevStat      bool
+		reads            int
+		skippedUnchanged int
+		own              []codeTurnItem
+		events           []json.RawMessage
+		last             = args.After
+	)
 	for {
-		items, last, err := codeChatTranscript(ctx, claims.UserID, conversation.SessionID, conversation.WorkspacePath, args.After, 0)
-		if err != nil {
-			return reply(409, map[string]string{"error": "This agent's answers could not be read."})
-		}
-		own := []codeTurnItem{}
-		mine := senderOwnTurns(items, args.SenderID)
-		if args.Submission != "" {
-			mine = submissionTurn(mine, args.Submission)
-		}
-		for _, item := range mine {
-			if at, e := time.Parse(time.RFC3339Nano, item.At); e == nil && (since.IsZero() || !at.Before(since)) {
-				own = append(own, item)
+		fp, statOK := StatChatHistoryConversation(claims.UserID, conversation.SessionID, conversation.WorkspacePath)
+		if !hasPrevStat || !statOK || fp != prevStatFP {
+			reads++
+			snap, err := readCodeChatTranscriptSnapshot(claims.UserID, conversation.SessionID, conversation.WorkspacePath, args.After, args.Events)
+			if err != nil {
+				return reply(409, map[string]string{"error": "This agent's answers could not be read."})
 			}
+			prevStatFP, hasPrevStat = fp, statOK
+			last = snap.last
+			own = []codeTurnItem{}
+			mine := senderOwnTurns(snap.itemsAfter, args.SenderID)
+			if args.Submission != "" {
+				mine = submissionTurn(mine, args.Submission)
+			}
+			for _, item := range mine {
+				if at, e := time.Parse(time.RFC3339Nano, item.At); e == nil && (since.IsZero() || !at.Before(since)) {
+					own = append(own, item)
+				}
+			}
+			if args.Events {
+				// The same events the owner's chat shows, for this sender's own turns only.
+				// Turns come from the whole thread: a long turn's later events follow a message read earlier.
+				turns := map[string]bool{}
+				for _, item := range senderOwnTurns(snap.allItems, args.SenderID) {
+					if at, e := time.Parse(time.RFC3339Nano, item.At); e == nil && (since.IsZero() || !at.Before(since)) {
+						turns[item.Turn] = true
+					}
+				}
+				events = filterRawEventsByTurns(snap.rawAfter, turns)
+			}
+		} else {
+			skippedUnchanged++
 		}
 		working := api.sessionTurnRunning(conversation.SessionID)
 		if args.Events {
-			// The same events the owner's chat shows, for this sender's own turns only.
-			// Turns come from the whole thread: a long turn's later events follow a message read earlier.
-			turns := map[string]bool{}
-			all, _, err := codeChatTranscript(ctx, claims.UserID, conversation.SessionID, conversation.WorkspacePath, 0, 0)
-			if err != nil {
-				return reply(409, map[string]string{"error": "This agent's answers could not be read."})
-			}
-			for _, item := range senderOwnTurns(all, args.SenderID) {
-				if at, e := time.Parse(time.RFC3339Nano, item.At); e == nil && (since.IsZero() || !at.Before(since)) {
-					turns[item.Turn] = true
-				}
-			}
-			events, err := senderTurnEvents(claims.UserID, conversation.SessionID, conversation.WorkspacePath, args.After, turns)
-			if err != nil {
-				return reply(409, map[string]string{"error": "This agent's answers could not be read."})
-			}
 			if len(events) > 0 || time.Now().After(deadline) || ctx.Err() != nil {
-				log.Printf("[CREW_SHARED_AGENT] local project=%s tab=%s operation=read events=%d", project, call.Tab, len(events))
+				log.Printf("[CREW_SHARED_AGENT] local project=%s tab=%s operation=read events=%d reads=%d skipped_unchanged=%d ms=%d", project, call.Tab, len(events), reads, skippedUnchanged, time.Since(started).Milliseconds())
 				return reply(200, map[string]any{"events": events, "messages": own, "next_after": max(args.After, last), "working": working})
 			}
 		} else if len(own) > 0 || time.Now().After(deadline) || ctx.Err() != nil {
-			log.Printf("[CREW_SHARED_AGENT] local project=%s tab=%s operation=read items=%d", project, call.Tab, len(own))
+			log.Printf("[CREW_SHARED_AGENT] local project=%s tab=%s operation=read items=%d reads=%d skipped_unchanged=%d ms=%d", project, call.Tab, len(own), reads, skippedUnchanged, time.Since(started).Milliseconds())
 			return reply(200, map[string]any{"messages": own, "next_after": max(args.After, last), "working": working})
 		}
 		select {
@@ -969,6 +1024,86 @@ func (api *StreamingAPI) desktopMacSharedAgent(ctx context.Context, claims *User
 		case <-time.After(500 * time.Millisecond):
 		}
 	}
+}
+
+type rawTurnEvent struct {
+	turnID string
+	raw    json.RawMessage
+}
+
+type codeChatTranscriptSnapshot struct {
+	allItems   []codeTurnItem
+	itemsAfter []codeTurnItem
+	rawAfter   []rawTurnEvent
+	last       int
+}
+
+func filterRawEventsByTurns(rawAfter []rawTurnEvent, turns map[string]bool) []json.RawMessage {
+	if len(turns) == 0 || len(rawAfter) == 0 {
+		return nil
+	}
+	out := make([]json.RawMessage, 0, len(rawAfter))
+	for _, ev := range rawAfter {
+		if turns[ev.turnID] {
+			out = append(out, ev.raw)
+		}
+	}
+	return out
+}
+
+// readCodeChatTranscriptSnapshot reads and decodes the conversation header once
+// to serve both summary items and (when includeEvents is true) raw turn events
+// without reading or unmarshaling the file three times (#7634).
+func readCodeChatTranscriptSnapshot(userID, sessionID, workspace string, after int, includeEvents bool) (codeChatTranscriptSnapshot, error) {
+	out := codeChatTranscriptSnapshot{last: after}
+	data, err := ReadChatHistoryConversationHeader(userID, sessionID, workspace)
+	if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "not found") {
+			return out, nil
+		}
+		return out, err
+	}
+	if !includeEvents {
+		items, last, parseErr := parseCodeChatTranscriptBytes(data, after, 0)
+		if parseErr != nil {
+			return out, parseErr
+		}
+		out.itemsAfter = items
+		out.last = last
+		return out, nil
+	}
+	var doc struct {
+		Events []json.RawMessage `json:"ui_events"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return out, err
+	}
+	clip := func(s string) string {
+		r := []rune(strings.TrimSpace(s))
+		if len(r) > 8000 {
+			return string(r[:8000]) + "…"
+		}
+		return string(r)
+	}
+	for _, raw := range doc.Events {
+		var e codeChatEventRecord
+		if json.Unmarshal(raw, &e) != nil {
+			continue
+		}
+		if e.Sequence > out.last {
+			out.last = e.Sequence
+		}
+		if e.Sequence > after {
+			out.rawAfter = append(out.rawAfter, rawTurnEvent{turnID: e.Data.Data.Metadata.TurnID, raw: raw})
+		}
+		if item, ok := codeTurnItemFromEvent(e, clip); ok {
+			out.allItems = append(out.allItems, item)
+			if e.Sequence > after {
+				out.itemsAfter = append(out.itemsAfter, item)
+			}
+		}
+	}
+	return out, nil
 }
 
 // senderTurnEvents is the saved chat's own events (what the chat area renders) for the given turns after seq after.
