@@ -475,7 +475,7 @@ export function TeamMonitor() {
      </>:byTeam}
     </section>
    </>}
-   {!selected&&(teams[0]||notice)&&<div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border px-2 pt-2 text-[11px]">{teams[0]&&<button type="button" onClick={()=>{setOpen(false);openTeamsOverview()}} className="flex-1 text-left font-medium text-emerald-700 dark:text-emerald-400">Open overview →</button>}<button type="button" onClick={()=>{setOpen(false);setShowInHeader(false);useChatStore.getState?.()?.addToast?.('Team monitor hidden from top bar. Re-enable anytime in Company › Teams.','info')}} className="shrink-0 text-muted-foreground hover:text-foreground">Hide from top bar</button>{notice&&<span role="status" className="w-full text-[10px] text-warning">{notice}</span>}</div>}
+   {!selected&&(teams[0]||notice)&&<div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border px-2 pt-2 text-[11px]">{teams[0]&&<button type="button" onClick={()=>{setOpen(false);openTeamsOverview()}} className="flex-1 text-left font-medium text-emerald-700 dark:text-emerald-400">Open overview →</button>}<button type="button" onClick={()=>{setOpen(false);setShowInHeader(false);useChatStore.getState?.()?.addToast?.('Team monitor hidden from top bar. Re-enable anytime in Organization › Teams.','info')}} className="shrink-0 text-muted-foreground hover:text-foreground">Hide from top bar</button>{notice&&<span role="status" className="w-full text-[10px] text-warning">{notice}</span>}</div>}
   </div>,document.body)}
  </div>
 }

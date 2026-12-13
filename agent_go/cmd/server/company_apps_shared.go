@@ -445,7 +445,7 @@ func (api *StreamingAPI) connectCompanyShared(w http.ResponseWriter, r *http.Req
 			return
 		}
 		reply["asked"] = true
-		reply["message"] = "Asked. An administrator sees it in Company › Connections."
+		reply["message"] = "Asked. An administrator sees it in Organization › Connections."
 	case "use_here":
 		if app.Name == companyBrainName && !app.CompanyAccount {
 			project, err := knowledgeProjectLoad(r.Context(), person, workspace, true)

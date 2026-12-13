@@ -44,6 +44,7 @@ it('lists the apps that need the person and hides the row for them only', async 
   const more = vi.fn()
   const host = await render(more)
   // Folded by default (owner, 9 Dec): one line with connected/total; a click opens it and is remembered.
+  expect(host.textContent).toContain('Organization')
   expect(host.textContent).toContain('4/9')
   expect(host.querySelector('[data-testid="company-app-panel-Jam"]')).toBeNull()
   await act(async () => { (host.querySelector('[aria-expanded="false"]') as HTMLButtonElement).click() })
@@ -56,7 +57,7 @@ it('lists the apps that need the person and hides the row for them only', async 
   expect(host.querySelector('[data-testid="company-app-panel-Linear"]')).toBeNull()
   await act(async () => { button(host, '+2 more').click() })
   expect(more).toHaveBeenCalled()
-  await act(async () => { button(host, 'Hide company apps on this panel').click() })
+  await act(async () => { button(host, 'Hide organization on this panel').click() })
   expect(apiPost).toHaveBeenCalledWith('/api/company-apps/view', { panel_hidden: true })
   expect(host.querySelector('[data-testid="company-apps-panel-row"]')).toBeNull()
 })
@@ -73,7 +74,7 @@ it('offers Ask for access and shows a company account as such', async () => {
     { name: 'Brain', state: 'ask_access', needs_you: true },
     { name: 'Sentry', state: 'connected', company_account: true },
   ] } })
-  apiPost.mockResolvedValue({ data: { name: 'Brain', asked: true, message: 'Asked. An administrator sees it in Company › Connections.' } })
+  apiPost.mockResolvedValue({ data: { name: 'Brain', asked: true, message: 'Asked. An administrator sees it in Organization › Connections.' } })
   const host = await render()
   await act(async () => { (host.querySelector('[aria-expanded="false"]') as HTMLButtonElement).click() })
   expect(host.querySelector('[data-testid="company-app-panel-Sentry"]')?.textContent).toContain('Connected · company account')
@@ -83,5 +84,5 @@ it('offers Ask for access and shows a company account as such', async () => {
   expect(brain.querySelector('span[aria-hidden="true"]')?.textContent).toBe('')
   await act(async () => { button(host, 'Ask for access').click() })
   expect(apiPost).toHaveBeenCalledWith('/api/company-apps/connect', { workspace_path: 'Crew/demo', name: 'Brain' })
-  expect(host.textContent).toContain('Asked. An administrator sees it in Company › Connections.')
+  expect(host.textContent).toContain('Asked. An administrator sees it in Organization › Connections.')
 })
