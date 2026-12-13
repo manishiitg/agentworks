@@ -14,6 +14,11 @@ export function hasPendingCrewAccess(projectId: string) { return pendingAccess?.
 /** Which Access tab a pending open asks for (Team unless said otherwise). */
 export function pendingCrewAccessSection(projectId: string): CrewAccessSection { return pendingAccess?.projectId === projectId ? pendingAccess.section : 'team' }
 export function pendingCrewTeamSection(projectId: string): CrewTeamSection | undefined { return pendingAccess?.projectId === projectId ? pendingAccess.teamSection : undefined }
+export function consumeSetupOpen(projectId: string) {
+  if (pendingCrewTeamSection(projectId) !== 'setups') return false
+  pendingAccess = null
+  return true
+}
 export function openCrewAccess(projectId: string, tab: string, section: CrewAccessSection = 'team', teamSection?: CrewTeamSection) {
   section = crewAccessDestination(section)
   if (section === 'artifacts') console.info(`[CREW_ARTIFACTS] project=${projectId} action=opened source=crew_navigation`)

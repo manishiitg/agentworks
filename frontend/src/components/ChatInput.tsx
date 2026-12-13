@@ -171,6 +171,7 @@ import { ChatModeMenu, composerKeyHint, SendWithLimitMenu } from './chat/ChatMod
 import { ChatWatcherNudgeBar } from './chat/ChatWatcherNudgeBar'
 import { PlanModeBanner, PlanReadyBar } from './chat/PlanModeControls'
 import { fillOwnTabDraft, ownWritableTabs } from '../utils/agentPurposeDraft'
+import { TeamOnboardingReminder } from '../products/work/TeamOnboardingReminder'
 import { NewCompanySkillBanner } from './chat/NewCompanySkillBanner'
 import { TodoBar } from './chat/TodoBar'
 import { TODO_CONTINUE_MESSAGE } from '../utils/todoBar'
@@ -3469,17 +3470,19 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
             <PlanModeBanner onExit={togglePlanMode} />
           )}
           {agentProfileId === 'work' && agentProfileWorkspace && !isViewOnly && activeTab?.metadata?.agentProfileTabCanWrite !== false && !activeTab?.metadata?.isScheduledRun && !activeTab?.metadata?.isBotRun && (
-            <NewCompanySkillBanner
-              key={[captureChatIdentity(), activeTabId, agentProfileWorkspace].join(':')}
-              project={agentProfileProjectId}
-              draftRequest={(id, digest, update) => {
-                if (!activeTabId || !agentProfileProjectId || activeTabId !== useChatStore.getState().activeTabId ||
-                    !ownWritableTabs(agentProfileProjectId).some(t => t.tabId === activeTabId)) return false
-                return fillOwnTabDraft(activeTabId, `Help me ${update ? 'update' : 'install'} this plugin in this project: ${JSON.stringify({ id, digest })}. Check my access, the version and local edits. Explain the changes and ask for confirmation before making them. Then verify the result.`)
-              }}
-              workspacePath={agentProfileWorkspace}
-              onChanged={msg => addToast(msg, 'info')}
-            />
+            <TeamOnboardingReminder project={agentProfileProjectId}>
+              <NewCompanySkillBanner
+                key={[captureChatIdentity(), activeTabId, agentProfileWorkspace].join(':')}
+                project={agentProfileProjectId}
+                draftRequest={(id, digest, update) => {
+                  if (!activeTabId || !agentProfileProjectId || activeTabId !== useChatStore.getState().activeTabId ||
+                      !ownWritableTabs(agentProfileProjectId).some(t => t.tabId === activeTabId)) return false
+                  return fillOwnTabDraft(activeTabId, `Help me ${update ? 'update' : 'install'} this plugin in this project: ${JSON.stringify({ id, digest })}. Check my access, the version and local edits. Explain the changes and ask for confirmation before making them. Then verify the result.`)
+                }}
+                workspacePath={agentProfileWorkspace}
+                onChanged={msg => addToast(msg, 'info')}
+              />
+            </TeamOnboardingReminder>
           )}
           {agentProfileId === 'work' && agentProfileProjectId && tabSessionId && activeTabId && !isViewOnly && activeTab?.metadata?.agentProfileTabCanWrite !== false && !activeTab?.metadata?.isScheduledRun && !activeTab?.metadata?.isBotRun && (
             <ChatWatcherNudgeBar
