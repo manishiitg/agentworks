@@ -3995,14 +3995,14 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                     // While work runs it goes as its own queued message, so the limit is that message's alone.
                     await routeSubmit(query, isTurnInFlight ? 'queue' : undefined)
                   })() }} />}
-                {(nativePlanSupported || (developerMode && nativeGoalSupported && !isViewOnly) || (agentProfileId === 'work' && tabSessionId)) && <ChatModeMenu key={tabSessionId || activeTabId || 'chat-mode'} sessionId={agentProfileId === 'work' ? tabSessionId || undefined : undefined} projectId={agentProfileId === 'work' ? agentProfileProjectId || undefined : undefined}
+                {developerMode && (nativePlanSupported || (nativeGoalSupported && !isViewOnly) || (agentProfileId === 'work' && tabSessionId)) && <ChatModeMenu key={tabSessionId || activeTabId || 'chat-mode'} sessionId={agentProfileId === 'work' ? tabSessionId || undefined : undefined} projectId={agentProfileId === 'work' ? agentProfileProjectId || undefined : undefined}
                   plan={nativePlanSupported ? { on: planOn } : undefined} planReady={planReady} onPlanToggle={togglePlanMode} onStart={startPlannedWork}
-                  goal={developerMode && nativeGoalSupported && !isViewOnly ? { on: goalOn, running: chatGoal?.goal?.status === 'active' ? { objective: chatGoal.goal.objective, stopOnly: chatGoal.provider === 'agy-cli' } : undefined } : undefined}
+                  goal={nativeGoalSupported && !isViewOnly ? { on: goalOn, running: chatGoal?.goal?.status === 'active' ? { objective: chatGoal.goal.objective, stopOnly: chatGoal.provider === 'agy-cli' } : undefined } : undefined}
                   onGoalToggle={toggleGoalMode} onGoalCommand={onGoalCommand}
-                  onReviewWith={!reviewRemoved && developerMode && agentProfileId === 'work' && activeTabId && tabSessionId && !isViewOnly && activeTab?.metadata?.agentProfileTabCanWrite !== false && activeTab?.metadata?.agentProfileConversationKey && !activeTab.metadata.isScheduledRun && !activeTab.metadata.isBotRun
+                  onReviewWith={!reviewRemoved && agentProfileId === 'work' && activeTabId && tabSessionId && !isViewOnly && activeTab?.metadata?.agentProfileTabCanWrite !== false && activeTab?.metadata?.agentProfileConversationKey && !activeTab.metadata.isScheduledRun && !activeTab.metadata.isBotRun
                     ? () => openReviewPicker(activeTabId, { target: 'reply' })
                     : undefined} />}
-                {developerMode && agentProfileId === 'work' && tabSessionId && <ContextRing sessionId={tabSessionId} busy={isTurnInFlight} />}
+                {agentProfileId === 'work' && tabSessionId && <ContextRing sessionId={tabSessionId} busy={isTurnInFlight} />}
                 {agentProfileId === 'work' && chatSlackWorkspace && <span data-testid="chat-slack-chip" className="inline-flex max-w-40 items-center rounded px-1 py-0.5 text-[11px] text-muted-foreground" title={`This chat uses your ${chatSlackWorkspace} Slack instead of the project's. Change it in the project's Slack settings.`}><span className="truncate">Slack: {chatSlackWorkspace}</span></span>}
                 {agentProfileId === 'work' && chatGoogleAccount && <span data-testid="chat-google-chip" className="inline-flex max-w-48 items-center rounded px-1 py-0.5 text-[11px] text-muted-foreground" title={`This chat uses your ${chatGoogleAccount} Google account instead of the project's. Change it in the project's Google apps settings.`}><span className="truncate">Google: {chatGoogleAccount}</span></span>}
                 {agentProfileId === 'work' && !phone && <CodeChatConnectionStatus sessionId={activeTab?.sessionId || ''} />}
