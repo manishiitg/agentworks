@@ -25,6 +25,7 @@ try {
       <div><div id="composer" data-chat-composer-card>Chat</div>
         <div role="menu"><div id="inside" class="bg-background">Item</div></div>
         <section id="pane" style="position:relative" data-workspace-view="mcp" class="bg-background">
+          <header id="navigation"><button>Install</button></header>
           <div id="heading" class="project-page-header sticky bg-background">Apps</div>
           <div class="workspace-choice-grid" style="display:grid;gap:0.5rem">
             <span>A</span><span>B</span><span>C</span><span>D</span>
@@ -55,6 +56,8 @@ try {
       assert.equal(await hit(), 'popup', theme)
       assert.equal(await page.locator('#inside').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(10, 20, 30)')
       if (theme !== 'default') {
+        // A static header paints below the positioned pane tint, dimming all its controls.
+        assert.equal(await page.locator('#navigation').evaluate(el => getComputedStyle(el).position), 'relative')
         const moving = ['video', 'shader', 'script'].includes(theme)
         const glass = await page.locator('#pane').evaluate(el => {
           const layer = getComputedStyle(el, '::before')
