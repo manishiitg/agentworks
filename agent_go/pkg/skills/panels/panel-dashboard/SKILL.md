@@ -30,7 +30,9 @@ For “build an app” or “make a sales dashboard”, use the `dashboard` tool
 
 Saving updates the current app, not a copy on another server. Treat “share this app with my Team/company and send the URL” as one request. Find the exact app, put it online if needed, check access there and return the verified link. For just a URL, use `dashboard action=link` without changing access; identify Mac-only links. For audience choices and public links read `panel-access` → `references/sharing/SKILL.md`.
 
-## Share from a Mac
+## Share from a Mac or Windows PC
+
+Use the item’s host, not the screen you opened it on. Manage online access in place, including from desktop. For a local item shown through a web relay, open Share on the source computer. If the server is offline, reconnect and review again. A refusal is not a missing link: ask the owner for access. If unlinked, start the Team or ask the online project owner to link it in Access → Users. Never add members to share one item. Signed-in page access can cover every page in the project. Explain inherited access and confirm the audience, dependencies, data and schedule changes before sharing. A signed-in link grants nothing. Only publish a public copy when explicitly requested and supported; it is a static snapshot, not live access.
 
 For live apps use `dashboard action=publish_online` (native `publish_dashboard_online`). Skip this for an app already online unless asked to update it.
 
@@ -38,7 +40,7 @@ For live apps use `dashboard action=publish_online` (native `publish_dashboard_o
 2. **Where and who.** Use `mode=review`, `placement=team` to list online projects. Keep that placement on every review, including table previews, and on publish. Use the sole eligible linked project automatically. If several are eligible and the request does not identify one, ask which to use. Review again with the exact `online_project` ID. If none is available explain the missing connection. Show the returned audience. Do not guess from names or parse destination IDs.
 3. **Review data.** Start with the returned links, include only requested dependencies. For selected tables review again with `tables` and the same destination. Show the columns and row counts before including all rows on first publish. Existing online rows stay in place on updates; linked workflow code and functions can change. Never copy raw databases, credentials or private chats.
 4. **Publish.** Use `mode=publish` with the same IDs, placement and selections, latest `review_key`, `revision` and `expected_revision` from `target_revision`. Map linked tabs via `agent_routes` to destination agents; use `timer:<schedule ID>` for separate message recipients. For `new:<source tab>`, provide reviewed instructions in `app_roles` keyed by source tab. Check grants, webhooks and Watchers separately.
-5. **Finish online.** Check `saved`, the returned URL, schedule ownership and any `pending` handoffs. Inspect the destination before retrying an uncertain transfer. Check the requested audience **in the destination project**, not on the Mac. If you cannot reach it with authorized tools, say what remains unchecked. Never claim publishing granted company access.
+5. **Finish online.** Check `saved`, the returned URL, schedule ownership and any `pending` handoffs. Inspect the destination before retrying an uncertain transfer. Check the requested audience **in the destination project**, not on the source computer. If you cannot reach it with authorized tools, say what remains unchecked. Never claim publishing granted company access.
 
 ## Finished documents and mockups are Artifacts
 

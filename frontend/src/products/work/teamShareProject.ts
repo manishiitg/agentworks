@@ -1,3 +1,8 @@
+// A web server may call its own workspace 'local'. It is not a desktop source.
+export function localShareSource(localRuntime: boolean, connection?: string | null) {
+  return localRuntime && (!connection || connection === 'local')
+}
+
 type Project = { id: string; name: string }
 type Choices = { projects?: Project[]; blocked?: string[] }
 

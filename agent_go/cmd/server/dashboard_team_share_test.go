@@ -391,3 +391,28 @@ func TestAppAgentWaitDeadlineIsNotSetupFailure(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// #7803: a stale Team response must not select a different project, even
+// when both projects have the same display name.
+func TestAppShareLinkedProjectReview(t *testing.T) {
+	v := appTeamDestinations{}
+	v.Team.On = true
+	v.Projects = []crewTeamTabOnlineProject{{ProjectID: "one", Name: "Demo"}, {ProjectID: "two", Name: "Demo"}, {ProjectID: "one", Name: "Demo"}}
+	var out appPublishResult
+	if err := v.resolve("source", "", "network", &out, nil); err != nil || len(out.Projects) != 2 || out.Projects[0].Name == out.Projects[1].Name {
+		t.Fatalf("ambiguous choices: %v %v", out.Projects, err)
+	}
+	if err := v.resolve("source", "two", "network", &appPublishResult{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.resolve("source", "removed", "network", &appPublishResult{}, nil); err == nil {
+		t.Fatal("accepted removed link")
+	}
+	var unavailable appPublishResult
+	offline := v.resolve("source", "two", "network", &unavailable, context.DeadlineExceeded)
+	denied := v.resolve("source", "two", "network", &unavailable, &crewRemoteHTTPError{Status: 403})
+	missing := (appTeamDestinations{Team: v.Team}).resolve("source", "", "network", &unavailable, nil)
+	if offline == nil || denied == nil || missing == nil || offline.Error() == denied.Error() || offline.Error() == missing.Error() || len(unavailable.Projects) != 0 {
+		t.Fatalf("offline=%v denied=%v missing=%v choices=%v", offline, denied, missing, unavailable.Projects)
+	}
+}
