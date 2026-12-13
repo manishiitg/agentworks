@@ -22,8 +22,9 @@ import (
 // A publication always targets a named project. The desktop binding identifies
 // the Team, which can contain several independently administered projects.
 type appPublishOptions struct {
-	Placement    string `json:"placement,omitempty"`
-	WorkflowOnly bool   `json:"workflow_only,omitempty"`
+	SourceProject string `json:"source_project,omitempty"`
+	Placement     string `json:"placement,omitempty"`
+	WorkflowOnly  bool   `json:"workflow_only,omitempty"`
 
 	Roles map[string]string `json:"app_roles,omitempty"`
 
@@ -142,6 +143,10 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 	if !localOnly && mode != "review" && mode != "publish" {
 		return out, fmt.Errorf("Choose links, save_links, review or publish")
 	}
+	links, file, e := readAppLinks(t.ID, id)
+	if e != nil {
+		return out, e
+	}
 	var dest appPublishResult
 	var request map[string]any
 	var routes *appReceipt
@@ -171,6 +176,10 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 		}
 		destID := appReleaseID(namespace, t.ID, id)
 		request = map[string]any{"workflow_only": standalone, "action": "receive_app", "online_project": target, "publish_team": team, "dashboard_id": destID, "personal_machine": out.Machine}
+		if !standalone && !out.Machine {
+			request["source_project"] = t.ID
+			request["workflows"] = links.Workflows
+		}
 		out.stage = "remote_review"
 		if err = crewTeamRemoteJSON(ctx, localUser, conn, "POST", "/api/dashboards", request, &dest); err != nil {
 			return out, err
@@ -194,11 +203,16 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 		return out, fmt.Errorf("The local or online app changed. Review the latest versions")
 	}
 	out.stage = "dependencies"
-	links, file, e := readAppLinks(t.ID, id)
-	if e != nil {
-		return out, e
-	}
 	out.Links = links
+	teamApp := !localOnly && !standalone && !out.Machine
+	if teamApp {
+		out.Links.Workflows = unsharedWorkflows(links.Workflows, dest.WorkflowRoutes)
+		in.Workflows = unsharedWorkflows(in.Workflows, dest.WorkflowRoutes)
+		out.Links.Timers = nil
+		if len(in.Timers) > 0 {
+			return out, fmt.Errorf("App sharing keeps schedules on this computer. Share schedules separately")
+		}
+	}
 	out.LocalAgents, err = appAgents(ctx, claims.UserID, t)
 	if err != nil {
 		return out, err
@@ -428,6 +442,9 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 	if (!dest.Saved && !dest.SetupPending) || dest.Machine != out.Machine || (!standalone && !out.Machine && dest.Link == "") {
 		return out, fmt.Errorf("The server did not confirm the app. Check the destination before retrying")
 	}
+	if teamApp {
+		log.Printf("[APP_PUBLISH] event=linked_workflows offered=%d shared=%d project=%q target=%q app=%q", len(out.Links.Workflows), len(release.Workflows), t.ID, in.Online, id)
+	}
 	out.Target, out.Link = dest.Target, dest.Link
 	release.AgentRoutes = dest.Routes
 	out.Routes = dest.Routes
@@ -530,19 +547,49 @@ func (api *StreamingAPI) receiveOnlineApp(r *http.Request, c *UserClaims, id, ex
 			out.Target = d.Revision
 		}
 	}
+	out.stage = "release_receipt"
+	receipt, e := openAppReceipt("release:" + t.ID + ":" + id)
+	if e != nil {
+		return out, e
+	}
 	rel := in.Release
 	if in.WorkflowOnly {
 		if out.Target != "" {
 			return out, fmt.Errorf("The destination ID belongs to an app")
 		}
-		prior, err := openAppReceipt("release:" + t.ID + ":" + id)
-		if err != nil {
-			return out, err
-		}
-		out.Target = prior.Revision
+		out.Target = receipt.Revision
 		if rel != nil && (len(rel.Workflows) != 1 || len(rel.Page.Files)+len(rel.Assets)+len(rel.Tables)+len(rel.Functions)+len(rel.Required) > 0 || len(rel.AgentRoutes) != 1 || rel.AgentRoutes["workflow"] != "new:workflow") {
 			return out, fmt.Errorf("Choose one workflow and its setup agent")
 		}
+	}
+	// A saved standalone workflow and its app share an identity, never a name match.
+	// Verify the destination still exists before skipping it.
+	if !in.WorkflowOnly && !in.Machine && in.SourceProject != "" {
+		live := map[string]bool{}
+		for _, wf := range crewWorkflowsOf(t.Root) {
+			live[wf.ID] = true
+		}
+		out.WorkflowRoutes = map[string]string{}
+		for _, src := range in.Workflows {
+			if !crewMacTabID(src) {
+				return out, fmt.Errorf("Invalid workflow link")
+			}
+			prior, err := openAppReceipt(workflowReceiptKey(t.ID, in.Team, in.SourceProject, src))
+			if err != nil {
+				return out, err
+			}
+			remote := receipt.IDs[src]
+			if !live[remote] {
+				remote = prior.IDs[src]
+			}
+			if live[remote] {
+				receipt.IDs[src] = remote
+				out.WorkflowRoutes[src] = remote
+			} else {
+				delete(receipt.IDs, src)
+			}
+		}
+		out.ReviewKey = appDigest([]any{out.ReviewKey, in.Workflows, out.WorkflowRoutes})
 	}
 	if rel == nil {
 		return out, nil
@@ -553,11 +600,6 @@ func (api *StreamingAPI) receiveOnlineApp(r *http.Request, c *UserClaims, id, ex
 	}
 	if in.ReviewKey != out.ReviewKey {
 		return out, fmt.Errorf("The audience changed. Review again")
-	}
-	out.stage = "release_receipt"
-	receipt, e := openAppReceipt("release:" + t.ID + ":" + id)
-	if e != nil {
-		return out, e
 	}
 	if expected != "" && receipt.Revision != "" && expected != receipt.Revision {
 		return out, fmt.Errorf("The app was edited online. Resolve those changes before republishing")
@@ -657,6 +699,9 @@ func (api *StreamingAPI) receiveOnlineApp(r *http.Request, c *UserClaims, id, ex
 	out.stage = "workflow_import"
 	for _, wf := range rel.Workflows {
 		old := wf.Definition.ID
+		if out.WorkflowRoutes[old] != "" {
+			continue
+		}
 		linked := ""
 		if tab := rel.AgentRoutes[wf.AgentRoute]; wf.AgentRoute != "" && tab != "" {
 			linked = t.ID + codeChatSideMarker + tab
@@ -708,6 +753,17 @@ func (api *StreamingAPI) receiveOnlineApp(r *http.Request, c *UserClaims, id, ex
 		}
 		out.WorkflowRoutes[old] = created.ID
 		receipt.IDs[old] = created.ID
+		if !in.WorkflowOnly && !in.Machine && in.SourceProject != "" {
+			prior, err := openAppReceipt(workflowReceiptKey(t.ID, in.Team, in.SourceProject, old))
+			if err != nil {
+				return out, err
+			}
+			prior.IDs[old] = created.ID
+			prior.Revision = appDigest(wf)
+			if err = prior.save(); err != nil {
+				return out, err
+			}
+		}
 		if e = receipt.save(); e != nil {
 			return out, e
 		}
