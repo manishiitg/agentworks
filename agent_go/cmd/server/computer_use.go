@@ -21,7 +21,7 @@ import (
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 )
 
-const computerUseVersion = "1.0.2"
+const computerUseVersion = "1.4.1"
 
 // Source Electron needs its launcher arguments; macOS relaunches only the
 // generic app bundle. A packaged AgentWorks.app has its own entry point.

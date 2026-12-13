@@ -41,7 +41,7 @@ report its dropped-frame warning or partial-video warning honestly; a saved
 partial recording is not evidence that the whole requested take was captured.
 It records the existing selected shared tab, retaining login and page state;
 stop before selecting/creating another tab. The workspace must provide
-agent-browser 0.38.2 and ffmpeg with the matching encoder. Output uses the same
+agent-browser 0.45.0 and ffmpeg with the matching encoder. Output uses the same
 workspace grants and private staging as screenshots. There is no microphone or
 desktop audio, cursor overlay, contact sheet, restart or bundled capture/HAR.
 A debugger loss interrupts that take; do not present it as verified evidence.

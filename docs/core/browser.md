@@ -239,7 +239,7 @@ native initialization releases its connection rather than leaving later calls
 blocked by HTTP 409. server A configures `AGENT_BROWSER_CLI_DIR` to the managed
 installation, including only its tools/package in read-only sandbox grants.
 Deployment runs `agent-browser --version` inside the restricted path and checks
-it matches the qualified host version (at least 0.38.2). Pairing credentials and
+it matches the qualified host version (at least 0.45.0). Pairing credentials and
 physical tab grants remain unchanged. Diagnostics include sanitized extension
 version and per-request elapsed milliseconds, with each completion keeping its
 own method identity even when requests overlap. Tracking:
@@ -358,7 +358,7 @@ See PLAT-585.
 #### Extension video recording
 
 Extension 0.4.4 supports `record start <workspace-path.webm|.mp4> [url] [--fps 1-60]`
-and `record stop`, using agent-browser 0.38.2 and ffmpeg on the workspace host.
+and `record stop`, using agent-browser 0.45.0 and ffmpeg on the workspace host.
 It captures the existing selected shared tab, retaining login/page state without
 creating a recording context or changing focus. Stop before selecting, creating
 or closing another tab; inline actions cannot switch away during a take.

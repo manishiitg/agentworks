@@ -14,24 +14,33 @@ EPOCH="$(node -p 'require(process.argv[1]).compat_epoch' "$ROOT/deploy/cli-relea
   CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$OUT/bin/mcpbridge" github.com/manishiitg/mcpagent/cmd/mcpbridge
 )
 bash "$ROOT/scripts/build-desktop-tmux.sh" "$OUT"
-# The browser-control tool agents call by name (servers install the same version). The package carries a standalone
-# native binary per platform (no Node needed to run it), so the Mac app ships the one for this build's CPU. Pinned by
-# the registry's integrity hash; scripts never run.
-AGENT_BROWSER_VERSION=0.38.2
-AGENT_BROWSER_SHA512='b/7hvo2RrqocvybjB9kwpX12kGkxkFvtdJ4XPDoott5TLK2n3aPX+lYg7ALd+2YvPi2LrTKGzQYu/rxZC2Y7ZA=='
-case "$(uname -m)" in arm64) AB_PLATFORM=darwin-arm64 ;; x86_64) AB_PLATFORM=darwin-x64 ;; *) echo "Unsupported CPU for agent-browser: $(uname -m)" >&2; exit 1 ;; esac
-AB_STAGE="$(mktemp -d -t agentworks-agent-browser)"
+# The CLI license and native executable now ship in separate npm archives.
+AGENT_BROWSER_VERSION=0.45.0
+AB_LICENSE_SHA512='lzdtbRwTthLy/2FyxYBWpiI7rg6CGojoVjym1UP59hWwdTYDGSO13XwzQiEvYaInvDstHmNC5UBW7rXp6vMXMA=='
+case "$(uname -m)" in
+  arm64) AB_PLATFORM=darwin-arm64
+    AB_SHA512='5oXJso0waXDJ4JhRlf0HMFWPfzCVGCDsAmQKrN05cDluqCCUj55ImWK0XEtiFkjwdJDpHJIJV3f6OOJD+K85Bg==' ;;
+  x86_64) AB_PLATFORM=darwin-x64
+    AB_SHA512='ILY9co+hxsupMFvKsh+qi3+5I2QiDM44eEgf/3S8scKpP4rVX/vXEk6gScJQ9fw4qQyg37A58JLqbVSZbKUsbw==' ;;
+  *) echo "Unsupported CPU for agent-browser: $(uname -m)" >&2; exit 1 ;;
+esac
 (
+  AB_STAGE="$(mktemp -d "$OUT/.browser.XXXXXX")"
+  trap 'rm -rf "$AB_STAGE"' EXIT
   cd "$AB_STAGE"
-  npm pack "agent-browser@$AGENT_BROWSER_VERSION" --ignore-scripts >/dev/null
-  GOT="$(openssl dgst -sha512 -binary "agent-browser-$AGENT_BROWSER_VERSION.tgz" | base64 | tr -d '\n')"
-  [ "$GOT" = "$AGENT_BROWSER_SHA512" ] || { echo "agent-browser package checksum mismatch" >&2; exit 1; }
-  tar -xzf "agent-browser-$AGENT_BROWSER_VERSION.tgz" package/LICENSE "package/bin/agent-browser-$AB_PLATFORM"
+  extract_browser_file() {
+    local archive digest
+    archive="$(npm pack --silent --ignore-scripts "$1@$AGENT_BROWSER_VERSION")"
+    digest="$(openssl dgst -sha512 -binary "$archive" | base64 | tr -d '\n')"
+    [ "$digest" = "$2" ] || { echo "$1 package checksum mismatch" >&2; exit 1; }
+    tar -xzf "$archive" "$3"
+  }
+  extract_browser_file agent-browser "$AB_LICENSE_SHA512" package/LICENSE
+  extract_browser_file "@agent-browser/cli-$AB_PLATFORM" "$AB_SHA512" package/bin/agent-browser
+  install -m 755 package/bin/agent-browser "$OUT/bin/agent-browser"
+  mkdir -p "$OUT/licenses"
+  cp package/LICENSE "$OUT/licenses/agent-browser-LICENSE"
 )
-install -m 755 "$AB_STAGE/package/bin/agent-browser-$AB_PLATFORM" "$OUT/bin/agent-browser"
-mkdir -p "$OUT/licenses"
-cp "$AB_STAGE/package/LICENSE" "$OUT/licenses/agent-browser-LICENSE"
-rm -rf "$AB_STAGE"
 cp "$ROOT/install.sh" "$OUT/install.sh"
 "$OUT/bin/agentworks" --version
 "$OUT/bin/agent-browser" --version
