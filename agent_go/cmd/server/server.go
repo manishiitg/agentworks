@@ -2010,19 +2010,14 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		req.AskedBy = sender
-		// A shared server agent is a normal agent (owner, 13 Dec): its owners and co-owners build with it like any
-		// of their chats; only the project's Users work with it in Run mode.
-		builder := crewServerProjectBuilder(project, sender)
-		if !builder {
-			req.CrewGuestCaller = sender
-			req.PinRunMode = true
-		}
+		// A shared server agent is a normal agent (owner, 13 Dec): everyone it is shared with gets normal turns,
+		// never Run mode.
 		req.SharedAgentSender = sender
 		req.LaptopConnection = nil
 		req.DisableLiveInputDelivery = true
 		accountScope.Principal = sender
 		botTokenOwner = sender
-		log.Printf("[PROJECT_AGENT] event=turn project=%q user=%q session=%q mode=%s", project, sender, sessionID, map[bool]string{true: "builder", false: "run"}[builder])
+		log.Printf("[PROJECT_AGENT] event=turn project=%q user=%q session=%q run_mode=false", project, sender, sessionID)
 	} else {
 		_, accountScopeErr := crewChatUsesPersonalAccountScope(r.Context(), currentUserID, sessionID, req, resolvedProfile, turnProvider, turnConnectionID)
 		if accountScopeErr != nil {
