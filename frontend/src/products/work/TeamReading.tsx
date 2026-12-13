@@ -80,7 +80,7 @@ export function ReadingStep({target,row}: {target:TeamTarget;row:TeamSetupSummar
   }
   const problem = error && <p role="alert" className="text-xs text-destructive">{error}</p>
   return <>
-    <button type="button" className={primary} disabled={busy||!row.instructions_available} onClick={()=>void request(false)}>Open Artifact</button>
+    <button type="button" className={primary} disabled={busy||!row.instructions_available} onClick={()=>void request(false)}>Read guide</button>
     {html === undefined ? problem : <ModalPortal>
       <div role="dialog" aria-modal="true" aria-label={row.title} className="fixed inset-0 z-[10000] flex flex-col bg-background text-foreground" onKeyDown={e=>{if(e.key==='Escape') setHtml(undefined)}}>
         <header className="flex flex-wrap items-center gap-3 border-b border-border p-3 text-sm">
