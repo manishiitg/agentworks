@@ -270,3 +270,58 @@ func TestNativeTranscriptUsesPrivateRuntimeWithRealProjectCWD(t *testing.T) {
 		t.Fatal("history reader wrote into project", err)
 	}
 }
+
+// #7627: counting user messages and checking published reply blocks on cold
+// native sessions must not hydrate full event history into EventStore RAM.
+func TestNativeTerminalEventUserCountsNoHydrate(t *testing.T) {
+	journal, err := storeevents.OpenSQLiteEventJournal(filepath.Join(t.TempDir(), "events.db"))
+	if err != nil {
+		t.Fatalf("OpenSQLiteEventJournal: %v", err)
+	}
+	defer journal.Close()
+
+	sid := "cold-native-counts-session"
+	now := time.Now()
+	for _, ev := range []storeevents.Event{
+		{ID: "u1", Type: "user_message", Timestamp: now, Data: agentevents.NewAgentEvent(agentevents.NewUserMessageEvent(1, "hello", "user"))},
+		{ID: "u2", Type: "user_message", Timestamp: now.Add(time.Second), Data: agentevents.NewAgentEvent(agentevents.NewUserMessageEvent(2, " hello ", "user"))},
+		{ID: "u3", Type: "user_message", Timestamp: now.Add(2 * time.Second), Data: agentevents.NewAgentEvent(agentevents.NewUserMessageEvent(3, "next", "user"))},
+		{
+			ID:              "blk-1",
+			Type:            "streaming_chunk",
+			TerminalOwnerID: "main:" + sid,
+			Timestamp:       now.Add(3 * time.Second),
+			Data: agentevents.NewAgentEvent(storeevents.NewGenericEventData("streaming_chunk", map[string]interface{}{
+				"source":  "transcript",
+				"content": "done",
+				"metadata": map[string]interface{}{
+					"assistant_block_id":    "block-1",
+					"assistant_block_phase": "end",
+				},
+			})),
+		},
+	} {
+		if _, _, err := journal.Append(sid, ev); err != nil {
+			t.Fatalf("Append %s: %v", ev.ID, err)
+		}
+	}
+
+	store := storeevents.NewEventStore(1000)
+	defer store.Stop()
+	store.SetDurableJournal(journal)
+	api := &StreamingAPI{eventStore: store}
+
+	counts := nativeTerminalEventUserCounts(store, sid)
+	if counts["hello"] != 2 || counts["next"] != 1 || len(counts) != 2 {
+		t.Fatalf("counts = %+v, want {hello:2, next:1}", counts)
+	}
+	if !api.nativeReplyBlockAlreadyPublished(sid, "block-1") {
+		t.Fatal("expected nativeReplyBlockAlreadyPublished=true for persisted block-1")
+	}
+	if api.nativeReplyBlockAlreadyPublished(sid, "block-missing") {
+		t.Fatal("expected nativeReplyBlockAlreadyPublished=false for missing block")
+	}
+	if _, hydrated := store.LastSequenceNoHydrate(sid); hydrated {
+		t.Fatal("cold session must remain unhydrated after nativeTerminalEventUserCounts and nativeReplyBlockAlreadyPublished")
+	}
+}

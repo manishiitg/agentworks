@@ -100,7 +100,7 @@ func (api *StreamingAPI) restoreNativeCodingObservers() {
 	restored := map[string]int{}
 	started := time.Now()
 	var primeWG sync.WaitGroup
-	var primeSessions, primeFiles, primeBytes, primeSkipped atomic.Int64
+	var primeSessions, primeFiles, primeBytes, primeSkipped, primeHydrated atomic.Int64
 	// One summary line per provider per startup instead of one line per chat (13.5% of all log lines, PLAT-746-2041),
 	// plus one summary line once the startup prime batch finishes (#7048).
 	defer func() {
@@ -110,9 +110,11 @@ func (api *StreamingAPI) restoreNativeCodingObservers() {
 		if total := primeSessions.Load(); total > 0 {
 			go func() {
 				primeWG.Wait()
-				if line := nativeStartupPrimeSummaryLine(total, primeFiles.Load(), primeBytes.Load(), primeSkipped.Load(), time.Since(started)); line != "" {
+				elapsed := time.Since(started)
+				if line := nativeStartupPrimeSummaryLine(total, primeFiles.Load(), primeBytes.Load(), primeSkipped.Load(), elapsed); line != "" {
 					log.Print(line)
 				}
+				log.Printf("[NATIVE_TERMINAL] event=startup_prime_hydration sessions=%d hydrated=%d skipped=%d ms=%d", total, primeHydrated.Load(), primeSkipped.Load(), elapsed.Milliseconds())
 			}()
 		}
 	}()
@@ -165,6 +167,9 @@ func (api *StreamingAPI) restoreNativeCodingObservers() {
 			}
 			if st.skipped {
 				primeSkipped.Add(1)
+			}
+			if _, inMem := api.eventStore.LastSequenceNoHydrate(obs.snapshot.SessionID); inMem {
+				primeHydrated.Add(1)
 			}
 			close(obs.ready)
 			primeWG.Done()
@@ -736,19 +741,6 @@ func (api *StreamingAPI) nativeReplyBlockAlreadyPublished(sessionID, blockID str
 	if api == nil || api.eventStore == nil || blockID == "" {
 		return false
 	}
-	for _, event := range api.eventStore.GetAllEventsRaw(sessionID) {
-		if event.Type != "streaming_chunk" || event.TerminalOwnerID != "main:"+sessionID {
-			continue
-		}
-		data := eventPayloadMap(event)
-		metadata, _ := data["metadata"].(map[string]interface{})
-		if metadata["assistant_block_id"] != blockID || metadata["assistant_block_phase"] != "end" || data["source"] != "transcript" {
-			continue
-		}
-		content, _ := data["content"].(string)
-		if content != "" {
-			return true
-		}
-	}
-	return false
+	found, _ := api.eventStore.HasNativeReplyBlockNoHydrate(sessionID, blockID)
+	return found
 }

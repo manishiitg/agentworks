@@ -593,9 +593,19 @@ func nativeTerminalNewUsers(previous, current []string) []string {
 
 func nativeTerminalEventUserCounts(store *storeevents.EventStore, sessionID string) map[string]int {
 	counts := map[string]int{}
+	if store == nil || strings.TrimSpace(sessionID) == "" {
+		return counts
+	}
 	seen := map[string]bool{}
-	rows := append(store.GetAllEventsRaw(sessionID), store.PendingUserMessages(sessionID)...)
+	rows, _, _ := store.UserMessagesNoHydrate(sessionID)
 	for _, row := range rows {
+		if seen[row.ID] {
+			continue
+		}
+		seen[row.ID] = true
+		counts[strings.TrimSpace(row.Content)]++
+	}
+	for _, row := range store.PendingUserMessages(sessionID) {
 		if row.Type != "user_message" || seen[row.ID] {
 			continue
 		}
