@@ -31,7 +31,7 @@ import { CrewTeamPanel } from './CrewTeamPanel'
 import { CrewActivitySection } from './ActivitySection'
 import { ProjectActivityRows, projectActivityLine, projectActivitySetupMessage } from './ProjectActivityRows'
 import { openProjectTasksItem } from './ProjectTasksPage'
-import { openCrewAccess } from './MacSharedAgents'
+import { consumeSetupOpen, openCrewAccess } from './MacSharedAgents'
 import { getAccountScopedStorageKey } from '../../utils/chatIdentity'
 import { useSetupPromptHidden } from '../../components/workspace/SetupPrompt'
 import { WorkContextSubmenu, type WorkContextHiddenSetup, type WorkContextMoreItem } from './WorkContextSubmenu'
@@ -108,6 +108,19 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
     setTeamPane({ scope: teamScope, view: 'live' })
   }
   // The Ask view names its agent here, so the panel that shows it (the card, not the menu row) knows which one (#3084).
+  // Handle both a visible sidebar and one mounted after the chat action.
+  useEffect(() => {
+    if (!panelVisible || !teamState.view?.team.on) return
+    const openSetup = () => {
+      if (!consumeSetupOpen(mainProjectId)) return
+      selectPerson(undefined)
+      console.info('[TEAM_SETUP]', { event: 'open_inline', project: mainProjectId })
+    }
+    openSetup()
+    window.addEventListener('agentworks:open-crew-access', openSetup)
+    return () => window.removeEventListener('agentworks:open-crew-access', openSetup)
+  }, [panelVisible, mainProjectId, teamState.view?.team.on, collapseKey, teamScope]) // eslint-disable-line react-hooks/exhaustive-deps
+
   const openTeamPane = (view: TeamPanelView, agent?: string) => setTeamPane({ scope: teamScope, view, agent })
 
   const section = (id: string) => data?.sections.find(item => item.id === id)

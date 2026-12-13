@@ -152,11 +152,11 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
     return requested ? { project: projectId, tab: requested } : undefined
   })
   useEffect(() => {
-    if (inline) return
-    const requested = pendingCrewTeamSection(projectId)
+    const requested = inline ? undefined : pendingCrewTeamSection(projectId)
     if (requested) setSection({ project: projectId, tab: requested })
     const open = (event: Event) => {
       const detail = (event as CustomEvent<{ projectId: string; teamSection?: CrewTeamSection }>).detail
+      if (inline && detail?.teamSection !== 'setups') return
       if (detail?.projectId === projectId) setSection(detail.teamSection ? { project: projectId, tab: detail.teamSection } : undefined)
     }
     window.addEventListener('agentworks:open-crew-access', open)
