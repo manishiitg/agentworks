@@ -1749,7 +1749,13 @@ func (s *ProjectActionDispatcher) executeAutomationRun(runCtx context.Context, c
 	sessionID := conversation.SessionID
 	if ledger != nil {
 		ledger.stateStoreMu.RLock()
-		err := ledger.stateStore.Transition(runCtx, schedulerstate.Transition{RunID: runID, To: schedulerstate.StateWorkflowRunning, SessionID: sessionID, Reason: "Project timer conversation ready"})
+		store := ledger.stateStore
+		if store == nil {
+			ledger.stateStoreMu.RUnlock()
+			scheduleLogf("[CREW_TIMER] event=transition_skipped crew=%s schedule=%s run=%s reason=state_store_closed", job.ProjectID, job.Schedule.ID, runID)
+			return sessionID, fmt.Errorf("project timer run ledger is unavailable")
+		}
+		err := store.Transition(runCtx, schedulerstate.Transition{RunID: runID, To: schedulerstate.StateWorkflowRunning, SessionID: sessionID, Reason: "Project timer conversation ready"})
 		ledger.stateStoreMu.RUnlock()
 		if err != nil {
 			return sessionID, err

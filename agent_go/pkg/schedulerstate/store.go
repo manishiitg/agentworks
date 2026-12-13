@@ -1026,6 +1026,9 @@ func (s *Store) ResumeCapacityRun(ctx context.Context, runID string, at time.Tim
 }
 
 func (s *Store) GetRun(ctx context.Context, runID string) (Run, error) {
+	if s == nil || s.db == nil {
+		return Run{}, fmt.Errorf("schedule state store is unavailable")
+	}
 	var run Run
 	var scheduledFor, startedAt, updatedAt, completedAt string
 	err := s.db.QueryRowContext(ctx, `SELECT run_id, scope_type, scope_id, lock_key, schedule_id,
@@ -1154,6 +1157,9 @@ func parseTime(value string) (time.Time, error) {
 
 // AssignRunFolder binds output identity once while the run is active.
 func (s *Store) AssignRunFolder(ctx context.Context, runID, folder string) error {
+	if s == nil || s.db == nil {
+		return fmt.Errorf("schedule state store is unavailable")
+	}
 	result, err := s.db.ExecContext(ctx, `UPDATE schedule_runs SET run_folder = ? WHERE run_id = ? AND completed_at IS NULL AND (run_folder = '' OR run_folder = ?)`, folder, runID, folder)
 	if err != nil {
 		return err
