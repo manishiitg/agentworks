@@ -2205,7 +2205,7 @@ func (api *StreamingAPI) registerAgentMessagingTools(registrar definitionToolReg
 			raw, err := json.Marshal(out)
 			return string(raw), err
 		}},
-		{"ask_agent_btw", "Run a non-interrupting, strictly read-only side-check (/btw) against a teammate's Team agent that has a purpose line (can_read_chat=true in list_agents) to verify current status without interrupting its active turn. Refuses Private agents, agents with no purpose, and offline Macs without escalating to a live ask. Returns source=\"side_reply\" and answered_at; the owner sees who asked and the side exchange, never your private chat.", map[string]interface{}{"type": "object", "required": []string{"target", "question"}, "properties": map[string]interface{}{
+		{"ask_agent_btw", "Run a non-interrupting, strictly read-only side-check (/btw) against a teammate's Team agent (can_read_chat=true in list_agents) to verify current status without interrupting its active turn. Refuses Private agents and offline Macs without escalating to a live ask. Returns source=\"side_reply\" and answered_at; the owner sees who asked and the side exchange, never your private chat.", map[string]interface{}{"type": "object", "required": []string{"target", "question"}, "properties": map[string]interface{}{
 			"target":   map[string]interface{}{"type": "string", "description": "The teammate agent's exact address from list_agents."},
 			"question": map[string]interface{}{"type": "string", "description": "Concise question to verify from the agent's already-shared conversation history."},
 		}}, func(ctx context.Context, args map[string]interface{}) (string, error) {
