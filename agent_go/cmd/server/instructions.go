@@ -480,9 +480,17 @@ func buildWorkflowContextPromptWithLabels(paths []string, labels map[string]stri
 // the kind of divergence that only shows up as an agent behaving differently
 // in a workflow than in chat.
 func installedSkillResolver(workspacePath, session, actor string) mcpagent.InstalledSkillResolver {
-	return selectedSkillResolver(workspacePath, session, actor, "", "")
+	return selectedSkillResolver(workspacePath, session, actor, "")
 }
-func selectedSkillResolver(workspacePath, session, actor, selected, release string) mcpagent.InstalledSkillResolver {
+
+// Attached skills precede installed fallback in read_skill. Never allow a
+// different release or a local replacement to win after picker selection.
+func conflictingPluginAttachment(release, alias, projection string) bool {
+	return release != "" && path.Base(path.Dir(release)) == alias && projection != skills.PluginProjectionID(release)
+}
+
+func selectedSkillResolver(workspacePath, session, actor, release string) mcpagent.InstalledSkillResolver {
+	selected := path.Base(path.Dir(release))
 	read := skills.NewInstalledSkillReader(getWorkspaceAPIURL(), workspacePath)
 	return func(skillName, relPath string) (mcpagent.InstalledSkillFile, error) {
 		reader := read
