@@ -306,7 +306,8 @@ func (api *StreamingAPI) otherCheckouts(r *http.Request, store filesnapshots.Sto
 		}
 	}
 	var names map[string]string
-	noChat, unreadable := 0, 0
+	authOK := map[string]bool{}
+	noChat, unreadable, userMsgQueries := 0, 0, 0
 	for _, repo := range worktrees {
 		id := maker[repo.Root]
 		if id == "" {
@@ -321,16 +322,45 @@ func (api *StreamingAPI) otherCheckouts(r *http.Request, store filesnapshots.Sto
 			out = append(out, otherCheckout{Root: repo.Root, ThisChat: true})
 			continue
 		}
-		if names == nil && projectSourceRef(event).Agent == "" {
-			names = projectHistoryAgentNames(r.Context(), GetUserIDFromContext(r.Context()))
-		}
-		source := api.readableProjectSource(r, root, event, names)
-		if source == nil {
+		ref := projectSourceRef(event)
+		if ref.Workspace != root || ref.End <= ref.Start {
 			unreadable++
 			continue
 		}
-		out = append(out, otherCheckout{Root: repo.Root, Chat: firstNonEmptyString(source.AgentName, source.Label)})
+		allowed, checked := authOK[event.SessionID]
+		if !checked {
+			status, _ := api.authorizeDurableChatRead(r, event.SessionID, root)
+			allowed = status == 0
+			authOK[event.SessionID] = allowed
+		}
+		if !allowed {
+			unreadable++
+			continue
+		}
+		if names == nil && ref.Agent == "" {
+			names = projectHistoryAgentNames(r.Context(), GetUserIDFromContext(r.Context()))
+		}
+		chat := firstNonEmptyString(ref.Agent, names[event.SessionID])
+		if chat == "" {
+			label := ref.Label
+			if label == "" {
+				userMsgQueries++
+				if message, err := api.eventStore.ChatUserMessageBetween(r.Context(), event.SessionID, ref.Start, ref.End); err == nil {
+					label = savedChatUserText(message.Text)
+				}
+			}
+			text := []rune(strings.Join(strings.Fields(label), " "))
+			if len(text) > 80 {
+				text = append(text[:79], '…')
+			}
+			chat = string(text)
+		}
+		if chat == "" {
+			unreadable++
+			continue
+		}
+		out = append(out, otherCheckout{Root: repo.Root, Chat: chat})
 	}
-	logOnChange("chat_checkouts_others:"+sessionID, "[CHAT_CHECKOUTS] event=others session=%s worktrees=%d named=%d by_new_repos=%d by_made_repos=%d by_time=%d ambiguous=%d unknown=%d no_chat=%d unreadable=%d", sessionID, len(worktrees), len(out), how["new_repos"], how["made_repos"], how["time"], how["ambiguous"], how["unknown"], noChat, unreadable)
+	logOnChange("chat_checkouts_others:"+sessionID, "[CHAT_CHECKOUTS] event=others session=%s worktrees=%d named=%d by_new_repos=%d by_made_repos=%d by_time=%d ambiguous=%d unknown=%d no_chat=%d unreadable=%d user_msg_queries=%d", sessionID, len(worktrees), len(out), how["new_repos"], how["made_repos"], how["time"], how["ambiguous"], how["unknown"], noChat, unreadable, userMsgQueries)
 	return out
 }

@@ -393,22 +393,27 @@ func (a replyAttribution) within(allow func(string) bool) replyAttribution {
 // unfiltered; each read applies its caller's path rule.
 var replyDecisions sync.Map // store root + "\x00" + id -> replyAttribution
 
-const (
-	replyAttributionDiskCacheFile = "reply_attribution_cache.json"
-	replyAttributionDiskMaxItems  = 1000
-)
+const replyAttributionDiskCacheFile = "reply_attribution_cache.json"
+
+// replyAttributionDiskMaxItems caps persisted decisions and changed-path sets
+// per project. Overridable in tests; inserts at cap evict the oldest key so
+// recent replies stay persisted instead of being silently dropped (#7604).
+var replyAttributionDiskMaxItems = 1000
 
 type replyAttributionDiskFile struct {
-	Rule         string                      `json:"rule"`
-	Decisions    map[string]replyAttribution `json:"decisions,omitempty"`
-	ChangedPaths map[string][]string         `json:"changed_paths,omitempty"`
+	Rule              string                      `json:"rule"`
+	Decisions         map[string]replyAttribution `json:"decisions,omitempty"`
+	DecisionOrder     []string                    `json:"decision_order,omitempty"`
+	ChangedPaths      map[string][]string         `json:"changed_paths,omitempty"`
+	ChangedPathsOrder []string                    `json:"changed_paths_order,omitempty"`
 }
 
 type replyAttributionStoreCache struct {
-	mu     sync.Mutex
-	loaded bool
-	dirty  bool
-	data   replyAttributionDiskFile
+	mu      sync.Mutex
+	loaded  bool
+	dirty   bool
+	evicted int
+	data    replyAttributionDiskFile
 }
 
 var replyAttributionDiskStores sync.Map // filepath -> *replyAttributionStoreCache
@@ -438,12 +443,73 @@ func replyAttributionCacheFor(store filesnapshots.Store) (string, *replyAttribut
 				if parsed.ChangedPaths == nil {
 					parsed.ChangedPaths = map[string][]string{}
 				}
+				parsed.DecisionOrder = reconcileDiskOrder(parsed.DecisionOrder, parsed.Decisions)
+				parsed.ChangedPathsOrder = reconcileDiskOrder(parsed.ChangedPathsOrder, parsed.ChangedPaths)
 				cache.data = parsed
 			}
 		}
 	}
 	cache.mu.Unlock()
 	return cachePath, cache
+}
+
+func reconcileDiskOrder[V any](order []string, m map[string]V) []string {
+	if len(m) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(m))
+	out := make([]string, 0, len(m))
+	for _, k := range order {
+		if _, ok := m[k]; ok && !seen[k] {
+			seen[k] = true
+			out = append(out, k)
+		}
+	}
+	if len(out) < len(m) {
+		missing := make([]string, 0, len(m)-len(out))
+		for k := range m {
+			if !seen[k] {
+				missing = append(missing, k)
+			}
+		}
+		sort.Strings(missing)
+		out = append(out, missing...)
+	}
+	return out
+}
+
+func touchDiskOrder(order *[]string, id string) {
+	s := *order
+	for i, existing := range s {
+		if existing == id {
+			if i == len(s)-1 {
+				return
+			}
+			copy(s[i:], s[i+1:])
+			s[len(s)-1] = id
+			*order = s
+			return
+		}
+	}
+	*order = append(s, id)
+}
+
+func evictOldestDiskEntries[V any](m map[string]V, order *[]string, maxItems int) int {
+	if maxItems <= 0 {
+		return 0
+	}
+	evicted := 0
+	s := *order
+	for len(m) >= maxItems && len(s) > 0 {
+		oldest := s[0]
+		s = s[1:]
+		if _, ok := m[oldest]; ok {
+			delete(m, oldest)
+			evicted++
+		}
+	}
+	*order = s
+	return evicted
 }
 
 func sameSortedPaths(a, b []string) bool {
@@ -489,13 +555,11 @@ func recordPersistedChangedPaths(store filesnapshots.Store, id string, paths map
 	}
 	sort.Strings(list)
 	cache.mu.Lock()
-	if len(cache.data.ChangedPaths) >= replyAttributionDiskMaxItems {
-		if _, exists := cache.data.ChangedPaths[id]; !exists {
-			cache.mu.Unlock()
-			return
-		}
+	if _, exists := cache.data.ChangedPaths[id]; !exists && len(cache.data.ChangedPaths) >= replyAttributionDiskMaxItems {
+		cache.evicted += evictOldestDiskEntries(cache.data.ChangedPaths, &cache.data.ChangedPathsOrder, replyAttributionDiskMaxItems)
 	}
 	cache.data.ChangedPaths[id] = list
+	touchDiskOrder(&cache.data.ChangedPathsOrder, id)
 	cache.dirty = true
 	cache.mu.Unlock()
 }
@@ -531,55 +595,56 @@ func recordPersistedReplyDecision(store filesnapshots.Store, id string, a replyA
 		Edited:      append([]string(nil), a.Edited...),
 	}
 	cache.mu.Lock()
-	if len(cache.data.Decisions) >= replyAttributionDiskMaxItems {
-		if _, exists := cache.data.Decisions[id]; !exists {
-			cache.mu.Unlock()
-			return
-		}
+	if _, exists := cache.data.Decisions[id]; !exists && len(cache.data.Decisions) >= replyAttributionDiskMaxItems {
+		cache.evicted += evictOldestDiskEntries(cache.data.Decisions, &cache.data.DecisionOrder, replyAttributionDiskMaxItems)
 	}
 	cache.data.Decisions[id] = stored
+	touchDiskOrder(&cache.data.DecisionOrder, id)
 	cache.dirty = true
 	cache.mu.Unlock()
 }
 
-func flushPersistedReplyAttributionCache(store filesnapshots.Store) {
+func flushPersistedReplyAttributionCache(store filesnapshots.Store) int {
 	cachePath, cache := replyAttributionCacheFor(store)
 	if cache == nil {
-		return
+		return 0
 	}
 	cache.mu.Lock()
+	evicted := cache.evicted
+	cache.evicted = 0
 	if !cache.dirty {
 		cache.mu.Unlock()
-		return
+		return evicted
 	}
 	raw, err := json.Marshal(cache.data)
 	cache.dirty = false
 	cache.mu.Unlock()
 	if err != nil {
-		return
+		return evicted
 	}
 	dir := filepath.Dir(cachePath)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return
+		return evicted
 	}
 	tmp, err := os.CreateTemp(dir, ".reply-attribution-*.tmp")
 	if err != nil {
-		return
+		return evicted
 	}
 	tmpName := tmp.Name()
 	if _, err := tmp.Write(raw); err != nil {
 		_ = tmp.Close()
 		_ = os.Remove(tmpName)
-		return
+		return evicted
 	}
 	_ = tmp.Chmod(0o600)
 	if err := tmp.Close(); err != nil {
 		_ = os.Remove(tmpName)
-		return
+		return evicted
 	}
 	if err := os.Rename(tmpName, cachePath); err != nil {
 		_ = os.Remove(tmpName)
 	}
+	return evicted
 }
 
 // replyFileDecisions returns each given reply's files, deciding again any
@@ -660,6 +725,7 @@ func decideReplies(ctx context.Context, store filesnapshots.Store, ids []string,
 		}
 		toCompute = append(toCompute, id)
 	}
+	evicted := 0
 	if len(toCompute) > 0 {
 		timesVal, listErr, _ := turnTimesFlight.Do(store.Root, func() (any, error) {
 			return store.TurnTimes()
@@ -736,9 +802,9 @@ func decideReplies(ctx context.Context, store filesnapshots.Store, ids []string,
 				recordPersistedReplyDecision(store, res.id, res.a)
 			}
 		}
-		flushPersistedReplyAttributionCache(store)
+		evicted = flushPersistedReplyAttributionCache(store)
 	}
-	log.Printf("[FILE_SNAPSHOT] phase=attribution_read replies=%d cached=%d decided=%d shared=%d pending=%d failed=%d failed_reason=%q git_compares=%d stale_capturing=%d elapsed_ms=%d", len(ids), cached, decided, shared, pending, failed, failedReason, compares, stale, time.Since(started).Milliseconds())
+	log.Printf("[FILE_SNAPSHOT] phase=attribution_read replies=%d cached=%d decided=%d shared=%d pending=%d failed=%d failed_reason=%q git_compares=%d stale_capturing=%d evicted=%d elapsed_ms=%d", len(ids), cached, decided, shared, pending, failed, failedReason, compares, stale, evicted, time.Since(started).Milliseconds())
 	return out
 }
 

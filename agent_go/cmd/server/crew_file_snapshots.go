@@ -222,6 +222,10 @@ func (api *StreamingAPI) finishCrewTurnSnapshot(snapshot *crewTurnSnapshot) {
 			api.publishCrewSnapshot(snapshot, roots, record)
 			go maybeAutoSaveVersionHistory(roots, snapshot.root)
 		default:
+			if record.Status == "" || record.Status == "capturing" {
+				snapshot.store.Abandon(snapshot.executionID)
+				log.Printf("[FILE_SNAPSHOT] phase=abandoned session=%s execution=%s snapshot=%s reason=%s", snapshot.sessionID, snapshot.executionID, snapshot.record.ID, crewSnapshotFailureReason(err))
+			}
 			api.publishCrewSnapshotUnavailable(snapshot, crewSnapshotFailureReason(err))
 		}
 	})
