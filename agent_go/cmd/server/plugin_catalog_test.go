@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"net/http/httptest"
 	"strings"
@@ -54,6 +55,12 @@ func TestCatalogPluginRecipient(t *testing.T) {
 	store, err := companySkillsStore()
 	if err != nil {
 		t.Fatal(err)
+	}
+	// #7785: the right project but no owner-originated turn is not a wrong-project error.
+	req := adminRequest("POST", "/skills/plugins/packages", "", &UserClaims{UserID: "owner", Username: "owner"}, nil)
+	ctx := context.WithValue(req.Context(), pluginToolCallKey{}, true)
+	if person, reason := catalogCaller(ctx, externalCommandCrewRoot); person != "" || reason != "owner_turn_required" {
+		t.Fatalf("expected owner turn refusal, got %q %q", person, reason)
 	}
 	author := companyskills.Actor{UserID: "other"}
 	summary, err := store.PublishFor(author, "guide", []companyskills.SkillFileInput{{Path: "SKILL.md", Content: "---\nname: guide\ndescription: sample\n---\nprivate body"}}, "users", []string{"owner"})
