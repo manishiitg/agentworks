@@ -5,7 +5,7 @@ import { PagePinMenu } from './PagePinMenu'
 import { PROJECT_PAGE_BODY, ProjectBackButton, ProjectPageHeader } from '../../components/workspace/ProjectPageHeader'
 import { Avatar, type AvatarFields } from '../../components/ui/Avatar'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { ChevronRight, Folder, Loader2, Sparkles, Terminal, X } from 'lucide-react'
+import { ChevronRight, Folder, Loader2, Sparkle, Terminal, X } from 'lucide-react'
 import { useLiveRefetch } from '../../hooks/useLiveRefetch'
 import api, { getAuthToken, getDesktopApiBaseUrl } from '../../services/api'
 import { desktopMachineRequest } from '../../services/desktopConnections'
@@ -265,7 +265,7 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
             document.getElementById(tabId + next)?.focus()
           }}
           className={`flex-auto rounded-md px-1 py-1.5 text-xs font-medium ${!resolving && current === tab ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>
-          {labels[tab]}{tab === 'today' && activity.fresh && <span title="New shared work from teammates"><Sparkles role="img" aria-label="New shared work from teammates" className="ml-0.5 inline h-3 w-3 text-success" /></span>}{tab === 'setups' && !!remaining && <span className="text-primary"> ({remaining})</span>}
+          {labels[tab]}{tab === 'today' && activity.fresh && <span title="New shared work from teammates"><Sparkle fill="currentColor" role="img" aria-label="New shared work from teammates" className="ml-1 inline-block h-2.5 w-2.5 align-[-0.05em] text-success" /></span>}{tab === 'setups' && !!remaining && <span className="text-primary"> ({remaining})</span>}
         </button>)}
       </div>}
     </div>}
