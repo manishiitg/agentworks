@@ -75,7 +75,7 @@ export function PublishApp({ page }: { page: ProjectDashboardPage }) {
       <CloudUpload className="h-4 w-4" /><span className="hidden sm:inline">Publish to Team</span>
     </button>
     <dialog ref={modal} aria-labelledby="publish-app-heading" onCancel={event => { if (busy) event.preventDefault() }}
-      className="m-auto max-h-[85dvh] w-[min(30rem,94vw)] overflow-auto rounded-xl border border-border bg-background p-5 text-sm text-foreground shadow-xl backdrop:bg-black/40">
+      className="m-auto max-h-[85dvh] w-[min(30rem,94vw)] overflow-auto rounded-xl border border-border bg-background p-5 text-sm text-foreground shadow-xl backdrop:bg-overlay/40">
       <header className="flex items-center justify-between gap-4">
         <h2 id="publish-app-heading" className="text-base font-semibold">{review.url ? 'Published online' : 'Publish to Team'}</h2>
         <button type="button" aria-label="Close" disabled={busy} onClick={() => modal.current?.close()}><X className="h-4 w-4" /></button>
