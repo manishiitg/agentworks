@@ -116,7 +116,7 @@ export function WorkContextAccessFooter({
   // Catch up asks a few things, then sends to the person's own agent here (#7405); a person's Catch up picks them.
   const startCatchUp = (users?: string[]) => setCatchUp({ users })
   // A linked online project can show a roster without hosting its own Team.
-  const renderAccessRow = (item: CrewMenuItem) => item.id === 'mcp:team' && teamActive ? <div key={item.id}><TeamPanelHeader onName={inline ? undefined : () => openCrewAccess(projectId, '', 'team', 'setups')} view={teamState.view} connection={teamState.target?.connection} selectedPerson={selectedPerson} onPersonSelect={onSelectPerson} expanded={showTeam} onToggle={onToggleTeamCollapsed} onCatchUp={!inline && canCatchUp ? () => startCatchUp()  : undefined} needsCount={needsCount} /><PendingAgentForks state={teamState} place="menu" /></div>
+  const renderAccessRow = (item: CrewMenuItem) => item.id === 'mcp:team' && teamActive ? <div key={item.id}><TeamPanelHeader onName={inline ? undefined : () => openCrewAccess(projectId, '', 'team')} view={teamState.view} connection={teamState.target?.connection} selectedPerson={selectedPerson} onPersonSelect={onSelectPerson} expanded={showTeam} onToggle={onToggleTeamCollapsed} onCatchUp={!inline && canCatchUp ? () => startCatchUp()  : undefined} needsCount={needsCount} /><PendingAgentForks state={teamState} place="menu" /></div>
     : noTeamYet && item.id === 'mcp:team' ? (teamHidden ? null : <div key={item.id}>
       {/* No Team yet (owner, 18 Nov; ⓘ card and Hide into Connections, #3780). */}
       <SetupPrompt icon={item.icon} testId={TID.CONTEXT_TEAM} actionTestId={TID.TEAM_START} title={crewTeamTitle(accessTree, item)} line={TEAM_SETUP_LINE} action="Start a Team" onAction={() => onOpen(item)} onHide={onHideTeam}
@@ -130,7 +130,7 @@ export function WorkContextAccessFooter({
     onCatchUp={canCatchUp ? openCatchUp : undefined} />
   const teamTree = showTeam && (teamLines.length > 0 || teamActive || !!teamState.error) && <div className="min-w-0 pt-1 pb-0.5">
     {inline ? <TeamTab key={scope} projectId={projectId} workspacePath={workspacePath}
-      inline={{ roster, select: onSelectPerson }} /> : roster()}
+      initialTab={selectedPerson ? 'people' : undefined} inline={{ roster, select: onSelectPerson }} /> : roster()}
     {!teamActive && renderTreeLines(teamLines)}
   </div>
 
