@@ -237,6 +237,7 @@ func registerAPIRoutes(r *gin.Engine) {
 		// Skills CLI routes (npx skills — runs inside container)
 		api.POST("/skills/cli/install", requireWorkspaceAPIToken(), handleSkillInstall)
 		api.POST("/skills/project/delete", requireWorkspaceAPIToken(), handleProjectSkillDelete)
+		api.POST("/skills/workspace/plugins", requireWorkspaceAPIToken(), handlePluginPackages)
 		api.POST("/skills/workspace/list", requireWorkspaceAPIToken(), handleWorkspaceSkillList)
 		api.POST("/skills/workspace/delete", requireWorkspaceAPIToken(), handleWorkspaceSkillDelete)
 		api.POST("/skills/workspace/import", requireWorkspaceAPIToken(), handleWorkspaceSkillImport)

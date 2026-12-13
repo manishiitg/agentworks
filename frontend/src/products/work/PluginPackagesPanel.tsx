@@ -1,0 +1,149 @@
+import { useEffect, useRef, useState } from 'react'
+import { skillsApi, type PackageAction, type PackageRelease, type PluginRecord } from '../../api/skills'
+
+const button = 'rounded-md border border-border px-2.5 py-1 text-xs hover:bg-muted disabled:opacity-50'
+const primary = 'rounded-md bg-primary px-3 py-1.5 text-xs text-primary-foreground disabled:opacity-50'
+const label = (p: PackageRelease) => p.version + ' · ' + p.digest.slice(0, 8)
+
+async function archiveData(file: File): Promise<string> {
+  if (file.size > 16 * 1024 * 1024 || !file.size) throw new Error('Choose a ZIP up to 16 MiB.')
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result).split(',')[1])
+    reader.onerror = () => reject(new Error('Could not read the ZIP.'))
+    reader.readAsDataURL(file)
+  })
+}
+
+export function PluginPackagesPanel({ workspacePath, onChanged }: { workspacePath: string; onChanged: () => void }) {
+  const [records, setRecords] = useState<PluginRecord[]>([])
+  const [source, setSource] = useState('')
+  const [preview, setPreview] = useState<PackageRelease>()
+  const [choices, setChoices] = useState<string[]>([])
+  const [selected, setSelected] = useState<string[]>([])
+  const [confirm, setConfirm] = useState<PackageAction>()
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+  const [error, setError] = useState('')
+  const ticket = useRef(0)
+  const inspected = useRef<PackageAction>({ action: 'inspect' })
+  const previous = records.find(p => p.current.id === preview?.id)?.current
+  const dropped = previous?.skills.filter(s => !selected.includes(s.name)) ?? []
+
+  async function run(request: PackageAction, file?: File) {
+    const seq = ++ticket.current
+    setBusy(true)
+    setError('')
+    setMessage('')
+    setConfirm(undefined)
+    try {
+      if (file) request = { action: 'inspect', archive: await archiveData(file) }
+      const result = await skillsApi.packages(workspacePath, request)
+      if (seq !== ticket.current) return
+      setRecords(result.installed)
+      const next = result.preview
+      inspected.current = next ? request : { action: 'inspect' }
+      setChoices(next?.choices ?? [])
+      setPreview(next?.choices?.length ? undefined : next)
+      if (next?.skills) {
+        const prior = result.installed.find(r => r.current.id === next.id)?.current
+        setSelected(next.skills.filter(s => !prior || prior.skills.some(old => old.name === s.name)).map(s => s.name))
+      }
+      if (request.action !== 'inspect' && request.action !== 'list') {
+        onChanged()
+        setSource('')
+        setMessage(request.action === 'remove' ? 'Plugin removed. Project files kept.' : 'Release active. Open / in chat to choose a skill.')
+      }
+    } catch (cause) {
+      if (seq !== ticket.current) return
+      const body = (cause as { response?: { data?: unknown } })?.response?.data
+      setError(typeof body === 'string' && body.length < 600 ? body : cause instanceof Error ? cause.message : 'Could not load plugins.')
+    } finally {
+      if (seq === ticket.current) setBusy(false)
+    }
+  }
+
+  useEffect(() => {
+    void run({ action: 'list' })
+    return () => { ticket.current++ }
+    // The parent remounts this panel for each project.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workspacePath])
+
+  return <section className="space-y-3 p-3 text-sm" aria-label="Project plugins">
+    <div className="flex items-center justify-between gap-2"><strong>Project plugins</strong>
+      <button type="button" className={button} disabled={busy} onClick={() => void run({ action: 'list' })}>Refresh</button>
+    </div>
+    {busy && <p role="status">Checking package…</p>}
+    {error && <p role="alert" className="break-words text-destructive">{error}</p>}
+    {message && <p role="status">{message}</p>}
+    <fieldset disabled={busy} className="min-w-0 space-y-3">
+      {preview ? <>
+        <strong className="break-all">{preview.name} · {label(preview)}</strong>
+        <p className="break-all text-xs text-muted-foreground">{preview.source === 'zip' ? 'Local ZIP · Publisher unverified' : 'GitHub · ' + preview.source} · This project</p>
+        {previous && <p>Current release · {label(previous)}</p>}
+        <p className="rounded-md bg-muted p-2 text-xs">Review the source before installing. Scripts are stored as files. Nothing runs during installation.</p>
+        <div className="flex gap-2">
+          <button type="button" className={button} onClick={() => setSelected(preview.skills.map(s => s.name))}>Select all</button>
+          <button type="button" className={button} onClick={() => setSelected([])}>Clear selection</button>
+        </div>
+        <div className="max-h-80 divide-y divide-border overflow-auto">
+          {preview.skills.map(s => {
+            const old = previous?.skills.find(p => p.name === s.name)
+            return <label key={s.name} className="flex items-start gap-2 py-2">
+              <input type="checkbox" checked={selected.includes(s.name)} onChange={e => setSelected(e.target.checked ? [...selected, s.name] : selected.filter(n => n !== s.name))} />
+              <span className="min-w-0 break-words"><strong>/{s.alias}</strong> · {s.files} files {previous && (old ? old.hash === s.hash ? '· Unchanged' : '· Changed' : '· New')}
+                {s.alias !== s.name && <span className="block">Renamed to keep /{s.name} available.</span>}
+                <span className="block text-xs text-muted-foreground">{s.description}</span>
+                {!!s.scripts?.length && <span className="block break-all text-xs">Scripts · {s.scripts.join(', ')}</span>}
+              </span>
+            </label>
+          })}
+        </div>
+        {!!dropped.length && <p className="break-words text-xs">Will remove · {dropped.map(s => s.alias).join(', ')}</p>}
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={button} onClick={() => void run({ action: 'list' })}>Cancel</button>
+          <button type="button" className={primary} disabled={!selected.length} onClick={() => void run({ ...inspected.current, action: 'install', id: preview.id, digest: preview.digest, base: previous?.digest, selected })}>
+            {previous ? 'Update' : 'Install'} {selected.length} {selected.length === 1 ? 'skill' : 'skills'}
+          </button>
+        </div>
+      </> : choices.length ? <>
+        <p>Choose a package or manifest</p>
+        {choices.map(c => <button type="button" className={button} key={c} onClick={() => void run({ ...inspected.current, choice: c })}>{c}</button>)}
+        <button type="button" className={button} onClick={() => void run({ action: 'list' })}>Cancel</button>
+      </> : <>
+        <form className="space-y-2" onSubmit={e => { e.preventDefault(); void run({ action: 'inspect', source: source.trim() }) }}>
+          <label className="block text-xs">Public GitHub URL or plugin@owner/repo
+            <input className="mt-1 w-full rounded-md border border-border bg-background p-2" value={source} onChange={e => setSource(e.target.value)} placeholder="owner/repository" />
+          </label>
+          <div className="flex flex-wrap items-center gap-2">
+            <button className={primary} disabled={!source.trim()}>Inspect plugin</button>
+            <label className="text-xs">or ZIP <input type="file" className="max-w-48" accept=".zip" onChange={e => {
+              const file = e.target.files?.[0]
+              if (file) void run({ action: 'inspect' }, file)
+              e.target.value = ''
+            }} /></label>
+          </div>
+        </form>
+        {!busy && !records.length && !error && <p className="text-xs text-muted-foreground">No community plugins installed. Inspect a package to choose its skills.</p>}
+        {records.map(({ current, previous: last }) => <div className="space-y-2 border-t border-border pt-3" key={current.id}>
+          <strong className="break-all">{current.name}</strong>
+          <p className="break-all text-xs text-muted-foreground">{label(current)} · {current.source}</p>
+          <details><summary className="cursor-pointer">{current.skills.length} skills</summary>
+            {current.skills.map(s => <p key={s.name} className="break-words text-xs">/{s.alias} · {s.description}</p>)}</details>
+          {current.skills.filter(s => s.setup).map(s => <p key={s.name} className="rounded-md bg-muted p-2 text-xs">Optional setup · Run /{s.alias} in chat to configure this project.</p>)}
+          {confirm?.id === current.id ? <div className="space-y-2">
+            <p>{confirm.action === 'remove' ? 'Remove this plugin and its rollback copy for this project? Your own files stay in place.' : 'Restore ' + (last && label(last)) + ' and its skill selection?'}</p>
+            <button type="button" className={button} onClick={() => setConfirm(undefined)}>Cancel</button>
+            <button type="button" className={primary} onClick={() => void run(confirm)}>Confirm</button>
+          </div> : <div className="flex flex-wrap gap-2">
+            {current.source === 'zip' ? <small>Upload a newer ZIP to update.</small> :
+              <button type="button" className={button} onClick={() => void run({ action: 'inspect', id: current.id, source: current.source, choice: current.choice })}>Check for updates</button>}
+            {last && <button type="button" className={button} onClick={() => setConfirm({ action: 'rollback', id: current.id, base: current.digest })}>Roll back</button>}
+            <button type="button" className={button} onClick={() => setConfirm({ action: 'remove', id: current.id, base: current.digest })}>Remove…</button>
+          </div>}
+        </div>)}
+      </>}
+    </fieldset>
+  </section>
+}

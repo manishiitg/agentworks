@@ -397,6 +397,22 @@ func handleWorkspaceSkillList(c *gin.Context) {
 		}
 		documents = append(documents, doc)
 	}
+	// Only active releases contribute to discovery. Local overrides always win.
+	if idx, err := w.pluginIndex(); err == nil {
+		for _, p := range idx {
+			for _, s := range p.Current.Skills {
+				if names[s.Alias] {
+					continue
+				}
+				guide, err := w.pluginBlob(s.GuideHash)
+				if err != nil {
+					log.Printf("[PLUGINS] event=skip project=%s package=%s reason=content_missing", req.WorkspacePath, p.Current.ID)
+					continue
+				}
+				documents = append(documents, workspaceSkillDocument{Name: s.Alias, FilePath: "plugins/" + p.Current.ID + "/" + p.Current.Digest + "/" + s.Alias + "/SKILL.md", Content: string(guide), Source: p.Current.Name, SourceType: "plugin", UsedBy: used[s.Alias]})
+			}
+		}
+	}
 	sort.Slice(documents, func(i, j int) bool { return documents[i].Name < documents[j].Name })
 	c.JSON(http.StatusOK, gin.H{"documents": documents, "usage": used})
 }
@@ -593,6 +609,33 @@ func handleWorkspaceSkillFiles(c *gin.Context) {
 	}
 	locations := w.readLocations(req.Name)
 	if len(locations) == 0 {
+		idx, err := w.pluginIndex()
+		if err != nil {
+			c.JSON(400, gin.H{"error": "plugin index unavailable"})
+			return
+		}
+		for _, p := range idx {
+			for _, s := range p.Current.Skills {
+				if s.Alias != req.Name {
+					continue
+				}
+				files, err := w.pluginFiles(s)
+				if err != nil {
+					c.JSON(400, gin.H{"error": "plugin content unavailable"})
+					return
+				}
+				var result []gin.H
+				for rel, content := range files {
+					if req.Guide || rel != "SKILL.md" {
+						result = append(result, gin.H{"RelPath": rel, "Content": content})
+					}
+				}
+				sort.Slice(result, func(i, j int) bool { return result[i]["RelPath"].(string) < result[j]["RelPath"].(string) })
+				c.JSON(200, gin.H{"files": result})
+				return
+			}
+		}
+
 		c.JSON(404, gin.H{"error": "skill not found"})
 		return
 	}

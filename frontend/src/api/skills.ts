@@ -34,7 +34,43 @@ export interface PluginCatalog {
   can_manage: boolean
 }
 
+export interface PackageSkill {
+  name: string
+  alias: string
+  description: string
+  hash: string
+  scripts?: string[]
+  files: number
+  setup?: boolean
+}
+
+export interface PackageRelease {
+  id: string
+  name: string
+  version: string
+  digest: string
+  source: string
+  choice: string
+  skills: PackageSkill[]
+}
+
+export interface PluginRecord { current: PackageRelease; previous?: PackageRelease }
+export interface PackageAction {
+  action: 'list' | 'inspect' | 'install' | 'remove' | 'rollback'
+  source?: string
+  archive?: string
+  choice?: string
+  id?: string
+  base?: string
+  digest?: string
+  selected?: string[]
+}
+export interface PackageResponse { installed: PluginRecord[]; preview?: PackageRelease & { choices?: string[] } }
+
 export const skillsApi = {
+  packages: async (workspacePath: string, request: PackageAction): Promise<PackageResponse> => {
+    return (await api.post('/api/skills/plugins/packages', request, { params: { workspace_path: workspacePath } })).data
+  },
   defaultPlugins: async (workspacePath: string, change?: { id: string; installed: boolean }): Promise<PluginCatalog> => {
     const url = '/api/skills/plugins/defaults'
     const config = { params: { workspace_path: workspacePath } }

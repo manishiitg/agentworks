@@ -671,7 +671,7 @@ func setSkillPlace(ctx context.Context, person, workspace, name, place string, r
 		switch {
 		case sk == nil:
 			return refuse("no_such_skill", "This project has no skill called "+name+".")
-		case sk.Managed || sk.Builtin || sk.FilePath == "":
+		case sk.SourceType == "plugin" || sk.Managed || sk.Builtin || sk.FilePath == "":
 			return refuse("platform_skill", name+" comes with AgentWorks, so every computer has it already.")
 		}
 		slug, base := companyskills.NormalizeSlug(name), ""

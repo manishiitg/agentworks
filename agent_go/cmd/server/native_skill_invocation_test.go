@@ -223,6 +223,7 @@ func TestProjectSkillsAppearInSlashPickerAndDispatch(t *testing.T) {
 			docs := []map[string]any{}
 			if strings.TrimSuffix(body.WorkspacePath, "/") == workspace {
 				docs = append(docs,
+					map[string]any{"folder_name": "pack-release-check", "source_type": "plugin", "source": "pack", "file_path": "plugins/package/pack-release-check/SKILL.md", "document": releaseSkillMD},
 					map[string]any{
 						"folder_name": "release-check",
 						"file_path":   workspace + "/skills/release-check/SKILL.md",
@@ -264,10 +265,18 @@ func TestProjectSkillsAppearInSlashPickerAndDispatch(t *testing.T) {
 	if !catalog.Prepared || !catalog.Supported {
 		t.Fatalf("expected Prepared=true Supported=true, got %+v", catalog)
 	}
-	if len(catalog.Skills) != 1 || catalog.Skills[0].ID != "project:release-check" || catalog.Skills[0].Name != "release-check" || catalog.Skills[0].Source != "Project skill" {
+	if len(catalog.Skills) != 2 || !strings.HasPrefix(catalog.Skills[0].ID, "plugin:") || catalog.Skills[0].Name != "pack-release-check" || catalog.Skills[1].ID != "project:release-check" || catalog.Skills[1].Name != "release-check" || catalog.Skills[1].Source != "Project skill" {
 		t.Fatalf("unexpected project skill catalog: %+v", catalog.Skills)
 	}
 
+	pluginReq := QueryRequest{Query: "Run checks", SelectedFolder: workspace, RequestedSkillID: catalog.Skills[0].ID}
+	if _, err := f.api.prepareRequestedSkill(makeReq("owner"), &pluginReq, "s1", "claude-code"); err != nil || !strings.Contains(pluginReq.Query, "read_skill") || !strings.Contains(pluginReq.Query, "pack-release-check") {
+		t.Fatalf("plugin dispatch: %v %s", err, pluginReq.Query)
+	}
+	stale := QueryRequest{Query: "Run checks", SelectedFolder: workspace, RequestedSkillID: "plugin:pack-release-check"}
+	if _, err := f.api.prepareRequestedSkill(makeReq("owner"), &stale, "s1", "claude-code"); err == nil {
+		t.Fatal("accepted unpinned plugin")
+	}
 	req := QueryRequest{Query: "Run checks", SelectedFolder: workspace, RequestedSkillID: "project:release-check"}
 	if _, err := f.api.prepareRequestedSkill(makeReq("owner"), &req, "s1", "claude-code"); err != nil {
 		t.Fatalf("prepareRequestedSkill(project) failed: %v", err)

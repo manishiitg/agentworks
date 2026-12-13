@@ -1,0 +1,84 @@
+package pluginbundle
+
+import (
+	"archive/zip"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"testing"
+)
+
+func guide(name string) []byte {
+	return []byte("---\nname: " + name + "\ndescription: example\n---\nBody")
+}
+func TestDeclaredSkillsOnly(t *testing.T) {
+	files := tree{".claude-plugin/marketplace.json": []byte(`{"plugins":[{"name":"tools","source":"./"}]}`)}
+	var roots []string
+	for i := 0; i < 40; i++ {
+		name := fmt.Sprintf("skill-%02d", i)
+		dir := "skills/group/" + name
+		files[dir+"/SKILL.md"] = guide(name)
+		if i < 27 {
+			roots = append(roots, "./"+dir)
+		}
+	}
+	files["skills/group/skill-00/scripts/check.sh"] = []byte("exit 1")
+	files["skills/group/skill-00/assets/data.bin"] = []byte{0, 255}
+	files[manifests[0]], _ = json.Marshal(manifest{Name: "tools", Version: "1.0", Skills: roots})
+	b, err := parse(files, "", "example/tools")
+	if err != nil || len(b.Skills) != 27 || b.Files["skill-39"] != nil || len(b.Skills[0].Scripts) != 2 || b.Files["skill-00"]["assets/data.bin"][1] != 255 {
+		t.Fatalf("inspection %d %v", len(b.Skills), err)
+	}
+	again, err := parse(files, b.Choice, "example/tools")
+	if err != nil || again.Digest != b.Digest {
+		t.Fatal("unstable digest")
+	}
+}
+func TestPluginFormatsAndDependencies(t *testing.T) {
+	files := tree{"skills/demo/SKILL.md": guide("demo")}
+	for _, format := range manifests {
+		files[format] = []byte(`{"name":"plugin","skills":"./skills/"}`)
+		if b, err := parse(files, "", "zip"); err != nil || len(b.Skills) != 1 {
+			t.Fatalf("%s: %v", format, err)
+		}
+		delete(files, format)
+	}
+	for _, raw := range []string{`{"name":"plugin","skills":["./missing"]}`, `{"name":"plugin","skills":["../escape"]}`, `{"name":"plugin","dependencies":["base"]}`, `{"name":"plugin","extensions":{"com.openai":{"hooks":"hooks.json"}}}`} {
+		files[manifests[0]] = []byte(raw)
+		if _, err := parse(files, "", "zip"); err == nil {
+			t.Fatalf("accepted %s", raw)
+		}
+	}
+	delete(files, manifests[0])
+	files[".claude-plugin/marketplace.json"] = []byte(`{"plugins":[{"name":"one","source":"."},{"name":"two","source":"./sub"}]}`)
+	b, err := parse(files, "", "zip")
+	if err != nil || len(b.Choices) != 2 {
+		t.Fatal("missing marketplace choices")
+	}
+	if b, err = parse(files, "one", "zip"); err != nil || len(b.Skills) != 1 {
+		t.Fatal(err)
+	}
+}
+func TestPluginArchiveBounds(t *testing.T) {
+	for _, name := range []string{"../file", "a/../../file", "/file", "x\\file", "linked", "repeat"} {
+		var buf bytes.Buffer
+		z := zip.NewWriter(&buf)
+		h := zip.FileHeader{Name: name}
+		if name == "linked" {
+			h.SetMode(os.ModeSymlink | 0777)
+		}
+		if _, err := z.CreateHeader(&h); err != nil {
+			t.Fatal(err)
+		}
+		if name == "repeat" {
+			_, _ = z.Create(name)
+		}
+		if err := z.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := archiveFiles(buf.Bytes()); err == nil {
+			t.Fatalf("accepted %s", name)
+		}
+	}
+}
