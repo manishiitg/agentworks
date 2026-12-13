@@ -2167,6 +2167,8 @@ export interface RunPythonStep {
 export interface RunPythonAgent {
   id: string;
   name: string;
+  provider?: string;
+  model?: string;
   source_call?: string;
   step_execution_id?: string;
   step_name?: string;

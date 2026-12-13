@@ -7,6 +7,25 @@ import { formatDuration } from '../../components/workflow/costs/helpers'
 
 const LOOK_EVERY_MS = 2_000
 
+const CLI_LABELS: Record<string, string> = {
+  'agy-cli': 'AGY',
+  'claude-code': 'Claude Code',
+  'codex-cli': 'Codex',
+  'cursor-cli': 'Cursor',
+  'pi-cli': 'Pi',
+  'muse-cli': 'Muse',
+}
+
+/** Human-readable CLI + model label for an AI step (#7648). */
+export function formatAgentCli(provider?: string, model?: string): { cli: string; full: string } | null {
+  const rawProvider = provider?.trim() || ''
+  const rawModel = model?.trim() || ''
+  if (!rawProvider && !rawModel) return null
+  const cli = rawProvider ? (CLI_LABELS[rawProvider] ?? rawProvider) : rawModel
+  const full = rawProvider && rawModel ? `${cli} · ${rawModel}` : cli
+  return { cli, full }
+}
+
 /** Adds newly read items; a tool's end record replaces its start, where it first appeared. */
 export function mergeAgentActivity(current: AgentActivityItem[], incoming: AgentActivityItem[]): AgentActivityItem[] {
   const next = [...current]
@@ -20,6 +39,7 @@ export function mergeAgentActivity(current: AgentActivityItem[], incoming: Agent
           ...item,
           tool: item.tool || prev.tool,
           text: item.text || prev.text,
+          args: item.args || prev.args,
         }
         continue
       }
@@ -31,7 +51,7 @@ export function mergeAgentActivity(current: AgentActivityItem[], incoming: Agent
         next[next.length - 1] = {
           ...prev,
           at: item.at,
-          text: `${prev.text}${sep}${item.text}`.slice(0, 500),
+          text: `${prev.text}${sep}${item.text}`.slice(0, 8000),
         }
         continue
       }
@@ -89,15 +109,21 @@ export function CrewAgentActivity({ workspacePath, runFolder, agent }: { workspa
     return () => { current = false; clearTimeout(timer) }
   }, [open, live, workspacePath, runFolder, agent.id])
   const transcript = `${workspacePath}/runs/${runFolder}/logs/helpers/${agent.id}-provider.log`
+  const cliInfo = formatAgentCli(agent.provider, agent.model)
   const tools = items.filter(item => item.kind === 'tool').length
   const summary = live ? 'Live · what the agent is doing'
     : `What the agent did${loaded ? ` · ${tools} tool${tools === 1 ? '' : 's'}` : ''}${agent.duration_ms ? ` · ${formatDuration(agent.duration_ms)}` : ''}`
   return <div data-testid="agent-activity" className="ml-5 border-l-2 border-violet-400/50 pl-3 text-xs">
     <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)}
-      className={`flex items-center gap-1 py-1 ${live ? 'font-medium text-amber-600 dark:text-amber-400' : 'text-muted-foreground hover:text-foreground'}`}>
+      className={`flex flex-wrap items-center gap-1.5 py-1 ${live ? 'font-medium text-amber-600 dark:text-amber-400' : 'text-muted-foreground hover:text-foreground'}`}>
       <ChevronRight aria-hidden="true" className={`h-3.5 w-3.5 transition-transform ${open ? 'rotate-90' : ''}`} />
       {live && <span aria-hidden="true" className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-500" />}
-      {agent.name ? `${agent.name}: ` : ''}{summary}
+      <span>{agent.name ? `${agent.name}: ` : ''}{summary}</span>
+      {cliInfo && (
+        <span className="rounded-full border border-violet-500/35 bg-violet-500/10 px-1.5 text-[10px] font-medium leading-4 text-violet-600 dark:text-violet-400" title={cliInfo.full}>
+          {cliInfo.full}
+        </span>
+      )}
     </button>
     {open && <div className="space-y-0.5 pb-2">
       {error && <p role="alert" className="text-destructive">{error}</p>}

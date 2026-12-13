@@ -561,6 +561,12 @@ func (hcpo *StepBasedWorkflowOrchestrator) runPythonAgent(ctx context.Context, p
 	if err != nil {
 		return pythonHelperReply{Error: err.Error()}
 	}
+	resolvedProvider, resolvedModel := "", ""
+	if saved.Config.ExecutionLLM != nil {
+		resolvedProvider = saved.Config.ExecutionLLM.Provider
+		resolvedModel = saved.Config.ExecutionLLM.ModelID
+		hcpo.updatePythonAgentEvidenceModel(ctx, attempt, resolvedProvider, resolvedModel)
+	}
 	if legacy := retiredKnowledgeArgument(arguments); legacy != "" {
 		hcpo.GetLogger().Info(fmt.Sprintf("[PYTHON_AGENT] event=knowledge_option_ignored run=%s step=%s value=%s kb_access=%s reason=option_retired", hcpo.selectedRunFolder, saved.StepID, legacy, resolveKnowledgebaseAccess(&saved.Config, hcpo.UseKnowledgebase())))
 	}
@@ -583,7 +589,7 @@ func (hcpo *StepBasedWorkflowOrchestrator) runPythonAgent(ctx context.Context, p
 	if err != nil {
 		return pythonHelperReply{Error: "Cannot prepare agent transcript.", LogError: err.Error()}
 	}
-	reply = pythonHelperReply{ConversationID: saved.StepID, LogFile: log.Path(), LogKind: "provider_transcript"}
+	reply = pythonHelperReply{ConversationID: saved.StepID, LogFile: log.Path(), LogKind: "provider_transcript", Provider: resolvedProvider, Model: resolvedModel}
 	log.Note("provider_transcript: normalized messages/tool records and streamed chunks emitted by the provider, with existing redaction; not uncaptured OS stdout")
 	defer func() { log.Close(); reply.LogComplete, reply.LogError = log.Error() == "", log.Error() }()
 	if saved.NativeExpired {

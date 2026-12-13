@@ -55,10 +55,10 @@ func TestParsePythonAgentActivityThinkingAndCapitalizedToolKeys(t *testing.T) {
 	if items[0].Kind != "thinking" || !items[0].Delta || items[0].Text != "Opening the portal." {
 		t.Fatalf("coalesced thinking = %+v", items[0])
 	}
-	if items[1].Tool != "run_command" || items[1].Text != "ls -la statements/" {
+	if items[1].Tool != "run_command" || items[1].Text != "ls -la statements/" || !strings.Contains(items[1].Args, `"CommandLine"`) {
 		t.Fatalf("run_command summary = %+v", items[1])
 	}
-	if items[2].Tool != "read_file" || items[2].Text != "statements/dec.csv" {
+	if items[2].Tool != "read_file" || items[2].Text != "statements/dec.csv" || items[2].FullResult != "ok" {
 		t.Fatalf("read_file summary = %+v", items[2])
 	}
 	if items[3].Kind != "thinking" || items[3].Delta || items[3].Text != "All statements look valid." {

@@ -24,6 +24,8 @@ import (
 type PythonAgentEvidence struct {
 	ID              string `json:"id"`
 	Name            string `json:"name"`
+	Provider        string `json:"provider,omitempty"`
+	Model           string `json:"model,omitempty"`
 	SourceCall      string `json:"source_call,omitempty"`
 	StepExecutionID string `json:"step_execution_id,omitempty"`
 	StepName        string `json:"step_name,omitempty"`
@@ -37,6 +39,8 @@ type PythonAgentEvidence struct {
 
 func (hcpo *StepBasedWorkflowOrchestrator) savePythonAgentEvidence(ctx context.Context, event PythonAgentEvidence) error {
 	event.Name = boundedRunEvidenceText(event.Name)
+	event.Provider = boundedRunEvidenceText(event.Provider)
+	event.Model = boundedRunEvidenceText(event.Model)
 	event.SourceCall = boundedRunEvidenceText(event.SourceCall)
 	event.StepName = boundedRunEvidenceText(event.StepName)
 	event.Detail = boundedRunEvidenceText(event.Detail)
@@ -52,18 +56,58 @@ func (hcpo *StepBasedWorkflowOrchestrator) savePythonAgentEvidence(ctx context.C
 	})
 }
 
+func (hcpo *StepBasedWorkflowOrchestrator) updatePythonAgentEvidenceModel(ctx context.Context, agentID, provider, model string) {
+	provider = boundedRunEvidenceText(strings.TrimSpace(provider))
+	model = boundedRunEvidenceText(strings.TrimSpace(model))
+	if agentID == "" || (provider == "" && model == "") {
+		return
+	}
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	_ = hcpo.upsertRunMetadata(saveCtx, hcpo.selectedRunFolder, func(meta map[string]interface{}) {
+		agents, _ := meta["python_agents"].(map[string]interface{})
+		if agents == nil {
+			return
+		}
+		raw, ok := agents[agentID]
+		if !ok {
+			return
+		}
+		switch rec := raw.(type) {
+		case map[string]interface{}:
+			if provider != "" {
+				rec["provider"] = provider
+			}
+			if model != "" {
+				rec["model"] = model
+			}
+			agents[agentID] = rec
+		case PythonAgentEvidence:
+			if provider != "" {
+				rec.Provider = provider
+			}
+			if model != "" {
+				rec.Model = model
+			}
+			agents[agentID] = rec
+		}
+	})
+}
+
 // PythonAgentActivity is one thing an agent did, as a short line for people:
 // a tool it ran, something it said, or the message it was given. Tool start and
 // end records share an ID so a reader can replace the running line.
 type PythonAgentActivity struct {
-	At     string `json:"at"`
-	Kind   string `json:"kind"` // "tool", "said", "asked", "thinking"
-	ID     string `json:"id,omitempty"`
-	Tool   string `json:"tool,omitempty"`
-	Text   string `json:"text"`
-	Status string `json:"status,omitempty"` // tools: "running", "completed", "error"
-	Result string `json:"result,omitempty"`
-	Delta  bool   `json:"delta,omitempty"`
+	At         string `json:"at"`
+	Kind       string `json:"kind"` // "tool", "said", "asked", "thinking"
+	ID         string `json:"id,omitempty"`
+	Tool       string `json:"tool,omitempty"`
+	Text       string `json:"text"`
+	Args       string `json:"args,omitempty"`
+	Status     string `json:"status,omitempty"` // tools: "running", "completed", "error"
+	Result     string `json:"result,omitempty"`
+	FullResult string `json:"full_result,omitempty"`
+	Delta      bool   `json:"delta,omitempty"`
 }
 
 const (
@@ -126,7 +170,7 @@ func parsePythonAgentActivity(reader io.Reader) ([]PythonAgentActivity, int64) {
 		if item, raw, ok := pythonAgentActivityLine(bytes.TrimRight(line, "\r\n")); ok {
 			if item.Kind == "thinking" && item.Delta && len(items) > 0 && items[len(items)-1].Kind == "thinking" && items[len(items)-1].Delta {
 				rawThinking += raw
-				items[len(items)-1].Text = pythonActivityText(rawThinking, 500)
+				items[len(items)-1].Text = pythonActivityRichText(rawThinking, 8000)
 				items[len(items)-1].At = item.At
 				continue
 			}
@@ -189,10 +233,10 @@ func pythonAgentActivityLine(line []byte) (PythonAgentActivity, string, bool) {
 	}
 	switch kind {
 	case "assistant_message":
-		text := pythonActivityText(event.Text, 400)
+		text := pythonActivityRichText(event.Text, 8000)
 		return PythonAgentActivity{At: at, Kind: "said", Text: text}, "", text != ""
 	case "user_message":
-		text := pythonActivityText(event.Text, 400)
+		text := pythonActivityRichText(event.Text, 8000)
 		return PythonAgentActivity{At: at, Kind: "asked", Text: text}, "", text != ""
 	case "thinking":
 		raw := redaction.Text(event.Text)
@@ -200,20 +244,31 @@ func pythonAgentActivityLine(line []byte) (PythonAgentActivity, string, bool) {
 			if raw == "" {
 				return PythonAgentActivity{}, "", false
 			}
-			return PythonAgentActivity{At: at, Kind: "thinking", Text: pythonActivityText(raw, 500), Delta: true}, raw, true
+			return PythonAgentActivity{At: at, Kind: "thinking", Text: pythonActivityRichText(raw, 8000), Delta: true}, raw, true
 		}
-		text := pythonActivityText(raw, 500)
+		text := pythonActivityRichText(raw, 8000)
 		return PythonAgentActivity{At: at, Kind: "thinking", Text: text}, "", text != ""
 	}
 	call := event.ToolCall
 	if call == nil || strings.TrimSpace(call.Name) == "" {
 		return PythonAgentActivity{}, "", false
 	}
-	item := PythonAgentActivity{At: at, Kind: "tool", ID: call.ID, Tool: pythonActivityText(call.Name, 80), Text: pythonToolSummary(call.Arguments), Status: call.Status}
+	item := PythonAgentActivity{
+		At:     at,
+		Kind:   "tool",
+		ID:     call.ID,
+		Tool:   pythonActivityText(call.Name, 80),
+		Text:   pythonToolSummary(call.Arguments),
+		Args:   pythonActivityRichText(call.Arguments, 4000),
+		Status: call.Status,
+	}
 	if call.Error != "" {
-		item.Status, item.Result = "error", pythonActivityFirstLine(call.Error)
+		item.Status = "error"
+		item.Result = pythonActivityFirstLine(call.Error)
+		item.FullResult = pythonActivityRichText(call.Error, 8000)
 	} else if call.Result != "" {
 		item.Result = pythonActivityFirstLine(call.Result)
+		item.FullResult = pythonActivityRichText(call.Result, 8000)
 	}
 	return item, "", true
 }
@@ -249,6 +304,17 @@ func pythonActivityFirstLine(text string) string {
 
 func pythonActivityText(text string, limit int) string {
 	text = strings.Join(strings.Fields(redaction.Text(text)), " ")
+	runes := []rune(text)
+	if len(runes) > limit {
+		return string(runes[:limit-1]) + "…"
+	}
+	return text
+}
+
+// pythonActivityRichText preserves line breaks for full prompts, thinking, replies,
+// tool arguments and tool results shown inline in the unified conversation view (#7648).
+func pythonActivityRichText(text string, limit int) string {
+	text = strings.TrimSpace(strings.ReplaceAll(redaction.Text(text), "\r\n", "\n"))
 	runes := []rune(text)
 	if len(runes) > limit {
 		return string(runes[:limit-1]) + "…"

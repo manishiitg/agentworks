@@ -1,16 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Check, Copy, ExternalLink, RefreshCw, X } from 'lucide-react'
+import { FileText, RefreshCw } from 'lucide-react'
 import { runAgentActivityApi, type AgentActivityItem } from '../../api/runAgentActivity'
 import { runEvidenceApi, type RunEvidenceItem } from '../../api/runEvidence'
+import { crewRunFilesApi, type CrewRunFileItem } from '../../api/crewRunFiles'
 import { crewTaskStepsApi, type CrewTaskStep } from '../../api/crewTaskSteps'
 import { crewScriptGraphApi } from '../../api/crewScriptGraph'
 import type { RelaySourceGraph } from '../../components/workflow/relayGraphAnnotations'
 import { agentApi } from '../../services/api'
 import type { RunFolderInfo, RunPythonAgent, RunPythonStep } from '../../services/api-types'
 import { formatCost, formatDuration } from '../../components/workflow/costs/helpers'
-import { mergeAgentActivity } from './CrewAgentActivity'
+import { requestOpenProjectFile } from '../../utils/projectFileLinks'
+import { formatAgentCli, mergeAgentActivity } from './CrewAgentActivity'
 import { CrewRunFiles } from './CrewRunFiles'
 import { CrewRunLog } from './CrewRunLog'
+import { ProjectFilePreviewPane } from './ProjectFileModal'
 import { runTaskName, taskFileName, taskStepRows } from './CrewWorkflowTasks'
 import { runState } from './runDescriptions'
 
@@ -207,286 +210,67 @@ function formatClock(iso: string): string {
   return Number.isNaN(at.getTime()) ? '' : at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 }
 
-type ParsedTranscriptEntry = {
-  at: string
-  kind: 'user' | 'thinking' | 'tool' | 'assistant' | 'note'
-  title: string
-  body?: string
-  meta?: string
-  isError?: boolean
-  delta?: boolean
+function formatJsonBlock(raw?: string): string {
+  if (!raw) return ''
+  try {
+    return JSON.stringify(JSON.parse(raw), null, 2)
+  } catch {
+    return raw
+  }
 }
 
-function parseProviderTranscript(raw: string): ParsedTranscriptEntry[] {
-  const entries: ParsedTranscriptEntry[] = []
-  for (const rawLine of raw.split('\n')) {
-    const line = rawLine.trimEnd()
-    if (!line) continue
-    const space = line.indexOf(' ')
-    if (space < 0 || line[space + 1] !== '[') {
-      entries.push({ at: '', kind: 'note', title: 'Log', body: line })
-      continue
-    }
-    const at = line.slice(0, space)
-    const end = line.indexOf(']', space + 2)
-    if (end < 0) continue
-    const kind = line.slice(space + 2, end)
-    const payload = line.slice(end + 2)
-    if (kind === 'provider_chunk') continue
-    if (kind === 'process') {
-      entries.push({ at, kind: 'note', title: 'Note', body: payload })
-      continue
-    }
-    try {
-      const data = JSON.parse(payload) as {
-        timestamp?: string
-        text?: string
-        delta?: boolean
-        tool_call?: {
-          tool_name?: string
-          arguments?: string
-          result?: string
-          error?: string
-          status?: string
-        }
-      }
-      const ts = data.timestamp || at
-      if (kind === 'user_message' && data.text) {
-        entries.push({ at: ts, kind: 'user', title: 'Given to agent', body: data.text })
-      } else if (kind === 'assistant_message' && data.text) {
-        entries.push({ at: ts, kind: 'assistant', title: 'Agent response', body: data.text })
-      } else if (kind === 'thinking' && data.text) {
-        const last = entries[entries.length - 1]
-        if (data.delta && last?.kind === 'thinking' && last.delta) {
-          last.body = (last.body ?? '') + data.text
-          last.at = ts
-        } else {
-          entries.push({ at: ts, kind: 'thinking', title: 'Thinking', body: data.text, delta: Boolean(data.delta) })
-        }
-      } else if (kind === 'tool_call' && data.tool_call) {
-        const call = data.tool_call
-        const isError = Boolean(call.error) || call.status === 'error'
-        const parts = [
-          call.arguments ? `Args: ${call.arguments}` : '',
-          call.error ? `Error: ${call.error}` : call.result ? `Result: ${call.result}` : '',
-        ].filter(Boolean)
-        entries.push({
-          at: ts,
-          kind: 'tool',
-          title: call.tool_name || 'tool',
-          meta: call.status,
-          body: parts.join('\n'),
-          isError,
-        })
-      }
-    } catch {
-      entries.push({ at, kind: 'note', title: kind, body: payload })
+/** Matches a tool call's summary text or args against files created by this run so file chips open inline (#7648). */
+function findReferencedRunFile(item: AgentActivityItem, runFiles: CrewRunFileItem[]): CrewRunFileItem | undefined {
+  if (!runFiles.length) return undefined
+  const haystacks = [item.text, item.args].filter(Boolean) as string[]
+  if (!haystacks.length) return undefined
+  for (const file of runFiles) {
+    const base = file.name.split('/').pop() || file.name
+    if (!base || base.length < 3) continue
+    if (haystacks.some(h => h.includes(file.name) || h.includes(base))) {
+      return file
     }
   }
-  return entries
+  return undefined
 }
 
-function FullConversationModal({
-  transcriptPath,
-  agentName,
-  live,
-  onClose,
+function LiveAgentStream({
+  workspacePath,
+  runFolder,
+  agent,
+  runFiles,
+  onOpenFile,
 }: {
-  transcriptPath: string
-  agentName?: string
-  live: boolean
-  onClose: () => void
+  workspacePath: string
+  runFolder: string
+  agent: RunPythonAgent
+  runFiles: CrewRunFileItem[]
+  onOpenFile: (path: string) => void
 }) {
-  const [content, setContent] = useState('')
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
-  const [mode, setMode] = useState<'formatted' | 'raw'>('formatted')
-  const [copied, setCopied] = useState(false)
-  const [refreshTick, setRefreshTick] = useState(0)
-
-  useEffect(() => {
-    let active = true
-    setLoading(true)
-    setError('')
-    agentApi.getPlannerFileContent(transcriptPath).then(response => {
-      if (!active) return
-      if (response.success && typeof response.data?.content === 'string') {
-        setContent(response.data.content)
-      } else {
-        setError("Couldn't read the full conversation transcript.")
-      }
-      setLoading(false)
-    }).catch(() => {
-      if (!active) return
-      setError("Couldn't read the full conversation transcript.")
-      setLoading(false)
-    })
-    return () => { active = false }
-  }, [transcriptPath, refreshTick])
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [onClose])
-
-  const parsedEntries = useMemo(() => parseProviderTranscript(content), [content])
-
-  const handleCopy = () => {
-    if (!content) return
-    void navigator.clipboard?.writeText(content).then(() => {
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
-    }).catch(() => undefined)
-  }
-
-  return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Full conversation"
-      data-testid="full-conversation-modal"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-background/70 p-4 backdrop-blur-sm"
-      onMouseDown={event => { if (event.target === event.currentTarget) onClose() }}
-    >
-      <div className="flex max-h-[85vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-border bg-card shadow-xl">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
-          <div className="min-w-0">
-            <h3 className="truncate text-sm font-semibold text-foreground">
-              Full conversation{agentName ? ` · ${agentName}` : ''}
-            </h3>
-            <p className="truncate font-mono text-[11px] text-muted-foreground" title={transcriptPath}>
-              {transcriptPath}
-            </p>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <div className="inline-flex rounded-md border border-border bg-muted/50 p-0.5 text-xs">
-              <button
-                type="button"
-                onClick={() => setMode('formatted')}
-                className={`rounded px-2 py-0.5 font-medium ${mode === 'formatted' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
-              >
-                Formatted
-              </button>
-              <button
-                type="button"
-                onClick={() => setMode('raw')}
-                className={`rounded px-2 py-0.5 font-medium ${mode === 'raw' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
-              >
-                Raw
-              </button>
-            </div>
-            <button
-              type="button"
-              onClick={() => setRefreshTick(v => v + 1)}
-              title="Refresh transcript"
-              className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
-            >
-              <RefreshCw aria-hidden="true" className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
-              {live ? 'Refresh' : 'Reload'}
-            </button>
-            <button
-              type="button"
-              onClick={handleCopy}
-              disabled={!content}
-              className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
-            >
-              {copied ? <Check aria-hidden="true" className="h-3 w-3 text-emerald-500" /> : <Copy aria-hidden="true" className="h-3 w-3" />}
-              {copied ? 'Copied' : 'Copy'}
-            </button>
-            <button
-              type="button"
-              aria-label="Close full conversation"
-              onClick={onClose}
-              className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-            >
-              <X aria-hidden="true" className="h-4 w-4" />
-            </button>
-          </div>
-        </div>
-
-        <div className="min-h-0 flex-1 overflow-y-auto p-4">
-          {loading && !content && (
-            <div className="space-y-2 py-4">
-              <div className="h-6 w-1/3 animate-pulse rounded bg-muted" />
-              <div className="h-20 animate-pulse rounded bg-muted" />
-            </div>
-          )}
-          {error && (
-            <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive">
-              {error}
-            </div>
-          )}
-          {!loading && !error && !content && (
-            <p className="py-4 text-xs text-muted-foreground">No transcript lines have been written yet.</p>
-          )}
-          {!error && content && mode === 'raw' && (
-            <pre className="whitespace-pre-wrap break-words rounded-lg border border-border bg-muted/30 p-3 font-mono text-[11.5px] leading-relaxed text-foreground">
-              {content}
-            </pre>
-          )}
-          {!error && content && mode === 'formatted' && (
-            parsedEntries.length === 0 ? (
-              <p className="py-4 text-xs text-muted-foreground">No formatted entries yet — switch to Raw to inspect the log.</p>
-            ) : (
-              <div className="space-y-2.5">
-                {parsedEntries.map((entry, idx) => (
-                  <div
-                    key={`${entry.kind}:${idx}`}
-                    className={`rounded-lg border px-3 py-2 text-xs ${
-                      entry.isError
-                        ? 'border-destructive/50 bg-destructive/5'
-                        : entry.kind === 'thinking'
-                          ? 'border-dashed border-border bg-muted/25'
-                          : entry.kind === 'assistant'
-                            ? 'border-violet-500/35 bg-muted/45'
-                            : 'border-border bg-background/60'
-                    }`}
-                  >
-                    <div className="mb-1 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                      <span className="font-semibold text-foreground">
-                        {entry.title}{entry.meta ? ` · ${entry.meta}` : ''}
-                      </span>
-                      {entry.at && <time className="tabular-nums">{formatClock(entry.at)}</time>}
-                    </div>
-                    {entry.body && (
-                      <pre className={`whitespace-pre-wrap break-words leading-relaxed ${
-                        entry.kind === 'tool' ? 'font-mono text-[11px] text-foreground/90'
-                          : entry.kind === 'thinking' ? 'font-sans italic text-muted-foreground'
-                            : 'font-sans text-foreground/90'
-                      }`}>
-                        {entry.body}
-                      </pre>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )
-          )}
-        </div>
-      </div>
-    </div>
-  )
-}
-
-function LiveAgentStream({ workspacePath, runFolder, agent }: { workspacePath: string; runFolder: string; agent: RunPythonAgent }) {
   const live = agent.status === 'running'
   const [items, setItems] = useState<AgentActivityItem[]>([])
   const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState('')
   const [retryTick, setRetryTick] = useState(0)
   const [expandedTools, setExpandedTools] = useState<Set<string>>(() => new Set())
-  const [transcriptOpen, setTranscriptOpen] = useState(false)
+  const [viewMode, setViewMode] = useState<'activity' | 'raw'>('activity')
+  const [rawContent, setRawContent] = useState('')
+  const [rawLoading, setRawLoading] = useState(false)
+  const [rawError, setRawError] = useState('')
+  const [rawTick, setRawTick] = useState(0)
   const offsetRef = useRef(0)
+
+  const transcriptPath = `${workspacePath}/runs/${runFolder}/logs/helpers/${agent.id}-provider.log`
+  const cliInfo = formatAgentCli(agent.provider, agent.model)
 
   useEffect(() => {
     setItems([])
     setLoaded(false)
     setError('')
     setExpandedTools(new Set())
-    setTranscriptOpen(false)
+    setViewMode('activity')
+    setRawContent('')
+    setRawError('')
     offsetRef.current = 0
   }, [workspacePath, runFolder, agent.id])
 
@@ -500,7 +284,6 @@ function LiveAgentStream({ workspacePath, runFolder, agent }: { workspacePath: s
         offsetRef.current = page.next
         if (page.items.length > 0) {
           setItems(existing => mergeAgentActivity(existing, page.items))
-          // Auto-expand any failed tool call so errors are immediately readable without an extra click.
           const errored = page.items.filter(item => item.kind === 'tool' && item.status === 'error' && item.id).map(item => item.id!)
           if (errored.length > 0) {
             setExpandedTools(prev => {
@@ -513,7 +296,7 @@ function LiveAgentStream({ workspacePath, runFolder, agent }: { workspacePath: s
         setError('')
         setLoaded(true)
       } catch {
-        if (active) setError("Couldn't load live agent activity. The run is still active — try again or open the full conversation.")
+        if (active) setError("Couldn't load live agent activity. The run is still active — try again or switch to Raw.")
       }
       if (active && live) timer = setTimeout(() => { void read() }, ACTIVITY_POLL_MS)
     }
@@ -521,11 +304,31 @@ function LiveAgentStream({ workspacePath, runFolder, agent }: { workspacePath: s
     return () => { active = false; clearTimeout(timer) }
   }, [workspacePath, runFolder, agent.id, live, retryTick])
 
+  useEffect(() => {
+    if (viewMode !== 'raw') return
+    let active = true
+    setRawLoading(true)
+    setRawError('')
+    agentApi.getPlannerFileContent(transcriptPath).then(response => {
+      if (!active) return
+      if (response.success && typeof response.data?.content === 'string') {
+        setRawContent(response.data.content)
+      } else {
+        setRawError("Couldn't read the raw provider log.")
+      }
+      setRawLoading(false)
+    }).catch(() => {
+      if (!active) return
+      setRawError("Couldn't read the raw provider log.")
+      setRawLoading(false)
+    })
+    return () => { active = false }
+  }, [viewMode, transcriptPath, rawTick])
+
   const asked = items.filter(item => item.kind === 'asked')
   const timeline = items.filter(item => item.kind !== 'asked')
   const runningTool = timeline.find(item => item.kind === 'tool' && item.status === 'running')
   const toolCount = timeline.filter(item => item.kind === 'tool').length
-  const transcriptPath = `${workspacePath}/runs/${runFolder}/logs/helpers/${agent.id}-provider.log`
 
   const toggleTool = (key: string) => {
     setExpandedTools(prev => {
@@ -537,158 +340,257 @@ function LiveAgentStream({ workspacePath, runFolder, agent }: { workspacePath: s
 
   return <div data-testid="live-agent-stream" className="space-y-3">
     <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-      <span className="tabular-nums">
-        {agent.name ? `${agent.name} · ` : ''}
-        {live ? 'Working now' : agent.status === 'failed' ? 'Stopped with error' : 'Finished'}
-        {loaded ? ` · ${toolCount} tool${toolCount === 1 ? '' : 's'}` : ''}
-        {agent.duration_ms ? ` · ${formatDuration(agent.duration_ms)}` : ''}
-      </span>
-      <button
-        type="button"
-        onClick={() => setTranscriptOpen(true)}
-        className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
-      >
-        Full conversation <ExternalLink aria-hidden="true" className="h-3 w-3" />
-      </button>
-    </div>
-
-    {error && (
-      <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive">
-        <span>{error}</span>
-        <button type="button" onClick={() => setRetryTick(v => v + 1)} className="rounded-md border border-destructive/40 bg-card px-2.5 py-1 font-medium hover:bg-muted">Try again</button>
+      <div className="flex flex-wrap items-center gap-2 tabular-nums">
+        <span>
+          {agent.name ? `${agent.name} · ` : ''}
+          {live ? 'Working now' : agent.status === 'failed' ? 'Stopped with error' : 'Finished'}
+          {loaded ? ` · ${toolCount} tool${toolCount === 1 ? '' : 's'}` : ''}
+          {agent.duration_ms ? ` · ${formatDuration(agent.duration_ms)}` : ''}
+        </span>
+        {cliInfo && (
+          <span
+            data-testid="agent-cli-badge"
+            className="inline-flex items-center rounded-full border border-violet-500/35 bg-violet-500/10 px-2 py-0.5 text-[11px] font-medium text-violet-600 dark:text-violet-400"
+            title={cliInfo.full}
+          >
+            {cliInfo.full}
+          </span>
+        )}
       </div>
-    )}
-
-    {asked.length > 0 && (
-      <details className="rounded-lg border border-border bg-muted/40 text-xs">
-        <summary className="flex cursor-pointer list-none items-center gap-1.5 px-3 py-2 text-muted-foreground [&::-webkit-details-marker]:hidden">
-          <span className="shrink-0 whitespace-nowrap font-medium text-foreground">Given to {agent.name || 'this agent'}:</span>
-          <span className="truncate">{asked.map(item => item.text).join(' ')}</span>
-        </summary>
-        <div className="border-t border-dashed border-border px-3 py-2 whitespace-pre-wrap break-words text-foreground/90">
-          {asked.map(item => item.text).join('\n\n')}
+      <div className="flex items-center gap-1.5">
+        {viewMode === 'raw' && (
+          <button
+            type="button"
+            onClick={() => setRawTick(v => v + 1)}
+            title="Reload raw log"
+            className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            <RefreshCw aria-hidden="true" className={`h-3 w-3 ${rawLoading ? 'animate-spin' : ''}`} />
+            Reload
+          </button>
+        )}
+        <div className="inline-flex rounded-md border border-border bg-muted/50 p-0.5 text-[11px]" role="tablist" aria-label="Agent log view">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === 'activity'}
+            onClick={() => setViewMode('activity')}
+            className={`rounded px-2 py-0.5 font-medium ${viewMode === 'activity' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
+          >
+            Activity
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === 'raw'}
+            onClick={() => setViewMode('raw')}
+            className={`rounded px-2 py-0.5 font-medium ${viewMode === 'raw' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
+          >
+            Raw
+          </button>
         </div>
-      </details>
-    )}
-
-    {!error && !loaded && (
-      <div className="space-y-2 py-2">
-        <div className="h-8 w-2/3 animate-pulse rounded-md bg-muted" />
-        <div className="h-10 animate-pulse rounded-md bg-muted" />
       </div>
-    )}
-
-    {!error && loaded && timeline.length === 0 && (
-      <p className="py-2 text-xs text-muted-foreground">{live ? 'Starting… waiting for the agent’s first action.' : 'No tool calls or messages were recorded for this agent.'}</p>
-    )}
-
-    <div className="space-y-2">
-      {timeline.map((item, idx) => {
-        if (item.kind === 'thinking') {
-          return (
-            <div key={`think:${idx}`} className="rounded-lg border border-dashed border-border bg-muted/25 px-3 py-2 text-xs text-muted-foreground">
-              <div className="mb-0.5 flex items-center gap-1.5 text-[11px]">
-                <span className="font-medium text-foreground/75">Thinking</span>
-                {formatClock(item.at) && <time className="tabular-nums">{formatClock(item.at)}</time>}
-              </div>
-              <p className="whitespace-pre-wrap break-words italic">{item.text}</p>
-            </div>
-          )
-        }
-        if (item.kind === 'said') {
-          return (
-            <div key={`say:${idx}`} className="rounded-lg border-l-[3px] border-violet-500/65 bg-muted/45 px-3 py-2 text-[13.5px] leading-relaxed">
-              <time className="mb-0.5 block text-[11px] tabular-nums text-muted-foreground">{formatClock(item.at)}{agent.name ? ` · ${agent.name}` : ''}</time>
-              <p className="whitespace-pre-wrap break-words">{item.text}</p>
-            </div>
-          )
-        }
-        const key = item.id || `tool:${idx}`
-        const isOpen = expandedTools.has(key)
-        const isErr = item.status === 'error'
-        const isToolRunning = item.status === 'running'
-        const hasBody = Boolean(item.result || (item.text && item.text.length > 60))
-        const borderTone = isErr
-          ? 'border-destructive/50 bg-destructive/5'
-          : isToolRunning
-            ? 'border-amber-500/50 bg-amber-500/5'
-            : 'border-border bg-background/60'
-        const dotTone = isErr ? 'bg-destructive' : isToolRunning ? 'bg-amber-500 animate-pulse' : 'bg-emerald-500'
-        return (
-          <div key={key} className={`overflow-hidden rounded-lg border ${borderTone}`}>
-            <button
-              type="button"
-              aria-expanded={hasBody ? isOpen : undefined}
-              onClick={() => hasBody && toggleTool(key)}
-              className={`flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left text-xs ${hasBody ? 'hover:bg-muted/50' : 'cursor-default'}`}
-            >
-              <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${dotTone}`} />
-              <span className="shrink-0 font-semibold text-foreground">{item.tool || 'tool'}</span>
-              {item.text && (
-                <code className="max-w-[260px] truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground/90" title={item.text}>
-                  {item.text}
-                </code>
-              )}
-              <span className={`ml-auto truncate text-[11px] ${isErr ? 'font-medium text-destructive' : 'text-muted-foreground'}`}>
-                {isToolRunning ? 'running…' : item.result || formatClock(item.at)}
-              </span>
-            </button>
-            {hasBody && isOpen && (
-              <div className="border-t border-dashed border-border bg-card px-3 py-2 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap break-words text-foreground/90">
-                {item.text && item.text.length > 60 && <div className="mb-1 text-muted-foreground">Input: {item.text}</div>}
-                {item.result && <div>{item.result}</div>}
-              </div>
-            )}
-          </div>
-        )
-      })}
     </div>
 
-    {agent.status === 'failed' && agent.detail && (
-      <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive whitespace-pre-wrap break-words">
-        {agent.detail}
+    {viewMode === 'raw' ? (
+      <div data-testid="agent-raw-log" className="space-y-2">
+        {rawLoading && !rawContent && <div className="h-24 animate-pulse rounded-lg bg-muted" />}
+        {rawError && (
+          <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+            {rawError}
+          </div>
+        )}
+        {!rawLoading && !rawError && !rawContent && (
+          <p className="py-2 text-xs text-muted-foreground">No transcript lines written yet.</p>
+        )}
+        {!rawError && rawContent && (
+          <pre className="max-h-[60vh] overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-muted/30 p-3 font-mono text-[11.5px] leading-relaxed text-foreground">
+            {rawContent}
+          </pre>
+        )}
       </div>
-    )}
+    ) : (
+      <>
+        {error && (
+          <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+            <span>{error}</span>
+            <button type="button" onClick={() => setRetryTick(v => v + 1)} className="rounded-md border border-destructive/40 bg-card px-2.5 py-1 font-medium hover:bg-muted">Try again</button>
+          </div>
+        )}
 
-    {live && (
-      <div className="flex items-center gap-2 rounded-lg bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-600 dark:text-amber-400">
-        <span aria-hidden="true" className="h-2 w-2 animate-pulse rounded-full bg-amber-500" />
-        <span>Agent is working… {runningTool?.tool ? `waiting for ${runningTool.tool}` : 'thinking'}</span>
-      </div>
-    )}
+        {asked.length > 0 && (
+          <details className="rounded-lg border border-border bg-muted/40 text-xs">
+            <summary className="flex cursor-pointer list-none items-center gap-1.5 px-3 py-2 text-muted-foreground [&::-webkit-details-marker]:hidden">
+              <span className="shrink-0 whitespace-nowrap font-medium text-foreground">Given to {agent.name || 'this agent'}:</span>
+              <span className="truncate">{asked.map(item => item.text.replace(/\s+/g, ' ')).join(' ')}</span>
+            </summary>
+            <div className="border-t border-dashed border-border px-3 py-2 whitespace-pre-wrap break-words text-foreground/90">
+              {asked.map(item => item.text).join('\n\n')}
+            </div>
+          </details>
+        )}
 
-    {transcriptOpen && (
-      <FullConversationModal
-        transcriptPath={transcriptPath}
-        agentName={agent.name}
-        live={live}
-        onClose={() => setTranscriptOpen(false)}
-      />
+        {!error && !loaded && (
+          <div className="space-y-2 py-2">
+            <div className="h-8 w-2/3 animate-pulse rounded-md bg-muted" />
+            <div className="h-10 animate-pulse rounded-md bg-muted" />
+          </div>
+        )}
+
+        {!error && loaded && timeline.length === 0 && (
+          <p className="py-2 text-xs text-muted-foreground">{live ? 'Starting… waiting for the agent’s first action.' : 'No tool calls or messages were recorded for this agent.'}</p>
+        )}
+
+        <div className="space-y-2">
+          {timeline.map((item, idx) => {
+            if (item.kind === 'thinking') {
+              return (
+                <div key={`think:${idx}`} className="rounded-lg border border-dashed border-border bg-muted/25 px-3 py-2 text-xs text-muted-foreground">
+                  <div className="mb-0.5 flex items-center gap-1.5 text-[11px]">
+                    <span className="font-medium text-foreground/75">Thinking</span>
+                    {formatClock(item.at) && <time className="tabular-nums">{formatClock(item.at)}</time>}
+                  </div>
+                  <p className="whitespace-pre-wrap break-words italic">{item.text}</p>
+                </div>
+              )
+            }
+            if (item.kind === 'said') {
+              return (
+                <div key={`say:${idx}`} className="rounded-lg border-l-[3px] border-violet-500/65 bg-muted/45 px-3 py-2 text-[13.5px] leading-relaxed">
+                  <time className="mb-0.5 block text-[11px] tabular-nums text-muted-foreground">{formatClock(item.at)}{agent.name ? ` · ${agent.name}` : ''}</time>
+                  <p className="whitespace-pre-wrap break-words">{item.text}</p>
+                </div>
+              )
+            }
+            const key = item.id || `tool:${idx}`
+            const isOpen = expandedTools.has(key)
+            const isErr = item.status === 'error'
+            const isToolRunning = item.status === 'running'
+            const fullOutput = item.full_result || item.result
+            const fullArgs = item.args ? formatJsonBlock(item.args) : ''
+            const hasBody = Boolean(fullOutput || fullArgs || (item.text && item.text.length > 60))
+            const matchedFile = findReferencedRunFile(item, runFiles)
+            const borderTone = isErr
+              ? 'border-destructive/50 bg-destructive/5'
+              : isToolRunning
+                ? 'border-amber-500/50 bg-amber-500/5'
+                : 'border-border bg-background/60'
+            const dotTone = isErr ? 'bg-destructive' : isToolRunning ? 'bg-amber-500 animate-pulse' : 'bg-emerald-500'
+            return (
+              <div key={key} className={`overflow-hidden rounded-lg border ${borderTone}`}>
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    aria-expanded={hasBody ? isOpen : undefined}
+                    onClick={() => hasBody && toggleTool(key)}
+                    className={`flex min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left text-xs ${hasBody ? 'hover:bg-muted/50' : 'cursor-default'}`}
+                  >
+                    <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${dotTone}`} />
+                    <span className="shrink-0 font-semibold text-foreground">{item.tool || 'tool'}</span>
+                    {item.text && (
+                      <code className="max-w-[320px] truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground/90" title={item.text}>
+                        {item.text}
+                      </code>
+                    )}
+                    <span className={`ml-auto truncate text-[11px] ${isErr ? 'font-medium text-destructive' : 'text-muted-foreground'}`}>
+                      {isToolRunning ? 'running…' : item.result || formatClock(item.at)}
+                    </span>
+                  </button>
+                  {matchedFile && (
+                    <button
+                      type="button"
+                      data-testid={`tool-file-chip-${matchedFile.name}`}
+                      onClick={() => onOpenFile(matchedFile.path)}
+                      title={`Open ${matchedFile.name}`}
+                      className="mr-2 inline-flex shrink-0 items-center gap-1 rounded-full border border-border bg-card px-2 py-0.5 text-[11px] font-medium text-primary hover:bg-muted"
+                    >
+                      <FileText aria-hidden="true" className="h-3 w-3" />
+                      {matchedFile.name}
+                    </button>
+                  )}
+                </div>
+                {hasBody && isOpen && (
+                  <div className="space-y-2 border-t border-dashed border-border bg-card px-3 py-2.5 font-mono text-[11.5px] leading-relaxed text-foreground/90">
+                    {fullArgs ? (
+                      <div>
+                        <div className="mb-1 font-sans text-[10.5px] font-semibold uppercase tracking-wide text-muted-foreground">Arguments</div>
+                        <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words rounded border border-border bg-muted/30 p-2">{fullArgs}</pre>
+                      </div>
+                    ) : item.text && item.text.length > 60 ? (
+                      <div className="whitespace-pre-wrap break-words text-muted-foreground">Input: {item.text}</div>
+                    ) : null}
+                    {fullOutput && (
+                      <div>
+                        <div className="mb-1 font-sans text-[10.5px] font-semibold uppercase tracking-wide text-muted-foreground">{isErr ? 'Error' : 'Output'}</div>
+                        <pre className={`max-h-72 overflow-auto whitespace-pre-wrap break-words rounded border p-2 ${isErr ? 'border-destructive/40 bg-destructive/5 text-destructive' : 'border-border bg-muted/30'}`}>{fullOutput}</pre>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </div>
+
+        {agent.status === 'failed' && agent.detail && (
+          <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive whitespace-pre-wrap break-words">
+            {agent.detail}
+          </div>
+        )}
+
+        {live && (
+          <div className="flex items-center gap-2 rounded-lg bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-600 dark:text-amber-400">
+            <span aria-hidden="true" className="h-2 w-2 animate-pulse rounded-full bg-amber-500" />
+            <span>Agent is working… {runningTool?.tool ? `waiting for ${runningTool.tool}` : 'thinking'}</span>
+          </div>
+        )}
+      </>
     )}
   </div>
 }
 
 /**
- * Split Step Rail + Live Agent Activity view for a Python workflow run (#7543).
+ * Full-width Step Rail + Files Created + Unified Live Agent Activity + optional right-side File Preview (#7543, #7648).
  */
 export function CrewLiveRunView({
   workspacePath,
   folder,
   tasks,
   stepCostById,
+  openFilePath,
+  onOpenFile,
+  onCloseFile,
 }: {
   workspacePath: string
   folder: RunFolderInfo
   tasks: string[]
   stepCostById?: Map<string, number>
+  /** Optional externally managed file preview path (from ProjectWorkflowPage). */
+  openFilePath?: string | null
+  onOpenFile?: (path: string) => void
+  onCloseFile?: () => void
 }) {
   const [codeSteps, setCodeSteps] = useState<Record<string, CrewTaskStep[]>>(() => crewTaskStepsApi.peek(workspacePath) ?? {})
   const [outline, setOutline] = useState<RelaySourceGraph | null>(null)
   const [evidence, setEvidence] = useState<RunEvidenceItem[]>([])
+  const [runFiles, setRunFiles] = useState<CrewRunFileItem[]>([])
   const [manualStepId, setManualStepId] = useState<string | null>(null)
   const [activeAgentIndex, setActiveAgentIndex] = useState(0)
+  const [localFilePath, setLocalFilePath] = useState<string | null>(null)
 
-  // Reset manual step selection when switching to a different run folder.
+  const activeFilePath = openFilePath !== undefined ? openFilePath : localFilePath
+  const handleOpenFile = (path: string) => {
+    if (onOpenFile) onOpenFile(path)
+    else {
+      setLocalFilePath(path)
+      requestOpenProjectFile({ path }, true)
+    }
+  }
+  const handleCloseFile = () => {
+    if (onCloseFile) onCloseFile()
+    else setLocalFilePath(null)
+  }
+
   useEffect(() => { setManualStepId(null); setActiveAgentIndex(0) }, [workspacePath, folder.name])
 
   useEffect(() => {
@@ -708,6 +610,14 @@ export function CrewLiveRunView({
     () => buildLiveRunSteps(folder, codeSteps, outline, tasks),
     [folder, codeSteps, outline, tasks],
   )
+  const doneCount = steps.filter(step => step.status === 'done').length
+  const filesRefreshKey = `${folder.name}:${folder.metadata?.status ?? ''}:${doneCount}`
+
+  useEffect(() => {
+    let active = true
+    crewRunFilesApi.get(workspacePath, folder.name).then(list => { if (active) setRunFiles(list) }).catch(() => { if (active) setRunFiles([]) })
+    return () => { active = false }
+  }, [workspacePath, folder.name, filesRefreshKey])
 
   const selectedStepId = (manualStepId && steps.some(step => step.id === manualStepId))
     ? manualStepId
@@ -727,10 +637,8 @@ export function CrewLiveRunView({
       source_call: item.source_call, step_execution_id: item.step_execution_id, step_name: item.step_name,
     }))
 
-  const doneCount = steps.filter(step => step.status === 'done').length
   const runIsActive = runState(folder.metadata) === 'running'
 
-  // Group consecutive steps that share a parallel_group into one visual bracket.
   const railGroups: Array<{ parallel?: string; items: LiveStepItem[] }> = []
   for (const step of steps) {
     const last = railGroups[railGroups.length - 1]
@@ -751,6 +659,9 @@ export function CrewLiveRunView({
         ? 'text-destructive'
         : 'text-muted-foreground'
     const subLine = [step.duration, step.summary].filter(Boolean).join(' · ')
+    const primaryAgent = step.agents.find(a => a.provider || a.model) ?? step.agents[0]
+    const cli = primaryAgent ? formatAgentCli(primaryAgent.provider, primaryAgent.model) : null
+    const badgeLabel = step.kind === 'agent' ? (cli?.cli ?? 'AI') : 'Python'
     return (
       <button
         key={step.id}
@@ -770,12 +681,15 @@ export function CrewLiveRunView({
             <span className="truncate text-[13px] font-medium text-foreground" title={step.title}>
               {step.num}. {step.title}
             </span>
-            <span className={`shrink-0 rounded-full border px-1.5 text-[10px] font-semibold leading-4 ${
-              step.kind === 'agent'
-                ? 'border-violet-500/35 bg-violet-500/10 text-violet-600 dark:text-violet-400'
-                : 'border-border bg-muted text-muted-foreground'
-            }`}>
-              {step.kind === 'agent' ? 'AI' : 'Python'}
+            <span
+              title={cli?.full}
+              className={`shrink-0 rounded-full border px-1.5 text-[10px] font-semibold leading-4 ${
+                step.kind === 'agent'
+                  ? 'border-violet-500/35 bg-violet-500/10 text-violet-600 dark:text-violet-400'
+                  : 'border-border bg-muted text-muted-foreground'
+              }`}
+            >
+              {badgeLabel}
             </span>
           </span>
           {subLine && (
@@ -797,7 +711,7 @@ export function CrewLiveRunView({
             : 'No individual step records were saved for this run. Check the run files or log below.'}
         </div>
         <div className="rounded-xl border border-border bg-card">
-          <CrewRunFiles workspacePath={workspacePath} runFolder={folder.name} />
+          <CrewRunFiles workspacePath={workspacePath} runFolder={folder.name} refreshKey={filesRefreshKey} />
           <CrewRunLog workspacePath={workspacePath} runFolder={folder.name} />
         </div>
       </div>
@@ -813,42 +727,54 @@ export function CrewLiveRunView({
     ? (stepCostById?.get(selectedStep.step?.id ?? '') ?? stepCostById?.get(selectedStep.title))
     : undefined
   const activeAgent = selectedStep?.agents[activeAgentIndex] ?? selectedStep?.agents[0]
+  const activeAgentCli = activeAgent ? formatAgentCli(activeAgent.provider, activeAgent.model) : null
+
+  const gridCols = activeFilePath
+    ? 'grid-cols-1 md:grid-cols-[260px_minmax(0,1fr)] xl:grid-cols-[260px_minmax(0,1fr)_minmax(340px,42%)]'
+    : 'grid-cols-1 md:grid-cols-[260px_minmax(0,1fr)] lg:grid-cols-[280px_minmax(0,1fr)]'
 
   return (
-    <div data-testid="crew-live-run-view" className="grid grid-cols-1 items-start gap-4 md:grid-cols-[270px_minmax(0,1fr)]">
-      {/* Left: Step rail */}
-      <section aria-label="Workflow steps" className="overflow-hidden rounded-xl border border-border bg-card">
-        <div className="flex items-center justify-between border-b border-border px-3.5 py-2.5 text-xs font-semibold">
-          <span>Steps</span>
-          <span className="font-normal tabular-nums text-muted-foreground">{doneCount} of {steps.length} done</span>
-        </div>
-        <div className="space-y-1 p-2">
-          {railGroups.map((group, idx) => group.parallel && group.items.length > 1 ? (
-            <div key={`par:${group.parallel}:${idx}`} className="space-y-1 rounded-lg border border-dashed border-border bg-muted/35 p-1.5">
-              <p className="px-1 text-[10.5px] font-semibold uppercase tracking-wide text-muted-foreground">
-                {group.items.some(item => item.status === 'running') ? 'Running in parallel' : 'Ran in parallel'}
-              </p>
-              {group.items.map(renderStepButton)}
-            </div>
-          ) : (
-            group.items.map(renderStepButton)
-          ))}
-        </div>
-      </section>
+    <div data-testid="crew-live-run-view" className={`grid items-start gap-3 ${gridCols}`}>
+      {/* Left column: Step rail + Files created */}
+      <div className="space-y-3">
+        <section aria-label="Workflow steps" className="overflow-hidden rounded-xl border border-border bg-card">
+          <div className="flex items-center justify-between border-b border-border px-3.5 py-2.5 text-xs font-semibold">
+            <span>Steps</span>
+            <span className="font-normal tabular-nums text-muted-foreground">{doneCount} of {steps.length} done</span>
+          </div>
+          <div className="space-y-1 p-2">
+            {railGroups.map((group, idx) => group.parallel && group.items.length > 1 ? (
+              <div key={`par:${group.parallel}:${idx}`} className="space-y-1 rounded-lg border border-dashed border-border bg-muted/35 p-1.5">
+                <p className="px-1 text-[10.5px] font-semibold uppercase tracking-wide text-muted-foreground">
+                  {group.items.some(item => item.status === 'running') ? 'Running in parallel' : 'Ran in parallel'}
+                </p>
+                {group.items.map(renderStepButton)}
+              </div>
+            ) : (
+              group.items.map(renderStepButton)
+            ))}
+          </div>
+        </section>
 
-      {/* Right: Selected step & live agent activity */}
+        <CrewRunFiles workspacePath={workspacePath} runFolder={folder.name} refreshKey={filesRefreshKey} card />
+      </div>
+
+      {/* Center column: Selected step & unified live agent activity */}
       {selectedStep && (
-        <section aria-label="Selected step activity" className="overflow-hidden rounded-xl border border-border bg-card">
+        <section aria-label="Selected step activity" className="min-w-0 overflow-hidden rounded-xl border border-border bg-card">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
             <div className="flex min-w-0 items-center gap-2">
               <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${dotClasses(selectedStep.status)}`} />
               <h2 className="truncate text-[14.5px] font-semibold text-foreground">{selectedStep.title}</h2>
-              <span className={`shrink-0 rounded-full border px-2 text-[10px] font-semibold leading-4 ${
-                selectedStep.kind === 'agent'
-                  ? 'border-violet-500/35 bg-violet-500/10 text-violet-600 dark:text-violet-400'
-                  : 'border-border bg-muted text-muted-foreground'
-              }`}>
-                {selectedStep.kind === 'agent' ? 'AI agent' : 'Python step'}
+              <span
+                title={activeAgentCli?.full}
+                className={`shrink-0 rounded-full border px-2 text-[10.5px] font-semibold leading-4 ${
+                  selectedStep.kind === 'agent'
+                    ? 'border-violet-500/35 bg-violet-500/10 text-violet-600 dark:text-violet-400'
+                    : 'border-border bg-muted text-muted-foreground'
+                }`}
+              >
+                {selectedStep.kind === 'agent' ? (activeAgentCli?.cli ?? 'AI agent') : 'Python step'}
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-2.5 text-xs tabular-nums text-muted-foreground">
@@ -876,26 +802,36 @@ export function CrewLiveRunView({
               <div className="space-y-3">
                 {selectedStep.agents.length > 1 && (
                   <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Agents in this step">
-                    {selectedStep.agents.map((agent, idx) => (
-                      <button
-                        key={agent.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={idx === activeAgentIndex}
-                        onClick={() => setActiveAgentIndex(idx)}
-                        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${
-                          idx === activeAgentIndex
-                            ? 'border-primary/50 bg-primary/10 text-primary'
-                            : 'border-border bg-background text-muted-foreground hover:bg-muted'
-                        }`}
-                      >
-                        <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${dotClasses(toStepStatus(agent.status))}`} />
-                        {agent.name || `Agent ${idx + 1}`}
-                      </button>
-                    ))}
+                    {selectedStep.agents.map((agent, idx) => {
+                      const tabCli = formatAgentCli(agent.provider, agent.model)
+                      return (
+                        <button
+                          key={agent.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={idx === activeAgentIndex}
+                          onClick={() => setActiveAgentIndex(idx)}
+                          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${
+                            idx === activeAgentIndex
+                              ? 'border-primary/50 bg-primary/10 text-primary'
+                              : 'border-border bg-background text-muted-foreground hover:bg-muted'
+                          }`}
+                        >
+                          <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${dotClasses(toStepStatus(agent.status))}`} />
+                          <span>{agent.name || `Agent ${idx + 1}`}</span>
+                          {tabCli && <span className="text-[10.5px] opacity-75">· {tabCli.cli}</span>}
+                        </button>
+                      )
+                    })}
                   </div>
                 )}
-                <LiveAgentStream workspacePath={workspacePath} runFolder={folder.name} agent={activeAgent} />
+                <LiveAgentStream
+                  workspacePath={workspacePath}
+                  runFolder={folder.name}
+                  agent={activeAgent}
+                  runFiles={runFiles}
+                  onOpenFile={handleOpenFile}
+                />
               </div>
             ) : (
               <div className="space-y-3">
@@ -924,13 +860,24 @@ export function CrewLiveRunView({
                   </div>
                 )}
                 <div className="-mx-4 border-t border-border pt-1">
-                  <CrewRunFiles workspacePath={workspacePath} runFolder={folder.name} />
                   <CrewRunLog workspacePath={workspacePath} runFolder={folder.name} />
                 </div>
               </div>
             )}
           </div>
         </section>
+      )}
+
+      {/* Right split file preview on xl+; slide-over drawer below xl (#7648) */}
+      {activeFilePath && (
+        <>
+          <div className="hidden xl:block">
+            <ProjectFilePreviewPane path={activeFilePath} onClose={handleCloseFile} mode="split" />
+          </div>
+          <div className="xl:hidden">
+            <ProjectFilePreviewPane path={activeFilePath} onClose={handleCloseFile} mode="drawer" />
+          </div>
+        </>
       )}
     </div>
   )

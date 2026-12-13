@@ -63,7 +63,8 @@ export function taskStepRows(codeSteps: CrewTaskStep[], recorded: RunPythonStep[
 
 const dotState = (status?: string) => status === 'running' ? 'running' : status === 'failed' ? 'stopped' : status ? 'finished' : 'idle'
 
-function summary(rows: TaskStepRow[], anyRun: boolean): string {
+function summary(rows: TaskStepRow[], anyRun: boolean, simplified: boolean): string | undefined {
+  if (simplified && rows.length === 0) return undefined
   const count = `${rows.length} step${rows.length === 1 ? '' : 's'}`
   const ran = rows.filter(row => row.recorded)
   if (!ran.length) return anyRun ? `${count} · not in the latest run` : count
@@ -84,7 +85,7 @@ function FileButton({ file, onOpen }: { file: string; onOpen: (file: string) => 
  * The tasks of a workflow whose `task` input picks between them, one row each, with the steps the latest run
  * recorded for that task. Before any run, only the names show.
  */
-export function CrewWorkflowTasks({ tasks, descriptions = {}, workspacePath, files = [], onOpenFile, runActive = false, runningTask, latestSteps, onAskTask, onRunTask, onDeleteTask }: {
+export function CrewWorkflowTasks({ tasks, descriptions = {}, workspacePath, files = [], onOpenFile, runActive = false, runningTask, latestSteps, onAskTask, onRunTask, onDeleteTask, simplified = false }: {
   tasks: string[]
   /** One plain line per task, keyed by task name. A task without one shows "No description yet." */
   descriptions?: Record<string, string>
@@ -104,6 +105,8 @@ export function CrewWorkflowTasks({ tasks, descriptions = {}, workspacePath, fil
   onRunTask?: (task: string) => Promise<void>
   /** Delete is a request to the Crew's agent: a task is code in the script, so the page does not remove it itself. */
   onDeleteTask?: (task: string) => void | Promise<void>
+  /** Hide duplicate Run all / Run now / Ask row buttons and "0 steps · not in the latest run" clutter (#7648). */
+  simplified?: boolean
 }) {
   const [codeSteps, setCodeSteps] = useState<Record<string, CrewTaskStep[]>>(() => (workspacePath ? crewTaskStepsApi.peek(workspacePath) : undefined) ?? {})
   useEffect(() => {
@@ -139,7 +142,7 @@ export function CrewWorkflowTasks({ tasks, descriptions = {}, workspacePath, fil
     })}
   </div>
   return <PageCard title="Tasks" hint="The jobs this workflow can do." testId="crew-workflow-tasks"
-    action={onRunTask && tasks.length > 1 ? <RowButton title="Start every task now" disabled={starting !== null} onClick={() => void startAll()}>{starting !== null ? 'Starting…' : 'Run all'}</RowButton> : undefined}>
+    action={!simplified && onRunTask && tasks.length > 1 ? <RowButton title="Start every task now" disabled={starting !== null} onClick={() => void startAll()}>{starting !== null ? 'Starting…' : 'Run all'}</RowButton> : undefined}>
     {tasks.map(task => {
       const rows = taskStepRows(codeSteps[taskFileName(task)] ?? [], byTask.get(task) ?? [])
       const ownFile = taskFileName(task)
@@ -148,18 +151,23 @@ export function CrewWorkflowTasks({ tasks, descriptions = {}, workspacePath, fil
       const isRunning = runningAt >= 0 || (runActive && runningTask === task)
       const runningLine = isRunning ? <span className="font-medium text-amber-700 dark:text-amber-300">Running now{runningAt >= 0 ? ` · step ${runningAt + 1} of ${rows.length}: ${rows[runningAt].title}` : ''}</span> : undefined
       const note = notes[task]
-      const action = (onAskTask || onRunTask || onDeleteTask) && <span className="flex items-center gap-1">
+      const action = !simplified && (onAskTask || onRunTask || onDeleteTask) ? <span className="flex items-center gap-1">
         {onAskTask && <RowButton title={`Ask about the task ${task}`} onClick={() => void onAskTask(task)}>Ask</RowButton>}
         {onRunTask && <RowButton title={`Run the task ${task} now`} disabled={starting !== null} onClick={() => void start(task)}>{starting === task ? 'Starting…' : 'Run now'}</RowButton>}
         {onDeleteTask && <button type="button" title={`Delete the task ${task}`} aria-label={`Delete the task ${task}`} onClick={() => void onDeleteTask(task)}
           className="grid h-8 w-8 place-items-center rounded-full text-muted-foreground hover:bg-muted hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><Trash2 className="h-4 w-4" aria-hidden="true" /></button>}
-      </span>
+      </span> : undefined
+      const canExpand = !simplified || rows.length > 0 || Boolean(onOpenFile && taskFile)
       return <PageRow key={task} testId={`workflow-task-${task}`} title={<>{task}{isRunning && <RunningTag />}</>}
-        lines={[descriptions[task] || 'No description yet.', runningLine ?? summary(rows, latestSteps.length > 0), note && <span className={note.failed ? 'text-destructive' : ''}>{note.text}</span>]} action={action} open={open.has(task)} onToggle={() => toggle(task)}>
-        {rows.length ? stepRows(rows) : <p className="text-muted-foreground">No steps found in this task's code yet.</p>}
-        {onOpenFile && taskFile && <div className="flex flex-wrap items-center gap-2 pt-3"><span className="text-xs font-semibold">File</span><FileButton file={taskFile} onOpen={onOpenFile} /></div>}
+        lines={[descriptions[task] || 'No description yet.', runningLine ?? summary(rows, latestSteps.length > 0, simplified), note && <span className={note.failed ? 'text-destructive' : ''}>{note.text}</span>]} action={action} open={canExpand ? open.has(task) : undefined} onToggle={canExpand ? () => toggle(task) : undefined}>
+        {canExpand && (
+          <>
+            {rows.length ? stepRows(rows) : <p className="text-muted-foreground">No steps found in this task's code yet.</p>}
+            {onOpenFile && taskFile && <div className="flex flex-wrap items-center gap-2 pt-3"><span className="text-xs font-semibold">File</span><FileButton file={taskFile} onOpen={onOpenFile} /></div>}
+          </>
+        )}
       </PageRow>
     })}
-    {other.length > 0 && <PageRow testId="workflow-task-other" title="Other steps" lines={[`${other.length} step${other.length === 1 ? '' : 's'} not in a task's file`]} open={open.has('')} onToggle={() => toggle('')}>{stepRows(taskStepRows([], other))}</PageRow>}
+    {other.length > 0 && <PageRow testId="workflow-task-other" title={simplified ? 'Steps from latest run' : 'Other steps'} lines={[simplified ? `${other.length} step${other.length === 1 ? '' : 's'}` : `${other.length} step${other.length === 1 ? '' : 's'} not in a task's file`]} open={open.has('')} onToggle={() => toggle('')}>{stepRows(taskStepRows([], other))}</PageRow>}
   </PageCard>
 }
