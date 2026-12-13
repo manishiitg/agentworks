@@ -1,0 +1,94 @@
+package server
+
+import (
+	"encoding/json"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/companyskills"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/skills"
+)
+
+func TestCatalogPluginJoin(t *testing.T) {
+	visible := []companyskills.SkillSummary{{Slug: "guide", Name: "Guide", Version: "current", PublishedBy: "hidden-author", AllowedUsers: []string{"hidden-user"}}}
+	inv := &skills.WorkspaceInventory{}
+	calls := 0
+	inventory := func() (*skills.WorkspaceInventory, error) { calls++; return inv, nil }
+	for _, refs := range [][]catalogPluginRef{{}, {{"company:missing", "unknown"}}} {
+		rows, err := joinCatalogPlugins(visible, refs, inventory)
+		if err != nil || len(rows) != 0 || calls != 0 {
+			t.Fatal("hidden references touched project inventory")
+		}
+	}
+	for _, tc := range []struct {
+		marker string
+		edited bool
+		state  string
+	}{
+		{"", false, "name_conflict"},
+		{`{"slug":"guide","version":"current","mine":"personal"}`, false, "name_conflict"},
+		{`{"slug":"other","version":"current"}`, false, "name_conflict"},
+		{`{"slug":"guide","version":"older"}`, false, "different_version"},
+		{`{"slug":"guide","version":"current"}`, true, "local_changes"},
+		{`{"slug":"guide","version":"current"}`, false, "installed"},
+	} {
+		inv.Skills = []skills.Skill{{FolderName: "guide", BrainSource: tc.marker, BrainEdited: tc.edited}}
+		refs := []catalogPluginRef{{"company:guide", "older"}, {"company:guide", "current"}, {"company:hidden", "hidden-version"}}
+		rows, err := joinCatalogPlugins(visible, refs, inventory)
+		raw, _ := json.Marshal(rows)
+		if err != nil || len(rows) != 1 || rows[0].State != tc.state || !rows[0].VersionDiffers || strings.Contains(string(raw), "hidden") {
+			t.Fatalf("%s: %s %v", tc.state, raw, err)
+		}
+	}
+}
+
+func TestCatalogPluginRecipient(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	f, _ := newExternalCrewCommandFixture(t, func(r *gin.Engine) {
+		r.POST("/api/skills/workspace/list", func(c *gin.Context) { c.JSON(200, gin.H{"documents": []any{}}) })
+	})
+	store, err := companySkillsStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	author := companyskills.Actor{UserID: "other"}
+	summary, err := store.PublishFor(author, "guide", []companyskills.SkillFileInput{{Path: "SKILL.md", Content: "---\nname: guide\ndescription: sample\n---\nprivate body"}}, "users", []string{"owner"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := mux.NewRouter()
+	RegisterSkillRoutes(router, f.api)
+	check := func(user string, available bool) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, adminRequest("POST", "/skills/plugins/packages?workspace_path="+externalCommandCrewRoot, `{"action":"resolve","id":"company:guide","digest":"earlier","actor":"other"}`, &UserClaims{UserID: user, Username: user}, nil))
+		if user != "owner" {
+			if w.Code == 200 {
+				t.Fatal("unrelated project accepted")
+			}
+			return
+		}
+		var out struct {
+			Plugins []resolvedCatalogPlugin `json:"plugins"`
+		}
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &out) != nil || strings.Contains(w.Body.String(), "private body") {
+			t.Fatalf("unexpected response %d %s", w.Code, w.Body.String())
+		}
+		if available {
+			if len(out.Plugins) != 1 || out.Plugins[0].State != "available" || out.Plugins[0].Digest != summary.Version || !out.Plugins[0].VersionDiffers {
+				t.Fatalf("missing available release %s", w.Body.String())
+			}
+		} else if strings.TrimSpace(w.Body.String()) != `{"plugins":[]}` {
+			t.Fatalf("revocation leaked metadata %s", w.Body.String())
+		}
+	}
+	check("owner", true)
+	check("other", false)
+	if _, err = store.UpdateAccess(author, "guide", "users", []string{"other"}); err != nil {
+		t.Fatal(err)
+	}
+	check("owner", false)
+}
