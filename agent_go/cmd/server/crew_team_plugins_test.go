@@ -1,43 +1,100 @@
 package server
 
 import (
+	"encoding/json"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/companyskills"
+	"net/http/httptest"
 	"testing"
 )
 
-// #7642: two devices share a recipient's dismissals, not the publisher's.
+// #7642: two sessions share an account's dismissal, not the publisher's.
+// Exercise committed publication and access changes, not mocked discovery.
 func TestTeamPluginRecipientNotices(t *testing.T) {
-	items := []companyskills.SkillSummary{
-		{Slug: "guide", Name: "Guide", Version: "v1", AllowedTeams: []string{"one"}, PublishedBy: "author"},
-		{Slug: "other", Version: "v1", AllowedTeams: []string{"two"}},
-		{Slug: "direct", Version: "v1", AllowedUsers: []string{"member"}},
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	f, _ := newExternalCrewCommandFixture(t)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","products":["work"]},{"id":"other","products":["work"]},{"id":"invited","products":["work"]}]}`)
+	team := crewTeam{ProjectID: "team", OwnerID: "owner", On: true, People: []crewTeamPerson{{UserID: "other"}, {UserID: "invited", Invited: true}}, Folder: crewTeamFolder{ID: "shared", Folders: []string{"team"}}}
+	if err := writeCrewTeam(team); err != nil {
+		t.Fatal(err)
 	}
-	check := func(user, notice string, prior map[string]string) ([]teamPluginRow, map[string]string) {
-		return teamPluginSnapshot(items, user, "one", notice, []string{"one", "two"}, prior)
+	store, err := companySkillsStore()
+	if err != nil {
+		t.Fatal(err)
 	}
-	baseline, _ := check("member", "", nil)
-	if len(baseline) != 1 || baseline[0].Notice != "" {
-		t.Fatal("historical or unrelated notice")
+	author := companyskills.Actor{UserID: "owner"}
+	rows := func(user, dismiss string, want int) []teamPluginRow {
+		t.Helper()
+		args := map[string]string{"action": "setup_plugins"}
+		if dismiss != "" {
+			args["action"] = "setup_plugin_dismiss"
+			args["plugin_notice"] = dismiss
+		}
+		raw, _ := json.Marshal(args)
+		w := httptest.NewRecorder()
+		f.api.handleCrewTeamChecklists(w, adminRequest("POST", "/api/crew-teams/team/checklists", string(raw), &UserClaims{UserID: user, Username: user}, map[string]string{"project": "team"}))
+		if w.Code != want {
+			t.Fatalf("want %d, got %d: %s", want, w.Code, w.Body.String())
+		}
+		if want != 200 {
+			return nil
+		}
+		var response struct{ Plugins []teamPluginRow }
+		if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+			t.Fatal(err)
+		}
+		return response.Plugins
 	}
-	own, _ := check("author", "", map[string]string{})
+	files := []companyskills.SkillFileInput{
+		{Path: "plugin.json", Content: `{"name":"guide","description":"two guides"}`},
+		{Path: "skills/first/SKILL.md", Content: "---\nname: first\ndescription: sample\n---\nprivate guide"},
+		{Path: "skills/second/SKILL.md", Content: "---\nname: second\ndescription: sample\n---\nsample"},
+	}
+	opts := companyskills.PublishOptions{Access: "users", AllowedTeams: []string{"team"}, AllowPlugin: true}
+	preview, err := store.PublishWithOptions(author, "", files, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !preview.PreviewOnly || len(rows("other", "", 200)) != 0 {
+		t.Fatal("preview leaked before publish")
+	}
+	opts.PluginPreview = preview.PluginPreview
+	_, err = store.PublishWithOptions(author, "", files, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows("invited", "", 403)
+	own := rows("owner", "", 200)
 	if len(own) != 1 || own[0].Notice != "" {
-		t.Fatal("publisher notified")
+		t.Fatal("publisher should see a quiet listing")
 	}
-	first, ledger := check("member", "", map[string]string{})
+	first := rows("other", "", 200)
+	if len(first) != 1 || first[0].ID != "company-plugin:guide" || first[0].Notice == "" {
+		t.Fatal("missing first share")
+	}
 	event := first[0].Notice
-	items[0].Version = "v2"
-	second, ledger := check("member", "", ledger)
-	if event == "" || second[0].Notice != event {
-		t.Fatal("missing or duplicate notice")
+	change := func(teams ...string) {
+		t.Helper()
+		if _, err := store.UpdateAccess(author, "guide", "users", []string{"other"}, teams); err != nil {
+			t.Fatal(err)
+		}
 	}
-	_, ledger = check("member", event, ledger)
-	second, ledger = check("member", "", ledger)
-	if second[0].Notice != "" {
-		t.Fatal("dismissal lost")
+	change("team")
+	if rows("other", "", 200)[0].Notice != event {
+		t.Fatal("repeated access edit created a second alert")
 	}
-	items[0].AllowedTeams = nil
-	revoked, _ := check("member", "", ledger)
-	if len(revoked) != 0 {
-		t.Fatal("revoked item still shown")
+	rows("other", event, 200)
+	if rows("other", "", 200)[0].Notice != "" {
+		t.Fatal("dismissal lost across sessions")
+	}
+	change()
+	if len(rows("other", "", 200)) != 0 {
+		t.Fatal("direct permission leaked into Team list")
+	}
+	change("team")
+	change()
+	change("team")
+	if fresh := rows("other", event, 200)[0].Notice; fresh == "" || fresh == event {
+		t.Fatal("stale dismissal hid new share")
 	}
 }
