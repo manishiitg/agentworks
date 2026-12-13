@@ -198,3 +198,124 @@ func TestPluginReleaseLifecycle(t *testing.T) {
 		t.Fatal("unreferenced guide retained")
 	}
 }
+
+func TestPersonalPluginScopes(t *testing.T) {
+	base := t.TempDir()
+	state := filepath.Join(base, "state")
+	docs := filepath.Join(base, "docs")
+	t.Setenv("AGENTWORKS_STATE_ROOT", state)
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+	old := viper.GetString("docs-dir")
+	viper.Set("docs-dir", docs)
+	t.Cleanup(func() { viper.Set("docs-dir", old) })
+	projects := map[string]any{}
+	for _, name := range []string{"first", "second", "other"} {
+		owner := "owner"
+		if name == "other" {
+			owner = "other"
+		}
+		dir := filepath.Join(base, name)
+		if err := os.MkdirAll(filepath.Join(dir, ".agentworks"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		projects["work/"+name] = map[string]any{"product": "work", "folder": name, "owner_id": owner, "project_id": "id-" + name, "local_root": dir}
+	}
+	for _, dir := range []string{docs, filepath.Join(state, "ownership")} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, _ := json.Marshal(map[string]any{"projects": projects})
+	if err := os.WriteFile(filepath.Join(state, "ownership", "projects.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	router := gin.New()
+	router.POST("/plugins", handlePluginPackages)
+	router.POST("/list", handleWorkspaceSkillList)
+	router.POST("/files", handleWorkspaceSkillFiles)
+	call := func(project, actor, route string, arg map[string]any, want int) string {
+		t.Helper()
+		arg["workspace_path"] = "Crew/" + project
+		body, _ := json.Marshal(arg)
+		req := httptest.NewRequest("POST", route, bytes.NewReader(body))
+		req.Header.Set("X-Plugin-Actor", actor)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("%s %s: %d %s", project, route, rec.Code, rec.Body.String())
+		}
+		return rec.Body.String()
+	}
+	var buf bytes.Buffer
+	z := zip.NewWriter(&buf)
+	for path, text := range map[string]string{"pkg/plugin.json": `{"name":"demo-pack","version":"1","skills":"./skills"}`, "pkg/skills/demo/SKILL.md": "---\nname: demo\ndescription: demo\n---\nprivate-guide", "pkg/skills/demo/note.md": "support", "pkg/skills/other/SKILL.md": "---\nname: other\ndescription: other\n---\nproject-guide"} {
+		f, err := z.Create(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = f.Write([]byte(text)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	install := func(scope, name string) pluginRecord {
+		prefix := ""
+		if scope == "personal" {
+			prefix = "personal:"
+		}
+		in := map[string]any{"scope": scope, "action": prefix + "inspect", "archive": buf.Bytes()}
+		var result pluginResult
+		if err := json.Unmarshal([]byte(call("first", "owner", "/plugins", in, 200)), &result); err != nil || result.Preview == nil {
+			t.Fatal(err)
+		}
+		in["digest"] = result.Preview.Digest
+		in["selected"] = []string{name}
+		if scope == "personal" {
+			in["scope"] = "project"
+			in["action"] = "install"
+			call("first", "owner", "/plugins", in, 400)
+			in["scope"] = scope
+		}
+		in["action"] = prefix + "install"
+		if err := json.Unmarshal([]byte(call("first", "owner", "/plugins", in, 200)), &result); err != nil {
+			t.Fatal(err)
+		}
+		if scope == "personal" {
+			return result.Personal[0]
+		}
+		return result.Installed[0]
+	}
+	own := install("personal", "demo")
+	check := func(project, actor string, want bool) {
+		t.Helper()
+		if strings.Contains(call(project, actor, "/list", map[string]any{}, 200), "private-guide") != want {
+			t.Fatalf("visibility %s %s", project, actor)
+		}
+	}
+	check("second", "owner", true)
+	check("second", "", false)
+	check("second", "other", false)
+	check("other", "owner", false)
+	check("other", "other", false)
+	files := map[string]any{"name": "demo"}
+	if !strings.Contains(call("second", "owner", "/files", files, 200), "note.md") {
+		t.Fatal("support missing")
+	}
+	call("second", "other", "/files", files, 404)
+	pin := install("project", "other")
+	check("first", "owner", false)
+	check("second", "owner", true)
+	remove := map[string]any{"action": "remove", "id": pin.Current.ID, "base": pin.Current.Digest}
+	call("first", "owner", "/plugins", remove, 200)
+	check("first", "owner", true)
+	pin = install("project", "other")
+	remove = map[string]any{"action": "personal:remove", "scope": "personal", "id": own.Current.ID, "base": own.Current.Digest}
+	call("first", "other", "/plugins", remove, 400)
+	call("second", "owner", "/plugins", remove, 200)
+	check("second", "owner", false)
+	if !strings.Contains(call("first", "owner", "/list", map[string]any{}, 200), "project-guide") {
+		t.Fatal("pin lost")
+	}
+}

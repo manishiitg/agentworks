@@ -1,6 +1,7 @@
 package skills
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -229,11 +230,15 @@ func (c *WorkspaceAPIClient) DeleteFolder(folderPath string) error {
 // GetSkillIn resolves only skills owned by this workspace. Discovery performs
 // the one-time migration of saved legacy attachments before returning files.
 func GetSkillIn(workspaceAPIURL, workspacePath, folderName string) (*Skill, error) {
+	return getSkillFor(context.Background(), workspaceAPIURL, workspacePath, folderName)
+}
+
+func getSkillFor(ctx context.Context, workspaceAPIURL, workspacePath, folderName string) (*Skill, error) {
 	name, err := ValidateSkillName(folderName)
 	if err != nil {
 		return nil, err
 	}
-	inventory, err := DiscoverSkillsIn(workspaceAPIURL, workspacePath)
+	inventory, err := DiscoverSkillsFor(ctx, workspaceAPIURL, workspacePath)
 	if err != nil {
 		return nil, err
 	}

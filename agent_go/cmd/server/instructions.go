@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"path"
@@ -478,10 +479,14 @@ func buildWorkflowContextPromptWithLabels(paths []string, labels map[string]stri
 // installed skills identically — a skill readable in one and not the other is
 // the kind of divergence that only shows up as an agent behaving differently
 // in a workflow than in chat.
-func installedSkillResolver(workspacePath string) mcpagent.InstalledSkillResolver {
+func installedSkillResolver(workspacePath, session, actor string) mcpagent.InstalledSkillResolver {
 	read := skills.NewInstalledSkillReader(getWorkspaceAPIURL(), workspacePath)
 	return func(skillName, relPath string) (mcpagent.InstalledSkillFile, error) {
-		file, err := read(skillName, relPath)
+		reader := read
+		if isOwnerOriginatedTurn(session, actor) {
+			reader = skills.NewInstalledSkillReaderFor(skills.WithPluginActor(context.Background(), actor), getWorkspaceAPIURL(), workspacePath)
+		}
+		file, err := reader(skillName, relPath)
 		if err != nil {
 			return mcpagent.InstalledSkillFile{}, err
 		}

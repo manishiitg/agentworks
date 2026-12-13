@@ -1,6 +1,7 @@
 package skills
 
 import (
+	"context"
 	"crypto/sha256"
 	"fmt"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/productpolicy"
@@ -27,6 +28,10 @@ type InstalledSkillFile struct {
 // differently on each provider. This grants no new access — the session's
 // folder guard already exposes skills/ — it only lets the agent ask by name.
 func NewInstalledSkillReader(workspaceAPIURL, workspacePath string) func(string, string) (InstalledSkillFile, error) {
+	return NewInstalledSkillReaderFor(context.Background(), workspaceAPIURL, workspacePath)
+}
+
+func NewInstalledSkillReaderFor(ctx context.Context, workspaceAPIURL, workspacePath string) func(string, string) (InstalledSkillFile, error) {
 	return func(skillName, relPath string) (InstalledSkillFile, error) {
 		// The name is joined into a workspace path just like relPath below, so it
 		// gets the same host-boundary check. read_skill supplies it directly, so
@@ -70,7 +75,7 @@ func NewInstalledSkillReader(workspaceAPIURL, workspacePath string) func(string,
 		}
 
 		if clean == SkillFileName {
-			skill, err := GetSkillIn(workspaceAPIURL, workspacePath, name)
+			skill, err := getSkillFor(ctx, workspaceAPIURL, workspacePath, name)
 			if err != nil {
 				return InstalledSkillFile{}, err
 			}
@@ -78,15 +83,15 @@ func NewInstalledSkillReader(workspaceAPIURL, workspacePath string) func(string,
 			return InstalledSkillFile{
 				Content:        skill.Content,
 				Description:    skill.Frontmatter.Description,
-				AvailableFiles: installedSkillFileNames(workspaceAPIURL, workspacePath, name),
+				AvailableFiles: installedSkillFileNames(ctx, workspaceAPIURL, workspacePath, name),
 			}, nil
 		}
-		for _, file := range loadSkillSupportingFilesIn(workspaceAPIURL, workspacePath, name) {
+		for _, file := range loadSkillSupportingFilesFor(ctx, workspaceAPIURL, workspacePath, name) {
 			if file.RelPath == clean {
 				if !utf8.Valid(file.Content) {
 					return InstalledSkillFile{}, fmt.Errorf("cannot read binary skill file as text")
 				}
-				return InstalledSkillFile{Content: string(file.Content), AvailableFiles: installedSkillFileNames(workspaceAPIURL, workspacePath, name)}, nil
+				return InstalledSkillFile{Content: string(file.Content), AvailableFiles: installedSkillFileNames(ctx, workspaceAPIURL, workspacePath, name)}, nil
 			}
 		}
 
@@ -96,9 +101,9 @@ func NewInstalledSkillReader(workspaceAPIURL, workspacePath string) func(string,
 
 // installedSkillFileNames lists what else the agent could read. Best-effort:
 // an empty list is a weaker result, not a failed read.
-func installedSkillFileNames(workspaceAPIURL, workspacePath, name string) []string {
+func installedSkillFileNames(ctx context.Context, workspaceAPIURL, workspacePath, name string) []string {
 	names := []string{SkillFileName}
-	for _, file := range loadSkillSupportingFilesIn(workspaceAPIURL, workspacePath, name) {
+	for _, file := range loadSkillSupportingFilesFor(ctx, workspaceAPIURL, workspacePath, name) {
 		names = append(names, file.RelPath)
 	}
 	return names

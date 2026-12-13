@@ -172,7 +172,7 @@ function ProjectPluginList({ workspacePath, ...props }: {
     const load = () => {
       const request = ++generation
       void skillsApi.packages(workspacePath, { action: 'list' }).then(result => {
-        if (request === generation) { setRecords(result.installed); setFailed(false) }
+        if (request === generation) { setRecords([...result.installed, ...(result.personal ?? []).filter(p => !result.installed.some(pin => pin.current.id === p.current.id)).map(p => ({ ...p, scope: 'personal' as const }))]); setFailed(false) }
       }).catch(() => { if (request === generation) setFailed(true) })
     }
     load()

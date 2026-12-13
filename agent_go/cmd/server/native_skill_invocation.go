@@ -258,7 +258,7 @@ func appendProjectSkillChoices(r *http.Request, out *nativeSkillCatalog, request
 	if workspacePath == "" {
 		return
 	}
-	inv, err := skills.DiscoverSkillsIn(getWorkspaceAPIURL(), workspacePath)
+	inv, err := skills.DiscoverSkillsFor(skills.WithPluginActor(r.Context(), personalPluginActor(r.Context(), workspacePath)), getWorkspaceAPIURL(), workspacePath)
 	if err != nil || inv == nil || len(inv.Skills) == 0 {
 		return
 	}

@@ -5387,6 +5387,15 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 			//    rather than in the prompt-section registry below.
 			syncWorkspaceCompanySkillsIfNeeded(r.Context(), companySkillActor(r.Context(), currentUserIsAdmin(r)), getWorkspaceAPIURL(), chatWorkingFolder)
 			identitySkillNames := skills.WithAgentBrowserCapability(req.SelectedSkills, buildChatBrowserConfig(req).HasAgentBrowser)
+			pluginActor := personalPluginActor(r.Context(), chatWorkingFolder)
+			if len(identitySkillNames) > 0 || pluginActor != "" {
+				// read_skill can also serve a skill installed in this workspace
+				// but not attached, so a router skill names the specialists and
+				// the agent asks by name instead of shelling out to a path.
+				if err := llmAgent.SetInstalledSkillResolver(chatWorkingFolder, installedSkillResolver(chatWorkingFolder, sessionID, pluginActor)); err != nil {
+					logfWithContext(queryLogCtx, "[SKILLS] Failed to configure installed-skill resolver: %v", err)
+				}
+			}
 			if len(identitySkillNames) > 0 {
 				// Phase 3 rewire: skills are now first-class on the agent.
 				// mcpagent's ensureSystemPrompt auto-injects the progressive-
@@ -5399,12 +5408,6 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 				// lookup, so those skills never attached — and read_skill, which
 				// serves only ATTACHED skills, then had nothing to read. That is
 				// what surfaced in chat as "the skill reader was blocked".
-				// read_skill can also serve a skill installed in this workspace
-				// but not attached, so a router skill names the specialists and
-				// the agent asks by name instead of shelling out to a path.
-				if err := llmAgent.SetInstalledSkillResolver(chatWorkingFolder, installedSkillResolver(chatWorkingFolder)); err != nil {
-					logfWithContext(queryLogCtx, "[SKILLS] Failed to configure installed-skill resolver: %v", err)
-				}
 				attached := skills.LoadAttachableIn(getWorkspaceAPIURL(), chatWorkingFolder, identitySkillNames)
 				if resolvedProfile != nil {
 					attached = agentprofiles.FeatureSkillsForSession(resolvedProfile.Definition, attached)

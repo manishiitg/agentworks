@@ -171,10 +171,14 @@ func lazySkillBody(filePath, folderName, body string) string {
 // loadSkillSupportingFilesIn reads supporting files from the resolved workspace
 // skill folder. The service validates paths and preserves binary assets.
 func loadSkillSupportingFilesIn(workspaceAPIURL, workspacePath, folderName string) []llmtypes.SkillFile {
+	return loadSkillSupportingFilesFor(context.Background(), workspaceAPIURL, workspacePath, folderName)
+}
+
+func loadSkillSupportingFilesFor(ctx context.Context, workspaceAPIURL, workspacePath, folderName string) []llmtypes.SkillFile {
 	var result struct {
 		Files []llmtypes.SkillFile `json:"files"`
 	}
-	if err := workspaceSkillOperation(context.Background(), workspaceAPIURL, "files", workspacePath, folderName, &result); err != nil {
+	if err := workspaceSkillOperation(ctx, workspaceAPIURL, "files", workspacePath, folderName, &result); err != nil {
 		log.Printf("[SKILLS] Could not load skill %q files from %s: %v", folderName, workspacePath, err)
 		return nil
 	}

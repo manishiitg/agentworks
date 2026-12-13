@@ -29,6 +29,7 @@ var slug = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,99}$`)
 var repoPattern = regexp.MustCompile(`^(?:https://github\.com/)?([A-Za-z0-9_-]+/[A-Za-z0-9_.-]+)(?:/tree/([A-Za-z0-9_.-]+)(/[^?#]*)?)?/?$`)
 
 type Request struct {
+	Scope            string   `json:"scope,omitempty"`
 	IncludeInventory bool     `json:"include_inventory,omitempty"`
 	Action           string   `json:"action"`
 	Source           string   `json:"source,omitempty"`

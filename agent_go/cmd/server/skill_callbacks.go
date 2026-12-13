@@ -38,7 +38,11 @@ func projectSkillCallbacks(base *todo_creation_human.SkillCallbacks, projectSkil
 	scoped := *base
 	workspacePath := strings.TrimSuffix(projectSkillsDir, "/skills")
 	scoped.ListSkills = func(ctx context.Context) (string, error) {
-		inventory, err := skills.DiscoverSkillsIn(wsURL, workspacePath)
+		actor := mySkillsPerson(ctx)
+		if isOwnerOriginatedTurn(chatSessionIDFromContext(ctx), actor) {
+			ctx = skills.WithPluginActor(ctx, personalPluginActor(ctx, workspacePath))
+		}
+		inventory, err := skills.DiscoverSkillsFor(ctx, wsURL, workspacePath)
 		if err != nil {
 			return "", err
 		}
@@ -300,6 +304,7 @@ func (api *StreamingAPI) registerMultiAgentSkillToolsIn(registrar interface {
 		map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
+				"plugin_scope":  map[string]any{"type": "string", "enum": []string{"project", "personal"}, "description": "Default project. Use personal only when asked for all your own projects on this host. Inspect and confirm in the same scope. For personal changes use the base from personal, not installed. Project pins win."},
 				"plugin_action": map[string]any{"type": "string", "enum": []string{"list", "inspect", "install", "rollback", "remove"}, "description": "Project package action. Use source=plugins for list, rollback or remove."},
 				"plugin_id":     map[string]any{"type": "string", "description": "Exact package id returned by inspection."},
 				"plugin_choice": map[string]any{"type": "string", "description": "One entry from choices, if prompted."},

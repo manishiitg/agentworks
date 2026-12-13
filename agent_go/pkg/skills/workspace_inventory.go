@@ -31,6 +31,12 @@ func workspaceSkillOperation(ctx context.Context, workspaceAPIURL, operation, wo
 	return workspaceSkillCall(ctx, workspaceAPIURL, operation, map[string]any{"workspace_path": workspacePath, "name": name}, result)
 }
 
+type pluginActorKey struct{}
+
+func WithPluginActor(ctx context.Context, actor string) context.Context {
+	return context.WithValue(ctx, pluginActorKey{}, actor)
+}
+
 func workspaceSkillCall(ctx context.Context, workspaceAPIURL, operation string, request any, result interface{}) error {
 	payload, err := json.Marshal(request)
 	if err != nil {
@@ -42,6 +48,9 @@ func workspaceSkillCall(ctx context.Context, workspaceAPIURL, operation string, 
 	}
 	req.Header.Set("Content-Type", "application/json")
 	wsauth.SetHeader(req)
+	if actor, _ := ctx.Value(pluginActorKey{}).(string); actor != "" && (operation == "list" || operation == "files" || operation == "plugins") {
+		req.Header.Set("X-Plugin-Actor", actor)
+	}
 	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
 	if err != nil {
 		return err
@@ -108,6 +117,10 @@ func (s Skill) IsCustomWorkspaceSkill(workspacePath string) bool {
 }
 
 func DiscoverSkillsIn(workspaceAPIURL, workspacePath string) (*WorkspaceInventory, error) {
+	return DiscoverSkillsFor(context.Background(), workspaceAPIURL, workspacePath)
+}
+
+func DiscoverSkillsFor(ctx context.Context, workspaceAPIURL, workspacePath string) (*WorkspaceInventory, error) {
 	var raw struct {
 		Documents []struct {
 			Name        string   `json:"folder_name"`
@@ -122,7 +135,7 @@ func DiscoverSkillsIn(workspaceAPIURL, workspacePath string) (*WorkspaceInventor
 		} `json:"documents"`
 		Usage map[string][]string `json:"usage"`
 	}
-	if err := workspaceSkillOperation(context.Background(), workspaceAPIURL, "list", workspacePath, "", &raw); err != nil {
+	if err := workspaceSkillOperation(ctx, workspaceAPIURL, "list", workspacePath, "", &raw); err != nil {
 		return nil, err
 	}
 	result := &WorkspaceInventory{Skills: []Skill{}, Usage: raw.Usage}
@@ -306,6 +319,9 @@ func WorkspaceSkillDigestFromInventory(workspaceAPIURL, workspacePath string, in
 
 // PluginRequest uses the same authenticated workspace transport as skill discovery.
 func PluginRequest(ctx context.Context, workspaceAPIURL, root string, input pluginbundle.Request) (map[string]any, error) {
+	if input.Scope == "personal" {
+		input.Action = "personal:" + input.Action
+	}
 	var result map[string]any
 	err := workspaceSkillCall(ctx, workspaceAPIURL, "plugins", struct {
 		WorkspacePath string `json:"workspace_path"`

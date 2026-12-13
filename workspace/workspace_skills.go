@@ -374,10 +374,10 @@ func handleWorkspaceSkillList(c *gin.Context) {
 		documents = append(documents, doc)
 	}
 	// Only active releases contribute to discovery. Local overrides always win.
-	if idx, err := w.pluginIndex(); err == nil {
+	if idx, err := w.effectivePackages(c.GetHeader("X-Plugin-Actor")); err == nil {
 		for _, p := range idx {
 			for _, s := range p.Current.Skills {
-				guide, status := w.pluginGuide(names, s)
+				guide, status := p.store.pluginGuide(names, s)
 				if status == "local_override" {
 					continue
 				}
@@ -590,7 +590,7 @@ func handleWorkspaceSkillFiles(c *gin.Context) {
 		return
 	}
 	if len(locations) == 0 {
-		idx, err := w.pluginIndex()
+		idx, err := w.effectivePackages(c.GetHeader("X-Plugin-Actor"))
 		if err != nil {
 			c.JSON(400, gin.H{"error": "plugin index unavailable"})
 			return
@@ -604,7 +604,7 @@ func handleWorkspaceSkillFiles(c *gin.Context) {
 					c.JSON(409, gin.H{"error": "plugin release changed"})
 					return
 				}
-				files, err := w.pluginFiles(s)
+				files, err := p.store.pluginFiles(s)
 				if err != nil {
 					c.JSON(400, gin.H{"error": "plugin content unavailable"})
 					return
