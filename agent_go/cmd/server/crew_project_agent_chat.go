@@ -57,6 +57,7 @@ func (api *StreamingAPI) handleProjectAgents(w http.ResponseWriter, r *http.Requ
 		raw, found := api.readServerChatJSONForTeamSearch(a.StorageUser, a.Session, root)
 		var saved struct {
 			History []llmtypes.MessageContent `json:"conversation_history"`
+			Events  []codeChatEventRecord     `json:"ui_events"`
 		}
 		if !found || json.Unmarshal(raw, &saved) != nil {
 			externalError(w, 409, "history_pending", "Waiting for the conversation to be saved.")
@@ -77,6 +78,34 @@ func (api *StreamingAPI) handleProjectAgents(w http.ResponseWriter, r *http.Requ
 			}
 			if text != "" {
 				lines = append(lines, chatHistoryLine{Line: len(lines) + 1, Role: role, Text: redaction.Text(text)})
+			}
+		}
+		// Some app chats persist only UI events. Prefer full model history
+		// when available: replaying both would duplicate every exchange.
+		if len(lines) == 0 {
+			for _, event := range saved.Events {
+				item, ok := codeTurnItemFromEvent(event, strings.TrimSpace)
+				if !ok || item.Role == "tool" {
+					continue
+				}
+				if item.Role == "you" {
+					item.Role = "user"
+					meta := event.Data.Data.Metadata
+					if meta.Source == "team_pair" {
+						item.Sender = meta.SenderLabel
+						item.Text = meta.DisplayContent
+					}
+					item.Text = cleanChatHistoryQuery(item.Text)
+					if item.Sender != "" && item.Text != "" {
+						item.Text = item.Sender + ": " + item.Text
+					}
+				}
+				if item.Text != "" {
+					lines = append(lines, chatHistoryLine{Line: len(lines) + 1, Role: item.Role, Text: redaction.Text(item.Text)})
+				}
+			}
+			if len(saved.Events) > 0 {
+				logOnChange("project_agent_history|"+a.Session, "[PROJECT_AGENT] event=history project=%q session=%q source=ui_events lines=%d", project, a.Session, len(lines))
 			}
 		}
 		externalJSON(w, map[string]any{"lines": lines})
