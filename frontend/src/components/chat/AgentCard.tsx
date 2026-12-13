@@ -59,7 +59,7 @@ export interface AgentCardInfo {
   onAutomations?: () => void
   onAddAutomation?: () => void
   /** Your own agent in a project on the server: it can be made a bot (#4545). */
-  bot?: { workspace: string; agentKey: string; ask?: (message: string) => void }
+  bot?: { connection?: string; onlineId?: string; workspace: string; agentKey: string; ask?: (message: string) => void }
   /** Sends a chat-first Watch Slack prompt to this agent (#5985); only on your own agents. */
   onWatchSlack?: () => void
   /** Sends a generalized Watch updates prompt from the agent header menu (#7010); falls back to onWatchSlack. */
@@ -362,7 +362,7 @@ export function AgentHoverCard({ info, children, chatAccess, side = 'below', cli
       {!clickToOpen && developerMode && <AgentModelRow tabId={info.tabId} />}
       {clickToOpen ? <AgentDetailSection title={setupTitle} value={setupValue}>{setupDetails}</AgentDetailSection> : setupDetails}
       {clickToOpen && developerMode && info.bot && <AgentDetailSection key={botFirst ? 'bot-first' : 'bot'} defaultOpen={botFirst} title="Bot" value={botLine || (bot ? `On · ${bot.line}` : botSummary(null))}
-        aside={(botLine ? botLine.startsWith('On ·') : !!bot) && <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-success" />}><BotCard workspace={info.bot.workspace} agentKey={info.bot.agentKey} onSummary={setBotLine} onAsk={info.bot.ask && (message => finish(() => info.bot!.ask!(message)))} /></AgentDetailSection>}
+        aside={(botLine ? botLine.startsWith('On ·') : !!bot) && <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-success" />}><BotCard key={JSON.stringify([info.bot.connection, info.bot.agentKey])} connection={info.bot.connection} onlineId={info.bot.onlineId} workspace={info.bot.workspace} agentKey={info.bot.agentKey} onSummary={setBotLine} onAsk={info.bot.ask && (message => finish(() => info.bot!.ask!(message)))} /></AgentDetailSection>}
       {clickToOpen && developerMode && info.messageLine && <AgentDetailSection title="Message it from another agent" aside={<CodingAppIcons />}><AgentMessageFrom line={info.messageLine} copyText={info.messageCopy} /></AgentDetailSection>}
       {!shareShortcut && info.sharing && <HeaderAgentSharing {...info.sharing} status={!info.owner ? <AgentOnlineCopyStatus setup={info.setup} /> : undefined} />}
       {info.owner ? <div className="flex justify-between gap-3 border-t border-border py-1.5"><span>Whose</span><span className="min-w-0 truncate text-muted-foreground">{info.owner}'s · shared with the team</span></div>

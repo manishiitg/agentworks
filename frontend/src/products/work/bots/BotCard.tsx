@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import api from '../../../services/api'
+import api, { agentApi } from '../../../services/api'
 import { folderConnection } from '../../../utils/remoteSessions'
 import { botError, readBotState, saveBot, type BotChange, type BotFunction, type BotState } from './botsApi'
 import { BotAvatar } from './BotAvatar'
@@ -34,7 +34,26 @@ function Switch({ on, disabled, label, onChange }: { on: boolean; disabled?: boo
  * Make one of your agents a bot (#4545): people add it to their projects and chat with it privately, without joining
  * this project; other agents call the functions you pick by name. The server checks that you may change it and saves it.
  */
-export function BotCard({ workspace, agentKey, onAsk, onSummary }: { workspace: string; agentKey: string; onAsk?: (message: string) => void; onSummary?: (summary: string) => void }) {
+type BotCardProps = { workspace: string; agentKey: string; onAsk?: (message: string) => void; onSummary?: (summary: string) => void } & { onlineId?: string; connection?: string }
+
+export function BotCard(props: BotCardProps) {
+  const { onlineId, connection } = props
+  const [folder, setFolder] = useState<string>()
+  useEffect(() => {
+    if (!onlineId) return
+    let live = true
+    void agentApi.listOwnSharedProjects('work', connection).then(({ projects }) => {
+      const path = projects.find(project => project.id === onlineId)?.workspace_path
+      if (live) setFolder(path || '')
+    }).catch(() => { if (live) setFolder('') })
+    return () => { live = false }
+  }, [onlineId, connection])
+  // A linked tab inherits the Mac tab's metadata, never use its folder for a server bot.
+  if (onlineId && !folder) return <p>{folder === undefined ? 'Loading…' : 'Could not open the online project. Reconnect and try again.'}</p>
+  return <BotSettings {...props} workspace={onlineId ? folder! : props.workspace} />
+}
+
+function BotSettings({ workspace, agentKey, onAsk, onSummary, connection = folderConnection(workspace) }: BotCardProps) {
   const [state, setState] = useState<BotState | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -42,21 +61,21 @@ export function BotCard({ workspace, agentKey, onAsk, onSummary }: { workspace: 
   const [pick, setPick] = useState('')
   useEffect(() => {
     let cancelled = false
-    void readBotState(workspace, agentKey).then(next => { if (!cancelled) setState(next) })
+    void readBotState(workspace, agentKey, connection).then(next => { if (!cancelled) setState(next) })
       .catch(reason => { if (!cancelled) setError(botError(reason, 'Could not load this agent\'s bot.')) })
     return () => { cancelled = true }
-  }, [workspace, agentKey])
+  }, [workspace, agentKey, connection])
   useEffect(() => { if (state) onSummary?.(botSummary(state)) }, [state, onSummary])
   useEffect(() => {
     if (!state?.on || state.everyone) return
     let cancelled = false
-    void api.get<{ users?: DirectoryUser[] }>('/api/users/directory', { connection: folderConnection(workspace) })
+    void api.get<{ users?: DirectoryUser[] }>('/api/users/directory', { connection })
       .then(({ data }) => { if (!cancelled) setDirectory(data.users ?? []) }).catch(() => undefined)
     return () => { cancelled = true }
-  }, [state?.on, state?.everyone, workspace])
+  }, [state?.on, state?.everyone, workspace, connection])
   const change = async (next: BotChange) => {
     setBusy(true); setError('')
-    try { setState(await saveBot(workspace, agentKey, next)) } catch (reason) { setError(botError(reason, 'Could not save the bot.')) } finally { setBusy(false) }
+    try { setState(await saveBot(workspace, agentKey, next, connection)) } catch (reason) { setError(botError(reason, 'Could not save the bot.')) } finally { setBusy(false) }
   }
   if (!state) return <p role={error ? 'alert' : 'status'} className="py-1 text-muted-foreground">{error || 'Loading…'}</p>
   const people = state.people.map(person => person.user_id)
@@ -73,7 +92,7 @@ export function BotCard({ workspace, agentKey, onAsk, onSummary }: { workspace: 
       <div className="rounded-lg border border-border p-2">
         <p className="mb-1.5 text-[11px] text-muted-foreground">How it shows in Bots</p>
         <div className="flex items-start gap-2">
-          <BotAvatar bot={state} connection={folderConnection(workspace)} className="h-9 w-9 text-base" />
+          <BotAvatar bot={state} connection={connection} className="h-9 w-9 text-base" />
           <div className="min-w-0 flex-1 space-y-1">
             <input aria-label="Bot name" defaultValue={state.name} disabled={busy} onBlur={event => { const name = event.target.value.trim(); if (name && name !== state.name) void change({ name }) }}
               className="w-full rounded-md border border-input bg-background px-2 py-1 font-semibold" />

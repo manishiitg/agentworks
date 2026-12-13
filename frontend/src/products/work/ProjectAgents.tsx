@@ -1,6 +1,7 @@
+import { agentApi } from '../../services/api'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Cloud, Send, Users, X } from 'lucide-react'
+import { Cloud, Paperclip, Send, Users, X } from 'lucide-react'
 import { linkedAgentProjects, teamRequest, type TeamTarget } from './teamApi'
 import { isLocalDeployment } from '../productSurfaceConfig'
 
@@ -121,15 +122,25 @@ function ProjectAgentDialog({target,selection,close}: {target: TeamTarget; selec
     return () => { controller.abort(); window.clearTimeout(timer) }
   }, [project,connection,path,reviewing,retry])
   useEffect(() => { tail.current?.scrollIntoView({block:'nearest'}) }, [lines.length])
+  const [attachment, setAttachment] = useState<File>()
+  const [uploaded, setUploaded] = useState<string>()
   async function submit() {
-    if (pending || (reviewing ? !review : !draft.trim())) return
+    if (pending || (reviewing ? !review : !draft.trim() && !attachment)) return
     setPending(true); setError('')
     try {
-      await teamRequest(target,path,'POST',reviewing ? {review_key:review?.review_key} : {message:draft})
+      // Upload as the signed-in sender, not as the agent's creator. Reuse the file if only delivery failed.
+      let message = draft
+      if (!reviewing && attachment) {
+        const path = uploaded || (await agentApi.uploadCrewChatFile(attachment, project, connection)).filepath
+        if (!path) throw new Error('The file did not arrive. Attach it again.')
+        setUploaded(path)
+        message = [draft, '📁 Files in context: ' + path].filter(Boolean).join('\n\n')
+      }
+      await teamRequest(target,path,'POST',reviewing ? {review_key:review?.review_key} : {message})
       if (reviewing) {
         window.dispatchEvent(new Event('project-agents-changed'))
         setReviewing(false)
-      } else { setDraft(''); setRetry(n => n+1) }
+      } else { setAttachment(undefined); setUploaded(undefined); setDraft(''); setRetry(n => n+1) }
     } catch(e) { setError(errorText(e)); if (reviewing) setReview(undefined) }
     finally { setPending(false) }
   }
@@ -144,16 +155,31 @@ function ProjectAgentDialog({target,selection,close}: {target: TeamTarget; selec
         <div><strong>Schedules</strong><p>{review.schedules.length ? review.schedules.join(', ') + ' · No second copy.' : 'No schedules'}</p></div>
         <p className="text-muted-foreground">Instructions and skills stay with this chat. Project owners and co-owners manage setup.</p>
       </> : !error && <p>Checking project access and setup…</p> : <>
-        <div className="text-muted-foreground">Shared conversation · Everyone with project access</div>
+        <div className="text-muted-foreground">Shared with everyone in the project · Uses the project model</div>
         <div className="min-h-44 space-y-4 overflow-y-auto">
           {lines.map(line => <div key={line.line} className="whitespace-pre-wrap break-words"><b className="block text-xs text-muted-foreground">{line.role==='assistant' ? title : 'Message'}</b>{line.text}</div>)}
           <div ref={tail}/>
         </div>
       </>}
       {error && <div role="alert" className="text-destructive">{error} <button className="underline" onClick={() => {setError('');setRetry(n=>n+1)}}>Refresh</button></div>}
+      {attachment && <div className="flex items-center gap-2 text-sm">
+        <span className="truncate">{uploaded ? 'Uploaded' : 'Share with everyone in this project'} · {attachment.name}</span>
+        <button disabled={pending} aria-label="Remove attachment" onClick={() => { setAttachment(undefined); setUploaded(undefined) }}><X size={16}/></button>
+      </div>}
       <form onSubmit={e=>{e.preventDefault();void submit()}} className="flex items-center justify-end gap-2">
-        {reviewing ? <button type="button" onClick={close}>Cancel</button> : <input className="min-w-0 flex-1 rounded-lg border bg-transparent p-2" aria-label="Message project agent" placeholder="Message everyone and the agent" value={draft} disabled={pending} onChange={e=>setDraft(e.target.value)}/>}
-        <button className="rounded-lg bg-primary px-3 py-2 font-medium text-primary-foreground disabled:opacity-50" disabled={pending || (reviewing ? !review : !draft.trim())} aria-label={reviewing?'Make project agent':'Send'}>{reviewing ? 'Make project agent' : <Send size={16}/>}</button>
+        {reviewing ? <button type="button" onClick={close}>Cancel</button> : <>
+          <label className="cursor-pointer p-2" title="Attach a file for everyone in this project">
+            <Paperclip size={16}/>
+            <input type="file" className="sr-only" aria-label="Attach file" disabled={pending}
+              onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) { setAttachment(file); setUploaded(undefined) } }}/>
+          </label>
+          <textarea rows={draft.includes('\n') ? 5 : 1} className="min-w-0 flex-1 rounded-lg border bg-transparent p-2"
+            aria-label="Message project agent" placeholder="Message everyone and the agent" value={draft} disabled={pending}
+            onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void submit() }
+            }}/>
+        </>}
+        <button className="rounded-lg bg-primary px-3 py-2 font-medium text-primary-foreground disabled:opacity-50" disabled={pending || (reviewing ? !review : !draft.trim() && !attachment)} aria-label={reviewing?'Make project agent':'Send'}>{reviewing ? 'Make project agent' : <Send size={16}/>}</button>
       </form>
     </section>
   </div>
