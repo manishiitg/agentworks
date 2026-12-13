@@ -79,7 +79,8 @@ import { markNextSubmissionVoice } from '../voice/voiceMessages'
 import { useCapabilitiesStore } from '../stores/useCapabilitiesStore'
 import { hasActiveSessionWork } from '../utils/activitySessions'
 import { sendQueuedChatMessage } from '../utils/chatQueueController'
-import { captureChatDraft, updateOwnedChatDraft } from '../utils/chatDraftOwnership'
+import { captureChatDraft, markLiveChatDraftEdited, updateOwnedChatDraft } from '../utils/chatDraftOwnership'
+import { sameTabOutsideDraft } from '../utils/chatTabDraftStability'
 import { captureChatIdentity, isChatIdentityCurrent } from '../utils/chatIdentity'
 import { hasChatSubmissionContent, type ChatSubmissionOptions } from '../utils/chatSubmissionTarget'
 import { isAccessRefusal } from '../platform/chat/submissionFailure'
@@ -88,7 +89,7 @@ import type { DurableChatQueueHandle } from './chat/DurableChatQueue'
 import { recordChatSubmissionTelemetry } from '../utils/chatDeliveryTelemetry'
 import { chatUsesStructuredTransport, shouldRouteChatInputToLiveTransport } from '../utils/liveInputSubmission'
 import { effectiveLLMUnderLock, effectiveProviderUnderLock, runtimeStatusLLMChoice } from '../utils/effectiveLLM'
-import { type ChatTabConfig } from '../stores/useChatStore'
+import { type ChatTab, type ChatTabConfig } from '../stores/useChatStore'
 import { hasChatFileDrag, readChatFileDrag } from '../utils/chatFileDrag'
 import { getComposerTrigger, replaceComposerTrigger, formatFileReference, removeFileReferences, reconcileFileReferences, isPlainPickerKey, type ComposerTrigger } from '../utils/composerReferences'
 
@@ -486,9 +487,18 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   // Use the scoped tab as the mode source when ChatInput is embedded. The global
   // mode category can lag behind WorkflowLayout, which would otherwise make a
   // workflow builder input behave like product-profile chat.
-  const activeTab = useChatStore(state =>
-    activeTabId ? state.chatTabs[activeTabId] : undefined
-  )
+  // Ignore draft-only updates (inputText / composerRevision) on the active tab
+  // selector so flushing drafts to Zustand does not re-render ChatInput a second
+  // time or churn tabConfig callbacks (#7574).
+  const activeTabSnapshotRef = useRef<ChatTab | undefined>(undefined)
+  const activeTab = useChatStore(state => {
+    const next = activeTabId ? state.chatTabs[activeTabId] : undefined
+    if (sameTabOutsideDraft(activeTabSnapshotRef.current, next)) {
+      return activeTabSnapshotRef.current
+    }
+    activeTabSnapshotRef.current = next
+    return next
+  })
   // An online agent's tab runs in a server project (#4121). Files attached, pasted or dropped there, and this Mac
   // project's files picked with @, are copied to that server project, where the agent works (owner, 28 Nov, #4504).
   const onlineProject = activeTab?.metadata?.agentProfileOnlineProject
@@ -706,8 +716,8 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   // Memoize to prevent unnecessary re-renders when other config values change
   const chatFileContext = useMemo(() => tabConfig?.fileContext || [], [tabConfig?.fileContext])
 
-  // Get input text from tab config (source of truth for persistence)
-  const storedInputText = tabConfig?.inputText || ''
+  // Get input text from tab config via a narrow primitive selector (source of truth for persistence)
+  const storedInputText = useChatStore(state => activeTabId ? (state.chatTabs[activeTabId]?.config?.inputText || '') : '')
 
   // Local state for immediate UI updates (prevents Zustand updates on every keystroke)
   const [localInputText, setLocalInputText] = useState(storedInputText)
@@ -752,14 +762,25 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     return () => { composerMountedRef.current = false }
   }, [])
 
-  // Debounce ref for syncing to store
-  const syncToStoreTimeoutRef = useRef<NodeJS.Timeout | null>(null)
+  // Debounce ref for syncing to store (300 ms idle, flushed immediately on blur/tab-switch/submit/unmount)
+  const syncToStoreTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const flushPendingDraftToStore = useCallback(() => {
+    if (!syncToStoreTimeoutRef.current) return
+    clearTimeout(syncToStoreTimeoutRef.current)
+    syncToStoreTimeoutRef.current = null
+    const ownerTabId = inputOwnerTabIdRef.current
+    if (ownerTabId) {
+      useChatStore.getState().setTabConfig(ownerTabId, { inputText: latestInputTextRef.current })
+    }
+  }, [])
   const writeComposerText = useCallback((text: string, patch: Partial<ChatTabConfig> = {}) => {
     if (syncToStoreTimeoutRef.current) clearTimeout(syncToStoreTimeoutRef.current)
     syncToStoreTimeoutRef.current = null
+    const previousText = latestInputTextRef.current
     latestInputTextRef.current = text
     setLocalInputText(text)
-    const nextFiles = patch.fileContext ?? reconcileFileReferences(inputText, text, chatFileContext)
+    markLiveChatDraftEdited(activeTabId)
+    const nextFiles = patch.fileContext ?? reconcileFileReferences(previousText, text, chatFileContext)
     const removedRestoredConversation = tabConfig?.restoredConversationPath && chatFileContext.some(file => file.path === tabConfig.restoredConversationPath) && !nextFiles.some(file => file.path === tabConfig.restoredConversationPath)
     if (activeTabId) setTabConfig(activeTabId, {
       ...patch, inputText: text, fileContext: nextFiles,
@@ -768,7 +789,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         restoredConversationWorkshopModeLabel: undefined, restoredConversationRuntimeLabel: undefined, restoredConversationNativeResume: undefined,
       } : {}),
     })
-  }, [activeTabId, setTabConfig, inputText, chatFileContext, tabConfig?.restoredConversationPath])
+  }, [activeTabId, setTabConfig, chatFileContext, tabConfig?.restoredConversationPath])
 
   const voiceSubmitTimeoutRef = useRef<number | null>(null)
   const cdpCheckSeqRef = useRef(0)
@@ -849,7 +870,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         clearTimeout(syncToStoreTimeoutRef.current)
         syncToStoreTimeoutRef.current = null
         if (previousTabId) {
-          useChatStore.getState().setTabConfig(previousTabId, { inputText: localInputText })
+          useChatStore.getState().setTabConfig(previousTabId, { inputText: latestInputTextRef.current })
         }
       }
       inputOwnerTabIdRef.current = activeTabId
@@ -1869,6 +1890,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     dismissedTriggerRef.current = null
     latestInputTextRef.current = ''
     setLocalInputText('')
+    markLiveChatDraftEdited(activeTabId)
     if (syncToStoreTimeoutRef.current) {
       clearTimeout(syncToStoreTimeoutRef.current)
       syncToStoreTimeoutRef.current = null
@@ -1994,11 +2016,12 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   // Memoized handlers to prevent re-creation
   const handleTextChange = useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const newValue = e.target.value
-    const previousValue = inputText
+    const previousValue = latestInputTextRef.current
 
     // Update local state immediately for fast UI response
     latestInputTextRef.current = newValue
     setLocalInputText(newValue)
+    markLiveChatDraftEdited(activeTabId)
 
     if (syncToStoreTimeoutRef.current) {
       clearTimeout(syncToStoreTimeoutRef.current)
@@ -2011,11 +2034,16 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     const nextWorkflows = workflowContext.filter(workflow => !textMentionsReference(previousValue, workflow) || textMentionsReference(newValue, workflow))
     if ((filesChanged || nextWorkflows.length !== workflowContext.length) && activeTabId) {
       writeComposerText(newValue, { fileContext: nextFiles, workflowContext: nextWorkflows })
-    } else {
-      // Publish the draft revision immediately. Browser persistence already
-      // batches disk writes; delaying this lets an old acknowledgement erase
-      // keystrokes typed in a newly mounted composer.
-      if (activeTabId) setTabConfig(activeTabId, { inputText: newValue })
+    } else if (activeTabId) {
+      // Live draft revision was bumped synchronously above via markLiveChatDraftEdited,
+      // so stale submit acknowledgements cannot overwrite typing during this 300ms
+      // debounce window (#7574). Avoid cloning chatTabs in Zustand on every keystroke.
+      const scheduledTabId = activeTabId
+      syncToStoreTimeoutRef.current = setTimeout(() => {
+        syncToStoreTimeoutRef.current = null
+        if (inputOwnerTabIdRef.current !== scheduledTabId) return
+        useChatStore.getState().setTabConfig(scheduledTabId, { inputText: latestInputTextRef.current })
+      }, 300)
     }
 
     // Auto-resize textarea without forcing a shrink probe when typing forward
@@ -2023,7 +2051,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     adjustTextareaHeight({ allowShrink: newValue.length < previousValue.length })
 
     updateComposerPicker(e.target)
-  }, [chatFileContext, activeTabId, setTabConfig, adjustTextareaHeight, inputText, isProductSurface, tabConfig, updateComposerPicker, writeComposerText])
+  }, [chatFileContext, activeTabId, adjustTextareaHeight, isProductSurface, tabConfig?.workflowContext, updateComposerPicker, writeComposerText])
 
   const getEffectiveWorkflowModes = useCallback(() => {
     const workflowState = useWorkflowStore.getState()
@@ -3525,7 +3553,10 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
               value={inputText}
               onChange={handleTextChange}
               onFocus={() => { void ensureMultiAgentTabReady() }}
-              onBlur={() => { if (composerTriggerRef.current?.kind === '#') closeComposerPickers() }}
+              onBlur={() => {
+                flushPendingDraftToStore()
+                if (composerTriggerRef.current?.kind === '#') closeComposerPickers()
+              }}
               onKeyDown={handleKeyDown}
               onSelect={event => updateComposerPicker(event.currentTarget)}
               onCompositionStart={() => { composingRef.current = true; closeComposerPickers() }}

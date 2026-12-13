@@ -28,6 +28,12 @@ export type VoiceDictationOptions = {
    *  permission is requested) — the caller's cue to reset whatever baseline
    *  it diffs partials against. */
   onStart?: () => void
+  /** Called on every animation frame with live 0..1 mic amplitude so UI meters
+   *  can update DOM styles directly without triggering 60 Hz React re-renders (#7574). */
+  onLevel?: (level: number) => void
+  /** Opt in to reactive `level` React state updates; off by default to avoid
+   *  60 Hz component/composer re-renders when callers use `onLevel` or ignore level. */
+  reactiveLevel?: boolean
   /** How long stop() waits for the server's committed transcript. */
   finishTimeoutMs?: number
 }
@@ -54,10 +60,15 @@ export type VoiceDictationOptions = {
  * flush and could drop the last phrase.
  */
 export function useVoiceDictation(options: VoiceDictationOptions) {
-  const { streamUrl, onText, onStart, finishTimeoutMs = 4000 } = options
+  const { streamUrl, onText, onStart, onLevel, reactiveLevel = false, finishTimeoutMs = 4000 } = options
   const [state, setState] = useState<VoiceDictationState>('idle')
   const [error, setError] = useState<string | null>(null)
   const [level, setLevel] = useState(0)
+  const levelRef = useRef(0)
+  const onLevelRef = useRef(onLevel)
+  onLevelRef.current = onLevel
+  const reactiveLevelRef = useRef(reactiveLevel)
+  reactiveLevelRef.current = reactiveLevel
   const [liveText, setLiveText] = useState('')
   const [transcript, setTranscript] = useState('')
   const wsRef = useRef<WebSocket | null>(null)
@@ -87,7 +98,9 @@ export function useVoiceDictation(options: VoiceDictationOptions) {
       cancelAnimationFrame(analyserFrameRef.current)
       analyserFrameRef.current = null
     }
-    setLevel(0)
+    levelRef.current = 0
+    onLevelRef.current?.(0)
+    if (reactiveLevelRef.current) setLevel(0)
     captureRef.current?.stop(flush)
     captureRef.current = null
     mediaStreamRef.current?.getTracks().forEach((track) => track.stop())
@@ -220,7 +233,10 @@ export function useVoiceDictation(options: VoiceDictationOptions) {
         analyser.getByteTimeDomainData(timeDomain)
         let peak = 0
         for (const v of timeDomain) peak = Math.max(peak, Math.abs(v - 128))
-        setLevel(Math.min(1, peak / 96))
+        const nextLevel = Math.min(1, peak / 96)
+        levelRef.current = nextLevel
+        onLevelRef.current?.(nextLevel)
+        if (reactiveLevelRef.current) setLevel(nextLevel)
         analyserFrameRef.current = requestAnimationFrame(tickLevel)
       }
       tickLevel()

@@ -135,6 +135,8 @@ export function normalizeSoundEvent(raw?: string | null): NotificationSoundEvent
 
 let sharedAudioCtx: AudioContext | null = null
 let unlockBound = false
+let unlockTimer: ReturnType<typeof setTimeout> | null = null
+let unlockCleanup: (() => void) | null = null
 
 function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null
@@ -146,19 +148,60 @@ function getAudioContext(): AudioContext | null {
   return sharedAudioCtx
 }
 
+function shouldUnlockWebAudio(): boolean {
+  const prefs = loadNotificationSoundPrefs()
+  if (!prefs.enabled || prefs.style === 'off') return false
+  // On Electron with native OS sound selected, Web Audio chimes are skipped for OS alerts.
+  if (prefs.style === 'system' && typeof window !== 'undefined' && Boolean(window.electronAPI)) return false
+  return true
+}
+
 export function initNotificationSoundUnlock(): void {
   if (unlockBound || typeof window === 'undefined') return
   unlockBound = true
-  const unlock = () => {
+
+  const detach = () => {
+    window.removeEventListener('pointerdown', onGesture)
+    window.removeEventListener('keydown', onGesture)
+    unlockCleanup = null
+  }
+
+  const runDeferredUnlock = () => {
+    unlockTimer = null
+    if (!shouldUnlockWebAudio()) return
     try {
       const ctx = getAudioContext()
-      if (ctx && ctx.state === 'suspended') {
-        void ctx.resume().catch(() => { /* ignored */ })
+      if (!ctx) {
+        detach()
+        return
+      }
+      if (ctx.state === 'running') {
+        detach()
+        return
+      }
+      if (ctx.state === 'suspended') {
+        void ctx.resume().then(() => {
+          if (sharedAudioCtx && sharedAudioCtx.state === 'running') detach()
+        }).catch(() => { /* ignored */ })
       }
     } catch { /* ignored */ }
   }
-  window.addEventListener('pointerdown', unlock, { passive: true })
-  window.addEventListener('keydown', unlock, { passive: true })
+
+  // Never construct AudioContext synchronously inside pointerdown/keydown:
+  // waking macOS CoreAudio HAL blocks the gesture handler for 2-3s (#7574).
+  const onGesture = () => {
+    if (sharedAudioCtx && sharedAudioCtx.state === 'running') {
+      detach()
+      return
+    }
+    if (!shouldUnlockWebAudio()) return
+    if (unlockTimer !== null) return
+    unlockTimer = setTimeout(runDeferredUnlock, 0)
+  }
+
+  window.addEventListener('pointerdown', onGesture, { passive: true })
+  window.addEventListener('keydown', onGesture, { passive: true })
+  unlockCleanup = detach
 }
 
 type NoteSpec = {
@@ -335,6 +378,12 @@ function claimPlaybackSlot(event: NotificationSoundEvent, dedupeKey?: string, no
 export function resetNotificationSoundStateForTests(): void {
   inMemoryLastPlayed = null
   sharedAudioCtx = null
+  if (unlockTimer !== null) {
+    clearTimeout(unlockTimer)
+    unlockTimer = null
+  }
+  unlockCleanup?.()
+  unlockBound = false
 }
 
 export interface PlayAlertSoundOptions {

@@ -160,11 +160,22 @@ export const MicButton = forwardRef(function MicButton({
   } | null>(null)
   const suppressClickUntilRef = useRef(0)
 
+  const levelBarRef = useRef<HTMLSpanElement | null>(null)
+  const levelRingRef = useRef<HTMLSpanElement | null>(null)
+  const handleMicLevel = useCallback((next: number) => {
+    if (levelBarRef.current) {
+      levelBarRef.current.style.width = `${Math.min(100, Math.max(12, Math.round(next * 140)))}%`
+    }
+    if (levelRingRef.current) {
+      levelRingRef.current.style.transform = `scale(${1 + next * 0.7})`
+    }
+  }, [])
+
   // /api/voice/stream on this agent server. Auth rides in the query because
   // a browser cannot set a custom header on a WebSocket upgrade; profile_id
   // (when set) is what the server gates the product's capability on.
   const streamUrl = useCallback(() => buildVoiceStreamUrl({ profileId }), [profileId])
-  const { state, error, level, transcript, start, stop, cancel, clearError } = useVoiceDictation({ streamUrl })
+  const { state, error, transcript, start, stop, cancel, clearError } = useVoiceDictation({ streamUrl, onLevel: handleMicLevel })
 
   const micState: MicState =
     state === 'starting' ? 'preparing'
@@ -827,8 +838,9 @@ export const MicButton = forwardRef(function MicButton({
             <span className="inline-flex items-center gap-2">
               <span className="h-1.5 w-10 overflow-hidden rounded-full bg-muted" aria-hidden="true">
                 <span
+                  ref={levelBarRef}
                   className="block h-full rounded-full bg-red-500 transition-[width] duration-75"
-                  style={{ width: `${Math.min(100, Math.max(12, Math.round(level * 140)))}%` }}
+                  style={{ width: '12%' }}
                 />
               </span>
               <span className="text-[11px] tabular-nums text-muted-foreground">
@@ -1007,9 +1019,10 @@ export const MicButton = forwardRef(function MicButton({
           // wrong input device shows a dead ring instead of silently
           // recording nothing.
           <span
+            ref={levelRingRef}
             aria-hidden="true"
             className="pointer-events-none absolute -inset-[3px] rounded-full border-2 border-red-400/40 transition-transform duration-75"
-            style={{ transform: `scale(${1 + level * 0.7})` }}
+            style={{ transform: 'scale(1)' }}
           />
         )}
       </button>
