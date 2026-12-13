@@ -26,6 +26,15 @@ func TestCatalogBundleAccess(t *testing.T) {
 		r.POST("/api/skills/workspace/files", func(c *gin.Context) {
 			c.Header("X-Plugin-Catalog-Source", "company-plugin:example")
 			c.Header("X-Plugin-Catalog-Version", version.Load().(string))
+			var request map[string]any
+			if c.ShouldBindJSON(&request) == nil && request["only_path"] != nil {
+				content := "private note"
+				if request["only_path"] == "SKILL.md" {
+					content = guide
+				}
+				c.JSON(200, gin.H{"content": []byte(content), "names": []string{"SKILL.md", "references/note.md"}, "plugin_path": "plugins/sample/123/first/SKILL.md", "catalog_source": "company-plugin:example", "catalog_version": version.Load()})
+				return
+			}
 			c.JSON(200, gin.H{"files": []gin.H{{"RelPath": "references/note.md", "Content": []byte("private note")}}})
 		})
 		r.POST("/api/skills/workspace/plugins", func(c *gin.Context) {
@@ -97,6 +106,20 @@ func TestCatalogBundleAccess(t *testing.T) {
 	markOwnChatTurn(session, "owner", externalCommandCrewRoot, true)
 	defer markOwnChatTurn(session, "owner", externalCommandCrewRoot, false)
 	read := installedSkillResolver(externalCommandCrewRoot, session, "owner")
+	selected := selectedSkillResolver(externalCommandCrewRoot, session, "owner", "first", "plugins/sample/123/first/SKILL.md")
+	if file, e := selected("first", ""); e != nil || !strings.Contains(file.Content, "private guide") || strings.Contains(file.Content, "description:") {
+		t.Fatal("selected guide", e)
+	}
+	if file, e := selected("first", "references/note.md"); e != nil || file.Content != "private note" {
+		t.Fatal("selected reference", e)
+	}
+	stale := selectedSkillResolver(externalCommandCrewRoot, session, "owner", "first", "plugins/sample/old/first/SKILL.md")
+	if _, e := stale("first", ""); e == nil {
+		t.Fatal("substituted guide")
+	}
+	if _, e := stale("first", "references/note.md"); e == nil {
+		t.Fatal("substituted reference")
+	}
 	if _, err := read("first", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -125,6 +148,12 @@ func TestCatalogBundleAccess(t *testing.T) {
 	}
 	if _, err := read("first", "references/note.md"); err == nil {
 		t.Fatal("revoked reference returned")
+	}
+	if _, e := selected("first", ""); e == nil {
+		t.Fatal("revoked selection")
+	}
+	if _, e := selected("first", "references/note.md"); e == nil {
+		t.Fatal("revoked selected file")
 	}
 	if requests.Load() != 1 {
 		t.Fatal("untrusted archive or revoked install reached workspace")

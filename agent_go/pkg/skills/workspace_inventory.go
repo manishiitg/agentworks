@@ -141,6 +141,9 @@ func DiscoverSkillsIn(workspaceAPIURL, workspacePath string) (*WorkspaceInventor
 }
 
 func DiscoverSkillsFor(ctx context.Context, workspaceAPIURL, workspacePath string) (*WorkspaceInventory, error) {
+	return discoverSkillDocuments(ctx, workspaceAPIURL, workspacePath, "")
+}
+func discoverSkillDocuments(ctx context.Context, workspaceAPIURL, workspacePath, only string) (*WorkspaceInventory, error) {
 	var raw struct {
 		Documents []struct {
 			CatalogSource  string   `json:"catalog_source"`
@@ -157,11 +160,14 @@ func DiscoverSkillsFor(ctx context.Context, workspaceAPIURL, workspacePath strin
 		} `json:"documents"`
 		Usage map[string][]string `json:"usage"`
 	}
-	if err := workspaceSkillOperation(ctx, workspaceAPIURL, "list", workspacePath, "", &raw); err != nil {
+	if err := workspaceSkillOperation(ctx, workspaceAPIURL, "list", workspacePath, only, &raw); err != nil {
 		return nil, err
 	}
 	result := &WorkspaceInventory{Skills: []Skill{}, Usage: raw.Usage}
 	for _, doc := range raw.Documents {
+		if only != "" && doc.Name != only {
+			continue
+		} // Older workspaces return the whole inventory.
 		if !catalogAllowed(ctx, doc.CatalogSource, doc.CatalogVersion) {
 			delete(result.Usage, doc.Name)
 			continue

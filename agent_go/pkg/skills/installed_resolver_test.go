@@ -1,10 +1,12 @@
 package skills
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -85,5 +87,36 @@ func TestInstalledSkillReaderReportsAMissingSkillPlainly(t *testing.T) {
 	// this whole thread started from.
 	if strings.Contains(err.Error(), "frontmatter") {
 		t.Fatalf("missing skill reported as a parse defect: %v", err)
+	}
+}
+
+func TestInstalledSkillReaderTargeted(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		var req map[string]string
+		if json.NewDecoder(r.Body).Decode(&req) != nil || req["name"] != "sample" {
+			t.Error("untargeted lookup")
+		}
+		if strings.HasSuffix(r.URL.Path, "/list") {
+			json.NewEncoder(w).Encode(map[string]any{"documents": []any{map[string]any{"folder_name": "sample", "document": "---\nname: sample\ndescription: test\n---\nbody"}}})
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"files": []any{map[string]any{"RelPath": "ref.md", "Content": []byte("sample")}}})
+	}))
+	defer srv.Close()
+	read := NewInstalledSkillReader(srv.URL, "project")
+	if _, err := read("sample", ""); err != nil || calls.Load() != 2 {
+		t.Fatal("guide lookup", calls.Load(), err)
+	}
+	if file, err := read("sample", "ref.md"); err != nil || file.Content != "sample" || len(file.AvailableFiles) != 2 || calls.Load() != 3 {
+		t.Fatal("duplicate file lookup", calls.Load(), err)
+	}
+	selected := SelectedPluginReader(context.Background(), srv.URL, "project", "sample", "plugins/one/rev/sample/SKILL.md")
+	if _, err := selected("sample", "ref.md"); err == nil || calls.Load() != 4 {
+		t.Fatal("legacy workspace fallback")
+	}
+	if _, err := selected("sample", "../ref.md"); err == nil || calls.Load() != 4 {
+		t.Fatal("unsafe path")
 	}
 }

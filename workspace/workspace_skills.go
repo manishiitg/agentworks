@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -13,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
@@ -333,6 +335,7 @@ func workspaceSkillState(req workspaceSkillRequest) (skillWorkspace, map[string]
 	return w, manifest, steps, nil
 }
 func handleWorkspaceSkillList(c *gin.Context) {
+	started := time.Now()
 	var req workspaceSkillRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
@@ -353,7 +356,20 @@ func handleWorkspaceSkillList(c *gin.Context) {
 	lockSkills, _ := lock["skills"].(map[string]interface{})
 	names := w.localSkillNames()
 	documents := []workspaceSkillDocument{}
+	// Name is a filter, never a path. Preserve the complete shadow set and
+	// effective release resolution but read only the requested document.
+	if req.Name != "" {
+		for name := range used {
+			if name != req.Name {
+				delete(used, name)
+			}
+		}
+	}
+	candidates, reads, bytesRead := 0, 0, 0
 	for name := range names {
+		if req.Name != "" && name != req.Name {
+			continue
+		}
 		locations := w.readLocations(name)
 		if len(locations) == 0 {
 			continue
@@ -387,7 +403,17 @@ func handleWorkspaceSkillList(c *gin.Context) {
 				source, version = p.Current.Source, p.Current.Version
 			}
 			for _, s := range p.Current.Skills {
+				if !names[s.Alias] {
+					candidates++
+				}
+				if req.Name != "" && s.Alias != req.Name {
+					continue
+				}
 				guide, status := p.store.pluginGuide(names, s)
+				if status != "local_override" {
+					reads++
+					bytesRead += len(guide)
+				}
 				if status == "local_override" {
 					continue
 				}
@@ -398,6 +424,9 @@ func handleWorkspaceSkillList(c *gin.Context) {
 				documents = append(documents, workspaceSkillDocument{CatalogSource: source, CatalogVersion: version, Name: s.Alias, FilePath: pluginDocumentPath(p.Current.ID, p.Current.Digest, s.Alias), Content: string(guide), Source: p.Current.Name, SourceType: "plugin", UsedBy: used[s.Alias]})
 			}
 		}
+	}
+	if req.Name != "" && candidates > 0 {
+		log.Printf("[PLUGINS] event=guide_lookup project=%q before_guide_reads=%d after_guide_reads=%d bytes=%d ms=%d", req.WorkspacePath, candidates, reads, bytesRead, time.Since(started).Milliseconds())
 	}
 	sort.Slice(documents, func(i, j int) bool { return documents[i].Name < documents[j].Name })
 	c.JSON(http.StatusOK, gin.H{"documents": documents, "usage": used})
@@ -581,6 +610,7 @@ func handleWorkspaceSkillFiles(c *gin.Context) {
 	var req struct {
 		workspaceSkillRequest
 		PluginPath string `json:"plugin_path"`
+		OnlyPath   string `json:"only_path"`
 		Guide      bool   `json:"guide"` // SKILL.md too
 	}
 	if err := c.ShouldBindJSON(&req); err != nil || !safeSkillName(req.Name) {
@@ -594,8 +624,13 @@ func handleWorkspaceSkillFiles(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
+	if req.OnlyPath != "" && req.PluginPath == "" {
+		c.JSON(400, gin.H{"error": "missing plugin release"})
+		return
+	}
 	locations := w.readLocations(req.Name)
-	if req.PluginPath != "" && len(locations) > 0 {
+	if req.PluginPath != "" && (len(locations) > 0 || w.localSkillNames()[req.Name]) {
+		log.Printf("[PLUGINS] event=read_refused project=%q reason=local_override", req.WorkspacePath)
 		c.JSON(409, gin.H{"error": "plugin shadowed by a local skill"})
 		return
 	}
@@ -611,6 +646,7 @@ func handleWorkspaceSkillFiles(c *gin.Context) {
 					continue
 				}
 				if req.PluginPath != "" && req.PluginPath != pluginDocumentPath(p.Current.ID, p.Current.Digest, s.Alias) {
+					log.Printf("[PLUGINS] event=read_refused project=%q reason=release_changed", req.WorkspacePath)
 					c.JSON(409, gin.H{"error": "plugin release changed"})
 					return
 				}
@@ -624,6 +660,31 @@ func handleWorkspaceSkillFiles(c *gin.Context) {
 				files, err := p.store.pluginFiles(s)
 				if err != nil {
 					c.JSON(400, gin.H{"error": "plugin content unavailable"})
+					return
+				}
+				// A selected chat read is one immutable package lookup, not a
+				// separate guide scan followed by a second, unbound alias lookup.
+				if req.OnlyPath != "" {
+					guide, e := p.store.pluginBlob(s.GuideHash)
+					if e != nil || !bytes.Equal(guide, files["SKILL.md"]) {
+						log.Printf("[PLUGINS] event=read_refused project=%q reason=guide_unavailable", req.WorkspacePath)
+						c.JSON(409, gin.H{"error": "plugin guide unavailable"})
+						return
+					}
+					content, ok := files[req.OnlyPath]
+					if !ok {
+						c.JSON(404, gin.H{"error": "plugin file unavailable"})
+						return
+					}
+					names := []string{"SKILL.md"}
+					for name := range files {
+						if name != "SKILL.md" {
+							names = append(names, name)
+						}
+					}
+					sort.Strings(names[1:])
+					log.Printf("[PLUGINS] event=selected_file project=%q package=%s before_requests=2 after_requests=1 bytes=%d", req.WorkspacePath, p.Current.ID, len(content))
+					c.JSON(200, gin.H{"plugin_path": req.PluginPath, "content": content, "names": names, "catalog_source": c.Writer.Header().Get("X-Plugin-Catalog-Source"), "catalog_version": c.Writer.Header().Get("X-Plugin-Catalog-Version")})
 					return
 				}
 				var result []gin.H

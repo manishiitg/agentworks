@@ -96,12 +96,17 @@ func NewInstalledSkillReaderFor(ctx context.Context, workspaceAPIURL, workspaceP
 				AvailableFiles: installedSkillFileNames(ctx, workspaceAPIURL, workspacePath, name),
 			}, nil
 		}
-		for _, file := range loadSkillSupportingFilesFor(ctx, workspaceAPIURL, workspacePath, name) {
+		files := loadSkillSupportingFilesFor(ctx, workspaceAPIURL, workspacePath, name)
+		for _, file := range files {
 			if file.RelPath == clean {
 				if !utf8.Valid(file.Content) {
 					return InstalledSkillFile{}, fmt.Errorf("cannot read binary skill file as text")
 				}
-				return InstalledSkillFile{Content: string(file.Content), AvailableFiles: installedSkillFileNames(ctx, workspaceAPIURL, workspacePath, name)}, nil
+				names := []string{SkillFileName}
+				for _, item := range files {
+					names = append(names, item.RelPath)
+				}
+				return InstalledSkillFile{Content: string(file.Content), AvailableFiles: names}, nil
 			}
 		}
 
@@ -117,4 +122,49 @@ func installedSkillFileNames(ctx context.Context, workspaceAPIURL, workspacePath
 		names = append(names, file.RelPath)
 	}
 	return names
+}
+
+// SelectedPluginReader never falls back to another release, local override
+// or product skill with the same name. The release path comes only from the
+// server-side picker. The files transport rechecks current catalog access.
+func SelectedPluginReader(ctx context.Context, url, root, selected, release string) func(string, string) (InstalledSkillFile, error) {
+	return func(alias, rel string) (InstalledSkillFile, error) {
+		name, err := ValidateSkillName(alias)
+		if err != nil || name != selected || release == "" || !(productpolicy.Selection{}).AllowsSkill(name) {
+			return InstalledSkillFile{}, fmt.Errorf("invalid plugin selection")
+		}
+		rel = strings.TrimSpace(rel)
+		if rel == "" {
+			rel = SkillFileName
+		}
+		if path.IsAbs(rel) || strings.Contains(rel, "..") || strings.ContainsAny(rel, "\\\x00") {
+			return InstalledSkillFile{}, fmt.Errorf("invalid plugin file")
+		}
+		var out struct {
+			Path    string   `json:"plugin_path"`
+			Content []byte   `json:"content"`
+			Names   []string `json:"names"`
+			Source  string   `json:"catalog_source"`
+			Version string   `json:"catalog_version"`
+		}
+		err = workspaceSkillCall(ctx, url, "files", map[string]string{"workspace_path": root, "name": name, "plugin_path": release, "only_path": rel}, &out)
+		if err != nil {
+			return InstalledSkillFile{}, err
+		}
+		// Older workspaces return files without release evidence. Never retry by alias.
+		if out.Path != release || !catalogAllowed(ctx, out.Source, out.Version) || len(out.Names) == 0 || out.Names[0] != SkillFileName || !utf8.Valid(out.Content) {
+			log.Printf("[PLUGINS] event=read_refused project=%q reason=unverified_selected_file", root)
+			return InstalledSkillFile{}, fmt.Errorf("plugin release or file unavailable; select it again")
+		}
+		file := InstalledSkillFile{AvailableFiles: out.Names, Content: string(out.Content)}
+		if rel == SkillFileName {
+			sk, err := ParseSkillFromContent(file.Content, name, release)
+			if err != nil {
+				return InstalledSkillFile{}, err
+			}
+			file.Content, file.Description = sk.Content, sk.Frontmatter.Description
+			file.CatalogSource, file.CatalogVersion, file.CatalogGuide = out.Source, out.Version, sk.Frontmatter.Name
+		}
+		return file, nil
+	}
 }

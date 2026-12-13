@@ -122,6 +122,8 @@ func TestPluginReleaseLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkGuide(a, "local_override")
+	selected := map[string]any{"name": a.Skills[0].Alias, "plugin_path": pluginDocumentPath(a.ID, a.Digest, a.Skills[0].Alias), "only_path": "SKILL.md"}
+	call("/files", selected, 409)
 	if err := os.Remove(shadow); err != nil {
 		t.Fatal(err)
 	}
@@ -134,12 +136,23 @@ func TestPluginReleaseLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkGuide(a, "content_unavailable")
+	call("/files", selected, 409)
 	if err := os.WriteFile(guide, original, 0600); err != nil {
 		t.Fatal(err)
 	}
 	checkGuide(a, "available")
 	pinned := map[string]any{"name": a.Skills[0].Alias, "plugin_path": pluginDocumentPath(a.ID, a.Digest, a.Skills[0].Alias)}
 	call("/files", pinned, 200)
+	if body := call("/files", selected, 200); !strings.Contains(body, "assets/data.bin") || strings.Contains(body, "AP8=") || !strings.Contains(body, selected["plugin_path"].(string)) {
+		t.Fatal("selected guide included unrelated content or lost binding")
+	}
+	selected["only_path"] = "assets/data.bin"
+	if body := call("/files", selected, 200); !strings.Contains(body, "AP8=") || strings.Contains(body, "RelPath") {
+		t.Fatal("expected one exact asset")
+	}
+	if body := call("/list", map[string]any{"name": a.Skills[0].Alias}, 200); strings.Contains(body, "keep me") || !strings.Contains(body, a.Skills[0].Alias) {
+		t.Fatal("lookup returned other documents")
+	}
 	if len(a.Skills) != 1 {
 		t.Fatal("selection ignored")
 	}
@@ -171,6 +184,7 @@ func TestPluginReleaseLifecycle(t *testing.T) {
 	b := change(r).Installed[0].Current
 	checkGuide(b, "available")
 	call("/files", pinned, 409)
+	call("/files", selected, 409)
 	if b.Version != "2" {
 		t.Fatal("update lost")
 	}
