@@ -22,6 +22,15 @@ func (api *StreamingAPI) handleUIControl(w http.ResponseWriter, r *http.Request)
 		http.Error(w, code, status)
 	}
 	user := GetUserIDFromContext(r.Context())
+	// Paired-mac sessions run on the owner's Mac rather than on this server's
+	// UI control broker; return unsupported_surface explicitly so the browser
+	// stops retrying across visibility/wake events without session-ID rules (#7640).
+	if strings.HasPrefix(session, pairedMacSessionPrefix) {
+		logOnChange("ui_control_paired_mac|"+user+"|"+session,
+			"[UI-CONTROL] session=%s http_status=%d code=unsupported_surface reason=paired_mac_session", session, http.StatusConflict)
+		http.Error(w, "unsupported_surface", http.StatusConflict)
+		return
+	}
 	active, exists := api.getActiveSession(session)
 	if !exists {
 		fail("session_not_active", http.StatusConflict)

@@ -1046,8 +1046,9 @@ func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *
 		return
 	}
 	isRead := r.Method == http.MethodGet || r.Method == http.MethodHead
+	isUIControl := isDesktopProxyUIControlPath(path)
 	projectInventoryMutation := isDesktopProjectInventoryMutation(r.Method, path)
-	if !isRead {
+	if !isRead && !isUIControl {
 		invalidateDesktopProxyCache(owner, c.ID)
 		defer invalidateDesktopProxyCache(owner, c.ID)
 		if projectInventoryMutation {
@@ -1055,13 +1056,13 @@ func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *
 			defer forgetDesktopInventory(owner, c.ID)
 		}
 	}
-	// The cooldown only spares the background reads of a screen. A change is something a person just did: one slow
-	// poll must not refuse it unsent, so it tries the server (bounded by the dial timeout), and an answer ends the
-	// cooldown for everyone.
-	if !isStream && !isRead && desktopProxyInCooldown(c.ID) {
+	// The cooldown only spares background reads and UI-control lease heartbeats. A user write is something a person just
+	// did: one slow poll must not refuse it unsent, so it tries the server (bounded by the dial timeout), and an answer
+	// ends the cooldown for everyone.
+	if !isStream && !isRead && !isUIControl && desktopProxyInCooldown(c.ID) {
 		log.Printf("[CREW_CONNECTION] event=proxy_cooldown_bypassed connection=%s method=%s path=%q reason=change_tries_server", c.ID, r.Method, path)
 	}
-	if !isStream && isRead {
+	if !isStream && (isRead || isUIControl) {
 		allowed, releaseProbe := desktopProxyTryAcquire(c.ID)
 		if !allowed {
 			logOnChange("proxy_cooldown|"+c.ID, "[CREW_CONNECTION] event=proxy_cooldown connection=%s reason=unreachable_cooldown", c.ID)
@@ -1074,10 +1075,15 @@ func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *
 	}
 	transport := normalTransport
 	// A change (saving MCP servers, creating a project) may take longer than the read check's header timeout; cutting
-	// it off midway left half-done work and a false "Cannot reach this server" (owner, 8 Dec). Reads keep the timeout,
-	// which is what spots a server that went away; a dead server still fails at the dial timeout.
-	if isStream || !isRead {
+	// it off midway left half-done work and a false "Cannot reach this server" (owner, 8 Dec). Reads and background
+	// UI-control lease heartbeats (#7640) keep the bounded header timeout so a Wi-Fi stall never hangs them for minutes.
+	if isStream || (!isRead && !isUIControl) {
 		transport = streamTransport
+	}
+	if isUIControl {
+		uiCtx, uiCancel := context.WithTimeout(r.Context(), desktopProxyUIControlTimeout)
+		defer uiCancel()
+		r = r.WithContext(uiCtx)
 	}
 	relaySrv, relayMachineID, useRelay := resolveRemoteMachineRelay(owner, c)
 	target, _ := url.Parse(c.Server)
@@ -1174,6 +1180,11 @@ func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *
 				sshProxyRecorded = true
 				sshProxyLatency.record(c.ID, sshProxyOp, http.StatusBadGateway, time.Since(proxyStarted), isSSHProxyTimeout(proxyErr, 0))
 			}
+			if isUIControl && (errors.Is(proxyErr, context.DeadlineExceeded) || errors.Is(req.Context().Err(), context.DeadlineExceeded)) {
+				log.Printf("[CREW_CONNECTION] event=proxy_ui_control_timeout connection=%s path=%q ms=%d reason=timeout", c.ID, path, time.Since(proxyStarted).Milliseconds())
+				http.Error(out, `{"error":"UI control request timed out."}`, http.StatusGatewayTimeout)
+				return
+			}
 			if !isStream && proxyErr != nil && req.Context().Err() == nil && !errors.Is(proxyErr, context.Canceled) && !errors.Is(proxyErr, errDesktopProxyRedirectRefused) {
 				markDesktopProxyFailed(c.ID, path, proxyErr)
 				logOnChange("proxy_err|"+c.ID, "[CREW_CONNECTION] event=proxy_failed connection=%s path=%q ms=%d err=%v", c.ID, path, time.Since(proxyStarted).Milliseconds(), proxyErr)
@@ -1186,6 +1197,12 @@ func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *
 		outWriter = &desktopLiveInvalidatingWriter{ResponseWriter: w, owner: owner, connID: c.ID}
 	}
 	proxy.ServeHTTP(outWriter, r)
+}
+
+var desktopProxyUIControlTimeout = 10 * time.Second
+
+func isDesktopProxyUIControlPath(path string) bool {
+	return strings.HasPrefix(path, "/api/sessions/") && strings.HasSuffix(path, "/ui-control")
 }
 
 // desktopProject mirrors apicontract.DesktopProject while keeping TeamLive typed

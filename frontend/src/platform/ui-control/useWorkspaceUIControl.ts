@@ -176,7 +176,7 @@ export function useWorkspaceUIControl(session: string | undefined, adapter?: Wor
         const code = typeof response?.data === 'string' && /^[a-z_]+\s*$/.test(response.data)
           ? response.data.trim() : 'connection_failed'
         const hadBinding = !!binding
-        if (!binding && response?.status === 403) {
+        if (!binding && (response?.status === 403 || (response?.status === 409 && code === 'unsupported_surface'))) {
           refused = true
         } else if (!binding && response?.status === 409 && code === 'session_not_active') {
           dormant = true
