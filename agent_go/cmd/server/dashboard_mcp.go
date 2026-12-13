@@ -137,11 +137,12 @@ func dashboardToolDefinitions(add func(string, string, bool, bool, map[string]an
 		answerProps[key] = value
 	}
 	add("answer_artifact_comment", "Answer one comment on an Artifact after changing the page (update first). The answer shows under the comment on the page; people resolve comments, you don't.", true, false, answerProps, "dashboard_id", "comment_id", "text")
-	add("publish_dashboard_online", "Publish one saved local project app to an online project in its Team. Use links locally for available IDs; save_links replaces all links with selected arrays and revision. Review first without online_project to list destinations, then with it for revisions, audience, tables, workflows, agents and schedules. Publish only the reviewed selections. Existing online data stays in place. Never infer permission to move unrelated data or jobs.", true, false, map[string]any{
+	add("publish_dashboard_online", "Publish a local app to its Team project or linked personal dev box. Review with selected tables to inspect first-publish rows locally. Pass the returned review_key only after reviewing those rows and audience. Use links locally for available IDs; save_links replaces all links with selected arrays and revision. Review first without online_project to list destinations, then with it for revisions, audience, tables, workflows, agents and schedules. Publish only the reviewed selections. Existing online data stays in place. Never infer permission to move unrelated data or jobs.", true, false, map[string]any{
 		"crew_id":            externalString("Local project ID."),
 		"dashboard_id":       externalString("App ID."),
 		"mode":               map[string]any{"type": "string", "enum": []any{"links", "save_links", "review", "publish"}},
-		"online_project":     externalString("Explicit online project from review."),
+		"online_project":     externalString("Exact destination ID from review."),
+		"review_key":         externalString("From the same review with the selected tables."),
 		"revision":           externalString("Reviewed local revision."),
 		"expected_revision":  externalString("Reviewed target_revision on republish."),
 		"assets":             map[string]any{"type": "array", "items": externalString("Referenced asset from review.")},

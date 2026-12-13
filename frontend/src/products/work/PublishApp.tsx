@@ -6,6 +6,12 @@ import type { ProjectDashboardPage } from './projectDashboardOpen'
 
 type Choice = { id: string; name: string }
 type Review = {
+  review_key?: string
+  table_review?: {Name:string; Columns:string[]; Rows:string}[]
+  saved?: boolean
+  pending?: string[]
+  personal_machine?: boolean
+  blocked?: string[]
   links?: Partial<Selection> & {required_functions?:string[]}
   local_agents?: Choice[]
   functions?: string[]
@@ -28,6 +34,7 @@ const empty: Selection = { linked_agents: [], linked_functions: [], tables: [], 
 const field = 'mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-sm'
 
 export function PublishApp({ page }: { page: ProjectDashboardPage }) {
+  const initialKey = useRef<string | undefined>(undefined)
   const modal = useRef<HTMLDialogElement>(null)
   const [project, setProject] = useState('')
   const [review, setReview] = useState<Review>({})
@@ -35,6 +42,7 @@ export function PublishApp({ page }: { page: ProjectDashboardPage }) {
   const [editing,setEditing] = useState(false)
   const [routes,setRoutes] = useState<Record<string,string>>({})
   const [selected, setSelected] = useState<Selection>(empty)
+  const [approved, setApproved] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   if (!isLocalDeployment() || page.connection || !page.path?.startsWith('db/reports/managed/')) return null
@@ -45,6 +53,7 @@ export function PublishApp({ page }: { page: ProjectDashboardPage }) {
     setBusy(true)
     setError('')
     if (!publish) {
+      setApproved(false)
       setProject(target)
       setReview(target ? { projects: review.projects } : {})
       setSelected(empty)
@@ -54,9 +63,10 @@ export function PublishApp({ page }: { page: ProjectDashboardPage }) {
       const { data } = await api.post<Review>('/api/dashboards', {
         action: 'publish_online', mode: edit ? (publish ? 'save_links' : 'links') : (publish ? 'publish' : 'review'), workspace: page.workspace,
         dashboard_id: page.path!.split('/')[3], online_project: target,
-        ...(publish ? { ...selected, required_functions: required.split(',').map(v=>v.trim()).filter(Boolean), agent_routes: routes, revision: review.revision, expected_revision: review.target_revision } : {}),
+        ...(publish ? { ...selected, review_key:review.review_key, required_functions: required.split(',').map(v=>v.trim()).filter(Boolean), agent_routes: routes, revision: review.revision, expected_revision: review.target_revision } : {}),
       }, { timeout: 120000 })
       if (edit && publish) { modal.current?.close(); return }
+      initialKey.current = data.review_key
       setReview(data)
       const links = { ...empty }
       for (const key of Object.keys(empty) as (keyof Selection)[]) links[key] = data.links?.[key] ?? []
@@ -64,12 +74,24 @@ export function PublishApp({ page }: { page: ProjectDashboardPage }) {
       setRequired((data.links?.required_functions || []).join(', '))
       setRoutes(data.agent_routes || {})
       if (edit) return
-      if (!data.url && !data.projects?.length) setError('Add an online project to this Team first.')
+      if (!data.saved && !data.projects?.length) setError('Connect a Team project or link your dev box first.')
     } catch (cause) {
       const response = (cause as { response?: { data?: { message?: string; error?: string | { message?: string } } } }).response?.data
       const detail = typeof response?.error === 'string' ? response.error : response?.error?.message
       setError(response?.message || detail || (publish ? 'Could not confirm publication. Check the online project before retrying.' : 'Could not load the Team. Check your server connection.'))
     } finally { setBusy(false) }
+  }
+
+  async function inspectRows() {
+    setBusy(true)
+    setApproved(false)
+    try {
+      const {data} = await api.post<Review>('/api/dashboards', { action:'publish_online', mode:'review', workspace:page.workspace,
+        dashboard_id:page.path!.split('/')[3], online_project:project, tables:selected.tables }, {timeout:120000})
+      if (data.revision !== review.revision || data.target_revision !== review.target_revision || !data.table_review?.length) throw new Error()
+      setReview(data)
+    } catch { setError('Could not read the selected rows. Refresh the review before sending.') }
+    finally { setBusy(false) }
   }
 
   function choices(key: keyof Selection, title: string, items?: Choice[]) {
@@ -79,6 +101,10 @@ export function PublishApp({ page }: { page: ProjectDashboardPage }) {
       {items.map(item => <label key={item.id} className="flex cursor-pointer items-center gap-2 py-1">
         <input type="checkbox" checked={selected[key].includes(item.id)} onChange={event => {
           const next = event.target.checked ? [...selected[key], item.id] : selected[key].filter(id => id !== item.id)
+          if (key === 'tables' && !editing) {
+            setApproved(false)
+            setReview({...review, table_review:undefined, review_key: initialKey.current})
+          }
           setSelected({ ...selected, [key]: next })
         }} />
         <span className="break-all">{item.name}</span>
@@ -90,35 +116,36 @@ export function PublishApp({ page }: { page: ProjectDashboardPage }) {
   function route(key:string, label:string, value:string) {
     return <label key={key} className="block">{label}
       <select className={field} disabled={busy} value={value} onChange={e=>setRoutes({...routes,[key]:e.target.value})}>
-        <option value="">Select an online agent</option>
+        <option value="">Select an agent</option>
         {review.agents?.map(a=><option value={a.id} key={a.id}>{a.name}</option>)}
       </select>
     </label>
   }
   return <>
     <button type="button" className="h-8 rounded-md px-2 text-xs hover:bg-muted" onClick={()=>{modal.current?.showModal();void request('',false,true)}}>App links</button>
-    <button type="button" className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-2 text-xs hover:bg-muted" title="Publish to Team" aria-label="Publish to Team" onClick={() => { modal.current?.showModal(); void request('') }}>
-      <CloudUpload className="h-4 w-4" /><span>Publish to Team</span>
+    <button type="button" className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-2 text-xs hover:bg-muted" title="Move app" aria-label="Move app" onClick={() => { modal.current?.showModal(); void request('') }}>
+      <CloudUpload className="h-4 w-4" /><span>Move app</span>
     </button>
     <dialog ref={modal} aria-labelledby="publish-app-heading" onCancel={event => { if (busy) event.preventDefault() }}
       className="m-auto max-h-[85dvh] w-[min(30rem,94vw)] overflow-auto rounded-xl border border-border bg-background p-5 text-sm text-foreground shadow-xl backdrop:bg-overlay/40">
       <header className="flex items-center justify-between gap-4">
-        <h2 id="publish-app-heading" className="text-base font-semibold">{editing ? 'App links' : review.url ? 'Published online' : 'Publish to Team'}</h2>
+        <h2 id="publish-app-heading" className="text-base font-semibold">{editing ? 'App links' : review.saved ? 'App saved' : 'Move app'}</h2>
         <button type="button" aria-label="Close" disabled={busy} onClick={() => modal.current?.close()}><X className="h-4 w-4" /></button>
       </header>
       <p className="mb-4 mt-1 truncate text-muted-foreground">{page.title}</p>
-      {review.url ? <div className="space-y-3">
+      {!!review.pending?.length && <p role="alert" className="text-destructive">Schedule move unconfirmed: {review.pending.join(', ')}. Check both locations before restarting either schedule.</p>}
+      {review.saved ? <div className="space-y-3">
         <p>{review.audience}</p>
-        {!!Object.keys(review.moved || {}).length && <p>Schedules moved online · {Object.keys(review.moved || {}).length}</p>}
-        <a href={review.url} target="_blank" rel="noreferrer" className="block break-all text-primary underline">Open online app</a>
+        {!!Object.keys(review.moved || {}).length && <p>Schedules moved · {Object.keys(review.moved || {}).length}</p>}
+        {review.personal_machine ? <p>Open Apps in the dev box project.</p> : <a href={review.url} target="_blank" rel="noreferrer" className="block break-all text-primary underline">Open online app</a>}
       </div> : <div className="space-y-4">
-        {!editing && <label className="block">Online project
+        {!editing && <label className="block">Destination project
           <select className={field} value={project} disabled={busy} onChange={event => void request(event.target.value)}>
             <option value="">Select a project</option>
-            {review.projects?.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+            {review.projects?.map(p => <option key={p.id} disabled={review.blocked?.includes(p.id)} value={p.id}>{p.name}</option>)}
           </select>
         </label>}
-        {review.revision && <>
+        {review.revision && (editing || review.review_key) && <>
           <p className="rounded-md bg-muted p-3 text-xs">{editing ? 'Choose what this app uses. Nothing is sent until you publish. Leave everything clear for a standalone app.' : review.audience + '. Publishing updates linked workflow code and functions. Existing online data stays in place.'}</p>
           {choices('workflows', 'Python workflows', review.workflows)}
           {choices('linked_functions', 'Project functions', names(review.functions))}
@@ -127,10 +154,19 @@ export function PublishApp({ page }: { page: ProjectDashboardPage }) {
           </label>}
           {editing && <button type="button" className="text-xs text-primary" disabled={busy} onClick={()=>{setSelected(empty); setRequired('')}}>Clear all links</button>}
           {choices('linked_agents', 'Agents', review.local_agents)}
-          {!editing && selected.linked_agents.map(id=>route(id,'Online match for '+(review.local_agents?.find(a=>a.id===id)?.name || 'missing agent'),routes[id]||''))}
-          {choices('timers', editing ? 'Message schedules' : 'Move schedules off this Mac', review.timers)}
+          {!editing && selected.linked_agents.map(id=>route(id,'Destination for '+(review.local_agents?.find(a=>a.id===id)?.name || 'missing agent'),routes[id]||''))}
+          {choices('timers', editing ? 'Message schedules' : 'Move message schedules off this Mac', review.timers)}
           {!editing && selected.timers.map(id=>route('timer:'+id,'Deliver '+(review.timers?.find(t=>t.id===id)?.name || 'schedule')+' to',recipient(id)))}
           {choices('tables', 'Tables · all rows on first publish', names(review.tables))}
+          {!editing && !!selected.tables.length && (!review.table_review ?
+            <button type="button" className="underline" disabled={busy} onClick={()=>void inspectRows()}>Review selected rows</button> :
+            <div className="space-y-2">
+              {review.table_review.map(table=><div key={table.Name} className="max-h-48 overflow-auto rounded-md border p-2">
+                <b>{table.Name} · {table.Columns.join(', ')}</b>
+                <pre className="whitespace-pre-wrap break-all text-xs">{table.Rows}</pre>
+              </div>)}
+              <label><input type="checkbox" checked={approved} disabled={busy} onChange={e=>setApproved(e.target.checked)}/> Include these rows for {review.audience}</label>
+            </div>)}
           {choices('assets', 'Referenced files', names(review.assets))}
           <p className="text-xs text-muted-foreground">Agents use existing online tabs. Chat history and credentials stay here. Set up connections, Watchers and webhooks separately.</p>
         </>}
@@ -138,7 +174,7 @@ export function PublishApp({ page }: { page: ProjectDashboardPage }) {
         <footer className="flex items-center justify-end gap-3">
           {busy && <span role="status">Working…</span>}
           {error && <button type="button" disabled={busy} onClick={() => void request(project,false,editing)}>Refresh review</button>}
-          <button type="button" className="rounded-md bg-primary px-3 py-2 text-primary-foreground disabled:opacity-50" disabled={busy || !!error || !review.revision || (!editing && (selected.timers.some(id=>!recipient(id)) || selected.linked_agents.some(id=>!routes[id])))} onClick={() => void request(project, true, editing)}>{editing ? 'Save links' : review.target_revision ? 'Update online app' : 'Publish'}</button>
+          <button type="button" className="rounded-md bg-primary px-3 py-2 text-primary-foreground disabled:opacity-50" disabled={busy || !!error || !review.revision || (!editing && (!review.review_key || (!!selected.tables.length && !approved) || selected.timers.some(id=>!recipient(id)) || selected.linked_agents.some(id=>!routes[id])))} onClick={() => void request(project, true, editing)}>{editing ? 'Save links' : review.personal_machine ? 'Send to dev box' : review.target_revision ? 'Update online app' : 'Publish to Team'}</button>
         </footer>
       </div>}
     </dialog>
