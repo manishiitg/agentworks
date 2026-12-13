@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react'
-import { AlertTriangle, RefreshCw } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { AlertTriangle, RefreshCw, Plug, X } from 'lucide-react'
 import {
   companySkillsApi,
   formatCompanySkillVersion,
-  type CompanySkillSummary,
+  type CompanySkillSummary, type PluginNotice,
 } from '../../api/companySkills'
 import { skillsApi } from '../../api/skills'
 
@@ -82,11 +82,12 @@ function resolveMarkerSlug(marker: CompanySkillSourceMarker, folderName: string)
  */
 export function NewCompanySkillBanner({
   workspacePath,
-  onInstalled,
+  project, draftRequest,
   onChanged,
 }: {
   workspacePath: string
-  onInstalled?: (skill: CompanySkillSummary) => void
+  project?: string
+  draftRequest?: RequestDraft
   onChanged?: (message: string) => void
 }) {
   const [notices, setNotices] = useState<InstalledSkillNotice[]>([])
@@ -157,7 +158,9 @@ export function NewCompanySkillBanner({
   }, [workspacePath])
 
   const current = notices[0]
-  if (!current) return null
+  if (!current) return project && draftRequest
+    ? <SharedPluginNotice workspace={workspacePath} project={project} draft={draftRequest} />
+    : null
 
   const extraCount = notices.length - 1
   const currentKey = `${current.kind}:${current.folderName}`
@@ -176,20 +179,10 @@ export function NewCompanySkillBanner({
     dropCurrent()
   }
 
-  const applyUpdate = async () => {
+  const applyUpdate = () => {
     if (current.kind !== 'update') return
-    setBusyKey(currentKey)
-    setError('')
-    try {
-      await companySkillsApi.installIntoWorkspace(current.slug, workspacePath, current.edited)
-      dropCurrent()
-      onInstalled?.(current.remote)
-      onChanged?.(`Updated ${current.name} to ${formatCompanySkillVersion(current.remote)}.`)
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : `Could not update ${current.name}.`)
-    } finally {
-      setBusyKey(null)
-    }
+    if (draftRequest?.('company:' + current.slug, current.remote.version, true)) dropCurrent()
+    else setError('Open your own chat to update this skill.')
   }
 
   const removeInstalled = async () => {
@@ -296,7 +289,7 @@ export function NewCompanySkillBanner({
           onClick={() => void applyUpdate()}
           className="rounded-md bg-primary px-2.5 py-1 text-[11px] font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
         >
-          {busy ? 'Updating…' : 'Update'}
+          Update in chat
         </button>
         <button
           type="button"
@@ -309,4 +302,90 @@ export function NewCompanySkillBanner({
       </div>
     </div>
   )
+}
+
+type RequestDraft = (id: string, digest: string, update: boolean) => boolean
+type Notice = PluginNotice & { update: boolean }
+
+function SharedPluginNotice({ workspace, project, draft }: { workspace: string; project: string; draft: RequestDraft }) {
+  const [rows, setRows] = useState<Notice[]>([])
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const generation = useRef(0)
+  const [drafted, setDrafted] = useState('')
+  const [offset, setOffset] = useState(0)
+  const visible = rows.filter(item => item.notice !== drafted)
+  const active = visible[offset % visible.length]
+
+  async function load(dismiss?: string) {
+    const notices = await companySkillsApi.notices(workspace, project, dismiss)
+    if (!notices.length) return []
+    const result = await skillsApi.packages(workspace, { action: 'resolve' })
+    return notices.flatMap(item => {
+      const match = result.plugins?.find(p => p.id === item.id && p.digest === item.digest)
+      if (!match || !['available', 'different_version', 'partial'].includes(match.state)) return []
+      return [{ ...item, update: match.state !== 'available' }]
+    })
+  }
+
+  useEffect(() => {
+    const refresh = () => {
+      if (document.hidden || busy) return
+      const seq = ++generation.current
+      void load().then(next => {
+        if (generation.current === seq) setRows(next)
+      }).catch(() => { if (generation.current === seq) setRows([]) })
+    }
+    refresh()
+    const timer = window.setInterval(refresh, 60000)
+    window.addEventListener('focus', refresh)
+    window.addEventListener('agentworks:team-updated', refresh)
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      ++generation.current
+      window.clearInterval(timer)
+      window.removeEventListener('focus', refresh)
+      window.removeEventListener('agentworks:team-updated', refresh)
+      document.removeEventListener('visibilitychange', refresh)
+    }
+  }, [workspace, project, busy]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const act = async (dismiss: boolean) => {
+    if (!active || busy) return
+    setBusy(true)
+    setError('')
+    try {
+      const next = await load(dismiss ? active.notice : undefined)
+      setRows(next)
+      if (dismiss) {
+        window.dispatchEvent(new Event('agentworks:team-updated'))
+        return
+      }
+      const fresh = next.find(item => item.notice === active.notice && item.id === active.id && item.digest === active.digest)
+      if (!fresh) setError('This share changed. Check available plugins before continuing.')
+      else if (!draft(fresh.id, fresh.digest, fresh.update)) setError('Open your own project chat to continue.')
+      else setDrafted(fresh.notice)
+    } catch {
+      setRows([])
+      setError('Could not check shared plugins. Reconnect and try again.')
+    } finally { setBusy(false) }
+  }
+
+  if (!active && !error) return null
+  return <div role="region" aria-label="Shared plugin" className="mx-3 mb-1.5 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs">
+    {active && <>
+      <Plug className="h-4 w-4 shrink-0 text-primary" aria-hidden />
+      <div className="min-w-[min(100%,140px)] flex-1 [overflow-wrap:anywhere]">
+        <strong>{active.name}</strong>
+        <span className="text-muted-foreground"> · {active.audience}{active.publisher && ' · by ' + active.publisher}</span>
+        {active.description && <p className="line-clamp-2 text-[11px] text-muted-foreground">{active.description}</p>}
+        {visible.length > 1 && <button type="button" className="text-primary" disabled={busy} onClick={() => setOffset(i => i + 1)}>+{visible.length - 1} more</button>}
+      </div>
+      <div className="flex items-center gap-2">
+        <button type="button" disabled={busy} className="rounded-md bg-primary px-2.5 py-1 font-medium text-primary-foreground" onClick={() => void act(false)}>{active.update ? 'Update in chat' : 'Install in chat'}</button>
+        <button type="button" disabled={busy} aria-label="Dismiss plugin notice" onClick={() => void act(true)}><X className="h-4 w-4" /></button>
+      </div>
+    </>}
+    {error && <p role="alert" className="w-full text-muted-foreground">{error} <button type="button" className="text-primary" onClick={() => { setError(''); window.dispatchEvent(new Event('agentworks:team-updated')) }}>Retry</button></p>}
+  </div>
 }

@@ -16,6 +16,7 @@ vi.mock('../../api/companySkills', async () => {
   return {
     ...actual,
     companySkillsApi: {
+      notices: vi.fn(),
       list: listCompanySkills,
       installIntoWorkspace,
       detachFromWorkspace,
@@ -25,6 +26,7 @@ vi.mock('../../api/companySkills', async () => {
 
 vi.mock('../../api/skills', () => ({
   skillsApi: {
+    packages: vi.fn(),
     listSkills: listWorkspaceSkills,
     deleteSkill,
   },
@@ -120,13 +122,13 @@ it('shows update banner for installed company skills with a newer version and le
       },
     ],
   })
-  installIntoWorkspace.mockResolvedValueOnce({ installed: true, slug: 'release-notes', version: 'v_new', files: 1 })
+  const draft = vi.fn(() => true)
 
   const onChanged = vi.fn()
   const host = document.createElement('div')
   document.body.appendChild(host)
   await act(async () => {
-    createRoot(host).render(<NewCompanySkillBanner workspacePath="Crew/demo" onChanged={onChanged} />)
+    createRoot(host).render(<NewCompanySkillBanner workspacePath="Crew/demo" draftRequest={draft} onChanged={onChanged} />)
   })
 
   expect(host.textContent).toContain('Skill update: Release notes v1.2')
@@ -136,8 +138,8 @@ it('shows update banner for installed company skills with a newer version and le
   await act(async () => {
     button(host, 'Update').click()
   })
-  expect(installIntoWorkspace).toHaveBeenCalledWith('release-notes', 'Crew/demo', true)
-  expect(onChanged).toHaveBeenCalledWith('Updated Release notes to v1.2.')
+  expect(installIntoWorkspace).not.toHaveBeenCalled()
+  expect(draft).toHaveBeenCalledWith('company:release-notes', 'v_new', true)
 
   // Second skill update advances into view; Ignore persists the ignored version.
   expect(host.textContent).toContain('Skill update: Deploy checklist v2.0')
@@ -229,4 +231,24 @@ it('does not show false removed banners when company server is unavailable or un
 
   expect(listCompanySkills).toHaveBeenCalledWith(undefined, 'Crew/ssh-proj')
   expect(host.textContent).toBe('')
+})
+
+it('only drafts a current share after rechecking the exact release', async () => {
+  const { companySkillsApi } = await import('../../api/companySkills')
+  const { skillsApi } = await import('../../api/skills')
+  const share = { id: 'company-plugin:guide', name: 'Guide', notice: 'event', digest: 'one', audience: 'Team' as const }
+  vi.mocked(companySkillsApi.notices).mockResolvedValue([share])
+  vi.mocked(skillsApi.packages).mockResolvedValue({ installed: [], plugins: [{...share, state: 'available'}] })
+  listWorkspaceSkills.mockResolvedValue({ skills: [] })
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const draft = vi.fn(() => true)
+  await act(async () => root.render(<NewCompanySkillBanner workspacePath="Crew/example" project="team" draftRequest={draft} />))
+  expect(host.textContent).toContain('Guide')
+  expect(draft).not.toHaveBeenCalled()
+  vi.mocked(companySkillsApi.notices).mockResolvedValue([])
+  await act(async () => button(host, 'Install in chat').click())
+  expect(draft).not.toHaveBeenCalled()
+  expect(host.textContent).not.toContain('Guide')
+  await act(async () => root.unmount())
 })

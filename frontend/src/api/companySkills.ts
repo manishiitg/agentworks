@@ -56,7 +56,10 @@ export type CompanyDirectoryUser = {
   email?: string
 }
 
+export type PluginNotice = { id: string; digest: string; name: string; notice: string; publisher?: string; audience: 'Team' | 'Company'; description?: string }
 export const companySkillsApi = {
+  notices: async (workspace: string, project: string, dismiss?: string): Promise<PluginNotice[]> =>
+    (await api.post('/api/company-skills/notices', { workspace_path: workspace, project, dismiss })).data.notices ?? [],
   list: async (query?: string, workspacePath?: string): Promise<CompanySkillsListResponse> => {
     const params: Record<string, string> = {}
     if (query) params.query = query
