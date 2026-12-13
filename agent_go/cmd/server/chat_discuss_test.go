@@ -134,6 +134,15 @@ func TestDiscussHTTPValidationAndOwnerAccess(t *testing.T) {
 	ownerReq := httptest.NewRequest(http.MethodPost, "/", nil).WithContext(ownerCtx)
 	vars := map[string]string{"id": "work"}
 
+	// A stale client must not launch the old panel or a regular discussion.
+	for _, name := range []string{"grill-me", "simplify"} {
+		status, body := scheduleHandler(ownerReq, f.api.handleChatDiscussions, http.MethodPost, "/api/agent-profiles/work/conversation/discuss", vars, nil, map[string]any{
+			"conversation_key": parent.ConversationKey, "plugin": name, "question": "A draft", "models": []map[string]any{{"engine": "codex-cli", "connection_id": "sample"}},
+		})
+		if status != 400 || !strings.Contains(string(body), "invalid_panel") {
+			t.Fatalf("retired panel %s: %d %s", name, status, body)
+		}
+	}
 	// 1. Refuse invalid mode.
 	status, body := scheduleHandler(ownerReq, f.api.handleChatDiscussions, http.MethodPost, "/api/agent-profiles/work/conversation/discuss", vars, nil, map[string]any{
 		"conversation_key": parent.ConversationKey,

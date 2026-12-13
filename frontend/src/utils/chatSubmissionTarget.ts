@@ -2,6 +2,7 @@ import type { FileContextItem } from '../stores/types'
 
 export interface ChatSubmissionOptions {
   requestedSkillId?: string
+  requestedSkillLabel?: string // optimistic display only; never dispatch authority
   /** The Plan switch was on for this message (#3699). */
   planMode?: boolean
   /** At least part of this message came from voice dictation (#6941). */

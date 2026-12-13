@@ -29,16 +29,8 @@ api.interceptors.request.use((config) => {
   return config
 })
 
-export interface PanelDefinition {
-  version: number
-  roles: string[]
-  output: 'question' | 'findings'
-  input: string
-  context: 'task_project_read'
-}
-
 export interface PluginCatalog {
-  plugins: { id: string; command: string; description: string; installed: boolean; panel?: PanelDefinition }[]
+  plugins: { id: string; command: string; description: string; installed: boolean }[]
   can_manage: boolean
 }
 

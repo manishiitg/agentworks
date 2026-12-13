@@ -1,4 +1,3 @@
-import { panelCommands } from './panelCommands'
 import { pluginRemoved, subscribePluginCatalog } from './defaultPlugins'
 import type { ModeCategory } from '../stores/useModeStore'
 import type { CommandDefinition, WorkshopMode } from './types'
@@ -6,7 +5,7 @@ import { builtinCommands } from './builtin-commands'
 import { sessionCommands } from './sessionCommands'
 
 function availableSessionCommands() {
-  return [...sessionCommands.filter(cmd => !pluginRemoved(cmd.command)), ...panelCommands()]
+  return sessionCommands.filter(cmd => !pluginRemoved(cmd.command))
 }
 
 let unsubscribePlugins: (() => void) | undefined

@@ -53,13 +53,28 @@ const FIRST_TURN_NOTE = /^\[This chat is [\s\S]*?(?:\]|send only a hand-off, a b
 // Legacy saved turns had offline chat-read notices and receipts prepended before the user's text (#6569).
 const OFFLINE_HANDBACK_PREFIX = /^(?:(?:> Teammates' agents read this chat[^\n]*|> AgentWorks offline receipt:[^\n]*)(?:\n+|$))+/
 
-export function getDisplaySafeUserMessageContent(content: string): string {
+export function skillMessageLabel(query: string, id?: string, name?: string): string {
+  if (id?.startsWith('plugin:') && name) return ('/' + name + ' ' + query.trim()).trimEnd()
+  return query.trim() || (id ? 'Skill requested' : '')
+}
+
+// Old saved turns used an exact reader preamble instead of the agent-only suffix.
+const legacyReader = /^\[Plugin skill requested\. Load "([a-zA-Z0-9_-]+)" with read_skill and follow its instructions\. Load supporting files through the same skill\.\](?:\n\n|$)/
+const selectedPlugin = /(?:^|\n\n)⚙️ For the agent: Plugin skill \/([a-zA-Z0-9_-]+)\.(?: |\n|$)/
+
+export function getDisplaySafeUserMessageContent(content: string, restoreSkillChip = false): string {
   const markerIndexes = TRANSPORT_CONTEXT_MARKERS
     .map(marker => transportContextAt(content, marker))
     .filter(index => index >= 0)
   const end = markerIndexes.length > 0 ? Math.min(...markerIndexes) : content.length
   // A fork's, shared copy's or helper's one-time first-turn note ("[This chat is …]") is for the agent, not the person.
   const text = content.slice(0, end).trim().replace(FIRST_TURN_NOTE, '').replace(OFFLINE_HANDBACK_PREFIX, '').trim()
+  const legacy = legacyReader.exec(text)
+  const plugin = legacy?.[1] ?? selectedPlugin.exec(content)?.[1]
+  if (plugin) {
+    const draft = legacy ? text.slice(legacy[0].length) : text
+    return restoreSkillChip ? draft : skillMessageLabel(draft, 'plugin:', plugin)
+  }
   // Text after the block is the server's note to the agent, not the person's answer.
   const reply = /^<send_user_message_question_reply>\s*([\s\S]*?)\s*<\/send_user_message_question_reply>/.exec(text)
   if (reply) {
@@ -76,6 +91,6 @@ export function getDisplaySafeUserMessageContent(content: string): string {
 /** The text to put back in the message box when a person edits or takes back a message they sent: what they typed,
  * without the server's notes to the agent (Turn context, Chat settings, files in context). Attachments are restored
  * separately from their own field. */
-export function composerTextFromSentMessage(content: string): string {
-  return getDisplaySafeUserMessageContent(content)
+export function composerTextFromSentMessage(content: string, requestedSkillId?: string): string {
+  return getDisplaySafeUserMessageContent(content, requestedSkillId?.startsWith('plugin:'))
 }

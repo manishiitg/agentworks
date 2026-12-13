@@ -302,6 +302,13 @@ func TestProjectSkillsAppearInSlashPickerAndDispatch(t *testing.T) {
 	if _, err := f.api.prepareRequestedSkill(makeReq("owner"), &pluginReq, "s1", "claude-code"); err != nil || !strings.Contains(pluginReq.Query, "read_skill") || !strings.Contains(pluginReq.Query, "pack-release-check") {
 		t.Fatalf("plugin dispatch: %v %s", err, pluginReq.Query)
 	}
+	if !strings.HasPrefix(pluginReq.Query, "Run checks"+agentOnlyMarker+" Plugin skill /pack-release-check.") {
+		t.Fatal("reader instructions mixed into user text")
+	}
+	original := pluginReq.Query
+	if _, err := f.api.prepareRequestedSkill(makeReq("owner"), &pluginReq, "s1", "claude-code"); err != nil || pluginReq.Query != original {
+		t.Fatal("queue recheck duplicated the skill")
+	}
 	stale := QueryRequest{Query: "Run checks", SelectedFolder: workspace, RequestedSkillID: "plugin:pack-release-check"}
 	if _, err := f.api.prepareRequestedSkill(makeReq("owner"), &stale, "s1", "claude-code"); err == nil {
 		t.Fatal("accepted unpinned plugin")

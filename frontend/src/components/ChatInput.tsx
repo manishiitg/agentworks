@@ -11,7 +11,6 @@ import { NextCardForwardLine } from './chat/WorkerForwardLine'
 import type { NextOption } from '../utils/nextSteps'
 import { chatSessionRuntime } from '../utils/chatSessionInfo'
 import { BtwPanel } from './chat/BtwPanel'
-import { PluginCommandPanel } from './chat/PluginCommandPanel'
 import { DiscussPanel } from './chat/DiscussPanel'
 import { LimitsPanel } from './chat/LimitsPanel'
 import { SecondOpinionPanel } from './chat/SecondOpinionPanel'
@@ -2332,6 +2331,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
           accepted = await onSubmit(query, {
             sourceTabId: submittedTabId,
             requestedSkillId,
+            requestedSkillLabel: requestedSkill?.name,
             pendingAttachments,
             fileContext: submittedDraft.fileContext,
             fileContextConsumed: true,
@@ -2384,7 +2384,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       let accepted: boolean | void
       let restoreRefusedDraft = true
       try {
-        accepted = await onSubmit(query, { sourceTabId: submittedTabId, requestedSkillId, fileContext: submittedDraft.fileContext, fileContextConsumed: true, deliveryMode: deliveryOverride ?? 'steer', submissionId,
+        accepted = await onSubmit(query, { sourceTabId: submittedTabId, requestedSkillId, requestedSkillLabel: requestedSkill?.name, fileContext: submittedDraft.fileContext, fileContextConsumed: true, deliveryMode: deliveryOverride ?? 'steer', submissionId,
           ...(sendPlan ? { planMode: true } : {}),
           ...(dictated ? { dictated: true } : {}),
           onRejected: failure => { restoreRefusedDraft = !isAccessRefusal(failure) },
@@ -2405,7 +2405,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     const reason = getSubmitBlockReason()
     if (reason) addToast(reason, 'info')
     return false
-  }, [routeLiveInputToCLI, tabSessionId, hasSubmitTarget, activeTabId, inputText, onSubmit, clearInputState, closeComposerPickers, setTabConfig, getSubmitBlockReason, addToast, canSubmitImmediately, isUploadingFiles, pendingNativeChoice, typedAnswer, chatFileContext, pendingComposerAttachments, requestedSkillId, planOn, goalOn, nativePlanSupported])
+  }, [routeLiveInputToCLI, tabSessionId, hasSubmitTarget, activeTabId, inputText, onSubmit, clearInputState, closeComposerPickers, setTabConfig, getSubmitBlockReason, addToast, canSubmitImmediately, isUploadingFiles, pendingNativeChoice, typedAnswer, chatFileContext, pendingComposerAttachments, requestedSkillId, requestedSkill?.name, planOn, goalOn, nativePlanSupported])
 
   useEffect(() => {
     if (lastSubmittedPromptRef.current && lastSubmittedPromptRef.current.tabId !== activeTabId) {
@@ -3488,7 +3488,6 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
           {activeTabId && <BtwPanel tabId={activeTabId} onAddToChat={text => routeSubmit(text, 'queue')} />}
           {activeTabId && <LimitsPanel tabId={activeTabId} busy={isTurnInFlight} />}
           {activeTabId && <SecondOpinionPanel tabId={activeTabId} workspacePath={agentProfileWorkspace || ''} onAddToChat={text => routeSubmit(text, 'queue')} />}
-          {activeTabId && agentProfileId === 'work' && <PluginCommandPanel key={activeTabId} tabId={activeTabId} workspacePath={agentProfileWorkspace || ''} onDraft={text => writeComposerText([inputText, text].filter(Boolean).join('\n\n'))} />}
           {activeTabId && <DiscussPanel tabId={activeTabId} workspacePath={agentProfileWorkspace || ''} onAddToChat={text => routeSubmit(text, 'queue')} />}
           {tabSessionId && activeTabId && <TodoBar key={tabSessionId} sessionId={tabSessionId} busy={isTurnInFlight}
             onContinue={isViewOnly ? undefined : () => { void onSubmit(TODO_CONTINUE_MESSAGE, { sourceTabId: activeTabId, deliveryMode: 'steer', submissionId: randomUUID() }) }} />}
@@ -3496,7 +3495,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
           {!nextSteps.steps && activeTabId && tabSessionId && !sessionRuntimeState?.waiting_for_user && sessionRuntimeState?.forward_at && <NextStepsSlot tabId={activeTabId} sessionId={tabSessionId}><NextCardForwardLine kind="reply" forwardAt={sessionRuntimeState.forward_at} parent={sessionRuntimeState.forward_parent} onAction={action => agentApi.forwardWorkerQuestion(tabSessionId, 'next-card', action)} /></NextStepsSlot>}
           <div ref={setMicBannerHost} className="empty:hidden" />
           {requestedSkillId && <div className="mx-3 my-1 flex items-center gap-2 text-xs">
-            <span className="truncate rounded border border-border bg-muted px-2 py-1" title={requestedSkill ? `${requestedSkill.description} · ${requestedSkill.source}` : nativeSkillCatalog.error || nativeSkillCatalog.catalog.message}>Skill requested: {requestedSkill?.name || (nativeSkillCatalog.loading ? 'Loading…' : 'unavailable — refresh Skills')}</span>
+            <span className="truncate rounded border border-border bg-muted px-2 py-1" title={requestedSkill ? `${requestedSkill.description} · ${requestedSkill.source}` : nativeSkillCatalog.error || nativeSkillCatalog.catalog.message}>{requestedSkill ? '/' + requestedSkill.name : (nativeSkillCatalog.loading ? 'Loading…' : 'unavailable — refresh Skills')}</span>
             <button type="button" aria-label="Remove requested skill" onClick={() => activeTabId && setTabConfig(activeTabId, { requestedSkillId: undefined })}><X size={14} /></button>
           </div>}
           {tabSessionId && activeTabId && !isViewOnly && <Suspense fallback={null}><DurableChatQueue ref={durableQueueRef} key={tabSessionId} sessionId={tabSessionId} tabId={activeTabId} busy={isTurnInFlight} canEdit={!queryToSubmit.trim() && !requestedSkillId && !isUploadingFiles} onEdit={restoreQueuedDraft} /></Suspense>}
