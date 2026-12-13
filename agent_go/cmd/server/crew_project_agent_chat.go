@@ -27,8 +27,18 @@ func (api *StreamingAPI) handleProjectAgents(w http.ResponseWriter, r *http.Requ
 	ctx := r.Context()
 	claims := GetUserFromContext(ctx)
 	write := r.Method == http.MethodPost
-	if !websiteDeviceClaims(claims) || !crewTeamClaims(claims, project, write) || !slices.Contains(projectAgentAudience(project), claims.UserID) {
-		log.Printf("[PROJECT_AGENT] event=refused project=%q reason=project_access", project)
+	user := ""
+	if claims != nil {
+		user = claims.UserID
+	}
+	// A Mac project's online copy, or any project not on this server, has no online agents to share (steady refusal).
+	if !crewLivesOnServer(project) {
+		logOnChange("project_agent_refused|"+project+"|"+user, "[PROJECT_AGENT] event=refused project=%q user=%q reason=not_online_project", project, user)
+		externalError(w, 403, "not_online_project", "This project runs on a Mac; its agents are shared from there.")
+		return
+	}
+	if !websiteDeviceClaims(claims) || !crewTeamClaims(claims, project, write) || !slices.Contains(projectAgentAudience(project), user) {
+		logOnChange("project_agent_refused|"+project+"|"+user, "[PROJECT_AGENT] event=refused project=%q user=%q reason=project_access", project, user)
 		externalError(w, 403, "project_access", "Open a project you have access to.")
 		return
 	}
