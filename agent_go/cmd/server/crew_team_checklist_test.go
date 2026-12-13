@@ -316,10 +316,59 @@ func TestTeamChecklistUsesCurrentMembershipFilesAndOwnAgent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	readStep, err := saveCrewChecklist(owner, "team", crewChecklist{Title: "Overview", Instruction: crewChecklistInstruction{Path: rel, Revision: receipt.Revision}, Items: []crewChecklistItem{{Label: "Read"}}}, 0)
+	// #7683: use the picker and share route, not a direct store write.
+	var picker struct {
+		Choices []struct {
+			Path, Title string
+			Revision    uint64
+		}
+	}
+	gotChoices := request(owner, map[string]any{"action": "reading_choices"})
+	if gotChoices.Code != 200 || json.Unmarshal(gotChoices.Body.Bytes(), &picker) != nil || len(picker.Choices) != 1 {
+		t.Fatal("picker", gotChoices.Code, gotChoices.Body.String())
+	}
+	choice := picker.Choices[0]
+	if choice.Path != rel || choice.Revision != receipt.Revision {
+		t.Fatal("wrong copy", choice)
+	}
+	created := request(owner, map[string]any{"action": "setup_share", "setup": map[string]any{
+		"title": choice.Title, "instruction": map[string]any{"path": choice.Path, "revision": choice.Revision},
+		"items": []any{map[string]string{"label": "Read the Artifact"}},
+	}})
+	var reading struct {
+		ID string `json:"setup_id"`
+	}
+	if created.Code != 200 || json.Unmarshal(created.Body.Bytes(), &reading) != nil || reading.ID == "" {
+		t.Fatal("share", created.Code, created.Body.String())
+	}
+	currentSteps, err := readCrewChecklists("team")
 	if err != nil {
 		t.Fatal(err)
 	}
+	readStep := currentSteps.Setups[reading.ID]
+	remaining := func(person *UserClaims, wantPending bool) int {
+		t.Helper()
+		res := request(person, map[string]any{"action": "setup_list"})
+		var summary struct {
+			ToDo   int `json:"to_do"`
+			Setups []struct {
+				ID               string
+				Reading, Pending bool
+			}
+		}
+		if res.Code != 200 || json.Unmarshal(res.Body.Bytes(), &summary) != nil {
+			t.Fatal(res.Code, res.Body.String())
+		}
+		for _, row := range summary.Setups {
+			if row.ID == reading.ID && row.Reading && row.Pending == wantPending {
+				return summary.ToDo
+			}
+		}
+		t.Fatal("unexpected reading status", res.Body.String())
+		return -1
+	}
+	beforeRead := remaining(member, true)
+	beforeOwner := remaining(owner, true)
 	argsRead := map[string]any{"action": "reading_open", "setup_id": readStep.ID, "setup_revision": readStep.Revision, "instruction_revision": receipt.Revision}
 	if got := request(login("outsider"), argsRead); got.Code != 403 {
 		t.Fatal("non-member read the Artifact")
@@ -330,6 +379,9 @@ func TestTeamChecklistUsesCurrentMembershipFilesAndOwnAgent(t *testing.T) {
 	if _, err := writeCrewChecklistProgress(member, "team", readStep.ID, crewChecklistActor{person: "other", agent: "own"}, readStep.Revision, receipt.Revision, map[string]bool{readStep.Items[0].ID: true}, nil); err == nil || !strings.Contains(err.Error(), "Only a person") {
 		t.Fatal("agent acknowledgement", err)
 	}
+	if remaining(member, true) != beforeRead {
+		t.Fatal("opening marked the step read")
+	}
 	argsRead["action"] = "reading_done"
 	argsRead["instruction_revision"] = receipt.Revision + 1
 	if got := request(member, argsRead); got.Code != 403 {
@@ -338,6 +390,9 @@ func TestTeamChecklistUsesCurrentMembershipFilesAndOwnAgent(t *testing.T) {
 	argsRead["instruction_revision"] = receipt.Revision
 	if got := request(member, argsRead); got.Code != 200 {
 		t.Fatal(got.Code, got.Body.String())
+	}
+	if remaining(member, false) != beforeRead-1 || remaining(owner, true) != beforeOwner {
+		t.Fatal("read changed the wrong pending count")
 	}
 	latest, err := readCrewChecklists("team")
 	if err != nil {
