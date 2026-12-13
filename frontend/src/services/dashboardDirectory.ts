@@ -45,7 +45,7 @@ export async function loadDashboardDirectory(signal?: AbortSignal): Promise<{ da
     signal?.throwIfAborted()
     dashboards.push(...data.dashboards)
     partial ||= Boolean(data.unavailable_projects?.length)
-    if (!data.has_more) return { apps, partial }
+    if (!data.has_more) return { dashboards, partial }
     if (data.next_offset <= offset) throw new Error('App list did not advance')
     offset = data.next_offset
   }
