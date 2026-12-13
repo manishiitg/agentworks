@@ -445,6 +445,22 @@ func (api *StreamingAPI) replyTurnRawTexts(sessionID string, start, end int64) (
 	return userTexts, toolTexts
 }
 
+func turnCheckoutPR(linked []linkedPullRequest, checkouts []detectedGitCheckout) *linkedPullRequest {
+	for _, co := range checkouts {
+		for i := range linked {
+			if strings.EqualFold(co.repo, linked[i].Repository) && co.branch != "" && co.branch == linked[i].Branch {
+				return &linked[i]
+			}
+		}
+	}
+	// A single link still supplies reply metadata after a worktree is removed;
+	// it cannot on its own produce a Same branch warning.
+	if len(checkouts) == 0 && len(linked) == 1 {
+		return &linked[0]
+	}
+	return nil
+}
+
 // captureTurnWorkContext updates this session's single current work context at
 // turn end from linked PRs, per-chat worktree HEAD, and tracker URLs.
 func (api *StreamingAPI) captureTurnWorkContext(ctx context.Context, snapshot *crewTurnSnapshot, roots crewroot.Roots, end int64, linked []linkedPullRequest, prBodies map[string]string, githubToken string) {
@@ -455,27 +471,18 @@ func (api *StreamingAPI) captureTurnWorkContext(ctx context.Context, snapshot *c
 	prev := getSessionWorkContext(snapshot.sessionID, now)
 	userTexts, toolTexts := api.replyTurnRawTexts(snapshot.sessionID, snapshot.startSequence, end)
 
-	// 1. Choose the single active PR from this turn (prefer newest open PR, else newest linked PR).
-	var chosen *linkedPullRequest
-	for i := range linked {
-		if linked[i].State == "open" {
-			chosen = &linked[i]
-			break
-		}
-	}
+	// GitHub may link several PRs mentioned in tool output. Only a matching
+	// checkout can disambiguate them; open status is not evidence of ownership.
+	checkouts := detectTurnGitCheckouts(toolTexts, roots.Files)
+	chosen := turnCheckoutPR(linked, checkouts)
 	if chosen == nil && len(linked) > 0 {
-		chosen = &linked[0]
+		log.Printf("[WORK_CONTEXT] event=ignored session=%s reason=no_matching_checkout linked=%d checkouts=%d", snapshot.sessionID, len(linked), len(checkouts))
 	}
-
 	next := &crewTeamWorkContext{}
 	if prev != nil {
 		next = workContextClone(prev)
 	}
 
-	// 2. Detect non-default checkouts touched by THIS turn's tool calls once (shared by #5071 and #5088).
-	checkouts := detectTurnGitCheckouts(toolTexts, roots.Files)
-
-	// 3. Apply PR signal (authoritative when a PR was created/updated in this turn).
 	branchChanged := false
 	if chosen != nil {
 		if next.Branch != "" && chosen.Branch != "" && !strings.EqualFold(next.Branch, chosen.Branch) {
