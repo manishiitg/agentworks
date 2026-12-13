@@ -8,7 +8,7 @@ import api from '../../services/api'
 import {useAppearanceStore} from '../../stores/useAppearanceStore'
 import {defaultAppearance} from '../../stores/appearanceTheme'
 vi.mock('./teamApi',()=>({teamRequest:vi.fn(),teamFailure:(e:Error)=>({message:e.message})}))
-vi.mock('../../services/api',()=>({default:{put:vi.fn(),get:vi.fn()}}))
+vi.mock('../../services/api',async importOriginal=>({ ...await importOriginal<typeof import('../../services/api')>(),default:{put:vi.fn(),get:vi.fn()}}))
 Object.assign(globalThis,{IS_REACT_ACT_ENVIRONMENT:true})
 const host=document.createElement('div');document.body.append(host);const root=createRoot(host)
 const button=(text:string)=>[...host.querySelectorAll('button')].find(b=>b.textContent?.includes(text)||b.getAttribute('aria-label')?.includes(text))!
