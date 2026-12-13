@@ -1,6 +1,11 @@
 import { useHeaderTeam } from '../../products/work/useHeaderTeam'
 import { TeamBox } from '../../products/work/TeamBox'
-import { takeSidebarProjectAction, useSidebarProjectAction } from '../../products/work/sidebarProjectActions'
+import {
+  NEW_APP_DRAFT_PROMPT,
+  NEW_WORKFLOW_DRAFT_PROMPT,
+  takeSidebarProjectAction,
+  useSidebarProjectAction,
+} from '../../products/work/sidebarProjectActions'
 import { AGENT_START_OPTION_EVENT, type AgentStartOption } from '../../products/work/agentStartOption'
 import { randomUUID } from '../../utils/randomUUID'
 import { remoteProjectConnection } from '../../utils/remoteSessions'
@@ -38,7 +43,7 @@ import { WATCH_SLACK_CHAT_PROMPT, WATCH_UPDATES_CHAT_PROMPT } from './SlackWatch
 import { agentMessagePrompt } from './AgentMessageFrom'
 import { agentTeamShareFromRow } from './AgentInTeamMark'
 import { useMobileViewport } from '../../hooks/useMobileViewport'
-import { setUpAgentInstructions, setUpAgentPurpose, sendToTab } from '../../utils/agentPurposeDraft'
+import { fillOpenChatDraft, setUpAgentInstructions, setUpAgentPurpose, sendToTab } from '../../utils/agentPurposeDraft'
 import { AGENT_STATE_WORD, useAgentMenuState } from './agentMenuState'
 import { AgentMark, PersonPresenceDot } from './AgentIcon'
 import { useAuthStore } from '../../stores/useAuthStore'
@@ -230,12 +235,27 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
   const sidebarAction = useSidebarProjectAction(state => state.request)
   useEffect(() => {
     if (!sidebarAction || surface !== 'work' || sidebarAction.projectId !== placeProject || !projectActionReady || opening ||
-      (sidebarAction.action !== 'new' && sidebarAction.action !== 'chat' && sidebarAction.action !== 'skills') ||
+      (sidebarAction.action !== 'new' && sidebarAction.action !== 'chat' && sidebarAction.action !== 'skills' &&
+        sidebarAction.action !== 'new-workflow' && sidebarAction.action !== 'new-app') ||
       (sidebarAction.action === 'chat' && checkingLocalImport)) return
     if (!takeSidebarProjectAction(sidebarAction)) return
     if (sidebarAction.action === 'new' && sideChatsHere) openNewAgentAction()
     else if (sidebarAction.action === 'chat' && canImportChat) onImportLocalChat?.()
     else if (sidebarAction.action === 'skills' && canDiscoverSkills) onDiscoverSkills?.()
+    else if (sidebarAction.action === 'new-workflow' || sidebarAction.action === 'new-app') {
+      const prompt = sidebarAction.action === 'new-workflow' ? NEW_WORKFLOW_DRAFT_PROMPT : NEW_APP_DRAFT_PROMPT
+      if (!placeProject || !fillOpenChatDraft(placeProject, prompt)) {
+        if (sideChatsHere && placeProject) {
+          void startBlankChat().then(ok => {
+            if (!ok || !fillOpenChatDraft(placeProject, prompt)) {
+              useChatStore.getState().addToast('Open one of your agents in this project, then try again.', 'error')
+            }
+          })
+        } else {
+          useChatStore.getState().addToast('Open one of your agents in this project, then try again.', 'error')
+        }
+      }
+    }
     else useChatStore.getState().addToast('That action isn’t available in this project.', 'error')
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sidebarAction, surface, placeProject, projectActionReady, opening, checkingLocalImport, sideChatsHere, canImportChat, canDiscoverSkills, onImportLocalChat, onDiscoverSkills])

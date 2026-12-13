@@ -9,6 +9,11 @@ import { sidebarExpansionKey, useSidebarExpansionStore } from '../../stores/useS
 const mocks = vi.hoisted(() => ({
   crewDashboardsTab: vi.fn(),
   apiGet: vi.fn(),
+  startCreateDraft: vi.fn(),
+}))
+
+vi.mock('./sidebarProjectCreateDraft', () => ({
+  startSidebarProjectCreateDraft: (...args: unknown[]) => mocks.startCreateDraft(...args),
 }))
 
 vi.mock('../../products/work/teamApi', () => ({
@@ -27,6 +32,7 @@ const root = createRoot(host)
 
 afterEach(async () => {
   await act(async () => root.render(null))
+  window.localStorage.clear()
   vi.clearAllMocks()
   useSidebarExpansionStore.setState({ expanded: {} })
 })
@@ -231,5 +237,22 @@ describe('Calm left menu (#4797)', () => {
     expect(mocks.crewDashboardsTab.mock.calls.map(c => c[1])).toEqual(['sidebar', 'dashboard', 'motion'])
     const toggle = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Apps · 2'))!
     expect(toggle).toBeTruthy()
+  })
+
+  it('SidebarProjectDashboards stays visible when empty and offers Add a new app (#7663)', async () => {
+    mocks.crewDashboardsTab.mockResolvedValue({ filter: 'sidebar', workspace: 'Crew/demo', items: [] })
+    mocks.apiGet.mockResolvedValue({ data: { dashboards: [] } })
+
+    await act(async () => root.render(<SidebarProjectDashboards projectId="demo" />))
+    const toggle = host.querySelector<HTMLButtonElement>('button[aria-expanded]')!
+    expect(toggle).toBeTruthy()
+    expect(toggle.textContent).toBe('Apps')
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+
+    await act(async () => toggle.click())
+    const addBtn = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Add a new app'))!
+    expect(addBtn).toBeTruthy()
+    await act(async () => addBtn.click())
+    expect(mocks.startCreateDraft).toHaveBeenCalledWith('demo', 'app', undefined)
   })
 })
