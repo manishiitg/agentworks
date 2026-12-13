@@ -158,7 +158,7 @@ const menuItem = 'flex w-full items-center gap-2 rounded-md px-2 py-1 text-left 
 const nameInput = 'w-full min-w-0 rounded-md border border-primary bg-background px-2 py-1 text-xs max-md:text-base'
 
 /** One agent list for every project in the left menu (open or not): groups, fork trees, marks and disclosures stay identical when switching projects (#5744). */
-export function SidebarCrewAgents({ projectId, selected, popup = false, reordering = false, onSelect, onClosedOpened, hiddenExpansion, loaded }: { projectId: string; selected?: boolean; popup?: boolean; reordering?: boolean; onSelect?: (tabId: string) => void; onClosedOpened?: () => void; hiddenExpansion?: [boolean, (value: boolean) => void]; loaded?: SidebarLoadedAgents }) {
+export function SidebarCrewAgents({ projectId, selected, popup = false, reordering = false, onSelect, onClosedOpened, hiddenExpansion, loaded, beforeArchive }: { beforeArchive?: ReactNode; projectId: string; selected?: boolean; popup?: boolean; reordering?: boolean; onSelect?: (tabId: string) => void; onClosedOpened?: () => void; hiddenExpansion?: [boolean, (value: boolean) => void]; loaded?: SidebarLoadedAgents }) {
   const crew = useCrewAgentsStore(state => state)
   const editable = !loaded
   const isSelectedProject = selected ?? editable
@@ -258,7 +258,7 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
   }))
   // The roster can be incomplete. An absent row does not tell us that sharing
   // changed; keep the saved group so the row can reappear with the next list.
-  if (editable && (crew.projectId !== projectId || !crew.agents.length)) return <OwnTerminalAgents projectId={projectId} />
+  if (editable && (crew.projectId !== projectId || !crew.agents.length)) return <><OwnTerminalAgents projectId={projectId} />{beforeArchive}</>
   const teamRowFor = (agent: CrewAgentRow) => {
     const key = (agent.ownerId ? teammateKeys[agent.tabId] : undefined) || agent.key || ''
     if (agent.ownerId) return teamAgentFor(team?.agents, key)
@@ -934,10 +934,11 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
       <ChevronRight aria-hidden="true" className={`h-3 w-3 transition-transform ${showClosed ? 'rotate-90' : ''}`} />Closed agents ({closed.length})
     </button>}
     {showClosed && closed.map(closedRow)}
+    <OwnTerminalAgents projectId={projectId} connection={connectionId} nested />
+    {beforeArchive}
     <SidebarHiddenAgents count={hidden.length} expanded={showHidden} hasActive={hidden.some(agent => 'tabId' in agent && isAgentActive(agent))} onToggle={() => setShowHidden(!showHidden)}>
       {showHidden && hidden.map(agent => 'tabId' in agent ? row(agent, false) : closedRow(agent))}
     </SidebarHiddenAgents>
-    <OwnTerminalAgents projectId={projectId} connection={connectionId} nested />
     {editable && moveAgentDialog && (() => {
       const { agent, target, makeWorker, busy, error } = moveAgentDialog
       const confirmMove = async () => {

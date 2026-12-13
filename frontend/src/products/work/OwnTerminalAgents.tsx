@@ -1,7 +1,6 @@
 import { AgentMark } from '../../components/chat/AgentIcon'
 import { AgentInTeamMark } from '../../components/chat/AgentInTeamMark'
 import { useEffect, useRef, useState } from 'react'
-import { ChevronRight } from 'lucide-react'
 import { CodingCliIcon } from '../../components/chat/CodingCliIcon'
 import { crewTerminalTarget, isSteadyTeamRefusal, teamRequest, teamUpdateMatchesProject, type TeamTarget } from './teamApi'
 import { openTerminalConversation, useShownTerminalConversation } from './terminalConversationSelection'
@@ -9,7 +8,7 @@ import { useAuthStore } from '../../stores/useAuthStore'
 import { useLiveRefetch } from '../../hooks/useLiveRefetch'
 import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
 import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
-import { sidebarAgentDisclosureClass, sidebarAgentListClass, sidebarAgentRowClass, sidebarSelectedRowClass } from '../../components/workspace/sidebarAgentLayout'
+import { sidebarAgentListClass, sidebarAgentRowClass, sidebarSelectedRowClass } from '../../components/workspace/sidebarAgentLayout'
 
 export type OwnTerminalAgent = { activity?:'Working'|'Waiting for you'|'Idle'|'Offline'; in_team?:boolean; id: string; name: string; provider: string; provider_name: string; app?: 'desktop'; address: string; online: boolean; presence: string }
 
@@ -40,7 +39,6 @@ export function OwnTerminalAgents({ projectId, connection = getRawActiveWorkspac
   const account = useAuthStore(state => state.user?.id)
   const key = JSON.stringify([account, connection, projectId])
   const [state, setState] = useState<CachedTerminalAgents | undefined>(() => readCachedTerminalAgents(key))
-  const [showOffline, setShowOffline] = useState(false)
   const [pollStopped, setPollStopped] = useState(false)
   const targetProjectRef = useRef<string | undefined>(undefined)
   const refresh = useRef(() => {})
@@ -87,8 +85,7 @@ export function OwnTerminalAgents({ projectId, connection = getRawActiveWorkspac
   const current = state?.key === key && isChatIdentityCurrent(state.identity) ? state : readCachedTerminalAgents(key)
   if (!current?.agents.length) return null
   const onlineAgents = current.agents.filter(item => !isOfflineTerminalAgent(item))
-  const offlineAgents = current.agents.filter(isOfflineTerminalAgent)
-  const offlineOpen = showOffline || offlineAgents.some(item => item.id === selected)
+  if (!onlineAgents.length) return null
   // A calm row like the app agents' (owner, 7 Dec mockup): the app's icon, the name, then only the running or
   // needs-you mark, or the people icon when shared. App, place, state and sharing are in the row's hover text.
   const renderAgent = (item: OwnTerminalAgent) => {
@@ -107,11 +104,5 @@ export function OwnTerminalAgents({ projectId, connection = getRawActiveWorkspac
   }
   return <div className={nested ? '' : sidebarAgentListClass} role="group" aria-label="Your terminal agents">
     {onlineAgents.map(renderAgent)}
-    {offlineAgents.length > 0 && <>
-      <button type="button" aria-expanded={offlineOpen} onClick={() => setShowOffline(value => !value)} className={sidebarAgentDisclosureClass}>
-        <ChevronRight aria-hidden="true" className={`h-3 w-3 transition-transform ${offlineOpen ? 'rotate-90' : ''}`} />Offline · {offlineAgents.length}
-      </button>
-      {offlineOpen && <div role="group" aria-label="Offline terminal agents">{offlineAgents.map(renderAgent)}</div>}
-    </>}
   </div>
 }

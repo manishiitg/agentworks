@@ -144,7 +144,7 @@ it('keeps cached terminal agents visible across remounts without jumping and dro
   expect(host.textContent).not.toContain('Helper')
 })
 
-it('collapses offline external terminal agents behind an Offline disclosure while keeping online ones visible', async () => {
+it('hides offline terminal agents without hiding live ones', async () => {
   vi.mocked(teamRequest).mockReset().mockResolvedValue({
     agents: [
       { id: 'live', name: 'Active CLI', provider: 'claude-code', provider_name: 'Claude Code', address: 'agent:own/live', online: true, presence: 'online', activity: 'Idle' },
@@ -153,11 +153,7 @@ it('collapses offline external terminal agents behind an Offline disclosure whil
   } as never)
   await act(async () => root.render(<OwnTerminalAgents projectId="example" />))
   expect(host.textContent).toContain('Active CLI')
-  expect(host.textContent).toContain('Offline · 1')
+  expect(host.textContent).not.toContain('Offline ·')
   expect(host.textContent).not.toContain('computer use')
-
-  const disclosure = [...host.querySelectorAll('button')].find(button => button.textContent?.includes('Offline · 1'))!
-  await act(async () => disclosure.click())
-  expect(host.textContent).toContain('computer use')
 })
 
