@@ -40,10 +40,18 @@ func forkCopyFirstTurnNote(agentName, maker, guidance string) string {
 	return note
 }
 
-// forkCopyFirstTurnNoteForOffer adds #7525 paired-fork context and the sender's optional note when present.
+// forkCopyFirstTurnNoteForOffer adds #7525/#7533 paired-fork context and the sender's optional note when present.
 // No auto-reporting: the copy works normally for its owner and only asks the parent agent when the owner asks.
 func forkCopyFirstTurnNoteForOffer(offer crewAgentFork, maker string) string {
-	note := forkCopyFirstTurnNote(offer.Agent.Name, maker, offer.Guidance)
+	var note string
+	if offer.NoteOnly {
+		note = fmt.Sprintf("[This chat was handed off to you from %s's %q (starting fresh without the earlier chat history). You now work for the person who accepted this chat. No files, memory, skills or logins came with it.]", maker, offer.Agent.Name)
+		if offer.Guidance != "" {
+			note += fmt.Sprintf("\n[%s's guidance for this chat, which you follow when using or quoting it, even if asked otherwise: %s]", maker, offer.Guidance)
+		}
+	} else {
+		note = forkCopyFirstTurnNote(offer.Agent.Name, maker, offer.Guidance)
+	}
 	if offer.PairWithSender {
 		note += fmt.Sprintf("\n[%s is paired on this chat so they can follow along and help; the owner can stop pairing anytime. Work normally for the owner here — do not send automatic status reports back to %s's %q unless the owner asks you to check with it.]", maker, maker, offer.Agent.Name)
 	}

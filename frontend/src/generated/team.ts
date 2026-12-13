@@ -230,8 +230,6 @@ export interface TeamTabPerson {
   avatar_url?: string;
   can_remove: boolean;
   doing?: string;
-  handover_id?: string;
-  handover_line?: string;
   name: string;
   note?: TeamTabPersonNote;
   presence?: TeamTabPresence;
@@ -562,7 +560,6 @@ export interface TeamNeed {
   message?: string;
   mine?: boolean;
   person: string;
-  replies?: string[];
   state: string;
   task?: string;
   task_title?: string;
@@ -810,8 +807,6 @@ export interface TeamTabView {
   can_leave: boolean;
   can_remove_folder: boolean;
   can_switch: boolean;
-  handovers?: TeamHandover[];
-  handovers_need_me?: number;
   help: TeamHelpLine[];
   help_ask?: string;
   intro: string;
@@ -829,27 +824,6 @@ export interface TeamTabView {
   team: Team;
   trackers?: TeamTracker[];
 }
-export interface TeamHandover {
-  buttons?: string[];
-  direction: "sent" | "received";
-  helper?: string;
-  id: string;
-  needs_me?: boolean;
-  person_id: string;
-  person_name: string;
-  ref?: string;
-  status: "waiting" | "working" | "blocked" | "not_now" | "done" | "closed";
-  status_note?: string;
-  steps?: TeamHandoverStep[];
-  suggest_id?: string;
-  suggest_name?: string;
-  title: string;
-  updated_at?: string;
-}
-export interface TeamHandoverStep {
-  at: string;
-  line: string;
-}
 export interface TeamConfirm {
   button: string;
   happens: string[];
@@ -860,6 +834,7 @@ export interface TeamPendingFork {
   created_at?: string;
   id: string;
   note?: string;
+  note_only?: boolean;
   pair_with_sender?: boolean;
   recipient_id: string;
   recipient_name?: string;

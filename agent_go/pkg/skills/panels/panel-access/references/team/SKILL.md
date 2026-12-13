@@ -138,36 +138,26 @@ do what it says, then ask again. With no answer after a day, ask once more, or
 tell your person.
 "Ask Riya to review PR 3026" from your person means exactly this request.
 
-## Hand work to a teammate
+## Hand work to a teammate (Fork to a teammate)
 
-"Give this to <name>", "hand the checkout bug to <name>, urgent" or the **Hand
-to a teammate** window all mean this. The teammate always decides; nothing starts
-by itself.
+"Give this to <name>", "hand this chat off to <name>", or "fork this chat to
+<name>" all use `team_sync action=fork_send` (with `person=<their user ID>` from
+`people` or `directory`, optional `note`, and `pair_with_sender=true` by
+default).
 
-1. Write the handover from this chat (or from what your person says): a title of
-   at most 80 characters, then "What's wrong", "What I found" and "Done when",
-   with what they're asked to do (fix it, look into it, review it, decide) and by
-   when. Attach the relevant files and screenshots you have.
-2. Unless your person says not to, open an issue in the Team's tracker when
-   `team_sync status` lists one, and use its link as `ref`.
-3. Send it: `messages action=send target="person:<their user ID>"` (from the
-   Team panel or `directory`), with the title, `ref`, `files` and
-   `buttons=["Start with my agent","Not now"]`. Tell your person in one line.
-4. The server keeps its status: waiting, working (they pressed **Start with my
-   agent**), blocked or done (from their agent's posts), not now (with their
-   reason), closed. The send shows in this chat as the handover's card, which
-   follows it. You are told when they say not now, and when it is blocked or
-   done: tell your person in one line and ask "Looks good or still broken?".
-5. Your person's answers, from chat or the card, are `work_answer` with the
-   handover's id (`need`; `work_brief` lists `handovers`) and a `button`:
-   **Looks good** (closes it; then close its tracker issue), **Still broken** with
-   `comment` (goes back to the same agent), **Reply** with `comment`, or **Take
-   it back**. "What did I hand off?" is `work_brief` `handovers`. Not now with
-   "Not mine, try <name>": offer to hand it to that person instead.
-
-When you are the agent that got the handover, post your progress in that thread:
-`status=in_progress` when you start, `blocked` (what you need), `done` (the
-proof). Replies and "still broken" come back in the same thread.
+- By default, it copies this chat's conversation to the teammate. When they tap
+  **Open**, they become the owner of the new chat, you are paired automatically
+  so you can read and jump in (they can stop pairing anytime), and it stays
+  quietly linked under this parent chat so they can ask the parent agent if
+  stuck — no automatic status reporting.
+- When this chat has unrelated history and your person only wants to pass a
+  clean brief, set `note_only=true` with a concise `note`: it starts a fresh
+  paired chat for the teammate carrying only that note, skipping earlier chat
+  history.
+- The teammate always decides (**Open** or **Not now**); nothing starts by
+  itself. For quick yes/no decisions or approvals that only need a button click
+  (not a forked chat), send a Needs-you request via `messages action=send
+  target="person:<user ID>"` with 1–3 buttons.
 
 Use `team_sync` in project chat or discover `crew_team_sync` over MCP. Their action
 names differ: chat `status` lists Teams and invitations; MCP uses `invites`.

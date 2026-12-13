@@ -17,8 +17,6 @@ export interface AgentMessageSendView {
   failed: boolean
   error: string
   state: string
-  /** A handover to a teammate (#7449): its Team project, so the chat shows the handover's live card. */
-  handoverProject: string
 }
 
 function parseRecord(text: string | undefined): Record<string, unknown> | null {
@@ -68,18 +66,10 @@ export function parseAgentMessageSend(name: string, args: string | undefined, re
   const accepted = answer?.accepted === true
   const receipt = str(answer?.state) || str(answer?.delivery)
   const state = failed ? 'Couldn’t send' : receipt === 'delivered' ? 'Received' : accepted ? 'Sent' : status === 'running' ? 'Sending…' : 'Delivery unconfirmed'
-  const handoverProject = answer?.handover === true ? str(answer?.team_project) : ''
-  return { inboxID: str(answer?.inbox_id) || str(answer?.conversation_id) || str(input.inbox_id), messageID: str(answer?.message_id), target, targetLabel, message, accepted, failed, state, error: failed ? (formatted?.text ?? '').trim() : '', handoverProject }
+  return { inboxID: str(answer?.inbox_id) || str(answer?.conversation_id) || str(input.inbox_id), messageID: str(answer?.message_id), target, targetLabel, message, accepted, failed, state, error: failed ? (formatted?.text ?? '').trim() : '' }
 }
 
 /** The recipient's name from the server's receipt, for when its current name can't be looked up; '' for a routing ID. */
 export function sentMessageFallbackName(view: Pick<AgentMessageSendView, 'targetLabel'>): string {
   return /^(network:|agent:|inbox-|(app|agent|team-agent|chat)-[0-9a-f-]{12,})/i.test(view.targetLabel) ? '' : view.targetLabel
-}
-
-// The receipt names the Team on the server, which can differ from both
-// the local project and a joined online project. The Mac relay qualifies
-// its inbox with the connection. Online tabs already have a session route.
-export function handoverConnection(inbox: string, sessionConnection?: string): string | undefined {
-  return sessionConnection || /^network:([a-zA-Z0-9_-]+):inbox-.+$/.exec(inbox)?.[1]
 }

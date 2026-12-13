@@ -937,6 +937,12 @@ func TestCrewAgentForkToTeammateAutoPairsAndLinksParent(t *testing.T) {
 	if !strings.Contains(note, "Start from the token check above.") || !strings.Contains(note, "do not send automatic status reports") {
 		t.Fatalf("unexpected paired fork first-turn note: %s", note)
 	}
+	noteOnlyOffer := offer
+	noteOnlyOffer.NoteOnly = true
+	noteOnlyText := forkCopyFirstTurnNoteForOffer(noteOnlyOffer, "Owner")
+	if !strings.Contains(noteOnlyText, "starting fresh without the earlier chat history") || !strings.Contains(noteOnlyText, "Start from the token check above.") {
+		t.Fatalf("unexpected note-only fork first-turn note: %s", noteOnlyText)
+	}
 	// Recipient remains owner and can stop pairing at any time (sender cannot stop it for them).
 	if _, _, _, err := setCrewTeamPairSession(t.Context(), "team", "owner", copyRow.ID, "stop", "", nil, nil); err == nil {
 		t.Fatal("sender stopped pairing on recipient's forked chat")
