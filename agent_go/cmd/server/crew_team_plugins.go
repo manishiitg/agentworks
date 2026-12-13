@@ -247,6 +247,22 @@ func (api *StreamingAPI) handlePluginNotices(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	actor := companySkillActor(r.Context(), false)
+	// Company visibility is not a reason to advertise in a personal chat.
+	// Resolve membership once for both Team and Company cards.
+	var teams []string
+	if in.Project != "" {
+		for _, id := range actor.TeamIDs {
+			t, e := readCrewTeamRecord(id)
+			if e == nil && t.On && t.member(actor.UserID) && (id == in.Project || t.hasProject(in.Project)) {
+				teams = append(teams, id)
+			}
+		}
+	}
+	if len(teams) == 0 {
+		logOnChange("plugin_chat|"+actor.UserID+"|"+in.Project, "[TEAM_SETUP] event=chat_notices person=%q project=%q count=0 reason=no_active_team", actor.UserID, in.Project)
+		externalJSON(w, map[string]any{"notices": []chatPluginNotice{}})
+		return
+	}
 	store, err := companySkillsStore()
 	if err != nil {
 		externalError(w, 503, "catalog_unavailable", "Try again later")
@@ -266,13 +282,7 @@ func (api *StreamingAPI) handlePluginNotices(w http.ResponseWriter, r *http.Requ
 			}
 			audience := "Company"
 			if item.Access != companyskills.AccessCompany {
-				if in.Project == "" || !slices.ContainsFunc(item.AllowedTeams, func(id string) bool {
-					if !slices.Contains(actor.TeamIDs, id) {
-						return false
-					}
-					t, e := readCrewTeamRecord(id)
-					return e == nil && t.On && t.member(actor.UserID) && (id == in.Project || t.hasProject(in.Project))
-				}) {
+				if !slices.ContainsFunc(item.AllowedTeams, func(id string) bool { return slices.Contains(teams, id) }) {
 					continue
 				}
 				audience = "Team"

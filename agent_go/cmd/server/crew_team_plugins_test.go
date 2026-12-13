@@ -126,15 +126,20 @@ func TestTeamPluginRecipientNotices(t *testing.T) {
 	change("team")
 	if fresh := rows("other", event, 200)[0].Notice; fresh == "" || fresh == event {
 		t.Fatal("stale dismissal hid new share")
+	} else if len(chat("other", "team", fresh)) != 0 {
+		t.Fatal("fresh dismissal lost")
 	}
 	if _, err = store.PublishFor(author, "tips", []companyskills.SkillFileInput{{Path: "SKILL.md", Content: "---\nname: tips\ndescription: sample\n---\nexample"}}, "company", nil); err != nil {
 		t.Fatal(err)
 	}
-	got := chat("other", "unrelated", "")
+	if len(chat("other", "unrelated", "")) != 0 || len(chat("other", "", "")) != 0 {
+		t.Fatal("company catalog entry leaked into unrelated chat")
+	}
+	got := chat("other", "team", "")
 	if len(got) != 1 || got[0].Audience != "Company" || got[0].ID != "company:tips" {
 		t.Fatalf("wrong company notice: %#v", got)
 	}
-	if len(chat("other", "unrelated", got[0].Notice)) != 0 || len(chat("owner", "team", "")) != 0 {
+	if len(chat("other", "team", got[0].Notice)) != 0 || len(chat("owner", "team", "")) != 0 {
 		t.Fatal("dismissed or self notice")
 	}
 }
