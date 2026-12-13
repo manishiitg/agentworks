@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ExternalLink } from 'lucide-react'
+import { Check, Copy, ExternalLink, RefreshCw, X } from 'lucide-react'
 import { runAgentActivityApi, type AgentActivityItem } from '../../api/runAgentActivity'
 import { runEvidenceApi, type RunEvidenceItem } from '../../api/runEvidence'
 import { crewTaskStepsApi, type CrewTaskStep } from '../../api/crewTaskSteps'
 import { crewScriptGraphApi } from '../../api/crewScriptGraph'
 import type { RelaySourceGraph } from '../../components/workflow/relayGraphAnnotations'
+import { agentApi } from '../../services/api'
 import type { RunFolderInfo, RunPythonAgent, RunPythonStep } from '../../services/api-types'
 import { formatCost, formatDuration } from '../../components/workflow/costs/helpers'
-import { requestOpenProjectFile } from '../../utils/projectFileLinks'
 import { mergeAgentActivity } from './CrewAgentActivity'
 import { CrewRunFiles } from './CrewRunFiles'
 import { CrewRunLog } from './CrewRunLog'
@@ -207,6 +207,270 @@ function formatClock(iso: string): string {
   return Number.isNaN(at.getTime()) ? '' : at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 }
 
+type ParsedTranscriptEntry = {
+  at: string
+  kind: 'user' | 'thinking' | 'tool' | 'assistant' | 'note'
+  title: string
+  body?: string
+  meta?: string
+  isError?: boolean
+  delta?: boolean
+}
+
+function parseProviderTranscript(raw: string): ParsedTranscriptEntry[] {
+  const entries: ParsedTranscriptEntry[] = []
+  for (const rawLine of raw.split('\n')) {
+    const line = rawLine.trimEnd()
+    if (!line) continue
+    const space = line.indexOf(' ')
+    if (space < 0 || line[space + 1] !== '[') {
+      entries.push({ at: '', kind: 'note', title: 'Log', body: line })
+      continue
+    }
+    const at = line.slice(0, space)
+    const end = line.indexOf(']', space + 2)
+    if (end < 0) continue
+    const kind = line.slice(space + 2, end)
+    const payload = line.slice(end + 2)
+    if (kind === 'provider_chunk') continue
+    if (kind === 'process') {
+      entries.push({ at, kind: 'note', title: 'Note', body: payload })
+      continue
+    }
+    try {
+      const data = JSON.parse(payload) as {
+        timestamp?: string
+        text?: string
+        delta?: boolean
+        tool_call?: {
+          tool_name?: string
+          arguments?: string
+          result?: string
+          error?: string
+          status?: string
+        }
+      }
+      const ts = data.timestamp || at
+      if (kind === 'user_message' && data.text) {
+        entries.push({ at: ts, kind: 'user', title: 'Given to agent', body: data.text })
+      } else if (kind === 'assistant_message' && data.text) {
+        entries.push({ at: ts, kind: 'assistant', title: 'Agent response', body: data.text })
+      } else if (kind === 'thinking' && data.text) {
+        const last = entries[entries.length - 1]
+        if (data.delta && last?.kind === 'thinking' && last.delta) {
+          last.body = (last.body ?? '') + data.text
+          last.at = ts
+        } else {
+          entries.push({ at: ts, kind: 'thinking', title: 'Thinking', body: data.text, delta: Boolean(data.delta) })
+        }
+      } else if (kind === 'tool_call' && data.tool_call) {
+        const call = data.tool_call
+        const isError = Boolean(call.error) || call.status === 'error'
+        const parts = [
+          call.arguments ? `Args: ${call.arguments}` : '',
+          call.error ? `Error: ${call.error}` : call.result ? `Result: ${call.result}` : '',
+        ].filter(Boolean)
+        entries.push({
+          at: ts,
+          kind: 'tool',
+          title: call.tool_name || 'tool',
+          meta: call.status,
+          body: parts.join('\n'),
+          isError,
+        })
+      }
+    } catch {
+      entries.push({ at, kind: 'note', title: kind, body: payload })
+    }
+  }
+  return entries
+}
+
+function FullConversationModal({
+  transcriptPath,
+  agentName,
+  live,
+  onClose,
+}: {
+  transcriptPath: string
+  agentName?: string
+  live: boolean
+  onClose: () => void
+}) {
+  const [content, setContent] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [mode, setMode] = useState<'formatted' | 'raw'>('formatted')
+  const [copied, setCopied] = useState(false)
+  const [refreshTick, setRefreshTick] = useState(0)
+
+  useEffect(() => {
+    let active = true
+    setLoading(true)
+    setError('')
+    agentApi.getPlannerFileContent(transcriptPath).then(response => {
+      if (!active) return
+      if (response.success && typeof response.data?.content === 'string') {
+        setContent(response.data.content)
+      } else {
+        setError("Couldn't read the full conversation transcript.")
+      }
+      setLoading(false)
+    }).catch(() => {
+      if (!active) return
+      setError("Couldn't read the full conversation transcript.")
+      setLoading(false)
+    })
+    return () => { active = false }
+  }, [transcriptPath, refreshTick])
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [onClose])
+
+  const parsedEntries = useMemo(() => parseProviderTranscript(content), [content])
+
+  const handleCopy = () => {
+    if (!content) return
+    void navigator.clipboard?.writeText(content).then(() => {
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1500)
+    }).catch(() => undefined)
+  }
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Full conversation"
+      data-testid="full-conversation-modal"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-background/70 p-4 backdrop-blur-sm"
+      onMouseDown={event => { if (event.target === event.currentTarget) onClose() }}
+    >
+      <div className="flex max-h-[85vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-border bg-card shadow-xl">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
+          <div className="min-w-0">
+            <h3 className="truncate text-sm font-semibold text-foreground">
+              Full conversation{agentName ? ` · ${agentName}` : ''}
+            </h3>
+            <p className="truncate font-mono text-[11px] text-muted-foreground" title={transcriptPath}>
+              {transcriptPath}
+            </p>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <div className="inline-flex rounded-md border border-border bg-muted/50 p-0.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setMode('formatted')}
+                className={`rounded px-2 py-0.5 font-medium ${mode === 'formatted' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
+              >
+                Formatted
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode('raw')}
+                className={`rounded px-2 py-0.5 font-medium ${mode === 'raw' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
+              >
+                Raw
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => setRefreshTick(v => v + 1)}
+              title="Refresh transcript"
+              className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              <RefreshCw aria-hidden="true" className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
+              {live ? 'Refresh' : 'Reload'}
+            </button>
+            <button
+              type="button"
+              onClick={handleCopy}
+              disabled={!content}
+              className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+            >
+              {copied ? <Check aria-hidden="true" className="h-3 w-3 text-emerald-500" /> : <Copy aria-hidden="true" className="h-3 w-3" />}
+              {copied ? 'Copied' : 'Copy'}
+            </button>
+            <button
+              type="button"
+              aria-label="Close full conversation"
+              onClick={onClose}
+              className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              <X aria-hidden="true" className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-y-auto p-4">
+          {loading && !content && (
+            <div className="space-y-2 py-4">
+              <div className="h-6 w-1/3 animate-pulse rounded bg-muted" />
+              <div className="h-20 animate-pulse rounded bg-muted" />
+            </div>
+          )}
+          {error && (
+            <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+              {error}
+            </div>
+          )}
+          {!loading && !error && !content && (
+            <p className="py-4 text-xs text-muted-foreground">No transcript lines have been written yet.</p>
+          )}
+          {!error && content && mode === 'raw' && (
+            <pre className="whitespace-pre-wrap break-words rounded-lg border border-border bg-muted/30 p-3 font-mono text-[11.5px] leading-relaxed text-foreground">
+              {content}
+            </pre>
+          )}
+          {!error && content && mode === 'formatted' && (
+            parsedEntries.length === 0 ? (
+              <p className="py-4 text-xs text-muted-foreground">No formatted entries yet — switch to Raw to inspect the log.</p>
+            ) : (
+              <div className="space-y-2.5">
+                {parsedEntries.map((entry, idx) => (
+                  <div
+                    key={`${entry.kind}:${idx}`}
+                    className={`rounded-lg border px-3 py-2 text-xs ${
+                      entry.isError
+                        ? 'border-destructive/50 bg-destructive/5'
+                        : entry.kind === 'thinking'
+                          ? 'border-dashed border-border bg-muted/25'
+                          : entry.kind === 'assistant'
+                            ? 'border-violet-500/35 bg-muted/45'
+                            : 'border-border bg-background/60'
+                    }`}
+                  >
+                    <div className="mb-1 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                      <span className="font-semibold text-foreground">
+                        {entry.title}{entry.meta ? ` · ${entry.meta}` : ''}
+                      </span>
+                      {entry.at && <time className="tabular-nums">{formatClock(entry.at)}</time>}
+                    </div>
+                    {entry.body && (
+                      <pre className={`whitespace-pre-wrap break-words leading-relaxed ${
+                        entry.kind === 'tool' ? 'font-mono text-[11px] text-foreground/90'
+                          : entry.kind === 'thinking' ? 'font-sans italic text-muted-foreground'
+                            : 'font-sans text-foreground/90'
+                      }`}>
+                        {entry.body}
+                      </pre>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function LiveAgentStream({ workspacePath, runFolder, agent }: { workspacePath: string; runFolder: string; agent: RunPythonAgent }) {
   const live = agent.status === 'running'
   const [items, setItems] = useState<AgentActivityItem[]>([])
@@ -214,6 +478,7 @@ function LiveAgentStream({ workspacePath, runFolder, agent }: { workspacePath: s
   const [error, setError] = useState('')
   const [retryTick, setRetryTick] = useState(0)
   const [expandedTools, setExpandedTools] = useState<Set<string>>(() => new Set())
+  const [transcriptOpen, setTranscriptOpen] = useState(false)
   const offsetRef = useRef(0)
 
   useEffect(() => {
@@ -221,6 +486,7 @@ function LiveAgentStream({ workspacePath, runFolder, agent }: { workspacePath: s
     setLoaded(false)
     setError('')
     setExpandedTools(new Set())
+    setTranscriptOpen(false)
     offsetRef.current = 0
   }, [workspacePath, runFolder, agent.id])
 
@@ -279,7 +545,7 @@ function LiveAgentStream({ workspacePath, runFolder, agent }: { workspacePath: s
       </span>
       <button
         type="button"
-        onClick={() => requestOpenProjectFile({ path: transcriptPath }, true)}
+        onClick={() => setTranscriptOpen(true)}
         className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
       >
         Full conversation <ExternalLink aria-hidden="true" className="h-3 w-3" />
@@ -318,6 +584,17 @@ function LiveAgentStream({ workspacePath, runFolder, agent }: { workspacePath: s
 
     <div className="space-y-2">
       {timeline.map((item, idx) => {
+        if (item.kind === 'thinking') {
+          return (
+            <div key={`think:${idx}`} className="rounded-lg border border-dashed border-border bg-muted/25 px-3 py-2 text-xs text-muted-foreground">
+              <div className="mb-0.5 flex items-center gap-1.5 text-[11px]">
+                <span className="font-medium text-foreground/75">Thinking</span>
+                {formatClock(item.at) && <time className="tabular-nums">{formatClock(item.at)}</time>}
+              </div>
+              <p className="whitespace-pre-wrap break-words italic">{item.text}</p>
+            </div>
+          )
+        }
         if (item.kind === 'said') {
           return (
             <div key={`say:${idx}`} className="rounded-lg border-l-[3px] border-violet-500/65 bg-muted/45 px-3 py-2 text-[13.5px] leading-relaxed">
@@ -378,6 +655,15 @@ function LiveAgentStream({ workspacePath, runFolder, agent }: { workspacePath: s
         <span aria-hidden="true" className="h-2 w-2 animate-pulse rounded-full bg-amber-500" />
         <span>Agent is working… {runningTool?.tool ? `waiting for ${runningTool.tool}` : 'thinking'}</span>
       </div>
+    )}
+
+    {transcriptOpen && (
+      <FullConversationModal
+        transcriptPath={transcriptPath}
+        agentName={agent.name}
+        live={live}
+        onClose={() => setTranscriptOpen(false)}
+      />
     )}
   </div>
 }

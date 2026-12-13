@@ -11,9 +11,32 @@ const LOOK_EVERY_MS = 2_000
 export function mergeAgentActivity(current: AgentActivityItem[], incoming: AgentActivityItem[]): AgentActivityItem[] {
   const next = [...current]
   for (const item of incoming) {
-    const index = item.kind === 'tool' && item.id ? next.findIndex(other => other.kind === 'tool' && other.id === item.id) : -1
-    if (index >= 0) next[index] = item
-    else next.push(item)
+    if (item.kind === 'tool' && item.id) {
+      const index = next.findIndex(other => other.kind === 'tool' && other.id === item.id)
+      if (index >= 0) {
+        const prev = next[index]
+        next[index] = {
+          ...prev,
+          ...item,
+          tool: item.tool || prev.tool,
+          text: item.text || prev.text,
+        }
+        continue
+      }
+    }
+    if (item.kind === 'thinking' && item.delta && next.length > 0) {
+      const prev = next[next.length - 1]
+      if (prev.kind === 'thinking' && prev.delta) {
+        const sep = prev.text && item.text && !prev.text.endsWith(' ') && !item.text.startsWith(' ') ? ' ' : ''
+        next[next.length - 1] = {
+          ...prev,
+          at: item.at,
+          text: `${prev.text}${sep}${item.text}`.slice(0, 500),
+        }
+        continue
+      }
+    }
+    next.push(item)
   }
   return next
 }
@@ -25,6 +48,7 @@ function clock(iso: string) {
 
 function Line({ item }: { item: AgentActivityItem }) {
   if (item.kind === 'said') return <span className="italic">“{item.text}”</span>
+  if (item.kind === 'thinking') return <span className="italic text-muted-foreground">Thinking: {item.text}</span>
   if (item.kind === 'asked') return <span className="text-muted-foreground">Given: {item.text}</span>
   return <span className={item.status === 'error' ? 'text-destructive' : undefined}>
     {item.tool}{item.text && <> <code className="rounded bg-muted px-1 font-mono text-[11px]">{item.text}</code></>}

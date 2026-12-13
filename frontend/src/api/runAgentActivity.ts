@@ -4,13 +4,14 @@ import { getApiBaseUrl, getAuthToken } from '../services/api'
 /** One thing an AI step's agent did (#6485), as the server summarised it from the call's transcript. */
 export interface AgentActivityItem {
   at: string
-  kind: 'tool' | 'said' | 'asked'
+  kind: 'tool' | 'said' | 'asked' | 'thinking'
   /** Tool start and end share it: the later one replaces the earlier. */
   id?: string
   tool?: string
   text: string
   status?: 'running' | 'completed' | 'error'
   result?: string
+  delta?: boolean
 }
 
 function config() {

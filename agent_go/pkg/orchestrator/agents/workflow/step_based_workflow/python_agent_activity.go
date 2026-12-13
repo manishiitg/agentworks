@@ -57,12 +57,13 @@ func (hcpo *StepBasedWorkflowOrchestrator) savePythonAgentEvidence(ctx context.C
 // end records share an ID so a reader can replace the running line.
 type PythonAgentActivity struct {
 	At     string `json:"at"`
-	Kind   string `json:"kind"` // "tool", "said", "asked"
+	Kind   string `json:"kind"` // "tool", "said", "asked", "thinking"
 	ID     string `json:"id,omitempty"`
 	Tool   string `json:"tool,omitempty"`
 	Text   string `json:"text"`
 	Status string `json:"status,omitempty"` // tools: "running", "completed", "error"
 	Result string `json:"result,omitempty"`
+	Delta  bool   `json:"delta,omitempty"`
 }
 
 const (
@@ -114,6 +115,7 @@ func ReadPythonAgentActivity(docs, workspace, runFolder, agentID string, after i
 func parsePythonAgentActivity(reader io.Reader) ([]PythonAgentActivity, int64) {
 	items := []PythonAgentActivity{}
 	var consumed int64
+	var rawThinking string
 	buffered := bufio.NewReader(reader)
 	for len(items) < pythonAgentActivityMaxEvents {
 		line, err := buffered.ReadBytes('\n')
@@ -121,31 +123,50 @@ func parsePythonAgentActivity(reader io.Reader) ([]PythonAgentActivity, int64) {
 			break // EOF or the read limit: an unfinished line is read on the next call.
 		}
 		consumed += int64(len(line))
-		if item, ok := pythonAgentActivityLine(bytes.TrimRight(line, "\r\n")); ok {
+		if item, raw, ok := pythonAgentActivityLine(bytes.TrimRight(line, "\r\n")); ok {
+			if item.Kind == "thinking" && item.Delta && len(items) > 0 && items[len(items)-1].Kind == "thinking" && items[len(items)-1].Delta {
+				rawThinking += raw
+				items[len(items)-1].Text = pythonActivityText(rawThinking, 500)
+				items[len(items)-1].At = item.At
+				continue
+			}
+			if item.Kind == "thinking" && item.Delta {
+				rawThinking = raw
+			} else {
+				rawThinking = ""
+			}
 			items = append(items, item)
 		}
 	}
-	return items, consumed
+	filtered := items[:0]
+	for _, item := range items {
+		if item.Kind == "thinking" && item.Text == "" {
+			continue
+		}
+		filtered = append(filtered, item)
+	}
+	return filtered, consumed
 }
 
-func pythonAgentActivityLine(line []byte) (PythonAgentActivity, bool) {
+func pythonAgentActivityLine(line []byte) (PythonAgentActivity, string, bool) {
 	space := bytes.IndexByte(line, ' ')
 	if space < 0 || len(line) < space+3 || line[space+1] != '[' {
-		return PythonAgentActivity{}, false
+		return PythonAgentActivity{}, "", false
 	}
 	at := string(line[:space])
 	rest := line[space+2:]
 	end := bytes.IndexByte(rest, ']')
 	if end < 0 || len(rest) < end+2 {
-		return PythonAgentActivity{}, false
+		return PythonAgentActivity{}, "", false
 	}
 	kind, data := string(rest[:end]), rest[end+2:]
 	if _, err := time.Parse(time.RFC3339Nano, at); err != nil {
-		return PythonAgentActivity{}, false
+		return PythonAgentActivity{}, "", false
 	}
 	var event struct {
 		Timestamp time.Time `json:"timestamp"`
 		Text      string    `json:"text"`
+		Delta     bool      `json:"delta"`
 		ToolCall  *struct {
 			ID        string `json:"tool_call_id"`
 			Name      string `json:"tool_name"`
@@ -156,12 +177,12 @@ func pythonAgentActivityLine(line []byte) (PythonAgentActivity, bool) {
 		} `json:"tool_call"`
 	}
 	switch kind {
-	case "assistant_message", "user_message", "tool_call":
+	case "assistant_message", "user_message", "tool_call", "thinking":
 		if json.Unmarshal(data, &event) != nil {
-			return PythonAgentActivity{}, false
+			return PythonAgentActivity{}, "", false
 		}
 	default:
-		return PythonAgentActivity{}, false
+		return PythonAgentActivity{}, "", false
 	}
 	if !event.Timestamp.IsZero() {
 		at = event.Timestamp.UTC().Format(time.RFC3339Nano)
@@ -169,14 +190,24 @@ func pythonAgentActivityLine(line []byte) (PythonAgentActivity, bool) {
 	switch kind {
 	case "assistant_message":
 		text := pythonActivityText(event.Text, 400)
-		return PythonAgentActivity{At: at, Kind: "said", Text: text}, text != ""
+		return PythonAgentActivity{At: at, Kind: "said", Text: text}, "", text != ""
 	case "user_message":
 		text := pythonActivityText(event.Text, 400)
-		return PythonAgentActivity{At: at, Kind: "asked", Text: text}, text != ""
+		return PythonAgentActivity{At: at, Kind: "asked", Text: text}, "", text != ""
+	case "thinking":
+		raw := redaction.Text(event.Text)
+		if event.Delta {
+			if raw == "" {
+				return PythonAgentActivity{}, "", false
+			}
+			return PythonAgentActivity{At: at, Kind: "thinking", Text: pythonActivityText(raw, 500), Delta: true}, raw, true
+		}
+		text := pythonActivityText(raw, 500)
+		return PythonAgentActivity{At: at, Kind: "thinking", Text: text}, "", text != ""
 	}
 	call := event.ToolCall
 	if call == nil || strings.TrimSpace(call.Name) == "" {
-		return PythonAgentActivity{}, false
+		return PythonAgentActivity{}, "", false
 	}
 	item := PythonAgentActivity{At: at, Kind: "tool", ID: call.ID, Tool: pythonActivityText(call.Name, 80), Text: pythonToolSummary(call.Arguments), Status: call.Status}
 	if call.Error != "" {
@@ -184,11 +215,15 @@ func pythonAgentActivityLine(line []byte) (PythonAgentActivity, bool) {
 	} else if call.Result != "" {
 		item.Result = pythonActivityFirstLine(call.Result)
 	}
-	return item, true
+	return item, "", true
 }
 
 // The argument people recognise first: the command, file, query or address.
-var pythonToolSummaryKeys = []string{"command", "cmd", "file_path", "path", "filename", "sql", "query", "url", "pattern", "name"}
+var pythonToolSummaryKeys = []string{
+	"command", "CommandLine", "cmd",
+	"file_path", "path", "Path", "filename", "Target",
+	"toolSummary", "sql", "query", "url", "pattern", "action", "tool_name", "name",
+}
 
 func pythonToolSummary(arguments string) string {
 	var values map[string]interface{}

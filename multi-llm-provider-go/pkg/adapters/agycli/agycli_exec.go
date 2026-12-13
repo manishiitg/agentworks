@@ -6,10 +6,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/manishiitg/multi-llm-provider-go/llmerrors"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
@@ -411,7 +413,10 @@ func (a *AgyCLIAdapter) generateContentExec(ctx context.Context, messages []llmt
 	defer releaseToolHook()
 	turnStartIdx := agyConversationMaxIdx(agyStringMetadata(opts, MetadataKeyResumeSessionID), agyTranscriptHome(opts))
 	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
+	stdoutPipe, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, fmt.Errorf("agy exec stdout pipe: %w", err)
+	}
 	stderrPipe, err := cmd.StderrPipe()
 	if err != nil {
 		return nil, fmt.Errorf("agy exec stderr pipe: %w", err)
@@ -422,6 +427,35 @@ func (a *AgyCLIAdapter) generateContentExec(ctx context.Context, messages []llmt
 		}
 		return nil, fmt.Errorf("start agy exec: %w", err)
 	}
+	var streamEmitter *agyExecStreamEmitter
+	if opts != nil && opts.StreamChan != nil {
+		streamEmitter = newAgyExecStreamEmitter(func(chunk llmtypes.StreamChunk) {
+			select {
+			case opts.StreamChan <- chunk:
+			case <-ctx.Done():
+			}
+		})
+	}
+	stdoutDone := make(chan struct{})
+	go func() {
+		defer close(stdoutDone)
+		reader := bufio.NewReaderSize(stdoutPipe, 64*1024)
+		for {
+			line, readErr := reader.ReadBytes('\n')
+			if len(line) > 0 {
+				stdout.Write(line)
+				if streamEmitter != nil {
+					streamEmitter.consumeLine(line)
+				}
+			}
+			if readErr != nil {
+				if readErr != io.EOF {
+					log.Printf("[AGY_EXEC] stdout read error: %v", readErr)
+				}
+				return
+			}
+		}
+	}()
 	// Logged-out agy prints the login marker and hangs forever waiting for
 	// OAuth, so stderr is scanned live: on the marker the run is killed
 	// and reported as login-required instead of burning the ctx timeout.
@@ -442,8 +476,9 @@ func (a *AgyCLIAdapter) generateContentExec(ctx context.Context, messages []llmt
 			}
 		}
 	}()
-	waitErr := cmd.Wait()
+	<-stdoutDone
 	<-stderrDone
+	waitErr := cmd.Wait()
 	select {
 	case <-loginRequired:
 		return nil, fmt.Errorf("agy login required: no stored Google login for this run (authenticate once with `agy` before headless use)")
@@ -479,7 +514,7 @@ func (a *AgyCLIAdapter) generateContentExec(ctx context.Context, messages []llmt
 			if schemaJSON == "" && record.lastType == agyStepAssistant && record.lastStatus == 3 && record.finalAnswer != "" {
 				parsed.response = record.finalAnswer
 			}
-			if opts != nil && opts.StreamChan != nil && record.userIdx >= 0 {
+			if opts != nil && opts.StreamChan != nil && record.userIdx >= 0 && (streamEmitter == nil || streamEmitter.streamedTools == 0) {
 				for _, chunk := range agyExecRecordedToolChunks(parsed.conversationID, record.userIdx, agyTranscriptHome(opts)) {
 					opts.StreamChan <- chunk
 				}
@@ -492,7 +527,7 @@ func (a *AgyCLIAdapter) generateContentExec(ctx context.Context, messages []llmt
 	if schemaJSON != "" {
 		parsed.response = agyExtractFinalJSONObject(parsed.response)
 	}
-	if opts != nil && opts.StreamChan != nil {
+	if opts != nil && opts.StreamChan != nil && (streamEmitter == nil || !streamEmitter.streamedContent || schemaJSON != "") {
 		opts.StreamChan <- llmtypes.StreamChunk{Type: llmtypes.StreamChunkTypeContent, Content: parsed.response}
 	}
 	gi := &llmtypes.GenerationInfo{}
@@ -534,4 +569,208 @@ func agyExecRecordedToolChunks(conversationID string, userIdx int, home string) 
 			llmtypes.StreamChunk{Type: llmtypes.StreamChunkTypeToolCallEnd, ToolName: call.Name, ToolCallID: call.CallID, ToolResult: call.ErrorText})
 	}
 	return chunks
+}
+
+type agyStreamedTool struct {
+	callID string
+	name   string
+	args   string
+}
+
+// agyExecStreamEmitter translates AGY's live --output-format stream-json
+// step_update NDJSON lines into StreamChunks while the subprocess is running,
+// instead of waiting until process exit (#7602).
+type agyExecStreamEmitter struct {
+	emit            func(llmtypes.StreamChunk)
+	startedTools    map[int]agyStreamedTool
+	endedTools      map[int]bool
+	streamedTools   int
+	streamedContent bool
+}
+
+func newAgyExecStreamEmitter(emit func(llmtypes.StreamChunk)) *agyExecStreamEmitter {
+	return &agyExecStreamEmitter{
+		emit:         emit,
+		startedTools: make(map[int]agyStreamedTool),
+		endedTools:   make(map[int]bool),
+	}
+}
+
+func (e *agyExecStreamEmitter) consumeLine(line []byte) {
+	if e == nil || e.emit == nil {
+		return
+	}
+	line = bytes.TrimSpace(line)
+	if len(line) == 0 {
+		return
+	}
+	var envelope struct {
+		Event      string `json:"event"`
+		StepUpdate *struct {
+			StepIndex       int     `json:"step_index"`
+			State           string  `json:"state"`
+			StepType        string  `json:"step_type"`
+			ToolName        string  `json:"tool_name"`
+			DurationSeconds float64 `json:"duration_seconds"`
+			TextDelta       string  `json:"text_delta"`
+			ThinkingDelta   string  `json:"thinking_delta"`
+			ThoughtDelta    string  `json:"thought_delta"`
+			Thinking        string  `json:"thinking"`
+			ToolInfo        *struct {
+				Name       string          `json:"name"`
+				Parameters json.RawMessage `json:"parameters"`
+				Arguments  json.RawMessage `json:"arguments"`
+				Output     json.RawMessage `json:"output"`
+				Error      json.RawMessage `json:"error"`
+			} `json:"tool_info"`
+		} `json:"step_update"`
+	}
+	if err := json.Unmarshal(line, &envelope); err != nil || envelope.Event != "step_update" || envelope.StepUpdate == nil {
+		return
+	}
+	su := envelope.StepUpdate
+	stepType := strings.ToLower(strings.TrimSpace(su.StepType))
+	state := strings.ToUpper(strings.TrimSpace(su.State))
+
+	isTool := stepType == "tool" || strings.TrimSpace(su.ToolName) != "" || (su.ToolInfo != nil && strings.TrimSpace(su.ToolInfo.Name) != "")
+	if isTool {
+		callID := fmt.Sprintf("agy-step-%d", su.StepIndex)
+		rawArgs := ""
+		if su.ToolInfo != nil {
+			rawArgs = agyCompactRawJSON(su.ToolInfo.Parameters)
+			if rawArgs == "" {
+				rawArgs = agyCompactRawJSON(su.ToolInfo.Arguments)
+			}
+		}
+		toolName := strings.TrimSpace(su.ToolName)
+		if toolName == "" && su.ToolInfo != nil {
+			toolName = strings.TrimSpace(su.ToolInfo.Name)
+		}
+		if inner := agyMCPInnerToolName(rawArgs); inner != "" {
+			toolName = inner
+			if innerArgs := agyMCPInnerToolArgs(rawArgs); innerArgs != "" {
+				rawArgs = innerArgs
+			}
+		}
+
+		started, alreadyStarted := e.startedTools[su.StepIndex]
+		if !alreadyStarted && toolName != "" {
+			started = agyStreamedTool{callID: callID, name: toolName, args: rawArgs}
+			e.startedTools[su.StepIndex] = started
+			e.streamedTools++
+			e.emit(llmtypes.StreamChunk{
+				Type:       llmtypes.StreamChunkTypeToolCallStart,
+				ToolCallID: callID,
+				ToolName:   toolName,
+				ToolArgs:   rawArgs,
+			})
+		}
+
+		isTerminal := state == "DONE" || state == "ERROR" || state == "FAILED" || state == "CANCELLED" || state == "DENIED"
+		if isTerminal && !e.endedTools[su.StepIndex] {
+			e.endedTools[su.StepIndex] = true
+			if toolName == "" {
+				toolName = started.name
+			}
+			if rawArgs == "" {
+				rawArgs = started.args
+			}
+			var result string
+			if su.ToolInfo != nil {
+				errText := agyRawJSONToText(su.ToolInfo.Error)
+				outText := agyRawJSONToText(su.ToolInfo.Output)
+				if errText != "" {
+					result = errText
+				} else if state == "ERROR" || state == "FAILED" || state == "CANCELLED" || state == "DENIED" {
+					if outText != "" {
+						result = outText
+					} else {
+						result = strings.ToLower(state)
+					}
+				} else {
+					result = outText
+				}
+			} else if state == "ERROR" || state == "FAILED" || state == "CANCELLED" || state == "DENIED" {
+				result = strings.ToLower(state)
+			}
+			var duration time.Duration
+			if su.DurationSeconds > 0 {
+				duration = time.Duration(su.DurationSeconds * float64(time.Second))
+			}
+			e.emit(llmtypes.StreamChunk{
+				Type:         llmtypes.StreamChunkTypeToolCallEnd,
+				ToolCallID:   callID,
+				ToolName:     toolName,
+				ToolArgs:     rawArgs,
+				ToolResult:   result,
+				ToolDuration: duration,
+			})
+		}
+		return
+	}
+
+	thinking := su.ThinkingDelta
+	if thinking == "" {
+		thinking = su.ThoughtDelta
+	}
+	if thinking == "" {
+		thinking = su.Thinking
+	}
+	if thinking == "" && (stepType == "thinking" || stepType == "thought" || stepType == "reasoning") {
+		thinking = su.TextDelta
+	}
+	if thinking != "" {
+		e.emit(llmtypes.StreamChunk{
+			Type:     llmtypes.StreamChunkTypeReasoning,
+			Content:  thinking,
+			Metadata: map[string]interface{}{llmtypes.ContentDeltaMetadataKey: true},
+		})
+		return
+	}
+
+	if (stepType == "" || stepType == "agent_response") && su.TextDelta != "" {
+		e.streamedContent = true
+		e.emit(llmtypes.StreamChunk{
+			Type:     llmtypes.StreamChunkTypeContent,
+			Content:  su.TextDelta,
+			Metadata: map[string]interface{}{llmtypes.ContentDeltaMetadataKey: true},
+		})
+	}
+}
+
+func agyCompactRawJSON(raw json.RawMessage) string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return ""
+	}
+	var buf bytes.Buffer
+	if json.Compact(&buf, trimmed) == nil {
+		return buf.String()
+	}
+	return string(trimmed)
+}
+
+func agyRawJSONToText(raw json.RawMessage) string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(trimmed, &s) == nil {
+		return s
+	}
+	return agyCompactRawJSON(trimmed)
+}
+
+func agyMCPInnerToolArgs(args string) string {
+	if strings.TrimSpace(args) == "" {
+		return ""
+	}
+	var envelope struct {
+		Arguments json.RawMessage `json:"Arguments"`
+	}
+	if err := json.Unmarshal([]byte(args), &envelope); err != nil {
+		return ""
+	}
+	return agyCompactRawJSON(envelope.Arguments)
 }

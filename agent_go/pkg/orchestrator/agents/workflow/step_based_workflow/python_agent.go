@@ -518,6 +518,16 @@ func (o *pythonAgentLogObserver) HandleEvent(_ context.Context, event *events.Ag
 	if chunk, ok := event.Data.(*events.StreamingChunkEvent); ok {
 		data, _ := json.Marshal(map[string]interface{}{"source": chunk.Source, "delta": chunk.IsDelta, "text": redactPythonAgentText(chunk.Content, o.redactValues), "turn_id": event.TurnID, "index": chunk.ChunkIndex})
 		o.log.WriteAt("provider_chunk", append(data, '\n'), event.Timestamp)
+	} else if thinking, ok := event.Data.(*events.ConversationThinkingEvent); ok {
+		text := redactPythonAgentText(thinking.Thinking, o.redactValues)
+		if text != "" && (thinking.IsDelta || strings.TrimSpace(text) != "") {
+			ts := event.Timestamp
+			if ts.IsZero() {
+				ts = thinking.Timestamp
+			}
+			data, _ := json.Marshal(map[string]interface{}{"timestamp": ts.UTC(), "text": text, "delta": thinking.IsDelta, "turn_id": event.TurnID})
+			o.log.WriteAt("thinking", append(data, '\n'), ts)
+		}
 	} else if normalized, ok := transcriptevents.NormalizeBackgroundTranscriptEvent(event); ok {
 		transcript := transcriptevents.BackgroundAgentTranscript{Events: []transcriptevents.BackgroundAgentTranscriptEvent{normalized}}
 		transcript.RedactSensitiveText()
