@@ -38,7 +38,7 @@ it('reviews only this archive, requires linked choices, cancels safely and confi
     expect(document.querySelector('dialog')?.textContent).not.toContain('Also archived')
     await click('Remove 2 agents')
     expect(f.remove).not.toHaveBeenCalled()
-    const select = document.querySelector('dialog select')!
+    const select = document.querySelector<HTMLSelectElement>('dialog select')!
     act(() => { select.value = 'remove'; select.dispatchEvent(new Event('change', { bubbles: true })) })
     await click('Remove 2 agents')
     expect(f.remove).toHaveBeenCalledTimes(2)
