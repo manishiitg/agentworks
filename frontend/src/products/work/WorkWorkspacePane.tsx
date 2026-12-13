@@ -43,7 +43,6 @@ import { useSidebarToolTabsStore } from './sidebarToolTabs'
 import { useDevPreviewJobs } from './useDevPreviewJobs'
 import type { DeveloperToolsState } from './useDeveloperTools'
 import { OPEN_DEV_PREVIEW_EVENT } from '../../services/workspaceGit'
-import { WorkflowCodeFolders } from './WorkflowCodeFolders'
 
 const SharedFilePreview = lazy(() => import('../../pages/SharedFile').then(module => ({ default: module.SharedFile })))
 const DevPreviewPanel = lazy(() => import('../../components/workspace/DevPreviewPanel').then(module => ({ default: module.DevPreviewPanel })))
@@ -343,11 +342,10 @@ export const WorkWorkspacePane = memo(function WorkWorkspacePane({ workspacePath
   }
   // One Files view for everyone (owner, 5 Nov): the server's files_path decides its root, for a Team member the folder
   // the Team shares. The server leaves out team-setup.json, the Team's internal copy of the Crew setup.
-  // A Crew's workflow code shows under Files › Workflows for its Builder (#4151); its files live at Workflow/<id>/code.
-  const showWorkflowCode = product.profileId === 'work' && !readOnly
+  // Keep workflow code files opened from Workflow › Setup › Files open in this shared viewer (#4151, #7779).
+  const keepWorkflowOpen = product.profileId === 'work' && !readOnly
   const renderServerFiles = () => <FileWorkspacePane showGit sourceControl={false} editorWorkspace={readOnly || hideMacOnly ? undefined : workspacePath} workspacePath={filesPath || workspacePath} onAsk={async message => { await ask(message) }} hiddenRootFolders={usesExistingFolder ? undefined : ['.git', 'node_modules', 'product.json', 'workflow.json']} hideManagedEntriesByDefault={!usesExistingFolder} rootName={filesName} title="Workspace" hideAddToChat hideRootActions editable testId="work-files-panel"
-    treeFooter={showWorkflowCode ? <WorkflowCodeFolders projectId={projectId} onOpen={filePath => { void openProjectFile(filePath) }} /> : undefined}
-    keepOpenRoots={showWorkflowCode ? ['Workflow'] : undefined} />
+    keepOpenRoots={keepWorkflowOpen ? ['Workflow'] : undefined} />
   const contextPanels = workWorkspacePanels({ profileId: product.profileId, readOnly: Boolean(readOnly), showShell, enabledPanels })
   const admittedPanels = [...contextPanels.views, ...contextPanels.ops, ...contextPanels.setup]
 
