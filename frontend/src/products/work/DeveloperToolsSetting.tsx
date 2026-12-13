@@ -154,7 +154,7 @@ export function DeveloperToolsSetting({
           <span className={`min-w-11 rounded px-1.5 py-0.5 text-center text-[10px] font-semibold ${state.active ? 'bg-success/15 text-success' : 'bg-muted text-muted-foreground'}`}>
             {state.active ? 'Shown' : 'Hidden'}
           </span>
-          <span><strong className="font-medium text-foreground">Repositories</strong>, <strong className="font-medium text-foreground">Skills</strong>, coding-CLI &amp; <strong className="font-medium text-foreground">Context tokens</strong></span>
+          <span><strong className="font-medium text-foreground">Repositories</strong>, <strong className="font-medium text-foreground">Plugins</strong>, coding-CLI &amp; <strong className="font-medium text-foreground">Context tokens</strong></span>
         </li>
         <li className="flex items-center gap-2">
           <span className="min-w-11 rounded bg-success/15 px-1.5 py-0.5 text-center text-[10px] font-semibold text-success">

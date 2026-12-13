@@ -241,7 +241,7 @@ func handleSkillInstall(c *gin.Context) {
 
 	// Never feed an unreviewed project repository to the wildcard CLI installer.
 	if strings.HasPrefix(req.TargetDir, "Crew/") && pluginbundle.IsPackageSource(req.Source) {
-		c.JSON(400, gin.H{"error": "Review this package in Project → Skills → Plugins before installing. Use owner/repo@skill for one named skill."})
+		c.JSON(400, gin.H{"error": "Review this package in Project → Plugins → More install options before installing. Use owner/repo@skill for one named skill."})
 		return
 	}
 	npxPath, err := exec.LookPath("npx")

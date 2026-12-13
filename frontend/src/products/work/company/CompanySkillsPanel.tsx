@@ -180,7 +180,7 @@ export function CompanySkillsPanel() {
         </Button>
       </div>
       <p className="mb-4 mt-1 text-sm text-muted-foreground">
-        Shared skill folders you can install into any project from <strong>Project → Skills → Company</strong> — installed copies auto-update when new versions are published.
+        Shared skill folders you can install into any project from <strong>Project → Plugins → More install options → Company</strong> — installed copies auto-update when new versions are published.
       </p>
 
       {loadError && (

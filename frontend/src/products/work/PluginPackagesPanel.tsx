@@ -15,7 +15,7 @@ async function archiveData(file: File): Promise<string> {
   })
 }
 
-export function PluginPackagesPanel({ workspacePath, onChanged }: { workspacePath: string; onChanged: () => void }) {
+export function PluginPackagesPanel({ workspacePath, onChanged, packageId }: { workspacePath: string; packageId?: string; onChanged: () => void }) {
   const [records, setRecords] = useState<PluginRecord[]>([])
   const [source, setSource] = useState('')
   const [preview, setPreview] = useState<PackageRelease>()
@@ -37,7 +37,7 @@ export function PluginPackagesPanel({ workspacePath, onChanged }: { workspacePat
     setMessage('')
     setConfirm(undefined)
     try {
-      if (file) request = { action: 'inspect', archive: await archiveData(file) }
+      if (file) request = { ...request, action: 'inspect', archive: await archiveData(file) }
       const result = await skillsApi.packages(workspacePath, request)
       if (seq !== ticket.current) return
       setRecords(result.installed)
@@ -71,7 +71,7 @@ export function PluginPackagesPanel({ workspacePath, onChanged }: { workspacePat
   }, [workspacePath])
 
   return <section className="space-y-3 p-3 text-sm" aria-label="Project plugins">
-    <div className="flex items-center justify-between gap-2"><strong>Project plugins</strong>
+    <div className="flex items-center justify-between gap-2"><strong>{packageId ? 'Manage plugin' : 'Install from GitHub or ZIP'}</strong>
       <button type="button" className={button} disabled={busy} onClick={() => void run({ action: 'list' })}>Refresh</button>
     </div>
     {busy && <p role="status">Checking package…</p>}
@@ -112,7 +112,7 @@ export function PluginPackagesPanel({ workspacePath, onChanged }: { workspacePat
         {choices.map(c => <button type="button" className={button} key={c} onClick={() => void run({ ...inspected.current, choice: c })}>{c}</button>)}
         <button type="button" className={button} onClick={() => void run({ action: 'list' })}>Cancel</button>
       </> : <>
-        <form className="space-y-2" onSubmit={e => { e.preventDefault(); void run({ action: 'inspect', source: source.trim() }) }}>
+        {!packageId && <form className="space-y-2" onSubmit={e => { e.preventDefault(); void run({ action: 'inspect', source: source.trim() }) }}>
           <label className="block text-xs">Public GitHub URL or plugin@owner/repo
             <input className="mt-1 w-full rounded-md border border-border bg-background p-2" value={source} onChange={e => setSource(e.target.value)} placeholder="owner/repository" />
           </label>
@@ -124,9 +124,10 @@ export function PluginPackagesPanel({ workspacePath, onChanged }: { workspacePat
               e.target.value = ''
             }} /></label>
           </div>
-        </form>
-        {!busy && !records.length && !error && <p className="text-xs text-muted-foreground">No community plugins installed. Inspect a package to choose its skills.</p>}
-        {records.map(({ current, previous: last }) => <div className="space-y-2 border-t border-border pt-3" key={current.id}>
+        </form>}
+        {!busy && !records.length && !packageId && !error && <p className="text-xs text-muted-foreground">No community plugins installed. Inspect a package to choose its skills.</p>}
+        {packageId && !busy && !error && !records.some(r => r.current.id === packageId) && !message && <p>This plugin is no longer installed.</p>}
+        {records.filter(r => !packageId || r.current.id === packageId).map(({ current, previous: last }) => <div className="space-y-2 border-t border-border pt-3" key={current.id}>
           <strong className="break-all">{current.name}</strong>
           <p className="break-all text-xs text-muted-foreground">{label(current)} · {current.source}</p>
           <details><summary className="cursor-pointer">{current.skills.length} skills</summary>
@@ -137,7 +138,11 @@ export function PluginPackagesPanel({ workspacePath, onChanged }: { workspacePat
             <button type="button" className={button} onClick={() => setConfirm(undefined)}>Cancel</button>
             <button type="button" className={primary} onClick={() => void run(confirm)}>Confirm</button>
           </div> : <div className="flex flex-wrap gap-2">
-            {current.source === 'zip' ? <small>Upload a newer ZIP to update.</small> :
+            {current.source === 'zip' ? <label className={button}>Upload a newer ZIP<input type="file" className="sr-only" accept=".zip" onChange={e => {
+              const file = e.target.files?.[0]
+              if (file) void run({ action: 'inspect', id: current.id }, file)
+              e.target.value = ''
+            }} /></label> :
               <button type="button" className={button} onClick={() => void run({ action: 'inspect', id: current.id, source: current.source, choice: current.choice })}>Check for updates</button>}
             {last && <button type="button" className={button} onClick={() => setConfirm({ action: 'rollback', id: current.id, base: current.digest })}>Roll back</button>}
             <button type="button" className={button} onClick={() => setConfirm({ action: 'remove', id: current.id, base: current.digest })}>Remove…</button>

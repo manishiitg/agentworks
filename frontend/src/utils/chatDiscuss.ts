@@ -490,7 +490,7 @@ export function isTabSharedReadOnly(tabId: string): boolean {
 }
 
 export function discussUnavailableReason(tabId: string): string | null {
-  if (pluginRemoved('discuss', tabId)) return 'This command was removed. Restore it in Skills → Default plugins.'
+  if (pluginRemoved('discuss', tabId)) return 'This command was removed. Restore it in Plugins → Manage built-ins.'
   const key = conversationKeyForTab(tabId)
   return key ? null : 'Open a project chat to start a multi-model discussion.'
 }

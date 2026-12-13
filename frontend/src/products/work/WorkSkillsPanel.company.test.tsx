@@ -21,8 +21,12 @@ vi.mock('../../api/companySkills', async () => {
   }
 })
 
+const openDraft = vi.hoisted(() => vi.fn())
+vi.mock('../../utils/workspacePaneChat', () => ({ openWorkspacePaneChatWithDraft: openDraft }))
+
 vi.mock('../../api/skills', () => ({
   skillsApi: {
+    packages: vi.fn(async () => ({ installed: [{ current: { id: 'one', name: 'Test kit', source: 'sample/kit', version: '1.0', digest: 'abc', skills: [{ name: 'one' }, { name: 'two' }] } }] })),
     defaultPlugins: vi.fn(async (_: string, change?: { installed: boolean }) => ({
       can_manage: true,
       plugins: [{ id: 'agentworks.review', command: 'review', description: 'Review a plan', installed: change?.installed ?? true }],
@@ -37,8 +41,10 @@ vi.mock('../productSurfaceConfig', () => ({
 }))
 
 vi.mock('../../components/skills/SkillsManagerPanel', () => ({
-  default: ({ headerAction }: { headerAction?: React.ReactNode }) => (
-    <section aria-label="Installed skills">{headerAction}</section>
+  default: ({ headerAction, renderInventory }: React.ComponentProps<typeof import('../../components/skills/SkillsManagerPanel').default>) => (
+    <section aria-label="Installed skills">{headerAction}{renderInventory?.([{
+      folder_name: 'demo', frontmatter: { name: 'demo', description: 'Show a demo' }, content: '', file_path: 'skills/demo/SKILL.md',
+    }], vi.fn())}</section>
   ),
 }))
 
@@ -66,7 +72,7 @@ beforeEach(() => {
   listWorkspaceSkills.mockReset()
 })
 
-it('shows the Company tab in local/SSH mode when linked to a company server', async () => {
+it('shows the Company option in local/SSH mode when linked to a company server', async () => {
   const companyResp = {
     skills: [
       {
@@ -97,6 +103,7 @@ it('shows the Company tab in local/SSH mode when linked to a company server', as
     )
   })
 
+  await act(async () => { Array.from(host.querySelectorAll('button')).find(b => b.textContent === 'More install options')!.click() })
   const companyTab = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Company')
   expect(companyTab).toBeTruthy()
 
@@ -107,7 +114,7 @@ it('shows the Company tab in local/SSH mode when linked to a company server', as
   expect(listCompanySkills).toHaveBeenCalledWith(undefined, 'Crew/ssh-proj')
 })
 
-it('hides the Company tab in local mode when no company server is linked', async () => {
+it('hides the Company option in local mode when no company server is linked', async () => {
   listCompanySkills.mockResolvedValue({
     skills: [],
     available: false,
@@ -124,6 +131,7 @@ it('hides the Company tab in local mode when no company server is linked', async
     )
   })
 
+  await act(async () => { Array.from(host.querySelectorAll('button')).find(b => b.textContent === 'More install options')!.click() })
   const companyTab = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Company')
   expect(companyTab).toBeFalsy()
 })
@@ -140,7 +148,7 @@ it('confirms removal and restores a default even without a company connection', 
   await act(async () => {
     root.render(<WorkSkillsPanel workspacePath="Crew/defaults" projectId="defaults" tabId="a" onSelectedSkillsChange={async () => {}} />)
   })
-  await click('Default plugins')
+  await click('Manage built-ins')
   await click('Remove…')
   await click('Cancel')
   await click('Remove…')
@@ -148,5 +156,26 @@ it('confirms removal and restores a default even without a company connection', 
   expect(host.textContent).toContain('Removed')
   await click('Restore')
   expect(host.textContent).toContain('Remove…')
+  await act(async () => root.unmount())
+})
+
+it('lists packages, project skills and built-ins together and opens a draft in this chat', async () => {
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  await act(async () => root.render(<WorkSkillsPanel workspacePath="Crew/draft" projectId="draft" tabId="chat-a" onSelectedSkillsChange={async () => {}} />))
+  expect(host.querySelector('[role="tablist"]')).toBeNull()
+  expect(host.textContent).toContain('Installed · 3')
+  expect(host.textContent).toContain('2 skills · GitHub')
+  expect(host.textContent).toContain('/demo')
+  expect(host.textContent).toContain('/review')
+  expect(listCompanySkills).not.toHaveBeenCalled()
+  const click = async (text: string) => {
+    await act(async () => { Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes(text))!.click() })
+  }
+  await click('Install in chat')
+  expect(openDraft).toHaveBeenCalledWith({ tabId: 'chat-a', message: expect.stringContaining('ask before installing') })
+  await click('Test kit')
+  expect(host.textContent).toContain('Check for updates')
+  expect(host.querySelector('form')).toBeNull()
   await act(async () => root.unmount())
 })

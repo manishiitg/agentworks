@@ -17,7 +17,7 @@ import type { ProductPanel } from '../productPanels'
 import type { WorkWorkspaceView } from './WorkWorkspacePane'
 
 const f=vi.hoisted(()=>({ discover:vi.fn(), importDiscovered:vi.fn(), opened:vi.fn(), closed:vi.fn(), importChat:vi.fn(), target:vi.fn(), user:{id:'owner',allowed_products:['work']}, server:'local', needsCount:0, agentSetup:undefined as import('./teamApi').TeamTabSetup | undefined, sidebar:null as object|null, team:{view:undefined} as any, state:{activeTabId:null,chatTabs:{},addToast:vi.fn()} }))
-vi.mock('../../api/skills',()=>({skillsApi:{discover:f.discover,importDiscovered:f.importDiscovered}}))
+vi.mock('../../api/skills',()=>({skillsApi:{defaultPlugins:async()=>({plugins:[],can_manage:false}),discover:f.discover,importDiscovered:f.importDiscovered}}))
 vi.mock('../../stores/useAuthStore',()=>({useAuthStore:Object.assign((select:(state:unknown)=>unknown)=>select({user:f.user}),{getState:()=>({user:f.user})})}))
 vi.mock('../../stores/useWorkspaceConnectionStore',async importOriginal=>({...await importOriginal<typeof import('../../stores/useWorkspaceConnectionStore')>(),useWorkspaceConnectionStore:Object.assign((select:(state:unknown)=>unknown)=>select({activeWorkspaceId:f.server}),{getState:()=>({activeWorkspaceId:f.server})})}))
 vi.mock('../../stores/useChatStore',async importOriginal=>({...await importOriginal<typeof import('../../stores/useChatStore')>(),useChatStore:Object.assign((select:(state:unknown)=>unknown)=>select(f.state),{getState:()=>f.state})}))
@@ -34,7 +34,7 @@ vi.mock('../../components/chat/AgentWorksChatTabItem',()=>({AgentWorksChatTabIte
 vi.mock('../../components/workspace/SidebarCrewAgents',()=>({SidebarCrewAgents:()=>null}))
 vi.mock('../../hooks/useMobileViewport',()=>({useMobileViewport:()=>false}))
 vi.mock('../../components/workspace/ChatChangesRow',()=>({ChatChangesRow:()=>null}))
-vi.mock('../../components/skills/SkillsManagerPanel',()=>({default:({headerAction}:{headerAction:React.ReactNode})=><section aria-label="Installed skills">{headerAction}</section>}))
+vi.mock('../../components/skills/SkillsManagerPanel',()=>({default:({headerAction,renderInventory}:React.ComponentProps<typeof import('../../components/skills/SkillsManagerPanel').default>)=><section aria-label="Installed skills">{headerAction}{renderInventory?.([],vi.fn())}</section>}))
 vi.mock('../../components/skills/SkillImportDialog',()=>({default:()=>null}))
 vi.mock('./projectProduct',()=>({useProjectProduct:()=>({profileId:'work',profileVersion:1,noun:'Crew'})}))
 const panels:ProductPanel<WorkWorkspaceView>[]=[{id:'memory',label:'Memory',icon:BookOpen} as ProductPanel<WorkWorkspaceView>]
@@ -65,8 +65,9 @@ it.each(['header','integrations'] as const)('opens the existing project discover
  } else {
   const connBtn = document.querySelector<HTMLButtonElement>('[data-testid="context-connections"]')
   expect(connBtn, 'reachable Connections strip button').toBeTruthy()
-  await act(async()=>connBtn!.click());await click('Skills')
+  await act(async()=>connBtn!.click());await click('Plugins')
   expect(f.target).toHaveBeenCalledWith('memory','skills')
+  await click('More install options')
   await click('Discover & import…')
  }
  expect(document.querySelector('[role="dialog"]')).toBeTruthy()
