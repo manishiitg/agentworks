@@ -42,10 +42,10 @@ export function CompanyAppsConnections({ workspacePath, onOpenSetup }: { workspa
         className="grid h-5 w-5 shrink-0 place-items-center rounded text-muted-foreground opacity-0 hover:bg-muted hover:text-foreground focus-visible:opacity-100 group-hover/company:opacity-100 [@media(hover:none)]:opacity-100"><Minus aria-hidden="true" className="h-3 w-3"/></button>}
     </div>
   }
-  return <div className="mt-1.5 border-t border-border pt-1.5" aria-label="Your company's apps">
+  return <div className="mt-1.5 border-t border-border pt-1.5" aria-label="Organization">
     <div className="flex items-center justify-between px-2 py-1 text-[11px] font-medium text-muted-foreground">
       <button type="button" aria-expanded={!data.collapsed} onClick={() => void saveView({ collapsed: !data.collapsed })} className="inline-flex items-center gap-1 hover:text-foreground">
-        {data.collapsed ? <ChevronRight aria-hidden="true" className="h-3 w-3"/> : <ChevronDown aria-hidden="true" className="h-3 w-3"/>}Your company’s apps
+        {data.collapsed ? <ChevronRight aria-hidden="true" className="h-3 w-3"/> : <ChevronDown aria-hidden="true" className="h-3 w-3"/>}Organization
       </button>
       <span className="tabular-nums">{connected}/{data.apps.length}</span>
     </div>

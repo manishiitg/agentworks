@@ -93,7 +93,7 @@ describe('Mobile sidebar drawer and Chat Back clearance (#7442)', () => {
       expect(text).toContain('Needs you')
       expect(text).toContain('Search')
       expect(text).not.toContain('New project')
-      expect(text).not.toContain('Company')
+      expect(text).not.toContain('Organization')
       expect(text).not.toContain('Schedules')
       expect(text).not.toContain('⌘K')
       expect(text).not.toContain('Ctrl K')
@@ -116,7 +116,7 @@ describe('Mobile sidebar drawer and Chat Back clearance (#7442)', () => {
       expect(desktopText).toContain('New')
       expect(desktopText).not.toContain('New project')
       expect(desktopText).toContain('Search')
-      expect(desktopText).toContain('Company')
+      expect(desktopText).toContain('Organization')
       expect(desktopText).not.toContain('Needs you')
     } finally {
       window.removeEventListener('agentworks:open-mobile-tab', onTab)

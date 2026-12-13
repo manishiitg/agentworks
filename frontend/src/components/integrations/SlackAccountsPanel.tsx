@@ -165,7 +165,7 @@ export default function SlackAccountsPanel({ workspacePath, noun = 'Project', ta
     <div className="flex items-center gap-2.5"><ConnectionIcon icon="slack" name="Slack" size="sm"/><div className="min-w-0 flex-1"><p className="text-sm font-semibold">Slack</p><p className="text-xs text-muted-foreground">Let this {lower} read and send Slack messages as you.</p></div></div>
     {pending ? wait(pending.workspace) : canSignIn ? <Button className="mt-3 w-full" disabled={busy} onClick={signIn}>{busy ? 'Opening Slack…' : 'Sign in with Slack'}</Button>
      : saved.sign_in_ready === false && <div className="mt-3 rounded-md border border-border bg-muted/40 p-3 text-sm">
-      Slack sign-in isn’t set up yet. {admin ? <>Set it up once for everyone in Company › Sign-in apps. <Button size="xs" className="ml-1" onClick={() => useCompanyPageStore.getState().show('signin')}>Set it up</Button></> : <><b>Ask your admin</b> to set it up once in Company › Sign-in apps.</>}
+      Slack sign-in isn’t set up yet. {admin ? <>Set it up once for everyone in Organization › Connections. <Button size="xs" className="ml-1" onClick={() => useCompanyPageStore.getState().show('signin')}>Set it up</Button></> : <><b>Ask your admin</b> to set it up once in Organization › Connections.</>}
       {saved.can_connect && !ownAppOpen && <p className="mt-1.5 text-xs text-muted-foreground">Your workspace has its own Slack app? <button type="button" className="text-primary underline" onClick={() => setOwnAppOpen(true)}>Use your own Slack app…</button></p>}
      </div>}
    </> : <>

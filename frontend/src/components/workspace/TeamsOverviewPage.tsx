@@ -152,7 +152,7 @@ export default function TeamsOverviewPage({ embedded = false }: { embedded?: boo
             type="button"
             aria-pressed={showInHeader}
             onClick={() => setShowInHeader(!showInHeader)}
-            title={showInHeader ? 'Remove Team monitor pill from the top header (stays in Company › Teams)' : 'Pin Team monitor pill back to the top header'}
+            title={showInHeader ? 'Remove Team monitor pill from the top header (stays in Organization › Teams)' : 'Pin Team monitor pill back to the top header'}
             className="rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
           >
             {showInHeader ? 'Hide from top bar' : 'Show in top bar'}

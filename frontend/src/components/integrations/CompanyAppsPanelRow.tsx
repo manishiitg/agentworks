@@ -54,16 +54,16 @@ export function CompanyAppsPanelRow({ companyApps, onOpenConnections, onHidden, 
     : app.state === 'use_here' && app.name === 'Brain' ? 'You can read it, not used here yet'
     : app.state === 'sign_in_again' ? <span className="text-amber-600 dark:text-amber-400">Signed out</span>
     : app.state === 'use_here' ? 'Connected, not used here yet' : 'Not connected'
-  return <section aria-label="Company services" data-testid="company-apps-panel-row" className="space-y-0.5 border-t border-border pt-1.5">
+  return <section aria-label="Organization" data-testid="company-apps-panel-row" className="space-y-0.5 border-t border-border pt-1.5">
     <div className="flex items-center gap-1.5 px-1 text-[11px] font-medium text-muted-foreground">
       <button type="button" aria-expanded={open} onClick={toggle} className="flex min-w-0 flex-1 items-center gap-1 text-left hover:text-foreground">
         {open ? <ChevronDown aria-hidden="true" className="h-3 w-3 shrink-0"/> : <ChevronRight aria-hidden="true" className="h-3 w-3 shrink-0"/>}
-        <span>Company services</span>
+        <span>Organization</span>
         <span className="ml-auto tabular-nums" title={`${connected} of ${data.apps.length} connected · ${data.to_connect ?? needs.length} to connect`}>
           {connected}/{data.apps.length}{needs.length > 0 && <span aria-hidden="true" className="ml-1 inline-block h-1.5 w-1.5 rounded-full bg-amber-500 align-middle"/>}
         </span>
       </button>
-      <button type="button" title="Hide for me" aria-label="Hide company apps on this panel" onClick={() => { void saveView({ panel_hidden: true }); onHidden?.() }}
+      <button type="button" title="Hide for me" aria-label="Hide organization on this panel" onClick={() => { void saveView({ panel_hidden: true }); onHidden?.() }}
         className="grid h-5 w-5 shrink-0 place-items-center rounded hover:bg-muted hover:text-foreground"><X aria-hidden="true" className="h-3 w-3"/></button>
     </div>
     {open && shown.map(app => <div key={app.name} data-testid={`company-app-panel-${app.name}`} className="flex items-center gap-2 rounded-md px-1 py-1 text-sm">

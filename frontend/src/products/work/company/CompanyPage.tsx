@@ -63,11 +63,11 @@ function CompanyTabs() {
   return <div className="flex h-full min-h-0 flex-col bg-background">
     <header className="flex h-12 shrink-0 items-center gap-2 px-4">
       <Building2 aria-hidden="true" className="h-4 w-4" />
-      <h1 className="text-sm font-semibold">Company</h1>
-      <span className="truncate text-xs text-muted-foreground">What everyone at the company shares</span>
-      <button type="button" aria-label="Close Company" onClick={() => close(false)} className="ml-auto grid h-7 w-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"><X aria-hidden="true" className="h-4 w-4" /></button>
+      <h1 className="text-sm font-semibold">Organization</h1>
+      <span className="truncate text-xs text-muted-foreground">What everyone in the organization shares</span>
+      <button type="button" aria-label="Close Organization" onClick={() => close(false)} className="ml-auto grid h-7 w-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"><X aria-hidden="true" className="h-4 w-4" /></button>
     </header>
-    <nav aria-label="Company" className="flex shrink-0 items-end gap-1 overflow-x-auto border-b border-border px-3">
+    <nav aria-label="Organization" className="flex shrink-0 items-end gap-1 overflow-x-auto border-b border-border px-3">
       {tabs.filter(item => item.id === 'bots').map(tabButton)}
       {hasBrain && <button type="button" className={tabClass(false)} title="Opens the Brain" onClick={() => openScreen('knowledgebase')}><BrainMark className="h-3.5 w-3.5" />Brain<ExternalLink aria-hidden="true" className="h-3 w-3 opacity-60" /></button>}
       {tabs.filter(item => item.id !== 'bots').map(tabButton)}
