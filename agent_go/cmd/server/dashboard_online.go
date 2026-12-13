@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"net/url"
+
 	"path"
 	"regexp"
 	"strings"
@@ -20,6 +20,9 @@ import (
 // A publication always targets a named project. The desktop binding identifies
 // the Team, which can contain several independently administered projects.
 type appPublishOptions struct {
+	Machine   bool   `json:"personal_machine,omitempty"`
+	ReviewKey string `json:"review_key,omitempty"`
+
 	appLinks
 	Routes  map[string]string `json:"agent_routes,omitempty"`
 	Online  string            `json:"online_project,omitempty"`
@@ -45,6 +48,13 @@ type appChoice struct {
 	Name string `json:"name"`
 }
 type appPublishResult struct {
+	Blocked   []string  `json:"blocked,omitempty"`
+	ReviewKey string    `json:"review_key,omitempty"`
+	Seeds     []appSeed `json:"table_review,omitempty"`
+	Pending   []string  `json:"pending,omitempty"`
+	Machine   bool      `json:"personal_machine,omitempty"`
+	Saved     bool      `json:"saved,omitempty"`
+
 	Links       appLinks          `json:"links"`
 	LocalAgents []appChoice       `json:"local_agents,omitempty"`
 	Functions   []string          `json:"functions,omitempty"`
@@ -94,38 +104,35 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 	var conn desktopConnection
 	var team, connection, localUser string
 	if !localOnly {
-		local, binding, remoteConn, err := api.desktopCrewChatBinding(ctx, t.ID)
+		localUser = claims.UserID
+		var target string
+		conn, team, target, err = api.appDestination(ctx, localUser, t.ID, in.Online, &out)
 		if err != nil {
-			return out, fmt.Errorf("Connect this project to its Team and sign in first")
-		}
-		team, connection, localUser = binding.PeerProjectID, binding.ConnectionID, local.UserID
-		conn = remoteConn
-		var view struct {
-			Projects []crewTeamTabOnlineProject `json:"online_projects"`
-		}
-		if err = crewTeamRemoteJSON(ctx, local.UserID, conn, "GET", "/api/crew-teams/"+url.PathEscape(team)+"/tab", nil, &view); err != nil {
 			return out, err
 		}
-		found := false
-		for _, p := range view.Projects {
-			if p.ProjectID != "" {
-				out.Projects = append(out.Projects, appChoice{p.ProjectID, p.Name})
-				found = found || in.Online == p.ProjectID
+		if target == "" {
+			if mode == "publish" {
+				return out, fmt.Errorf("Select a destination")
 			}
-		}
-		if in.Online == "" && mode != "publish" {
+			out.Revision = ""
 			return out, nil
 		}
-		if !found {
-			return out, fmt.Errorf("Choose an online project in this Team")
+		connection = conn.ID
+		in.Online = target
+		out.Machine = conn.Kind == desktopConnectionKindSSH
+		namespace := team
+		if out.Machine {
+			namespace = "machine:" + connection
 		}
-		destID := appReleaseID(team, t.ID, id)
-		request = map[string]any{"action": "receive_app", "online_project": in.Online, "publish_team": team, "dashboard_id": destID}
-
-		if err = crewTeamRemoteJSON(ctx, local.UserID, conn, "POST", "/api/dashboards", request, &dest); err != nil {
+		destID := appReleaseID(namespace, t.ID, id)
+		request = map[string]any{"action": "receive_app", "online_project": target, "publish_team": team, "dashboard_id": destID, "personal_machine": out.Machine}
+		if err = crewTeamRemoteJSON(ctx, localUser, conn, "POST", "/api/dashboards", request, &dest); err != nil {
 			return out, err
 		}
-
+		if dest.ReviewKey == "" || out.Machine != dest.Machine {
+			return out, fmt.Errorf("Update AgentWorks at the destination before sending the app")
+		}
+		request["review_key"] = dest.ReviewKey
 		routes, err = openAppReceipt("routes:" + connection + ":" + team + ":" + in.Online + ":" + destID)
 		if err != nil {
 			return out, err
@@ -182,7 +189,7 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 				}
 			}
 		}
-		if publishing && len(in.Tables) > 0 {
+		if !localOnly && len(in.Tables) > 0 {
 			release.Tables, err = appTableSnapshot(ctx, client, db, out.Tables, in.Tables)
 			if err != nil {
 				return out, err
@@ -190,6 +197,15 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 		}
 	} else if len(in.Tables) > 0 {
 		return out, fmt.Errorf("Republishing keeps the online data")
+	}
+	if !localOnly {
+		out.ReviewKey = appDigest([]any{connection, in.Online, dest.ReviewKey, dest.Target, release.Tables})
+		if !publishing {
+			out.Seeds = release.Tables
+		}
+		if publishing && in.ReviewKey != out.ReviewKey {
+			return out, fmt.Errorf("Review the destination audience and selected rows again before publishing")
+		}
 	}
 	for _, wf := range crewWorkflowsOf(t.Root) {
 		def, e := readCrewScript(ctx, wf.Root)
@@ -229,7 +245,10 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 	selected := []productScheduleJob{}
 	for _, job := range jobs {
 		s := job.Schedule
-		if _, already := timers.IDs[s.ID]; already {
+		if receipt, already := timers.IDs[s.ID]; already {
+			if strings.HasPrefix(receipt, "pending:") && appSelected(links.Timers, s.ID) {
+				out.Pending = append(out.Pending, s.Name)
+			}
 			for i, v := range out.Links.Timers {
 				if v == s.ID {
 					out.Links.Timers = append(out.Links.Timers[:i], out.Links.Timers[i+1:]...)
@@ -301,7 +320,7 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 	if err = crewTeamRemoteJSON(ctx, localUser, conn, "POST", "/api/dashboards", request, &dest); err != nil {
 		return out, err
 	}
-	if dest.Link == "" {
+	if !dest.Saved || (!out.Machine && dest.Link == "") {
 		return out, fmt.Errorf("The server did not confirm the app. Check the destination before retrying")
 	}
 	out.Target, out.Link = dest.Target, dest.Link
@@ -329,6 +348,7 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 		}
 		out.Moved[job.Schedule.ID] = online
 	}
+	out.Saved = true
 	return out, nil
 }
 func appSelected(values []string, id string) bool {
@@ -343,12 +363,22 @@ func appSelected(values []string, id string) bool {
 func (api *StreamingAPI) receiveOnlineApp(r *http.Request, c *UserClaims, id, expected string, in appPublishOptions) (appPublishResult, error) {
 	var out appPublishResult
 	ctx := r.Context()
-	if IsLocalMode() || c.Scope != "" || c.AccessToken != nil || !crewTeamClaims(c, in.Team, false) || !regexp.MustCompile("^app-[0-9a-f]{24}$").MatchString(id) {
+	if c.Scope != "" || !regexp.MustCompile("^app-[0-9a-f]{24}$").MatchString(id) {
 		return out, fmt.Errorf("Use your signed-in server account")
 	}
-	team, e := readCrewTeam(in.Team)
-	if e != nil || team.ProjectID != in.Team || !team.On || !team.member(c.UserID) || !team.hasProject(in.Online) || !crewLivesOnServer(in.Online) || crewRelayTwin(in.Online) {
-		return out, fmt.Errorf("Choose a server project belonging to this Team")
+	if in.Machine {
+		if in.Team != "" || !machineContinuationAllowed(c, in.Online) || c.UserID != GetDefaultUserID() {
+			return out, fmt.Errorf("Choose your own signed-in dev box project")
+		}
+		out.Machine = true
+	} else {
+		if IsLocalMode() || c.AccessToken != nil || !crewTeamClaims(c, in.Team, false) {
+			return out, fmt.Errorf("Use your signed-in server account")
+		}
+		team, e := readCrewTeam(in.Team)
+		if e != nil || team.ProjectID != in.Team || !team.On || !team.member(c.UserID) || !team.hasProject(in.Online) || !crewLivesOnServer(in.Online) || crewRelayTwin(in.Online) {
+			return out, fmt.Errorf("Choose a server project belonging to this Team")
+		}
 	}
 	crew, _, _, ok := api.externalCrewResolve(ctx, c, in.Online)
 	if !ok || !crew.OwnedByCaller || crew.OwnerID != c.UserID {
@@ -365,15 +395,10 @@ func (api *StreamingAPI) receiveOnlineApp(r *http.Request, c *UserClaims, id, ex
 	if e != nil || state.Mode != runSharePrivate {
 		return out, fmt.Errorf("This project shares pages beyond its Team. Choose a Team-only project")
 	}
-	out.Audience = "Everyone who can use this online project, including its other Teams"
-	agents, e := crewShareAgents(ctx, c.UserID, t.Root, true)
+	out.Audience, out.ReviewKey = appAudience(t, c.UserID)
+	out.Agents, e = appAgents(ctx, c.UserID, t)
 	if e != nil {
 		return out, e
-	}
-	for _, a := range agents {
-		if tab, ok := strings.CutPrefix(a.ChatID, t.ID+codeChatSideMarker); ok && tab != "" {
-			out.Agents = append(out.Agents, appChoice{tab, a.Name})
-		}
 	}
 	unlock := lockPublication("app:" + t.ID)
 	defer unlock()
@@ -395,6 +420,9 @@ func (api *StreamingAPI) receiveOnlineApp(r *http.Request, c *UserClaims, id, ex
 	}
 	if expected != out.Target || rel.Page.Artifact || len(rel.Page.Files) == 0 {
 		return out, fmt.Errorf("Review the latest app version before publishing")
+	}
+	if in.ReviewKey != out.ReviewKey {
+		return out, fmt.Errorf("The audience changed. Review again")
 	}
 	receipt, e := openAppReceipt("release:" + t.ID + ":" + id)
 	if e != nil {
@@ -548,6 +576,10 @@ func (api *StreamingAPI) receiveOnlineApp(r *http.Request, c *UserClaims, id, ex
 	if e != nil || json.Unmarshal([]byte(validation), &check) != nil || !check.Valid {
 		return out, fmt.Errorf("Saved online, but validation failed. Check queries and file references in the destination. Schedules stayed local")
 	}
+	if in.Machine {
+		out.Saved = true
+		return out, nil
+	}
 	var link struct {
 		URL string `json:"url"`
 	}
@@ -555,6 +587,7 @@ func (api *StreamingAPI) receiveOnlineApp(r *http.Request, c *UserClaims, id, ex
 		return out, fmt.Errorf("Saved online. Check the app link in the destination")
 	}
 	out.Link = link.URL
+	out.Saved = true
 	return out, nil
 }
 
@@ -571,6 +604,6 @@ func (api *StreamingAPI) appPublishCall(w http.ResponseWriter, r *http.Request, 
 		externalError(w, 409, "publish_failed", e.Error())
 		return
 	}
-	log.Printf("[APP_PUBLISH] event=checked actor=%q project=%q target=%q app=%q saved=%t timers=%d", c.UserID, t.ID, in.Online, id, out.Link != "", len(out.Moved))
+	log.Printf("[APP_PUBLISH] event=checked actor=%q project=%q target=%q app=%q saved=%t timers=%d", c.UserID, t.ID, in.Online, id, out.Saved, len(out.Moved))
 	externalJSON(w, out)
 }

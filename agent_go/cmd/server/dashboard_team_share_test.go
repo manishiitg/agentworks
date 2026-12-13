@@ -256,8 +256,9 @@ func TestAppPublishChecksTeamAndOnlineOwner(t *testing.T) {
 	if err := writeCrewTeam(team); err != nil {
 		t.Fatal(err)
 	}
+	key := ""
 	save := func(user string) *httptest.ResponseRecorder {
-		args := map[string]any{"action": "receive_app", "publish_team": "source", "online_project": "team", "dashboard_id": appReleaseID("source", "local", "sales"), "release": appRelease{Page: dashboards.Snapshot{Title: "Sales", Files: map[string]string{"index.html": "<!doctype html><html><head><title>Sales</title></head><body><main>Sales</main></body></html>"}}}}
+		args := map[string]any{"review_key": key, "action": "receive_app", "publish_team": "source", "online_project": "team", "dashboard_id": appReleaseID("source", "local", "sales"), "release": appRelease{Page: dashboards.Snapshot{Title: "Sales", Files: map[string]string{"index.html": "<!doctype html><html><head><title>Sales</title></head><body><main>Sales</main></body></html>"}}}}
 		data, _ := json.Marshal(args)
 		w := httptest.NewRecorder()
 		f.api.handleDashboards(w, adminRequest(http.MethodPost, "/api/dashboards", string(data), &UserClaims{UserID: user, Username: user}, nil))
@@ -279,6 +280,17 @@ func TestAppPublishChecksTeamAndOnlineOwner(t *testing.T) {
 	if err := defaultProjectOwners().SetPrivate("work", "test-team", true); err != nil {
 		t.Fatal(err)
 	}
+	if w := save("owner"); w.Code != 409 || !strings.Contains(w.Body.String(), "audience") {
+		t.Fatalf("unreviewed audience: %d %s", w.Code, w.Body)
+	}
+	args, _ := json.Marshal(map[string]string{"action": "receive_app", "publish_team": "source", "online_project": "team", "dashboard_id": appReleaseID("source", "local", "sales")})
+	review := httptest.NewRecorder()
+	f.api.handleDashboards(review, adminRequest(http.MethodPost, "/api/dashboards", string(args), &UserClaims{UserID: "owner", Username: "owner"}, nil))
+	var preview appPublishResult
+	if json.Unmarshal(review.Body.Bytes(), &preview) != nil || preview.ReviewKey == "" {
+		t.Fatalf("review: %s", review.Body)
+	}
+	key = preview.ReviewKey
 	if w := save("owner"); w.Code != 200 || !strings.Contains(w.Body.String(), "target_revision") {
 		t.Fatalf("owner: %d %s", w.Code, w.Body)
 	}
