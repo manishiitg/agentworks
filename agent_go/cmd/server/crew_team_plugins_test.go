@@ -74,6 +74,23 @@ func TestTeamPluginRecipientNotices(t *testing.T) {
 		t.Fatal("missing first share")
 	}
 	event := first[0].Notice
+	chat := func(person, project, dismiss string) []chatPluginNotice {
+		t.Helper()
+		w := httptest.NewRecorder()
+		raw, _ := json.Marshal(pluginNoticeRequest{Project: project, Dismiss: dismiss})
+		f.api.handlePluginNotices(w, adminRequest("POST", "/api/company-skills/notices", string(raw), &UserClaims{UserID: person, Username: person}, nil))
+		var result struct{ Notices []chatPluginNotice }
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &result) != nil {
+			t.Fatalf("chat notice status %d %s", w.Code, w.Body.String())
+		}
+		return result.Notices
+	}
+	if len(chat("owner", "team", "")) != 0 || len(chat("other", "unrelated", "")) != 0 || len(chat("invited", "team", "")) != 0 {
+		t.Fatal("unexpected Team announcement")
+	}
+	if got := chat("other", "team", ""); len(got) != 1 || got[0].Notice != event || got[0].Audience != "Team" {
+		t.Fatalf("missing Team event: %#v", got)
+	}
 	change := func(teams ...string) {
 		t.Helper()
 		if _, err := store.UpdateAccess(author, "guide", "users", []string{"other"}, teams); err != nil {
@@ -84,7 +101,7 @@ func TestTeamPluginRecipientNotices(t *testing.T) {
 	if rows("other", "", 200)[0].Notice != event {
 		t.Fatal("repeated access edit created a second alert")
 	}
-	rows("other", event, 200)
+	chat("other", "team", event)
 	if rows("other", "", 200)[0].Notice != "" {
 		t.Fatal("dismissal lost across sessions")
 	}
@@ -97,5 +114,15 @@ func TestTeamPluginRecipientNotices(t *testing.T) {
 	change("team")
 	if fresh := rows("other", event, 200)[0].Notice; fresh == "" || fresh == event {
 		t.Fatal("stale dismissal hid new share")
+	}
+	if _, err = store.PublishFor(author, "tips", []companyskills.SkillFileInput{{Path: "SKILL.md", Content: "---\nname: tips\ndescription: sample\n---\nexample"}}, "company", nil); err != nil {
+		t.Fatal(err)
+	}
+	got := chat("other", "unrelated", "")
+	if len(got) != 1 || got[0].Audience != "Company" || got[0].ID != "company:tips" {
+		t.Fatalf("wrong company notice: %#v", got)
+	}
+	if len(chat("other", "unrelated", got[0].Notice)) != 0 || len(chat("owner", "team", "")) != 0 {
+		t.Fatal("dismissed or self notice")
 	}
 }
