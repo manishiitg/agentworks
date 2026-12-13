@@ -93,6 +93,8 @@ func (w skillWorkspace) managePackages(actor string, r pluginbundle.Request, b p
 		return pluginResult{}, errors.New("plugin scope unavailable")
 	}
 	if !ok {
+		// Other project builders never get the owner's publication metadata.
+		w.hideCatalog = true
 		return w.changePlugin(r, b)
 	}
 	list := pluginbundle.Request{Action: "list", IncludeInventory: r.IncludeInventory}

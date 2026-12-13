@@ -32,6 +32,20 @@ func workspaceSkillOperation(ctx context.Context, workspaceAPIURL, operation, wo
 }
 
 type pluginActorKey struct{}
+type catalogCheckKey struct{}
+type catalogCheck func(source, version string) bool
+
+// The callback is scoped to one read. A missing check is never a grant.
+func WithCatalogCheck(ctx context.Context, check func(string, string) bool) context.Context {
+	return context.WithValue(ctx, catalogCheckKey{}, catalogCheck(check))
+}
+func catalogAllowed(ctx context.Context, source, version string) bool {
+	if source == "" && version == "" {
+		return true
+	}
+	check, _ := ctx.Value(catalogCheckKey{}).(catalogCheck)
+	return check != nil && source != "" && version != "" && check(source, version)
+}
 
 func WithPluginActor(ctx context.Context, actor string) context.Context {
 	return context.WithValue(ctx, pluginActorKey{}, actor)
@@ -50,6 +64,9 @@ func workspaceSkillCall(ctx context.Context, workspaceAPIURL, operation string, 
 	wsauth.SetHeader(req)
 	if actor, _ := ctx.Value(pluginActorKey{}).(string); actor != "" && (operation == "list" || operation == "files" || operation == "plugins") {
 		req.Header.Set("X-Plugin-Actor", actor)
+		if ctx.Value(catalogCheckKey{}) != nil {
+			req.Header.Set("X-Plugin-Catalog-Check", "1")
+		}
 	}
 	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
 	if err != nil {
@@ -62,6 +79,9 @@ func workspaceSkillCall(ctx context.Context, workspaceAPIURL, operation string, 
 		}
 		_ = json.NewDecoder(resp.Body).Decode(&failure)
 		return fmt.Errorf("workspace skills: %s (status %d)", failure.Error, resp.StatusCode)
+	}
+	if operation == "files" && !catalogAllowed(ctx, resp.Header.Get("X-Plugin-Catalog-Source"), resp.Header.Get("X-Plugin-Catalog-Version")) {
+		return fmt.Errorf("plugin access unavailable")
 	}
 	if result != nil {
 		return json.NewDecoder(resp.Body).Decode(result)
@@ -123,15 +143,17 @@ func DiscoverSkillsIn(workspaceAPIURL, workspacePath string) (*WorkspaceInventor
 func DiscoverSkillsFor(ctx context.Context, workspaceAPIURL, workspacePath string) (*WorkspaceInventory, error) {
 	var raw struct {
 		Documents []struct {
-			Name        string   `json:"folder_name"`
-			FilePath    string   `json:"file_path"`
-			Document    string   `json:"document"`
-			Managed     bool     `json:"managed"`
-			UsedBy      []string `json:"used_by"`
-			BrainSource string   `json:"brain_source"`
-			BrainEdited bool     `json:"brain_edited"`
-			Source      string   `json:"source"`
-			SourceType  string   `json:"source_type"`
+			CatalogSource  string   `json:"catalog_source"`
+			CatalogVersion string   `json:"catalog_version"`
+			Name           string   `json:"folder_name"`
+			FilePath       string   `json:"file_path"`
+			Document       string   `json:"document"`
+			Managed        bool     `json:"managed"`
+			UsedBy         []string `json:"used_by"`
+			BrainSource    string   `json:"brain_source"`
+			BrainEdited    bool     `json:"brain_edited"`
+			Source         string   `json:"source"`
+			SourceType     string   `json:"source_type"`
 		} `json:"documents"`
 		Usage map[string][]string `json:"usage"`
 	}
@@ -140,6 +162,10 @@ func DiscoverSkillsFor(ctx context.Context, workspaceAPIURL, workspacePath strin
 	}
 	result := &WorkspaceInventory{Skills: []Skill{}, Usage: raw.Usage}
 	for _, doc := range raw.Documents {
+		if !catalogAllowed(ctx, doc.CatalogSource, doc.CatalogVersion) {
+			delete(result.Usage, doc.Name)
+			continue
+		}
 		if !(productpolicy.Selection{}).AllowsSkill(doc.Name) {
 			delete(result.Usage, doc.Name)
 			continue
@@ -157,6 +183,7 @@ func DiscoverSkillsFor(ctx context.Context, workspaceAPIURL, workspacePath strin
 		// imported file may share a name with a registered product procedure;
 		// that does not make this physical copy a platform-managed file.
 		if doc.SourceType == "plugin" {
+			parsed.CatalogSource, parsed.CatalogVersion, parsed.CatalogGuide = doc.CatalogSource, doc.CatalogVersion, parsed.Frontmatter.Name
 			parsed.Frontmatter.Name = doc.Name
 		}
 		parsed.Managed = doc.Managed
@@ -319,6 +346,9 @@ func WorkspaceSkillDigestFromInventory(workspaceAPIURL, workspacePath string, in
 
 // PluginRequest uses the same authenticated workspace transport as skill discovery.
 func PluginRequest(ctx context.Context, workspaceAPIURL, root string, input pluginbundle.Request) (map[string]any, error) {
+	if strings.HasPrefix(input.Source, "company-plugin:") {
+		input.Action = "catalog:" + input.Action
+	}
 	if input.Scope == "personal" {
 		input.Action = "personal:" + input.Action
 	}

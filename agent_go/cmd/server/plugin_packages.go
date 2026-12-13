@@ -83,6 +83,8 @@ type pluginToolCallKey struct{}
 func (api *StreamingAPI) pluginTool(ctx context.Context, root string, args map[string]any) (string, error) {
 	ctx = context.WithValue(ctx, pluginToolCallKey{}, true)
 	switch stringToolArg(args, "plugin_action") {
+	case "publish", "targets":
+		return api.publishGuidePlugin(ctx, root, args)
 	case "used":
 		owner := personalPluginActor(ctx, root)
 		session := chatSessionIDFromContext(ctx)
@@ -141,6 +143,9 @@ func (api *StreamingAPI) requestPluginSource(ctx context.Context, root string, i
 			return nil, err
 		}
 		return map[string]any{"plugins": rows}, nil
+	}
+	if strings.HasPrefix(input.Source, catalogBundlePrefix) {
+		return requestCatalogBundle(ctx, root, input)
 	}
 	if !strings.HasPrefix(input.Source, "native:") {
 		return projectPluginRequest(ctx, root, input)

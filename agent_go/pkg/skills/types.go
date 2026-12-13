@@ -16,6 +16,8 @@ type SkillFrontmatter struct {
 
 // Skill represents a complete skill with parsed content
 type Skill struct {
+	CatalogSource, CatalogVersion, CatalogGuide string `json:"-"`
+
 	Managed         bool             `json:"managed,omitempty"`
 	FileManaged     bool             `json:"file_managed"`
 	Builtin         bool             `json:"builtin"`

@@ -216,6 +216,9 @@ func (w skillWorkspace) changePlugin(req pluginbundle.Request, b pluginbundle.Bu
 		b.Digest = fmt.Sprintf("%x", sha256.Sum256(data))
 	}
 	old, exists := idx[id]
+	if w.hideCatalog && strings.HasPrefix(old.Current.Source, "company-plugin:") {
+		return out, errors.New("plugin unavailable")
+	}
 	before := idx.keys()
 	var staged []string
 	committed := false
@@ -363,6 +366,9 @@ func (w skillWorkspace) changePlugin(req pluginbundle.Request, b pluginbundle.Bu
 		local := w.localSkillNames()
 		out.Inventory = make(map[string]pluginInventory, len(idx))
 		for id, p := range idx {
+			if w.hideCatalog && strings.HasPrefix(p.Current.Source, "company-plugin:") {
+				continue
+			}
 			v := pluginInventory{Scope: "project", Digest: p.Current.Digest, Guides: map[string]string{}}
 			for _, skill := range p.Current.Skills {
 				_, status := w.pluginGuide(local, skill)
@@ -376,6 +382,9 @@ func (w skillWorkspace) changePlugin(req pluginbundle.Request, b pluginbundle.Bu
 	}
 	out.Installed = []pluginRecord{}
 	for _, p := range idx {
+		if w.hideCatalog && strings.HasPrefix(p.Current.Source, "company-plugin:") {
+			continue
+		}
 		if req.Scope == "personal" && w.crew != nil {
 			p.Hidden = p.HiddenIn[visibilityKey(w.crew.ID)]
 		}
@@ -406,6 +415,15 @@ func handlePluginPackages(c *gin.Context) {
 		return
 	}
 	req.Action = strings.TrimPrefix(req.Action, "personal:")
+	// An older workspace must reject this action rather than silently
+	// treating an organization bundle as an unrestricted ZIP.
+	if strings.HasPrefix(req.Source, "company-plugin:") {
+		if !strings.HasPrefix(req.Action, "catalog:") || !w.catalogReader(c) {
+			c.JSON(400, gin.H{"error": "catalog-aware workspace required"})
+			return
+		}
+		req.Action = strings.TrimPrefix(req.Action, "catalog:")
+	}
 	var b pluginbundle.Bundle
 	if req.Action == "inspect" || req.Action == "install" {
 		b, err = pluginbundle.Inspect(c.Request.Context(), req.Request)

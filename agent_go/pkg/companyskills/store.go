@@ -94,19 +94,22 @@ type SkillFileInput struct {
 }
 
 type SkillSummary struct {
-	Slug             string   `json:"slug"`
-	Name             string   `json:"name"`
-	Description      string   `json:"description"`
-	Version          string   `json:"version"`
-	DisplayVersion   string   `json:"display_version,omitempty"`
-	HasScripts       bool     `json:"has_scripts"`
-	FileCount        int      `json:"file_count"`
-	PublishedBy      string   `json:"published_by,omitempty"`
-	PublishedByName  string   `json:"published_by_name,omitempty"`
-	PublishedByEmail string   `json:"published_by_email,omitempty"`
-	UpdatedAt        string   `json:"updated_at"`
-	UpdatedBy        string   `json:"updated_by"`
-	UpdatedByName    string   `json:"updated_by_name,omitempty"`
+	PluginGuides      []string `json:"plugin_guides,omitempty"`
+	PreviewOnly       bool     `json:"preview_only,omitempty"`
+	PluginPreview     string   `json:"plugin_preview,omitempty"`
+	Slug              string   `json:"slug"`
+	Name              string   `json:"name"`
+	Description       string   `json:"description"`
+	Version           string   `json:"version"`
+	DisplayVersion    string   `json:"display_version,omitempty"`
+	HasScripts        bool     `json:"has_scripts"`
+	FileCount         int      `json:"file_count"`
+	PublishedBy       string   `json:"published_by,omitempty"`
+	PublishedByName   string   `json:"published_by_name,omitempty"`
+	PublishedByEmail  string   `json:"published_by_email,omitempty"`
+	UpdatedAt         string   `json:"updated_at"`
+	UpdatedBy         string   `json:"updated_by"`
+	UpdatedByName     string   `json:"updated_by_name,omitempty"`
 	Access            string   `json:"access"`
 	AllowedUsers      []string `json:"allowed_users,omitempty"`
 	AllowedTeams      []string `json:"allowed_teams,omitempty"`
@@ -266,6 +269,7 @@ type Store struct {
 }
 
 func cloneSkillSummary(s SkillSummary) SkillSummary {
+	s.PluginGuides = append([]string(nil), s.PluginGuides...)
 	if len(s.AllowedUsers) > 0 {
 		u := make([]string, len(s.AllowedUsers))
 		copy(u, s.AllowedUsers)
@@ -498,7 +502,11 @@ func (s *Store) GetFor(actor Actor, slug string) (*SkillPackage, error) {
 		return nil, csErr("FORBIDDEN", "You do not have access to this company skill.")
 	}
 	dir := filepath.Join(s.root, slug)
-	if _, err := os.Stat(filepath.Join(dir, SkillFile)); err != nil {
+	entryFile := SkillFile
+	if len(cached.PluginGuides) > 0 {
+		entryFile = pluginManifest
+	}
+	if _, err := os.Stat(filepath.Join(dir, entryFile)); err != nil {
 		return nil, csErr("NOT_FOUND", "Company skill not found.")
 	}
 	pkg, err := readPackageFromDisk(dir, slug, cloneSkillSummary(cached))
@@ -515,6 +523,8 @@ func (s *Store) Publish(actor string, isAdmin bool, slug string, files []SkillFi
 
 // PublishOptions configures access and optional major.minor versioning when publishing a skill.
 type PublishOptions struct {
+	PluginPreview         string
+	AllowPlugin           bool
 	Access                string
 	AllowedUsers          []string
 	AllowedTeams          []string
@@ -617,11 +627,29 @@ func (s *Store) PublishWithOptions(actor Actor, slug string, files []SkillFileIn
 		decoded[rel] = data
 		relPaths = append(relPaths, rel)
 	}
-	if !hasSkillMD {
-		return nil, csErr("INVALID_ARGUMENT", "A skill package must include SKILL.md.")
-	}
-
 	fmName, fmDesc := ParseSkillFrontmatter(skillMDText)
+	var guides []string
+	if hasSkillMD && decoded[pluginManifest] != nil && opts.AllowPlugin {
+		return nil, csErr("INVALID_ARGUMENT", "A plugin cannot include a standalone root SKILL.md.")
+	}
+	if !hasSkillMD {
+		if !opts.AllowPlugin || decoded[pluginManifest] == nil {
+			return nil, csErr("INVALID_ARGUMENT", "A skill package must include SKILL.md.")
+		}
+		if strings.TrimSpace(access) == "" {
+			return nil, csErr("INVALID_ARGUMENT", "Choose the plugin audience before previewing it.")
+		}
+		manifest, names, _, err := guideArchive(decoded, computePackageVersion(decoded))
+		if err != nil {
+			return nil, err
+		}
+		if slug != "" && slug != manifest.Name {
+			return nil, csErr("INVALID_ARGUMENT", "Plugin name must match the catalog slug.")
+		}
+		fmName, fmDesc, guides = manifest.Name, manifest.Description, names
+	} else if opts.PluginPreview != "" {
+		return nil, csErr("INVALID_ARGUMENT", "A plugin preview cannot publish a standalone skill.")
+	}
 	if strings.TrimSpace(slug) == "" {
 		slug = NormalizeSlug(fmName)
 	} else {
@@ -677,8 +705,8 @@ func (s *Store) PublishWithOptions(actor Actor, slug string, files []SkillFileIn
 		}
 	}
 
-	if err := s.writePackageAtomicLocked(slug, decoded); err != nil {
-		return nil, err
+	if exists && (len(prev.PluginGuides) > 0) != (len(guides) > 0) {
+		return nil, csErr("INVALID_ARGUMENT", "Use a different name; cannot replace a standalone skill with a plugin or vice versa.")
 	}
 
 	finalAccess := AccessCompany
@@ -736,6 +764,26 @@ func (s *Store) PublishWithOptions(actor Actor, slug string, files []SkillFileIn
 		AllowedUsers:     finalAllowed,
 		AllowedTeams:     finalTeams,
 	})
+	summary.PluginGuides = guides
+	if len(guides) > 0 {
+		if finalAccess == AccessCompany && (len(allowedUsers) > 0 || len(reqTeams) > 0) {
+			return nil, csErr("INVALID_ARGUMENT", "Choose the whole organization or selected people and teams, not both.")
+		}
+		digest := publicationPreview(actor, prev, summary)
+		if opts.PluginPreview == "" {
+			summary.PluginPreview = digest
+			summary.PreviewOnly = true
+			log.Printf("[COMPANY_SKILLS] event=plugin_preview actor=%s slug=%s guides=%d access=%s", actor.UserID, slug, len(guides), finalAccess)
+			return &summary, nil
+		}
+		if opts.PluginPreview != digest {
+			log.Printf("[COMPANY_SKILLS] event=publish_refused actor=%s slug=%s reason=stale_preview", actor.UserID, slug)
+			return nil, csErr("INVALID_ARGUMENT", "The plugin, audience or current release changed. Preview again.")
+		}
+	}
+	if err := s.writePackageAtomicLocked(slug, decoded); err != nil {
+		return nil, err
+	}
 	m.Skills[slug] = summary
 	if err := s.writeManifestLocked(m); err != nil {
 		return nil, err
@@ -1031,7 +1079,12 @@ func (s *Store) reconcileManifestLocked() manifestRecord {
 		}
 		slug := entry.Name()
 		dir := filepath.Join(s.root, slug)
-		if _, err := os.Stat(filepath.Join(dir, SkillFile)); err != nil {
+		entryFile := SkillFile
+		// Do not reconstruct missing publication ACLs from an orphaned plugin tree.
+		if len(m.Skills[slug].PluginGuides) > 0 {
+			entryFile = pluginManifest
+		}
+		if _, err := os.Stat(filepath.Join(dir, entryFile)); err != nil {
 			continue
 		}
 		seen[slug] = true
@@ -1138,6 +1191,12 @@ func readPackageFromDisk(dir, slug string, cached SkillSummary) (*SkillPackage, 
 		}
 	}
 	fmName, fmDesc := ParseSkillFrontmatter(string(rawMap[SkillFile]))
+	if len(cached.PluginGuides) > 0 {
+		if computePackageVersion(rawMap) != cached.Version {
+			return nil, csErr("NOT_FOUND", "Plugin content no longer matches the published release.")
+		}
+		return &SkillPackage{SkillSummary: cloneSkillSummary(cached), Files: files}, nil
+	}
 	if fmName == "" {
 		fmName = slug
 	}

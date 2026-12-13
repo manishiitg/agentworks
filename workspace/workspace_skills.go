@@ -30,11 +30,13 @@ type workspaceSkillRequest struct {
 	Name          string `json:"name,omitempty"`
 }
 type workspaceSkillDocument struct {
-	Name     string   `json:"folder_name"`
-	FilePath string   `json:"file_path"`
-	Content  string   `json:"document"`
-	Managed  bool     `json:"managed"`
-	UsedBy   []string `json:"used_by"`
+	CatalogSource  string   `json:"catalog_source,omitempty"`
+	CatalogVersion string   `json:"catalog_version,omitempty"`
+	Name           string   `json:"folder_name"`
+	FilePath       string   `json:"file_path"`
+	Content        string   `json:"document"`
+	Managed        bool     `json:"managed"`
+	UsedBy         []string `json:"used_by"`
 	// A skill installed from Brain records where it came from (.brain-source.json). BrainSource is that record; BrainEdited
 	// says a file in the folder differs from what was installed.
 	BrainSource string `json:"brain_source,omitempty"`
@@ -48,6 +50,7 @@ type workspaceSkillDocument struct {
 // laptop folder) and its settings in private storage, the same split the file
 // tools use; everything else keeps both in its docs folder.
 type skillWorkspace struct {
+	hideCatalog     bool
 	dir             string          // skill installs, skills-lock.json
 	config          string          // workflow.json and planning/
 	crew            *crewroot.Roots // a Crew keeps workflow.json in .agentworks/settings and planning/ in .agentworks
@@ -376,6 +379,13 @@ func handleWorkspaceSkillList(c *gin.Context) {
 	// Only active releases contribute to discovery. Local overrides always win.
 	if idx, err := w.effectivePackages(c.GetHeader("X-Plugin-Actor")); err == nil {
 		for _, p := range idx {
+			var source, version string
+			if strings.HasPrefix(p.Current.Source, "company-plugin:") {
+				if !w.catalogReader(c) {
+					continue
+				}
+				source, version = p.Current.Source, p.Current.Version
+			}
 			for _, s := range p.Current.Skills {
 				guide, status := p.store.pluginGuide(names, s)
 				if status == "local_override" {
@@ -385,7 +395,7 @@ func handleWorkspaceSkillList(c *gin.Context) {
 					log.Printf("[PLUGINS] event=skip project=%s package=%s reason=content_missing", req.WorkspacePath, p.Current.ID)
 					continue
 				}
-				documents = append(documents, workspaceSkillDocument{Name: s.Alias, FilePath: pluginDocumentPath(p.Current.ID, p.Current.Digest, s.Alias), Content: string(guide), Source: p.Current.Name, SourceType: "plugin", UsedBy: used[s.Alias]})
+				documents = append(documents, workspaceSkillDocument{CatalogSource: source, CatalogVersion: version, Name: s.Alias, FilePath: pluginDocumentPath(p.Current.ID, p.Current.Digest, s.Alias), Content: string(guide), Source: p.Current.Name, SourceType: "plugin", UsedBy: used[s.Alias]})
 			}
 		}
 	}
@@ -604,6 +614,13 @@ func handleWorkspaceSkillFiles(c *gin.Context) {
 					c.JSON(409, gin.H{"error": "plugin release changed"})
 					return
 				}
+				if strings.HasPrefix(p.Current.Source, "company-plugin:") {
+					if !w.catalogReader(c) {
+						break
+					}
+					c.Header("X-Plugin-Catalog-Source", p.Current.Source)
+					c.Header("X-Plugin-Catalog-Version", p.Current.Version)
+				}
 				files, err := p.store.pluginFiles(s)
 				if err != nil {
 					c.JSON(400, gin.H{"error": "plugin content unavailable"})
@@ -799,4 +816,11 @@ func (w skillWorkspace) localSkillNames() map[string]bool {
 		}
 	}
 	return names
+}
+
+// Only a primary owner's catalog-aware reader may receive data for a
+// subsequent live audience check. Background native projection has neither.
+func (w skillWorkspace) catalogReader(c *gin.Context) bool {
+	actor := c.GetHeader("X-Plugin-Actor")
+	return actor != "" && w.crew != nil && w.crew.Owner == actor && w.parent == nil && c.GetHeader("X-Plugin-Catalog-Check") == "1"
 }

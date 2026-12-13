@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/companyskills"
@@ -57,15 +58,27 @@ func recordCatalogRead(owner, project, session, name string, file skills.Install
 	if IsLocalMode() || !isOwnerOriginatedTurn(session, owner) || !crewProjectOwnedByCallerStrict(owner, project) {
 		return
 	}
-	var marker companySkillRecord
-	if json.Unmarshal([]byte(file.CatalogMarker), &marker) != nil || marker.resolvedSlug() != name || companyskills.NormalizeSlug(name) != name || name == "" || marker.Version == "" {
-		return
+	var ref catalogPluginRef
+	guidePath := companyskills.SkillFile
+	if strings.HasPrefix(file.CatalogSource, catalogBundlePrefix) {
+		name = strings.TrimPrefix(file.CatalogSource, catalogBundlePrefix)
+		if name == "" || companyskills.NormalizeSlug(name) != name || file.CatalogVersion == "" || file.CatalogGuide == "" || companyskills.NormalizeSlug(file.CatalogGuide) != file.CatalogGuide {
+			return
+		}
+		ref = catalogPluginRef{file.CatalogSource, file.CatalogVersion}
+		guidePath = "skills/" + file.CatalogGuide + "/SKILL.md"
+	} else {
+		var marker companySkillRecord
+		if json.Unmarshal([]byte(file.CatalogMarker), &marker) != nil || marker.resolvedSlug() != name || companyskills.NormalizeSlug(name) != name || name == "" || marker.Version == "" {
+			return
+		}
+		ref = catalogPluginRef{companySkillSourcePrefix + name, marker.Version}
 	}
 	path, mu, err := catalogReadPath(owner, session)
 	if err != nil {
 		return
 	}
-	ref := catalogPluginRef{companySkillSourcePrefix + name, marker.Version}
+
 	mu.Lock()
 	state, err := loadCatalogReads(path, project)
 	mu.Unlock()
@@ -85,7 +98,10 @@ func recordCatalogRead(owner, project, session, name string, file skills.Install
 	if err != nil {
 		return
 	}
-	sk, err := skills.ParseSkillFromContent(string(files[companyskills.SkillFile]), name, companyskills.SkillFile)
+	if (len(pkg.PluginGuides) > 0) != (guidePath != companyskills.SkillFile) {
+		return
+	}
+	sk, err := skills.ParseSkillFromContent(string(files[guidePath]), name, guidePath)
 	if err != nil || sk.Content != file.Content || sk.Frontmatter.Description != file.Description {
 		return
 	}

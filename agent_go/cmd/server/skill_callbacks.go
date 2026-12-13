@@ -40,7 +40,7 @@ func projectSkillCallbacks(base *todo_creation_human.SkillCallbacks, projectSkil
 	scoped.ListSkills = func(ctx context.Context) (string, error) {
 		actor := mySkillsPerson(ctx)
 		if isOwnerOriginatedTurn(chatSessionIDFromContext(ctx), actor) {
-			ctx = skills.WithPluginActor(ctx, personalPluginActor(ctx, workspacePath))
+			ctx = withCatalogReader(ctx, personalPluginActor(ctx, workspacePath), workspacePath)
 		}
 		inventory, err := skills.DiscoverSkillsFor(ctx, wsURL, workspacePath)
 		if err != nil {
@@ -304,15 +304,17 @@ func (api *StreamingAPI) registerMultiAgentSkillToolsIn(registrar interface {
 		map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
-				"plugin_scope":  map[string]any{"type": "string", "enum": []string{"project", "personal"}, "description": "Default project. Use personal only when asked for all your own projects on this host. Inspect and confirm in the same scope. For personal changes use the base from personal, not installed. Project pins win."},
-				"plugin_action": map[string]any{"type": "string", "enum": []string{"list", "resolve", "used", "inspect", "install", "rollback", "remove", "hide", "show", "read_pull", "revoke_reads"}, "description": "Use used with source=plugins for confirmed server-side reads of installed organization guides in this chat, excluding unconfirmed native use. Use resolve with source=plugins to check accessible organization skill plugins without installing. Optional plugin_id=company:slug and plugin_digest compare a reference. Review version differences and local changes before installing. For an explicitly selected plugin with github.pull.read, read_pull with source=plugins, plugin_repo and plugin_pull asks the owner in chat. revoke_reads needs plugin_id. Hide/show a personal plugin in this project only using source=plugins, plugin_scope=personal, plugin_id and current plugin_base. Use source=plugins for list, rollback or remove."},
-				"plugin_repo":   map[string]any{"type": "string", "description": "Exact owner/repository for read_pull."},
-				"plugin_pull":   map[string]any{"type": "string", "description": "Positive pull number for read_pull."},
-				"plugin_id":     map[string]any{"type": "string", "description": "Exact package id returned by inspection."},
-				"plugin_choice": map[string]any{"type": "string", "description": "One entry from choices, if prompted."},
-				"plugin_digest": map[string]any{"type": "string", "description": "Reviewed preview digest for installation."},
-				"plugin_base":   map[string]any{"type": "string", "description": "Current installed digest for update, rollback or removal."},
-				"plugin_skills": map[string]any{"type": "string", "description": "Comma-separated selected skill names from the preview."},
+				"plugin_scope":       map[string]any{"type": "string", "enum": []string{"project", "personal"}, "description": "Default project. Use personal only when asked for all your own projects on this host. Inspect and confirm in the same scope. For personal changes use the base from personal, not installed. Project pins win."},
+				"plugin_action":      map[string]any{"type": "string", "enum": []string{"list", "resolve", "used", "publish", "targets", "inspect", "install", "rollback", "remove", "hide", "show", "read_pull", "revoke_reads"}, "description": "Use targets for allowed people and teams. Use publish with source=plugins and plugin_publication for preview, then repeat with plugin_preview for owner confirmation. Inspect company-plugin:slug before installing a published bundle. Use used with source=plugins for confirmed server-side reads of installed organization guides in this chat, excluding unconfirmed native use. Use resolve with source=plugins to check accessible organization skill plugins without installing. Optional plugin_id=company:slug and plugin_digest compare a reference. Review version differences and local changes before installing. For an explicitly selected plugin with github.pull.read, read_pull with source=plugins, plugin_repo and plugin_pull asks the owner in chat. revoke_reads needs plugin_id. Hide/show a personal plugin in this project only using source=plugins, plugin_scope=personal, plugin_id and current plugin_base. Use source=plugins for list, rollback or remove."},
+				"plugin_publication": map[string]any{"type": "string", "description": "JSON: access company or users, allowed_users and allowed_teams as ID arrays, files as path/content objects. Include plugin.json with only name and description and skills/<name>/SKILL.md plus optional references/*.md or *.txt. Never include credentials."},
+				"plugin_preview":     map[string]any{"type": "string", "description": "Exact reviewed plugin publication preview digest. Only after showing the audience and contents."},
+				"plugin_repo":        map[string]any{"type": "string", "description": "Exact owner/repository for read_pull."},
+				"plugin_pull":        map[string]any{"type": "string", "description": "Positive pull number for read_pull."},
+				"plugin_id":          map[string]any{"type": "string", "description": "Exact package id returned by inspection."},
+				"plugin_choice":      map[string]any{"type": "string", "description": "One entry from choices, if prompted."},
+				"plugin_digest":      map[string]any{"type": "string", "description": "Reviewed preview digest for installation."},
+				"plugin_base":        map[string]any{"type": "string", "description": "Current installed digest for update, rollback or removal."},
+				"plugin_skills":      map[string]any{"type": "string", "description": "Comma-separated selected skill names from the preview."},
 				"source": map[string]interface{}{
 					"type":        "string",
 					"description": "owner/repo@skill-name, company:slug, project plugin GitHub URL, plugin@owner/repo or plugins for management.",
@@ -325,7 +327,7 @@ func (api *StreamingAPI) registerMultiAgentSkillToolsIn(registrar interface {
 			if strings.TrimSpace(source) == "" {
 				return "source is required (e.g. 'owner/repo@skill-name').", nil
 			}
-			if stringToolArg(args, "plugin_action") != "" || strings.HasPrefix(projectSkillsDir, "Crew/") && pluginbundle.IsPackageSource(source) {
+			if stringToolArg(args, "plugin_action") != "" || strings.HasPrefix(projectSkillsDir, "Crew/") && (pluginbundle.IsPackageSource(source) || strings.HasPrefix(source, catalogBundlePrefix)) {
 				return api.pluginTool(ctx, strings.TrimSuffix(projectSkillsDir, "/skills"), args)
 			}
 			return skillFuncs.InstallSkill(ctx, source)
