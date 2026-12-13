@@ -335,3 +335,41 @@ func TestPersonalPluginScopes(t *testing.T) {
 		t.Fatal("pin lost")
 	}
 }
+
+func TestPluginGuidePins(t *testing.T) {
+	a, b, c := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
+	record := func(id, child string) pluginRecord {
+		r := pluginbundle.Release{ID: id, Digest: id, Skills: []pluginbundle.Skill{{Name: "guide"}}}
+		if child != "" {
+			r.GuidePins = map[string]string{child: child}
+		}
+		return pluginRecord{Current: r}
+	}
+	idx := pluginIndex{a: record(a, b), b: record(b, c), c: record(c, "")}
+	if err := idx.validateGuidePins("project"); err != nil {
+		t.Fatal(err)
+	}
+	if idx.validateGuidePins("personal") == nil {
+		t.Fatal("personal fallback")
+	}
+	for _, mode := range []string{"missing", "changed", "cycle", "setup", "runtime"} {
+		r := record(c, "")
+		switch mode {
+		case "cycle":
+			r = record(c, a)
+		case "changed":
+			r.Current.Digest = b
+		case "setup":
+			r.Current.Skills[0].Setup = true
+		case "runtime":
+			r.Current.ComponentDigest = a
+		}
+		idx[c] = r
+		if mode == "missing" {
+			delete(idx, c)
+		}
+		if idx.validateGuidePins("project") == nil {
+			t.Fatal(mode)
+		}
+	}
+}
