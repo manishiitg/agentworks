@@ -40,10 +40,11 @@ func providerAccountConfiguredShouldWait(ctx context.Context) bool {
 }
 
 type providerAccountConfiguredEntry struct {
-	configured *bool
-	identity   string
-	at         time.Time
-	ttl        time.Duration
+	configured   *bool
+	identity     string
+	at           time.Time
+	ttl          time.Duration
+	probeFailure bool
 }
 
 var providerAccountConfiguredCache = struct {
@@ -84,17 +85,23 @@ func rememberProviderAccountProbeFailure(id string) {
 	providerAccountConfiguredCache.Lock()
 	// Keep any existing non-expired stale value if present; otherwise cache a
 	// short unknown entry so a broken/slow CLI does not re-probe every request.
+	preservedStale := false
 	if prev, ok := providerAccountConfiguredCache.entries[id]; ok && time.Since(prev.at) <= providerAccountConfiguredStaleTTL {
 		prev.at = time.Now()
 		prev.ttl = providerAccountConfiguredErrorTTL
+		prev.probeFailure = true
 		providerAccountConfiguredCache.entries[id] = prev
+		preservedStale = true
 	} else {
 		providerAccountConfiguredCache.entries[id] = providerAccountConfiguredEntry{
-			at:  time.Now(),
-			ttl: providerAccountConfiguredErrorTTL,
+			at:           time.Now(),
+			ttl:          providerAccountConfiguredErrorTTL,
+			probeFailure: true,
 		}
 	}
 	providerAccountConfiguredCache.Unlock()
+	log.Printf("[PROVIDER_ACCOUNT] event=probe_failure_cached id=%s cooldown_s=%d preserved_stale=%t",
+		id, int(providerAccountConfiguredErrorTTL/time.Second), preservedStale)
 }
 
 func cachedProviderAccountConfigured(id string) (*bool, bool) {
@@ -168,7 +175,7 @@ func (api *StreamingAPI) fillProviderAccountConfigured(ctx context.Context, view
 			// Whose login it is, from the same status check as the
 			// Status button (a key has no identity to show).
 			if configured {
-				if entry, fresh, stale := lookupProviderAccountEntry(view.ID); fresh && !forceRefresh {
+				if entry, fresh, stale := lookupProviderAccountEntry(view.ID); fresh && (!forceRefresh || entry.probeFailure) {
 					view.Identity = entry.identity
 				} else {
 					if fresh || stale {
@@ -194,7 +201,7 @@ func (api *StreamingAPI) fillProviderAccountConfigured(ctx context.Context, view
 			view.Configured = &configured
 			continue
 		}
-		if entry, fresh, stale := lookupProviderAccountEntry(view.ID); fresh && !forceRefresh {
+		if entry, fresh, stale := lookupProviderAccountEntry(view.ID); fresh && (!forceRefresh || entry.probeFailure) {
 			view.Configured, view.Identity = entry.configured, entry.identity
 			continue
 		} else if fresh || stale {

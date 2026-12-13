@@ -191,4 +191,11 @@ func TestProviderAccountConfiguredNonBlockingByDefaultAndCachesFailure(t *testin
 	if probeCalls.Load() != callsAfterFirst {
 		t.Fatalf("failed probe was not cached: calls went %d -> %d", callsAfterFirst, probeCalls.Load())
 	}
+
+	// Clearing the cached entry (e.g. after sign-in finishes) lets ?refresh=true re-probe.
+	forgetProviderAccountStatus("fail-acc")
+	api.fillProviderAccountConfigured(withProviderAccountConfiguredWait(context.Background()), failViews, failRecs)
+	if probeCalls.Load() != callsAfterFirst+1 {
+		t.Fatalf("expected re-probe after forgetProviderAccountStatus: calls = %d, want %d", probeCalls.Load(), callsAfterFirst+1)
+	}
 }
