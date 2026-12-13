@@ -313,19 +313,25 @@ function SharedPluginNotice({ workspace, project, draft }: { workspace: string; 
   const [busy, setBusy] = useState(false)
   const generation = useRef(0)
   const [drafted, setDrafted] = useState('')
-  const [offset, setOffset] = useState(0)
+  const [selected, setSelected] = useState('')
+  const [expanded, setExpanded] = useState(false)
+  const [query, setQuery] = useState('')
   const visible = rows.filter(item => item.notice !== drafted)
-  const active = visible[offset % visible.length]
+  const active = visible.find(item => item.notice === selected) ?? visible[0]
+  const matches = expanded ? visible.filter(item =>
+    [item.name, item.description, item.publisher].some(value => value?.toLowerCase().includes(query.trim().toLowerCase()))
+  ) : []
 
   async function load(dismiss?: string) {
     const notices = await companySkillsApi.notices(workspace, project, dismiss)
     if (!notices.length) return []
     const result = await skillsApi.packages(workspace, { action: 'resolve' })
+    const resolved = new Map(result.plugins?.map(p => [p.id, p] as const))
     return notices.flatMap(item => {
-      const match = result.plugins?.find(p => p.id === item.id && p.digest === item.digest)
-      if (!match || !['available', 'different_version', 'partial'].includes(match.state)) return []
+      const match = resolved.get(item.id)
+      if (!match || match.digest !== item.digest || !['available', 'different_version', 'partial'].includes(match.state)) return []
       return [{ ...item, update: match.state !== 'available' }]
-    })
+    }).sort((a, b) => Number(b.audience === 'Team') - Number(a.audience === 'Team'))
   }
 
   useEffect(() => {
@@ -379,12 +385,26 @@ function SharedPluginNotice({ workspace, project, draft }: { workspace: string; 
         <strong>{active.name}</strong>
         <span className="text-muted-foreground"> · {active.audience}{active.publisher && ' · by ' + active.publisher}</span>
         {active.description && <p className="line-clamp-2 text-[11px] text-muted-foreground">{active.description}</p>}
-        {visible.length > 1 && <button type="button" className="text-primary" disabled={busy} onClick={() => setOffset(i => i + 1)}>+{visible.length - 1} more</button>}
+        {visible.length > 1 && <button type="button" className="text-primary" disabled={busy} aria-expanded={expanded} onClick={() => { setExpanded(!expanded); setQuery('') }}>{expanded ? 'Show less' : '+' + (visible.length - 1) + ' more'}</button>}
       </div>
       <div className="flex items-center gap-2">
         <button type="button" disabled={busy} className="rounded-md bg-primary px-2.5 py-1 font-medium text-primary-foreground" onClick={() => void act(false)}>{active.update ? 'Update in chat' : 'Install in chat'}</button>
         <button type="button" disabled={busy} aria-label="Dismiss plugin notice" onClick={() => void act(true)}><X className="h-4 w-4" /></button>
       </div>
+      {expanded && visible.length > 1 && <div className="w-full min-w-0">
+        <input type="search" aria-label="Find a plugin" placeholder="Find a plugin" value={query}
+          className="mb-1 w-full rounded border border-border bg-background px-2 py-1"
+          onChange={e => setQuery(e.target.value)} onKeyDown={e => { e.stopPropagation(); if (e.key === 'Escape') setExpanded(false) }} />
+        <div className="max-h-36 overflow-y-auto">
+          {matches.map(item => <button type="button" key={item.notice} aria-pressed={active.notice === item.notice}
+            className="flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left hover:bg-muted aria-pressed:bg-muted"
+            disabled={busy} onClick={() => { setSelected(item.notice); setExpanded(false); setError('') }}>
+            <span className="min-w-0 [overflow-wrap:anywhere]">{item.name}</span>
+            <span className="text-muted-foreground">{item.audience}</span>
+          </button>)}
+          {!matches.length && <p className="text-muted-foreground">No matching plugins</p>}
+        </div>
+      </div>}
     </>}
     {error && <p role="alert" className="w-full text-muted-foreground">{error} <button type="button" className="text-primary" onClick={() => { setError(''); window.dispatchEvent(new Event('agentworks:team-updated')) }}>Retry</button></p>}
   </div>

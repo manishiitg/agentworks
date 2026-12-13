@@ -24,8 +24,8 @@ type teamPluginRow struct {
 	Notice  string `json:"notice,omitempty"`
 }
 
-// This account ledger holds pending IDs only. Catalog discovery, first
-// visits and installing on another laptop never create a notification.
+// The account ledger records explicit shares and dismissed releases.
+// Earlier shares are discovered on demand, without backfilling events.
 var teamPluginMu sync.Mutex
 
 func teamPluginNotices(person string, update func(map[string]string) bool) error {
@@ -110,9 +110,12 @@ func recordTeamPluginShare(before, after companyskills.SkillSummary) {
 			continue
 		}
 		err := teamPluginNotices(person, func(pending map[string]string) bool {
+			dismissed := "dismissed:" + slug
+			hadDismissal := pending[dismissed] != ""
+			delete(pending, dismissed)
 			if !current[person] || person == after.PublishedBy || person == after.UpdatedBy {
 				if pending[slug] == "" {
-					return false
+					return hadDismissal
 				}
 				delete(pending, slug)
 			} else {
@@ -128,6 +131,12 @@ func recordTeamPluginShare(before, after companyskills.SkillSummary) {
 		pushCrewTeamRecordChangedForce(team)
 	}
 	log.Printf("[TEAM_SETUP] event=plugin_share teams=%d recipients=%d", len(teams), len(current))
+}
+
+// Bind a dismissal to one recipient, share and release, including when
+// someone joins after publication and has no explicit share event.
+func pluginNoticeID(person, slug, version, event string) string {
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(person+"\x00"+slug+"\x00"+version+"\x00"+event)).String()
 }
 
 func crewTeamPlugins(team crewTeam, person, dismiss string) (any, error) {
@@ -155,8 +164,12 @@ func crewTeamPlugins(team crewTeam, person, dismiss string) (any, error) {
 				id = catalogBundlePrefix + item.Slug
 			}
 			event := notices[item.Slug]
+			if event != "" {
+				event = pluginNoticeID(person, item.Slug, item.Version, event)
+			}
 			if event != "" && event == dismiss {
 				delete(notices, item.Slug)
+				notices["dismissed:"+item.Slug] = item.Version
 				event = ""
 				changed = true
 			}
@@ -248,8 +261,7 @@ func (api *StreamingAPI) handlePluginNotices(w http.ResponseWriter, r *http.Requ
 	err = teamPluginNotices(actor.UserID, func(pending map[string]string) bool {
 		changed := false
 		for _, item := range items {
-			event := pending[item.Slug]
-			if event == "" || item.PublishedBy == actor.UserID {
+			if item.Slug == "" || item.Version == "" || item.PublishedBy == actor.UserID || pending["dismissed:"+item.Slug] == item.Version {
 				continue
 			}
 			audience := "Company"
@@ -265,7 +277,9 @@ func (api *StreamingAPI) handlePluginNotices(w http.ResponseWriter, r *http.Requ
 				}
 				audience = "Team"
 			}
+			event := pluginNoticeID(actor.UserID, item.Slug, item.Version, pending[item.Slug])
 			if event == in.Dismiss {
+				pending["dismissed:"+item.Slug] = item.Version
 				delete(pending, item.Slug)
 				changed = true
 				continue
