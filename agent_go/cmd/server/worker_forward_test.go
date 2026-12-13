@@ -35,9 +35,13 @@ func TestWorkerForwardWaitRules(t *testing.T) {
 		{"capped at 15", worker(minutes(60)), "question", "", false, 15, ""},
 		{"off", worker(minutes(0)), "question", "", false, 0, "setting_off"},
 		{"command approval never goes", worker(nil), "command_approval", "", false, 0, "command_approval"},
-		{"next card on person turn stays with person", worker(nil), "next_card", "", true, 0, "person_turn"},
+		{"next card on person turn forwards", worker(nil), "next_card", "", true, 15, ""},
 		{"next card on unattended turn forwards", worker(nil), "next_card", "cron", false, 15, ""},
 		{"next card on parent or agent turn forwards", worker(nil), "next_card", "", false, 15, ""},
+		{"plain reply on person turn forwards", worker(nil), "reply", "", true, 15, ""},
+		{"plain reply on unattended turn stays silent", worker(nil), "reply", "cron", false, 0, "non_person_reply"},
+		{"plain reply on agent turn stays silent", worker(nil), "reply", "", false, 0, "non_person_reply"},
+		{"plain reply one level up only", worker(nil), "reply", workerForwardTrigger, true, 0, "one_level"},
 		{"one level up only", worker(nil), "question", workerForwardTrigger, false, 0, "one_level"},
 		{"worker switched off", ProductAgentIdentity{ForkedFrom: "chat-parent", Worker: &off}, "question", "", false, 0, "not_worker"},
 		{"no parent", ProductAgentIdentity{Worker: &on}, "question", "", false, 0, "no_parent"},
@@ -598,5 +602,89 @@ func TestWorkerNextCardForwardedAndParentTurnDoNotResurrect(t *testing.T) {
 	restart()
 	if got := api.activeNextCard(liveSession); got != nil {
 		t.Fatalf("card cleared by markWorkerTurn must not resurrect after restart, got %+v", got)
+	}
+}
+
+func TestWorkerPlainReplyForward(t *testing.T) {
+	// latestTurnPlainReply extracts a person's clean query + plain reply, skipping ```next cards and agent_message turns.
+	personUM := unifiedevents.NewUserMessageEvent(0, "Check why Cursor tests failed\n\n⚙️ Turn context: Current local time: Sunday", "user")
+	plainComp := unifiedevents.NewUnifiedCompletionEvent("coding_agent", "retained", "", "Fixed in PR #9999; needs a backend restart to verify live.", "success", 0, 1)
+	rows := []events.Event{
+		{ID: "u-1", Type: "user_message", Data: unifiedevents.NewAgentEvent(personUM)},
+		{ID: "r-1", Type: "unified_completion", Data: unifiedevents.NewAgentEvent(plainComp)},
+	}
+	evID, replyText, userQuery, ok := latestTurnPlainReply(rows)
+	if !ok || evID != "r-1" || userQuery != "Check why Cursor tests failed" || !strings.Contains(replyText, "PR #9999") {
+		t.Fatalf("latestTurnPlainReply unexpected result: ok=%t id=%q query=%q reply=%q", ok, evID, userQuery, replyText)
+	}
+
+	// Replies ending in a ```next card are handled as next_card, not plain reply.
+	cardComp := unifiedevents.NewUnifiedCompletionEvent("coding_agent", "retained", "", "Done.\n\n```next\n{\"summary\":\"ok\",\"question\":\"Ship?\",\"options\":[\"Yes\"]}\n```", "success", 0, 1)
+	if _, _, _, ok := latestTurnPlainReply([]events.Event{
+		rows[0],
+		{ID: "r-card", Type: "unified_completion", Data: unifiedevents.NewAgentEvent(cardComp)},
+	}); ok {
+		t.Fatal("latestTurnPlainReply must return false when reply ends with a next card")
+	}
+
+	// Agent-message turns must not be treated as person plain replies.
+	agentUM := unifiedevents.NewUserMessageEvent(0, "FYI from peer", "user")
+	agentUM.Metadata = map[string]interface{}{"source": "agent_message"}
+	if _, _, _, ok := latestTurnPlainReply([]events.Event{
+		{ID: "u-agent", Type: "user_message", Data: unifiedevents.NewAgentEvent(agentUM)},
+		rows[1],
+	}); ok {
+		t.Fatal("latestTurnPlainReply must return false for non-person agent_message turns")
+	}
+
+	// Truncation is rune-safe.
+	if got := truncateWorkerForwardRunes("hello world", 5); got != "hello…" {
+		t.Fatalf("truncateWorkerForwardRunes got %q, want %q", got, "hello…")
+	}
+
+	// Plain-reply forward text tells the parent not to ping-pong back unless action is needed.
+	card := &workerNextCard{
+		Kind:      workerForwardKindReply,
+		EventID:   "r-1",
+		At:        time.Now().Add(time.Hour),
+		Minutes:   15,
+		Parent:    "Parent chat",
+		ParentKey: "crew-1:chat:parent",
+		Owner:     "default",
+		UserQuery: userQuery,
+		ReplyText: replyText,
+	}
+	msg := workerPlainReplyText("cursor fixes", "agent:user/chat-cursor", card, "timer")
+	if !strings.Contains(msg, "Person asked: Check why Cursor tests failed") ||
+		!strings.Contains(msg, "PR #9999") ||
+		!strings.Contains(msg, "otherwise do not message the worker back") {
+		t.Fatalf("unexpected workerPlainReplyText: %s", msg)
+	}
+
+	// Forwarding a plain reply clears the countdown and does NOT set workerAwaitingParent (no stuck waiting state).
+	api := &StreamingAPI{eventStore: events.NewEventStore(50)}
+	session := "worker-plain-reply-fwd"
+	workerNextCardsMu.Lock()
+	workerNextCards[session] = card
+	workerNextCardsMu.Unlock()
+	if err := api.workerQuestionForwardAction(session, workerNextCardPromptID, "now"); err != nil {
+		t.Fatalf("send plain reply now: %v", err)
+	}
+	if at, _ := workerNextCardDue(session); at != nil {
+		t.Fatal("forwarded plain reply should clear countdown")
+	}
+	if got := api.workerAwaitingParent(session); got != "" {
+		t.Fatalf("plain reply forward must not leave worker awaiting parent, got %q", got)
+	}
+
+	// Keep for me cancels a plain reply countdown cleanly.
+	workerNextCardsMu.Lock()
+	workerNextCards[session] = &workerNextCard{Kind: workerForwardKindReply, EventID: "r-2", At: time.Now().Add(time.Hour), Minutes: 15, Parent: "Parent chat", ParentKey: "crew-1:chat:parent"}
+	workerNextCardsMu.Unlock()
+	if err := api.workerQuestionForwardAction(session, workerNextCardPromptID, "keep"); err != nil {
+		t.Fatalf("keep plain reply: %v", err)
+	}
+	if at, _ := workerNextCardDue(session); at != nil {
+		t.Fatal("keep should cancel plain reply countdown")
 	}
 }
