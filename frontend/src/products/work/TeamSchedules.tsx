@@ -109,25 +109,26 @@ export function TeamSchedules({ target, folder }: { target: TeamTarget; folder?:
     return `Stopped sharing “${item.file.name}”. Copies teammates already added stay with them.`
   })
   const zones = [...new Set([myZone, adding?.file.timezone].filter((zoneName): zoneName is string => !!zoneName))]
+  if (!shared.length && !mine.length && !line && !added) return null
   return <section aria-label="Shared schedules" className="space-y-1.5">
-    <h4 className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Schedules <span className="font-normal normal-case tracking-normal">· share a routine; teammates add it only if they want it</span></h4>
+
     {shared.length > 0 && <ul className="space-y-1.5">{shared.map(item => {
       const simple = simpleWhen(item.file.cron_expression)
       return <li key={item.path} className="rounded-xl border border-border bg-muted/20 px-3 py-2">
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2">
           <CalendarClock className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-          <span className="min-w-0 flex-1"><span className="block truncate font-medium">{item.file.name}{differs(item) && <span className="ml-1.5 rounded-full border border-border px-2 text-[11px] font-normal text-muted-foreground">{item.mine ? 'Your copy changed' : 'Differs from yours'}</span>}</span><span className="block text-[11px] text-muted-foreground">{[item.file.when || item.file.cron_expression, item.mine ? 'Shared by you' : item.author && `Shared by ${item.author}`, shortAgo(item.modified_at)].filter(Boolean).join(' · ')}</span></span>
+          <span className="min-w-0 grow basis-4/5"><span className="block [overflow-wrap:anywhere] text-[13px] font-medium">{item.file.name}{differs(item) && <span className="ml-1.5 rounded-full border border-border px-2 text-[11px] font-normal text-muted-foreground">{item.mine ? 'Your copy changed' : 'Differs from yours'}</span>}</span><span className="block text-[11px] text-muted-foreground">Schedule · Optional · {[item.file.when || item.file.cron_expression, item.mine ? 'Shared by you' : item.author && `Shared by ${item.author}`, shortAgo(item.modified_at)].filter(Boolean).join(' · ')}</span></span>
           {differs(item) && <button type="button" onClick={() => askAgent(item)} className="rounded-lg border border-border px-2.5 py-1 text-xs hover:bg-muted" aria-label={`Ask my agent to update ${item.file.name}`}>Ask my agent to update</button>}
           {!item.mine && <button type="button" disabled={busy} onClick={() => open(item)} className="rounded-lg border border-border px-2.5 py-1 text-xs hover:bg-muted disabled:opacity-50" aria-label={`Add ${item.file.name} to my schedules`}>Add to my schedules</button>}
           {item.mine && <button type="button" disabled={busy} onClick={() => void stop(item)} className="rounded-lg px-2 py-1 text-xs text-muted-foreground hover:bg-muted disabled:opacity-50" aria-label={`Stop sharing ${item.file.name}`}>Stop sharing</button>}
         </div>
         {adding?.path === item.path && <div className="mt-2 space-y-2 border-t border-border pt-2 text-xs">
           <p className="text-muted-foreground">Created in your project, switched off, until you confirm the time.</p>
-          {simple ? <div className="grid grid-cols-2 gap-2">
-            <label className="grid gap-0.5 text-muted-foreground">Days<select aria-label="Days" value={days} onChange={event => setDays(event.target.value)} className="rounded border border-input bg-background px-2 py-1 text-foreground">{SCHEDULE_DAYS.map(day => <option key={day.value} value={day.value}>{day.label}</option>)}</select></label>
-            <label className="grid gap-0.5 text-muted-foreground">Time<input aria-label="Time" type="time" value={time} onChange={event => setTime(event.target.value)} className="rounded border border-input bg-background px-2 py-1 text-foreground" /></label>
+          {simple ? <div className="grid gap-2">
+            <label className="grid gap-0.5 text-muted-foreground">Days<select aria-label="Days" value={days} onChange={event => setDays(event.target.value)} className="min-w-0 max-w-full rounded border border-input bg-background px-2 py-1 text-foreground">{SCHEDULE_DAYS.map(day => <option key={day.value} value={day.value}>{day.label}</option>)}</select></label>
+            <label className="grid gap-0.5 text-muted-foreground">Time<input aria-label="Time" type="time" value={time} onChange={event => setTime(event.target.value)} className="min-w-0 max-w-full rounded border border-input bg-background px-2 py-1 text-foreground" /></label>
           </div> : <p className="text-muted-foreground">Runs {item.file.when || item.file.cron_expression}. You can change the time in Automations after adding it.</p>}
-          <label className="grid gap-0.5 text-muted-foreground">Timezone<select aria-label="Timezone" value={zone} onChange={event => setZone(event.target.value)} className="rounded border border-input bg-background px-2 py-1 text-foreground">{zones.map(zoneName => <option key={zoneName} value={zoneName}>{zoneName === myZone ? `Your timezone (${zoneName})` : zoneName}</option>)}</select></label>
+          <label className="grid gap-0.5 text-muted-foreground">Timezone<select aria-label="Timezone" value={zone} onChange={event => setZone(event.target.value)} className="min-w-0 max-w-full rounded border border-input bg-background px-2 py-1 text-foreground">{zones.map(zoneName => <option key={zoneName} value={zoneName}>{zoneName === myZone ? `Your timezone (${zoneName})` : zoneName}</option>)}</select></label>
           <label className="grid gap-0.5 text-muted-foreground">Message sent to your agent<textarea aria-label="Message" value={message} onChange={event => setMessage(event.target.value)} className="min-h-14 w-full resize-y rounded border border-input bg-background px-2 py-1 text-foreground" /></label>
           <div className="flex justify-end gap-2">
             <button type="button" disabled={busy} onClick={() => setAdding(null)} className="rounded-lg border border-border px-2.5 py-1 hover:bg-muted disabled:opacity-50">Cancel</button>
@@ -136,13 +137,13 @@ export function TeamSchedules({ target, folder }: { target: TeamTarget; folder?:
         </div>}
       </li>
     })}</ul>}
-    {!shared.length && <p className="text-xs text-muted-foreground">No shared schedules yet. Share one of yours and teammates can add it if they want.</p>}
-    {mine.length > 0 && <div className="flex flex-wrap items-center gap-2 text-xs">
-      <label className="flex items-center gap-2"><span className="text-muted-foreground">Share one of your schedules</span>
-        <select aria-label="Schedule to share" value={choice?.id ?? ''} disabled={busy} onChange={event => setPick(event.target.value)} className="max-w-48 rounded border border-input bg-background px-2 py-1">{mine.map(job => <option key={job.id} value={job.id}>{job.name}</option>)}</select>
+    {mine.length > 0 && <details className="space-y-2 text-xs">
+      <summary className="cursor-pointer font-medium text-primary">Share a schedule</summary>
+      <label className="block min-w-0">
+        <select aria-label="Schedule to share" value={choice?.id ?? ''} disabled={busy} onChange={event => setPick(event.target.value)} className="w-full min-w-0 rounded border border-input bg-background px-2 py-1">{mine.map(job => <option key={job.id} value={job.id}>{job.name}</option>)}</select>
       </label>
       <button type="button" disabled={busy || !choice} onClick={() => void share()} className="rounded-lg border border-border px-2.5 py-1 hover:bg-muted disabled:opacity-50">Share with the Team</button>
-    </div>}
+    </details>}
     {added && <p role="status" className="flex flex-wrap items-center gap-2 text-xs text-emerald-600">
       <span>{added.on ? `“${added.name}” is on.` : `Added “${added.name}” to your schedules, switched off.`}</span>
       {!added.on && <button type="button" disabled={busy} onClick={() => void turnOn()} className="rounded-lg border border-border px-2.5 py-1 text-foreground hover:bg-muted disabled:opacity-50">Turn it on</button>}

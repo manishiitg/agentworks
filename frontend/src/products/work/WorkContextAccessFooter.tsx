@@ -50,6 +50,7 @@ export function WorkContextAccessFooter({
   workspacePath,
   inline = false,
   onOpen,
+  onPlugins,
   onSelectPerson,
   onToggleTeamCollapsed,
   onOpenTeamPane,
@@ -68,6 +69,7 @@ export function WorkContextAccessFooter({
   workspacePath?: string
   inline?: boolean
   onOpen: (item: CrewMenuItem) => void
+  onPlugins?: () => void
   onSelectPerson: (id?: string) => void
   onToggleTeamCollapsed: () => void
   onOpenTeamPane: (view: TeamPanelView, agent?: string) => void
@@ -130,7 +132,7 @@ export function WorkContextAccessFooter({
     onCatchUp={canCatchUp ? openCatchUp : undefined} />
   const teamTree = showTeam && (teamLines.length > 0 || teamActive || !!teamState.error) && <div className="min-w-0 pt-1 pb-0.5">
     {inline ? <TeamTab key={scope} projectId={projectId} workspacePath={workspacePath}
-      initialTab={selectedPerson ? 'people' : undefined} inline={{ roster, select: onSelectPerson }} /> : roster()}
+      initialTab={selectedPerson ? 'people' : undefined} inline={{ roster, onPlugins, select: onSelectPerson }} /> : roster()}
     {!teamActive && renderTreeLines(teamLines)}
   </div>
 

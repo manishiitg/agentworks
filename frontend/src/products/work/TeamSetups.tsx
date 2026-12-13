@@ -88,7 +88,7 @@ const SetupPeople = ({rows}:{rows:SetupPerson[]}) => <section aria-label="Who is
 </section>
 
 /** No timer: the parent uses the existing visible Team refresh. Progress is never edited in the browser. */
-export function TeamSetups({target,projectId,list,refreshKey,children}:{children?:React.ReactNode;target:TeamTarget;projectId:string;list?:TeamSetupList;refreshKey:number}) {
+export function TeamSetups({target,projectId,list,refreshKey,children,progressDetails}:{progressDetails?:React.ReactNode;children?:React.ReactNode;target:TeamTarget;projectId:string;list?:TeamSetupList;refreshKey:number}) {
  const rows=list?.setups ?? []
  const pending=rows.filter(row=>row.pending)
  const other=rows.filter(row=>!row.pending)
@@ -134,10 +134,8 @@ export function TeamSetups({target,projectId,list,refreshKey,children}:{children
   return()=>{active=false}
  },[hasWork,refreshKey,target.project,target.connection])
  const markdown=useMemo(()=>teamMarkdown(target,detail?.instruction.path||'',setError),[target.project,target.connection,target.folderId,detail?.instruction.path])
- const draft=(edit=false,theme=false)=>{
-  const prompt=theme
-   ? `Share my current personal theme as a Team setup called "Apply this theme" in Team ${target.project}. Use appearance operation=export (settings action=appearance over MCP) to export the real theme, save that JSON and Markdown instructions in the Team shared files, then team_sync setup_share (crew_team_sync over MCP, crew_id=${target.project}). The instructions must import the JSON using appearance operation=import, then apply that named theme to the applying person's own appearance. The agent verifies and fills the checklist; never claim it is applied just because it was imported. No keys or personal account data. Ask me if you cannot access my personal appearance.`
-   : `${edit?`Edit Team setup ${selected}`:'Share this as a Team setup'} in Team ${target.project}. Use team_sync (crew_team_sync over MCP, crew_id=${target.project}). ${edit?'Read setup_get and current revisions first.':'Ask what instructions and checklist I want to share, and who it is for (everyone, or chosen people from team_sync people).'} Keep instructions in a Markdown file in the existing Team shared folder. Store only its path and revision with setup_share/setup_edit. Required keys are names only. If it includes a skill, save its files in the Team shared folder and link them from the instructions so each person's agent can install them; list each MCP or skill by name in the setup's keys with kind mcp or skill. A key or secret never goes in the setup or its files: add it once to the Team vault with way_add (the Team's way of working) and list only its name. Nothing installs by itself; people apply it with their own agent. People never tick boxes; their own agents verify and update setup_checklist.`
+ const draft=(edit=false)=>{
+  const prompt=`${edit?`Edit Team setup ${selected}`:'Share this as a Team setup'} in Team ${target.project}. Use team_sync (crew_team_sync over MCP, crew_id=${target.project}). ${edit?'Read setup_get and current revisions first.':'Ask what instructions and checklist I want to share, and who it is for (everyone, or chosen people from team_sync people).'} Keep instructions in a Markdown file in the existing Team shared folder. Store only its path and revision with setup_share/setup_edit. Required keys are names only. For a skill or command, reference its plugin by name and approved source in the instructions, never copy standalone files. Ask each person to review the plugin before installing it in their project. Do not publish, widen access or transfer credentials; list each MCP or skill by name in the setup's keys with kind mcp or skill. A key or secret never goes in the setup or its files: add it once to the Team vault with way_add (the Team's way of working) and list only its name. Nothing installs by itself; people apply it with their own agent. People never tick boxes; their own agents verify and update setup_checklist.`
   if(!fillLastAgentDraft(projectId,prompt)) useChatStore.getState().addToast('Open one of your own agent chats in this project, then try again. Nothing was sent.','info')
  }
  const apply=async(step?:Detail)=>{
@@ -223,16 +221,16 @@ export function TeamSetups({target,projectId,list,refreshKey,children}:{children
    {notice&&<p role="status" className="rounded-lg bg-muted p-2">{notice}</p>}
    {error&&<p role="alert" className="text-destructive">{error}</p>}
    {hasWork&&<ul className="space-y-2">{pending.map(stepRow)}</ul>}
+  </>}
+  {children}
    {!!other.length&&<details open={showOther} onToggle={e=>setShowOther(e.currentTarget.open)} className="border-t border-border pt-3">
     <summary className="cursor-pointer text-sm font-medium">Other steps · {other.length}</summary>
     <ul className="mt-2 space-y-2">{other.map(stepRow)}</ul>
    </details>}
+  {(rows.length > 0 || progressDetails) && <div className="space-y-2">
    <button type="button" className="text-primary hover:underline" aria-expanded={showPeople} onClick={()=>setShowPeople(!showPeople)}>Team progress</button>
    {showPeople&&rows.map(row=><div key={row.id} className="min-w-0 border-t border-border py-2 [overflow-wrap:anywhere]"><b>{row.title}</b><SetupPeople rows={row.people}/></div>)}
-  </>}
-  <details className="border-t border-border pt-3">
-   <summary className="cursor-pointer text-sm font-medium">Team resources</summary>
-   <div className="mt-3 space-y-4">{children}<button type="button" className="text-muted-foreground underline" onClick={()=>draft(false,true)}>Share my theme</button></div>
-  </details>
+   {showPeople && progressDetails}
+  </div>}
  </div>
 }

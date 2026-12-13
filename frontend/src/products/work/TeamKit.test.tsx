@@ -23,7 +23,7 @@ it('shows who has each item and sends Apply and Connect to the person own agent'
  await act(async()=>{root.render(<TeamKit target={{project:'crew'}} projectId="crew" refreshKey={0}/>);await Promise.resolve();await Promise.resolve()})
  expect(host.textContent).toContain('1 missing for you')
  const group=(name:string)=>host.querySelector(`[aria-label="${name}"]`)!
- expect(group('Your agent sets up').textContent).toContain('Example app')
+ expect(group('Connections').textContent).toContain('Example app')
  expect(group('Already yours').textContent).toContain('EXAMPLE_KEY')
  expect(group('Already yours').textContent).not.toContain('Example app')
  expect(host.textContent).toContain('Changed by Owner')
