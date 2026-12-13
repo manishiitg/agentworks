@@ -257,3 +257,34 @@ func TestHandOffDiscoverReposAndStore(t *testing.T) {
 		t.Fatalf("loaded handoffs = %+v, want h1", got)
 	}
 }
+
+// #7535: an old prompt must never send to a newer selection or another chat.
+func TestContinuePickBoundToChatAndTarget(t *testing.T) {
+	src := continueSource{"owner", "source", "chat"}
+	p := &continuePick{continuePlace{Kind: "server", Connection: "company", Team: "team", Project: "target"}, "pick:current"}
+	continuePicks.Store(src, p)
+	defer continuePicks.Delete(src)
+	for _, action := range []string{"continue_online_plan", "continue_online_propose"} {
+		if got, err := src.resolve(p.ref, action); err != nil || got != p {
+			t.Fatal("selected destination not available")
+		}
+	}
+	other := src
+	other.chat = "different"
+	if _, err := other.resolve(p.ref, "continue_online_propose"); err == nil {
+		t.Fatal("selection reused across chats")
+	}
+	if _, err := src.resolve(p.ref, "continue_on_machine"); err == nil {
+		t.Fatal("server pick routed to machine")
+	}
+	for _, ref := range []string{"pick:previous", ""} {
+		if _, err := src.resolve(ref, "continue_online_propose"); err == nil {
+			t.Fatal("stale or missing reference accepted")
+		}
+	}
+	changed := p.place
+	changed.Project = ""
+	if !p.place.matches(p.place) || p.place.matches(changed) {
+		t.Fatal("missing destination fell back to new project")
+	}
+}

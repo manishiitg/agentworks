@@ -18,7 +18,7 @@ type ContinueOnlinePlan = {
   done?: { project: string; project_name: string; agent: string; chat_id: string; reply?: string; still_working?: boolean; follow_up?: string }
 }
 
-/** The message Continue online sends right away (#6721 v4): no popup; this chat's agent reviews code's plan and
+/** After a server is chosen, this chat's agent reviews code's plan and
  * proposes it, and the move starts by itself when the agent changed nothing and no GitHub key is missing. */
 export const CONTINUE_ONLINE_ASK = 'Continue this chat online. Call server_project_files action=continue_online_plan to see what would move, and review it: only pass changes if you need to drop something the online agent does not need, keep a repository change a shell command in this chat made, or add a file it needs that is not listed (inputs you only read, files in hidden folders), each with a reason. Then call action=continue_online_propose once with those changes and a handoff note (the task, where it stands, decisions made, what is next, keys it needs by name). If you changed nothing and no GitHub key is missing, the move starts by itself on the card; otherwise the plan card waits for me to click Move online. Tell me in one line what happened. Do not move anything yourself.'
 
