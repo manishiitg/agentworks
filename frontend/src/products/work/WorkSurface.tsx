@@ -10,7 +10,7 @@ import { registerRemoteProject, registerRemoteSession, remoteProjectConnection, 
 import { doneQueuedTeammateAgent, queuedTeammateAgent, queueTeammateAgent } from './queuedTeammateAgent'
 import { hasQueuedWorkSession, takeQueuedWorkSession } from './queuedWorkSession'
 import { captureChatIdentity, isChatIdentityCurrent, onChatIdentityInvalidate } from '../../utils/chatIdentity'
-import { TerminalConversation, TerminalConversationHeader } from './TerminalConversation'
+import { TerminalConversation, TerminalConversationHeader, type ProjectChatStatus } from './TerminalConversation'
 import { closeTerminalConversation, useShownTerminalConversation } from './terminalConversationSelection'
 import { SidebarToolTabCanvas, SidebarToolTabHeader } from './SidebarToolTabCanvas'
 import { closeSidebarToolTab, useShownSidebarToolTab, useSidebarToolTabsStore, type SidebarToolTab } from './sidebarToolTabs'
@@ -1843,6 +1843,9 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
   const activeSessionId = useChatStore(state => tabId ? state.chatTabs[tabId]?.sessionId : undefined)
   const teammateIdentity = useTeammateChatIdentity(tabId)
   const terminalConversation = useShownTerminalConversation(selected?.id)
+  const [projectHeader,setProjectHeader] = useState<{selection:typeof terminalConversation;status:ProjectChatStatus}>()
+  const updateProjectHeader = useCallback((status:ProjectChatStatus) => setProjectHeader({selection:terminalConversation,status}), [terminalConversation])
+  const projectStatus = projectHeader && projectHeader.selection === terminalConversation ? projectHeader.status : undefined
   const sidebarToolTab = useShownSidebarToolTab(selected?.id)
   useEffect(() => { if (terminalConversation || sidebarToolTab) openChatPane() }, [terminalConversation, sidebarToolTab, openChatPane])
   useEffect(() => {
@@ -2738,7 +2741,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
             const mobileWorkspaceActive = mobileCompanionSurface && !panelHidden && mobilePane === 'workspace'
             const projectDisplayName = selected.title.trim() || product.noun
             const activeCenterHeader = terminalConversation
-              ? { node: <TerminalConversationHeader selection={terminalConversation} close={closeTerminalConversation} projectName={projectDisplayName} />, own: terminalConversation.owner }
+              ? { node: <TerminalConversationHeader status={projectStatus} selection={terminalConversation} close={closeTerminalConversation} projectName={projectDisplayName} />, own: terminalConversation.owner }
               : sidebarToolTab
                 ? {
                     node: (
@@ -2760,7 +2763,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                 {terminalConversation?.kind === 'project' ? <ProjectAgentChat
                   key={JSON.stringify([terminalConversation.identity,terminalConversation.target,terminalConversation.agent.id])}
                   selection={{tab:terminalConversation.agent.id,title:terminalConversation.agent.name}}
-                  target={terminalConversation.target} close={closeTerminalConversation}/>
+                  target={terminalConversation.target} onStatus={updateProjectHeader} close={closeTerminalConversation}/>
                   : terminalConversation ? <TerminalConversation key={`${terminalConversation.identity}:${terminalConversation.target.connection}:${terminalConversation.target.project}:${terminalConversation.agent.id}`} selection={terminalConversation} /> : sidebarToolTab ? (
                   <SidebarToolTabCanvas
                     tab={sidebarToolTab}
@@ -2888,7 +2891,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
               mobilePane={terminalConversation || sidebarToolTab || panelHidden ? 'chat' : mobilePane}
               onMobilePaneChange={panelHidden || toolTabActive ? undefined : pane => { if (pane === 'chat') handleOpenChat(); else selectWorkspaceView('context') }}
               onOpenChat={handleOpenChat} onOpenWorkspace={handleOpenWorkspace}
-              tabs={isShared && terminalConversation ? <TerminalConversationHeader selection={terminalConversation} close={closeTerminalConversation} /> : isShared && sidebarToolTab ? activeCenterHeader?.node : workChatTabsNode || <div className="min-w-0 flex-1" />}
+              tabs={isShared && terminalConversation ? <TerminalConversationHeader status={projectStatus} selection={terminalConversation} close={closeTerminalConversation} projectName={projectDisplayName} /> : isShared && sidebarToolTab ? activeCenterHeader?.node : workChatTabsNode || <div className="min-w-0 flex-1" />}
               toolbar={<><WorkWorkspaceToolbar tabId={tabId ?? undefined} onOpenChat={handleOpenChat} projectId={paneProject?.id ?? selected.id} mainProjectId={selected.id} sessionId={activeSessionId || ''} workspacePath={paneProject?.workspacePath ?? selected.workspacePath} view={workspaceView} onViewChange={selectWorkspaceView} enabledPanels={workspacePanels} readOnly={isWorkSessionRun(paneProject ?? selected)} showShell={showShell} hideMacOnly={Boolean(activeOnlineProject)} showActivityMonitor={!showProviders && !showSchedulesOverview && !adminPage} /></>}
               chatProps={{ 'data-tour': 'crew-chat' } as React.HTMLAttributes<HTMLElement>}
               workspaceProps={{ 'data-tour': 'crew-workspace', 'data-ui-workspace': paneProject?.workspacePath ?? selected.workspacePath, 'data-ui-view': workPresentationView(workspaceView) } as React.HTMLAttributes<HTMLElement>}

@@ -27,7 +27,7 @@ import type { CrewReference, CrewReferencePickerHandle, CrewReferenceSource } fr
 import type { NativeSkillCatalog, NativeSkillChoice } from '../../api/skills'
 import { getComposerTrigger, replaceComposerTrigger, type ComposerTrigger } from '../../utils/composerReferences'
 import { agentContextRefs, referenceTag, textMentionsReference, workflowContextRefs, type ReferenceContextItem } from '../../utils/referenceTags'
-import { SUMMARIZE_EVENT, TeammateBoxActions, TeammateComposerActions, useTeammateChatIdentity } from './TeammateChatIdentity'
+import { SUMMARIZE_EVENT, SharedBoxActions, TeammateBoxActions, TeammateComposerActions, useTeammateChatIdentity } from './TeammateChatIdentity'
 import { formatWorkContextSummary } from './WorkContextChip'
 import { QuickAnswerHistory, QuickAnswerPanel, keepQuickAnswerOpen, openQuickAnswer, quickAnswers, saveQuickAnswer, type QuickAnswerItem } from './QuickAnswerPanel'
 import { TID } from '../../testids'
@@ -280,8 +280,9 @@ function createOptimisticPairUserMessage(
  * (instant optimistic send, attachments, image paste/drop, compact Send button) and lets the teammate cancel only
  * their own unstarted queued messages. Owner controls stay locked/hidden. */
 export function SharedChatComposer({
- tabId, sessionId, target, agentId, name, person, place, working, runtime, joined, startedAt, actions, onPairEnded, sendProject, projectEvents,
+ tabId, sessionId, target, agentId, name, person, place, working, runtime, joined, startedAt, actions, onPairEnded, sendProject, projectEvents, projectQueue,
 }: {
+ projectQueue?: PairQueuedMessage[]
  projectEvents?: import('../../services/api-types').PollingEvent[]
  sendProject?: (text: string, files: File[], submission: string, mode: 'steer' | 'queue') => Promise<void>
  tabId: string; sessionId?: string; target: TeamTarget; agentId: string; name: string; person: string; place: string; working: boolean; runtime?: AskAgentRuntime; joined?: boolean; startedAt?: string; actions?: ReactNode; onPairEnded: (message: string, code?: string) => void
@@ -293,7 +294,8 @@ export function SharedChatComposer({
  const [dragging, setDragging] = useState(false)
  const [uploadingFiles, setUploadingFiles] = useState(0)
  const [error, setError] = useState('')
- const [queued, setQueued] = useState<PairQueuedMessage[]>([])
+ const [pairQueue, setQueued] = useState<PairQueuedMessage[]>([])
+ const queued = projectQueue ?? pairQueue
  const [cancelling, setCancelling] = useState('')
  const [stopping, setStopping] = useState(false)
  // Anyone pairing may stop the running turn (owner, 7 Dec); the server runs it as the chat's own Stop.
@@ -607,7 +609,10 @@ export function SharedChatComposer({
        <ComposerAttachButton uploading={uploadingFiles > 0} onAttach={() => { picker.current?.click() }} />
        {runtimeLabel && <span title={sendProject ? 'Project model: ' + runtimeLabel : `Only ${person} can change engine, model or settings`} className="inline-flex min-w-0 max-w-48 items-center gap-1 truncate px-1 text-[11px] text-muted-foreground max-md:max-w-[130px] max-md:text-xs"><CodingCliIcon provider={runtime?.cli || runtime?.engine} className="inline-flex h-3 w-3 shrink-0 items-center" /><span className="truncate">{isMobile ? (runtime?.model_id || runtime?.cli || runtime?.engine) : runtimeLabel}</span></span>}
        {/* Summarize and Fork sit in the box; what pairing means is explained once by the header's intro (owner, 9 Dec). */}
-       {actions}
+       {sendProject ? <SharedBoxActions name={name} title="Draft a summary request in this shared chat" summarize={()=>{
+         setDraft(value => [value.trimEnd(), 'Summarize the decisions, progress and next steps in this chat.'].filter(Boolean).join('\n\n'))
+         inputRef.current?.focus()
+       }}/> : actions}
       </span>
       <span className="flex shrink-0 items-center gap-1 max-md:gap-1.5">
        {micMounted && <MicButton ref={micRef} profileId="" onText={handleVoiceText} onStateChange={setMicState} chatBusy={working} bannerHost={micBannerHost} shortcutEnabled takesShortcuts canHoldSpace={canHoldSpaceForVoice} />}

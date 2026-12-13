@@ -1,5 +1,5 @@
 import { openTerminalConversation, useShownTerminalConversation } from './terminalConversationSelection'
-import { SharedChatComposer } from './TeamAgentAsk'
+import { SharedChatComposer, type AskAgentRuntime } from './TeamAgentAsk'
 import { followTranscriptLatest } from '../../components/useTranscriptScroll'
 import { captureChatIdentity } from '../../utils/chatIdentity'
 import ChatArea from '../../components/ChatArea'
@@ -11,13 +11,15 @@ import { agentApi } from '../../services/api'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Cloud, Users, X } from 'lucide-react'
-import { linkedAgentProjects, teamRequest, teamFailure, type TeamTarget } from './teamApi'
+import { linkedAgentProjects, teamRequest, teamFailure, type TeamTarget, type PairQueuedMessage } from './teamApi'
+import type { ProjectChatStatus } from './TerminalConversation'
 import { isLocalDeployment } from '../productSurfaceConfig'
 
 type Review = { title: string; people: string[]; project_apps: string[]; schedules: string[]; review_key: string }
 type Activity = {type: string; timestamp?: string; data: Record<string, unknown>}
 type Line = { activity?: Activity[]; role: string; text: string; sender?: string; mine?: boolean; at?: string; client_id?: string; delivery?: string }
-type Transcript = { lines?: Line[]; model_id?: string; working: boolean; partial?: string; revision: string; cursor: number }
+type PendingLine = Line & { client_id: string; after: number }
+type Transcript = AskAgentRuntime & { lines?: Line[]; purpose?: string; queue?: PairQueuedMessage[]; working: boolean; partial?: string; revision: string; cursor: number }
 
 // Feed only the project's display projection into the normal chat renderer.
 // Do not borrow the personal tab's session, controls, tools or event store.
@@ -131,21 +133,25 @@ export function ProjectAgents({ project, connection, source, label, reportRows, 
   </>
 }
 
-export function ProjectAgentChat({target,selection,close,onShared}: {target: TeamTarget; selection: Selection; close: () => void; onShared?: (tab:string,title:string)=>void}) {
+export function ProjectAgentChat({target,selection,close,onShared,onStatus}: {onStatus?:(status:ProjectChatStatus)=>void; target: TeamTarget; selection: Selection; close: () => void; onShared?: (tab:string,title:string)=>void}) {
   const {project,connection} = target
   const scrollKey = JSON.stringify(['project-chat', captureChatIdentity(), connection, project, selection.tab])
   const reviewing = !!selection.review
   const [review,setReview] = useState<Review>()
   const [lines,setLines] = useState<Line[]>()
-  const [outgoing,setOutgoing] = useState<Line[]>([])
-  const [model,setModel] = useState('')
-  const events = useMemo(() => lines && sharedEvents([...lines, ...outgoing]), [lines, outgoing])
-  const clearChat = () => { setLines(undefined); setOutgoing([]); setModel('') }
+  const [outgoing,setOutgoing] = useState<PendingLine[]>([])
+  const [runtime,setRuntime] = useState<AskAgentRuntime>()
+  const [purpose,setPurpose] = useState<string>()
+  const [queue,setQueue] = useState<PairQueuedMessage[]>([])
+  const events = useMemo(() => lines && sharedEvents([...lines, ...outgoing.filter(row=>row.delivery!=='Queued')]), [lines, outgoing])
+  const clearChat = () => { setLines(undefined); setOutgoing([]); setRuntime(undefined); setQueue([]); setPurpose(undefined) }
   const [working,setWorking] = useState(false)
   const [partial,setPartial] = useState('')
   const [error,setError] = useState('')
   const [pending,setPending] = useState(false)
   const [retry,setRetry] = useState(0)
+  const online = !!lines && !error
+  useEffect(() => { onStatus?.({working,online,purpose}) }, [onStatus,working,online,purpose])
   const tab = encodeURIComponent(selection.tab)
   const path = (reviewing ? '/project-agent/review' : '/project-agents') + '?tab=' + tab
   useEffect(() => {
@@ -165,13 +171,25 @@ export function ProjectAgentChat({target,selection,close,onShared}: {target: Tea
         }
         const data = await teamRequest<Transcript>({project,connection},path+since,'GET',undefined,false,signal)
         if (!live) return
+        const queued = data.queue ?? []
+        setQueue(queued)
         if (data.lines) {
           const receipts = new Set(data.lines.flatMap(row => row.mine && row.client_id ? [row.client_id] : []))
           setLines(data.lines)
-          setOutgoing(current => current.length ? current.filter(row => !receipts.has(row.client_id!)) : current)
+          const snapshot = data.lines
+          // Never merge transcript turns by text. A receipt replaces only this
+          // sender's provisional copy. If only model history survived, retire
+          // acknowledged previews at a newer idle snapshot, never on a stale
+          // read or while another request is still being uploaded or queued.
+          setOutgoing(current => current.length ? current.filter(row => {
+            if (receipts.has(row.client_id) || queued.some(q=>q.id===row.client_id)) return false
+            if (row.delivery === 'Sending…' || data.working || data.queue === null) return true
+            return !snapshot.slice(row.after).some(line => line.role === 'user' && !line.at && !line.client_id && !line.mine && line.text === row.text)
+          }) : current)
           console.info('[PROJECT_AGENT] event=transcript_received', {project, tab, lines:data.lines.length, receipts:receipts.size, working:data.working})
         }
-        setModel(data.model_id || '')
+        setRuntime({cli:data.cli,engine:data.engine,model_id:data.model_id,reasoning_effort:data.reasoning_effort})
+        setPurpose(data.purpose)
         setWorking(Boolean(data.working))
         setPartial(data.partial || '')
         setError('')
@@ -212,7 +230,7 @@ export function ProjectAgentChat({target,selection,close,onShared}: {target: Tea
     // acknowledges delivery, not a saved transcript or a completed answer.
     followTranscriptLatest(scrollKey)
     setOutgoing(old => [...old, {role:'user', mine:true, text:text || files.map(f => f.name).join(', '),
-      client_id:submission, delivery:'Sending…'}])
+      client_id:submission, after:lines?.length || 0, delivery:'Sending…'}])
     try {
       const paths: string[] = []
       for (const file of files) {
@@ -269,8 +287,10 @@ export function ProjectAgentChat({target,selection,close,onShared}: {target: Tea
         <button type="button" onClick={close}>Cancel</button>
         <button className="rounded-lg bg-primary px-3 py-2 font-medium text-primary-foreground disabled:opacity-50" disabled={pending || !review}>Make project agent</button>
       </form> : events && <SharedChatComposer tabId={selection.tab} target={target} agentId={selection.tab} name={title}
-        person="Project owners" place="online" runtime={model ? {model_id:model} : undefined} working={working} joined sendProject={sendProject} projectEvents={events}
-        actions={<span className="text-xs text-muted-foreground">Shared with project</span>} onPairEnded={setError} />}
+        person="Project owners" place="online" runtime={runtime} working={working} joined sendProject={sendProject} projectEvents={events}
+        projectQueue={[...queue,...outgoing.filter(row=>row.delivery==='Queued').map(row=>({
+          id:row.client_id,message:row.text,sender_label:'You',can_cancel:false,started:false,
+        }))]} onPairEnded={setError} />}
   </>
   if (!reviewing) return <div className="relative flex min-h-0 flex-1 flex-col">
     {body}

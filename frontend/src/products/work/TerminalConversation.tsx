@@ -4,7 +4,7 @@ import { ArrowLeft } from 'lucide-react'
 import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
 import { teamAgentPerson } from '../../components/chat/chatTabName'
 import { TeammateAsk } from './TeamAgentAsk'
-import { rankOwnAskAgents } from './TeammateChatIdentity'
+import { rankOwnAskAgents, SharedChatHeader } from './TeammateChatIdentity'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { openTeammateAgent } from './openTeammateAgent'
 import { ForkTeammateAgent } from './ForkTeammateAgent'
@@ -164,13 +164,12 @@ function useNativeIdentity(selection: TerminalConversationSelection) {
 /** The same one header line as the app agents' (owner, 20 Nov; #6071): the agent, where and its state. Your own native
  * chat opens in place like your app agents, so it starts with the project name as theirs does, with no back arrow
  * (#6242); a teammate's agent keeps the back arrow its app chats have. Identity only: Fork and Ask to pair sit at the box. */
-export function TerminalConversationHeader({ selection, close, projectName }: { selection: TerminalConversationSelection; close: () => void; projectName?: string }) {
-  if (selection.kind === 'project') return <div data-agent-header className="flex min-w-0 items-center gap-2 text-sm">
-    <button type="button" aria-label="Back to chat" onClick={close}><ArrowLeft size={16}/></button>
-    {projectName && <span className="truncate text-muted-foreground">{projectName} ›</span>}
-    <strong className="truncate">{selection.agent.name}</strong>
-    <span className="shrink-0 text-xs text-muted-foreground" title="Runs online with the project's model and connections">Shared online</span>
-  </div>
+export type ProjectChatStatus = { working: boolean; online: boolean; purpose?: string }
+export function TerminalConversationHeader({ selection, close, projectName, status }: { selection: TerminalConversationSelection; close: () => void; projectName?: string; status?: ProjectChatStatus }) {
+  if (selection.kind === 'project') return <SharedChatHeader onBack={close} mode="pairing" identity={{
+    name: selection.agent.name, person: projectName || 'Project', place: 'Shared with the project',
+    working: status?.working, online: status?.online, purpose: status?.purpose || 'Shared with project',
+  }}/>
   return <NativeConversationHeader selection={selection} close={close} projectName={projectName} />
 }
 

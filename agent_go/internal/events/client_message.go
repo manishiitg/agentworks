@@ -49,7 +49,7 @@ func (es *EventStore) ExpectClientUserMessage(sessionID, clientMessageID, displa
 
 // stampExpectedClientUserMessage runs with es.mu held, on an already-cloned
 // event.
-func (es *EventStore) stampExpectedClientUserMessage(sessionID string, event *Event) {
+func (es *EventStore) stampExpectedClientUserMessage(sessionID string, event *Event) (assigned string) {
 	if event.Type != string(pkgevents.UserMessage) {
 		return
 	}
@@ -86,6 +86,7 @@ func (es *EventStore) stampExpectedClientUserMessage(sessionID string, event *Ev
 	}
 	event.ID = ClientUserMessageEventID(expected.id)
 	delete(es.expectedClientMessages, sessionID)
+	return expected.id
 }
 
 func userMessageEventData(event *Event) *pkgevents.UserMessageEvent {

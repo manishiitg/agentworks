@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	storeEvents "github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
 	agentevents "github.com/manishiitg/mcpagent/events"
@@ -163,6 +164,36 @@ func TestCrewTeamStreamingPreviewExcludesNonChatContent(t *testing.T) {
 // #7827: the file can still be a turn behind during two quick project sends.
 func TestProjectChatLiveReceipts(t *testing.T) {
 	const uuid = "8d9e6d7e-0000-4011-acde-0123456789ab"
+	// #7833: same question and client nonce from two accounts. Exercise
+	// actual admission stamping with an abbreviated provider echo.
+	store := storeEvents.NewEventStore(64)
+	var turns []queuedConversationTurn
+	for _, sender := range []string{"first", "second"} {
+		id := "project-" + sender + "-" + uuid
+		meta := crewPairAttribution(sender, sender, "same", id)
+		store.ExpectClientUserMessage("chat", id, "same")
+		clear := store.ExpectAgentMessageSender("chat", "wrapped request", meta)
+		store.AddEvent("chat", storeEvents.Event{Type: "user_message", Timestamp: time.Now(), Data: agentevents.NewAgentEvent(agentevents.NewUserMessageEvent(0, "first part", "user"))})
+		clear()
+		turns = append(turns, queuedConversationTurn{UserID: "owner", SessionID: "chat", Principal: queuedConversationPrincipal{
+			DeliveredMessageSession: "chat", DeliveredMessageUser: "owner", DeliveredMessage: meta,
+		}})
+	}
+	private := turns[0]
+	private.Principal.DeliveredMessage = crewPairAttribution("first", "first", "private", "pair-"+uuid)
+	doc, _ := json.Marshal(conversationTurnQueueDocument{Turns: append(turns, private)})
+	api := StreamingAPI{internalTurnQueueRead: func(context.Context, string) (string, bool, error) { return string(doc), true, nil }}
+	records := projectLiveEvents(nil, store.GetEvents("chat", storeEvents.GetEventsOptions{}).Events)
+	for i, viewer := range []string{"first", "second"} {
+		chat := projectChatLines(nil, records, viewer)
+		if len(chat) != 2 || chat[i].ClientID != "pair-"+uuid || !chat[i].Mine || chat[1-i].ClientID != "" || chat[1-i].Mine || chat[0].Text != "same" || chat[1].Text != "same" {
+			t.Fatalf("two senders' receipts crossed: %+v", chat)
+		}
+		queued := api.projectChatQueue(t.Context(), "owner", "chat", viewer)
+		if len(queued) != 2 || queued[i].ID != "pair-"+uuid || queued[1-i].ID == queued[i].ID || queued[i].CanCancel {
+			t.Fatalf("wrong queue audience or identity: %+v", queued)
+		}
+	}
 	now := time.Now().UTC()
 	question := agentevents.NewUserMessageEvent(0, "internal envelope", "user")
 	question.Metadata = crewPairAttribution("other", "Sender", "hello", "project-other-"+uuid)
