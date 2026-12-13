@@ -442,7 +442,6 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 			row.WhenOthersLine = crewTeamWhenOthersLine(rule, p.Name, mine)
 			pairNow := time.Now().UTC()
 			if mine {
-				row.NeedsSetup = a.InTeam && crewTeamAgentNeedsPurpose(a.Purpose) // listed and readable, not askable yet (#7509)
 				if registered, ok := t.Agents[a.ID]; ok && registered.Kind != "terminal" {
 					row.ChatAccess = t.ownerChatAccess(a.ID, pairNow)
 					row.Pair = t.pairViewFor(a.ID, pairNow)

@@ -17,7 +17,7 @@ import (
 
 // crewTeamBtwAction is the messages tool action for a non-interrupting, strictly read-only teammate side-check (/btw).
 // For v1 (#7215): full-history BTW fork is allowed ONLY for Team agents the caller is admitted to (never UI View/Pair
-// alone, never Private). It wakes a copy of the agent, so like any live ask it needs a purpose line (#7509).
+// alone, never Private).
 // Runs in a hidden btw- copy with zero tools (mcp_only + teammateBtwToolGuard + zero MCP servers + zero secrets +
 // no native runtime copy) and rechecks access before delivering the answer.
 const (
@@ -71,7 +71,6 @@ func teammateBtwFirstTurnNote(parentName, askerName, ownerGuidance string) strin
 // admitTeammateBtw enforces strict v1 teammate BTW admission:
 // - Caller must be admitted to target via Team membership & sharing (crewTeamAdmitAddress): a Team chat is readable.
 // - NEVER uses invitedChatHistory (UI View/Pair grants alone do NOT authorize BTW).
-// - It is a live ask, so a purpose-less agent refuses it (crewTeamLiveAskRefusal, reason=no_purpose).
 func admitTeammateBtw(ctx context.Context, viewer, target string) (crewTeamReachableAgent, crewTeam, crewTeamRegisteredAgent, error) {
 	row, t, err := crewTeamAdmitAddress(ctx, viewer, target)
 	if err != nil {
@@ -82,9 +81,6 @@ func admitTeammateBtw(ctx context.Context, viewer, target string) (crewTeamReach
 	if !ok || row.Kind != "agent" {
 		log.Printf("[TEAMMATE_BTW] project=%s agent=%s caller=%s event=refused reason=not_agent", t.ProjectID, row.ID, viewer)
 		return crewTeamReachableAgent{}, crewTeam{}, crewTeamRegisteredAgent{}, admissionRefused("Only a teammate's shared agent can answer a side-check (/btw).")
-	}
-	if err := crewTeamLiveAskRefusal(t, row, viewer, "btw"); err != nil {
-		return crewTeamReachableAgent{}, crewTeam{}, crewTeamRegisteredAgent{}, err
 	}
 	return row, t, a, nil
 }

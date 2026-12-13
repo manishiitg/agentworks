@@ -227,7 +227,7 @@ func crewShareTeammateStatusLine(row crewTeamTabAgent, live crewTeamLiveAgent, o
 }
 
 func crewShareModeOptions(onMac bool) []crewShareChatOption {
-	team := "Teammates can read its chat, and with a purpose line they and their agents can ask it and hand it work."
+	team := "Teammates can read its chat, and they and their agents can ask it and hand it work."
 	if onMac {
 		team += " It answers while your Mac is on."
 	}
@@ -365,9 +365,6 @@ func crewShareAgentSummary(teamOn bool, a crewTeamTabAgent) string {
 		line += "It helps them as it helps you, using your files, tools and signed-in apps, personal ones included. "
 	}
 	line += "They can also read your chat."
-	if crewTeamAgentNeedsPurpose(a.Purpose) {
-		line += " Add a purpose so teammates can ask it."
-	}
 	return line
 }
 
@@ -427,16 +424,11 @@ func crewShareAgentCard(t crewTeam, a crewTeamTabAgent) crewShareAgent {
 		ask.CopyLine = crewOfflineCopyLine(t, registered, registered.OwnerID, time.Now())
 	}
 	if ask.CanEdit {
-		// Team needs no setup; a purpose line only gates live asks (owner, 12 Dec, #7509).
-		ask.NeedsSetup = crewTeamAgentNeedsPurpose(ask.Purpose)
 		ask.ChangeAsk = crewTeamSetupAsk(a)
 		ask.SetupAsk = "Explain your current Team sharing settings in plain words: who can see and ask you, and whether you may act as me. Offer changes that would help, but do not change anything unless I ask. "
 	}
 	if a.InTeam {
 		ask.Line = "Teammates can read " + a.Name + "'s chat and ask it for anything, as you would."
-		if crewTeamAgentNeedsPurpose(a.Purpose) {
-			ask.Line = "Teammates can read " + a.Name + "'s chat. Add a purpose so teammates can ask it."
-		}
 	}
 	serverSharing := !IsLocalMode() && crewLivesOnServer(t.ProjectID)
 	switch {

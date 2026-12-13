@@ -653,15 +653,7 @@ func TestTerminalTeamJoinUsesAttachedIdentityAndPairedCopy(t *testing.T) {
 				}
 				return out
 			}
-			// #7509 (owner, 12 Dec): without a purpose line, a Team terminal agent is readable (above) but live mail is refused.
-			if _, err := sender.Call(t.Context(), "messages", map[string]any{"agent_name": "member-terminal", "action": "send", "target": "agent:owner/terminal", "message": "Team fixture question", "submission_id": "team-question-no-purpose"}); err == nil || !strings.Contains(err.Error(), "no_purpose") {
-				t.Fatalf("a live send to a purpose-less terminal agent was not refused with no_purpose: %v", err)
-			}
-			row.Purpose = "Answers team terminal questions"
-			saved.Agents[id] = row
-			if e = writeCrewTeamAgentFixture(saved); e != nil {
-				t.Fatal(e)
-			}
+			// #7707: deliver the bridge message without setting a purpose.
 			receipt := mail(sender, map[string]any{"action": "send", "target": "agent:owner/terminal", "message": "Team fixture question", "submission_id": "team-question"})
 			inbox, _ := receipt["inbox_id"].(string)
 			if inbox == "" {

@@ -336,10 +336,6 @@ func (api *StreamingAPI) externalSendMessage(w http.ResponseWriter, r *http.Requ
 			writeCrewTeamOfflineChoice(w, choice)
 			return
 		}
-		if errors.As(err, new(crewTeamNoPurposeError)) {
-			externalError(w, 409, "no_purpose", err.Error())
-			return
-		}
 		if err != nil {
 			externalCommunicationError(w, 409, "ask_unavailable", err)
 			return
@@ -347,13 +343,6 @@ func (api *StreamingAPI) externalSendMessage(w http.ResponseWriter, r *http.Requ
 		// Quick answer in a server project asks the signed-in person's own hosted Crew agent from the app (#5051).
 		ownHostedCrewAsk := claims.AccessToken == nil && target.Hosted != nil && target.ShareOwnerUserID == "" && target.Hosted.Profile == crewProfileID
 		teamAsk = target.TeamAgentID != "" || crewSeatShare(target.ShareID) || ownHostedCrewAsk
-	} else if externalArg(args, "inbox_id") == "" && target.TeamAgentID != "" {
-		// A plain send to a teammate's Team agent wakes it too: it needs a purpose line (#7509).
-		// Other refusals stay with the peer check below, unchanged.
-		if _, _, err := crewTeamAdmitLiveAsk(r.Context(), claims.UserID, target, "send"); errors.As(err, new(crewTeamNoPurposeError)) {
-			externalError(w, 409, "no_purpose", err.Error())
-			return
-		}
 	}
 	if externalArg(args, "inbox_id") == "" && refuseUnnamed() {
 		return

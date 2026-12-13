@@ -169,8 +169,7 @@ function ShareAgents({ page, target, projectId }: { page: CrewSharePage; target:
         {person.items.map(item => {
           // The row opens the agent's chat (#4730): its conversation when shared live, else its Ask box; its purpose is under the name.
           const open = item.terminal_agent_id ? () => openTerminalConversation(projectId, target, { id: item.terminal_agent_id!, name: item.name }) : item.key ? () => openTeammateAgent(projectId, item.key!, item.owner_id) : undefined
-          // A purpose line gates live asks (owner, 12 Dec, #7509): an agent without one is opened and read, not asked.
-          const ask = item.address && item.purpose?.trim() ? () => toOwnAgent(projectId, `Ask ${person.name}'s ${item.name} (${item.address}): `) : undefined
+          const ask = item.address ? () => toOwnAgent(projectId, `Ask ${person.name}'s ${item.name} (${item.address}): `) : undefined
           const status = <><span className="font-medium text-foreground">{item.name}</span> <span className={`text-xs ${item.working ? 'text-emerald-600 dark:text-emerald-400' : 'text-muted-foreground'}`}>· {item.line}</span></>
           // Its chat copy on the server (the server's line: copied, size and when, or still copying): what Fork reads.
           const about = <><span className="block truncate">{status}</span>{(item.work_context?.team_issue || !!item.overlaps?.length) && <span className="mt-0.5 flex flex-wrap items-center gap-1">{item.work_context && <WorkContextChip workContext={item.work_context} compact />}{!!item.overlaps?.length && <OverlapChip overlaps={item.overlaps} compact />}</span>}{item.purpose && <span className="block truncate text-xs text-muted-foreground" title={item.purpose}>{item.purpose}</span>}{item.copy_line && <span className="block truncate text-[11px] text-muted-foreground" title={item.copy_line}>{item.copy_line}</span>}</>
@@ -274,7 +273,7 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
   </div>
   const settings = <>
     {ask && (ask.note || (!ask.can_change && ask.fixed)) && <p className="mt-1.5 text-xs text-amber-600 dark:text-amber-400">{ask.note || ask.fixed}</p>}
-    {ask?.on && !ask.purpose?.trim() && <p className="mt-1.5 text-xs text-muted-foreground">Add a purpose so teammates can ask it</p>}
+    {ask?.on && !ask.purpose?.trim() && <p className="mt-1.5 text-xs text-muted-foreground">A purpose helps teammates find this agent</p>}
     {preview && (bare ? <div className="mt-2 space-y-1.5">{preview}</div> : <section aria-label="What teammates see" className="mt-3 min-w-0 space-y-1.5">
       <div className="text-xs text-muted-foreground">What teammates see</div>
       {preview}
@@ -296,7 +295,7 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
     </div>
   }
   if (compact) return <div id={`header-agent-card-${agent.team ? `${agent.team}-` : ''}${agent.key}`} className="text-xs">
-    <AgentDetailSection title={agent.team_name ? `Sharing · ${agent.team_name}` : 'Sharing'} value={ask?.on && ask.needs_setup ? `${choice?.label} · Needs a purpose` : choice?.label} summary={summary} defaultOpen={defaultOpen}>
+    <AgentDetailSection title={agent.team_name ? `Sharing · ${agent.team_name}` : 'Sharing'} value={choice?.label} summary={summary} defaultOpen={defaultOpen}>
       {shareChoice}
       {settings}
     </AgentDetailSection>
@@ -311,7 +310,6 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
         {!!row?.overlaps?.length && <OverlapChip overlaps={row.overlaps} compact />}
         {rowLine && <span title={agent.hint || undefined} className="min-w-0 truncate text-xs text-muted-foreground">{rowLine}</span>}
       </button>
-      {ask?.on && ask.needs_setup && <span title="Add a purpose so teammates can ask it" className="shrink-0 rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-400">Needs a purpose</span>}
       {choice && <span className="shrink-0 rounded-full bg-muted/70 px-2 py-0.5 text-[11px] font-medium text-muted-foreground">{choice.label}</span>}
     </div>
     {open && <div className="mt-1 min-w-0 pl-5 text-xs">{summary}{shareChoice}{settings}</div>}

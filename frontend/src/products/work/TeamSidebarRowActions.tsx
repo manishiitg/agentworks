@@ -36,8 +36,7 @@ export function TeamSidebarRowActions({
   icons?: boolean
 }) {
   const person = teamAgentPerson(row.person, row.online_project)
-  // A purpose line gates live asks (owner, 12 Dec, #7509): an agent without one is still read (Summarize), not asked.
-  const showAsk = Boolean(row.address && row.purpose?.trim())
+  const showAsk = Boolean(row.address)
   const showCatchUp = Boolean(row.address)
   const showPair = Boolean(row.in_team && !row.terminal)
   const showFork = Boolean(row.can_fork)

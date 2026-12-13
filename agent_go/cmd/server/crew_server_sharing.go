@@ -12,7 +12,7 @@ import (
 )
 
 // Canonical agent sharing for server projects (updated 12 Dec, #7509: Team or Private; a Team chat is listed and
-// readable, and a purpose line lets teammates ask it). Stored in the server project's own team.json, keyed by
+// readable, and teammates can ask it). Stored in the server project's own team.json, keyed by
 // (maker, ChatKey). That one rule governs both co-owners of the project and any linked Mac Teams that have the project
 // in their Users.
 
@@ -273,7 +273,6 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 			Purpose:          a.Purpose,
 			Examples:         a.Examples,
 			CanSetPurpose:    true,
-			NeedsSetup:       inTeam && crewTeamAgentNeedsPurpose(a.Purpose),
 			Activity:         apicontract.TeamActivityStatus(a.Activity),
 			StatusLabel:      a.StatusLabel,
 			PlaceLabel:       crewServerAgentPlaceLabel,

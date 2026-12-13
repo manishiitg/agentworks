@@ -443,7 +443,7 @@ func TestCrewTeamOnlineProjectAgentReach(t *testing.T) {
 	if _, err := setCrewTeamOnlineAgentsSharing(ctx, "mac", "srv", "carl", crewTeamAudienceWholeTeam, ""); err == nil {
 		t.Fatal("someone outside the Team and the project set how agents there start")
 	}
-	// #7509 (owner, 12 Dec): sharing needs no purpose or limits; a purpose only gates live asks.
+	// #7509 (owner, 12 Dec): sharing needs no purpose or limits.
 	if n, err := setCrewTeamOnlineAgentsSharing(ctx, "mac", "srv", "bob", crewTeamAudienceWholeTeam, crewTeamAudienceWholeTeam); err != nil || n != 1 {
 		t.Fatalf("share-all did not share the maker's agent: n=%d err=%v", n, err)
 	}

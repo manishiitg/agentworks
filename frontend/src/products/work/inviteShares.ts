@@ -5,7 +5,7 @@ import { teamFailure, teamRequest, type TeamTabAgent, type TeamTarget } from './
 /** The inviter's own agents in this project that they can share (owner, 12 Dec, #7510). */
 export const shareableAgents = (agents: TeamTabAgent[] = []) => agents.filter(agent => agent.mine && agent.kind !== 'terminal' && agent.can_change)
 
-/** All ticked to start (owner, 12 Dec: chats in a Team project are Team-visible by default; a purpose only gates live asks). */
+/** All ticked to start (owner, 12 Dec: chats in a Team project are Team-visible by default). */
 export function useInviteShareTicks(agents: TeamTabAgent[]) {
   const [unticked, setUnticked] = useState<Record<string, true>>({})
   const ticked = (agent: TeamTabAgent) => !unticked[agent.key]

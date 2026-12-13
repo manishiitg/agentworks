@@ -14,7 +14,6 @@ import { formatRelativeIso } from '../../utils/relativeTime'
 import { TID } from '../../testids'
 
 const teamAgentSharing = (row: TeamPanelAgent) => row.can_pair_write ? 'chat-together' : 'full-chat'
-/** A purpose line gates live asks (owner, 12 Dec, #7509): your own shared agent without one says so. */
 const needsPurpose = (row: TeamPanelAgent) => row.mine && row.in_team !== false && !row.purpose?.trim()
 
 /** All rows and live lines are already admitted/filtered by the server. */
@@ -95,7 +94,7 @@ export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agen
     {row.mine&&row.online_project&&row.in_team===false&&<span className="shrink-0 text-[10px] text-muted-foreground" title="Not shared with the Team">Only you</span>}
 
    </span>
-   {needsPurpose(row)&&<span className="block truncate pl-3 text-[10px] text-muted-foreground">Add a purpose so teammates can ask it</span>}
+   {needsPurpose(row)&&<span className="block truncate pl-3 text-[10px] text-muted-foreground">A purpose helps teammates find this agent</span>}
   </button>
   // Pointing at a teammate's agent opens its card beside the row (owner, 12 Dec).
   const card={name:name(row),owner:row.mine?undefined:row.person,purpose:row.purpose,features:row.features,responsibilities:row.responsibilities,limits:row.when_others_ask,examples:row.examples,workContext:row.work_context}
