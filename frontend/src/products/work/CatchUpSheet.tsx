@@ -170,7 +170,7 @@ export function CatchUpSheet({ inline = false, currentTeam, teamPicker, teams, h
 
   </>
   const sendButton = (
-        <button type="button" disabled={!ready} onClick={() => go(true)} className={inline ? "w-full rounded-lg bg-primary py-2 text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50" : "ml-auto rounded-xl bg-primary px-5 py-2.5 text-[15px] font-semibold text-primary-foreground shadow-sm hover:bg-primary/90 disabled:opacity-50"}>{repeat !== null ? 'Schedule it →' : 'Catch me up →'}</button>
+        <button type="button" disabled={!ready} onClick={() => go(true)} className={inline ? "ml-auto shrink-0 rounded-md border border-border px-2.5 py-1.5 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-50" : "ml-auto rounded-xl bg-primary px-5 py-2.5 text-[15px] font-semibold text-primary-foreground shadow-sm hover:bg-primary/90 disabled:opacity-50"}>{repeat !== null ? 'Schedule it →' : 'Catch me up →'}</button>
   )
   const options = <>
       {repeat !== null && <div className={inline ? "space-y-1" : "mx-5 mt-2.5 rounded-xl border border-primary/30 bg-primary/5 p-3.5 sm:mx-6"}>
@@ -221,13 +221,15 @@ export function CatchUpSheet({ inline = false, currentTeam, teamPicker, teams, h
         </div>
       </details>}
       {otherTeams && shared && <p className="text-warning">This shared chat will see updates from other Teams. <button type="button" className="text-primary" onClick={() => setTo(NEW_CHAT)}>Use private chat</button></p>}
-      {sendButton}
-      <p className="flex flex-wrap gap-x-1">
-        {shared ? otherTeams ? null : <><span className="text-warning">Shared{sharedWith ? ' with ' + sharedWith : ' chat'}</span>
-          <button type="button" className="text-primary hover:underline" onClick={() => setTo(NEW_CHAT)}>Use private chat</button></>
-          : to === NEW_CHAT ? 'New private chat' : !target ? 'Choose a chat in Customize' : to === active ? 'Current chat' : null}
-        {target && to !== active && <span className="truncate">To: {target.name}</span>}
-      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <p className="flex min-w-0 flex-wrap gap-x-1">
+          {shared ? otherTeams ? null : <><span className="text-warning">Shared{sharedWith ? ' with ' + sharedWith : ' chat'}</span>
+            <button type="button" className="text-primary hover:underline" onClick={() => setTo(NEW_CHAT)}>Use private chat</button></>
+            : to === NEW_CHAT ? 'New private chat' : !target ? 'Choose a chat in Customize' : to === active ? 'Current chat' : null}
+          {target && to !== active && <span className="truncate">To: {target.name}</span>}
+        </p>
+        {sendButton}
+      </div>
       <details className="space-y-2 border-t border-border pt-2">
         <summary className="cursor-pointer font-medium text-foreground">Customize{picked && picked.id !== buttons[0]?.id ? ' · ' + picked.name : ''}{repeat !== null ? ' · Repeat' : ''}</summary>
         <label className="block">Show me
