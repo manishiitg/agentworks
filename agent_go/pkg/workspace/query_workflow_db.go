@@ -86,8 +86,10 @@ func (c *Client) queryWorkflowDB(ctx context.Context, params QueryWorkflowDBPara
 }
 
 type WorkflowDBMutationStatement struct {
-	SQL    string        `json:"sql"`
-	Params []interface{} `json:"params,omitempty"`
+	// RequireNewTable rejects a collision inside the same transaction as an initial import.
+	RequireNewTable string        `json:"require_new_table,omitempty"`
+	SQL             string        `json:"sql"`
+	Params          []interface{} `json:"params,omitempty"`
 	// ParamSets runs SQL once per entry inside the same transaction (excludes Params).
 	ParamSets [][]interface{} `json:"param_sets,omitempty"`
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workspace"
 )
 
+var appCreatePrefix = regexp.MustCompile(`(?i)^CREATE TABLE\s+`)
 var appSQLName = regexp.MustCompile("^[A-Za-z_][A-Za-z_0-9]*$")
 
 type appSeed struct {
@@ -82,7 +83,7 @@ func appSeedStatements(tables []appSeed) ([]workspace.WorkflowDBMutationStatemen
 				return nil, fmt.Errorf("Source row does not match schema")
 			}
 		}
-		ddl = append(ddl, workspace.WorkflowDBMutationStatement{SQL: t.Schema})
+		ddl = append(ddl, workspace.WorkflowDBMutationStatement{SQL: appCreatePrefix.ReplaceAllString(t.Schema, "CREATE TABLE IF NOT EXISTS "), RequireNewTable: t.Name})
 		rows = append(rows, workspace.WorkflowDBMutationStatement{SQL: fmt.Sprintf(`INSERT INTO "%s" (%s) SELECT %s FROM json_each(?)`, t.Name, strings.Join(cols, ","), strings.Join(expr, ",")), Params: []any{t.Rows}})
 	}
 	return append(ddl, rows...), nil
