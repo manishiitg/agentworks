@@ -52,13 +52,12 @@ export type SidebarPreviewTab = {
   group?: string | null
 }
 
-export const SIDEBAR_PAGE_KINDS = ['autopilot', 'team', 'deploys', 'workflows', 'dashboard', 'file'] as const
+export const SIDEBAR_PAGE_KINDS = ['autopilot', 'team', 'workflows', 'dashboard', 'file'] as const
 export type SidebarPageKind = typeof SIDEBAR_PAGE_KINDS[number]
 
 export const SIDEBAR_PAGE_DEFAULT_TITLES: Record<SidebarPageKind, string> = {
   autopilot: 'Autopilot',
   team: 'Team',
-  deploys: 'Deploys',
   workflows: 'Workflows',
   dashboard: 'App',
   file: 'File',

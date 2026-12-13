@@ -21,7 +21,6 @@ import { openCrewFilesFolder, pendingCrewTeamSection, type CrewTeamSection } fro
 import { CrewWhereRow } from './CrewWorksElsewhere'
 import { TeamWizard } from './TeamWizard'
 import { TeamKit } from './TeamKit'
-import { TeamReleaseProcess } from './TeamReleaseProcess'
 import { TeamAlwaysOnAgents } from './TeamAlwaysOnAgents'
 import { useCatchUpActivity } from './useCatchUpActivity'
 import { TeamHubToday } from './TeamHubToday'
@@ -136,18 +135,17 @@ export function teamSettlingServer(projectId: string): string {
 
 type TeamDestination = CrewTeamSection | 'more' | 'settings'
 const teamTabs: TeamDestination[] = ['today', 'people', 'setups', 'more']
-const moreLinks: TeamDestination[] = ['online', 'sync', 'instructions', 'deploys', 'settings']
+const moreLinks: TeamDestination[] = ['online', 'sync', 'instructions', 'settings']
 const labels: Record<TeamDestination, string> = {
   setups: 'Setup', people: 'People', today: 'Catch up', more: 'More',
   online: 'Always-on agents', sync: 'Files', instructions: 'Instructions',
-  deploys: 'Ship it', settings: 'Team settings', live: 'Working now', agents: 'Search agents',
+  settings: 'Team settings', live: 'Working now', agents: 'Search agents',
 }
 
 export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, people, initialTab, inline }: { inline?: { onPlugins?: () => void; roster: (catchUp: (users?: string[]) => void) => ReactNode; select: (id?: string) => void }; projectId: string; goOnline?: TeamGoOnline; onBack?: () => void; agents?: ReactNode; people?: ReactNode; workspacePath?: string; initialTab?: CrewTeamSection }) {
   const state = useTeamTab(projectId)
   const tabId = useId()
   const [section, setSection] = useState<{ project: string; tab: TeamDestination } | undefined>(() => {
-    // A pinned Ship it opens on its tab (#6619).
     const requested = initialTab ?? (inline ? undefined : pendingCrewTeamSection(projectId))
     return requested ? { project: projectId, tab: requested } : undefined
   })
@@ -249,7 +247,7 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
           <h2 className="truncate font-semibold">Team{team.name ? ' · ' + team.name : ''}</h2>
           {team.on && <p className="text-xs text-muted-foreground">{view.people.length} {view.people.length === 1 ? 'person' : 'people'} · {view.people.filter(p => p.active).length} active</p>}
         </div>
-        <PagePinMenu projectId={projectId} page={selected === 'deploys' ? 'deploys' : 'team'}/>
+        <PagePinMenu projectId={projectId} page="team"/>
       </div>}
       {team.on && <div role="tablist" aria-label="Team" className="flex flex-wrap items-center gap-0.5 rounded-lg bg-muted p-1">
         {teamTabs.map((tab, index) => <button type="button" key={tab} role="tab" id={tabId + tab}
@@ -312,7 +310,6 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
           </details>}
         </>}
         {selected === 'instructions' && <TeamInstructions target={target} projectId={projectId} refreshKey={setups.version} />}
-        {selected === 'deploys' && <TeamReleaseProcess target={target} projectId={projectId} folder={team.folder.folders?.find(item=>!item.file)?.path} view={view} refreshKey={setups.version} />}
         {selected === 'setups' && (setups.error?<p role="alert" className="text-sm text-destructive">{setups.error}</p>:<TeamKit onPlugins={inline?.onPlugins} workspacePath={workspacePath} key={`${captureChatIdentity()}:${target.connection||''}:${target.project}`} target={target} projectId={projectId} list={setups.data} refreshKey={setups.version} folder={team.folder.folders?.find(item=>!item.file)?.path}/>)}
         {selected === 'online' && liveRefusalNote && <p role="status" className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-foreground">{liveRefusalNote}</p>}
         {selected === 'online' && <TeamAlwaysOnAgents target={target} projectId={projectId} view={view} onSelectTab={tab => setSection({ project: projectId, tab })} onRefusalNote={setLiveRefusalNote} />}
