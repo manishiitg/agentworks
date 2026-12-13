@@ -548,3 +548,77 @@ it('shows Queue and Steer buttons in the phone listening bar when chatBusy is tr
   await act(async () => steerBtn.click())
   expect(onText).toHaveBeenCalledWith('spoken text', true, 'steer')
 })
+
+it('keeps Hold ⌥ and Hold Space recording in hands-free mode when another window steals focus (#7793)', async () => {
+  vi.useFakeTimers()
+  useCapabilitiesStore.setState({ capabilities: { voice: readyStatus } as never })
+  useChatDisplayStore.setState({ voiceAutoSendHold: true, voiceHoldSpaceEmpty: true, voiceShortcutTipDismissed: true })
+  const onText = vi.fn()
+
+  const rerender = async () => {
+    await act(async () => {
+      root.render(<MicButton profileId="work" onText={onText} bannerHost={bannerHost} canHoldSpace={() => true} />)
+    })
+  }
+  await rerender()
+
+  // Blur before the 300 ms hold threshold cancels the pending timer cleanly.
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt', bubbles: true }))
+    vi.advanceTimersByTime(100)
+    window.dispatchEvent(new Event('blur'))
+    vi.advanceTimersByTime(300)
+  })
+  expect(fixture.start).not.toHaveBeenCalled()
+
+  // Hold ⌥ starts recording, then another browser steals focus (blur): must NOT stop or auto-send.
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt', bubbles: true }))
+    vi.advanceTimersByTime(320)
+  })
+  expect(fixture.start).toHaveBeenCalledTimes(1)
+
+  fixture.dictationState = 'listening'
+  fixture.transcript = 'still speaking while automation runs'
+  await rerender()
+  expect(bannerHost.textContent).toContain('Release ⌥ to send')
+
+  await act(async () => {
+    window.dispatchEvent(new Event('blur'))
+  })
+  expect(fixture.stop).not.toHaveBeenCalled()
+  expect(onText).not.toHaveBeenCalled()
+  // Promoted cleanly to hands-free mode so user can finish when ready without losing text.
+  expect(bannerHost.textContent).toContain('Enter or ⌥ to finish')
+
+  // Subsequent Tap ⌥ finishes and inserts (never auto-sends a cut-off hold).
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt', bubbles: true }))
+    vi.advanceTimersByTime(80)
+    window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt', bubbles: true }))
+  })
+  expect(fixture.stop).toHaveBeenCalledTimes(1)
+  expect(onText).toHaveBeenCalledWith('spoken text', false)
+
+  // Same for Hold Space: blur during active recording does not stop or auto-send.
+  fixture.dictationState = 'idle'
+  fixture.start.mockClear()
+  fixture.stop.mockClear()
+  onText.mockClear()
+  await rerender()
+
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true, cancelable: true }))
+    vi.advanceTimersByTime(300)
+  })
+  expect(fixture.start).toHaveBeenCalledTimes(1)
+
+  fixture.dictationState = 'listening'
+  await rerender()
+  await act(async () => {
+    window.dispatchEvent(new Event('blur'))
+  })
+  expect(fixture.stop).not.toHaveBeenCalled()
+  expect(onText).not.toHaveBeenCalled()
+  expect(bannerHost.textContent).toContain('Enter or ⌥ to finish')
+})

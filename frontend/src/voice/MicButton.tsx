@@ -534,21 +534,36 @@ export const MicButton = forwardRef(function MicButton({
       if (wasTap) toggleRef.current('tap')
     }
 
-    const onInterrupt = () => {
+    const onMouseDown = () => {
+      // Cancel any pending pre-hold solo/tap guard (so ⌥+click never starts voice),
+      // without cutting off an already-active recording.
       solo = false
-      finishHoldIfNeeded()
+      clearHoldTimer()
+    }
+
+    const onBlur = () => {
+      solo = false
+      clearHoldTimer()
+      // Another window (e.g. browser automation on a second monitor) stole focus.
+      // Because the OS swallows Alt keyup while unfocused, never stop or auto-send
+      // mid-sentence — promote the active hold to hands-free instead so the user
+      // keeps speaking uninterrupted and finishes via Tap ⌥, Enter, ⌘↵, or Stop.
+      if (!altHoldActiveRef.current) return
+      altHoldActiveRef.current = false
+      triggerModeRef.current = 'tap'
+      setTriggerMode('tap')
     }
 
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('keyup', onKeyUp)
-    window.addEventListener('mousedown', onInterrupt)
-    window.addEventListener('blur', onInterrupt)
+    window.addEventListener('mousedown', onMouseDown)
+    window.addEventListener('blur', onBlur)
     return () => {
       clearHoldTimer()
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('keyup', onKeyUp)
-      window.removeEventListener('mousedown', onInterrupt)
-      window.removeEventListener('blur', onInterrupt)
+      window.removeEventListener('mousedown', onMouseDown)
+      window.removeEventListener('blur', onBlur)
     }
   }, [shortcutEnabled, disabled, hasShortcuts])
 
@@ -609,14 +624,23 @@ export const MicButton = forwardRef(function MicButton({
       finishSpaceHold()
     }
 
+    const onBlur = () => {
+      clearHoldTimer()
+      holding = false
+      if (!spaceHoldActiveRef.current) return
+      spaceHoldActiveRef.current = false
+      triggerModeRef.current = 'tap'
+      setTriggerMode('tap')
+    }
+
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('keyup', onKeyUp)
-    window.addEventListener('blur', finishSpaceHold)
+    window.addEventListener('blur', onBlur)
     return () => {
       clearHoldTimer()
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('keyup', onKeyUp)
-      window.removeEventListener('blur', finishSpaceHold)
+      window.removeEventListener('blur', onBlur)
     }
   }, [shortcutEnabled, disabled, holdSpaceEmpty, canHoldSpace])
 
