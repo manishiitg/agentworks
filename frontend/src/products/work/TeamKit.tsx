@@ -134,22 +134,20 @@ export function TeamKit({ target, projectId, list, refreshKey, folder, workspace
         {view && view.missing > 0 && !list?.to_do && <button type="button" onClick={apply} className="rounded-lg bg-primary px-2.5 py-1 font-semibold text-primary-foreground">Set me up</button>}
       </section>}
       {line && <p role="status" className="text-muted-foreground">{line}</p>}
-      {(onPlugins || skills.length > 0 || workspacePath?.startsWith('Crew/')) && <details className="rounded-xl border border-border p-2">
-        <summary className="cursor-pointer text-[13px] font-medium">Plugins <span className="text-xs text-muted-foreground">· Optional</span></summary>
-        <p className="my-2 text-muted-foreground">Plugins bundle skills and commands. Review a plugin before adding it to your project.</p>
-        {onPlugins ? <button type="button" className="font-medium text-primary hover:underline" onClick={onPlugins}>Open plugins →</button>
-          : workspacePath?.startsWith('Crew/') && <DefaultPluginsPanel workspacePath={workspacePath} />}
-        <button type="button" onClick={sharePlugin} className="mt-2 block text-primary hover:underline">Draft a plugin step</button>
-        {skills.length > 0 && <><h4 className="mt-3 font-medium">Already in this project</h4>{renderItems(skills)}</>}
-      </details>}
-      {folder !== undefined && <>
-        <TeamSchedules target={target} folder={folder} />
-        <TeamThemes target={target} folder={folder} />
-      </>}
+      {(onPlugins || skills.length > 0 || workspacePath?.startsWith('Crew/')) && <section aria-label="Plugins" className="space-y-2 rounded-xl border border-primary/25 bg-primary/5 p-3">
+        <h4 className="flex items-center gap-2 text-sm font-semibold"><Plug className="h-4 w-4 text-primary" aria-hidden="true" />Plugins</h4>
+        <p className="text-muted-foreground">Give your agents a set of skills and commands with one plugin.</p>
+        {onPlugins ? <button type="button" className="w-full rounded-lg bg-primary px-3 py-2 font-semibold text-primary-foreground hover:opacity-90" onClick={onPlugins}>Open plugins</button>
+          : workspacePath?.startsWith('Crew/') && <details><summary className="cursor-pointer font-medium text-primary">Project plugins</summary><DefaultPluginsPanel workspacePath={workspacePath} /></details>}
+        <button type="button" onClick={sharePlugin} className="block font-medium text-primary hover:underline">Draft a plugin step</button>
+        {skills.length > 0 && <details><summary className="cursor-pointer font-medium">Project skills · {skills.length}</summary>{renderItems(skills)}</details>}
+      </section>}
+      {folder !== undefined && <TeamSchedules target={target} folder={folder} />}
       {automatic.length > 0 && <details aria-label="Already yours" className="border-t border-border pt-2">
         <summary className="cursor-pointer font-medium">Already yours · {automatic.length}</summary>
         {renderItems(automatic)}
       </details>}
     </TeamSetups>
+    {folder !== undefined && <TeamThemes target={target} folder={folder} />}
   </div>
 }

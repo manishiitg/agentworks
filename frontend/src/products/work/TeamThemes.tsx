@@ -74,11 +74,11 @@ export function TeamThemes({ target, folder }: { target: TeamTarget; folder?: st
     return `Stopped sharing “${theme.name}”. Copies teammates already added stay with them.`
   })
   if (!shared.length && !saved.length && !line) return null
-  return <section aria-label="Shared themes" className="space-y-1.5">
+  return <section aria-label="Shared themes" className="mt-4 space-y-2 border-t border-border pt-3 text-xs">
+    <h4 className="flex items-center gap-2 text-sm font-semibold"><Palette className="h-4 w-4 text-muted-foreground" aria-hidden="true" />Themes</h4>
 
     <ul className="space-y-1.5">{shared.map(theme => <li key={theme.path} className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-muted/20 px-3 py-2">
-      <Palette className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-      <span className="min-w-0 grow basis-4/5"><span className="block [overflow-wrap:anywhere] text-[13px] font-medium">{theme.name}</span><span className="block text-[11px] text-muted-foreground">Theme · Optional · {[theme.mine ? 'Shared by you' : theme.author && `Shared by ${theme.author}`, shortAgo(theme.modified_at)].filter(Boolean).join(' · ')}</span></span>
+      <span className="min-w-0 w-full"><span className="block [overflow-wrap:anywhere] text-[13px] font-medium">{theme.name}</span><span className="block text-[11px] text-muted-foreground [overflow-wrap:anywhere]">{[theme.mine ? 'Shared by you' : theme.author && `Shared by ${theme.author}`, shortAgo(theme.modified_at)].filter(Boolean).join(' · ')}</span></span>
       {!theme.mine && <button type="button" disabled={busy} onClick={() => void use(theme)} className="rounded-lg border border-border px-2.5 py-1 text-xs hover:bg-muted disabled:opacity-50" aria-label={`Add ${theme.name} to my themes`}>Use</button>}
       {theme.mine && <button type="button" disabled={busy} onClick={() => void stop(theme)} className="rounded-lg px-2 py-1 text-xs text-muted-foreground hover:bg-muted disabled:opacity-50" aria-label={`Stop sharing ${theme.name}`}>Stop sharing</button>}
     </li>)}</ul>
