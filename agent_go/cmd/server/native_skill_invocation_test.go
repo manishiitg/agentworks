@@ -14,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/skills"
 	mcpagent "github.com/manishiitg/mcpagent/agent"
+	"github.com/manishiitg/mcpagent/executor"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 )
 
@@ -95,6 +96,34 @@ func TestExplicitNativeSkillUsesCurrentOwnedRuntimeAtDispatch(t *testing.T) {
 			}
 			if strings.Contains(w.Body.String(), state) || strings.Contains(w.Body.String(), "SKILL.md") {
 				t.Fatal("inventory exposed host path")
+			}
+			// Exercise the registered tool after the bridge consumes session_id.
+			reg := crewCapabilityRegistrar{}
+			if err := f.api.registerNativeSkillTools(reg, nil, "work", workspace+"/skills"); err != nil {
+				t.Fatal(err)
+			}
+			tool := reg["list_invocable_skills"]
+			if _, ok := tool.schema["properties"].(map[string]any)["session_id"]; ok {
+				t.Fatal("reserved routing argument exposed")
+			}
+			required, _ := json.Marshal(tool.schema["required"])
+			if string(required) != `["provider"]` {
+				t.Fatalf("unexpected requirements %s", required)
+			}
+			ownerCtx := request("owner", "current").Context()
+			args := map[string]any{"provider": "codex-cli"}
+			for _, spoof := range []bool{false, true} {
+				if spoof {
+					args["session_id"] = "another"
+				}
+				result, err := tool.execute(executor.WithSessionID(ownerCtx, "current"), args)
+				var inventory nativeSkillCatalog
+				if err != nil || json.Unmarshal([]byte(result), &inventory) != nil || len(inventory.Skills) != 1 || inventory.Skills[0].ID != catalog.Skills[0].ID {
+					t.Fatalf("tool inventory mismatch: %v %s", err, result)
+				}
+			}
+			if _, err := tool.execute(ownerCtx, args); err == nil {
+				t.Fatal("accepted unbound session")
 			}
 			id := catalog.Skills[0].ID
 			req := QueryRequest{Query: "Inspect changes", SelectedFolder: workspace, RequestedSkillID: id}

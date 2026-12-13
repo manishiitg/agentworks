@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -26,17 +27,15 @@ func (api *StreamingAPI) registerNativeSkillTools(reg nativeSkillRegistrar, disa
 	}{
 		{"discover_native_skills", "Discover native skills for this own project without copying. Pass provider; optional id previews its instructions and source. Only server-admitted sources are read.", false, false},
 		{"import_native_skill", "Explicitly copy one id returned by native_discover into this project's existing skills folder. Originals stay unchanged; does not select or execute it.", true, false},
-		{"list_invocable_skills", "List this exact current chat's prepared native skills for explicit invocation. Pass session_id and provider; requested is not proof executed. Unsupported programs say so.", false, true},
+		{"list_invocable_skills", "List this exact current chat's prepared native skills for explicit invocation. Pass provider only; the current chat is bound automatically; requested is not proof executed. Unsupported programs say so.", false, true},
 	} {
 		if disabled != nil && disabled(operation.name) {
 			continue
 		}
 		properties := map[string]interface{}{"provider": map[string]any{"type": "string", "description": "Selected program, for example claude-code or codex-cli."}}
 		required := []string{"provider"}
-		if operation.invocation {
-			properties["session_id"] = map[string]any{"type": "string", "description": "Exact current own chat session from sessions list."}
-			required = append(required, "session_id")
-		} else {
+		// session_id is reserved for routing and stripped before tool validation.
+		if !operation.invocation {
 			properties["id"] = map[string]any{"type": "string", "description": "Opaque source ID from native_discover; omit to list."}
 			if operation.write {
 				required = append(required, "id")
@@ -52,7 +51,13 @@ func (api *StreamingAPI) registerNativeSkillTools(reg nativeSkillRegistrar, disa
 			method, endpoint := http.MethodGet, "/api/skills/discover"
 			var body any
 			if operation.invocation {
-				query.Set("session_id", externalArg(args, "session_id"))
+				session := chatSessionIDFromContext(ctx)
+				if session == "" {
+					log.Printf("[SKILLS] event=native_inventory project=%s reason=missing_chat_session", root)
+					return "", fmt.Errorf("Open this project chat to list its native skills.")
+				}
+				query.Set("session_id", session)
+				log.Printf("[SKILLS] event=native_inventory project=%s session=%s provider=%q source=context", root, session, query.Get("provider"))
 				handler = api.ownNativeSkillRoute(false, api.nativeSkillCatalogHandler)
 				endpoint = "/api/skills/invocation"
 			} else if operation.write {
