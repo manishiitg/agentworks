@@ -597,7 +597,7 @@ type vaultPlaceOutcome struct {
 }
 
 // setVaultItemPlace moves one of the person's own keys or apps between this Mac and all their computers.
-func (api *StreamingAPI) setVaultItemPlace(ctx context.Context, person, kind, id, place string, replace bool) (vaultPlaceOutcome, error) {
+func (api *StreamingAPI) setVaultItemPlace(ctx context.Context, person, kind, id, place, expectedHome string, replace bool) (vaultPlaceOutcome, error) {
 	name := vaultSecretShortName(id)
 	if kind == "" {
 		// A chat may leave it out: an app is named by its connection ID, a key by its name.
@@ -622,6 +622,9 @@ func (api *StreamingAPI) setVaultItemPlace(ctx context.Context, person, kind, id
 	home, ok := homeVaultServer(ctx, person)
 	if !ok {
 		return refuse("no_home_server", "Sign in to your company's server in Settings first. Your keys and apps reach your other computers through it.")
+	}
+	if expectedHome != "" && (home.ID != expectedHome || place != "all" || replace || strings.HasPrefix(id, serverVaultPrefix)) {
+		return refuse("destination_mismatch", "Choose an item on this Mac and check the destination again. Nothing was moved.")
 	}
 	server := firstNonEmptyTrimmed(home.Name, "your company's server")
 	unreachable := server + " can't be reached right now; try again when this Mac is online. Nothing was moved."

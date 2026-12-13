@@ -91,24 +91,25 @@ func manageMyVaultsParameters() map[string]interface{} {
 		"type": "object", "additionalProperties": false,
 		"required": []string{"operation"},
 		"properties": map[string]interface{}{
-			"operation":      map[string]interface{}{"type": "string", "enum": []string{"project", "project_select", "set_place", "laptops", "github_status", "github_connect", "github_disconnect", "apps", "crew", "connect", "sign_in", "set_secret", "remove_secret", "sync", "remove_connection"}},
-			"crew_id":        str("A project made on the server: crew shows its project vault; with connect, set_secret or remove_secret the change goes to that project vault instead of your own (its owner and co-owners only)."),
-			"place":          map[string]interface{}{"type": "string", "enum": []string{"all", "mac"}, "description": "set_place: all (all the person's computers) or mac (this Mac only)."},
-			"kind":           str("project_select: mcp, shared_secret, google, slack or computer; all_vault_apps with selected true/false turns 'Use all my apps automatically' on or off."),
-			"item_id":        str("project_select, set_place: exact item ID from project inventory; for set_place a key's name also works."),
-			"selected":       map[string]interface{}{"type": "boolean", "description": "project_select: whether this project uses the item."},
-			"workspace_path": str("project / project_select: the project or Goal folder; defaults to this chat's project. Access is rechecked."),
-			"name":           str("set_secret / remove_secret: the secret's name. connect with url: the custom server's name."),
-			"provider":       str("connect: the catalog server's name."),
-			"method":         str("github_connect: gh (local owner only), pat (personal access token), or oauth (browser sign-in)."),
-			"login":          str("github_connect with method=gh: account name from github_status.gh_accounts; required when multiple accounts are signed in."),
-			"token":          str("github_connect with method=pat: the supplied personal access token. Stored encrypted; never return or repeat it."),
-			"url":            str("Verified custom MCP URL, with name instead of provider."),
-			"label":          str("connect: an account label, e.g. Notion · Engineering."),
-			"connection_id":  str("The connection's ID (c-...) from project; for github_connect with method=saved, the id from github_status.connections (selects only for this project)."),
-			"value":          str("set_secret: the secret value the person gave you. Stored on the server; never repeat it."),
-			"api_key":        str("User-provided connection key; encrypted in Vault, never repeat."),
-			"api_key_header": str("Provider's documented API-key header."), "api_key_format": str("Header format, such as Bearer {}."),
+			"operation":        map[string]interface{}{"type": "string", "enum": []string{"project", "project_select", "set_place", "laptops", "github_status", "github_connect", "github_disconnect", "apps", "crew", "connect", "sign_in", "set_secret", "remove_secret", "sync", "remove_connection"}},
+			"crew_id":          str("A project made on the server: crew shows its project vault; with connect, set_secret or remove_secret the change goes to that project vault instead of your own (its owner and co-owners only)."),
+			"expected_home_id": str("set_place: for agent preparation pass the exact expected_home_id from the destination check, place=all, no replace. Personal items only; never grants project access."),
+			"place":            map[string]interface{}{"type": "string", "enum": []string{"all", "mac"}, "description": "set_place: all (all the person's computers) or mac (this Mac only)."},
+			"kind":             str("project_select: mcp, shared_secret, google, slack or computer; all_vault_apps with selected true/false turns 'Use all my apps automatically' on or off."),
+			"item_id":          str("project_select, set_place: exact item ID from project inventory; for set_place a key's name also works."),
+			"selected":         map[string]interface{}{"type": "boolean", "description": "project_select: whether this project uses the item."},
+			"workspace_path":   str("project / project_select: the project or Goal folder; defaults to this chat's project. Access is rechecked."),
+			"name":             str("set_secret / remove_secret: the secret's name. connect with url: the custom server's name."),
+			"provider":         str("connect: the catalog server's name."),
+			"method":           str("github_connect: gh (local owner only), pat (personal access token), or oauth (browser sign-in)."),
+			"login":            str("github_connect with method=gh: account name from github_status.gh_accounts; required when multiple accounts are signed in."),
+			"token":            str("github_connect with method=pat: the supplied personal access token. Stored encrypted; never return or repeat it."),
+			"url":              str("Verified custom MCP URL, with name instead of provider."),
+			"label":            str("connect: an account label, e.g. Notion · Engineering."),
+			"connection_id":    str("The connection's ID (c-...) from project; for github_connect with method=saved, the id from github_status.connections (selects only for this project)."),
+			"value":            str("set_secret: the secret value the person gave you. Stored on the server; never repeat it."),
+			"api_key":          str("User-provided connection key; encrypted in Vault, never repeat."),
+			"api_key_header":   str("Provider's documented API-key header."), "api_key_format": str("Header format, such as Bearer {}."),
 			"client_id": str("OAuth app client ID when required."), "client_secret": str("OAuth app secret when required; encrypted, never repeat."),
 			"replace": map[string]interface{}{"type": "boolean", "description": "set_secret, set_place: replace an existing secret with this name."},
 		},
@@ -166,7 +167,7 @@ func (api *StreamingAPI) myVaultsOperation(ctx context.Context, person string, a
 		return string(raw), err
 	}
 	if argString(args, "operation") == "set_place" {
-		out, err := api.setVaultItemPlace(ctx, person, argString(args, "kind"), argString(args, "item_id"), argString(args, "place"), args["replace"] == true)
+		out, err := api.setVaultItemPlace(ctx, person, argString(args, "kind"), argString(args, "item_id"), argString(args, "place"), argString(args, "expected_home_id"), args["replace"] == true)
 		if err != nil {
 			return "", err
 		}

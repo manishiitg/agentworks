@@ -47,3 +47,21 @@ func TestDestinationScopeRequiresProjectAndWrite(t *testing.T) {
 		t.Fatal("access to a different project is not access to this destination")
 	}
 }
+
+func TestDestinationPersonalOptionsExcludeProjectAndUnselected(t *testing.T) {
+	local := projectVaultItem{Kind: "mcp", Location: "mac", Selected: true, CanMove: true, ID: "private-id"}
+	remote := local
+	remote.Location = "server"
+	other := local
+	other.Selected = false
+	src := projectVaultInventory{Vaults: []projectVaultGroup{{Items: []projectVaultItem{local, remote, other}}, {Project: true, Items: []projectVaultItem{local}}}}
+	got := personalSetupOptions(src, "home")
+	data, _ := json.Marshal(got)
+	if got == nil || got.Apps != 1 || got.Destination != "home" || strings.Contains(string(data), local.ID) {
+		t.Fatal("expected a count only for the selected movable local app")
+	}
+	src.ProjectVaultMode = true
+	if personalSetupOptions(src, "home") != nil {
+		t.Fatal("do not propose personal moves from a project vault")
+	}
+}
