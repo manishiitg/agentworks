@@ -131,36 +131,54 @@ type codeTurnItem struct {
 
 // codeChatTranscript reads a Code chat's saved events as plain lines: what was asked, the answer of each turn and the
 // names of the tools used (never their output). after is the last seq already seen; the returned last is the newest seq.
-func codeChatTranscript(ctx context.Context, userID, sessionID, workspacePath string, after, limit int) ([]codeTurnItem, int, error) {
-	data, err := ReadChatHistoryConversationHeader(userID, sessionID, workspacePath)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) || strings.Contains(strings.ToLower(err.Error()), "not found") {
-			return nil, after, nil // a tab nobody has written to yet has nothing to read
+type codeChatEventRecord struct {
+	Sequence  int    `json:"sequence"`
+	Type      string `json:"type"`
+	Timestamp string `json:"timestamp"`
+	Data      struct {
+		Data struct {
+			Content     string `json:"content"`
+			FinalResult string `json:"final_result"`
+			ToolName    string `json:"tool_name"`
+			ServerName  string `json:"server_name"`
+			Metadata    struct {
+				TurnID         string `json:"turn_id"`
+				SenderLabel    string `json:"sender_label"`
+				SenderUserID   string `json:"sender_user_id"`
+				SharedMessage  string `json:"shared_message_id"`
+				DisplayContent string `json:"display_content"`
+				Source         string `json:"source"`
+			} `json:"metadata"`
+		} `json:"data"`
+	} `json:"data"`
+}
+
+func codeTurnItemFromEvent(e codeChatEventRecord, clip func(string) string) (codeTurnItem, bool) {
+	d := e.Data.Data
+	switch e.Type {
+	case "user_message":
+		text, sender := d.Content, ""
+		if d.Metadata.Source == "agent_message" {
+			text, sender = d.Metadata.DisplayContent, d.Metadata.SenderLabel
+		} else if d.Metadata.Source == "owner_app" {
+			sender = d.Metadata.SenderLabel
 		}
-		return nil, after, err
+		return codeTurnItem{Seq: e.Sequence, Turn: d.Metadata.TurnID, Role: "you", Sender: sender, SenderID: d.Metadata.SenderUserID, Submission: d.Metadata.SharedMessage, Text: clip(text), At: e.Timestamp}, true
+	case "unified_completion":
+		if strings.TrimSpace(d.FinalResult) != "" {
+			return codeTurnItem{Seq: e.Sequence, Turn: d.Metadata.TurnID, Role: "assistant", Text: clip(d.FinalResult), At: e.Timestamp}, true
+		}
+	case "tool_call_start":
+		if name := firstNonEmptyTrimmed(d.ToolName, d.ServerName); name != "" {
+			return codeTurnItem{Seq: e.Sequence, Turn: d.Metadata.TurnID, Role: "tool", Text: name, At: e.Timestamp}, true
+		}
 	}
+	return codeTurnItem{}, false
+}
+
+func parseCodeChatTranscriptBytes(data json.RawMessage, after, limit int) ([]codeTurnItem, int, error) {
 	var doc struct {
-		Events []struct {
-			Sequence  int    `json:"sequence"`
-			Type      string `json:"type"`
-			Timestamp string `json:"timestamp"`
-			Data      struct {
-				Data struct {
-					Content     string `json:"content"`
-					FinalResult string `json:"final_result"`
-					ToolName    string `json:"tool_name"`
-					ServerName  string `json:"server_name"`
-					Metadata    struct {
-						TurnID         string `json:"turn_id"`
-						SenderLabel    string `json:"sender_label"`
-						SenderUserID   string `json:"sender_user_id"`
-						SharedMessage  string `json:"shared_message_id"`
-						DisplayContent string `json:"display_content"`
-						Source         string `json:"source"`
-					} `json:"metadata"`
-				} `json:"data"`
-			} `json:"data"`
-		} `json:"ui_events"`
+		Events []codeChatEventRecord `json:"ui_events"`
 	}
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return nil, after, err
@@ -181,24 +199,8 @@ func codeChatTranscript(ctx context.Context, userID, sessionID, workspacePath st
 		if e.Sequence <= after {
 			continue
 		}
-		d := e.Data.Data
-		switch e.Type {
-		case "user_message":
-			text, sender := d.Content, ""
-			if d.Metadata.Source == "agent_message" {
-				text, sender = d.Metadata.DisplayContent, d.Metadata.SenderLabel
-			} else if d.Metadata.Source == "owner_app" {
-				sender = d.Metadata.SenderLabel
-			}
-			items = append(items, codeTurnItem{Seq: e.Sequence, Turn: d.Metadata.TurnID, Role: "you", Sender: sender, SenderID: d.Metadata.SenderUserID, Submission: d.Metadata.SharedMessage, Text: clip(text), At: e.Timestamp})
-		case "unified_completion":
-			if strings.TrimSpace(d.FinalResult) != "" {
-				items = append(items, codeTurnItem{Seq: e.Sequence, Turn: d.Metadata.TurnID, Role: "assistant", Text: clip(d.FinalResult), At: e.Timestamp})
-			}
-		case "tool_call_start":
-			if name := firstNonEmptyTrimmed(d.ToolName, d.ServerName); name != "" {
-				items = append(items, codeTurnItem{Seq: e.Sequence, Turn: d.Metadata.TurnID, Role: "tool", Text: name, At: e.Timestamp})
-			}
+		if item, ok := codeTurnItemFromEvent(e, clip); ok {
+			items = append(items, item)
 		}
 	}
 	if limit > 0 && len(items) > limit {
@@ -207,26 +209,45 @@ func codeChatTranscript(ctx context.Context, userID, sessionID, workspacePath st
 	return items, last, nil
 }
 
+func codeChatTranscript(ctx context.Context, userID, sessionID, workspacePath string, after, limit int) ([]codeTurnItem, int, error) {
+	data, err := ReadChatHistoryConversationHeader(userID, sessionID, workspacePath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) || strings.Contains(strings.ToLower(err.Error()), "not found") {
+			return nil, after, nil // a tab nobody has written to yet has nothing to read
+		}
+		return nil, after, err
+	}
+	return parseCodeChatTranscriptBytes(data, after, limit)
+}
+
 // waitForCodeTurn waits for the turn that carries messageID (the delivered text names it) to answer, up to wait.
 // It logs when the turn starts and when it answers, so a resume of a closed session is visible in the log.
 func (api *StreamingAPI) waitForCodeTurn(ctx context.Context, userID, sessionID, workspacePath, projectID, chatID string, after int, messageID string, wait time.Duration) ([]codeTurnItem, bool) {
 	started := time.Now()
 	deadline := started.Add(wait)
 	turn, announced := "", false
+	var (
+		prevStatFP  string
+		hasPrevStat bool
+	)
 	for {
-		items, _, err := codeChatTranscript(ctx, userID, sessionID, workspacePath, after, 0)
-		if err == nil {
-			for _, it := range items {
-				if turn == "" && it.Role == "you" && messageID != "" && strings.Contains(it.Text, messageID) {
-					turn = it.Turn
-					if !announced {
-						announced = true
-						log.Printf("[CODE_RUN] turn started in Code %s chat %s for message %s after %s (turn %s)", projectID, chatID, messageID, time.Since(started).Round(time.Millisecond), turn)
+		fp, statOK := StatChatHistoryConversation(userID, sessionID, workspacePath)
+		if !hasPrevStat || !statOK || fp != prevStatFP {
+			items, _, err := codeChatTranscript(ctx, userID, sessionID, workspacePath, after, 0)
+			if err == nil {
+				prevStatFP, hasPrevStat = fp, statOK
+				for _, it := range items {
+					if turn == "" && it.Role == "you" && messageID != "" && strings.Contains(it.Text, messageID) {
+						turn = it.Turn
+						if !announced {
+							announced = true
+							log.Printf("[CODE_RUN] turn started in Code %s chat %s for message %s after %s (turn %s)", projectID, chatID, messageID, time.Since(started).Round(time.Millisecond), turn)
+						}
 					}
-				}
-				if turn != "" && it.Role == "assistant" && it.Turn == turn {
-					log.Printf("[CODE_RUN] turn answered in Code %s chat %s for message %s after %s", projectID, chatID, messageID, time.Since(started).Round(time.Millisecond))
-					return items, true
+					if turn != "" && it.Role == "assistant" && it.Turn == turn {
+						log.Printf("[CODE_RUN] turn answered in Code %s chat %s for message %s after %s", projectID, chatID, messageID, time.Since(started).Round(time.Millisecond))
+						return items, true
+					}
 				}
 			}
 		}
