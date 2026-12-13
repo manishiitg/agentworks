@@ -65,3 +65,27 @@ func TestDestinationPersonalOptionsExcludeProjectAndUnselected(t *testing.T) {
 		t.Fatal("do not propose personal moves from a project vault")
 	}
 }
+
+func TestMachineSelectionsDoNotGrantInactiveOrUnselectedItems(t *testing.T) {
+	inv := projectVaultInventory{Vaults: []projectVaultGroup{{Items: []projectVaultItem{
+		{Kind: "mcp", Provider: "GitHub", Status: "connected", Selected: true, AccountEmail: "private"},
+		{Kind: "shared_secret", Name: "BUILD", Status: "stored", Selected: true},
+		{Kind: "shared_secret", Name: "private", Status: "stored"},
+		{Kind: "mcp", Provider: "private", Status: "connected", Selected: true, OverriddenByProject: true},
+		{Kind: "mcp", Provider: "tickets", Status: "needs_attention", Selected: true},
+	}}}}
+	target, _ := selectedVaultNames(inv, true)
+	data, _ := json.Marshal(target)
+	if strings.Contains(string(data), "private") || len(target.Keys) != 1 || target.Keys[0] != "BUILD" || len(target.Providers) != 1 || target.Providers[0] != "github" {
+		t.Fatal("machine check returned an unrelated selection or personal detail")
+	}
+	gaps := compareDestinationResources(inv, nil, target)
+	if !gaps.VaultCompared || len(gaps.Providers) != 1 || gaps.Providers[0] != "tickets" {
+		t.Fatal("disconnected app counted as available")
+	}
+	inv.Incomplete = true
+	partial, _ := selectedVaultNames(inv, true)
+	if partial.VaultKnown || len(partial.Keys) != 0 {
+		t.Fatal("incomplete machine exposed inventory")
+	}
+}

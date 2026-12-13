@@ -42,6 +42,12 @@ func (api *StreamingAPI) destinationProjectResources(ctx context.Context, projec
 			}
 		}
 	}
+	out.readInstalledSkills(root)
+	logOnChange("dest_resources|"+project+"|"+person, "[AGENT_DESTINATION] event=resources project=%s user=%s vault_known=%t skills_known=%t reason=project_only", project, person, out.VaultKnown, out.SkillsKnown)
+	return out
+}
+
+func (out *destinationResources) readInstalledSkills(root string) {
 	if inv, err := skills.DiscoverSkillsIn(getWorkspaceAPIURL(), root); err == nil && inv != nil {
 		out.SkillsKnown = true
 		for slug := range extractInstalledCompanySkillVersions(inv) {
@@ -49,8 +55,6 @@ func (api *StreamingAPI) destinationProjectResources(ctx context.Context, projec
 		}
 		slices.Sort(out.CompanySkills)
 	}
-	logOnChange("dest_resources|"+project+"|"+person, "[AGENT_DESTINATION] event=resources project=%s user=%s vault_known=%t skills_known=%t reason=project_only", project, person, out.VaultKnown, out.SkillsKnown)
-	return out
 }
 
 // A provider match does not prove the same account or scopes. Report only
@@ -66,6 +70,15 @@ type destinationGaps struct {
 }
 
 func compareDestinationResources(src projectVaultInventory, selected []string, target *destinationResources) destinationGaps {
+	source, unknown := selectedVaultNames(src, false)
+	gaps := compareDestinationNames(source, selected, target)
+	if gaps.VaultCompared {
+		gaps.Unidentified = unknown
+	}
+	return gaps
+}
+
+func compareDestinationNames(source *destinationResources, selected []string, target *destinationResources) destinationGaps {
 	var gaps destinationGaps
 	if target == nil {
 		return gaps
@@ -78,33 +91,23 @@ func compareDestinationResources(src projectVaultInventory, selected []string, t
 			}
 		}
 	}
-	if src.Incomplete || !target.VaultKnown {
+	if source == nil || !source.VaultKnown || !target.VaultKnown {
 		return gaps
 	}
 	gaps.VaultCompared = true
-	for _, group := range src.Vaults {
-		for _, item := range group.Items {
-			if !item.Selected {
-				continue
-			}
-			switch item.Kind {
-			case "shared_secret":
-				if !slices.Contains(target.Keys, item.Name) && !slices.Contains(gaps.Keys, item.Name) {
-					gaps.Keys = append(gaps.Keys, item.Name)
-				}
-			default:
-				p := strings.ToLower(strings.TrimSpace(item.Provider))
-				if p == "" {
-					gaps.Unidentified++
-					continue
-				}
-				if !slices.Contains(target.Providers, p) && !slices.Contains(gaps.Providers, p) {
-					gaps.Providers = append(gaps.Providers, p)
-				}
-			}
+	gaps.Keys = missingDestinationNames(source.Keys, target.Keys)
+	gaps.Providers = missingDestinationNames(source.Providers, target.Providers)
+	return gaps
+}
+
+func missingDestinationNames(source, target []string) []string {
+	var missing []string
+	for _, name := range source {
+		if name != "" && !slices.Contains(target, name) && !slices.Contains(missing, name) {
+			missing = append(missing, name)
 		}
 	}
-	return gaps
+	return missing
 }
 
 // Both new agents and continuations address the project itself, never a
@@ -117,13 +120,32 @@ func (api *StreamingAPI) handleDestinationResources(w http.ResponseWriter, r *ht
 	claims := GetUserFromContext(r.Context())
 	project := mux.Vars(r)["project"]
 	write := r.Method == http.MethodPost
-	if !destinationAccess(claims, project, write) {
-		logOnChange("dest_denied|"+project, "[AGENT_DESTINATION] event=refused project=%s write=%t reason=project_scope", project, write)
-		externalError(w, 403, "project_scope", "Choose a project you own and can access.")
-		return
+	var root string
+	if IsLocalMode() {
+		// A personal SSH machine is a local installation. A linked agent or
+		// a file-only token is not authority to inspect this person's setup.
+		if !validDirectRemoteProjectID(project) || !crewTeamClaims(claims, project, write) {
+			externalError(w, 403, "project_scope", "Choose one of your own machine projects.")
+			return
+		}
+		_, roots, ok := api.localProjectAccessFor(w, r, project, write, true)
+		if !ok {
+			return
+		}
+		root = roots.Virtual
+		if !write {
+			externalJSON(w, api.localDestinationResources(r.Context(), claims.UserID, root))
+			return
+		}
+	} else {
+		if !destinationAccess(claims, project, write) {
+			logOnChange("dest_denied|"+project, "[AGENT_DESTINATION] event=refused project=%s write=%t reason=project_scope", project, write)
+			externalError(w, 403, "project_scope", "Choose a project you own and can access.")
+			return
+		}
+		root = crewProjectRootByID(project)
 	}
 	if write {
-		root := crewProjectRootByID(project)
 		ref, ok := resolveCrewPath(r.Context(), claims.UserID, root)
 		if !ok || crewAccessFor(claims, ref) != crewAccessOwner {
 			externalError(w, 403, "project_scope", "Only project owners can install skills.")
@@ -148,16 +170,16 @@ func (api *StreamingAPI) destinationResourceCheck(ctx context.Context, user stri
 	if !validDirectRemoteProjectID(plan.ProjectID) {
 		return destinationGaps{}
 	}
-	var target destinationResources
-	if err := crewTeamRemoteJSON(ctx, user, plan.conn, http.MethodGet, "/api/agent-destinations/"+url.PathEscape(plan.ProjectID), nil, &target); err != nil {
+	target := remoteDestinationResources(ctx, user, plan.conn, plan.ProjectID)
+	if target == nil {
 		return destinationGaps{}
 	}
 	src, err := api.projectVaultInventory(ctx, user, plan.macRoot)
 	if err != nil {
 		src.Incomplete = true
 	}
-	gaps := compareDestinationResources(src, plan.requirements.selected, &target)
-	if gaps.VaultCompared {
+	gaps := compareDestinationResources(src, plan.requirements.selected, target)
+	if gaps.VaultCompared && plan.conn.Kind != desktopConnectionKindSSH {
 		if home, ok := homeVaultServer(ctx, user); ok && home.ID != "" && home.ID == plan.conn.ID {
 			gaps.Personal = personalSetupOptions(src, home.ID)
 		}
