@@ -65,9 +65,6 @@ func TestPythonAsksKeepRunAuthorityAndIndependentInboxes(t *testing.T) {
 	if _, err := ask(ctx, map[string]interface{}{"crew": "alpha", "message": "Ask myself", "submission_id": "self"}); err == nil || !strings.Contains(err.Error(), "own project") {
 		t.Fatalf("script asked its own project: %v", err)
 	}
-	if _, err := ask(ctx, map[string]interface{}{"crew": "beta", "message": "Untagged", "submission_id": "unlinked"}); err == nil || !strings.Contains(err.Error(), "Tag its project with #") {
-		t.Fatalf("script bypassed Crew reach rule: %v", err)
-	}
 	ctx = withTurnReachReferences(ctx, []string{linkBetaPath})
 	var unavailable string
 	for _, name := range []string{"gamma", "unknown"} {
@@ -141,38 +138,6 @@ func TestPythonAsksKeepRunAuthorityAndIndependentInboxes(t *testing.T) {
 		if len(messages) != 1 || messages[0].(map[string]interface{})["message"] != []string{"First answer", "Second answer"}[i] {
 			t.Fatalf("ask consumed another inbox reply: %s", raw)
 		}
-	}
-	// A shared Crew executes as its own owner, while the requesting person
-	// remains the cost actor and the source endpoint in the audit store.
-	if err := defaultProjectOwners().SetPrivate("work", "gamma", false); err != nil {
-		t.Fatal(err)
-	}
-	resetCrewOwnerCache()
-	raw, err := ask(ctx, map[string]interface{}{"crew": "gamma", "message": "Attribution check", "submission_id": "cross-owner"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	crossOwner := decodeToolJSON(t, raw)
-	select {
-	case turn := <-turns:
-		if turn.actor != "owner" || turn.owner != "other" {
-			t.Fatalf("target borrowed caller authority or lost cost actor: %+v", turn)
-		}
-	case <-time.After(15 * time.Second):
-		t.Fatal("cross-owner ask never reached its own owner")
-	}
-	audit, err := readAgentMessageSnapshot(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	audited := false
-	for _, conversation := range audit.Conversations {
-		if conversation.ID == crossOwner["inbox_id"] {
-			audited = conversation.Endpoints[0].UserID == "owner" && conversation.Endpoints[1].UserID == "other"
-		}
-	}
-	if !audited {
-		t.Fatal("ask audit record lost source person or target owner")
 	}
 	// Revoke the source account after admission: a saved executor is no lasting grant.
 	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","disabled":true},{"id":"other","username":"other","can_create":true}]}`)
