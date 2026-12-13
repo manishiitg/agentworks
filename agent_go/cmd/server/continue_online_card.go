@@ -81,6 +81,7 @@ func (api *StreamingAPI) continueOnlinePlanTool(ctx context.Context, userID, mac
 	}
 	out := continueOnlineAgentView(plan)
 	if plan.Problem == "" {
+		out["project_dependency_check"] = api.destinationResourceCheck(ctx, userID, plan)
 		out["destination_check"] = api.agentDestinationCheck(ctx, userID, plan.conn, plan.macRoot, plan.macProject, plan.sourceKey, plan.requirements)
 	}
 	out["next"] = "Review it against what the online agent needs. Then call continue_online_propose once with changes (only if you drop, keep a shell-made change, or add a file, each with a reason) and handoff_note. If you pass no changes and no GitHub key is missing, the move starts by itself on the card; otherwise the card waits for the person's click."
