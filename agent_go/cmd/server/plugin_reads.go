@@ -79,9 +79,10 @@ func pluginReadDenied(reason string) error {
 // project pin is a refusal, never an invitation to try a personal version.
 func bindPluginRead(a pluginReadAuthority, result map[string]any, selected ...string) (pluginReadAuthority, error) {
 	type record struct {
-		Current    pluginbundle.Release `json:"current"`
-		Activation string               `json:"activation"`
-		Hidden     bool                 `json:"hidden"`
+		PolicyBlocked bool                 `json:"policy_blocked"`
+		Current       pluginbundle.Release `json:"current"`
+		Activation    string               `json:"activation"`
+		Hidden        bool                 `json:"hidden"`
 	}
 	for _, key := range []string{"installed", "personal"} {
 		var entries []record
@@ -93,6 +94,9 @@ func bindPluginRead(a pluginReadAuthority, result map[string]any, selected ...st
 			release := item.Current
 			if release.ID != a.Package {
 				continue
+			}
+			if item.PolicyBlocked {
+				return a, pluginReadDenied("required_project_pin")
 			}
 			if len(selected) > 0 && !slices.ContainsFunc(release.Skills, func(s pluginbundle.Skill) bool { return s.Alias == selected[0] }) {
 				return a, pluginReadDenied("unknown_alias")

@@ -52,8 +52,16 @@ func (w skillWorkspace) effectivePackages(actor string) ([]effectivePackage, err
 	if err != nil {
 		return nil, err
 	}
+	policy, err := w.pluginPolicy()
+	if err != nil {
+		return nil, err
+	}
+	blocked := policy.blocked(project, false)
 	var out []effectivePackage
-	for _, p := range project {
+	for id, p := range project {
+		if blocked[id] {
+			continue
+		}
 		out = append(out, effectivePackage{p, w})
 	}
 	personal, ok := w.personalStore(actor)
@@ -66,7 +74,7 @@ func (w skillWorkspace) effectivePackages(actor string) ([]effectivePackage, err
 	}
 	taken := projectAliases(project)
 	for id, p := range idx {
-		if _, pinned := project[id]; pinned || p.HiddenIn[visibilityKey(w.crew.ID)] {
+		if _, pinned := project[id]; pinned || policy.Required[id] != "" || p.HiddenIn[visibilityKey(w.crew.ID)] {
 			continue
 		}
 		skills := p.Current.Skills
@@ -84,6 +92,10 @@ func (w skillWorkspace) effectivePackages(actor string) ([]effectivePackage, err
 // Scope travels in the action as well: an older workspace must reject
 // personal mutations instead of treating them as project writes.
 func (w skillWorkspace) managePackages(actor string, r pluginbundle.Request, b pluginbundle.Bundle) (pluginResult, error) {
+	policy, err := w.pluginPolicy()
+	if err != nil {
+		return pluginResult{}, err
+	}
 	personal, ok := w.personalStore(actor)
 	private := r.Scope == "personal"
 	if !private && (r.Action == "hide" || r.Action == "show") {
@@ -95,7 +107,7 @@ func (w skillWorkspace) managePackages(actor string, r pluginbundle.Request, b p
 	if !ok {
 		// Other project builders never get the owner's publication metadata.
 		w.hideCatalog = true
-		return w.changePlugin(r, b)
+		return w.changePlugin(r, b, policy)
 	}
 	list := pluginbundle.Request{Action: "list", IncludeInventory: r.IncludeInventory}
 	projectReq, personalReq := r, list
@@ -105,19 +117,18 @@ func (w skillWorkspace) managePackages(actor string, r pluginbundle.Request, b p
 	}
 	// Read the non-target first so a failed listing cannot hide a successful write.
 	var project, own pluginResult
-	var err error
 	if private {
-		project, err = w.changePlugin(projectReq, b)
+		project, err = w.changePlugin(projectReq, b, policy)
 		if err == nil {
-			own, err = personal.changePlugin(personalReq, b)
+			own, err = personal.changePlugin(personalReq, b, policy)
 		}
 		project.Preview = own.Preview
 	} else {
-		own, err = personal.changePlugin(personalReq, b)
+		own, err = personal.changePlugin(personalReq, b, policy)
 		if err != nil {
-			return w.changePlugin(projectReq, b)
+			return w.changePlugin(projectReq, b, policy)
 		}
-		project, err = w.changePlugin(projectReq, b)
+		project, err = w.changePlugin(projectReq, b, policy)
 	}
 	if err != nil {
 		return pluginResult{}, err
@@ -141,6 +152,9 @@ func (w skillWorkspace) managePackages(actor string, r pluginbundle.Request, b p
 			v.Scope = "personal"
 			_, pinned := pins[id]
 			for alias := range v.Guides {
+				if v.Guides[alias] == "policy_blocked" {
+					continue
+				}
 				if hidden[id] {
 					v.Guides[alias] = "hidden"
 				} else if pinned || taken[strings.ToLower(alias)] {

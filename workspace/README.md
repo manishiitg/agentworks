@@ -1070,3 +1070,26 @@ The API automatically sanitizes input paths to handle both relative and full pat
 - **Path Abstraction**: Complete internal directory structure abstraction
 - **Input Flexibility**: Accepts both relative and full paths seamlessly
 - **Output Consistency**: Always returns clean relative paths
+
+### Managed project plugin pins
+
+With `AGENTWORKS_DEPLOYMENT_MODE=server`, the workspace operator can set
+`AGENTWORKS_MANAGED_PLUGIN_PINS` to a JSON array. It defaults to no policy.
+Use one record per registered server project:
+
+```json
+[{"project_id":"example-project","owner_id":"example-owner","required":{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}]
+```
+
+Use the project installation's `current.id` and `current.digest`, not its
+catalog version, preview or personal digest. Pin an already reviewed selection;
+changing selected guides or aliases changes the digest. Update the operator
+policy for a new reviewed selection before applying it. Malformed configuration
+or an owner mismatch denies package resolution rather than discarding the rule.
+
+The list response reports `pins_matched` or `project_pins_needed` to the owner.
+Matching pins do not prove availability: local overrides, missing files and
+catalog access still matter. A mismatched plugin and its dependents cannot run;
+a personal copy never satisfies a requirement. A policy cannot install software,
+grant permissions, enforce command usage, or manage a laptop or an SSH checkout.
+Removing the configuration lifts the requirement without changing installed files.

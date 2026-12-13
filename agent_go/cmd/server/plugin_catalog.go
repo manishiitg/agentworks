@@ -162,7 +162,8 @@ func requestCatalogBundle(ctx context.Context, root string, input pluginbundle.R
 
 func matchCatalogBundles(rows []resolvedCatalogPlugin, inventory map[string]any) error {
 	type installed struct {
-		Current struct {
+		PolicyBlocked bool `json:"policy_blocked"`
+		Current       struct {
 			Source  string `json:"source"`
 			Version string `json:"version"`
 			Skills  []struct {
@@ -192,6 +193,8 @@ func matchCatalogBundles(rows []resolvedCatalogPlugin, inventory map[string]any)
 			continue
 		}
 		switch {
+		case pkg.PolicyBlocked:
+			row.State = "policy_blocked"
 		case pkg.Hidden:
 			row.State = "hidden"
 		case pkg.Current.Version != row.Digest:
