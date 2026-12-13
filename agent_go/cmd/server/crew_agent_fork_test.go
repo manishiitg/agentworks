@@ -353,8 +353,7 @@ func TestCrewAgentSelfForkSourceAndHiddenBoundary(t *testing.T) {
 			t.Fatalf("the newer messages never became readable: %v %v", read, err)
 		}
 	}
-	// #7509 (owner, 12 Dec): a Team agent with no purpose line is readable (above) but a live ask or /btw to it is
-	// refused with reason no_purpose, naming its person to ask instead.
+	// #7707: purpose is not an admission check.
 	noPurpose := saved
 	noPurpose.Agents = maps.Clone(saved.Agents)
 	noPurposeAgent := noPurpose.Agents[source.ID]
@@ -367,11 +366,11 @@ func TestCrewAgentSelfForkSourceAndHiddenBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a purpose-less Team agent must still be reachable to read: %v", err)
 	}
-	if _, err := crewTeamAskTarget(otherCtx, "other", askTarget, ""); !errors.As(err, new(crewTeamNoPurposeError)) || !strings.Contains(err.Error(), "no purpose line yet") {
-		t.Fatalf("a live ask to a purpose-less agent was not refused with no_purpose: %v", err)
+	if _, err := crewTeamAskTarget(otherCtx, "other", askTarget, "wait"); err != nil {
+		t.Fatalf("ask without purpose: %v", err)
 	}
-	if _, _, _, err := admitTeammateBtw(otherCtx, "other", address); !errors.As(err, new(crewTeamNoPurposeError)) {
-		t.Fatalf("a /btw to a purpose-less agent was not refused with no_purpose: %v", err)
+	if _, _, _, err := admitTeammateBtw(otherCtx, "other", address); err != nil {
+		t.Fatalf("btw without purpose: %v", err)
 	}
 	// A Private chat (#7509: the one other choice) is neither listed nor readable for a teammate.
 	hidden := saved

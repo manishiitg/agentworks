@@ -172,9 +172,8 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId }: {
     useChatStore.getState().addToast(`Open ${agent?.name || 'this agent'}'s own chat and ask it to set up its purpose and limits.`, 'info')
   }
   const canChange = card?.ask ? card.ask.can_change : Boolean(agent?.can_change)
-  // A purpose line gates live asks (#7509): without one teammates read the chat but can't ask its agent.
   const shareLine = inTeam
-    ? agent?.purpose?.trim() ? 'Teammates can read this chat and ask its agent.' : 'Teammates can read this chat. Add a purpose so teammates can ask it.'
+    ? 'Teammates can read this chat and ask its agent.'
     : 'Only you see this chat. You can still fork it to a teammate when needed.'
 
   const label = `Team${pairedLine ? `, ${pairedLine}` : ''}${mine && !inTeam ? ', this chat is Private' : ''}`

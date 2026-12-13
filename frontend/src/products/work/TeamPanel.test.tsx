@@ -163,7 +163,7 @@ it('lists an online project and opens an online project view like a teammate',as
 // #5930: teammate sidebar rows expose quick Ask, Pair and Fork actions based on backend admission flags.
 it('renders compact Ask, Pair and Fork actions on teammate rows when target is set (#5930)',async()=>{
  const sharedRow:TeamPanelAgent={...agents[1],id:'shared-1',name:'Tunnel POC',person:'Colleague',address:'agent:peer/shared-1',in_team:true,can_fork:true}
- // #7509: a teammate's agent with no purpose line is listed and read (Summarize) but has no Ask action.
+ // #7509: a teammate's agent with no purpose line is listed and read (Summarize) and can be asked.
  const privateRow:TeamPanelAgent={...agents[1],id:'priv-1',name:'Perf audit',person:'Colleague',address:'agent:peer/priv-1',in_team:true,purpose:'',can_fork:false}
  const pairedRow:TeamPanelAgent={...agents[1],id:'paired-1',name:'Live debug',person:'Colleague',address:'agent:peer/paired-1',in_team:true,can_pair_write:true,in_chat:true,can_fork:true}
  await act(async()=>root.render(
@@ -186,7 +186,7 @@ it('renders compact Ask, Pair and Fork actions on teammate rows when target is s
   expect(card?.textContent).toContain('Check a patch')
  } finally { vi.useRealTimers() }
  const privateActions=host.querySelector('[aria-label="Actions for Perf audit"]')!
- expect(privateActions.querySelector('button[aria-label="Ask Perf audit"]')).toBeNull()
+ expect(privateActions.querySelector('button[aria-label="Ask Perf audit"]')).toBeTruthy()
  expect(privateActions.querySelector('button[aria-label="Summarize Perf audit"]')).toBeTruthy()
  expect(privateActions.querySelector('button[aria-label="Ask Colleague to pair"]')).toBeTruthy()
  expect(privateActions.querySelector('button[aria-label="Fork Perf audit to my Mac"]')).toBeNull()

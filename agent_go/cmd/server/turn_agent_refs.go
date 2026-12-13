@@ -101,11 +101,7 @@ func (api *StreamingAPI) admitTurnAgentRefs(ctx context.Context, req *QueryReque
 					continue
 				}
 				n := firstNonEmptyTrimmed(stringField(m["name"]), stringField(m["label"]), "Agent")
-				// A Team chat is readable; a live ask (ask, btw) needs its purpose line (#7509).
 				access := "chat readable, btw and ask allowed"
-				if strings.TrimSpace(stringField(m["purpose"])) == "" {
-					access = "chat readable, no purpose yet so it can't be asked: ask the person instead"
-				}
 				presence := "offline"
 				if online, _ := m["online"].(bool); online {
 					presence = "online"

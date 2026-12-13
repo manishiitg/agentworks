@@ -12,7 +12,7 @@ import (
 // Sharing is one switch per chat (owner, 12 Dec, #7509; replaces Whole chat / Summaries only of 1 Dec): Team or
 // Private. Team means listed in the Team panel and readable by teammates (Catch up, handoff context, fork, team_sync
 // search, read_agent_chat); Private means only its person. Live pair messaging is a separate start/stop session in
-// crew_team_pair_sessions.go. A purpose line only gates live asks (crewTeamLiveAskRefusal).
+// crew_team_pair_sessions.go.
 const (
 	crewShareOnlyMe = "only_me"
 	crewShareTeam   = "team"

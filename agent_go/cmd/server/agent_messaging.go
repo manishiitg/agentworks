@@ -2105,11 +2105,6 @@ func (api *StreamingAPI) registerAgentMessagingTools(registrar definitionToolReg
 				if err != nil {
 					return "", err
 				}
-			} else if id == "" {
-				// A plain send wakes a Team agent too: it needs a purpose line (#7509). Other refusals stay with the send.
-				if _, _, e := crewTeamAdmitLiveAsk(ctx, crewTeamViewer(ctx, userID), target, "send"); errors.As(e, new(crewTeamNoPurposeError)) {
-					return "", e
-				}
 			}
 			message, _ := args["message"].(string)
 			submission, _ := args["submission_id"].(string)

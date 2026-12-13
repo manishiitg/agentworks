@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -102,7 +101,7 @@ func TestTeammateBtwAdmissionAndPrivacyBoundaries(t *testing.T) {
 				ChatKey: project + codeChatSideMarker + "tab-whole", Place: "online", InTeam: true, Purpose: "Backend status",
 				Rule: crewTeamAgentRule{WhenOthersAsk: "Share status only, never credentials."},
 			},
-			idSum: { // #7509: a Team agent with no purpose line is readable but can't be asked
+			idSum: { // #7509: a Team agent with no purpose line is readable and askable
 				ID: idSum, OwnerID: "owner", Name: "NoPurpose", Tab: "tab-sum",
 				ChatKey: project + codeChatSideMarker + "tab-sum", Place: "online", InTeam: true,
 				Rule: crewTeamAgentRule{},
@@ -172,12 +171,10 @@ func TestTeammateBtwAdmissionAndPrivacyBoundaries(t *testing.T) {
 		t.Fatalf("missing owner_guidance: %#v", out)
 	}
 
-	// 2. No purpose line (#7509): refused without running BTW, with reason no_purpose.
-	sumAddr := crewTeamAgentAddress(project, idSum)
-	if _, err := api.crewTeamBtw(priyaCtx, "u-priya", sumAddr, map[string]any{"question": "Status?"}); err == nil || crewTeamBtwStatus(err) != http.StatusForbidden || !errors.As(err, new(crewTeamNoPurposeError)) {
-		t.Fatalf("expected 403 no_purpose refusal, got %v", err)
+	// #7707: eligible agents need no purpose for a side question.
+	if _, _, _, err := admitTeammateBtw(priyaCtx, "u-priya", crewTeamAgentAddress(project, idSum)); err != nil {
+		t.Fatal(err)
 	}
-
 	// 3. Private, Only-me, and UI View/Pair-only: refused without running BTW.
 	for _, id := range []string{idPrivate, idOnlyMe, idViewPair} {
 		addr := crewTeamAgentAddress(project, id)
