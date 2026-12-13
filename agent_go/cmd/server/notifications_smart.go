@@ -286,7 +286,7 @@ func notifySchedulePhoneFallback(api *StreamingAPI, user, session, event string,
 	})
 	notifyFallbackEntries[key] = &notifyPendingFallback{gen: gen, timer: timer}
 	notifyFallbackMu.Unlock()
-	log.Printf("[NOTIFY] user=%s event=%s session=%s result=deferred reason=mac_active_fallback delay_ms=%d", logUsernameForUserID(user), event, session, delay.Milliseconds())
+	log.Printf("[NOTIFY] user=%s event=%s session=%s result=deferred reason=mac_active_fallback delay_ms=%d", loggedUsernameForUserID(user), event, session, delay.Milliseconds())
 }
 
 func notifyCancelPhoneFallback(user, session, reason string) bool {
@@ -304,7 +304,7 @@ func notifyCancelPhoneFallback(user, session, reason string) bool {
 	}
 	notifyFallbackMu.Unlock()
 	if ok {
-		log.Printf("[NOTIFY] user=%s session=%s event=phone_fallback_cancelled reason=%s", logUsernameForUserID(user), session, reason)
+		log.Printf("[NOTIFY] user=%s session=%s event=phone_fallback_cancelled reason=%s", loggedUsernameForUserID(user), session, reason)
 	}
 	return ok
 }
@@ -315,21 +315,21 @@ func (api *StreamingAPI) notifyFirePhoneFallback(user, session, event string, ms
 		return
 	}
 	if event == notifyEventNeedsYou && rec.Prefs.NeedsMeOff {
-		log.Printf("[NOTIFY] user=%s event=%s session=%s result=skipped reason=needs_me_off", logUsernameForUserID(user), event, session)
+		log.Printf("[NOTIFY] user=%s event=%s session=%s result=skipped reason=needs_me_off", loggedUsernameForUserID(user), event, session)
 		return
 	}
 	if !msg.Urgent && notifyInQuietHours(rec.Prefs, notifyNowFn()) {
-		log.Printf("[NOTIFY] user=%s event=%s session=%s result=skipped reason=quiet_hours", logUsernameForUserID(user), event, session)
+		log.Printf("[NOTIFY] user=%s event=%s session=%s result=skipped reason=quiet_hours", loggedUsernameForUserID(user), event, session)
 		return
 	}
 	if notifyAnyMacFocusedOnSession(user, session) {
-		log.Printf("[NOTIFY] user=%s event=%s session=%s result=skipped reason=mac_focused", logUsernameForUserID(user), event, session)
+		log.Printf("[NOTIFY] user=%s event=%s session=%s result=skipped reason=mac_focused", loggedUsernameForUserID(user), event, session)
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	if allowed, skipReason := api.notifyRecipientStillAllowed(ctx, rec, session, scope); !allowed {
-		log.Printf("[NOTIFY] user=%s event=%s session=%s result=skipped reason=%s", logUsernameForUserID(user), event, session, skipReason)
+		log.Printf("[NOTIFY] user=%s event=%s session=%s result=skipped reason=%s", loggedUsernameForUserID(user), event, session, skipReason)
 		return
 	}
 	job := notifyJob{event: event, session: session, owner: firstNonEmptyTrimmed(scope.chatOwner, user)}
@@ -447,7 +447,7 @@ func notifyTryCoalesceWebFinished(api *StreamingAPI, user string, job notifyJob,
 		})
 	}
 	notifyFinishedBatchMu.Unlock()
-	log.Printf("[NOTIFY] user=%s event=finished session=%s result=coalesced pending=%d", logUsernameForUserID(user), job.session, pending)
+	log.Printf("[NOTIFY] user=%s event=finished session=%s result=coalesced pending=%d", loggedUsernameForUserID(user), job.session, pending)
 	return true
 }
 
@@ -481,7 +481,7 @@ func (api *StreamingAPI) notifyFlushFinishedBatch(user string, gen uint64) {
 	allowed := make([]notifyFinishedBatchItem, 0, len(items))
 	for _, it := range items {
 		if ok, skipReason := api.notifyRecipientStillAllowed(ctx, rec, it.session, it.scope); !ok {
-			log.Printf("[NOTIFY] user=%s event=finished session=%s result=skipped reason=%s", logUsernameForUserID(user), it.session, skipReason)
+			log.Printf("[NOTIFY] user=%s event=finished session=%s result=skipped reason=%s", loggedUsernameForUserID(user), it.session, skipReason)
 			continue
 		}
 		allowed = append(allowed, it)
