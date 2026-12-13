@@ -60,13 +60,13 @@ export interface PackageRelease {
 export interface PluginInventory {
   scope: 'project' | 'personal'
   digest: string
-  guides: Record<string, 'available' | 'local_override' | 'project_override' | 'content_unavailable'>
+  guides: Record<string, 'available' | 'local_override' | 'project_override' | 'hidden' | 'content_unavailable'>
 }
-export interface PluginRecord { scope?: PluginInventory['scope']; inventory?: PluginInventory; current: PackageRelease; previous?: PackageRelease }
+export interface PluginRecord { hidden?: boolean; scope?: PluginInventory['scope']; inventory?: PluginInventory; current: PackageRelease; previous?: PackageRelease }
 export interface PackageAction {
   scope?: PluginInventory['scope']
   include_inventory?: boolean
-  action: 'list' | 'inspect' | 'install' | 'remove' | 'rollback'
+  action: 'list' | 'inspect' | 'install' | 'remove' | 'rollback' | 'hide' | 'show'
   source?: string
   archive?: string
   choice?: string

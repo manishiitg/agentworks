@@ -89,6 +89,11 @@ func TestPluginOptionalComponents(t *testing.T) {
 	if err != nil || fmt.Sprint(b.Unavailable) != "[hooks mcpServers]" || len(b.Files) != 1 || len(b.Files["demo"]) != 1 {
 		t.Fatalf("disabled %v, files %v: %v", b.Unavailable, len(b.Files), err)
 	}
+	files["hooks/hooks.json"] = []byte(`{"changed":true}`)
+	changed, err := parse(files, "", "zip")
+	if err != nil || b.ComponentDigest == "" || changed.ComponentDigest == b.ComponentDigest || changed.Digest == b.Digest {
+		t.Fatal("component change not bound to preview")
+	}
 	files["skills/demo/extra/SKILL.md"] = guide("nested")
 	if _, err := parse(files, "", "zip"); err == nil {
 		t.Fatal("nested skill exposed")

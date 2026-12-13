@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -22,6 +23,11 @@ import (
 // private to this project and addressed by content, never by archive paths.
 // Normal project edits live separately in skills/ and win name collisions.
 type pluginRecord struct {
+	// Rotate even on rollback to identical bytes: a release digest is not a grant.
+	Activation string          `json:"activation,omitempty"`
+	HiddenIn   map[string]bool `json:"hidden_in,omitempty"` // private index only
+	Hidden     bool            `json:"hidden,omitempty"`    // response for the current project
+
 	Current  pluginbundle.Release  `json:"current"`
 	Previous *pluginbundle.Release `json:"previous,omitempty"`
 }
@@ -224,7 +230,7 @@ func (w skillWorkspace) changePlugin(req pluginbundle.Request, b pluginbundle.Bu
 	case "list":
 	case "inspect":
 		out.Preview = &b
-	case "install", "rollback", "remove":
+	case "install", "rollback", "remove", "hide", "show":
 		if req.Base != old.Current.Digest || (!exists && req.Action != "install") {
 			return out, errors.New("installed version changed; refresh before continuing")
 		}
@@ -303,8 +309,27 @@ func (w skillWorkspace) changePlugin(req pluginbundle.Request, b pluginbundle.Bu
 				}
 			}
 			idx[id] = pluginRecord{Current: *old.Previous, Previous: &old.Current}
+		case "hide", "show":
+			if req.Scope != "personal" || w.crew == nil || w.crew.ID == "" {
+				return out, errors.New("choose a personal plugin in your own project")
+			}
+			if old.HiddenIn == nil {
+				old.HiddenIn = map[string]bool{}
+			}
+			key := visibilityKey(w.crew.ID)
+			if req.Action == "hide" {
+				old.HiddenIn[key] = true
+			} else {
+				delete(old.HiddenIn, key)
+			}
 		case "remove":
 			delete(idx, id)
+		}
+		if req.Action != "remove" {
+			record := idx[id]
+			record.Activation = rand.Text()
+			record.HiddenIn = old.HiddenIn
+			idx[id] = record
 		}
 		data, err := json.Marshal(idx)
 		if err != nil {
@@ -347,6 +372,10 @@ func (w skillWorkspace) changePlugin(req pluginbundle.Request, b pluginbundle.Bu
 	}
 	out.Installed = []pluginRecord{}
 	for _, p := range idx {
+		if req.Scope == "personal" && w.crew != nil {
+			p.Hidden = p.HiddenIn[visibilityKey(w.crew.ID)]
+		}
+		p.HiddenIn = nil
 		out.Installed = append(out.Installed, p)
 	}
 	sort.Slice(out.Installed, func(i, j int) bool { return out.Installed[i].Current.ID < out.Installed[j].Current.ID })

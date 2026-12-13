@@ -64,7 +64,9 @@ export function PluginPackagesPanel({ workspacePath, onChanged, packageId }: { w
       if (request.action !== 'inspect' && request.action !== 'list') {
         onChanged()
         setSource('')
-        setMessage(request.action === 'remove' ? 'Plugin removed. Project files kept.' : 'Release active. Open / in chat to choose a skill.')
+        setMessage(request.action === 'hide' ? 'Hidden in this project. Other projects are unchanged.' :
+          request.action === 'show' ? 'Visible in this project. Project versions still take priority.' :
+          request.action === 'remove' ? 'Plugin removed. Project files kept.' : 'Release active. Open / in chat to choose a skill.')
       }
     } catch (cause) {
       if (seq !== ticket.current) return
@@ -154,13 +156,13 @@ export function PluginPackagesPanel({ workspacePath, onChanged, packageId }: { w
         </form>}
         {!busy && !records.length && !packageId && !error && <p className="text-xs text-muted-foreground">No community plugins installed. Inspect a package to choose its skills.</p>}
         {packageId && !busy && !error && !records.some(r => r.current.id === packageId) && !message && <p>This plugin is no longer installed.</p>}
-        {records.filter(r => !packageId || r.current.id === packageId).map(({ current, previous: last, inventory, scope }) => <div className="space-y-2 border-t border-border pt-3" key={scope + ':' + current.id}>
+        {records.filter(r => !packageId || r.current.id === packageId).map(({ current, previous: last, inventory, scope, hidden }) => <div className="space-y-2 border-t border-border pt-3" key={scope + ':' + current.id}>
           <strong className="break-all">{current.name}</strong>
           <p className="break-all text-xs text-muted-foreground">{scope === 'personal' ? 'For me · ' : 'This project only · '}{label(current)} · {current.source}</p>
           <details><summary className="cursor-pointer">{current.skills.length} skills</summary>
             {current.skills.map(s => {
               const status = inventory?.guides[s.alias]
-              const reason = status === 'project_override' ? 'The project version takes precedence.' :
+              const reason = status === 'hidden' ? 'Hidden in this project.' : status === 'project_override' ? 'The project version takes precedence.' :
                 status === 'local_override' ? 'A local skill takes this name.' :
                 status === 'content_unavailable' ? 'Guide missing or changed. Inspect the source again.' : undefined
               return <p key={s.name} className="break-words text-xs">/{s.alias} · {reason ?? s.description}</p>
@@ -168,7 +170,7 @@ export function PluginPackagesPanel({ workspacePath, onChanged, packageId }: { w
           {current.skills.filter(s => s.setup && (!inventory || inventory.guides[s.alias] === 'available')).map(s => <p key={s.name} className="rounded-md bg-muted p-2 text-xs">Optional setup · Run /{s.alias} in chat to configure this project.</p>)}
           {confirm?.id === current.id && confirm.scope === scope ? <div className="space-y-2">
             <p>{confirm.action === 'remove' ? (scope === 'personal' ? 'Remove your personal copy and rollback across your projects on this host? Project pins stay.' : 'Remove this project pin and its rollback copy? Your own files stay in place.') : 'Restore ' + (last && label(last)) + ' and its skill selection?'}</p>
-            {confirm.action === 'remove' && scope === 'project' && records.filter(p => p.scope === 'personal' && p.current.id === current.id).map(p => <p key={p.current.id}>Your personal release · {label(p.current)} will apply here instead.</p>)}
+            {confirm.action === 'remove' && scope === 'project' && records.filter(p => p.scope === 'personal' && !p.hidden && p.current.id === current.id).map(p => <p key={p.current.id}>Your personal release · {label(p.current)} will apply here instead.</p>)}
             <button type="button" className={button} onClick={() => setConfirm(undefined)}>Cancel</button>
             <button type="button" className={primary} onClick={() => void run(confirm)}>Confirm</button>
           </div> : <div className="flex flex-wrap gap-2">
@@ -180,6 +182,9 @@ export function PluginPackagesPanel({ workspacePath, onChanged, packageId }: { w
               <button type="button" className={button} onClick={() => void run({ action: 'inspect', scope, id: current.id, source: current.source, choice: current.choice })}>Check for updates</button>}
             {personalAvailable && scope === 'project' && current.source !== 'zip' && !records.some(p => p.scope === 'personal' && p.current.id === current.id) &&
               <button type="button" className={button} onClick={() => void run({ action: 'inspect', scope: 'personal', id: current.id, source: current.source, choice: current.choice })}>Also install for me</button>}
+            {scope === 'personal' && <button type="button" className={button} onClick={() => void run({ action: hidden ? 'show' : 'hide', scope, id: current.id, base: current.digest })}>
+              {hidden ? 'Show in this project' : 'Hide in this project'}
+            </button>}
             {last && <button type="button" className={button} onClick={() => setConfirm({ action: 'rollback', scope, id: current.id, base: current.digest })}>Roll back</button>}
             <button type="button" className={button} onClick={() => setConfirm({ action: 'remove', scope, id: current.id, base: current.digest })}>Remove…</button>
           </div>}
