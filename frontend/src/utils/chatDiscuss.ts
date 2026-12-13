@@ -93,6 +93,7 @@ export interface DiscussSynthesis {
 }
 
 export interface ChatDiscussion {
+  plugin?: string
   id: string
   source_conversation_key: string
   source_session_id: string
@@ -556,7 +557,7 @@ export async function syncDiscussions(tabId: string): Promise<void> {
     '/api/agent-profiles/work/conversation/discuss',
     { params: { conversation_key: key } },
   )
-  const serverItems = data.items ?? []
+  const serverItems = (data.items ?? []).filter(item => !item.plugin)
   const preferredModels = data.preferred_models ?? []
   updateTab(tabId, tab => {
     const canStart = data.can_start ?? !isTabSharedReadOnly(tabId)

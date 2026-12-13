@@ -135,6 +135,7 @@ type discussModelSpec struct {
 }
 
 type startDiscussRequest struct {
+	Plugin          string             `json:"plugin,omitempty"`
 	ConversationKey string             `json:"conversation_key"`
 	Mode            string             `json:"mode"`
 	Question        string             `json:"question"`
@@ -204,6 +205,7 @@ type discussSynthesis struct {
 }
 
 type chatDiscussion struct {
+	Plugin                string                `json:"plugin,omitempty"`
 	ID                    string                `json:"id"`
 	SourceConversationKey string                `json:"source_conversation_key"`
 	SourceSessionID       string                `json:"source_session_id"`
@@ -1031,9 +1033,15 @@ func (api *StreamingAPI) handleListChatDiscussions(w http.ResponseWriter, r *htt
 	}
 	canStart := source.OwnerID == user && slot.canBuild && canUseCapLayerProfile(r.Context(), slot.profile.ID)
 	items := defaultDiscussStore.list(source.Record.WorkspacePath, source.Record.SessionID)
+	visible := items[:0]
 	for _, item := range items {
+		if item.Plugin != "" && item.OwnerID != user {
+			continue
+		}
+		visible = append(visible, item)
 		api.refreshDiscussionCosts(item)
 	}
+	items = visible
 	project := crewResourceProjectID(source.Record.ConversationKey)
 	logOnChange("discuss-list|"+project+"|"+user+"|"+source.Record.SessionID, "[CHAT_DISCUSS] event=list project=%s source=%s user=%s can_start=%t count=%d preferred=%d", project, source.Record.SessionID, user, canStart, len(items), len(preferred))
 	writeAgentProfileJSON(w, http.StatusOK, map[string]any{
@@ -1082,6 +1090,13 @@ func (api *StreamingAPI) handleStartChatDiscussion(w http.ResponseWriter, r *htt
 		externalError(w, http.StatusBadRequest, "invalid_request", "Choose a chat and question to discuss.")
 		return
 	}
+	panel := panelFor(input.Plugin)
+	if input.Plugin != "" {
+		if err := panel.validate(input); err != nil {
+			externalError(w, 400, "invalid_panel", err.Error())
+			return
+		}
+	}
 	mode, modeOK := normalizeDiscussMode(input.Mode)
 	if !modeOK {
 		log.Printf("[CHAT_DISCUSS] event=refused reason=invalid_mode mode=%q", input.Mode)
@@ -1094,7 +1109,7 @@ func (api *StreamingAPI) handleStartChatDiscussion(w http.ResponseWriter, r *htt
 		externalError(w, http.StatusBadRequest, "invalid_request", "Keep the discussion question under 4,000 characters.")
 		return
 	}
-	if len(input.Models) < discussMinModels || len(input.Models) > discussMaxModels {
+	if panel == nil && len(input.Models) < discussMinModels || len(input.Models) > discussMaxModels {
 		log.Printf("[CHAT_DISCUSS] event=refused reason=invalid_model_count count=%d", len(input.Models))
 		externalError(w, http.StatusBadRequest, "invalid_models", "Pick between 2 and 4 models for a discussion.")
 		return
@@ -1134,7 +1149,12 @@ func (api *StreamingAPI) handleStartChatDiscussion(w http.ResponseWriter, r *htt
 		return
 	}
 
-	if !allowDefaultPlugin(w, r, source.Record.WorkspacePath, "discuss") {
+	command := "discuss"
+	if panel != nil {
+		command = input.Plugin
+		maxRounds = 1
+	}
+	if !allowDefaultPlugin(w, r, source.Record.WorkspacePath, command) {
 		return
 	}
 	// Validate every requested model up front before creating any hidden copy.
@@ -1169,17 +1189,23 @@ func (api *StreamingAPI) handleStartChatDiscussion(w http.ResponseWriter, r *htt
 			externalError(w, http.StatusUnprocessableEntity, "model_unavailable", err.Error())
 			return
 		}
+		if panel != nil && (query.ConnectionID != spec.ConnectionID || query.Provider != choice.Provider || (spec.ModelID != "" && query.ModelID != spec.ModelID)) {
+			externalError(w, 422, "account_changed", "The chosen account or model is unavailable. Select another account.")
+			return
+		}
 		resolved = append(resolved, resolvedSpec{spec: spec, choice: choice, query: query})
 	}
 
 	// Load source chat history if present (empty chats still work cleanly).
 	var history []llmtypes.MessageContent
-	if raw, err := ReadChatHistoryConversation(user, source.Record.SessionID, source.Record.WorkspacePath); err == nil {
-		var saved struct {
-			History []llmtypes.MessageContent `json:"conversation_history"`
-		}
-		if json.Unmarshal(raw, &saved) == nil {
-			history = saved.History
+	if panel == nil {
+		if raw, err := ReadChatHistoryConversation(user, source.Record.SessionID, source.Record.WorkspacePath); err == nil {
+			var saved struct {
+				History []llmtypes.MessageContent `json:"conversation_history"`
+			}
+			if json.Unmarshal(raw, &saved) == nil {
+				history = saved.History
+			}
 		}
 	}
 	lastAnswer := strings.TrimSpace(input.LastAnswer)
@@ -1217,6 +1243,10 @@ func (api *StreamingAPI) handleStartChatDiscussion(w http.ResponseWriter, r *htt
 			role = discussSolveRoleFor(i, len(resolved))
 			alias = fmt.Sprintf("Track %d", i+1)
 		}
+		if panel != nil {
+			role = panel.Roles[i]
+			alias = role
+		}
 		label := firstNonEmptyTrimmed(item.spec.Label, item.query.ModelID, item.choice.Engine)
 		panelists[i] = discussPanelist{
 			ID:           fmt.Sprintf("p%d", i+1),
@@ -1233,6 +1263,7 @@ func (api *StreamingAPI) handleStartChatDiscussion(w http.ResponseWriter, r *htt
 
 	now := time.Now().UTC()
 	d := &chatDiscussion{
+		Plugin:                input.Plugin,
 		ID:                    discussionID,
 		SourceConversationKey: source.Record.ConversationKey,
 		SourceSessionID:       source.Record.SessionID,
@@ -1279,6 +1310,10 @@ func (api *StreamingAPI) handleChatDiscussionAction(w http.ResponseWriter, r *ht
 		return
 	}
 
+	if d.Plugin != "" && action != "stop" {
+		externalError(w, 400, "panel_action", "Start a fresh plugin run to continue.")
+		return
+	}
 	if action != "stop" && action != "steer" && !allowDefaultPlugin(w, r, source.Record.WorkspacePath, "discuss") {
 		return
 	}
@@ -1504,6 +1539,10 @@ func (api *StreamingAPI) authorizeDiscussionAccess(w http.ResponseWriter, r *htt
 		externalError(w, http.StatusForbidden, "discuss_unavailable", "You cannot access this chat's discussions.")
 		return nil, "", profileAndBinding{}, crewOwnerChat{}, false
 	}
+	if d.Plugin != "" && (user != d.OwnerID || source.Record.SessionID != d.SourceSessionID || source.Record.WorkspacePath != d.WorkspacePath) {
+		externalError(w, 403, "panel_owner", "Open your own chat to see results.")
+		return nil, "", profileAndBinding{}, crewOwnerChat{}, false
+	}
 	if requireOwner && (source.OwnerID != user || !slot.canBuild || !canUseCapLayerProfile(r.Context(), slot.profile.ID)) {
 		log.Printf("[CHAT_DISCUSS] event=refused discussion=%s user=%s owner=%s reason=tab_owner", d.ID, user, source.OwnerID)
 		externalError(w, http.StatusForbidden, "tab_owner", "Only this chat's owner can control this discussion.")
@@ -1583,6 +1622,15 @@ func (api *StreamingAPI) runDiscussionLoop(
 				d.Error = "None of the selected models returned an answer for this round."
 			})
 			log.Printf("[CHAT_DISCUSS] event=round_failed project=%s discussion=%s round=%d failed=%d", after.ProjectID, discussionID, round, failed)
+			return
+		}
+		if after.Plugin != "" {
+			defaultDiscussStore.update(discussionID, func(d *chatDiscussion) {
+				if d.Status == "running" {
+					d.Status = "done"
+					d.PhaseLabel = "Complete"
+				}
+			})
 			return
 		}
 		stopEarly, stopReason := shouldStopEarlyAfterRound(after, round, steeringBefore)
@@ -1674,6 +1722,9 @@ func (api *StreamingAPI) runSinglePanelistRound(
 	if convKey == "" || sessionID == "" {
 		parentName := firstNonEmptyTrimmed(source.Identity.Name, source.Record.Title, "Chat")
 		forkNote := discussPanelistForkNote(snapshot.Mode, parentName, panelist.Alias, panelist.Role, snapshot.ReviewGuidelines)
+		if snapshot.Plugin != "" {
+			forkNote = "Independent read-only plugin role. Use only the supplied task and relevant project files. Do not change anything."
+		}
 		createdKey, createdSession, err := api.createDiscussHiddenCopy(ctx, headers, slot, source, history, snapshot.ID, panelist, forkNote)
 		if err != nil {
 			api.markPanelistFailed(snapshot.ID, panelist.ID, round, started, err.Error())
@@ -1694,7 +1745,9 @@ func (api *StreamingAPI) runSinglePanelistRound(
 	beforeSeq := api.latestMessageSeq(ctx, sessionID)
 
 	var prompt string
-	if round <= 1 {
+	if panel := panelFor(snapshot.Plugin); panel != nil {
+		prompt = panel.prompt(panelist.Role, snapshot.Question)
+	} else if round <= 1 {
 		prompt = discussRound1Prompt(snapshot.Mode, snapshot.Question, panelist.Role, snapshot.LastAnswer, snapshot.ReviewWork, snapshot.AutoTopic)
 	} else {
 		latest := defaultDiscussStore.get(snapshot.ID)
@@ -1722,11 +1775,18 @@ func (api *StreamingAPI) runSinglePanelistRound(
 		return
 	}
 
+	if snapshot.Plugin != "" && ctx.Err() != nil {
+		api.cancelSessionRuntimeWork(sessionID, "plugin stopped", runtimePhaseCanceled)
+		return
+	}
 	trackSideCopy(source.Record.SessionID, sessionID, "discuss", fmt.Sprintf("Discussing (%s · Round %d)", panelist.Label, round))
 
 	answer, err := api.waitForHiddenCopyAnswer(ctx, sessionID, beforeSeq, started)
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
+			if snapshot.Plugin != "" {
+				api.cancelSessionRuntimeWork(sessionID, "plugin stopped", runtimePhaseCanceled)
+			}
 			return
 		}
 		api.markPanelistFailed(snapshot.ID, panelist.ID, round, started, err.Error())
@@ -2113,6 +2173,7 @@ func (api *StreamingAPI) registerDiscussTool(registrar definitionToolRegistrar, 
 				"enum":        []string{"start", "list", "status", "steer", "stop", "resume"},
 				"description": "start launches a read-only multi-model discussion (2-4 models) in this chat; status checks one discussion; list lists this chat's discussions; steer adds a constraint for all panelists; stop pauses it with partial findings; resume continues a paused discussion.",
 			},
+			"plugin": map[string]interface{}{"type": "string", "description": "Optional for start. grill-me asks one question per role, simplify returns findings. Ask for task and explicit account choices before starting. Pass question and 1 or 2 models with connection_id. Omit mode. Use status and stop. Return selected results as a draft only."},
 			"mode": map[string]interface{}{
 				"type":        "string",
 				"enum":        []string{"review", "debate", "solve_together"},
@@ -2125,9 +2186,9 @@ func (api *StreamingAPI) registerDiscussTool(registrar definitionToolRegistrar, 
 			},
 			"models": map[string]interface{}{
 				"type":        "array",
-				"minItems":    discussMinModels,
+				"minItems":    1,
 				"maxItems":    discussMaxModels,
-				"description": "For action=start: 2-4 models to include (each with engine from models action=list, plus optional model_id, connection_id, label).",
+				"description": "For action=start: 1-2 models for plugins, otherwise 2-4 models to include (each with engine from models action=list, plus optional model_id, connection_id, label).",
 				"items": map[string]interface{}{
 					"type":     "object",
 					"required": []string{"engine"},
@@ -2192,6 +2253,7 @@ func (api *StreamingAPI) registerDiscussTool(registrar definitionToolRegistrar, 
 				maxRounds = int(v)
 			}
 			payload := startDiscussRequest{
+				Plugin:          stringToolArg(args, "plugin"),
 				ConversationKey: project.Self.Key,
 				Mode:            stringToolArg(args, "mode"),
 				Question:        stringToolArg(args, "question"),

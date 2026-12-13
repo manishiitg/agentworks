@@ -9,15 +9,18 @@ import (
 )
 
 type defaultPlugin struct {
-	ID          string `json:"id"`
-	Command     string `json:"command"`
-	Description string `json:"description"`
-	Installed   bool   `json:"installed"`
+	Panel       *pluginPanel `json:"panel,omitempty"`
+	ID          string       `json:"id"`
+	Command     string       `json:"command"`
+	Description string       `json:"description"`
+	Installed   bool         `json:"installed"`
 }
 
 var defaultPlugins = []defaultPlugin{
 	{ID: "agentworks.review", Command: "review", Description: "Ask another model to review a reply, plan or pull request."},
 	{ID: "agentworks.discuss", Command: "discuss", Description: "Compare ideas or solve a problem with multiple models."},
+	{ID: "agentworks.grill-me", Command: "grill-me", Description: "Challenge a design one question at a time.", Panel: &pluginPanel{Version: 1, Roles: []string{"Interviewer", "Challenger"}, Input: "What decision are you working through?", Context: "task_project_read", Output: "question", instructions: "Ask exactly one short question about the most important unresolved decision. The challenger should challenge a risky assumption. Account for prior answers. Return just the question."}},
+	{ID: "agentworks.simplify", Command: "simplify", Description: "Find simpler alternatives and pick suggestions for chat.", Panel: &pluginPanel{Version: 1, Roles: []string{"Analyst", "Second opinion"}, Input: "What should be simpler?", Context: "task_project_read", Output: "findings", instructions: "Suggest up to five concrete simplifications that preserve behavior. Give evidence and tradeoffs. Return one independent suggestion per line without a preamble."}},
 }
 
 func removedPlugins(ctx context.Context, root string) (map[string]bool, error) {
