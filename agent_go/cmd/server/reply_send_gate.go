@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"path"
@@ -18,6 +19,7 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/livefeed"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/conditiontrigger"
+	"github.com/manishiitg/mcpagent/executor"
 )
 
 // Server-side outbound communication send gate & held-draft store (#6961).
@@ -258,12 +260,12 @@ type outboundCommToolSpec struct {
 // governed by reply_policy. Arbitrary work MCP tools return false and pass through.
 func classifyOutboundCommTool(realTool, tool string) (outboundCommToolSpec, bool) {
 	for _, candidate := range []string{realTool, tool} {
+		if isSlackSendTool(candidate) {
+			return outboundCommToolSpec{source: apicontract.ReplyWaitSourceSlack, isReaction: false}, true
+		}
 		_, base := slackToolBase(candidate)
 		lower := strings.ToLower(strings.TrimSpace(base))
-		switch lower {
-		case "slack_send_message", "slack_post_message":
-			return outboundCommToolSpec{source: apicontract.ReplyWaitSourceSlack, isReaction: false}, true
-		case "slack_add_reaction":
+		if lower == "slack_add_reaction" {
 			return outboundCommToolSpec{source: apicontract.ReplyWaitSourceSlack, isReaction: true}, true
 		}
 		if isGitHubIssueCommentTool(lower) {
@@ -411,6 +413,63 @@ func (api *StreamingAPI) checkOutboundReplyGate(w http.ResponseWriter, r *http.R
 		}
 		return false
 	}
+}
+
+// guardMCPExecuteReplyGate enforces checkOutboundReplyGate on POST /api/mcp/execute
+// so direct executor calls cannot bypass the watcher reply_policy gate (#7582).
+func (api *StreamingAPI) guardMCPExecuteReplyGate(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.Body == nil {
+			next(w, r)
+			return
+		}
+		body, err := io.ReadAll(io.LimitReader(r.Body, 32<<20))
+		if err != nil {
+			http.Error(w, `{"success":false,"error":"cannot read request"}`, http.StatusBadRequest)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		var execReq executor.MCPExecuteRequest
+		if json.Unmarshal(body, &execReq) == nil {
+			sid := firstNonEmptyTrimmed(execReq.SessionID, r.Header.Get("X-Session-ID"))
+			if sid != "" {
+				if _, isComm := classifyOutboundCommTool(execReq.Tool, execReq.Tool); isComm {
+					argsBody, _ := json.Marshal(execReq.Args)
+					if api.checkOutboundReplyGate(w, r, sid, execReq.Server, execReq.Server, execReq.Tool, execReq.Tool, argsBody) {
+						return
+					}
+				}
+			}
+		}
+		next(w, r)
+	}
+}
+
+// checkMCPCallToolReplyGate enforces checkOutboundReplyGate inside the native
+// call_mcp_tool bridge before HandleMCPExecute runs (#7582).
+func (api *StreamingAPI) checkMCPCallToolReplyGate(ctx context.Context, sessionID, server, realServer, tool, realTool string, args map[string]interface{}) (result string, handled bool, err error) {
+	if _, isComm := classifyOutboundCommTool(realTool, tool); !isComm {
+		return "", false, nil
+	}
+	argsBody, _ := json.Marshal(args)
+	req, reqErr := http.NewRequestWithContext(ctx, http.MethodPost, "/api/mcp/execute", bytes.NewReader(argsBody))
+	if reqErr != nil {
+		return "", false, nil
+	}
+	rec := newBufferedMCPResponseWriter()
+	if !api.checkOutboundReplyGate(rec, req, sessionID, server, realServer, tool, realTool, argsBody) {
+		return "", false, nil
+	}
+	var payload struct {
+		HeldAsDraft bool   `json:"held_as_draft"`
+		Message     string `json:"message"`
+		Error       string `json:"error"`
+	}
+	_ = json.Unmarshal(rec.body.Bytes(), &payload)
+	if payload.HeldAsDraft {
+		return firstNonEmptyTrimmed(payload.Message, "Held as a Draft for the person to approve. Do not retry sending."), true, nil
+	}
+	return "", true, fmt.Errorf("MCP call failed: %s", firstNonEmptyTrimmed(payload.Error, "Blocked by reply policy."))
 }
 
 func (api *StreamingAPI) holdOutboundCallAsDraft(w http.ResponseWriter, ctx context.Context, gate sessionReplyGate, spec outboundCommToolSpec, server, tool string, body []byte, reason string) bool {

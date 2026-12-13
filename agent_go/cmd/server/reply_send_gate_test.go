@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -474,5 +475,113 @@ func TestHeldReplyDraftSignalsSessionNeedsUserInput(t *testing.T) {
 	}
 	if got := api.resolveSlackDraftLabel(context.Background(), "owner-1", sessionID, "", "U0PERSON01", "Teammate Two"); got != "Teammate Two" {
 		t.Fatalf("resolveSlackDraftLabel resolved name = %q, want Teammate Two", got)
+	}
+}
+
+func TestOutboundReplySendGateScheduleAndMCPExecutePaths(t *testing.T) {
+	// Single source of truth: slack_schedule_message and slack_post_message are outbound Slack sends,
+	// while slack_send_message_draft (UI draft only) is not.
+	for _, tool := range []string{"slack_schedule_message", "slack_c-123__slack_schedule_message", "slack_post_message"} {
+		if spec, ok := classifyOutboundCommTool(tool, tool); !ok || spec.isReaction || spec.source != apicontract.ReplyWaitSourceSlack {
+			t.Fatalf("expected %q to classify as Slack outbound send, got %+v %v", tool, spec, ok)
+		}
+	}
+	if _, ok := classifyOutboundCommTool("slack_send_message_draft", "slack_send_message_draft"); ok {
+		t.Fatal("slack_send_message_draft must not be classified as an outbound send")
+	}
+
+	api, files, mu := newTestReplyGateEnv(t, true)
+	sessionID := "session-schedule-gate-test"
+	defer clearSessionReplyGate(sessionID)
+
+	// 1. POST /api/mcp/execute: Observe mode blocks slack_schedule_message and never calls next.
+	setSessionReplyGate(sessionID, sessionReplyGate{
+		ProjectID:     "proj-1",
+		WorkspacePath: "Crew/test-proj",
+		UserID:        "owner-1",
+		WatchID:       "cond-sched",
+		Source:        conditiontrigger.ReplySourceSlack,
+		ConnectionID:  "slack_c1",
+		TargetID:      "C0CHAN0001",
+		Label:         "#ops",
+		Mode:          conditiontrigger.ReplyModeObserve,
+	})
+	nextCalled := false
+	guarded := api.guardMCPExecuteReplyGate(func(w http.ResponseWriter, r *http.Request) {
+		nextCalled = true
+		body, _ := io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(body)
+	})
+
+	schedPayload := `{"server":"slack_c1","tool":"slack_c1__slack_schedule_message","session_id":"` + sessionID + `","args":{"channel_id":"C0CHAN0001","message":"Scheduled ping","post_at":1893456000}}`
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/mcp/execute", strings.NewReader(schedPayload))
+	guarded(rec, req)
+	if nextCalled {
+		t.Fatal("Observe mode must block slack_schedule_message on /api/mcp/execute before next runs")
+	}
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "reply_policy_observe") {
+		t.Fatalf("Observe /api/mcp/execute = %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Non-communication tool passes through /api/mcp/execute with its request body preserved.
+	workPayload := `{"server":"notion","tool":"notion_create_page","session_id":"` + sessionID + `","args":{"title":"Note"}}`
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/api/mcp/execute", strings.NewReader(workPayload))
+	guarded(rec, req)
+	if !nextCalled || rec.Code != http.StatusOK || rec.Body.String() != workPayload {
+		t.Fatalf("non-comm tool on /api/mcp/execute = next=%v code=%d body=%q", nextCalled, rec.Code, rec.Body.String())
+	}
+
+	// 2. call_mcp_tool bridge: Observe blocks with error; Draft holds as durable draft preserving post_at.
+	if _, handled, err := api.checkMCPCallToolReplyGate(context.Background(), sessionID, "slack_c1", "slack_c1", "slack_schedule_message", "slack_schedule_message", map[string]any{
+		"channel_id": "C0CHAN0001",
+		"message":    "Scheduled via call_mcp_tool",
+		"post_at":    1893456000,
+	}); !handled || err == nil || !strings.Contains(err.Error(), "Observe only") {
+		t.Fatalf("Observe call_mcp_tool = handled=%v err=%v", handled, err)
+	}
+
+	setSessionReplyGate(sessionID, sessionReplyGate{
+		ProjectID:     "proj-1",
+		WorkspacePath: "Crew/test-proj",
+		UserID:        "owner-1",
+		WatchID:       "cond-sched",
+		Source:        conditiontrigger.ReplySourceSlack,
+		ConnectionID:  "slack_c1",
+		TargetID:      "C0CHAN0001",
+		ThreadID:      "1796284443.679519",
+		Label:         "#ops",
+		Mode:          conditiontrigger.ReplyModeDraft,
+	})
+	nextCalled = false
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/api/mcp/execute", strings.NewReader(schedPayload))
+	guarded(rec, req)
+	if nextCalled || rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"held_as_draft":true`) {
+		t.Fatalf("Draft /api/mcp/execute = next=%v code=%d body=%s", nextCalled, rec.Code, rec.Body.String())
+	}
+
+	res, handled, err := api.checkMCPCallToolReplyGate(context.Background(), sessionID, "slack_c1", "slack_c1", "slack_schedule_message", "slack_schedule_message", map[string]any{
+		"channel_id": "C0CHAN0001",
+		"thread_ts":  "1796284443.679519",
+		"message":    "Scheduled via call_mcp_tool",
+		"post_at":    1893456000,
+	})
+	if !handled || err != nil || !strings.Contains(res, "Held as a Draft") {
+		t.Fatalf("Draft call_mcp_tool = handled=%v err=%v res=%q", handled, err, res)
+	}
+
+	mu.Lock()
+	draftRaw := files["Crew/test-proj/db/reply-drafts.json"]
+	mu.Unlock()
+	var doc replyDraftStoreDoc
+	if err := json.Unmarshal([]byte(draftRaw), &doc); err != nil || len(doc.Drafts) != 2 {
+		t.Fatalf("saved drafts = %s err=%v", draftRaw, err)
+	}
+	last := doc.Drafts[1]
+	if last.Tool != "slack_schedule_message" || last.Text != "Scheduled via call_mcp_tool" || last.Arguments["post_at"] == nil {
+		t.Fatalf("unexpected held schedule draft: %+v", last)
 	}
 }

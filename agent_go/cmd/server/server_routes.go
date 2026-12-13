@@ -371,7 +371,7 @@ func (api *StreamingAPI) newServerRouter() (*mux.Router, *mux.Router) {
 		return rec.body.Bytes(), rec.code, nil
 	}
 
-	apiRouter.HandleFunc("/mcp/execute", api.requireOwnBodySession(executorHandlers.HandleMCPExecute)).Methods("POST", "OPTIONS")
+	apiRouter.HandleFunc("/mcp/execute", api.requireOwnBodySession(api.guardMCPExecuteReplyGate(executorHandlers.HandleMCPExecute))).Methods("POST", "OPTIONS")
 	apiRouter.HandleFunc("/custom/execute", api.requireOwnBodySessionAlways(executorHandlers.HandleCustomExecute)).Methods("POST", "OPTIONS")
 
 	// Per-tool endpoints for code execution mode (bearer token auth, bypasses JWT)
