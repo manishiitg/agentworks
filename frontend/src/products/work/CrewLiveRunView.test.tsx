@@ -146,7 +146,7 @@ describe('CrewLiveRunView (#7543, #7648)', () => {
     expect(host.textContent).toContain('4 dead-letter jobs in pdf-export.')
   })
 
-  it('shows unified inline tool args/output, Raw toggle, and opens created files on click (#7648)', async () => {
+  it('defaults completed AI steps to Input + Output + file chips, and expands Agent trace for debugging (#7648, #7659)', async () => {
     const folder: RunFolderInfo = {
       name: 'run-7648',
       metadata: {
@@ -184,6 +184,7 @@ describe('CrewLiveRunView (#7543, #7648)', () => {
           result: 'Created file.',
           full_result: 'Created file agy_note.json (142 bytes).',
         },
+        { at: '2026-12-13T09:00:04Z', kind: 'said', text: 'Wrote agy_note.json successfully.' },
       ],
       next: 240,
     })
@@ -197,20 +198,29 @@ describe('CrewLiveRunView (#7543, #7648)', () => {
 
     await act(async () => root.render(<CrewLiveRunView workspacePath="Workflow/wf-1" folder={folder} tasks={[]} />))
 
-    // Expand tool card inline to see full JSON args + full output.
+    // Completed step shows Input, Output, and file chip by default; debug trace is collapsed.
+    expect(host.querySelector('[data-testid="agent-input-card"]')?.textContent).toContain('Write agy_note.json.')
+    expect(host.querySelector('[data-testid="agent-output-card"]')?.textContent).toContain('Wrote agy_note.json successfully.')
+    expect(host.querySelector('[data-testid="agent-trace-body"]')).toBeNull()
+
+    // Clicking the output file chip opens the inline file preview directly without opening the trace.
+    const outputChip = host.querySelector('[data-testid="output-file-chip-agy_note.json"]') as HTMLButtonElement
+    expect(outputChip).toBeTruthy()
+    await act(async () => outputChip.click())
+    expect(mocks.getFileContent).toHaveBeenCalledWith('Workflow/wf-1/runs/run-7648/agy_note.json')
+    expect(host.querySelector('[data-testid="project-file-preview"]')?.textContent).toContain('"cli": "agy-cli"')
+
+    // Expanding Agent trace reveals thinking, tool calls with full args/output, and Raw tab.
+    const traceToggle = host.querySelector('[data-testid="agent-trace-toggle"]') as HTMLButtonElement
+    await act(async () => traceToggle.click())
+    expect(host.querySelector('[data-testid="agent-trace-body"]')).toBeTruthy()
+
     const toolBtn = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes('write_file')) as HTMLButtonElement
     await act(async () => toolBtn.click())
     expect(host.textContent).toContain('Arguments')
     expect(host.textContent).toContain('Created file agy_note.json (142 bytes).')
 
-    // Click the matching file chip on the tool row -> opens inline preview pane with formatted JSON.
-    const chip = host.querySelector('[data-testid="tool-file-chip-agy_note.json"]') as HTMLButtonElement
-    expect(chip).toBeTruthy()
-    await act(async () => chip.click())
-    expect(mocks.getFileContent).toHaveBeenCalledWith('Workflow/wf-1/runs/run-7648/agy_note.json')
-    expect(host.querySelector('[data-testid="project-file-preview"]')?.textContent).toContain('"cli": "agy-cli"')
-
-    // Switch agent bar to Raw -> loads raw provider log inline.
+    // Switch trace to Raw -> loads raw provider log inline.
     const rawTab = Array.from(host.querySelectorAll('button[role="tab"]')).find(b => b.textContent === 'Raw') as HTMLButtonElement
     await act(async () => rawTab.click())
     expect(host.querySelector('[data-testid="agent-raw-log"]')?.textContent).toContain('[tool_call]')

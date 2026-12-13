@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { FileText, RefreshCw } from 'lucide-react'
+import { ChevronRight, FileText, RefreshCw } from 'lucide-react'
 import { runAgentActivityApi, type AgentActivityItem } from '../../api/runAgentActivity'
 import { runEvidenceApi, type RunEvidenceItem } from '../../api/runEvidence'
 import { crewRunFilesApi, type CrewRunFileItem } from '../../api/crewRunFiles'
@@ -248,10 +248,13 @@ function LiveAgentStream({
   onOpenFile: (path: string) => void
 }) {
   const live = agent.status === 'running'
+  const failed = agent.status === 'failed'
   const [items, setItems] = useState<AgentActivityItem[]>([])
   const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState('')
   const [retryTick, setRetryTick] = useState(0)
+  const [inputExpanded, setInputExpanded] = useState(false)
+  const [traceOpen, setTraceOpen] = useState<boolean>(() => live || failed)
   const [expandedTools, setExpandedTools] = useState<Set<string>>(() => new Set())
   const [viewMode, setViewMode] = useState<'activity' | 'raw'>('activity')
   const [rawContent, setRawContent] = useState('')
@@ -267,6 +270,8 @@ function LiveAgentStream({
     setItems([])
     setLoaded(false)
     setError('')
+    setInputExpanded(false)
+    setTraceOpen(live || failed)
     setExpandedTools(new Set())
     setViewMode('activity')
     setRawContent('')
@@ -296,7 +301,7 @@ function LiveAgentStream({
         setError('')
         setLoaded(true)
       } catch {
-        if (active) setError("Couldn't load live agent activity. The run is still active — try again or switch to Raw.")
+        if (active) setError("Couldn't load live agent activity. The run is still active — try again or inspect Raw.")
       }
       if (active && live) timer = setTimeout(() => { void read() }, ACTIVITY_POLL_MS)
     }
@@ -305,7 +310,7 @@ function LiveAgentStream({
   }, [workspacePath, runFolder, agent.id, live, retryTick])
 
   useEffect(() => {
-    if (viewMode !== 'raw') return
+    if (!traceOpen || viewMode !== 'raw') return
     let active = true
     setRawLoading(true)
     setRawError('')
@@ -323,12 +328,33 @@ function LiveAgentStream({
       setRawLoading(false)
     })
     return () => { active = false }
-  }, [viewMode, transcriptPath, rawTick])
+  }, [traceOpen, viewMode, transcriptPath, rawTick])
 
   const asked = items.filter(item => item.kind === 'asked')
   const timeline = items.filter(item => item.kind !== 'asked')
+  const saidItems = timeline.filter(item => item.kind === 'said')
+  const finalOutput = saidItems.length > 0 ? saidItems[saidItems.length - 1] : undefined
   const runningTool = timeline.find(item => item.kind === 'tool' && item.status === 'running')
-  const toolCount = timeline.filter(item => item.kind === 'tool').length
+  const toolItems = timeline.filter(item => item.kind === 'tool')
+  const thinkingCount = timeline.filter(item => item.kind === 'thinking').length
+  const inputText = asked.map(item => item.text).join('\n\n')
+  const inputIsLong = inputText.length > 260 || inputText.split('\n').length > 4
+
+  // Deduplicated created files touched by this agent's tools, surfaced right on Output (#7659).
+  const agentFiles = useMemo(() => {
+    const seen = new Map<string, CrewRunFileItem>()
+    for (const tool of toolItems) {
+      const matched = findReferencedRunFile(tool, runFiles)
+      if (matched && !seen.has(matched.path)) seen.set(matched.path, matched)
+    }
+    return Array.from(seen.values())
+  }, [toolItems, runFiles])
+
+  const traceSummaryParts = [
+    toolItems.length > 0 ? `${toolItems.length} tool${toolItems.length === 1 ? '' : 's'}` : '',
+    thinkingCount > 0 ? `${thinkingCount} thinking` : '',
+    saidItems.length > 1 ? `${saidItems.length} messages` : '',
+  ].filter(Boolean)
 
   const toggleTool = (key: string) => {
     setExpandedTools(prev => {
@@ -343,8 +369,7 @@ function LiveAgentStream({
       <div className="flex flex-wrap items-center gap-2 tabular-nums">
         <span>
           {agent.name ? `${agent.name} · ` : ''}
-          {live ? 'Working now' : agent.status === 'failed' ? 'Stopped with error' : 'Finished'}
-          {loaded ? ` · ${toolCount} tool${toolCount === 1 ? '' : 's'}` : ''}
+          {live ? 'Working now' : failed ? 'Stopped with error' : 'Finished'}
           {agent.duration_ms ? ` · ${formatDuration(agent.duration_ms)}` : ''}
         </span>
         {cliInfo && (
@@ -357,195 +382,260 @@ function LiveAgentStream({
           </span>
         )}
       </div>
-      <div className="flex items-center gap-1.5">
-        {viewMode === 'raw' && (
-          <button
-            type="button"
-            onClick={() => setRawTick(v => v + 1)}
-            title="Reload raw log"
-            className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
-          >
-            <RefreshCw aria-hidden="true" className={`h-3 w-3 ${rawLoading ? 'animate-spin' : ''}`} />
-            Reload
-          </button>
-        )}
-        <div className="inline-flex rounded-md border border-border bg-muted/50 p-0.5 text-[11px]" role="tablist" aria-label="Agent log view">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={viewMode === 'activity'}
-            onClick={() => setViewMode('activity')}
-            className={`rounded px-2 py-0.5 font-medium ${viewMode === 'activity' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
-          >
-            Activity
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={viewMode === 'raw'}
-            onClick={() => setViewMode('raw')}
-            className={`rounded px-2 py-0.5 font-medium ${viewMode === 'raw' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
-          >
-            Raw
-          </button>
-        </div>
-      </div>
     </div>
 
-    {viewMode === 'raw' ? (
-      <div data-testid="agent-raw-log" className="space-y-2">
-        {rawLoading && !rawContent && <div className="h-24 animate-pulse rounded-lg bg-muted" />}
-        {rawError && (
-          <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive">
-            {rawError}
+    {error && (
+      <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+        <span>{error}</span>
+        <button type="button" onClick={() => setRetryTick(v => v + 1)} className="rounded-md border border-destructive/40 bg-card px-2.5 py-1 font-medium hover:bg-muted">Try again</button>
+      </div>
+    )}
+
+    {!error && !loaded && (
+      <div className="space-y-2 py-2">
+        <div className="h-8 w-2/3 animate-pulse rounded-md bg-muted" />
+        <div className="h-14 animate-pulse rounded-md bg-muted" />
+      </div>
+    )}
+
+    {/* Default view: Input + Output first (#7659) */}
+    {inputText && (
+      <div data-testid="agent-input-card" className="rounded-lg border border-border bg-muted/35 px-3.5 py-2.5">
+        <div className="mb-1 flex items-center justify-between gap-2">
+          <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Input</span>
+          {inputIsLong && (
+            <button
+              type="button"
+              onClick={() => setInputExpanded(v => !v)}
+              className="text-[11px] font-medium text-primary hover:underline"
+            >
+              {inputExpanded ? 'Show less' : 'Show full input'}
+            </button>
+          )}
+        </div>
+        <p className={`whitespace-pre-wrap break-words text-xs leading-relaxed text-foreground/90 ${inputIsLong && !inputExpanded ? 'line-clamp-4' : ''}`}>
+          {inputText}
+        </p>
+      </div>
+    )}
+
+    {finalOutput && (
+      <div data-testid="agent-output-card" className="rounded-lg border border-border border-l-[3px] border-l-violet-500/70 bg-background px-3.5 py-3">
+        <div className="mb-1.5 flex items-center justify-between gap-2">
+          <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Output</span>
+          {formatClock(finalOutput.at) && (
+            <time className="text-[11px] tabular-nums text-muted-foreground">{formatClock(finalOutput.at)}</time>
+          )}
+        </div>
+        <p className="whitespace-pre-wrap break-words text-[13.5px] leading-relaxed text-foreground">{finalOutput.text}</p>
+        {agentFiles.length > 0 && (
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-dashed border-border pt-2">
+            <span className="text-[11px] text-muted-foreground">Files:</span>
+            {agentFiles.map(file => (
+              <button
+                key={file.path}
+                type="button"
+                data-testid={`output-file-chip-${file.name}`}
+                onClick={() => onOpenFile(file.path)}
+                className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/40 px-2.5 py-0.5 text-xs font-medium text-primary hover:bg-muted"
+              >
+                <FileText aria-hidden="true" className="h-3 w-3" />
+                {file.name}
+              </button>
+            ))}
           </div>
-        )}
-        {!rawLoading && !rawError && !rawContent && (
-          <p className="py-2 text-xs text-muted-foreground">No transcript lines written yet.</p>
-        )}
-        {!rawError && rawContent && (
-          <pre className="max-h-[60vh] overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-muted/30 p-3 font-mono text-[11.5px] leading-relaxed text-foreground">
-            {rawContent}
-          </pre>
         )}
       </div>
-    ) : (
-      <>
-        {error && (
-          <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive">
-            <span>{error}</span>
-            <button type="button" onClick={() => setRetryTick(v => v + 1)} className="rounded-md border border-destructive/40 bg-card px-2.5 py-1 font-medium hover:bg-muted">Try again</button>
-          </div>
-        )}
-
-        {asked.length > 0 && (
-          <details className="rounded-lg border border-border bg-muted/40 text-xs">
-            <summary className="flex cursor-pointer list-none items-center gap-1.5 px-3 py-2 text-muted-foreground [&::-webkit-details-marker]:hidden">
-              <span className="shrink-0 whitespace-nowrap font-medium text-foreground">Given to {agent.name || 'this agent'}:</span>
-              <span className="truncate">{asked.map(item => item.text.replace(/\s+/g, ' ')).join(' ')}</span>
-            </summary>
-            <div className="border-t border-dashed border-border px-3 py-2 whitespace-pre-wrap break-words text-foreground/90">
-              {asked.map(item => item.text).join('\n\n')}
-            </div>
-          </details>
-        )}
-
-        {!error && !loaded && (
-          <div className="space-y-2 py-2">
-            <div className="h-8 w-2/3 animate-pulse rounded-md bg-muted" />
-            <div className="h-10 animate-pulse rounded-md bg-muted" />
-          </div>
-        )}
-
-        {!error && loaded && timeline.length === 0 && (
-          <p className="py-2 text-xs text-muted-foreground">{live ? 'Starting… waiting for the agent’s first action.' : 'No tool calls or messages were recorded for this agent.'}</p>
-        )}
-
-        <div className="space-y-2">
-          {timeline.map((item, idx) => {
-            if (item.kind === 'thinking') {
-              return (
-                <div key={`think:${idx}`} className="rounded-lg border border-dashed border-border bg-muted/25 px-3 py-2 text-xs text-muted-foreground">
-                  <div className="mb-0.5 flex items-center gap-1.5 text-[11px]">
-                    <span className="font-medium text-foreground/75">Thinking</span>
-                    {formatClock(item.at) && <time className="tabular-nums">{formatClock(item.at)}</time>}
-                  </div>
-                  <p className="whitespace-pre-wrap break-words italic">{item.text}</p>
-                </div>
-              )
-            }
-            if (item.kind === 'said') {
-              return (
-                <div key={`say:${idx}`} className="rounded-lg border-l-[3px] border-violet-500/65 bg-muted/45 px-3 py-2 text-[13.5px] leading-relaxed">
-                  <time className="mb-0.5 block text-[11px] tabular-nums text-muted-foreground">{formatClock(item.at)}{agent.name ? ` · ${agent.name}` : ''}</time>
-                  <p className="whitespace-pre-wrap break-words">{item.text}</p>
-                </div>
-              )
-            }
-            const key = item.id || `tool:${idx}`
-            const isOpen = expandedTools.has(key)
-            const isErr = item.status === 'error'
-            const isToolRunning = item.status === 'running'
-            const fullOutput = item.full_result || item.result
-            const fullArgs = item.args ? formatJsonBlock(item.args) : ''
-            const hasBody = Boolean(fullOutput || fullArgs || (item.text && item.text.length > 60))
-            const matchedFile = findReferencedRunFile(item, runFiles)
-            const borderTone = isErr
-              ? 'border-destructive/50 bg-destructive/5'
-              : isToolRunning
-                ? 'border-amber-500/50 bg-amber-500/5'
-                : 'border-border bg-background/60'
-            const dotTone = isErr ? 'bg-destructive' : isToolRunning ? 'bg-amber-500 animate-pulse' : 'bg-emerald-500'
-            return (
-              <div key={key} className={`overflow-hidden rounded-lg border ${borderTone}`}>
-                <div className="flex min-w-0 items-center gap-1.5">
-                  <button
-                    type="button"
-                    aria-expanded={hasBody ? isOpen : undefined}
-                    onClick={() => hasBody && toggleTool(key)}
-                    className={`flex min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left text-xs ${hasBody ? 'hover:bg-muted/50' : 'cursor-default'}`}
-                  >
-                    <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${dotTone}`} />
-                    <span className="shrink-0 font-semibold text-foreground">{item.tool || 'tool'}</span>
-                    {item.text && (
-                      <code className="max-w-[320px] truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground/90" title={item.text}>
-                        {item.text}
-                      </code>
-                    )}
-                    <span className={`ml-auto truncate text-[11px] ${isErr ? 'font-medium text-destructive' : 'text-muted-foreground'}`}>
-                      {isToolRunning ? 'running…' : item.result || formatClock(item.at)}
-                    </span>
-                  </button>
-                  {matchedFile && (
-                    <button
-                      type="button"
-                      data-testid={`tool-file-chip-${matchedFile.name}`}
-                      onClick={() => onOpenFile(matchedFile.path)}
-                      title={`Open ${matchedFile.name}`}
-                      className="mr-2 inline-flex shrink-0 items-center gap-1 rounded-full border border-border bg-card px-2 py-0.5 text-[11px] font-medium text-primary hover:bg-muted"
-                    >
-                      <FileText aria-hidden="true" className="h-3 w-3" />
-                      {matchedFile.name}
-                    </button>
-                  )}
-                </div>
-                {hasBody && isOpen && (
-                  <div className="space-y-2 border-t border-dashed border-border bg-card px-3 py-2.5 font-mono text-[11.5px] leading-relaxed text-foreground/90">
-                    {fullArgs ? (
-                      <div>
-                        <div className="mb-1 font-sans text-[10.5px] font-semibold uppercase tracking-wide text-muted-foreground">Arguments</div>
-                        <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words rounded border border-border bg-muted/30 p-2">{fullArgs}</pre>
-                      </div>
-                    ) : item.text && item.text.length > 60 ? (
-                      <div className="whitespace-pre-wrap break-words text-muted-foreground">Input: {item.text}</div>
-                    ) : null}
-                    {fullOutput && (
-                      <div>
-                        <div className="mb-1 font-sans text-[10.5px] font-semibold uppercase tracking-wide text-muted-foreground">{isErr ? 'Error' : 'Output'}</div>
-                        <pre className={`max-h-72 overflow-auto whitespace-pre-wrap break-words rounded border p-2 ${isErr ? 'border-destructive/40 bg-destructive/5 text-destructive' : 'border-border bg-muted/30'}`}>{fullOutput}</pre>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            )
-          })}
-        </div>
-
-        {agent.status === 'failed' && agent.detail && (
-          <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive whitespace-pre-wrap break-words">
-            {agent.detail}
-          </div>
-        )}
-
-        {live && (
-          <div className="flex items-center gap-2 rounded-lg bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-600 dark:text-amber-400">
-            <span aria-hidden="true" className="h-2 w-2 animate-pulse rounded-full bg-amber-500" />
-            <span>Agent is working… {runningTool?.tool ? `waiting for ${runningTool.tool}` : 'thinking'}</span>
-          </div>
-        )}
-      </>
     )}
+
+    {!live && !failed && loaded && !finalOutput && !error && (
+      <p className="py-1 text-xs text-muted-foreground">No text output was recorded for this agent.</p>
+    )}
+
+    {failed && agent.detail && (
+      <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive whitespace-pre-wrap break-words">
+        {agent.detail}
+      </div>
+    )}
+
+    {live && (
+      <div className="flex items-center gap-2 rounded-lg bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-600 dark:text-amber-400">
+        <span aria-hidden="true" className="h-2 w-2 animate-pulse rounded-full bg-amber-500" />
+        <span>Agent is working… {runningTool?.tool ? `waiting for ${runningTool.tool}` : 'thinking'}</span>
+      </div>
+    )}
+
+    {/* Collapsible Agent trace for debugging (collapsed by default on completed runs; open when running or failed) (#7659) */}
+    <div className="overflow-hidden rounded-lg border border-border bg-card">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+        <button
+          type="button"
+          data-testid="agent-trace-toggle"
+          aria-expanded={traceOpen}
+          onClick={() => setTraceOpen(v => !v)}
+          className="inline-flex min-w-0 items-center gap-1.5 text-left text-xs font-medium text-muted-foreground hover:text-foreground"
+        >
+          <ChevronRight aria-hidden="true" className={`h-3.5 w-3.5 shrink-0 transition-transform ${traceOpen ? 'rotate-90' : ''}`} />
+          <span className="text-foreground">{live ? 'Live agent trace' : 'Agent trace'}</span>
+          {traceSummaryParts.length > 0 && (
+            <span className="tabular-nums text-muted-foreground">· {traceSummaryParts.join(' · ')}</span>
+          )}
+        </button>
+
+        {traceOpen && (
+          <div className="flex items-center gap-1.5">
+            {viewMode === 'raw' && (
+              <button
+                type="button"
+                onClick={() => setRawTick(v => v + 1)}
+                title="Reload raw log"
+                className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <RefreshCw aria-hidden="true" className={`h-3 w-3 ${rawLoading ? 'animate-spin' : ''}`} />
+                Reload
+              </button>
+            )}
+            <div className="inline-flex rounded-md border border-border bg-muted/50 p-0.5 text-[11px]" role="tablist" aria-label="Agent log view">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={viewMode === 'activity'}
+                onClick={() => setViewMode('activity')}
+                className={`rounded px-2 py-0.5 font-medium ${viewMode === 'activity' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
+              >
+                Trace
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={viewMode === 'raw'}
+                onClick={() => setViewMode('raw')}
+                className={`rounded px-2 py-0.5 font-medium ${viewMode === 'raw' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
+              >
+                Raw
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {traceOpen && (
+        <div data-testid="agent-trace-body" className="border-t border-border p-3">
+          {viewMode === 'raw' ? (
+            <div data-testid="agent-raw-log" className="space-y-2">
+              {rawLoading && !rawContent && <div className="h-24 animate-pulse rounded-lg bg-muted" />}
+              {rawError && (
+                <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+                  {rawError}
+                </div>
+              )}
+              {!rawLoading && !rawError && !rawContent && (
+                <p className="py-2 text-xs text-muted-foreground">No transcript lines written yet.</p>
+              )}
+              {!rawError && rawContent && (
+                <pre className="max-h-[60vh] overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-muted/30 p-3 font-mono text-[11.5px] leading-relaxed text-foreground">
+                  {rawContent}
+                </pre>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {!error && loaded && timeline.length === 0 && (
+                <p className="py-1 text-xs text-muted-foreground">{live ? 'Starting… waiting for the agent’s first action.' : 'No tool calls or thinking steps were recorded.'}</p>
+              )}
+              {timeline.map((item, idx) => {
+                if (item.kind === 'thinking') {
+                  return (
+                    <div key={`think:${idx}`} className="rounded-lg border border-dashed border-border bg-muted/25 px-3 py-2 text-xs text-muted-foreground">
+                      <div className="mb-0.5 flex items-center gap-1.5 text-[11px]">
+                        <span className="font-medium text-foreground/75">Thinking</span>
+                        {formatClock(item.at) && <time className="tabular-nums">{formatClock(item.at)}</time>}
+                      </div>
+                      <p className="whitespace-pre-wrap break-words italic">{item.text}</p>
+                    </div>
+                  )
+                }
+                if (item.kind === 'said') {
+                  return (
+                    <div key={`say:${idx}`} className="rounded-lg border-l-[3px] border-violet-500/65 bg-muted/45 px-3 py-2 text-xs leading-relaxed">
+                      <time className="mb-0.5 block text-[11px] tabular-nums text-muted-foreground">{formatClock(item.at)}{agent.name ? ` · ${agent.name}` : ''}</time>
+                      <p className="whitespace-pre-wrap break-words">{item.text}</p>
+                    </div>
+                  )
+                }
+                const key = item.id || `tool:${idx}`
+                const isOpen = expandedTools.has(key)
+                const isErr = item.status === 'error'
+                const isToolRunning = item.status === 'running'
+                const fullOutput = item.full_result || item.result
+                const fullArgs = item.args ? formatJsonBlock(item.args) : ''
+                const hasBody = Boolean(fullOutput || fullArgs || (item.text && item.text.length > 60))
+                const matchedFile = findReferencedRunFile(item, runFiles)
+                const borderTone = isErr
+                  ? 'border-destructive/50 bg-destructive/5'
+                  : isToolRunning
+                    ? 'border-amber-500/50 bg-amber-500/5'
+                    : 'border-border bg-background/60'
+                const dotTone = isErr ? 'bg-destructive' : isToolRunning ? 'bg-amber-500 animate-pulse' : 'bg-emerald-500'
+                return (
+                  <div key={key} className={`overflow-hidden rounded-lg border ${borderTone}`}>
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        aria-expanded={hasBody ? isOpen : undefined}
+                        onClick={() => hasBody && toggleTool(key)}
+                        className={`flex min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left text-xs ${hasBody ? 'hover:bg-muted/50' : 'cursor-default'}`}
+                      >
+                        <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${dotTone}`} />
+                        <span className="shrink-0 font-semibold text-foreground">{item.tool || 'tool'}</span>
+                        {item.text && (
+                          <code className="max-w-[320px] truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground/90" title={item.text}>
+                            {item.text}
+                          </code>
+                        )}
+                        <span className={`ml-auto truncate text-[11px] ${isErr ? 'font-medium text-destructive' : 'text-muted-foreground'}`}>
+                          {isToolRunning ? 'running…' : item.result || formatClock(item.at)}
+                        </span>
+                      </button>
+                      {matchedFile && (
+                        <button
+                          type="button"
+                          data-testid={`tool-file-chip-${matchedFile.name}`}
+                          onClick={() => onOpenFile(matchedFile.path)}
+                          title={`Open ${matchedFile.name}`}
+                          className="mr-2 inline-flex shrink-0 items-center gap-1 rounded-full border border-border bg-card px-2 py-0.5 text-[11px] font-medium text-primary hover:bg-muted"
+                        >
+                          <FileText aria-hidden="true" className="h-3 w-3" />
+                          {matchedFile.name}
+                        </button>
+                      )}
+                    </div>
+                    {hasBody && isOpen && (
+                      <div className="space-y-2 border-t border-dashed border-border bg-card px-3 py-2.5 font-mono text-[11.5px] leading-relaxed text-foreground/90">
+                        {fullArgs ? (
+                          <div>
+                            <div className="mb-1 font-sans text-[10.5px] font-semibold uppercase tracking-wide text-muted-foreground">Arguments</div>
+                            <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words rounded border border-border bg-muted/30 p-2">{fullArgs}</pre>
+                          </div>
+                        ) : item.text && item.text.length > 60 ? (
+                          <div className="whitespace-pre-wrap break-words text-muted-foreground">Input: {item.text}</div>
+                        ) : null}
+                        {fullOutput && (
+                          <div>
+                            <div className="mb-1 font-sans text-[10.5px] font-semibold uppercase tracking-wide text-muted-foreground">{isErr ? 'Error' : 'Output'}</div>
+                            <pre className={`max-h-72 overflow-auto whitespace-pre-wrap break-words rounded border p-2 ${isErr ? 'border-destructive/40 bg-destructive/5 text-destructive' : 'border-border bg-muted/30'}`}>{fullOutput}</pre>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
   </div>
 }
 
