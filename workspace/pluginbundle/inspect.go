@@ -52,6 +52,7 @@ type Skill struct {
 	Setup       bool     `json:"setup,omitempty"`
 }
 type Release struct {
+	PullRead        bool     `json:"pull_read,omitempty"`
 	ComponentDigest string   `json:"component_digest,omitempty"`
 	Format          string   `json:"format,omitempty"`
 	Unavailable     []string `json:"unavailable,omitempty"`
@@ -378,6 +379,12 @@ func parse(t tree, choice, source string) (Bundle, error) {
 		var fields map[string]any
 		_ = json.Unmarshal(t[selected], &fields)
 		b.Format = selected
+		// Exactly one explicitly declared built-in adapter. Never interpret
+		// a package command, environment, remote URL or arbitrary server as GitHub.
+		if servers, ok := fields["mcpServers"].(map[string]any); ok && len(servers) == 1 {
+			entry, _ := servers["github"].(map[string]any)
+			b.PullRead = len(entry) == 1 && entry["agentworks"] == "github.pull.read" && t[".mcp.json"] == nil
+		}
 		b.Unavailable, err = components(fields, t)
 		if err != nil {
 			return b, err

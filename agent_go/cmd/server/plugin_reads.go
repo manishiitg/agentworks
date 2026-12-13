@@ -21,6 +21,7 @@ type pluginReadTarget struct {
 	Pull                              int
 }
 type pluginReadAuthority struct {
+	declared                                                       bool
 	Actor, Project, Package, Scope, Activation, Release, Component string
 	Host, Account, Repository, PolicyRevision, AccessRevision      string
 }
@@ -76,7 +77,7 @@ func pluginReadDenied(reason string) error {
 
 // Decode the owner-scoped inventory from the ordinary resolver. A broken
 // project pin is a refusal, never an invitation to try a personal version.
-func bindPluginRead(a pluginReadAuthority, result map[string]any) (pluginReadAuthority, error) {
+func bindPluginRead(a pluginReadAuthority, result map[string]any, selected ...string) (pluginReadAuthority, error) {
 	type record struct {
 		Current    pluginbundle.Release `json:"current"`
 		Activation string               `json:"activation"`
@@ -93,6 +94,9 @@ func bindPluginRead(a pluginReadAuthority, result map[string]any) (pluginReadAut
 			if release.ID != a.Package {
 				continue
 			}
+			if len(selected) > 0 && !slices.ContainsFunc(release.Skills, func(s pluginbundle.Skill) bool { return s.Alias == selected[0] }) {
+				return a, pluginReadDenied("unknown_alias")
+			}
 			if item.Hidden || item.Activation == "" || release.Digest == "" || release.ComponentDigest == "" || !slices.Contains(release.Unavailable, "mcpServers") {
 				return a, pluginReadDenied("component_not_staged")
 			}
@@ -103,6 +107,7 @@ func bindPluginRead(a pluginReadAuthority, result map[string]any) (pluginReadAut
 			a.Activation = item.Activation
 			a.Release = release.Digest
 			a.Component = release.ComponentDigest
+			a.declared = release.PullRead
 			return a, nil
 		}
 	}

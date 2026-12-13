@@ -194,6 +194,8 @@ type ActiveSessionInfo struct {
 
 // StreamingAPI represents the streaming API server
 type StreamingAPI struct {
+	pluginReadOnce    sync.Once
+	pluginBroker      *pluginReadBroker
 	desktopFailedAcks desktopFailedAckCache
 	crewPanels        crewPanelCache
 
@@ -3596,6 +3598,11 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 		if err := api.saveRestartContinueRequest(r.Context(), currentUserID, sessionID, queryID, queryRequestWithEffectiveRuntime(req, finalProvider, finalModelID)); err != nil {
 			log.Printf("[RESTART_CONTINUE] session=%s turn=%s action=skip reason=config_write_failed", sessionID, queryID)
 		}
+	}
+	if req.pluginTurn.file != "" && personTypedChatTurn(r.Context(), req, sessionID, crewAskOnly) && isPersonTypedTurnRequest(req) && req.worker == nil && req.AgentMessageID == "" && req.CrewGuestCaller == "" && !req.AgentMessageFromOtherPerson && !req.PinRunMode {
+		req.pluginTurn.session = sessionID
+		req.pluginTurn.run = queryID
+		req.pluginTurn.provider = finalProvider
 	}
 	api.trackConversationTurnStart(queryID, sessionID, req)
 	if idleRun == nil {
