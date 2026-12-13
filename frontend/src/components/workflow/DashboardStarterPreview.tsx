@@ -15,7 +15,7 @@ const examples = [
 const story = [
   { title: 'What changed this week?', body: 'The sample team completed more work as the week progressed.', detail: '4 on Monday → 15 on Friday' },
   { title: 'Explore the detail', body: 'Bring charts, research, documents and explanations into the same view.', detail: 'A briefing your team can explore' },
-  { title: 'Tell the story your way', body: 'Your dashboard can include interactive presentations, animation and video.', detail: 'Choose the style in chat' },
+  { title: 'Tell the story your way', body: 'Your app can include interactive presentations, animation and video.', detail: 'Choose the style in chat' },
 ]
 
 export function DashboardStarterPreview() {
@@ -27,11 +27,11 @@ export function DashboardStarterPreview() {
   const topicId = useId()
   const panelId = useId()
   const currentStory = story[slide]
-  return <section aria-label="Try dashboard examples" className="mb-7 overflow-hidden rounded-xl border border-border bg-muted/15 text-left">
+  return <section aria-label="Try app examples" className="mb-7 overflow-hidden rounded-xl border border-border bg-muted/15 text-left">
     <div className="flex flex-wrap items-center justify-between gap-1 border-b border-border px-4 py-2.5 text-[10px] text-muted-foreground">
       <span>Explore what you can build</span><span>Demo · sample data</span>
     </div>
-    <div role="group" aria-label="Dashboard examples" className="flex gap-1 border-b border-border p-1.5">
+    <div role="group" aria-label="App examples" className="flex gap-1 border-b border-border p-1.5">
       {examples.map(({ id, label, icon: Icon }) => <button key={id} type="button" aria-pressed={example === id} aria-controls={panelId} onClick={() => setExample(id)} className={`flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md px-1 py-2 text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${example === id ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:bg-muted hover:text-foreground'}`}>
         <Icon aria-hidden="true" className="hidden h-3.5 w-3.5 shrink-0 sm:block" />{label}
       </button>)}
@@ -77,7 +77,7 @@ export function DashboardStarterPreview() {
       </>}
     </div>
     <div className="space-y-3 border-t border-border px-4 py-3">
-      <div className="flex items-center gap-2 text-[10px] text-muted-foreground"><MessageCircle aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />Add agent chat inside your dashboard.</div>
+      <div className="flex items-center gap-2 text-[10px] text-muted-foreground"><MessageCircle aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />Ask your agent to update the app in project chat.</div>
       <div className="flex items-start gap-2">
         <Users aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
         <div>

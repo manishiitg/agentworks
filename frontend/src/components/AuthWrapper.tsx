@@ -22,7 +22,7 @@ const DesktopConnections = lazy(() => import("./workspace/DesktopConnections").t
 const ProductRouteBoundary = lazy(() => import("./ProductRouteBoundary").then(module => ({ default: module.ProductRouteBoundary })));
 const ReportPage = lazy(() => import('../pages/ReportPage').then(module => ({ default: module.ReportPage })));
 const DashboardShortLink = lazy(() => import('./DashboardShortLink').then(module => ({ default: module.DashboardShortLink })));
-const openingPage = <div role="status" className="grid min-h-screen place-items-center text-sm">Opening dashboard…</div>;
+const openingPage = <div role="status" className="grid min-h-screen place-items-center text-sm">Opening page…</div>;
 const AgentBridgeApp = lazy(() => import('../products/bullpen/AgentBridgeApp'));
 const MCPAccountSignIn = lazy(() => import('../pages/MCPAccountSignIn'));
 const AppearancePreviewPage = lazy(() => import('./appearance/AppearancePreviewPage'));

@@ -1,4 +1,4 @@
-/** The opaque document transport used by website dashboards and previews. */
+/** The opaque document transport used by website apps and previews. */
 export function isReportDocumentMessage(event: MessageEvent, child: Window | null, channel: string): boolean {
   return Boolean(child && event.source === child && event.data?.channel === channel)
 }
@@ -32,11 +32,11 @@ export class ReportDocumentBridge {
     const destination = event.source as Window
     try {
       const handler = this.handlers.get(method)
-      if (!handler || !Array.isArray(args)) throw new Error('This dashboard operation is unavailable.')
+      if (!handler || !Array.isArray(args)) throw new Error('This app operation is unavailable.')
       const result = await handler(...args)
       if (!this.disposed && typeof id === 'number') destination.postMessage({ channel: this.channel, id, value: result }, '*')
     } catch (reason) {
-      if (!this.disposed && typeof id === 'number') destination.postMessage({ channel: this.channel, id, error: reason instanceof Error ? reason.message : 'The dashboard operation failed.' }, '*')
+      if (!this.disposed && typeof id === 'number') destination.postMessage({ channel: this.channel, id, error: reason instanceof Error ? reason.message : 'The app operation failed.' }, '*')
     }
   }
 
@@ -46,10 +46,10 @@ export class ReportDocumentBridge {
   }
 
   request(method: string, args: unknown[] = []): Promise<unknown> {
-    if (this.disposed) return Promise.reject(new Error('This dashboard document changed.'))
+    if (this.disposed) return Promise.reject(new Error('This app document changed.'))
     const id = ++this.sequence
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { this.pending.delete(id); reject(new Error('The dashboard did not answer. Try again.')) }, 90_000)
+      const timer = setTimeout(() => { this.pending.delete(id); reject(new Error('The app did not answer. Try again.')) }, 90_000)
       this.pending.set(id, { resolve, reject, timer })
       this.target()?.postMessage({ channel: this.channel, id, method, args }, '*')
     })
@@ -62,7 +62,7 @@ export class ReportDocumentBridge {
   dispose() {
     this.disposed = true
     window.removeEventListener('message', this.receive)
-    for (const pending of this.pending.values()) { clearTimeout(pending.timer); pending.reject(new Error('This dashboard document changed.')) }
+    for (const pending of this.pending.values()) { clearTimeout(pending.timer); pending.reject(new Error('This app document changed.')) }
     this.pending.clear(); this.handlers.clear()
   }
 }

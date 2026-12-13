@@ -31,7 +31,7 @@ The project menu has two rows:
   Someone who should only see the dashboards gets the dashboard's own Share
   (Specific people). Read the Team procedure before invitations or folder changes.
 - **Online:** how everyone else reaches the project, in tabs: **Phone** (with
-  AgentBridge) on a Mac project, **Share agents**, **Slack** and **Dashboards**.
+  AgentBridge) on a Mac project, **Share agents**, **Slack** and **Apps**.
 
 - **Share agents** (an Online tab): each of your agents is one card: its name and where it runs,
   then **Share <agent> with your team**. When that is on, it helps teammates as it
@@ -53,7 +53,7 @@ diagnostics. Personal **Use Slack as me** stays in Connections.
 
 Where pages are: live dashboards (React apps with data) and motion pages are in the left menu under the project
 and open full width; Artifacts (plain HTML pages, no data) are on the right menu's **Artifacts** page and open
-beside the chat. Dashboards have no chat. Share an existing page with the four choices above, or ask whether to
+beside the chat. Apps have no chat. Share an existing page with the four choices above, or ask whether to
 create a standard dashboard when one is required (`create_dashboard=true` only after agreement). Listing or
 publishing an Action does not create a dashboard.
 

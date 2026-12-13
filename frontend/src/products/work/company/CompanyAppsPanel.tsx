@@ -11,7 +11,7 @@ import { CompanyVaultSharedTable } from './CompanyVaultSharedTable'
 import { SignInAppsPanel } from './SignInAppsPanel'
 
 /**
- * Company › Apps (#6340): an administrator picks the apps the company uses. They show in every project's Connections
+ * Company › Connections (#6340): an administrator picks the apps the company uses. They show in every project's Connections
  * list, where each person connects their own account with one click. Apps that need a company OAuth app get its setup
  * form here; until it is saved, people see "Waiting for your admin". The server decides who may change the list.
  */
@@ -27,7 +27,7 @@ export function CompanyAppsPanel() {
   const [removing, setRemoving] = useState<string | null>(null)
   const load = useCallback(async () => {
     try { setData(await companyAppsApi.adminList()); setLoadError('') }
-    catch (cause) { setLoadError(errorText(cause, 'Could not load the company’s apps.')) }
+    catch (cause) { setLoadError(errorText(cause, 'Could not load the company’s connections.')) }
   }, [])
   useEffect(() => { void load() }, [load])
 
@@ -52,7 +52,7 @@ export function CompanyAppsPanel() {
     setBusy(removing); setError('')
     try {
       await companyAppsApi.remove(removing)
-      setNotice(`${removing} removed from the company’s apps. Accounts people already connected keep working.`)
+      setNotice(`${removing} removed from the company’s connections. Accounts people already connected keep working.`)
       if (open === removing) setOpen(null)
       await load()
     } catch (cause) { setError(errorText(cause, `Could not remove ${removing}.`)) }
@@ -61,22 +61,22 @@ export function CompanyAppsPanel() {
 
   const q = query.trim().toLowerCase()
   const offered = (data?.catalog || []).filter(app => !q || app.name.toLowerCase().includes(q))
-  return <section aria-label="Company apps">
+  return <section aria-label="Company connections">
     {notice && <p role="status" className="mb-4 flex items-start gap-2 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300"><CheckCircle2 aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0"/><span>{notice}</span></p>}
     <div className="flex flex-wrap items-center gap-2">
-      <h2 className="flex-1 text-base font-semibold">Apps</h2>
-      {data && <Button size="sm" variant={adding ? 'outline' : 'default'} onClick={() => { setAdding(!adding); setQuery('') }}>{adding ? 'Done' : 'Add apps'}</Button>}
+      <h2 className="flex-1 text-base font-semibold">Connections</h2>
+      {data && <Button size="sm" variant={adding ? 'outline' : 'default'} onClick={() => { setAdding(!adding); setQuery('') }}>{adding ? 'Done' : 'Add connection'}</Button>}
     </div>
-    <p className="mb-4 mt-1 text-sm text-muted-foreground">The apps your company uses. They show in every project’s Connections list; each person connects their own account with one click.</p>
+    <p className="mb-4 mt-1 text-sm text-muted-foreground">Choose services for your projects. Each person connects their own account where required.</p>
     {loadError && <p role="alert" className="mb-4 text-xs text-destructive">{loadError} <button type="button" className="underline" onClick={() => void load()}>Try again</button></p>}
     {error && <p role="alert" className="mb-4 text-xs text-destructive">{error}</p>}
     {!data && !loadError && <p role="status" className="text-sm text-muted-foreground">Loading…</p>}
     {data && adding && <div className="mb-5">
       <label className="relative mb-3 block">
         <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground"/>
-        <Input aria-label="Search apps" className="pl-8" placeholder="Search apps" value={query} onChange={event => setQuery(event.target.value)} autoFocus/>
+        <Input aria-label="Search services" className="pl-8" placeholder="Search services" value={query} onChange={event => setQuery(event.target.value)} autoFocus/>
       </label>
-      {offered.length === 0 ? <p className="text-xs text-muted-foreground">{data.catalog.length ? 'No more apps match.' : 'Every app in the catalog is already on the list.'}</p>
+      {offered.length === 0 ? <p className="text-xs text-muted-foreground">{data.catalog.length ? 'No more services match.' : 'Every service in the catalog is already on the list.'}</p>
         : <div className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-2">
           {offered.map(app => <button key={app.name} type="button" disabled={!!busy} onClick={() => void add(app.name, app.needs_company_app)}
             className="flex items-center gap-2.5 rounded-lg border border-border bg-card p-2.5 text-left hover:border-primary disabled:opacity-60">
@@ -111,8 +111,8 @@ export function CompanyAppsPanel() {
       </div>)}
     </>}
     {data && data.apps.length === 0 && !adding && <div className="mt-4 rounded-lg border border-dashed border-border p-6 text-center">
-      <p className="text-sm font-medium">No company apps yet</p>
-      <p className="mt-1 text-xs text-muted-foreground">Use Add apps above to pick the apps your teams use, such as Linear, Notion or Jira.</p>
+      <p className="text-sm font-medium">No connections yet</p>
+      <p className="mt-1 text-xs text-muted-foreground">Choose Add connection to offer services such as Linear, Notion or Jira.</p>
     </div>}
     {data && data.apps.length > 0 && <>
       <p className="mb-2 mt-4 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Picked by you · {data.apps.length}</p>
@@ -123,7 +123,7 @@ export function CompanyAppsPanel() {
     </>}
     {data && <CompanyVaultSharedTable/>}
     <ConfirmationDialog isOpen={removing !== null} onClose={() => setRemoving(null)} onConfirm={() => void remove()} isLoading={!!removing && busy === removing} loadingText="Removing…"
-      title={`Remove ${removing ?? ''} from the company’s apps?`} confirmText="Remove"
+      title={`Remove ${removing ?? ''} from the company’s connections?`} confirmText="Remove"
       message="It stops showing in projects’ Connections lists. Accounts people already connected keep working."/>
   </section>
 }

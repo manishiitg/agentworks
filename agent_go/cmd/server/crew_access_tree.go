@@ -101,7 +101,7 @@ func crewAccessTreeLines(f crewAccessFacts) []crewAccessLine {
 			lines = append(lines, crewAccessLine{Kind: "in_team", Title: in.Name, Detail: in.Owner})
 		}
 		if f.Dashboard != "" {
-			lines = append(lines, crewAccessLine{Kind: "share", Title: "Dashboard", Detail: f.Dashboard})
+			lines = append(lines, crewAccessLine{Kind: "share", Title: "App", Detail: f.Dashboard})
 		}
 		return lines
 	}

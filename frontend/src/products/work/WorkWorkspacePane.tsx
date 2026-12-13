@@ -473,7 +473,7 @@ export const WorkWorkspacePane = memo(function WorkWorkspacePane({ workspacePath
             projectId={projectId}
             workspacePath={workspacePath}
             publishedView
-            emptyDescription={readOnly ? "No dashboard is available right now. Check again, or ask the project owner for help." : 'Live data, forms, agent actions and visual stories. Describe what your team needs in chat.'}
+            emptyDescription={readOnly ? "No app is available right now. Check again, or ask the project owner for help." : 'Live data, forms, agent actions and visual stories. Describe what your team needs in chat.'}
             emptyAction={!readOnly && <DashboardCreateDraftButton target={product.profileId === 'work' ? { tabId } : { profileId: product.profileId, conversationKey: projectId }} />}
           />}
           {view === 'database' && <DatabaseView workspacePath={workspacePath} />}
@@ -489,7 +489,7 @@ export const WorkWorkspacePane = memo(function WorkWorkspacePane({ workspacePath
           />}
           {view === 'workflow' && (canEditConnections
             ? <CrewWorkflowPage projectId={projectId} chatTabId={tabId} onBack={() => onViewChange('context')} />
-            : <p className="p-6 text-sm text-muted-foreground">{projectAccess?.key !== accessKey ? 'Loading…' : 'Open this project’s chat or dashboard.'}</p>)}
+            : <p className="p-6 text-sm text-muted-foreground">{projectAccess?.key !== accessKey ? 'Loading…' : 'Open this project’s chat or app.'}</p>)}
           {view === 'schedules' && <AutomationHubPanel
             onBack={() => onViewChange('context')}
             initialSection="schedules"

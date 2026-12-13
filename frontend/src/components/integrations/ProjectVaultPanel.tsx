@@ -361,7 +361,7 @@ export function ProjectVaultPanel({
         {/* Header bar with place badge and All / Apps / Secret keys filter tabs */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2">
           <div role="tablist" aria-label="Vault view filter" className="flex items-center gap-3 text-xs">
-            {([['all', 'All'], ['apps', 'Apps'], ['keys', 'Secret keys']] as const).map(([key, label]) => (
+            {([['all', 'All'], ['apps', 'Services'], ['keys', 'Secret keys']] as const).map(([key, label]) => (
               <button
                 key={key}
                 type="button"

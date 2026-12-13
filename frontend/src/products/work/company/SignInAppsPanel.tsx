@@ -73,7 +73,7 @@ export function SignInAppsPanel({ embedded = false, rowsOnly = false }: { embedd
     {!setup && !loadError && <p role="status" className="text-sm text-muted-foreground">Loading…</p>}
     {setup && (['google', 'slack', 'github'] as Key[]).map(key => {
       const item = app(key)
-      // In Company › Apps (#7339) each app has one row; an app this server doesn't use is left out there.
+      // In Company › Connections (#7339) each app has one row; an app this server doesn't use is left out there.
       if (rowsOnly && !item) return null
       return <AppRow key={key} appKey={key} app={item} open={open === key} onOpen={() => { setNotice(''); setOpen(key) }}
         onRemove={() => setRemoving(key)}>

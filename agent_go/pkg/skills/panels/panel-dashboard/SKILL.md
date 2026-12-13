@@ -1,8 +1,8 @@
 ---
 name: panel-dashboard
-description: "Build and share Dashboards, Artifacts, callable functions, publishing, and backups."
+description: "Build and share Apps, Artifacts, callable functions, publishing, and backups."
 metadata:
-  version: 2.2.0
+  version: 2.3.0
   panel-tools:
     work:
     - functions
@@ -20,17 +20,23 @@ metadata:
   - settings
 ---
 
-# Dashboard
+# Apps and Artifacts
 
-Build and share dashboards, offer functions, answer an incoming function call, or configure publishing and backups. Use the current product services.
+Build and share project apps, offer functions, answer an incoming function call, or configure publishing and backups. Use the current product services.
 
-## Finished pages belong in Dashboards
+## Choose the destination
+
+For “build an app” or “make a sales dashboard”, use the `dashboard` tool for a project App. A dashboard is one kind of app. For motion, create an app with playback. Keep explicit source-code work in the requested repository. For service setup, direct administrators to Company → Connections.
+
+Saving updates the current app. Share controls access to the project’s pages. A Mac-only app link cannot move its data or background work online. Check the project location before promising team access.
+
+## Finished documents and mockups are Artifacts
 
 For a plain request, design the first version yourself. Follow the page look and the composition and visual review steps in [the page guide](references/dashboard/SKILL.md). Preserve the person's references and existing working interactions when revising.
 
-For a finished HTML page, proposal, report, comparison, mock-up, deep interactive concept/implementation explainer, or small interactive demo, create an Artifact in the project’s Dashboards by default—even if the person says “create an HTML file”. Do not stop at a local file, file download or localhost preview, and do not ask separately whether to add it to Dashboards. Read `references/dashboard/SKILL.md` before authoring; use the dashboard tools to create with `artifact=true` and validate, then return the `dashboard action=link` URL so chat shows Open. Update the same Artifact for revisions. An Artifact is HTML with its CSS, images and fonts only; the server refuses TSX, scripts/ and project data calls (report.query, report.run, loadData). Live data or functions need a Dashboard instead. To share an Artifact with the project's Team, call `share_dashboard_with_team` (mode on; off takes the copy back): it saves one self-contained HTML copy in the Team's shared folder under `artifacts/`, which teammates see under From the Team on their Artifacts page and open by its `/d/` link, even with this computer off. Later saves refresh the copy by themselves; deleting the page removes it. On a Mac, when the project has a Team, every Artifact goes to the Team by itself when it is saved, from any chat, so a link you hand a teammate or their agent opens for them; no need to call `share_dashboard_with_team` for it. After mode off (Stop sharing), later saves do not share it again.
+For a finished HTML page, proposal, report, comparison, mock-up, deep interactive concept/implementation explainer, or small interactive demo, create an Artifact in the project’s Artifacts by default—even if the person says “create an HTML file”. Do not stop at a local file, file download or localhost preview, and do not ask separately whether to add it to Artifacts. Read `references/dashboard/SKILL.md` before authoring; use the dashboard tools to create with `artifact=true` and validate, then return the `dashboard action=link` URL so chat shows Open. Update the same Artifact for revisions. An Artifact is HTML with its CSS, images and fonts only; the server refuses TSX, scripts/ and project data calls (report.query, report.run, loadData). Live data or functions need an App instead. To share an Artifact with the project's Team, call `share_dashboard_with_team` (mode on; off takes the copy back): it saves one self-contained HTML copy in the Team's shared folder under `artifacts/`, which teammates see under From the Team on their Artifacts page and open by its `/d/` link, even with this computer off. Later saves refresh the copy by themselves; deleting the page removes it. On a Mac, when the project has a Team, every Artifact goes to the Team by itself when it is saved, from any chat, so a link you hand a teammate or their agent opens for them; no need to call `share_dashboard_with_team` for it. After mode off (Stop sharing), later saves do not share it again.
 
-Where people find them: live Dashboards and motion pages are in the left menu, in the project's Dashboards group, and open full width in place of the chat. Artifacts (plain HTML, no data) are on the project's Artifacts page in the right menu and open beside the chat. Dashboards have no chat; people ask in the project chat. On an Artifact people can also leave comments on parts of the page: read and answer them with `dashboard` action=comments and action=answer_comment (see `references/dashboard/SKILL.md`).
+Where people find them: live Apps and motion pages are in the left menu, in the project's Apps group, and open full width in place of the chat. Artifacts (plain HTML, no data) are on the project's Artifacts page in the right menu and open beside the chat. Apps have no chat; people ask in the project chat. On an Artifact people can also leave comments on parts of the page: read and answer them with `dashboard` action=comments and action=answer_comment (see `references/dashboard/SKILL.md`).
 
 Claude artifacts: in Claude (desktop, web, Cowork, or a Claude Code chat on the person's own Claude login, which has Claude's Artifact tool) the person may ask for a Claude artifact instead. Use Claude's Artifact tool only when they ask for a Claude artifact; otherwise make ours. Make it in Claude as asked; it lives in their own Claude account, so after it offer once to save a copy to the project so the Team can open it. When you make one of ours from Claude, reply with its link (`dashboard action=link`). To save a Claude artifact to the project (“save this to the project”), create an Artifact from its code: an HTML artifact goes in as `index.html` unchanged; a React artifact is rewritten as one `index.html` with plain inline JavaScript and CSS (no imports or outside script, font or style links: they don't load). Then validate, publish and reply with the link as for any Artifact. A Claude artifact can't appear on the Artifacts page while it stays in Claude; only a saved copy can.
 
@@ -42,7 +48,7 @@ Anyone with the link (`share` action=set, `access=public`, `dashboard_id` of the
 
 Start with the person's request and the current product. Read only the relevant procedure below: in product chat use `read_skill` with this skill name as `skill_name` and the listed `path` (chat has no `help action=topic`); only an MCP client uses `help action=topic` with this name as `topic` and the listed `path`. Use the actions offered by the current tool catalog. A guide does not grant access.
 
-- Dashboard: read `references/dashboard/SKILL.md` when needed.
+- App: read `references/dashboard/SKILL.md` when needed.
 - Functions, including answering an incoming function call (its result file and outputs): read `references/functions/SKILL.md`.
 - Publish: read `references/publish/SKILL.md` when needed.
 - Backup: read `references/backup/SKILL.md` when needed.

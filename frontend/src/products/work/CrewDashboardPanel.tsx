@@ -13,14 +13,14 @@ export function CrewDashboardPanel({ projectId, ...props }: ComponentProps<typeo
   useEffect(() => {
     const controller = new AbortController()
     setCatalog(null); setSelected(''); setError('')
-    void api.get('/api/crew-dashboards', { params: { crew_id: projectId }, signal: controller.signal }).then(({ data }) => setCatalog(data)).catch(() => { if (!controller.signal.aborted) setError('Could not load dashboards. Reopen this panel to try again.') })
+    void api.get('/api/crew-dashboards', { params: { crew_id: projectId }, signal: controller.signal }).then(({ data }) => setCatalog(data)).catch(() => { if (!controller.signal.aborted) setError('Could not load apps. Reopen this panel to try again.') })
     return () => controller.abort()
   }, [projectId])
   if (error) return <p role="alert" className="p-4 text-sm text-destructive">{error}</p>
-  if (!catalog) return <p className="p-4 text-sm text-muted-foreground">Loading dashboard…</p>
+  if (!catalog) return <p className="p-4 text-sm text-muted-foreground">Loading app…</p>
   const choices = [...(catalog.default_dashboard_workspace === props.workspacePath ? [{ workspace_path: props.workspacePath, name: 'This project' }] : []), ...catalog.dashboards]
   const workspace = selected || catalog.default_dashboard_workspace || props.workspacePath
-  // The project's own dashboards and each workflow's are separate folders; the dashboard's own picker lists them all.
+  // The project's own apps and each workflow's are separate folders; the app's own picker lists them all.
   return <div className="flex h-full min-h-0 flex-col">
     <div className="min-h-0 flex-1"><ReportView {...props} key={workspace} workspacePath={workspace}
       workspaceName={choices.find(item => item.workspace_path === workspace)?.name}

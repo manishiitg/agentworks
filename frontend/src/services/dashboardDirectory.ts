@@ -45,13 +45,13 @@ export async function loadDashboardDirectory(signal?: AbortSignal): Promise<{ da
     signal?.throwIfAborted()
     dashboards.push(...data.dashboards)
     partial ||= Boolean(data.unavailable_projects?.length)
-    if (!data.has_more) return { dashboards, partial }
-    if (data.next_offset <= offset) throw new Error('Dashboard list did not advance')
+    if (!data.has_more) return { apps, partial }
+    if (data.next_offset <= offset) throw new Error('App list did not advance')
     offset = data.next_offset
   }
 }
 
-/** Only report links clicked inside a product workspace use its dashboard panel.
+/** Only report links clicked inside a product workspace use its app panel.
  * The standalone report route remains the entry point for shared links. */
 export function dashboardWorkspaceLink(href: string): { workspace: string; document: string } | { code: string } | null {
   if (!currentProductRoute()) return null
@@ -70,7 +70,7 @@ export function dashboardWorkspaceLink(href: string): { workspace: string; docum
 
 const MAC_LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
 
-/** Rewrites a dashboard or artifact link inside a Mac-relayed chat (including Mac localhost URLs)
+/** Rewrites an app or artifact link inside a Mac-relayed chat (including Mac localhost URLs)
  * to a same-origin route carrying `mac_project` so mobile/web can stream it from the owner's Mac (#6517). */
 export function macRelayedDashboardLink(href: string, macProjectId?: string): { path: string; isLocalHost: boolean } | null {
   const project = macProjectId?.trim()

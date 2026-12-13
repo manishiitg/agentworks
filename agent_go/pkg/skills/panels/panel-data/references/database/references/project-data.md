@@ -12,7 +12,7 @@
   empty state; sharing and connection file grants still apply.
 - A Dashboard action that needs the agent to change project state uses a
   function button (a published function the person runs from its form).
-  Dashboards have no chat and cannot send messages into one.
+  Apps have no chat and cannot send messages into one.
 - `window.report.updateField` and `updateFields` may be used for explicit,
   user-initiated edits. Keep SQL parameterized and scope updates to stable keys.
 - For data that must be current from an outside system (Notion, a CRM, an
@@ -38,9 +38,9 @@
   - There is no platform cache. Cache per query in `$REPORT_CACHE_DIR`:
     include `fetched_at`, write atomically, let `{"refresh": true}` bypass it,
     and return the cached copy with `stale: true` when the source fails.
-  - Never create, update, or send anything upstream from a Dashboard script,
+  - Never create, update, or send anything upstream from an App script,
     and never print secrets.
   - Test the script once from the shell with `REPORT_ARGS` set before wiring
     it into the page.
 - Treat files outside `db/reports/` as project evidence. Do not move or rewrite
-  unrelated project content solely to fit a Dashboard layout.
+  unrelated project content solely to fit an App layout.

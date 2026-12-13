@@ -157,7 +157,7 @@ export function ShareDashboardButton({ workspacePath, documentPath, label = 'Sha
       const rows = (data.dashboards || []).filter(row => row.short_url || row.url)
       const row = (documentPath && rows.find(item => item.document_path === documentPath)) || rows.find(item => item.dashboard_id === 'overview') || rows[0]
       const link = row?.short_url || row?.url
-      if (!link) { setError('There is no published dashboard to link to yet.'); return }
+      if (!link) { setError('There is no page to link to yet.'); return }
       await navigator.clipboard.writeText(link)
       setNotice(state?.local_only ? 'Link copied. It opens on this Mac.' : 'Link copied. People still need access to open it.')
     } catch (cause) { setError(errorText(cause, 'Could not copy the link.')) }
@@ -236,6 +236,7 @@ export function ShareDashboardButton({ workspacePath, documentPath, label = 'Sha
         <h3 className="font-semibold">Who can open it</h3>
         <button type="button" onClick={() => void copyLink()} className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs hover:bg-muted"><Link2 aria-hidden="true" className="h-3.5 w-3.5" />Copy link</button>
       </div>
+      {state.pages_only && <p className="text-xs text-muted-foreground">Team, Specific people and Whole company apply to all pages in this project. A public link shares a snapshot of this page.</p>}
       <div role="radiogroup" aria-label="Who can open it" className="space-y-1.5">
         {(state.choices || []).map(choice => <label key={choice.access} className={`flex cursor-pointer items-start gap-2.5 rounded-md border p-2.5 ${selected === choice.access ? 'border-primary bg-primary/5' : 'border-border hover:bg-muted'}`}>
           <input type="radio" name={`share-${scope}`} value={choice.access} checked={selected === choice.access} disabled={busy} onChange={() => choose(choice.access)} className="mt-0.5 accent-primary" />
@@ -272,12 +273,12 @@ export function ShareDashboardButton({ workspacePath, documentPath, label = 'Sha
         </div>
       </div>
     </ModalPortal>}
-    {confirmation && <section role="region" aria-label="Create a dashboard to share" className="space-y-3 rounded-lg border border-border p-3">
-      <h3 className="font-semibold">Create a dashboard for this project?</h3>
+    {confirmation && <section role="region" aria-label="Create an app to share" className="space-y-3 rounded-lg border border-border p-3">
+      <h3 className="font-semibold">Create an app for this project?</h3>
       <p className="text-xs text-muted-foreground">People you share with will open its pages, not the project.</p>
       <p className="text-xs">Share with: {confirmation.access === 'people' ? confirmation.emails?.join(', ') : state.choices?.find(choice => choice.access === confirmation.access)?.label}</p>
       <div className="flex flex-wrap gap-2">
-        <button type="button" disabled={busy} onClick={() => void run(() => putShare(confirmation.access, confirmation.emails, true))} className="rounded-md bg-primary px-3 py-2 text-xs text-primary-foreground disabled:opacity-50">Create dashboard and share</button>
+        <button type="button" disabled={busy} onClick={() => void run(() => putShare(confirmation.access, confirmation.emails, true))} className="rounded-md bg-primary px-3 py-2 text-xs text-primary-foreground disabled:opacity-50">Create app and share</button>
         <button type="button" disabled={busy} onClick={() => setPendingShare(undefined)} className="rounded-md border border-border px-3 py-2 text-xs hover:bg-muted">Cancel</button>
       </div>
     </section>}

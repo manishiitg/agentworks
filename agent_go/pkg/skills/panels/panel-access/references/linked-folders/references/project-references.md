@@ -1,4 +1,4 @@
-## Tagged project files, Dashboards and schedules
+## Tagged project files, Apps and schedules
 
 A picker selection such as `#crew:<name>` or `#workflow:<name>` names the
 exact folder listed in this message's reference context. These are project

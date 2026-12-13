@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronRight, CirclePlay, LayoutDashboard } from 'lucide-react'
+import { ChevronRight, CirclePlay, LayoutGrid } from 'lucide-react'
 import api from '../../services/api'
 import { crewDashboardsTab, crewTerminalTarget } from '../../products/work/teamApi'
 import { useProjectDashboardPage } from '../../products/work/projectDashboardOpen'
@@ -72,10 +72,10 @@ export function SidebarProjectDashboards({ projectId, connection }: { projectId:
   }
   const visibleRows = showAll ? rows : rows.slice(0, INLINE_DASHBOARD_LIMIT)
   const hasMore = rows.length > INLINE_DASHBOARD_LIMIT
-  return <div role="group" aria-label="Dashboards" className="-mt-2 mb-2">
+  return <div role="group" aria-label="Apps" className="-mt-2 mb-2">
     <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)} className={sidebarAgentDisclosureClass}>
-      <LayoutDashboard aria-hidden="true" className="h-3 w-3 shrink-0" />
-      <span className="truncate">Dashboards · {rows.length}</span>
+      <LayoutGrid aria-hidden="true" className="h-3 w-3 shrink-0" />
+      <span className="truncate">Apps · {rows.length}</span>
       <ChevronRight aria-hidden="true" className={`ml-auto h-3 w-3 shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} />
     </button>
     {open && <div role="list" className="pl-3">
@@ -85,7 +85,7 @@ export function SidebarProjectDashboards({ projectId, connection }: { projectId:
         <span className="truncate">{row.title}</span>
       </button>)}
       {hasMore && <button type="button" onClick={() => setShowAll(value => !value)} className={`${sidebarAgentRowClass} font-medium text-primary hover:bg-muted`}>
-        <span>{showAll ? 'Show fewer' : `All ${rows.length} dashboards…`}</span>
+        <span>{showAll ? 'Show fewer' : `All ${rows.length} apps…`}</span>
       </button>}
     </div>}
   </div>

@@ -25,7 +25,7 @@ import (
 //   - An admin may make any company app "one company account": a connection or key in the company Vault, which the
 //     Vault shares to specific people and groups. People it is shared with use it in a project with one click; others
 //     ask an administrator. Nobody signs in, and its key or sign-in is never shown.
-// Asking stores an open request that Company › Apps lists for administrators; it closes when the person has access.
+// Asking stores an open request that Company › Connections lists for administrators; it closes when the person has access.
 
 const (
 	companySignsInEach    = "each"
@@ -149,7 +149,7 @@ func (api *StreamingAPI) handleCompanyAppsVault(w http.ResponseWriter, r *http.R
 	writeAgentProfileJSON(w, http.StatusOK, map[string]any{"items": options})
 }
 
-// adminBuiltinApp is a built-in company app as Company › Apps shows it.
+// adminBuiltinApp is a built-in company app as Company › Connections shows it.
 type adminBuiltinApp struct {
 	Name  string `json:"name"`
 	Kind  string `json:"kind"` // sign_in (Google, Slack, GitHub) or brain
@@ -295,7 +295,7 @@ type companyAppRequest struct {
 	At        string `json:"at"`
 }
 
-// adminCompanyAppRequest is a request as Company › Apps lists it.
+// adminCompanyAppRequest is a request as Company › Connections lists it.
 type adminCompanyAppRequest struct {
 	ID      string `json:"id"`
 	App     string `json:"app"`
@@ -445,7 +445,7 @@ func (api *StreamingAPI) connectCompanyShared(w http.ResponseWriter, r *http.Req
 			return
 		}
 		reply["asked"] = true
-		reply["message"] = "Asked. An administrator sees it in Company › Apps."
+		reply["message"] = "Asked. An administrator sees it in Company › Connections."
 	case "use_here":
 		if app.Name == companyBrainName && !app.CompanyAccount {
 			project, err := knowledgeProjectLoad(r.Context(), person, workspace, true)

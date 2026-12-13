@@ -27,7 +27,7 @@ const AccountMcpPanel = lazy(() => import('./integrations/AccountMcpPanel'))
 const MacRemoteControlSettings = lazy(() => import('./workspace/MacRemoteControlSettings'))
 const categories = [
   { id: 'profile', label: 'Profile', icon: Users },
-  { id: 'apps', label: 'Apps', icon: Plug },
+  { id: 'apps', label: 'Services', icon: Plug },
   { id: 'ai', label: 'AI accounts', icon: Cpu },
   { id: 'browser', label: 'Browser', icon: Globe },
   { id: 'mcp', label: 'MCP servers', icon: Blocks },

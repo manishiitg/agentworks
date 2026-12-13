@@ -60,7 +60,7 @@ export function DashboardShortLink({ code }: { code: string }) {
   return (
     <div className="flex min-h-[100dvh] flex-col bg-background text-foreground">
       {phone && (
-        <nav aria-label="Dashboard navigation" className="flex min-h-11 shrink-0 items-center border-b border-border bg-card/95 px-3 pt-[env(safe-area-inset-top)]">
+        <nav aria-label="Page navigation" className="flex min-h-11 shrink-0 items-center border-b border-border bg-card/95 px-3 pt-[env(safe-area-inset-top)]">
           <button type="button" data-testid="mobile-report-back" onClick={goBackMobile} className="inline-flex min-h-9 items-center gap-1.5 rounded-md px-2 text-sm font-medium text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
             <ArrowLeft className="h-4 w-4" aria-hidden="true" />
             Back
@@ -74,8 +74,8 @@ export function DashboardShortLink({ code }: { code: string }) {
           {buttons && <span className="ml-auto flex shrink-0 items-center gap-2">{buttons}</span>}
         </div>} />}
       {copy ? null : failed
-        ? <div role="alert" className="grid flex-1 place-items-center p-6 text-center text-sm">{removed ? 'This dashboard was removed. Ask the person who shared it.' : owner ? `This artifact isn't shared with the Team. Ask ${owner} to press Share with Team next to its link.` : 'This link does not open a dashboard you can use. It may have been removed, or you may need access.'}</div>
-        : <div role="status" className="grid flex-1 place-items-center text-sm">Opening dashboard…</div>}
+        ? <div role="alert" className="grid flex-1 place-items-center p-6 text-center text-sm">{removed ? 'This page was removed. Ask the person who shared it.' : owner ? `This artifact isn't shared with the Team. Ask ${owner} to press Share with Team next to its link.` : 'This link does not open a page you can use. It may have been removed, or you may need access.'}</div>
+        : <div role="status" className="grid flex-1 place-items-center text-sm">Opening page…</div>}
     </div>
   )
 }

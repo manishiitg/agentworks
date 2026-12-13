@@ -52,14 +52,14 @@ export class OpaqueReportFrame {
     for (const method of methods) this.bridge.handle('data.' + method, (...args) => {
       const api = this.options().dataApi
       const operation = api?.[method]
-      if (typeof operation !== 'function') throw new Error('This operation is unavailable in this dashboard.')
+      if (typeof operation !== 'function') throw new Error('This operation is unavailable in this app.')
       if (method === 'fileUrl') return Promise.resolve(Reflect.apply(operation, api, args)).then(async url => {
         if (typeof url !== 'string' || !url) return null
         // A frozen copy's files are embedded, and its page may not fetch anything at all.
         const embedded = /^data:([^;,]*);base64,/.exec(url)
         if (embedded) return new Blob([Uint8Array.from(atob(url.slice(embedded[0].length)), c => c.charCodeAt(0))], { type: embedded[1] })
         const response = await fetch(url)
-        if (!response.ok) throw new Error('The dashboard file could not be loaded.')
+        if (!response.ok) throw new Error('The app file could not be loaded.')
         // The child creates its own opaque-origin URL. Neither a preview URL's
         // credential nor an app-origin HTML blob URL crosses this boundary.
         return response.blob()
