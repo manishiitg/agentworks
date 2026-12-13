@@ -9,7 +9,7 @@ import { useCompanyPageStore } from '../../products/work/company/companyPageStor
 import { sidebarAgentDisclosureClass, sidebarAgentRowClass } from './sidebarAgentLayout'
 import { startSidebarProjectCreateDraft } from './sidebarProjectCreateDraft'
 
-type Row = { key: string; title: string; workspace: string; path?: string; connection?: string; motion?: boolean }
+type Row = { removableId?: string; key: string; title: string; workspace: string; path?: string; connection?: string; motion?: boolean }
 
 const INLINE_DASHBOARD_LIMIT = 5
 
@@ -63,7 +63,7 @@ export function SidebarProjectDashboards({ projectId, connection }: { projectId:
         for (const list of ownLists.value) for (const item of list.items) if ((item.kind === 'dashboard' || item.kind === 'motion') && !item.from_team) {
           // A dashboard of an online project in this Team carries that project's workspace (owner, 4 Dec).
           const workspace = item.workspace || list.workspace
-          next.push({ key: `${workspace}|${item.path}`, title: item.title, workspace, path: item.path, motion: item.kind === 'motion' })
+          next.push({ key: `${workspace}|${item.path}`, title: item.title, workspace, path: item.path, removableId: item.can_delete && workspace === list.workspace ? item.id : undefined, motion: item.kind === 'motion' })
         }
       }
       if (workflows.status === 'fulfilled') for (const item of workflows.value.data.dashboards || []) next.push({ key: `${item.workspace_path}|`, title: item.name, workspace: item.workspace_path })
@@ -79,7 +79,7 @@ export function SidebarProjectDashboards({ projectId, connection }: { projectId:
       return
     }
     useCompanyPageStore.getState().setOpen(false)
-    useProjectDashboardPage.getState().open({ projectId, workspace: row.workspace, path: row.path, title: row.title, connection: row.connection ?? connection })
+    useProjectDashboardPage.getState().open({ projectId, workspace: row.workspace, path: row.path, title: row.title, removableId: row.removableId, connection: row.connection ?? connection })
     window.dispatchEvent(new Event('close-app-sidebar'))
   }
   const visibleRows = showAll ? rows : rows.slice(0, INLINE_DASHBOARD_LIMIT)

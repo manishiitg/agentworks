@@ -1,6 +1,8 @@
-import { PublishApp } from './PublishApp'
+import { canPublishLocalApp, PublishApp } from './PublishApp'
 import { useEffect, useRef } from 'react'
-import { Ellipsis, ExternalLink } from 'lucide-react'
+import { Ellipsis, ExternalLink, Trash2 } from 'lucide-react'
+import { fillOpenChatDraft } from '../../utils/agentPurposeDraft'
+import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
 import api from '../../services/api'
 import { ReportView } from '../../components/workflow/ReportViewer'
 import { useChatStore } from '../../stores/useChatStore'
@@ -58,6 +60,17 @@ function DashboardPage({ page }: { page: OpenPage }) {
       document.removeEventListener('keydown', escape)
     }
   }, [])
+  function draftRemoval() {
+    const id = page.removableId
+    if (!id) return
+    if (more.current) more.current.open = false
+    const prompt = `Remove only the app with ID ${JSON.stringify(id)} in this project's workspace ${JSON.stringify(page.workspace)}. Check the project and app match first. Use dashboard action=delete and verify it is no longer listed. Keep files, data, workflows, agents, schedules and any other copies.`
+    const sameConnection = !page.connection || page.connection === getRawActiveWorkspaceId()
+    const drafted = sameConnection && fillOpenChatDraft(page.projectId, prompt)
+    console.info('[APPS] event=remove_draft', { project: page.projectId, app: id, drafted, reason: drafted ? undefined : sameConnection ? 'no_own_chat' : 'different_connection' })
+    if (drafted) close()
+    else useChatStore.getState().addToast('Open your own agent chat in the app’s project, then try again.', 'info')
+  }
   // Keep the controls mounted: dismissing More must not cancel export progress.
   const actions = <details ref={more} className="relative">
     <summary aria-label="More app actions" title="More app actions" className={iconButton + ' cursor-pointer list-none [&::-webkit-details-marker]:hidden'}>
@@ -69,9 +82,13 @@ function DashboardPage({ page }: { page: OpenPage }) {
         <ExternalLink className="h-3.5 w-3.5" />Open in browser
       </button>
       {motion && <MotionDashboardVideoActions workspace={page.workspace} page={motion} />}
+      {page.removableId && <button type="button" onClick={draftRemoval} className="flex items-center gap-2 rounded-md px-2 py-1.5 text-xs hover:bg-muted">
+        <Trash2 className="h-3.5 w-3.5" />
+        <span>Remove app…<span className="block text-muted-foreground">Draft a request to your agent</span></span>
+      </button>}
     </div>
   </details>
   return <div className="h-full min-h-0 bg-background">
-    <ReportView workspacePath={page.workspace} documentPath={page.path} publishedView headerActions={actions} onClose={close} />
+    <ReportView workspacePath={page.workspace} documentPath={page.path} publishedView shareAction={canPublishLocalApp(page) ? <PublishApp page={page} share /> : undefined} headerActions={actions} onClose={close} />
   </div>
 }

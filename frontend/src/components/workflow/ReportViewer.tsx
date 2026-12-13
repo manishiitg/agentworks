@@ -65,6 +65,7 @@ interface ReportViewProps {
   /** Standalone dashboard pages show the dashboard alone, without the app's help, refresh and close buttons. */
   hideToolbar?: boolean
   /** Extra header buttons, before Refresh (the left-menu dashboard page's Open in browser). */
+  shareAction?: React.ReactNode
   headerActions?: React.ReactNode
   /** A project's own dashboards and its workflows' dashboards live in separate folders; they share this one picker. */
   workspaceName?: string
@@ -242,7 +243,7 @@ async function loadReportDocument(workspacePath: string, documentPath = 'db/repo
   return { path, html, label: title || 'App', published }
 }
 
-function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, emptyDescription, emptyAction, hideToolbar = false, headerActions, publishedView = false, workspaceName, otherWorkspaces, onOpenWorkspace, macProject }: ReportViewProps) {
+function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, emptyDescription, emptyAction, hideToolbar = false, shareAction, headerActions, publishedView = false, workspaceName, otherWorkspaces, onOpenWorkspace, macProject }: ReportViewProps) {
   const [report, setReport] = useState<ReportDocument | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -344,7 +345,7 @@ function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, 
           {/* Share is the main action on a page people pass around (PLAT-750), full width too (owner, 8 Dec); the server
               shows it only to whoever may change who opens it. */}
           {comments.buttons}
-          {report && <ShareDashboardButton workspacePath={workspacePath} documentPath={report.path} />}
+          {report && (shareAction ?? <ShareDashboardButton workspacePath={workspacePath} documentPath={report.path} />)}
           {headerActions}
           <button type="button" onClick={reload} aria-label="Refresh page" title="Refresh page" className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-background/95 text-muted-foreground shadow-sm backdrop-blur-sm transition-colors hover:bg-muted hover:text-foreground">
             <RefreshCw className="h-3.5 w-3.5" />
