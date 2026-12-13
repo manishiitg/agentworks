@@ -159,3 +159,35 @@ func TestCrewTeamStreamingPreviewExcludesNonChatContent(t *testing.T) {
 		t.Fatal("tool execution falsely says typing")
 	}
 }
+
+// #7827: the file can still be a turn behind during two quick project sends.
+func TestProjectChatLiveReceipts(t *testing.T) {
+	const uuid = "8d9e6d7e-0000-4011-acde-0123456789ab"
+	now := time.Now().UTC()
+	question := agentevents.NewUserMessageEvent(0, "internal envelope", "user")
+	question.Metadata = crewPairAttribution("other", "Sender", "hello", "project-other-"+uuid)
+	rows := []storeEvents.Event{
+		{Type: "user_message", Timestamp: now, Data: agentevents.NewAgentEvent(question)},
+		{Type: "unified_completion", Timestamp: now.Add(time.Second), Data: &agentevents.AgentEvent{HierarchyLevel: 1, Data: &agentevents.UnifiedCompletionEvent{FinalResult: "internal"}}},
+		{Type: "unified_completion", Timestamp: now.Add(2 * time.Second), Data: &agentevents.AgentEvent{Data: &agentevents.UnifiedCompletionEvent{FinalResult: "world"}}},
+	}
+	for _, viewer := range []string{"other", "peer"} {
+		first := projectLiveEvents(nil, rows[:1])
+		lines := projectChatLines(nil, first, viewer)
+		if len(lines) != 1 || lines[0].Text != "hello" || (lines[0].ClientID == "pair-"+uuid) != (viewer == "other") {
+			t.Fatalf("missing attributed input for %s: %+v", viewer, lines)
+		}
+		tail := projectLiveEvents(first, rows)
+		all := joinProjectLiveLines(lines, projectChatLines(nil, tail, viewer))
+		if len(all) != 2 || all[1].Text != "world" {
+			t.Fatalf("stale answer or duplicate: %+v", all)
+		}
+		if again := projectLiveEvents(append(first, tail...), rows); len(again) != 0 {
+			t.Fatal("saved turn repeated")
+		}
+		saved := []projectChatLine{{Role: "user", Text: "hello"}, {Role: "assistant", Text: "world"}}
+		if merged := joinProjectLiveLines(saved, all); len(merged) != 2 || merged[0].Sender != "Sender" {
+			t.Fatal("model snapshot duplicated the live turn")
+		}
+	}
+}

@@ -93,19 +93,34 @@ func (api *StreamingAPI) handleProjectAgents(w http.ResponseWriter, r *http.Requ
 			externalError(w, 409, "history_pending", "Waiting for the conversation to be saved.")
 			return
 		}
+		// Only the runtime bound to this project conversation is relevant. Do
+		// not serialize the full record or any account/connection settings.
+		record, identity, exists, err := defaultProductConversationRegistryStore().lookupEntryWithIdentity(ctx, a.StorageUser, crewProfileID, key)
+		if err != nil || !exists || record.SessionID != a.Session {
+			log.Printf("[PROJECT_AGENT] event=refused project=%q reason=binding_changed", project)
+			externalError(w, 403, "agent_unavailable", "Refresh Project agents to see available chats.")
+			return
+		}
+		model := record.ModelID
+		if model == "" {
+			model = api.runtimeInfoForRecord(ctx, a.StorageUser, record, identity).ModelID
+		}
 		lines := projectChatLines(saved.History, saved.Events, claims.UserID)
 		working := api.sessionTurnRunning(a.Session)
 		partial := ""
-		if working && api.eventStore != nil {
+		if api.eventStore != nil {
 			rows := api.eventStore.GetEvents(a.Session, storeEvents.GetEventsOptions{SinceIndex: max(-1, cursor-200), IncludeStreaming: true}).Events
-			preview := teamVisibleReply(rows, redaction.Text)
-			if preview.Typing {
+			tail := projectLiveEvents(saved.Events, rows)
+			if len(tail) > 0 {
+				lines = joinProjectLiveLines(lines, projectChatLines(nil, tail, claims.UserID))
+			}
+			if preview := teamVisibleReply(rows, redaction.Text); working && preview.Typing {
 				partial = preview.LastMessage
 			}
 		}
-		logOnChange("project_agent_history|"+a.Session, "[PROJECT_AGENT] event=history project=%q session=%q lines=%d working=%t", project, a.Session, len(lines), working)
+		logOnChange("project_agent_history|"+a.Session+"|"+claims.UserID, "[PROJECT_AGENT] event=history project=%q session=%q viewer=%q lines=%d working=%t model=%q", project, a.Session, claims.UserID, len(lines), working, model)
 		rev := appDigest(lines)
-		out := map[string]any{"working": working, "partial": partial, "revision": rev, "cursor": cursor}
+		out := map[string]any{"model_id": model, "working": working, "partial": partial, "revision": rev, "cursor": cursor}
 		if r.URL.Query().Get("revision") != rev {
 			out["lines"] = lines
 		}
@@ -135,7 +150,7 @@ func (api *StreamingAPI) handleProjectAgents(w http.ResponseWriter, r *http.Requ
 	}
 	ctx = context.WithValue(ctx, UserContextKey, &UserClaims{UserID: a.StorageUser, Username: a.StorageUser})
 	ctx = context.WithValue(ctx, crewMacSharedAskKey{}, &crewMacSharedAsk{Sender: sender, SenderName: name, Owner: rec})
-	log.Printf("[PROJECT_AGENT] event=send project=%q user=%q chat=%q", project, sender, key)
+	log.Printf("[PROJECT_AGENT] event=send project=%q user=%q chat=%q submission=%q mode=%q", project, sender, key, id, in.DeliveryMode)
 	api.dispatchSharedChat(w, ctx, a.Session, sender, name, in.Message, id, nil, AgentProfileChatRequest{ConversationKey: key, DeliveryMode: apicontract.ChatDeliveryMode(in.DeliveryMode)})
 }
 
@@ -172,13 +187,87 @@ func projectAgentUserText(raw string) (string, string) {
 	return text, ""
 }
 
+// Saved history lags the chat stream, especially while several sends are
+// queued. Only project-attributed top-level inputs and their final responses
+// may extend it. A pasted user envelope cannot create a receipt.
+func projectLiveEvents(saved []codeChatEventRecord, live []storeEvents.Event) []codeChatEventRecord {
+	var last time.Time
+	seen := make(map[string]bool)
+	for _, row := range saved {
+		if row.Type != "user_message" && row.Type != "unified_completion" {
+			continue
+		}
+		if at, err := time.Parse(time.RFC3339Nano, row.Timestamp); err == nil && at.After(last) {
+			last = at
+		}
+		if id := row.Data.Data.Metadata.ClientMessageID; id != "" {
+			seen[id] = true
+		}
+	}
+	var tail []codeChatEventRecord
+	active := false
+	for _, event := range live {
+		if event.Data == nil || event.Data.HierarchyLevel != 0 || (event.Type != "user_message" && event.Type != "unified_completion") {
+			continue
+		}
+		if event.Type == "user_message" {
+			active = false
+		}
+		if event.Type == "unified_completion" && !active {
+			continue
+		}
+		var row codeChatEventRecord
+		data, err := json.Marshal(event.Data.Data)
+		if err != nil || json.Unmarshal(data, &row.Data.Data) != nil {
+			continue
+		}
+		row.Type = event.Type
+		row.Timestamp = event.Timestamp.UTC().Format(time.RFC3339Nano)
+		if event.Type == "user_message" {
+			m := row.Data.Data.Metadata
+			if m.Source != "team_pair" || m.DisplayContent == "" || m.SenderUserID == "" || !strings.HasPrefix(m.ClientMessageID, "project-"+m.SenderUserID+"-") {
+				continue
+			}
+			active = true
+			if seen[m.ClientMessageID] {
+				continue
+			}
+			seen[m.ClientMessageID] = true
+		} else {
+			active = false
+		}
+		if event.Timestamp.After(last) {
+			tail = append(tail, row)
+		}
+	}
+	return tail
+}
+
+// A model-only snapshot may already include the newest live messages. Replace
+// that overlap with receipts rather than duplicating the turn. Use only a
+// contiguous boundary, never a search for a matching prompt elsewhere.
+func joinProjectLiveLines(lines, tail []projectChatLine) []projectChatLine {
+	for n := min(len(lines), len(tail)); n > 0; n-- {
+		if slices.EqualFunc(lines[len(lines)-n:], tail[:n], func(a, b projectChatLine) bool {
+			if a.ClientID != "" && b.ClientID != "" {
+				return a.ClientID == b.ClientID
+			}
+			return a.At == "" && a.Role == b.Role && a.Text == b.Text
+		}) {
+			return append(lines[:len(lines)-n], tail...)
+		}
+	}
+	return append(lines, tail...)
+}
+
 // Only allow display text and viewer-relative attribution across the project boundary.
 type projectChatLine struct {
-	Role   string `json:"role"`
-	Text   string `json:"text"`
-	Sender string `json:"sender,omitempty"`
-	Mine   bool   `json:"mine,omitempty"`
-	At     string `json:"at,omitempty"`
+	Role     string `json:"role"`
+	Text     string `json:"text"`
+	Sender   string `json:"sender,omitempty"`
+	Mine     bool   `json:"mine,omitempty"`
+	ClientID string `json:"client_id,omitempty"`
+	At       string `json:"at,omitempty"`
 }
 
 func projectChatLines(history []llmtypes.MessageContent, events []codeChatEventRecord, viewer string) []projectChatLine {
@@ -204,6 +293,13 @@ func projectChatLines(history []llmtypes.MessageContent, events []codeChatEventR
 				row.Sender = label
 			}
 			row.Mine = viewer != "" && item.SenderID == viewer
+			if row.Mine && meta.Source == "team_pair" {
+				if suffix, ok := strings.CutPrefix(meta.ClientMessageID, "project-"+viewer+"-"); ok {
+					if id, err := uuid.Parse(suffix); err == nil {
+						row.ClientID = "pair-" + id.String()
+					}
+				}
+			}
 		}
 		row.Text = redaction.Text(row.Text)
 		row.Sender = redaction.Text(row.Sender)
@@ -217,10 +313,10 @@ func projectChatLines(history []llmtypes.MessageContent, events []codeChatEventR
 	// Match saved model turns to their UI receipts from the newest end. An
 	// incomplete event window must not drop pre-promotion history or duplicate it.
 	type matchKey struct{ role, text string }
-	receipts := map[matchKey][]projectChatLine{}
-	for _, row := range visible {
+	receipts := map[matchKey][]int{}
+	for i, row := range visible {
 		k := matchKey{row.Role, row.Text}
-		receipts[k] = append(receipts[k], row)
+		receipts[k] = append(receipts[k], i)
 	}
 	lines := []projectChatLine{}
 	for _, m := range history {
@@ -243,17 +339,32 @@ func projectChatLines(history []llmtypes.MessageContent, events []codeChatEventR
 	if len(lines) == 0 {
 		return visible
 	}
+	// First match from the oldest end when UI has a complete prefix:
+	// a just-sent repeat ("ok", "ok") must not consume the old receipt.
+	if len(visible) >= len(lines) && slices.EqualFunc(lines, visible[:len(lines)], func(a, b projectChatLine) bool { return a.Role == b.Role && a.Text == b.Text }) {
+		return visible
+	}
+	tail := len(visible)
 	for i := len(lines) - 1; i >= 0; i-- {
 		k := matchKey{lines[i].Role, lines[i].Text}
 		matches := receipts[k]
 		if n := len(matches); n > 0 {
-			match := matches[n-1]
+			at := matches[n-1]
+			if i == len(lines)-1 {
+				tail = at + 1
+			}
+			match := visible[at]
 			receipts[k] = matches[:n-1]
 			if match.Sender == "" {
 				match.Sender = lines[i].Sender
 			}
 			lines[i] = match
 		}
+	}
+	// Retain older pre-promotion messages; append a verified UI tail that
+	// has not made its way into model history yet.
+	if tail < len(visible) && (visible[tail].Role == "user" || lines[len(lines)-1].Role == "user") {
+		return append(lines, visible[tail:]...)
 	}
 	return lines
 }

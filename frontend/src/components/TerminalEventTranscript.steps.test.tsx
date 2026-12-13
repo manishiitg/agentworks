@@ -363,3 +363,49 @@ it('keeps a running Antigravity command live when thinking and reply text come a
     useChatDisplayStore.setState({ showThinking: false, showTools: false })
   }
 })
+
+// #7827: a shared project send cleared the input while the saved transcript
+// stayed unchanged. Exercise the actual composer and row renderer through ack.
+it('keeps a shared send across a stale read, then replaces it once with the attributed question and answer', async () => {
+  const { ProjectAgentChat } = await import('../products/work/ProjectAgents')
+  const team = await import('../products/work/teamApi')
+  const old = [{role:'user',text:'Earlier question'},{role:'assistant',text:'Earlier answer'}]
+  let finish!: () => void
+  let id = ''
+  let fresh = false
+  const read = vi.spyOn(team, 'teamRequest').mockImplementation(async (_target, _path, method, body) => {
+    if (method === 'POST') {
+      id = (body as {submission_id:string}).submission_id
+      await new Promise<void>(resolve => {finish = resolve})
+      return {delivery_status:'queued_for_turn'}
+    }
+    return {model_id:'example-model', cursor:1, revision:fresh?'two':'one', working:!fresh,
+      lines:fresh ? [...old,{role:'user',mine:true,client_id:id,text:'New question'},{role:'assistant',text:'Latest answer'}] : old}
+  })
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  vi.useFakeTimers()
+  try {
+    await act(async () => root.render(<ProjectAgentChat target={{project:'example'}} selection={{tab:'example',title:'Shared agent'}} close={vi.fn()}/>))
+    expect(host.textContent).toContain('example-model')
+    const input = host.querySelector('textarea')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(input,'New question')
+      input.dispatchEvent(new Event('input',{bubbles:true}))
+    })
+    await act(async () => {input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',metaKey:true,bubbles:true,cancelable:true}))})
+    expect(host.textContent).toContain('New question')
+    await act(async () => finish())
+    expect(host.textContent).toContain('New question')
+    fresh = true
+    await act(async () => {await vi.advanceTimersByTimeAsync(500)})
+    expect(host.textContent?.match(/New question/g)).toHaveLength(1)
+    expect(host.textContent).toContain('Latest answer')
+  } finally {
+    await act(async () => root.unmount())
+    read.mockRestore()
+    vi.useRealTimers()
+    host.remove()
+  }
+})

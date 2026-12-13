@@ -477,7 +477,7 @@ export function SharedChatComposer({
    )
    optimisticId = optimistic.id || ''
    store.addTabEvents(sessionId, [optimistic])
-  } else if (deliveryMode === 'queue') {
+  } else if (deliveryMode === 'queue' && !sendProject) {
    setQueued(old => [...old, { id: submissionId, message: displayText, sender_label: viewerLabel, can_cancel: false, started: false }])
   }
   inputRef.current?.focus()
@@ -485,9 +485,6 @@ export function SharedChatComposer({
   try {
    if (sendProject) {
     await sendProject(text, pendingFiles, submissionId, deliveryMode)
-    // Project chats don't poll a personal Pair queue. Retire only this pending
-    // send on acknowledgement; the project transcript owns delivery from here.
-    if (deliveryMode === 'queue') setQueued(old => old.filter(row => row.id !== submissionId))
     return
    }
    const attachments = pendingFiles.length
@@ -607,7 +604,7 @@ export function SharedChatComposer({
      <ChatComposerControls>
       <span className="flex min-w-0 flex-1 flex-wrap items-center gap-1 max-md:flex-nowrap max-md:overflow-hidden">
        <ComposerAttachButton uploading={uploadingFiles > 0} onAttach={() => { picker.current?.click() }} />
-       {runtimeLabel && <span title={`Only ${person} can change engine, model or settings`} className="inline-flex min-w-0 max-w-48 items-center gap-1 truncate px-1 text-[11px] text-muted-foreground max-md:max-w-[130px] max-md:text-xs"><CodingCliIcon provider={runtime?.cli || runtime?.engine} className="inline-flex h-3 w-3 shrink-0 items-center" /><span className="truncate">{isMobile ? (runtime?.model_id || runtime?.cli || runtime?.engine) : runtimeLabel}</span></span>}
+       {runtimeLabel && <span title={sendProject ? 'Project model: ' + runtimeLabel : `Only ${person} can change engine, model or settings`} className="inline-flex min-w-0 max-w-48 items-center gap-1 truncate px-1 text-[11px] text-muted-foreground max-md:max-w-[130px] max-md:text-xs"><CodingCliIcon provider={runtime?.cli || runtime?.engine} className="inline-flex h-3 w-3 shrink-0 items-center" /><span className="truncate">{isMobile ? (runtime?.model_id || runtime?.cli || runtime?.engine) : runtimeLabel}</span></span>}
        {/* Summarize and Fork sit in the box; what pairing means is explained once by the header's intro (owner, 9 Dec). */}
        {actions}
       </span>

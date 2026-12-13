@@ -3,24 +3,24 @@ import { SharedChatComposer } from './TeamAgentAsk'
 import { TerminalEventTranscript } from '../../components/TerminalEventTranscript'
 import type { PollingEvent } from '../../services/api-types'
 import { agentApi } from '../../services/api'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Cloud, Users, X } from 'lucide-react'
 import { linkedAgentProjects, teamRequest, teamFailure, type TeamTarget } from './teamApi'
 import { isLocalDeployment } from '../productSurfaceConfig'
 
 type Review = { title: string; people: string[]; project_apps: string[]; schedules: string[]; review_key: string }
-type Line = { role: string; text: string; sender?: string; mine?: boolean; at?: string }
-type Transcript = { lines?: Line[]; working: boolean; partial?: string; revision: string; cursor: number }
+type Line = { role: string; text: string; sender?: string; mine?: boolean; at?: string; client_id?: string; delivery?: string }
+type Transcript = { lines?: Line[]; model_id?: string; working: boolean; partial?: string; revision: string; cursor: number }
 
 // Feed only the project's display projection into the normal chat renderer.
 // Do not borrow the personal tab's session, controls, tools or event store.
 function sharedMessage(row: Line, index: number): PollingEvent {
   const type = row.role === 'user' ? 'user_message' : 'unified_completion'
   const data = row.role === 'user'
-    ? {content:row.text, metadata: {source:'team_pair', sender_label:row.mine ? 'You' : row.sender || 'Project member', project_peer:!row.mine}}
+    ? {content:row.text, metadata: {source:'team_pair', sender_label:row.mine ? (row.delivery ? 'You · ' + row.delivery : 'You') : row.sender || 'Project member', project_peer:!row.mine}}
     : {final_result:row.text}
-  return { id: 'shared:' + index, sequence: index + 1, type, timestamp:row.at, data:{type, data} }
+  return { id: row.client_id || 'shared:' + index, sequence: index + 1, type, timestamp:row.at, data:{type, data} }
 }
 type Selection = { tab: string; title: string; review?: boolean }
 type ReportRows = (connection: string | undefined, project: string, tabs: string[]) => void
@@ -119,7 +119,11 @@ export function ProjectAgentChat({target,selection,close,onShared}: {target: Tea
   const {project,connection} = target
   const reviewing = !!selection.review
   const [review,setReview] = useState<Review>()
-  const [events,setEvents] = useState<PollingEvent[]>()
+  const [lines,setLines] = useState<Line[]>()
+  const [outgoing,setOutgoing] = useState<Line[]>([])
+  const [model,setModel] = useState('')
+  const events = useMemo(() => lines && [...lines, ...outgoing].map(sharedMessage), [lines, outgoing])
+  const clearChat = () => { setLines(undefined); setOutgoing([]); setModel('') }
   const [working,setWorking] = useState(false)
   const [partial,setPartial] = useState('')
   const [error,setError] = useState('')
@@ -144,7 +148,13 @@ export function ProjectAgentChat({target,selection,close,onShared}: {target: Tea
         }
         const data = await teamRequest<Transcript>({project,connection},path+since,'GET',undefined,false,signal)
         if (!live) return
-        if (data.lines) setEvents(data.lines.map(sharedMessage))
+        if (data.lines) {
+          const receipts = new Set(data.lines.flatMap(row => row.mine && row.client_id ? [row.client_id] : []))
+          setLines(data.lines)
+          setOutgoing(current => current.length ? current.filter(row => !receipts.has(row.client_id!)) : current)
+          console.info('[PROJECT_AGENT] event=transcript_received', {project, tab, lines:data.lines.length, receipts:receipts.size, working:data.working})
+        }
+        setModel(data.model_id || '')
         setWorking(Boolean(data.working))
         setPartial(data.partial || '')
         setError('')
@@ -158,7 +168,7 @@ export function ProjectAgentChat({target,selection,close,onShared}: {target: Tea
         setPartial('')
         if (reviewing || !transient) {
           setReview(undefined)
-          setEvents(undefined)
+          clearChat()
           setError(errorText(e))
           return
         }
@@ -166,25 +176,43 @@ export function ProjectAgentChat({target,selection,close,onShared}: {target: Tea
         timer = window.setTimeout(load, 2500)
       } finally { window.clearTimeout(timeout) }
     }
+    const resume = () => { if (!document.hidden) setRetry(n => n + 1) }
+    if (!reviewing) {
+      document.addEventListener('visibilitychange', resume)
+      window.addEventListener('online', resume)
+    }
     void load()
-    return () => { live = false; controller?.abort(); window.clearTimeout(timer) }
+    return () => {
+      live = false; controller?.abort(); window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', resume)
+      window.removeEventListener('online', resume)
+    }
   }, [project,connection,path,reviewing,retry])
   // Keep uploads scoped to the signed-in sender. Reuse successful uploads on retry.
   const uploads = useRef(new WeakMap<File, string>())
   async function sendProject(text: string, files: File[], submission: string, mode: 'steer' | 'queue') {
-    const paths: string[] = []
-    for (const file of files) {
-      const saved = uploads.current.get(file) || (await agentApi.uploadCrewChatFile(file, project, connection)).filepath
-      if (!saved) throw new Error('The file did not arrive. Attach it again.')
-      uploads.current.set(file, saved)
-      paths.push(saved)
-    }
-    const message = paths.length ? [text, '📁 Files in context: ' + paths.join(', ')].filter(Boolean).join('\n\n') : text
+    // Only this mounted project chat can own the optimistic row. A POST
+    // acknowledges delivery, not a saved transcript or a completed answer.
+    setOutgoing(old => [...old, {role:'user', mine:true, text:text || files.map(f => f.name).join(', '),
+      client_id:submission, delivery:'Sending…'}])
     try {
-      await teamRequest(target, path, 'POST', {message, submission_id:submission, delivery_mode:mode})
+      const paths: string[] = []
+      for (const file of files) {
+        const saved = uploads.current.get(file) || (await agentApi.uploadCrewChatFile(file, project, connection)).filepath
+        if (!saved) throw new Error('The file did not arrive. Attach it again.')
+        uploads.current.set(file, saved)
+        paths.push(saved)
+      }
+      const message = paths.length ? [text, '📁 Files in context: ' + paths.join(', ')].filter(Boolean).join('\n\n') : text
+      const receipt = await teamRequest<{delivery_status?:string}>(target, path, 'POST', {message, submission_id:submission, delivery_mode:mode})
+      const delivery = receipt?.delivery_status === 'queued_for_turn' ? 'Queued' : 'Sent'
+      setOutgoing(old => old.map(row => row.client_id === submission ? {...row,delivery} : row))
+      console.info('[PROJECT_AGENT] event=acknowledged', {project, tab, submission, mode, delivery})
     } catch (cause) {
+      setOutgoing(old => old.filter(row => row.client_id !== submission))
+      console.warn('[PROJECT_AGENT] event=send_failed', {project, tab, submission, reason:teamFailure(cause).code || 'send_failed'})
       if ([401,403,404].includes(teamFailure(cause).status || 0)) {
-        setEvents(undefined); setPartial(''); setWorking(false); setError(errorText(cause))
+        clearChat(); setPartial(''); setWorking(false); setError(errorText(cause))
         setRetry(n => n + 1)
       }
       throw cause
@@ -213,6 +241,7 @@ export function ProjectAgentChat({target,selection,close,onShared}: {target: Tea
       </> : !error && <p>Checking project access and setup…</p> : <>
         <div className="flex min-h-0 flex-1 flex-col">
           <TerminalEventTranscript terminal={null} events={events} searchable assistantLabel={title}
+            runtimeActivity={working ? {state:'running',label:'running'} : undefined}
             loading={!events && !error} streamingText={partial} hasStreamingText={!!partial}
             streamingStatus={working && !partial ? 'Working…' : ''} hasStreamingStatus={working && !partial} />
         </div>
@@ -222,7 +251,7 @@ export function ProjectAgentChat({target,selection,close,onShared}: {target: Tea
         <button type="button" onClick={close}>Cancel</button>
         <button className="rounded-lg bg-primary px-3 py-2 font-medium text-primary-foreground disabled:opacity-50" disabled={pending || !review}>Make project agent</button>
       </form> : events && <SharedChatComposer tabId={selection.tab} target={target} agentId={selection.tab} name={title}
-        person="Project owners" place="online" working={working} joined sendProject={sendProject}
+        person="Project owners" place="online" runtime={model ? {model_id:model} : undefined} working={working} joined sendProject={sendProject}
         actions={<span className="text-xs text-muted-foreground">Shared with project</span>} onPairEnded={setError} />}
   </>
   if (!reviewing) return <div className="mx-auto flex h-full min-h-0 w-full flex-col gap-2 px-4 pb-4 text-sm">
