@@ -54,6 +54,7 @@ func TestScriptMailKeepsScopedSenderAndConvertedRecipientRules(t *testing.T) {
 	})
 	shared := services.GmailConnection{ID: "shared", Enabled: true, AuthBackend: "gog", Email: "company@example.com", ClientName: "app"}
 	private := services.GmailConnection{ID: "personal", Personal: true, OwnerID: "owner", Workspaces: []string{binding.Root}, Enabled: true, AuthBackend: "gog", Email: "builder@example.com", ClientName: "app"}
+	unselectedPrivate := services.GmailConnection{ID: "unselected", Personal: true, OwnerID: "owner", Enabled: true, Status: services.GmailConnectionConnected, AuthBackend: "gog", Email: "private@example.com", ClientName: "app"}
 	for _, tc := range []struct {
 		name         string
 		connections  []services.GmailConnection
@@ -62,6 +63,7 @@ func TestScriptMailKeepsScopedSenderAndConvertedRecipientRules(t *testing.T) {
 		refused      bool
 	}{
 		{name: "selected private", connections: []services.GmailConnection{shared, private}, want: private.Email},
+		{name: "unselected private refused", connections: []services.GmailConnection{unselectedPrivate}, refused: true},
 		{name: "shared default", connections: []services.GmailConnection{shared}, want: shared.Email},
 		{name: "explicit shared sender", connections: []services.GmailConnection{shared, private}, capabilities: map[string]any{"gmail_connection_id": "shared"}, want: shared.Email},
 		{name: "missing explicit sender", connections: []services.GmailConnection{shared, private}, capabilities: map[string]any{"gmail_connection_id": "missing"}, refused: true},

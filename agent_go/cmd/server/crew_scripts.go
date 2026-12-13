@@ -151,13 +151,30 @@ func (r *crewWorkflowResources) ResolveCrewScriptScope(ctx context.Context, work
 		sourceRoot := path.Join(binding.Root, "code")
 		result = workflow.CrewScriptConfiguration{Definition: workflow.CrewScriptDefinition{ID: binding.ID}, Root: sourceRoot}
 		// Match the existing account executor's scope, including its established
-		// shared default. Tool admission must neither narrow nor widen its grants.
+		// shared default, without auto-attaching an unselected personal all-projects
+		// default to a workflow that runs as owner for any caller (#7529).
+		googleReason := "service_unavailable"
 		if google := services.GetGmailService(); google != nil {
-			if connection, err := google.ConnectionForScope("", services.GmailUseScope{Workspace: binding.Root, UserID: owner}); err == nil && connection.Enabled {
+			connection, err := google.ConnectionForScope("", services.GmailUseScope{
+				Workspace:                binding.Root,
+				UserID:                   owner,
+				RequireExplicitSelection: true,
+			})
+			switch {
+			case err != nil:
+				googleReason = "not_selected"
+			case !connection.Enabled:
+				googleReason = "disabled"
+			default:
 				result.ToolSelections = []string{"human_tools:integrations.google"}
+				if connection.IsPrivate() {
+					googleReason = "explicit_personal"
+				} else {
+					googleReason = "company_default"
+				}
 			}
 		}
-		log.Printf("[SCRIPT_APP_SCOPE] script=%s workspace=%s owner=%s initiator=%s google_available=%t", binding.ID, binding.Root, owner, r.userID, len(result.ToolSelections) > 0)
+		log.Printf("[SCRIPT_APP_SCOPE] script=%s workspace=%s owner=%s initiator=%s google_available=%t reason=%s", binding.ID, binding.Root, owner, r.userID, len(result.ToolSelections) > 0, googleReason)
 
 		return result, nil
 	}

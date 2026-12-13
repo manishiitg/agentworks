@@ -84,6 +84,27 @@ func TestGoogleAllProjectsDefaultAndOverrides(t *testing.T) {
 	if _, err := svc.ConnectionForScope("", services.GmailUseScope{Workspace: "Crew/proj-a", UserID: "teammate", ChatConnectionID: "g1"}); err == nil {
 		t.Fatal("teammate used owner's ChatConnectionID")
 	}
+
+	// 6. Workflows/scripts never auto-attach an unselected personal default (#7529);
+	// they require explicit selection in Workspaces.
+	if _, err := svc.ConnectionForScope("", services.GmailUseScope{Workspace: "Workflow/wf-unselected", UserID: "owner"}); err == nil {
+		t.Fatal("unselected workflow auto-attached owner's personal default")
+	}
+	if _, err := svc.ConnectionForScope("g2", services.GmailUseScope{Workspace: "Workflow/wf-unselected", UserID: "owner"}); err == nil {
+		t.Fatal("unselected workflow allowed owner's personal default by id")
+	}
+	if _, err := svc.ConnectionForScope("", services.GmailUseScope{Workspace: "Crew/proj-a", UserID: "owner", RequireExplicitSelection: true}); err == nil {
+		t.Fatal("RequireExplicitSelection scope fell back to owner's personal default")
+	}
+	if err := svc.SelectPersonalConnection(t.Context(), "g1", "Workflow/wf-selected", true); err != nil {
+		t.Fatalf("SelectPersonalConnection on workflow: %v", err)
+	}
+	if c, err := svc.ConnectionForScope("", services.GmailUseScope{Workspace: "Workflow/wf-selected", UserID: "owner", RequireExplicitSelection: true}); err != nil || c.ID != "g1" {
+		t.Fatalf("explicitly selected workflow account: got %+v err=%v, want g1", c, err)
+	}
+	if err := svc.SelectPersonalConnection(t.Context(), "g1", "Workflow/wf-unselected", false); err == nil {
+		t.Fatal("detaching unselected personal default from a workflow succeeded")
+	}
 }
 
 func TestChatGoogleChoiceIsSavedOnTheChat(t *testing.T) {

@@ -174,17 +174,26 @@ esac
 	}
 	// All-projects default (#7447): editor's own personal default works in another project automatically,
 	// while another person (runner) never inherits editor's personal default.
-	if c, err := svc.ConnectionForScope("mine", services.GmailUseScope{Workspace: "Workflow/another", UserID: "editor"}); err != nil || c.ID != "mine" {
+	if c, err := svc.ConnectionForScope("mine", services.GmailUseScope{Workspace: "Crew/another", UserID: "editor"}); err != nil || c.ID != "mine" {
 		t.Fatalf("owner all-projects default failed: %+v %v", c, err)
 	}
-	if _, err := svc.ConnectionForScope("mine", services.GmailUseScope{Workspace: "Workflow/another", UserID: "runner"}); err == nil {
+	if _, err := svc.ConnectionForScope("mine", services.GmailUseScope{Workspace: "Crew/another", UserID: "runner"}); err == nil {
 		t.Fatal("teammate inherited another person's all-projects default")
 	}
-	if err := svc.SetPersonalProjectOff(context.Background(), "editor", "Workflow/another", true); err != nil {
+	if err := svc.SetPersonalProjectOff(context.Background(), "editor", "Crew/another", true); err != nil {
 		t.Fatalf("SetPersonalProjectOff: %v", err)
 	}
-	if _, err := svc.ConnectionForScope("mine", services.GmailUseScope{Workspace: "Workflow/another", UserID: "editor"}); err == nil {
+	if _, err := svc.ConnectionForScope("mine", services.GmailUseScope{Workspace: "Crew/another", UserID: "editor"}); err == nil {
 		t.Fatal("turned-off project still used owner's personal default")
+	}
+	// Workflows/scripts never auto-attach an unselected personal all-projects default (#7529),
+	// even for the account owner, because shared workflows execute as the project owner.
+	// With a company account configured, an unselected workflow falls back to the company default only.
+	if c, err := svc.ConnectionForScope("", services.GmailUseScope{Workspace: "Workflow/another", UserID: "editor"}); err != nil || c.ID != "company" {
+		t.Fatalf("unselected workflow should use company default, not owner's personal default: got %+v err=%v", c, err)
+	}
+	if _, err := svc.ConnectionForScope("mine", services.GmailUseScope{Workspace: "Workflow/another", UserID: "editor"}); err == nil {
+		t.Fatal("unselected workflow allowed owner's personal default by id")
 	}
 	// The shared implementation behind both Builder and direct MCP applies the same decision.
 	api := &StreamingAPI{}
