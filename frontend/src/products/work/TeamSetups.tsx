@@ -93,8 +93,7 @@ export function TeamSetups({target,projectId,list,refreshKey,children,progressDe
  const rows=list?.setups ?? []
  const pending=rows.filter(row=>row.pending)
  const other=rows.filter(row=>!row.pending)
- const [choice,setChoice]=useState<string>()
- const selected=choice==='' ? '' : rows.find(row=>row.id===choice)?.id ?? pending[0]?.id ?? ''
+ const [selected,setSelected]=useState<string>()
  const reading=rows.some(row=>row.id===selected&&row.reading)
  const [showOther,setShowOther]=useState(false)
  const [showPeople,setShowPeople]=useState(false)
@@ -162,7 +161,7 @@ export function TeamSetups({target,projectId,list,refreshKey,children,progressDe
    await teamRequest<{setup_id:string;skipped:boolean}>(target,'/checklists','POST',{action:'setup_skip',setup_id:setupId,skip})
    window.dispatchEvent(new CustomEvent('agentworks:team-updated'))
    if(alive.current&&isChatIdentityCurrent(identity)) {
-    setChoice(skip?undefined:setupId);setShowOther(false)
+    setSelected(undefined);setShowOther(false)
     setNotice(skip?'Skipped. Removed from your to-do list without marking it done.':'Back on your to-do list.')
    }
   } catch(e) {if(alive.current&&isChatIdentityCurrent(identity)) setError(e instanceof Error?e.message:'Could not update this setup step. Try again.')}
@@ -174,7 +173,7 @@ export function TeamSetups({target,projectId,list,refreshKey,children,progressDe
   return <li key={row.id} data-testid={TID.TEAM_KIT_STEP} data-id={row.id} data-done={finished(row)?'true':'false'}
     className={`rounded-xl border ${open?'border-primary/50':'border-border'}`}>
    <button type="button" className="flex w-full items-center gap-2 rounded-xl p-2 text-left hover:bg-muted/40" aria-expanded={open}
-     onClick={()=>{setChoice(open?'':row.id);setDetail(undefined);setError('')}}>
+     onClick={()=>{setSelected(open?undefined:row.id);setDetail(undefined);setError('')}}>
     <span className="min-w-0 flex-1">
      <span className="block text-[13px] font-medium [overflow-wrap:anywhere]">{row.title}</span>
      <span className="block text-xs text-muted-foreground">{row.reading?'Read an Artifact · ':''}{!row.for_you?'For others':finished(row)?'Done':row.skipped?'Skipped':progress(row)}</span>
