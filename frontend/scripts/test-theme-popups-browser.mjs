@@ -24,7 +24,7 @@ try {
     <div data-app-main><div data-app-layer><div data-theme-decorations></div></div>
       <div><div id="composer" data-chat-composer-card>Chat</div>
         <div role="menu"><div id="inside" class="bg-background">Item</div></div>
-        <section id="pane" data-workspace-view="mcp" class="bg-background">
+        <section id="pane" style="position:relative" data-workspace-view="mcp" class="bg-background">
           <div id="heading" class="project-page-header sticky bg-background">Apps</div>
           <div class="workspace-choice-grid" style="display:grid;gap:0.5rem">
             <span>A</span><span>B</span><span>C</span><span>D</span>
@@ -55,10 +55,15 @@ try {
       assert.equal(await hit(), 'popup', theme)
       assert.equal(await page.locator('#inside').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(10, 20, 30)')
       if (theme !== 'default') {
-        for (const [id, alpha] of [['pane', '0.8'], ['heading', '0.9']]) {
-          const color = await page.locator('#' + id).evaluate(el => getComputedStyle(el).backgroundColor)
-          assert.ok(color.endsWith(', ' + alpha + ')'), theme + ': ' + id + ' ' + color)
-        }
+        const moving = ['video', 'shader', 'script'].includes(theme)
+        const glass = await page.locator('#pane').evaluate(el => {
+          const layer = getComputedStyle(el, '::before')
+          return [layer.backgroundColor, layer.backdropFilter, layer.pointerEvents, getComputedStyle(el).backdropFilter]
+        })
+        assert.ok(glass[0].endsWith(moving ? ', 0.58)' : ', 0.38)'), theme + ': ' + glass[0])
+        assert.deepEqual(glass.slice(1), [moving ? 'none' : 'blur(16px)', 'none', 'none'])
+        const heading = await page.locator('#heading').evaluate((el, moving) => getComputedStyle(el, moving ? null : '::before').backgroundColor, moving)
+        assert.ok(heading.endsWith(moving ? ', 0.84)' : ', 0.46)'), theme + ': ' + heading)
       }
       // Resizing the pane, not the window, determines the column count.
       for (const [size, count] of [[200, 1], [408, 1], [540, 2], [1080, 3]]) {
