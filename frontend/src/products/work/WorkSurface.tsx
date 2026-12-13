@@ -43,7 +43,7 @@ import { ConversationImageRoot } from '../../components/ui/ConversationImageRoot
 import { ChatFilePaths, createChatFileLookup, resolveChatFilePaths } from '../../components/ui/chatFilePathLinks'
 import { useThemePanelDefault } from '../../hooks/useThemePanelDefault'
 import { useAppearanceStore } from '../../stores/useAppearanceStore'
-import { useChatTabsWithoutDrafts } from '../../hooks/useChatTabsWithoutDrafts'
+import { useFilteredChatTabsWithoutDrafts } from '../../hooks/useChatTabsWithoutDrafts'
 import { liveFeed } from '../../services/liveFeed'
 import { ProjectsEntry } from '../../components/workspace/ProjectsEntry'
 import { MobileCompanion, MobileWorkspaceHeader } from '../../components/workspace/MobileCompanion'
@@ -57,7 +57,7 @@ import LlmModalHost from '../../components/topbar/LlmModalHost'
 import { TopBarEntitySelector } from '../../components/topbar/TopBarEntitySelector'
 import { UpdateProgressToast } from '../../components/UpdateProgressToast'
 import api, { agentApi } from '../../services/api'
-import type { AgentProfileSideChat, PollingEvent } from '../../services/api-types'
+import type { ActiveSessionInfo, AgentProfileSideChat, PollingEvent } from '../../services/api-types'
 import { agentIdentitySaved } from '../../utils/agentPurposeDraft'
 import { clearSideChatListCache, listProjectSideChats, peekProjectSideChats, publishProjectChatCreated } from './sideChatListCache'
 import { useWorkChatModels } from './useWorkChatModels'
@@ -555,7 +555,21 @@ export function useWorkChatTab(
   const sessionId = session?.id
   const globalPageOpen = useAppStore(state => state.adminPage !== null || state.showSchedulesOverview)
   const showProviders = useLLMStore(state => state.showLLMModal)
-  const { canonicalTabId, activeProjectTabId } = useChatStore(useShallow(state => selectWorkChatTabIds(state, sessionId)))
+  const tabIdsCacheRef = useRef<{
+    chatTabs: Record<string, ChatTab> | null
+    activeTabId: string | null
+    sessionId: string | undefined
+    result: { canonicalTabId: string | undefined; activeProjectTabId: string | undefined }
+  }>({ chatTabs: null, activeTabId: null, sessionId: undefined, result: { canonicalTabId: undefined, activeProjectTabId: undefined } })
+  const { canonicalTabId, activeProjectTabId } = useChatStore(useShallow(state => {
+    const cached = tabIdsCacheRef.current
+    if (cached.chatTabs === state.chatTabs && cached.activeTabId === state.activeTabId && cached.sessionId === sessionId) {
+      return cached.result
+    }
+    const result = selectWorkChatTabIds(state, sessionId)
+    tabIdsCacheRef.current = { chatTabs: state.chatTabs, activeTabId: state.activeTabId, sessionId, result }
+    return result
+  }))
   // The route boundary keeps this admitted project mounted while the next link is checked.
   // Retain its displayed chat, not its Main fallback, if global selection moves ahead of the surface.
   const displayedChat = useRef<{ projectId: string; tabId: string } | null>(null)
@@ -855,7 +869,11 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
   allowSideChats: boolean
   onOpenIdentity?: () => void
 }) {
-  const chatTabs = useChatTabsWithoutDrafts()
+  const includeProjectTab = useCallback(
+    (tab: ChatTab, id: string) => id === canonicalTabId || belongsToWorkProject(tab, projectId),
+    [canonicalTabId, projectId],
+  )
+  const chatTabs = useFilteredChatTabsWithoutDrafts(includeProjectTab, { ignoreLastAccessedAt: true })
   const activeTabId = useChatStore(state => state.activeTabId)
   const projectSeed = workProjectChatSeed(projectSession, profileId)
   const [importLocalChat, setImportLocalChat] = useState(false)
@@ -913,16 +931,24 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
     ensureCurrentWorkAgentCaches()
     if (listed) setBoundedMap(workAgentLists, listCacheKey, { listed })
   }, [listCacheKey, listed])
-  const allTabs = Object.values(chatTabs)
-  const sideChats = (listed || [])
-    .map(chat => allTabs.find(tab => tab.tabId !== canonicalTabId && matchesWorkConversation(tab, profileId, projectId, chat.conversation_key)))
-    .filter((tab): tab is ChatTab => !!tab)
-  const tabs = [
-    ...(chatTabs[canonicalTabId] ? [chatTabs[canonicalTabId]] : []),
-    ...sideChats,
-    // Run and activity views this browser opened are not agents; they stay until closed.
-    ...allTabs.filter(tab => belongsToWorkProject(tab, projectId) && tab.metadata?.isViewOnly === true && tab.sessionId !== canonicalSessionId && !listed?.some(chat => chat.session_id === tab.sessionId)),
-  ]
+  const { sideChats, tabs, visibleSessionKey } = useMemo(() => {
+    const allTabs = Object.values(chatTabs)
+    const nextSideChats = (listed || [])
+      .map(chat => allTabs.find(tab => tab.tabId !== canonicalTabId && matchesWorkConversation(tab, profileId, projectId, chat.conversation_key)))
+      .filter((tab): tab is ChatTab => !!tab)
+    const nextTabs = [
+      ...(chatTabs[canonicalTabId] ? [chatTabs[canonicalTabId]] : []),
+      ...nextSideChats,
+      // Run and activity views this browser opened are not agents; they stay until closed.
+      ...allTabs.filter(tab => belongsToWorkProject(tab, projectId) && tab.metadata?.isViewOnly === true && tab.sessionId !== canonicalSessionId && !listed?.some(chat => chat.session_id === tab.sessionId)),
+    ]
+    const nextVisibleSessionKey = nextTabs
+      .map(tab => tab.sessionId)
+      .filter((sid): sid is string => Boolean(sid))
+      .sort()
+      .join(',')
+    return { sideChats: nextSideChats, tabs: nextTabs, visibleSessionKey: nextVisibleSessionKey }
+  }, [chatTabs, listed, canonicalTabId, profileId, projectId, canonicalSessionId])
   // Agents running elsewhere are listed by their own place, not by this project's server.
   const listedElsewhere = (listed || []).filter(chat => chat.online_project)
   const applyServerOrder = (rows: AgentProfileSideChat[]) => {
@@ -944,7 +970,32 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
     window.addEventListener(chatForkedEvent, onFork)
     return () => window.removeEventListener(chatForkedEvent, onFork)
   }, [projectId])
-  const projectActivity = useChatStore(state => workProjectActivity(state.activeSessionsCache, tabs, projectId))
+  // Memoize workProjectActivity on (activeSessionsCache, visibleSessionKey, projectId)
+  // so SSE/streaming updates to unrelated store slices never re-scan sessions (#7609).
+  const projectActivityCacheRef = useRef<{
+    sessions: ActiveSessionInfo[] | null
+    visibleSessionKey: string
+    projectId: string
+    result: 'running' | 'waiting' | null
+  }>({ sessions: null, visibleSessionKey: '', projectId: '', result: null })
+  const projectActivity = useChatStore(state => {
+    const cached = projectActivityCacheRef.current
+    if (
+      cached.sessions === state.activeSessionsCache &&
+      cached.visibleSessionKey === visibleSessionKey &&
+      cached.projectId === projectId
+    ) {
+      return cached.result
+    }
+    const result = workProjectActivity(state.activeSessionsCache, tabs, projectId)
+    projectActivityCacheRef.current = {
+      sessions: state.activeSessionsCache,
+      visibleSessionKey,
+      projectId,
+      result,
+    }
+    return result
+  })
   const selectTab = (nextTabId: string) => { openAgentTab(nextTabId) }
   const closeProjectTab = (closingTabId: string) => {
     void closeWorkspaceChatTab(closingTabId, canonicalTabId).catch(() => {
@@ -2858,6 +2909,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                         projectId={panelProject.id}
                         projectTitle={panelProject.title}
                         tabId={tabId ?? ''}
+                        canonicalTabId={panelProject.id === selected.id ? (canonicalTabId ?? undefined) : undefined}
                         onOpenChat={handleOpenChat}
                         view={workspaceView}
                         onViewChange={selectWorkspaceView}

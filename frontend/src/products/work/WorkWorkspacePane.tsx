@@ -202,6 +202,7 @@ function WorkHistoryPane({
   workspacePath,
   profileId,
   projectId,
+  canonicalTabId,
   itemNoun,
   activeSessionId,
   onSelectSession,
@@ -209,16 +210,36 @@ function WorkHistoryPane({
   workspacePath: string
   profileId: 'work'
   projectId: string
+  canonicalTabId?: string
   itemNoun: string
   activeSessionId?: string
   onSelectSession: ReturnType<typeof useResumePreviousChat>
 }) {
-  const canonicalSessionId = useChatStore(state => Object.values(state.chatTabs).find(tab =>
-    tab.metadata?.agentProfileId === profileId &&
-    tab.metadata?.agentProfileProjectId === projectId &&
-    tab.metadata?.agentProfileConversationKey === projectId &&
-    tab.metadata?.isViewOnly !== true,
-  )?.sessionId)
+  // Prefer O(1) canonicalTabId lookup and memoize the fallback scan on the
+  // chatTabs reference so streaming/event mutations never scan Object.values(chatTabs) (#7609).
+  const fallbackRef = useRef<{ tabs: Record<string, unknown> | null; profileId: string; projectId: string; sessionId: string | undefined }>({
+    tabs: null,
+    profileId: '',
+    projectId: '',
+    sessionId: undefined,
+  })
+  const canonicalSessionId = useChatStore(state => {
+    if (canonicalTabId) {
+      return state.chatTabs[canonicalTabId]?.sessionId ?? undefined
+    }
+    const cached = fallbackRef.current
+    if (cached.tabs === state.chatTabs && cached.profileId === profileId && cached.projectId === projectId) {
+      return cached.sessionId
+    }
+    const found = Object.values(state.chatTabs).find(tab =>
+      tab.metadata?.agentProfileId === profileId &&
+      tab.metadata?.agentProfileProjectId === projectId &&
+      tab.metadata?.agentProfileConversationKey === projectId &&
+      tab.metadata?.isViewOnly !== true,
+    )?.sessionId ?? undefined
+    fallbackRef.current = { tabs: state.chatTabs, profileId, projectId, sessionId: found }
+    return found
+  })
 
   return <div className="flex h-full min-h-0 flex-col"><PreviousChatHistoryPanel
     workspacePath={workspacePath}
@@ -238,7 +259,7 @@ function WorkHistoryPane({
   /></div>
 }
 
-export const WorkWorkspacePane = memo(function WorkWorkspacePane({ workspacePath, filesPath, filesName, projectId, projectTitle, tabId, view, enabledPanels, projectLLMConfig, selectedGlobalSecrets, onViewChange, onAccessPageChange, nativeAgentTools, onNativeAgentToolsChange, developerTools, onDeveloperToolsChange, onAppsSaved, onSelectedServersChange, onSelectedSkillsChange, onSelectedGlobalSecretsChange, onUpdateIdentity, onDeleteRequest, shared, onOpenChat, showShell = false, hideMacOnly = false, mainProjectId, mainWorkspacePath }: { showShell?: boolean; hideMacOnly?: boolean; mainProjectId?: string; mainWorkspacePath?: string; workspacePath: string; filesPath?: string; filesName?: string; projectId: string; projectTitle: string; tabId: string; view: WorkWorkspaceView; enabledPanels?: Set<string>; projectLLMConfig?: PresetLLMConfig; selectedGlobalSecrets: string[]; onViewChange: (view: WorkWorkspaceView) => void; onAccessPageChange?: (open: boolean) => void; nativeAgentTools?: boolean; onNativeAgentToolsChange?: (enabled: boolean) => Promise<unknown>; developerTools?: DeveloperToolsState; onDeveloperToolsChange?: (mode: DeveloperToolsMode) => Promise<unknown>; onAppsSaved?: () => void; onSelectedServersChange: (servers: string[]) => Promise<unknown>; onSelectedSkillsChange: (skills: string[]) => Promise<unknown>; onSelectedGlobalSecretsChange: (secrets: string[]) => Promise<unknown>; onUpdateIdentity: (patch: ProductIdentityPatch) => Promise<unknown>; onDeleteRequest: () => void; onOpenChat?: () => void; shared?: { ownerId: string; ownerUsername?: string } }) {
+export const WorkWorkspacePane = memo(function WorkWorkspacePane({ workspacePath, filesPath, filesName, projectId, projectTitle, tabId, canonicalTabId, view, enabledPanels, projectLLMConfig, selectedGlobalSecrets, onViewChange, onAccessPageChange, nativeAgentTools, onNativeAgentToolsChange, developerTools, onDeveloperToolsChange, onAppsSaved, onSelectedServersChange, onSelectedSkillsChange, onSelectedGlobalSecretsChange, onUpdateIdentity, onDeleteRequest, shared, onOpenChat, showShell = false, hideMacOnly = false, mainProjectId, mainWorkspacePath }: { showShell?: boolean; hideMacOnly?: boolean; mainProjectId?: string; mainWorkspacePath?: string; workspacePath: string; filesPath?: string; filesName?: string; projectId: string; projectTitle: string; tabId: string; canonicalTabId?: string; view: WorkWorkspaceView; enabledPanels?: Set<string>; projectLLMConfig?: PresetLLMConfig; selectedGlobalSecrets: string[]; onViewChange: (view: WorkWorkspaceView) => void; onAccessPageChange?: (open: boolean) => void; nativeAgentTools?: boolean; onNativeAgentToolsChange?: (enabled: boolean) => Promise<unknown>; developerTools?: DeveloperToolsState; onDeveloperToolsChange?: (mode: DeveloperToolsMode) => Promise<unknown>; onAppsSaved?: () => void; onSelectedServersChange: (servers: string[]) => Promise<unknown>; onSelectedSkillsChange: (skills: string[]) => Promise<unknown>; onSelectedGlobalSecretsChange: (secrets: string[]) => Promise<unknown>; onUpdateIdentity: (patch: ProductIdentityPatch) => Promise<unknown>; onDeleteRequest: () => void; onOpenChat?: () => void; shared?: { ownerId: string; ownerUsername?: string } }) {
   const readOnly = Boolean(shared)
   const accountKey = useAuthStore(state => `${state.user?.id || ''}:${state.user?.can_edit}`)
   const serverKey = useWorkspaceConnectionStore(state => state.activeWorkspaceId)
@@ -483,6 +504,7 @@ export const WorkWorkspacePane = memo(function WorkWorkspacePane({ workspacePath
             workspacePath={workspacePath}
             profileId={product.profileId}
             projectId={projectId}
+            canonicalTabId={canonicalTabId}
             itemNoun={product.itemNoun}
             activeSessionId={activeSessionId}
             onSelectSession={openHistoryChat}

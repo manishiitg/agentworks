@@ -57,8 +57,6 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './ui/t
 import FileSelectionDialog from './FileSelectionDialog'
 import CommandSelectionDialog from './CommandSelectionDialog'
 import NativeSkillPicker, { useNativeSkillCatalog } from './skills/NativeSkillPicker'
-import { CommandEditorDialog } from './commands/CommandEditorDialog'
-import ThemeGuide from './appearance/ThemeGuide'
 import { isOwnAppearanceChat } from '../utils/agentPurposeDraft'
 import { findCommand, findProductOrUserCommand, findCommandAnyMode, loadAndRegisterUserCommands, type CommandContext, type CommandDefinition } from '../commands'
 import { getCommandRevision, subscribeCommands } from '../commands/registry'
@@ -139,9 +137,13 @@ const formatLiveInputProviderLabel = (provider?: string | null, modelId?: string
 
 import InlineSelectionPopup from './InlineSelectionPopup'
 import type { InlineSelectionItem } from './InlineSelectionPopup'
-import SkillImportDialog from './skills/SkillImportDialog'
-import { MCPConfigPopup } from './MCPConfigPopup'
-import MCPDetailsModal from './MCPDetailsModal'
+const EMPTY_INLINE_ITEMS: InlineSelectionItem[] = []
+// Closed-by-default modal dialogs load on first open instead of with every composer mount (#7609).
+const CommandEditorDialog = lazy(() => import('./commands/CommandEditorDialog'))
+const ThemeGuide = lazy(() => import('./appearance/ThemeGuide'))
+const SkillImportDialog = lazy(() => import('./skills/SkillImportDialog'))
+const MCPConfigPopup = lazy(() => import('./MCPConfigPopup'))
+const MCPDetailsModal = lazy(() => import('./MCPDetailsModal'))
 // The Models dialog (all provider accounts and the key setup) loads when first opened, not with every chat (bundle budget, PLAT-717).
 const CodingProvidersPanel = lazy(() => import('./providers/CodingProvidersPanel'))
 // Load the chat-only controls with the composer rather than the application entry.
@@ -1953,6 +1955,18 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     }
   }, [])
 
+  const anyPickerActiveRef = useRef(false)
+  anyPickerActiveRef.current = Boolean(
+    showFileDialog ||
+    showCommandDialog ||
+    showCrewReferences ||
+    showSkillPopup ||
+    showServerPopup ||
+    activeComposerOption !== undefined ||
+    composerTriggerRef.current !== null ||
+    commandPaletteRef.current !== null,
+  )
+
   const closeComposerPickers = useCallback(() => {
     const trigger = composerTriggerRef.current
     commandPaletteRef.current = null
@@ -1968,8 +1982,9 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   }, [])
 
   useLayoutEffect(() => {
-    closeComposerPickers()
     dismissedTriggerRef.current = null
+    if (!anyPickerActiveRef.current) return
+    closeComposerPickers()
   }, [activeTabId, closeComposerPickers])
 
   const updateComposerPicker = useCallback((textarea: HTMLTextAreaElement) => {
@@ -3145,8 +3160,9 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     setTimeout(() => textareaRef.current?.focus(), 0)
   }, [dollarPosition, inputText, serverPopupSearchQuery, activeTabId, setTabConfig])
 
-  // Memoized items arrays for inline popups
+  // Memoized items arrays for inline popups — skip work completely while closed (#7609).
   const skillPopupItems: InlineSelectionItem[] = useMemo(() => {
+    if (!showSkillPopup) return EMPTY_INLINE_ITEMS
     const seen = new Set<string>()
     return allSkills
       .filter(s => {
@@ -3160,16 +3176,16 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         description: s.frontmatter.description,
         isSelected: selectedSkills.includes(s.folder_name)
       }))
-  }
-  , [allSkills, selectedSkills])
+  }, [showSkillPopup, allSkills, selectedSkills])
 
-  const serverPopupItems: InlineSelectionItem[] = useMemo(() =>
-    [...new Set(availableServers)].map(name => ({
+  const serverPopupItems: InlineSelectionItem[] = useMemo(() => {
+    if (!showServerPopup) return EMPTY_INLINE_ITEMS
+    return [...new Set(availableServers)].map(name => ({
       id: name,
       name,
       isSelected: manualSelectedServers.includes(name)
     }))
-  , [availableServers, manualSelectedServers])
+  }, [showServerPopup, availableServers, manualSelectedServers])
 
   // When user presses → on a folder in the file dialog, set search context to that folder (input after @ becomes folder path)
   const handleNavigateIntoFolder = useCallback((folderPath: string) => {
@@ -4083,12 +4099,16 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       />}
 
       {/* Command Editor Dialog */}
-      {showCommandEditor && <CommandEditorDialog
-        isOpen={showCommandEditor}
-        onClose={handleCommandEditorClose}
-        editingCommand={editingUserCommand}
-        workspacePath={customCommandWorkspacePath}
-      />}
+      {showCommandEditor && (
+        <Suspense fallback={null}>
+          <CommandEditorDialog
+            isOpen={showCommandEditor}
+            onClose={handleCommandEditorClose}
+            editingCommand={editingUserCommand}
+            workspacePath={customCommandWorkspacePath}
+          />
+        </Suspense>
+      )}
 
       {/* File Selection Dialog */}
       {showFileDialog && <FileSelectionDialog
@@ -4149,45 +4169,53 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
 
       {/* Slash command dialogs */}
       {themeGuide && activeTabId === themeGuide.tab && (
-        <ThemeGuide initialIdea={themeGuide.idea} onCancel={idea => {
-          setThemeGuide(null)
-          writeComposerText(idea)
-          textareaRef.current?.focus()
-        }} onPreview={async prompt => {
-          if (!isOwnAppearanceChat(themeGuide.tab)) {
-            console.info('[APPEARANCE] event=guide_refused reason=chat_changed', { tab: themeGuide.tab })
-            return 'Open your own project chat to create a theme.'
-          }
-          console.info('[APPEARANCE] event=guide_preview_requested', { tab: themeGuide.tab })
-          if (await onSubmit(prompt) === false) return 'Could not send the request. Try again.'
-          setThemeGuide(current => current === themeGuide ? null : current)
-        }} />
+        <Suspense fallback={null}>
+          <ThemeGuide initialIdea={themeGuide.idea} onCancel={idea => {
+            setThemeGuide(null)
+            writeComposerText(idea)
+            textareaRef.current?.focus()
+          }} onPreview={async prompt => {
+            if (!isOwnAppearanceChat(themeGuide.tab)) {
+              console.info('[APPEARANCE] event=guide_refused reason=chat_changed', { tab: themeGuide.tab })
+              return 'Open your own project chat to create a theme.'
+            }
+            console.info('[APPEARANCE] event=guide_preview_requested', { tab: themeGuide.tab })
+            if (await onSubmit(prompt) === false) return 'Could not send the request. Try again.'
+            setThemeGuide(current => current === themeGuide ? null : current)
+          }} />
+        </Suspense>
       )}
       {showSkillImport && (
-        <SkillImportDialog
-          workspacePath={customCommandWorkspacePath || 'Chats'}
-          onClose={() => closeDialog('skillImport')}
-          onSuccess={() => closeDialog('skillImport')}
-        />
+        <Suspense fallback={null}>
+          <SkillImportDialog
+            workspacePath={customCommandWorkspacePath || 'Chats'}
+            onClose={() => closeDialog('skillImport')}
+            onSuccess={() => closeDialog('skillImport')}
+          />
+        </Suspense>
       )}
 
       {showMCPDetails && (
-        <MCPDetailsModal
-          onClose={() => closeDialog('mcpDetails')}
-          onOpenConfigEditor={() => openDialog('mcpConfig')}
-          selectedServers={manualSelectedServers}
-          onSelectedServersChange={servers => {
-            if (!activeTabId) return
-            const next = servers.length ? servers : ['NO_SERVERS']
-            setTabConfig(activeTabId, { selectedServers: next })
-            setChatSelectedServers(next)
-          }}
-        />
+        <Suspense fallback={null}>
+          <MCPDetailsModal
+            onClose={() => closeDialog('mcpDetails')}
+            onOpenConfigEditor={() => openDialog('mcpConfig')}
+            selectedServers={manualSelectedServers}
+            onSelectedServersChange={servers => {
+              if (!activeTabId) return
+              const next = servers.length ? servers : ['NO_SERVERS']
+              setTabConfig(activeTabId, { selectedServers: next })
+              setChatSelectedServers(next)
+            }}
+          />
+        </Suspense>
       )}
       {showMCPConfig && (
-        <MCPConfigPopup
-          onClose={() => closeDialog('mcpConfig')}
-        />
+        <Suspense fallback={null}>
+          <MCPConfigPopup
+            onClose={() => closeDialog('mcpConfig')}
+          />
+        </Suspense>
       )}
       {agentProfileId !== 'caplayer' && showModels && (
         <Suspense fallback={null}>
