@@ -1596,6 +1596,23 @@
   to { opacity: 0.35; }
 }
 
+/* Pure-CSS animated ellipsis for ThinkingBatch so live thinking never triggers React timer renders (#7593). */
+.aw-thinking-dots::after {
+  content: '.';
+  animation: aw-thinking-dots 1.35s steps(1, end) infinite;
+}
+@keyframes aw-thinking-dots {
+  0%, 100% { content: '.'; }
+  33.333% { content: '..'; }
+  66.667% { content: '...'; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .aw-thinking-dots::after {
+    content: '...';
+    animation: none;
+  }
+}
+
 
 /* Discrete low/medium/high reasoning-effort slider (ReasoningEffortControl). */
 .reasoning-effort-slider {

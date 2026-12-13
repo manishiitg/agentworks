@@ -30,7 +30,7 @@ export function PinnedGoalBar({ events, onCommand }: { events: PollingEvent[] | 
   useEffect(() => {
     if (!liveTicking) return
     setNow(Date.now())
-    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    const timer = window.setInterval(() => { if (!document.hidden) setNow(Date.now()) }, 1000)
     return () => window.clearInterval(timer)
   }, [liveTicking, identity])
   if (!goal) return null

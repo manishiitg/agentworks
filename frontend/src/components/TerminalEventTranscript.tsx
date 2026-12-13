@@ -46,7 +46,7 @@ import { currentTurnActivity, currentTurnPhase, type TurnPhase } from '../utils/
 import { codingAgentQuestionCards, planChangesText, withClosedQuestions, type CodingAgentQuestionAnswerHandler } from '../utils/codingAgentQuestions'
 import { AgentRuntimeActivityIndicator } from './AgentRuntimeActivityIndicator'
 import type { ChatRuntimeActivity } from '../utils/chatRuntimeActivity'
-import React, { memo, createContext, useContext, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { memo, createContext, useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso'
 import { prependedIndex, transcriptReadingState, useTranscriptScroll, type TranscriptReadingState } from './useTranscriptScroll'
 import { AlertCircle, ArrowUpRight, Bookmark, Bot, CheckCircle2, ChevronDown, ChevronRight, CircleDashed, FilePlus, FileText, Globe, Hourglass, ListChecks, Mic, Pencil, RotateCcw, Search, Terminal as TerminalIcon, Wrench, XCircle } from 'lucide-react'
@@ -1554,12 +1554,6 @@ const ThinkingBatch: React.FC<{ item: Extract<TranscriptItem, { kind: 'thinking'
   const [expanded, toggle] = useDisclosure(`thinking:${item.key}`, false)
   const summary = item.assistantUpdate ? null : thinkingSummary(item.text)
   const hasText = Boolean((summary ? summary.body : item.text).trim())
-  const [dots, setDots] = React.useState(1)
-  React.useEffect(() => {
-    if (!live || showText) return
-    const timer = window.setInterval(() => { if (!document.hidden) setDots(count => count % 3 + 1) }, 450)
-    return () => window.clearInterval(timer)
-  }, [live, showText])
 
   if (item.assistantUpdate) {
     return (
@@ -1589,7 +1583,7 @@ const ThinkingBatch: React.FC<{ item: Extract<TranscriptItem, { kind: 'thinking'
         data-testid="terminal-clear-thinking-batch-toggle"
         className="flex items-center gap-1 py-1 text-left text-[11px] text-muted-foreground transition-colors hover:text-foreground"
       >
-        <span>Thinking{live ? <span aria-hidden="true" className="inline-block w-4 text-left">{'.'.repeat(dots)}</span> : null}</span>
+        <span>Thinking{live ? <span aria-hidden="true" className="aw-thinking-dots inline-block w-4 text-left" /> : null}</span>
         {summary && <span className="min-w-0 truncate">· {summary.title}</span>}
         {hasText && (expanded
           ? <ChevronDown className="h-3 w-3 shrink-0" />
@@ -1787,26 +1781,34 @@ function stepOf(pair: PairedToolCall): StepDescription {
   return describeToolStep({ name: pair.name, server: pair.server, args: pair.args, result: pair.result })
 }
 
-// The closed line of a run of steps (#3307): while working, the step running
-// now and for how long; when done, what was read, changed and run.
-const StepsHeadline: React.FC<{ pairs: PairedToolCall[]; running: boolean }> = ({ pairs, running }) => {
-  const current = running ? [...pairs].reverse().find(pair => pair.status === 'running') : undefined
-  const currentKey = current?.key
-  const startedAt = current ? Date.parse(current.events[0]?.timestamp || '') : NaN
+// Isolated 1s elapsed-seconds leaf so ticking a running step never re-renders
+// StepsHeadline or re-runs describeToolStep every second (#7593).
+const ElapsedSeconds = memo(function ElapsedSeconds({ startedAt }: { startedAt: number }) {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
-    if (!currentKey) return
+    setNow(Date.now())
     const timer = window.setInterval(() => { if (!document.hidden) setNow(Date.now()) }, 1000)
     return () => window.clearInterval(timer)
-  }, [currentKey])
+  }, [startedAt])
+  return now > startedAt ? <> · {formatElapsed(now - startedAt)}</> : null
+})
+
+// The closed line of a run of steps (#3307): while working, the step running
+// now and for how long; when done, what was read, changed and run.
+const StepsHeadline: React.FC<{ pairs: PairedToolCall[]; running: boolean }> = memo(({ pairs, running }) => {
+  const current = running ? [...pairs].reverse().find(pair => pair.status === 'running') : undefined
+  const startedAt = current ? Date.parse(current.events[0]?.timestamp || '') : NaN
   if (current) {
-    const elapsed = Number.isFinite(startedAt) && now > startedAt ? ` · ${formatElapsed(now - startedAt)}` : ''
-    return <span className="min-w-0 truncate">{stepOf(current).live}…{elapsed}</span>
+    return (
+      <span className="min-w-0 truncate">
+        {stepOf(current).live}…{Number.isFinite(startedAt) ? <ElapsedSeconds startedAt={startedAt} /> : null}
+      </span>
+    )
   }
   // No failure count here (owner, 20 Nov): agents often retry a failed tool, so a red count alarms people
   // for nothing. A failed step is still marked in the open list.
   return <span className="min-w-0 truncate">{summarizeSteps(pairs.map(stepOf))}</span>
-}
+})
 
 // Step lines in order; reads in a row fold into one "Read N files" line.
 const StepRows: React.FC<{ pairs: PairedToolCall[]; live?: boolean }> = ({ pairs, live = false }) => {
@@ -2177,14 +2179,16 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
     keysRef.current = next
     return next
   }, [listData])
-  const [pagination, setPagination] = useState(() => ({ keys, first: 1_000_000 }))
-  // Adjust data and the inverse index in the same render so Virtuoso can
-  // preserve the visible row when older history is prepended.
-  let firstItemIndex = pagination.first
-  if (pagination.keys.length !== keys.length || pagination.keys.some((key, index) => key !== keys[index])) {
-    firstItemIndex = prependedIndex(pagination.keys, keys, pagination.first)
-    setPagination({ keys, first: firstItemIndex })
-  }
+  // Derive Virtuoso's inverse-pagination index purely from the last committed
+  // keys snapshot so appending or prepending rows updates data + firstItemIndex
+  // in the same render without calling setState during render (#7593).
+  const paginationRef = useRef({ keys, first: 1_000_000 })
+  const firstItemIndex = paginationRef.current.keys === keys
+    ? paginationRef.current.first
+    : prependedIndex(paginationRef.current.keys, keys, paginationRef.current.first)
+  useLayoutEffect(() => {
+    paginationRef.current = { keys, first: firstItemIndex }
+  }, [keys, firstItemIndex])
   const scroll = useTranscriptScroll(keys, readingState, virtuosoRef, readingKey)
   const selectSearchMatch = useCallback((key: string | null, query: string) => {
     setSearchMatch(key ? { key, query } : null)
@@ -2376,13 +2380,21 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
   // A changed latest row can come from history hydration or an incoming agent,
   // not only a send. The composer explicitly calls followTranscriptLatest;
   // cached transcript refreshes must not override a deliberate reading anchor.
-  const [initialPosition, setInitialPosition] = useState<{ index: number; align: 'start' | 'end'; offset?: number } | null>(null)
+  // Lock the first non-empty starting position via a ref committed in
+  // useLayoutEffect instead of calling setState during render (#7593).
+  const initialPositionRef = useRef<{ index: number; align: 'start' | 'end'; offset?: number } | null>(null)
+  let initialPosition = initialPositionRef.current
   if (!initialPosition && keys.length > 0) {
     const anchorIndex = readingState.anchor ? keys.indexOf(readingState.anchor.key) : -1
-    setInitialPosition(readingState.following || !readingState.deliberate || anchorIndex < 0
+    initialPosition = readingState.following || !readingState.deliberate || anchorIndex < 0
       ? { index: keys.length - 1, align: 'end' }
-      : { index: anchorIndex, align: 'start', offset: readingState.anchor!.offset })
+      : { index: anchorIndex, align: 'start', offset: readingState.anchor!.offset }
   }
+  useLayoutEffect(() => {
+    if (!initialPositionRef.current && initialPosition) {
+      initialPositionRef.current = initialPosition
+    }
+  }, [initialPosition])
 
   const handleEarlierMessages = useCallback(() => {
     if (!hasOlder) return
