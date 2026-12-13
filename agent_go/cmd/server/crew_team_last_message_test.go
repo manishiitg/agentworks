@@ -165,7 +165,7 @@ func TestCrewTeamStreamingPreviewExcludesNonChatContent(t *testing.T) {
 func TestProjectChatLiveReceipts(t *testing.T) {
 	const uuid = "8d9e6d7e-0000-4011-acde-0123456789ab"
 	// #7833: same question and client nonce from two accounts. Exercise
-	// actual admission stamping with an abbreviated provider echo.
+	// real store attribution after AgentStart has nested the main input.
 	store := storeEvents.NewEventStore(64)
 	var turns []queuedConversationTurn
 	for _, sender := range []string{"first", "second"} {
@@ -173,7 +173,9 @@ func TestProjectChatLiveReceipts(t *testing.T) {
 		meta := crewPairAttribution(sender, sender, "same", id)
 		store.ExpectClientUserMessage("chat", id, "same")
 		clear := store.ExpectAgentMessageSender("chat", "wrapped request", meta)
-		store.AddEvent("chat", storeEvents.Event{Type: "user_message", Timestamp: time.Now(), Data: agentevents.NewAgentEvent(agentevents.NewUserMessageEvent(0, "first part", "user"))})
+		input := agentevents.NewAgentEvent(agentevents.NewUserMessageEvent(0, "wrapped request", "user"))
+		input.HierarchyLevel = 1
+		store.AddEvent("chat", storeEvents.Event{Type: "user_message", Timestamp: time.Now(), Data: input})
 		clear()
 		turns = append(turns, queuedConversationTurn{UserID: "owner", SessionID: "chat", Principal: queuedConversationPrincipal{
 			DeliveredMessageSession: "chat", DeliveredMessageUser: "owner", DeliveredMessage: meta,
@@ -184,12 +186,22 @@ func TestProjectChatLiveReceipts(t *testing.T) {
 	doc, _ := json.Marshal(conversationTurnQueueDocument{Turns: append(turns, private)})
 	api := StreamingAPI{internalTurnQueueRead: func(context.Context, string) (string, bool, error) { return string(doc), true, nil }}
 	records := projectLiveEvents(nil, store.GetEvents("chat", storeEvents.GetEventsOptions{}).Events)
+	if len(records) != 2 {
+		t.Fatalf("lost nested main messages: %d", len(records))
+	}
+	encoded, _ := json.Marshal(store.GetEvents("chat", storeEvents.GetEventsOptions{}).Events)
+	if err := json.Unmarshal(encoded, &records); err != nil {
+		t.Fatal(err)
+	}
 	for i, viewer := range []string{"first", "second"} {
 		chat := projectChatLines(nil, records, viewer)
 		if len(chat) != 2 || chat[i].ClientID != "pair-"+uuid || !chat[i].Mine || chat[1-i].ClientID != "" || chat[1-i].Mine || chat[0].Text != "same" || chat[1].Text != "same" {
 			t.Fatalf("two senders' receipts crossed: %+v", chat)
 		}
-		queued := api.projectChatQueue(t.Context(), "owner", "chat", viewer)
+		queued := api.projectChatQueue(t.Context(), "owner", "chat", viewer, nil)
+		if left := api.projectChatQueue(t.Context(), "owner", "chat", viewer, map[string]bool{chat[i].submission: true}); len(left) != 1 || left[0].SenderLabel == "You" {
+			t.Fatal("saved input still present in queue")
+		}
 		if len(queued) != 2 || queued[i].ID != "pair-"+uuid || queued[1-i].ID == queued[i].ID || queued[i].CanCancel {
 			t.Fatalf("wrong queue audience or identity: %+v", queued)
 		}
@@ -218,6 +230,17 @@ func TestProjectChatLiveReceipts(t *testing.T) {
 			{Type: "coding_agent_plan", Timestamp: now.Add(3 * time.Millisecond), Data: agentevents.NewAgentEvent(plan)},
 			{Type: "streaming_chunk", Timestamp: now.Add(4 * time.Millisecond), Data: agentevents.NewAgentEvent(&agentevents.StreamingChunkEvent{Source: "terminal", Content: "internal terminal"})},
 			{Type: "streaming_chunk", Timestamp: now.Add(5 * time.Millisecond), Data: agentevents.NewAgentEvent(&agentevents.StreamingChunkEvent{Source: "transcript", Content: "Checking totals"})},
+		}
+		for i := range updates {
+			updates[i].SessionID = "chat"
+			updates[i].ExecutionKind = "main_agent"
+			updates[i].ExecutionID = "main:chat"
+			updates[i].Data.HierarchyLevel = 3
+		}
+		child := storeEvents.Event{Type: "streaming_chunk", Timestamp: now.Add(6 * time.Millisecond), SessionID: "chat", ExecutionID: "child", ExecutionKind: "agent", Data: agentevents.NewAgentEvent(&agentevents.StreamingChunkEvent{Source: "transcript", Content: "internal child"})}
+		updates = append(updates, child)
+		if preview := teamVisibleReply(updates, strings.TrimSpace, "chat"); preview.LastMessage != "Checking totals" {
+			t.Fatal("missing main stream or included a child stream")
 		}
 		tail := projectLiveEvents(first, append(updates, rows[1:]...))
 		all := joinProjectLiveLines(lines, projectChatLines(nil, tail, viewer))

@@ -113,7 +113,7 @@ func (api *StreamingAPI) handleProjectAgents(w http.ResponseWriter, r *http.Requ
 			if len(tail) > 0 {
 				lines = joinProjectLiveLines(lines, projectChatLines(nil, tail, claims.UserID))
 			}
-			if preview := teamVisibleReply(rows, redaction.Text); working && preview.Typing {
+			if preview := teamVisibleReply(rows, redaction.Text, a.Session); working && preview.Typing {
 				partial = preview.LastMessage
 			}
 		}
@@ -131,12 +131,16 @@ func (api *StreamingAPI) handleProjectAgents(w http.ResponseWriter, r *http.Requ
 			}
 		}
 		receipts := 0
+		represented := make(map[string]bool)
 		for _, line := range lines {
+			if line.submission != "" {
+				represented[line.submission] = true
+			}
 			if line.ClientID != "" {
 				receipts++
 			}
 		}
-		queue := api.projectChatQueue(ctx, a.StorageUser, a.Session, claims.UserID)
+		queue := api.projectChatQueue(ctx, a.StorageUser, a.Session, claims.UserID, represented)
 		logOnChange("project_agent_history|"+a.Session+"|"+claims.UserID, "[PROJECT_AGENT] event=history project=%q session=%q viewer=%q lines=%d working=%t model=%q activity=%d receipts=%d saved_events=%d live_events=%d queued=%d", project, a.Session, claims.UserID, len(lines), working, model, activity, receipts, len(saved.Events), len(tail), len(queue))
 		rev := appDigest(lines)
 		out := map[string]any{"model_id": model, "cli": runtime.CLI, "engine": runtime.Engine, "reasoning_effort": runtime.ReasoningEffort,
@@ -176,7 +180,7 @@ func (api *StreamingAPI) handleProjectAgents(w http.ResponseWriter, r *http.Requ
 
 // Project viewers see only admitted project messages. The storage user's
 // other queued work and private Pair inputs are not project activity.
-func (api *StreamingAPI) projectChatQueue(ctx context.Context, owner, session, viewer string) []crewPairQueuedRow {
+func (api *StreamingAPI) projectChatQueue(ctx context.Context, owner, session, viewer string, represented map[string]bool) []crewPairQueuedRow {
 	turns, err := api.readConversationTurnQueue(ctx, owner)
 	if err != nil {
 		logOnChange("project_queue|"+session, "[PROJECT_AGENT] event=queue_unavailable session=%q reason=read_failed", session)
@@ -192,7 +196,7 @@ func (api *StreamingAPI) projectChatQueue(ctx context.Context, owner, session, v
 		sender, _ := meta["sender_user_id"].(string)
 		text, _ := meta["display_content"].(string)
 		label, _ := meta["sender_label"].(string)
-		if meta["source"] != "team_pair" || projectInputID(id, sender) == "" || text == "" {
+		if represented[id] || meta["source"] != "team_pair" || projectInputID(id, sender) == "" || text == "" {
 			continue
 		}
 		key := appDigest(id)
@@ -239,14 +243,14 @@ func projectAgentUserText(raw string) (string, string) {
 }
 
 // Saved history lags the chat stream, especially while several sends are
-// queued. Only project-attributed top-level inputs, activity and final responses
+// queued. Only project-attributed main execution inputs, activity and final responses
 // may extend it. A pasted user envelope cannot create a receipt.
 func projectLiveEvents(saved []codeChatEventRecord, live []storeEvents.Event) []codeChatEventRecord {
 	var last time.Time
 	seen := make(map[string]bool)
 	active := false
 	for _, row := range saved {
-		if row.Data.HierarchyLevel != 0 {
+		if !row.mainChat() {
 			continue
 		}
 		switch row.Type {
@@ -267,7 +271,7 @@ func projectLiveEvents(saved []codeChatEventRecord, live []storeEvents.Event) []
 	}
 	var tail []codeChatEventRecord
 	for _, event := range live {
-		if event.Data == nil || event.Data.HierarchyLevel != 0 || (event.Type != "user_message" && event.Type != "unified_completion" && !projectActivityKind(event.Type)) {
+		if event.Data == nil || !mainChatEvent(event.SessionID, event.ExecutionID, event.ExecutionKind, event.Data.HierarchyLevel) || (event.Type != "user_message" && event.Type != "unified_completion" && !projectActivityKind(event.Type)) {
 			continue
 		}
 		if !event.Timestamp.After(last) {
@@ -283,6 +287,8 @@ func projectLiveEvents(saved []codeChatEventRecord, live []storeEvents.Event) []
 		if err != nil || json.Unmarshal(data, &row.Data.Data) != nil {
 			continue
 		}
+		row.SessionID, row.ExecutionID, row.ExecutionKind = event.SessionID, event.ExecutionID, event.ExecutionKind
+		row.Data.HierarchyLevel = event.Data.HierarchyLevel
 		row.Type = event.Type
 		row.Timestamp = event.Timestamp.UTC().Format(time.RFC3339Nano)
 		if event.Type == "user_message" {
@@ -336,7 +342,7 @@ func projectChatLines(history []llmtypes.MessageContent, events []codeChatEventR
 	visible := []projectChatLine{}
 	for _, e := range events {
 		item, ok := codeTurnItemFromEvent(e, strings.TrimSpace)
-		if !ok || item.Role == "tool" || e.Data.HierarchyLevel != 0 {
+		if !ok || item.Role == "tool" || !e.mainChat() {
 			continue
 		}
 		row := projectChatLine{Role: item.Role, At: item.At, Text: item.Text}

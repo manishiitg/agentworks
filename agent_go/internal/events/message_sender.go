@@ -39,7 +39,7 @@ func (es *EventStore) ExpectAgentMessageSender(sessionID, content string, metada
 }
 
 // stampExpectedSender runs with es.mu held, on an already-cloned event.
-func (es *EventStore) stampExpectedSender(sessionID string, event *Event, assigned string) {
+func (es *EventStore) stampExpectedSender(sessionID string, event *Event) {
 	if event.Type != string(pkgevents.UserMessage) || len(es.expectedSenders) == 0 {
 		return
 	}
@@ -57,12 +57,7 @@ func (es *EventStore) stampExpectedSender(sessionID string, event *Event, assign
 		return
 	}
 	message := userMessageEventData(event)
-	// #7833: a provider can emit just the first text part of a wrapped
-	// prompt. Only the ID this store assigned under the input lane, never
-	// an ID from the payload, can stand in for the complete Pair envelope.
-	boundPair := assigned != "" && expected.metadata["source"] == "team_pair" &&
-		expected.metadata["client_message_id"] == assigned && event.Data != nil && event.Data.HierarchyLevel == 0
-	if message == nil || (!boundPair && strings.TrimSpace(message.Content) != expected.content) {
+	if message == nil || strings.TrimSpace(message.Content) != expected.content {
 		return
 	}
 	// A browser-typed copy carries its own client id; the delivered input may carry only the id the server gave it.
