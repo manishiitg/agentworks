@@ -34,7 +34,7 @@ type Person = AvatarFields & { id: string; username: string; email?: string }
 
 const mb = (bytes: number) => `${(bytes / (1 << 20)).toFixed(bytes < 10 << 20 ? 1 : 0)} MB`
 const sizeLine = (size?: { files: number; bytes: number }) => size ? `${size.files.toLocaleString()} ${size.files === 1 ? 'file' : 'files'} · ${mb(size.bytes)}` : ''
-export const teamCard = 'space-y-2.5 rounded-xl border border-border px-4 py-3 text-sm'
+export const teamCard = 'team-section-card space-y-2.5 rounded-xl border border-border px-4 py-3 text-sm'
 const card = teamCard
 const shortName = (name: string) => name.split('@')[0] || name
 // The folder the server shares when a Team turns on with none chosen (crewTeamDefaultFolder).
@@ -142,7 +142,7 @@ const labels: Record<TeamDestination, string> = {
   deploys: 'Ship it', settings: 'Team settings', live: 'Working now', agents: 'Search agents',
 }
 
-export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, people, initialTab, inline }: { inline?: { roster: ReactNode; select: (id?: string) => void }; projectId: string; goOnline?: TeamGoOnline; onBack?: () => void; agents?: ReactNode; people?: ReactNode; workspacePath?: string; initialTab?: CrewTeamSection }) {
+export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, people, initialTab, inline }: { inline?: { roster: (catchUp: (users?: string[]) => void) => ReactNode; select: (id?: string) => void }; projectId: string; goOnline?: TeamGoOnline; onBack?: () => void; agents?: ReactNode; people?: ReactNode; workspacePath?: string; initialTab?: CrewTeamSection }) {
   const state = useTeamTab(projectId)
   const teamTabs = inline ? sidebarTabs : pageTabs
   const tabId = useId()
@@ -174,6 +174,7 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
   const [notice, setNotice] = useState('') // the server's line after a partly saved wizard, until dismissed
   const [personId, setPersonId] = useState<string>()
   const [liveRefusalNote, setLiveRefusalNote] = useState('')
+  const [catchUpPeople, setCatchUpPeople] = useState<string[]>()
   const [summaryAsked, setSummaryAsked] = useState(false) // Open summary in Always-on agents: Catch up opens on it
   useEffect(() => { setPersonId(undefined); setLiveRefusalNote('') }, [projectId, section?.tab])
   useEffect(() => {
@@ -227,12 +228,13 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
       console.info('[CREW_TEAM] event=sidebar_tab', { project: projectId, tab })
     }
     setPersonId(undefined)
+    setCatchUpPeople(undefined)
     setSummaryAsked(false)
     setSection({ project: projectId, tab })
   }
   if (team.on) wentOnline.delete(projectId)
   if (view.new_team && !noTeam && !online) return <TeamWizard target={target} onNo={() => setNoTeam(true)} offset={settling ? 1 : 0} />
-  return <div className="mx-auto w-full min-w-0 max-w-md text-sm">
+  return <div data-team-sidebar={inline ? "true" : undefined} className="mx-auto w-full min-w-0 max-w-md text-sm">
     {(team.on || online) && <div className={inline ? 'pb-1' : 'sticky top-0 z-10 space-y-2 border-b border-border bg-background px-3 py-2'}>
       {!inline && <div className="flex items-center gap-2">
         {back}
@@ -268,8 +270,8 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
           </button>)}
         </div>}
         {moreLinks.includes(selected) && <button type="button" className="text-xs font-medium text-primary hover:underline" onClick={() => choose('more')}>‹ More</button>}
-        {selected === 'today' && <TeamHubToday target={target} projectId={projectId} teamState={state} view={view} showSummary={summaryAsked} />}
-        {current === 'people' && inline?.roster}
+        {selected === 'today' && <TeamHubToday target={target} projectId={projectId} teamState={state} view={view} initialPeople={catchUpPeople} showSummary={summaryAsked} />}
+        {current === 'people' && inline?.roster(users => { choose('today'); setCatchUpPeople(users) })}
         {current === 'people' && !inline && <>
           {online ? people : team.on && personId && view.people.some(p => p.user_id === personId && p.note !== 'invited')
             ? <CrewTeamPanel scope={projectId} projectId={projectId} team={state} selectedPerson={personId}
@@ -311,11 +313,14 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
           {inline ? <PeopleCard view={view} target={target} projectId={projectId} onPerson={id => { choose('people'); inline.select(id) }} />
             : <button type="button" className="text-primary hover:underline" onClick={() => choose('people')}>Manage people and invitations</button>}
           {view.can_leave && view.leave_confirm && <LeaveTeam target={target} confirm={view.leave_confirm} />}
-          {view.stop_confirm && <StopTeam view={view} target={target} confirm={view.stop_confirm} />}
+          {view.stop_confirm && <details className="border-t border-border pt-2 text-xs">
+            <summary className="mb-2 cursor-pointer font-medium">Manage Team</summary>
+            <StopTeam view={view} target={target} confirm={view.stop_confirm} />
+          </details>}
         </>}
         {selected === 'sync' && (() => {
           const sharedFolder = team.folder.folders?.find(item => !item.file)?.path
-          return <><FolderLine view={view} target={target} projectId={projectId} />{team.on && <CrewWhereRow projectId={projectId} />}{team.folder_access ? <section aria-label="Files" className={card}><div className="flex items-center gap-2"><h3 className="flex-1 font-semibold">Files</h3>{sharedFolder && <button type="button" onClick={() => openCrewFilesFolder(projectId, sharedFolder)} className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border px-2.5 py-0.5 text-xs hover:bg-muted"><Folder className="h-3 w-3 text-amber-500" aria-hidden="true" />Open files</button>}<AskButton projectId={projectId} card="sync" /></div><TeamSyncPanel target={target} name={team.name} projectId={projectId} server={view.sync} /></section> : <p className="text-xs text-muted-foreground">Nothing to sync yet.</p>}</>
+          return <><FolderLine view={view} target={target} projectId={projectId} />{team.on && <CrewWhereRow projectId={projectId} />}{team.folder_access ? <section aria-label="Files" className={card}><div className="flex flex-wrap items-center gap-2"><h3 className="flex-1 font-semibold">Files</h3>{sharedFolder && <button type="button" onClick={() => openCrewFilesFolder(projectId, sharedFolder)} className="team-open-files inline-flex shrink-0 items-center gap-1 rounded-full border border-border px-2.5 py-0.5 text-xs hover:bg-muted"><Folder className="h-3 w-3 text-amber-500" aria-hidden="true" />Open files</button>}<AskButton projectId={projectId} card="sync" /></div><TeamSyncPanel target={target} name={team.name} projectId={projectId} server={view.sync} /></section> : <p className="text-xs text-muted-foreground">Nothing to sync yet.</p>}</>
         })()}
       </div>
     </div>
@@ -699,22 +704,28 @@ function useCompanyDirectory(target: TeamTarget, open: boolean, onError: (messag
 function PersonLine({ connection, person, activity, pending, closed, onRemove, onPerson }: { onPerson?: (id: string) => void; connection?: string; person: CrewPeoplePerson; activity?: TeamTabPerson; pending: string; closed: boolean; onRemove: () => void }) {
   const saving = pending === `change:${person.user_id}`
   const [photo, setPhoto] = useState(false)
-  return <div className={`flex items-center gap-2 py-2 ${saving ? 'opacity-60' : ''}`}>
+  const [actions, setActions] = useState(false)
+  return <div className={`flex flex-wrap items-center gap-2 py-2 ${saving ? 'opacity-60' : ''}`}>
     <Avatar {...person} name={person.name} connection={connection} className="h-[22px] w-[22px] text-[11px]" />
     <span className="min-w-0 flex-1">
-      <span className="block truncate">{onPerson && activity && activity.note !== 'invited'
-        ? <button type="button" aria-label={`Show ${person.name}'s agents`} className="font-medium hover:text-primary hover:underline" onClick={() => onPerson(person.user_id)}>{person.name}<ChevronRight aria-hidden="true" className="inline h-3 w-3" /></button>
+      <span className="block [overflow-wrap:anywhere]">{onPerson && activity && activity.note !== 'invited'
+        ? <button type="button" aria-label={`Show ${person.name}'s agents`} className="text-left font-medium hover:text-primary hover:underline" onClick={() => onPerson(person.user_id)}>{person.name}<ChevronRight aria-hidden="true" className="inline h-3 w-3" /></button>
         : person.name}{person.owner && <span className="ml-1.5 rounded-full border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">Owner</span>}{person.you && <span className="text-muted-foreground"> · you</span>}</span>
       {person.note && <span className="block text-xs text-muted-foreground">{person.note}</span>}
       {/* Where they are and when (owner, 13 Nov): shown as text, not only as the dot's tooltip. */}
-      {activity?.active_label && <span className="block truncate text-xs text-muted-foreground">{activity.active_label}</span>}
+      {activity?.active_label && <span className="block [overflow-wrap:anywhere] text-xs text-muted-foreground">{activity.active_label}</span>}
     </span>
+    {activity && <Dot on={activity.active} />}
+    {(person.you || (person.action && !closed)) && <button type="button" aria-expanded={actions}
+      aria-label={`Actions for ${person.name}`} onClick={() => setActions(!actions)}
+      className="self-start rounded-md px-1.5 py-1 text-xs hover:bg-muted">•••</button>}
+    {actions && <div className="flex w-full flex-wrap items-center gap-2 pl-8">
     {/* Your own picture, right where people look for it (owner, 17 Nov); saved on the Team's server, same as Settings > Profile. */}
     {person.you && <button type="button" onClick={() => setPhoto(true)} className="shrink-0 text-xs text-primary hover:underline">Change photo</button>}
     {photo && <ProfilePhotoDialog connection={connection} onClose={() => setPhoto(false)} />}
-    {activity && <span className="flex shrink-0 items-center"><Dot on={activity.active} /></span>}
     {person.action && !closed && <span className="inline-flex shrink-0 items-center gap-1.5"><Saving on={saving}>{null}</Saving>
       <Button size="sm" variant="outline" disabled={Boolean(pending)} onClick={onRemove}>{person.action}</Button></span>}
+    </div>}
   </div>
 }
 

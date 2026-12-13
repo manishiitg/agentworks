@@ -64,16 +64,18 @@ function KitRow({ item, names, target, projectId, onChanged }: { item: TeamKitIt
     try { onChanged((await changeTeamWay(target, { op: 'remove', kind: kind === 'key' ? 'secret' : 'app', id })).notice || 'Removed from the Team.') }
     catch (e) { onChanged(teamFailure(e).message) } finally { setBusy(false) }
   }
-  return <li data-testid={TID.TEAM_KIT_STEP} data-id={item.id} data-done={item.mine === 'have' || item.mine === 'auto' ? 'true' : 'false'} className={`rounded-xl border border-border bg-muted/20 ${busy ? 'opacity-60' : ''}`}>
-    <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex w-full items-center gap-3 px-3 py-2.5 text-left">
+  return <li data-testid={TID.TEAM_KIT_STEP} data-id={item.id} data-done={item.mine === 'have' || item.mine === 'auto' ? 'true' : 'false'} className={`border-b border-border ${busy ? 'opacity-60' : ''}`}>
+    <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="grid w-full grid-cols-[1rem_minmax(0,1fr)] items-start gap-x-2 gap-y-1 py-2.5 text-left">
       <Icon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
       <span className="min-w-0 flex-1">
-        <span className="flex items-center gap-1.5"><span className="truncate font-medium">{item.name}</span>{kindLabel[item.kind] && item.section !== 'skills' && <span className="shrink-0 rounded border border-border px-1.5 text-[10px] text-muted-foreground">{kindLabel[item.kind]}</span>}</span>
-        {item.line && <span className="block truncate text-xs text-muted-foreground">{item.line}</span>}
+        <span className="flex flex-wrap items-center gap-1.5"><span className="font-medium [overflow-wrap:anywhere]">{item.name}</span>{kindLabel[item.kind] && item.section !== 'skills' && <span className="shrink-0 rounded border border-border px-1.5 text-[10px] text-muted-foreground">{kindLabel[item.kind]}</span>}</span>
+        {item.line && <span className="block text-xs text-muted-foreground [overflow-wrap:anywhere]">{item.line}</span>}
         {meta && <span className="block text-[11px] text-muted-foreground">{meta}</span>}
       </span>
-      <Faces item={item} names={names} />
-      <span className={`w-24 shrink-0 text-right text-[11px] ${tone}`}>{mine}</span>
+      {!item.everyone && <span className="col-start-2 flex flex-wrap items-center gap-2">
+        <Faces item={item} names={names} />
+        <span className={`text-[11px] ${tone}`}>{mine}</span>
+      </span>}
     </button>
     {open && <div className="space-y-2 border-t border-border px-3 py-2.5 text-xs">
       {!!item.people?.length && <ul className="grid grid-cols-2 gap-x-3 gap-y-0.5">{item.people.map(p => <li key={p.person_id} className={p.state === 'have' ? 'text-emerald-500' : p.state === 'missing' ? 'text-amber-500' : 'text-muted-foreground'}>
@@ -129,8 +131,13 @@ export function TeamKit({ target, projectId, list, refreshKey, folder, workspace
   return <div data-testid={TID.TEAM_KIT} className="space-y-5 text-sm">
     <TeamSetups key={`${target.connection || ''}:${target.project}`} target={target} projectId={projectId} list={list} refreshKey={refreshKey}>
       {view && view.missing > 0 && <p className="text-xs text-muted-foreground">{view.missing} missing for you</p>}
-      <section aria-label="Your agent sets up" className={group}>
-        {heading('Your agent sets up', 'Steps and tools the Team asked for. Your agent does them; you only sign in or give a key by name.')}
+      {yours.length > 0 && <section aria-label="Already yours" className={group}>
+        {heading('Already yours', 'Available to every agent in this Team.')}
+        <ul className="space-y-1.5">{yours.map(item => <KitRow key={item.id} item={item} names={names} target={target} projectId={projectId} onChanged={setLine} />)}</ul>
+      </section>}
+      <details aria-label="Your agent sets up" className={group}>
+        <summary className="cursor-pointer font-semibold">Your agent sets up</summary>
+        <p className="text-muted-foreground">Sign in or provide a key by name when asked.</p>
         {error && !view && <p role="alert" className="text-xs text-destructive">{error}</p>}
         {view && byPerson ? <ByPerson view={view} /> : <>
           {setUp.length > 0 && <ul className="space-y-1.5">{setUp.map(item => <KitRow key={item.id} item={item} names={names} target={target} projectId={projectId} onChanged={setLine} />)}</ul>}
@@ -140,13 +147,9 @@ export function TeamKit({ target, projectId, list, refreshKey, folder, workspace
           {view && <button type="button" aria-pressed={byPerson} onClick={() => setByPerson(!byPerson)} className="rounded-lg border border-border px-2.5 py-1 text-xs text-muted-foreground hover:bg-muted">{byPerson ? 'Back to the list' : 'Who has what'}</button>}
         </div>
         {line && <p role="status" className="text-xs text-muted-foreground">{line}</p>}
-      </section>
-      {yours.length > 0 && <section aria-label="Already yours" className={group}>
-        {heading('Already yours', 'Every agent in the Team has these. Nothing to do. Key values stay in the Vault.')}
-        <ul className="space-y-1.5">{yours.map(item => <KitRow key={item.id} item={item} names={names} target={target} projectId={projectId} onChanged={setLine} />)}</ul>
-      </section>}
-      <section aria-label="Add if you want" className={group}>
-        {heading('Add if you want', 'Copies for your own app. Optional.')}
+      </details>
+      <details aria-label="Add if you want" className={group}>
+        <summary className="cursor-pointer font-semibold">Add if you want</summary>
         {workspacePath?.startsWith('Crew/') && <details className="rounded-xl border border-border bg-muted/20 px-3 py-2">
           <summary className="cursor-pointer text-sm font-medium">Project plugins</summary>
           <DefaultPluginsPanel workspacePath={workspacePath} />
@@ -155,7 +158,7 @@ export function TeamKit({ target, projectId, list, refreshKey, folder, workspace
           <summary className="cursor-pointer text-sm font-medium">{title}</summary>
           <div className="pt-2">{content}</div>
         </details>)}
-      </section>
+      </details>
     </TeamSetups>
   </div>
 }

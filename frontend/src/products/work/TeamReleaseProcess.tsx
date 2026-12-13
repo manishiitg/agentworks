@@ -134,7 +134,7 @@ export function TeamReleaseProcess({ target, projectId, folder, view, refreshKey
     {tracksWork}
     {stages.length > 0 && <div className="space-y-2.5">
       {sectionTitle('Pipeline')}
-      <ol aria-label="Pipeline" className="grid gap-y-4" style={{ gridTemplateColumns: `repeat(${Math.min(stages.length, 6)}, minmax(0, 1fr))` }}>{stages.map((stage, index) => {
+      <ol aria-label="Pipeline" className="team-pipeline grid gap-y-4" style={{ gridTemplateColumns: `repeat(${Math.min(stages.length, 6)}, minmax(0, 1fr))` }}>{stages.map((stage, index) => {
         const Icon = stageIcon[stage.kind || ''] || (stage.mode === 'approval' ? (index === stages.length - 1 ? Lock : Hand) : stage.mode === 'you' ? MessageSquare : index === stages.length - 1 ? Rocket : CheckCircle2)
         const ring = stage.mode === 'approval' ? 'border-amber-500 bg-amber-500/10 text-amber-600 dark:text-amber-400' : stage.mode === 'auto' ? 'border-emerald-500 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' : 'border-primary/60 bg-primary/10 text-primary'
         const badge = stage.mode === 'approval' ? ['bg-amber-500/15 text-amber-600 dark:text-amber-400', stage.note || 'Needs approval'] : stage.mode === 'auto' ? ['bg-emerald-500/15 text-emerald-600 dark:text-emerald-400', stage.note || 'Automatic'] : ['bg-primary/15 text-primary', stage.note || 'You ask']
@@ -150,7 +150,7 @@ export function TeamReleaseProcess({ target, projectId, folder, view, refreshKey
     </div>}
     {checks.length > 0 && <div className="space-y-2">
       {sectionTitle('Required checks')}
-      <table className="w-full border-collapse text-left text-[12.5px]">
+      <table className="team-release-checks w-full border-collapse text-left text-[12.5px]">
         <thead><tr className="text-[10.5px] uppercase tracking-wider text-muted-foreground"><th className="w-9 pb-1.5" /><th className="pb-1.5 font-semibold">Check</th><th className="pb-1.5 font-semibold">Enforced by</th><th className="pb-1.5 font-semibold">Applies</th></tr></thead>
         <tbody>{checks.map((check, index) => {
           const Icon = checkIcon[check.kind || ''] || CheckCircle2
@@ -165,7 +165,7 @@ export function TeamReleaseProcess({ target, projectId, folder, view, refreshKey
     </div>}
     {servers.length > 0 && <div className="space-y-2">
       {sectionTitle("Where it's live")}
-      <div className="grid gap-2.5 sm:grid-cols-2">{servers.map(server => {
+      <div className="team-release-servers grid gap-2.5 sm:grid-cols-2">{servers.map(server => {
         const status = files.statuses.find(item => item.server === server.id)
         return <div key={server.id} aria-label={server.name} className="rounded-xl border border-border bg-muted/20 px-3.5 py-3">
           <div className="mb-2 flex items-center gap-2">

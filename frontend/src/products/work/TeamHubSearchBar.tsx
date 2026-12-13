@@ -120,15 +120,15 @@ export function TeamHubSearchBar({
           void runSearch({ query: q, label: `Results for "${q}"` })
         }}
       >
-        <div className="flex min-w-[200px] flex-1 items-center gap-2 rounded-lg border border-border bg-background px-2.5 py-1.5">
+        <div className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-border bg-background px-2.5 py-1.5">
           <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           <input
             type="text"
             aria-label="Search Team digests and synced chats"
-            placeholder={bare ? 'Or ask anything about the Team…' : 'Search digests and synced chats…'}
+            placeholder={bare ? 'Search this Team…' : 'Search digests and synced chats…'}
             value={searchInput}
             onChange={e => setSearchInput(e.target.value)}
-            className="w-full bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
+            className="min-w-0 w-full bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
           />
         </div>
         <button

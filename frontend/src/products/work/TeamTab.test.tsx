@@ -40,10 +40,16 @@ it('keeps the inline roster independent of full-page shortcuts and switches in p
   const root = createRoot(host)
   const tab = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(b => b.textContent?.startsWith(name))!
   try {
-    await act(async () => root.render(<TeamTab projectId="inline" inline={{ roster: <span>Roster</span>, select: vi.fn() }} />))
+    await act(async () => root.render(<TeamTab projectId="inline" inline={{ roster: () => <span>Roster</span>, select: vi.fn() }} />))
     await act(async () => openCrewAccess('inline', '', 'team', 'sync'))
     expect(tab('People').getAttribute('aria-selected')).toBe('true')
     expect(host.textContent).toContain('Roster')
+    await act(async () => tab('Catch up').click())
+    expect(host.querySelector('[role="dialog"]')).toBeNull()
+    const modes = host.querySelectorAll<HTMLButtonElement>('[role="radiogroup"] button')
+    await act(async () => modes[1].click())
+    expect(modes[1].getAttribute('aria-checked')).toBe('true')
+    expect(host.querySelector('select[aria-label="Send to"]')).not.toBeNull()
     await act(async () => tab('More').click())
     expect(host.textContent).not.toContain('Roster')
     await act(async () => tab('People').click())
