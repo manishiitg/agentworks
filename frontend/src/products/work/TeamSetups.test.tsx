@@ -22,6 +22,9 @@ it('uses batch counts, never lets a person tick progress, and applies only a ser
   throw new Error('Delivery uncertain; try again')
  })
  await act(async()=>root.render(<TeamSetups target={{project:'crew'}} projectId="crew" list={list} refreshKey={1}/>))
+ expect(host.querySelector('[data-id="setup"] button')?.getAttribute('aria-expanded')).toBe('false')
+ expect(request.mock.calls.some(call=>call[1]?.includes('?'))).toBe(false)
+ await click('Example setup')
  expect(request.mock.calls.filter(call=>call[1]?.includes('?'))).toHaveLength(1)
  await click('Team progress')
  expect(host.textContent).toContain('1 of 2');expect(host.textContent).toContain('Colleague');expect(host.querySelector('[aria-label="Who is set up"]')?.textContent).toContain('Done')
@@ -51,6 +54,7 @@ it('ignores a late detail after leaving the setup',async()=>{
  vi.mocked(teamRequest).mockImplementation(async(_target,suffix)=>suffix?.includes('?')?await new Promise(r=>{resolve=r}):{agents:[]})
  await act(async()=>root.render(<TeamSetups target={{project:'crew'}} projectId="crew" list={list} refreshKey={1}/>))
  await click('Example setup')
+ await click('Example setup')
  await act(async()=>{resolve(detail);await flush()})
  expect(host.textContent).not.toContain('Use the shared instructions.')
 })
@@ -64,6 +68,7 @@ it('shows images saved in Team files next to the instructions and refuses a path
   return {agents:[]}
  })
  await act(async()=>root.render(<TeamSetups target={{project:'crew'}} projectId="crew" list={list} refreshKey={1}/>))
+ await click('Example setup')
  await act(async()=>{await flush();await flush()})
  const files=request.mock.calls.map(call=>call[1]).filter(suffix=>suffix?.startsWith('/file?'))
  expect(files).toEqual(['/file?path=team%2Fimg%2Fa.png']) // "../../secret.png" goes above the folder and is never requested
@@ -75,6 +80,7 @@ it('shows each person\'s key, sign-in, MCP and skill status as names and states 
  const need=(name:string,kind:string|undefined,state:string,extra:object={})=>({name,kind,state,...extra})
  vi.mocked(teamRequest).mockImplementation(async(_target,suffix)=>suffix?.includes('?')?{...detail,key_status:[need('SHARED_KEY',undefined,'added',{source:'team'}),need('deepwiki','mcp','installed')],people:[{person_id:'self',name:'Me',done:1,total:2,needs:[need('SHARED_KEY',undefined,'added',{source:'team'}),need('deepwiki','mcp','installed')]},{person_id:'other',name:'Colleague',done:0,total:2,needs:[need('SHARED_KEY',undefined,'added',{source:'team'}),need('deepwiki','mcp','unreported')]}]}:{agents:[]})
  await act(async()=>root.render(<TeamSetups target={{project:'crew'}} projectId="crew" list={list} refreshKey={1}/>))
+ await click('Example setup')
  await act(async()=>{await flush();await flush()})
  const table=host.querySelector('[aria-label="Who has what"]')!
  expect(table.textContent).toContain('Available');expect(table.textContent).toContain('Installed');expect(table.textContent).toContain('Not reported yet')
@@ -92,6 +98,7 @@ it('lets a member skip an undone setup step and undo it without marking it done'
  window.addEventListener('agentworks:team-updated',refreshed)
  try {
   await act(async()=>root.render(<TeamSetups target={{project:'crew'}} projectId="crew" list={list} refreshKey={1}/>))
+ await click('Example setup')
   await click('Skip')
   expect(request).toHaveBeenCalledWith({project:'crew'},'/checklists','POST',{action:'setup_skip',setup_id:'setup',skip:true})
   expect(refreshed).toHaveBeenCalled()

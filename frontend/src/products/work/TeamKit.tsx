@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { KeyRound, ListChecks, Plug, ScrollText, Sparkles } from 'lucide-react'
+import { ChevronDown, KeyRound, ListChecks, Plug, ScrollText, Sparkles } from 'lucide-react'
 import { shortAgo } from '../../components/chat/AgentIcon'
 import { fillLastAgentDraft, sendToOpenChat } from '../../utils/agentPurposeDraft'
 import { useChatStore } from '../../stores/useChatStore'
@@ -134,13 +134,19 @@ export function TeamKit({ target, projectId, list, refreshKey, folder, workspace
         {view && view.missing > 0 && !list?.to_do && <button type="button" onClick={apply} className="rounded-lg bg-primary px-2.5 py-1 font-semibold text-primary-foreground">Set me up</button>}
       </section>}
       {line && <p role="status" className="text-muted-foreground">{line}</p>}
-      {(onPlugins || skills.length > 0 || workspacePath?.startsWith('Crew/')) && <section aria-label="Plugins" className="space-y-2 rounded-xl border border-primary/25 bg-primary/5 p-3">
-        <h4 className="flex items-center gap-2 text-sm font-semibold"><Plug className="h-4 w-4 text-primary" aria-hidden="true" />Plugins</h4>
-        <p className="text-muted-foreground">Give your agents a set of skills and commands with one plugin.</p>
-        {onPlugins ? <button type="button" className="w-full rounded-lg bg-primary px-3 py-2 font-semibold text-primary-foreground hover:opacity-90" onClick={onPlugins}>Open plugins</button>
-          : workspacePath?.startsWith('Crew/') && <details><summary className="cursor-pointer font-medium text-primary">Project plugins</summary><DefaultPluginsPanel workspacePath={workspacePath} /></details>}
-        <button type="button" onClick={sharePlugin} className="block font-medium text-primary hover:underline">Draft a plugin step</button>
-        {skills.length > 0 && <details><summary className="cursor-pointer font-medium">Project skills · {skills.length}</summary>{renderItems(skills)}</details>}
+      {(onPlugins || skills.length > 0 || workspacePath?.startsWith('Crew/')) && <section aria-label="Plugins" className="relative rounded-lg border border-border">
+        <details className="group/plugins">
+          <summary className="flex cursor-pointer list-none items-center gap-2 px-2 py-2 pr-16 text-[13px] font-medium [&::-webkit-details-marker]:hidden">
+            <Plug className="h-4 w-4 text-primary" aria-hidden="true" />Plugins
+            <ChevronDown className="h-3 w-3 text-muted-foreground group-open/plugins:rotate-180" aria-hidden="true" />
+          </summary>
+          <div className="space-y-2 border-t border-border p-2">
+            {!onPlugins && workspacePath?.startsWith('Crew/') && <DefaultPluginsPanel workspacePath={workspacePath} />}
+            <button type="button" onClick={sharePlugin} className="block font-medium text-primary hover:underline">Draft a plugin step</button>
+            {skills.length > 0 && <><h4 className="font-medium">Project skills · {skills.length}</h4>{renderItems(skills)}</>}
+          </div>
+        </details>
+        {onPlugins && <button type="button" aria-label="Open plugins" className="absolute right-0 top-0 px-3 py-2 font-medium text-primary hover:underline" onClick={onPlugins}>Open →</button>}
       </section>}
       {folder !== undefined && <TeamSchedules target={target} folder={folder} />}
       {automatic.length > 0 && <details aria-label="Already yours" className="border-t border-border pt-2">
