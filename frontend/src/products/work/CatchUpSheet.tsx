@@ -5,6 +5,7 @@ import { useChatStore, type ChatTab } from '../../stores/useChatStore'
 import { fillOwnTabDraft, ownWritableTabs, sendToOwnTab } from '../../utils/agentPurposeDraft'
 import { CATCH_UP_BUILT_IN, CATCH_UP_SINCE, catchUpPrompt, catchUpSchedulePrompt, saveCatchUpChoice, savedCatchUpChoice, type CatchUpButton, type CatchUpKind } from './catchUpDraft'
 
+type ActivityTeam = { id: string; name: string }
 export type CatchUpTeam = { name: string; people: { user_id: string; name: string; you?: boolean }[] }
 
 const NEW_CHAT = 'new'
@@ -35,9 +36,10 @@ export function Word({ id, open, setOpen, label, options, value, onPick, footer 
 /** Catch up (owner, 12 Dec, #7405): two kinds, For me and What others did, asked as one sentence with tappable words.
  * It sends one request to the person's own agent, once or on a schedule the agent sets up, and the agent answers in
  * its chat. The person's own shortcuts (a name and the prompt for what they want back) are saved on the server. */
-export function CatchUpSheet({ inline = false, questionField, teams, here, initialKind = 'me', initialTeams, initialPeople, projectId, isShared, sharedWith, onTeamSent, onClose }: {
+export function CatchUpSheet({ inline = false, currentTeam, teamPicker, teams, here, initialKind = 'me', initialTeams, initialPeople, projectId, isShared, sharedWith, onTeamSent, onClose }: {
   inline?: boolean
-  questionField?: (value: string, change: (value: string) => void) => ReactNode
+  currentTeam?: ActivityTeam
+  teamPicker?: (selected: ActivityTeam[], change: (rows: ActivityTeam[]) => void) => ReactNode
   teams: CatchUpTeam[]
   /** The Team Catch up opened from; without one (Teams overview), For me starts on all Teams. */
   here?: string
@@ -64,6 +66,7 @@ export function CatchUpSheet({ inline = false, questionField, teams, here, initi
   const [scope, setScope] = useState(here || ALL) // For me: a Team name or all
   // What others did: one person ("p:<id>") or one Team ("t:<name>").
   const [who, setWho] = useState(initialPeople?.[0] ? `p:${initialPeople[0]}` : initialTeams?.[0] ? `t:${initialTeams[0]}` : inline && here ? `t:${here}` : '')
+  const [selectedTeams, setSelectedTeams] = useState<ActivityTeam[]>(currentTeam ? [currentTeam] : [])
   const [extra, setExtra] = useState('')
   const [repeat, setRepeat] = useState<string | null>(null) // null: once now; text: when, in the person's words
   const [editing, setEditing] = useState<{ id?: string; name: string; prompt: string } | null>(null)
@@ -99,22 +102,25 @@ export function CatchUpSheet({ inline = false, questionField, teams, here, initi
   }, [teams])
   const whoName = who.startsWith('p:') ? people.find(([id]) => id === who.slice(2))?.[1] || '' : who.startsWith('t:') ? `the ${who.slice(2)} Team` : ''
   const allTeams = me && scope === ALL && teams.length > 1
+  const teamMode = inline && !me && !!teamPicker && !who.startsWith('p:')
+  const otherTeams = teamMode && selectedTeams.some(t => t.id !== currentTeam?.id)
   const prompt = picked ? catchUpPrompt({
     kind, since, button: picked, extra, allTeams,
-    teams: me ? (scope === ALL ? teams.map(t => t.name) : [scope]) : who.startsWith('t:') ? [who.slice(2)] : [],
+    teams: me ? (scope === ALL ? teams.map(t => t.name) : [scope]) : teamMode ? selectedTeams.map(t => t.name) : who.startsWith('t:') ? [who.slice(2)] : [],
+    teamProjects: otherTeams ? selectedTeams.map(t => t.id) : undefined,
     people: !me && who.startsWith('p:') && whoName ? [whoName] : [],
   }) : ''
   const message = prompt && repeat !== null ? catchUpSchedulePrompt(repeat, prompt) : prompt
   const target = agents.find(tab => tab.tabId === to)
-  const ready = Boolean(to && picked && (me || whoName) && (!inline || ((target || to === NEW_CHAT) && (repeat === null || repeat.trim()))))
+  const ready = Boolean(to && picked && (teamMode ? selectedTeams.length > 0 : me || whoName) && (!inline || ((target || to === NEW_CHAT) && (repeat === null || repeat.trim()))))
   const shared = Boolean(target && isShared?.(target))
 
   const switchKind = (next: CatchUpKind) => { setKind(next); setSince(kept[next].since); setButton(kept[next].button || ''); setEditing(null); setOpen('') }
   const go = (send: boolean) => {
     saveCatchUpChoice(kind, since, picked.id)
-    console.info('[TEAM_CATCH_UP] event=' + (send ? 'send' : 'draft'), { project: projectId || 'all', kind, schedule: repeat !== null, button: picked.custom ? 'own' : picked.id, scope: me ? (allTeams ? 'all' : 'team') : who.slice(0, 1) === 'p' ? 'person' : 'team', since, to: to === NEW_CHAT ? 'new_chat' : to === active ? 'open_chat' : 'other_chat', shared_chat: shared })
+    console.info('[TEAM_CATCH_UP] event=' + (send ? 'send' : 'draft'), { project: projectId || 'all', kind, schedule: repeat !== null, button: picked.custom ? 'own' : picked.id, scope: me ? (allTeams ? 'all' : 'team') : who.slice(0, 1) === 'p' ? 'person' : 'team', since, to: to === NEW_CHAT ? 'new_chat' : to === active ? 'open_chat' : 'other_chat', team_count: teamMode ? selectedTeams.length : undefined, shared_chat: shared })
     const toast = useChatStore.getState().addToast
-    const teamRequest = repeat === null && (me || who.startsWith('t:'))
+    const teamRequest = repeat === null && (me || (teamMode ? selectedTeams.some(t => t.id === currentTeam?.id) : who.startsWith('t:')))
     const deliver = (tabId: string) => (send ? sendToOwnTab(tabId, message, teamRequest ? onTeamSent : undefined) : fillOwnTabDraft(tabId, message)) || toast('Could not reach that chat. Open it and try Catch up again.', 'error')
     if (to === NEW_CHAT && projectId) {
       let done = false
@@ -200,17 +206,24 @@ export function CatchUpSheet({ inline = false, questionField, teams, here, initi
           {value === 'me' ? 'For me' : 'Team activity'}
         </button>)}
       </div>
-      {!me && <label className="block">Who
-        <select className={selectClass} value={who} onChange={e => setWho(e.target.value)}>
-          {!whoName && <option value="">Pick a person or Team</option>}
-          {teams.map(t => <option key={t.name} value={'t:'+t.name}>Everyone in {t.name}</option>)}
-          {people.map(([id,name]) => <option key={id} value={'p:'+id}>{name}</option>)}
-        </select>
-      </label>}
-      {questionField?.(extra, setExtra)}
+      {!me && <details className="rounded-lg border border-border px-2 py-1.5">
+        <summary className="cursor-pointer text-foreground [overflow-wrap:anywhere]">
+          {teamMode ? selectedTeams.map(t => t.name).join(', ') || 'Choose Teams' : whoName}
+        </summary>
+        <div className="max-h-52 overflow-y-auto">
+          <p className="mt-2 font-medium">Teams</p>
+          {teamPicker?.(teamMode ? selectedTeams : [], rows => { setWho(''); setSelectedTeams(rows) })}
+          {people.length > 0 && <p className="mt-2 border-t border-border pt-2 font-medium">Or choose a teammate</p>}
+          {people.map(([id,name]) => <label key={id} className="flex items-center gap-2 py-1.5">
+            <input type="radio" name="catch-up-person" checked={who === 'p:'+id} onChange={() => setWho('p:'+id)} />
+            {name}
+          </label>)}
+        </div>
+      </details>}
+      {otherTeams && shared && <p className="text-warning">This shared chat will see updates from other Teams. <button type="button" className="text-primary" onClick={() => setTo(NEW_CHAT)}>Use private chat</button></p>}
       {sendButton}
       <p className="flex flex-wrap gap-x-1">
-        {shared ? <><span className="text-warning">Shared{sharedWith ? ' with ' + sharedWith : ' chat'}</span>
+        {shared ? otherTeams ? null : <><span className="text-warning">Shared{sharedWith ? ' with ' + sharedWith : ' chat'}</span>
           <button type="button" className="text-primary hover:underline" onClick={() => setTo(NEW_CHAT)}>Use private chat</button></>
           : to === NEW_CHAT ? 'New private chat' : !target ? 'Choose a chat in Customize' : to === active ? 'Current chat' : null}
         {target && to !== active && <span className="truncate">To: {target.name}</span>}
