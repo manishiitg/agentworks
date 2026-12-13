@@ -29,6 +29,8 @@ func RegisterSkillRoutes(router *mux.Router, api *StreamingAPI) {
 	router.HandleFunc("/skills/import-zip", workspaceSkillRoute(true, importSkillZipHandler(workspaceAPIURL))).Methods("POST", "OPTIONS")
 	router.HandleFunc("/skills/validate", workspaceSkillRoute(false, validateSkillHandler(workspaceAPIURL))).Methods("POST", "OPTIONS")
 	router.HandleFunc("/skills/validate-zip", workspaceSkillRoute(false, validateSkillZipHandler(workspaceAPIURL))).Methods("POST", "OPTIONS")
+	router.HandleFunc("/skills/plugins/defaults", workspaceSkillRoute(false, defaultPluginHandler)).Methods("GET", "OPTIONS")
+	router.HandleFunc("/skills/plugins/defaults", workspaceSkillRoute(true, defaultPluginHandler)).Methods("PUT")
 	router.HandleFunc("/skills/{name}", workspaceSkillRoute(false, getSkillHandler(workspaceAPIURL))).Methods("GET", "OPTIONS")
 	router.HandleFunc("/skills/{name}", workspaceSkillRoute(true, deleteSkillHandler(workspaceAPIURL))).Methods("DELETE", "OPTIONS")
 	router.HandleFunc("/skills/{name}/place", workspaceSkillRoute(true, skillPlaceHandler)).Methods("POST", "OPTIONS")

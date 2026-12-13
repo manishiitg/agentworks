@@ -6,6 +6,7 @@ import DiscoverSkillsDialog from '../../components/skills/DiscoverSkillsDialog'
 import SkillsManagerPanel from '../../components/skills/SkillsManagerPanel'
 import { useChatStore } from '../../stores/useChatStore'
 import { isLocalDeployment } from '../productSurfaceConfig'
+import { DefaultPluginsPanel } from './DefaultPluginsPanel'
 import { useProjectProduct } from './projectProduct'
 
 const EMPTY_SKILLS: string[] = []
@@ -21,7 +22,7 @@ export function WorkSkillsPanel({ workspacePath, projectId, tabId, onSelectedSki
   const product = useProjectProduct()
   const [discover, setDiscover] = useState(false)
   const [revision, setRevision] = useState(0)
-  const [mode, setMode] = useState<'installed' | 'company'>('installed')
+  const [mode, setMode] = useState<'installed' | 'company' | 'plugins'>('installed')
   const [localCompanyAvailable, setLocalCompanyAvailable] = useState(false)
   const local = isLocalDeployment()
   useEffect(() => {
@@ -74,9 +75,9 @@ export function WorkSkillsPanel({ workspacePath, projectId, tabId, onSelectedSki
   }
 
   return <>
-    {showCompanyTab && (
-      <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2">
-        <div role="tablist" aria-label="Project skills source" className="inline-flex rounded-md bg-muted p-0.5 text-xs">
+    {(showCompanyTab || product.profileId === 'work') && (
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
+        <div role="tablist" aria-label="Project skills source" className="inline-flex flex-wrap rounded-md bg-muted p-0.5 text-xs">
           <button
             type="button"
             role="tab"
@@ -86,7 +87,7 @@ export function WorkSkillsPanel({ workspacePath, projectId, tabId, onSelectedSki
           >
             Installed
           </button>
-          <button
+          {showCompanyTab && <button
             type="button"
             role="tab"
             aria-selected={mode === 'company'}
@@ -94,7 +95,12 @@ export function WorkSkillsPanel({ workspacePath, projectId, tabId, onSelectedSki
             className={`rounded px-2.5 py-1 font-medium transition-colors ${mode === 'company' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
           >
             Company
-          </button>
+          </button>}
+          {product.profileId === 'work' && <button type="button" role="tab" aria-selected={mode === 'plugins'}
+            onClick={() => setMode('plugins')}
+            className={`rounded px-2.5 py-1 font-medium ${mode === 'plugins' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>
+            Default plugins
+          </button>}
         </div>
         <button type="button" onClick={() => setDiscover(true)} className="rounded-md border border-border px-2.5 py-1 text-xs hover:bg-muted">
           Discover &amp; import…
@@ -102,10 +108,10 @@ export function WorkSkillsPanel({ workspacePath, projectId, tabId, onSelectedSki
       </div>
     )}
 
-    {mode === 'installed' || !showCompanyTab ? (
+    {mode === 'plugins' && product.profileId === 'work' ? <DefaultPluginsPanel key={workspacePath} workspacePath={workspacePath} /> : mode === 'installed' || !showCompanyTab ? (
       <SkillsManagerPanel
         key={revision}
-        headerAction={showCompanyTab ? undefined : <button type="button" onClick={() => setDiscover(true)} className="rounded-md border border-border px-3 py-1.5 text-sm hover:bg-muted">Discover &amp; import…</button>}
+        headerAction={showCompanyTab || product.profileId === 'work' ? undefined : <button type="button" onClick={() => setDiscover(true)} className="rounded-md border border-border px-3 py-1.5 text-sm hover:bg-muted">Discover &amp; import…</button>}
         compact
         manageOwnScroll={false}
         customOnly

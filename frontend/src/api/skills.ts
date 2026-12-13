@@ -29,7 +29,17 @@ api.interceptors.request.use((config) => {
   return config
 })
 
+export interface PluginCatalog {
+  plugins: { id: string; command: string; description: string; installed: boolean }[]
+  can_manage: boolean
+}
+
 export const skillsApi = {
+  defaultPlugins: async (workspacePath: string, change?: { id: string; installed: boolean }): Promise<PluginCatalog> => {
+    const url = '/api/skills/plugins/defaults'
+    const config = { params: { workspace_path: workspacePath } }
+    return (change ? await api.put(url, change, config) : await api.get(url, config)).data
+  },
   invocation: async (workspacePath: string, sessionId: string, provider?: string): Promise<NativeSkillCatalog> => {
     return (await api.get('/api/skills/invocation', { params: { workspace_path: workspacePath, session_id: sessionId, provider } })).data
   },

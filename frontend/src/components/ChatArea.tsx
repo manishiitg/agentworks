@@ -1,3 +1,4 @@
+import { useReviewRemoved } from '../commands/defaultPlugins'
 import { newChatRequestEvent } from '../utils/newChatRequest'
 import { TID } from '../testids'
 import { getChatAccessNotice } from '../services/chatAccess'
@@ -1013,6 +1014,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
   }, [activeSessionId, onQuestionAnswerOverride, pairCardAnswer, activeTab?.metadata?.externalTransport, activeTab?.tabId])
 
   const activeTabIsExecution = isExecutionConversationTab(activeTab)
+  const reviewRemoved = useReviewRemoved(activeTab?.tabId)
   const activeTabProfileWorkspace = activeTab?.metadata?.agentProfileWorkspace
   const loadOlderConversationPage = useCallback(async () => {
     if (!activeSessionId || !historyPagination?.hasMore || olderHistory.loading) return
@@ -3859,7 +3861,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
           onAnswer={answerCodingAgentQuestion}
           onForward={activeSessionId && dockedCodingAgentPrompt.forwardAt ? (action) => agentApi.forwardWorkerQuestion(activeSessionId, dockedCodingAgentPrompt.promptId, action) : undefined}
           stepStat={dockedPromptStepStat}
-          onReviewPlan={activeTab?.tabId && activeTab?.metadata?.agentProfileId === 'work' && activeTab.metadata.agentProfileConversationKey && activeTab.metadata.agentProfileTabCanWrite !== false && !activeTab.metadata.isViewOnly && !activeTab.metadata.isScheduledRun && !activeTab.metadata.isBotRun && !observingOwnerTab && !isReadOnlyRunView ? (planText) => openReviewPicker(activeTab.tabId, { target: 'plan', planText }) : undefined}
+          onReviewPlan={!reviewRemoved && activeTab?.tabId && activeTab?.metadata?.agentProfileId === 'work' && activeTab.metadata.agentProfileConversationKey && activeTab.metadata.agentProfileTabCanWrite !== false && !activeTab.metadata.isViewOnly && !activeTab.metadata.isScheduledRun && !activeTab.metadata.isBotRun && !observingOwnerTab && !isReadOnlyRunView ? (planText) => openReviewPicker(activeTab.tabId, { target: 'plan', planText }) : undefined}
         />
       )}
       {/* Continue online (#4520 v3): the Mac agent's plan, moved from here. The card belongs to the chat session that
