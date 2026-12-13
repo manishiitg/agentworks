@@ -26,7 +26,7 @@ import { LocalChatPicker, type ImportedLocalChat, type LocalChat } from './Local
 import { listenForProjectIntegrationNavigation } from '../../utils/projectIntegrationNavigation'
 import { chatFilesNavigationEvent } from '../../components/workspace/chatFileNavigation'
 import { setWorkspaceViewTarget } from '../../hooks/useWorkspaceViewTarget'
-import { isMainProjectPage } from './MacSharedAgents'
+import { isMainProjectPage, openCrewAccess } from './MacSharedAgents'
 import { closeWorkspaceChatTab } from '../../utils/closeWorkspaceChatTab'
 import { useMobileViewport } from '../../hooks/useMobileViewport'
 import { useWorkspaceReturn } from '../../hooks/useWorkspaceReturn'
@@ -2123,10 +2123,11 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
     return () => window.removeEventListener(openCrewMacFoldersEvent, open)
   }, [selected?.id, isShared, workspacePanels, setPanelOpen, selectWorkspaceView])
   // openCrewAccess (an agent's "Sharing…", the side panel's Access lines) open the one Access page, the
-  // same full panel in the Mac app and on the website; it then opens the asked tab (and scrolls to Sync).
+  // same workspace pane in the Mac app and on the website; it then opens the asked tab (and scrolls to Sync).
   useEffect(() => {
     const open = (event: Event) => {
       if ((event as CustomEvent<{ projectId?: string }>).detail?.projectId !== selected?.id || isShared) return
+      if ((event as CustomEvent).detail.section === 'team') setChatOpen(true)
       setWorkspaceViewTarget('mcp', 'access')
       setPanelOpen(true)
       selectWorkspaceView('mcp')
@@ -2134,6 +2135,14 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
     window.addEventListener('agentworks:open-crew-access', open)
     return () => window.removeEventListener('agentworks:open-crew-access', open)
   }, [selected?.id, isShared, selectWorkspaceView])
+  useEffect(() => {
+    // Team pins are shortcuts to the same menu, including when restored on startup.
+    if (!selected || isShared || sidebarToolTab?.kind !== 'page') return
+    const page = sidebarToolTab.page
+    if (page !== 'team' && page !== 'deploys') return
+    closeSidebarToolTab()
+    openCrewAccess(selected.id, '', 'team', page === 'deploys' ? 'deploys' : 'setups')
+  }, [selected?.id, isShared, sidebarToolTab])
   useEffect(() => {
     const open = (event: Event) => {
       const detail = (event as CustomEvent<{ projectId?: string; folder?: string }>).detail
@@ -2807,7 +2816,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
               chatOpen={!!terminalConversation || !!sidebarToolTab || panelHidden || firstChatPending || (!isShared && chatOpen && !teamHubFullWidth)} panelOpen={effectivePanelOpen} splitRatio={workspaceView === 'dashboard' ? splitRatio : expandedTeamHub ? teamHubSplitRatio : widePane ? codeSplitRatio : 0.5}
               retainWorkspace={!chatOnly}
               onCloseWorkspace={isShared || panelHidden || firstChatPending || toolTabActive ? undefined : () => setPanelOpen(false)}
-              // Full-screen project pages (Autopilot, Team) have Back to the chat; no edge Chat tab there (owner, 9 Dec).
+              // Full-screen project pages (Autopilot) have Back to the chat; no edge Chat tab there (owner, 9 Dec).
               showChatReopenControl={!isShared && !teamHubFullWidth}
               mobilePane={terminalConversation || sidebarToolTab || panelHidden ? 'chat' : mobilePane}
               onMobilePaneChange={panelHidden || toolTabActive ? undefined : pane => { if (pane === 'chat') handleOpenChat(); else selectWorkspaceView('context') }}

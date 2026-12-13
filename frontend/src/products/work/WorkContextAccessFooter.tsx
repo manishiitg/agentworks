@@ -112,7 +112,7 @@ export function WorkContextAccessFooter({
   // Catch up drafts a request in the person's own open agent (#7405); a person's Catch up names them in it.
   // Catch up asks a few things, then sends to the person's own agent here (#7405); a person's Catch up picks them.
   const startCatchUp = (users?: string[]) => setCatchUp({ users })
-  const renderAccessRow = (item: CrewMenuItem) => item.id === 'mcp:team' && teamActive ? <div key={item.id}><TeamPanelHeader onName={() => openCrewAccess(projectId, '', 'team', 'today')} view={teamState.view} connection={teamState.target?.connection} selectedPerson={selectedPerson} onPersonSelect={onSelectPerson} expanded={showTeam} onToggle={onToggleTeamCollapsed} onCatchUp={canCatchUp ? () => startCatchUp()  : undefined} needsCount={needsCount} /><PendingAgentForks state={teamState} place="menu" /></div>
+  const renderAccessRow = (item: CrewMenuItem) => item.id === 'mcp:team' && teamActive ? <div key={item.id}><TeamPanelHeader onName={() => openCrewAccess(projectId, '', 'team', 'setups')} view={teamState.view} connection={teamState.target?.connection} selectedPerson={selectedPerson} onPersonSelect={onSelectPerson} expanded={showTeam} onToggle={onToggleTeamCollapsed} onCatchUp={canCatchUp ? () => startCatchUp()  : undefined} needsCount={needsCount} /><PendingAgentForks state={teamState} place="menu" /></div>
     : noTeamYet && item.id === 'mcp:team' ? (teamHidden ? null : <div key={item.id}>
       {/* No Team yet (owner, 18 Nov; ⓘ card and Hide into Connections, #3780). */}
       <SetupPrompt icon={item.icon} testId={TID.CONTEXT_TEAM} actionTestId={TID.TEAM_START} title={crewTeamTitle(accessTree, item)} line={TEAM_SETUP_LINE} action="Start a Team" onAction={() => onOpen(item)} onHide={onHideTeam}

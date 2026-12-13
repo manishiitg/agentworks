@@ -232,13 +232,9 @@ export function cloudStateIcon(state?: CloudState, theirs = false, machineKind?:
 }
 const tintedIcons = new Map<string, LucideIcon>()
 
-/** Remote Control ('mac'), Tasks and Artifacts stay in the compact right side pane alongside chat (owner, 6 and 8 Dec:
- * only the Team view takes the full screen; live dashboards and motion open full width from the left menu). */
-export function accessSectionUsesFullWidth(section: CrewAccessSection, shown?: CrewAccessSection): boolean {
-  // Autopilot opened wide uses the whole screen (owner, 8 Dec); a task's page stays in the side pane.
-  if (section === 'autopilot') return true
-  if (section === 'tasks' || section === 'artifacts' || section === 'dashboards') return false
-  return section !== 'mac' && shown !== 'mac'
+// Only wide Autopilot replaces the chat. Team uses the same side pane as project files.
+export function accessSectionUsesFullWidth(section: CrewAccessSection, _shown?: CrewAccessSection): boolean {
+  return section === 'autopilot'
 }
 
 /** The one Access page (owner, 5 Nov: "one Access page, not two"), the same in the Mac app and on the website. The
@@ -431,7 +427,7 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
   }, [fullWidth, onFullScreen])
   const needsServer = here && (!sshMachine || sshConnectionsLoaded) && !connections.length && !online
   // Old tab links and saved choices resolve to this standalone page, not Online.
-  // Tasks open in the side pane next to the chat (owner, 6 Dec); only the Team page takes the full screen.
+  // Tasks open in the side pane next to the chat (owner, 6 Dec); Autopilot takes the full screen.
   if (section === 'tasks' || section === 'autopilot') return <ProjectTasksPage wide={section === 'autopilot'} projectId={projectId} workspacePath={workspacePath} onBack={onBack}/>
   // Deploys: the Team's way of shipping, opened from the project menu (owner, 8 Dec; was Team › Release process).
   if (section === 'artifacts') return <section aria-label="Artifacts page" className="text-sm">
@@ -625,7 +621,7 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
         turns the Team on through the Mac while Mac online is off. */}
     {!(here && needsServer) && shown === 'team' && <section role="tabpanel" id={`crew-access-panel-${projectId}-team`} aria-labelledby={`crew-access-${projectId}-team`} className={flushTeamPage ? '' : 'space-y-3'}>
       {/* An online project opens the regular Team page (owner, 11 Dec); its People tab is who can use and change it. */}
-      <ShareCrew projectId={projectId} people={status.access_co_owners && workspacePath ? <ShareDashboardButton workspacePath={workspacePath} variant="panel" coOwnersOnly /> : undefined} onBack={tabs.length > 1 ? undefined : onBack} goOnline={here ? { servers: connections.map(item => ({ id: item.id, name: item.name || networkName(item.id) })), go: via => run('relay', via), signIn: () => { setSection('mac') }, machineName: sshMachine?.name, sshConnectionId: sshMachine?.id, onJoined: () => { void useConnectedWorkStore.getState().refresh(true); setReload(value => value + 1) } } : undefined} />
+      <ShareCrew projectId={projectId} workspacePath={workspacePath} people={status.access_co_owners && workspacePath ? <ShareDashboardButton workspacePath={workspacePath} variant="panel" coOwnersOnly /> : undefined} onBack={tabs.length > 1 ? undefined : onBack} goOnline={here ? { servers: connections.map(item => ({ id: item.id, name: item.name || networkName(item.id) })), go: via => run('relay', via), signIn: () => { setSection('mac') }, machineName: sshMachine?.name, sshConnectionId: sshMachine?.id, onJoined: () => { void useConnectedWorkStore.getState().refresh(true); setReload(value => value + 1) } } : undefined} />
     </section>}
     {status.access_laptop && shown !== 'mac' && <div className={flushTeamPage ? 'px-4 pb-4' : undefined}><LaptopCard sessionId={sessionId} /></div>}
     {error && <p role="alert" className={`text-xs text-amber-600 ${flushTeamPage ? 'px-4 pb-4' : ''}`}>{error}</p>}

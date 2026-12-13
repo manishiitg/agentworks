@@ -93,7 +93,7 @@ export function TeamHubLiveBoard({
   return (
     <section aria-label="Live team board" className="space-y-2.5 rounded-xl border border-border bg-card p-4">
       <div className="flex flex-wrap items-center gap-2">
-        <h3 className="flex-1 text-sm font-semibold text-foreground">Live team board</h3>
+        <h3 className="flex-1 text-sm font-semibold text-foreground">Agent activity</h3>
         {workingRows.length > 0 && (
           <span className="rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
             {workingRows.length} working
@@ -104,13 +104,13 @@ export function TeamHubLiveBoard({
           onClick={() => onSelectTab('agents')}
           className="rounded-md border border-border px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
         >
-          All agents
+          Search agents
         </button>
       </div>
 
       {workingRows.length === 0 && idleRows.length === 0 ? (
         <div className="space-y-2 rounded-lg border border-dashed border-border p-3 text-xs text-muted-foreground">
-          <p>No teammate agents are shared yet. Invite teammates from <strong>People</strong> or share one of your agents from <strong>Agents</strong>.</p>
+          <p>No teammate agents are shared yet. Invite a teammate above or expand Search agents to share one of yours.</p>
           <button
             type="button"
             onClick={() => onSelectTab('people')}
