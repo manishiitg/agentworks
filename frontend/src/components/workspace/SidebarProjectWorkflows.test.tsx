@@ -1,0 +1,204 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const mocks = vi.hoisted(() => ({
+  apiGet: vi.fn(),
+  workflowRunsList: vi.fn(),
+  openWorkflow: vi.fn(),
+  setCompanyOpen: vi.fn(),
+}))
+
+vi.mock('../../services/api', () => ({
+  default: { get: mocks.apiGet },
+}))
+vi.mock('../../api/workflowRuns', () => ({
+  workflowRunsApi: { list: mocks.workflowRunsList },
+}))
+vi.mock('../../products/work/projectWorkflowOpen', () => ({
+  useProjectWorkflowPage: Object.assign(
+    (selector: (s: { page: null }) => unknown) => selector({ page: null }),
+    { getState: () => ({ page: null, open: mocks.openWorkflow, close: vi.fn() }) },
+  ),
+}))
+vi.mock('../../products/work/company/companyPageStore', () => ({
+  useCompanyPageStore: { getState: () => ({ setOpen: mocks.setCompanyOpen }) },
+}))
+vi.mock('../../hooks/useLiveRefetch', () => ({
+  useLiveRefetch: vi.fn(),
+}))
+
+import {
+  SidebarProjectWorkflows,
+  resetSidebarWorkflowChannelsForTests,
+  workflowRowLiveSummary,
+} from './SidebarProjectWorkflows'
+
+let host: HTMLDivElement
+let root: Root
+
+beforeEach(() => {
+  ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+  host = document.createElement('div')
+  document.body.appendChild(host)
+  root = createRoot(host)
+  vi.clearAllMocks()
+  resetSidebarWorkflowChannelsForTests()
+})
+
+afterEach(async () => {
+  await act(async () => root.unmount())
+  host.remove()
+  resetSidebarWorkflowChannelsForTests()
+})
+
+describe('workflowRowLiveSummary', () => {
+  it('formats single active step and parallel AI steps cleanly', () => {
+    const single = workflowRowLiveSummary({
+      name: 'run-1',
+      metadata: {
+        created_at: '2026-12-13T09:00:00Z',
+        status: 'running',
+        python_steps: {
+          s1: { execution_id: 's1', id: 's1', name: 'Fetch logs', started_at: '2026-12-13T09:00:00Z', status: 'completed' },
+          s2: { execution_id: 's2', id: 's2', name: 'Analyze anomalies', started_at: '2026-12-13T09:00:10Z', status: 'running' },
+        },
+      },
+    })
+    expect(single.state).toBe('running')
+    expect(single.subtitle).toBe('Step 2/2 · Analyze anomalies')
+
+    const parallel = workflowRowLiveSummary({
+      name: 'run-2',
+      metadata: {
+        created_at: '2026-12-13T09:00:00Z',
+        status: 'running',
+        python_steps: {
+          a: { execution_id: 'a', id: 'a', name: 'API', started_at: '2026-12-13T09:00:00Z', status: 'running', parallel_group: 'g1' },
+          b: { execution_id: 'b', id: 'b', name: 'Worker', started_at: '2026-12-13T09:00:00Z', status: 'running', parallel_group: 'g1' },
+        },
+        python_agents: {
+          ag1: { id: 'ag1', name: 'API analyst', started_at: '2026-12-13T09:00:01Z', status: 'running' },
+          ag2: { id: 'ag2', name: 'Worker analyst', started_at: '2026-12-13T09:00:01Z', status: 'running' },
+        },
+      },
+    })
+    expect(parallel.state).toBe('running')
+    expect(parallel.subtitle).toBe('2 AI steps running')
+  })
+
+  it('formats failed step subtitle', () => {
+    const failed = workflowRowLiveSummary({
+      name: 'run-3',
+      metadata: { created_at: '2026-12-13T08:00:00Z', status: 'failed', failed_step: { id: 'verify', name: 'Verify totals' } },
+    })
+    expect(failed.state).toBe('failed')
+    expect(failed.subtitle).toBe('Failed at Verify totals')
+  })
+})
+
+describe('SidebarProjectWorkflows (#7543)', () => {
+  it('stays hidden when a project has no workflows', async () => {
+    mocks.apiGet.mockResolvedValue({ data: { executables: [] } })
+    await act(async () => root.render(<SidebarProjectWorkflows projectId="demo" />))
+    expect(host.innerHTML).toBe('')
+  })
+
+  it('caps expanded inline rows at 5 with an All N workflows toggle and does not refetch on collapse', async () => {
+    const executables = Array.from({ length: 7 }, (_, i) => ({
+      id: `wf-${i + 1}`,
+      kind: 'script',
+      workspace_path: `Workflow/wf-${i + 1}`,
+      manifest: { label: `Workflow ${i + 1}` },
+    }))
+    mocks.apiGet.mockImplementation((url: string) => {
+      if (url === '/api/crew-executables') return Promise.resolve({ data: { executables } })
+      return Promise.resolve({ data: { executions: [] } })
+    })
+    mocks.workflowRunsList.mockResolvedValue({ folders: [], matched: 0, summary: { week_runs: 0, week_failed: 0, running: 0, failed: 0, total: 0 }, tasks: [] })
+
+    await act(async () => root.render(<SidebarProjectWorkflows projectId="demo" />))
+    const toggle = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Workflows · 7'))!
+    expect(toggle).toBeTruthy()
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    // Quiet when idle & collapsed: zero rows underneath.
+    expect(host.querySelectorAll('[role="listitem"]')).toHaveLength(0)
+
+    await act(async () => toggle.click())
+    expect(host.querySelectorAll('[role="listitem"]')).toHaveLength(5)
+    expect(host.textContent).toContain('Workflow 5')
+    expect(host.textContent).not.toContain('Workflow 6')
+
+    const showAll = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('All 7 workflows…'))!
+    await act(async () => showAll.click())
+    expect(host.querySelectorAll('[role="listitem"]')).toHaveLength(7)
+
+    const execCallsBeforeCollapse = mocks.apiGet.mock.calls.filter(c => c[0] === '/api/crew-executables').length
+    await act(async () => toggle.click())
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(mocks.apiGet.mock.calls.filter(c => c[0] === '/api/crew-executables').length).toBe(execCallsBeforeCollapse)
+  })
+
+  it('auto-surfaces a running workflow when collapsed and opens it full width on click', async () => {
+    mocks.apiGet.mockImplementation((url: string) => {
+      if (url === '/api/crew-executables') {
+        return Promise.resolve({
+          data: {
+            executables: [
+              { id: 'wf-logs', kind: 'script', workspace_path: 'Workflow/wf-logs', manifest: { label: 'Daily log health' } },
+              { id: 'wf-idle', kind: 'script', workspace_path: 'Workflow/wf-idle', manifest: { label: 'Release notes' } },
+            ],
+          },
+        })
+      }
+      return Promise.resolve({
+        data: {
+          executions: [
+            { query_id: 'q1', session_id: 's1', workspace_path: 'Workflow/wf-logs', run_folder: 'run-99', triggered_by: 'cron', started_at: '2026-12-13T09:00:00Z' },
+          ],
+        },
+      })
+    })
+    mocks.workflowRunsList.mockImplementation((workspacePath: string) => {
+      if (workspacePath === 'Workflow/wf-logs') {
+        return Promise.resolve({
+          folders: [{
+            name: 'run-99',
+            metadata: {
+              status: 'running',
+              python_steps: {
+                s1: { execution_id: 's1', id: 's1', name: 'Fetch logs', started_at: '2026-12-13T09:00:00Z', status: 'completed' },
+                s2: { execution_id: 's2', id: 's2', name: 'Analyze anomalies', started_at: '2026-12-13T09:00:10Z', status: 'running' },
+              },
+            },
+          }],
+          matched: 1,
+          summary: { week_runs: 1, week_failed: 0, running: 1, failed: 0, total: 1 },
+          tasks: [],
+        })
+      }
+      return Promise.resolve({ folders: [], matched: 0, summary: { week_runs: 0, week_failed: 0, running: 0, failed: 0, total: 0 }, tasks: [] })
+    })
+
+    await act(async () => root.render(<SidebarProjectWorkflows projectId="demo" />))
+    expect(host.textContent).toContain('Workflows · 2')
+    expect(host.textContent).toContain('1 running')
+    // Running row auto-surfaced while collapsed; idle row stays hidden.
+    const rows = host.querySelectorAll('[role="listitem"]')
+    expect(rows).toHaveLength(1)
+    expect(rows[0].textContent).toContain('Daily log health')
+    expect(rows[0].textContent).toContain('Step 2/2 · Analyze anomalies')
+
+    await act(async () => (rows[0] as HTMLButtonElement).click())
+    expect(mocks.openWorkflow).toHaveBeenCalledWith({
+      projectId: 'demo',
+      workflowId: 'wf-logs',
+      workspacePath: 'Workflow/wf-logs',
+      title: 'Daily log health',
+      connection: undefined,
+      runFolder: 'run-99',
+      tab: 'live',
+    })
+  })
+})

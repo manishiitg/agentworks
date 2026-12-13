@@ -44,6 +44,9 @@ vi.mock('../products/work/sidebarToolTabs', () => ({
 vi.mock('../products/work/projectDashboardOpen', () => ({
   useProjectDashboardPage: { getState: () => ({ close: mocks.closeDashboard }) },
 }))
+vi.mock('../products/work/projectWorkflowOpen', () => ({
+  useProjectWorkflowPage: { getState: () => ({ close: vi.fn() }) },
+}))
 vi.mock('./activateTab', () => ({ activateTab: mocks.activateTab }))
 vi.mock('./appNavigation', () => ({ openAppProduct: mocks.openAppProduct }))
 vi.mock('./chatDeliveryTelemetry', () => ({ markViewSwitchStart: vi.fn() }))

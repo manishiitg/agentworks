@@ -16,6 +16,7 @@ import { runtimeNeedsUserInput } from '../../utils/runtimeActivity'
 import { agentSetupForTab, teamAgentFor, teamAgentForTab, useTeamTab } from '../../products/work/teamApi'
 import { openTeammateAgent } from '../../products/work/openTeammateAgent'
 import { closeTerminalConversation, useShownTerminalConversation } from '../../products/work/terminalConversationSelection'
+import { useProjectWorkflowPage } from '../../products/work/projectWorkflowOpen'
 import { closeSidebarToolTab, useProjectSidebarToolTabs, useShownSidebarToolTab, useSidebarToolTabsStore, type SidebarPageKind, type SidebarToolTab } from '../../products/work/sidebarToolTabs'
 import { sidebarPageUnavailableReason, useSidebarPageRegistrations } from '../../products/work/sidebarPageRegistry'
 import { useDeveloperMode } from '../../products/work/useDeveloperTools'
@@ -180,6 +181,7 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
   const nativeShown = Boolean(useShownTerminalConversation(isSelectedProject ? projectId : undefined, connectionId))
   const developerMode = useDeveloperMode()
   const shownToolTab = useShownSidebarToolTab(isSelectedProject ? projectId : undefined, connectionId)
+  const workflowPageOpen = useProjectWorkflowPage(state => Boolean(state.page))
   const rawToolTabs = useProjectSidebarToolTabs(projectId)
   const toolTabs = developerMode
     ? rawToolTabs
@@ -200,7 +202,7 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
   }
   // Match active chat reliably across live tabs, duplicate tabs, and loaded-mode transitions (#6184).
   const isAgentActive = (agent: CrewAgentRow): boolean => {
-    if (!isSelectedProject || !activeTab.tabId || nativeShown || Boolean(shownToolTab)) return false
+    if (!isSelectedProject || !activeTab.tabId || nativeShown || Boolean(shownToolTab) || workflowPageOpen) return false
     if (editable && agent.tabId === activeTab.tabId) return true
     if (activeTab.projectId && activeTab.projectId !== projectId) return false
     if (agent.key && activeTab.key && agent.key === activeTab.key) return true

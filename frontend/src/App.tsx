@@ -10,6 +10,7 @@ import { APP_PRODUCT_OPEN_EVENT, useProjectsPage } from './utils/appNavigation'
 import { useCompanyPageStore } from './products/work/company/companyPageStore'
 import { useCommandDialogStore } from './stores/useCommandDialogStore'
 import { useProjectDashboardPage } from './products/work/projectDashboardOpen'
+import { useProjectWorkflowPage } from './products/work/projectWorkflowOpen'
 import { DashboardsPageContext } from './contexts/DashboardsPageContext'
 import { ThemeProvider } from "./contexts/ThemeContext.tsx";
 import { NativeSetupNotice } from "./components/NativeSetupNotice";
@@ -52,6 +53,7 @@ const DashboardsPage = lazy(() => import('./components/DashboardsPage').then(mod
 const ProjectsDirectory = lazy(() => import('./components/workspace/ProjectsDirectory'))
 const CompanyPage = lazy(() => import('./products/work/company/CompanyPage'))
 const ProjectDashboardPage = lazy(() => import('./products/work/ProjectDashboardPage'))
+const ProjectWorkflowPage = lazy(() => import('./products/work/ProjectWorkflowPage'))
 const SchedulesPage = lazy(() => import('./components/SchedulesPage'))
 const AdminPages = lazy(() => import('./components/AdminPages'))
 const WorkSurface = lazy(() => loadWorkSurface().then(module => ({ default: module.WorkSurface })))
@@ -127,6 +129,23 @@ function AppWorkspace() {
     const unsubscribeCompany = useCompanyPageStore.subscribe(state => { if (state.open) close() })
     return () => { events.forEach(name => window.removeEventListener(name, close)); unsubscribe(); unsubscribeCompany() }
   }, [dashboardPage])
+  // A project's workflow opened full width from the left menu (#7543): any other place, dashboard or agent closes it.
+  const workflowPage = useProjectWorkflowPage(state => Boolean(state.page))
+  useEffect(() => {
+    if (!workflowPage) return
+    const close = () => useProjectWorkflowPage.getState().close()
+    const events = ['popstate', 'product-navigation-changed', APP_PRODUCT_OPEN_EVENT]
+    events.forEach(name => window.addEventListener(name, close))
+    const unsubscribe = useChatStore.subscribe((state, previous) => { if (state.activeTabId !== previous.activeTabId) close() })
+    const unsubscribeCompany = useCompanyPageStore.subscribe(state => { if (state.open) close() })
+    const unsubscribeDashboard = useProjectDashboardPage.subscribe(state => { if (state.page) close() })
+    return () => {
+      events.forEach(name => window.removeEventListener(name, close))
+      unsubscribe()
+      unsubscribeCompany()
+      unsubscribeDashboard()
+    }
+  }, [workflowPage])
   const returnNote = useWorkspaceReturnStore(state => state.note || state.saveError)
   const productSurface = useProductSurfaceStore(state => state.productSurface)
   const setProductSurface = useProductSurfaceStore(state => state.setProductSurface)
@@ -627,6 +646,8 @@ function AppWorkspace() {
         {returnNote && <div role="status" className="fixed right-4 top-4 z-50 flex max-w-md items-start gap-3 rounded-lg border border-border bg-popover p-3 text-sm text-popover-foreground shadow-lg"><span>{returnNote}</span><button type="button" aria-label="Dismiss workspace notice" onClick={() => useWorkspaceReturnStore.setState({ note: '', saveError: '' })}>×</button></div>}
         {dashboardPage ? (
           <Suspense fallback={<FileSurfaceFallback />}><ProjectDashboardPage /></Suspense>
+        ) : workflowPage ? (
+          <Suspense fallback={<FileSurfaceFallback />}><ProjectWorkflowPage /></Suspense>
         ) : companyOpen ? (
           <Suspense fallback={<FileSurfaceFallback />}><CompanyPage /></Suspense>
         ) : projectsOpen ? (
