@@ -52,7 +52,7 @@ func appAssets(files map[string]string) []string {
 }
 func replaceAppReferences(files map[string]string, ids map[string]string) {
 	for src, dest := range ids {
-		if src == "" || dest == "" {
+		if strings.HasPrefix(src, "function:") || src == "" || dest == "" {
 			continue
 		}
 		for name, text := range files {
