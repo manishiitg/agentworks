@@ -22,6 +22,10 @@ export function ChatAccess({ projectId, target, agent, people, requests = [], cl
   const [error, setError] = useState('')
   const grants = agent.chat_access || {}
   const ids = Object.keys(grants)
+  // Inside TeamBox (embedded), This chat: Team already owns whole-team viewing, so hide the synthetic '*' view entry.
+  const visibleIds = embedded && agent.in_team
+    ? ids.filter(id => !(id === '*' && grants['*'] === 'view'))
+    : ids
   const members = people.filter(p => !p.you && p.note !== 'invited' && p.user_id !== agent.owner_id)
   const choices = members.filter(p => !grants[p.user_id] && grants['*'] !== 'participate').map(p => p.user_id)
   const valid = person === '*' ? !grants['*'] : choices.includes(person)
@@ -29,7 +33,7 @@ export function ChatAccess({ projectId, target, agent, people, requests = [], cl
     setMode('invite')
     setError('')
     setPerson(id)
-    setLevel('view')
+    setLevel(embedded && agent.in_team ? 'participate' : 'view')
   }
   const byId = new Map(members.map(p => [p.user_id, p]))
   const name = (id: string) => id === '*' ? 'Everyone on the Team' : byId.get(id)?.name || 'Former teammate'
@@ -67,8 +71,8 @@ export function ChatAccess({ projectId, target, agent, people, requests = [], cl
         )}
       </div>
       {embedded ? <>
-        {ids.length > 0 ? <div className="space-y-1.5">
-          {ids.map(id => <div key={id}>
+        {visibleIds.length > 0 ? <div className="space-y-1.5">
+          {visibleIds.map(id => <div key={id}>
             <div className="flex items-center gap-2">
               {identity(id)}
               {id !== '*' && grants['*'] === 'participate' ? <span className="text-muted-foreground">Pair</span> :
@@ -77,19 +81,20 @@ export function ChatAccess({ projectId, target, agent, people, requests = [], cl
               {id !== '*' && <button type="button" disabled={busy} className={control} aria-label={'Remove invite for '+name(id)}
                 title="Remove personal invite" onClick={() => void grant(id, 'revoke')}><X aria-hidden className="h-4 w-4" /></button>}
             </div>
-            {id !== '*' && grants['*'] && <p className="pl-8 text-[11px] text-muted-foreground">Via Team: {grants['*'] === 'view' ? 'View' : 'Pair'}</p>}
+            {id !== '*' && grants['*'] === 'participate' && <p className="pl-8 text-[11px] text-muted-foreground">Via Team: Pair</p>}
           </div>)}
         </div> : (
           <p className="text-muted-foreground">{agent.in_team ? 'No one is pairing right now.' : <span className="inline-flex items-center gap-1"><Lock aria-hidden className="h-3 w-3" />Only you can read this chat.</span>}</p>
         )}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-          {grants['*'] ? <button type="button" className={control} disabled={busy} onClick={() => void grant('*', 'revoke')}>Stop team access</button>
-            : <button type="button" className="py-1 text-primary hover:underline disabled:opacity-50" disabled={busy} onClick={() => choose('*')}>Share chat with team</button>}
-          {agent.can_pair_write ? <button type="button" disabled={busy} className={control+' text-destructive'}
-            onClick={() => void run(() => crewPairManage(target, {agent_id: agent.id, action: 'stop'}), true)}>Stop pairing</button>
-            : !!ids.length && <button type="button" className="py-1 text-muted-foreground hover:text-destructive disabled:opacity-50" disabled={busy}
-              onClick={() => void grant('*', 'stop_chat', true)}>Stop sharing chat</button>}
-        </div>
+        {(agent.can_pair_write || (!agent.in_team && (Boolean(grants['*']) || visibleIds.length > 0))) && (
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+            {!agent.in_team && grants['*'] && <button type="button" className={control} disabled={busy} onClick={() => void grant('*', 'revoke')}>Stop team access</button>}
+            {agent.can_pair_write ? <button type="button" disabled={busy} className={control+' text-destructive'}
+              onClick={() => void run(() => crewPairManage(target, {agent_id: agent.id, action: 'stop'}), true)}>Stop pairing</button>
+              : !agent.in_team && !!visibleIds.length && <button type="button" className="py-1 text-muted-foreground hover:text-destructive disabled:opacity-50" disabled={busy}
+                onClick={() => void grant('*', 'stop_chat', true)}>Stop sharing chat</button>}
+          </div>
+        )}
       </> : <>
         <div className="space-y-1 break-words text-muted-foreground">
           {!ids.length && (agent.in_team
