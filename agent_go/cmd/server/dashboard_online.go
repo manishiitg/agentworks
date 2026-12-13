@@ -1,11 +1,13 @@
 package server
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 
 	"path"
 	"regexp"
@@ -20,6 +22,8 @@ import (
 // A publication always targets a named project. The desktop binding identifies
 // the Team, which can contain several independently administered projects.
 type appPublishOptions struct {
+	Roles map[string]string `json:"app_roles,omitempty"`
+
 	Machine   bool   `json:"personal_machine,omitempty"`
 	ReviewKey string `json:"review_key,omitempty"`
 
@@ -31,6 +35,8 @@ type appPublishOptions struct {
 	Release *appRelease       `json:"release,omitempty"`
 }
 type appRelease struct {
+	Roles map[string]string
+
 	Required    []string
 	Functions   []crewFunctionSpec
 	AgentRoutes map[string]string
@@ -48,6 +54,9 @@ type appChoice struct {
 	Name string `json:"name"`
 }
 type appPublishResult struct {
+	TimerWorkflows map[string]string `json:"timer_workflows,omitempty"`
+	WorkflowRoutes map[string]string `json:"workflow_routes,omitempty"`
+
 	Blocked   []string  `json:"blocked,omitempty"`
 	ReviewKey string    `json:"review_key,omitempty"`
 	Seeds     []appSeed `json:"table_review,omitempty"`
@@ -155,6 +164,7 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 		return out, err
 	}
 	out.TimerAgents = map[string]string{}
+	out.TimerWorkflows = map[string]string{}
 	release := appRelease{Required: in.Required, Page: *src.Snapshot}
 	out.Functions, release.Functions, err = appFunctionSpecs(ctx, t, claims.UserID, in.Functions)
 	if err != nil {
@@ -257,18 +267,30 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 			}
 			continue
 		}
-		if job.UserID != claims.UserID || job.ProjectID != t.ID || job.Profile.ID != crewProfileID || s.WorkflowID != "" || !portableTimer(s) {
+		if job.UserID != claims.UserID || job.ProjectID != t.ID || job.Profile.ID != crewProfileID || (s.RunAs != "" && s.RunAs != claims.UserID) {
 			continue
 		}
-		if _, ok := destinationTimerRequest(s, time.Now()); !ok {
+		if _, ok := appTimerRequest(s, time.Now(), s.WorkflowID); !ok {
 			continue
 		}
-		if tab, ok := strings.CutPrefix(scheduleChatKey(job), t.ID+codeChatSideMarker); ok && appSelected(appChoiceIDs(out.LocalAgents), tab) {
+		if s.WorkflowID != "" {
+			if !appSelected(appChoiceIDs(out.Workflows), s.WorkflowID) {
+				continue
+			}
+			out.TimerWorkflows[s.ID] = s.WorkflowID
+		} else if tab, ok := strings.CutPrefix(scheduleChatKey(job), t.ID+codeChatSideMarker); ok && appSelected(appChoiceIDs(out.LocalAgents), tab) {
 			out.TimerAgents[s.ID] = tab
 		}
 		out.Timers = append(out.Timers, appChoice{s.ID, s.Name})
 		if appSelected(in.Timers, s.ID) {
 			selected = append(selected, job)
+		}
+	}
+	if mode == "save_links" || publishing {
+		for _, id := range in.Timers {
+			if wf := out.TimerWorkflows[id]; wf != "" && !appSelected(in.Workflows, wf) {
+				return out, fmt.Errorf("Select the workflow for each workflow schedule")
+			}
 		}
 	}
 	if mode == "save_links" {
@@ -292,14 +314,23 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 		return out, e
 	}
 	release.AgentRoutes = map[string]string{}
+	release.Roles = map[string]string{}
 	for _, id := range in.Agents {
-		if !appSelected(appChoiceIDs(out.Agents), in.Routes[id]) {
+		if in.Routes[id] == "new:"+id {
+			if strings.TrimSpace(in.Roles[id]) == "" {
+				return out, fmt.Errorf("Describe the new app agent")
+			}
+			release.Roles[id] = in.Roles[id]
+		} else if !appSelected(appChoiceIDs(out.Agents), in.Routes[id]) {
 			return out, fmt.Errorf("Match each linked agent to an online agent")
 		}
 		release.AgentRoutes[id] = in.Routes[id]
 	}
 	recipient := func(id string) string {
-		if v := in.Routes["timer:"+id]; v != "" {
+		if out.TimerWorkflows[id] != "" {
+			return ""
+		}
+		if v := in.Routes["timer:"+id]; v != "" && !strings.HasPrefix(v, "new:") {
 			return v
 		}
 		if v := release.AgentRoutes[out.TimerAgents[id]]; v != "" {
@@ -308,7 +339,7 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 		return in.Agent
 	}
 	for _, id := range in.Timers {
-		if !appSelected(appChoiceIDs(out.Agents), recipient(id)) {
+		if out.TimerWorkflows[id] == "" && recipient(id) != "new:"+out.TimerAgents[id] && !appSelected(appChoiceIDs(out.Agents), recipient(id)) {
 			return out, fmt.Errorf("Choose a recipient for each scheduled message")
 		}
 	}
@@ -317,25 +348,37 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 	if len(raw) > 16<<20 {
 		return out, fmt.Errorf("The release exceeds 16 MiB. Move larger data separately first")
 	}
+	ctx = context.WithValue(ctx, crewTeamTimeoutKey{}, 3*time.Minute)
+	dest = appPublishResult{}
 	if err = crewTeamRemoteJSON(ctx, localUser, conn, "POST", "/api/dashboards", request, &dest); err != nil {
 		return out, err
 	}
-	if !dest.Saved || (!out.Machine && dest.Link == "") {
+	if !dest.Saved || dest.Machine != out.Machine || (!out.Machine && dest.Link == "") {
 		return out, fmt.Errorf("The server did not confirm the app. Check the destination before retrying")
 	}
 	out.Target, out.Link = dest.Target, dest.Link
-	routes.IDs = release.AgentRoutes
+	release.AgentRoutes = dest.Routes
+	out.Routes = dest.Routes
+	routes.IDs = dest.Routes
 	if e := routes.save(); e != nil {
 		return out, e
 	}
 	out.Moved = map[string]string{}
+	for _, job := range selected {
+		if job.Schedule.WorkflowID != "" && dest.WorkflowRoutes[job.Schedule.WorkflowID] == "" {
+			return out, fmt.Errorf("Missing workflow at destination. Schedules stayed on this Mac")
+		}
+		if job.Schedule.WorkflowID == "" && recipient(job.Schedule.ID) == "" {
+			return out, fmt.Errorf("Missing agent at destination. Schedules stayed on this Mac")
+		}
+	}
 	for _, job := range selected {
 		// Persist intent before the remote call. A lost response must never blindly start a second timer.
 		timers.IDs[job.Schedule.ID] = "pending:" + connection + ":" + team + ":" + in.Online + ":" + recipient(job.Schedule.ID)
 		if e := timers.save(); e != nil {
 			return out, e
 		}
-		online, e := stageChatTimer(ctx, claims.UserID, conn, in.Online, recipient(job.Schedule.ID), job.Schedule, func() bool {
+		online, e := stageAppTimer(ctx, claims.UserID, conn, in.Online, recipient(job.Schedule.ID), dest.WorkflowRoutes[job.Schedule.WorkflowID], job.Schedule, func() bool {
 			paused, e := api.projectActions.SetEnabled(ctx, claims.UserID, job.ID(), false)
 			return e == nil && !paused.Schedule.Enabled
 		})
@@ -459,6 +502,9 @@ func (api *StreamingAPI) receiveOnlineApp(r *http.Request, c *UserClaims, id, ex
 		}
 	}
 	for local, remote := range rel.AgentRoutes {
+		if remote == "new:"+local && strings.TrimSpace(rel.Roles[local]) != "" {
+			continue
+		}
 		if local == "" || !appSelected(appChoiceIDs(out.Agents), remote) {
 			return out, fmt.Errorf("Review the online agent matches")
 		}
@@ -494,6 +540,16 @@ func (api *StreamingAPI) receiveOnlineApp(r *http.Request, c *UserClaims, id, ex
 			return out, fmt.Errorf("Select required asset %s", name)
 		}
 	}
+	for local, remote := range rel.AgentRoutes {
+		if remote == "new:"+local {
+			tab, err := api.appAgent(r, c, t, id, local, rel.Page.Title, rel.Roles[local], out.Agents)
+			if err != nil {
+				return out, err
+			}
+			rel.AgentRoutes[local] = tab
+		}
+	}
+	out.Routes = rel.AgentRoutes
 	if len(rel.Tables) > 0 {
 		ops, e := appSeedStatements(rel.Tables)
 		if e != nil {
@@ -535,6 +591,10 @@ func (api *StreamingAPI) receiveOnlineApp(r *http.Request, c *UserClaims, id, ex
 		if e = saveCrewScriptDefinition(ctx, &created, &wf.Definition, nil); e != nil {
 			return out, e
 		}
+		if out.WorkflowRoutes == nil {
+			out.WorkflowRoutes = map[string]string{}
+		}
+		out.WorkflowRoutes[old] = created.ID
 		receipt.IDs[old] = created.ID
 		if e = receipt.save(); e != nil {
 			return out, e
@@ -575,6 +635,16 @@ func (api *StreamingAPI) receiveOnlineApp(r *http.Request, c *UserClaims, id, ex
 	validation, e := api.dashboardValidation(ctx, c, t, saved.ResolvedPath)
 	if e != nil || json.Unmarshal([]byte(validation), &check) != nil || !check.Valid {
 		return out, fmt.Errorf("Saved online, but validation failed. Check queries and file references in the destination. Schedules stayed local")
+	}
+	checked := map[string]bool{}
+	for _, tab := range rel.AgentRoutes {
+		if checked[tab] {
+			continue
+		}
+		if err := api.checkAppAgent(ctx, c.UserID, t.ID, id, tab); err != nil {
+			return out, err
+		}
+		checked[tab] = true
 	}
 	if in.Machine {
 		out.Saved = true

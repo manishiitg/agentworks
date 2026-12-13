@@ -148,10 +148,11 @@ func dashboardToolDefinitions(add func(string, string, bool, bool, map[string]an
 		"assets":             map[string]any{"type": "array", "items": externalString("Referenced asset from review.")},
 		"tables":             map[string]any{"type": "array", "items": externalString("Table to copy on first publish.")},
 		"workflows":          map[string]any{"type": "array", "items": externalString("Workflow ID to create online.")},
-		"timers":             map[string]any{"type": "array", "items": externalString("Message schedule ID to move.")},
+		"timers":             map[string]any{"type": "array", "items": externalString("Message or selected workflow schedule ID to move.")},
 		"linked_agents":      map[string]any{"type": "array", "items": externalString("Local agent tab ID.")},
 		"required_functions": map[string]any{"type": "array", "items": externalString("Name of a required existing online function.")},
 		"linked_functions":   map[string]any{"type": "array", "items": externalString("Project function name.")},
+		"app_roles":          map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "For each new:<source tab> route, supply reviewed app instructions keyed by source tab. Linked destination agents run a readiness check before timers switch."},
 		"agent_routes":       map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "Local agent ID or timer:<schedule ID> to online agent ID."},
 		"online_agent":       externalString("Destination agent ID for selected timers."),
 	}, "dashboard_id", "mode")
