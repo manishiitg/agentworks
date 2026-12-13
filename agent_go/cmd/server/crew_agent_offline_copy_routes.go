@@ -1,7 +1,10 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
@@ -118,6 +122,11 @@ func (api *StreamingAPI) externalOfflineCopyStatus(w http.ResponseWriter, r *htt
 	externalJSON(w, map[string]any{"shared": true, "project": current.ProjectID, "agent": a.ID, "revision": h.Revision, "offset": h.Offset, "tail_hash": h.TailHash})
 }
 
+// crewOfflineChunksBeforeReadForTest lets tests deterministically pause an
+// upload right after pre-read auth releases crewTeamRecordMutex and before
+// network body reading completes. Always nil outside tests.
+var crewOfflineChunksBeforeReadForTest func()
+
 func (api *StreamingAPI) handleCrewOfflineCopy(w http.ResponseWriter, r *http.Request) {
 	project, agent, op := mux.Vars(r)["project"], mux.Vars(r)["agent"], mux.Vars(r)["op"]
 	fail := func(status int, reason string) {
@@ -165,11 +174,135 @@ func (api *StreamingAPI) handleCrewOfflineCopy(w http.ResponseWriter, r *http.Re
 		}
 	}()
 	mu := crewTeamRecordMutex(teamDir)
-	mu.Lock()
-	defer mu.Unlock()
+	locked := false
+	lock := func() time.Duration {
+		if locked {
+			return 0
+		}
+		start := time.Now()
+		mu.Lock()
+		locked = true
+		return time.Since(start)
+	}
+	unlock := func() {
+		if locked {
+			locked = false
+			mu.Unlock()
+		}
+	}
+	defer unlock()
+	lockWait := lock()
 	t, err := readCrewTeam(project)
 	if err != nil || crewOfflineRequestSource(r, t, agent, in.crewOfflineBinding, name) != nil {
 		fail(403, "source_unavailable")
+		return
+	}
+	if op == "chunks" {
+		// Validate read-only state under the Team lock without creating any
+		// directory, then release the lock for network body I/O so slow WAN
+		// uploads never stall same-Team readers or concurrent uploads (#7755).
+		dir, err := crewOfflineDirectory(project, agent)
+		if err != nil {
+			fail(503, "store_unavailable")
+			return
+		}
+		h, err := readCrewOfflineHistory(dir, in.crewOfflineBinding)
+		if err != nil {
+			fail(409, "binding_changed")
+			return
+		}
+		prevAgent := t.Agents[agent]
+		prevCursor := h.crewOfflineCursor
+		prevTerminalID := ""
+		if prevAgent.Terminal != nil {
+			prevTerminalID = prevAgent.Terminal.NamedAgentID
+		}
+		unlock()
+
+		if hook := crewOfflineChunksBeforeReadForTest; hook != nil {
+			hook()
+		}
+
+		type stagedChunk struct {
+			id   string
+			data []byte
+		}
+		readStart := time.Now()
+		limited := &io.LimitedReader{R: r.Body, N: chunkBatchBytes + 1}
+		frames, payload := 0, 0
+		var staged []stagedChunk
+		err = readChunkFrames(limited, func(id string, data []byte) error {
+			if !validCrewTeamHash(id) || len(data) == 0 || len(data) > chunkMaxBytes {
+				return fmt.Errorf("invalid chunk")
+			}
+			if sum := sha256.Sum256(data); hex.EncodeToString(sum[:]) != id {
+				return fmt.Errorf("a chunk does not match its id")
+			}
+			frames++
+			payload += len(data)
+			staged = append(staged, stagedChunk{id: id, data: bytes.Clone(data)})
+			return nil
+		})
+		readDur := time.Since(readStart)
+		if err != nil {
+			log.Printf("[AGENT_OFFLINE_COPY] project=%s agent=%s event=chunks_failed frames=%d payload_bytes=%d stream_bytes=%d content_length=%d limit=%d lock_wait_ms=%d read_ms=%d reason=%q", project, agent, frames, payload, chunkBatchBytes+1-limited.N, r.ContentLength, chunkBatchBytes, lockWait.Milliseconds(), readDur.Milliseconds(), redaction.Text(crewOfflineChunkErrorDetail(err)))
+			fail(400, "invalid_chunks")
+			return
+		}
+
+		// Re-acquire Team lock and freshly revalidate authorization, agent
+		// identity, history binding, and cursor BEFORE creating directories or
+		// writing any chunks, so mid-upload revocation, deletion, reset, or
+		// source replacement cannot publish data or recreate removed state.
+		lockWait += lock()
+		t2, err := readCrewTeam(project)
+		if err != nil || crewOfflineRequestSource(r, t2, agent, in.crewOfflineBinding, name) != nil {
+			fail(403, "source_changed")
+			return
+		}
+		curAgent := t2.Agents[agent]
+		curTerminalID := ""
+		if curAgent.Terminal != nil {
+			curTerminalID = curAgent.Terminal.NamedAgentID
+		}
+		if curAgent.OwnerID != prevAgent.OwnerID || curAgent.Tab != prevAgent.Tab || curAgent.Kind != prevAgent.Kind || curAgent.ChatKey != prevAgent.ChatKey || curTerminalID != prevTerminalID {
+			fail(403, "source_changed")
+			return
+		}
+		dir2, err := crewOfflineDirectory(project, agent)
+		if err != nil {
+			fail(503, "store_unavailable")
+			return
+		}
+		h2, err := readCrewOfflineHistory(dir2, in.crewOfflineBinding)
+		if err != nil {
+			fail(409, "binding_changed")
+			return
+		}
+		if h2.crewOfflineCursor != prevCursor {
+			fail(409, "cursor_changed")
+			return
+		}
+		dir2, err = crewOfflineWritableDirectory(project, agent)
+		if err != nil {
+			fail(503, "store_unavailable")
+			return
+		}
+		writeStart := time.Now()
+		store := filepath.Join(dir2, "chunks")
+		for _, c := range staged {
+			if err = putChunk(store, c.id, c.data); err != nil {
+				log.Printf("[AGENT_OFFLINE_COPY] project=%s agent=%s event=chunks_failed frames=%d payload_bytes=%d stream_bytes=%d content_length=%d limit=%d lock_wait_ms=%d read_ms=%d reason=%q", project, agent, frames, payload, chunkBatchBytes+1-limited.N, r.ContentLength, chunkBatchBytes, lockWait.Milliseconds(), readDur.Milliseconds(), redaction.Text(crewOfflineChunkErrorDetail(err)))
+				fail(400, "invalid_chunks")
+				return
+			}
+		}
+		writeDur := time.Since(writeStart)
+		unlock()
+		if readDur >= 500*time.Millisecond || lockWait >= 100*time.Millisecond || writeDur >= 100*time.Millisecond {
+			log.Printf("[AGENT_OFFLINE_COPY] project=%s agent=%s event=chunks_stored frames=%d payload_bytes=%d lock_wait_ms=%d read_ms=%d write_ms=%d", project, agent, frames, payload, lockWait.Milliseconds(), readDur.Milliseconds(), writeDur.Milliseconds())
+		}
+		externalJSON(w, map[string]bool{"stored": true})
 		return
 	}
 	dir, err := crewOfflineWritableDirectory(project, agent)
@@ -194,31 +327,6 @@ func (api *StreamingAPI) handleCrewOfflineCopy(w http.ResponseWriter, r *http.Re
 			}
 		}
 		externalJSON(w, map[string]any{"missing": missingChunks(store, []chunkedFile{in.Delta})})
-	case "chunks":
-		limited := &io.LimitedReader{R: r.Body, N: chunkBatchBytes + 1}
-		frames, payload := 0, 0
-		err = readChunkFrames(limited, func(id string, data []byte) error { frames++; payload += len(data); return putChunk(store, id, data) })
-		if err != nil {
-			// Parser errors contain counts, never frame contents. Strip OS paths
-			// from storage errors before redaction; no source text belongs in logs.
-			detail := err.Error()
-			var pathErr *os.PathError
-			var linkErr *os.LinkError
-			if errors.As(err, &pathErr) {
-				detail = pathErr.Op + ": " + pathErr.Err.Error()
-			}
-			if errors.As(err, &linkErr) {
-				detail = linkErr.Op + ": " + linkErr.Err.Error()
-			}
-			log.Printf("[AGENT_OFFLINE_COPY] project=%s agent=%s event=chunks_failed frames=%d payload_bytes=%d stream_bytes=%d content_length=%d limit=%d reason=%q", project, agent, frames, payload, chunkBatchBytes+1-limited.N, r.ContentLength, chunkBatchBytes, redaction.Text(detail))
-			fail(400, "invalid_chunks")
-			return
-		}
-		if crewOfflineRequestSource(r, t, agent, in.crewOfflineBinding, name) != nil {
-			fail(403, "source_changed")
-			return
-		}
-		externalJSON(w, map[string]bool{"stored": true})
 	case "commit":
 		if crewOfflineRequestSource(r, t, agent, in.crewOfflineBinding, name) != nil {
 			fail(403, "source_changed")
@@ -240,6 +348,21 @@ func (api *StreamingAPI) handleCrewOfflineCopy(w http.ResponseWriter, r *http.Re
 	default:
 		fail(400, "invalid_operation")
 	}
+}
+
+func crewOfflineChunkErrorDetail(err error) string {
+	// Parser errors contain counts, never frame contents. Strip OS paths
+	// from storage errors before redaction; no source text belongs in logs.
+	detail := err.Error()
+	var pathErr *os.PathError
+	var linkErr *os.LinkError
+	if errors.As(err, &pathErr) {
+		detail = pathErr.Op + ": " + pathErr.Err.Error()
+	}
+	if errors.As(err, &linkErr) {
+		detail = linkErr.Op + ": " + linkErr.Err.Error()
+	}
+	return detail
 }
 
 // The CLI child credential gets only this exact ingest surface, not general
