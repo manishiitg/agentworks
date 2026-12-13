@@ -1,13 +1,26 @@
+import { pluginRemoved, subscribePluginCatalog } from './defaultPlugins'
 import type { ModeCategory } from '../stores/useModeStore'
 import type { CommandDefinition, WorkshopMode } from './types'
 import { builtinCommands } from './builtin-commands'
 import { sessionCommands } from './sessionCommands'
 
+function availableSessionCommands() {
+  return sessionCommands.filter(cmd => !pluginRemoved(cmd.command))
+}
+
+let unsubscribePlugins: (() => void) | undefined
 let revision = 0
 const listeners = new Set<() => void>()
 export function subscribeCommands(listener: () => void) {
+  unsubscribePlugins ??= subscribePluginCatalog(notifyCommandsChanged)
   listeners.add(listener)
-  return () => { listeners.delete(listener) }
+  return () => {
+    listeners.delete(listener)
+    if (!listeners.size) {
+      unsubscribePlugins?.()
+      unsubscribePlugins = undefined
+    }
+  }
 }
 export function getCommandRevision() { return revision }
 function notifyCommandsChanged() {
@@ -66,19 +79,19 @@ export function findProductCommand(name: string, mode?: ModeCategory, workshopMo
 }
 
 export function getProductAndUserCommands(mode?: ModeCategory, workshopMode?: WorkshopMode, canWriteWorkflow = true): CommandDefinition[] {
-  return [...sessionCommands, ...productCommands, ...userCommands].filter(cmd => !cmd.menuHidden && matchesMode(cmd, mode, workshopMode, canWriteWorkflow))
+  return [...availableSessionCommands(), ...productCommands, ...userCommands].filter(cmd => !cmd.menuHidden && matchesMode(cmd, mode, workshopMode, canWriteWorkflow))
 }
 
 export function findProductOrUserCommand(name: string, mode?: ModeCategory, workshopMode?: WorkshopMode, canWriteWorkflow = true): CommandDefinition | undefined {
-  return [...sessionCommands, ...productCommands, ...userCommands].find(cmd => matchesName(cmd, name) && matchesMode(cmd, mode, workshopMode, canWriteWorkflow))
+  return [...availableSessionCommands(), ...productCommands, ...userCommands].find(cmd => matchesName(cmd, name) && matchesMode(cmd, mode, workshopMode, canWriteWorkflow))
 }
 
 export function getCommands(mode?: ModeCategory, workshopMode?: WorkshopMode, canWriteWorkflow = true): CommandDefinition[] {
-  return [...sessionCommands, ...productCommands, ...builtinCommands, ...userCommands].filter(cmd => !cmd.menuHidden && matchesMode(cmd, mode, workshopMode, canWriteWorkflow))
+  return [...availableSessionCommands(), ...productCommands, ...builtinCommands, ...userCommands].filter(cmd => !cmd.menuHidden && matchesMode(cmd, mode, workshopMode, canWriteWorkflow))
 }
 
 export function findCommand(name: string, mode?: ModeCategory, workshopMode?: WorkshopMode, canWriteWorkflow = true): CommandDefinition | undefined {
-  return [...sessionCommands, ...productCommands, ...builtinCommands, ...userCommands].find(cmd =>
+  return [...availableSessionCommands(), ...productCommands, ...builtinCommands, ...userCommands].find(cmd =>
     matchesName(cmd, name) && matchesMode(cmd, mode, workshopMode, canWriteWorkflow)
   )
 }
@@ -88,7 +101,7 @@ function matchesName(cmd: CommandDefinition, name: string): boolean {
 }
 
 export function findCommandAnyMode(name: string): CommandDefinition | undefined {
-  return sessionCommands.find(c => matchesName(c, name))
+  return availableSessionCommands().find(c => matchesName(c, name))
     ?? productCommands.find(c => matchesName(c, name))
     ?? builtinCommands.find(c => matchesName(c, name))
     ?? userCommands.find(c => matchesName(c, name))

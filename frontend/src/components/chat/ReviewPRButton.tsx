@@ -1,3 +1,4 @@
+import { useReviewRemoved } from '../../commands/defaultPlugins'
 import { Sparkles } from 'lucide-react'
 import { openReviewPicker, reviewUnavailableReason, tabForSession } from '../../utils/secondOpinionReview'
 
@@ -5,7 +6,8 @@ import { openReviewPicker, reviewUnavailableReason, tabForSession } from '../../
  * aimed at this PR. The review never gates merging; posting its findings to GitHub is a separate confirm. */
 export function ReviewPRButton({ repository, number, sessionId, compact = false }: { repository?: string; number?: number; sessionId: string; compact?: boolean }) {
   const tabId = tabForSession(sessionId)
-  if (!repository || !number || !tabId || reviewUnavailableReason(tabId)) return null
+  const reviewRemoved = useReviewRemoved(tabId)
+  if (reviewRemoved || !repository || !number || !tabId || reviewUnavailableReason(tabId)) return null
   return (
     <button
       type="button"

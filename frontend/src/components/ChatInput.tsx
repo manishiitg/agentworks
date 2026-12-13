@@ -1,3 +1,4 @@
+import { useDefaultPlugins } from '../commands/defaultPlugins'
 import { randomUUID } from '../utils/randomUUID'
 import { reportClientEvent } from '../services/clientEvents'
 import { TERMINAL_FILE_DROP_EVENT, type TerminalFileDrop } from '../utils/terminalFileDrop'
@@ -533,6 +534,8 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   const agentProfileWorkspace = activeTab?.metadata?.agentProfileWorkspace
   const agentProfileFilesPath = activeTab?.metadata?.agentProfileFilesPath
   const agentProfileId = activeTab?.metadata?.agentProfileId
+  const defaults = useDefaultPlugins(agentProfileId === 'work' ? agentProfileWorkspace : undefined)
+  const reviewRemoved = defaults.catalog?.plugins.some(p => p.command === 'review' && !p.installed)
   const agentProfileVersion = activeTab?.metadata?.agentProfileVersion
   const agentProfileProjectId = activeTab?.metadata?.agentProfileProjectId
   // Product identity comes from the tab contract, not the visual composer
@@ -3401,7 +3404,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
               onSendChanges={sendPlanChanges}
               onMakeChanges={() => textareaRef.current?.focus()}
               onExit={togglePlanMode}
-              onReview={agentProfileId === 'work' && activeTabId && tabSessionId && !isViewOnly && activeTab?.metadata?.agentProfileTabCanWrite !== false && activeTab?.metadata?.agentProfileConversationKey && !activeTab.metadata.isScheduledRun && !activeTab.metadata.isBotRun
+              onReview={!reviewRemoved && agentProfileId === 'work' && activeTabId && tabSessionId && !isViewOnly && activeTab?.metadata?.agentProfileTabCanWrite !== false && activeTab?.metadata?.agentProfileConversationKey && !activeTab.metadata.isScheduledRun && !activeTab.metadata.isBotRun
                 ? () => openReviewPicker(activeTabId, { target: 'reply' })
                 : undefined}
             />
@@ -3937,7 +3940,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                   plan={nativePlanSupported ? { on: planOn } : undefined} planReady={planReady} onPlanToggle={togglePlanMode} onStart={startPlannedWork}
                   goal={developerMode && nativeGoalSupported && !isViewOnly ? { on: goalOn, running: chatGoal?.goal?.status === 'active' ? { objective: chatGoal.goal.objective, stopOnly: chatGoal.provider === 'agy-cli' } : undefined } : undefined}
                   onGoalToggle={toggleGoalMode} onGoalCommand={onGoalCommand}
-                  onReviewWith={developerMode && agentProfileId === 'work' && activeTabId && tabSessionId && !isViewOnly && activeTab?.metadata?.agentProfileTabCanWrite !== false && activeTab?.metadata?.agentProfileConversationKey && !activeTab.metadata.isScheduledRun && !activeTab.metadata.isBotRun
+                  onReviewWith={!reviewRemoved && developerMode && agentProfileId === 'work' && activeTabId && tabSessionId && !isViewOnly && activeTab?.metadata?.agentProfileTabCanWrite !== false && activeTab?.metadata?.agentProfileConversationKey && !activeTab.metadata.isScheduledRun && !activeTab.metadata.isBotRun
                     ? () => openReviewPicker(activeTabId, { target: 'reply' })
                     : undefined} />}
                 {developerMode && agentProfileId === 'work' && tabSessionId && <ContextRing sessionId={tabSessionId} busy={isTurnInFlight} />}

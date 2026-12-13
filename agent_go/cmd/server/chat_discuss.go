@@ -1134,6 +1134,9 @@ func (api *StreamingAPI) handleStartChatDiscussion(w http.ResponseWriter, r *htt
 		return
 	}
 
+	if !allowDefaultPlugin(w, r, source.Record.WorkspacePath, "discuss") {
+		return
+	}
 	// Validate every requested model up front before creating any hidden copy.
 	type resolvedSpec struct {
 		spec   discussModelSpec
@@ -1276,6 +1279,9 @@ func (api *StreamingAPI) handleChatDiscussionAction(w http.ResponseWriter, r *ht
 		return
 	}
 
+	if action != "stop" && action != "steer" && !allowDefaultPlugin(w, r, source.Record.WorkspacePath, "discuss") {
+		return
+	}
 	switch action {
 	case "steer":
 		var body struct {

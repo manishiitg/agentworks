@@ -113,6 +113,9 @@ func (api *StreamingAPI) handleForkCrewChat(w http.ResponseWriter, r *http.Reque
 		externalError(w, 409, "use_mac", "Fork this chat in the Mac app where it runs.")
 		return
 	}
+	if reviewReq != nil && !allowDefaultPlugin(w, r, source.Record.WorkspacePath, "review") {
+		return
+	}
 	forkStarted := time.Now()
 	forkCompleted := false
 	defer func() {

@@ -1,3 +1,4 @@
+import { pluginRemoved } from '../commands/defaultPlugins'
 import { useMemo } from 'react'
 import { create } from 'zustand'
 import api, { agentApi } from '../services/api'
@@ -183,6 +184,7 @@ function sourceTab(tabId: string) {
 }
 
 export function reviewUnavailableReason(tabId: string): string | null {
+  if (pluginRemoved('review', tabId)) return 'This command was removed. Restore it in Skills → Default plugins.'
   return sourceTab(tabId) ? null : 'Open one of your own project chats to ask another model to review it.'
 }
 

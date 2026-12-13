@@ -23,6 +23,10 @@ vi.mock('../../api/companySkills', async () => {
 
 vi.mock('../../api/skills', () => ({
   skillsApi: {
+    defaultPlugins: vi.fn(async (_: string, change?: { installed: boolean }) => ({
+      can_manage: true,
+      plugins: [{ id: 'agentworks.review', command: 'review', description: 'Review a plan', installed: change?.installed ?? true }],
+    })),
     listSkills: listWorkspaceSkills,
     deleteSkill: vi.fn(),
   },
@@ -122,4 +126,27 @@ it('hides the Company tab in local mode when no company server is linked', async
 
   const companyTab = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Company')
   expect(companyTab).toBeFalsy()
+})
+
+it('confirms removal and restores a default even without a company connection', async () => {
+  listCompanySkills.mockResolvedValue({ available: false, skills: [] })
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const click = async (text: string) => {
+    const button = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.trim() === text)
+    expect(button, text).toBeTruthy()
+    await act(async () => { button!.click() })
+  }
+  await act(async () => {
+    root.render(<WorkSkillsPanel workspacePath="Crew/defaults" projectId="defaults" tabId="a" onSelectedSkillsChange={async () => {}} />)
+  })
+  await click('Default plugins')
+  await click('Remove…')
+  await click('Cancel')
+  await click('Remove…')
+  await click('Remove command')
+  expect(host.textContent).toContain('Removed')
+  await click('Restore')
+  expect(host.textContent).toContain('Remove…')
+  await act(async () => root.unmount())
 })

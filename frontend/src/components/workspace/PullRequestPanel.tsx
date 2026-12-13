@@ -1,3 +1,4 @@
+import { useReviewRemoved } from '../../commands/defaultPlugins'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, ChevronRight, ExternalLink, MessageSquare, Sparkles } from 'lucide-react'
 import api from '../../services/api'
@@ -73,6 +74,7 @@ export function mergeMessage(pr: Pick<PRReview, 'repository' | 'number' | 'url' 
  *  Merging and fixing are asked of the agent in this chat; the panel itself
  *  never writes to GitHub. */
 export function PullRequestPanel({ target, workspacePath, sessionId, tabId, onBack }: { target: PullRequestTarget; workspacePath: string; sessionId: string; tabId: string; onBack: () => void }) {
+  const reviewRemoved = useReviewRemoved(tabId)
   const [pr, setPr] = useState<PRReview | null>(null)
   const [error, setError] = useState('')
   const [revision, setRevision] = useState(0)
@@ -260,7 +262,7 @@ export function PullRequestPanel({ target, workspacePath, sessionId, tabId, onBa
           {isOpen && pr.mergeable && <button type="button" className={button} disabled={asked === 'merge'} onClick={() => void ask('merge', mergeMessage(pr))}>
             {asked === 'merge' ? 'Sent to the agent' : 'Ask the agent to merge'}
           </button>}
-          {!reviewUnavailableReason(tabId) && <button type="button" className={button} data-testid="review-pr-open" onClick={() => openReviewPicker(tabId, { target: 'pr', pr: { repository: pr.repository, number: pr.number } })}>
+          {!reviewRemoved && !reviewUnavailableReason(tabId) && <button type="button" className={button} data-testid="review-pr-open" onClick={() => openReviewPicker(tabId, { target: 'pr', pr: { repository: pr.repository, number: pr.number } })}>
             <Sparkles className="mr-1 inline h-3 w-3" />Review with another model…
           </button>}
         </div>}
