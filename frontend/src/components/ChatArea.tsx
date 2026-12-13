@@ -104,7 +104,7 @@ import { coalesceNativeHelperActivity } from '../utils/nativeHelperActivity'
 import { ChatAgentsStrip, useChatHelpers } from './chat/ChatAgents'
 import { ComposerReviewChip } from './chat/ComposerReviewChip'
 import { submissionFailure } from '../platform/chat/submissionFailure'
-import { getDisplaySafeUserMessageContent, getUserMessageAttachmentPaths } from '../utils/chatMessageContent'
+import { getDisplaySafeUserMessageContent, getUserMessageAttachmentPaths, skillMessageLabel } from '../utils/chatMessageContent'
 import { recordChatDeliveryTelemetry, recordChatSubmissionTelemetry, recordViewTimingTelemetry, readViewSwitch, clearViewSwitch } from '../utils/chatDeliveryTelemetry'
 import { answersPlanCard, approvesPlan, rejectsPlan } from '../utils/planMode'
 
@@ -2706,7 +2706,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
       : query.trim()
     // The agent receives file paths as request context; the chat timeline shows
     // only the text the user entered.
-    const displayQueryWithContext = query.trim() || (options?.requestedSkillId ? 'Skill requested' : '')
+    const displayQueryWithContext = skillMessageLabel(query, options?.requestedSkillId, options?.requestedSkillLabel)
     const queryWithContext = `${queryBaseWithContext}${restoredConversationContext}`
 
     if (restoredConversationUsesNative) {
@@ -3180,7 +3180,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
         const store = useChatStore.getState()
         const optimistic = createNextOptimisticUserMessage(
           sourceTab.sessionId,
-          query.trim() || (captured.requestedSkillId ? 'Skill requested' : ''),
+          skillMessageLabel(query, captured.requestedSkillId, captured.requestedSkillLabel),
           store.getTabEvents(sourceTab.sessionId),
           submissionId,
           (captured.fileContext ?? store.getTabConfig(sourceTab.tabId)?.fileContext ?? [])

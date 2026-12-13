@@ -406,14 +406,19 @@ func (api *StreamingAPI) prepareRequestedSkill(r *http.Request, req *QueryReques
 		if strings.HasPrefix(skill.ID, "plugin:") {
 			name := skill.Name
 			req.requestedSkillName = name
+			// Native adapters supply their own slash command. Keep the selection
+			// in agent-only context so it is not sent twice or shown as user prose.
+			note := agentOnlyMarker + " Plugin skill /" + name + "."
+			if skill.NativePath == "" {
+				note += fmt.Sprintf(" Load %q with read_skill and follow its instructions. Load supporting files through the same skill.", name)
+			}
+			if !strings.HasSuffix(req.Query, note) {
+				req.Query += note
+			}
 			if skill.NativePath != "" {
 				log.Printf("[PLUGINS] event=skill_requested session=%s provider=%s transport=%s version=%q host=%s mode=native id=%s", session, provider, catalog.adapter.Transport, catalog.adapter.Version, catalog.adapter.Host, skill.ID)
-				if strings.TrimSpace(req.Query) == "" {
-					req.Query = "[Skill requested: " + name + "]"
-				}
 				return r.WithContext(llmtypes.WithNativeSkill(r.Context(), session, llmtypes.NativeSkill{Name: name, Path: skill.NativePath})), nil
 			}
-			req.Query = fmt.Sprintf("[Plugin skill requested. Load %q with read_skill and follow its instructions. Load supporting files through the same skill.]\n\n%s", name, req.Query)
 			log.Printf("[PLUGINS] event=skill_requested session=%s provider=%s host=%s mode=reader id=%s reason=no_matching_native_release", session, provider, pluginHost(), skill.ID)
 			return r, nil
 		}

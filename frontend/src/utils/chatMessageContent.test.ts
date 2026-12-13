@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { attachmentDisplayName, composerTextFromSentMessage, getDisplaySafeUserMessageContent, getUserMessageAttachmentPaths } from './chatMessageContent'
+import { skillMessageLabel, attachmentDisplayName, composerTextFromSentMessage, getDisplaySafeUserMessageContent, getUserMessageAttachmentPaths } from './chatMessageContent'
 
 // PLAT-746: native async answers leaked their transport envelope into the chat.
 it('shows selected and typed answers without changing the native reply payload', () => {
@@ -84,4 +84,21 @@ it('hides both legacy leading and trailing turn-context offline handback notices
     '> AgentWorks offline receipt: fd87f9d27eade12f36872a0ea0dd4bb4d67c12df023638aa684d3f05608a38a6',
   ].join('\n')
   expect(getDisplaySafeUserMessageContent(trailing)).toBe('after a restart')
+})
+
+it('shows the same plugin command on send, queued restore and reload; editing restores the chip separately', () => {
+  const old = '[Plugin skill requested. Load "grill-me" with read_skill and follow its instructions. Load supporting files through the same skill.]'
+  for (const text of ['', 'Workflow UI', 'First line\nSecond line']) {
+    const expected = ('/grill-me ' + text).trimEnd()
+    expect(skillMessageLabel(text, 'plugin:opaque', 'grill-me')).toBe(expected)
+    for (const raw of [
+      old + '\n\n' + text,
+      text + '\n\n⚙️ For the agent: Plugin skill /grill-me.',
+      text + '\n\n📁 Files in context: doc.md\n\n⚙️ For the agent: Plugin skill /grill-me. Load "grill-me" with read_skill.',
+    ]) {
+      expect(getDisplaySafeUserMessageContent(raw)).toBe(expected)
+      expect(composerTextFromSentMessage(raw, 'plugin:opaque')).toBe(text)
+    }
+  }
+  expect(getDisplaySafeUserMessageContent('Explain ' + old)).toBe('Explain ' + old)
 })

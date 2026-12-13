@@ -68,10 +68,3 @@ export function subscribePluginCatalog(listener: () => void) {
     if (prev[path]?.catalog !== next[path]?.catalog) listener()
   })
 }
-
-export function activePluginPanels() {
-  return useProjects.getState()[projectForTab()]?.catalog?.plugins.filter(p =>
-    p.installed && p.panel?.version === 1 && p.panel.context === 'task_project_read'
-    && ['question', 'findings'].includes(p.panel.output) && p.panel.roles.length >= 1 && p.panel.roles.length <= 2,
-  ) ?? []
-}

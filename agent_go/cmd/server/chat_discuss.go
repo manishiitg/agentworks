@@ -1090,12 +1090,10 @@ func (api *StreamingAPI) handleStartChatDiscussion(w http.ResponseWriter, r *htt
 		externalError(w, http.StatusBadRequest, "invalid_request", "Choose a chat and question to discuss.")
 		return
 	}
-	panel := panelFor(input.Plugin)
 	if input.Plugin != "" {
-		if err := panel.validate(input); err != nil {
-			externalError(w, 400, "invalid_panel", err.Error())
-			return
-		}
+		log.Printf("[CHAT_DISCUSS] event=refused reason=retired_plugin_panel")
+		externalError(w, 400, "invalid_panel", "Plugin panels are no longer available. Choose an installed skill in chat.")
+		return
 	}
 	mode, modeOK := normalizeDiscussMode(input.Mode)
 	if !modeOK {
@@ -1109,7 +1107,7 @@ func (api *StreamingAPI) handleStartChatDiscussion(w http.ResponseWriter, r *htt
 		externalError(w, http.StatusBadRequest, "invalid_request", "Keep the discussion question under 4,000 characters.")
 		return
 	}
-	if panel == nil && len(input.Models) < discussMinModels || len(input.Models) > discussMaxModels {
+	if len(input.Models) < discussMinModels || len(input.Models) > discussMaxModels {
 		log.Printf("[CHAT_DISCUSS] event=refused reason=invalid_model_count count=%d", len(input.Models))
 		externalError(w, http.StatusBadRequest, "invalid_models", "Pick between 2 and 4 models for a discussion.")
 		return
@@ -1149,12 +1147,7 @@ func (api *StreamingAPI) handleStartChatDiscussion(w http.ResponseWriter, r *htt
 		return
 	}
 
-	command := "discuss"
-	if panel != nil {
-		command = input.Plugin
-		maxRounds = 1
-	}
-	if !allowDefaultPlugin(w, r, source.Record.WorkspacePath, command) {
+	if !allowDefaultPlugin(w, r, source.Record.WorkspacePath, "discuss") {
 		return
 	}
 	// Validate every requested model up front before creating any hidden copy.
@@ -1189,23 +1182,17 @@ func (api *StreamingAPI) handleStartChatDiscussion(w http.ResponseWriter, r *htt
 			externalError(w, http.StatusUnprocessableEntity, "model_unavailable", err.Error())
 			return
 		}
-		if panel != nil && (query.ConnectionID != spec.ConnectionID || query.Provider != choice.Provider || (spec.ModelID != "" && query.ModelID != spec.ModelID)) {
-			externalError(w, 422, "account_changed", "The chosen account or model is unavailable. Select another account.")
-			return
-		}
 		resolved = append(resolved, resolvedSpec{spec: spec, choice: choice, query: query})
 	}
 
 	// Load source chat history if present (empty chats still work cleanly).
 	var history []llmtypes.MessageContent
-	if panel == nil {
-		if raw, err := ReadChatHistoryConversation(user, source.Record.SessionID, source.Record.WorkspacePath); err == nil {
-			var saved struct {
-				History []llmtypes.MessageContent `json:"conversation_history"`
-			}
-			if json.Unmarshal(raw, &saved) == nil {
-				history = saved.History
-			}
+	if raw, err := ReadChatHistoryConversation(user, source.Record.SessionID, source.Record.WorkspacePath); err == nil {
+		var saved struct {
+			History []llmtypes.MessageContent `json:"conversation_history"`
+		}
+		if json.Unmarshal(raw, &saved) == nil {
+			history = saved.History
 		}
 	}
 	lastAnswer := strings.TrimSpace(input.LastAnswer)
@@ -1243,10 +1230,6 @@ func (api *StreamingAPI) handleStartChatDiscussion(w http.ResponseWriter, r *htt
 			role = discussSolveRoleFor(i, len(resolved))
 			alias = fmt.Sprintf("Track %d", i+1)
 		}
-		if panel != nil {
-			role = panel.Roles[i]
-			alias = role
-		}
 		label := firstNonEmptyTrimmed(item.spec.Label, item.query.ModelID, item.choice.Engine)
 		panelists[i] = discussPanelist{
 			ID:           fmt.Sprintf("p%d", i+1),
@@ -1263,7 +1246,7 @@ func (api *StreamingAPI) handleStartChatDiscussion(w http.ResponseWriter, r *htt
 
 	now := time.Now().UTC()
 	d := &chatDiscussion{
-		Plugin:                input.Plugin,
+
 		ID:                    discussionID,
 		SourceConversationKey: source.Record.ConversationKey,
 		SourceSessionID:       source.Record.SessionID,
@@ -1311,7 +1294,7 @@ func (api *StreamingAPI) handleChatDiscussionAction(w http.ResponseWriter, r *ht
 	}
 
 	if d.Plugin != "" && action != "stop" {
-		externalError(w, 400, "panel_action", "Start a fresh plugin run to continue.")
+		externalError(w, 400, "panel_action", "Use the installed skill in chat instead.")
 		return
 	}
 	if action != "stop" && action != "steer" && !allowDefaultPlugin(w, r, source.Record.WorkspacePath, "discuss") {
@@ -1708,6 +1691,10 @@ func (api *StreamingAPI) runSinglePanelistRound(
 	round int,
 ) {
 	started := time.Now()
+	if snapshot.Plugin != "" {
+		api.markPanelistFailed(snapshot.ID, panelist.ID, round, started, "Plugin panel retired")
+		return
+	}
 	defaultDiscussStore.update(snapshot.ID, func(d *chatDiscussion) {
 		for i := range d.Panelists {
 			if d.Panelists[i].ID == panelist.ID {
@@ -1722,9 +1709,6 @@ func (api *StreamingAPI) runSinglePanelistRound(
 	if convKey == "" || sessionID == "" {
 		parentName := firstNonEmptyTrimmed(source.Identity.Name, source.Record.Title, "Chat")
 		forkNote := discussPanelistForkNote(snapshot.Mode, parentName, panelist.Alias, panelist.Role, snapshot.ReviewGuidelines)
-		if snapshot.Plugin != "" {
-			forkNote = "Independent read-only plugin role. Use only the supplied task and relevant project files. Do not change anything."
-		}
 		createdKey, createdSession, err := api.createDiscussHiddenCopy(ctx, headers, slot, source, history, snapshot.ID, panelist, forkNote)
 		if err != nil {
 			api.markPanelistFailed(snapshot.ID, panelist.ID, round, started, err.Error())
@@ -1745,9 +1729,7 @@ func (api *StreamingAPI) runSinglePanelistRound(
 	beforeSeq := api.latestMessageSeq(ctx, sessionID)
 
 	var prompt string
-	if panel := panelFor(snapshot.Plugin); panel != nil {
-		prompt = panel.prompt(panelist.Role, snapshot.Question)
-	} else if round <= 1 {
+	if round <= 1 {
 		prompt = discussRound1Prompt(snapshot.Mode, snapshot.Question, panelist.Role, snapshot.LastAnswer, snapshot.ReviewWork, snapshot.AutoTopic)
 	} else {
 		latest := defaultDiscussStore.get(snapshot.ID)
@@ -1775,18 +1757,11 @@ func (api *StreamingAPI) runSinglePanelistRound(
 		return
 	}
 
-	if snapshot.Plugin != "" && ctx.Err() != nil {
-		api.cancelSessionRuntimeWork(sessionID, "plugin stopped", runtimePhaseCanceled)
-		return
-	}
 	trackSideCopy(source.Record.SessionID, sessionID, "discuss", fmt.Sprintf("Discussing (%s · Round %d)", panelist.Label, round))
 
 	answer, err := api.waitForHiddenCopyAnswer(ctx, sessionID, beforeSeq, started)
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
-			if snapshot.Plugin != "" {
-				api.cancelSessionRuntimeWork(sessionID, "plugin stopped", runtimePhaseCanceled)
-			}
 			return
 		}
 		api.markPanelistFailed(snapshot.ID, panelist.ID, round, started, err.Error())
@@ -2173,7 +2148,6 @@ func (api *StreamingAPI) registerDiscussTool(registrar definitionToolRegistrar, 
 				"enum":        []string{"start", "list", "status", "steer", "stop", "resume"},
 				"description": "start launches a read-only multi-model discussion (2-4 models) in this chat; status checks one discussion; list lists this chat's discussions; steer adds a constraint for all panelists; stop pauses it with partial findings; resume continues a paused discussion.",
 			},
-			"plugin": map[string]interface{}{"type": "string", "description": "Optional for start. grill-me asks one question per role, simplify returns findings. Ask for task and explicit account choices before starting. Pass question and 1 or 2 models with connection_id. Omit mode. Use status and stop. Return selected results as a draft only."},
 			"mode": map[string]interface{}{
 				"type":        "string",
 				"enum":        []string{"review", "debate", "solve_together"},
@@ -2188,7 +2162,7 @@ func (api *StreamingAPI) registerDiscussTool(registrar definitionToolRegistrar, 
 				"type":        "array",
 				"minItems":    1,
 				"maxItems":    discussMaxModels,
-				"description": "For action=start: 1-2 models for plugins, otherwise 2-4 models to include (each with engine from models action=list, plus optional model_id, connection_id, label).",
+				"description": "For action=start: 2-4 models to include (each with engine from models action=list, plus optional model_id, connection_id, label).",
 				"items": map[string]interface{}{
 					"type":     "object",
 					"required": []string{"engine"},

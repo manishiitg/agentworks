@@ -106,7 +106,7 @@ export const DurableChatQueue = forwardRef<DurableChatQueueHandle, {
         const id = clientMessageEventId(message.client_message_id)
         store.setTabEvents(sessionId, store.getTabEvents(sessionId).filter(event => event.id !== id || !isProvisionalUserMessage(event)))
       }
-      if (edit) onEdit?.(composerTextFromSentMessage(message.content), message.attachment_paths, message.requested_skill_id)
+      if (edit) onEdit?.(composerTextFromSentMessage(message.content, message.requested_skill_id), message.attachment_paths, message.requested_skill_id)
       await client.invalidateQueries({ queryKey: key })
     } catch {
       if (owns()) {
