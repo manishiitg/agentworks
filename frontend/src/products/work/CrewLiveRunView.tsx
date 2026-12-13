@@ -748,10 +748,10 @@ export function CrewLiveRunView({
       : step.status === 'failed'
         ? 'text-destructive'
         : 'text-muted-foreground'
-    const subLine = [step.duration, step.summary].filter(Boolean).join(' · ')
     const primaryAgent = step.agents.find(a => a.provider || a.model) ?? step.agents[0]
     const cli = primaryAgent ? formatAgentCli(primaryAgent.provider, primaryAgent.model) : null
-    const badgeLabel = step.kind === 'agent' ? (cli?.cli ?? 'AI') : 'Python'
+    const badgeLabel = step.kind === 'agent' ? (cli?.cli ?? 'AI') : 'Script'
+    const subLine = [step.duration, cli?.model, step.summary].filter(Boolean).join(' · ')
     return (
       <button
         key={step.id}
@@ -783,7 +783,7 @@ export function CrewLiveRunView({
             </span>
           </span>
           {subLine && (
-            <span className={`mt-0.5 block truncate text-[11.5px] tabular-nums ${subTone}`}>
+            <span title={subLine} className={`mt-0.5 block truncate text-[11.5px] tabular-nums ${subTone}`}>
               {subLine}
             </span>
           )}
@@ -864,7 +864,7 @@ export function CrewLiveRunView({
                     : 'border-border bg-muted text-muted-foreground'
                 }`}
               >
-                {selectedStep.kind === 'agent' ? (activeAgentCli?.cli ?? 'AI agent') : 'Python step'}
+                {selectedStep.kind === 'agent' ? (activeAgentCli?.full ?? 'AI agent') : 'Script'}
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-2.5 text-xs tabular-nums text-muted-foreground">
@@ -909,7 +909,7 @@ export function CrewLiveRunView({
                         >
                           <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${dotClasses(toStepStatus(agent.status))}`} />
                           <span>{agent.name || `Agent ${idx + 1}`}</span>
-                          {tabCli && <span className="text-[10.5px] opacity-75">· {tabCli.cli}</span>}
+                          {tabCli && <span className="text-[10.5px] opacity-75">· {tabCli.full}</span>}
                         </button>
                       )
                     })}

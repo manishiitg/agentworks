@@ -133,14 +133,23 @@ describe('CrewLiveRunView (#7543, #7648)', () => {
 
     expect(host.textContent).toContain('Running in parallel')
     expect(host.textContent).toContain('1 of 3 done')
+    // Non-AI steps are labeled Script (not Python-specific) and AI steps show both CLI and model in the rail (#7675).
+    const stepScript = host.querySelector('[data-testid="live-step-p1"]') as HTMLButtonElement
+    expect(stepScript.textContent).toContain('Script')
+    expect(stepScript.textContent).not.toContain('Python')
+    const stepA = host.querySelector('[data-testid="live-step-p2a"]') as HTMLButtonElement
+    expect(stepA.textContent).toContain('AGY')
+    expect(stepA.textContent).toContain('gemini-4-hydrogen-high')
     expect(host.textContent).toContain('AGY · gemini-4-hydrogen-high')
     expect(host.textContent).toContain('Found p95 jump on /api/checkout.')
     expect(host.textContent).toContain('Agent is working… waiting for query_metrics')
     // No redundant Full conversation button.
     expect(host.textContent).not.toContain('Full conversation')
 
-    // Clicking the parallel sibling step switches to Claude Code Worker analyst.
+    // Clicking the parallel sibling step switches to Claude Code Worker analyst and shows model in the rail too.
     const stepB = host.querySelector('[data-testid="live-step-p2b"]') as HTMLButtonElement
+    expect(stepB.textContent).toContain('Claude Code')
+    expect(stepB.textContent).toContain('claude-sonnet-5-5')
     await act(async () => stepB.click())
     expect(host.textContent).toContain('Claude Code · claude-sonnet-5-5')
     expect(host.textContent).toContain('4 dead-letter jobs in pdf-export.')
