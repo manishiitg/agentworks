@@ -48,7 +48,23 @@ type appRelease struct {
 	Tables      []appSeed
 	Workflows   []appWorkflow
 }
+
+// Only a selected route key crosses projects, never a source conversation key.
+func appWorkflowRoute(standalone bool, project, owner string, agents []string) string {
+	if standalone {
+		return "workflow"
+	}
+	if owner == "" && len(agents) == 1 {
+		return agents[0]
+	}
+	if tab, ok := strings.CutPrefix(owner, project+codeChatSideMarker); ok && appSelected(agents, tab) {
+		return tab
+	}
+	return ""
+}
+
 type appWorkflow struct {
+	AgentRoute string `json:",omitempty"`
 	Definition workflow.CrewScriptDefinition
 	Files      map[string]string
 }
@@ -245,7 +261,7 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 		if _, _, e := crewWorkflowCopySource(ctx, claims, wf.ID); e != nil {
 			return out, e
 		}
-		item := appWorkflow{Definition: *def, Files: map[string]string{}}
+		item := appWorkflow{AgentRoute: appWorkflowRoute(standalone, t.ID, wf.LinkedAgent, in.Agents), Definition: *def, Files: map[string]string{}}
 		dir := path.Join(wf.Root, "code")
 		paths, e := listWorkspaceFilesRecursive(ctx, dir)
 		if e != nil {
@@ -619,6 +635,10 @@ func (api *StreamingAPI) receiveOnlineApp(r *http.Request, c *UserClaims, id, ex
 	}
 	for _, wf := range rel.Workflows {
 		old := wf.Definition.ID
+		linked := ""
+		if tab := rel.AgentRoutes[wf.AgentRoute]; wf.AgentRoute != "" && tab != "" {
+			linked = t.ID + codeChatSideMarker + tab
+		}
 		var created crewExecutableBinding
 		if existing := receipt.IDs[old]; existing != "" {
 			for _, v := range crewWorkflowsOf(t.Root) {
@@ -630,12 +650,28 @@ func (api *StreamingAPI) receiveOnlineApp(r *http.Request, c *UserClaims, id, ex
 			if created.ID == "" {
 				return out, fmt.Errorf("Online workflow not found")
 			}
+			// Repair earlier imports, but keep a destination owner's explicit choice.
+			if created.LinkedAgent == "" && linked != "" {
+				body := map[string]string{"id": created.ID, "linked_agent": linked}
+				if e = crewPanelRead(r, api.handleCrewExecutables, "PATCH", "/api/crew-executables", nil, url.Values{"crew_id": {t.ID}}, body, &created); e != nil {
+					return out, fmt.Errorf("Could not link the workflow. Choose its agent in the destination project")
+				}
+
+			}
 		} else {
-			body := map[string]string{"name": wf.Definition.Name, "description": wf.Definition.Description, "kind": "script"}
+			body := map[string]string{"name": wf.Definition.Name, "description": wf.Definition.Description, "kind": "script", "linked_agent": linked}
 			if e = crewPanelRead(r, api.handleCrewExecutables, "POST", "/api/crew-executables", nil, url.Values{"crew_id": {t.ID}}, body, &created); e != nil || created.ID == "" {
 				return out, fmt.Errorf("Could not create online workflow. Check the destination for existing names and earlier imports")
 			}
 		}
+		reason := "mapped"
+		if linked == "" {
+			reason = "no_selected_owner"
+		}
+		if created.LinkedAgent != "" && created.LinkedAgent != linked {
+			reason = "existing_owner"
+		}
+		log.Printf("[APP_PUBLISH] event=workflow_agent project=%q workflow=%q linked_agent=%q reason=%s", t.ID, created.ID, created.LinkedAgent, reason)
 		for name, text := range wf.Files {
 			if e = writeCrewScriptFile(ctx, &created, name, text); e != nil {
 				return out, e

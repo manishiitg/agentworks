@@ -356,3 +356,23 @@ func TestArtifactTeamCopyA4StrictStampedOwnership(t *testing.T) {
 		t.Fatalf("A4 Stop sharing deleted teammate's stamped file: %v", err)
 	}
 }
+
+// #7736: an unowned workflow used to lose even the sole selected app assistant.
+func TestAppWorkflowRouteUsesOnlySelectedOwner(t *testing.T) {
+	for _, tc := range []struct {
+		owner      string
+		agents     []string
+		standalone bool
+		want       string
+	}{
+		{"", []string{"a"}, false, "a"},
+		{"", []string{"a", "b"}, false, ""},
+		{"src:chat:b", []string{"a", "b"}, false, "b"},
+		{"src:chat:b", []string{"a"}, false, ""},
+		{"src:chat:b", nil, true, "workflow"},
+	} {
+		if got := appWorkflowRoute(tc.standalone, "src", tc.owner, tc.agents); got != tc.want {
+			t.Errorf("route for %+v: got %q", tc, got)
+		}
+	}
+}
