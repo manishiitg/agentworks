@@ -286,3 +286,55 @@ func TestAppPublishChecksTeamAndOnlineOwner(t *testing.T) {
 		t.Fatalf("stale: %d %s", w.Code, w.Body)
 	}
 }
+
+// Regression test for A4 (#7599): unstamped files and another project's copies in team/artifacts/ must never
+// be matched by filename alone or deleted by Stop sharing (team_share mode=off).
+func TestArtifactTeamCopyA4StrictStampedOwnership(t *testing.T) {
+	f, _ := newExternalCrewCommandFixture(t)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","role":"editor","products":["work"]},{"id":"member","role":"editor","products":["work"]}]}`)
+	if err := writeCrewTeam(crewTeam{ProjectID: "team", OwnerID: "owner", On: true, People: []crewTeamPerson{{UserID: "member"}}, Folder: crewTeamFolder{ID: "f1", Folders: []string{"team"}}}); err != nil {
+		t.Fatal(err)
+	}
+	roots, found, err := crewStorageRoots(externalCommandCrewRoot)
+	if err != nil || !found {
+		t.Fatalf("roots: %v %v", found, err)
+	}
+	artifactsDir := filepath.Join(roots.Files, "team", "artifacts")
+	if err := os.MkdirAll(artifactsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	unstampedPath := filepath.Join(artifactsDir, "report.html")
+	teammatePath := filepath.Join(artifactsDir, "teammate.html")
+	if err := os.WriteFile(unstampedPath, []byte("<!doctype html><html><head><title>Unstamped</title></head><body>Teammate manual file</body></html>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	teammatePage := dashboardTeamStamp("<!doctype html><html><head><title>Teammate</title></head><body>Keep me</body></html>", dashboardTeamMark{ID: "teammate", By: "member", Project: "other-project"})
+	if err := os.WriteFile(teammatePath, []byte(teammatePage), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	place := crewTeamArtifactsPlace{Files: roots.Files, Dirs: []string{"team/artifacts"}}
+	if got, ok := place.own(roots.ID, "report"); ok {
+		t.Fatalf("A4 unstamped copy matched by filename: %+v", got)
+	}
+	if got, ok := place.own(roots.ID, "teammate"); ok {
+		t.Fatalf("A4 another project's copy matched: %+v", got)
+	}
+
+	// Calling team_share mode=off on this project for either ID must leave both files intact.
+	owner := &UserClaims{UserID: "owner", Username: "owner"}
+	for _, id := range []string{"report", "teammate"} {
+		body, _ := json.Marshal(map[string]any{"action": dashboardTeamAction, "workspace": externalCommandCrewRoot, "dashboard_id": id, "mode": "off"})
+		w := httptest.NewRecorder()
+		f.api.handleDashboards(w, adminRequest(http.MethodPost, "/api/dashboards", string(body), owner, nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("stop sharing %s: %d %s", id, w.Code, w.Body.String())
+		}
+	}
+	if _, err := os.Stat(unstampedPath); err != nil {
+		t.Fatalf("A4 Stop sharing deleted unstamped file: %v", err)
+	}
+	if _, err := os.Stat(teammatePath); err != nil {
+		t.Fatalf("A4 Stop sharing deleted teammate's stamped file: %v", err)
+	}
+}

@@ -66,17 +66,12 @@ func (api *StreamingAPI) handleDashboardTeamShare(w http.ResponseWriter, r *http
 			refused(err)
 			return
 		}
-		// This project's own page, else the copy someone else shared that the owner takes out of the Team.
+		// Only remove this project's own stamped Team copy; never match or delete another teammate's copy by filename (#7599).
 		copied, own := place.own(roots.ID, id)
-		for _, a := range place.list() {
-			if !own && a.ID == id {
-				copied = a
-			}
-		}
-		if copied.Path != "" {
+		if own && copied.Path != "" {
 			err = place.remove(copied.Path)
 		}
-		if err == nil && (own || copied.Path == "") {
+		if err == nil {
 			err = setDashboardTeamChoice(roots.ID, id, dashboardTeamStopped)
 		}
 		if err != nil {

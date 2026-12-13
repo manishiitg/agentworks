@@ -343,6 +343,7 @@ func commitCrewTeamChangesAtRevision(ctx context.Context, project, actor, transf
 	applied := 0
 	notices := []crewTeamClashNotice{}
 	removedPages := []string{}
+	writtenPages := []string{}
 	partial := func(e error) (crewTeamReceipt, error) {
 		if applied > 0 {
 			state.Revision = receipt.Revision
@@ -433,6 +434,9 @@ func commitCrewTeamChangesAtRevision(ctx context.Context, project, actor, transf
 			if e != nil {
 				return partial(e)
 			}
+			if crewTeamArtifactPath(c.Path) {
+				writtenPages = append(writtenPages, c.Path)
+			}
 		}
 		if kind == "clash" || merged && hunks > 0 {
 			state.Clashes = append(state.Clashes, crewTeamClash{Path: c.Path, WinningRevision: receipt.Revision, LosingRevision: current.Revision, WinningAuthor: actor, LosingAuthor: current.Author, Merged: merged, Hunks: hunks})
@@ -449,6 +453,7 @@ func commitCrewTeamChangesAtRevision(ctx context.Context, project, actor, transf
 		return receipt, e
 	}
 	dropArtifactTeamComments(project, removedPages)
+	recordArtifactTeamMakers(project, writtenPages, actor)
 	paths := make([]string, 0, len(state.Versions))
 	for name, v := range state.Versions {
 		if v.File != nil {

@@ -234,8 +234,7 @@ func readCrewTeamArtifact(files *os.Root, dir string, entry os.DirEntry) crewTea
 	return a
 }
 
-// own is this project's Team copy of one of its pages. Copies made before the stamp named its project are known by
-// their file name.
+// own is this project's Team copy of one of its pages, matched strictly by stamped project + artifact ID (#7599).
 func (p crewTeamArtifactsPlace) own(project, id string) (crewTeamArtifact, bool) {
 	for _, a := range p.list() {
 		if a.ownedBy(project, id) {
@@ -246,10 +245,7 @@ func (p crewTeamArtifactsPlace) own(project, id string) (crewTeamArtifact, bool)
 }
 
 func (a crewTeamArtifact) ownedBy(project, id string) bool {
-	if a.Project == "" {
-		return a.ID == id
-	}
-	return a.Project == project && a.Artifact == id
+	return a.Project != "" && a.Project == project && a.Artifact == id
 }
 
 func (p crewTeamArtifactsPlace) read(rel string) ([]byte, error) {
