@@ -39,7 +39,8 @@ const status = (row:TeamPanelAgent) => row.task_state==='needs_you' ? 'needs you
 const runtime = (row:TeamPanelAgent, includeHelper=false) => [person(row),row.place==='mac'?'Mac':'Server',row.cli||row.engine,includeHelper&&row.client_build&&`AgentWorks ${row.client_build}${row.update_needed?' · Update needed':''}`,row.model_id,row.reasoning_effort].filter(Boolean).join(' · ')
 
 /** Shared Mac/web live panel; detail views replace the right panel, not inline disclosures. */
-export function TeamPanel({scope,overlaps=[],connection,target,agents,onAsk,people=[],selectedPerson,onPersonSelect,onNavigate,view='live',shared=[],onShared,files,onlineProjects=[],onOpenProject,onCatchUp}: {
+export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agents,onAsk,people=[],selectedPerson,onPersonSelect,onNavigate,view='live',shared=[],onShared,files,onlineProjects=[],onOpenProject,onCatchUp}: {
+ inline?:boolean
  connection?:string
  target?:TeamTarget
  overlaps?:TeamOverlap[]
@@ -56,7 +57,8 @@ export function TeamPanel({scope,overlaps=[],connection,target,agents,onAsk,peop
  files?:ReactNode
 }) {
  const [query,setQuery]=useState('')
- useEffect(()=>{setQuery('')},[scope,view,selectedPerson])
+ const [onlyWorking,setOnlyWorking]=useState(false)
+ useEffect(()=>{setQuery('')},[scope,view,inline ? undefined : selectedPerson])
 
  const rows=agents.filter(row=>!row.mine)
  const busy=rows.filter(row=>working(row))
@@ -125,6 +127,55 @@ export function TeamPanel({scope,overlaps=[],connection,target,agents,onAsk,peop
  const avatarConnection=connection||personal[0]?.connection||agents[0]?.connection
  const ordered=[...busy,...rows.filter(row=>!working(row)&&row.online),...rows.filter(row=>!working(row)&&!row.online)]
  const results=ordered.filter(row=>[name(row),runtime(row),status(row),row.work_context?.repo,row.work_context?.branch,row.work_context?.issue_ref,row.work_context?.pr_number?`PR #${row.work_context.pr_number}`:''].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
+ if(inline && view==='live'){
+  const needle=query.trim().toLowerCase()
+  const groups=[
+   ...teammates.map(item=>({id:item.user_id,label:item.name,item,project:undefined})),
+   ...onlineProjects.map(project=>({id:project.id,label:'Always-on agents · '+project.name,item:undefined,project})),
+  ].map(group=>{
+   const members=agents.filter(row=>!row.worker && (group.project ? row.online_project===group.project.project_id : row.person_id===group.id))
+   const visible=members.filter(row=>(!onlyWorking||working(row)) &&
+    [group.label,name(row),row.purpose,row.features].join(' ').toLowerCase().includes(needle))
+   return {...group,members,visible}
+  })
+  const activeCount=groups.reduce((n,g)=>n+g.members.filter(working).length,0)
+  const shown=groups.filter(g=>g.visible.length||(!onlyWorking&&g.label.toLowerCase().includes(needle)))
+  return <section data-testid={TID.TEAM_PANEL} data-view="live" aria-label="Team people" className="min-w-0 space-y-2 text-xs">
+   <input type="search" aria-label="Search people or agents" placeholder="Search people or agents" value={query}
+    onChange={e=>setQuery(e.target.value)} className="w-full rounded-lg border border-border bg-background px-2.5 py-2"/>
+   <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+    <span>{teammates.length} {teammates.length===1?'teammate':'teammates'}</span>
+    <button type="button" aria-pressed={onlyWorking} onClick={()=>setOnlyWorking(!onlyWorking)}
+     className="rounded-md px-2 py-1 hover:bg-muted aria-pressed:bg-primary/10 aria-pressed:text-primary">Working now · {activeCount}</button>
+   </div>
+   {!needle&&!onlyWorking&&!!related.length&&<div><h3>Related to your work</h3>{related}</div>}
+   {!shown.length&&<p className="text-muted-foreground">{needle?'No matches. Try another name.':onlyWorking?'No agents working now.':'No teammates yet. Invite someone from More → Team settings.'}</p>}
+   {shown.map(({id,label,item,project,visible})=>{
+    const open=selectedPerson===id
+    const line=item?.doing||item?.presence?.line||project?.line
+    return <div key={id} className="border-b border-border/60 pb-1">
+     <button type="button" data-testid={TID.TEAM_MEMBER} data-id={id} aria-expanded={open}
+      onClick={()=>onPersonSelect?.(open?undefined:id)} className={personRow}>
+      {item?<span className="relative shrink-0">
+       <Avatar {...item} name={item.name} connection={avatarConnection} className="h-6 w-6 rounded-full text-[10px]"/>
+       {item.presence?.online&&<span aria-label="Mac online" role="img" className="absolute bottom-0 right-0 h-2 w-2 rounded-full border border-background bg-emerald-500"/>}
+      </span>:globeBadge}
+      <span className="min-w-0 flex-1"><span className="block truncate font-medium">{label}</span>
+       {line&&<span className="block truncate text-[11px] text-muted-foreground" title={line}>{line}</span>}
+      </span>
+      {countLabel(visible.length)}<ChevronRight aria-hidden className={open?'h-3 w-3 rotate-90':'h-3 w-3'}/>
+     </button>
+     {open&&<div className="ml-5 space-y-1">
+      {visible.map(compactAgent)}
+      {!visible.length&&<p className="text-muted-foreground">No agents here yet.</p>}
+      {item&&onCatchUp&&<button type="button" className="text-primary hover:underline" onClick={()=>onCatchUp([id])}>Catch up on {label}</button>}
+      {project&&onOpenProject&&<button type="button" className="text-primary hover:underline" onClick={()=>onOpenProject(id)}>Open project ↗</button>}
+     </div>}
+    </div>
+   })}
+   {files}
+  </section>
+ }
  return <section data-testid={TID.TEAM_PANEL} data-view={view} aria-label={view==='live'?'Team live panel':titles[view]} className={`min-w-0 ${view==='live'?'space-y-2.5 text-[11px]':'space-y-2 text-sm'}`}>
   {view!=='live'&&<header className="sticky top-0 z-10 space-y-2 bg-surface-panel pb-2"><button type="button" onClick={()=>onNavigate('live')} className="flex items-center gap-1 text-xs text-primary"><ArrowLeft aria-hidden="true" className="h-3 w-3"/>Team</button><h2 className="text-sm font-semibold">{titles[view]}</h2></header>}
   {view==='live'&&<>

@@ -34,6 +34,23 @@ vi.mock('../../services/liveFeed', () => ({ liveFeed: { subscribe: () => () => {
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
 // The Team Hub tabs are Today, Live, People, Agents, Sync, Release process and Kit; there is no Activity or Decisions tab (#4730, #5666, #6033, #6041, #6077, #6084).
+// #7594: a project shortcut must not steal the default sidebar's tab.
+it('keeps the inline roster independent of full-page shortcuts and switches in place', async () => {
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const tab = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(b => b.textContent?.startsWith(name))!
+  try {
+    await act(async () => root.render(<TeamTab projectId="inline" inline={{ roster: <span>Roster</span>, select: vi.fn() }} />))
+    await act(async () => openCrewAccess('inline', '', 'team', 'sync'))
+    expect(tab('People').getAttribute('aria-selected')).toBe('true')
+    expect(host.textContent).toContain('Roster')
+    await act(async () => tab('More').click())
+    expect(host.textContent).not.toContain('Roster')
+    await act(async () => tab('People').click())
+    expect(host.textContent).toContain('Roster')
+  } finally { await act(async () => root.unmount()) }
+})
+
 it('keeps activity and agent links inside People, and project tools under More (#7552)', async () => {
   const host = document.createElement('div')
   document.body.append(host)

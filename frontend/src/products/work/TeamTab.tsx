@@ -133,7 +133,8 @@ export function teamSettlingServer(projectId: string): string {
 }
 
 type TeamDestination = CrewTeamSection | 'more' | 'settings'
-const teamTabs: TeamDestination[] = ['setups', 'people', 'today', 'more']
+const pageTabs: TeamDestination[] = ['setups', 'people', 'today', 'more']
+const sidebarTabs: TeamDestination[] = ['people', 'today', 'setups', 'more']
 const moreLinks: TeamDestination[] = ['online', 'sync', 'instructions', 'deploys', 'settings']
 const labels: Record<TeamDestination, string> = {
   setups: 'Get set up', people: 'People', today: 'Catch up', more: 'More',
@@ -141,15 +142,17 @@ const labels: Record<TeamDestination, string> = {
   deploys: 'Ship it', settings: 'Team settings', live: 'Working now', agents: 'Search agents',
 }
 
-export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, people, initialTab }: { projectId: string; goOnline?: TeamGoOnline; onBack?: () => void; agents?: ReactNode; people?: ReactNode; workspacePath?: string; initialTab?: CrewTeamSection }) {
+export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, people, initialTab, inline }: { inline?: { roster: ReactNode; select: (id?: string) => void }; projectId: string; goOnline?: TeamGoOnline; onBack?: () => void; agents?: ReactNode; people?: ReactNode; workspacePath?: string; initialTab?: CrewTeamSection }) {
   const state = useTeamTab(projectId)
+  const teamTabs = inline ? sidebarTabs : pageTabs
   const tabId = useId()
   const [section, setSection] = useState<{ project: string; tab: TeamDestination } | undefined>(() => {
     // A pinned Ship it opens on its tab (#6619).
-    const requested = initialTab || pendingCrewTeamSection(projectId)
+    const requested = inline ? 'people' : initialTab || pendingCrewTeamSection(projectId)
     return requested ? { project: projectId, tab: requested } : undefined
   })
   useEffect(() => {
+    if (inline) return
     const requested = pendingCrewTeamSection(projectId)
     if (requested) setSection({ project: projectId, tab: requested })
     const open = (event: Event) => {
@@ -158,7 +161,7 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
     }
     window.addEventListener('agentworks:open-crew-access', open)
     return () => window.removeEventListener('agentworks:open-crew-access', open)
-  }, [projectId])
+  }, [projectId, !!inline])
   const { view, target, error } = state
   // While going online, a failed first read is tried again instead of shown.
   const retryTeam = state.retry
@@ -219,6 +222,10 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
   const current = selected === 'live' || selected === 'agents' ? 'people' : moreLinks.includes(selected) ? 'more' : selected
   const working = (view.reachable || []).filter(r => r.activity === 'running' || r.activity === 'waiting').length
   const choose = (tab: TeamDestination) => {
+    if (inline) {
+      if (current === 'people' && tab !== 'people') inline.select(undefined)
+      console.info('[CREW_TEAM] event=sidebar_tab', { project: projectId, tab })
+    }
     setPersonId(undefined)
     setSummaryAsked(false)
     setSection({ project: projectId, tab })
@@ -226,16 +233,16 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
   if (team.on) wentOnline.delete(projectId)
   if (view.new_team && !noTeam && !online) return <TeamWizard target={target} onNo={() => setNoTeam(true)} offset={settling ? 1 : 0} />
   return <div className="mx-auto w-full min-w-0 max-w-md text-sm">
-    {(team.on || online) && <div className="sticky top-0 z-10 space-y-2 border-b border-border bg-background px-3 py-2">
-      <div className="flex items-center gap-2">
+    {(team.on || online) && <div className={inline ? 'pb-1' : 'sticky top-0 z-10 space-y-2 border-b border-border bg-background px-3 py-2'}>
+      {!inline && <div className="flex items-center gap-2">
         {back}
         <div className="min-w-0 flex-1">
           <h2 className="truncate font-semibold">Team{team.name ? ' · ' + team.name : ''}</h2>
           {team.on && <p className="text-xs text-muted-foreground">{view.people.length} {view.people.length === 1 ? 'person' : 'people'} · {view.people.filter(p => p.active).length} active</p>}
         </div>
         <PagePinMenu projectId={projectId} page={selected === 'deploys' ? 'deploys' : 'team'}/>
-      </div>
-      {team.on && <div role="tablist" aria-label="Team" className="flex items-center gap-0.5 rounded-lg bg-muted p-1">
+      </div>}
+      {team.on && <div role="tablist" aria-label="Team" className="flex flex-wrap items-center gap-0.5 rounded-lg bg-muted p-1">
         {teamTabs.map((tab, index) => <button type="button" key={tab} role="tab" id={tabId + tab}
           aria-selected={current === tab} aria-controls={tabId + 'content'} tabIndex={current === tab ? 0 : -1}
           onClick={() => choose(tab)}
@@ -247,11 +254,11 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
             document.getElementById(tabId + next)?.focus()
           }}
           className={`flex-auto rounded-md px-1 py-1.5 text-xs font-medium ${current === tab ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>
-          {labels[tab]}{tab === 'setups' && !!setups.data?.to_do && <span className="ml-1 rounded bg-primary/10 px-1 text-[11px] text-primary">{setups.data.to_do} left</span>}
+          {labels[tab]}{tab === 'setups' && !!setups.data?.to_do && <span className="ml-1 rounded bg-primary/10 px-1 text-[11px] text-primary">{setups.data.to_do}{!inline && ' left'}</span>}
         </button>)}
       </div>}
     </div>}
-    <div className="min-w-0 space-y-3 p-3">
+    <div className={inline ? "min-w-0 space-y-3 pt-2" : "min-w-0 space-y-3 p-3"}>
       {notice && <p role="alert" className="flex items-start gap-2 rounded-lg border border-destructive/40 px-3 py-2 text-xs text-destructive"><span className="min-w-0 flex-1">{notice}</span><button type="button" aria-label="Dismiss" onClick={() => setNotice('')} className="shrink-0 hover:text-foreground"><X className="h-3.5 w-3.5" /></button></p>}
       <div role={team.on ? 'tabpanel' : undefined} id={tabId + 'content'} aria-labelledby={team.on ? tabId + current : undefined} className="min-w-0 space-y-3">
         {selected === 'more' && <div className="divide-y divide-border">
@@ -262,7 +269,8 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
         </div>}
         {moreLinks.includes(selected) && <button type="button" className="text-xs font-medium text-primary hover:underline" onClick={() => choose('more')}>‹ More</button>}
         {selected === 'today' && <TeamHubToday target={target} projectId={projectId} teamState={state} view={view} showSummary={summaryAsked} />}
-        {current === 'people' && <>
+        {current === 'people' && inline?.roster}
+        {current === 'people' && !inline && <>
           {online ? people : team.on && personId && view.people.some(p => p.user_id === personId && p.note !== 'invited')
             ? <CrewTeamPanel scope={projectId} projectId={projectId} team={state} selectedPerson={personId}
                 onPersonSelect={setPersonId} onPanelView={() => choose('people')} />
@@ -300,7 +308,8 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
         {selected === 'online' && <TeamAlwaysOnAgents target={target} projectId={projectId} view={view} onSelectTab={tab => setSection({ project: projectId, tab })} onOpenSummary={() => { setSummaryAsked(true); setSection({ project: projectId, tab: 'today' }) }} onRefusalNote={setLiveRefusalNote} />}
         {selected === 'settings' && <>
           <h3 className="font-semibold">Team settings</h3>
-          <button type="button" className="text-primary hover:underline" onClick={() => choose('people')}>Manage people and invitations</button>
+          {inline ? <PeopleCard view={view} target={target} projectId={projectId} onPerson={id => { choose('people'); inline.select(id) }} />
+            : <button type="button" className="text-primary hover:underline" onClick={() => choose('people')}>Manage people and invitations</button>}
           {view.can_leave && view.leave_confirm && <LeaveTeam target={target} confirm={view.leave_confirm} />}
           {view.stop_confirm && <StopTeam view={view} target={target} confirm={view.stop_confirm} />}
         </>}

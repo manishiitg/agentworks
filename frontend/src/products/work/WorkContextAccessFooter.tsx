@@ -8,6 +8,7 @@ import { WorkspaceContextRow as Row } from '../../components/workspace/Workspace
 import { CrewTeamPanel } from './CrewTeamPanel'
 import { openCrewAccess } from './MacSharedAgents'
 import type { TeamPanelView } from './TeamPanel'
+import { TeamTab } from './TeamTab'
 import { TeamPanelHeader } from './TeamPanelHeader'
 import type { CrewMenuItem } from './crewProjectMenu'
 import type { TeamTabState } from './teamApi'
@@ -46,7 +47,8 @@ export function WorkContextAccessFooter({
   needsCount,
   noTeamYet,
   teamHidden,
-  setupsToDo,
+  workspacePath,
+  inline = false,
   onOpen,
   onSelectPerson,
   onToggleTeamCollapsed,
@@ -63,7 +65,8 @@ export function WorkContextAccessFooter({
   needsCount: number
   noTeamYet: boolean
   teamHidden: boolean
-  setupsToDo?: number
+  workspacePath?: string
+  inline?: boolean
   onOpen: (item: CrewMenuItem) => void
   onSelectPerson: (id?: string) => void
   onToggleTeamCollapsed: () => void
@@ -112,7 +115,8 @@ export function WorkContextAccessFooter({
   // Catch up drafts a request in the person's own open agent (#7405); a person's Catch up names them in it.
   // Catch up asks a few things, then sends to the person's own agent here (#7405); a person's Catch up picks them.
   const startCatchUp = (users?: string[]) => setCatchUp({ users })
-  const renderAccessRow = (item: CrewMenuItem) => item.id === 'mcp:team' && teamActive ? <div key={item.id}><TeamPanelHeader onName={() => openCrewAccess(projectId, '', 'team', 'setups')} view={teamState.view} connection={teamState.target?.connection} selectedPerson={selectedPerson} onPersonSelect={onSelectPerson} expanded={showTeam} onToggle={onToggleTeamCollapsed} onCatchUp={canCatchUp ? () => startCatchUp()  : undefined} needsCount={needsCount} /><PendingAgentForks state={teamState} place="menu" /></div>
+  // A linked online project can show a roster without hosting its own Team.
+  const renderAccessRow = (item: CrewMenuItem) => item.id === 'mcp:team' && teamActive ? <div key={item.id}><TeamPanelHeader onName={inline ? undefined : () => openCrewAccess(projectId, '', 'team', 'setups')} view={teamState.view} connection={teamState.target?.connection} selectedPerson={selectedPerson} onPersonSelect={onSelectPerson} expanded={showTeam} onToggle={onToggleTeamCollapsed} onCatchUp={canCatchUp ? () => startCatchUp()  : undefined} needsCount={needsCount} /><PendingAgentForks state={teamState} place="menu" /></div>
     : noTeamYet && item.id === 'mcp:team' ? (teamHidden ? null : <div key={item.id}>
       {/* No Team yet (owner, 18 Nov; ⓘ card and Hide into Connections, #3780). */}
       <SetupPrompt icon={item.icon} testId={TID.CONTEXT_TEAM} actionTestId={TID.TEAM_START} title={crewTeamTitle(accessTree, item)} line={TEAM_SETUP_LINE} action="Start a Team" onAction={() => onOpen(item)} onHide={onHideTeam}
@@ -121,12 +125,19 @@ export function WorkContextAccessFooter({
     </div>)
     : <Row key={item.id} icon={item.icon} testId={item.id === 'mcp:team' ? TID.CONTEXT_TEAM : undefined} detail={item.id === 'mcp:team' && access?.co_owners ? accessTree.find(line => line.kind === 'team')?.detail : undefined} onClick={() => onOpen(item)}>{item.id === 'mcp:team' ? crewTeamTitle(accessTree, item) : item.label}</Row>
 
-  const teamTree = (teamLines.length > 0 || teamActive || !!teamState.error) && <div role="list" aria-label="Team details" className={showTeam ? 'pt-1 pb-0.5' : undefined}><CrewTeamPanel projectId={projectId} scope={scope} team={teamState} collapsed={!showTeam} selectedPerson={selectedPerson} onPersonSelect={onSelectPerson} onPanelView={onOpenTeamPane} onCatchUp={canCatchUp ? users => startCatchUp(users) : undefined} setupsToDo={!access?.co_owners ? setupsToDo : undefined} />{!teamActive && renderTreeLines(teamLines)}</div>
+  const roster = <CrewTeamPanel projectId={projectId} scope={scope} team={teamState} inline={inline}
+    selectedPerson={selectedPerson} onPersonSelect={onSelectPerson} onPanelView={onOpenTeamPane}
+    onCatchUp={canCatchUp ? users => startCatchUp(users) : undefined} />
+  const teamTree = showTeam && (teamLines.length > 0 || teamActive || !!teamState.error) && <div className="min-w-0 pt-1 pb-0.5">
+    {inline ? <TeamTab key={scope} projectId={projectId} workspacePath={workspacePath}
+      inline={{ roster, select: onSelectPerson }} /> : roster}
+    {!teamActive && renderTreeLines(teamLines)}
+  </div>
 
   return <div className="space-y-0.5">
     {visibleItems.map(item => <div key={item.id}>
       {renderAccessRow(item)}
-      {item.id === 'mcp:team' ? (teamActive ? <>{teamTree}{renderTreeLines(teamLines.filter(line => line.kind === 'in_team'))}</> : access?.co_owners ? renderTreeLines(teamLines) : teamTree) : null}
+      {item.id === 'mcp:team' ? (teamActive ? <>{teamTree}{showTeam && renderTreeLines(teamLines.filter(line => line.kind === 'in_team'))}</> : access?.co_owners ? renderTreeLines(teamLines) : teamTree) : null}
     </div>)}
     {catchUp && <CatchUpSheet projectId={projectId} here={teamState.view?.team.name || teamState.view?.shared_in || 'This Team'} initialKind={catchUp.users?.length ? 'others' : 'me'} initialPeople={catchUp.users} onClose={() => setCatchUp(null)}
       teams={[{ name: teamState.view?.team.name || teamState.view?.shared_in || 'This Team', people: (teamState.view?.people || []).filter(p => p.note !== 'invited') }]}
