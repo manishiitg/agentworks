@@ -41,15 +41,32 @@ call’s effort where its model supports the level. Unsupported choices return
 a named error; omit it to keep the existing default. A continued conversation
 keeps its original reasoning choice, recorded with its run.
 
+## Share from a Mac
+
+For an app-backed workflow use the app's linked workflow selection in
+`panel-dashboard`; publish them together, not twice. For a standalone Python
+workflow, if the connection offers `dashboard action=publish_online`, use
+`dashboard_id=workflow:<workflow ID>` and `placement=team`. Use `mode=review`
+to list projects, then review the exact `online_project` and show its audience.
+Use `mode=publish` with the same IDs and placement, latest `review_key`,
+`revision`, `expected_revision` from `target_revision` when present and only
+the chosen workflow timers. Check the saved destination and pending schedules.
+If unavailable, use Share on the Mac workflow page. A private dev box
+(`placement=machine`) does not share with the Team.
+
+For a workflow already online, check access in the destination project.
+Use its Runs and Setup page, not a made-up public URL or a local link.
+Copying code alone neither grants access nor moves data, schedules or logins.
+
 ## Find and edit
 
 1. Use `workflow action=list`. Each saved script has `kind=script`, typed `inputs`
    and `input_presets`. Keep its `id` and `workspace_path`; `workflow action=get`
    returns the same contract and full manifest for one workflow.
-2. Inspect this project's existing workflow before creating one. Use
-   `workspace action=automation_create` with `crew_id` and `name` only when it
-   has none; a second workflow is refused with HTTP409. Keep the returned identity.
-   Add task paths and saved settings to the existing workflow instead.
+2. Inspect the project's workflows. For another task of the same job, add
+   a path and preset to the matching workflow. For a different job use
+   `workspace action=automation_create` with `crew_id`, a unique `name` and
+   a short `description`. Keep the returned identity.
 3. Use `workspace action=automation_read` or `automation_write` with `crew_id`,
    `workspace_path` and `file`, such as `main.py`, `nested/report.py`, or root
    `script.json`. Writes take UTF-8 `content` and use the existing script editor's
