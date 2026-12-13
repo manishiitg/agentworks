@@ -175,6 +175,20 @@ func destinationSource(ctx context.Context, userID, macProject, chatKey string) 
 	return record, roots, nil
 }
 
+func continuationHistory(userID string, record ProductConversationRecord) []llmtypes.MessageContent {
+	data, err := ReadChatHistoryConversation(userID, record.SessionID, record.WorkspacePath)
+	if err == nil {
+		var saved struct {
+			UserID  string                    `json:"user_id"`
+			History []llmtypes.MessageContent `json:"conversation_history"`
+		}
+		if json.Unmarshal(data, &saved) == nil && saved.UserID == userID {
+			return saved.History
+		}
+	}
+	return nil
+}
+
 // collectContinueOnline reads the chat and decides where it goes and what is copied. A missing Team or sign-in is a
 // Problem returned to the Mac agent, not an error.
 func (api *StreamingAPI) collectContinueOnline(ctx context.Context, userID, macProject, chatKey string) (*continueOnlinePlan, error) {
@@ -187,16 +201,7 @@ func (api *StreamingAPI) collectContinueOnline(ctx context.Context, userID, macP
 	plan.macName = continueOnlineProjectName(ctx, record.WorkspacePath, roots)
 	plan.sourceKey = chatKey
 	plan.requirements = requirementsFromChat(record)
-	data, err := ReadChatHistoryConversation(userID, record.SessionID, record.WorkspacePath)
-	if err == nil {
-		var saved struct {
-			UserID  string                    `json:"user_id"`
-			History []llmtypes.MessageContent `json:"conversation_history"`
-		}
-		if json.Unmarshal(data, &saved) == nil && saved.UserID == userID {
-			plan.history = saved.History
-		}
-	}
+	plan.history = continuationHistory(userID, record)
 	for _, message := range plan.history {
 		if role := string(message.Role); role == "human" || role == "user" || role == "ai" || role == "assistant" {
 			for _, part := range message.Parts {
@@ -874,6 +879,19 @@ func (api *StreamingAPI) continueOnlineRemote(ctx context.Context, userID string
 	return crewTeamRemoteJSON(ctx, userID, conn, http.MethodPost, "/api/crew-teams/"+url.PathEscape(team)+"/continue-from-mac", in, out)
 }
 
+type continuationInput struct {
+	AI         *destinationModel         `json:"ai,omitempty"`
+	ProjectID  string                    `json:"project_id"`
+	ChatID     string                    `json:"chat_id"`
+	Name       string                    `json:"name"`
+	Source     string                    `json:"source"`
+	SourceKey  string                    `json:"source_key"`
+	MacProject string                    `json:"mac_project"`
+	Branches   []continueOnlineMetaRepo  `json:"branches"`
+	Message    string                    `json:"message"`
+	History    []llmtypes.MessageContent `json:"history"`
+}
+
 // handleContinueFromMac is POST /crew-teams/{team}/continue-from-mac on the server. Without chat_id it opens the
 // person's new agent in the Team's online project (the same checks as New agent online), saves the Mac conversation
 // as its history and starts its first turn with message. With chat_id it sends message to that agent (the Mac agent
@@ -896,18 +914,7 @@ func (api *StreamingAPI) handleContinueFromMac(w http.ResponseWriter, r *http.Re
 		return
 	}
 	actor := logUsernameForUserID(claims.UserID)
-	var in struct {
-		AI         *destinationModel         `json:"ai,omitempty"`
-		ProjectID  string                    `json:"project_id"`
-		ChatID     string                    `json:"chat_id"`
-		Name       string                    `json:"name"`
-		Source     string                    `json:"source"`
-		SourceKey  string                    `json:"source_key"`
-		MacProject string                    `json:"mac_project"`
-		Branches   []continueOnlineMetaRepo  `json:"branches"`
-		Message    string                    `json:"message"`
-		History    []llmtypes.MessageContent `json:"history"`
-	}
+	var in continuationInput
 	// The conversation can take longer to upload than the server's 30-second read limit (as a Crew sync does).
 	if err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(10 * time.Minute)); err != nil {
 		log.Printf("[CONTINUE_ONLINE] event=deadline_failed team=%s actor=%s reason=%q", team, actor, err)
@@ -930,6 +937,13 @@ func (api *StreamingAPI) handleContinueFromMac(w http.ResponseWriter, r *http.Re
 		externalError(w, 403, "not_in_project", "Only people who work in that project make agents there. Ask "+crewOwnerDisplayName(ownerOfCrewProjectID(project))+" to add you.")
 		return
 	}
+	api.startContinuedChat(w, r, claims, team, project, in)
+}
+
+// Admission is checked by each destination before opening a chat.
+// Only online handoffs have a Team and a return-to-Mac record.
+func (api *StreamingAPI) startContinuedChat(w http.ResponseWriter, r *http.Request, claims *UserClaims, team, project string, in continuationInput) {
+	actor := logUsernameForUserID(claims.UserID)
 	ctx := context.WithValue(r.Context(), UserContextKey, claims)
 	chatID, name := strings.TrimSpace(in.ChatID), strings.TrimSpace(in.Name)
 	if chatID == "" {
@@ -959,7 +973,9 @@ func (api *StreamingAPI) handleContinueFromMac(w http.ResponseWriter, r *http.Re
 			return
 		}
 		chatID, name = opened.ChatID, firstNonEmptyTrimmed(opened.Name, name)
-		crewTeamWakeSoon()
+		if team != "" {
+			crewTeamWakeSoon()
+		}
 	}
 	key := project + codeChatSideMarker + chatID
 	doc, err := defaultProductConversationRegistryStore().loadDocument(ctx, productConversationRegistryPath(claims.UserID))
@@ -986,6 +1002,9 @@ func (api *StreamingAPI) handleContinueFromMac(w http.ResponseWriter, r *http.Re
 			}
 		}
 		note := continueOnlineFirstTurnNote(name, firstNonEmptyTrimmed(in.Source, "the Mac project"))
+		if team == "" {
+			note = "Continued from your own Mac chat. Only the recent conversation text came with it. Use this machine’s project and selected accounts. Files, scheduled jobs and Watchers stayed where they were."
+		}
 		// The Mac chat it came from is its parent, so the Mac's left menu shows it under that chat.
 		change := chatContextChange{ForkNote: &note}
 		if source := strings.TrimSpace(in.SourceKey); source != "" {
@@ -994,7 +1013,7 @@ func (api *StreamingAPI) handleContinueFromMac(w http.ResponseWriter, r *http.Re
 		if _, err := defaultProductConversationRegistryStore().setChatContextOptions(ctx, claims.UserID, crewProfileID, key, change, claims.UserID); err != nil {
 			log.Printf("[CONTINUE_ONLINE] team=%s project=%s chat=%s event=note_failed reason=%q", team, project, chatID, err)
 		}
-		if roots, found, rootErr := crewStorageRoots(record.WorkspacePath); rootErr == nil && found {
+		if roots, found, rootErr := crewStorageRoots(record.WorkspacePath); team != "" && rootErr == nil && found {
 			saveContinueOnlineMeta(roots.Private, continueOnlineServerMeta{
 				MacProject:       strings.TrimSpace(in.MacProject),
 				SourceKey:        strings.TrimSpace(in.SourceKey),
