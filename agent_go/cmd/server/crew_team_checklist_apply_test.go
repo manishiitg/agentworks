@@ -75,7 +75,13 @@ func TestTeamChecklistApplyStaysOwnAndKeyStatusIsLiveMetadata(t *testing.T) {
 		f.api.handleCrewTeamChecklists(w, adminRequest(http.MethodPost, "/api/crew-teams/team/checklists", string(raw), member, map[string]string{"project": "team"}))
 		return w
 	}
-	targets := call(map[string]any{"action": "setup_targets"})
+	targets := call(map[string]any{"action": "setup_targets", "current_conversation": "chat-own-worker"})
+	if strings.Count(targets.Body.String(), `"current":true`) != 1 {
+		t.Fatal("expected one exact app chat match", targets.Body.String())
+	}
+	if unrelated := call(map[string]any{"action": "setup_targets", "current_conversation": "chat-owner-worker"}); unrelated.Code != 200 || strings.Contains(unrelated.Body.String(), `"current":true`) {
+		t.Fatal("another person's chat must not auto-select", unrelated.Body.String())
+	}
 	if strings.Count(targets.Body.String(), `"is_default":true`) != 1 { // join setup goes to the person's default agent only
 		t.Fatalf("default agent not marked as the one join-setup target: %s", targets.Body.String())
 	}

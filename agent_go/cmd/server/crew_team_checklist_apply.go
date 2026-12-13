@@ -18,6 +18,10 @@ import (
 // them). An agent belongs to the project it runs in (its runtime info names the Team project); one with
 // no project is not offered. Sharing a setup never publishes an agent or redirects Apply to a teammate.
 func crewChecklistTargets(ctx context.Context, claims *UserClaims, project string) ([]map[string]any, error) {
+	return crewChecklistTargetsForChat(ctx, claims, project, "", "")
+}
+
+func crewChecklistTargetsForChat(ctx context.Context, claims *UserClaims, project, conversation, chatKey string) ([]map[string]any, error) {
 	store, err := readAgentMessageSnapshot(ctx)
 	if err != nil {
 		return nil, err
@@ -33,7 +37,13 @@ func crewChecklistTargets(ctx context.Context, claims *UserClaims, project strin
 		}
 		info := a.Attachment.RuntimeInfo
 		main := info != nil && info.TeamProject == project && info.TeamTab == macDefaultTab // the person's default agent in this Team's project
-		targets = append(targets, map[string]any{"id": a.ID, "name": agentLabel(a), "online": namedAgentOnline(a), "is_default": main})
+		// #7762: match only an eligible own endpoint, never a display name or the
+		// first online agent. Desktop registration stores conversation_id in SessionID.
+		current := conversation != "" && a.Attachment.DeliveryRoute == appAgentDeliveryRoute && a.Attachment.SessionID == conversation
+		if a.Hosted != nil {
+			current = chatKey != "" && a.Hosted.Project == project && a.Hosted.Chat == chatKey
+		}
+		targets = append(targets, map[string]any{"id": a.ID, "name": agentLabel(a), "online": namedAgentOnline(a), "is_default": main, "current": current})
 	}
 	sort.Slice(targets, func(i, j int) bool { return targets[i]["name"].(string) < targets[j]["name"].(string) })
 	return targets, nil
