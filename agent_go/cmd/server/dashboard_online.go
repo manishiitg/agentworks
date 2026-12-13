@@ -55,7 +55,7 @@ func appWorkflowRoute(standalone bool, project, owner string, agents []string) s
 	if standalone {
 		return "workflow"
 	}
-	if owner == "" && len(agents) == 1 {
+	if len(agents) == 1 {
 		return agents[0]
 	}
 	if tab, ok := strings.CutPrefix(owner, project+codeChatSideMarker); ok && appSelected(agents, tab) {
@@ -113,7 +113,10 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 	var out appPublishResult
 	out.stage = "source_access"
 	ctx := r.Context()
-	if !IsLocalMode() || claims.UserID != GetDefaultUserID() || claims.Scope != "" || t.Kind != "crew" || !dashboardAuthoringAllowed(claims, &t) || !crewTeamClaims(claims, t.ID, true) || dashboardFileGuard(claims) != nil {
+	if !IsLocalMode() {
+		return out, &appDestinationFailure{reason: "already_online", message: "This app is already online. Use Share to manage access here."}
+	}
+	if claims.UserID != GetDefaultUserID() || claims.Scope != "" || t.Kind != "crew" || !dashboardAuthoringAllowed(claims, &t) || !crewTeamClaims(claims, t.ID, true) || dashboardFileGuard(claims) != nil {
 		return out, fmt.Errorf("Open the app as its builder in the local project")
 	}
 	out.stage = "source_snapshot"
@@ -320,6 +323,39 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 	if e != nil {
 		return out, fmt.Errorf("Could not check local schedules")
 	}
+	// Workflow-owned clocks are not returned by JobsForUserProject.
+	roots := map[string]string{}
+	if !standalone && !out.Machine {
+		seen := map[string]bool{}
+		for _, job := range jobs {
+			seen[job.Schedule.ID] = true
+		}
+		for _, wf := range crewWorkflowsOf(t.Root) {
+			if !appSelected(appChoiceIDs(out.Workflows), wf.ID) {
+				continue
+			}
+			level, m := workflowAccessForWorkspacePath(ctx, claims, wf.Root)
+			if level != WorkflowAccessOwner || m == nil || m.CreatedBy != claims.UserID {
+				continue
+			}
+			for _, clock := range m.Schedules {
+				if clock.RunAs != claims.UserID || clock.ScheduleType == "webhook" {
+					continue
+				}
+				timer, ok := appWorkflowTimer(wf.ID, clock, time.Now())
+				if !ok {
+					log.Printf("[APP_PUBLISH] event=timer_skipped workflow=%q schedule=%q reason=unsupported_clock_or_input", wf.ID, clock.ID)
+					continue
+				}
+				if seen[timer.ID] {
+					return out, fmt.Errorf("Two schedules have the same ID. Review the project schedules")
+				}
+				seen[timer.ID] = true
+				roots[timer.ID] = wf.Root
+				jobs = append(jobs, productScheduleJob{Schedule: timer})
+			}
+		}
+	}
 	selected := []productScheduleJob{}
 	for _, job := range jobs {
 		s := job.Schedule
@@ -338,7 +374,7 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 			}
 			continue
 		}
-		if job.UserID != claims.UserID || job.ProjectID != t.ID || job.Profile.ID != crewProfileID || (s.RunAs != "" && s.RunAs != claims.UserID) {
+		if roots[s.ID] == "" && (job.UserID != claims.UserID || job.ProjectID != t.ID || job.Profile.ID != crewProfileID || (s.RunAs != "" && s.RunAs != claims.UserID)) {
 			continue
 		}
 		if _, ok := appTimerRequest(s, time.Now(), s.WorkflowID); !ok {
@@ -349,6 +385,9 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 				continue
 			}
 			out.TimerWorkflows[s.ID] = s.WorkflowID
+			if roots[s.ID] != "" && appSelected(links.Workflows, s.WorkflowID) && !appSelected(out.Links.Timers, s.ID) {
+				out.Links.Timers = append(out.Links.Timers, s.ID)
+			}
 		} else if tab, ok := strings.CutPrefix(scheduleChatKey(job), t.ID+codeChatSideMarker); ok && appSelected(appChoiceIDs(out.LocalAgents), tab) {
 			out.TimerAgents[s.ID] = tab
 		}
@@ -475,6 +514,9 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 			return out, e
 		}
 		online, e := stageAppTimer(ctx, claims.UserID, conn, in.Online, recipient(job.Schedule.ID), dest.WorkflowRoutes[job.Schedule.WorkflowID], job.Schedule, func() bool {
+			if root := roots[job.Schedule.ID]; root != "" {
+				return api.pauseAppWorkflowTimer(r, root, job.Schedule.ID)
+			}
 			paused, e := api.projectActions.SetEnabled(ctx, claims.UserID, job.ID(), false)
 			return e == nil && !paused.Schedule.Enabled
 		})
@@ -825,15 +867,21 @@ func (api *StreamingAPI) receiveOnlineApp(r *http.Request, c *UserClaims, id, ex
 		return out, fmt.Errorf("Saved online, but validation failed. Check queries and file references in the destination. Schedules stayed local")
 	}
 	// Bound the whole group, not just each agent, within the Mac request timeout.
-	checkCtx, cancelChecks := context.WithTimeout(ctx, 100*time.Second)
+	checkCtx, cancelChecks := context.WithTimeout(ctx, 150*time.Second)
 	defer cancelChecks()
 	checked := map[string]bool{}
 	out.stage = "agent_check"
+	var installedFlows []string
+	for _, wf := range rel.Workflows {
+		if dst := out.WorkflowRoutes[wf.Definition.ID]; dst != "" {
+			installedFlows = append(installedFlows, dst)
+		}
+	}
 	for _, tab := range rel.AgentRoutes {
 		if checked[tab] {
 			continue
 		}
-		if err := api.checkAppAgent(checkCtx, c.UserID, t.ID, id, tab, ""); err != nil {
+		if err := api.checkAppAgent(checkCtx, c.UserID, t.ID, id, tab, "", installedFlows...); err != nil {
 			if err == context.DeadlineExceeded {
 				out.SetupPending = true
 				break

@@ -1,3 +1,4 @@
+import { useLiveRefetch } from '../../hooks/useLiveRefetch'
 import { useCapabilitiesStore } from '../../stores/useCapabilitiesStore'
 import { useWorkspaceConnectionStore } from '../../stores/useWorkspaceConnectionStore'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
@@ -43,6 +44,10 @@ export function CrewDashboardsTab({ projectId }: { projectId: string }) {
     window.addEventListener('agentworks:team-updated', load)
     return () => { active = false; window.removeEventListener('agentworks:team-updated', load) }
   }, [where?.project, where?.connection, attempt]) // eslint-disable-line react-hooks/exhaustive-deps
+  useLiveRefetch(() => reload.current(), {
+    kinds: ['report'], enabled: !!where, refreshOnFocus: true,
+    fallbackMs: 60_000, safetyMs: 120_000, minIntervalMs: 5_000,
+  })
   const failure = (onThisMac ? '' : reachError) || error
   useEffect(() => {
     if (!failure) { setAttempt(0); return }

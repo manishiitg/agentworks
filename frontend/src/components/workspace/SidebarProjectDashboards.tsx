@@ -1,3 +1,4 @@
+import { useLiveRefetch } from '../../hooks/useLiveRefetch'
 import { SidebarPlace } from './SidebarPlace'
 import { useProjectDisclosure } from './useProjectDisclosure'
 import { useEffect, useRef, useState } from 'react'
@@ -30,6 +31,11 @@ export function SidebarProjectDashboards({ projectId, connection }: { projectId:
   const [showAll, setShowAll] = useState(false)
   const [rows, setRows] = useState<Row[]>([])
   const [loadedFor, setLoadedFor] = useState('')
+  const [refresh, setRefresh] = useState(0)
+  useLiveRefetch(() => setRefresh(n => n + 1), {
+    kinds: ['report'], enabled: open, refreshOnFocus: true,
+    fallbackMs: 60_000, safetyMs: 120_000, minIntervalMs: 5_000,
+  })
   const loadedProjectRef = useRef('')
   const scopeKey = `${connection || ''}|${projectId}`
   const loaded = loadedFor === scopeKey
@@ -72,7 +78,7 @@ export function SidebarProjectDashboards({ projectId, connection }: { projectId:
       setLoadedFor(scopeKey)
     })
     return () => { active = false }
-  }, [projectId, connection, open, scopeKey])
+  }, [projectId, connection, open, scopeKey, refresh])
   const show = (row: Row) => {
     if (current === row.key && useProjectDashboardPage.getState().page?.connection === (row.connection ?? connection)) {
       useProjectDashboardPage.getState().close()

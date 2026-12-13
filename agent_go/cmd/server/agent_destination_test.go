@@ -104,9 +104,12 @@ func TestDestinationTimerCutover(t *testing.T) {
 			tab, wf, key := "tab", "", "target"+codeChatSideMarker+"tab"
 			if mode == "workflow" || mode == "wrong_workflow" {
 				tab, wf, key = "", "installed", ""
-				s.WorkflowID = "source-id"
-				s.Messages = nil
-				s.Inputs = map[string]string{"region": "west"}
+				// #7858: workflow-owned timers are separate from project jobs.
+				var ok bool
+				s, ok = appWorkflowTimer("source-id", WorkflowSchedule{ID: s.ID, Name: s.Name, Enabled: true, WorkshopMode: "run", CronExpression: s.CronExpression, Timezone: s.Timezone, Inputs: map[string]string{"region": "west"}}, time.Now())
+				if !ok {
+					t.Fatal("workflow timer missing from app review")
+				}
 			}
 			paused, enabled := false, false
 			remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
