@@ -110,6 +110,7 @@ type continueOnlinePlan struct {
 	Done   *continueOnlineDone  `json:"done,omitempty"`
 
 	requirements agentRequirements
+	model        *destinationModel
 	history      []llmtypes.MessageContent
 	conn         desktopConnection
 	team         string
@@ -250,6 +251,19 @@ func (api *StreamingAPI) continueOnlineDestination(ctx context.Context, userID s
 	plan.CanAddKey = false // the new project's vault exists only after the move makes it
 }
 
+type onlineProjectCheck struct {
+	GitHubToken      bool   `json:"github_token"`
+	CanAddKeys       bool   `json:"can_add_keys"`
+	OwnerName        string `json:"owner_name"`
+	SupportsAIChoice bool   `json:"supports_ai_choice"`
+}
+
+func (plan *continueOnlinePlan) checkOnlineProject(ctx context.Context, userID string) (onlineProjectCheck, error) {
+	var check onlineProjectCheck
+	err := crewTeamRemoteJSON(ctx, userID, plan.conn, http.MethodGet, "/api/crew-teams/"+url.PathEscape(plan.team)+"/continue-from-mac?project="+url.QueryEscape(plan.ProjectID), nil, &check)
+	return check, err
+}
+
 // continueOnlineFetchCheck says for each repository whether the online agent can fetch its branch: a public
 // repository always, a private one when the online project's vault has GITHUB_TOKEN.
 func (api *StreamingAPI) continueOnlineFetchCheck(ctx context.Context, userID string, plan *continueOnlinePlan) {
@@ -258,12 +272,7 @@ func (api *StreamingAPI) continueOnlineFetchCheck(ctx context.Context, userID st
 	}
 	hasKey := false
 	if plan.ProjectID != "" {
-		var check struct {
-			GitHubToken bool   `json:"github_token"`
-			CanAddKeys  bool   `json:"can_add_keys"`
-			OwnerName   string `json:"owner_name"`
-		}
-		if err := crewTeamRemoteJSON(ctx, userID, plan.conn, http.MethodGet, "/api/crew-teams/"+url.PathEscape(plan.team)+"/continue-from-mac?project="+url.QueryEscape(plan.ProjectID), nil, &check); err == nil {
+		if check, err := plan.checkOnlineProject(ctx, userID); err == nil {
 			hasKey, plan.CanAddKey, plan.OwnerName = check.GitHubToken, check.CanAddKeys, check.OwnerName
 		}
 	}
@@ -878,6 +887,7 @@ func (api *StreamingAPI) handleContinueFromMac(w http.ResponseWriter, r *http.Re
 	}
 	actor := logUsernameForUserID(claims.UserID)
 	var in struct {
+		AI         *destinationModel         `json:"ai,omitempty"`
 		ProjectID  string                    `json:"project_id"`
 		ChatID     string                    `json:"chat_id"`
 		Name       string                    `json:"name"`
@@ -915,6 +925,14 @@ func (api *StreamingAPI) handleContinueFromMac(w http.ResponseWriter, r *http.Re
 	if chatID == "" {
 		name = firstNonEmptyTrimmed(name, "From my Mac")
 		args := map[string]any{"crew_id": project, "action": "side_open", "name": name}
+		if in.AI != nil {
+			if err := api.applyDestinationModel(ctx, claims.UserID, project, *in.AI, args); err != nil {
+				log.Printf("[AGENT_DESTINATION] event=apply project=%s actor=%s reason=account_refused", project, actor)
+				externalError(w, 409, "account_refused", "Your selected AI account or model is unavailable on this project. Check the account and plan again.")
+				return
+			}
+			log.Printf("[AGENT_DESTINATION] event=apply project=%s actor=%s reason=same_server_route", project, actor)
+		}
 		body, _ := json.Marshal(args)
 		rec := httptest.NewRecorder()
 		api.externalCrewChatsCall(rec, httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(body)).WithContext(ctx), args)
@@ -1036,7 +1054,7 @@ func (api *StreamingAPI) handleContinueFromMacCheck(w http.ResponseWriter, r *ht
 	}
 	canAddKeys := slices.Contains(crewVaultOwners(project), claims.UserID)
 	logOnChange("continue_online_check|"+team+"|"+project+"|"+claims.UserID, "[CONTINUE_ONLINE] event=check team=%s actor=%s project=%s github_token=%t can_add_keys=%t", team, actor, project, hasKey, canAddKeys)
-	externalJSON(w, map[string]any{"github_token": hasKey, "can_add_keys": canAddKeys, "owner_name": crewOwnerDisplayName(ownerOfCrewProjectID(project))})
+	externalJSON(w, onlineProjectCheck{GitHubToken: hasKey, CanAddKeys: canAddKeys, OwnerName: crewOwnerDisplayName(ownerOfCrewProjectID(project)), SupportsAIChoice: true})
 }
 
 // continueOnlineTurn runs one turn in the person's own online agent, like a message typed in it.

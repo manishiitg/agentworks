@@ -73,8 +73,11 @@ func TestSideOpenTakesTheTabModelInOneCall(t *testing.T) {
 
 // The one choice check: an offered provider, model and reasoning level stand; anything else is refused with a status.
 func TestChatModelChoiceRefusal(t *testing.T) {
+	// #6808: account-listed providers accept safe IDs outside the static list.
+	// A fixed-list provider must still refuse a model it does not offer.
 	api := &StreamingAPI{}
 	slot := profileAndBinding{profile: agentprofiles.Profile{Runtime: agentprofiles.RuntimePolicy{ProviderOptions: []agentprofiles.ProviderOption{
+		{ID: "fixed", Provider: "fixed", Models: []string{"listed"}},
 		{ID: "claude-code", Provider: "claude-code", Models: []string{"claude-sonnet-5-5"}, ReasoningEfforts: []string{"high"}},
 	}}}}
 	for name, tc := range map[string]struct {
@@ -84,7 +87,10 @@ func TestChatModelChoiceRefusal(t *testing.T) {
 		"no engine is the Crew default":  {AgentProfileChatModel{}, 0},
 		"offered provider, model, level": {AgentProfileChatModel{Engine: "claude-code", ModelID: "claude-sonnet-5-5", ReasoningEffort: "high"}, 0},
 		"provider not offered":           {AgentProfileChatModel{Engine: "other"}, 422},
-		"model not offered":              {AgentProfileChatModel{Engine: "claude-code", ModelID: "claude-nope-1-1"}, 422},
+		"fixed model offered":            {AgentProfileChatModel{Engine: "fixed", ModelID: "listed"}, 0},
+		"model not offered":              {AgentProfileChatModel{Engine: "fixed", ModelID: "not-listed"}, 422},
+		"dynamic model":                  {AgentProfileChatModel{Engine: "claude-code", ModelID: "account-model"}, 0},
+		"invalid dynamic model":          {AgentProfileChatModel{Engine: "claude-code", ModelID: "model with spaces"}, 422},
 		"reasoning level not offered":    {AgentProfileChatModel{Engine: "claude-code", ReasoningEffort: "extreme"}, 422},
 	} {
 		if status, reason := api.chatModelChoiceRefusal(context.Background(), "owner", slot, tc.choice); status != tc.status {

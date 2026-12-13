@@ -49,3 +49,35 @@ func TestDestinationProviderIsNotAccountMatch(t *testing.T) {
 		t.Fatal("stale provider advertised while offline")
 	}
 }
+
+// #7535: moving a chat must not switch between personal and company billing
+// or select an unrelated login of the same provider.
+func TestDestinationAccountRoute(t *testing.T) {
+	yes := true
+	needs := agentRequirements{Provider: "codex-cli", Model: "chosen"}
+	company := providerAccountView{ProviderConnection: ProviderConnection{ID: "global:codex-cli", Provider: needs.Provider}, Relation: "server", Usable: true, Configured: &yes}
+	personal := providerAccountView{ProviderConnection: ProviderConnection{ID: "own-login", Provider: needs.Provider, AuthMethod: providerAuthServerLogin}, Relation: "own", Usable: true, Configured: &yes}
+	other := personal
+	other.AuthMethod = "cli_login"
+	blocked := personal
+	blocked.AllowedModels = []string{"different"}
+	unknown := company
+	unknown.Configured = nil
+	for _, tc := range []struct {
+		route        string
+		views        []providerAccountView
+		want, reason string
+	}{
+		{"company", []providerAccountView{other, company}, company.ID, "same_server_route"},
+		{"personal", []providerAccountView{company, other, personal}, personal.ID, "same_server_route"},
+		{"company", []providerAccountView{company, personal}, "", "route_changed"},
+		{"personal", []providerAccountView{company, other}, "", "account_missing"},
+		{"personal", []providerAccountView{blocked}, "", "model_not_allowed"},
+		{"company", []providerAccountView{unknown}, "", "not_verified"},
+		{"", []providerAccountView{company, personal}, "", "no_shared_route"},
+	} {
+		if id, reason := matchDestinationAccount(tc.route, needs, tc.views); id != tc.want || reason != tc.reason {
+			t.Errorf("route %s want %s, got %s / %s", tc.route, tc.reason, id, reason)
+		}
+	}
+}

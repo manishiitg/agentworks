@@ -2,27 +2,29 @@ package server
 
 import (
 	"context"
-	"time"
 )
 
 // Only the last runtime selection and dependency counts are portable hints.
 // A connection ID belongs to its own installation, not to the next agent.
 type agentRequirements struct {
-	Provider string `json:"last_provider,omitempty"`
-	Model    string `json:"last_model,omitempty"`
-	Effort   string `json:"last_effort,omitempty"`
-	MCPs     int    `json:"selected_servers"`
-	Skills   int    `json:"selected_skills"`
+	connection string // source only
+	Provider   string `json:"last_provider,omitempty"`
+	Model      string `json:"last_model,omitempty"`
+	Effort     string `json:"last_effort,omitempty"`
+	MCPs       int    `json:"selected_servers"`
+	Skills     int    `json:"selected_skills"`
 }
 
 func requirementsFromChat(r ProductConversationRecord) agentRequirements {
-	return agentRequirements{Provider: r.Provider, Model: r.ModelID, Effort: r.ReasoningEffort,
+	return agentRequirements{connection: r.ConnectionID, Provider: r.Provider, Model: r.ModelID, Effort: r.ReasoningEffort,
 		MCPs: len(r.EnabledServers), Skills: len(r.SelectedSkills)}
 }
 
 // A place can offer a provider without having the source subscription, model
 // or project access. Never treat the place's suggested account as a match.
 type agentDestinationReport struct {
+	AccountReason       string `json:"account_reason"`
+	model               *destinationModel
 	Source              agentRequirements         `json:"source"`
 	ProviderState       string                    `json:"provider_at_destination"`
 	SameAccountVerified bool                      `json:"same_account_verified"`
@@ -85,14 +87,9 @@ func (api *StreamingAPI) agentDestinationCheck(ctx context.Context, user string,
 		report.AutomationState = "remain_at_source"
 		report.Staying = &inventory
 	}
-	if needs.Provider != "" {
-		probe, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
-		// No local credential inventory is needed to check remote availability.
-		report.ProviderState = destinationProviderState(api.buildRemoteAIPlace(probe, user, conn, nil), needs.Provider)
-	}
+	api.resolveDestinationAI(ctx, user, conn, &report)
 	logOnChange("agent_destination|"+user+"|"+project+"|"+chat+"|"+conn.ID,
-		"[AGENT_DESTINATION] event=plan scope=personal user=%s project=%s chat=%s destination=%s provider_state=%s automations=%s reason=inventory_only",
-		user, project, chat, conn.ID, report.ProviderState, report.AutomationState)
+		"[AGENT_DESTINATION] event=plan scope=personal user=%s project=%s chat=%s destination=%s provider_state=%s automations=%s reason=%s",
+		user, project, chat, conn.ID, report.ProviderState, report.AutomationState, report.AccountReason)
 	return report
 }
