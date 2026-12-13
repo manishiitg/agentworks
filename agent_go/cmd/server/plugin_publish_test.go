@@ -16,6 +16,7 @@ import (
 
 func TestCatalogBundleAccess(t *testing.T) {
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir()) // The organization catalog lives outside the Team state root.
 	var requests atomic.Int32
 	var version atomic.Value
 	const guide = "---\nname: first\ndescription: sample\n---\nprivate guide"
