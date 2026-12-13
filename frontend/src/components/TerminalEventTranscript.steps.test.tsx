@@ -376,6 +376,7 @@ it('keeps a shared send across a stale read, then replaces it once with the attr
   let id = ''
   let fresh = false
   let complete = false
+  let modelOnly = false
   const activity = [
     {type:'streaming_chunk',data:{source:'transcript',content:'Checking the totals'}},
     {type:'coding_agent_plan',data:{plan_id:'steps',items:[{id:'one',text:'Read totals',status:'running'}]}},
@@ -386,8 +387,12 @@ it('keeps a shared send across a stale read, then replaces it once with the attr
     if (method === 'POST') {
       id = (body as {submission_id:string}).submission_id
       await new Promise<void>(resolve => {finish = resolve})
-      return {delivery_status:'queued_for_turn'}
+      return {delivery_status:complete?'sent':'queued_for_turn'}
     }
+    if (modelOnly) return {cursor:2,revision:'four',working:false,queue:[],lines:[...old,
+      {role:'user',mine:true,client_id:id+'-earlier',text:'New question',activity},{role:'assistant',text:'Latest answer'},
+      {role:'user',sender:'Teammate',at:'2026-01-01T00:00:00Z',text:'New question'},{role:'assistant',text:'Peer answer'},
+      {role:'user',text:'New question'},{role:'assistant',text:'New answer'}]}
     const answer = complete ? [{role:'assistant',text:'Latest answer'}] : []
     return {model_id:'example-model', cursor:1, revision:complete?'three':fresh?'two':'one', working:!complete,
       lines:fresh ? [...old,{role:'user',mine:true,client_id:id,text:'New question',activity},...answer] : old}
@@ -419,6 +424,20 @@ it('keeps a shared send across a stale read, then replaces it once with the attr
     await act(async () => {await vi.advanceTimersByTimeAsync(500)})
     expect(host.textContent).toContain('Latest answer')
     expect(host.textContent?.match(/Checking the totals/g)).toHaveLength(1)
+    // #7833: a second submission with identical text and no UI receipt
+    // must not leave its optimistic copy below the two new saved turns.
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(input,'New question')
+      input.dispatchEvent(new Event('input',{bubbles:true}))
+    })
+    await act(async () => {input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))})
+    modelOnly = true
+    await act(async () => finish())
+    expect(host.textContent?.match(/New question/g)).toHaveLength(3)
+    expect(host.textContent).toContain('Peer answer')
+    expect(host.textContent).toContain('New answer')
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Summarize Shared agent"]')!.click())
+    expect(input.value).not.toBe('')
   } finally {
     await act(async () => root.unmount())
     follow.mockRestore()

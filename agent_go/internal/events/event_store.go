@@ -1158,8 +1158,8 @@ func (es *EventStore) appendEventUnheldWithRelease(sessionID string, event Event
 	}
 	es.touchSessionActivity(sessionID)
 	event.ensureExecutionOwnership(sessionID, es.events[sessionID])
-	es.stampExpectedClientUserMessage(sessionID, &event)
-	es.stampExpectedSender(sessionID, &event)
+	assigned := es.stampExpectedClientUserMessage(sessionID, &event)
+	es.stampExpectedSender(sessionID, &event, assigned)
 	es.stampAgentReply(sessionID, &event)
 	if event.TerminalOwnerID == "" {
 		event.TerminalOwnerID = ResolveTerminalOwnerID(sessionID, event, nil)

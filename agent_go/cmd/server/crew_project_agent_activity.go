@@ -16,11 +16,15 @@ func projectSubmission(e codeChatEventRecord) string {
 	if e.Type != "user_message" || m.Source != "team_pair" || m.SenderUserID == "" || m.DisplayContent == "" {
 		return ""
 	}
-	suffix, ok := strings.CutPrefix(m.ClientMessageID, "project-"+m.SenderUserID+"-")
-	if _, err := uuid.Parse(suffix); !ok || err != nil {
+	return projectInputID(m.ClientMessageID, m.SenderUserID)
+}
+
+func projectInputID(id, sender string) string {
+	suffix, ok := strings.CutPrefix(id, "project-"+sender+"-")
+	if _, err := uuid.Parse(suffix); !ok || err != nil || sender == "" {
 		return ""
 	}
-	return m.ClientMessageID
+	return id
 }
 
 type projectChatActivity struct {

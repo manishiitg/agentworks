@@ -101,10 +101,8 @@ func (api *StreamingAPI) handleProjectAgents(w http.ResponseWriter, r *http.Requ
 			externalError(w, 403, "agent_unavailable", "Refresh Project agents to see available chats.")
 			return
 		}
-		model := record.ModelID
-		if model == "" {
-			model = api.runtimeInfoForRecord(ctx, a.StorageUser, record, identity).ModelID
-		}
+		runtime := api.runtimeInfoForRecord(ctx, a.StorageUser, record, identity)
+		model := firstNonEmptyTrimmed(record.ModelID, runtime.ModelID)
 		lines := projectChatLines(saved.History, saved.Events, claims.UserID)
 		working := api.sessionTurnRunning(a.Session)
 		partial := ""
@@ -132,9 +130,17 @@ func (api *StreamingAPI) handleProjectAgents(w http.ResponseWriter, r *http.Requ
 				last.Activity = append(last.Activity, projectChatActivity{Type: "turn_phase", At: since, Data: map[string]any{"phase": phase, "text": redaction.Text(label), "since": since}})
 			}
 		}
-		logOnChange("project_agent_history|"+a.Session+"|"+claims.UserID, "[PROJECT_AGENT] event=history project=%q session=%q viewer=%q lines=%d working=%t model=%q activity=%d", project, a.Session, claims.UserID, len(lines), working, model, activity)
+		receipts := 0
+		for _, line := range lines {
+			if line.ClientID != "" {
+				receipts++
+			}
+		}
+		queue := api.projectChatQueue(ctx, a.StorageUser, a.Session, claims.UserID)
+		logOnChange("project_agent_history|"+a.Session+"|"+claims.UserID, "[PROJECT_AGENT] event=history project=%q session=%q viewer=%q lines=%d working=%t model=%q activity=%d receipts=%d saved_events=%d live_events=%d queued=%d", project, a.Session, claims.UserID, len(lines), working, model, activity, receipts, len(saved.Events), len(tail), len(queue))
 		rev := appDigest(lines)
-		out := map[string]any{"model_id": model, "working": working, "partial": partial, "revision": rev, "cursor": cursor}
+		out := map[string]any{"model_id": model, "cli": runtime.CLI, "engine": runtime.Engine, "reasoning_effort": runtime.ReasoningEffort,
+			"purpose": redaction.Text(identity.Purpose), "queue": queue, "working": working, "partial": partial, "revision": rev, "cursor": cursor}
 		if r.URL.Query().Get("revision") != rev {
 			out["lines"] = lines
 		}
@@ -166,6 +172,37 @@ func (api *StreamingAPI) handleProjectAgents(w http.ResponseWriter, r *http.Requ
 	ctx = context.WithValue(ctx, crewMacSharedAskKey{}, &crewMacSharedAsk{Sender: sender, SenderName: name, Owner: rec})
 	log.Printf("[PROJECT_AGENT] event=send project=%q user=%q chat=%q submission=%q mode=%q", project, sender, key, id, in.DeliveryMode)
 	api.dispatchSharedChat(w, ctx, a.Session, sender, name, in.Message, id, nil, AgentProfileChatRequest{ConversationKey: key, DeliveryMode: apicontract.ChatDeliveryMode(in.DeliveryMode)})
+}
+
+// Project viewers see only admitted project messages. The storage user's
+// other queued work and private Pair inputs are not project activity.
+func (api *StreamingAPI) projectChatQueue(ctx context.Context, owner, session, viewer string) []crewPairQueuedRow {
+	turns, err := api.readConversationTurnQueue(ctx, owner)
+	if err != nil {
+		logOnChange("project_queue|"+session, "[PROJECT_AGENT] event=queue_unavailable session=%q reason=read_failed", session)
+		return nil
+	}
+	rows := []crewPairQueuedRow{}
+	for _, turn := range turns {
+		if turn.UserID != owner || turn.SessionID != session {
+			continue
+		}
+		meta := queuedTurnDisplayAttribution(session, turn)
+		id, _ := meta["client_message_id"].(string)
+		sender, _ := meta["sender_user_id"].(string)
+		text, _ := meta["display_content"].(string)
+		label, _ := meta["sender_label"].(string)
+		if meta["source"] != "team_pair" || projectInputID(id, sender) == "" || text == "" {
+			continue
+		}
+		key := appDigest(id)
+		if sender == viewer {
+			key = "pair-" + strings.TrimPrefix(id, "project-"+viewer+"-")
+			label = "You"
+		}
+		rows = append(rows, crewPairQueuedRow{ID: key, Message: redaction.Text(text), SenderLabel: redaction.Text(label), Started: turn.StartedAt != nil})
+	}
+	return rows
 }
 
 // Strip only generated envelopes on the shared read path, including transcripts

@@ -82,10 +82,17 @@ export function TeammateChatIdentity({tabId}:{tabId?:string|null}) {
  // The last agent you used, else your first agent here (owner, 25 Nov, #4046: the default agent is not special).
  const back=previous||own.find(tab=>tab.metadata?.agentProfileProjectId===project)
  if(!identity)return null
- return <div className="flex min-w-0 flex-1 items-center gap-1.5">
-  {project&&<button type="button" aria-label={back?`Back to ${back.name}`:'Back'} title={back?`Back to ${back.name}`:'Back'} onClick={()=>back?openAgentTab(back.tabId):openAppProduct({surface:'work',id:project})} className="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"><ArrowLeft className="h-4 w-4"/></button>}
-  <TeammateAgentIdentity identity={identity} mode={teammateChatMode({canPairWrite:identity.canPairWrite&&identity.online!==false,privateLine:identity.hidden})}/>
+ return <SharedChatHeader identity={identity} mode={teammateChatMode({canPairWrite:identity.canPairWrite&&identity.online!==false,privateLine:identity.hidden})}
+  backLabel={back?`Back to ${back.name}`:'Back'} onBack={project?()=>back?openAgentTab(back.tabId):openAppProduct({surface:'work',id:project}):undefined}>
   {!!identity.overlaps?.length&&<OverlapChip overlaps={identity.overlaps} interactive target={identity.ask.target} team={identity.teamState} projectId={identity.project} myBranch={identity.workContext?.branch}/>}
+ </SharedChatHeader>
+}
+
+export function SharedChatHeader({identity,mode,onBack,backLabel='Back to chat',children}:Parameters<typeof TeammateAgentIdentity>[0]&{onBack?:()=>void;backLabel?:string;children?:React.ReactNode}) {
+ return <div className="flex min-w-0 flex-1 items-center gap-1.5">
+  {onBack&&<button type="button" aria-label={backLabel} title={backLabel} onClick={onBack} className="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"><ArrowLeft className="h-4 w-4"/></button>}
+  <TeammateAgentIdentity identity={identity} mode={mode}/>
+  {children}
  </div>
 }
 
@@ -101,13 +108,19 @@ export function TeammateBoxActions({tabId,identity}:{tabId:string;identity:Teamm
   }
   window.dispatchEvent(new CustomEvent(SUMMARIZE_EVENT,{detail:{tabId}}))
  }
+ return <SharedBoxActions name={identity.name} summarize={canSummarize?summarize:undefined} title={`Summarize what ${identity.name} is working on. ${identity.name} isn't interrupted`}>
+  {identity.fork&&<ForkTeammateAgent target={identity.fork.target} agent={identity.fork.agent} name={identity.name} label="Fork" size="xs"/>}
+ </SharedBoxActions>
+}
+
+export function SharedBoxActions({name,summarize,title,children}:{name:string;summarize?:()=>void;title:string;children?:React.ReactNode}) {
  const btn='inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:!min-h-8 max-md:h-8 max-md:rounded-full max-md:px-2.5 max-md:text-xs max-md:[&_svg]:!h-3.5 max-md:[&_svg]:!w-3.5'
  return <span className="flex shrink-0 items-center gap-0.5">
-  {canSummarize&&<button type="button" onClick={summarize} aria-label={`Summarize ${identity.name}`} title={`Summarize what ${identity.name} is working on. ${identity.name} isn't interrupted`} className={btn}>
+  {summarize&&<button type="button" onClick={summarize} aria-label={`Summarize ${name}`} title={title} className={btn}>
    <Sparkles aria-hidden="true" className="h-3 w-3 shrink-0"/>
    <span>Summarize</span>
   </button>}
-  {identity.fork&&<ForkTeammateAgent target={identity.fork.target} agent={identity.fork.agent} name={identity.name} label="Fork" size="xs"/>}
+  {children}
  </span>
 }
 
