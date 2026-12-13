@@ -17,6 +17,7 @@ type Review = {
   functions?: string[]
   agent_routes?: Record<string,string>
   timer_workflows?: Record<string,string>
+  timer_agents?: Record<string,string>
   projects?: Choice[]
   revision?: string
   target_revision?: string
@@ -85,7 +86,6 @@ export function PublishApp({ page, share = false }: { page: ProjectDashboardPage
       setReview(data)
       const links = { ...empty }
       for (const key of Object.keys(empty) as (keyof Selection)[]) links[key] = data.links?.[key] ?? []
-      if (!edit) links.timers = []
       setSelected(links)
       setRequired((data.links?.required_functions || []).join(', '))
       setRoutes(data.agent_routes || {})
@@ -121,24 +121,28 @@ export function PublishApp({ page, share = false }: { page: ProjectDashboardPage
             setApproved(false)
             setReview({...review, table_review:undefined, review_key: initialKey.current})
           }
-          setSelected({ ...selected, [key]: next })
+          const updated = { ...selected, [key]: next }
+          if (key === 'workflows' && !event.target.checked) {
+            updated.timers = selected.timers.filter(id => review.timer_workflows?.[id] !== item.id)
+          }
+          const workflow = key === 'timers' && event.target.checked && review.timer_workflows?.[item.id]
+          if (workflow && !selected.workflows.includes(workflow)) updated.workflows = [...selected.workflows, workflow]
+          setSelected(updated)
         }} />
         <span className="break-all">{item.name}</span>
       </label>)}
     </fieldset>
   }
   const names = (values?: string[]) => values?.map(id => ({ id, name: id }))
-  const offered = review.links?.workflows ?? []
-  const linkedNames = offered.map(id => review.workflows?.find(w => w.id === id)?.name || 'Missing workflow')
-
+  const recipient = (id:string) => routes['timer:'+id] || (selected.linked_agents.includes(review.timer_agents?.[id] || '') && routes[review.timer_agents?.[id] || '']) || ''
   function route(key:string, label:string, value:string) {
     return <label key={key} className="block">{label}
       <select className={field} disabled={busy} value={value} onChange={e=>setRoutes({...routes,[key]:e.target.value})}>
         <option value="">Select an agent</option>
-        <option value={'new:'+key}>Set up an app assistant</option>
+        {(!key.startsWith('timer:') || value.startsWith('new:')) && <option value={key.startsWith('timer:') ? value : 'new:'+key}>Set up an app assistant</option>}
         {review.agents?.map(a=><option value={a.id} key={a.id}>{a.name}</option>)}
       </select>
-      {value==='new:'+key && <textarea className={field} maxLength={2000} disabled={busy} value={roles[key]||''} placeholder="What should the assistant do for this app? Do not include private information." onChange={e=>setRoles({...roles,[key]:e.target.value})}/>}
+      {!key.startsWith('timer:') && value==='new:'+key && <textarea className={field} maxLength={2000} disabled={busy} value={roles[key]||''} placeholder="What should the assistant do for this app? Do not include private information." onChange={e=>setRoles({...roles,[key]:e.target.value})}/>}
     </label>
   }
   return <>
@@ -168,15 +172,8 @@ export function PublishApp({ page, share = false }: { page: ProjectDashboardPage
           </select>
         </label>}
         {review.revision && (editing || review.review_key) && <>
-          <p className="rounded-md bg-muted p-3 text-xs">{editing ? 'Choose what this app uses. Nothing is sent when you save these links. Leave everything clear for a standalone app.' : 'Who can use it: ' + review.audience + '. Existing online workflows are not replaced. Existing online data stays in place.'}</p>
-          {editing ? choices('workflows', 'Python workflows', review.workflows) : <>
-            {!!offered.length && <label className="flex items-start gap-2">
-              <input type="checkbox" disabled={busy} checked={selected.workflows.length > 0}
-                onChange={e => setSelected({ ...selected, workflows: e.target.checked ? offered : [] })} />
-              <span>Also share {offered.length === 1 ? 'this workflow' : 'these workflows'}: {linkedNames.join(', ')}</span>
-            </label>}
-            <p className="text-xs text-muted-foreground">Workflows stay separate from the app. Schedules stay on this computer.</p>
-          </>}
+          <p className="rounded-md bg-muted p-3 text-xs">{editing ? 'Choose what this app uses. Nothing is sent when you save these links. Leave everything clear for a standalone app.' : 'Who can use it: ' + review.audience + '. This updates linked workflow code and functions. Existing online data stays in place.'}</p>
+          {choices('workflows', 'Python workflows', review.workflows)}
           {choices('linked_functions', 'Project functions', names(review.functions))}
           {(editing || required) && <label className="block">Required online functions
             <input className={field} disabled={busy || !editing} value={required} placeholder="load_orders, save_order" onChange={e=>setRequired(e.target.value)} />
@@ -184,8 +181,14 @@ export function PublishApp({ page, share = false }: { page: ProjectDashboardPage
           {editing && <button type="button" className="text-xs text-primary" disabled={busy} onClick={()=>{setSelected(empty); setRequired('')}}>Clear all links</button>}
           {choices('linked_agents', 'Agents', review.local_agents)}
           {!editing && selected.linked_agents.map(id=>route(id,'Destination for '+(review.local_agents?.find(a=>a.id===id)?.name || 'missing agent'),routes[id]||''))}
-          {editing && choices('timers', 'Message schedules', review.timers?.filter(t => !review.timer_workflows?.[t.id]))}
-          {editing && choices('timers', 'Workflow schedules', review.timers?.filter(t => review.timer_workflows?.[t.id]))}
+          {choices('timers', editing ? 'Message schedules' : 'Move message schedules off this Mac', review.timers?.filter(t=>!review.timer_workflows?.[t.id]))}
+          {choices('timers', editing ? 'Workflow schedules' : 'Move workflow schedules off this Mac',
+            review.timers?.filter(timer => review.timer_workflows?.[timer.id]).map(timer => {
+              const workflow = review.workflows?.find(item => item.id === review.timer_workflows?.[timer.id])
+              return { id: timer.id, name: timer.name + ' → ' + (workflow?.name || 'Missing workflow') }
+            })
+          )}
+          {!editing && selected.timers.filter(id=>!review.timer_workflows?.[id]).map(id=>route('timer:'+id,'Deliver '+(review.timers?.find(t=>t.id===id)?.name || 'schedule')+' to',recipient(id)))}
           {choices('tables', 'Tables · all rows on first publish', names(review.tables))}
           {!editing && !!selected.tables.length && (!review.table_review ?
             <button type="button" className="underline" disabled={busy} onClick={()=>void inspectRows()}>Review selected rows</button> :
@@ -197,13 +200,13 @@ export function PublishApp({ page, share = false }: { page: ProjectDashboardPage
               <label><input type="checkbox" checked={approved} disabled={busy} onChange={e=>setApproved(e.target.checked)}/> Include these rows for {review.audience}</label>
             </div>)}
           {choices('assets', 'Referenced files', names(review.assets))}
-          <p className="text-xs text-muted-foreground">Linked agents check the installed app. Open their destination chats for results. New assistants receive only the app instructions above. Chat history and credentials stay here. Set up connections, Watchers and webhooks separately.</p>
+          <p className="text-xs text-muted-foreground">Linked agents check the installed app before schedules move. Open their destination chats for results. New assistants receive only the app instructions above. Chat history and credentials stay here. Set up connections, Watchers and webhooks separately.</p>
         </>}
         {error && <p role="alert" className="text-destructive">{error} <button type="button" disabled={busy} className="underline" onClick={()=>void request('')}>Refresh review</button></p>}
         <footer className="flex items-center justify-end gap-3">
           {busy && <span role="status">Checking destination and app…</span>}
           {error && <button type="button" disabled={busy} onClick={() => void request(project,false,editing)}>Refresh review</button>}
-          <button type="button" className="rounded-md bg-primary px-3 py-2 text-primary-foreground disabled:opacity-50" disabled={busy || !!error || !review.revision || (!editing && (!review.review_key || (!!selected.tables.length && !approved) || selected.linked_agents.some(id=>!routes[id] || (routes[id]==='new:'+id && !roles[id]?.trim()))))} onClick={() => void request(project, true, editing)}>{editing ? 'Save links' : review.target_revision ? 'Update shared app' : 'Share with Team'}</button>
+          <button type="button" className="rounded-md bg-primary px-3 py-2 text-primary-foreground disabled:opacity-50" disabled={busy || !!error || !review.revision || (!editing && (!review.review_key || (!!selected.tables.length && !approved) || selected.timers.some(id=>!review.timer_workflows?.[id] && !recipient(id)) || selected.linked_agents.some(id=>!routes[id] || (routes[id]==='new:'+id && !roles[id]?.trim()))))} onClick={() => void request(project, true, editing)}>{editing ? 'Save links' : review.target_revision ? 'Update shared app' : 'Share with Team'}</button>
         </footer>
       </div>}
     </dialog>

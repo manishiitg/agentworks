@@ -442,13 +442,7 @@ func TestAppShareLinkedProjectReview(t *testing.T) {
 	}
 }
 
-// #7850: a selected workflow must not replace the copy already online.
-func TestLinkedWorkflowOfferSkipsExistingDestination(t *testing.T) {
-	ids := []string{"first", "shared", "second", "first"}
-	pending := unsharedWorkflows(ids, map[string]string{"shared": "online"})
-	if strings.Join(pending, ",") != "first,second" || ids[1] != "shared" {
-		t.Fatal(pending, ids)
-	}
+func TestLinkedWorkflowUsesStandaloneReceipt(t *testing.T) {
 	if workflowReceiptKey("target", "team", "source", "shared") != "release:target:"+appReleaseID("team", "source", "workflow:shared") {
 		t.Fatal("standalone and app identities differ")
 	}
