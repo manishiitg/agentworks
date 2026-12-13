@@ -1,0 +1,172 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/gorilla/mux"
+)
+
+type continuePlace struct {
+	Kind        string `json:"kind"`
+	Connection  string `json:"connection"`
+	Team        string `json:"team,omitempty"`
+	Project     string `json:"project"`
+	Name        string `json:"name"`
+	ProjectName string `json:"project_name"`
+	Problem     string `json:"problem,omitempty"`
+}
+
+func (p continuePlace) matches(q continuePlace) bool {
+	return p.Problem == "" && p.Connection != "" && p.Connection == q.Connection && p.Kind == q.Kind && p.Team == q.Team && p.Project == q.Project
+}
+
+type continueSource struct{ user, project, chat string }
+type continuePick struct {
+	place continuePlace
+	ref   string
+}
+type continuePickKey struct{}
+
+// One pending menu choice per own chat. An old queued prompt cannot use a newer choice.
+var continuePicks sync.Map
+
+func (src continueSource) resolve(ref, action string) (*continuePick, error) {
+	v, ok := continuePicks.Load(src)
+	if !ok && !strings.HasPrefix(ref, "pick:") {
+		return nil, nil
+	}
+	if ok {
+		p := v.(*continuePick)
+		if ref == p.ref && (p.place.Kind == "ssh") == (action == "continue_on_machine") {
+			return p, nil
+		}
+	}
+	log.Printf("[AGENT_DESTINATION] event=pick_refused user=%s project=%s reason=selection_changed", src.user, src.project)
+	return nil, fmt.Errorf("the destination doesn't match this chat's selection; reopen Continue online and choose again")
+}
+
+func machinePlaces(ctx context.Context, user string, c desktopConnection) []continuePlace {
+	row := continuePlace{Kind: "ssh", Connection: c.ID, Name: sshConnectionDisplayName(c)}
+	reason, _ := desktopAgentNetworkConnSkipReason(user, c)
+	if reason == "" {
+		projects, err := fetchSSHConnectionProjects(ctx, user, c)
+		if err == nil {
+			var rows []continuePlace
+			for _, project := range projects {
+				if validDirectRemoteProjectID(project.ID) {
+					row.Project, row.ProjectName = project.ID, project.Name
+					rows = append(rows, row)
+				}
+			}
+			if len(rows) > 0 {
+				return rows
+			}
+			reason = "no_projects"
+			row.Problem = "Open a project on this box first."
+		} else {
+			reason = "unreachable"
+		}
+	}
+	if row.Problem == "" {
+		row.Problem = "Offline — reconnect in Settings."
+	}
+	log.Printf("[AGENT_DESTINATION] event=machine_unavailable user=%s connection=%s reason=%s", user, c.ID, reason)
+	return []continuePlace{row}
+}
+
+func (api *StreamingAPI) handleContinueDestinations(w http.ResponseWriter, r *http.Request) {
+	claims := GetUserFromContext(r.Context())
+	project := mux.Vars(r)["project"]
+	if !IsLocalMode() || claims == nil || !crewTeamClaims(claims, project, true) || ownerOfCrewProjectID(project) != claims.UserID || claims.Provider == "bot_route" {
+		log.Printf("[AGENT_DESTINATION] event=pick_refused project=%s reason=not_local_owner", project)
+		externalError(w, 403, "owner_only", "Choose a destination from your own Mac project.")
+		return
+	}
+	user := claims.UserID
+	var in struct {
+		Key   string        `json:"key"`
+		Place continuePlace `json:"place"`
+	}
+	selecting := r.Method == http.MethodPost
+	if selecting {
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384)).Decode(&in) != nil || in.Key == "" || in.Place.Connection == "" {
+			log.Printf("[AGENT_DESTINATION] event=pick_refused project=%s reason=invalid_choice", project)
+			externalError(w, 400, "invalid_choice", "Choose a destination again.")
+			return
+		}
+		if _, _, err := destinationSource(r.Context(), user, project, in.Key); err != nil {
+			log.Printf("[AGENT_DESTINATION] event=pick_refused project=%s reason=no_source", project)
+			externalError(w, 409, "no_source", "Send a message in your own chat first.")
+			return
+		}
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	conns, err := desktopConnectionsOf(user)
+	if err != nil {
+		log.Printf("[AGENT_DESTINATION] event=pick_refused project=%s reason=connections_unavailable", project)
+		externalError(w, 503, "connections_unavailable", "Could not load connections. Try again.")
+		return
+	}
+	var wg sync.WaitGroup
+	groups := make([][]continuePlace, len(conns)+1)
+	for i, c := range conns {
+		if c.Kind != desktopConnectionKindSSH || (selecting && c.ID != in.Place.Connection) {
+			continue
+		}
+		wg.Add(1)
+		go func(i int, c desktopConnection) { defer wg.Done(); groups[i+1] = machinePlaces(ctx, user, c) }(i, c)
+	}
+	if !selecting || in.Place.Kind == "server" {
+		plan := &continueOnlinePlan{macProject: project}
+		groups[0] = api.onlinePlaces(ctx, plan)
+		if plan.Problem != "" {
+			groups[0] = []continuePlace{{Kind: "server", Name: firstNonEmptyTrimmed(plan.Server, "Company server"), Problem: plan.Problem}}
+			log.Printf("[AGENT_DESTINATION] event=server_unavailable project=%s reason=binding_or_server_unavailable", project)
+		}
+	}
+	wg.Wait()
+	rows := []continuePlace{}
+	for _, group := range groups {
+		rows = append(rows, group...)
+	}
+	if !selecting {
+		log.Printf("[AGENT_DESTINATION] event=places project=%s user=%s rows=%d", project, user, len(rows))
+		externalJSON(w, map[string]any{"places": rows})
+		return
+	}
+	for _, row := range rows {
+		if !row.matches(in.Place) {
+			continue
+		}
+		if row.Kind == "ssh" {
+			c, err := desktopConnectionFor(user, row.Connection)
+			if err != nil || c.Kind != desktopConnectionKindSSH {
+				break
+			}
+			target := remoteDestinationResources(ctx, user, c, row.Project)
+			if target == nil || !target.AcceptsMachineChat {
+				log.Printf("[AGENT_DESTINATION] event=pick_refused project=%s connection=%s reason=machine_not_ready", project, c.ID)
+				externalError(w, 409, "machine_not_ready", "Check access and update AgentWorks on the dev box, then try again.")
+				return
+			}
+		}
+		src := continueSource{user, project, in.Key}
+		pick := &continuePick{row, "pick:" + uuid.NewString()}
+		continuePicks.Store(src, pick)
+		time.AfterFunc(15*time.Minute, func() { continuePicks.CompareAndDelete(src, pick) })
+		log.Printf("[AGENT_DESTINATION] event=picked user=%s project=%s kind=%s connection=%s target=%s", user, project, row.Kind, row.Connection, row.Project)
+		externalJSON(w, map[string]string{"ref": pick.ref})
+		return
+	}
+	log.Printf("[AGENT_DESTINATION] event=pick_refused project=%s reason=destination_unavailable", project)
+	externalError(w, 409, "destination_unavailable", "That destination is no longer available. Choose again.")
+}

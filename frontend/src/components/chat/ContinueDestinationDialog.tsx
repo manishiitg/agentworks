@@ -1,0 +1,87 @@
+import { useEffect, useRef, useState } from 'react'
+import { ArrowLeft, ArrowRight, Cloud, Terminal, X } from 'lucide-react'
+import { teamFailure, teamRequest } from '../../products/work/teamApi'
+import { sendToTab } from '../../utils/agentPurposeDraft'
+import { CONTINUE_ONLINE_ASK } from './ContinueOnline'
+
+type Place = {
+  kind: 'server' | 'ssh'; connection: string; team?: string; project: string
+  name: string; project_name: string; problem?: string
+}
+const route = '/continue-online/destinations'
+
+export function ContinueDestinationDialog({ project, chatKey, tabId, close }: {
+  project: string; chatKey: string; tabId: string; close: () => void
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [places, setPlaces] = useState<Place[]>()
+  const [choice, choose] = useState<Place>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [attempt, retry] = useState(0)
+  useEffect(() => {
+    const node = dialog.current!
+    node.showModal()
+    return () => node.close()
+  }, [])
+  useEffect(() => {
+    const request = new AbortController()
+    setError('')
+    setPlaces(undefined)
+    teamRequest<{ places: Place[] }>({ project }, route, 'GET', undefined, false, request.signal)
+      .then(data => { if (!request.signal.aborted) setPlaces(data.places) })
+      .catch(e => { if (!request.signal.aborted) setError(teamFailure(e).message) })
+    return () => request.abort()
+  }, [project, attempt])
+
+  async function confirm(place: Place) {
+    setBusy(true)
+    setError('')
+    try {
+      const { ref } = await teamRequest<{ ref: string }>({ project }, route, 'POST', { key: chatKey, place })
+      if (!dialog.current?.open) return
+      const task = place.kind === 'ssh'
+        ? 'Continue this chat on the selected dev box. Call server_project_files action=continue_on_machine once with a handoff_note covering the task, decisions, progress and next step. The selection supplies the machine and project. Do not transfer files, accounts or schedules. Tell me where the chat opened.'
+        : CONTINUE_ONLINE_ASK
+      const prompt = task + ' Pass server="' + ref + '" on every continuation call. If the selection fails, stop and tell me. Never substitute another destination.'
+      if (sendToTab(tabId, prompt)) close()
+      else setError('This chat closed. Reopen it and try again.')
+    } catch (e) {
+      setError(teamFailure(e).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return <dialog ref={dialog} aria-labelledby="continue-title" className="m-auto w-[350px] max-w-[94vw] rounded-xl border border-border bg-popover p-4 text-sm text-popover-foreground shadow-xl backdrop:bg-black/40"
+    onCancel={e => { e.preventDefault(); if (!busy) close() }}>
+    <div className="mb-3 flex items-center gap-2">
+      {choice && <button disabled={busy} aria-label="Back" onClick={() => { choose(undefined); retry(n => n + 1) }}><ArrowLeft size={16} /></button>}
+      <h2 id="continue-title" className="min-w-0 flex-1 break-words font-semibold">{choice ? choice.name : 'Where should this chat continue?'}</h2>
+      <button disabled={busy} aria-label="Close" onClick={close}><X size={16} /></button>
+    </div>
+    {choice ? <>
+      <div className="break-words font-medium">{choice.project_name}</div>
+      <p className="my-3 text-xs leading-5 text-muted-foreground">{choice.kind === 'ssh'
+        ? 'Starts a new chat with recent conversation text and a note. Uses the dev box’s own accounts. Files and schedules stay on your Mac.'
+        : 'Your agent reviews recent work and selected files before continuing on the company server. You can close your Mac once the chat moves.'}</p>
+      <button disabled={busy} onClick={() => void confirm(choice)} className="flex w-full items-center justify-center gap-2 rounded-lg bg-primary px-3 py-2 text-primary-foreground disabled:opacity-60">
+        <span className="truncate">{busy ? 'Checking…' : 'Continue on ' + choice.name}</span><ArrowRight size={15} />
+      </button>
+    </> : <div className="max-h-[55vh] overflow-y-auto">
+      {!places && !error && <p role="status">Checking destinations…</p>}
+      {places?.map(row => {
+        const Icon = row.kind === 'ssh' ? Terminal : Cloud
+        return <button key={[row.kind, row.connection, row.project].join(':')} disabled={!!row.problem} onClick={() => choose(row)}
+          className="flex w-full items-center gap-3 rounded-lg p-2 text-left enabled:hover:bg-muted disabled:opacity-60">
+          <Icon size={18} className="shrink-0" />
+          <span className="min-w-0 break-words"><span className="block font-medium">{row.name}</span>
+            <span className="text-xs text-muted-foreground">{row.problem || (row.kind === 'ssh' ? 'SSH · ' : 'Company server · ') + row.project_name}</span>
+          </span>
+        </button>
+      })}
+    </div>}
+    {error && <p role="alert" className="mt-2 text-xs text-destructive">{error}</p>}
+    {!choice && (!!error || places?.some(row => row.problem)) && <button className="mt-3 underline" onClick={() => retry(n => n + 1)}>Try again</button>}
+  </dialog>
+}

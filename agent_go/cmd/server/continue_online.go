@@ -237,12 +237,31 @@ func continueOnlineProjectName(ctx context.Context, workspace string, roots crew
 	return base
 }
 
-// continueOnlineDestination picks the one place the chat goes: the Team's online project, else a new one.
+// Chat requests without a picker and task handoffs keep the first writable project.
 func (api *StreamingAPI) continueOnlineDestination(ctx context.Context, userID string, plan *continueOnlinePlan) {
+	pick, _ := ctx.Value(continuePickKey{}).(*continuePick)
+	for _, row := range api.onlinePlaces(ctx, plan) {
+		if pick != nil && !row.matches(pick.place) {
+			continue
+		}
+		plan.ProjectID, plan.ProjectName = row.Project, row.ProjectName
+		if row.Project == "" {
+			plan.NewProject, plan.ProjectName = true, strings.TrimSpace(plan.macName+" online")
+			plan.CanAddKey = false
+		}
+		return
+	}
+	if pick != nil {
+		log.Printf("[AGENT_DESTINATION] event=pick_refused project=%s user=%s reason=server_target_changed", plan.macProject, userID)
+		plan.Problem = firstNonEmptyTrimmed(plan.Problem, "The chosen project is unavailable. Choose again from Continue online.")
+	}
+}
+
+func (api *StreamingAPI) onlinePlaces(ctx context.Context, plan *continueOnlinePlan) []continuePlace {
 	local, binding, conn, err := api.desktopCrewChatBinding(ctx, plan.macProject)
 	if err != nil {
 		plan.Problem = firstNonEmptyTrimmed(plan.Problem, "Turn on this project's Team and sign in to your company's server first (Team panel), so the chat has an online project to go to.")
-		return
+		return nil
 	}
 	plan.conn, plan.team, plan.Server = conn, binding.PeerProjectID, conn.Name
 	var view struct {
@@ -254,16 +273,21 @@ func (api *StreamingAPI) continueOnlineDestination(ctx context.Context, userID s
 	}
 	if err := crewTeamRemoteJSON(ctx, local.UserID, conn, http.MethodGet, "/api/crew-teams/"+url.PathEscape(binding.PeerProjectID)+"/tab", nil, &view); err != nil {
 		plan.Problem = firstNonEmptyTrimmed(plan.Problem, conn.Name+" could not be reached: "+laptopActionErrorText(err.Error()))
-		return
+		return nil
 	}
+	row := continuePlace{Kind: "server", Name: firstNonEmptyTrimmed(conn.Name, "Company server"), Team: plan.team, Connection: conn.ID}
+	var rows []continuePlace
 	for _, p := range view.OnlineProjects {
 		if p.CanMakeAgents && p.ProjectID != "" {
-			plan.ProjectID, plan.ProjectName = p.ProjectID, firstNonEmptyTrimmed(p.Name, "online project")
-			return
+			row.Project, row.ProjectName = p.ProjectID, firstNonEmptyTrimmed(p.Name, "online project")
+			rows = append(rows, row)
 		}
 	}
-	plan.NewProject, plan.ProjectName = true, strings.TrimSpace(plan.macName+" online")
-	plan.CanAddKey = false // the new project's vault exists only after the move makes it
+	if len(rows) == 0 {
+		row.ProjectName = "Create a new online project"
+		return []continuePlace{row}
+	}
+	return rows
 }
 
 type onlineProjectCheck struct {

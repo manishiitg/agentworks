@@ -201,17 +201,35 @@ func (api *StreamingAPI) registerServerProjectFilesTool(registrar definitionTool
 			if err != nil {
 				return "", err
 			}
+			src := continueSource{userID, roots.ID, self.Self.Key}
+			var pick *continuePick
+			if action == "continue_on_machine" || action == "continue_online_plan" || action == "continue_online_propose" {
+				pick, err = src.resolve(server, action)
+				if err != nil {
+					return "", err
+				}
+				if pick != nil {
+					ctx = context.WithValue(ctx, continuePickKey{}, pick)
+				}
+			}
 			if action == "continue_on_machine" {
 				if args["keep_ai_account"] == true {
 					return "", fmt.Errorf("an SSH machine uses its own account; confirm it there first")
+				}
+				dest := strings.TrimSpace(stringToolArg(args, "project"))
+				if pick != nil {
+					server, dest = pick.place.Connection, pick.place.Project
 				}
 				c, err := desktopConnectionFor(userID, strings.TrimSpace(server))
 				if err != nil || c.Kind != desktopConnectionKindSSH {
 					return "", fmt.Errorf("pass the machine_id from projects as server")
 				}
-				reply, moveErr := api.continueOnMachine(ctx, userID, roots.ID, self.Self.Key, c, strings.TrimSpace(stringToolArg(args, "project")), strings.TrimSpace(stringToolArg(args, "handoff_note")))
+				reply, moveErr := api.continueOnMachine(ctx, userID, roots.ID, self.Self.Key, c, dest, strings.TrimSpace(stringToolArg(args, "handoff_note")))
 				if moveErr != nil {
 					return "", moveErr
+				}
+				if pick != nil {
+					continuePicks.CompareAndDelete(src, pick)
 				}
 				return out(reply)
 			}
@@ -258,6 +276,9 @@ func (api *StreamingAPI) registerServerProjectFilesTool(registrar definitionTool
 			}
 			if err != nil {
 				return "", err
+			}
+			if pick != nil && action == "continue_online_propose" {
+				continuePicks.CompareAndDelete(src, pick)
 			}
 			return out(result)
 		}
@@ -321,7 +342,7 @@ func (api *StreamingAPI) registerServerProjectFilesTool(registrar definitionTool
 			"chat_id":           map[string]interface{}{"type": "string", "description": "continue_online_answer: the online agent's chat_id from the message about its question."},
 			"message":           map[string]interface{}{"type": "string", "description": "continue_online_answer: your answer to the online agent."},
 			"name":              map[string]interface{}{"type": "string", "description": "create_project: the new online project's name, named for its job. create_agent: the new agent's name."},
-			"server":            map[string]interface{}{"type": "string", "description": "Saved server name; optional when this Mac is signed in to one server."},
+			"server":            map[string]interface{}{"type": "string", "description": "Saved server name, or the exact pick: reference from Continue online for plan, propose or continue_on_machine (it supplies the project)."},
 			"project":           map[string]interface{}{"type": "string", "description": "Project ID from action=projects (create_agent, list, search, read, write) or from the message about the online agent's question (continue_online_answer)."},
 			"path":              map[string]interface{}{"type": "string", "description": "Project-relative file path (read, write) or folder to start from (list, search)."},
 			"glob":              map[string]interface{}{"type": "string", "description": "Optional name pattern for list and search, e.g. **/*.md."},
