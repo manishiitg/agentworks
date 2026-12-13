@@ -19,6 +19,7 @@ export function TeamPanelHeader({view,connection,fallback='Team',selectedPerson,
  </button>
  return <div className="relative flex min-w-0 items-center gap-1.5 px-1 py-1" title={`${people.length} people: ${names}`}>
   <button type="button" data-testid={!onToggle ? TID.CONTEXT_TEAM : undefined} data-state={expanded?'open':'closed'} onClick={onName||toggle} aria-expanded={!onName&&onToggle?expanded:undefined} title={onName?`Open ${view.team.name||'Team'}`:view.team.name||'Team'} className="min-w-0 truncate text-left text-xs font-medium hover:text-primary">{expanded && view.team.name && view.team.name!=='Team' ? 'Team · ' : ''}{view.team.name||'Team'}</button>
+  {expanded && !onName && <span className="shrink-0 text-[11px] text-muted-foreground">{people.filter(p=>p.presence?.online).length} online</span>}
   {/* Open, the panel lists the people itself; the photos are for the folded section. */}
   {!expanded&&people.length>0&&<span role="group" aria-label="Team people" className="inline-flex shrink-0 items-center -space-x-1">
    {people.slice(0,3).map(avatar)}

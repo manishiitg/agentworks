@@ -29,7 +29,6 @@ import { openWorkspacePaneChatWithDraft, sendWorkspacePaneMessageToChat } from '
 import { useTeamTab } from './teamApi'
 import { CrewTeamPanel } from './CrewTeamPanel'
 import { CrewActivitySection } from './ActivitySection'
-import { useTeamSetupsList } from './useTeamSetupsList'
 import { ProjectActivityRows, projectActivityLine, projectActivitySetupMessage } from './ProjectActivityRows'
 import { openProjectTasksItem } from './ProjectTasksPage'
 import { openCrewAccess } from './MacSharedAgents'
@@ -83,8 +82,7 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
     return () => window.removeEventListener(LINKED_PROJECTS_CHANGED_EVENT, onLinkedChanged)
   }, [projectId, refresh])
   // Teammates' shared agents, from the same Team read every screen shares (teamApi watchTeamTab).
-  const teamState = useTeamTab(panelVisible ? (mainProjectId || undefined) : undefined)
-  const setups = useTeamSetupsList(teamState.target, mainProjectId, panelVisible && !!teamState.target && !!teamState.view?.team.on && !teamState.error)
+  const teamState = useTeamTab(panelVisible ? (mainProjectId || undefined) : undefined, undefined, 'sidebar')
 
   const collapseKey = JSON.stringify(['agentworks.team-collapsed', user?.id, server, teamState.target?.connection, teamState.target?.project || mainProjectId])
   const readCollapsed = () => { try { return localStorage.getItem(collapseKey) === '1' } catch { return false } }
@@ -402,6 +400,27 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
   const teamAccessItems = accessItems.filter(item => item.id !== 'mcp:online' && item.id !== 'mcp:artifacts')
   const showAccessFooter = teamAccessItems.length > 0 && !(noTeamYet && teamHidden && teamAccessItems.every(item => item.id === 'mcp:team'))
 
+  const inlineTeam = !!teamState.view?.team.on && !teamState.view.new_team
+  const teamMenu = showAccessFooter && <WorkContextAccessFooter
+      inline={inlineTeam}
+      projectId={mainProjectId}
+      scope={teamScope}
+      access={access}
+      accessItems={teamAccessItems}
+      teamState={teamState}
+      selectedPerson={selectedPerson}
+      showTeam={showTeam}
+      needsCount={needs?.key === collapseKey ? needs.count : 0}
+      noTeamYet={noTeamYet}
+      teamHidden={teamHidden}
+      workspacePath={mainWorkspacePath}
+      onOpen={open}
+      onSelectPerson={selectPerson}
+      onToggleTeamCollapsed={() => { saveCollapsed(!collapsed); setTeamPerson({ scope: teamScope }); setTeamPane({ scope: teamScope, view: 'live' }) }}
+      onOpenTeamPane={openTeamPane}
+      onHideTeam={() => { hideTeam(); addToast('Team hidden. Start one any time from Connections.', 'info') }}
+    />
+
   // This chat's context, cost and plan use sit at the very end, after Team and the tools strip (owner, 22 Nov).
   return <WorkspaceContextCard
     hideFooter
@@ -414,25 +433,9 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
         : !onThisMac && !macElsewhere && browserRow && <WorkContextBrowser detail={browser.label} note={section('browser')?.detail} hint={browser.name} onClick={byId.has('browser') ? () => openID('browser') : undefined} />}
       <WorkContextToolsStrip items={toolStripItems} attentionNote={toolStripAttention} />
     </>}
-    footerContent={showAccessFooter && <WorkContextAccessFooter
-      projectId={mainProjectId}
-      scope={teamScope}
-      access={access}
-      accessItems={teamAccessItems}
-      teamState={teamState}
-      selectedPerson={selectedPerson}
-      showTeam={showTeam}
-      needsCount={needs?.key === collapseKey ? needs.count : 0}
-      noTeamYet={noTeamYet}
-      teamHidden={teamHidden}
-      setupsToDo={setups.data?.to_do}
-      onOpen={open}
-      onSelectPerson={selectPerson}
-      onToggleTeamCollapsed={() => { saveCollapsed(!collapsed); setTeamPerson({ scope: teamScope }); setTeamPane({ scope: teamScope, view: 'live' }) }}
-      onOpenTeamPane={openTeamPane}
-      onHideTeam={() => { hideTeam(); addToast('Team hidden. Start one any time from Connections.', 'info') }}
-    />}
+    footerContent={!inlineTeam && teamMenu}
   >
+    {inlineTeam && teamMenu && <div className="mb-2 border-b border-border pb-2">{teamMenu}</div>}
     {activitySection}
     {macElsewhere ? <div role="note" className="space-y-1.5 px-1 py-1 text-xs text-muted-foreground">
       <p>This project lives on your Mac. Its changes, connections and automations are set on your Mac.</p>
