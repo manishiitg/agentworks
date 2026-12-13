@@ -88,11 +88,14 @@ func (api *StreamingAPI) trackConversationTurnStart(queryID, sessionID string, r
 		phaseName = "Workflow Builder"
 	}
 	startMessageLimitTurn(queryID, sessionID, req.userID)
-	// Compaction-only ("Chat summarized") and pure agent-to-agent turns are not a new person turn:
-	// keep any active next-steps card and its saved dismissal intact.
+	// Compaction-only ("Chat summarized") and pure peer agent-to-agent turns are not a new person turn:
+	// keep any active next-steps card and its saved dismissal intact. A parent-directed worker turn
+	// supersedes the worker's prior card and persists its resolution across restarts.
 	active, ok := api.getActiveSession(strings.TrimSpace(sessionID))
 	silentTurn := (ok && active != nil && active.isSilentCompletionTurn()) || isPureAgentMessageTurn(nil, req)
-	if !silentTurn {
+	if req.worker != nil {
+		api.resolveNextCard(strings.TrimSpace(sessionID), "", "parent_turn")
+	} else if !silentTurn {
 		api.dropWorkerNextCard(strings.TrimSpace(sessionID), "new_turn")
 	}
 	api.trackExecutionStart(&TrackedWorkflowExecution{

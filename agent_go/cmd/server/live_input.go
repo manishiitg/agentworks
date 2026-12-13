@@ -1292,7 +1292,7 @@ func (api *StreamingAPI) recordAttributedCodingAgentUserMessageAt(at time.Time, 
 		"delivery_status": deliveryStatus,
 	}
 	// Display-only fields from admitted delivery; queue IDs/status remain authoritative.
-	for _, key := range []string{"source", "sender_label", "sender_kind", "sender_agent", "sender_channel", "sender_user_id", "display_content", "display_content_truncated", "agent_message_inbox", "agent_message_instructions", "shared_message_id", "system_notice_kind", "combined_client_message_ids", "combined_person_input"} {
+	for _, key := range []string{"source", "sender_label", "sender_kind", "sender_agent", "sender_chat_key", "sender_channel", "sender_user_id", "display_content", "display_content_truncated", "agent_message_inbox", "agent_message_instructions", "shared_message_id", "system_notice_kind", "combined_client_message_ids", "combined_person_input"} {
 		if value, ok := attribution[key]; ok {
 			eventData.Metadata[key] = value
 		}
