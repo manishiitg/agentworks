@@ -833,7 +833,7 @@ export default function ProviderAccounts({ provider, providerLabel, selectedId, 
   // your online agents there.
   const serverRows = (own: boolean) => connections.filter(record => record.via_connection && Boolean(record.own_on_server) === own)
   const serverSection = (own: boolean) => serverRows(own).length > 0 && <div className="mt-5">
-    <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">{own ? 'Signed in once on your server' : "From your organization's servers"}</div>
+    <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{own ? 'Signed in once on your server' : "From your organization's servers"}</div>
     <ul className="divide-y divide-gray-200 dark:divide-gray-700">
       {serverRows(own).map(record => {
         const server = servers.find(item => item.id === record.via_connection)?.name || 'your server'
