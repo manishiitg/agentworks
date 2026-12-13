@@ -245,3 +245,38 @@ func TestDashboardsTabSkipsUnusedQuestionResources(t *testing.T) {
 		t.Fatalf("dashboards-tab unexpectedly created %s", regPath)
 	}
 }
+
+// #7565: the Team must contain the destination and only the destination
+// builder can install code. Exercise creation and a stale retry via HTTP.
+func TestAppPublishChecksTeamAndOnlineOwner(t *testing.T) {
+	f, _ := newExternalCrewCommandFixture(t)
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	t.Setenv("PUBLIC_URL", "https://example.com")
+	team := crewTeam{ProjectID: "source", OwnerID: "owner", On: true, People: []crewTeamPerson{{UserID: "other"}}}
+	if err := writeCrewTeam(team); err != nil {
+		t.Fatal(err)
+	}
+	save := func(user string) *httptest.ResponseRecorder {
+		args := map[string]any{"action": "receive_app", "publish_team": "source", "online_project": "team", "dashboard_id": appReleaseID("source", "local", "sales"), "release": appRelease{Page: dashboards.Snapshot{Title: "Sales", Files: map[string]string{"index.html": "<!doctype html><html><head><title>Sales</title></head><body><main>Sales</main></body></html>"}}}}
+		data, _ := json.Marshal(args)
+		w := httptest.NewRecorder()
+		f.api.handleDashboards(w, adminRequest(http.MethodPost, "/api/dashboards", string(data), &UserClaims{UserID: user, Username: user}, nil))
+		return w
+	}
+	if w := save("owner"); w.Code != 409 || !strings.Contains(w.Body.String(), "belonging") {
+		t.Fatalf("unlinked project: %d %s", w.Code, w.Body)
+	}
+	team.Projects = []crewTeamProject{{ProjectID: "team"}}
+	if err := writeCrewTeam(team); err != nil {
+		t.Fatal(err)
+	}
+	if w := save("other"); w.Code != 409 || !strings.Contains(w.Body.String(), "you own") {
+		t.Fatalf("member: %d %s", w.Code, w.Body)
+	}
+	if w := save("owner"); w.Code != 200 || !strings.Contains(w.Body.String(), "target_revision") {
+		t.Fatalf("owner: %d %s", w.Code, w.Body)
+	}
+	if w := save("owner"); w.Code != 409 || !strings.Contains(w.Body.String(), "latest") {
+		t.Fatalf("stale: %d %s", w.Code, w.Body)
+	}
+}

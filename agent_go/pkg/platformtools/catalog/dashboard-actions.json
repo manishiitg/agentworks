@@ -64,6 +64,12 @@
   },
   {
     "family": "dashboard",
+    "name": "publish_online",
+    "member": "publish_dashboard_online",
+    "description": "Review or publish a local app with selected dependencies to an online Team project."
+  },
+  {
+    "family": "dashboard",
     "name": "export_static",
     "member": "export_dashboard_static",
     "description": "Export a published dashboard and its authorized data as static files."

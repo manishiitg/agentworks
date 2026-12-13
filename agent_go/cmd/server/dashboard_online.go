@@ -264,7 +264,7 @@ func (api *StreamingAPI) receiveOnlineApp(r *http.Request, c *UserClaims, id, ex
 		return out, fmt.Errorf("Use your signed-in server account")
 	}
 	team, e := readCrewTeam(in.Team)
-	if e != nil || !team.On || !team.member(c.UserID) || !team.hasProject(in.Online) || !crewLivesOnServer(in.Online) || crewRelayTwin(in.Online) {
+	if e != nil || team.ProjectID != in.Team || !team.On || !team.member(c.UserID) || !team.hasProject(in.Online) || !crewLivesOnServer(in.Online) || crewRelayTwin(in.Online) {
 		return out, fmt.Errorf("Choose a server project belonging to this Team")
 	}
 	crew, _, _, ok := api.externalCrewResolve(ctx, c, in.Online)
@@ -369,6 +369,9 @@ func (api *StreamingAPI) receiveOnlineApp(r *http.Request, c *UserClaims, id, ex
 			return out, e
 		}
 		client := api.reportPreviewWorkspaceClient(ctx, c, t.Root)
+		if _, e = client.InitializeWorkflowDB(ctx, workspace.InitializeWorkflowDBParams{DBPath: path.Join(t.Root, "db/db.sqlite")}); e != nil {
+			return out, fmt.Errorf("Could not initialize online project data")
+		}
 		if _, e = client.MutateAuthorizedWorkflowDB(ctx, workspace.MutateWorkflowDBParams{DBPath: path.Join(t.Root, "db/db.sqlite"), Statements: ops}); e != nil {
 			return out, fmt.Errorf("Could not create the selected tables. Existing tables cannot be replaced. Check the project database before retrying")
 		}
