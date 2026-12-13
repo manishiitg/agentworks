@@ -89,7 +89,7 @@ function Confirmation({ batch, close }: { batch: Batch; close: () => void }) {
   const ready = plans && count > 0 && linked.every(({ plan, dep }) => choices[plan.key]?.[dep.id])
   const targets = new Set(batch.agents.map(agent => agent.key))
   return createPortal(<dialog ref={ref} aria-labelledby="archive-remove-title" onCancel={event => { event.preventDefault(); if (!busy) close() }}
-    className="m-auto max-h-[85vh] w-[min(440px,94vw)] overflow-auto rounded-xl border border-border bg-popover p-5 text-sm text-foreground shadow-xl backdrop:bg-black/50">
+    className="m-auto max-h-[85vh] w-[min(440px,94vw)] overflow-auto rounded-xl border border-border bg-popover p-5 text-sm text-foreground shadow-xl backdrop:bg-overlay/50">
     <h2 id="archive-remove-title" className="text-base font-semibold">{count ? `Remove ${count} archived agent${count === 1 ? '' : 's'}?` : 'No agents ready to remove'}</h2>
     <p className="my-3 text-muted-foreground">This permanently deletes these agents, their saved chats and queued messages. Project files and other agents stay. This can’t be undone.</p>
     {!plans ? <p role="status">Checking linked work…</p> : <>

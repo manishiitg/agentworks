@@ -42,6 +42,7 @@ func TestAgentRemovalRequiresCurrentPreviewAndEveryChoice(t *testing.T) {
 // unrelated agents and reassigns only the selected linked work.
 // #4046: a removed agent's schedules need no choice; they run in their own chat and the preview says so.
 func TestAgentRemovalHTTPPreviewsThenRemovesAndSchedulesRunInOwnChat(t *testing.T) {
+	t.Setenv("WORKSPACE_FILE_STATE_DIR", t.TempDir())
 	f, _ := newExternalCrewCommandFixture(t)
 	ctx := internalBotRequestContext(t.Context(), "owner")
 	profile, err := f.api.agentProfiles.Resolve("work", 0, "owner")
