@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   defaultNotificationSoundPrefs,
+  initNotificationSoundUnlock,
   isAgentWorksForeground,
   loadNotificationSoundPrefs,
   normalizeSoundEvent,
@@ -143,5 +144,69 @@ describe('sound engine', () => {
     expect(playAlertSound('finished')).toBe(false)
     expect(playAlertSound('needs_you', { viaOsNotification: true })).toBe(false)
     expect(playAlertSound('needs_you', { viaOsNotification: false })).toBe(true)
+  })
+
+  it('defers AudioContext creation off pointerdown, detaches once unlocked, and skips when system sound is active in Electron (#7574)', async () => {
+    vi.useFakeTimers()
+    const constructed = vi.fn()
+    let resumeCalls = 0
+    class CountingAudioContext {
+      state = 'suspended'
+      resume = vi.fn(async () => {
+        resumeCalls += 1
+        this.state = 'running'
+      })
+      constructor() { constructed() }
+    }
+    ;(window as unknown as { AudioContext: typeof CountingAudioContext }).AudioContext = CountingAudioContext
+
+    try {
+      saveNotificationSoundPrefs({
+        enabled: true,
+        style: 'subtle',
+        volume: 'medium',
+        events: { needs_you: true, finished: false, failed: true },
+      })
+
+      initNotificationSoundUnlock()
+      window.dispatchEvent(new Event('pointerdown'))
+      // Must never construct AudioContext synchronously inside the gesture handler.
+      expect(constructed).toHaveBeenCalledTimes(0)
+
+      await vi.runAllTimersAsync()
+      await Promise.resolve()
+      expect(constructed).toHaveBeenCalledTimes(1)
+      expect(resumeCalls).toBe(1)
+
+      // Subsequent gestures after unlock must not re-invoke resume.
+      window.dispatchEvent(new Event('pointerdown'))
+      window.dispatchEvent(new Event('keydown'))
+      await vi.runAllTimersAsync()
+      expect(constructed).toHaveBeenCalledTimes(1)
+      expect(resumeCalls).toBe(1)
+
+      // When native OS system sound is selected in Electron, never instantiate Web Audio.
+      resetNotificationSoundStateForTests()
+      constructed.mockClear()
+      const win = window as unknown as { electronAPI?: { isNotificationWindowActive?: () => boolean } }
+      const origElectron = win.electronAPI
+      try {
+        win.electronAPI = { isNotificationWindowActive: () => false }
+        saveNotificationSoundPrefs({
+          enabled: true,
+          style: 'system',
+          volume: 'medium',
+          events: { needs_you: true, finished: false, failed: true },
+        })
+        initNotificationSoundUnlock()
+        window.dispatchEvent(new Event('pointerdown'))
+        await vi.runAllTimersAsync()
+        expect(constructed).toHaveBeenCalledTimes(0)
+      } finally {
+        win.electronAPI = origElectron
+      }
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

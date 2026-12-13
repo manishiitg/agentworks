@@ -97,7 +97,7 @@ import { useCommandDialogStore } from '../../stores/useCommandDialogStore'
 import { clampCodeSplitRatio, clampWorkSplitRatio, DEFAULT_CODE_SPLIT_RATIO, DEFAULT_TEAM_HUB_SPLIT_RATIO, isCompactSidePaneView, isWideCodePaneView, MAX_CODE_CHAT_RATIO, MIN_CODE_CHAT_RATIO } from './workSurfaceLayoutResolver'
 import { ProductWorkspaceShell } from '../../components/workspace/ProductWorkspaceShell'
 import { loadAgentProfileInteractionKinds, loadAgentProfileUIPanels } from '../../utils/agentProfileCapabilities'
-import { parseProductInteraction } from '../../../shared/session/interactions'
+import { WorkProjectConfigEventWatcher } from './WorkProjectConfigEventWatcher'
 import { retireWorkActivityCopies, belongsToWorkProject, findCanonicalWorkProjectTab, isWorkSideChatTab, markWorkProjectRuntimeDirty, workSideChatKey, workTabToKeepActive, type WorkRuntimeSelection } from './workTabs'
 import { ChatEmptyState, startInChat, useChatShareLines } from './ChatEmptyState'
 import { changeChatContext, chatSendMessageEvent } from './ChatContextItems'
@@ -1542,26 +1542,6 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
       .catch(() => { if (!cancelled) setProductCommands([]) })
     return () => { cancelled = true; setProductCommands([]) }
   }, [product])
-  const activeSessionEvents = useChatStore(state => {
-    const sessionId = tabId ? state.chatTabs[tabId]?.sessionId : undefined
-    return sessionId ? state.tabEvents[sessionId] : undefined
-  })
-  const projectConfigRefreshToken = useMemo(() => (activeSessionEvents || [])
-    .filter(event => {
-      const interaction = parseProductInteraction(event)
-      return (interaction?.product === product.profileId && projectRefreshInteractionKinds.has(interaction.kind)) ||
-        // Backward compatibility for events persisted before typed product interactions.
-        event.type === 'work_workflow_references_updated'
-    })
-    .map(event => event.id || event.timestamp || '')
-    .join('|'), [activeSessionEvents, product.profileId, projectRefreshInteractionKinds])
-  const handledProjectConfigRefreshToken = useRef('')
-
-  useEffect(() => {
-    if (!projectConfigRefreshToken || projectConfigRefreshToken === handledProjectConfigRefreshToken.current) return
-    handledProjectConfigRefreshToken.current = projectConfigRefreshToken
-    void refresh()
-  }, [projectConfigRefreshToken, refresh])
   const [creating, setCreating] = useState(false)
   const [createOpen, setCreateOpen] = useState(false)
   const [setupDone, setSetupDone] = useState<{ projectId: string; results: FolderSetupResult[] } | null>(null)
@@ -1783,6 +1763,13 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
   // Team Hub opens full workspace width by default (#5684); clicking the left-edge Chat tab or a card Ask button
   // reopens chat side-by-side at 40/60, and leaving Team Hub resets back to full-width for the next visit.
   const [teamHubChatOpen, setTeamHubChatOpen] = useState(false)
+  const expandedTeamHubRef = useRef(false)
+  const handleOpenChat = useCallback(() => {
+    if (expandedTeamHubRef.current) setTeamHubChatOpen(true)
+    openChatPane()
+  }, [openChatPane])
+  const handleCloseWorkspace = useCallback(() => setPanelOpen(false), [setPanelOpen])
+  const handleOpenWorkspace = useCallback(() => setPanelOpen(true), [setPanelOpen])
   // All split classes derive from the shared layout resolver: one decision
   // point for every flag combination (see workSurfaceLayoutResolver.ts).
   const [createError, setCreateError] = useState<string | null>(null)
@@ -2589,6 +2576,12 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
     <div className="flex h-full min-h-0 bg-background">
       <UpdateProgressToast />
       <GlobalHumanFeedbackPrompt />
+      <WorkProjectConfigEventWatcher
+        tabId={tabId}
+        profileId={product.profileId}
+        refreshInteractionKinds={projectRefreshInteractionKinds}
+        onRefresh={refresh}
+      />
       <PerfProfiler id="left_menu">
         <ModePresetBar
           productControl={topBarControl}
@@ -2783,15 +2776,12 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
             )
             const toolTabActive = Boolean(sidebarToolTab)
             const expandedTeamHub = !isWorkSessionRun(selected) && workspaceView === 'mcp' && accessPageOpen
+            expandedTeamHubRef.current = expandedTeamHub
             const widePane = isWideCodePaneView(workspaceView) || expandedTeamHub
             // A pinned left-menu Terminal or Preview tab owns the full canvas; hide the right Changes/workspace
             // pane without changing panelOpen so switching back to a chat restores it immediately (#6512).
             const effectivePanelOpen = !panelHidden && !firstChatPending && !toolTabActive && (isShared || panelOpen)
             const teamHubFullWidth = expandedTeamHub && effectivePanelOpen && !teamHubChatOpen
-            const handleOpenChat = () => {
-              if (expandedTeamHub) setTeamHubChatOpen(true)
-              openChatPane()
-            }
             return (
             <ProductWorkspaceShell
               divider={null}
@@ -2815,12 +2805,12 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
               showToolbar={(!!terminalConversation || !!sidebarToolTab || !isShared) && !mobileCompanionSurface}
               chatOpen={!!terminalConversation || !!sidebarToolTab || panelHidden || firstChatPending || (!isShared && chatOpen && !teamHubFullWidth)} panelOpen={effectivePanelOpen} splitRatio={workspaceView === 'dashboard' ? splitRatio : expandedTeamHub ? teamHubSplitRatio : widePane ? codeSplitRatio : 0.5}
               retainWorkspace={!chatOnly}
-              onCloseWorkspace={isShared || panelHidden || firstChatPending || toolTabActive ? undefined : () => setPanelOpen(false)}
+              onCloseWorkspace={isShared || panelHidden || firstChatPending || toolTabActive ? undefined : handleCloseWorkspace}
               // Full-screen project pages (Autopilot) have Back to the chat; no edge Chat tab there (owner, 9 Dec).
               showChatReopenControl={!isShared && !teamHubFullWidth}
               mobilePane={terminalConversation || sidebarToolTab || panelHidden ? 'chat' : mobilePane}
               onMobilePaneChange={panelHidden || toolTabActive ? undefined : pane => { if (pane === 'chat') handleOpenChat(); else selectWorkspaceView('context') }}
-              onOpenChat={handleOpenChat} onOpenWorkspace={() => setPanelOpen(true)}
+              onOpenChat={handleOpenChat} onOpenWorkspace={handleOpenWorkspace}
               tabs={isShared && terminalConversation ? <TerminalConversationHeader selection={terminalConversation} close={closeTerminalConversation} /> : isShared && sidebarToolTab ? activeCenterHeader?.node : workChatTabsNode || <div className="min-w-0 flex-1" />}
               toolbar={<><WorkWorkspaceToolbar tabId={tabId ?? undefined} onOpenChat={handleOpenChat} projectId={paneProject?.id ?? selected.id} mainProjectId={selected.id} sessionId={activeSessionId || ''} workspacePath={paneProject?.workspacePath ?? selected.workspacePath} view={workspaceView} onViewChange={selectWorkspaceView} enabledPanels={workspacePanels} readOnly={isWorkSessionRun(paneProject ?? selected)} showShell={showShell} hideMacOnly={Boolean(activeOnlineProject)} showActivityMonitor={!showProviders && !showSchedulesOverview && !adminPage} /></>}
               chatProps={{ 'data-tour': 'crew-chat' } as React.HTMLAttributes<HTMLElement>}

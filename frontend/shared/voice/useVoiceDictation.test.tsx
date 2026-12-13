@@ -198,3 +198,34 @@ it('aborts a pending release tail cleanly on cancel() without flushing or sendin
   await act(async () => { vi.advanceTimersByTime(300) })
   expect(ws.sent).toHaveLength(0)
 })
+
+it('streams 60Hz mic level updates via onLevel without re-rendering React (#7574)', async () => {
+  const rafQueue: Array<FrameRequestCallback> = []
+  vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+    rafQueue.push(cb)
+    return rafQueue.length
+  })
+
+  let renders = 0
+  const levels: number[] = []
+  let handle!: ReturnType<typeof useVoiceDictation>
+  function LevelHarness() {
+    renders += 1
+    handle = useVoiceDictation({
+      streamUrl: () => 'ws://localhost/api/voice/stream',
+      onLevel: value => levels.push(value),
+    })
+    return null
+  }
+
+  await act(async () => { root.render(<LevelHarness />) })
+  await act(async () => { await handle.start() })
+
+  const rendersAfterStart = renders
+  for (let i = 0; i < 60; i++) {
+    rafQueue.shift()?.(i * 16)
+  }
+
+  expect(levels.length).toBeGreaterThanOrEqual(60)
+  expect(renders).toBe(rendersAfterStart)
+})
