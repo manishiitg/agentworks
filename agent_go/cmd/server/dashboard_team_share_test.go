@@ -371,7 +371,7 @@ func TestArtifactTeamCopyA4StrictStampedOwnership(t *testing.T) {
 }
 
 // #7736: an unowned workflow used to lose even the sole selected app assistant.
-func TestAppWorkflowRouteUsesOnlySelectedOwner(t *testing.T) {
+func TestAppWorkflowRouteUsesSelectedOwnerOrSoleAppAgent(t *testing.T) {
 	for _, tc := range []struct {
 		owner      string
 		agents     []string
@@ -381,7 +381,7 @@ func TestAppWorkflowRouteUsesOnlySelectedOwner(t *testing.T) {
 		{"", []string{"a"}, false, "a"},
 		{"", []string{"a", "b"}, false, ""},
 		{"src:chat:b", []string{"a", "b"}, false, "b"},
-		{"src:chat:b", []string{"a"}, false, ""},
+		{"src:chat:b", []string{"a"}, false, "a"},
 		{"src:chat:b", nil, true, "workflow"},
 	} {
 		if got := appWorkflowRoute(tc.standalone, "src", tc.owner, tc.agents); got != tc.want {
