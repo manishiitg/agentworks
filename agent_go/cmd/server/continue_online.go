@@ -155,25 +155,34 @@ type continueOnlineDone struct {
 	FollowUp string `json:"follow_up,omitempty"`
 }
 
-// collectContinueOnline reads the chat and decides where it goes and what is copied. A missing Team or sign-in is a
-// Problem returned to the Mac agent, not an error.
-func (api *StreamingAPI) collectContinueOnline(ctx context.Context, userID, macProject, chatKey string) (*continueOnlinePlan, error) {
+func destinationSource(ctx context.Context, userID, macProject, chatKey string) (ProductConversationRecord, crewroot.Roots, error) {
 	chatKey = strings.TrimSpace(chatKey)
 	if chatKey == "" {
 		chatKey = macProject
 	}
 	doc, err := defaultProductConversationRegistryStore().loadDocument(ctx, productConversationRegistryPath(userID))
 	if err != nil {
-		return nil, err
+		return ProductConversationRecord{}, crewroot.Roots{}, err
 	}
 	record, ok := doc.Entries[productConversationRegistryEntryKey(crewProfileID, chatKey)]
 	if !ok || record.ConversationKey != chatKey || crewResourceProjectID(record.ConversationKey) != macProject {
-		return nil, fmt.Errorf("this chat has nothing saved yet; send it a message first")
+		return ProductConversationRecord{}, crewroot.Roots{}, fmt.Errorf("this chat has nothing saved yet; send it a message first")
 	}
 	roots, found, err := crewStorageRoots(record.WorkspacePath)
 	if err != nil || !found || roots.Owner != userID {
-		return nil, fmt.Errorf("only your own chat in your own project can continue online")
+		return ProductConversationRecord{}, crewroot.Roots{}, fmt.Errorf("only your own chat in your own project can continue online")
 	}
+	return record, roots, nil
+}
+
+// collectContinueOnline reads the chat and decides where it goes and what is copied. A missing Team or sign-in is a
+// Problem returned to the Mac agent, not an error.
+func (api *StreamingAPI) collectContinueOnline(ctx context.Context, userID, macProject, chatKey string) (*continueOnlinePlan, error) {
+	record, roots, err := destinationSource(ctx, userID, macProject, chatKey)
+	if err != nil {
+		return nil, err
+	}
+	chatKey = record.ConversationKey
 	plan := &continueOnlinePlan{Chat: firstNonEmptyTrimmed(record.Title, "Agent"), macProject: macProject, macRoot: roots.Virtual, files: roots.Files, Repos: []continueOnlineRepo{}, Files: []continueOnlineFile{}, Setup: []continueOnlineFile{}, Skipped: []string{}}
 	plan.macName = continueOnlineProjectName(ctx, record.WorkspacePath, roots)
 	plan.sourceKey = chatKey

@@ -7,16 +7,17 @@ import (
 // Only the last runtime selection and dependency counts are portable hints.
 // A connection ID belongs to its own installation, not to the next agent.
 type agentRequirements struct {
-	connection string // source only
-	Provider   string `json:"last_provider,omitempty"`
-	Model      string `json:"last_model,omitempty"`
-	Effort     string `json:"last_effort,omitempty"`
-	MCPs       int    `json:"selected_servers"`
-	Skills     int    `json:"selected_skills"`
+	connection string   // source only
+	selected   []string // source only
+	Provider   string   `json:"last_provider,omitempty"`
+	Model      string   `json:"last_model,omitempty"`
+	Effort     string   `json:"last_effort,omitempty"`
+	MCPs       int      `json:"selected_servers"`
+	Skills     int      `json:"selected_skills"`
 }
 
 func requirementsFromChat(r ProductConversationRecord) agentRequirements {
-	return agentRequirements{connection: r.ConnectionID, Provider: r.Provider, Model: r.ModelID, Effort: r.ReasoningEffort,
+	return agentRequirements{selected: r.SelectedSkills, connection: r.ConnectionID, Provider: r.Provider, Model: r.ModelID, Effort: r.ReasoningEffort,
 		MCPs: len(r.EnabledServers), Skills: len(r.SelectedSkills)}
 }
 
