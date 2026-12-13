@@ -89,9 +89,8 @@ type workerForwardPlan struct {
 
 // planWorkerForwardFor is the pure decision: the chat's identity, the card's kind, the running turn's trigger,
 // and whether the turn was typed directly by the person in the app.
-// Owner 13 Dec (reversing 8 Dec): worker Next steps cards and plain-text replies on person-typed turns both count
-// down to the parent after the worker's wait (default 15 min) if the person doesn't respond; plain-text replies
-// forward only for person-typed turns so peer/background chatter stays quiet.
+// Owner 13 Dec: worker question cards and Next steps cards count down to the parent after the worker's wait
+// (default 15 min) if the person doesn't respond — including on person-typed turns. Plain-text replies do not forward.
 func planWorkerForwardFor(identity ProductAgentIdentity, parentName, requestKind, turnTrigger string, external, alreadyForwarded, personTurn bool) workerForwardPlan {
 	plan := workerForwardPlan{Parent: parentName, ParentKey: strings.TrimSpace(identity.ForkedFrom)}
 	switch {
@@ -105,8 +104,6 @@ func planWorkerForwardFor(identity ProductAgentIdentity, parentName, requestKind
 		plan.Reason = "not_worker"
 	case requestKind == "command_approval":
 		plan.Reason = "command_approval"
-	case requestKind == "reply" && !personTurn:
-		plan.Reason = "non_person_reply"
 	case turnTrigger == workerForwardTrigger:
 		plan.Reason = "one_level"
 	default:

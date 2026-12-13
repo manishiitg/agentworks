@@ -39,10 +39,6 @@ func TestWorkerForwardWaitRules(t *testing.T) {
 		{"next card on person turn forwards", worker(nil), "next_card", "", true, 15, ""},
 		{"next card on unattended turn forwards", worker(nil), "next_card", "cron", false, 15, ""},
 		{"next card on parent or agent turn forwards", worker(nil), "next_card", "", false, 15, ""},
-		{"plain reply on person turn forwards", worker(nil), "reply", "", true, 15, ""},
-		{"plain reply on unattended turn stays silent", worker(nil), "reply", "cron", false, 0, "non_person_reply"},
-		{"plain reply on agent turn stays silent", worker(nil), "reply", "", false, 0, "non_person_reply"},
-		{"plain reply one level up only", worker(nil), "reply", workerForwardTrigger, true, 0, "one_level"},
 		{"one level up only", worker(nil), "question", workerForwardTrigger, false, 0, "one_level"},
 		{"worker switched off", ProductAgentIdentity{ForkedFrom: "chat-parent", Worker: &off}, "question", "", false, 0, "not_worker"},
 		{"no parent", ProductAgentIdentity{Worker: &on}, "question", "", false, 0, "no_parent"},
@@ -514,8 +510,8 @@ func TestWorkerNextCardForwardedAndParentTurnDoNotResurrect(t *testing.T) {
 	restart()
 
 	api := &StreamingAPI{
-		eventStore:               events.NewEventStore(200),
-		activeSessions:           make(map[string]*ActiveSessionInfo),
+		eventStore:                events.NewEventStore(200),
+		activeSessions:            make(map[string]*ActiveSessionInfo),
 		trackedWorkflowExecutions: make(map[string]*TrackedWorkflowExecution),
 	}
 	cardReply := "Checked releases.\n\n```next\n{\"summary\":\"SDK 1.5.7 checked\",\"question\":\"Build subagent support?\",\"options\":[\"Yes, build it\",\"Not now\"]}\n```"
@@ -614,99 +610,6 @@ func TestWorkerNextCardForwardedAndParentTurnDoNotResurrect(t *testing.T) {
 	}
 }
 
-func TestWorkerPlainReplyForward(t *testing.T) {
-	// latestTurnPlainReply extracts a person's clean query + plain reply, skipping ```next cards and agent_message turns.
-	personUM := unifiedevents.NewUserMessageEvent(0, "Check why Cursor tests failed\n\n⚙️ Turn context: Current local time: Sunday", "user")
-	plainComp := unifiedevents.NewUnifiedCompletionEvent("coding_agent", "retained", "", "Fixed in PR #9999; needs a backend restart to verify live.", "success", 0, 1)
-	rows := []events.Event{
-		{ID: "u-1", Type: "user_message", Data: unifiedevents.NewAgentEvent(personUM)},
-		{ID: "r-1", Type: "unified_completion", Data: unifiedevents.NewAgentEvent(plainComp)},
-	}
-	evID, replyText, userQuery, ok := latestTurnPlainReply(rows)
-	if !ok || evID != "r-1" || userQuery != "Check why Cursor tests failed" || !strings.Contains(replyText, "PR #9999") {
-		t.Fatalf("latestTurnPlainReply unexpected result: ok=%t id=%q query=%q reply=%q", ok, evID, userQuery, replyText)
-	}
-
-	// Replies ending in a ```next card are handled as next_card, not plain reply.
-	cardComp := unifiedevents.NewUnifiedCompletionEvent("coding_agent", "retained", "", "Done.\n\n```next\n{\"summary\":\"ok\",\"question\":\"Ship?\",\"options\":[\"Yes\"]}\n```", "success", 0, 1)
-	if _, _, _, ok := latestTurnPlainReply([]events.Event{
-		rows[0],
-		{ID: "r-card", Type: "unified_completion", Data: unifiedevents.NewAgentEvent(cardComp)},
-	}); ok {
-		t.Fatal("latestTurnPlainReply must return false when reply ends with a next card")
-	}
-
-	// Agent-message turns must not be treated as person plain replies.
-	agentUM := unifiedevents.NewUserMessageEvent(0, "FYI from peer", "user")
-	agentUM.Metadata = map[string]interface{}{"source": "agent_message"}
-	if _, _, _, ok := latestTurnPlainReply([]events.Event{
-		{ID: "u-agent", Type: "user_message", Data: unifiedevents.NewAgentEvent(agentUM)},
-		rows[1],
-	}); ok {
-		t.Fatal("latestTurnPlainReply must return false for non-person agent_message turns")
-	}
-
-	// Truncation is rune-safe.
-	if got := truncateWorkerForwardRunes("hello world", 5); got != "hello…" {
-		t.Fatalf("truncateWorkerForwardRunes got %q, want %q", got, "hello…")
-	}
-
-	// Plain-reply forward text tells the parent not to ping-pong back unless action is needed.
-	card := &workerNextCard{
-		Kind:      workerForwardKindReply,
-		EventID:   "r-1",
-		At:        time.Now().Add(time.Hour),
-		Minutes:   15,
-		Parent:    "Parent chat",
-		ParentKey: "crew-1:chat:parent",
-		Owner:     "default",
-		UserQuery: userQuery,
-		ReplyText: replyText,
-	}
-	msg := workerPlainReplyText("cursor fixes", "agent:user/chat-cursor", card, "timer")
-	if !strings.Contains(msg, "Person asked: Check why Cursor tests failed") ||
-		!strings.Contains(msg, "PR #9999") ||
-		!strings.Contains(msg, "otherwise do not message the worker back") {
-		t.Fatalf("unexpected workerPlainReplyText: %s", msg)
-	}
-
-	// Forwarding a plain reply clears the countdown and does NOT set workerAwaitingParent (no stuck waiting state).
-	dismissedFile := filepath.Join(t.TempDir(), "next-card-dismissed.json")
-	restorePath := nextCardDismissedPath
-	nextCardDismissedPath = func() (string, error) { return dismissedFile, nil }
-	t.Cleanup(func() {
-		nextCardDismissedPath = restorePath
-		nextCardsWaitingMu.Lock()
-		nextCards, nextCardDismissed, nextCardActive = map[string]nextCardEntry{}, nil, nil
-		nextCardsWaitingMu.Unlock()
-	})
-	api := &StreamingAPI{eventStore: events.NewEventStore(50)}
-	session := "worker-plain-reply-fwd"
-	workerNextCardsMu.Lock()
-	workerNextCards[session] = card
-	workerNextCardsMu.Unlock()
-	if err := api.workerQuestionForwardAction(session, workerNextCardPromptID, "now"); err != nil {
-		t.Fatalf("send plain reply now: %v", err)
-	}
-	if at, _ := workerNextCardDue(session); at != nil {
-		t.Fatal("forwarded plain reply should clear countdown")
-	}
-	if got := api.workerAwaitingParent(session); got != "" {
-		t.Fatalf("plain reply forward must not leave worker awaiting parent, got %q", got)
-	}
-
-	// Keep for me cancels a plain reply countdown cleanly.
-	workerNextCardsMu.Lock()
-	workerNextCards[session] = &workerNextCard{Kind: workerForwardKindReply, EventID: "r-2", At: time.Now().Add(time.Hour), Minutes: 15, Parent: "Parent chat", ParentKey: "crew-1:chat:parent"}
-	workerNextCardsMu.Unlock()
-	if err := api.workerQuestionForwardAction(session, workerNextCardPromptID, "keep"); err != nil {
-		t.Fatalf("keep plain reply: %v", err)
-	}
-	if at, _ := workerNextCardDue(session); at != nil {
-		t.Fatal("keep should cancel plain reply countdown")
-	}
-}
-
 func TestNextCardsAndWorkerCountdownsSurviveRestart(t *testing.T) {
 	dir := t.TempDir()
 	restoreDismissed := nextCardDismissedPath
@@ -730,6 +633,7 @@ func TestNextCardsAndWorkerCountdownsSurviveRestart(t *testing.T) {
 	clearMemory()
 	t.Cleanup(func() {
 		clearMemory()
+		workerForwardsOut.Delete("sess-alice-overdue")
 		nextCardDismissedPath = restoreDismissed
 		workerNextCardRestoreOverdueDelay = restoreOverdue
 	})
@@ -740,7 +644,7 @@ func TestNextCardsAndWorkerCountdownsSurviveRestart(t *testing.T) {
 		trackedWorkflowExecutions: make(map[string]*TrackedWorkflowExecution),
 	}
 
-	// 1. Save an active Next steps card (alice) and a plain-reply worker countdown (alice) + another user's card (bob).
+	// 1. Save an active Next steps card (alice), two worker next-card countdowns (alice) + another user's card (bob).
 	cardAlice := &apicontract.RuntimeNextCard{
 		EventID:  "ev-alice-1",
 		Summary:  "Ready to ship",
@@ -760,20 +664,19 @@ func TestNextCardsAndWorkerCountdownsSurviveRestart(t *testing.T) {
 	futureAt := time.Now().Add(10 * time.Minute).UTC()
 	overdueAt := time.Now().Add(-2 * time.Minute).UTC()
 	workerNextCardsMu.Lock()
-	workerNextCards["sess-alice-reply"] = &workerNextCard{
-		Kind:          workerForwardKindReply,
-		EventID:       "ev-alice-reply-1",
+	workerNextCards["sess-alice-countdown"] = &workerNextCard{
+		EventID:       "ev-alice-countdown-1",
 		At:            futureAt,
 		Minutes:       15,
 		Parent:        "Parent Alice",
 		ParentKey:     "crew:chat:parent-alice",
 		Owner:         "alice",
 		WorkspacePath: "Crew/proj-alice",
-		UserQuery:     "Fix the bug",
-		ReplyText:     "Fixed in main.",
+		Summary:       "Fix ready",
+		Question:      "Merge PR?",
+		Options:       []string{"Merge", "Wait"},
 	}
 	workerNextCards["sess-alice-overdue"] = &workerNextCard{
-		Kind:          workerForwardKindReply,
 		EventID:       "ev-alice-overdue-1",
 		At:            overdueAt,
 		Minutes:       15,
@@ -781,15 +684,29 @@ func TestNextCardsAndWorkerCountdownsSurviveRestart(t *testing.T) {
 		ParentKey:     "crew:chat:parent-alice",
 		Owner:         "alice",
 		WorkspacePath: "Crew/proj-alice",
-		UserQuery:     "Overdue ask",
-		ReplyText:     "Done earlier.",
+		Summary:       "Overdue ask",
+		Question:      "Proceed?",
+		Options:       []string{"Yes"},
 	}
 	saveWorkerNextCardsLocked()
 	workerNextCardsMu.Unlock()
 
+	// Also inject a legacy kind="reply" entry into worker-next-cards.json to verify startup prunes it.
+	rawSaved, err := os.ReadFile(filepath.Join(dir, "worker-next-cards.json"))
+	if err != nil {
+		t.Fatalf("read worker-next-cards.json: %v", err)
+	}
+	legacyReplyEntry := `,"sess-legacy-reply":{"kind":"reply","event_id":"ev-legacy","at":"` + futureAt.Format(time.RFC3339Nano) + `","minutes":15,"parent":"Parent Alice","parent_key":"crew:chat:parent-alice","owner":"alice","workspace_path":"Crew/proj-alice"}`
+	if err := os.WriteFile(filepath.Join(dir, "worker-next-cards.json"), []byte(strings.TrimSuffix(string(rawSaved), "}")+legacyReplyEntry+"}"), 0o600); err != nil {
+		t.Fatalf("write legacy worker-next-cards.json: %v", err)
+	}
+
 	// 2. Simulate full server restart: wipe all in-memory maps and recover from disk (no SQLite events exist).
 	clearMemory()
 	api.recoverNextCardsAndWorkerCountdowns()
+	if at, _ := workerNextCardDue("sess-legacy-reply"); at != nil {
+		t.Fatal("legacy persisted plain-reply countdown should be pruned on restart")
+	}
 
 	// Verify multi-user isolation in collectActiveSessions: alice sees her idle pending sessions, never bob's.
 	t.Setenv("MULTI_USER_MODE", "true")
@@ -808,10 +725,10 @@ func TestNextCardsAndWorkerCountdownsSurviveRestart(t *testing.T) {
 		!aliceCardSession.RuntimeState.NextCardWaiting {
 		t.Fatalf("expected restored idle session with NextCard for sess-alice-card, got %+v", aliceCardSession)
 	}
-	aliceReplySession := byID["sess-alice-reply"]
-	if aliceReplySession == nil || aliceReplySession.Status != "idle" || aliceReplySession.RuntimeState == nil ||
-		aliceReplySession.RuntimeState.ForwardAt == nil || aliceReplySession.RuntimeState.ForwardParent != "Parent Alice" {
-		t.Fatalf("expected restored idle session with ForwardAt for sess-alice-reply, got %+v", aliceReplySession)
+	aliceCountdownSession := byID["sess-alice-countdown"]
+	if aliceCountdownSession == nil || aliceCountdownSession.Status != "idle" || aliceCountdownSession.RuntimeState == nil ||
+		aliceCountdownSession.RuntimeState.ForwardAt == nil || aliceCountdownSession.RuntimeState.ForwardParent != "Parent Alice" {
+		t.Fatalf("expected restored idle session with ForwardAt for sess-alice-countdown, got %+v", aliceCountdownSession)
 	}
 
 	// 3. Re-armed overdue timer fires shortly after startup and clears itself from memory + disk.
@@ -826,16 +743,16 @@ func TestNextCardsAndWorkerCountdownsSurviveRestart(t *testing.T) {
 		t.Fatal("overdue restored worker countdown should have fired and cleared itself")
 	}
 
-	// 4. Dismissing sess-alice-card and keeping sess-alice-reply removes both from disk across another restart.
+	// 4. Dismissing sess-alice-card and keeping sess-alice-countdown removes both from disk across another restart.
 	api.dismissNextCard("sess-alice-card")
-	if err := api.workerQuestionForwardAction("sess-alice-reply", workerNextCardPromptID, "keep"); err != nil {
+	if err := api.workerQuestionForwardAction("sess-alice-countdown", workerNextCardPromptID, "keep"); err != nil {
 		t.Fatalf("keep restored countdown: %v", err)
 	}
 	clearMemory()
 	api.recoverNextCardsAndWorkerCountdowns()
 	sessionsAfter := api.collectActiveSessions(aliceCtx)
 	for _, s := range sessionsAfter {
-		if s.SessionID == "sess-alice-card" || s.SessionID == "sess-alice-reply" || s.SessionID == "sess-alice-overdue" {
+		if s.SessionID == "sess-alice-card" || s.SessionID == "sess-alice-countdown" || s.SessionID == "sess-alice-overdue" || s.SessionID == "sess-legacy-reply" {
 			t.Fatalf("cleared card/countdown resurrected after second restart: %+v", s)
 		}
 	}
