@@ -34,35 +34,30 @@ vi.mock('../../services/liveFeed', () => ({ liveFeed: { subscribe: () => () => {
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
 // The Team Hub tabs are Today, Live, People, Agents, Sync, Release process and Kit; there is no Activity or Decisions tab (#4730, #5666, #6033, #6041, #6077, #6084).
-it('opens on Catch up, keeps three daily tabs, and opens Live, People, Agents and Files from the side links', async () => {
+it('keeps activity and agent links inside People, and project tools under More (#7552)', async () => {
   const host = document.createElement('div')
   document.body.append(host)
   const root = createRoot(host)
   const tab = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(button => button.textContent?.startsWith(name))!
-  const link = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')].find(button => button.textContent?.trim() === name)!
   try {
     await act(async () => root.render(<TeamTab projectId="one" />))
-    // Owner, 8 Dec (team-tabs-naming-mockup v2): Catch up is the landing tab; always-on agents have their own tab.
-    expect(tab('Catch up').getAttribute('aria-selected')).toBe('true')
+    expect(tab('Get set up').getAttribute('aria-selected')).toBe('true')
+    await act(async () => tab('Catch up').click())
     expect(host.querySelector('section[aria-label="Catch up"]')).not.toBeNull()
-    expect(host.querySelector('section[aria-label="Always-on agents"]')).toBeNull()
-    await act(async () => tab('Always-on agents').click())
+    await act(async () => tab('More').click())
+    await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === 'Always-on agents')!.click())
     expect(host.querySelector('section[aria-label="Always-on agents"]')).not.toBeNull()
     expect(host.querySelector('section[aria-label="Always-on schedules"]')).not.toBeNull()
-    expect(tab('Release process')).toBeUndefined()
-    await act(async () => link('Live').click())
-    expect(host.querySelector('section[aria-label="Live team board"]')).not.toBeNull()
-    await act(async () => link('Agents').click())
-    expect(host.querySelector('section[aria-label="Agents"]')).not.toBeNull()
-    await act(async () => link('People').click())
-    expect(host.querySelector('section[aria-label="People"]')).not.toBeNull()
+    for (const [section, label] of [['live', 'Live team board'], ['agents', 'Agents']] as const) {
+      await act(async () => openCrewAccess('one', '', 'team', section))
+      expect(tab('People').getAttribute('aria-selected')).toBe('true')
+      expect(host.querySelector(`section[aria-label="${label}"]`)?.closest('details')?.open).toBe(true)
+    }
     await act(async () => openCrewAccess('one', '', 'team', 'sync'))
-    expect(link('Files').getAttribute('aria-pressed')).toBe('true')
-    // Owner, 11 Dec: an online project (no Team of its own) opens the same page, with its agents and its people.
+    expect(tab('More').getAttribute('aria-selected')).toBe('true')
     await act(async () => root.render(<TeamTab projectId="off" people={<p>Co-owners</p>} agents={<p>My agents</p>} />))
-    expect([...host.querySelectorAll('[role="tab"]')].map(item => item.textContent)).toEqual(['Agents', 'People'])
-    await act(async () => tab('Agents').click()); expect(host.textContent).toContain('My agents')
-    await act(async () => tab('People').click()); expect(host.textContent).toContain('Co-owners')
+    expect(host.textContent).toContain('My agents')
+    expect(host.textContent).toContain('Co-owners')
     await act(async () => root.render(<TeamTab projectId="off" />))
     expect(host.querySelector('[role="tablist"]')).toBeNull()
     expect(host.querySelector('section[aria-label="People"]')).not.toBeNull()
@@ -77,12 +72,12 @@ it('deep-links into Get set up with progress and keeps the tab when the server l
  try {
   await act(async()=>{openCrewAccess('setups-project','','team','setups');root.render(<TeamTab projectId="setups-project"/>)})
   const tabs=()=>[...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
-  expect(tabs().map(tab=>tab.textContent?.replace(/\s+/g,' ').trim())).toEqual(['Catch up','Always-on agents','Get set up1 left','Instructions','Ship it'])
+  expect(tabs().map(tab=>tab.textContent?.replace(/\s+/g,' ').trim())).toEqual(['Get set up1 left','People','Catch up','More'])
   const setup=()=>tabs().find(tab=>tab.textContent?.startsWith('Get set up'))!
   expect(setup().getAttribute('aria-selected')).toBe('true')
   expect(host.textContent).toContain('Example setup');expect(host.textContent).toContain('you: 1 of 2');expect(host.textContent).toContain('Colleague✓')
   await act(async()=>setup().dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true})))
-  expect(document.activeElement).toBe(tabs()[3])
+  expect(document.activeElement).toBe(tabs()[1])
   setupState.data={setups:[],to_do:0}
   await act(async()=>root.render(<TeamTab projectId="setups-project"/>))
   expect(tabs().some(tab=>tab.textContent?.startsWith('Get set up'))).toBe(true)

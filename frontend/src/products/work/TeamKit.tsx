@@ -7,6 +7,7 @@ import { changeTeamWay, teamFailure, teamKit, teamRequest, type TeamKitItem, typ
 import { TeamSetups, type TeamSetupList } from './TeamSetups'
 import { TeamCommands } from './TeamCommands'
 import { TeamSchedules } from './TeamSchedules'
+import { DefaultPluginsPanel } from './DefaultPluginsPanel'
 import { TeamThemes } from './TeamThemes'
 import { TID } from '../../testids'
 
@@ -102,7 +103,7 @@ function ByPerson({ view }: { view: TeamKitView }) {
   </div>
 }
 
-export function TeamKit({ target, projectId, list, refreshKey, folder }: { target: TeamTarget; projectId: string; list?: TeamSetupList; refreshKey: number; folder?: string }) {
+export function TeamKit({ target, projectId, list, refreshKey, folder, workspacePath }: { workspacePath?: string; target: TeamTarget; projectId: string; list?: TeamSetupList; refreshKey: number; folder?: string }) {
   const { view, error } = useTeamKit(target, refreshKey)
   const [byPerson, setByPerson] = useState(false)
   const [stepOpen, setStepOpen] = useState(false)
@@ -129,11 +130,12 @@ export function TeamKit({ target, projectId, list, refreshKey, folder }: { targe
     ['Commands', <TeamCommands target={target} folder={folder} />],
   ]
   return <div data-testid={TID.TEAM_KIT} className="space-y-5 text-sm">
+    {view && view.total > 0 && <div className="space-y-2 rounded-xl bg-primary/10 p-3 text-xs font-medium text-primary">
+      <div className="flex flex-wrap justify-between gap-1"><span>{view.missing ? 'Finish your setup' : 'No pending steps'}</span><span>{view.missing} missing of {view.total}</span></div>
+      <progress className="block h-1.5 w-full accent-primary" aria-label="Setup items with no action pending" max={view.total} value={view.total - view.missing} />
+    </div>}
     <section aria-label="Your agent sets up" className={group}>
-      {heading('Your agent sets up', 'Steps and tools the Team asked for. Your agent does them; you only sign in or give a key by name.',
-        view && view.total > 0 && (view.missing > 0
-          ? <span className="rounded-full border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-400">{view.missing} missing for you</span>
-          : <span className="text-[11px] font-medium text-emerald-500">All set ✓</span>))}
+      {heading('Your agent sets up', 'Steps and tools the Team asked for. Your agent does them; you only sign in or give a key by name.')}
       {error && !view && <p role="alert" className="text-xs text-destructive">{error}</p>}
       {view && byPerson ? <ByPerson view={view} /> : <>
         {setUp.length > 0 && <ul className="space-y-1.5">{setUp.map(item => <KitRow key={item.id} item={item} names={names} target={target} projectId={projectId} onChanged={setLine} />)}</ul>}
@@ -151,6 +153,10 @@ export function TeamKit({ target, projectId, list, refreshKey, folder }: { targe
     </section>}
     <section aria-label="Add if you want" className={group}>
       {heading('Add if you want', 'Copies for your own app. Optional.')}
+      {workspacePath?.startsWith('Crew/') && <details className="rounded-xl border border-border bg-muted/20 px-3 py-2">
+        <summary className="cursor-pointer text-sm font-medium">Project plugins</summary>
+        <DefaultPluginsPanel workspacePath={workspacePath} />
+      </details>}
       {optional.map(([title, content]) => <details key={title} className="rounded-xl border border-border bg-muted/20 px-3 py-2">
         <summary className="cursor-pointer text-sm font-medium">{title}</summary>
         <div className="pt-2">{content}</div>

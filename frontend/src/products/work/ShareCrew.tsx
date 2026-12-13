@@ -31,7 +31,7 @@ const toOwnAgent = (projectId: string, draft: string) => {
  * agents follow People. The server writes every line and says what this person may change; the page prints it and
  * sends their change to the existing routes. The same page for the owner and every teammate.
  */
-export function ShareCrew({ projectId, onBack, goOnline, people }: { projectId: string; onBack?: () => void; goOnline?: TeamGoOnline; people?: ReactNode }) {
+export function ShareCrew({ projectId, onBack, goOnline, people, workspacePath }: { projectId: string; workspacePath?: string; onBack?: () => void; goOnline?: TeamGoOnline; people?: ReactNode }) {
   const state = useTeamTab(projectId)
   const { target } = state
   const [page, setPage] = useState<CrewSharePage>()
@@ -69,7 +69,7 @@ export function ShareCrew({ projectId, onBack, goOnline, people }: { projectId: 
     <div className={teamTabs ? '' : PROJECT_PAGE_BODY}>
       {!teamTabs && option.line && <p className="text-xs text-muted-foreground">{option.line}</p>}
       {error && <p role="alert" className={teamTabs ? 'px-4 pt-3 text-xs text-destructive' : 'text-xs text-destructive'}>{error}</p>}
-      <TeamTab projectId={projectId} goOnline={goOnline} onBack={teamTabs ? onBack : undefined} agents={agents} people={people} />
+      <TeamTab projectId={projectId} goOnline={goOnline} onBack={teamTabs ? onBack : undefined} agents={agents} people={people} workspacePath={workspacePath} />
       {!people && !teamOn && !state.view?.new_team && agents}
     </div>
   </div>
