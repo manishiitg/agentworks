@@ -5,8 +5,8 @@ import {afterEach,expect,it,vi} from 'vitest'
 import {TeamSetups,type TeamSetupList} from './TeamSetups'
 import {teamRequest} from './teamApi'
 vi.mock('./teamApi',()=>({teamRequest:vi.fn()}))
-vi.mock('../../utils/agentPurposeDraft',()=>({fillLastAgentDraft:vi.fn(()=>true)}))
-vi.mock('../../stores/useChatStore',()=>({useChatStore:{getState:()=>({addToast:vi.fn()})}}))
+vi.mock('../../utils/agentPurposeDraft',()=>({fillLastAgentDraft:vi.fn(()=>true),ownWritableTabs:()=>[{tabId:'open'}]}))
+vi.mock('../../stores/useChatStore',()=>({useChatStore:Object.assign((select:(s:unknown)=>unknown)=>select({activeTabId:'open',chatTabs:{open:{metadata:{agentProfileConversationId:'current'}}}}),{getState:()=>({addToast:vi.fn()})})}))
 Object.assign(globalThis,{IS_REACT_ACT_ENVIRONMENT:true})
 const host=document.createElement('div');document.body.append(host);const root=createRoot(host)
 const list:TeamSetupList={to_do:1,setups:[{id:'setup',pending:true,title:'Example setup',revision:3,instruction_revision:9,instructions_available:true,done:1,total:2,for_you:true,assigned_to:[],people:[{person_id:'other',name:'Colleague',done:2,total:2},{person_id:'self',name:'You',done:1,total:2},{person_id:'empty',name:'Not checked',done:0,total:2}]}]}
@@ -18,7 +18,7 @@ it('uses batch counts, never lets a person tick progress, and applies only a ser
  const request=vi.mocked(teamRequest)
  request.mockImplementation(async(_target,suffix,_method,body)=>{
   if(suffix?.includes('?'))return detail
-  if((body as {action?:string})?.action==='setup_targets')return {agents:[{id:'own',name:'Own agent',online:true},{id:'off',name:'Offline agent',online:false}]}
+  if((body as {action?:string})?.action==='setup_targets')return {agents:[{id:'other',name:'Another',online:true},{id:'own',name:'Own agent',online:true,current:(body as {current_conversation?:string}).current_conversation==='current'},{id:'off',name:'Offline agent',online:false}]}
   throw new Error('Delivery uncertain; try again')
  })
  await act(async()=>root.render(<TeamSetups target={{project:'crew'}} projectId="crew" list={list} refreshKey={1}/>))
@@ -34,7 +34,7 @@ it('uses batch counts, never lets a person tick progress, and applies only a ser
  expect(setupPeople().textContent).toContain('1 of 3')
  expect(setupPeople().textContent).not.toContain('Use the shared instructions.')
  expect(host.textContent).toContain('Unknown');expect(host.textContent).not.toContain('Missing')
- expect(host.querySelector('select')?.textContent).not.toContain('Offline agent')
+ expect(host.querySelector('[name=team-setup-agent]')).toBeNull()
  await click('Continue with my agent');await click('Continue with my agent')
  const calls=request.mock.calls.filter(call=>(call[3] as {action?:string})?.action==='setup_apply')
  expect(calls).toHaveLength(2)
@@ -114,4 +114,16 @@ it('lets a member skip an undone setup step and undo it without marking it done'
  } finally {
   window.removeEventListener('agentworks:team-updated',refreshed)
  }
+})
+
+it('requires an explicit choice even for a single unrelated connected agent',async()=>{
+ vi.mocked(teamRequest).mockResolvedValue({agents:[{id:'another',name:'Another',online:true}]})
+ const batch={to_do:2,setups:[...list.setups,{...list.setups[0],id:'second',title:'Second'}]}
+ await act(async()=>root.render(<TeamSetups target={{project:'crew'}} projectId="crew" list={batch} refreshKey={1}/>))
+ const picker=host.querySelector<HTMLSelectElement>('[name=team-setup-agent]')!
+ expect(picker.value).toBe('')
+ const run=[...host.querySelectorAll('button')].find(b=>b.textContent==='Run all remaining')!
+ expect(run.disabled).toBe(true)
+ await act(async()=>{picker.value='another';picker.dispatchEvent(new Event('change',{bubbles:true}))})
+ expect(run.disabled).toBe(false)
 })

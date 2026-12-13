@@ -61,9 +61,15 @@ func (api *StreamingAPI) crewChecklistAction(ctx context.Context, claims *UserCl
 	case "setup_kit":
 		return api.crewTeamKit(ctx, claims, project, team)
 	case "setup_targets":
-		targets, err := crewChecklistTargets(ctx, claims, project)
+		targets, err := crewChecklistTargetsForChat(ctx, claims, project, externalArg(args, "current_conversation"), externalArg(args, "current_chat"))
 		if err == nil {
-			logOnChange("setup_targets|"+project+"|"+claims.UserID, "[TEAM_SETUP] project=%q person=%q operation=targets outcome=done count=%d", project, claims.UserID, len(targets))
+			matches := 0
+			for _, row := range targets {
+				if row["online"] == true && row["current"] == true {
+					matches++
+				}
+			}
+			logOnChange("setup_targets|"+project+"|"+claims.UserID, "[TEAM_SETUP] project=%q person=%q operation=targets outcome=done count=%d current_matches=%d automatic=%t", project, claims.UserID, len(targets), matches, matches == 1)
 		}
 		return map[string]any{"agents": targets}, err
 	case "setup_apply":

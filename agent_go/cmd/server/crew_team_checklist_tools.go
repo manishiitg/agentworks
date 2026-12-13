@@ -73,7 +73,7 @@ func (api *StreamingAPI) handleCrewTeamChecklists(w http.ResponseWriter, r *http
 			externalError(w, 400, "invalid_setup", "Give a Team setup action")
 			return
 		}
-		allowed := map[string]bool{"action": true, "source_url": true, "source_id": true, "source_title": true, "source_purpose": true, "context_version": true, "context_since": true, "setup_id": true, "setup_revision": true, "instruction_revision": true, "done": true, "installed": true, "skip": true, "setup": true, "agent_name": true, "attachment_id": true, "target_agent_id": true, "submission_id": true, "remaining": true}
+		allowed := map[string]bool{"action": true, "current_conversation": true, "current_chat": true, "source_url": true, "source_id": true, "source_title": true, "source_purpose": true, "context_version": true, "context_since": true, "setup_id": true, "setup_revision": true, "instruction_revision": true, "done": true, "installed": true, "skip": true, "setup": true, "agent_name": true, "attachment_id": true, "target_agent_id": true, "submission_id": true, "remaining": true}
 		for key := range args {
 			if !allowed[key] {
 				externalError(w, 400, "invalid_setup", "Use setup fields only; never supply a person or owner")

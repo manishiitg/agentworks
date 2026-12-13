@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Components } from 'react-markdown'
 import { teamRequest, type TeamTarget } from './teamApi'
 import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
-import { fillLastAgentDraft } from '../../utils/agentPurposeDraft'
+import { fillLastAgentDraft, ownWritableTabs } from '../../utils/agentPurposeDraft'
 import { useChatStore } from '../../stores/useChatStore'
 import { PlainMarkdown } from '../../components/ui/PlainMarkdown'
 import { TID } from '../../testids'
@@ -14,7 +14,7 @@ export type SetupPerson = { person_id:string; name:string; done:number; total:nu
 export type TeamSetupSummary = { reading?:boolean; id:string; title:string; shared_by?:string; revision:number; instruction_revision:number; instructions_available:boolean; done:number; total:number; for_you:boolean; pending:boolean; skipped?:boolean; assigned_to:string[]; people:SetupPerson[] }
 export type TeamSetupList = { setups:TeamSetupSummary[]; to_do:number }
 type Detail = TeamSetupSummary & { instruction:{path:string;revision:number}; instructions:string; shared_by:string; items:{id:string;label:string}[]; my_items:Record<string,boolean>; key_status:SetupNeed[] }
-type Target = {id:string;name:string;online:boolean}
+type Target = {id:string;name:string;online:boolean;current?:boolean}
 const progress = (person:{done:number;total:number}) => `${person.done} of ${person.total}`
 const finished = (person:{done:number;total:number}) => person.total>0&&person.done>=person.total
 /** Everyone's progress as small chips: initial, name, a tick when finished or "2 of 4". */
@@ -98,8 +98,19 @@ export function TeamSetups({target,projectId,list,refreshKey,children,progressDe
  const [showOther,setShowOther]=useState(false)
  const [showPeople,setShowPeople]=useState(false)
  const [detail,setDetail]=useState<Detail>()
- const [targets,setTargets]=useState<Target[]>([])
- const [agent,setAgent]=useState('')
+ const active=useChatStore(state=>state.activeTabId)
+ const meta=useChatStore(state=>active ? state.chatTabs[active]?.metadata : undefined)
+ const own=active && ownWritableTabs(projectId).some(tab=>tab.tabId===active)
+ const conversation=own ? meta?.agentProfileConversationId : undefined
+ const chatKey=own ? meta?.agentProfileConversationKey : undefined
+ const scope=JSON.stringify([target.connection,target.sshConnection,target.project,active,conversation,chatKey])
+ const [loaded,setLoaded]=useState<{scope:string;rows:Target[]}>()
+ const [choice,setChoice]=useState<{scope:string;id:string}>()
+ const targets=loaded?.scope===scope ? loaded.rows : []
+ const matches=targets.filter(row=>row.current)
+ const automatic=matches.length===1 ? matches[0].id : ''
+ const agent=automatic || (choice?.scope===scope && targets.some(row=>row.id===choice.id) ? choice.id : '')
+ useEffect(()=>{setChoice(undefined);setNotice('')},[scope])
  const [error,setError]=useState('')
  const [notice,setNotice]=useState('')
  const [busy,setBusy]=useState(false)
@@ -120,21 +131,21 @@ export function TeamSetups({target,projectId,list,refreshKey,children,progressDe
  const agentSteps=pending.filter(row=>!row.reading)
  const hasWork=agentSteps.length>0
  useEffect(()=>{
-  if(!hasWork)return
+  if(!hasWork){setLoaded(undefined);return}
   const identity=captureChatIdentity()
   let active=true
-  void teamRequest<{agents:Target[]}>(target,'/checklists','POST',{action:'setup_targets'}).then(result=>{
+  void teamRequest<{agents:Target[]}>(target,'/checklists','POST',{action:'setup_targets',current_conversation:conversation,current_chat:chatKey}).then(result=>{
    if(!active||!isChatIdentityCurrent(identity))return
    const connected=result.agents.filter(row=>row.online)
-   setTargets(connected)
-   setAgent(old=>connected.some(row=>row.id===old)?old:connected[0]?.id||'')
+   setLoaded({scope,rows:connected})
+   if(connected.some(row=>row.current))setChoice(undefined)
    setAgentError('')
   }).catch(()=>{
    if(!active||!isChatIdentityCurrent(identity))return
-   setTargets([]);setAgent('');setAgentError('Could not load agents. Reopen Setup to try again.')
+   setLoaded({scope,rows:[]});setChoice(undefined);setAgentError('Could not load agents. Reopen Setup to try again.')
   })
   return()=>{active=false}
- },[hasWork,refreshKey,target.project,target.connection])
+ },[hasWork,refreshKey,scope,conversation,chatKey])
  const markdown=useMemo(()=>teamMarkdown(target,detail?.instruction.path||'',setError),[target.project,target.connection,target.folderId,detail?.instruction.path])
  const draft=(edit=false)=>{
   const prompt=`${edit?`Edit Team setup ${selected}`:'Share this as a Team setup'} in Team ${target.project}. Use team_sync (crew_team_sync over MCP, crew_id=${target.project}). ${edit?'Read setup_get and current revisions first.':'Ask what instructions and checklist I want to share, and who it is for (everyone, or chosen people from team_sync people).'} Keep instructions in a Markdown file in the existing Team shared folder. Store only its path and revision with setup_share/setup_edit. Required keys are names only. For a skill or command, reference its plugin by name and approved source in the instructions, never copy standalone files. Ask each person to review the plugin before installing it in their project. Do not publish, widen access or transfer credentials; list each MCP or skill by name in the setup's keys with kind mcp or skill. A key or secret never goes in the setup or its files: add it once to the Team vault with way_add (the Team's way of working) and list only its name. Nothing installs by itself; people apply it with their own agent. People never tick boxes; their own agents verify and update setup_checklist.`
@@ -216,12 +227,12 @@ export function TeamSetups({target,projectId,list,refreshKey,children,progressDe
     ? <p className="text-muted-foreground">{list.to_do} {list.to_do === 1 ? 'step' : 'steps'} left for you</p>
     : <p className="text-muted-foreground">No steps left for you</p>}
    {hasWork&&<div className="grid min-w-0 gap-2">
-    <select name="team-setup-agent" aria-label="Your connected agent" className="w-full min-w-0 max-w-full rounded-lg border border-border bg-background p-2" value={agent} disabled={busy||!targets.length} onChange={e=>{setAgent(e.target.value);setNotice('')}}>
-     {!targets.length&&<option value="">Choose your agent</option>}
+    {!automatic&&targets.length>0&&<select name="team-setup-agent" aria-label="Your connected agent" className="w-full min-w-0 max-w-full rounded-lg border border-border bg-background p-2" value={agent} disabled={busy||!targets.length} onChange={e=>{setChoice({scope,id:e.target.value});setNotice('')}}>
+     <option value="">Choose your agent</option>
      {targets.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}
-    </select>
+    </select>}
     {agentSteps.length>1&&<button type="button" className={button} disabled={!agent||busy} onClick={()=>void apply()}>Run all remaining</button>}
-    {!targets.length&&<p className="w-full text-muted-foreground">{agentError||'Open one of your agent chats in this project to connect.'}</p>}
+    {loaded?.scope===scope&&!targets.length&&<p className="w-full text-muted-foreground">{agentError||'Open one of your agent chats in this project to connect.'}</p>}
    </div>}
    {notice&&<p role="status" className="rounded-lg bg-muted p-2">{notice}</p>}
    {error&&<p role="alert" className="text-destructive">{error}</p>}
