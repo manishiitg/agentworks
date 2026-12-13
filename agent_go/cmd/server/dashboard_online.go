@@ -73,6 +73,8 @@ type appChoice struct {
 	Name string `json:"name"`
 }
 type appPublishResult struct {
+	// Local diagnostics only. Never accept stage or error text from a remote payload.
+	stage          string
 	SetupPending   bool              `json:"setup_pending,omitempty"`
 	TimerWorkflows map[string]string `json:"timer_workflows,omitempty"`
 	WorkflowRoutes map[string]string `json:"workflow_routes,omitempty"`
@@ -108,10 +110,12 @@ func appReleaseID(team, project, id string) string {
 
 func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t dashboardTarget, id, mode, revision, expected string, in appPublishOptions) (appPublishResult, error) {
 	var out appPublishResult
+	out.stage = "source_access"
 	ctx := r.Context()
 	if !IsLocalMode() || claims.UserID != GetDefaultUserID() || claims.Scope != "" || t.Kind != "crew" || !dashboardAuthoringAllowed(claims, &t) || !crewTeamClaims(claims, t.ID, true) || dashboardFileGuard(claims) != nil {
 		return out, fmt.Errorf("Open the app as its builder in the local project")
 	}
+	out.stage = "source_snapshot"
 	var page dashboards.Snapshot
 	workflowID, standalone := strings.CutPrefix(id, "workflow:")
 	if standalone {
@@ -129,6 +133,7 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 	}
 	unlock := lockPublication("publish-timers:" + t.ID)
 	defer unlock()
+	out.stage = "schedule_receipt"
 	timers, err := openAppReceipt("timers:" + t.ID)
 	if err != nil {
 		return out, err
@@ -145,6 +150,7 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 	if !localOnly {
 		localUser = claims.UserID
 		var target string
+		out.stage = "destination_lookup"
 		conn, team, target, err = api.appDestination(ctx, localUser, t.ID, in.Online, in.Placement, &out)
 		if err != nil {
 			return out, err
@@ -165,6 +171,7 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 		}
 		destID := appReleaseID(namespace, t.ID, id)
 		request = map[string]any{"workflow_only": standalone, "action": "receive_app", "online_project": target, "publish_team": team, "dashboard_id": destID, "personal_machine": out.Machine}
+		out.stage = "remote_review"
 		if err = crewTeamRemoteJSON(ctx, localUser, conn, "POST", "/api/dashboards", request, &dest); err != nil {
 			return out, err
 		}
@@ -172,6 +179,7 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 			return out, fmt.Errorf("Update AgentWorks at the destination before sending the app")
 		}
 		request["review_key"] = dest.ReviewKey
+		out.stage = "route_receipt"
 		routes, err = openAppReceipt("routes:" + connection + ":" + team + ":" + in.Online + ":" + destID)
 		if err != nil {
 			return out, err
@@ -181,9 +189,11 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 	out.Target, out.Audience = dest.Target, dest.Audience
 	out.Agents = dest.Agents
 	publishing := mode == "publish"
+	out.stage = "revision_check"
 	if publishing && ((!standalone && revision != out.Revision) || expected != dest.Target) {
 		return out, fmt.Errorf("The local or online app changed. Review the latest versions")
 	}
+	out.stage = "dependencies"
 	links, file, e := readAppLinks(t.ID, id)
 	if e != nil {
 		return out, e
@@ -247,6 +257,7 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 			return out, fmt.Errorf("Review the destination audience and selected rows again before publishing")
 		}
 	}
+	out.stage = "workflow_review"
 	for _, wf := range crewWorkflowsOf(t.Root) {
 		if standalone && wf.ID != workflowID {
 			continue
@@ -298,6 +309,7 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 		out.LocalAgents = nil
 		out.Functions = nil
 	}
+	out.stage = "schedule_review"
 	jobs, e := api.projectActions.JobsForUserProject(ctx, claims.UserID, t.ID)
 	if e != nil {
 		return out, fmt.Errorf("Could not check local schedules")
@@ -339,6 +351,7 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 			selected = append(selected, job)
 		}
 	}
+	out.stage = "link_validation"
 	if mode == "save_links" || publishing {
 		for _, id := range in.Timers {
 			if wf := out.TimerWorkflows[id]; wf != "" && !appSelected(in.Workflows, wf) {
@@ -368,6 +381,7 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 	}
 	release.AgentRoutes = map[string]string{}
 	release.Roles = map[string]string{}
+	out.stage = "agent_mapping"
 	for _, id := range in.Agents {
 		if in.Routes[id] == "new:"+id {
 			if strings.TrimSpace(in.Roles[id]) == "" {
@@ -407,6 +421,7 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 	}
 	ctx = context.WithValue(ctx, crewTeamTimeoutKey{}, 3*time.Minute)
 	dest = appPublishResult{}
+	out.stage = "remote_install"
 	if err = crewTeamRemoteJSON(ctx, localUser, conn, "POST", "/api/dashboards", request, &dest); err != nil {
 		return out, err
 	}
@@ -418,6 +433,7 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 	out.Routes = dest.Routes
 	out.WorkflowRoutes = dest.WorkflowRoutes
 	routes.IDs = dest.Routes
+	out.stage = "route_save"
 	if e := routes.save(); e != nil {
 		return out, e
 	}
@@ -428,6 +444,7 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 		return out, nil
 	}
 	out.Moved = map[string]string{}
+	out.stage = "schedule_handoff"
 	for _, job := range selected {
 		if job.Schedule.WorkflowID != "" && dest.WorkflowRoutes[job.Schedule.WorkflowID] == "" {
 			return out, fmt.Errorf("Missing workflow at destination. Schedules stayed on this Mac")
@@ -470,6 +487,7 @@ func appSelected(values []string, id string) bool {
 func (api *StreamingAPI) receiveOnlineApp(r *http.Request, c *UserClaims, id, expected string, in appPublishOptions) (appPublishResult, error) {
 	var out appPublishResult
 	ctx := r.Context()
+	out.stage = "receiver_access"
 	if c.Scope != "" || !regexp.MustCompile("^app-[0-9a-f]{24}$").MatchString(id) {
 		return out, fmt.Errorf("Use your signed-in server account")
 	}
@@ -487,6 +505,7 @@ func (api *StreamingAPI) receiveOnlineApp(r *http.Request, c *UserClaims, id, ex
 			return out, fmt.Errorf("Choose a server project belonging to this Team")
 		}
 	}
+	out.stage = "project_owner"
 	crew, _, _, ok := api.externalCrewResolve(ctx, c, in.Online)
 	if !ok || !crew.OwnedByCaller || crew.OwnerID != c.UserID {
 		return out, fmt.Errorf("Choose an online project you own")
@@ -498,6 +517,7 @@ func (api *StreamingAPI) receiveOnlineApp(r *http.Request, c *UserClaims, id, ex
 	if p, e := readPublishedProject(ctx, t.Root); e != nil || p != nil {
 		return out, fmt.Errorf("Choose an editable online project")
 	}
+	out.stage = "audience_check"
 	state, e := api.readRunShare(ctx, c, t)
 	if e != nil || state.Mode != runSharePrivate {
 		return out, fmt.Errorf("This project shares pages beyond its Team. Choose a Team-only project")
@@ -509,6 +529,7 @@ func (api *StreamingAPI) receiveOnlineApp(r *http.Request, c *UserClaims, id, ex
 	}
 	unlock := lockPublication("app:" + t.ID)
 	defer unlock()
+	out.stage = "target_review"
 	list, e := dashboardWorkspaceRequest(ctx, dashboards.Request{Action: "list", Root: t.Root, Edit: true})
 	if e != nil {
 		return out, e
@@ -538,12 +559,14 @@ func (api *StreamingAPI) receiveOnlineApp(r *http.Request, c *UserClaims, id, ex
 	if rel == nil {
 		return out, nil
 	}
+	out.stage = "review_validation"
 	if expected != out.Target || rel.Page.Artifact || (!in.WorkflowOnly && len(rel.Page.Files) == 0) {
 		return out, fmt.Errorf("Review the latest app version before publishing")
 	}
 	if in.ReviewKey != out.ReviewKey {
 		return out, fmt.Errorf("The audience changed. Review again")
 	}
+	out.stage = "release_receipt"
 	receipt, e := openAppReceipt("release:" + t.ID + ":" + id)
 	if e != nil {
 		return out, e
@@ -551,6 +574,7 @@ func (api *StreamingAPI) receiveOnlineApp(r *http.Request, c *UserClaims, id, ex
 	if expected != "" && receipt.Revision != "" && expected != receipt.Revision {
 		return out, fmt.Errorf("The app was edited online. Resolve those changes before republishing")
 	}
+	out.stage = "release_validation"
 	req := dashboards.Request{Root: t.Root, Action: "create", ID: id, Title: rel.Page.Title, Files: rel.Page.Files, Edit: true}
 	if expected != "" && !in.WorkflowOnly {
 		if len(rel.Tables) > 0 {
@@ -617,6 +641,7 @@ func (api *StreamingAPI) receiveOnlineApp(r *http.Request, c *UserClaims, id, ex
 			return out, fmt.Errorf("Select required asset %s", name)
 		}
 	}
+	out.stage = "agent_setup"
 	for local, remote := range rel.AgentRoutes {
 		if remote == "new:"+local {
 			tab, err := api.appAgent(r, c, t, id, local, rel.Page.Title, rel.Roles[local], out.Agents)
@@ -627,6 +652,7 @@ func (api *StreamingAPI) receiveOnlineApp(r *http.Request, c *UserClaims, id, ex
 		}
 	}
 	out.Routes = rel.AgentRoutes
+	out.stage = "table_import"
 	if len(rel.Tables) > 0 {
 		ops, e := appSeedStatements(rel.Tables)
 		if e != nil {
@@ -640,6 +666,7 @@ func (api *StreamingAPI) receiveOnlineApp(r *http.Request, c *UserClaims, id, ex
 			return out, fmt.Errorf("Could not create the selected tables. Existing tables cannot be replaced. Check the project database before retrying")
 		}
 	}
+	out.stage = "workflow_import"
 	for _, wf := range rel.Workflows {
 		old := wf.Definition.ID
 		linked := ""
@@ -716,6 +743,7 @@ func (api *StreamingAPI) receiveOnlineApp(r *http.Request, c *UserClaims, id, ex
 		log.Printf("[APP_PUBLISH] event=workflow_checked project=%s workflow=%s", t.ID, installed)
 		return out, nil
 	}
+	out.stage = "asset_import"
 	client := api.reportPreviewWorkspaceClient(ctx, c, t.Root)
 	for name, data := range rel.Assets {
 		filename := fmt.Sprintf("%x-%s", sha256.Sum256(data), path.Base(name))
@@ -736,6 +764,7 @@ func (api *StreamingAPI) receiveOnlineApp(r *http.Request, c *UserClaims, id, ex
 	for name, text := range req.Files {
 		req.Files[name] = remapAgentIDs(text, rel.AgentRoutes)
 	}
+	out.stage = "app_save"
 	saved, e := dashboardWorkspaceRequest(ctx, req)
 	if e != nil || saved.Dashboard == nil {
 		return out, fmt.Errorf("Could not save the app. Check imported dependencies before retrying")
@@ -748,6 +777,7 @@ func (api *StreamingAPI) receiveOnlineApp(r *http.Request, c *UserClaims, id, ex
 	var check struct {
 		Valid bool `json:"valid"`
 	}
+	out.stage = "app_validation"
 	validation, e := api.dashboardValidation(ctx, c, t, saved.ResolvedPath)
 	if e != nil || json.Unmarshal([]byte(validation), &check) != nil || !check.Valid {
 		return out, fmt.Errorf("Saved online, but validation failed. Check queries and file references in the destination. Schedules stayed local")
@@ -756,6 +786,7 @@ func (api *StreamingAPI) receiveOnlineApp(r *http.Request, c *UserClaims, id, ex
 	checkCtx, cancelChecks := context.WithTimeout(ctx, 100*time.Second)
 	defer cancelChecks()
 	checked := map[string]bool{}
+	out.stage = "agent_check"
 	for _, tab := range rel.AgentRoutes {
 		if checked[tab] {
 			continue
@@ -776,6 +807,7 @@ func (api *StreamingAPI) receiveOnlineApp(r *http.Request, c *UserClaims, id, ex
 	var link struct {
 		URL string `json:"url"`
 	}
+	out.stage = "app_link"
 	if e = crewPanelRead(r, api.handleDashboards, "POST", "/api/dashboards", nil, nil, map[string]string{"workspace": t.Root, "action": "link", "dashboard_id": id}, &link); e != nil || link.URL == "" {
 		return out, fmt.Errorf("Saved online. Check the app link in the destination")
 	}
@@ -793,7 +825,8 @@ func (api *StreamingAPI) appPublishCall(w http.ResponseWriter, r *http.Request, 
 		out, e = api.publishLocalApp(r, c, t, id, mode, revision, expected, in)
 	}
 	if e != nil {
-		log.Printf("[APP_PUBLISH] event=refused actor=%q project=%q target=%q app=%q reason=handoff_failed", c.UserID, t.ID, in.Online, id)
+		reason, status := appRefusal(e)
+		log.Printf("[APP_PUBLISH] event=refused actor=%q project=%q target=%q app=%q receive=%t stage=%s reason=%s upstream_status=%d", c.UserID, t.ID, in.Online, id, receive, out.stage, reason, status)
 		externalError(w, 409, "publish_failed", e.Error())
 		return
 	}
