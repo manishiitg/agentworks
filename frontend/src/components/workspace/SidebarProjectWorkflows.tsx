@@ -1,3 +1,4 @@
+import { useProjectDisclosure } from './useProjectDisclosure'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronRight, Workflow } from 'lucide-react'
 import api from '../../services/api'
@@ -139,12 +140,12 @@ function matchesExecution(row: SidebarWorkflowRow, exec: ActiveWorkflowExecution
  * auto-surfaces right underneath with its active step or failure line; clicking opens it full width on its live/latest run.
  */
 export function SidebarProjectWorkflows({ projectId, connection }: { projectId: string; connection?: string }) {
-  const [open, setOpen] = useState(false)
+  const { open, toggle, explicitlyClosed } = useProjectDisclosure('workflows', projectId, connection)
   const [showAll, setShowAll] = useState(false)
   const [rows, setRows] = useState<SidebarWorkflowRow[]>([])
   const [latestRuns, setLatestRuns] = useState<Record<string, RunFolderInfo | undefined>>({})
   const loadedProjectRef = useRef('')
-  const currentId = useProjectWorkflowPage(state => state.page?.projectId === projectId ? state.page.workflowId : undefined)
+  const currentId = useProjectWorkflowPage(state => state.page?.projectId === projectId && state.page.connection === connection ? state.page.workflowId : undefined)
 
   const loadWorkflows = (project: string, conn?: string) => {
     const config = conn ? { params: { crew_id: project }, connection: conn } : { params: { crew_id: project } }
@@ -251,10 +252,14 @@ export function SidebarProjectWorkflows({ projectId, connection }: { projectId: 
 
   const visibleRows = open
     ? (showAll ? rows : rows.slice(0, INLINE_WORKFLOW_LIMIT))
-    : surfacedRows
+    : explicitlyClosed ? [] : surfacedRows
   const hasMore = open && rows.length > INLINE_WORKFLOW_LIMIT
 
   const openWorkflow = (row: SidebarWorkflowRow) => {
+    if (currentId === row.id) {
+      useProjectWorkflowPage.getState().close()
+      return
+    }
     const info = statuses.get(row.id)
     useCompanyPageStore.getState().setOpen(false)
     useProjectWorkflowPage.getState().open({
@@ -270,7 +275,7 @@ export function SidebarProjectWorkflows({ projectId, connection }: { projectId: 
   }
 
   return <div role="group" aria-label="Workflows" className="-mt-1 mb-1">
-    <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)} className={sidebarAgentDisclosureClass}>
+    <button type="button" aria-expanded={open} onClick={toggle} className={sidebarAgentDisclosureClass}>
       <Workflow aria-hidden="true" className="h-3 w-3 shrink-0" />
       <span className="truncate">Workflows · {rows.length}</span>
       {runningCount > 0 && (

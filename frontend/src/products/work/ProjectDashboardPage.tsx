@@ -1,5 +1,6 @@
 import { PublishApp } from './PublishApp'
-import { ExternalLink } from 'lucide-react'
+import { useEffect, useRef } from 'react'
+import { Ellipsis, ExternalLink } from 'lucide-react'
 import api from '../../services/api'
 import { ReportView } from '../../components/workflow/ReportViewer'
 import { useChatStore } from '../../stores/useChatStore'
@@ -36,7 +37,40 @@ function DashboardPage({ page }: { page: OpenPage }) {
   const close = useProjectDashboardPage(state => state.close)
   // A motion page also offers Export video (people who build it) and Videos (everyone who opens it), owner 9 Dec.
   const motion = useMotionPage(page.workspace, page.path)
-  const actions = <><PublishApp page={page} />{motion && <MotionDashboardVideoActions workspace={page.workspace} page={motion} />}<button type="button" onClick={() => void openInBrowser(page.workspace, page.path)} aria-label="Open in browser" title={window.electronAPI?.openExternal ? 'Open in your browser' : 'Open in a new tab'} className={iconButton}><ExternalLink className="h-3.5 w-3.5" /></button></>
+  const more = useRef<HTMLDetailsElement>(null)
+  useEffect(() => {
+    const menu = more.current
+    if (!menu) return
+    const dismiss = (event: Event) => {
+      if (menu.open && !menu.contains(event.target as Node) && !menu.querySelector('dialog[open]')) menu.open = false
+    }
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || !menu.open || menu.querySelector('dialog[open]')) return
+      menu.open = false
+      menu.querySelector('summary')?.focus()
+    }
+    document.addEventListener('pointerdown', dismiss)
+    document.addEventListener('focusin', dismiss)
+    document.addEventListener('keydown', escape)
+    return () => {
+      document.removeEventListener('pointerdown', dismiss)
+      document.removeEventListener('focusin', dismiss)
+      document.removeEventListener('keydown', escape)
+    }
+  }, [])
+  // Keep the controls mounted: dismissing More must not cancel export progress.
+  const actions = <details ref={more} className="relative">
+    <summary aria-label="More app actions" title="More app actions" className={iconButton + ' cursor-pointer list-none [&::-webkit-details-marker]:hidden'}>
+      <Ellipsis className="h-4 w-4" />
+    </summary>
+    <div className="absolute -right-12 top-10 z-50 flex w-56 max-w-[85vw] flex-col gap-1 rounded-lg border border-border bg-popover p-1.5 text-popover-foreground shadow-lg [&>button]:justify-start [&>button]:border-0 [&>button]:text-left [&>button]:shadow-none">
+      <PublishApp page={page} />
+      <button type="button" onClick={() => { if (more.current) more.current.open = false; void openInBrowser(page.workspace, page.path) }} className="flex h-8 items-center gap-2 rounded-md px-2 text-xs hover:bg-muted">
+        <ExternalLink className="h-3.5 w-3.5" />Open in browser
+      </button>
+      {motion && <MotionDashboardVideoActions workspace={page.workspace} page={motion} />}
+    </div>
+  </details>
   return <div className="h-full min-h-0 bg-background">
     <ReportView workspacePath={page.workspace} documentPath={page.path} publishedView headerActions={actions} onClose={close} />
   </div>

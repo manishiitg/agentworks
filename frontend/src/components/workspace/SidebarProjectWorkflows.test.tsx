@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   setCompanyOpen: vi.fn(),
 }))
 
+vi.mock('../../stores/useAuthStore', () => ({ useAuthStore: () => 'owner' }))
 vi.mock('../../services/api', () => ({
   default: { get: mocks.apiGet },
 }))
@@ -39,6 +40,7 @@ let host: HTMLDivElement
 let root: Root
 
 beforeEach(() => {
+  window.localStorage.clear()
   ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   host = document.createElement('div')
   document.body.appendChild(host)
@@ -138,6 +140,25 @@ describe('SidebarProjectWorkflows (#7543)', () => {
     await act(async () => toggle.click())
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
     expect(mocks.apiGet.mock.calls.filter(c => c[0] === '/api/crew-executables').length).toBe(execCallsBeforeCollapse)
+  })
+
+  it('restores open and closed across remounts without leaking to another project (#7628)', async () => {
+    mocks.apiGet.mockImplementation((url: string) => Promise.resolve({ data: url === '/api/crew-executables'
+      ? { executables: [{ id: 'wf', kind: 'script', workspace_path: 'Workflow/wf', manifest: { label: 'Build' } }] }
+      : { executions: [] } }))
+    mocks.workflowRunsList.mockResolvedValue({ folders: [] })
+    const mount = async (id: string) => {
+      await act(async () => root.render(null))
+      await act(async () => root.render(<SidebarProjectWorkflows projectId={id} />))
+      return host.querySelector<HTMLButtonElement>('button[aria-expanded]')!
+    }
+    const first = await mount('fold-test')
+    await act(async () => first.click())
+    expect((await mount('other')).getAttribute('aria-expanded')).toBe('false')
+    const reopened = await mount('fold-test')
+    expect(reopened.getAttribute('aria-expanded')).toBe('true')
+    await act(async () => reopened.click())
+    expect((await mount('fold-test')).getAttribute('aria-expanded')).toBe('false')
   })
 
   it('auto-surfaces a running workflow when collapsed and opens it full width on click', async () => {

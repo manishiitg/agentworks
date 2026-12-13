@@ -1,3 +1,4 @@
+import { useProjectDisclosure } from './useProjectDisclosure'
 import { useEffect, useRef, useState } from 'react'
 import { ChevronRight, CirclePlay, LayoutGrid } from 'lucide-react'
 import api from '../../services/api'
@@ -23,7 +24,7 @@ async function loadSidebarDashboardsTab(target: Parameters<typeof crewDashboards
  * dashboards both count. A project on another connection (an online project seen from the Mac, owner 4 Dec: "online
  * same as mac") is listed through that connection and opens full width the same way. */
 export function SidebarProjectDashboards({ projectId, connection }: { projectId: string; connection?: string }) {
-  const [open, setOpen] = useState(false)
+  const { open, toggle } = useProjectDisclosure('apps', projectId, connection)
   const [showAll, setShowAll] = useState(false)
   const [rows, setRows] = useState<Row[]>([])
   const loadedProjectRef = useRef('')
@@ -66,6 +67,10 @@ export function SidebarProjectDashboards({ projectId, connection }: { projectId:
   }, [projectId, connection, open])
   if (!rows.length) return null
   const show = (row: Row) => {
+    if (current === row.key && useProjectDashboardPage.getState().page?.connection === (row.connection ?? connection)) {
+      useProjectDashboardPage.getState().close()
+      return
+    }
     useCompanyPageStore.getState().setOpen(false)
     useProjectDashboardPage.getState().open({ projectId, workspace: row.workspace, path: row.path, title: row.title, connection: row.connection ?? connection })
     window.dispatchEvent(new Event('close-app-sidebar'))
@@ -73,7 +78,7 @@ export function SidebarProjectDashboards({ projectId, connection }: { projectId:
   const visibleRows = showAll ? rows : rows.slice(0, INLINE_DASHBOARD_LIMIT)
   const hasMore = rows.length > INLINE_DASHBOARD_LIMIT
   return <div role="group" aria-label="Apps" className="-mt-2 mb-2">
-    <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)} className={sidebarAgentDisclosureClass}>
+    <button type="button" aria-expanded={open} onClick={toggle} className={sidebarAgentDisclosureClass}>
       <LayoutGrid aria-hidden="true" className="h-3 w-3 shrink-0" />
       <span className="truncate">Apps · {rows.length}</span>
       <ChevronRight aria-hidden="true" className={`ml-auto h-3 w-3 shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} />
