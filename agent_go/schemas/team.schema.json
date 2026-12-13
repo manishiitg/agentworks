@@ -1101,99 +1101,6 @@
       ],
       "type": "object"
     },
-    "TeamHandover": {
-      "additionalProperties": false,
-      "properties": {
-        "buttons": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "direction": {
-          "enum": [
-            "sent",
-            "received"
-          ],
-          "type": "string"
-        },
-        "helper": {
-          "type": "string"
-        },
-        "id": {
-          "type": "string"
-        },
-        "needs_me": {
-          "type": "boolean"
-        },
-        "person_id": {
-          "type": "string"
-        },
-        "person_name": {
-          "type": "string"
-        },
-        "ref": {
-          "type": "string"
-        },
-        "status": {
-          "enum": [
-            "waiting",
-            "working",
-            "blocked",
-            "not_now",
-            "done",
-            "closed"
-          ],
-          "type": "string"
-        },
-        "status_note": {
-          "type": "string"
-        },
-        "steps": {
-          "items": {
-            "$ref": "#/$defs/TeamHandoverStep"
-          },
-          "type": "array"
-        },
-        "suggest_id": {
-          "type": "string"
-        },
-        "suggest_name": {
-          "type": "string"
-        },
-        "title": {
-          "type": "string"
-        },
-        "updated_at": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "id",
-        "title",
-        "direction",
-        "person_id",
-        "person_name",
-        "status"
-      ],
-      "type": "object"
-    },
-    "TeamHandoverStep": {
-      "additionalProperties": false,
-      "properties": {
-        "at": {
-          "type": "string"
-        },
-        "line": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "at",
-        "line"
-      ],
-      "type": "object"
-    },
     "TeamHelpLine": {
       "additionalProperties": false,
       "properties": {
@@ -1609,12 +1516,6 @@
         },
         "person": {
           "type": "string"
-        },
-        "replies": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
         },
         "state": {
           "type": "string"
@@ -2311,6 +2212,9 @@
         "note": {
           "type": "string"
         },
+        "note_only": {
+          "type": "boolean"
+        },
         "pair_with_sender": {
           "type": "boolean"
         },
@@ -2899,12 +2803,6 @@
         "doing": {
           "type": "string"
         },
-        "handover_id": {
-          "type": "string"
-        },
-        "handover_line": {
-          "type": "string"
-        },
         "name": {
           "type": "string"
         },
@@ -3085,15 +2983,6 @@
         },
         "can_switch": {
           "type": "boolean"
-        },
-        "handovers": {
-          "items": {
-            "$ref": "#/$defs/TeamHandover"
-          },
-          "type": "array"
-        },
-        "handovers_need_me": {
-          "type": "integer"
         },
         "help": {
           "items": {

@@ -70,10 +70,10 @@ func (api *StreamingAPI) agentTeamOfCaller(ctx context.Context, userID string, c
 		return t, row, agentMessageEndpoint{}, err
 	}
 	if !found || !teamRequestSender(t, row, userID) || ownerOfCrewProjectID(t.ProjectID) != t.OwnerID {
-		log.Printf("[TEAM_HANDOVER] event=sender outcome=refused reason=not_current_sender project=%s team=%s user=%s agent=%s", caller.Stamp.ID, t.ProjectID, userID, row.ID)
+		log.Printf("[TEAM_REQUEST] event=sender outcome=refused reason=not_current_sender project=%s team=%s user=%s agent=%s", caller.Stamp.ID, t.ProjectID, userID, row.ID)
 		return t, row, agentMessageEndpoint{}, admissionRefused("Only an agent in a Team can ask its people. Join this agent to the Team first.")
 	}
-	log.Printf("[TEAM_HANDOVER] event=sender outcome=resolved reason=registered_chat project=%s team=%s user=%s agent=%s shared=%t", caller.Stamp.ID, t.ProjectID, userID, row.ID, row.InTeam)
+	log.Printf("[TEAM_REQUEST] event=sender outcome=resolved reason=registered_chat project=%s team=%s user=%s agent=%s shared=%t", caller.Stamp.ID, t.ProjectID, userID, row.ID, row.InTeam)
 	e := callerMessageEndpoint(userID, caller)
 	// The Team row travels on the endpoint. A Crew chat's TeamAgentID is also its
 	// In-team identity for sending, so it is set only when In team.
@@ -108,7 +108,7 @@ func (api *StreamingAPI) sendResolvedTeamRequest(ctx context.Context, t crewTeam
 		return nil, err
 	}
 	if !row.InTeam && forID != userID {
-		log.Printf("[TEAM_HANDOVER] event=send outcome=refused reason=private_agent team=%s user=%s agent=%s", t.ProjectID, userID, row.ID)
+		log.Printf("[TEAM_REQUEST] event=send outcome=refused reason=private_agent team=%s user=%s agent=%s", t.ProjectID, userID, row.ID)
 		return nil, admissionRefused("This agent isn't shared with the Team, so it can only ask its own person. Share it with the Team first.")
 	}
 	if stringToolArg(args, "status") != "" {
@@ -122,9 +122,6 @@ func (api *StreamingAPI) sendResolvedTeamRequest(ctx context.Context, t crewTeam
 		return nil, err
 	}
 	m.ExpiresAt = m.SentAt.Add(ttl)
-	if crewWorkHandover(m.Buttons) {
-		m.Handover = newAgentHandover(m.SentAt)
-	}
 	dest := agentMessageEndpoint{Kind: agentTeamPersonKind, UserID: forID, ID: t.ProjectID, Label: labels[forID]}
 	message = strings.TrimSpace(message)
 	if message == "" || len([]rune(message)) > codeChatMessageMaxRune {
@@ -179,12 +176,6 @@ func (api *StreamingAPI) sendResolvedTeamRequest(ctx context.Context, t crewTeam
 	out := agentMessageReceipt(c.ID, m)
 	out["expires_at"] = m.ExpiresAt.Format(time.RFC3339)
 	out["next"] = fmt.Sprintf("%s sees this pinned in the Team panel with your buttons (auto-dismisses after %s if unanswered). Their answer comes back to you in this inbox as a reply; carry on with other work until then. If they answer directly in chat or this becomes moot, withdraw the card with send inbox_id=%s status=done.", firstNonEmptyTrimmed(dest.Label, "They"), formatPersonNeedTTL(ttl), c.ID)
-	if m.Handover != nil {
-		// The sender's chat shows this send as the handover's card, read live from the Team (#7449).
-		out["handover"], out["team_project"] = true, t.ProjectID
-		out["next"] = fmt.Sprintf("%s gets it with Start with my agent / Not now. The card in this chat follows it (waiting, working, blocked, done) with Reply and, once done, Looks good / Still broken. You are told when they say not now, and when it is blocked or done; work_brief lists your handovers.", firstNonEmptyTrimmed(dest.Label, "They"))
-		log.Printf("[TEAM_HANDOVER] event=sent project=%s handover=%s sender=%s receiver=%s ref=%t", t.ProjectID, m.ID, userID, forID, m.Ref != "")
-	}
 	return out, nil
 }
 
@@ -336,7 +327,6 @@ type agentTeamRequest struct {
 	agentID   string
 	forID     string
 	personID  string // who owns the asking agent
-	replies   []string
 }
 
 // agentTeamRequests lists the Team's open requests to its people whose asker is still one of its agents.
@@ -365,7 +355,6 @@ func agentTeamRequests(ctx context.Context, t crewTeam, viewer string) []agentTe
 		}
 		r := agentTeamRequest{InboxID: c.ID, MessageID: m.ID, Title: m.Title, Ref: m.Ref, Files: m.Files, Text: m.Text, Buttons: m.Buttons, For: labels[dest.UserID], ForMe: dest.UserID == viewer, Agent: firstNonEmptyTrimmed(asker.Name, asker.Tab), Person: labels[c.Endpoints[0].UserID], State: state, At: m.SentAt, agentID: asker.ID, forID: dest.UserID, personID: c.Endpoints[0].UserID}
 		r.links, r.files = agentTaskLinksAndFiles(c, m)
-		r.replies = handoverReplies(c, viewer, labels)
 		out = append(out, r)
 	}
 	if scope := crewTeamRequestScopeFrom(ctx, ""); scope != nil {
@@ -469,10 +458,6 @@ func (api *StreamingAPI) answerAgentPersonRequest(ctx context.Context, t crewTea
 	before, _ := agentTaskState(*c, request, now)
 	if c.Endpoints[1].UserID != person {
 		agentMessageMu.Unlock()
-		if request.Handover != nil {
-			log.Printf("[TEAM_HANDOVER] event=answer outcome=refused reason=not_receiver project=%s handover=%s person=%s button=%q", t.ProjectID, request.ID, person, button)
-			return nil, crewWorkRefusal{"not_for_you", "Only the person it was handed to can start it or say not now"}
-		}
 		return nil, crewWorkRefusal{"not_for_you", "This request is for someone else, so only they can answer it"}
 	}
 	if before != "open" {
@@ -493,22 +478,13 @@ func (api *StreamingAPI) answerAgentPersonRequest(ctx context.Context, t crewTea
 		}
 		choice = request.Buttons[at]
 	}
-	handover := crewWorkHandover(request.Buttons)
-	notNow := handover && (choice == crewWorkNotNowButton || dismissed)
 	if crewWorkHandsToAgent(choice) && helper == nil {
 		agentMessageMu.Unlock()
-		if handover {
-			log.Printf("[TEAM_HANDOVER] event=start outcome=refused reason=no_helper inbox=%s request=%s person=%s", c.ID, request.ID, person)
-		}
 		return nil, fmt.Errorf("Choose one of your agents to hand this to")
 	}
 	name := firstNonEmptyTrimmed(c.Endpoints[1].Label, shareOwnerLabel(person))
 	text := fmt.Sprintf("%s answered %q: %s. Carry on with that answer.", name, request.Title, choice)
 	switch {
-	case helper != nil && handover:
-		text = fmt.Sprintf("%s started it with %s (%q). That agent messages you its progress: when it starts, if it is blocked, and when it is done.", name, helper.Name, request.Title)
-	case notNow:
-		text = crewWorkNotNowText(name, request.Title, comment)
 	case helper != nil:
 		text = fmt.Sprintf("%s handed %q to their agent %s, which will message you with the answer.", name, request.Title, helper.Name)
 	case choice == "":
@@ -519,7 +495,6 @@ func (api *StreamingAPI) answerAgentPersonRequest(ctx context.Context, t crewTea
 	if dismissed {
 		text = crewWorkDismissText(name, request.Title)
 	}
-	statusBefore, statusAfter := handoverAnswered(t, c, now, helper, notNow, comment)
 	c.Next++
 	reply := agentMessage{ID: "msg-" + uuid.NewString(), Sequence: c.Next, From: 1, SentAt: now, Submission: "answer-" + request.ID, MessageType: "notification", ReplyStatus: "done", TaskReplyTo: request.ID, Text: text}
 	agentTeamDeliveryFor(&s, c, &reply)
@@ -532,7 +507,6 @@ func (api *StreamingAPI) answerAgentPersonRequest(ctx context.Context, t crewTea
 	}
 	after, _ := agentTaskState(conversation, request, now)
 	logAgentTask(conversation, request, before, after, reply)
-	logHandoverStatus(t.ProjectID, request.ID, "receiver", statusBefore, statusAfter)
 	notifyCancelPhoneFallback(person, notifyTeamNeedSession(t.ProjectID, request.ID), "answered")
 	action, outcome := "answer", "queued"
 	out := map[string]any{"answer": firstNonEmptyTrimmed(choice, "note"), "delivered": true, "note": "Your answer is on its way to " + c.Endpoints[0].Label + "."}
@@ -540,33 +514,11 @@ func (api *StreamingAPI) answerAgentPersonRequest(ctx context.Context, t crewTea
 		action = "ask_agent"
 		out["helper"] = helper.Name
 		out["note"] = "On its way to " + helper.Name + ". It will handle the request and message the agent that asked."
-		if handover {
-			out["note"] = "Started with " + helper.Name + ". It tells " + c.Endpoints[0].Label + " how it goes."
-		}
-		if err := api.handAgentPersonRequest(ctx, t, person, name, conversation, helper, comment, handover); err != nil {
+		if err := api.handAgentPersonRequest(ctx, t, person, name, conversation, helper, comment); err != nil {
 			outcome = "failed"
 			out["delivered"] = false
 			out["note"] = "Your choice is saved, but " + helper.Name + " can't be reached right now."
 		}
-	}
-	if handover {
-		event := "answer"
-		switch {
-		case helper != nil:
-			event = "start"
-		case notNow:
-			event = "not_now"
-		}
-		suggest := ""
-		if h := conversation.Messages[0].Handover; h != nil {
-			suggest = h.SuggestID
-		}
-		log.Printf("[TEAM_HANDOVER] event=%s inbox=%s request=%s project=%s person=%s helper=%s note_chars=%d suggest=%s outcome=%s", event, conversation.ID, request.ID, t.ProjectID, person, func() string {
-			if helper != nil {
-				return helper.ID
-			}
-			return ""
-		}(), len([]rune(comment)), suggest, outcome)
 	}
 	log.Printf("[AGENT_TASK] inbox=%s request=%s event=person_answer action=%s button=%q note_chars=%d person=%s helper=%s outcome=%s", conversation.ID, request.ID, action, choice, len([]rune(comment)), person, func() string {
 		if helper != nil {
@@ -580,8 +532,7 @@ func (api *StreamingAPI) answerAgentPersonRequest(ctx context.Context, t crewTea
 }
 
 // handAgentPersonRequest sends the request to the person's own agent as a new request from them.
-// A handover asks that agent to do the work and to post its progress to the asking agent.
-func (api *StreamingAPI) handAgentPersonRequest(ctx context.Context, t crewTeam, person, name string, c agentConversation, helper *crewTeamReachableAgent, comment string, handover bool) error {
+func (api *StreamingAPI) handAgentPersonRequest(ctx context.Context, t crewTeam, person, name string, c agentConversation, helper *crewTeamReachableAgent, comment string) error {
 	request := c.Messages[0]
 	askerRow, _ := agentTeamAskerRow(t, c.Endpoints[0])
 	reach := ""
@@ -599,16 +550,8 @@ func (api *StreamingAPI) handAgentPersonRequest(ctx context.Context, t crewTeam,
 		note = "\n\nMy note: " + comment
 	}
 	text := fmt.Sprintf("%s asked me for something, and I'm handing it to you:\n\n%s%s\n\nHandle it for me now with your own tools and judgement, the way I would. %s Ask me only if you truly can't decide.", c.Endpoints[0].Label, request.Text, note, replyTo)
-	if handover {
-		// Progress goes in this thread, not to the sender directly: the server moves the handover's status from each post
-		// and passes blocked and done to the sender's agent (#7449 phase 2), so it works even when they can't be reached.
-		text = fmt.Sprintf("%s handed me this work, and I'm starting it with you:\n\n%s%s\n\nWork on it now with your own tools and judgement, the way I would. Post your progress here, in this thread (messages action=send with this inbox_id): status=in_progress when you start, status=blocked when you are stuck (say exactly what you need), and status=done when it is done, with the proof (the PR, a link, what changed). Each post updates the handover card they see, and blocked or done is passed on to them. If they reply or send it back as still broken, it comes here: pick it up from their note. Ask me only if you truly can't decide.", c.Endpoints[0].Label, request.Text, note)
-	}
 	target, err := crewTeamBridgeTarget(ctx, person, helper.Address)
 	if err != nil {
-		if handover {
-			log.Printf("[TEAM_HANDOVER] event=forwarded outcome=refused reason=helper_unreachable inbox=%s request=%s person=%s helper=%s", c.ID, request.ID, person, helper.ID)
-		}
 		return err
 	}
 	caller := triggerLinkCaller{Stamp: triggerCaller{Type: triggerCallerUser, ID: person}, Label: name + " (Needs you)", TeamPanel: true}
@@ -616,13 +559,6 @@ func (api *StreamingAPI) handAgentPersonRequest(ctx context.Context, t crewTeam,
 	send, _ := taskCtx.Value(agentTaskSendKey{}).(agentTaskSend)
 	send.Fields = agentTaskFields{Title: request.Title, Ref: request.Ref, Files: request.Files}
 	_, err = api.sendAgentMessage(context.WithValue(taskCtx, agentTaskSendKey{}, send), person, caller, target, text, "", "hand-"+request.ID)
-	if handover {
-		outcome, reason := "sent", ""
-		if err != nil {
-			outcome, reason = "failed", " reason=send_failed"
-		}
-		log.Printf("[TEAM_HANDOVER] event=forwarded outcome=%s%s inbox=%s request=%s person=%s helper=%s reply_to_asker=%t", outcome, reason, c.ID, request.ID, person, helper.ID, reach != "")
-	}
 	return err
 }
 

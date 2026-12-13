@@ -7,7 +7,7 @@ import { useChatStore } from '../../stores/useChatStore'
 import { GitFork, Minimize2 } from 'lucide-react'
 import { WorkspaceContextRow } from '../workspace/WorkspaceContextCard'
 
-type ForkOffer = { id: string; sender_id: string; recipient_id: string; ready: boolean; self_fork?: boolean; pair_with_sender?: boolean; note?: string; agent: { name: string } }
+type ForkOffer = { id: string; sender_id: string; recipient_id: string; ready: boolean; self_fork?: boolean; pair_with_sender?: boolean; note_only?: boolean; note?: string; agent: { name: string } }
 type ForkJob = { id: string; fork_id?: string; name: string; stage: string; line: string; percent: number; error?: string }
 
 // Shown in the header and the Team menu at once: a finished accept is announced once, not per place.
@@ -154,7 +154,7 @@ export function PendingAgentForks({ state, place = 'header' }: { state: TeamTabS
           return <div key={offer.id} className="space-y-2">
             <p className="text-sm">{offer.self_fork ? `Your copy of ${offer.agent.name} is ready.` : offer.pair_with_sender ? `${sender} forked ${offer.agent.name} to you.` : `${sender} shared a copy of ${offer.agent.name} with you.`}</p>
             {offer.note && <p className="rounded-md bg-muted px-2.5 py-1.5 text-xs text-foreground">“{offer.note}”</p>}
-            <p className="text-xs text-muted-foreground">{offer.pair_with_sender ? `Opens as your own chat using your login; ${sender} stays paired so they can read and help (you can stop pairing anytime).` : 'The whole conversation is included. Your new agent starts Not shared, using your own login. The original stays unchanged.'}</p>
+            <p className="text-xs text-muted-foreground">{offer.pair_with_sender ? `${offer.note_only ? 'Starts fresh with their note only (earlier chat history skipped). ' : ''}Opens as your own chat using your login; ${sender} stays paired so they can read and help (you can stop pairing anytime).` : 'The whole conversation is included. Your new agent starts Not shared, using your own login. The original stays unchanged.'}</p>
             {job && running(job)
               ? <div role="status" className="space-y-1.5"><div className="h-1.5 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-primary transition-all duration-500" style={{ width: `${job.percent}%` }} /></div><p className="text-sm">{job.line}</p></div>
               : <>

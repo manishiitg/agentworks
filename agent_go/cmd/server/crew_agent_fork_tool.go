@@ -34,6 +34,9 @@ func (api *StreamingAPI) crewAgentForkTool(r *http.Request, claims *UserClaims, 
 		if note := externalArg(args, "note"); note != "" {
 			input["note"] = note
 		}
+		if noteOnly, ok := args["note_only"].(bool); ok && noteOnly {
+			input["note_only"] = true
+		}
 	}
 	path, method := "/api/crew-teams/"+url.PathEscape(project)+"/agent-forks", http.MethodPost
 	vars := map[string]string{"project": project}

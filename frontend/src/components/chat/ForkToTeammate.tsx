@@ -11,6 +11,7 @@ export function ForkToTeammate({ state, agentId, name, close }: { state: TeamTab
   const people = state.view?.people.filter(person => !person.you && person.note !== 'invited') || []
   const [recipient, setRecipient] = useState('')
   const [note, setNote] = useState('')
+  const [noteOnly, setNoteOnly] = useState(false)
   const [busy, setBusy] = useState(false)
   const [sent, setSent] = useState(false)
   const [error, setError] = useState('')
@@ -20,15 +21,18 @@ export function ForkToTeammate({ state, agentId, name, close }: { state: TeamTab
     return () => document.removeEventListener('keydown', escape)
   }, [busy, close])
   const person = people.find(item => item.user_id === recipient)
+  const trimmedNote = note.trim()
+  const canSend = Boolean(person && !busy && (!noteOnly || trimmedNote))
   async function send() {
-    if (!state.target || !person || busy) return
+    if (!state.target || !person || !canSend) return
     setBusy(true); setError('')
     try {
       await actOnAgentFork(state.target, 'send', {
         agent_id: agentId,
         recipient_id: person.user_id,
         pair_with_sender: true,
-        note: note.trim() || undefined,
+        ...(noteOnly ? { note_only: true } : {}),
+        note: trimmedNote || undefined,
       })
       teamChanged()
       setSent(true)
@@ -45,14 +49,18 @@ export function ForkToTeammate({ state, agentId, name, close }: { state: TeamTab
           <option value="">Choose a teammate</option>
           {people.map(item => <option key={item.user_id} value={item.user_id}>{item.name}</option>)}
         </select></label>
-        <label className="block space-y-1 text-sm"><span>First note <span className="text-xs text-muted-foreground">(optional)</span></span>
-          <textarea rows={2} maxLength={280} placeholder="Anything they should start from…" className="w-full resize-none rounded-md border border-border bg-background p-2 text-sm" value={note} onChange={event => setNote(event.target.value)} disabled={busy} />
+        <label className="block space-y-1 text-sm"><span>{noteOnly ? 'Note' : 'First note'} <span className="text-xs text-muted-foreground">{noteOnly ? '(required)' : '(optional)'}</span></span>
+          <textarea rows={noteOnly ? 3 : 2} maxLength={280} placeholder={noteOnly ? 'What should they pick up or work on…' : 'Anything they should start from…'} className="w-full resize-none rounded-md border border-border bg-background p-2 text-sm" value={note} onChange={event => setNote(event.target.value)} disabled={busy} />
         </label>
-        {person && <p className="text-xs text-muted-foreground">{person.name} owns the forked chat and can stop pairing anytime. You stay paired so you can read and help, and it stays nested under this chat. Files, memory and logins stay yours.</p>}
+        <label className="flex items-center gap-2 text-xs text-muted-foreground">
+          <input type="checkbox" checked={noteOnly} onChange={event => setNoteOnly(event.target.checked)} disabled={busy} className="h-3.5 w-3.5 rounded border-border accent-primary" />
+          <span>Skip chat history (start fresh with note only)</span>
+        </label>
+        {person && <p className="text-xs text-muted-foreground">{noteOnly ? `Starts a fresh chat for ${person.name} with only your note — no earlier chat history. ` : ''}{person.name} owns the forked chat and can stop pairing anytime. You stay paired so you can read and help, and it stays nested under this chat. Files, memory and logins stay yours.</p>}
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       </>}
       <div className="flex justify-end gap-2"><button type="button" disabled={busy} className="rounded-md px-3 py-2 text-sm hover:bg-muted" onClick={close}>{sent ? 'Done' : 'Cancel'}</button>
-        {!sent && people.length > 0 && <button type="button" disabled={!person || busy} className="rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground disabled:opacity-50" onClick={() => { void send() }}>{busy ? 'Sending fork…' : 'Send fork'}</button>}
+        {!sent && people.length > 0 && <button type="button" disabled={!canSend} className="rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground disabled:opacity-50" onClick={() => { void send() }}>{busy ? 'Sending fork…' : 'Send fork'}</button>}
       </div>
     </section>
   </div>, document.body)

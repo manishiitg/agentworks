@@ -74,13 +74,8 @@ type crewTeamTabReply struct {
 	// PairRequests lists pending incoming Pair requests from teammates for this viewer's own agents (#5108).
 	PairRequests []crewTeamPairRequestView `json:"pair_requests,omitempty"`
 	// Trackers are where the Team tracks work: its Ship it file's tracker and those found from its agents' work.
-	Trackers []apicontract.TeamTracker `json:"trackers,omitempty"`
-	// Handovers (#7449) are the viewer's open handovers in this Team, sent or handed to them, newest first (at most 10);
-	// HandoversNeedMe counts those waiting on the viewer: handed to them and not started, or sent and done (to check),
-	// blocked or not now. The chat header's Team box and the people rows read them.
-	Handovers       []apicontract.TeamHandover    `json:"handovers,omitempty"`
-	HandoversNeedMe int                           `json:"handovers_need_me,omitempty"`
-	PendingForks    []apicontract.TeamPendingFork `json:"pending_forks,omitempty"`
+	Trackers     []apicontract.TeamTracker     `json:"trackers,omitempty"`
+	PendingForks []apicontract.TeamPendingFork `json:"pending_forks,omitempty"`
 }
 
 type crewTeamTabOnlineProject = apicontract.TeamOnlineProject
@@ -500,13 +495,6 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 	out.Sync = crewTeamTabSyncFor(t, viewer)
 	out.PairRequests = t.pendingPairRequestsForOwner(viewer, time.Now().UTC())
 	out.Trackers = crewTeamTrackers(t, time.Now())
-	handovers, needMe := agentTeamHandovers(ctx, t, viewer)
-	handoverPersonLines(handovers, out.People)
-	if len(handovers) > handoverListMax {
-		handovers = handovers[:handoverListMax]
-	}
-	out.Handovers, out.HandoversNeedMe = handovers, needMe
-	logOnChange("team_tab_handovers|"+t.ProjectID+"|"+viewer, "[TEAM_HANDOVER] event=shown project=%s viewer=%s open=%d need_me=%d", t.ProjectID, viewer, len(handovers), needMe)
 	if offers, ferr := listCrewAgentForks(t.ProjectID, viewer, time.Now().UTC()); ferr == nil && len(offers) > 0 {
 		out.PendingForks = make([]apicontract.TeamPendingFork, 0, len(offers))
 		for _, offer := range offers {
@@ -519,6 +507,7 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 				RecipientID:    offer.Recipient,
 				RecipientName:  crewPersonShortName(offer.Recipient),
 				PairWithSender: offer.PairWithSender,
+				NoteOnly:       offer.NoteOnly,
 				Note:           offer.Note,
 				SelfFork:       offer.SelfFork,
 				CreatedAt:      offer.Created.UTC().Format(time.RFC3339),

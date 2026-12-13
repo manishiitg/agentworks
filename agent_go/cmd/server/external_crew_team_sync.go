@@ -68,12 +68,13 @@ func externalCrewTeamSyncDefinition(add func(string, string, bool, bool, map[str
 		"clash_id":        externalString("resolve: the clash's id from clashes."),
 		"keep":            map[string]any{"type": "string", "enum": []any{"current", "other"}, "description": "resolve: keep the file as it is now, or put the other person's version back."},
 		"content":         map[string]any{"type": "string", "maxLength": crewTeamMergeMaxBytes, "description": "resolve: merged text to save instead of keep. online_schedules change: what it does."},
-		"need":            externalString("work_answer: the request's or handover's id (from work_brief)."),
-		"button":          externalString("work_answer: the button you choose. A handover also takes Reply, Looks good, Still broken and Take it back."),
-		"comment":         externalString("work_answer: your note, sent with the button (or alone). Reply and Still broken need it; on Not now it is the reason."),
+		"need":             externalString("work_answer: the request's id (from work_brief waiting_on_your_person)."),
+		"button":           externalString("work_answer: the button you choose."),
+		"comment":          externalString("work_answer: optional note, sent with the button (or alone)."),
 		"pair_with_sender": map[string]any{"type": "boolean", "description": "fork_send: true (default) auto-pairs you on the teammate's accepted fork and keeps a parent link; false sends an unpaired private copy."},
-		"note":             map[string]any{"type": "string", "maxLength": crewAgentForkNoteMaxRunes, "description": "fork_send: optional first note shown to the teammate when they open the fork."},
-		"helper":           externalString("work_answer with Ask my agent or Start with my agent: which of your agents handles it (id or name)."),
+		"note":             map[string]any{"type": "string", "maxLength": crewAgentForkNoteMaxRunes, "description": "fork_send: optional first note shown to the teammate when they open the fork (required when note_only is true)."},
+		"note_only":        map[string]any{"type": "boolean", "description": "fork_send: true starts a fresh paired chat for the teammate with only your note, skipping this chat's history."},
+		"helper":           externalString("work_answer with Ask my agent: which of your agents handles it (id or name)."),
 	}, true), "action")
 }
 

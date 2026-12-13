@@ -73,6 +73,7 @@ func (api *StreamingAPI) handleCrewAgentFork(w http.ResponseWriter, r *http.Requ
 			Recipient      string `json:"recipient_id"`
 			Operation      string `json:"operation"`
 			PairWithSender bool   `json:"pair_with_sender"`
+			NoteOnly       bool   `json:"note_only"`
 			Note           string `json:"note"`
 		}
 		if json.NewDecoder(io.LimitReader(r.Body, 8192)).Decode(&in) != nil {
@@ -95,6 +96,41 @@ func (api *StreamingAPI) handleCrewAgentFork(w http.ResponseWriter, r *http.Requ
 				}
 				return
 			}
+			externalJSON(w, publicCrewAgentFork(offer))
+			return
+		}
+		if in.NoteOnly {
+			if macSource && !crewTeamMacPairAdmitted(project, claims.UserID, r.URL.Query().Get("pair")) {
+				fail(403, "Use your own paired computer for this project.")
+				return
+			}
+			trimmedNote := trimCrewForkNote(in.Note)
+			if trimmedNote == "" {
+				fail(400, "Write a short note when skipping chat history.")
+				return
+			}
+			offer, err := newCrewAgentFork(team, claims.UserID, in.Recipient, in.AgentID, now)
+			if err != nil {
+				fail(403, err.Error())
+				return
+			}
+			offer.PairWithSender = in.PairWithSender
+			offer.NoteOnly = true
+			offer.Note = trimmedNote
+			if err = saveCrewAgentFork(offer); err != nil {
+				fail(409, "Could not save this fork.")
+				return
+			}
+			payload := crewAgentForkPayload{Conversation: &crewHandoffConversation{ConversationID: "conversation-note-only-" + offer.ID}}
+			if err = stageCrewAgentFork(team, offer, claims.UserID, payload, now); err != nil {
+				_ = removeCrewAgentFork(offer)
+				fail(409, "Could not prepare this fork.")
+				return
+			}
+			offer.Ready = true
+			publishCrewPanelChanged(project)
+			go pushCrewTeamRecordChangedForce(team)
+			log.Printf("[AGENT_FORK] project=%s fork=%s source=%s copy=%s recipient=%s pair_with_sender=%t note_only=true event=ready", project, offer.ID, offer.Agent.ID, offer.CopyAgentID, offer.Recipient, offer.PairWithSender)
 			externalJSON(w, publicCrewAgentFork(offer))
 			return
 		}

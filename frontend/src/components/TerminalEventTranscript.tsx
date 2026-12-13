@@ -111,9 +111,7 @@ import { isChatDeliveryTelemetryEvent, paintedTelemetryTransport, recordChatDeli
 import { ShowFullContentButton, chatArtifactRef, useChatArtifactText } from './ChatArtifactExpander'
 import { WebSearchToolCallDisplay } from './events/tools/ToolCallSpecialRender/WebSearchToolCallDisplay'
 import { isWebSearchToolCall } from '../utils/webSearchToolCall'
-import { remoteSessionConnection } from '../utils/remoteSessions'
-import { handoverConnection, isAgentMessageSendToolCall, parseAgentMessageSend, sentMessageFallbackName } from '../utils/agentMessageSend'
-import { HandoverCard } from '../products/work/HandoverCard'
+import { isAgentMessageSendToolCall, parseAgentMessageSend, sentMessageFallbackName } from '../utils/agentMessageSend'
 import { AgentMessageIdentity } from './AgentMessageIdentity'
 import { AgentInboxMessage, agentInboxMessage } from './AgentInboxMessage'
 import { AgentSetupDraft, parseAgentDraft } from './chat/AgentSetupDraft'
@@ -1707,7 +1705,7 @@ const MessageSentCard: React.FC<{ pair: PairedToolCall }> = ({ pair }) => {
   const view = useMemo(() => parseAgentMessageSend(pair.name, pair.args, pair.result, pair.status), [pair.name, pair.args, pair.result, pair.status])
   if (!view) return null
   const state = view.state
-  const row = (
+  return (
     <div data-testid="terminal-clear-message-sent" className="my-1 w-[min(100%,52rem)] rounded-lg border border-border/60 px-3 py-2">
       <button
         type="button"
@@ -1727,11 +1725,6 @@ const MessageSentCard: React.FC<{ pair: PairedToolCall }> = ({ pair }) => {
       )}
     </div>
   )
-  // A handover to a teammate (#7449) is one card here that follows it; the plain row stays when it can't be read.
-  if (!view.handoverProject || !view.messageID) return row
-  const session = pair.events.find(event => event.session_id)?.session_id
-  const connection = handoverConnection(view.inboxID, remoteSessionConnection(session))
-  return <HandoverCard key={JSON.stringify([connection, view.handoverProject, view.messageID])} project={view.handoverProject} connection={connection} id={view.messageID} fallback={row} />
 }
 
 // turnWorking: the turn is still working. A step that has not ended stays live then even when thinking or reply text
