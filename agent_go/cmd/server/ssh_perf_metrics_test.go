@@ -284,7 +284,7 @@ func TestSSHInventoryLatencyRecordedForSSHConnection(t *testing.T) {
 		SSH:    &desktopSSHConfig{Target: "example-box"},
 	}
 	api := &StreamingAPI{}
-	_, status := api.fetchDesktopConnectionInventory(context.Background(), connID, "owner", conn.Server, conn.Token, conn, "")
+	_, status, _ := api.fetchDesktopConnectionInventory(context.Background(), connID, "owner", conn.Server, conn.Token, conn, "")
 	if status != "connected" {
 		t.Fatalf("inventory status = %q, want connected", status)
 	}

@@ -80,13 +80,13 @@ func consumeDesktopBootstrap() desktopBootstrap {
 }
 
 type desktopConnection struct {
-	ID        string            `json:"id"`
-	Name      string            `json:"name"`
-	Server    string            `json:"server"`
+	ID            string            `json:"id"`
+	Name          string            `json:"name"`
+	Server        string            `json:"server"`
 	Kind          string            `json:"kind,omitempty"` // "" / "server" (online) or "ssh" (personal Linux remote machine)
 	MachineID     string            `json:"machine_id,omitempty"`
 	RelayDeviceID string            `json:"relay_device_id,omitempty"` // Remote machine's desktopMachineID(), used to skip duplicate server relay twins (#7236)
-	Transport     string            `json:"transport,omitempty"` // "ssh" (direct SSH tunnel) or "server" (outbound server relay)
+	Transport     string            `json:"transport,omitempty"`       // "ssh" (direct SSH tunnel) or "server" (outbound server relay)
 	RelayServerID string            `json:"relay_server_id,omitempty"`
 	RemoteTunnel  bool              `json:"remote_tunnel,omitempty"` // On a Linux remote box: keep an outbound WSS tunnel to this server (#6756)
 	SSH           *desktopSSHConfig `json:"ssh,omitempty"`
@@ -96,7 +96,7 @@ type desktopConnection struct {
 	SSHError string            `json:"ssh_error,omitempty"`
 	Sandbox  *sshSandboxStatus `json:"sandbox,omitempty"`
 	User     UserInfo          `json:"user"`
-	Token    string   `json:"token,omitempty"` // Only in the encrypted file, never in a response.
+	Token    string            `json:"token,omitempty"` // Only in the encrypted file, never in a response.
 	// DeviceToken connects this Mac to the server as the person's computer (desktop_this_mac.go). Encrypted file only.
 	DeviceToken string `json:"device_token,omitempty"`
 }
@@ -1384,7 +1384,7 @@ func (api *StreamingAPI) readDesktopConnectionInventory(w http.ResponseWriter, r
 						defer recoverDetachedGoroutine("desktop_inventory_refresh", cacheKey)
 						refreshCtx, cancel := context.WithTimeout(context.Background(), desktopInventoryTimeout)
 						defer cancel()
-						refreshedProjects, refreshedStatus := api.fetchDesktopConnectionInventory(refreshCtx, id, user, base, token, selfConnection, "")
+						refreshedProjects, refreshedStatus, _ := api.fetchDesktopConnectionInventory(refreshCtx, id, user, base, token, selfConnection, "")
 						api.storeDesktopInventoryCache(cacheKey, id, refreshedProjects, refreshedStatus)
 					}()
 				}
@@ -1407,21 +1407,23 @@ func (api *StreamingAPI) readDesktopConnectionInventory(w http.ResponseWriter, r
 		}
 		fetchCtx, cancel := context.WithTimeout(r.Context(), desktopInventoryTimeout)
 		defer cancel()
-		projects, status := api.fetchDesktopConnectionInventory(fetchCtx, id, user, base, token, selfConnection, clientSwitchID(r))
+		projects, status, reason := api.fetchDesktopConnectionInventory(fetchCtx, id, user, base, token, selfConnection, clientSwitchID(r))
 		// SSH connections authenticate via the private 0600 Unix socket tunnel; if
 		// the remote single-user JWT rotated, re-mint it in memory once automatically.
 		if status == apicontract.DesktopInventorySignIn && selfConnection.Kind == desktopConnectionKindSSH {
 			if freshToken, _, loginErr := sshTunnels.RefreshToken(fetchCtx, selfConnection.ID); loginErr == nil && freshToken != "" {
 				selfConnection.Token = freshToken
-				projects, status = api.fetchDesktopConnectionInventory(fetchCtx, id, user, base, freshToken, selfConnection, clientSwitchID(r))
+				projects, status, reason = api.fetchDesktopConnectionInventory(fetchCtx, id, user, base, freshToken, selfConnection, clientSwitchID(r))
 			}
 		}
 		api.storeDesktopInventoryCache(cacheKey, id, projects, status)
-		if forceRefresh {
-			log.Printf("[CREW_CONNECTION] event=inventory_shown connection=%s source=fresh force=true status=%s projects=%d", id, status, len(projects))
-		} else {
-			logOnChange("desktop_inventory_shown|"+id, "[CREW_CONNECTION] event=inventory_shown connection=%s source=fresh status=%s projects=%d", id, status, len(projects))
+		detail := ""
+		if reason != "" {
+			detail = " reason=" + reason
+		} else if forceRefresh {
+			detail = " force=true"
 		}
+		logOnChange("desktop_inventory_shown|"+id, "[CREW_CONNECTION] event=inventory_shown connection=%s source=fresh status=%s projects=%d%s", id, status, len(projects), detail)
 		if selfConnection.Kind == desktopConnectionKindSSH {
 			markLinkedMachineProjects(r.Context(), user, id, projects)
 		}
@@ -1434,7 +1436,7 @@ func (api *StreamingAPI) readDesktopConnectionInventory(w http.ResponseWriter, r
 		desktopJSON(w, desktopInventoryResponse{Projects: projects, Status: status})
 		return
 	}
-	projects, status := api.fetchDesktopConnectionInventory(r.Context(), id, user, base, token, selfConnection, clientSwitchID(r))
+	projects, status, _ := api.fetchDesktopConnectionInventory(r.Context(), id, user, base, token, selfConnection, clientSwitchID(r))
 	desktopJSON(w, desktopInventoryResponse{Projects: projects, Status: status})
 }
 
@@ -1555,20 +1557,18 @@ func (api *StreamingAPI) storeDesktopInventoryCache(cacheKey, connID string, pro
 	}
 }
 
-func (api *StreamingAPI) fetchDesktopConnectionInventory(ctx context.Context, id, user, base, token string, selfConnection desktopConnection, switchID string) ([]desktopProject, apicontract.DesktopInventoryStatus) {
+func (api *StreamingAPI) fetchDesktopConnectionInventory(ctx context.Context, id, user, base, token string, selfConnection desktopConnection, switchID string) ([]desktopProject, apicontract.DesktopInventoryStatus, string) {
 	invStart := time.Now()
 	type result struct {
 		projects []desktopProject
 		status   int
 		timedOut bool
+		reason   string
 	}
 	results := make(chan result, 2)
-	failed := func(kind string, status int, reason string, err error) {
-		if err != nil {
-			logOnChange("desktop_inventory|"+id+"|"+kind, "[CREW_CONNECTION] event=inventory_failed connection=%s list=%s status=%d reason=%s err=%v", id, kind, status, reason, err)
-			return
-		}
+	failed := func(kind string, status int, reason string, timedOut bool) {
 		logOnChange("desktop_inventory|"+id+"|"+kind, "[CREW_CONNECTION] event=inventory_failed connection=%s list=%s status=%d reason=%s", id, kind, status, reason)
+		results <- result{status: status, reason: reason, timedOut: timedOut}
 	}
 	client := desktopHTTPClient()
 	if id != "local" {
@@ -1591,22 +1591,19 @@ func (api *StreamingAPI) fetchDesktopConnectionInventory(ctx context.Context, id
 			}
 			req, err := http.NewRequestWithContext(ctx, method, base+path, strings.NewReader(body))
 			if err != nil {
-				failed(kind, 502, "request_build", err)
-				results <- result{status: 502}
+				failed(kind, 502, "request_build", false)
 				return
 			}
 			req.Header.Set("Authorization", "Bearer "+token)
 			req.Header.Set("Content-Type", "application/json")
 			resp, err := client.Do(req)
 			if err != nil {
-				failed(kind, 502, "request_failed", err)
-				results <- result{status: 502, timedOut: isSSHProxyTimeout(err, 0)}
+				failed(kind, 502, "request_failed", isSSHProxyTimeout(err, 0))
 				return
 			}
 			defer resp.Body.Close()
 			if resp.StatusCode != 200 {
-				failed(kind, resp.StatusCode, "http_status", nil)
-				results <- result{status: resp.StatusCode, timedOut: isSSHProxyTimeout(nil, resp.StatusCode)}
+				failed(kind, resp.StatusCode, "http_status", isSSHProxyTimeout(nil, resp.StatusCode))
 				return
 			}
 			var inventory struct {
@@ -1632,8 +1629,7 @@ func (api *StreamingAPI) fetchDesktopConnectionInventory(ctx context.Context, id
 				} `json:"workflows"`
 			}
 			if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&inventory); err != nil {
-				failed(kind, 502, "decode_failed", err)
-				results <- result{status: 502}
+				failed(kind, 502, "decode_failed", false)
 				return
 			}
 			projects := []desktopProject{}
@@ -1692,6 +1688,7 @@ func (api *StreamingAPI) fetchDesktopConnectionInventory(ctx context.Context, id
 	}
 	projects := []desktopProject{}
 	status := apicontract.DesktopInventoryConnected
+	reason := ""
 	anyTimeout := false
 	for range 2 {
 		result := <-results
@@ -1700,8 +1697,13 @@ func (api *StreamingAPI) fetchDesktopConnectionInventory(ctx context.Context, id
 			anyTimeout = true
 		}
 		if result.status == 401 {
+			reason = result.reason
 			status = apicontract.DesktopInventorySignIn
 		} else if result.status != 200 && status != apicontract.DesktopInventorySignIn {
+			// Keep mixed failures stable regardless of which list finished first.
+			if reason == "" || result.reason < reason {
+				reason = result.reason
+			}
 			status = apicontract.DesktopInventoryUnavailable
 		}
 	}
@@ -1719,5 +1721,5 @@ func (api *StreamingAPI) fetchDesktopConnectionInventory(ctx context.Context, id
 	if id != "local" && status == apicontract.DesktopInventoryConnected && selfConnection.ID != "" && selfConnection.Kind != desktopConnectionKindSSH {
 		api.syncAvatarSoon(user, selfConnection, "reachable")
 	}
-	return projects, status
+	return projects, status, reason
 }
