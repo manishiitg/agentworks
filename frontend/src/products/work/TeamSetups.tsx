@@ -17,7 +17,14 @@ type Target = {id:string;name:string;online:boolean}
 const progress = (person:{done:number;total:number}) => `${person.done} of ${person.total}`
 const finished = (person:{done:number;total:number}) => person.total>0&&person.done>=person.total
 /** Everyone's progress as small chips: initial, name, a tick when finished or "2 of 4". */
-const People = ({rows}:{rows:SetupPerson[]}) => <div className="flex flex-wrap gap-1.5">{rows.map(person=><span key={person.person_id} className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border py-0.5 pl-0.5 pr-2 text-[11.5px] text-muted-foreground"><span aria-hidden="true" className="grid h-[18px] w-[18px] shrink-0 place-items-center rounded-full bg-muted text-[10px] text-foreground">{person.name.trim().charAt(0).toUpperCase()}</span><span className="truncate">{person.name}</span>{finished(person)?<span className="text-emerald-500" aria-label="Done">✓</span>:person.skipped?<span>Skipped</span>:<span>{progress(person)}</span>}</span>)}</div>
+const People = ({rows}:{rows:SetupPerson[]}) => <ul className="divide-y divide-border">
+ {rows.map(person=><li key={person.person_id} className="flex min-w-0 items-center gap-2 py-1.5 text-xs">
+  <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{person.name}</span>
+  <span className={`shrink-0 whitespace-nowrap ${finished(person)?'text-success':'text-muted-foreground'}`}>
+   {finished(person)?'Done':person.skipped?'Skipped':progress(person)}
+  </span>
+ </li>)}
+</ul>
 const needLabels:Record<string,string> = {added:'Added',connected:'Connected',installed:'Installed',missing:'Missing',unreported:'Not reported yet',unavailable:'Unknown'}
 /** What a setup step needs, in the words a person uses: a key, a sign-in, an MCP tool or a skill. A key the Team holds is "Available" (nobody sees its value). */
 const needKind = (need:SetupNeed) => need.kind==='mcp'?'MCP tool':need.kind==='skill'?'Skill':need.provider?'Sign-in':need.source==='team'?'Shared key':'Key'
@@ -165,11 +172,12 @@ export function TeamSetups({target,projectId,list,refreshKey,children}:{children
   const current=open&&detail?.id===row.id&&detail.revision===row.revision&&detail.instruction_revision===row.instruction_revision
   return <li key={row.id} data-testid={TID.TEAM_KIT_STEP} data-id={row.id} data-done={finished(row)?'true':'false'}
     className={`rounded-xl border ${open?'border-primary/50':'border-border'}`}>
-   <button type="button" className="flex w-full items-center gap-2 rounded-xl p-3 text-left hover:bg-muted/40" aria-expanded={open}
+   <button type="button" className="flex w-full items-center gap-2 rounded-xl p-2 text-left hover:bg-muted/40" aria-expanded={open}
      onClick={()=>{setChoice(open?'':row.id);setDetail(undefined);setError('')}}>
-    <span aria-hidden className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-muted text-xs">{finished(row)?'✓':rows.indexOf(row)+1}</span>
-    <span className="min-w-0 flex-1 break-words text-sm font-semibold">{row.title}</span>
-    <span className="shrink-0 text-muted-foreground">{!row.for_you?'For others':finished(row)?'Done':row.skipped?'Skipped':progress(row)}</span>
+    <span className="min-w-0 flex-1">
+     <span className="block text-[13px] font-medium [overflow-wrap:anywhere]">{row.title}</span>
+     <span className="block text-xs text-muted-foreground">{!row.for_you?'For others':finished(row)?'Done':row.skipped?'Skipped':progress(row)}</span>
+    </span>
     <span aria-hidden>{open?'⌃':'⌄'}</span>
    </button>
    {open&&<div className="space-y-2 px-3 pb-3">
@@ -220,7 +228,7 @@ export function TeamSetups({target,projectId,list,refreshKey,children}:{children
     <ul className="mt-2 space-y-2">{other.map(stepRow)}</ul>
    </details>}
    <button type="button" className="text-primary hover:underline" aria-expanded={showPeople} onClick={()=>setShowPeople(!showPeople)}>Team progress</button>
-   {showPeople&&rows.map(row=><div key={row.id} className="rounded-lg bg-muted/30 p-3"><b>{row.title}</b><SetupPeople rows={row.people}/></div>)}
+   {showPeople&&rows.map(row=><div key={row.id} className="min-w-0 border-t border-border py-2 [overflow-wrap:anywhere]"><b>{row.title}</b><SetupPeople rows={row.people}/></div>)}
   </>}
   <details className="border-t border-border pt-3">
    <summary className="cursor-pointer text-sm font-medium">Team resources</summary>

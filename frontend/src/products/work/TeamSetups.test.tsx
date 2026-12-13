@@ -24,7 +24,7 @@ it('uses batch counts, never lets a person tick progress, and applies only a ser
  await act(async()=>root.render(<TeamSetups target={{project:'crew'}} projectId="crew" list={list} refreshKey={1}/>))
  expect(request.mock.calls.filter(call=>call[1]?.includes('?'))).toHaveLength(1)
  await click('Team progress')
- expect(host.textContent).toContain('1 of 2');expect(host.textContent).toContain('Colleague');expect(host.querySelector('[aria-label="Done"]')).toBeTruthy()
+ expect(host.textContent).toContain('1 of 2');expect(host.textContent).toContain('Colleague');expect(host.querySelector('[aria-label="Who is set up"]')?.textContent).toContain('Done')
  const setupPeople=()=>host.querySelector('[aria-label="Who is set up"]')!
  expect(setupPeople().textContent).not.toContain('EXAMPLE_KEY')
  expect(host.querySelector('input[type="checkbox"]')).toBeNull()

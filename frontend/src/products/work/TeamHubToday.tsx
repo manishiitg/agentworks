@@ -24,12 +24,14 @@ export function TeamHubToday({
   teamState,
   view,
   initialPeople,
+  onTeamSent,
   showSummary = false,
 }: {
   target: TeamTarget
   projectId: string
   teamState: TeamTabState
   view: TeamTabView
+  onTeamSent?: () => void
   initialPeople?: string[]
   showSummary?: boolean
 }) {
@@ -106,7 +108,7 @@ export function TeamHubToday({
 
   return (
     <section aria-label="Catch up" className="team-hub-today space-y-4">
-      <CatchUpSheet inline key={projectId}
+      <CatchUpSheet onTeamSent={onTeamSent} inline key={projectId}
           projectId={projectId}
           here={teamName}
           initialPeople={initialPeople}

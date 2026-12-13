@@ -35,7 +35,7 @@ export function Word({ id, open, setOpen, label, options, value, onPick, footer 
 /** Catch up (owner, 12 Dec, #7405): two kinds, For me and What others did, asked as one sentence with tappable words.
  * It sends one request to the person's own agent, once or on a schedule the agent sets up, and the agent answers in
  * its chat. The person's own shortcuts (a name and the prompt for what they want back) are saved on the server. */
-export function CatchUpSheet({ inline = false, teams, here, initialKind = 'me', initialTeams, initialPeople, projectId, isShared, sharedWith, onClose }: {
+export function CatchUpSheet({ inline = false, teams, here, initialKind = 'me', initialTeams, initialPeople, projectId, isShared, sharedWith, onTeamSent, onClose }: {
   inline?: boolean
   teams: CatchUpTeam[]
   /** The Team Catch up opened from; without one (Teams overview), For me starts on all Teams. */
@@ -50,6 +50,7 @@ export function CatchUpSheet({ inline = false, teams, here, initialKind = 'me', 
   /** Whether teammates can read one of the person's agent chats. */
   isShared?: (tab: ChatTab) => boolean
   sharedWith?: string
+  onTeamSent?: () => void
   onClose?: () => void
 }) {
   const [kind, setKind] = useState<CatchUpKind>(initialKind)
@@ -112,7 +113,8 @@ export function CatchUpSheet({ inline = false, teams, here, initialKind = 'me', 
     saveCatchUpChoice(kind, since, picked.id)
     console.info('[TEAM_CATCH_UP] event=' + (send ? 'send' : 'draft'), { project: projectId || 'all', kind, schedule: repeat !== null, button: picked.custom ? 'own' : picked.id, scope: me ? (allTeams ? 'all' : 'team') : who.slice(0, 1) === 'p' ? 'person' : 'team', since, to: to === NEW_CHAT ? 'new_chat' : to === active ? 'open_chat' : 'other_chat', shared_chat: shared })
     const toast = useChatStore.getState().addToast
-    const deliver = (tabId: string) => (send ? sendToOwnTab(tabId, message) : fillOwnTabDraft(tabId, message)) || toast('Could not reach that chat. Open it and try Catch up again.', 'error')
+    const teamRequest = repeat === null && (me || who.startsWith('t:'))
+    const deliver = (tabId: string) => (send ? sendToOwnTab(tabId, message, teamRequest ? onTeamSent : undefined) : fillOwnTabDraft(tabId, message)) || toast('Could not reach that chat. Open it and try Catch up again.', 'error')
     if (to === NEW_CHAT && projectId) {
       let done = false
       window.setTimeout(() => { if (!done) toast('Could not open a new chat here. Pick one of your agents instead.', 'error') }, 8000)
