@@ -435,11 +435,14 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
     ...theirClosed.map(agent => agent.key),
     ...agents.filter(agent => Boolean(agent.forkedFrom && agent.ownerId)).map(agent => agent.key || ''),
   ].filter(Boolean))
+  // Match listed rows to Team agents the same way their Pair marks do: a teammate tab's key is the Team key under this
+  // project (`<project>:team:<key>`), so an exact key check listed the same paired chat twice (#7839).
+  const listedTeamAgents = new Set([...existingSharedKeys].map(key => teamAgentFor(team?.agents, key)?.id).filter(Boolean))
   const invitedSharedRows: CrewAgentRow[] = (team?.agents || [])
     .filter(item => {
       if (item.mine || !item.chat_invited) return false
       const targetKey = item.watch_key || item.key
-      return !existingSharedKeys.has(targetKey) && !existingSharedKeys.has(item.key)
+      return !(item.id && listedTeamAgents.has(item.id)) && !existingSharedKeys.has(targetKey) && !existingSharedKeys.has(item.key)
     })
     .map(item => {
       const targetKey = item.watch_key || item.key
