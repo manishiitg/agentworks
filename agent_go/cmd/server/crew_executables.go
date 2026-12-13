@@ -205,6 +205,43 @@ func findCrewExecutableByID(id string) (*crewExecutableBinding, error) {
 	return result, nil
 }
 
+func validCrewLinkedAgent(crewID, raw string) (string, error) {
+	key := strings.TrimSpace(raw)
+	if key == "" {
+		return "", nil
+	}
+	if key == crewID {
+		return key, nil
+	}
+	if rest, ok := strings.CutPrefix(key, crewID+codeChatSideMarker); ok && strings.TrimSpace(rest) != "" && !strings.ContainsAny(rest, "/\\ \t\r\n") {
+		return key, nil
+	}
+	return "", fmt.Errorf("choose an agent in this project")
+}
+
+func updateCrewExecutableLinkedAgent(binding crewExecutableBinding, linkedAgent string) (crewExecutableBinding, error) {
+	crewExecutablesMu.Lock()
+	defer crewExecutablesMu.Unlock()
+	binding.Root = crewExecutableKey(binding.Root)
+	if binding.Root == "" {
+		return binding, fmt.Errorf("invalid executable root")
+	}
+	file, err := crewExecutableFile(binding.Root)
+	if err != nil {
+		return binding, err
+	}
+	binding.LinkedAgent = strings.TrimSpace(linkedAgent)
+	data, err := json.MarshalIndent(binding, "", "  ")
+	if err != nil {
+		return binding, err
+	}
+	if err = writeRegistryFileAtomically(file, data); err != nil {
+		return binding, err
+	}
+	invalidateWorkflowManifestIndex()
+	return binding, nil
+}
+
 func registerCrewExecutable(binding crewExecutableBinding) error {
 	crewExecutablesMu.Lock()
 	defer crewExecutablesMu.Unlock()
@@ -393,6 +430,7 @@ func (api *StreamingAPI) handleCrewExecutables(w http.ResponseWriter, r *http.Re
 		Name        string `json:"name"`
 		Kind        string `json:"kind"`
 		Description string `json:"description"`
+		LinkedAgent string `json:"linked_agent"`
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024))
 	decoder.DisallowUnknownFields()
@@ -402,6 +440,11 @@ func (api *StreamingAPI) handleCrewExecutables(w http.ResponseWriter, r *http.Re
 	}
 	input.Name = strings.TrimSpace(input.Name)
 	input.Description = strings.TrimSpace(input.Description)
+	linkedAgent, linkErr := validCrewLinkedAgent(project.Binding.ResourceID, input.LinkedAgent)
+	if linkErr != nil {
+		http.Error(w, linkErr.Error(), http.StatusBadRequest)
+		return
+	}
 	if len(input.Description) > maxCrewWorkflowDescription {
 		http.Error(w, "Keep the description short (up to 500 characters).", http.StatusBadRequest)
 		return
@@ -429,12 +472,13 @@ func (api *StreamingAPI) handleCrewExecutables(w http.ResponseWriter, r *http.Re
 		return
 	}
 	id := uuid.NewString()
-	binding := crewExecutableBinding{ID: id, CrewID: project.Binding.ResourceID, CrewRoot: root, Root: "Workflow/" + id, Kind: "script"}
+	binding := crewExecutableBinding{ID: id, CrewID: project.Binding.ResourceID, CrewRoot: root, Root: "Workflow/" + id, Kind: "script", LinkedAgent: linkedAgent}
 	if err := registerCrewExecutable(binding); err != nil {
 		crewWorkflowNamesMu.Unlock()
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	log.Printf("[CREW_EXECUTABLE] event=created id=%s crew=%s linked_agent=%s", binding.ID, binding.CrewID, binding.LinkedAgent)
 	registerWorkflowOwner(binding.Root, project.OwnerID)
 	if err := initializeCrewScriptSource(r.Context(), binding, input.Name, input.Description); err != nil {
 		crewWorkflowNamesMu.Unlock()

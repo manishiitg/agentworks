@@ -6,7 +6,7 @@ import api from '../../services/api'
 import { crewDashboardsTab, crewTerminalTarget } from '../../products/work/teamApi'
 import { useProjectDashboardPage } from '../../products/work/projectDashboardOpen'
 import { useCompanyPageStore } from '../../products/work/company/companyPageStore'
-import { sidebarAgentDisclosureClass, sidebarAgentRowClass } from './sidebarAgentLayout'
+import { sidebarAgentDisclosureClass, sidebarNestedAgentRowClass } from './sidebarAgentLayout'
 import { startSidebarProjectCreateDraft } from './sidebarProjectCreateDraft'
 
 type Row = { removableId?: string; key: string; title: string; workspace: string; path?: string; connection?: string; motion?: boolean }
@@ -91,24 +91,24 @@ export function SidebarProjectDashboards({ projectId, connection }: { projectId:
       <ChevronRight aria-hidden="true" className={`ml-auto h-3 w-3 shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} />
     </button>
     {open && <div role="list" className="pl-3">
-      {visibleRows.map(row => <button key={row.key} role="listitem" type="button" title={row.title} onClick={() => show(row)} aria-current={current === row.key ? 'page' : undefined} className={`${sidebarAgentRowClass} hover:bg-muted hover:text-foreground ${current === row.key ? 'bg-muted text-foreground' : 'text-muted-foreground'}`}>
+      {visibleRows.map(row => <button key={row.key} role="listitem" type="button" title={row.title} onClick={() => show(row)} aria-current={current === row.key ? 'page' : undefined} className={`${sidebarNestedAgentRowClass} gap-1.5 pr-2 hover:bg-muted hover:text-foreground ${current === row.key ? 'bg-muted text-foreground' : 'text-muted-foreground'}`}>
         {/* Motion pages live only here (owner, 9 Dec), marked with a play icon. */}
         {row.motion && <CirclePlay aria-label="Motion" className="h-3 w-3 shrink-0" />}
         <span className="truncate">{row.title}</span><SidebarPlace connection={row.connection ?? connection}/>
       </button>)}
-      {hasMore && <button type="button" onClick={() => setShowAll(value => !value)} className={`${sidebarAgentRowClass} font-medium text-primary hover:bg-muted`}>
+      {hasMore && <button type="button" onClick={() => setShowAll(value => !value)} className={`${sidebarNestedAgentRowClass} font-medium text-primary hover:bg-muted`}>
         <span>{showAll ? 'Show fewer' : `All ${rows.length} apps…`}</span>
       </button>}
       {!loaded && rows.length === 0 && (
-        <div className={`${sidebarAgentRowClass} text-xs text-muted-foreground/70`}>Loading…</div>
+        <div className={`${sidebarNestedAgentRowClass} text-xs text-muted-foreground/70`}>Loading…</div>
       )}
       {loaded && (
         <button
           type="button"
           onClick={() => startSidebarProjectCreateDraft(projectId, 'app', connection)}
-          className={`${sidebarAgentRowClass} gap-1.5 pr-2 text-muted-foreground hover:bg-muted hover:text-foreground`}
+          className={`${sidebarNestedAgentRowClass} gap-1.5 pr-2 text-xs text-muted-foreground/80 hover:bg-muted hover:text-foreground`}
         >
-          <Plus aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+          <Plus aria-hidden="true" className="h-3 w-3 shrink-0" />
           <span className="truncate">{rows.length === 0 ? 'Add a new app' : 'New app'}</span>
         </button>
       )}

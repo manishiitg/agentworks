@@ -10,7 +10,7 @@ import { useProjectWorkflowPage } from '../../products/work/projectWorkflowOpen'
 import { useCompanyPageStore } from '../../products/work/company/companyPageStore'
 import { runState } from '../../products/work/runDescriptions'
 import { useLiveRefetch } from '../../hooks/useLiveRefetch'
-import { sidebarAgentDisclosureClass, sidebarAgentRowClass, sidebarSelectedRowClass } from './sidebarAgentLayout'
+import { sidebarAgentDisclosureClass, sidebarNestedAgentRowClass, sidebarSelectedRowClass } from './sidebarAgentLayout'
 import { startSidebarProjectCreateDraft } from './sidebarProjectCreateDraft'
 
 const INLINE_WORKFLOW_LIMIT = 5
@@ -285,13 +285,13 @@ export function SidebarProjectWorkflows({ projectId, connection }: { projectId: 
       <Workflow aria-hidden="true" className="h-3 w-3 shrink-0" />
       <span className="truncate">{rows.length > 0 ? `Workflows · ${rows.length}` : 'Workflows'}</span>
       {runningCount > 0 && (
-        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10.5px] font-medium text-amber-600 dark:text-amber-400">
+        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-500/15 px-1.5 text-[10px] font-medium leading-4 text-amber-600 dark:text-amber-400">
           <span aria-hidden="true" className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-500" />
           {runningCount} running
         </span>
       )}
       {runningCount === 0 && failedCount > 0 && (
-        <span className="inline-flex shrink-0 items-center rounded-full bg-destructive/15 px-1.5 py-0.5 text-[10.5px] font-medium text-destructive">
+        <span className="inline-flex shrink-0 items-center rounded-full bg-destructive/15 px-1.5 text-[10px] font-medium leading-4 text-destructive">
           {failedCount} failed
         </span>
       )}
@@ -316,13 +316,13 @@ export function SidebarProjectWorkflows({ projectId, connection }: { projectId: 
           title={info.subtitle ? `${row.title} — ${info.subtitle}` : row.title}
           onClick={() => openWorkflow(row)}
           aria-current={isSelected ? 'page' : undefined}
-          className={`${sidebarAgentRowClass} ${isLive ? 'h-auto min-h-[30px] items-start py-1.5' : ''} gap-2 pr-2 hover:bg-muted hover:text-foreground ${isSelected ? sidebarSelectedRowClass : 'text-muted-foreground'}`}
+          className={`${sidebarNestedAgentRowClass} ${isLive ? 'h-auto min-h-[26px] items-start py-1' : ''} gap-1.5 pr-2 hover:bg-muted hover:text-foreground ${isSelected ? sidebarSelectedRowClass : 'text-muted-foreground'}`}
         >
-          <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${dotClass} ${isLive ? 'mt-1.5' : ''}`} />
+          <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotClass} ${isLive ? 'mt-1.5' : ''}`} />
           <span className="min-w-0 flex-1">
             <span className="block truncate">{row.title}</span>
             {isLive && info.subtitle && (
-              <span className={`block truncate text-[11px] leading-tight ${info.state === 'failed' ? 'text-destructive' : 'text-muted-foreground'}`}>
+              <span className={`block truncate text-[10.5px] leading-tight ${info.state === 'failed' ? 'text-destructive' : 'text-muted-foreground'}`}>
                 {info.subtitle}
               </span>
             )}
@@ -330,19 +330,19 @@ export function SidebarProjectWorkflows({ projectId, connection }: { projectId: 
           <SidebarPlace connection={connection}/>
         </button>
       })}
-      {hasMore && <button type="button" onClick={() => setShowAll(value => !value)} className={`${sidebarAgentRowClass} font-medium text-primary hover:bg-muted`}>
+      {hasMore && <button type="button" onClick={() => setShowAll(value => !value)} className={`${sidebarNestedAgentRowClass} font-medium text-primary hover:bg-muted`}>
         <span>{showAll ? 'Show fewer' : `All ${rows.length} workflows…`}</span>
       </button>}
       {open && !loaded && rows.length === 0 && (
-        <div className={`${sidebarAgentRowClass} text-xs text-muted-foreground/70`}>Loading…</div>
+        <div className={`${sidebarNestedAgentRowClass} text-xs text-muted-foreground/70`}>Loading…</div>
       )}
       {open && loaded && (
         <button
           type="button"
           onClick={() => startSidebarProjectCreateDraft(projectId, 'workflow', connection)}
-          className={`${sidebarAgentRowClass} gap-1.5 pr-2 text-muted-foreground hover:bg-muted hover:text-foreground`}
+          className={`${sidebarNestedAgentRowClass} gap-1.5 pr-2 text-xs text-muted-foreground/80 hover:bg-muted hover:text-foreground`}
         >
-          <Plus aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+          <Plus aria-hidden="true" className="h-3 w-3 shrink-0" />
           <span className="truncate">{rows.length === 0 ? 'Add a new workflow' : 'New workflow'}</span>
         </button>
       )}

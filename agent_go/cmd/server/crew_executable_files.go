@@ -15,7 +15,11 @@ import (
 
 // The owner's Crew agent edits child definitions through the existing workspace
 // writers. Its shell keeps the normal Crew sandbox; no extra folder grants.
-func (api *StreamingAPI) registerCrewExecutableFileTools(registrar definitionToolRegistrar, userID, crewRoot string) error {
+func (api *StreamingAPI) registerCrewExecutableFileTools(registrar definitionToolRegistrar, userID, crewRoot string, callerAgentKey ...string) error {
+	defaultLinkedAgent := ""
+	if len(callerAgentKey) > 0 {
+		defaultLinkedAgent = strings.TrimSpace(callerAgentKey[0])
+	}
 	return registrar.RegisterCustomTool("crew_workflow_files", "Create and edit this project's saved Python workflows. Read the python-workflows skill first. create takes name and a short description of what the workflow is for; add copy_from (a workflow ID) to copy another workflow, including one in another project. list returns workflow ID, workspace_path and agents. read takes workspace_path and file. write accepts script.json, Python source and one top-level requirements.txt through the managed writer; requirements do not support include or installer options. edit with operation manage_schedules or manage_webhooks manages schedules and webhooks; describe returns those schemas. rename takes workspace_path and name and changes only the display name. delete takes workspace_path and confirm=true and removes the workflow with all its runs; it cannot be undone, so ask the person first. Functions use functions with project=workspace_path. Run with functions action=run_trigger and inputs.", map[string]interface{}{
 		"type": "object", "required": []string{"action"}, "properties": map[string]interface{}{
 			"action":         map[string]interface{}{"type": "string", "enum": []string{"list", "create", "read", "write", "describe", "edit", "rename", "delete"}},
@@ -81,7 +85,11 @@ func (api *StreamingAPI) registerCrewExecutableFileTools(registrar definitionToo
 					}
 				}
 				kind, _ := args["kind"].(string)
-				encoded, _ := json.Marshal(map[string]string{"name": name, "kind": kind, "description": description})
+				payload := map[string]string{"name": name, "kind": kind, "description": description}
+				if linked, err := validCrewLinkedAgent(record.ProjectID, defaultLinkedAgent); err == nil && linked != "" {
+					payload["linked_agent"] = linked
+				}
+				encoded, _ := json.Marshal(payload)
 				body = string(encoded)
 			}
 			request, _ := http.NewRequestWithContext(ctx, method, "/api/crew-executables?crew_id="+url.QueryEscape(record.ProjectID), strings.NewReader(body))

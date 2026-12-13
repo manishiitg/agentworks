@@ -1353,7 +1353,11 @@ func (api *StreamingAPI) registerAgentProfileTools(registrar definitionToolRegis
 		// Crew Run-mode readers never trigger other Crews or workflows.
 		if !readOnly {
 			gate.Declare("crew_workflow_files")
-			if err := api.registerCrewExecutableFileTools(registrar, userID, workspacePath); err != nil {
+			callerAgentKey := ""
+			if len(req) > 0 {
+				callerAgentKey = strings.TrimSpace(req[0].AgentProfileConversationKey)
+			}
+			if err := api.registerCrewExecutableFileTools(registrar, userID, workspacePath, callerAgentKey); err != nil {
 				return err
 			}
 			// Typed functions (PLAT-357): generated per-function tools for the

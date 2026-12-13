@@ -89,6 +89,33 @@ describe('buildLiveRunSteps (#7543)', () => {
     expect(steps[1].agents).toHaveLength(1)
     expect(steps[2]).toMatchObject({ title: 'Helper outside step', kind: 'agent', status: 'done' })
   })
+
+  it('orders recorded steps chronologically and skips phantom static AST branch steps (#7684)', () => {
+    const folder: RunFolderInfo = {
+      name: 'run-order',
+      metadata: {
+        created_at: '2026-12-13T09:00:00Z',
+        status: 'completed',
+        python_steps: {
+          s_prep: { execution_id: 's_prep', id: 's_prep', name: 'Prepare payload', source_call: 'main.py:10', started_at: '2026-12-13T09:00:00Z', status: 'completed', duration_ms: 100 },
+          s_par1: { execution_id: 's_par1', id: 's_par1', name: 'Codex checker', started_at: '2026-12-13T09:00:01Z', status: 'completed', duration_ms: 10000, parallel_group: 'g1' },
+          s_par2: { execution_id: 's_par2', id: 's_par2', name: 'AGY scout', started_at: '2026-12-13T09:00:01Z', status: 'completed', duration_ms: 12000, parallel_group: 'g1' },
+          s_verify: { execution_id: 's_verify', id: 's_verify', name: 'Verify and save', source_call: 'main.py:50', started_at: '2026-12-13T09:00:14Z', status: 'completed', duration_ms: 200 },
+        },
+      },
+    }
+    const outline = {
+      nodes: [
+        { id: 'n1', label: 'Prepare payload', type: 'script', call: 'main.py:10' },
+        { id: 'n2', label: 'Fail demo branch scout', type: 'script', call: 'main.py:30' },
+        { id: 'n3', label: 'Verify and save', type: 'script', call: 'main.py:50' },
+      ],
+      edges: [],
+      errors: [],
+    }
+    const steps = buildLiveRunSteps(folder, {}, outline as never, [])
+    expect(steps.map(s => s.title)).toEqual(['Prepare payload', 'Codex checker', 'AGY scout', 'Verify and save'])
+  })
 })
 
 describe('CrewLiveRunView (#7543, #7648)', () => {
@@ -176,6 +203,7 @@ describe('CrewLiveRunView (#7543, #7648)', () => {
 
     mocks.getRunFiles.mockResolvedValue([
       { name: 'agy_note.json', path: 'Workflow/wf-1/runs/run-7648/agy_note.json', size: 142 },
+      { name: 'dashboard.png', path: 'Workflow/wf-1/runs/run-7648/dashboard.png', size: 4096 },
     ])
 
     mocks.getActivity.mockResolvedValue({
@@ -193,7 +221,7 @@ describe('CrewLiveRunView (#7543, #7648)', () => {
           result: 'Created file.',
           full_result: 'Created file agy_note.json (142 bytes).',
         },
-        { at: '2026-12-13T09:00:04Z', kind: 'said', text: 'Wrote agy_note.json successfully.' },
+        { at: '2026-12-13T09:00:04Z', kind: 'said', text: 'Wrote [agy_note.json](file:///Users/me/run/agy_note.json) and created `dashboard.png`.' },
       ],
       next: 240,
     })
@@ -202,14 +230,19 @@ describe('CrewLiveRunView (#7543, #7648)', () => {
       if (path.endsWith('agy_note.json')) {
         return Promise.resolve({ success: true, data: { content: '{"cli":"agy-cli","ok":true}' } })
       }
+      if (path.endsWith('dashboard.png')) {
+        return Promise.resolve({ success: true, data: { content: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==', is_image: true } })
+      }
       return Promise.resolve({ success: true, data: { content: '2026-12-13T09:00:03Z [tool_call] {"tool_name":"write_file"}' } })
     })
 
     await act(async () => root.render(<CrewLiveRunView workspacePath="Workflow/wf-1" folder={folder} tasks={[]} />))
 
-    // Completed step shows Input, Output, and file chip by default; debug trace is collapsed.
+    // Completed step shows Input, Markdown Output (no raw file:// URLs), and file chip by default; debug trace is collapsed.
     expect(host.querySelector('[data-testid="agent-input-card"]')?.textContent).toContain('Write agy_note.json.')
-    expect(host.querySelector('[data-testid="agent-output-card"]')?.textContent).toContain('Wrote agy_note.json successfully.')
+    const outputCard = host.querySelector('[data-testid="agent-output-card"]')!
+    expect(outputCard.textContent).toContain('agy_note.json')
+    expect(outputCard.textContent).not.toContain('file:///Users')
     expect(host.querySelector('[data-testid="agent-trace-body"]')).toBeNull()
 
     // Clicking the output file chip opens the inline file preview directly without opening the trace.
@@ -218,6 +251,15 @@ describe('CrewLiveRunView (#7543, #7648)', () => {
     await act(async () => outputChip.click())
     expect(mocks.getFileContent).toHaveBeenCalledWith('Workflow/wf-1/runs/run-7648/agy_note.json')
     expect(host.querySelector('[data-testid="project-file-preview"]')?.textContent).toContain('"cli": "agy-cli"')
+
+    // Clicking an image file renders <img> instead of raw base64 text (#7684).
+    const imgBtn = host.querySelector('[data-testid="output-file-chip-dashboard.png"]') as HTMLButtonElement
+    expect(imgBtn).toBeTruthy()
+    await act(async () => imgBtn.click())
+    const previewImg = host.querySelector('[data-testid="project-file-preview-image"]') as HTMLImageElement
+    expect(previewImg).toBeTruthy()
+    expect(previewImg.getAttribute('src')).toContain('data:image/png;base64,')
+    expect(host.querySelector('[data-testid="project-file-preview"]')?.textContent).not.toContain('iVBORw0KGgo')
 
     // Expanding Agent trace reveals thinking, tool calls with full args/output, and Raw tab.
     const traceToggle = host.querySelector('[data-testid="agent-trace-toggle"]') as HTMLButtonElement

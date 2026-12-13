@@ -12,7 +12,8 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('../../stores/useAuthStore', () => ({ useAuthStore: () => 'owner' }))
-vi.mock('../../services/api', () => ({
+vi.mock('../../services/api', async importOriginal => ({
+  ...await importOriginal<typeof import('../../services/api')>(),
   default: { get: mocks.apiGet },
 }))
 vi.mock('../../api/workflowRuns', () => ({

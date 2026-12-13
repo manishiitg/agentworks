@@ -32,22 +32,37 @@ func crewWorkflowByID(crewID, id string) (*crewExecutableBinding, error) {
 	return binding, nil
 }
 
-// renameCrewWorkflow changes the name stored in the workflow's script.json. Its ID, files and runs stay as they are.
+// renameCrewWorkflow updates a workflow's name (in script.json) and/or linked_agent (on its binding).
+// Its ID, files and runs stay as they are.
 func (api *StreamingAPI) renameCrewWorkflow(w http.ResponseWriter, r *http.Request, crewID string) {
 	var input struct {
-		ID   string `json:"id"`
-		Name string `json:"name"`
+		ID          string  `json:"id"`
+		Name        string  `json:"name"`
+		LinkedAgent *string `json:"linked_agent"`
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&input); err != nil {
-		http.Error(w, "Enter a workflow name.", http.StatusBadRequest)
+		http.Error(w, "Enter a workflow name or linked agent.", http.StatusBadRequest)
 		return
 	}
 	name := strings.TrimSpace(input.Name)
-	if name == "" || len(name) > 120 {
+	if name == "" && input.LinkedAgent == nil {
 		http.Error(w, "Enter a workflow name (up to 120 characters).", http.StatusBadRequest)
 		return
+	}
+	if len(name) > 120 {
+		http.Error(w, "Enter a workflow name (up to 120 characters).", http.StatusBadRequest)
+		return
+	}
+	var linkedAgent string
+	if input.LinkedAgent != nil {
+		var linkErr error
+		linkedAgent, linkErr = validCrewLinkedAgent(crewID, *input.LinkedAgent)
+		if linkErr != nil {
+			http.Error(w, linkErr.Error(), http.StatusBadRequest)
+			return
+		}
 	}
 	binding, err := crewWorkflowByID(crewID, input.ID)
 	if errors.Is(err, errCrewWorkflowNotFound) {
@@ -58,30 +73,45 @@ func (api *StreamingAPI) renameCrewWorkflow(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "Could not read this workflow.", http.StatusInternalServerError)
 		return
 	}
-	crewWorkflowNamesMu.Lock()
-	defer crewWorkflowNamesMu.Unlock()
-	if taken, nameErr := crewWorkflowNameTaken(r.Context(), binding.CrewID, name, binding.ID); nameErr != nil {
-		http.Error(w, "Could not check the name. Try again.", http.StatusInternalServerError)
-		return
-	} else if taken {
-		http.Error(w, errCrewWorkflowNameTaken.Error(), http.StatusConflict)
-		return
+	if name != "" {
+		crewWorkflowNamesMu.Lock()
+		if taken, nameErr := crewWorkflowNameTaken(r.Context(), binding.CrewID, name, binding.ID); nameErr != nil {
+			crewWorkflowNamesMu.Unlock()
+			http.Error(w, "Could not check the name. Try again.", http.StatusInternalServerError)
+			return
+		} else if taken {
+			crewWorkflowNamesMu.Unlock()
+			http.Error(w, errCrewWorkflowNameTaken.Error(), http.StatusConflict)
+			return
+		}
+		definition, err := readCrewScript(r.Context(), binding.Root)
+		if err != nil {
+			crewWorkflowNamesMu.Unlock()
+			http.Error(w, "Could not read this workflow.", http.StatusInternalServerError)
+			return
+		}
+		definition.Name = name
+		if err := saveCrewScriptDefinition(r.Context(), binding, definition, nil); err != nil {
+			crewWorkflowNamesMu.Unlock()
+			http.Error(w, "Could not save the new name: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		crewWorkflowNamesMu.Unlock()
 	}
-	definition, err := readCrewScript(r.Context(), binding.Root)
-	if err != nil {
-		http.Error(w, "Could not read this workflow.", http.StatusInternalServerError)
-		return
-	}
-	definition.Name = name
-	if err := saveCrewScriptDefinition(r.Context(), binding, definition, nil); err != nil {
-		http.Error(w, "Could not save the new name: "+err.Error(), http.StatusInternalServerError)
-		return
+	if input.LinkedAgent != nil {
+		updated, err := updateCrewExecutableLinkedAgent(*binding, linkedAgent)
+		if err != nil {
+			http.Error(w, "Could not save the linked agent: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		binding = &updated
+		log.Printf("[CREW_EXECUTABLE] event=linked_agent_updated id=%s crew=%s linked_agent=%s", binding.ID, binding.CrewID, binding.LinkedAgent)
 	}
 	if api.scheduler != nil {
 		api.scheduler.InvalidateWorkflowManifestCache()
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{"id": binding.ID, "name": name})
+	json.NewEncoder(w).Encode(map[string]string{"id": binding.ID, "name": name, "linked_agent": binding.LinkedAgent})
 }
 
 // removeCrewWorkflowFiles removes everything a workflow keeps on disk: its code, its runs and data, its saved

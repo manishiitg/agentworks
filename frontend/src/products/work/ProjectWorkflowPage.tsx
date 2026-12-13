@@ -1,6 +1,6 @@
 import { MoveWorkflow } from './MoveWorkflow'
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, Play, SlidersHorizontal, Square, Workflow, X } from 'lucide-react'
+import { ArrowLeft, ChevronDown, Play, SlidersHorizontal, Square, UserRound, Workflow, X } from 'lucide-react'
 import { isAxiosError } from 'axios'
 import api, { agentApi } from '../../services/api'
 import type { ActiveWorkflowExecution, RunFolderInfo } from '../../services/api-types'
@@ -10,9 +10,14 @@ import { useCostsData } from '../../components/workflow/costs/useCostsData'
 import { formatCost, formatDuration } from '../../components/workflow/costs/helpers'
 import { useLiveRefetch } from '../../hooks/useLiveRefetch'
 import { useChatStore } from '../../stores/useChatStore'
+import { useProductSurfaceStore } from '../../stores/useProductSurfaceStore'
+import { fillOpenChatDraft, fillOwnTabDraft } from '../../utils/agentPurposeDraft'
+import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
 import { openAgentTab } from '../../utils/openAgentTab'
+import { openProjectInPlace } from '../../utils/openProjectInPlace'
 import { OPEN_PROJECT_FILE_EVENT, registerProjectFileOpener, type OpenProjectFileRequest } from '../../utils/projectFileLinks'
-import { openWorkspacePaneChatWithDraft } from '../../utils/workspacePaneChat'
+import { workConversationAgent } from '../../utils/workConversationKey'
+import { requestSidebarProjectAction } from './sidebarProjectActions'
 import { CrewExecutableEditor, type CrewExecutable, workflowTaskNames } from './CrewExecutableEditor'
 import { CrewLiveRunView } from './CrewLiveRunView'
 import { CrewWorkflowRuns, noRunsView, type RunsView } from './CrewWorkflowRuns'
@@ -97,6 +102,8 @@ function WorkflowPageBody({ page }: { page: OpenWorkflowPage }) {
   const [customDraft, setCustomDraft] = useState<Record<string, string>>({})
   const [openFilePath, setOpenFilePath] = useState<string | null>(null)
   const [executable, setExecutable] = useState<CrewExecutable | null>(null)
+  const [projectAgents, setProjectAgents] = useState<Array<{ id: string; name: string }>>([])
+  const [savingLinkedAgent, setSavingLinkedAgent] = useState(false)
   const [actionBusy, setActionBusy] = useState<'start' | 'stop' | null>(null)
   const [actionError, setActionError] = useState('')
   const [activeExec, setActiveExec] = useState<ActiveWorkflowExecution | null>(null)
@@ -105,11 +112,14 @@ function WorkflowPageBody({ page }: { page: OpenWorkflowPage }) {
   const startMenuRef = useRef<HTMLDivElement>(null)
   const runMenuRef = useRef<HTMLDivElement>(null)
 
-  // Pick a project chat tab for "Ask in chat" / "Retry" drafts.
+  // Pick a project chat tab for "Ask in chat" / Setup editor drafts, preferring the workflow's linked agent (#7684).
   const projectChatTabId = useChatStore(state => {
     const tabs = Object.values(state.chatTabs).filter(item => item.metadata?.agentProfileProjectId === page.projectId)
+    const linked = executable?.linked_agent
+      ? tabs.find(item => item.metadata?.agentProfileConversationKey === executable.linked_agent)
+      : undefined
     const main = tabs.find(item => item.metadata?.agentProfileConversationKey === page.projectId)
-    return main?.tabId ?? tabs[0]?.tabId ?? state.activeTabId ?? ''
+    return linked?.tabId ?? main?.tabId ?? tabs[0]?.tabId ?? ''
   })
 
   const workspace = useWorkspaceState(page.workspacePath, null, false)
@@ -148,13 +158,14 @@ function WorkflowPageBody({ page }: { page: OpenWorkflowPage }) {
     return () => window.removeEventListener('mousedown', onPointerDown)
   }, [startMenuOpen, runMenuOpen])
 
-  // Load workflow metadata (inputs, presets, files, label).
+  // Load workflow metadata (inputs, presets, files, label, linked_agent) and this project's agents.
   useEffect(() => {
     let active = true
     const config = page.connection ? { params: { crew_id: page.projectId }, connection: page.connection } : { params: { crew_id: page.projectId } }
-    void api.get<{ executables?: CrewExecutable[] }>('/api/crew-executables', config)
+    void api.get<{ executables?: CrewExecutable[]; agents?: Array<{ id: string; name: string }> }>('/api/crew-executables', config)
       .then(res => {
         if (!active) return
+        setProjectAgents(res.data?.agents ?? [])
         const found = (res.data?.executables ?? []).find(item => item.id === page.workflowId || item.workspace_path === page.workspacePath)
         if (found) {
           setExecutable(found)
@@ -241,17 +252,66 @@ function WorkflowPageBody({ page }: { page: OpenWorkflowPage }) {
   const canResume = Boolean(shownRun?.metadata?.can_resume && failedStepName)
   const shownCost = shownRun ? runTotals[shownRun.name] : undefined
 
+  const handleLinkedAgentChange = async (nextAgentKey: string) => {
+    if (!executable) return
+    const prev = executable.linked_agent ?? ''
+    if (nextAgentKey === prev) return
+    setSavingLinkedAgent(true)
+    setActionError('')
+    setExecutable(curr => (curr ? { ...curr, linked_agent: nextAgentKey || undefined } : curr))
+    try {
+      const config = page.connection ? { params: { crew_id: page.projectId }, connection: page.connection } : { params: { crew_id: page.projectId } }
+      await api.patch('/api/crew-executables', { id: executable.id, linked_agent: nextAgentKey }, config)
+      const label = projectAgents.find(a => a.id === nextAgentKey)?.name
+      useChatStore.getState().addToast(label ? `Linked agent set to ${label}` : 'Linked agent cleared', 'info')
+    } catch (cause) {
+      setExecutable(curr => (curr ? { ...curr, linked_agent: prev || undefined } : curr))
+      setActionError(extractError(cause, 'Could not update the linked agent.'))
+    } finally {
+      setSavingLinkedAgent(false)
+    }
+  }
+
+  // Route Ask-in-chat drafts to this workflow's linked agent -> run updates_to chat -> project agent,
+  // opening that project and exact agent in place first when clicked from another project (#7684).
   const askInChat = async (message: string) => {
     setActionError('')
-    try {
-      close()
-      await openWorkspacePaneChatWithDraft({
-        tabId: projectChatTabId,
-        message: `${message}\n\nWorkflow: ${title}`,
-      })
-    } catch (cause) {
-      setActionError(extractError(cause, 'Open your project chat to continue.'))
+    const fullMessage = `${message}\n\nWorkflow: ${title}`
+    const targetAgentKey = executable?.linked_agent || updatesTab?.metadata?.agentProfileConversationKey || ''
+    const activeConnection = getRawActiveWorkspaceId()
+    const targetConnection = page.connection || activeConnection
+    const isCurrentProject = targetConnection === activeConnection
+      && useProductSurfaceStore.getState().selectedWorkProjectId === page.projectId
+
+    close()
+
+    if (isCurrentProject) {
+      const tabs = Object.values(useChatStore.getState().chatTabs).filter(item => item.metadata?.agentProfileProjectId === page.projectId)
+      const matchedTab = (targetAgentKey ? tabs.find(item => item.metadata?.agentProfileConversationKey === targetAgentKey) : undefined)
+        ?? (updatesSessionId ? tabs.find(item => item.sessionId === updatesSessionId) : undefined)
+        ?? (projectChatTabId ? tabs.find(item => item.tabId === projectChatTabId) : undefined)
+      if (matchedTab && fillOwnTabDraft(matchedTab.tabId, fullMessage)) {
+        openAgentTab(matchedTab.tabId)
+        return
+      }
+      if (!targetAgentKey && fillOpenChatDraft(page.projectId, fullMessage)) {
+        return
+      }
     }
+
+    const agentParam = targetAgentKey
+      ? (targetAgentKey === page.projectId ? 'main' : workConversationAgent(targetAgentKey))
+      : undefined
+    requestSidebarProjectAction(
+      page.projectId,
+      'draft',
+      () => openProjectInPlace(
+        targetConnection,
+        { surface: 'work', id: page.projectId, ...(agentParam ? { agent: agentParam } : {}) },
+        'workflow_ask_in_chat',
+      ),
+      { draft: fullMessage, agentKey: targetAgentKey || undefined },
+    )
   }
 
   const startWorkflow = async (opts?: { preset?: string; inputs?: Record<string, unknown>; label?: string }) => {
@@ -349,9 +409,30 @@ function WorkflowPageBody({ page }: { page: OpenWorkflowPage }) {
           <Workflow aria-hidden="true" className="h-4 w-4 shrink-0 text-muted-foreground" />
           <h1 className="truncate text-[15px] font-semibold text-foreground" title={title}>{title}</h1>
           <span className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium tabular-nums ${statusPillTone}`}>
-            <span aria-hidden="true" className={`h-2 w-2 rounded-full ${runStatusDot(runStatus)}`} />
+            <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${runStatusDot(runStatus)}`} />
             {statusLabel}
           </span>
+          {projectAgents.length > 0 && executable && (
+            <label
+              className="hidden sm:inline-flex shrink-0 items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 text-[11px] text-muted-foreground"
+              title="Agent that owns this workflow and receives 'Ask in chat' questions"
+            >
+              <UserRound aria-hidden="true" className="h-3 w-3 shrink-0" />
+              <select
+                aria-label="Linked agent"
+                data-testid="workflow-linked-agent-select"
+                disabled={savingLinkedAgent}
+                value={executable.linked_agent ?? ''}
+                onChange={e => void handleLinkedAgentChange(e.target.value)}
+                className="max-w-[140px] truncate bg-transparent text-[11px] font-medium text-foreground focus:outline-none disabled:opacity-50"
+              >
+                <option value="">No linked agent</option>
+                {projectAgents.map(agent => (
+                  <option key={agent.id} value={agent.id}>{agent.name}</option>
+                ))}
+              </select>
+            </label>
+          )}
         </div>
 
         <MoveWorkflow page={page}/>
@@ -541,8 +622,21 @@ function WorkflowPageBody({ page }: { page: OpenWorkflowPage }) {
         </button>
       </header>
 
-      {/* Compact top run-switcher bar inside Runs tab (#7648 Q6) */}
-      {tab === 'runs' && sortedFolders.length > 0 && shownRun && (
+      {/* Compact top run-switcher bar inside Runs tab (#7648 Q6); replaced by clean back bar in History & costs (#7684) */}
+      {tab === 'runs' && showCosts && (
+        <div className="flex items-center justify-between gap-2 border-b border-border bg-card/50 px-4 py-2 text-xs">
+          <button
+            type="button"
+            onClick={() => setShowCosts(false)}
+            className="inline-flex items-center gap-1.5 font-medium text-primary hover:underline"
+          >
+            <ArrowLeft aria-hidden="true" className="h-3.5 w-3.5" />
+            Back to latest run
+          </button>
+          <span className="text-muted-foreground">Click any run below to open its steps and files</span>
+        </div>
+      )}
+      {tab === 'runs' && !showCosts && sortedFolders.length > 0 && shownRun && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border bg-card/50 px-4 py-2 text-xs">
           <div ref={runMenuRef} className="relative">
             <button
@@ -730,6 +824,7 @@ function WorkflowPageBody({ page }: { page: OpenWorkflowPage }) {
               tasks={taskNames}
               folders={folders}
               loading={workspace.loading || !workspace.state}
+              hideAsk
               view={runsView}
               onView={next => {
                 if (next.run && !next.costs && !next.detail) {
