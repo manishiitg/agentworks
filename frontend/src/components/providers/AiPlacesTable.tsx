@@ -88,7 +88,7 @@ function PlaceToolCell({ place, tool }: { place: AiPlace; tool?: AiPlaceTool }) 
     return (
       <div className="flex flex-col items-start gap-0.5">
         <div className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs text-foreground">
-          <span>Company</span>
+          <span>Organization</span>
           {tool.method && (
             <UseMineButton place={place.id} provider={tool.provider} label="Use mine" variant="link" className="text-[11px]" />
           )}

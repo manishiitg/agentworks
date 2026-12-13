@@ -175,7 +175,7 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
         items.push({
           key: `dup:${record.id}`,
           tone: 'warn',
-          label: `${name}${rel === 'server' && !onThisMac ? ' (company)' : ''}`,
+          label: `${name}${rel === 'server' && !onThisMac ? ' (organization)' : ''}`,
           detail: `same email as ${record.duplicate_of} — remove the extra copy if unintended`,
           action: () => setDrawer({ id: record.id, tab: 'overview' }),
           actionLabel: 'Review',
@@ -186,7 +186,7 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
         items.push({
           key: `signin:${record.id}`,
           tone: 'bad',
-          label: `${name}${rel === 'server' && !onThisMac ? ' (company)' : ''}`,
+          label: `${name}${rel === 'server' && !onThisMac ? ' (organization)' : ''}`,
           detail: 'sign-in expired',
           ...(canManage && !record.via_connection
             ? { action: () => setDrawer({ id: record.id, tab: 'overview', autoSignIn: true }), actionLabel: 'Sign in' }
@@ -202,7 +202,7 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
           items.push({
             key: `limit:${record.id}`,
             tone: health.tone === 'bad' ? 'bad' : 'warn',
-            label: `${name}${rel === 'server' && !onThisMac ? ' (company)' : ''}`,
+            label: `${name}${rel === 'server' && !onThisMac ? ' (organization)' : ''}`,
             detail: full ? `limit reached${full.resets_at ? ` until ${formatResetWhen(full.resets_at)}` : ''}` : 'near plan limit',
             action: () => setDrawer({ id: record.id, tab: 'limits' }),
             actionLabel: readyAlt ? `View limits (${accountDisplayName(readyAlt, provider, onThisMac)} is ready)` : 'View limits',
@@ -253,9 +253,9 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
     const groups: { key: GroupKey; title: string; subtitle: string; rows: ProviderConnection[] }[] = [
       {
         key: 'company',
-        title: 'Company accounts',
+        title: 'Organization accounts',
         subtitle: onThisMac
-          ? 'Shared by your company server · ready online (local projects need the CLI)'
+          ? 'Shared by your organization server · ready online (local projects need the CLI)'
           : 'Runs on the server · shared with the team',
         rows: [],
       },
@@ -283,7 +283,7 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
 
   const filterTabs = useMemo(() => {
     const tabs: { key: FilterKey; label: string }[] = [{ key: 'all', label: 'All' }]
-    if (grouped.some(group => group.key === 'company')) tabs.push({ key: 'company', label: 'Company' })
+    if (grouped.some(group => group.key === 'company')) tabs.push({ key: 'company', label: 'Organization' })
     if (grouped.some(group => group.key === 'own')) tabs.push({ key: 'own', label: 'Yours' })
     if (onThisMac && grouped.some(group => group.key === 'mac')) tabs.push({ key: 'mac', label: machine.ThisComputer })
     if (onThisMac && remoteServers.length > 0) tabs.push({ key: 'places', label: 'Places' })
@@ -808,9 +808,9 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
         <ModalPortal>
           <div className="fixed inset-0 z-[1000] flex items-center justify-center p-4">
             <div className="fixed inset-0 bg-background/70 backdrop-blur-[1px]" aria-hidden="true" onClick={() => setCompanySetupOpen(false)} />
-            <div role="dialog" aria-modal="true" aria-label="Set up company account" className="relative z-10 w-full max-w-md rounded-xl border border-border bg-card p-5 text-foreground shadow-xl">
+            <div role="dialog" aria-modal="true" aria-label="Set up organization account" className="relative z-10 w-full max-w-md rounded-xl border border-border bg-card p-5 text-foreground shadow-xl">
               <div className="flex items-center justify-between">
-                <h2 className="text-base font-semibold">Set up company account</h2>
+                <h2 className="text-base font-semibold">Set up organization account</h2>
                 <button type="button" aria-label="Close" onClick={() => setCompanySetupOpen(false)} className="rounded p-1 text-muted-foreground hover:bg-muted">
                   <X className="h-4 w-4" />
                 </button>
@@ -844,7 +844,7 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
                         const synthetic: ProviderConnection = {
                           id: `global:${provider.id}`,
                           provider: provider.id,
-                          display_name: `${targetServer.name} · ${codingProviderName(provider)} (company)`,
+                          display_name: `${targetServer.name} · ${codingProviderName(provider)} (organization)`,
                           scope: 'global',
                           auth_method: 'cli_login',
                           updated_at: '',

@@ -77,7 +77,7 @@ function CompanyTabs() {
       {current === 'skills' && <CompanySkillsPanel />}
       {current === 'vault' && <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-7">
         <div className="mb-4 flex flex-wrap items-center gap-2">
-          <h2 className="text-base font-semibold">Company keys</h2>
+          <h2 className="text-base font-semibold">Organization keys</h2>
           {canManageVault && <button type="button" onClick={() => openScreen('mcp-gateway')} className="ml-auto inline-flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1 text-xs hover:bg-muted"><Settings2 aria-hidden="true" className="h-3.5 w-3.5" />Manage Vault</button>}
         </div>
         <CompanyKeysPanel />

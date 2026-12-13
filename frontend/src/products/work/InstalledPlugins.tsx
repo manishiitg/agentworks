@@ -26,7 +26,7 @@ export function InstalledPlugins({ skills, packages, catalog, openSkill, openPac
     })
   }
   for (const skill of skills) {
-    const source = skill.brain_source ? 'Company' : skill.everywhere ? 'All computers' : skill.source || 'Project skill'
+    const source = skill.brain_source ? 'Organization' : skill.everywhere ? 'All computers' : skill.source || 'Project skill'
     entries.push({
       key: 'skill:' + skill.folder_name, title: '/' + skill.frontmatter.name, icon: CodeXml,
       detail: [source, skill.brain_edited && 'Edited locally', skill.validation_error || skill.frontmatter.description].filter(Boolean).join(' · '),

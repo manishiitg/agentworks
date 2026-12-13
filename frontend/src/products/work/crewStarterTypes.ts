@@ -60,7 +60,7 @@ export const CREW_STARTER_TYPES = [
     ],
   },
   {
-    id: 'brain', label: 'Company Brain assistant', icon: BookOpen,
+    id: 'brain', label: 'Organization Brain assistant', icon: BookOpen,
     summary: 'Find & organize knowledge',
     purpose: 'Help my company find answers in Brain, explain processes and suggest improvements to our knowledge.',
     example: 'Find policies, suggest duplicate merges or connect related knowledge. Choose Brain access after creation.',

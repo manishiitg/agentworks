@@ -334,8 +334,8 @@ export function AvailabilityFields({ value, onChange, disabled, loadTargets }: {
       <Segmented label="Who can use this account" value={choice} disabled={disabled}
         options={[{ value: 'all', label: 'Everyone' }, { value: 'admins', label: 'Only admins' }, { value: 'chosen', label: 'Chosen people' }]}
         onChange={next => onChange(next === 'chosen' ? { users: object.users } : next)} />
-      {choice === 'all' && <p className="text-xs text-muted-foreground">Every team member on this server can run chats on this company account.</p>}
-      {choice === 'admins' && <p className="text-xs text-muted-foreground">Only administrators can run chats on this company account.</p>}
+      {choice === 'all' && <p className="text-xs text-muted-foreground">Every team member on this server can run chats on this organization account.</p>}
+      {choice === 'admins' && <p className="text-xs text-muted-foreground">Only administrators can run chats on this organization account.</p>}
       {choice === 'chosen' && <>
         {error && <p className="text-xs text-destructive">{error}</p>}
         <PeopleChecklist

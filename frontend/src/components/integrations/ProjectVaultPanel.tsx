@@ -560,7 +560,7 @@ export function ProjectVaultPanel({
         {showKeys && companyKeys.length > 0 && (
           <div className="overflow-hidden rounded-lg border border-border bg-card" data-testid="company-keys-section">
             <div className="border-b border-border bg-muted/40 px-3.5 py-2.5">
-              <div className="text-xs font-semibold text-foreground">Company keys</div>
+              <div className="text-xs font-semibold text-foreground">Organization keys</div>
               <div className="mt-0.5 text-xs text-muted-foreground">Available automatically across online projects. A Project vault key with the same name takes priority.</div>
             </div>
             <div className="divide-y divide-border">
@@ -569,7 +569,7 @@ export function ProjectVaultPanel({
                   <Building2 className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                   <div className="min-w-0 flex-1">
                     <div className="truncate font-mono text-xs font-medium text-foreground">{item.name}</div>
-                    <div className="mt-0.5 text-xs text-muted-foreground">Company key · used automatically</div>
+                    <div className="mt-0.5 text-xs text-muted-foreground">Organization key · used automatically</div>
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5">
                     {item.overridden_by_project ? (

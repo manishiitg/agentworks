@@ -111,7 +111,7 @@ function ProviderListStatus({ provider, viaServer = false }: { provider: Provide
     const local = status === 'ready'
     return (
       <span className="inline-flex shrink-0 items-center gap-0.5 text-emerald-500 dark:text-emerald-400"
-        title={local ? `Works on ${machine.thisComputer}, and a server's company account is available` : "Works through a server's company account"}
+        title={local ? `Works on ${machine.thisComputer}, and a server's organization account is available` : "Works through a server's organization account"}
         aria-label={local ? `${provider.display_name} works on ${machine.thisComputer} and through a server` : `${provider.display_name} works through a server`}>
         {local && <CheckCircle2 className="h-4 w-4" />}
         <Server className={local ? 'h-3 w-3' : 'h-4 w-4'} />

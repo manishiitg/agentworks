@@ -40,7 +40,7 @@ export function GoogleAccountList({ connections, activeId, busyId, readOnly, can
         const permissionsId = `${listId}-${conn.id}-permissions`
         const displayEmail = conn.email || conn.display_name
         const isUsedHere = Boolean(activeId && activeId === conn.id)
-        const roleLabel = conn.personal ? 'Personal' : conn.is_default ? 'Company default' : 'Company account'
+        const roleLabel = conn.personal ? 'Personal' : conn.is_default ? 'Organization default' : 'Organization account'
         const statusDotClass = !conn.enabled ? 'bg-muted-foreground/50' : ready ? 'bg-success' : 'bg-warning'
         const statusLabel = !conn.enabled ? 'Turned off' : conn.ready === false ? 'Needs sign-in' : 'Connected'
         const enabledServices = GOOGLE_ACCESS_SERVICES.filter(service => {
@@ -120,7 +120,7 @@ export function GoogleAccountList({ connections, activeId, busyId, readOnly, can
                   </tr>
                 })}</tbody>
               </table>
-              {conn.client_name && <p className="mt-2 break-all text-[10px] text-muted-foreground">Google sign-in app: {conn.client_name === 'platform' ? 'Company app' : conn.client_name}</p>}
+              {conn.client_name && <p className="mt-2 break-all text-[10px] text-muted-foreground">Google sign-in app: {conn.client_name === 'platform' ? 'Organization app' : conn.client_name}</p>}
             </div>}
           </li>
         )

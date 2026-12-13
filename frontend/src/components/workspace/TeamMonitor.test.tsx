@@ -92,7 +92,7 @@ it('lists active Teams under their server and folds the quiet ones into one line
   expect(section().querySelector('summary')?.textContent).toContain('3 quiet Teams')
   expect([...section().querySelectorAll('details button')].map(b=>b.textContent)).toEqual(['Team 5 · 1h','Team 4 · 2h','Team 3 · 3h'])
   // The Company tab (everyone sees it), apart from their Teams: everyone on the server, activity only, as the server sent it.
-  await act(async()=>[...section().querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(b=>b.textContent==='Company')!.click())
+  await act(async()=>[...section().querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(b=>b.textContent==='Organization')!.click())
   expect(f.list).toHaveBeenLastCalledWith('/api/crew-team-monitor')
   expect(section().textContent).toContain('Today: 2 chats')
   // Where they use AgentWorks, as the server names it (owner, 7 Dec).

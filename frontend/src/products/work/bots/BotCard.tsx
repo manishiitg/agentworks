@@ -15,7 +15,7 @@ const FUNCTION_ASK = "Add a function to this project that other agents can call 
 export function botSummary(state: BotState | null): string {
   if (!state) return 'Share it for others to use'
   if (!state.on) return 'Off · share it for others to use'
-  const who = state.everyone ? 'Anyone at the company' : state.people.length + state.teams.length === 0 ? 'Nobody chosen yet' : [...state.people.map(person => person.name), ...state.teams.map(id => state.team_choices.find(team => team.team_id === id)?.name ?? 'a Team')].join(', ')
+  const who = state.everyone ? 'Anyone in the organization' : state.people.length + state.teams.length === 0 ? 'Nobody chosen yet' : [...state.people.map(person => person.name), ...state.teams.map(id => state.team_choices.find(team => team.team_id === id)?.name ?? 'a Team')].join(', ')
   // Ask is always on, so it is counted: "0 functions" read as if the bot could do nothing (owner, 28 Nov).
   const count = state.functions.length
   return `On · ${who} · ${count ? `Ask + ${count} function${count === 1 ? '' : 's'}` : 'Ask only'}`
@@ -87,7 +87,7 @@ export function BotCard({ workspace, agentKey, onAsk, onSummary }: { workspace: 
       <label className="block font-medium">Who can use it
         <select value={state.everyone ? 'everyone' : 'people'} disabled={busy} onChange={event => void change({ everyone: event.target.value === 'everyone' })}
           className="mt-1 block w-full rounded-md border border-input bg-background px-1 py-1 font-normal">
-          <option value="everyone">Anyone at the company</option>
+          <option value="everyone">Anyone in the organization</option>
           <option value="people">Chosen people and Teams</option>
         </select>
       </label>

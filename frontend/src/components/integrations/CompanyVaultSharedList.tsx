@@ -25,14 +25,14 @@ export function CompanyVaultSharedList({ items, pending, onUse }: { items: Compa
     if (item.state === 'use_here') return <button type="button" className="font-medium text-primary" onClick={() => onUse(item)}>Use here</button>
     return <span className="text-muted-foreground" title="Online projects use their own Project vault">Not used here</span>
   }
-  return <div className="mt-1.5 border-t border-border pt-1.5" aria-label="From the company Vault" data-testid="company-vault-shared">
+  return <div className="mt-1.5 border-t border-border pt-1.5" aria-label="From the organization Vault" data-testid="company-vault-shared">
     <div className="flex items-center justify-between px-2 py-1 text-[11px] font-medium text-muted-foreground">
       <button type="button" aria-expanded={!folded} onClick={toggle} className="inline-flex items-center gap-1 hover:text-foreground">
-        {folded ? <ChevronRight aria-hidden="true" className="h-3 w-3"/> : <ChevronDown aria-hidden="true" className="h-3 w-3"/>}From the company Vault
+        {folded ? <ChevronRight aria-hidden="true" className="h-3 w-3"/> : <ChevronDown aria-hidden="true" className="h-3 w-3"/>}From the organization Vault
       </button>
       {items.length > 0 && <span className="tabular-nums">{used}/{items.length} used here</span>}
     </div>
-    {items.length === 0 ? <p className="px-2 pb-1 text-xs text-muted-foreground">Nothing from the company Vault is shared with you yet. Admins share connections and keys with groups in Vault.</p>
+    {items.length === 0 ? <p className="px-2 pb-1 text-xs text-muted-foreground">Nothing from the organization Vault is shared with you yet. Admins share connections and keys with groups in Vault.</p>
       : folded ? <p className="px-2 pb-1 text-xs text-muted-foreground">{items.length} shared with you · {used} used here · <button type="button" className="font-medium text-primary" onClick={toggle}>Show</button></p>
       : <>
         <p className="px-2 pb-0.5 text-[11px] text-muted-foreground">Shared with you by your admin. Values stay in the Vault.</p>
@@ -45,7 +45,7 @@ export function CompanyVaultSharedList({ items, pending, onUse }: { items: Compa
           </span>
           <span className="shrink-0 text-xs">{state(item)}</span>
         </div>)}
-        {online && <p className="mx-2 mt-1 rounded-md border border-dashed border-primary/50 bg-primary/5 px-2 py-1.5 text-[11px]">Online projects use their own Project vault. Company keys still apply automatically; for a group item, ask the project’s owner to add it to the Project vault.</p>}
+        {online && <p className="mx-2 mt-1 rounded-md border border-dashed border-primary/50 bg-primary/5 px-2 py-1.5 text-[11px]">Online projects use their own Project vault. Organization keys still apply automatically; for a group item, ask the project’s owner to add it to the Project vault.</p>}
       </>}
   </div>
 }

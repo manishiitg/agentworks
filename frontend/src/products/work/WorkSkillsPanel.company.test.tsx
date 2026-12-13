@@ -104,7 +104,7 @@ it('shows the Company option in local/SSH mode when linked to a company server',
   })
 
   await act(async () => { Array.from(host.querySelectorAll('button')).find(b => b.textContent === 'More install options')!.click() })
-  const companyTab = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Company')
+  const companyTab = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Organization')
   expect(companyTab).toBeTruthy()
 
   await act(async () => {
@@ -132,7 +132,7 @@ it('hides the Company option in local mode when no company server is linked', as
   })
 
   await act(async () => { Array.from(host.querySelectorAll('button')).find(b => b.textContent === 'More install options')!.click() })
-  const companyTab = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Company')
+  const companyTab = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Organization')
   expect(companyTab).toBeFalsy()
 })
 

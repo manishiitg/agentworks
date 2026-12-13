@@ -661,7 +661,7 @@ export default function WorkflowLLMConfigurationPanel({
       const relation = accountRelation(account)
       const keyService = 'underlying_provider' in account ? byokServiceOf(account) : undefined
       const company = 'via_connection' in account && Boolean(account.via_connection)
-      const note = company ? 'Company account'
+      const note = company ? 'Organization account'
         : relation === 'own' ? `${keyService ? `Your ${keyService.label} key · ` : ''}${'sharing' in account && account.sharing?.mode === 'shared' ? 'Yours, shared' : 'Private'}`
         : relation === 'server' ? `${onThisMac ? 'Your login on this Mac' : 'Managed by admin'}${'identity' in account && account.identity ? ` · ${account.identity}` : ''}`
           : `Shared${'owner_name' in account && account.owner_name ? ` by ${account.owner_name}` : ''}`

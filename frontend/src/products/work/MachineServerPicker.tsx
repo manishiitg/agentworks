@@ -85,13 +85,13 @@ export function MachineServerPicker({ sshConnectionId, machineName, projectServe
   if (otherServer && projectServer) return <p className="text-xs text-muted-foreground">{machineName} uses {otherServer}. This project uses {hostOf(projectServer)}, so its chats can't run on {machineName}.</p>
   if (!projectServer && servers.length === 0) {
     return <p className="text-xs text-muted-foreground">
-      {desktopLabels().ThisComputer} isn't linked to a company server yet, so {machineName} works on its own.{' '}
+      {desktopLabels().ThisComputer} isn't linked to an organization server yet, so {machineName} works on its own.{' '}
       <button type="button" className="text-primary hover:underline" onClick={() => openConnectedServers()}>Connect {desktopLabels().thisComputer} to a server</button>
     </p>
   }
   return <div className="space-y-1.5">
     <div className="flex items-center gap-2">
-      {projectServer ? <span className="min-w-0 flex-1 truncate text-sm">{hostOf(projectServer)}</span> : <select aria-label={`Company server for ${machineName}`} value={picked} onChange={event => setServer(event.target.value)} disabled={busy || !!pending}
+      {projectServer ? <span className="min-w-0 flex-1 truncate text-sm">{hostOf(projectServer)}</span> : <select aria-label={`Organization server for ${machineName}`} value={picked} onChange={event => setServer(event.target.value)} disabled={busy || !!pending}
         className="min-w-0 flex-1 rounded-lg border border-border bg-background px-2 py-1.5 text-sm">
         {servers.map(item => <option key={item.id} value={item.server}>{hostOf(item.server)}</option>)}
       </select>}

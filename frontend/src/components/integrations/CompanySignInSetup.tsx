@@ -8,8 +8,8 @@ export function CompanySignInSetup({ provider, tabId, embedded = false }: { prov
  const multiUser = useAuthStore(state => state.isMultiUserMode)
  const setup = useVaultSetupDraft(tabId)
  if (!admin) return null
- const title = multiUser ? 'Company sign-in setup' : `${provider} sign-in setup`
- const description = multiUser ? `Set up the company app people use to connect ${provider}.` : `Set up the ${provider} app used to connect accounts on this device.`
+ const title = multiUser ? 'Organization sign-in setup' : `${provider} sign-in setup`
+ const description = multiUser ? `Set up the organization app people use to connect ${provider}.` : `Set up the ${provider} app used to connect accounts on this device.`
  const openSetup = () => void setup.open(`Help me configure the ${multiUser ? 'company ' : ''}${provider} OAuth sign-in app. Inspect the existing setup, ask for required details and store secrets securely. Never repeat secret values. Preserve existing accounts and grants.`)
  if (embedded) {
   return <div className="rounded-lg border border-border/75 bg-muted/35 p-3">

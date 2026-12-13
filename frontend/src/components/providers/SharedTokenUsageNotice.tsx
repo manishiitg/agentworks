@@ -121,7 +121,7 @@ export function SharedTokenUsageItems({ accountProvider, serverConnection, hostC
   if (!limits) return null
   return <>
     <Menu.Separator className="my-1 h-px bg-border" />
-    <Menu.Label className="px-2.5 pb-1 pt-1.5 text-[11px] font-medium text-muted-foreground">{serverConnection ? 'Company account limits' : 'Shared account limits'}</Menu.Label>
+    <Menu.Label className="px-2.5 pb-1 pt-1.5 text-[11px] font-medium text-muted-foreground">{serverConnection ? 'Organization account limits' : 'Shared account limits'}</Menu.Label>
     {limits.rows.map(row => <div key={row.label} title={limits.detail.join('\n')} className="px-2.5 py-1 text-xs">
       <div className="flex items-center gap-2 tabular-nums">
         <span className="flex-1">{row.label}</span>
@@ -159,8 +159,8 @@ export function SharedTokenUsageNotice({ className = '', accountProvider, inline
     if (usage?.week_resets_at) resets.push(`week ${resetLabel(usage.week_resets_at, true)}`)
   }
   const text = limits.length
-    ? `${serverConnection ? 'Company account' : 'Shared account'} · ${limits.join(' · ')}`
-    : `${serverConnection ? 'Company account' : 'Shared account'}${usage ? ' · no limit' : ''}`
+    ? `${serverConnection ? 'Organization account' : 'Shared account'} · ${limits.join(' · ')}`
+    : `${serverConnection ? 'Organization account' : 'Shared account'}${usage ? ' · no limit' : ''}`
   const state = limits.length ? shown?.state : 'ok'
   const tone = state === 'over'
     ? 'border-red-300 bg-red-50 text-red-700 dark:border-red-900 dark:bg-red-950/25 dark:text-red-300'

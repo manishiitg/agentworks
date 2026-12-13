@@ -226,13 +226,13 @@ export function NewCompanySkillBanner({
     return (
       <div
         role="region"
-        aria-label="Installed company skill removed"
+        aria-label="Installed organization skill removed"
         className="mx-3 mb-1.5 flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/30 bg-card px-3 py-2 text-xs"
       >
         <AlertTriangle aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
         <div className="min-w-0 flex-1">
           <span className="font-medium text-foreground">
-            {current.name} was removed from Company Skills
+            {current.name} was removed from Organization Skills
           </span>
           {extraCount > 0 && <span className="text-muted-foreground"> (+{extraCount} more)</span>}
           <p className="truncate text-[11px] text-muted-foreground">
@@ -272,7 +272,7 @@ export function NewCompanySkillBanner({
   return (
     <div
       role="region"
-      aria-label="Company skill update available"
+      aria-label="Organization skill update available"
       className="mx-3 mb-1.5 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs"
     >
       <RefreshCw aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-primary" />
@@ -285,7 +285,7 @@ export function NewCompanySkillBanner({
         <p className="truncate text-[11px] text-muted-foreground">
           {current.edited
             ? 'Locally edited — updating will overwrite your local edits.'
-            : current.remote.description || 'A newer company version is available.'}
+            : current.remote.description || 'A newer organization version is available.'}
         </p>
         {error && <p className="mt-0.5 text-[11px] text-destructive">{error}</p>}
       </div>

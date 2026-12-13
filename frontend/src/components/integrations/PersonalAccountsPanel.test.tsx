@@ -69,7 +69,7 @@ describe('PersonalAccountsPanel compact project Google mode (#5921)', () => {
     })
     expect(host.textContent).not.toContain('No saved Google account available')
     expect(host.textContent).not.toContain('this item')
-    expect(host.textContent).not.toContain('the company default account')
+    expect(host.textContent).not.toContain('the organization default account')
     expect(host.textContent).toContain('Connect another Google account')
   })
 

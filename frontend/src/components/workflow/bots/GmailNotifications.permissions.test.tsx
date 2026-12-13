@@ -167,7 +167,7 @@ describe('Gmail management permissions with either OAuth source', () => {
     }] })
     await render()
     expect(host.textContent).toContain('maya.patel@example.com')
-    expect(host.textContent).toContain('Company default')
+    expect(host.textContent).toContain('Organization default')
     expect(host.textContent).toContain('Used here')
     expect(host.textContent).toContain('Gmail')
     expect(host.textContent).toContain('Read & send')

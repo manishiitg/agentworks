@@ -686,7 +686,7 @@ export function ConnectSSHModal({ projectServer, onConnected, onClose }: {
                         {serverLinked ? <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" /> : <span className="block h-4 w-4 rounded-full border border-border" />}
                       </span>
                       <div className="min-w-0 flex-1 space-y-1.5">
-                        <p className="font-medium text-foreground">Company server</p>
+                        <p className="font-medium text-foreground">Organization server</p>
                         <MachineServerPicker sshConnectionId={connected.id} machineName={connected.name} projectServer={projectServer} onLinked={() => setServerLinked(true)} />
                       </div>
                     </div>

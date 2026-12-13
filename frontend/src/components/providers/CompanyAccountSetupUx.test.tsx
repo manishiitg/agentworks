@@ -127,7 +127,7 @@ describe('CompanyAccountSetupUx (#7305, #7306, #7307)', () => {
     expect(container.textContent).toContain('Remove duplicate')
 
     // Editing the inline company account label saves via updateServerAccount (never addProviderConnection)
-    const labelInput = container.querySelector<HTMLInputElement>('input[aria-label="Company account label"]')
+    const labelInput = container.querySelector<HTMLInputElement>('input[aria-label="Organization account label"]')
     expect(labelInput).not.toBeNull()
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!

@@ -766,7 +766,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
       </Chip> : null
   // One composer trigger; the main list keeps the current model and account visible.
   const sourceText = sshMachine ? `Runs on ${sshMachine.name} (SSH machine)`
-    : sourceTag ? (sourceTag === machine.shortName ? `Runs on ${machine.thisComputer}` : `Runs on ${sourceTag} (company account)`) : ''
+    : sourceTag ? (sourceTag === machine.shortName ? `Runs on ${machine.thisComputer}` : `Runs on ${sourceTag} (organization account)`) : ''
   const changesCLI = Boolean(pendingSwitch && pendingSwitch.option.id !== selectedOption.id)
   const pendingCLI = pendingSwitch?.option.label || pendingSwitch?.option.provider || ''
   const currentCLI = selectedOption.label || selectedOption.provider || ''
