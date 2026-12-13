@@ -66,6 +66,7 @@ beforeEach(() => {
     voiceHoldSpaceEmpty: false,
     voiceAutoSendHold: true,
     voiceAutoSendPhone: true,
+    voiceBusyDelivery: 'steer',
   })
   useCapabilitiesStore.setState({
     capabilities: { voice: cohereReadyStatus } as never,
@@ -122,6 +123,13 @@ it('syncs the microphone toggle with useChatDisplayStore and persists language/c
   await act(async () => autoSendHoldSwitch.click())
   expect(useChatDisplayStore.getState().voiceAutoSendHold).toBe(false)
   expect(host.textContent).toContain('release to insert')
+
+  const busyGroup = host.querySelector('[role="group"][aria-label="When agent is busy"]')!
+  const queueBusyBtn = [...busyGroup.querySelectorAll('button')].find(b => b.textContent === 'Queue')!
+  expect(host.textContent).toContain('Flip to queue while agent is busy')
+  await act(async () => queueBusyBtn.click())
+  expect(useChatDisplayStore.getState().voiceBusyDelivery).toBe('queue')
+  expect(host.textContent).toContain('Flip to steer while agent is busy')
 
   const holdSpaceSwitch = host.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Hold Space to talk when box is empty"]')!
   expect(holdSpaceSwitch.getAttribute('aria-checked')).toBe('false')

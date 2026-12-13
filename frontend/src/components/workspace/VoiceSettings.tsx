@@ -104,6 +104,8 @@ export default function VoiceSettings() {
   const setVoiceAutoSendHold = useChatDisplayStore(state => state.setVoiceAutoSendHold)
   const voiceAutoSendPhone = useChatDisplayStore(state => state.voiceAutoSendPhone)
   const setVoiceAutoSendPhone = useChatDisplayStore(state => state.setVoiceAutoSendPhone)
+  const voiceBusyDelivery = useChatDisplayStore(state => state.voiceBusyDelivery)
+  const setVoiceBusyDelivery = useChatDisplayStore(state => state.setVoiceBusyDelivery)
 
   const refreshStatus = useCallback(async (): Promise<VoiceEngineStatus | undefined> => {
     try {
@@ -511,7 +513,7 @@ export default function VoiceSettings() {
       <section aria-label="Keyboard dictation" className="space-y-4 rounded-xl border border-border bg-card p-4">
         <div>
           <h3 className="text-sm font-semibold text-foreground">Keyboard dictation</h3>
-          <p className="mt-1 text-xs text-muted-foreground">Start speaking without clicking the microphone icon.</p>
+          <p className="mt-1 text-xs text-muted-foreground">Start speaking without clicking the microphone icon. Works in regular chats and Paired chats.</p>
         </div>
 
         <dl className="space-y-2 text-xs">
@@ -522,12 +524,26 @@ export default function VoiceSettings() {
             <dd><kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-sans text-[11px] font-medium text-foreground">Hold ⌥</kbd></dd>
           </div>
           <div className="flex items-center justify-between gap-3">
+            <dt className="text-muted-foreground">
+              Flip to {voiceBusyDelivery === 'steer' ? 'queue' : 'steer'} while agent is busy
+            </dt>
+            <dd className="flex items-center gap-1 text-muted-foreground">
+              <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-sans text-[11px] font-medium text-foreground">Hold ⌥</kbd>
+              <span>+</span>
+              <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-sans text-[11px] font-medium text-foreground">⌘</kbd>
+            </dd>
+          </div>
+          <div className="flex items-center justify-between gap-3">
             <dt className="text-muted-foreground">Hands-free toggle (tap to start / stop)</dt>
             <dd className="flex items-center gap-1 text-muted-foreground">
               <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-sans text-[11px] font-medium text-foreground">Tap ⌥</kbd>
               <span>or</span>
               <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-sans text-[11px] font-medium text-foreground">⌘⇧M</kbd>
             </dd>
+          </div>
+          <div className="flex items-center justify-between gap-3">
+            <dt className="text-muted-foreground">Finish hands-free &amp; queue (while busy)</dt>
+            <dd><kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-sans text-[11px] font-medium text-foreground">⌘↵</kbd></dd>
           </div>
           <div className="flex items-center justify-between gap-3">
             <dt className="text-muted-foreground">Finish and insert text</dt>
@@ -566,6 +582,42 @@ export default function VoiceSettings() {
               }`}
             />
           </button>
+        </div>
+
+        <div className="border-t border-border" />
+
+        <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
+          <div className="min-w-0">
+            <h4 className="text-xs font-semibold text-foreground">When agent is busy</h4>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {voiceBusyDelivery === 'steer'
+                ? 'Hold release steers the running turn right away. Hold ⌘ before releasing to queue instead.'
+                : 'Hold release queues your message for the next turn. Hold ⌘ before releasing to steer right away.'}
+            </p>
+          </div>
+          <div
+            role="group"
+            aria-label="When agent is busy"
+            className="inline-flex shrink-0 gap-0.5 rounded-lg border border-border bg-background p-0.5"
+          >
+            {(['steer', 'queue'] as const).map(mode => {
+              const active = voiceBusyDelivery === mode
+              return (
+                <button
+                  key={mode}
+                  type="button"
+                  disabled={!available}
+                  aria-pressed={active}
+                  onClick={() => setVoiceBusyDelivery(mode)}
+                  className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-45 ${
+                    active ? 'bg-muted text-foreground' : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  {mode === 'steer' ? 'Steer' : 'Queue'}
+                </button>
+              )
+            })}
+          </div>
         </div>
 
         <div className="border-t border-border" />

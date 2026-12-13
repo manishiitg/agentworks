@@ -76,6 +76,7 @@ beforeEach(() => {
     voiceHoldSpaceEmpty: false,
     voiceAutoSendHold: true,
     voiceAutoSendPhone: true,
+    voiceBusyDelivery: 'steer',
   })
   useCapabilitiesStore.setState({
     capabilities: { voice: notInstalled } as never,
@@ -293,7 +294,7 @@ it('shows thumb-friendly Cancel and Send/Done buttons on touch devices and switc
   })
 
   const micBtn = host.querySelector<HTMLButtonElement>('[data-testid="chat-input-mic-button"]')!
-  expect(micBtn.className).toContain('h-9 w-9')
+  expect(micBtn.className).toContain('h-10 w-10')
 
   const cancelBtn = bannerHost.querySelector<HTMLButtonElement>('[data-testid="voice-cancel-button"]')!
   const finishBtn = bannerHost.querySelector<HTMLButtonElement>('[data-testid="voice-finish-button"]')!
@@ -450,4 +451,100 @@ it('places the desktop shortcut hint on its own footer row once transcript text 
     root.render(<MicButton profileId="work" onText={() => {}} bannerHost={bannerHost} />)
   })
   expect(bannerHost.querySelector('[data-testid="voice-live-hint-row"]')?.textContent).toBe('Finishing…')
+})
+
+it('flips Hold ⌥ between steer and queue with ⌘ on a busy chat and supports ⌘↵ hands-free queueing', async () => {
+  vi.useFakeTimers()
+  useCapabilitiesStore.setState({ capabilities: { voice: readyStatus } as never })
+  useChatDisplayStore.setState({ voiceAutoSendHold: true, voiceBusyDelivery: 'steer', voiceShortcutTipDismissed: true })
+  const onText = vi.fn()
+
+  const rerender = async () => {
+    await act(async () => {
+      root.render(<MicButton profileId="work" onText={onText} bannerHost={bannerHost} chatBusy />)
+    })
+  }
+  await rerender()
+
+  // Hold ⌥ on a busy chat: starts in steer mode; holding ⌘ flips live to queue.
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt', bubbles: true }))
+    vi.advanceTimersByTime(320)
+  })
+  fixture.dictationState = 'listening'
+  fixture.transcript = 'follow up after tests'
+  await rerender()
+  expect(bannerHost.querySelector('[data-testid="voice-busy-delivery-pill"]')?.textContent).toContain('Release ⌥ to steer')
+
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Meta', metaKey: true, altKey: true, bubbles: true }))
+  })
+  expect(bannerHost.querySelector('[data-testid="voice-busy-delivery-pill"]')?.textContent).toContain('Release to queue')
+
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt', metaKey: true, bubbles: true }))
+  })
+  expect(onText).toHaveBeenCalledWith('spoken text', true, 'queue')
+
+  // When voiceBusyDelivery is 'queue', Hold ⌥ queues by default and ⌘ flips to steer.
+  fixture.dictationState = 'idle'
+  onText.mockClear()
+  useChatDisplayStore.setState({ voiceBusyDelivery: 'queue' })
+  await rerender()
+
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt', bubbles: true }))
+    vi.advanceTimersByTime(320)
+  })
+  fixture.dictationState = 'listening'
+  await rerender()
+  expect(bannerHost.querySelector('[data-testid="voice-busy-delivery-pill"]')?.textContent).toContain('Release ⌥ to queue')
+
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt', bubbles: true }))
+  })
+  expect(onText).toHaveBeenCalledWith('spoken text', true, 'queue')
+
+  // Hands-free recording on a busy chat: ⌘↵ finishes and queues directly.
+  fixture.dictationState = 'idle'
+  onText.mockClear()
+  await rerender()
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt', bubbles: true }))
+    vi.advanceTimersByTime(80)
+    window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt', bubbles: true }))
+  })
+  fixture.dictationState = 'listening'
+  await rerender()
+  expect(bannerHost.querySelector('[data-testid="voice-desktop-queue-button"]')).not.toBeNull()
+
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true }))
+  })
+  expect(onText).toHaveBeenCalledWith('spoken text', true, 'queue')
+})
+
+it('shows Queue and Steer buttons in the phone listening bar when chatBusy is true', async () => {
+  stubCompactTouch(true)
+  useCapabilitiesStore.setState({ capabilities: { voice: readyStatus } as never })
+  useChatDisplayStore.setState({ voiceAutoSendPhone: true })
+  fixture.dictationState = 'listening'
+  fixture.transcript = 'queue this next'
+  const onText = vi.fn()
+
+  await act(async () => {
+    root.render(<MicButton profileId="work" onText={onText} bannerHost={bannerHost} chatBusy />)
+  })
+
+  const queueBtn = bannerHost.querySelector<HTMLButtonElement>('[data-testid="voice-queue-button"]')!
+  const steerBtn = bannerHost.querySelector<HTMLButtonElement>('[data-testid="voice-finish-button"]')!
+  expect(queueBtn.textContent).toContain('Queue')
+  expect(steerBtn.textContent).toContain('Steer')
+
+  await act(async () => queueBtn.click())
+  expect(onText).toHaveBeenCalledWith('spoken text', true, 'queue')
+
+  onText.mockClear()
+  await act(async () => steerBtn.click())
+  expect(onText).toHaveBeenCalledWith('spoken text', true, 'steer')
 })
