@@ -288,3 +288,102 @@ func TestReplyAttributionPersistsSettledDecisionsAcrossRestart(t *testing.T) {
 		t.Fatal("loadPersistedReplyDecision must reject mismatched Edited paths")
 	}
 }
+
+func TestReplyAttributionDiskCacheEvictsOldestAtCap(t *testing.T) {
+	prevMax := replyAttributionDiskMaxItems
+	replyAttributionDiskMaxItems = 2
+	t.Cleanup(func() { replyAttributionDiskMaxItems = prevMax })
+
+	priv := t.TempDir()
+	s := filesnapshots.Store{Root: t.TempDir(), Private: priv}
+
+	// Seed a legacy full cache file (no order arrays), matching production files wedged at cap (#7604).
+	legacy := replyAttributionDiskFile{
+		Rule: replyAttributionRule,
+		Decisions: map[string]replyAttribution{
+			"old-1": {Mine: []string{"a.txt"}, Rule: replyAttributionRule},
+			"old-2": {Mine: []string{"b.txt"}, Rule: replyAttributionRule},
+		},
+		ChangedPaths: map[string][]string{
+			"old-1": {"a.txt"},
+			"old-2": {"b.txt"},
+		},
+	}
+	raw, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(priv, replyAttributionDiskCacheFile), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	replyAttributionDiskStores.Clear()
+
+	recordPersistedReplyDecision(s, "new-3", replyAttribution{Mine: []string{"c.txt"}, Rule: replyAttributionRule})
+	recordPersistedChangedPaths(s, "new-3", map[string]bool{"c.txt": true})
+	evicted := flushPersistedReplyAttributionCache(s)
+	if evicted != 2 {
+		t.Fatalf("evicted = %d, want 2 (1 decision + 1 changed_paths)", evicted)
+	}
+
+	// Simulate restart: clear in-memory store and verify new-3 reloads while old-1 was evicted.
+	replyAttributionDiskStores.Clear()
+	gotDec, ok := loadPersistedReplyDecision(s, "new-3", nil)
+	if !ok || strings.Join(gotDec.Mine, ",") != "c.txt" {
+		t.Fatalf("expected new-3 decision persisted after eviction, got ok=%t dec=%+v", ok, gotDec)
+	}
+	if _, ok := loadPersistedReplyDecision(s, "old-1", nil); ok {
+		t.Fatal("expected oldest decision old-1 to be evicted at cap")
+	}
+	gotPaths, ok := loadPersistedChangedPaths(s, "new-3")
+	if !ok || !gotPaths["c.txt"] {
+		t.Fatalf("expected new-3 changed_paths persisted after eviction, got ok=%t paths=%+v", ok, gotPaths)
+	}
+	if _, ok := loadPersistedChangedPaths(s, "old-1"); ok {
+		t.Fatal("expected oldest changed_paths old-1 to be evicted at cap")
+	}
+}
+
+func TestAbandonedCapturingTurnDoesNotKeepReplyPending(t *testing.T) {
+	s := filesnapshots.Store{Root: t.TempDir(), Private: t.TempDir()}
+	write := func(name, body string) {
+		t.Helper()
+		p := filepath.Join(s.Root, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("app/base.txt", "base\n")
+	if _, err := s.BeginGitTurn(t.Context(), "failed-turn"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.BeginGitTurn(t.Context(), "good-turn"); err != nil {
+		t.Fatal(err)
+	}
+	write("app/good.txt", "good\n")
+	goodRec, err := s.FinishGitTurn(t.Context(), "good-turn")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Before Abandon, the still-capturing turn keeps good-turn pending.
+	replyDecisions.Clear()
+	replyChangedPaths.Clear()
+	replyAttributionDiskStores.Clear()
+	before := decideReplies(t.Context(), s, []string{goodRec.ID}, map[string]bool{goodRec.ID: true}, map[string]replyAttribution{})
+	if !before[goodRec.ID].Pending {
+		t.Fatalf("expected Pending=true while overlapping turn is capturing, got %+v", before[goodRec.ID])
+	}
+
+	// Once finishCrewTurnSnapshot abandons the failed turn, good-turn settles immediately.
+	s.Abandon("failed-turn")
+	replyDecisions.Clear()
+	replyChangedPaths.Clear()
+	replyAttributionDiskStores.Clear()
+	after := decideReplies(t.Context(), s, []string{goodRec.ID}, map[string]bool{goodRec.ID: true}, map[string]replyAttribution{})
+	if after[goodRec.ID].Pending {
+		t.Fatalf("expected Pending=false after abandoning failed capturing turn, got %+v", after[goodRec.ID])
+	}
+}
