@@ -1,3 +1,4 @@
+import { SidebarPlace } from './SidebarPlace'
 import { useProjectDisclosure } from './useProjectDisclosure'
 import { useEffect, useRef, useState } from 'react'
 import { ChevronRight, CirclePlay, LayoutGrid, Plus } from 'lucide-react'
@@ -93,7 +94,7 @@ export function SidebarProjectDashboards({ projectId, connection }: { projectId:
       {visibleRows.map(row => <button key={row.key} role="listitem" type="button" title={row.title} onClick={() => show(row)} aria-current={current === row.key ? 'page' : undefined} className={`${sidebarAgentRowClass} hover:bg-muted hover:text-foreground ${current === row.key ? 'bg-muted text-foreground' : 'text-muted-foreground'}`}>
         {/* Motion pages live only here (owner, 9 Dec), marked with a play icon. */}
         {row.motion && <CirclePlay aria-label="Motion" className="h-3 w-3 shrink-0" />}
-        <span className="truncate">{row.title}</span>
+        <span className="truncate">{row.title}</span><SidebarPlace connection={row.connection ?? connection}/>
       </button>)}
       {hasMore && <button type="button" onClick={() => setShowAll(value => !value)} className={`${sidebarAgentRowClass} font-medium text-primary hover:bg-muted`}>
         <span>{showAll ? 'Show fewer' : `All ${rows.length} apps…`}</span>

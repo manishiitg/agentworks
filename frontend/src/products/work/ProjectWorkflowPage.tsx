@@ -1,3 +1,4 @@
+import { MoveWorkflow } from './MoveWorkflow'
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, Play, SlidersHorizontal, Square, Workflow, X } from 'lucide-react'
 import { isAxiosError } from 'axios'
@@ -353,6 +354,7 @@ function WorkflowPageBody({ page }: { page: OpenWorkflowPage }) {
           </span>
         </div>
 
+        <MoveWorkflow page={page}/>
         {/* 2 primary tabs: Runs | Setup (#7648) */}
         <div className="inline-flex rounded-lg border border-border bg-muted p-0.5" role="tablist" aria-label="Workflow views">
           {([

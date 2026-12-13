@@ -22,6 +22,8 @@ import (
 // A publication always targets a named project. The desktop binding identifies
 // the Team, which can contain several independently administered projects.
 type appPublishOptions struct {
+	WorkflowOnly bool `json:"workflow_only,omitempty"`
+
 	Roles map[string]string `json:"app_roles,omitempty"`
 
 	Machine   bool   `json:"personal_machine,omitempty"`
@@ -92,11 +94,21 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 	if !IsLocalMode() || claims.UserID != GetDefaultUserID() || claims.Scope != "" || t.Kind != "crew" || !dashboardAuthoringAllowed(claims, &t) || !crewTeamClaims(claims, t.ID, true) || dashboardFileGuard(claims) != nil {
 		return out, fmt.Errorf("Open the app as its builder in the local project")
 	}
-	src, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: t.Root, Action: "get", ID: id, Edit: true})
-	if err != nil || src.Snapshot == nil || src.Dashboard == nil || src.Snapshot.Artifact {
-		return out, fmt.Errorf("Select a saved project app. Use Team sharing for an Artifact")
+	var page dashboards.Snapshot
+	workflowID, standalone := strings.CutPrefix(id, "workflow:")
+	if standalone {
+		if !crewMacTabID(workflowID) || (mode != "review" && mode != "publish") || len(in.Tables)+len(in.Agents)+len(in.Assets)+len(in.Functions)+len(in.Required) > 0 {
+			return out, fmt.Errorf("Review one saved workflow and its own schedules")
+		}
+		in.Workflows = []string{workflowID}
+	} else {
+		src, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: t.Root, Action: "get", ID: id, Edit: true})
+		if err != nil || src.Snapshot == nil || src.Dashboard == nil || src.Snapshot.Artifact {
+			return out, fmt.Errorf("Select a saved project app. Use Team sharing for an Artifact")
+		}
+		page = *src.Snapshot
+		out.Revision = src.Dashboard.Revision
 	}
-	out.Revision = src.Dashboard.Revision
 	unlock := lockPublication("publish-timers:" + t.ID)
 	defer unlock()
 	timers, err := openAppReceipt("timers:" + t.ID)
@@ -134,7 +146,7 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 			namespace = "machine:" + connection
 		}
 		destID := appReleaseID(namespace, t.ID, id)
-		request = map[string]any{"action": "receive_app", "online_project": target, "publish_team": team, "dashboard_id": destID, "personal_machine": out.Machine}
+		request = map[string]any{"workflow_only": standalone, "action": "receive_app", "online_project": target, "publish_team": team, "dashboard_id": destID, "personal_machine": out.Machine}
 		if err = crewTeamRemoteJSON(ctx, localUser, conn, "POST", "/api/dashboards", request, &dest); err != nil {
 			return out, err
 		}
@@ -151,7 +163,7 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 	out.Target, out.Audience = dest.Target, dest.Audience
 	out.Agents = dest.Agents
 	publishing := mode == "publish"
-	if publishing && (revision != out.Revision || expected != dest.Target) {
+	if publishing && ((!standalone && revision != out.Revision) || expected != dest.Target) {
 		return out, fmt.Errorf("The local or online app changed. Review the latest versions")
 	}
 	links, file, e := readAppLinks(t.ID, id)
@@ -165,7 +177,7 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 	}
 	out.TimerAgents = map[string]string{}
 	out.TimerWorkflows = map[string]string{}
-	release := appRelease{Required: in.Required, Page: *src.Snapshot}
+	release := appRelease{Required: in.Required, Page: page}
 	out.Functions, release.Functions, err = appFunctionSpecs(ctx, t, claims.UserID, in.Functions)
 	if err != nil {
 		return out, err
@@ -190,7 +202,7 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 		}
 	}
 	db := path.Join(t.Root, "db/db.sqlite")
-	if dest.Target == "" {
+	if dest.Target == "" && !standalone {
 		rows, e := client.QueryAuthorizedWorkflowDB(ctx, workspace.QueryWorkflowDBParams{DBPath: db, SQL: "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name", MaxRows: 500})
 		if e == nil {
 			for _, row := range rows.Rows {
@@ -218,12 +230,15 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 		}
 	}
 	for _, wf := range crewWorkflowsOf(t.Root) {
+		if standalone && wf.ID != workflowID {
+			continue
+		}
 		def, e := readCrewScript(ctx, wf.Root)
 		if e != nil || def == nil {
 			continue
 		}
 		out.Workflows = append(out.Workflows, appChoice{wf.ID, def.Name})
-		if !publishing || !appSelected(in.Workflows, wf.ID) {
+		if (!publishing && !standalone) || !appSelected(in.Workflows, wf.ID) {
 			continue
 		}
 		if _, _, e := crewWorkflowCopySource(ctx, claims, wf.ID); e != nil {
@@ -248,6 +263,23 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 		}
 		release.Workflows = append(release.Workflows, item)
 	}
+	if standalone {
+		if len(release.Workflows) != 1 {
+			return out, fmt.Errorf("Choose a Python workflow in this project")
+		}
+		selectedWorkflow := release.Workflows[0]
+		if len(selectedWorkflow.Definition.Secrets) > 0 {
+			return out, fmt.Errorf("This workflow requires secrets. Set it up at the destination instead; no keys were moved")
+		}
+		out.Revision = appDigest(selectedWorkflow)
+		if publishing && revision != out.Revision {
+			return out, fmt.Errorf("The workflow changed. Review its current version")
+		}
+		out.Links = appLinks{Workflows: []string{workflowID}}
+		release.Page.Title = selectedWorkflow.Definition.Name
+		out.LocalAgents = nil
+		out.Functions = nil
+	}
 	jobs, e := api.projectActions.JobsForUserProject(ctx, claims.UserID, t.ID)
 	if e != nil {
 		return out, fmt.Errorf("Could not check local schedules")
@@ -255,6 +287,9 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 	selected := []productScheduleJob{}
 	for _, job := range jobs {
 		s := job.Schedule
+		if standalone && s.WorkflowID != workflowID {
+			continue
+		}
 		if receipt, already := timers.IDs[s.ID]; already {
 			if strings.HasPrefix(receipt, "pending:") && appSelected(links.Timers, s.ID) {
 				out.Pending = append(out.Pending, s.Name)
@@ -326,6 +361,10 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 		}
 		release.AgentRoutes[id] = in.Routes[id]
 	}
+	if standalone {
+		release.AgentRoutes["workflow"] = "new:workflow"
+		release.Roles["workflow"] = "Maintain this workflow. Check its code, inputs and dependencies. Flag missing setup rather than changing access or sending credentials."
+	}
 	recipient := func(id string) string {
 		if out.TimerWorkflows[id] != "" {
 			return ""
@@ -353,12 +392,13 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 	if err = crewTeamRemoteJSON(ctx, localUser, conn, "POST", "/api/dashboards", request, &dest); err != nil {
 		return out, err
 	}
-	if !dest.Saved || dest.Machine != out.Machine || (!out.Machine && dest.Link == "") {
+	if !dest.Saved || dest.Machine != out.Machine || (!standalone && !out.Machine && dest.Link == "") {
 		return out, fmt.Errorf("The server did not confirm the app. Check the destination before retrying")
 	}
 	out.Target, out.Link = dest.Target, dest.Link
 	release.AgentRoutes = dest.Routes
 	out.Routes = dest.Routes
+	out.WorkflowRoutes = dest.WorkflowRoutes
 	routes.IDs = dest.Routes
 	if e := routes.save(); e != nil {
 		return out, e
@@ -458,10 +498,23 @@ func (api *StreamingAPI) receiveOnlineApp(r *http.Request, c *UserClaims, id, ex
 		}
 	}
 	rel := in.Release
+	if in.WorkflowOnly {
+		if out.Target != "" {
+			return out, fmt.Errorf("The destination ID belongs to an app")
+		}
+		prior, err := openAppReceipt("release:" + t.ID + ":" + id)
+		if err != nil {
+			return out, err
+		}
+		out.Target = prior.Revision
+		if rel != nil && (len(rel.Workflows) != 1 || len(rel.Page.Files)+len(rel.Assets)+len(rel.Tables)+len(rel.Functions)+len(rel.Required) > 0 || len(rel.AgentRoutes) != 1 || rel.AgentRoutes["workflow"] != "new:workflow") {
+			return out, fmt.Errorf("Choose one workflow and its setup agent")
+		}
+	}
 	if rel == nil {
 		return out, nil
 	}
-	if expected != out.Target || rel.Page.Artifact || len(rel.Page.Files) == 0 {
+	if expected != out.Target || rel.Page.Artifact || (!in.WorkflowOnly && len(rel.Page.Files) == 0) {
 		return out, fmt.Errorf("Review the latest app version before publishing")
 	}
 	if in.ReviewKey != out.ReviewKey {
@@ -475,7 +528,7 @@ func (api *StreamingAPI) receiveOnlineApp(r *http.Request, c *UserClaims, id, ex
 		return out, fmt.Errorf("The app was edited online. Resolve those changes before republishing")
 	}
 	req := dashboards.Request{Root: t.Root, Action: "create", ID: id, Title: rel.Page.Title, Files: rel.Page.Files, Edit: true}
-	if expected != "" {
+	if expected != "" && !in.WorkflowOnly {
 		if len(rel.Tables) > 0 {
 			return out, fmt.Errorf("An update cannot replace online data")
 		}
@@ -600,6 +653,21 @@ func (api *StreamingAPI) receiveOnlineApp(r *http.Request, c *UserClaims, id, ex
 			return out, e
 		}
 	}
+	if in.WorkflowOnly {
+		wf := rel.Workflows[0]
+		installed := out.WorkflowRoutes[wf.Definition.ID]
+		receipt.Revision = appDigest(wf)
+		out.Target = receipt.Revision
+		if e = receipt.save(); e != nil {
+			return out, e
+		}
+		if e = api.checkAppAgent(ctx, c.UserID, t.ID, id, out.Routes["workflow"], installed); e != nil {
+			return out, e
+		}
+		out.Saved = true
+		log.Printf("[APP_PUBLISH] event=workflow_checked project=%s workflow=%s", t.ID, installed)
+		return out, nil
+	}
 	client := api.reportPreviewWorkspaceClient(ctx, c, t.Root)
 	for name, data := range rel.Assets {
 		filename := fmt.Sprintf("%x-%s", sha256.Sum256(data), path.Base(name))
@@ -641,7 +709,7 @@ func (api *StreamingAPI) receiveOnlineApp(r *http.Request, c *UserClaims, id, ex
 		if checked[tab] {
 			continue
 		}
-		if err := api.checkAppAgent(ctx, c.UserID, t.ID, id, tab); err != nil {
+		if err := api.checkAppAgent(ctx, c.UserID, t.ID, id, tab, ""); err != nil {
 			return out, err
 		}
 		checked[tab] = true

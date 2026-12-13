@@ -1,3 +1,4 @@
+import { SidebarPlace } from './SidebarPlace'
 import { useProjectDisclosure } from './useProjectDisclosure'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronRight, Plus, Workflow } from 'lucide-react'
@@ -326,6 +327,7 @@ export function SidebarProjectWorkflows({ projectId, connection }: { projectId: 
               </span>
             )}
           </span>
+          <SidebarPlace connection={connection}/>
         </button>
       })}
       {hasMore && <button type="button" onClick={() => setShowAll(value => !value)} className={`${sidebarAgentRowClass} font-medium text-primary hover:bg-muted`}>
