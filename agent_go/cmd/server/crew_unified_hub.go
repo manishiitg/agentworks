@@ -141,7 +141,8 @@ func bumpUnifiedDirectoryVersion(userID, reason string) uint64 {
 	if livefeed.Default != nil {
 		livefeed.Default.PublishToUser(livefeed.CrewPanel, userID, "")
 	}
-	log.Printf("[DIRECTORY_SYNC] event=version_bumped user=%s version=%d reason=%s", sanitizeUserIDForPath(userID), v, reason)
+	sanitizedUser := sanitizeUserIDForPath(userID)
+	logAtMostEvery("directory_sync_bump|"+sanitizedUser+"|"+reason, logOnChangeRepeat, "[DIRECTORY_SYNC] event=version_bumped user=%s version=%d reason=%s", sanitizedUser, v, reason)
 	return v
 }
 
