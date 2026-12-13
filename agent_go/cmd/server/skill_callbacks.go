@@ -7,6 +7,7 @@ import (
 
 	todo_creation_human "github.com/manishiitg/coding-agent-loop/agent_go/pkg/orchestrator/agents/workflow/step_based_workflow"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/skills"
+	"github.com/manishiitg/coding-agent-loop/workspace/pluginbundle"
 )
 
 // buildSkillCallbacks creates SkillCallbacks that bridge the workshop tools
@@ -295,13 +296,19 @@ func (api *StreamingAPI) registerMultiAgentSkillToolsIn(registrar interface {
 
 	if err := registerTool(
 		"install_skill",
-		"Install a public registry skill into this workspace with owner/repo@skill-name. <!-- product:knowledgebase -->For a company skill in Brain, use source brain:<folder> (for example brain:Company/Skills/release-notes).<!-- /product --> Use search_skills first to find valid sources.",
+		"Install one skill with owner/repo@skill-name or company:slug. For a project plugin inspect owner/repo first. Review the returned skills and scripts with the user before installing or updating. Pass the exact preview digest, chosen names and installed base digest for updates. Never run scripts during installation.",
 		map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
+				"plugin_action": map[string]any{"type": "string", "enum": []string{"list", "inspect", "install", "rollback", "remove"}, "description": "Project package action. Use source=plugins for list, rollback or remove."},
+				"plugin_id":     map[string]any{"type": "string", "description": "Exact package id returned by inspection."},
+				"plugin_choice": map[string]any{"type": "string", "description": "One entry from choices, if prompted."},
+				"plugin_digest": map[string]any{"type": "string", "description": "Reviewed preview digest for installation."},
+				"plugin_base":   map[string]any{"type": "string", "description": "Current installed digest for update, rollback or removal."},
+				"plugin_skills": map[string]any{"type": "string", "description": "Comma-separated selected skill names from the preview."},
 				"source": map[string]interface{}{
 					"type":        "string",
-					"description": "Skill source: owner/repo@skill-name for the public registry. <!-- product:knowledgebase -->Use brain:<folder> for a company skill in Brain.<!-- /product -->",
+					"description": "owner/repo@skill-name, company:slug, project plugin GitHub URL, plugin@owner/repo or plugins for management.",
 				},
 			},
 			"required": []string{"source"},
@@ -310,6 +317,9 @@ func (api *StreamingAPI) registerMultiAgentSkillToolsIn(registrar interface {
 			source, _ := args["source"].(string)
 			if strings.TrimSpace(source) == "" {
 				return "source is required (e.g. 'owner/repo@skill-name').", nil
+			}
+			if stringToolArg(args, "plugin_action") != "" || strings.HasPrefix(projectSkillsDir, "Crew/") && pluginbundle.IsPackageSource(source) {
+				return pluginTool(ctx, strings.TrimSuffix(projectSkillsDir, "/skills"), args)
 			}
 			return skillFuncs.InstallSkill(ctx, source)
 		},

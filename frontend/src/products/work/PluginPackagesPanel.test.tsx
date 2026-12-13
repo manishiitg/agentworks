@@ -1,0 +1,43 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { expect, it, vi } from 'vitest'
+import { skillsApi, type PackageRelease } from '../../api/skills'
+import { PluginPackagesPanel } from './PluginPackagesPanel'
+
+vi.mock('../../api/skills', () => ({ skillsApi: { packages: vi.fn() } }))
+it('shows an inspect step, sends only the chosen skills and retains the selection on update', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const changed = vi.fn()
+  const preview: PackageRelease = {
+    id: 'demo', version: '1', source: 'example/demo', choice: '', name: 'demo', digest: 'preview',
+    skills: ['one', 'two'].map(name => ({ name, description: 'skill', files: 2, scripts: ['scripts/check.sh'], hash: name, alias: name })),
+  }
+  const current = { ...preview, digest: 'installed', skills: preview.skills.slice(0, 1) }
+  const api = vi.mocked(skillsApi.packages)
+  api.mockResolvedValueOnce({ installed: [] })
+    .mockResolvedValueOnce({ installed: [], preview })
+    .mockResolvedValueOnce({ installed: [{ current }] })
+    .mockResolvedValueOnce({ installed: [{ current }], preview: { ...preview, version: '2', digest: 'update' } })
+    .mockRejectedValueOnce(new Error('package changed'))
+  const click = async (text: string) => {
+    const btn = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.trim() === text)
+    expect(btn, text).toBeTruthy()
+    await act(async () => { btn!.click() })
+  }
+  await act(async () => root.render(<PluginPackagesPanel workspacePath="Crew/example" onChanged={changed} />))
+  await act(async () => { host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
+  expect(host.textContent).toContain('scripts/check.sh')
+  expect(changed).not.toHaveBeenCalled()
+  await act(async () => host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[1].click())
+  await click('Install 1 skill')
+  expect(api).toHaveBeenLastCalledWith('Crew/example', expect.objectContaining({ action: 'install', selected: ['one'], digest: 'preview' }))
+  await click('Check for updates')
+  await click('Update 1 skill')
+  expect(api).toHaveBeenLastCalledWith('Crew/example', expect.objectContaining({ base: 'installed', digest: 'update', selected: ['one'] }))
+  expect(host.textContent).toContain('package changed')
+  expect(changed).toHaveBeenCalledTimes(1)
+  await act(async () => root.unmount())
+})

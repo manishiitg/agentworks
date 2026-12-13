@@ -168,7 +168,7 @@ export default function SkillsManagerPanel({
     // without installation provenance must not be presented as user-installed.
     return relativePath.startsWith('skills/') || relativePath.startsWith('.skills/')
   }
-  const inventory = customOnly ? completeInventory.filter(isCustom) : completeInventory
+  const inventory = customOnly ? completeInventory.filter(s => s.source_type !== 'plugin' && isCustom(s)) : completeInventory
   const missing = [...new Set([...selectedSkills, ...Object.keys(usage)])]
     .filter(name => !completeInventory.some(skill => skill.folder_name === name))
   const groups = customOnly ? [

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/manishiitg/coding-agent-loop/workspace/pluginbundle"
 	"github.com/manishiitg/coding-agent-loop/workspace/workspaceref"
 	"github.com/spf13/viper"
 )
@@ -238,6 +239,11 @@ func handleSkillInstall(c *gin.Context) {
 		return
 	}
 
+	// Never feed an unreviewed project repository to the wildcard CLI installer.
+	if strings.HasPrefix(req.TargetDir, "Crew/") && pluginbundle.IsPackageSource(req.Source) {
+		c.JSON(400, gin.H{"error": "Review this package in Project → Skills → Plugins before installing. Use owner/repo@skill for one named skill."})
+		return
+	}
 	npxPath, err := exec.LookPath("npx")
 	if err != nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "npx not available"})

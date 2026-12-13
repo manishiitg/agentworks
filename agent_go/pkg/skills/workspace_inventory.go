@@ -6,14 +6,15 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/productpolicy"
 	"log"
 	"net/http"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/productpolicy"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/wsauth"
+	"github.com/manishiitg/coding-agent-loop/workspace/pluginbundle"
 )
 
 var WorkspaceSkillDirectories = []string{"skills", ".skills", ".agents/skills", ".claude/skills", ".cursor/skills", ".codex/skills", ".gemini/skills", ".pi/skills"}
@@ -30,7 +31,7 @@ func workspaceSkillOperation(ctx context.Context, workspaceAPIURL, operation, wo
 	return workspaceSkillCall(ctx, workspaceAPIURL, operation, map[string]any{"workspace_path": workspacePath, "name": name}, result)
 }
 
-func workspaceSkillCall(ctx context.Context, workspaceAPIURL, operation string, request map[string]any, result interface{}) error {
+func workspaceSkillCall(ctx context.Context, workspaceAPIURL, operation string, request any, result interface{}) error {
 	payload, err := json.Marshal(request)
 	if err != nil {
 		return err
@@ -96,7 +97,7 @@ type WorkspaceInventory struct {
 // Custom means extra files in the workspace, not proof that the person
 // installed them. Old provider projections alone do not establish provenance.
 func (s Skill) IsCustomWorkspaceSkill(workspacePath string) bool {
-	if s.Managed || s.FileManaged || s.FilePath == "" || s.FilePath == "Platform" {
+	if s.SourceType == "plugin" || s.Managed || s.FileManaged || s.FilePath == "" || s.FilePath == "Platform" {
 		return false
 	}
 	if s.Source != "" || s.SourceURL != "" || s.BrainSource != "" {
@@ -142,6 +143,9 @@ func DiscoverSkillsIn(workspaceAPIURL, workspacePath string) (*WorkspaceInventor
 		// Ownership comes from the workspace's managed-file marker. An
 		// imported file may share a name with a registered product procedure;
 		// that does not make this physical copy a platform-managed file.
+		if doc.SourceType == "plugin" {
+			parsed.Frontmatter.Name = doc.Name
+		}
 		parsed.Managed = doc.Managed
 		parsed.FileManaged, parsed.Builtin = doc.Managed, IsBuiltinSkillIn(workspacePath, doc.Name)
 		parsed.UsedBy = doc.UsedBy
@@ -273,15 +277,24 @@ func WorkspaceSkillDigestFromInventory(workspaceAPIURL, workspacePath string, in
 			Content     string
 		}
 		document.Name = name
+		var pluginPath string
 		if inventory != nil {
 			for _, item := range inventory.Skills {
 				if item.FolderName == name {
 					document.Content, document.Frontmatter = item.Content, item.Frontmatter
+					if item.SourceType == "plugin" {
+						pluginPath = item.FilePath
+					}
 					break
 				}
 			}
 		}
 		_ = encoder.Encode(document)
+		// Virtual paths include the release digest covering every supporting file.
+		if pluginPath != "" {
+			_ = encoder.Encode(pluginPath)
+			continue
+		}
 		files := loadSkillSupportingFilesIn(workspaceAPIURL, workspacePath, name)
 		sort.Slice(files, func(i, j int) bool { return files[i].RelPath < files[j].RelPath })
 		for _, file := range files {
@@ -289,4 +302,14 @@ func WorkspaceSkillDigestFromInventory(workspaceAPIURL, workspacePath string, in
 		}
 	}
 	return fmt.Sprintf("%x", h.Sum(nil))
+}
+
+// PluginRequest uses the same authenticated workspace transport as skill discovery.
+func PluginRequest(ctx context.Context, workspaceAPIURL, root string, input pluginbundle.Request) (map[string]any, error) {
+	var result map[string]any
+	err := workspaceSkillCall(ctx, workspaceAPIURL, "plugins", struct {
+		WorkspacePath string `json:"workspace_path"`
+		pluginbundle.Request
+	}{root, input}, &result)
+	return result, err
 }

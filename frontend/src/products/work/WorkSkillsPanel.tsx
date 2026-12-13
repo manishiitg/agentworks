@@ -6,6 +6,7 @@ import DiscoverSkillsDialog from '../../components/skills/DiscoverSkillsDialog'
 import SkillsManagerPanel from '../../components/skills/SkillsManagerPanel'
 import { useChatStore } from '../../stores/useChatStore'
 import { isLocalDeployment } from '../productSurfaceConfig'
+import { PluginPackagesPanel } from './PluginPackagesPanel'
 import { DefaultPluginsPanel } from './DefaultPluginsPanel'
 import { useProjectProduct } from './projectProduct'
 
@@ -22,7 +23,7 @@ export function WorkSkillsPanel({ workspacePath, projectId, tabId, onSelectedSki
   const product = useProjectProduct()
   const [discover, setDiscover] = useState(false)
   const [revision, setRevision] = useState(0)
-  const [mode, setMode] = useState<'installed' | 'company' | 'plugins'>('installed')
+  const [mode, setMode] = useState<'installed' | 'company' | 'plugins' | 'packages'>('installed')
   const [localCompanyAvailable, setLocalCompanyAvailable] = useState(false)
   const local = isLocalDeployment()
   useEffect(() => {
@@ -96,6 +97,11 @@ export function WorkSkillsPanel({ workspacePath, projectId, tabId, onSelectedSki
           >
             Company
           </button>}
+          {product.profileId === 'work' && <button type="button" role="tab" aria-selected={mode === 'packages'}
+            onClick={() => setMode('packages')}
+            className={`rounded px-2.5 py-1 font-medium ${mode === 'packages' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>
+            Plugins
+          </button>}
           {product.profileId === 'work' && <button type="button" role="tab" aria-selected={mode === 'plugins'}
             onClick={() => setMode('plugins')}
             className={`rounded px-2.5 py-1 font-medium ${mode === 'plugins' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>
@@ -108,7 +114,15 @@ export function WorkSkillsPanel({ workspacePath, projectId, tabId, onSelectedSki
       </div>
     )}
 
-    {mode === 'plugins' && product.profileId === 'work' ? <DefaultPluginsPanel key={workspacePath} workspacePath={workspacePath} /> : mode === 'installed' || !showCompanyTab ? (
+    {mode === 'packages' && product.profileId === 'work' ? (
+      <PluginPackagesPanel key={workspacePath} workspacePath={workspacePath} onChanged={() => {
+        const store = useChatStore.getState()
+        for (const tab of Object.values(store.chatTabs)) {
+          if (tab.metadata?.agentProfileProjectId === projectId) store.setTabMetadata(tab.tabId, { agentProfileRuntimeDirty: true })
+        }
+        setRevision(value => value + 1)
+      }} />
+    ) : mode === 'plugins' && product.profileId === 'work' ? <DefaultPluginsPanel key={workspacePath} workspacePath={workspacePath} /> : mode === 'installed' || !showCompanyTab ? (
       <SkillsManagerPanel
         key={revision}
         headerAction={showCompanyTab || product.profileId === 'work' ? undefined : <button type="button" onClick={() => setDiscover(true)} className="rounded-md border border-border px-3 py-1.5 text-sm hover:bg-muted">Discover &amp; import…</button>}

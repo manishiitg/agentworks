@@ -1,0 +1,356 @@
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+
+	"github.com/gin-gonic/gin"
+	"github.com/manishiitg/coding-agent-loop/workspace/pluginbundle"
+	"github.com/spf13/viper"
+)
+
+// The small project index is the only activation point. Files are immutable,
+// private to this project and addressed by content, never by archive paths.
+// Normal project edits live separately in skills/ and win name collisions.
+type pluginRecord struct {
+	Current  pluginbundle.Release  `json:"current"`
+	Previous *pluginbundle.Release `json:"previous,omitempty"`
+}
+type pluginIndex map[string]pluginRecord
+type pluginResult struct {
+	Installed []pluginRecord       `json:"installed"`
+	Preview   *pluginbundle.Bundle `json:"preview,omitempty"`
+}
+
+var pluginKey = regexp.MustCompile(`^[a-f0-9]{64}$`)
+
+func (w skillWorkspace) pluginDir() string { return filepath.Join(w.config, ".plugin-packages") }
+func (w skillWorkspace) pluginIndex() (pluginIndex, error) {
+	idx := pluginIndex{}
+	if err := refuseSymlinkComponents(w.config, filepath.Join(w.pluginDir(), "index.json")); err != nil {
+		return nil, err
+	}
+	raw, err := os.ReadFile(filepath.Join(w.pluginDir(), "index.json"))
+	if os.IsNotExist(err) {
+		return idx, nil
+	}
+	if err != nil || json.Unmarshal(raw, &idx) != nil || idx == nil {
+		return nil, errors.New("cannot read the project plugin index")
+	}
+	return idx, nil
+}
+func (w skillWorkspace) pluginBlob(key string) ([]byte, error) {
+	if !pluginKey.MatchString(key) {
+		return nil, errors.New("invalid plugin content key")
+	}
+	name := filepath.Join(w.pluginDir(), key)
+	if err := refuseSymlinkComponents(w.config, name); err != nil {
+		return nil, err
+	}
+	raw, err := os.ReadFile(name)
+	if err != nil || fmt.Sprintf("%x", sha256.Sum256(raw)) != key {
+		return nil, errors.New("plugin content changed or missing; inspect the source again")
+	}
+	return raw, nil
+}
+
+func (w skillWorkspace) writePluginFile(name string, data []byte) error {
+	if name != "index.json" && !pluginKey.MatchString(name) {
+		return errors.New("invalid release file")
+	}
+	dir := w.pluginDir()
+	if err := refuseSymlinkComponents(w.config, dir); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".pending-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if _, err = f.Write(data); err == nil {
+		err = f.Sync()
+	}
+	closeErr := f.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	if name != "index.json" {
+		// Publish a new blob without ever replacing an edited or orphaned file.
+		return os.Link(f.Name(), filepath.Join(dir, name))
+	}
+	return os.Rename(f.Name(), filepath.Join(dir, name))
+}
+
+func (idx pluginIndex) keys() map[string]bool {
+	out := map[string]bool{}
+	for _, p := range idx {
+		for _, r := range []*pluginbundle.Release{&p.Current, p.Previous} {
+			if r != nil {
+				for _, s := range r.Skills {
+					out[s.Hash] = true
+					out[s.GuideHash] = true
+				}
+			}
+		}
+	}
+	return out
+}
+
+func (w skillWorkspace) pluginAliases(idx pluginIndex, b *pluginbundle.Bundle) error {
+	used := map[string]bool{"review": true, "discuss": true, "help": true, "compact": true, "limits": true, "fork": true, "theme": true, "btw": true}
+	for id, p := range idx {
+		if id != b.ID {
+			for _, s := range p.Current.Skills {
+				used[strings.ToLower(s.Alias)] = true
+			}
+		}
+	}
+	for _, base := range []string{w.dir, w.native} {
+		if base == "" {
+			continue
+		}
+		for _, root := range workspaceSkillRoots {
+			dir := filepath.Join(base, root)
+			if refuseSymlinkComponents(base, dir) != nil {
+				continue
+			}
+			entries, err := os.ReadDir(dir)
+			if err != nil && !os.IsNotExist(err) {
+				return err
+			}
+			for _, e := range entries {
+				used[strings.ToLower(e.Name())] = true
+			}
+		}
+	}
+	for i, s := range b.Skills {
+		alias := s.Name
+		for _, old := range idx[b.ID].Current.Skills {
+			if old.Name == s.Name {
+				alias = old.Alias
+			}
+		}
+		if used[strings.ToLower(alias)] {
+			alias = "p-" + b.ID[:8] + "-" + s.Name
+		}
+		if used[strings.ToLower(alias)] {
+			return fmt.Errorf("skill name %s is already taken; rename the local copy first", alias)
+		}
+		used[strings.ToLower(alias)] = true
+		b.Skills[i].Alias = alias
+	}
+	return nil
+}
+
+func (w skillWorkspace) changePlugin(req pluginbundle.Request, b pluginbundle.Bundle) (pluginResult, error) {
+	var out pluginResult
+	idx, err := w.pluginIndex()
+	if err != nil {
+		return out, err
+	}
+	id := req.ID
+	if req.Action == "inspect" || req.Action == "install" {
+		if len(b.Choices) > 0 {
+			if req.Action != "inspect" {
+				return out, errors.New("choose a plugin to inspect first")
+			}
+			out.Preview = &b
+			return out, nil
+		}
+		if !pluginKey.MatchString(b.ID) || id != "" && id != b.ID {
+			return out, errors.New("the source does not match this plugin")
+		}
+		id = b.ID
+		if err := w.pluginAliases(idx, &b); err != nil {
+			return out, err
+		}
+		// Bind confirmation to the folder names shown, including conflict aliases.
+		data, _ := json.Marshal(b.Release)
+		b.Digest = fmt.Sprintf("%x", sha256.Sum256(data))
+	}
+	old, exists := idx[id]
+	before := idx.keys()
+	var staged []string
+	committed := false
+	defer func() {
+		if !committed {
+			for _, key := range staged {
+				_ = os.Remove(filepath.Join(w.pluginDir(), key))
+			}
+		}
+	}()
+	switch req.Action {
+	case "list":
+	case "inspect":
+		out.Preview = &b
+	case "install", "rollback", "remove":
+		if req.Base != old.Current.Digest || (!exists && req.Action != "install") {
+			return out, errors.New("installed version changed; refresh before continuing")
+		}
+		switch req.Action {
+		case "install":
+			if req.Digest != b.Digest {
+				return out, errors.New("package changed after preview; inspect it again")
+			}
+			chosen := map[string]bool{}
+			for _, name := range req.Selected {
+				chosen[name] = true
+			}
+			next := b.Release
+			next.Skills = nil
+			for _, s := range b.Skills {
+				if chosen[s.Name] {
+					next.Skills = append(next.Skills, s)
+				}
+			}
+			if len(next.Skills) == 0 || len(next.Skills) != len(chosen) {
+				return out, errors.New("choose one or more listed skills")
+			}
+			data, _ := json.Marshal(next)
+			next.Digest = fmt.Sprintf("%x", sha256.Sum256(data))
+			if next.Digest == req.Base {
+				return out, errors.New("already installed with this selection")
+			}
+			for _, s := range next.Skills {
+				raw, err := json.Marshal(b.Files[s.Name])
+				if err != nil || fmt.Sprintf("%x", sha256.Sum256(raw)) != s.Hash {
+					return out, errors.New("invalid staged content")
+				}
+				for key, content := range map[string][]byte{s.Hash: raw, s.GuideHash: b.Files[s.Name]["SKILL.md"]} {
+					if fmt.Sprintf("%x", sha256.Sum256(content)) != key {
+						return out, errors.New("invalid staged file")
+					}
+					if err := w.writePluginFile(key, content); err != nil {
+						if !os.IsExist(err) {
+							return out, err
+						}
+						if _, err := w.pluginBlob(key); err != nil {
+							return out, err
+						}
+						continue
+					}
+					staged = append(staged, key)
+				}
+			}
+			record := pluginRecord{Current: next}
+			if exists {
+				record.Previous = &old.Current
+			}
+			idx[id] = record
+		case "rollback":
+			if old.Previous == nil {
+				return out, errors.New("no previous release")
+			}
+			for _, s := range old.Previous.Skills {
+				if _, err := w.pluginBlob(s.GuideHash); err != nil {
+					return out, err
+				}
+				if _, err := w.pluginBlob(s.Hash); err != nil {
+					return out, err
+				}
+				if len(w.locations(s.Alias)) != 0 {
+					return out, fmt.Errorf("a local skill now uses %s", s.Alias)
+				}
+				for other, p := range idx {
+					if other != id {
+						for _, v := range p.Current.Skills {
+							if v.Alias == s.Alias {
+								return out, fmt.Errorf("another plugin uses %s", s.Alias)
+							}
+						}
+					}
+				}
+			}
+			idx[id] = pluginRecord{Current: *old.Previous, Previous: &old.Current}
+		case "remove":
+			delete(idx, id)
+		}
+		data, err := json.Marshal(idx)
+		if err != nil {
+			return out, err
+		}
+		if err := w.writePluginFile("index.json", data); err != nil {
+			return out, err
+		}
+		committed = true
+		retained := idx.keys()
+		for key := range before {
+			if !retained[key] && pluginKey.MatchString(key) {
+				// Never delete an edited blob or follow a link.
+				if _, err := w.pluginBlob(key); err == nil {
+					if err = os.Remove(filepath.Join(w.pluginDir(), key)); err != nil {
+						log.Printf("[PLUGINS] event=cleanup reason=remove_failed hash=%s", key)
+					}
+				}
+			}
+		}
+	default:
+		return out, errors.New("unknown plugin action")
+	}
+	out.Installed = []pluginRecord{}
+	for _, p := range idx {
+		out.Installed = append(out.Installed, p)
+	}
+	sort.Slice(out.Installed, func(i, j int) bool { return out.Installed[i].Current.ID < out.Installed[j].Current.ID })
+	return out, nil
+}
+
+func handlePluginPackages(c *gin.Context) {
+	var req struct {
+		WorkspacePath string `json:"workspace_path"`
+		pluginbundle.Request
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 24<<20)
+	if c.ShouldBindJSON(&req) != nil || !strings.HasPrefix(req.WorkspacePath, "Crew/") {
+		c.JSON(400, gin.H{"error": "choose a project and a valid package"})
+		return
+	}
+	w, err := skillWorkspaceRoots(viper.GetString("docs-dir"), req.WorkspacePath)
+	if err != nil {
+		c.JSON(400, gin.H{"error": "project unavailable"})
+		return
+	}
+	var b pluginbundle.Bundle
+	if req.Action == "inspect" || req.Action == "install" {
+		b, err = pluginbundle.Inspect(c.Request.Context(), req.Request)
+		if err != nil {
+			c.JSON(400, gin.H{"error": err.Error()})
+			return
+		}
+	}
+	workspaceSkillsMu.Lock()
+	result, err := w.changePlugin(req.Request, b)
+	workspaceSkillsMu.Unlock()
+	if err != nil {
+		c.JSON(400, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(200, result)
+}
+
+func (w skillWorkspace) pluginFiles(s pluginbundle.Skill) (map[string][]byte, error) {
+	raw, err := w.pluginBlob(s.Hash)
+	if err != nil {
+		return nil, err
+	}
+	var files map[string][]byte
+	if json.Unmarshal(raw, &files) != nil {
+		return nil, errors.New("invalid skill files")
+	}
+	return files, nil
+}

@@ -269,11 +269,17 @@ func appendProjectSkillChoices(r *http.Request, out *nativeSkillCatalog, request
 		}
 		listed[strings.ToLower(name)] = true
 		listed[strings.ToLower(folder)] = true
+		source := "Project skill"
+		selector := projectSkillSourcePrefix + folder
+		if sk.SourceType == "plugin" {
+			source = "Plugin · " + sk.Source
+			selector = fmt.Sprintf("plugin:%x", sha256.Sum256([]byte(sk.FilePath)))
+		}
 		out.Skills = append(out.Skills, nativeSkillChoice{
-			ID:          projectSkillSourcePrefix + folder,
+			ID:          selector,
 			Name:        name,
 			Description: sk.Frontmatter.Description,
-			Source:      "Project skill",
+			Source:      source,
 			Provider:    provider,
 		})
 		added++
@@ -355,6 +361,13 @@ func (api *StreamingAPI) prepareRequestedSkill(r *http.Request, req *QueryReques
 			} else {
 				req.Query = directive + "\n\n" + req.Query
 			}
+			return r, nil
+		}
+		if strings.HasPrefix(skill.ID, "plugin:") {
+			name := skill.Name
+			req.requestedSkillName = name
+			req.Query = fmt.Sprintf("[Plugin skill requested. Load %q with read_skill and follow its instructions. Load supporting files through the same skill.]\n\n%s", name, req.Query)
+			log.Printf("[PLUGINS] event=skill_requested session=%s provider=%s name=%q", session, provider, name)
 			return r, nil
 		}
 		if strings.HasPrefix(skill.ID, projectSkillSourcePrefix) {
