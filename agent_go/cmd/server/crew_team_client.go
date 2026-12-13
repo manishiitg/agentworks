@@ -651,7 +651,7 @@ func syncCrewTeamRound(ctx context.Context, owner string, c desktopConnection, d
 		}
 	}
 	if uploadErr != nil {
-		log.Printf("[CREW_TEAM_LOCAL] project=%s client=%s event=upload_failed_download_done revision=%d", b.Project, b.Client, b.Revision)
+		log.Printf("[CREW_TEAM_LOCAL] project=%s client=%s event=upload_failed_download_done revision=%d reason=upload_%s_failed err_type=%T", b.Project, b.Client, b.Revision, crewTeamStepOf(uploadErr), errors.Unwrap(uploadErr))
 		return uploadErr
 	}
 	b.Status = "up_to_date"
