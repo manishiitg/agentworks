@@ -2,7 +2,7 @@
 name: panel-access
 description: "Share projects, Bots, Team (kit, asks, Needs-you, fast teammate work lookups), accounts, secrets, MCP connections, and agents."
 metadata:
-  version: 2.0.1
+  version: 2.0.2
   panel-tools:
     work:
     - share
@@ -78,7 +78,7 @@ Share a product, select accounts, secrets and connections, contact agents, or wo
 
 Start with the person's request and the current product. Read only the relevant procedure below: in product chat use `read_skill` with this skill name as `skill_name` and the listed `path` (chat has no `help action=topic`); only an MCP client uses `help action=topic` with this name as `topic` and the listed `path`. Use the actions offered by the current tool catalog. A guide does not grant access.
 
-- Sharing: read `references/sharing/SKILL.md` when needed.
+- For app, Artifact or workflow sharing and URLs, read `references/sharing/SKILL.md`. Check the online audience before changing access; a link alone grants none.
 - Bots (an agent of a project on the server that others use without joining it; make one, choose who uses it and which functions it offers, or use and add someone else's): read `references/bots/SKILL.md`; the tool is `bots`.
 - Who builds or works in a project on the server (co-owners, Users who work through chat with your setup, a User's locked files, the project's welcome page `WELCOME.md`): read `references/owners/SKILL.md`; the tool is `crew_owners`.
 - A project on this Mac (Remote Control — **Just this Mac** direct QR-only tunnel vs **Via server**, links, who can message its agents, what keeps running while the Mac is off): read `references/crew-on-mac/SKILL.md` when needed.
