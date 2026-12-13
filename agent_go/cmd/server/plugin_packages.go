@@ -83,6 +83,8 @@ type pluginToolCallKey struct{}
 func (api *StreamingAPI) pluginTool(ctx context.Context, root string, args map[string]any) (string, error) {
 	ctx = context.WithValue(ctx, pluginToolCallKey{}, true)
 	switch stringToolArg(args, "plugin_action") {
+	case "sync_list", "sync_save", "sync_forget", "sync_restore":
+		return api.syncPlugin(ctx, root, args)
 	case "publish", "targets":
 		return api.publishGuidePlugin(ctx, root, args)
 	case "used":

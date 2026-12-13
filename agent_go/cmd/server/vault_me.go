@@ -27,6 +27,7 @@ func (api *StreamingAPI) registerVaultMeRoutes(r *mux.Router) {
 	// Two accounts of one person (linked_accounts.go).
 	r.HandleFunc("/account/links", api.handleAccountLinks).Methods("GET", "POST")
 	r.HandleFunc("/account/links/{id}", api.handleAccountLink).Methods("POST", "DELETE")
+	r.HandleFunc("/my-plugin-pins", api.handleMyPluginPins).Methods("GET", "PUT")
 	r.HandleFunc("/my-skills", api.handleMySkills).Methods("GET")
 	r.HandleFunc("/my-skills/{slug}", api.handleMySkillGet).Methods("GET")
 	r.HandleFunc("/my-skills/{slug}", api.handleMySkillSave).Methods("PUT")
