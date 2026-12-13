@@ -40,6 +40,7 @@ import { SidebarCrewAgents, type SidebarLoadedAgents } from './SidebarCrewAgents
 import { SidebarProjectDashboards } from './SidebarProjectDashboards'
 import { ProjectAgents } from '../../products/work/ProjectAgents'
 import { SidebarProjectWorkflows } from './SidebarProjectWorkflows'
+import { useDeveloperMode } from '../../products/work/useDeveloperTools'
 import { ArrowLeftRight, Cloud, Folder, LayoutGrid, ListPlus, Pin, Search, Server, X } from 'lucide-react'
 import { SidebarSectionBlock, hasDraggedProject, readDraggedProjectKey } from './SidebarSectionBlock'
 import { SectionLinkPromptDialog, type SectionLinkPromptState } from './SectionLinkPromptDialog'
@@ -923,6 +924,7 @@ function ExpandableCrew({ projectId, connectionId, selected, initialOpen, childr
   const activityLabel = ownActivityLabel
   // This network's chat changes arrive as live notices; another network's list is checked every minute.
   const here = connectionId === getRawActiveWorkspaceId()
+  const developerMode = useDeveloperMode()
   const [reload, setReload] = useState(0)
   useLiveRefetch(() => setReload(value => value + 1), { kinds: ['sessions', 'crew_panel'], project: projectId, fallbackMs: 60_000, minIntervalMs: 5_000, enabled: expanded && here })
   useEffect(() => {
@@ -1095,7 +1097,7 @@ function ExpandableCrew({ projectId, connectionId, selected, initialOpen, childr
     {children(expanded, () => toggle(key, initialOpen), activityLabel, undefined, () => { if (!expanded) toggle(key, initialOpen) }, prefetchDefault)}
     {expanded && <SidebarCrewAgents projectId={projectId} selected={selected} hiddenExpansion={hiddenExpansion} loaded={loaded} beforeArchive={<>
       {(here || connectionId !== 'local') && <ProjectAgents key={key} project={projectId} connection={here ? undefined : connectionId} />}
-      <SidebarProjectWorkflows projectId={projectId} connection={here ? undefined : connectionId} />
+      {developerMode && <SidebarProjectWorkflows projectId={projectId} connection={here ? undefined : connectionId} />}
       <SidebarProjectDashboards projectId={projectId} connection={here ? undefined : connectionId} />
     </>} />}
   </div>
