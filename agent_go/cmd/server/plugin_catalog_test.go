@@ -100,3 +100,18 @@ func TestCatalogPluginRecipient(t *testing.T) {
 	}
 	check("owner", false)
 }
+
+func TestCatalogLinkStatus(t *testing.T) {
+	const link = "https://github.com/example/kit/tree/1234567890abcdef1234567890abcdef12345678"
+	visible := []companyskills.SkillSummary{{Slug: "kit", Name: "Kit", Version: "v1", PluginGitHub: link}}
+	rows, err := joinCatalogPlugins(visible, nil, nil)
+	if err != nil || len(rows) != 1 || rows[0].ID != "company-plugin:kit" || rows[0].GitHub != link {
+		t.Fatal("link misclassified", err)
+	}
+	for i, state := range []string{"partial", "installed"} {
+		inv := map[string]any{"installed": []any{map[string]any{"current": map[string]any{"source": "company-plugin:kit", "version": "v1", "upstream_skills": 2, "skills": make([]struct{}, i+1)}}}}
+		if err := matchCatalogBundles(rows, inv); err != nil || rows[0].State != state {
+			t.Fatalf("expected %s: %v %v", state, rows, err)
+		}
+	}
+}

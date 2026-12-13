@@ -98,7 +98,7 @@ func recordCatalogRead(owner, project, session, name string, file skills.Install
 	if err != nil {
 		return
 	}
-	if (len(pkg.PluginGuides) > 0) != (guidePath != companyskills.SkillFile) {
+	if (pkg.IsPlugin()) != (guidePath != companyskills.SkillFile) {
 		return
 	}
 	sk, err := skills.ParseSkillFromContent(string(files[guidePath]), name, guidePath)

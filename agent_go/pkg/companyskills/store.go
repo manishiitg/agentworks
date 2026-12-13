@@ -93,7 +93,11 @@ type SkillFileInput struct {
 	ContentBase64 string `json:"content_base64,omitempty"`
 }
 
+func (s SkillSummary) IsPlugin() bool { return s.PluginGitHub != "" || len(s.PluginGuides) > 0 }
+
 type SkillSummary struct {
+	PluginGitHub      string   `json:"plugin_github,omitempty"`
+	PluginChoice      string   `json:"plugin_choice,omitempty"`
 	PluginGuides      []string `json:"plugin_guides,omitempty"`
 	PreviewOnly       bool     `json:"preview_only,omitempty"`
 	PluginPreview     string   `json:"plugin_preview,omitempty"`
@@ -506,7 +510,7 @@ func (s *Store) GetFor(actor Actor, slug string) (*SkillPackage, error) {
 	}
 	dir := filepath.Join(s.root, slug)
 	entryFile := SkillFile
-	if len(cached.PluginGuides) > 0 {
+	if cached.IsPlugin() {
 		entryFile = pluginManifest
 	}
 	if _, err := os.Stat(filepath.Join(dir, entryFile)); err != nil {
@@ -632,6 +636,7 @@ func (s *Store) PublishWithOptions(actor Actor, slug string, files []SkillFileIn
 	}
 	fmName, fmDesc := ParseSkillFrontmatter(skillMDText)
 	var guides []string
+	var origin guideManifest
 	if hasSkillMD && decoded[pluginManifest] != nil && opts.AllowPlugin {
 		return nil, csErr("INVALID_ARGUMENT", "A plugin cannot include a standalone root SKILL.md.")
 	}
@@ -649,6 +654,7 @@ func (s *Store) PublishWithOptions(actor Actor, slug string, files []SkillFileIn
 		if slug != "" && slug != manifest.Name {
 			return nil, csErr("INVALID_ARGUMENT", "Plugin name must match the catalog slug.")
 		}
+		origin = manifest
 		fmName, fmDesc, guides = manifest.Name, manifest.Description, names
 	} else if opts.PluginPreview != "" {
 		return nil, csErr("INVALID_ARGUMENT", "A plugin preview cannot publish a standalone skill.")
@@ -708,7 +714,7 @@ func (s *Store) PublishWithOptions(actor Actor, slug string, files []SkillFileIn
 		}
 	}
 
-	if exists && (len(prev.PluginGuides) > 0) != (len(guides) > 0) {
+	if exists && prev.IsPlugin() != (len(guides) > 0 || origin.GitHub != "") {
 		return nil, csErr("INVALID_ARGUMENT", "Use a different name; cannot replace a standalone skill with a plugin or vice versa.")
 	}
 
@@ -767,8 +773,9 @@ func (s *Store) PublishWithOptions(actor Actor, slug string, files []SkillFileIn
 		AllowedUsers:     finalAllowed,
 		AllowedTeams:     finalTeams,
 	})
+	summary.PluginGitHub, summary.PluginChoice = origin.GitHub, origin.Choice
 	summary.PluginGuides = guides
-	if len(guides) > 0 {
+	if summary.IsPlugin() {
 		if finalAccess == AccessCompany && (len(allowedUsers) > 0 || len(reqTeams) > 0) {
 			return nil, csErr("INVALID_ARGUMENT", "Choose the whole organization or selected people and teams, not both.")
 		}
@@ -1094,7 +1101,7 @@ func (s *Store) reconcileManifestLocked() manifestRecord {
 		dir := filepath.Join(s.root, slug)
 		entryFile := SkillFile
 		// Do not reconstruct missing publication ACLs from an orphaned plugin tree.
-		if len(m.Skills[slug].PluginGuides) > 0 {
+		if m.Skills[slug].IsPlugin() {
 			entryFile = pluginManifest
 		}
 		if _, err := os.Stat(filepath.Join(dir, entryFile)); err != nil {
@@ -1204,7 +1211,7 @@ func readPackageFromDisk(dir, slug string, cached SkillSummary) (*SkillPackage, 
 		}
 	}
 	fmName, fmDesc := ParseSkillFrontmatter(string(rawMap[SkillFile]))
-	if len(cached.PluginGuides) > 0 {
+	if cached.IsPlugin() {
 		if computePackageVersion(rawMap) != cached.Version {
 			return nil, csErr("NOT_FOUND", "Plugin content no longer matches the published release.")
 		}

@@ -17,20 +17,48 @@ import (
 const pluginManifest = "plugin.json"
 
 type guideManifest struct {
-	Name        string `json:"name"`
-	Description string `json:"description"`
+	GitHub      string   `json:"github,omitempty"`
+	Choice      string   `json:"choice,omitempty"`
+	Files       []string `json:"files,omitempty"`
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
 }
 
 // Organization releases share the existing publisher, audience, and atomic
-// package store. Only a plain guide tree is portable through this adapter.
+// package store. An explicit file inventory opts into full package validation.
 // Never reinterpret a third-party runtime declaration as a guide bundle.
 func guideArchive(files map[string][]byte, version string) (guideManifest, []string, []byte, error) {
 	var m guideManifest
 	var fields map[string]json.RawMessage
 	invalid := func() (guideManifest, []string, []byte, error) {
-		return guideManifest{}, nil, nil, csErr("INVALID_ARGUMENT", "Use plugin.json with only name and description, and skills/<name>/SKILL.md with optional Markdown or text references.")
+		return guideManifest{}, nil, nil, csErr("INVALID_ARGUMENT", "Use plugin.json with name and description plus either a pinned GitHub link alone or a complete files list. Do not mix sources.")
 	}
-	if json.Unmarshal(files[pluginManifest], &m) != nil || json.Unmarshal(files[pluginManifest], &fields) != nil || len(fields) != 2 || fields["name"] == nil || fields["description"] == nil || !slugPattern.MatchString(m.Name) || strings.TrimSpace(m.Description) == "" || len(m.Description) > 8192 {
+	if json.Unmarshal(files[pluginManifest], &m) != nil || json.Unmarshal(files[pluginManifest], &fields) != nil || fields["name"] == nil || fields["description"] == nil || !slugPattern.MatchString(m.Name) || strings.TrimSpace(m.Description) == "" || len(m.Description) > 8192 {
+		return invalid()
+	}
+	for p, data := range files {
+		if err := checkPluginFile(p, data); err != nil {
+			return guideManifest{}, nil, nil, err
+		}
+	}
+	if m.GitHub != "" {
+		if len(files) != 1 || len(fields) != 3 && !(len(fields) == 4 && fields["choice"] != nil) || fields["github"] == nil || fields["files"] != nil {
+			return invalid()
+		}
+		data, err := linkDescriptor(m, version)
+		return m, nil, data, err
+	}
+	full := m.Files != nil
+	if full {
+		if len(fields) != 3 || fields["files"] == nil {
+			return invalid()
+		}
+		projected, err := projectPackage(m, files)
+		if err != nil {
+			return guideManifest{}, nil, nil, err
+		}
+		files = projected
+	} else if len(fields) != 2 {
 		return invalid()
 	}
 	paths := make([]string, 0, len(files))
@@ -51,7 +79,7 @@ func guideArchive(files map[string][]byte, version string) (guideManifest, []str
 					return invalid()
 				}
 			}
-			if rel != "SKILL.md" && (!strings.HasPrefix(rel, "references/") || (!strings.HasSuffix(rel, ".md") && !strings.HasSuffix(rel, ".txt"))) {
+			if !full && rel != "SKILL.md" && (!strings.HasPrefix(rel, "references/") || (!strings.HasSuffix(rel, ".md") && !strings.HasSuffix(rel, ".txt"))) {
 				return invalid()
 			}
 		}
@@ -82,7 +110,7 @@ func guideArchive(files map[string][]byte, version string) (guideManifest, []str
 	}
 	names := make([]string, 0, len(b.Skills))
 	for _, sk := range b.Skills {
-		if files["skills/"+sk.Name+"/SKILL.md"] == nil || len(sk.Scripts) > 0 || sk.Setup {
+		if files["skills/"+sk.Name+"/SKILL.md"] == nil || !full && (len(sk.Scripts) > 0 || sk.Setup) {
 			return invalid()
 		}
 		names = append(names, sk.Name)
@@ -94,7 +122,7 @@ func guideArchive(files map[string][]byte, version string) (guideManifest, []str
 // server. Content version, not the publisher's display label, pins the ZIP.
 func PluginArchive(pkg *SkillPackage) ([]byte, error) {
 	invalid := errors.New("published plugin unavailable or changed; inspect again")
-	if pkg == nil || len(pkg.PluginGuides) == 0 || len(pkg.Files) > MaxSkillFiles {
+	if pkg == nil || !pkg.IsPlugin() || len(pkg.Files) > MaxSkillFiles {
 		return nil, invalid
 	}
 	files := map[string][]byte{}
@@ -113,7 +141,7 @@ func PluginArchive(pkg *SkillPackage) ([]byte, error) {
 		return nil, invalid
 	}
 	m, _, archive, err := guideArchive(files, pkg.Version)
-	if err != nil || pkg.Slug != m.Name {
+	if err != nil || pkg.Slug != m.Name || m.GitHub != pkg.PluginGitHub || m.Choice != pkg.PluginChoice {
 		return nil, invalid
 	}
 	return archive, nil
