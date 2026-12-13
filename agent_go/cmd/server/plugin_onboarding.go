@@ -21,15 +21,16 @@ import (
 )
 
 type setupPlugin struct {
-	ID      string   `json:"id"`
-	Name    string   `json:"name"`
-	Source  string   `json:"source"`
-	Scope   string   `json:"scope"`
-	Version string   `json:"version,omitempty"`
-	Skills  []string `json:"skills"`
-	Status  string   `json:"status"`
-	Scripts int      `json:"scripts"`
-	Setup   bool     `json:"setup"`
+	snapshot string
+	ID       string   `json:"id"`
+	Name     string   `json:"name"`
+	Source   string   `json:"source"`
+	Scope    string   `json:"scope"`
+	Version  string   `json:"version,omitempty"`
+	Skills   []string `json:"skills"`
+	Status   string   `json:"status"`
+	Scripts  int      `json:"scripts"`
+	Setup    bool     `json:"setup"`
 }
 type setupRecord struct {
 	Current pluginbundle.Release `json:"current"`
@@ -40,8 +41,8 @@ type setupCatalog struct {
 	PersonalAvailable bool          `json:"personal_available"`
 }
 type setupGroup struct {
-	Name, Scope, Source, Version string
-	Rows                         []skills.DiscoveredSkill
+	Name, Scope, Source, Version, Reference string
+	Rows                                    []skills.DiscoveredSkill
 }
 
 // Group only registry-backed siblings. Never merge unrelated standalone
@@ -60,11 +61,15 @@ func setupGroups(sources []skills.NativeSource) []setupGroup {
 		if strings.HasPrefix(src.Label, "Project · ") {
 			scope = "project"
 		}
+		reference := func(identity string) string {
+			// Do not persist physical paths, login labels or a version-dependent cache path.
+			return fmt.Sprintf("native:%x", sha256.Sum256([]byte(scope+"\x00"+src.Root+"\x00"+identity)))
+		}
 		if src.Prefix != "" {
-			groups = append(groups, setupGroup{strings.TrimSuffix(src.Prefix, ":"), scope, src.Label, src.RegistryVersion, rows})
+			groups = append(groups, setupGroup{strings.TrimSuffix(src.Prefix, ":"), scope, src.Label, src.RegistryVersion, reference("registry:" + src.RegistryKey), rows})
 		} else {
 			for _, row := range rows {
-				groups = append(groups, setupGroup{path.Base(row.Directory), scope, src.Label, "", []skills.DiscoveredSkill{row}})
+				groups = append(groups, setupGroup{path.Base(row.Directory), scope, src.Label, "", reference("skill:" + row.Directory), []skills.DiscoveredSkill{row}})
 			}
 		}
 	}
@@ -182,11 +187,15 @@ func setupCandidate(ctx context.Context, root string, g setupGroup, cat setupCat
 		return p, req
 	}
 	req.Archive = data
+	req.Source = g.Reference
 	b, err := pluginbundle.Inspect(ctx, req)
 	if err != nil || len(b.Skills) == 0 {
 		return p, req
 	}
-	p.ID = fmt.Sprintf("%x", sha256.Sum256([]byte(root+"\x00"+g.Scope+"\x00"+b.Digest)))
+	// Dedupe identical snapshots across accounts, but revalidate the chosen
+	// reference separately at refresh time.
+	p.snapshot = fmt.Sprintf("%s:%x", g.Scope, sha256.Sum256(data))
+	p.ID = fmt.Sprintf("%x", sha256.Sum256([]byte(root+"\x00"+p.snapshot+"\x00"+g.Reference)))
 	p.Status = setupStatus(cat, b, g.Scope)
 	p.Version = b.Version
 	req.ID = b.ID
@@ -235,41 +244,26 @@ func (api *StreamingAPI) onboardingPlugins(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "Could not check installed plugins.", 502)
 		return
 	}
-	roots, bound, err := crewStorageRoots(root)
-	if err != nil || !bound || !roots.Local || roots.Owner != actor {
-		http.Error(w, "Choose an existing folder on this computer.", 403)
+	groups, checked, accountError, err := api.localPluginGroups(ctx, actor, root)
+	if err != nil {
+		http.Error(w, err.Error(), 403)
 		return
-	}
-	sources := []skills.NativeSource{{Root: roots.Files, Directory: "skills", Label: "Project · skills"}}
-	for _, dir := range []string{".claude/skills", ".agents/skills", ".codex/skills", ".cursor/skills"} {
-		sources = append(sources, skills.NativeSource{Root: roots.Files, Directory: dir, Label: "Project · " + dir})
-	}
-	accounts, accountErr := api.localNativeSources(ctx, actor, root)
-	checked := map[string]bool{}
-	if accountErr == nil {
-		for _, account := range accounts {
-			checked[account.Provider] = true
-			sources = append(sources, pluginAccountSources(account)...)
-			if account.Provider == "claude-code" {
-				sources = append(sources, admittedRegistrySources(filepath.Dir(account.Root), account.Label, roots.Files)...)
-			}
-		}
 	}
 	rows := []setupPlugin{}
 	seen := map[string]int{}
 	imported := 0
-	for _, g := range setupGroups(sources) {
+	for _, g := range groups {
 		if ctx.Err() != nil {
 			return
 		}
 		p, req := setupCandidate(ctx, root, g, cat)
-		if i, ok := seen[p.ID]; ok && p.ID != "" {
+		if i, ok := seen[p.snapshot]; ok && p.ID != "" {
 			if !strings.Contains(rows[i].Source, p.Source) {
 				rows[i].Source += " · " + p.Source
 			}
 			continue
 		}
-		seen[p.ID] = len(rows)
+		seen[p.snapshot] = len(rows)
 		if wanted[p.ID] && p.ID != "" && p.Status == "ready" {
 			preview, err := projectPluginRequest(ctx, root, req)
 			info, _ := preview["preview"].(map[string]any)
@@ -294,10 +288,40 @@ func (api *StreamingAPI) onboardingPlugins(w http.ResponseWriter, r *http.Reques
 		}
 		rows = append(rows, p)
 	}
-	log.Printf("[PLUGINS] event=onboarding project=%s accounts=%d found=%d selected=%d imported=%d", root, len(accounts), len(rows), len(wanted), imported)
+	log.Printf("[PLUGINS] event=onboarding project=%s providers=%d found=%d selected=%d imported=%d", root, len(checked), len(rows), len(wanted), imported)
 	if imported != len(wanted) {
 		http.Error(w, fmt.Sprintf("Imported %d of %d. A source or version changed. Check the list again.", imported, len(wanted)), 409)
 		return
 	}
-	writeUsersJSON(w, 200, map[string]any{"plugins": rows, "checked": checked, "account_error": accountErr != nil, "imported": imported})
+	writeUsersJSON(w, 200, map[string]any{"plugins": rows, "checked": checked, "account_error": accountError, "imported": imported})
+}
+
+func (api *StreamingAPI) localPluginGroups(ctx context.Context, actor, root string) ([]setupGroup, map[string]bool, bool, error) {
+	roots, bound, err := crewStorageRoots(root)
+	if err != nil || !bound || !roots.Local || roots.Owner != actor {
+		return nil, nil, false, fmt.Errorf("choose an existing folder on this computer")
+	}
+	sources := []skills.NativeSource{{Root: roots.Files, Directory: "skills", Label: "Project · skills"}}
+	if manifest, name, version := skills.NativeProjectPackage(roots.Files); name != "" {
+		sources[0].Prefix = name + ":"
+		sources[0].RegistryKey = manifest
+		sources[0].RegistryVersion = version
+		sources[0].Label = "Project · " + manifest
+	}
+	for _, dir := range []string{".claude/skills", ".agents/skills", ".codex/skills", ".cursor/skills"} {
+		sources = append(sources, skills.NativeSource{Root: roots.Files, Directory: dir, Label: "Project · " + dir})
+	}
+	accounts, accountErr := api.localNativeSources(ctx, actor, root)
+	checked := map[string]bool{}
+	if accountErr == nil {
+		for _, account := range accounts {
+			checked[account.Provider] = true
+			sources = append(sources, pluginAccountSources(account)...)
+			if account.Provider == "claude-code" {
+				sources = append(sources, admittedRegistrySources(filepath.Dir(account.Root), account.Label, roots.Files)...)
+			}
+		}
+	}
+
+	return setupGroups(sources), checked, accountErr != nil, nil
 }

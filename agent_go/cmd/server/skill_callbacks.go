@@ -324,7 +324,7 @@ func (api *StreamingAPI) registerMultiAgentSkillToolsIn(registrar interface {
 				return "source is required (e.g. 'owner/repo@skill-name').", nil
 			}
 			if stringToolArg(args, "plugin_action") != "" || strings.HasPrefix(projectSkillsDir, "Crew/") && pluginbundle.IsPackageSource(source) {
-				return pluginTool(ctx, strings.TrimSuffix(projectSkillsDir, "/skills"), args)
+				return api.pluginTool(ctx, strings.TrimSuffix(projectSkillsDir, "/skills"), args)
 			}
 			return skillFuncs.InstallSkill(ctx, source)
 		},

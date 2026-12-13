@@ -103,3 +103,74 @@ func TestPluginOnboardingStandalone(t *testing.T) {
 		}
 	}
 }
+
+func TestNativePluginRefresh(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel, text string) {
+		t.Helper()
+		target := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(target, []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(".codex-plugin/plugin.json", `{"name":"writing","version":"1","skills":"./skills"}`)
+	write("skills/demo/SKILL.md", "---\nname: demo\ndescription: Example\n---\nExample")
+	write("skills/demo/notes.md", "first")
+	key, name, v := skills.NativeProjectPackage(root)
+	if name != "writing" || v != "1" {
+		t.Fatal("package manifest missing")
+	}
+	src := skills.NativeSource{Root: root, Directory: "skills", Prefix: name + ":", RegistryKey: key, RegistryVersion: v, Label: "Project · local"}
+	groups := setupGroups([]skills.NativeSource{src})
+	p, req := setupCandidate(context.Background(), "Crew/first", groups[0], setupCatalog{})
+	if p.Status != "ready" || len(req.Source) != 71 {
+		t.Fatalf("source missing: %s", p.Status)
+	}
+	original, err := pluginbundle.Inspect(context.Background(), req)
+	if err != nil || original.Source != req.Source {
+		t.Fatal("lost update source")
+	}
+	cat := setupCatalog{Installed: []setupRecord{{Current: original.Release}}}
+	if !nativeInstalled(cat, req) {
+		t.Fatal("installed reference not found")
+	}
+	req.Action = "install"
+	if nativeInstalled(cat, req) {
+		t.Fatal("accepted empty update base")
+	}
+	req.Base = original.Digest
+	if !nativeInstalled(cat, req) {
+		t.Fatal("expected current version")
+	}
+	write("skills/demo/notes.md", "second")
+	src.RegistryVersion = "2"
+	groups = setupGroups([]skills.NativeSource{src})
+	req.Archive, err = nativeRefreshArchive(groups, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated, err := pluginbundle.Inspect(context.Background(), req)
+	if err != nil || updated.ID != original.ID || updated.Version != "2" || updated.Digest == original.Digest {
+		t.Fatal("updated content not bound to same plugin")
+	}
+	if _, err := nativeRefreshArchive(nil, req); err == nil {
+		t.Fatal("missing source allowed")
+	}
+	if _, err := nativeRefreshArchive(append(groups, groups...), req); err == nil {
+		t.Fatal("ambiguous version accepted")
+	}
+	req.Scope = "personal"
+	if nativeInstalled(cat, req) {
+		t.Fatal("cross-scope lookup")
+	}
+	if _, err := nativeRefreshArchive(groups, req); err == nil {
+		t.Fatal("source switched scope")
+	}
+	write(".codex-plugin/plugin.json", `{"name":"writing","skills":"../outside"}`)
+	if _, name, _ := skills.NativeProjectPackage(root); name != "" {
+		t.Fatal("followed custom path")
+	}
+}

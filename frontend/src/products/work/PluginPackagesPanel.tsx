@@ -94,7 +94,7 @@ export function PluginPackagesPanel({ workspacePath, onChanged, packageId }: { w
     <fieldset disabled={busy} className="min-w-0 space-y-3">
       {preview ? <>
         <strong className="break-all">{preview.name} · {label(preview)}</strong>
-        <p className="break-all text-xs text-muted-foreground">{preview.source === 'zip' ? 'Local ZIP · Publisher unverified' : 'GitHub · ' + preview.source} · {inspected.current.scope === 'personal' ? 'For me · Across my projects on this host' : 'This project only'}</p>
+        <p className="break-all text-xs text-muted-foreground">{preview.source === 'zip' ? 'Local ZIP · Publisher unverified' : preview.source.startsWith('native:') ? 'Local coding app or folder' : 'GitHub · ' + preview.source} · {inspected.current.scope === 'personal' ? 'For me · Across my projects on this host' : 'This project only'}</p>
         {inspected.current.scope === 'personal' && records.some(r => r.scope === 'project' && r.current.id === preview.id) && <p>The project version stays active here.</p>}
         {!!preview.unavailable?.length && <p role="status">Optional features staying off · {preview.unavailable.join(', ')}</p>}
         {!!preview.adapters?.length && <details className="text-xs">
@@ -158,7 +158,7 @@ export function PluginPackagesPanel({ workspacePath, onChanged, packageId }: { w
         {packageId && !busy && !error && !records.some(r => r.current.id === packageId) && !message && <p>This plugin is no longer installed.</p>}
         {records.filter(r => !packageId || r.current.id === packageId).map(({ current, previous: last, inventory, scope, hidden }) => <div className="space-y-2 border-t border-border pt-3" key={scope + ':' + current.id}>
           <strong className="break-all">{current.name}</strong>
-          <p className="break-all text-xs text-muted-foreground">{scope === 'personal' ? 'For me · ' : 'This project only · '}{label(current)} · {current.source}</p>
+          <p className="break-all text-xs text-muted-foreground">{scope === 'personal' ? 'For me · ' : 'This project only · '}{label(current)} · {current.source.startsWith('native:') ? 'Local coding app or folder' : current.source}</p>
           <details><summary className="cursor-pointer">{current.skills.length} skills</summary>
             {current.skills.map(s => {
               const status = inventory?.guides[s.alias]
@@ -180,7 +180,7 @@ export function PluginPackagesPanel({ workspacePath, onChanged, packageId }: { w
               e.target.value = ''
             }} /></label> :
               <button type="button" className={button} onClick={() => void run({ action: 'inspect', scope, id: current.id, source: current.source, choice: current.choice })}>Check for updates</button>}
-            {personalAvailable && scope === 'project' && current.source !== 'zip' && !records.some(p => p.scope === 'personal' && p.current.id === current.id) &&
+            {personalAvailable && scope === 'project' && current.source !== 'zip' && !current.source.startsWith('native:') && !records.some(p => p.scope === 'personal' && p.current.id === current.id) &&
               <button type="button" className={button} onClick={() => void run({ action: 'inspect', scope: 'personal', id: current.id, source: current.source, choice: current.choice })}>Also install for me</button>}
             {scope === 'personal' && <button type="button" className={button} onClick={() => void run({ action: hidden ? 'show' : 'hide', scope, id: current.id, base: current.digest })}>
               {hidden ? 'Show in this project' : 'Hide in this project'}

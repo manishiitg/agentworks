@@ -18,7 +18,7 @@ export function InstalledPlugins({ skills, packages, catalog, openSkill, openPac
   const entries: Entry[] = []
   for (const { current, scope, hidden } of packages) {
     const count = current.skills.length
-    const source = current.source === 'zip' ? 'ZIP' : 'GitHub'
+    const source = current.source === 'zip' ? 'ZIP' : current.source.startsWith('native:') ? 'Local' : 'GitHub'
     entries.push({
       key: current.id, title: current.name, icon: Puzzle,
       detail: [count + (count === 1 ? ' skill' : ' skills'), source, current.version, hidden ? 'Hidden here' : scope === 'personal' ? 'For me' : 'This project only'].filter(Boolean).join(' · '),

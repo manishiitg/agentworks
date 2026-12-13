@@ -46,7 +46,7 @@ func TestPersonalPluginActor(t *testing.T) {
 	if rec.Code != 200 {
 		t.Fatalf("owner list: %d %s", rec.Code, rec.Body)
 	}
-	if _, err := pluginTool(req.Context(), externalCommandCrewRoot, map[string]any{"plugin_scope": "personal", "plugin_action": "list"}); err == nil {
+	if _, err := f.api.pluginTool(req.Context(), externalCommandCrewRoot, map[string]any{"plugin_scope": "personal", "plugin_action": "list"}); err == nil {
 		t.Fatal("tool without owner turn accessed library")
 	}
 }
