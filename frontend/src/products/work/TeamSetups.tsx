@@ -204,7 +204,7 @@ export function TeamSetups({target,projectId,list,refreshKey,children,progressDe
     <div className="flex flex-wrap items-center gap-2 pt-1">
      {row.reading&&<ReadingStep key={row.id+':'+row.revision+':'+row.instruction_revision} row={row} target={target}/>}
      {row.pending&&current&&detail?.pending&&<button type="button" className={primary} disabled={!agent||busy} onClick={()=>void apply(detail)}>
-      {row.done?'Continue with my agent':'Apply with my agent'}
+      {row.done?'Continue with my agent':'Run in chat'}
      </button>}
      {row.for_you&&!finished(row)&&<button type="button" className={button} disabled={busy} onClick={()=>void toggleSkip(row.id,!row.skipped)}>{row.skipped?'Undo skip':'Skip'}</button>}
      {!row.reading&&<button type="button" className="text-muted-foreground hover:underline" onClick={()=>draft(true)}>Edit from chat</button>}

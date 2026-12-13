@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { skillsApi } from '../../api/skills'
-import { fillOpenChatDraft } from '../../utils/agentPurposeDraft'
+import { useChatStore } from '../../stores/useChatStore'
+import { fillOwnTabDraft, ownWritableTabs } from '../../utils/agentPurposeDraft'
 import { teamRequest, type TeamTarget } from './teamApi'
 
 type Plugin = { id: string; name: string; digest: string; version?: string; notice?: string }
@@ -20,36 +21,38 @@ export function TeamSharedPlugins({ target, projectId, workspacePath, setup }: {
   const [status, setStatus] = useState<Record<string, string>>({})
   const [error, setError] = useState('')
   const request = useRef(0)
-  const refresh = useCallback(async (dismiss?: string, preview?: Plugin) => {
+  const refresh = useCallback(async (dismiss?: string, install?: Plugin) => {
+    const tab = useChatStore.getState().activeTabId
     const sequence = ++request.current
     try {
       const { plugins } = await teamRequest<{ plugins: Plugin[] }>(
         { project, connection, sshConnection, localProject, folderId }, '/checklists', 'POST',
         dismiss ? { action: 'setup_plugin_dismiss', plugin_notice: dismiss } : { action: 'setup_plugins' })
       if (sequence !== request.current) return
-      setItems(plugins)
+      setItems([...plugins].sort((a, b) => Number(!!b.notice) - Number(!!a.notice)))
       setError('')
-      if (preview) {
-        const current = plugins.find(p => p.id === preview.id && p.digest === preview.digest)
+      if (install) {
+        const current = plugins.find(p => p.id === install.id && p.digest === install.digest)
         if (!current) return setError('That plugin changed or is no longer shared.')
-        if (!fillOpenChatDraft(projectId, 'Preview the shared plugin ' + JSON.stringify(current.id) +
-          ' for this project. Check my access and installation here. Explain what it adds and ask before installing or changing anything.')) {
-          setError('Open your own chat in this project to preview a plugin.')
+        const prompt = `Help me install this shared plugin in this project: ${JSON.stringify({ id: current.id, digest: current.digest })}. Check access, the version and what is installed here first. Explain the changes and ask me to confirm before installing. After installation, verify it works and tell me about any remaining setup.`
+        if (!tab || tab !== useChatStore.getState().activeTabId ||
+            !ownWritableTabs(projectId).some(t => t.tabId === tab) || !fillOwnTabDraft(tab, prompt)) {
+          setError('Open your own chat in this project to install a plugin.')
         }
       }
-      if (!open || !setup || !workspacePath || sshConnection || !plugins.length) return
+      if (!setup || !workspacePath || sshConnection || !plugins.length) return
       // Installation belongs to this workspace, not the Team server or the publisher.
       const resolved = await skillsApi.packages(workspacePath, { action: 'resolve' }).catch(() => null)
       if (sequence !== request.current) return
       const labels: Record<string, string> = {}
-      for (const row of resolved?.plugins ?? []) labels[row.id + ':' + row.digest] = states[row.state]
+      for (const row of resolved?.plugins ?? []) labels[row.id + ':' + row.digest] = row.state
       setStatus(labels)
     } catch {
       if (sequence !== request.current) return
       setItems([])
       setError('Could not check shared plugins.')
     }
-  }, [project, connection, sshConnection, localProject, folderId, projectId, workspacePath, open, setup])
+  }, [project, connection, sshConnection, localProject, folderId, projectId, workspacePath, setup])
 
   useEffect(() => {
     const update = () => { if (!document.hidden) void refresh() }
@@ -65,24 +68,26 @@ export function TeamSharedPlugins({ target, projectId, workspacePath, setup }: {
     }
   }, [refresh])
 
-  const pending = items.find(item => item.notice)
-  if (!pending && !setup && !error) return null
-  return <>
-    {pending && <div className="flex items-center gap-2 rounded-lg bg-muted px-2 py-1.5 text-xs">
-      <button className="min-w-0 flex-1 break-words text-left" onClick={() => void refresh(undefined, pending)}>
-        Shared with your team: <span className="text-primary">{pending.name} · Preview in chat</span>
-      </button>
-      <button aria-label="Dismiss plugin notice" onClick={() => void refresh(pending.notice)}><X className="h-4 w-4" /></button>
-    </div>}
-    {setup && items.length > 0 && <details className="text-xs" open={open} onToggle={e => setOpen(e.currentTarget.open)}>
-      <summary className="cursor-pointer font-medium">Shared plugins · {items.length}</summary>
-      {items.map(item => <div key={item.id} className="flex items-center gap-2 border-b border-border py-2">
-        <div className="min-w-0 flex-1 break-words">{item.name} {item.version}
-          <div className="text-muted-foreground">{status[item.id + ':' + item.digest] || 'Check in chat'}</div>
+  const visible = setup ? (open ? items : items.slice(0, 2)) : items.filter(item => item.notice).slice(0, 1)
+  if (!visible.length && !(setup && error)) return null
+  return <section className="min-w-0 space-y-1 text-xs" aria-label="Shared plugins">
+    {visible.length > 0 && <h4 className="font-medium">{setup ? 'Shared plugins · Optional' : 'Shared with your team'}</h4>}
+    {visible.map(item => {
+      const state = status[item.id + ':' + item.digest]
+      const label = state === 'different_version' ? 'Review in chat' : state === 'available' || !state ? 'Install in chat' : 'Check in chat'
+      return <div key={item.id} className="border-b border-border py-1.5">
+        <div className="flex items-center gap-1">
+          {item.notice && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-success" aria-label="New" role="img" />}
+          <span className="min-w-0 flex-1 font-medium [overflow-wrap:anywhere]">{item.name} {item.version}</span>
+          {item.notice && <button type="button" aria-label="Dismiss plugin notice" className="p-1" onClick={() => void refresh(item.notice)}><X className="h-4 w-4" /></button>}
         </div>
-        <button className="shrink-0 text-primary" onClick={() => void refresh(undefined, item)}>Preview in chat</button>
-      </div>)}
-    </details>}
-    {error && (setup || items.length > 0) && <p role="alert" className="text-xs text-muted-foreground">{error} <button onClick={() => void refresh()} className="text-primary">Retry</button></p>}
-  </>
+        <div className="flex flex-wrap items-center justify-between gap-1">
+          <span className="text-muted-foreground">{states[state] || 'Status unknown'}</span>
+          {state !== 'installed' && state !== 'policy_blocked' && <button type="button" className="py-1 text-primary hover:underline" onClick={() => void refresh(undefined, item)}>{label}</button>}
+        </div>
+      </div>
+    })}
+    {setup && items.length > 2 && <button type="button" className="py-1 text-primary" onClick={() => setOpen(!open)}>{open ? 'Show fewer' : `Show ${items.length - 2} more`}</button>}
+    {error && <p role="alert" className="text-muted-foreground">{error} <button type="button" onClick={() => void refresh()} className="text-primary">Retry</button></p>}
+  </section>
 }

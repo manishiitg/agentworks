@@ -18,6 +18,7 @@ const route = (path: string, hash = '') => `/file?path=${encodeURIComponent(path
 export function TeamThemes({ target, folder }: { target: TeamTarget; folder?: string }) {
   const saved = useAppearanceStore(state => state.saved)
   const [shared, setShared] = useState<SharedTheme[]>([])
+  const [added, setAdded] = useState<{ path: string; hash: string; name: string }>()
   const [pick, setPick] = useState('')
   const [busy, setBusy] = useState(false)
   const [line, setLine] = useState('')
@@ -66,7 +67,15 @@ export function TeamThemes({ target, folder }: { target: TeamTarget; folder?: st
       return typeof why === 'string' && why.trim() ? why.trim() : 'Could not add that theme. Try again.'
     }
     await useAppearanceStore.getState().load(useAppearanceStore.getState().scope, { force: true })
-    return `Added “${name}” to your themes. Your current look is unchanged; choose it from Appearance when you want it.`
+    setAdded({ path: theme.path, hash: theme.hash, name })
+    return `Added “${name}”. Your current look is unchanged.`
+  })
+  const apply = () => run(async () => {
+    const appearance = useAppearanceStore.getState()
+    const theme = appearance.saved.find(item => item.name === added?.name)
+    if (!theme || !await appearance.change('apply', theme)) return 'Could not apply the theme. Try again in Appearance.'
+    setAdded(undefined)
+    return `Applied “${theme.name}”.`
   })
   const stop = (theme: SharedTheme) => run(async () => {
     await teamRequest(target, route(theme.path, theme.hash), 'DELETE')
@@ -78,7 +87,9 @@ export function TeamThemes({ target, folder }: { target: TeamTarget; folder?: st
 
     <ul className="space-y-1.5">{shared.map(theme => <li key={theme.path} className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-muted/20 px-3 py-2">
       <span className="min-w-0 w-full"><span className="block [overflow-wrap:anywhere] text-[13px] font-medium">{theme.name}</span><span className="block text-[11px] text-muted-foreground [overflow-wrap:anywhere]">{[theme.mine ? 'Shared by you' : theme.author && `Shared by ${theme.author}`, shortAgo(theme.modified_at)].filter(Boolean).join(' · ')}</span></span>
-      {!theme.mine && <button type="button" disabled={busy} onClick={() => void use(theme)} className="rounded-lg border border-border px-2.5 py-1 text-xs hover:bg-muted disabled:opacity-50" aria-label={`Add ${theme.name} to my themes`}>Use</button>}
+      {!theme.mine && (added?.path === theme.path && added.hash === theme.hash
+        ? <button type="button" disabled={busy} onClick={() => void apply()} className="rounded-lg border border-border px-2.5 py-1 text-xs text-primary hover:bg-muted">Apply theme</button>
+        : <button type="button" disabled={busy} onClick={() => void use(theme)} className="rounded-lg border border-border px-2.5 py-1 text-xs hover:bg-muted disabled:opacity-50" aria-label={`Add ${theme.name} to my themes`}>Add theme</button>)}
       {theme.mine && <button type="button" disabled={busy} onClick={() => void stop(theme)} className="rounded-lg px-2 py-1 text-xs text-muted-foreground hover:bg-muted disabled:opacity-50" aria-label={`Stop sharing ${theme.name}`}>Stop sharing</button>}
     </li>)}</ul>
     {saved.length > 0 && <details className="space-y-2 text-xs">
