@@ -45,7 +45,7 @@ export function AddSetupStep({target, draft, pluginActions}: {pluginActions?:Rea
       {plugin ? pluginActions : !choices ? <>
         <button type="button" className={link+' text-left'} disabled={busy} onClick={()=>void request()}>{busy?'Loading…':'Share a guide'}</button>
         <button type="button" className={link+' text-left'} disabled={busy} onClick={()=>{setMenu(false);draft()}}>Guide teammates through a task</button>
-        {pluginActions && <button type="button" className={link+' text-left'} disabled={busy} onClick={()=>setPlugin(true)}>Recommend a plugin<span className="block font-normal text-muted-foreground">Give agents skills and commands in one install.</span></button>}
+        {pluginActions && <button type="button" className={link+' text-left'} disabled={busy} onClick={()=>setPlugin(true)}>Recommend a plugin</button>}
       </> : !choices.length ? <p>No shared guides yet. Open Artifacts and share a page with this Team first.</p> : <>
         <label htmlFor="team-reading-choice">Choose a guide from your Team’s shared Artifacts</label>
         <select id="team-reading-choice" className="w-full min-w-0 rounded-md border border-border bg-background p-2" disabled={busy} value={selected} onChange={e=>setSelected(e.target.value)}>
