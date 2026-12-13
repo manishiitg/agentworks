@@ -9,6 +9,7 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/livefeed"
 
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -460,5 +461,111 @@ func TestUIControlScopesAreEvictedNotRefused(t *testing.T) {
 	b.mu.Unlock()
 	if b.scope("chat-4000") != "" || b.scope("bound") == "" {
 		t.Fatal("idle unbound scope kept, or a bound scope dropped")
+	}
+}
+
+func TestUIControlPairedMacReturnsUnsupportedSurface(t *testing.T) {
+	api := &StreamingAPI{}
+	session := pairedMacSessionPrefix + "proj.conv-1"
+	req := httptest.NewRequest(http.MethodPost, "/api/sessions/"+session+"/ui-control", strings.NewReader(`{"operation":"bind","version":1}`))
+	req = mux.SetURLVars(req, map[string]string{"session_id": session})
+	req = req.WithContext(context.WithValue(req.Context(), UserContextKey, &UserClaims{UserID: "user-a", Username: "user-a"}))
+	rec := httptest.NewRecorder()
+	api.handleUIControl(rec, req)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want 409", rec.Code)
+	}
+	if got := strings.TrimSpace(rec.Body.String()); got != "unsupported_surface" {
+		t.Fatalf("body = %q, want unsupported_surface", got)
+	}
+}
+
+func TestDesktopProxyUIControlPathClassifier(t *testing.T) {
+	if !isDesktopProxyUIControlPath("/api/sessions/paired-mac-abc/ui-control") {
+		t.Fatal("expected ui-control session path to match")
+	}
+	if isDesktopProxyUIControlPath("/api/sessions/abc/events") || isDesktopProxyUIControlPath("/api/crews/p/panel") {
+		t.Fatal("unexpected non-ui-control match")
+	}
+}
+
+func TestDesktopProxyUIControlBoundedTimeoutAndNoCacheWipe(t *testing.T) {
+	prevTimeout := desktopProxyUIControlTimeout
+	desktopProxyUIControlTimeout = 120 * time.Millisecond
+	t.Cleanup(func() { desktopProxyUIControlTimeout = prevTimeout })
+
+	prevSecret, prevHost, prevSocketKey := desktopBootstrapSecret, desktopBootstrapHost, desktopSocketKey
+	desktopBootstrapSecret, desktopBootstrapHost, desktopSocketKey = "test-desktop-secret", "localhost:8000", nil
+	t.Cleanup(func() {
+		desktopBootstrapSecret, desktopBootstrapHost, desktopSocketKey = prevSecret, prevHost, prevSocketKey
+	})
+
+	resetDesktopAgentNetworkCacheForTest()
+	t.Cleanup(resetDesktopAgentNetworkCacheForTest)
+
+	// Stalled upstream simulates a hung server/Wi-Fi drop.
+	release := make(chan struct{})
+	stalled := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer func() {
+		close(release)
+		stalled.Close()
+	}()
+
+	t.Setenv("WORKSPACE_DOCS_PATH", t.TempDir())
+	t.Setenv("AGENTWORKS_LOCAL_MODE", "true")
+	owner := "user-a"
+	conn := desktopConnection{
+		ID:     "conn-ui-timeout",
+		Name:   "srv",
+		Server: stalled.URL,
+		Token:  "tok",
+		User:   UserInfo{ID: owner},
+	}
+	if err := writeDesktopConnections(owner, []desktopConnection{conn}); err != nil {
+		t.Fatalf("writeDesktopConnections: %v", err)
+	}
+
+	// Seed desktopAgentNetworkCache to verify ui-control POST does NOT wipe it.
+	cacheKey := owner + "\x00" + conn.ID + "\x00" + conn.Server + "\x00" + owner
+	desktopAgentNetworkCache.Lock()
+	desktopAgentNetworkCache.entries[cacheKey] = desktopAgentNetworkCacheEntry{
+		owner:      owner,
+		connID:     conn.ID,
+		rows:       []map[string]interface{}{{"id": "agent:1"}},
+		freshUntil: time.Now().Add(time.Minute),
+		staleUntil: time.Now().Add(5 * time.Minute),
+		errUntil:   time.Now().Add(5 * time.Minute),
+	}
+	desktopAgentNetworkCache.Unlock()
+
+	api := &StreamingAPI{}
+	req := httptest.NewRequest(http.MethodPost, "http://localhost:8000/api/connections/"+conn.ID+"/api/sessions/s1/ui-control", strings.NewReader(`{"operation":"bind","version":1}`))
+	req.Host = "localhost:8000"
+	req.Header.Set("Authorization", "Bearer local-session")
+	req.Header.Set("X-AgentWorks-Desktop", "test-desktop-secret")
+	req = mux.SetURLVars(req, map[string]string{"connection": conn.ID, "path": "api/sessions/s1/ui-control"})
+	req = req.WithContext(context.WithValue(req.Context(), UserContextKey, &UserClaims{UserID: owner}))
+	rec := httptest.NewRecorder()
+
+	started := time.Now()
+	api.handleDesktopConnectionProxy(rec, req)
+	elapsed := time.Since(started)
+
+	if rec.Code != http.StatusGatewayTimeout {
+		t.Fatalf("status = %d body=%s, want 504", rec.Code, rec.Body.String())
+	}
+	if elapsed >= 2*time.Second {
+		t.Fatalf("ui-control proxy took %v, want bounded timeout ~120ms", elapsed)
+	}
+	desktopAgentNetworkCache.Lock()
+	_, stillCached := desktopAgentNetworkCache.entries[cacheKey]
+	desktopAgentNetworkCache.Unlock()
+	if !stillCached {
+		t.Fatal("ui-control POST must not wipe desktopAgentNetworkCache")
 	}
 }
