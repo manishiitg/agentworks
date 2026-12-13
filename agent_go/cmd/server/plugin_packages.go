@@ -61,6 +61,7 @@ func pluginTool(ctx context.Context, root string, args map[string]any) (string, 
 	if input.Action == "" {
 		input.Action = "inspect"
 	}
+	input.IncludeInventory = input.Action == "list"
 	if v, ok := args["plugin_skills"].(string); ok {
 		for _, s := range strings.Split(v, ",") {
 			if name := strings.TrimSpace(s); name != "" {

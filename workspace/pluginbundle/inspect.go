@@ -29,14 +29,15 @@ var slug = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,99}$`)
 var repoPattern = regexp.MustCompile(`^(?:https://github\.com/)?([A-Za-z0-9_-]+/[A-Za-z0-9_.-]+)(?:/tree/([A-Za-z0-9_.-]+)(/[^?#]*)?)?/?$`)
 
 type Request struct {
-	Action   string   `json:"action"`
-	Source   string   `json:"source,omitempty"`
-	Archive  []byte   `json:"archive,omitempty"`
-	Choice   string   `json:"choice,omitempty"`
-	ID       string   `json:"id,omitempty"`
-	Digest   string   `json:"digest,omitempty"`
-	Base     string   `json:"base,omitempty"`
-	Selected []string `json:"selected,omitempty"`
+	IncludeInventory bool     `json:"include_inventory,omitempty"`
+	Action           string   `json:"action"`
+	Source           string   `json:"source,omitempty"`
+	Archive          []byte   `json:"archive,omitempty"`
+	Choice           string   `json:"choice,omitempty"`
+	ID               string   `json:"id,omitempty"`
+	Digest           string   `json:"digest,omitempty"`
+	Base             string   `json:"base,omitempty"`
+	Selected         []string `json:"selected,omitempty"`
 }
 type Skill struct {
 	Name        string   `json:"name"`

@@ -38,9 +38,12 @@ export function PluginPackagesPanel({ workspacePath, onChanged, packageId }: { w
     setConfirm(undefined)
     try {
       if (file) request = { ...request, action: 'inspect', archive: await archiveData(file) }
-      const result = await skillsApi.packages(workspacePath, request)
+      const result = await skillsApi.packages(workspacePath, { ...request, include_inventory: true })
       if (seq !== ticket.current) return
-      setRecords(result.installed)
+      setRecords(result.installed.map(record => {
+        const inventory = result.inventory?.[record.current.id]
+        return inventory?.digest === record.current.digest ? { ...record, inventory } : record
+      }))
       const next = result.preview
       inspected.current = next ? request : { action: 'inspect' }
       setChoices(next?.choices ?? [])
@@ -135,12 +138,17 @@ export function PluginPackagesPanel({ workspacePath, onChanged, packageId }: { w
         </form>}
         {!busy && !records.length && !packageId && !error && <p className="text-xs text-muted-foreground">No community plugins installed. Inspect a package to choose its skills.</p>}
         {packageId && !busy && !error && !records.some(r => r.current.id === packageId) && !message && <p>This plugin is no longer installed.</p>}
-        {records.filter(r => !packageId || r.current.id === packageId).map(({ current, previous: last }) => <div className="space-y-2 border-t border-border pt-3" key={current.id}>
+        {records.filter(r => !packageId || r.current.id === packageId).map(({ current, previous: last, inventory }) => <div className="space-y-2 border-t border-border pt-3" key={current.id}>
           <strong className="break-all">{current.name}</strong>
-          <p className="break-all text-xs text-muted-foreground">{label(current)} · {current.source}</p>
+          <p className="break-all text-xs text-muted-foreground">{inventory?.scope === 'project' && 'This project only · '}{label(current)} · {current.source}</p>
           <details><summary className="cursor-pointer">{current.skills.length} skills</summary>
-            {current.skills.map(s => <p key={s.name} className="break-words text-xs">/{s.alias} · {s.description}</p>)}</details>
-          {current.skills.filter(s => s.setup).map(s => <p key={s.name} className="rounded-md bg-muted p-2 text-xs">Optional setup · Run /{s.alias} in chat to configure this project.</p>)}
+            {current.skills.map(s => {
+              const status = inventory?.guides[s.alias]
+              const reason = status === 'local_override' ? 'A local skill takes this name.' :
+                status === 'content_unavailable' ? 'Guide missing or changed. Inspect the source again.' : undefined
+              return <p key={s.name} className="break-words text-xs">/{s.alias} · {reason ?? s.description}</p>
+            })}</details>
+          {current.skills.filter(s => s.setup && (!inventory || inventory.guides[s.alias] === 'available')).map(s => <p key={s.name} className="rounded-md bg-muted p-2 text-xs">Optional setup · Run /{s.alias} in chat to configure this project.</p>)}
           {confirm?.id === current.id ? <div className="space-y-2">
             <p>{confirm.action === 'remove' ? 'Remove this plugin and its rollback copy for this project? Your own files stay in place.' : 'Restore ' + (last && label(last)) + ' and its skill selection?'}</p>
             <button type="button" className={button} onClick={() => setConfirm(undefined)}>Cancel</button>
