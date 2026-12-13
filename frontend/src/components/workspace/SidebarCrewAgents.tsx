@@ -1,4 +1,5 @@
 import { OwnTerminalAgents } from '../../products/work/OwnTerminalAgents'
+import { RemoveArchived } from '../chat/ArchivedRemovalDialog'
 import { Fragment, useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronRight, Cog, FileText, Globe, LayoutDashboard, ListChecks, MoreHorizontal, PanelRight, PinOff, Terminal as TerminalIcon, Users, Workflow, X } from 'lucide-react'
@@ -42,13 +43,16 @@ export interface SidebarLoadedAgents {
   connectionId?: string
 }
 
-function SidebarHiddenAgents({ count, expanded, hasActive = false, onToggle, children }: { count: number; expanded: boolean; hasActive?: boolean; onToggle: () => void; children: ReactNode }) {
+function SidebarHiddenAgents({ count, action, expanded, hasActive = false, onToggle, children }: { count: number; action?: ReactNode; expanded: boolean; hasActive?: boolean; onToggle: () => void; children: ReactNode }) {
   if (!count) return null
   const highlightCollapsed = !expanded && hasActive
   return <>
-    <button type="button" aria-expanded={expanded} data-contains-active={highlightCollapsed ? 'true' : undefined} onClick={onToggle} className={`${sidebarAgentDisclosureClass} ${highlightCollapsed ? `${sidebarContainsActiveRowClass} hover:bg-card` : ''}`}>
+    <div className="flex min-w-0 items-center gap-1">
+    <button type="button" aria-expanded={expanded} data-contains-active={highlightCollapsed ? 'true' : undefined} onClick={onToggle} className={`min-w-0 flex-1 ${sidebarAgentDisclosureClass} ${highlightCollapsed ? `${sidebarContainsActiveRowClass} hover:bg-card` : ''}`}>
       <ChevronRight aria-hidden="true" className={`h-3 w-3 transition-transform ${expanded ? 'rotate-90' : ''}`} />Archived · {count}
     </button>
+    {action}
+    </div>
     {expanded && <div role="group" aria-label="Archived agents">{children}</div>}
   </>
 }
@@ -936,7 +940,8 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
     {showClosed && closed.map(closedRow)}
     <OwnTerminalAgents projectId={projectId} connection={connectionId} nested />
     {beforeArchive}
-    <SidebarHiddenAgents count={hidden.length} expanded={showHidden} hasActive={hidden.some(agent => 'tabId' in agent && isAgentActive(agent))} onToggle={() => setShowHidden(!showHidden)}>
+    <SidebarHiddenAgents count={hidden.length}
+      action={!popup && (editable || loaded?.local) && <RemoveArchived key={projectId} project={projectId} rows={hidden} />} expanded={showHidden} hasActive={hidden.some(agent => 'tabId' in agent && isAgentActive(agent))} onToggle={() => setShowHidden(!showHidden)}>
       {showHidden && hidden.map(agent => 'tabId' in agent ? row(agent, false) : closedRow(agent))}
     </SidebarHiddenAgents>
     {editable && moveAgentDialog && (() => {

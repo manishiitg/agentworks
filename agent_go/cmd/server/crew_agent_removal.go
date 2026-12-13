@@ -40,6 +40,7 @@ type crewAgentRemovalFile struct {
 	fields                map[int][]string
 }
 type crewAgentRemovalPlan struct {
+	archived      bool
 	preview       crewAgentRemovalPreview
 	files         []*crewAgentRemovalFile
 	applyChannels []func(context.Context, map[string]string) error
@@ -276,6 +277,7 @@ func (api *StreamingAPI) planCrewAgentRemoval(ctx context.Context, caller string
 	if err != nil {
 		return plan, err
 	}
+	plan.archived = identities[key].Unpinned
 	for _, tab := range tabs {
 		if tab.ConversationKey != key && ordinaryProjectChatKey(project, tab.ConversationKey) && canonicalCrewWorkspaceRoot(tab.WorkspacePath) == canonicalCrewWorkspaceRoot(binding.WorkspacePath) {
 			plan.preview.Destinations = append(plan.preview.Destinations, crewAgentRemovalDestination{tab.ConversationKey, firstNonEmptyTrimmed(identities[tab.ConversationKey].Name, tab.Title, "Agent")})
