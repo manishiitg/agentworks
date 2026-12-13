@@ -110,6 +110,7 @@ export function TeamHubToday({
     <section aria-label="Catch up" className="team-hub-today space-y-4">
       <CatchUpSheet onTeamSent={onTeamSent} inline key={projectId}
           projectId={projectId}
+          questionField={(value, change) => <TeamHubSearchBar target={target} onAskInChat={askInProjectChat} searchInput={value} setSearchInput={change} />}
           here={teamName}
           initialPeople={initialPeople}
           initialKind={initialPeople?.length ? "others" : "me"}
@@ -151,10 +152,6 @@ export function TeamHubToday({
         </div>
       )}
 
-      </details>
-      <details className="border-t border-border pt-2 text-xs">
-        <summary className="mb-2 cursor-pointer font-medium">Search shared work</summary>
-        <TeamHubSearchBar target={target} onAskInChat={askInProjectChat} bare />
       </details>
     </section>
   )

@@ -210,9 +210,11 @@ export function TeamSetups({target,projectId,list,refreshKey,children,progressDe
    <h3 className="text-sm font-semibold">Team onboarding</h3>
    <AddSetupStep pluginActions={pluginActions} target={target} draft={()=>draft()}/>
   </div>
-  <p className="text-muted-foreground">Read an Artifact, add a plugin or run a setup with your agent.</p>
-  {!list?<p>Loading setup steps…</p>:!rows.length?<p className="text-muted-foreground">Add a reading or setup step for your teammates.</p>:<>
-   <p className="text-muted-foreground">{list.to_do} left · {rows.filter(row=>row.for_you&&finished(row)).length} done · {rows.filter(row=>row.skipped).length} skipped</p>
+  {!rows.length && list && <p className="text-muted-foreground">Add an Artifact to read, a plugin or an agent setup.</p>}
+  {!list?<p>Loading setup steps…</p>:!rows.length?null:<>
+   {list.to_do > 0
+    ? <p className="text-muted-foreground">{list.to_do} {list.to_do === 1 ? 'step' : 'steps'} left for you</p>
+    : <p className="text-muted-foreground">No steps left for you</p>}
    {hasWork&&<div className="grid min-w-0 gap-2">
     <select name="team-setup-agent" aria-label="Your connected agent" className="w-full min-w-0 max-w-full rounded-lg border border-border bg-background p-2" value={agent} disabled={busy||!targets.length} onChange={e=>{setAgent(e.target.value);setNotice('')}}>
      {!targets.length&&<option value="">Choose your agent</option>}
@@ -225,9 +227,10 @@ export function TeamSetups({target,projectId,list,refreshKey,children,progressDe
    {error&&<p role="alert" className="text-destructive">{error}</p>}
    {pending.length>0&&<ul className="space-y-2">{pending.map(stepRow)}</ul>}
   </>}
-  {children}
    {!!other.length&&<details open={showOther} onToggle={e=>setShowOther(e.currentTarget.open)} className="border-t border-border pt-3">
-    <summary className="cursor-pointer text-sm font-medium">Other steps · {other.length}</summary>
+    <summary className="cursor-pointer text-sm font-medium">{other.every(row=>row.for_you && (finished(row)||row.skipped))
+     ? [other.filter(finished).length + ' done', other.filter(row=>row.skipped).length + ' skipped'].join(' · ')
+     : 'Other steps · ' + other.length}</summary>
     <ul className="mt-2 space-y-2">{other.map(stepRow)}</ul>
    </details>}
   {(rows.length > 0 || progressDetails) && <div className="space-y-2">
@@ -235,5 +238,6 @@ export function TeamSetups({target,projectId,list,refreshKey,children,progressDe
    {showPeople&&rows.map(row=><div key={row.id} className="min-w-0 border-t border-border py-2 [overflow-wrap:anywhere]"><b>{row.title}</b><SetupPeople rows={row.people}/></div>)}
    {showPeople && progressDetails}
   </div>}
+  {children}
  </div>
 }

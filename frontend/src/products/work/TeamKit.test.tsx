@@ -24,8 +24,8 @@ it('shows who has each item and sends Apply and Connect to the person own agent'
  expect(host.textContent).toContain('1 missing for you')
  const group=(name:string)=>host.querySelector(`[aria-label="${name}"]`)!
  expect(group('Connections').textContent).toContain('Example app')
- expect(group('Already yours').textContent).toContain('EXAMPLE_KEY')
- expect(group('Already yours').textContent).not.toContain('Example app')
+ expect(group('Included for everyone').textContent).toContain('EXAMPLE_KEY')
+ expect(group('Included for everyone').textContent).not.toContain('Example app')
  expect(host.textContent).toContain('Changed by Owner')
  expect(host.textContent).not.toContain('Team knowledge')
  expect(host.textContent).not.toContain('Team memory')
