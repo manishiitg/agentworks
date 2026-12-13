@@ -195,6 +195,7 @@ export const teamError = (e: unknown) => e instanceof Error ? e.message : 'Could
 // retryable and never stop polling.
 export const STEADY_TEAM_REFUSAL_REASONS = new Set([
   'not_team_project',
+  'not_online_project',
   'not_team_member',
   'owner_inactive',
   'owner_mismatch',

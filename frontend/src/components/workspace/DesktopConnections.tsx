@@ -439,7 +439,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
         open(project)
       }} />
     return crew
-      ? <ExpandableCrew key={key} projectId={project.id} connectionId={connection.id} selected={isOpenProject(project)} initialOpen={pinnedShortcut || isOpenProject(project)}>{row}</ExpandableCrew>
+      ? <ExpandableCrew key={key} projectId={project.id} connectionId={connection.id} macCopy={where === 'mac'} selected={isOpenProject(project)} initialOpen={pinnedShortcut || isOpenProject(project)}>{row}</ExpandableCrew>
       : <Fragment key={key}>{row()}</Fragment>
   }
   if (!directory) {
@@ -895,7 +895,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
 const ELSEWHERE_FRESH_MS = 30_000
 
 /** Each expanded Crew loads its own admitted chats, including on other connections. */
-function ExpandableCrew({ projectId, connectionId, selected, initialOpen, children }: { projectId: string; connectionId: string; selected: boolean; initialOpen: boolean; children: (expanded: boolean, onToggle: () => void, activityLabel?: string, activityTitle?: string, expand?: () => void, onPrefetchDefault?: () => void) => ReactNode }) {
+function ExpandableCrew({ projectId, connectionId, macCopy, selected, initialOpen, children }: { projectId: string; connectionId: string; macCopy?: boolean; selected: boolean; initialOpen: boolean; children: (expanded: boolean, onToggle: () => void, activityLabel?: string, activityTitle?: string, expand?: () => void, onPrefetchDefault?: () => void) => ReactNode }) {
   const key = sidebarExpansionKey(connectedWorkHistoryScope(), 'crew', connectionId, projectId)
   const saved = useSidebarExpansionStore(state => state.expanded[key])
   const toggle = useSidebarExpansionStore(state => state.toggle)
@@ -1130,7 +1130,8 @@ function ExpandableCrew({ projectId, connectionId, selected, initialOpen, childr
     {expanded && <SidebarCrewAgents sharedKeys={sharedKeys} projectId={projectId} selected={selected} hiddenExpansion={hiddenExpansion} loaded={loaded} sharedRows={
       connectionId === 'local' && hasDesktopConnections()
         ? <LinkedProjectAgents reportRows={reportRows} key={key} project={projectId} />
-        : <ProjectAgents reportRows={reportRows} key={key} project={projectId} connection={here ? undefined : connectionId} />} beforeArchive={<>
+        // A Mac project's online copy has no online agents of its own to share; don't ask for them.
+        : macCopy ? null : <ProjectAgents reportRows={reportRows} key={key} project={projectId} connection={here ? undefined : connectionId} />} beforeArchive={<>
       {developerMode && <SidebarProjectWorkflows projectId={projectId} connection={here ? undefined : connectionId} />}
       <SidebarProjectDashboards projectId={projectId} connection={here ? undefined : connectionId} />
     </>} />}
