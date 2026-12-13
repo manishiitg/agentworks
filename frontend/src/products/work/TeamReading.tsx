@@ -43,13 +43,13 @@ export function AddSetupStep({target, draft, pluginActions}: {pluginActions?:Rea
     <button type="button" className={link} disabled={busy} aria-expanded={menu} onClick={()=>{setMenu(!menu);setPlugin(false);setChoices(undefined);setSelected('');setError('')}}>{menu?'Cancel':'+ Add a step'}</button>
     {menu && <div className="grid w-full min-w-0 gap-2 rounded-xl border border-border p-3 text-left">
       {plugin ? pluginActions : !choices ? <>
-        <button type="button" className={link+' text-left'} disabled={busy} onClick={()=>void request()}>{busy?'Loading…':'Share something to read'}</button>
+        <button type="button" className={link+' text-left'} disabled={busy} onClick={()=>void request()}>{busy?'Loading…':'Share a guide'}</button>
         <button type="button" className={link+' text-left'} disabled={busy} onClick={()=>{setMenu(false);draft()}}>Guide teammates through a task</button>
-        {pluginActions && <button type="button" className={link+' text-left'} disabled={busy} onClick={()=>setPlugin(true)}>Recommend a tool</button>}
+        {pluginActions && <button type="button" className={link+' text-left'} disabled={busy} onClick={()=>setPlugin(true)}>Recommend a plugin<span className="block font-normal text-muted-foreground">Give agents skills and commands in one install.</span></button>}
       </> : !choices.length ? <p>No shared guides yet. Open Artifacts and share a page with this Team first.</p> : <>
-        <label htmlFor="team-reading-choice">Choose a page shared with your Team (an Artifact)</label>
+        <label htmlFor="team-reading-choice">Choose a guide from your Team’s shared Artifacts</label>
         <select id="team-reading-choice" className="w-full min-w-0 rounded-md border border-border bg-background p-2" disabled={busy} value={selected} onChange={e=>setSelected(e.target.value)}>
-          <option value="">Choose a page</option>
+          <option value="">Choose a guide</option>
           {choices.map(item=><option key={item.path} value={item.path}>{item.title}</option>)}
         </select>
         {chosen && <small className="[overflow-wrap:anywhere]">{chosen.path}</small>}

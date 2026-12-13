@@ -176,7 +176,7 @@ export function TeamSetups({target,projectId,list,refreshKey,children,progressDe
      onClick={()=>{setSelected(open?undefined:row.id);setDetail(undefined);setError('')}}>
     <span className="min-w-0 flex-1">
      <span className="block text-[13px] font-medium [overflow-wrap:anywhere]">{row.title}</span>
-     <span className="block text-xs text-muted-foreground">{row.reading?'Read an Artifact · ':''}{!row.for_you?'For others':finished(row)?'Done':row.skipped?'Skipped':progress(row)}</span>
+     <span className="block text-xs text-muted-foreground">{row.reading?'Read a guide · ':''}{!row.for_you?'For others':finished(row)?'Done':row.skipped?'Skipped':progress(row)}</span>
     </span>
     <span aria-hidden>{open?'⌃':'⌄'}</span>
    </button>
@@ -210,7 +210,7 @@ export function TeamSetups({target,projectId,list,refreshKey,children,progressDe
    <h3 className="text-sm font-semibold">Team onboarding</h3>
    <AddSetupStep pluginActions={pluginActions} target={target} draft={()=>draft()}/>
   </div>
-  {!rows.length && list && <p className="text-muted-foreground">Share a guide, walk teammates through a task or recommend a tool.</p>}
+  {!rows.length && list && <p className="text-muted-foreground">Share a guide, walk teammates through a task or recommend a plugin.</p>}
   {!list?<p>Loading setup steps…</p>:!rows.length?null:<>
    {list.to_do > 0
     ? <p className="text-muted-foreground">{list.to_do} {list.to_do === 1 ? 'step' : 'steps'} left for you</p>
