@@ -190,6 +190,9 @@ func (api *StreamingAPI) crewChecklistAction(ctx context.Context, claims *UserCl
 				todo++
 			}
 			summary := map[string]any{"id": setup.ID, "title": setup.Title, "shared_by": shareOwnerLabel(setup.SharedBy), "revision": setup.Revision, "instruction_revision": current, "done": done, "total": len(setup.Items), "instructions_available": current != 0, "for_you": forYou, "skipped": skipped, "pending": pending}
+			if setup.reading() {
+				summary["reading"] = true
+			}
 			people := []map[string]any{}
 			assigned := []string{} // names; empty means everyone
 			for person, name := range members {
@@ -234,6 +237,11 @@ func (api *StreamingAPI) crewChecklistAction(ctx context.Context, claims *UserCl
 			}
 			if versionErr != nil {
 				return nil, fmt.Errorf("This setup is unavailable; ask the sharer to restore its shared instruction file")
+			}
+			if setup.reading() {
+				summary["instruction"] = crewChecklistInstruction{Path: setup.Instruction.Path, Revision: current}
+				summary["instructions"] = "Open the shared Artifact in Team Setup and mark it read yourself."
+				return summary, nil
 			}
 			text, err := crewChecklistReadInstructions(project, setup.Instruction.Path, state)
 			if err != nil {
@@ -293,11 +301,15 @@ func crewChecklistReadInstructions(project, rel string, state crewTeamFileState)
 		return "", fmt.Errorf("The shared instruction file is unavailable")
 	}
 	defer file.Close()
-	raw, err := io.ReadAll(io.LimitReader(file, 64<<10+1))
+	limit := int64(64 << 10)
+	if filepath.Ext(rel) == ".html" {
+		limit = dashboardTeamMaxBytes
+	}
+	raw, err := io.ReadAll(io.LimitReader(file, limit+1))
 	if err != nil {
 		return "", err
 	}
-	if len(raw) > 64<<10 {
+	if int64(len(raw)) > limit {
 		return "", fmt.Errorf("Use an instruction document smaller than 64 KB")
 	}
 	if !utf8.Valid(raw) || bytes.IndexByte(raw, 0) >= 0 {

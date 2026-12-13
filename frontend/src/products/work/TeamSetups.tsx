@@ -1,3 +1,4 @@
+import { AddSetupStep, ReadingStep } from './TeamReading'
 import { randomUUID } from '../../utils/randomUUID'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Components } from 'react-markdown'
@@ -10,7 +11,7 @@ import { TID } from '../../testids'
 
 export type SetupNeed = { name:string; provider?:string; kind?:string; state:string; source?:string }
 export type SetupPerson = { person_id:string; name:string; done:number; total:number; skipped?:boolean; needs?:SetupNeed[] }
-export type TeamSetupSummary = { id:string; title:string; shared_by?:string; revision:number; instruction_revision:number; instructions_available:boolean; done:number; total:number; for_you:boolean; pending:boolean; skipped?:boolean; assigned_to:string[]; people:SetupPerson[] }
+export type TeamSetupSummary = { reading?:boolean; id:string; title:string; shared_by?:string; revision:number; instruction_revision:number; instructions_available:boolean; done:number; total:number; for_you:boolean; pending:boolean; skipped?:boolean; assigned_to:string[]; people:SetupPerson[] }
 export type TeamSetupList = { setups:TeamSetupSummary[]; to_do:number }
 type Detail = TeamSetupSummary & { instruction:{path:string;revision:number}; instructions:string; shared_by:string; items:{id:string;label:string}[]; my_items:Record<string,boolean>; key_status:SetupNeed[] }
 type Target = {id:string;name:string;online:boolean}
@@ -94,6 +95,7 @@ export function TeamSetups({target,projectId,list,refreshKey,children,progressDe
  const other=rows.filter(row=>!row.pending)
  const [choice,setChoice]=useState<string>()
  const selected=choice==='' ? '' : rows.find(row=>row.id===choice)?.id ?? pending[0]?.id ?? ''
+ const reading=rows.some(row=>row.id===selected&&row.reading)
  const [showOther,setShowOther]=useState(false)
  const [showPeople,setShowPeople]=useState(false)
  const [detail,setDetail]=useState<Detail>()
@@ -108,15 +110,16 @@ export function TeamSetups({target,projectId,list,refreshKey,children,progressDe
  useEffect(()=>{
   let active=true
   const identity=captureChatIdentity()
-  if(!selected) {setDetail(undefined);return}
+  if(!selected||reading) {setDetail(undefined);return}
   setError('')
   void teamRequest<Detail>(target,`/checklists?setup_id=${encodeURIComponent(selected)}`).then(value=>{
    if(active&&isChatIdentityCurrent(identity))setDetail(value)
   }).catch(e=>{if(active&&isChatIdentityCurrent(identity)){setDetail(undefined);setError(e instanceof Error?e.message:'This setup is unavailable. Ask the sharer.')}})
   return()=>{active=false}
- },[selected,refreshKey,target.project,target.connection])
+ },[selected,reading,refreshKey,target.project,target.connection])
  const [agentError,setAgentError]=useState('')
- const hasWork=pending.length>0
+ const agentSteps=pending.filter(row=>!row.reading)
+ const hasWork=agentSteps.length>0
  useEffect(()=>{
   if(!hasWork)return
   const identity=captureChatIdentity()
@@ -167,20 +170,20 @@ export function TeamSetups({target,projectId,list,refreshKey,children,progressDe
  }
  const stepRow=(row:TeamSetupSummary)=>{
   const open=selected===row.id
-  const current=open&&detail?.id===row.id&&detail.revision===row.revision&&detail.instruction_revision===row.instruction_revision
+  const current=!row.reading&&open&&detail?.id===row.id&&detail.revision===row.revision&&detail.instruction_revision===row.instruction_revision
   return <li key={row.id} data-testid={TID.TEAM_KIT_STEP} data-id={row.id} data-done={finished(row)?'true':'false'}
     className={`rounded-xl border ${open?'border-primary/50':'border-border'}`}>
    <button type="button" className="flex w-full items-center gap-2 rounded-xl p-2 text-left hover:bg-muted/40" aria-expanded={open}
      onClick={()=>{setChoice(open?'':row.id);setDetail(undefined);setError('')}}>
     <span className="min-w-0 flex-1">
      <span className="block text-[13px] font-medium [overflow-wrap:anywhere]">{row.title}</span>
-     <span className="block text-xs text-muted-foreground">{!row.for_you?'For others':finished(row)?'Done':row.skipped?'Skipped':progress(row)}</span>
+     <span className="block text-xs text-muted-foreground">{row.reading?'Read an Artifact · ':''}{!row.for_you?'For others':finished(row)?'Done':row.skipped?'Skipped':progress(row)}</span>
     </span>
     <span aria-hidden>{open?'⌃':'⌄'}</span>
    </button>
    {open&&<div className="space-y-2 px-3 pb-3">
     {!row.instructions_available?<p className="text-muted-foreground">Instructions unavailable. Ask the person who shared this step.</p>:
-     !current&&!error&&<p role="status">Loading step…</p>}
+     !row.reading&&!current&&!error&&<p role="status">Loading step…</p>}
     {current&&detail&&<>
      <div className="break-words text-[13px] leading-relaxed"><PlainMarkdown content={detail.instructions} components={markdown}/></div>
      <p className="text-muted-foreground">{detail.shared_by && `Shared by ${detail.shared_by} · `}For {detail.assigned_to.length?detail.assigned_to.join(', '):'everyone'}</p>
@@ -189,11 +192,12 @@ export function TeamSetups({target,projectId,list,refreshKey,children,progressDe
     {!!detail.key_status.length&&<section aria-label="Needed keys"><h4 className={heading}>Needed keys, sign-ins, tools and skills</h4>{detail.key_status.map(need=><p key={`${need.kind}:${need.name}:${need.provider}`} className="flex flex-wrap items-center gap-2 py-0.5 text-[13px]"><span>{need.name}{need.provider?` · ${need.provider}`:''}</span><span className="text-[10.5px] text-muted-foreground">{needKind(need)}</span><NeedPill need={need}/>{need.source==='team'&&<span className="text-muted-foreground">Team (server only)</span>}</p>)}</section>}
     </>}
     <div className="flex flex-wrap items-center gap-2 pt-1">
+     {row.reading&&<ReadingStep key={row.id+':'+row.revision+':'+row.instruction_revision} row={row} target={target}/>}
      {row.pending&&current&&detail?.pending&&<button type="button" className={primary} disabled={!agent||busy} onClick={()=>void apply(detail)}>
       {row.done?'Continue with my agent':'Apply with my agent'}
      </button>}
      {row.for_you&&!finished(row)&&<button type="button" className={button} disabled={busy} onClick={()=>void toggleSkip(row.id,!row.skipped)}>{row.skipped?'Undo skip':'Skip'}</button>}
-     <button type="button" className="text-muted-foreground hover:underline" onClick={()=>draft(true)}>Edit from chat</button>
+     {!row.reading&&<button type="button" className="text-muted-foreground hover:underline" onClick={()=>draft(true)}>Edit from chat</button>}
     </div>
     {current&&detail&&!!detail.key_status.length&&detail.people.some(person=>person.needs?.length)&&<details>
      <summary className="cursor-pointer">Who has what</summary>
@@ -205,22 +209,22 @@ export function TeamSetups({target,projectId,list,refreshKey,children,progressDe
  return <div className="space-y-3 text-xs">
   <div className="flex flex-wrap items-center justify-between gap-2">
    <h3 className="text-sm font-semibold">Team onboarding</h3>
-   <button type="button" className="font-medium text-primary hover:underline" onClick={()=>draft()}>+ Add a step</button>
+   <AddSetupStep target={target} draft={()=>draft()}/>
   </div>
-  <p className="text-muted-foreground">Your team shares setup steps here. Choose a step to get help from your agent.</p>
-  {!list?<p>Loading setup steps…</p>:!rows.length?<p className="text-muted-foreground">Add a prompt and a checklist for your teammates.</p>:<>
+  <p className="text-muted-foreground">Read shared Artifacts yourself or run setup steps with your agent.</p>
+  {!list?<p>Loading setup steps…</p>:!rows.length?<p className="text-muted-foreground">Add a reading or setup step for your teammates.</p>:<>
    <p className="text-muted-foreground">{list.to_do} left · {rows.filter(row=>row.for_you&&finished(row)).length} done · {rows.filter(row=>row.skipped).length} skipped</p>
    {hasWork&&<div className="grid min-w-0 gap-2">
     <select name="team-setup-agent" aria-label="Your connected agent" className="w-full min-w-0 max-w-full rounded-lg border border-border bg-background p-2" value={agent} disabled={busy||!targets.length} onChange={e=>{setAgent(e.target.value);setNotice('')}}>
      {!targets.length&&<option value="">Choose your agent</option>}
      {targets.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}
     </select>
-    {list.to_do>1&&<button type="button" className={button} disabled={!agent||busy} onClick={()=>void apply()}>Run all remaining</button>}
+    {agentSteps.length>1&&<button type="button" className={button} disabled={!agent||busy} onClick={()=>void apply()}>Run all remaining</button>}
     {!targets.length&&<p className="w-full text-muted-foreground">{agentError||'Open one of your agent chats in this project to connect.'}</p>}
    </div>}
    {notice&&<p role="status" className="rounded-lg bg-muted p-2">{notice}</p>}
    {error&&<p role="alert" className="text-destructive">{error}</p>}
-   {hasWork&&<ul className="space-y-2">{pending.map(stepRow)}</ul>}
+   {pending.length>0&&<ul className="space-y-2">{pending.map(stepRow)}</ul>}
   </>}
   {children}
    {!!other.length&&<details open={showOther} onToggle={e=>setShowOther(e.currentTarget.open)} className="border-t border-border pt-3">

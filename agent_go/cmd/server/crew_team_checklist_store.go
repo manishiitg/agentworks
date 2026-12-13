@@ -82,7 +82,10 @@ type crewChecklistStore struct {
 
 // Constructed only after the native session or the MCP attachment is verified.
 // Neither the screen nor a JSON argument can supply these unexported fields.
-type crewChecklistActor struct{ person, agent string }
+type crewChecklistActor struct {
+	person, agent string
+	reader        bool
+}
 
 func crewChecklistTeam(claims *UserClaims, project string, write bool) (crewTeam, error) {
 	if !crewTeamClaims(claims, project, write) {
@@ -141,9 +144,13 @@ func saveCrewChecklists(project string, data crewChecklistStore) error {
 
 // Current shared-file identity, never a second instruction body or an arbitrary
 // filesystem path. A removed folder or narrowed connection takes effect now.
+// Reading steps point only at the Team's existing shared Artifact copies.
+func (s crewChecklist) reading() bool { return path.Ext(s.Instruction.Path) == ".html" }
+
 func crewChecklistInstructionVersion(claims *UserClaims, team crewTeam, rel string, state crewTeamFileState) (uint64, error) {
-	if rel == "" || len(rel) > 1024 || path.Clean(rel) != rel || strings.HasPrefix(rel, "/") || strings.HasPrefix(rel, "../") || strings.ContainsAny(rel, "\\\x00") || !strings.EqualFold(path.Ext(rel), ".md") || !team.Folder.holds(rel) || !crewTeamAllowed(rel, state.onPurpose()) {
-		return 0, fmt.Errorf("Choose a Markdown instruction file in this Team's shared files")
+	artifact := dashboardTeamName.MatchString(path.Base(rel)) && slices.Contains(crewTeamArtifactDirs(team.Folder.Folders), path.Dir(rel))
+	if rel == "" || len(rel) > 1024 || path.Clean(rel) != rel || strings.HasPrefix(rel, "/") || strings.HasPrefix(rel, "../") || strings.ContainsAny(rel, "\\\x00") || (!artifact && !strings.EqualFold(path.Ext(rel), ".md")) || !team.Folder.holds(rel) || !crewTeamAllowed(rel, state.onPurpose()) {
+		return 0, fmt.Errorf("Choose shared Markdown instructions or a Team Artifact")
 	}
 	if claims.AccessToken != nil && claims.AccessToken.FileGuard != nil && !claims.AccessToken.FileGuard.Allows(rel, false) {
 		return 0, fmt.Errorf("This connection cannot read that instruction file")
@@ -151,6 +158,12 @@ func crewChecklistInstructionVersion(claims *UserClaims, team crewTeam, rel stri
 	version, found := state.Versions[rel]
 	if !found || version.File == nil {
 		return 0, fmt.Errorf("Save the instructions in Team files first")
+	}
+	if artifact {
+		if version.File.Size > dashboardTeamMaxBytes {
+			return 0, fmt.Errorf("Choose a smaller Team Artifact")
+		}
+		return version.Revision, nil
 	}
 	if version.File.Size > 64<<10 {
 		return 0, fmt.Errorf("Use an instruction document smaller than 64 KB")
@@ -168,6 +181,9 @@ func crewChecklistFor(setup crewChecklist, person string) bool {
 }
 
 func validateCrewChecklist(input *crewChecklist, previous *crewChecklist, team crewTeam) error {
+	if input.reading() && (len(input.Items) != 1 || len(input.Keys) != 0) {
+		return fmt.Errorf("A reading step needs one item and no connections")
+	}
 	input.Title = strings.TrimSpace(input.Title)
 	if !crewChecklistName(input.Title, 160) || len(input.Items) == 0 || len(input.Items) > 32 || len(input.Keys) > 32 {
 		return fmt.Errorf("Give a short title and 1 to 32 checklist items")
@@ -341,7 +357,7 @@ func writeCrewChecklistProgress(claims *UserClaims, project, id string, actor cr
 	if err != nil {
 		return crewChecklistProgress{}, err
 	}
-	if actor.person != claims.UserID || actor.agent == "" {
+	if actor.person != claims.UserID || (!actor.reader && actor.agent == "") {
 		return crewChecklistProgress{}, fmt.Errorf("Update your checklist from your own agent")
 	}
 	state, err := readCrewTeamCurrentState(project)
@@ -371,6 +387,9 @@ func writeCrewChecklistProgress(claims *UserClaims, project, id string, actor cr
 	if !ok || setup.Revision != expected {
 		return crewChecklistProgress{}, errCrewChecklistChanged
 	}
+	if actor.reader != setup.reading() {
+		return crewChecklistProgress{}, fmt.Errorf("Only a person can mark an Artifact read; other steps need your agent")
+	}
 	if !crewChecklistFor(setup, claims.UserID) {
 		return crewChecklistProgress{}, fmt.Errorf("This setup step is for other people, so there is nothing for you to check")
 	}
@@ -380,6 +399,9 @@ func writeCrewChecklistProgress(claims *UserClaims, project, id string, actor cr
 	}
 	if current != instructionRevision {
 		return crewChecklistProgress{}, errCrewChecklistChanged
+	}
+	if actor.reader {
+		done = map[string]bool{setup.Items[0].ID: true}
 	}
 	allowed := map[string]bool{}
 	for _, item := range setup.Items {
