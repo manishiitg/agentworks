@@ -87,20 +87,7 @@ func (api *StreamingAPI) nativeSkillSources(r *http.Request) ([]skills.NativeSou
 		if account.Provider != provider {
 			continue
 		}
-		config := filepath.Dir(account.Root)
-		if provider == "cursor-cli" {
-			config = account.Root
-		}
-		sources = append(sources, skills.NativeSource{Root: config, Directory: "skills", Label: "Personal · " + account.Label})
-		if provider == "codex-cli" && strings.HasPrefix(account.ConnectionID, "global:") {
-			home, err := os.UserHomeDir()
-			if err == nil {
-				sources = append(sources, skills.NativeSource{Root: home, Directory: ".agents/skills", Label: "Personal · shared skills"})
-			}
-		}
-		if provider == "claude-code" {
-			sources = append(sources, claudeImportPluginSources(config, account.Label)...)
-		}
+		sources = append(sources, pluginAccountSources(account)...)
 	}
 	return sources, "Discovered files are not copied or proof of execution. Import only the skills you choose."
 }
@@ -109,27 +96,43 @@ func (api *StreamingAPI) nativeSkillSources(r *http.Request) ([]skills.NativeSou
 // Only registry entries inside the admitted account's plugin folder are read;
 // arbitrary installPath, credentials, commands and hooks are never followed.
 func claudeImportPluginSources(config, label string) []skills.NativeSource {
+	return admittedRegistrySources(config, label, "")
+}
+func admittedRegistrySources(config, label, project string) []skills.NativeSource {
 	var registry struct {
 		Plugins map[string][]struct {
+			Version     string `json:"version"`
+			ProjectPath string `json:"projectPath"`
 			InstallPath string `json:"installPath"`
 			Scope       string `json:"scope"`
 		} `json:"plugins"`
 	}
-	file, err := os.ReadFile(filepath.Join(config, "plugins", "installed_plugins.json"))
+	file, err := skills.ReadNativeRegistry(config)
 	if err != nil || json.Unmarshal(file, &registry) != nil {
 		return nil
 	}
 	out := []skills.NativeSource{}
 	for key, entries := range registry.Plugins {
 		for _, entry := range entries {
-			if entry.Scope != "user" {
+			if project != "" {
+				if entry.Scope != "project" || entry.ProjectPath == "" || filepath.Clean(entry.ProjectPath) != filepath.Clean(project) {
+					continue
+				}
+			} else if entry.Scope != "user" {
 				continue
 			}
 			rel, err := filepath.Rel(config, entry.InstallPath)
 			if err != nil || !strings.HasPrefix(filepath.ToSlash(rel), "plugins/") || strings.Contains(filepath.ToSlash(rel), "../") {
 				continue
 			}
-			out = append(out, skills.NativeSource{Root: config, Directory: path.Join(filepath.ToSlash(rel), "skills"), Label: "Plugin · " + key + " · " + label, Prefix: strings.Split(key, "@")[0] + ":"})
+			prefix := "Plugin · "
+			if project != "" {
+				prefix = "Project · "
+			}
+			if len(entry.Version) > 100 {
+				entry.Version = ""
+			}
+			out = append(out, skills.NativeSource{RegistryVersion: entry.Version, Root: config, Directory: path.Join(filepath.ToSlash(rel), "skills"), Label: prefix + key + " · " + label, Prefix: strings.Split(key, "@")[0] + ":"})
 		}
 	}
 	return out
@@ -137,6 +140,10 @@ func claudeImportPluginSources(config, label string) []skills.NativeSource {
 
 func (api *StreamingAPI) discoverNativeSkills(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	if r.URL.Query().Get("provider") == "plugins" {
+		api.onboardingPlugins(w, r)
+		return
+	}
 	sources, message := api.nativeSkillSources(r)
 	rows := skills.DiscoverNativeSkills(sources)
 	id := r.URL.Query().Get("id")
@@ -181,4 +188,24 @@ func (api *StreamingAPI) discoverNativeSkills(w http.ResponseWriter, r *http.Req
 		return
 	}
 	http.Error(w, "This skill is no longer available in your project or own accounts. Refresh discovery.", 404)
+}
+
+func pluginAccountSources(account localNativeSource) []skills.NativeSource {
+	provider := account.Provider
+	var sources []skills.NativeSource
+	config := filepath.Dir(account.Root)
+	if provider == "cursor-cli" {
+		config = account.Root
+	}
+	sources = append(sources, skills.NativeSource{Root: config, Directory: "skills", Label: "Personal · " + provider + " · " + account.Label})
+	if provider == "codex-cli" && strings.HasPrefix(account.ConnectionID, "global:") {
+		home, err := os.UserHomeDir()
+		if err == nil {
+			sources = append(sources, skills.NativeSource{Root: home, Directory: ".agents/skills", Label: "Personal · shared skills"})
+		}
+	}
+	if provider == "claude-code" {
+		sources = append(sources, claudeImportPluginSources(config, account.Label)...)
+	}
+	return sources
 }

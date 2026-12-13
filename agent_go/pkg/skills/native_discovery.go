@@ -16,6 +16,7 @@ import (
 // browser path. OpenRoot keeps skill references inside that source.
 type NativeSource struct {
 	Root, Directory, Label, Prefix string
+	RegistryVersion                string
 }
 
 type DiscoveredSkill struct {
@@ -168,4 +169,28 @@ func nativeOrdinaryPath(root *os.Root, name string) bool {
 		}
 	}
 	return true
+}
+
+// ReadNativeRegistry keeps discovery inside the admitted account and never
+// follows a registry symlink or reads an unbounded file.
+func ReadNativeRegistry(config string) ([]byte, error) {
+	root, err := os.OpenRoot(config)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	const name = "plugins/installed_plugins.json"
+	if !nativeOrdinaryPath(root, name) {
+		return nil, fmt.Errorf("registry unavailable")
+	}
+	info, err := root.Lstat(name)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 2<<20 {
+		return nil, fmt.Errorf("invalid registry")
+	}
+	f, err := root.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, 2<<20))
 }

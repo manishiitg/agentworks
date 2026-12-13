@@ -49,3 +49,7 @@ func checkContentSecrets(content string) error {
 	}
 	return nil
 }
+
+// ContainsCredential applies the same content gate to local skill imports
+// without exposing a match, the original text, or a credential in logs.
+func ContainsCredential(data []byte) bool { return checkContentSecrets(string(data)) != nil }

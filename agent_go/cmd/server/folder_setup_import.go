@@ -222,6 +222,12 @@ func accountClaudeSkills() []accountSkill {
 
 // scanFolderSetup lists what this folder (and this person's Codex prompts and Claude memory for it) can bring in.
 func (api *StreamingAPI) scanFolderSetup(folder string) (folderSetupScan, map[string]folderSetupPayload) {
+	return api.scanFolderItems(folder, true)
+}
+
+// A new project has a dedicated package step after folder binding. Never
+// offer a second copy of personal skills as project files before binding.
+func (api *StreamingAPI) scanFolderItems(folder string, includeAccountSkills bool) (folderSetupScan, map[string]folderSetupPayload) {
 	scan := folderSetupScan{Items: []folderSetupItem{}}
 	payloads := map[string]folderSetupPayload{}
 	add := func(item folderSetupItem, payload folderSetupPayload) {
@@ -269,9 +275,11 @@ func (api *StreamingAPI) scanFolderSetup(folder string) (folderSetupScan, map[st
 	}
 	// Account-level Claude Code skills (~/.claude/skills/<name>/SKILL.md and the files next to it) become project
 	// skills, so every agent in the project can use them, not only Claude Code on this machine (#6273).
-	for _, skill := range accountClaudeSkills() {
-		add(folderSetupItem{ID: "skill:" + skill.name, Kind: "skill", Name: skill.name, Detail: skill.description, Source: "Claude Code, your account", Checked: false,
-			Note: "Claude Code on this machine already loads it. Bring it in so every agent in this project can use it."}, folderSetupPayload{files: skill.files})
+	if includeAccountSkills {
+		for _, skill := range accountClaudeSkills() {
+			add(folderSetupItem{ID: "skill:" + skill.name, Kind: "skill", Name: skill.name, Detail: skill.description, Source: "Claude Code, your account", Checked: false,
+				Note: "Claude Code on this machine already loads it. Bring it in so every agent in this project can use it."}, folderSetupPayload{files: skill.files})
+		}
 	}
 	for _, file := range markdownFiles(filepath.Join(folder, ".claude", "commands")) {
 		if text, ok := readSetupFile(file); ok {
@@ -428,7 +436,7 @@ func (api *StreamingAPI) handleFolderSetup(w http.ResponseWriter, r *http.Reques
 			externalError(w, 404, "not_found", "This folder is not on this machine any more.")
 			return
 		}
-		scan, _ := api.scanFolderSetup(folder)
+		scan, _ := api.scanFolderItems(folder, r.URL.Query().Get("project_id") != "")
 		scan.Folder = folder
 		if from != "" {
 			scan = withoutFolderScripts(scan)
