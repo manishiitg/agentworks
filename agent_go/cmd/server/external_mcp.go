@@ -534,7 +534,7 @@ func externalMCPErrorText(rec *externalMCPRecorder) string {
 // fingerprint covers each tool's name and its narrowed allowed actions/members,
 // so any role, scope or product grant change invalidates the session with 404.
 func externalMCPToolIndex(allowed []externalTool) (string, string) {
-	order := []string{"Goals", "Builder", "Flows", "Projects", "Dashboards", "Needs you", "Brain", "Vault", "Project review", "Account", "Help"}
+	order := []string{"Goals", "Builder", "Flows", "Projects", "Apps", "Needs you", "Brain", "Vault", "Project review", "Account", "Help"}
 	groups := map[string][]string{}
 	entries := make([]string, 0, len(allowed))
 	for _, tool := range allowed {
@@ -555,7 +555,7 @@ func externalMCPToolIndex(allowed []externalTool) (string, string) {
 		group := "Goals"
 		switch {
 		case strings.Contains(name, "dashboard") || name == "get_report_link":
-			group = "Dashboards"
+			group = "Apps"
 		case name == "sessions":
 			group = "Builder"
 		case strings.Contains(name, "crew"):

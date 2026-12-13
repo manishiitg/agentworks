@@ -81,7 +81,7 @@ let exportCapture: ReturnType<typeof captureReportData> | undefined
 // "ResizeObserver loop completed with undelivered notifications." is a
 // Chromium-only diagnostic, not a real failure: it fires whenever a
 // ResizeObserver callback itself triggers another layout change within the
-// same frame, which report dashboards full of auto-sizing widgets do
+// same frame, which report apps full of auto-sizing widgets do
 // constantly. Left uncaptured, every clean report review carries this noise
 // in page_errors, forcing every reviewer (human or agent) to re-derive that
 // it's benign instead of preview_report ever being able to say so itself.
@@ -225,8 +225,8 @@ async function start() {
   const style = document.createElement('style')
   style.textContent = APP_TOKENS_CSS
   document.head.appendChild(style)
-  document.title = 'Dashboard preview'
-  document.body.innerHTML = '<div id="report-preview-shell"><div id="report-preview-status">Loading dashboard…</div></div>'
+  document.title = 'App preview'
+  document.body.innerHTML = '<div id="report-preview-shell"><div id="report-preview-status">Loading app…</div></div>'
   setPreviewState('loading')
   setTheme(initialTheme)
   setWidth(initialWidth)
@@ -240,12 +240,12 @@ async function start() {
   ;(window as unknown as { __reportPreview: unknown }).__reportPreview = {
     getState: snapshot, setTheme, setWidth,
     exportStatic: async (liveURL: string, publicCopy: { title?: string; footer?: string } = {}) => {
-      if (!staticCapture || snapshot().previewState !== 'ready') throw new Error('Load the dashboard successfully before exporting.')
+      if (!staticCapture || snapshot().previewState !== 'ready') throw new Error('Load the app successfully before exporting.')
       const data = await exportCapture!.freeze()
       const html = sourceHTML.replaceAll('/dashboard-react.js', './dashboard-react.js').replaceAll('/dashboard.css', './dashboard.css')
       return staticIndex({ version: 1, html, data, as_of: new Date().toISOString(), theme: currentTheme, live_url: liveURL, ...publicCopy })
     },
-    getUIChecks: () => documentHost?.request('ui.checks') ?? { error: 'Dashboard document is unavailable.' },
+    getUIChecks: () => documentHost?.request('ui.checks') ?? { error: 'App document is unavailable.' },
     motion: () => documentHost?.request('motion') ?? [],
     seek: (seconds: number) => documentHost?.request('motion', [seconds]) ?? [],
     freeze: async () => {
@@ -272,7 +272,7 @@ async function start() {
   shell.innerHTML = ''
   frame = document.createElement('iframe')
   frame.id = 'report-preview-frame'
-  frame.title = 'Dashboard preview'
+  frame.title = 'App preview'
   if (exportHeight) frame.style.height = `${exportHeight}px`
   frame.setAttribute('sandbox', 'allow-scripts')
   frame.referrerPolicy = 'no-referrer'
@@ -285,7 +285,7 @@ async function start() {
     footer.style.cssText = 'padding:10px 16px;border-top:1px solid hsl(var(--border));color:hsl(var(--muted-foreground));font:12px system-ui'
     footer.textContent = staticSnapshot.footer
     shell.after(footer)
-    document.title = staticSnapshot.title || 'Dashboard'
+    document.title = staticSnapshot.title || 'App'
   } else if (staticSnapshot) {
     shell.style.maxWidth = 'none'
     const notice = document.createElement('div')
@@ -295,16 +295,16 @@ async function start() {
     notice.append(date)
     if (/^https?:\/\//.test(staticSnapshot.live_url)) {
       const link = document.createElement('a')
-      link.textContent = 'Open live dashboard'
+      link.textContent = 'Open live app'
       link.href = staticSnapshot.live_url
       link.target = '_blank'; link.rel = 'noopener noreferrer'; link.style.color = 'hsl(var(--primary))'
       notice.append(link)
     }
     shell.before(notice)
-    document.title = 'Published dashboard'
+    document.title = 'Published app'
   }
   documentHost = new OpaqueReportFrame(frame, () => ({
-    runtimeUrl, title: 'Dashboard preview', dataApi, theme: currentTheme, tokenSource: document.documentElement,
+    runtimeUrl, title: 'App preview', dataApi, theme: currentTheme, tokenSource: document.documentElement,
     widgets: () => ({ functionsAvailable: Boolean(staticSnapshot?.live_url) }),
     onState: state => {
       if (state.state === 'loading' || state.state === 'ready' || state.state === 'error') setPreviewState(state.state)

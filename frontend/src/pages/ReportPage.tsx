@@ -49,7 +49,7 @@ export function ReportPage({ encodedPath, workspace, documentPath: resolvedDocum
     openAppPage("/");
   };
   const backLink = window.electronAPI
-    ? <a href="/dashboards" onClick={followAppLink} className="inline-flex min-h-8 items-center gap-2 rounded-md px-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><ArrowLeft className="h-4 w-4" aria-hidden="true" />Back to dashboards</a>
+    ? <a href="/dashboards" onClick={followAppLink} className="inline-flex min-h-8 items-center gap-2 rounded-md px-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><ArrowLeft className="h-4 w-4" aria-hidden="true" />Back to apps</a>
     : phone
       ? <button type="button" data-testid="mobile-report-back" onClick={goBackMobile} className="inline-flex min-h-9 items-center gap-1.5 rounded-md px-2 text-sm font-medium text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><ArrowLeft className="h-4 w-4" aria-hidden="true" />Back</button>
       : null;
@@ -59,8 +59,8 @@ export function ReportPage({ encodedPath, workspace, documentPath: resolvedDocum
       <div className="flex min-h-[100dvh] items-center justify-center bg-background px-4 text-foreground">
         <div className="w-full max-w-md rounded-lg border border-border bg-card p-6 text-center shadow-sm">
           <BarChart3 className="mx-auto mb-4 h-10 w-10 text-muted-foreground" />
-          <h1 className="mb-2 text-lg font-semibold">Invalid dashboard URL</h1>
-          <p className="mb-4 text-sm text-muted-foreground">The dashboard URL must include a valid encoded workflow or project path.</p>
+          <h1 className="mb-2 text-lg font-semibold">Invalid app URL</h1>
+          <p className="mb-4 text-sm text-muted-foreground">The app URL must include a valid encoded workflow or project path.</p>
           {backLink}
         </div>
       </div>
@@ -69,7 +69,7 @@ export function ReportPage({ encodedPath, workspace, documentPath: resolvedDocum
 
   return (
     <div className="flex h-[100dvh] min-h-0 flex-col overflow-hidden bg-background text-foreground">
-      {backLink && <nav aria-label="Dashboard navigation" className="flex min-h-11 shrink-0 items-center border-b border-border bg-card/95 px-3 pt-[env(safe-area-inset-top)]">{backLink}</nav>}
+      {backLink && <nav aria-label="App navigation" className="flex min-h-11 shrink-0 items-center border-b border-border bg-card/95 px-3 pt-[env(safe-area-inset-top)]">{backLink}</nav>}
       <div className="min-h-0 flex-1">
         <ReportView workspacePath={workspacePath!} documentPath={documentPath} macProject={macProject} publishedView hideToolbar />
       </div>

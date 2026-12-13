@@ -89,7 +89,7 @@ export const REPORT_BOOTSTRAP = `<script>(function(){
     pending.push({ name: 'openFile', args: Array.prototype.slice.call(arguments), resolve: function(){}, reject: function(){} });
   };
   // Actions must not be replayed from a render/initialization callback.
-  api.uploadFile = function(){ return Promise.reject(new Error("Wait for the live dashboard before uploading a file.")); };
+  api.uploadFile = function(){ return Promise.reject(new Error("Wait for the live app before uploading a file.")); };
   var theme = 'light';
   try {
     var config = document.getElementById('aw-native-document-config') || document.getElementById('aw-document-config');
@@ -322,7 +322,7 @@ export function installReportDocumentHost(document: Document, options: ReportHos
       // (the frame has a clean app asset base), and the server answers
       // an unknown path with the app itself: the whole UI rendered inside
       // the dashboard. Never let the frame navigate; a link to another
-      // dashboard view (`tasks.html`, `./tasks.html`) switches to that view.
+      // app view (`tasks.html`, `./tasks.html`) switches to that view.
       if (href && !/^[a-z][a-z0-9+.-]*:/i.test(href)) {
         e.preventDefault()
         const view = href.split(/[?#]/)[0].replace(/^\.\//, '')
@@ -495,7 +495,7 @@ export function installReportDocumentHost(document: Document, options: ReportHos
     updateField: dataApi.updateField,
     updateFields: dataApi.updateFields,
     run: dataApi.run,
-    uploadFile: dataApi.uploadFile ?? (() => Promise.reject(new Error("Uploads are available in the signed-in live dashboard."))),
+    uploadFile: dataApi.uploadFile ?? (() => Promise.reject(new Error("Uploads are available in the signed-in live app."))),
     theme: options.theme,
   }
 

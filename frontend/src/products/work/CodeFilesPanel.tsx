@@ -175,7 +175,7 @@ export function CodeLocalFilesSettings({ sessionId, thisMac }: { sessionId?: str
     <div className="space-y-4">
       <p className="text-xs leading-5 text-muted-foreground">{thisMac
         ? `This project runs on the server. These are your own folders on ${here.thisComputer} for it: only your chats here use them. Co-owners link their own. Schedules and Watchers use the main owner's own folders, while ${here.thisComputer.replace(/^this /, 'that ')} is online.`
-        : "This project runs on the server. These are your own computer and folders for it: only your chats here use them, while AgentWorks is connected on that computer. Co-owners choose their own. Schedules use the main owner's own; people using the shared dashboard stay on the server. AgentBridge uses the same connection."}</p>
+        : "This project runs on the server. These are your own computer and folders for it: only your chats here use them, while AgentWorks is connected on that computer. Co-owners choose their own. Schedules use the main owner's own; people using the shared app stay on the server. AgentBridge uses the same connection."}</p>
       {thisMac ? <div className="flex flex-wrap items-center gap-2 text-xs">
         <span role="status" className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 ${macOnline ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'bg-muted text-muted-foreground'}`}>
           <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${macOnline ? 'bg-emerald-500' : 'bg-muted-foreground'}`} />{macOnline ? `${here.ThisComputer} is online` : mac?.status === 'not_connected' ? `${here.ThisComputer} is not connected` : `Connecting ${here.thisComputer}…`}

@@ -7,7 +7,7 @@ import type { useCompanyApps } from './useCompanyApps'
 const MAX_ROWS = 6
 
 /**
- * "Company apps" on the project panel (#6340, owner's pick A + B, 8 Dec): the company's apps that need one click from
+ * "Company services" on the project panel (#6340, owner's pick A + B, 8 Dec): the company's apps that need one click from
  * this person (Connect, Sign in again, Use here), right on the panel instead of only inside Connections. An app leaves
  * the row once it works here; with nothing left, the row is gone. × hides the row for this person only; the apps stay
  * in Connections and the plug button keeps its dot. The server decides which apps need the person.
@@ -54,11 +54,11 @@ export function CompanyAppsPanelRow({ companyApps, onOpenConnections, onHidden, 
     : app.state === 'use_here' && app.name === 'Brain' ? 'You can read it, not used here yet'
     : app.state === 'sign_in_again' ? <span className="text-amber-600 dark:text-amber-400">Signed out</span>
     : app.state === 'use_here' ? 'Connected, not used here yet' : 'Not connected'
-  return <section aria-label="Company apps" data-testid="company-apps-panel-row" className="space-y-0.5 border-t border-border pt-1.5">
+  return <section aria-label="Company services" data-testid="company-apps-panel-row" className="space-y-0.5 border-t border-border pt-1.5">
     <div className="flex items-center gap-1.5 px-1 text-[11px] font-medium text-muted-foreground">
       <button type="button" aria-expanded={open} onClick={toggle} className="flex min-w-0 flex-1 items-center gap-1 text-left hover:text-foreground">
         {open ? <ChevronDown aria-hidden="true" className="h-3 w-3 shrink-0"/> : <ChevronRight aria-hidden="true" className="h-3 w-3 shrink-0"/>}
-        <span>Company apps</span>
+        <span>Company services</span>
         <span className="ml-auto tabular-nums" title={`${connected} of ${data.apps.length} connected · ${data.to_connect ?? needs.length} to connect`}>
           {connected}/{data.apps.length}{needs.length > 0 && <span aria-hidden="true" className="ml-1 inline-block h-1.5 w-1.5 rounded-full bg-amber-500 align-middle"/>}
         </span>

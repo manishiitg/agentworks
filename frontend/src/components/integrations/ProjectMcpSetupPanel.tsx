@@ -26,7 +26,7 @@ export function ProjectMcpSetupPanel({ workspacePath }: { workspacePath: string 
       <div className="flex flex-wrap items-center justify-between gap-3"><div><span className="text-xs text-muted-foreground">Project</span><h3 className="font-semibold">{project.title}</h3></div>
         <label className="flex items-center gap-2 text-sm">Access<select aria-label="Project MCP access" value={access} onChange={event => setAccess(event.target.value as 'view' | 'use')} className="rounded-md border border-border bg-background p-2"><option value="view">View</option><option value="use">Use</option></select></label>
       </div>
-      <p className="text-xs text-muted-foreground">{access === 'view' ? 'Read permitted files, results and dashboards.' : 'View results, start permitted runs and call published functions.'} This project only.</p>
+      <p className="text-xs text-muted-foreground">{access === 'view' ? 'Read permitted files, results and apps.' : 'View results, start permitted runs and call published functions.'} This project only.</p>
       <details className="text-xs text-muted-foreground"><summary className="cursor-pointer">Access and sharing</summary><p className="mt-2">Share this project first. They sign in with their own account. The URL grants no access. Existing roles and function permissions apply; settings and building are excluded. Removing project access disconnects the person.</p></details>
     </section>
     <CliMcpSetupPanel key={endpoint} endpoint={endpoint} projectName={project.title} connectionName={`agentworks-${project.kind}-${project.id}`} />

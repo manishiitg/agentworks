@@ -207,7 +207,7 @@ async function loadReportDocument(workspacePath: string, documentPath = 'db/repo
     const html = await readWorkspaceText(normalizeSource(workspacePath), allowedDocumentPath, macProject)
     if (html == null) return null
     const title = html.match(/<title[^>]*>\s*([^<]+?)\s*<\/title>/i)?.[1]?.trim()
-    return { path: `${normalizeSource(workspacePath)}/${allowedDocumentPath}`, html, label: title || 'Dashboard' }
+    return { path: `${normalizeSource(workspacePath)}/${allowedDocumentPath}`, html, label: title || 'App' }
   }
   let published: ReportDocument['published']
   let liveHTML: string | undefined
@@ -239,7 +239,7 @@ async function loadReportDocument(workspacePath: string, documentPath = 'db/repo
   const html = liveHTML ?? await readWorkspaceText(normalizeSource(workspacePath), allowedDocumentPath)
   if (html == null) return null
   const title = html.match(/<title[^>]*>\s*([^<]+?)\s*<\/title>/i)?.[1]?.trim()
-  return { path, html, label: title || 'Dashboard', published }
+  return { path, html, label: title || 'App', published }
 }
 
 function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, emptyDescription, emptyAction, hideToolbar = false, headerActions, publishedView = false, workspaceName, otherWorkspaces, onOpenWorkspace, macProject }: ReportViewProps) {
@@ -296,7 +296,7 @@ function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, 
       if (cancelled) return null
       setCatalog(documents ? { ...documents, workspacePath, activePath: path } : null)
       const named = documents?.documents.find(document => document.path === path)
-      return next && { ...next, source: path, refresh: refreshNonce, ...(named?.title && named.title !== 'Dashboard' ? { label: reportDocumentLabel(named, documents!.documents) } : {}) }
+      return next && { ...next, source: path, refresh: refreshNonce, ...(named?.title && named.title !== 'App' ? { label: reportDocumentLabel(named, documents!.documents) } : {}) }
     }
     void load().then(next => {
       // A page already open stays when a later read finds nothing to show.
@@ -321,15 +321,15 @@ function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, 
   }, [workspacePath])
 
   const currentCatalog = catalog?.workspacePath === workspacePath ? catalog : null
-  const dashboardTitle = !loading && !error && report ? report.label : 'Dashboard'
+  const dashboardTitle = !loading && !error && report ? report.label : 'App'
   const others = onOpenWorkspace ? otherWorkspaces ?? [] : []
   const ownOptions = currentCatalog?.documents.map(document => <option key={document.path} value={document.path}>{reportDocumentLabel(document, currentCatalog.documents)}</option>)
   const title = !documentPath && currentCatalog && (currentCatalog.documents.length > 1 || (others.length > 0 && currentCatalog.documents.length > 0))
-    ? <select aria-label="Choose dashboard" title={dashboardTitle} value={currentCatalog.activePath} disabled={loading}
+    ? <select aria-label="Choose app" title={dashboardTitle} value={currentCatalog.activePath} disabled={loading}
         onChange={event => event.target.value.startsWith(otherWorkspacePrefix) ? onOpenWorkspace?.(event.target.value.slice(otherWorkspacePrefix.length)) : selectReportDocument(workspacePath, event.target.value)}
         className="max-w-full cursor-pointer truncate rounded-md border-0 bg-transparent py-1 pr-1 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60">
-        {others.length ? <optgroup label={workspaceName || 'This dashboard'}>{ownOptions}</optgroup> : ownOptions}
-        {others.length > 0 && <optgroup label="Other dashboards">{others.map(other => <option key={other.workspace_path} value={otherWorkspacePrefix + other.workspace_path}>{other.name}</option>)}</optgroup>}
+        {others.length ? <optgroup label={workspaceName || 'This app'}>{ownOptions}</optgroup> : ownOptions}
+        {others.length > 0 && <optgroup label="Other apps">{others.map(other => <option key={other.workspace_path} value={otherWorkspacePrefix + other.workspace_path}>{other.name}</option>)}</optgroup>}
       </select>
     : dashboardTitle
   const shellClass = focusTier === 'mobile' ? 'mx-auto w-full max-w-[480px] p-1.5' : 'w-full max-w-full'
@@ -346,20 +346,20 @@ function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, 
           {comments.buttons}
           {report && <ShareDashboardButton workspacePath={workspacePath} documentPath={report.path} />}
           {headerActions}
-          <button type="button" onClick={reload} aria-label="Refresh dashboard" title="Refresh dashboard" className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-background/95 text-muted-foreground shadow-sm backdrop-blur-sm transition-colors hover:bg-muted hover:text-foreground">
+          <button type="button" onClick={reload} aria-label="Refresh page" title="Refresh page" className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-background/95 text-muted-foreground shadow-sm backdrop-blur-sm transition-colors hover:bg-muted hover:text-foreground">
             <RefreshCw className="h-3.5 w-3.5" />
           </button>
-          {onClose && <button type="button" onClick={onClose} aria-label="Close dashboard" className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-background/95 text-lg text-muted-foreground shadow-sm backdrop-blur-sm transition-colors hover:bg-muted hover:text-foreground">×</button>}
+          {onClose && <button type="button" onClick={onClose} aria-label="Close page" className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-background/95 text-lg text-muted-foreground shadow-sm backdrop-blur-sm transition-colors hover:bg-muted hover:text-foreground">×</button>}
         </>} />}
         <div ref={comments.container} className="relative flex min-h-0 flex-1">
         <div
           tabIndex={0}
-          aria-label="Dashboard content"
+          aria-label="Page content"
           data-report-viewport
           className={`min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-y-contain ${!loading && !error && !report ? 'flex flex-col' : ''}`}
         >
           <div className={`${shellClass} ${!loading && !error && !report ? 'flex flex-1 items-center justify-center' : ''}`}>
-            {loading && !report && <div className="flex min-h-64 items-center justify-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading dashboard…</div>}
+            {loading && !report && <div className="flex min-h-64 items-center justify-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading page…</div>}
             {error && <div className="m-3 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">Failed to load report: {error}</div>}
 
             {!loading && !error && !report && (

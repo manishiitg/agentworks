@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from 'react'
-import { CirclePlay, FileText, LayoutDashboard, Loader2, Plus } from 'lucide-react'
+import { CirclePlay, FileText, LayoutGrid, Loader2, Plus } from 'lucide-react'
 import { DashboardStarterPreview } from './DashboardStarterPreview'
 import { openWorkspacePaneChatWithDraft } from '../../utils/workspacePaneChat'
 import { useChatStore } from '../../stores/useChatStore'
@@ -7,7 +7,7 @@ import { useChatStore } from '../../stores/useChatStore'
 export function DashboardEmptyState({ description = 'Live data, forms, agent actions and visual stories. Describe what your team needs in chat.', action, onRefresh }: { description?: string; action?: ReactNode; onRefresh?: () => void }) {
   return <div className="mx-auto w-full max-w-lg px-6 py-12 text-center">
     <DashboardStarterPreview />
-    <h2 className="text-xl font-semibold tracking-tight">Build your own interactive workspace</h2>
+    <h2 className="text-xl font-semibold tracking-tight">Create your first app</h2>
     <p className="mt-3 text-sm leading-6 text-muted-foreground">{description}</p>
     {action && <div className="mt-6 flex justify-center">{action}</div>}
     {onRefresh && <button type="button" onClick={onRefresh} className="mt-4 rounded px-2 py-1 text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground">Check again</button>}
@@ -17,8 +17,8 @@ export function DashboardEmptyState({ description = 'Live data, forms, agent act
 export type DashboardChatTarget = { workspacePath: string } | { tabId: string } | { profileId: string; conversationKey: string }
 
 const creationDrafts = {
-  dashboard: { label: 'Create dashboard', icon: LayoutDashboard, message: 'Help me create a dashboard for this project. Ask me what to include before building it.' },
-  motion: { label: 'Create motion dashboard', icon: CirclePlay, message: 'Help me create a motion dashboard for this project: an interactive chart or visual explanation with Play, Pause and a timeline I can scrub. Help me choose which real data or process to show. Keep the design editable, and offer MP4 export if I need a video.' },
+  dashboard: { label: 'Create app', icon: LayoutGrid, message: 'Help me create an interactive app for this project with the dashboard tool. Ask me what to include before building it.' },
+  motion: { label: 'Create app with playback', icon: CirclePlay, message: 'Help me create an app with playback for this project using the dashboard tool. Build an interactive chart or visual explanation with Play, Pause and a timeline I can scrub. Help me choose which real data or process to show. Keep the design editable, and offer MP4 export if I need a video.' },
   artifact: { label: 'Create artifact', icon: FileText, message: 'Help me create an artifact for this project. Ask me what I want to make before building it.' },
 }
 

@@ -54,7 +54,7 @@ export interface DailyStepCostEntry {
 export const formatPhaseTitle = (phaseID: string) => {
   const phaseTitles: Record<string, string> = {
     'workflow-builder': 'Automation Builder',
-    'report-execution': 'Dashboard Execution',
+    'report-execution': 'App Execution',
     planning: 'Planning',
     'plan-improvement': 'Plan Improvement',
     'evaluation-builder': 'Evaluation Builder',

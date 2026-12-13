@@ -30,7 +30,7 @@ export function CrewWorkflowUsesBlock({ uses, onAsk }: { uses: CrewWorkflowUses;
   const rows: Array<[string, CrewWorkflowUsesItem[], boolean]> = [
     ['Inputs', [...uses.inputs, ...uses.presets.map(name => ({ name: 'Preset', value: name, ready: true }))], false],
     ['Keys', uses.keys, true],
-    ['Apps', uses.apps, true],
+    ['Services', uses.apps, true],
     ['Skills', uses.skills.map(name => ({ name, ready: true })), false],
   ].filter(([, items]) => (items as CrewWorkflowUsesItem[]).length > 0) as Array<[string, CrewWorkflowUsesItem[], boolean]>
   const missing = uses.keys.filter(key => !key.ready)

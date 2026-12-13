@@ -49,8 +49,8 @@ function workspaceReportPath(filepath: string, workspacePath: string): string {
 function reportTitle(path: string, html?: string | null): string {
   const title = html?.match(/<title[^>]*>\s*([^<]+?)\s*<\/title>/i)?.[1]?.trim()
   if (title) return title
-  const name = path.split('/').pop()?.replace(/\.html$/i, '') || 'Dashboard'
-  if (name.toLowerCase() === 'index') return 'Dashboard'
+  const name = path.split('/').pop()?.replace(/\.html$/i, '') || 'App'
+  if (name.toLowerCase() === 'index') return 'App'
   return name.split(/[-_]+/).filter(Boolean).map(part => part[0]?.toUpperCase() + part.slice(1)).join(' ')
 }
 

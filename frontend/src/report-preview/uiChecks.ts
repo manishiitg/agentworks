@@ -2,7 +2,7 @@
 // the DOM never clicks controls or changes the authored dashboard.
 export function inspectReportUI(doc: Document, viewportWidth: number) {
   const win = doc.defaultView
-  if (!win || !doc.body) return { error: 'Dashboard document is unavailable.' }
+  if (!win || !doc.body) return { error: 'App document is unavailable.' }
   const frameWidth = doc.documentElement.clientWidth
   const contentWidth = Math.max(doc.documentElement.scrollWidth, doc.body.scrollWidth)
   const overflow = Math.max(0, contentWidth - frameWidth)

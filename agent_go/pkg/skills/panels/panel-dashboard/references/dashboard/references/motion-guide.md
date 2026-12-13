@@ -31,7 +31,7 @@ Seek to the middle, rewind and return to the same point. Check that labels and m
 
 A page is a motion dashboard when its code uses `report.motion.create` or the
 MotionControls toolbar; there is no label to set. The server notices it on save
-and lists the page only in the left menu's Dashboards, with a play icon; it opens full width. It is the same dashboard and live
+and lists the page only in the left menu's Apps, with a play icon; it opens full width. It is the same dashboard and live
 link, with the same Share and access rules. Removing playback from the code moves
 it back to an ordinary dashboard.
 

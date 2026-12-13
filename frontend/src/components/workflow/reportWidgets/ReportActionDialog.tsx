@@ -14,8 +14,8 @@ const text = (value: unknown): string => typeof value === 'string' ? value : val
 const terminal = (status?: string) => status === 'completed' || status === 'failed'
 const waiting = (call: CallState) => Boolean(call.pending_inputs && call.pending_inputs.length)
 
-/** Native form for one published function of the dashboard's own project. The
- * server resolves the project from the dashboard record; this component only
+/** Native form for one published function of the app's own project. The
+ * server resolves the project from the app record; this component only
  * names the function. Submit runs it as the signed-in person. */
 export function ReportActionDialog({ resourceId, request, theme, onClose }: { resourceId: string; request: ActionRequest; theme?: { vars: Record<string, string>; mode?: string }; onClose: () => void }) {
   const user = useAuthStore(state => state.user)
@@ -38,7 +38,7 @@ export function ReportActionDialog({ resourceId, request, theme, onClose }: { re
         const { data } = await api.get<{ functions?: FunctionInfo[] }>(`${base}/functions`)
         if (!alive.current) return
         const found = (data.functions ?? []).find(fn => fn.name === request.name)
-        if (!found) { setLoadError(`This dashboard's project has no function named ${request.name} that you can use.`); return }
+        if (!found) { setLoadError(`This app's project has no function named ${request.name} that you can use.`); return }
         setInfo(found)
         setFields(buildActionFields(found.input_schema, request.defaults))
       } catch (reason) {

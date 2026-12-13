@@ -7,7 +7,7 @@ import { MotionDashboardVideoActions, useMotionPage } from './MotionDashboardVid
 
 const iconButton = 'inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-background/95 text-muted-foreground shadow-sm backdrop-blur-sm transition-colors hover:bg-muted hover:text-foreground'
 
-/** The dashboard's own link from the server (its short link when it has one), opened in the system browser from the
+/** The app's own link from the server (its short link when it has one), opened in the system browser from the
  * Mac app or in a new tab on the website. */
 async function openInBrowser(workspace: string, path?: string) {
   try {
@@ -15,15 +15,15 @@ async function openInBrowser(workspace: string, path?: string) {
     const rows = (data.dashboards || []).filter(row => row.short_url || row.url)
     const row = (path && rows.find(item => item.document_path === path)) || (!path && (rows.find(item => item.dashboard_id === 'overview') || rows[0])) || undefined
     const link = row?.short_url || row?.url
-    if (!link) { useChatStore.getState().addToast('This dashboard has no link yet.', 'info'); return }
+    if (!link) { useChatStore.getState().addToast('This app has no link yet.', 'info'); return }
     if (window.electronAPI?.openExternal) window.electronAPI.openExternal(link)
     else window.open(link, '_blank', 'noopener,noreferrer')
   } catch {
-    useChatStore.getState().addToast('Could not get this dashboard’s link.', 'error')
+    useChatStore.getState().addToast('Could not get this app’s link.', 'error')
   }
 }
 
-/** A project's dashboard full width in the main area, opened from the left menu. Its own header carries the title,
+/** A project's app full width in the main area, opened from the left menu. Its own header carries the title,
  * Open in browser, Refresh and × (back to the agent); no second header on top. */
 export default function ProjectDashboardPage() {
   const page = useProjectDashboardPage(state => state.page)

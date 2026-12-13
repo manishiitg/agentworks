@@ -53,13 +53,13 @@ export function DashboardsPage({ navigationActive = true, embedded = false }: { 
     try {
       await api.post('/api/dashboards', { action: 'delete', workspace: row.workspace, dashboard_id: row.dashboard_id })
       setConfirmDelete(null); refresh()
-    } catch { setDeleteError(`Could not delete this ${embedded ? 'dashboard' : 'artifact'}. Try again.`) }
+    } catch { setDeleteError(`Could not delete this ${embedded ? 'app' : 'artifact'}. Try again.`) }
     finally { setDeleting(null) }
   }
 
   // The Company page's Dashboards tab lists dashboards and motion dashboards only, never Artifacts (owner, 6 Dec 2026).
   const listed = embedded ? rows?.filter(row => !row.artifact) ?? null : rows
-  const noun = embedded ? 'dashboard' : 'artifact'
+  const noun = embedded ? 'app' : 'artifact'
   const search = query.trim().toLocaleLowerCase()
   const visible = listed?.filter(row => [dashboardTitle(row), row.project_title]
     .some(value => value?.toLocaleLowerCase().includes(search))) ?? []
@@ -77,7 +77,7 @@ export function DashboardsPage({ navigationActive = true, embedded = false }: { 
         <div className="mb-7 flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <h2 className="text-2xl font-semibold tracking-tight">Your {noun}s</h2>
-            <p className="mt-1.5 text-sm text-muted-foreground">Published by you. Shared by your team.</p>
+            <p className="mt-1.5 text-sm text-muted-foreground">Created by you or shared by your team.</p>
           </div>
           <div className="flex w-full items-center gap-2 sm:w-auto">
             <div className="relative min-w-0 flex-1 sm:w-72">
@@ -88,7 +88,7 @@ export function DashboardsPage({ navigationActive = true, embedded = false }: { 
             <button type="button" onClick={refresh} disabled={rows === null && !failed} aria-label={`Refresh ${noun}s`} title={`Refresh ${noun}s`} className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"><RefreshCw aria-hidden="true" className="h-4 w-4" /></button>
           </div>
         </div>
-        {failed && <p role="alert" className="rounded-lg border border-border p-4 text-sm">{embedded ? 'Dashboards' : 'Artifacts'} could not be loaded. Use Refresh to try again.</p>}
+        {failed && <p role="alert" className="rounded-lg border border-border p-4 text-sm">{embedded ? 'Apps' : 'Artifacts'} could not be loaded. Use Refresh to try again.</p>}
         {!failed && rows === null && <p role="status" className="py-8 text-sm text-muted-foreground">Loading {noun}s…</p>}
         {partial && <p role="status" className="mb-5 rounded-lg border border-border p-3 text-sm text-muted-foreground">Some projects could not be loaded. Use Refresh to try again.</p>}
         {listed && search && <p role="status" className="mb-5 text-sm text-muted-foreground">{visible.length} {visible.length === 1 ? noun : `${noun}s`} found</p>}
@@ -101,7 +101,7 @@ export function DashboardsPage({ navigationActive = true, embedded = false }: { 
         {listed?.length === 0 && !search && <div className="rounded-xl border border-dashed border-border px-5 py-10 text-center">
           <Globe2 aria-hidden="true" className="mx-auto mb-3 h-6 w-6 text-muted-foreground" />
           <h3 className="text-sm font-medium">Your {noun}s will appear here</h3>
-          <p className="mt-1 text-sm text-muted-foreground">{embedded ? 'Dashboards and motion dashboards' : 'Artifacts'} you publish or your team shares will appear here automatically.</p>
+          <p className="mt-1 text-sm text-muted-foreground">{embedded ? 'Apps you create or can open through your company will appear here.' : 'Artifacts you create or your team shares will appear here.'}</p>
         </div>}
         {listed && <div className="space-y-8">{PRODUCT_GROUPS.map(product => {
           const productItems = visible.filter(row => row.product === product.id)

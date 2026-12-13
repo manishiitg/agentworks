@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, type ReactNode } from 'react'
-import { BarChart3, Bot, Building2, DollarSign, ExternalLink, KeyRound, Puzzle, Settings2, Users, X } from 'lucide-react'
+import { LayoutGrid, Bot, Building2, DollarSign, ExternalLink, KeyRound, Puzzle, Settings2, Users, X } from 'lucide-react'
 import { useAuthStore } from '../../../stores/useAuthStore'
 import { useCanReviewCode } from '../../../hooks/useCanReviewCode'
 import { connectedLocations, useConnectedWorkStore } from '../../../stores/useConnectedWorkStore'
@@ -19,10 +19,10 @@ const TeamsOverviewPage = lazy(() => import('../../../components/workspace/Teams
 
 /**
  * Company (owner, 6 Dec 2026): the left menu's one entry for what the whole company shares, in tabs, replacing the
- * Bots row. Bots, Vault's Company keys, Dashboards and Costs show here; Brain is a full screen with its own chat, so its
+ * Bots row. Bots, Vault's Company keys, Apps and Costs show here; Brain is a full screen with its own chat, so its
  * tab opens it. Vault's tab is the Company keys everyone can read (the server decides who changes them); Manage Vault
  * opens the full Vault screen for the people it admits (admins and Vault readers). Costs is for admins (and project
- * reviewers), the same people the server already shows it to. Apps is for admins: the company's apps every project
+ * reviewers), the same people the server already shows it to. Connections is for admins: the company's apps every project
  * offers with one-click Connect (#6340), then the Google and Slack sign-in apps everyone connects their own account
  * through (#6306); the server's admin check decides, the tab only hides it.
  */
@@ -51,9 +51,9 @@ function CompanyTabs() {
     ...(!local ? [{ id: 'skills' as const, label: 'Skills', icon: <Puzzle aria-hidden="true" className="h-3.5 w-3.5" /> }] : []),
     ...(hasVault ? [{ id: 'vault' as const, label: 'Vault', icon: <VaultMark className="h-3.5 w-3.5" /> }] : []),
     { id: 'teams', label: 'Teams', icon: <Users aria-hidden="true" className="h-3.5 w-3.5" /> },
-    { id: 'dashboards', label: 'Dashboards', icon: <BarChart3 aria-hidden="true" className="h-3.5 w-3.5" /> },
+    { id: 'dashboards', label: 'Apps', icon: <LayoutGrid aria-hidden="true" className="h-3.5 w-3.5" /> },
     ...(canSeeCosts ? [{ id: 'costs' as const, label: 'Costs', icon: <DollarSign aria-hidden="true" className="h-3.5 w-3.5" /> }] : []),
-    ...(isAdmin ? [{ id: 'signin' as const, label: 'Apps', icon: <KeyRound aria-hidden="true" className="h-3.5 w-3.5" /> }] : []),
+    ...(isAdmin ? [{ id: 'signin' as const, label: 'Connections', icon: <KeyRound aria-hidden="true" className="h-3.5 w-3.5" /> }] : []),
   ]
   const current = tabs.some(item => item.id === tab) ? tab : tabs[0].id
   useEffect(() => { if (current !== tab) show(current) }, [current, tab, show])

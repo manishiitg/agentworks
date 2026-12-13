@@ -83,11 +83,11 @@ const (
 func crewDashboardKind(row crewTeamDashboard) (key, label string) {
 	switch {
 	case row.Motion:
-		return "motion", "Motion"
+		return "motion", "App with playback"
 	case row.Artifact:
 		return "artifact", "Artifact"
 	}
-	return "dashboard", "Dashboard"
+	return "dashboard", "App"
 }
 
 // crewDashboardsTabWho is the "Who can open it" line: the people who work with the owner (the Team), and the people or

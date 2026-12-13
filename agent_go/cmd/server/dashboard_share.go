@@ -338,11 +338,11 @@ func (api *StreamingAPI) applyRunShare(ctx context.Context, claims *UserClaims, 
 	stage = "dashboard"
 	if mode != runSharePrivate && !hasDashboard(ctx, target.Root) {
 		if target.Kind == "crew" && !createDashboard {
-			return runShareState{NeedsDashboard: true}, dashboardFailure(409, "Create a dashboard for this project before sharing it. Ask the owner whether to create a standard dashboard, then retry with create_dashboard=true only if they agree.")
+			return runShareState{NeedsDashboard: true}, dashboardFailure(409, "Create an app for this project before sharing it. Ask the owner whether to create a standard app, then retry with create_dashboard=true only if they agree.")
 		}
 		if _, generated, defaultErr := api.ensureDefaultDashboard(ctx, claims, target); defaultErr != nil || !hasDashboard(ctx, target.Root) {
 			cause = defaultErr
-			return runShareState{}, dashboardFailure(409, "this project has no published dashboard and a standard one could not be made; build and publish a dashboard, then share it")
+			return runShareState{}, dashboardFailure(409, "Could not create a standard app. Build an app in this project, then share it.")
 		} else {
 			madeDefault = generated
 		}
@@ -353,7 +353,7 @@ func (api *StreamingAPI) applyRunShare(ctx context.Context, claims *UserClaims, 
 	if err == nil {
 		state.Previous = &before
 		if madeDefault {
-			state.Note = "Shared its standard dashboard; you can build your own later."
+			state.Note = "Shared its standard app. You can build your own later."
 		}
 	}
 	return state, err

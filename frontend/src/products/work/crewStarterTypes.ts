@@ -22,7 +22,7 @@ export const CREW_STARTER_TYPES = [
     shortcuts: [
       { id: 'files', label: 'Files' },
       { id: 'browser', label: 'Browser' },
-      { id: 'dashboard', label: 'Project dashboard' },
+      { id: 'dashboard', label: 'Project app' },
       { id: 'mcp:connected', label: 'MCPs' },
     ],
   },
@@ -79,7 +79,7 @@ export const CREW_STARTER_TYPES = [
     shortcuts: [
       { id: 'schedules', label: 'Automations' },
       { id: 'mcp:folders', label: 'Folders' },
-      { id: 'dashboard', label: 'Project dashboard' },
+      { id: 'dashboard', label: 'Project app' },
       { id: 'memory:memory', label: 'Memory' },
     ],
   },

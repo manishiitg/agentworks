@@ -4,9 +4,9 @@ For the project's live Dashboard, call `dashboard` with `action=link` and no doc
 use its returned `url`. Do not pass `db/reports/index.html` to `files action=link`:
 that would open a restricted generic HTML preview instead of the full Dashboard
 runtime, and the file-link tool rejects that Dashboard entry path. The dedicated
-Dashboard URL renders the Dashboard full-page and uses the normal AgentWorks SSO;
+Dashboard URL renders the App full-page and uses the normal AgentWorks SSO;
 do not add a separate publish password or login to this internal URL. Publicly
-hosted static Dashboards remain a separate publish flow with their own visibility
+hosted static Apps remain a separate publish flow with their own visibility
 controls.
 
 

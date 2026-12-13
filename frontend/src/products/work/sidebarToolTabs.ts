@@ -59,7 +59,7 @@ export const SIDEBAR_PAGE_DEFAULT_TITLES: Record<SidebarPageKind, string> = {
   team: 'Team',
   deploys: 'Deploys',
   workflows: 'Workflows',
-  dashboard: 'Dashboard',
+  dashboard: 'App',
   file: 'File',
 }
 

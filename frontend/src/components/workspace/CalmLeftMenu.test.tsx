@@ -162,7 +162,7 @@ describe('Calm left menu (#4797)', () => {
     mocks.apiGet.mockResolvedValue({ data: { dashboards: [] } })
 
     await act(async () => root.render(<SidebarProjectDashboards projectId="demo" />))
-    const toggle = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Dashboards · 8'))!
+    const toggle = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Apps · 8'))!
     expect(toggle).toBeTruthy()
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
 
@@ -172,7 +172,7 @@ describe('Calm left menu (#4797)', () => {
     expect(host.textContent).toContain('Dashboard 5')
     expect(host.textContent).not.toContain('Dashboard 6')
 
-    const showAllBtn = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('All 8 dashboards…'))!
+    const showAllBtn = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('All 8 apps…'))!
     expect(showAllBtn).toBeTruthy()
     await act(async () => showAllBtn.click())
     expect(host.querySelectorAll('[role="listitem"]')).toHaveLength(8)
@@ -202,7 +202,7 @@ describe('Calm left menu (#4797)', () => {
     expect(mocks.crewDashboardsTab).toHaveBeenCalledTimes(1)
     expect(mocks.crewDashboardsTab).toHaveBeenCalledWith({ project: 'demo', connection: undefined }, 'sidebar')
 
-    const toggle = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Dashboards · 2'))!
+    const toggle = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Apps · 2'))!
     expect(toggle).toBeTruthy()
     await act(async () => toggle.click())
     expect(host.textContent).toContain('Sales')
@@ -229,7 +229,7 @@ describe('Calm left menu (#4797)', () => {
 
     await act(async () => root.render(<SidebarProjectDashboards projectId="demo" />))
     expect(mocks.crewDashboardsTab.mock.calls.map(c => c[1])).toEqual(['sidebar', 'dashboard', 'motion'])
-    const toggle = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Dashboards · 2'))!
+    const toggle = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Apps · 2'))!
     expect(toggle).toBeTruthy()
   })
 })

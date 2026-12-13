@@ -78,16 +78,16 @@ func dashboardToolDefinitions(add func(string, string, bool, bool, map[string]an
 		}
 		descriptions := map[string]string{
 			"undelete": "Bring back a dashboard or Artifact deleted from this project, as it was (the Artifacts page's Undo). Public and short links made before the delete stay off.",
-			"delete":   "Delete this dashboard definition and disable its public and short links. Keeps its files, run history and project functions. The person asking in chat is approval; no second confirmation is needed.",
+			"delete":   "Delete this app definition and disable its public and short links. Keeps its files, run history and project functions. The person asking in chat is approval; no second confirmation is needed.",
 			"upload":   "Upload an attachment to a project using the same route and limits as its chat. The server selects the caller’s upload area. Requires current project access and crews:run or crews:write. Returns a saved path for chat/functions; never edits dashboard source.",
-			"list":     "Discover accessible dashboards, with project identities, document paths and authenticated live URLs. Only managed definitions are listed.",
-			"get":      "Read a dashboard bundle and revision, or an earlier revision from its history.",
-			"create":   "Create a managed React TSX dashboard from index.tsx (dashboard action=catalog). It is live at once: there is no draft or publish step. The server compiles and hosts it in Dashboards; no separate npm app/server. TSX is for live dashboards with data, buttons and functions; HTML (index.html) is for a quick shareable page. JSON dashboards are not supported. The reply's check lists problems to fix with update. Does not select new data sources. Uses existing workflow/Flow/project authoring consent and current project edit access.",
+			"list":     "Discover accessible apps and artifacts, with project identities, document paths and authenticated live URLs. Only managed definitions are listed.",
+			"get":      "Read an app bundle and revision, or an earlier revision from its history.",
+			"create":   "Create a managed React TSX app (including a dashboard) from index.tsx (dashboard action=catalog). It is live at once: there is no draft or publish step. The server compiles and hosts it in Apps. TSX is for live apps with data, buttons and functions; HTML (index.html) is for a quick shareable page. JSON dashboards are not supported. The reply's check lists problems to fix with update. Does not select new data sources. Uses existing workflow/Flow/project authoring consent and current project edit access.",
 			"update":   "Update supplied files/title and optionally remove files, preserving omitted files; edits changes a few words without resending a file. Creates an immutable revision that everyone who opens the dashboard sees at once; the reply's check lists problems to fix.",
-			"validate": "Validate the exact dashboard revision with the same HTML, SQL schema and referenced-file checks as the app Builder.",
-			"preview":  "Render the exact dashboard revision with the app's real browser runtime; returns state, data/script errors and screenshots. Requires project edit rights, dashboards:read and runs:execute (live scripts may use your allowed selected sources).",
+			"validate": "Validate the exact app revision with the same HTML, SQL schema and referenced-file checks as the app Builder.",
+			"preview":  "Render the exact app revision with the app's real browser runtime; returns state, data/script errors and screenshots. Requires project edit rights, dashboards:read and runs:execute (live scripts may use your allowed selected sources).",
 			"restore":  "Go back to an earlier revision from the dashboard's history (validated first), using the current revision as a concurrency check.",
-			"link":     "Return a dashboard's authenticated live URL directly. Recipients need current project access; URLs grant no access and contain no credential.",
+			"link":     "Return an app's authenticated live URL directly. Recipients need current project access; URLs grant no access and contain no credential.",
 		}
 		add(name, descriptions[action], dashboardMutation(action), false, props, required...)
 	}

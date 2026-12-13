@@ -41,8 +41,8 @@ it('adds an app from the picker and says it now shows in every project', async (
     .mockResolvedValueOnce(list([{ name: 'Linear', needs_company_app: false, ready: true, in_catalog: true }], [{ name: 'Asana', needs_company_app: true }]))
   apiPut.mockResolvedValueOnce({ data: { added: 'Linear' } })
   const host = await render()
-  expect(host.textContent).toContain('No company apps yet')
-  await act(async () => { button(host, 'Add apps').click() })
+  expect(host.textContent).toContain('No connections yet')
+  await act(async () => { button(host, 'Add connection').click() })
   expect(host.textContent).toContain('Ready right away')
   expect(host.textContent).toContain('Needs a company app')
   await act(async () => { button(host, 'Linear').click() })
@@ -100,7 +100,7 @@ it('makes an app one company account from the company Vault and closes access re
   expect(apiDelete).toHaveBeenCalledWith('/api/admin/company-app-requests/r1')
 })
 
-it('lists each built-in app once, with one Add apps button (#7339)', async () => {
+it('lists each built-in app once, with one Add connection button (#7339)', async () => {
   apiGet.mockResolvedValueOnce({ data: { redirect_uri: REDIRECT, apps: [], catalog: [],
     builtins: [{ name: 'Google', kind: 'google', ready: false }, { name: 'Slack', kind: 'slack', ready: true }, { name: 'Brain', kind: 'brain', ready: true }] } })
   const host = await render()
@@ -111,5 +111,5 @@ it('lists each built-in app once, with one Add apps button (#7339)', async () =>
   expect(host.querySelector('[data-testid="company-builtin-Slack"]')).toBeNull()
   expect(host.querySelector('[data-testid="company-builtin-Brain"]')).toBeTruthy()
   expect(host.textContent).not.toContain('Sign-in apps tab')
-  expect(Array.from(host.querySelectorAll('button')).filter(b => b.textContent === 'Add apps').length).toBe(1)
+  expect(Array.from(host.querySelectorAll('button')).filter(b => b.textContent === 'Add connection').length).toBe(1)
 })
