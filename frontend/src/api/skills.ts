@@ -66,7 +66,7 @@ export interface PluginRecord { hidden?: boolean; scope?: PluginInventory['scope
 export interface PackageAction {
   scope?: PluginInventory['scope']
   include_inventory?: boolean
-  action: 'list' | 'inspect' | 'install' | 'remove' | 'rollback' | 'hide' | 'show'
+  action: 'resolve' | 'list' | 'inspect' | 'install' | 'remove' | 'rollback' | 'hide' | 'show'
   source?: string
   archive?: string
   choice?: string
@@ -75,7 +75,7 @@ export interface PackageAction {
   digest?: string
   selected?: string[]
 }
-export interface PackageResponse { personal_available?: boolean; personal?: PluginRecord[]; inventory?: Record<string, PluginInventory>; installed: PluginRecord[]; preview?: PackageRelease & { choices?: string[] } }
+export interface PackageResponse { plugins?: { id: string; digest: string; state: string }[]; personal_available?: boolean; personal?: PluginRecord[]; inventory?: Record<string, PluginInventory>; installed: PluginRecord[]; preview?: PackageRelease & { choices?: string[] } }
 
 export const skillsApi = {
   packages: async (workspacePath: string, request: PackageAction): Promise<PackageResponse> => {
