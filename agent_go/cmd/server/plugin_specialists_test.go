@@ -13,6 +13,7 @@ func (f specialistFixture) Execute(c context.Context, t specialistTask) (string,
 	return f(c, t)
 }
 func TestPluginSpecialistRun(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
 	a := specialistApproval{"owner", "project", "host", "install", "permission", "run", time.Now().Add(time.Minute), 10, 1, 100}
 	task := specialistTask{"review", "review the sample", "cli", "exact", "chosen", 6, 1, 50}
 	other := specialistTask{"critic", "critique the sample", "second", "another", "different", 5, 0, 50}
@@ -51,7 +52,12 @@ func TestPluginSpecialistRun(t *testing.T) {
 	if _, err = newSpecialistRun(a, []specialistTask{task, task}, inspect); err == nil {
 		t.Fatal("duplicate role")
 	}
-	s, _ = newSpecialistRun(a, []specialistTask{task}, inspect)
+	a.Run += "x"
+	current = a
+	s, err = newSpecialistRun(a, []specialistTask{task}, inspect)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if got, err := s.runNext(parent, specialistFixture(func(context.Context, specialistTask) (string, error) {
 		current.Revision = "revoked"
 		return "withhold", nil
@@ -59,7 +65,12 @@ func TestPluginSpecialistRun(t *testing.T) {
 		t.Fatal("stale result")
 	}
 	current = a
-	s, _ = newSpecialistRun(a, []specialistTask{task}, inspect)
+	a.Run += "x"
+	current = a
+	s, err = newSpecialistRun(a, []specialistTask{task}, inspect)
+	if err != nil {
+		t.Fatal(err)
+	}
 	started := make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
