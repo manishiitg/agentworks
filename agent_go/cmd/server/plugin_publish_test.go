@@ -106,14 +106,14 @@ func TestCatalogBundleAccess(t *testing.T) {
 	markOwnChatTurn(session, "owner", externalCommandCrewRoot, true)
 	defer markOwnChatTurn(session, "owner", externalCommandCrewRoot, false)
 	read := installedSkillResolver(externalCommandCrewRoot, session, "owner")
-	selected := selectedSkillResolver(externalCommandCrewRoot, session, "owner", "first", "plugins/sample/123/first/SKILL.md")
+	selected := selectedSkillResolver(externalCommandCrewRoot, session, "owner", "plugins/sample/123/first/SKILL.md")
 	if file, e := selected("first", ""); e != nil || !strings.Contains(file.Content, "private guide") || strings.Contains(file.Content, "description:") {
 		t.Fatal("selected guide", e)
 	}
 	if file, e := selected("first", "references/note.md"); e != nil || file.Content != "private note" {
 		t.Fatal("selected reference", e)
 	}
-	stale := selectedSkillResolver(externalCommandCrewRoot, session, "owner", "first", "plugins/sample/old/first/SKILL.md")
+	stale := selectedSkillResolver(externalCommandCrewRoot, session, "owner", "plugins/sample/old/first/SKILL.md")
 	if _, e := stale("first", ""); e == nil {
 		t.Fatal("substituted guide")
 	}

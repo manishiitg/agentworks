@@ -61,3 +61,13 @@ func TestPluginCompatibility(t *testing.T) {
 		fallback(sk)
 	}
 }
+
+func TestPluginAttachmentConflict(t *testing.T) {
+	const file = "plugins/tools/digest/sample/SKILL.md"
+	if !conflictingPluginAttachment(file, "sample", "") || !conflictingPluginAttachment(file, "sample", "other") {
+		t.Fatal("a replacement would shadow the selected release")
+	}
+	if conflictingPluginAttachment(file, "other", "") || conflictingPluginAttachment(file, "sample", skills.PluginProjectionID(file)) || conflictingPluginAttachment("", "sample", "") {
+		t.Fatal("unexpected attachment removal")
+	}
+}

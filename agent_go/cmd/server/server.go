@@ -5400,7 +5400,7 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 				// read_skill can also serve a skill installed in this workspace
 				// but not attached, so a router skill names the specialists and
 				// the agent asks by name instead of shelling out to a path.
-				if err := llmAgent.SetInstalledSkillResolver(chatWorkingFolder, selectedSkillResolver(chatWorkingFolder, sessionID, pluginActor, req.requestedSkillName, req.pluginTurn.file)); err != nil {
+				if err := llmAgent.SetInstalledSkillResolver(chatWorkingFolder, selectedSkillResolver(chatWorkingFolder, sessionID, pluginActor, req.pluginTurn.file)); err != nil {
 					logfWithContext(queryLogCtx, "[SKILLS] Failed to configure installed-skill resolver: %v", err)
 				}
 			}
@@ -5421,7 +5421,16 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 					attached = agentprofiles.FeatureSkillsForSession(resolvedProfile.Definition, attached)
 					attached = append(attached, browserinstructions.ProjectMemorySkill(currentUserIsReadOnly))
 				}
-				attached = slices.DeleteFunc(attached, func(s *llmtypes.Skill) bool { return s != nil && skillWithoutItsTools(s.Name, req) })
+				attached = slices.DeleteFunc(attached, func(s *llmtypes.Skill) bool {
+					if s == nil {
+						return false
+					}
+					if conflictingPluginAttachment(req.pluginTurn.file, s.Name, s.Metadata["agentworks-release"]) {
+						logfWithContext(queryLogCtx, "[PLUGINS] event=skip_attachment session=%s reason=selected_release_mismatch", sessionID)
+						return true
+					}
+					return skillWithoutItsTools(s.Name, req)
+				})
 				if len(attached) > 0 {
 					attachedNames := make([]string, 0, len(attached))
 					for _, s := range attached {

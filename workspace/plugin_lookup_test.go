@@ -56,7 +56,7 @@ func TestPluginLookupScale(t *testing.T) {
 			if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &result) != nil || len(result.Documents) != want || name != "" && want == 1 && result.Documents[0].Name != name {
 				t.Fatalf("size=%d status=%d returned=%d", size, w.Code, len(result.Documents))
 			}
-			t.Logf("installed=%d targeted=%t returned=%d response_bytes=%d elapsed_us=%d", size, name != "", want, w.Body.Len(), elapsed.Microseconds())
+			t.Logf("VERIFY-METRIC: installed=%d targeted=%t returned=%d response_bytes=%d elapsed_us=%d", size, name != "", want, w.Body.Len(), elapsed.Microseconds())
 			return w.Body.Len()
 		}
 		full := lookup("", size)
