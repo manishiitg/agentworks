@@ -4,6 +4,8 @@ import { createPortal } from 'react-dom'
 import { ChevronRight, Cog, FileText, Globe, LayoutDashboard, ListChecks, MoreHorizontal, PanelRight, PinOff, Rocket, Terminal as TerminalIcon, Users, Workflow, X } from 'lucide-react'
 import { AgentActionsMenu, useCrewAgentsStore, type CrewAgentRow, type CrewClosedAgent } from '../chat/AgentCard'
 import { AgentMark, latestTime } from '../chat/AgentIcon'
+import { ownerShortName } from '../chat/chatTabName'
+import { Avatar } from '../ui/Avatar'
 import { agentTeamShareFromRow } from '../chat/AgentInTeamMark'
 import { useAgentMenuState, type AgentMenuState } from '../chat/agentMenuState'
 import { useChatStore } from '../../stores/useChatStore'
@@ -209,6 +211,7 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
   const localHiddenExpansion = useState(false)
   const [showHidden, setShowHidden] = hiddenExpansion ?? localHiddenExpansion
   const [showClosed, setShowClosed] = useState(false)
+  const [showSharedWithMe, setShowSharedWithMe] = useState(true)
   const [dragging, setDragging] = useState<string | null>(null)
   const [draggingGroup, setDraggingGroup] = useState<string | null>(null)
   const [dropOn, setDropOn] = useState('')
@@ -414,6 +417,18 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
   // Paired teammate chats live directly in the reorderable sidebar list so people can drag, reorder, or group them (#6007).
   const pairedTeammates = teammates.filter(agent => Boolean(pairJoinFor(agent)))
   const pairedTheirClosed = theirClosed.filter(agent => Boolean(pairJoinForKey(agent.key)))
+  // #7540: show explicitly shared teammate chats (Can pair and Can view) under Shared with me in the left menu,
+  // excluding chats already shown as paired tabs or nested teammate forks so nothing appears twice.
+  const shownSharedKeys = new Set<string>([
+    ...pairedTeammates.map(agent => teammateKeys[agent.tabId] || agent.key || ''),
+    ...pairedTheirClosed.map(agent => agent.key),
+    ...agents.filter(agent => Boolean(agent.forkedFrom && agent.ownerId)).map(agent => agent.key || ''),
+  ].filter(Boolean))
+  const sharedWithMe = (team?.agents || []).filter(item => {
+    if (item.mine || !item.chat_invited) return false
+    const targetKey = item.watch_key || item.key
+    return !shownSharedKeys.has(targetKey) && !shownSharedKeys.has(item.key)
+  })
   const ungroupedPairTeammates = pairedTeammates.filter(agent => !groupOf(agent))
   const topDragKey = (agent: CrewAgentRow) => agent.actions?.orderKey || (agent.ownerId ? agent.key : undefined)
   const grouped = new Set(Object.keys(groups))
@@ -895,6 +910,35 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
     {editable && failed && !naming && <p role="alert" className="px-2 py-1 text-[11px] text-destructive">{failed}</p>}
     {editable && forkFailed && <p role="alert" className="px-2 py-1 text-[11px] text-destructive">{forkFailed.message}{' '}
       <button type="button" className="font-medium underline" onClick={forkFailed.retry}>Try again</button></p>}
+    {/* Explicitly shared teammate chats (Pair and View) (#7540). */}
+    {sharedWithMe.length > 0 && <>
+      <button type="button" aria-expanded={showSharedWithMe} onClick={() => setShowSharedWithMe(value => !value)} className={sidebarAgentDisclosureClass}>
+        <ChevronRight aria-hidden="true" className={`h-3 w-3 transition-transform ${showSharedWithMe ? 'rotate-90' : ''}`} />Shared with me · {sharedWithMe.length}
+      </button>
+      {showSharedWithMe && <div role="group" aria-label="Shared with me" className="space-y-0.5 pl-1">
+        {sharedWithMe.map(item => {
+          const targetKey = item.watch_key || item.key
+          const person = team?.people?.find(p => p.user_id === item.owner_id)
+          const owner = ownerShortName(person?.name || item.owner_name || 'Teammate')
+          const active = isSelectedProject && !nativeShown && !shownToolTab && Boolean(activeTab.key && (activeTab.key === targetKey || activeTab.key === item.key))
+          const isPair = Boolean(item.can_pair_write)
+          return <button
+            key={item.id || targetKey}
+            type="button"
+            aria-current={active ? 'page' : undefined}
+            title={`${owner}'s ${item.name} · ${isPair ? 'Can pair' : 'Can view'}`}
+            onClick={() => { openTeammateAgent(projectId, targetKey, item.owner_id); closeDrawer() }}
+            className={`flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs transition-colors ${active ? sidebarSelectedRowClass : 'text-foreground/85 hover:bg-muted/70 hover:text-foreground'}`}
+          >
+            <Avatar {...person} name={person?.name || item.owner_name || owner} connection={teamState?.target?.connection || connectionId} className="h-4 w-4 shrink-0 text-[8px]" />
+            <span className="min-w-0 flex-1 truncate">{owner} · {item.name}</span>
+            <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium leading-none ${isPair ? 'bg-success/15 text-success' : 'bg-muted text-muted-foreground'}`}>
+              {isPair ? 'Pair' : 'View'}
+            </span>
+          </button>
+        })}
+      </div>}
+    </>}
     {/* Closed agents (no tab here) open again from this list. */}
     {closed.length > 0 && <button type="button" aria-expanded={showClosed} onClick={() => setShowClosed(value => !value)}
       className={sidebarAgentDisclosureClass}>

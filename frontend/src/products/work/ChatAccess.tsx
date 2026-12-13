@@ -56,23 +56,55 @@ export function ChatAccess({ projectId, target, agent, people, requests = [], cl
       {projectId && <HeaderAgentSharing projectId={projectId} agentKey={agent.key} bare hideShareChoice={embedded} onSetup={close} />}
       <div className="flex items-center justify-between gap-2 border-t border-border pt-2.5">
         <h3 className="font-semibold">{embedded ? (agent.in_team ? 'Pairing' : 'Chat access') : 'This chat'}</h3>
-        <button type="button" className={control+' border border-border'} onClick={() => {setError('');setMode('manage')}}>
-          {ids.length ? 'Manage access' : agent.in_team ? 'Invite to pair' : 'Share chat'}
-        </button>
+        {embedded ? (
+          !!choices.length && <button type="button" disabled={busy} className={control + ' inline-flex items-center gap-1 border border-border'} onClick={() => choose('')}>
+            <Plus aria-hidden className="h-3.5 w-3.5" />Invite
+          </button>
+        ) : (
+          <button type="button" className={control+' border border-border'} onClick={() => {setError('');setMode('manage')}}>
+            {ids.length ? 'Manage access' : agent.in_team ? 'Invite to pair' : 'Share chat'}
+          </button>
+        )}
       </div>
-      <div className="space-y-1 break-words text-muted-foreground">
-        {!ids.length && (agent.in_team
-          ? <p>{embedded ? 'No one is pairing right now.' : 'Teammates can read this chat. Pair to let someone send messages here.'}</p>
-          : <p className="flex items-center gap-1"><Lock aria-hidden className="h-3 w-3" />Only you can read this chat.</p>)}
-        {grants['*'] && <p>{grants['*'] === 'participate' ? 'Everyone on the team can pair.' : 'Everyone on the team can view.'}</p>}
-        {(['view','participate'] as const).map(value => {
-          if (grants['*'] === 'participate' || grants['*'] === value) return null
-          const list = ids.filter(id => id !== '*' && grants[id] === value)
-          return list.length ? <p key={value}>{value === 'view' ? 'Can view' : 'Can pair'}: {list.slice(0,2).map(name).join(', ')}{list.length > 2 && ` +${list.length-2}`}</p> : null
-        })}
-      </div>
-      {agent.can_pair_write && <button type="button" disabled={busy} className={control+' text-destructive'}
-        onClick={() => void run(() => crewPairManage(target, {agent_id: agent.id, action: 'stop'}), true)}>Stop pairing</button>}
+      {embedded ? <>
+        {ids.length > 0 ? <div className="space-y-1.5">
+          {ids.map(id => <div key={id}>
+            <div className="flex items-center gap-2">
+              {identity(id)}
+              {id !== '*' && grants['*'] === 'participate' ? <span className="text-muted-foreground">Pair</span> :
+                <select className={permission} aria-label={'Access for '+name(id)} value={grants[id]} disabled={busy}
+                  onChange={e => void grant(id, e.target.value as Level)}>{levels}</select>}
+              {id !== '*' && <button type="button" disabled={busy} className={control} aria-label={'Remove invite for '+name(id)}
+                title="Remove personal invite" onClick={() => void grant(id, 'revoke')}><X aria-hidden className="h-4 w-4" /></button>}
+            </div>
+            {id !== '*' && grants['*'] && <p className="pl-8 text-[11px] text-muted-foreground">Via Team: {grants['*'] === 'view' ? 'View' : 'Pair'}</p>}
+          </div>)}
+        </div> : (
+          <p className="text-muted-foreground">{agent.in_team ? 'No one is pairing right now.' : <span className="inline-flex items-center gap-1"><Lock aria-hidden className="h-3 w-3" />Only you can read this chat.</span>}</p>
+        )}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+          {grants['*'] ? <button type="button" className={control} disabled={busy} onClick={() => void grant('*', 'revoke')}>Stop team access</button>
+            : <button type="button" className="py-1 text-primary hover:underline disabled:opacity-50" disabled={busy} onClick={() => choose('*')}>Share chat with team</button>}
+          {agent.can_pair_write ? <button type="button" disabled={busy} className={control+' text-destructive'}
+            onClick={() => void run(() => crewPairManage(target, {agent_id: agent.id, action: 'stop'}), true)}>Stop pairing</button>
+            : !!ids.length && <button type="button" className="py-1 text-muted-foreground hover:text-destructive disabled:opacity-50" disabled={busy}
+              onClick={() => void grant('*', 'stop_chat', true)}>Stop sharing chat</button>}
+        </div>
+      </> : <>
+        <div className="space-y-1 break-words text-muted-foreground">
+          {!ids.length && (agent.in_team
+            ? <p>Teammates can read this chat. Pair to let someone send messages here.</p>
+            : <p className="flex items-center gap-1"><Lock aria-hidden className="h-3 w-3" />Only you can read this chat.</p>)}
+          {grants['*'] && <p>{grants['*'] === 'participate' ? 'Everyone on the team can pair.' : 'Everyone on the team can view.'}</p>}
+          {(['view','participate'] as const).map(value => {
+            if (grants['*'] === 'participate' || grants['*'] === value) return null
+            const list = ids.filter(id => id !== '*' && grants[id] === value)
+            return list.length ? <p key={value}>{value === 'view' ? 'Can view' : 'Can pair'}: {list.slice(0,2).map(name).join(', ')}{list.length > 2 && ` +${list.length-2}`}</p> : null
+          })}
+        </div>
+        {agent.can_pair_write && <button type="button" disabled={busy} className={control+' text-destructive'}
+          onClick={() => void run(() => crewPairManage(target, {agent_id: agent.id, action: 'stop'}), true)}>Stop pairing</button>}
+      </>}
       {requests.filter(r => r.agent_id === agent.id && r.status === 'pending').map(r =>
         <div key={r.id} className="space-y-2 rounded-lg bg-muted p-2">
           <p>{r.requester_name || 'A teammate'} wants to pair.</p>
@@ -127,7 +159,7 @@ export function ChatAccess({ projectId, target, agent, people, requests = [], cl
         <button type="button" className={control} disabled={busy} onClick={() => {
           setError('')
           if (person && person !== '*') setPerson('')
-          else { setPerson(''); setQuery(''); setMode('manage') }
+          else { setPerson(''); setQuery(''); setMode(embedded ? 'access' : 'manage') }
         }}>Back</button>
         {!!person && <button type="button" disabled={busy || !valid} className={button} onClick={() => void grant(person,level,true)}>
           {busy ? 'Saving…' : person === '*' ? 'Share with everyone' : 'Send invite'}
