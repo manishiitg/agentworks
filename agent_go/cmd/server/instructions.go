@@ -490,6 +490,9 @@ func installedSkillResolver(workspacePath, session, actor string) mcpagent.Insta
 		if err != nil {
 			return mcpagent.InstalledSkillFile{}, err
 		}
+		if file.CatalogMarker != "" && isOwnerOriginatedTurn(session, actor) {
+			recordCatalogRead(actor, workspacePath, session, skillName, file)
+		}
 		return mcpagent.InstalledSkillFile{
 			Content:        file.Content,
 			Description:    file.Description,

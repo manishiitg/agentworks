@@ -38,6 +38,10 @@ func (api *StreamingAPI) deleteDurableChatSessions(sessionIDs []string) error {
 			continue
 		}
 		if owner != "" {
+			if err := deleteCatalogReads(owner, sessionID); err != nil {
+				errs = append(errs, fmt.Errorf("delete plugin references %s: %w", sessionID, err))
+				continue
+			}
 			if err := deleteSessionInstructions(owner, sessionID); err != nil {
 				errs = append(errs, fmt.Errorf("delete chat instructions %s: %w", sessionID, err))
 				continue

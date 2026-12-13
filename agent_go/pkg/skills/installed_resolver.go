@@ -14,6 +14,9 @@ import (
 // InstalledSkillFile mirrors mcpagent's read_skill fallback payload without
 // importing it, so this package stays free of agent-runtime dependencies.
 type InstalledSkillFile struct {
+	// Internal provenance only. This marker is untrusted until compared with
+	// the publisher's current package; never pass it to a model.
+	CatalogMarker  string `json:"-"`
 	Content        string
 	Description    string
 	AvailableFiles []string
@@ -80,7 +83,12 @@ func NewInstalledSkillReaderFor(ctx context.Context, workspaceAPIURL, workspaceP
 				return InstalledSkillFile{}, err
 			}
 			log.Printf("[SKILL_SOURCE] workspace=%q name=%q source=workspace operation=read_skill file=%q sha256=%x", workspacePath, name, skill.FilePath, sha256.Sum256([]byte(skill.Content)))
+			marker := ""
+			if !skill.BrainEdited && skill.ValidationError == "" && skill.SourceType != "plugin" && !skill.Managed {
+				marker = skill.BrainSource
+			}
 			return InstalledSkillFile{
+				CatalogMarker:  marker,
 				Content:        skill.Content,
 				Description:    skill.Frontmatter.Description,
 				AvailableFiles: installedSkillFileNames(ctx, workspaceAPIURL, workspacePath, name),
