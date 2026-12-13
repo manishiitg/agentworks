@@ -16,12 +16,12 @@ export function InstalledPlugins({ skills, packages, catalog, openSkill, openPac
 }) {
   const [query, setQuery] = useState('')
   const entries: Entry[] = []
-  for (const { current } of packages) {
+  for (const { current, scope } of packages) {
     const count = current.skills.length
     const source = current.source === 'zip' ? 'ZIP' : 'GitHub'
     entries.push({
       key: current.id, title: current.name, icon: Puzzle,
-      detail: [count + (count === 1 ? ' skill' : ' skills'), source, current.version].filter(Boolean).join(' · '),
+      detail: [count + (count === 1 ? ' skill' : ' skills'), source, current.version, scope === 'personal' ? 'For me' : 'This project only'].filter(Boolean).join(' · '),
       open: () => openPackage(current.id),
     })
   }

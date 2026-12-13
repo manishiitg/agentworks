@@ -12,6 +12,19 @@ import (
 	"github.com/manishiitg/coding-agent-loop/workspace/pluginbundle"
 )
 
+// Co-owners can manage project releases, never the primary owner's library.
+func personalPluginActor(ctx context.Context, root string) string {
+	actor := mySkillsPerson(ctx)
+	if actor == "" || crewAskInputFromContext(ctx) != nil || ctx.Value(crewMacSharedAskKey{}) != nil || ctx.Value(directWebhookExecutionKey{}) != nil || workflowAccessForClaims(GetUserFromContext(ctx)) == WorkflowAccessRead {
+		return ""
+	}
+	ref, ok := resolveCrewPath(ctx, actor, root)
+	if !ok || ref.Rest != "" || ref.OwnerID != actor {
+		return ""
+	}
+	return actor
+}
+
 func projectPluginRequest(ctx context.Context, root string, input pluginbundle.Request) (map[string]any, error) {
 	user := GetUserFromContext(ctx)
 	if user == nil {
@@ -25,6 +38,15 @@ func projectPluginRequest(ctx context.Context, root string, input pluginbundle.R
 	if user.AccessToken != nil && user.AccessToken.FileGuard != nil {
 		return nil, fmt.Errorf("use a connection with full project file access to manage plugin releases")
 	}
+	actor := personalPluginActor(ctx, root)
+	if ctx.Value(pluginToolCallKey{}) != nil && !isOwnerOriginatedTurn(chatSessionIDFromContext(ctx), actor) {
+		actor = ""
+	}
+	if input.Scope == "personal" && actor == "" {
+		log.Printf("[PLUGINS] event=refused project=%s reason=personal_owner_required", root)
+		return nil, fmt.Errorf("use your own project chat to manage personal plugins")
+	}
+	ctx = skills.WithPluginActor(ctx, actor)
 	result, err := skills.PluginRequest(ctx, getWorkspaceAPIURL(), ref.Root, input)
 	if err != nil {
 		log.Printf("[PLUGINS] event=refused user=%s project=%s reason=package_check", user.UserID, ref.Root)
@@ -37,7 +59,7 @@ func projectPluginRequest(ctx context.Context, root string, input pluginbundle.R
 		}
 	}
 	if input.Action != "list" {
-		log.Printf("[PLUGINS] event=package action=%q user=%s project=%s selected=%d", input.Action, user.UserID, ref.Root, len(input.Selected))
+		log.Printf("[PLUGINS] event=package scope=%q action=%q user=%s project=%s selected=%d", input.Scope, input.Action, user.UserID, ref.Root, len(input.Selected))
 	}
 	return result, nil
 }
@@ -56,8 +78,11 @@ func pluginPackagesHandler(w http.ResponseWriter, r *http.Request) {
 	writeAgentProfileJSON(w, 200, result)
 }
 
+type pluginToolCallKey struct{}
+
 func pluginTool(ctx context.Context, root string, args map[string]any) (string, error) {
-	input := pluginbundle.Request{Action: stringToolArg(args, "plugin_action"), Source: stringToolArg(args, "source"), Choice: stringToolArg(args, "plugin_choice"), ID: stringToolArg(args, "plugin_id"), Digest: stringToolArg(args, "plugin_digest"), Base: stringToolArg(args, "plugin_base")}
+	ctx = context.WithValue(ctx, pluginToolCallKey{}, true)
+	input := pluginbundle.Request{Scope: stringToolArg(args, "plugin_scope"), Action: stringToolArg(args, "plugin_action"), Source: stringToolArg(args, "source"), Choice: stringToolArg(args, "plugin_choice"), ID: stringToolArg(args, "plugin_id"), Digest: stringToolArg(args, "plugin_digest"), Base: stringToolArg(args, "plugin_base")}
 	if input.Action == "" {
 		input.Action = "inspect"
 	}

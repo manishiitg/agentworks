@@ -47,9 +47,11 @@ func (w skillWorkspace) pluginGuide(local map[string]bool, s pluginbundle.Skill)
 }
 
 type pluginResult struct {
-	Inventory map[string]pluginInventory `json:"inventory,omitempty"`
-	Installed []pluginRecord             `json:"installed"`
-	Preview   *pluginbundle.Bundle       `json:"preview,omitempty"`
+	PersonalAvailable bool                       `json:"personal_available,omitempty"`
+	Personal          []pluginRecord             `json:"personal,omitempty"`
+	Inventory         map[string]pluginInventory `json:"inventory,omitempty"`
+	Installed         []pluginRecord             `json:"installed"`
+	Preview           *pluginbundle.Bundle       `json:"preview,omitempty"`
 }
 
 var pluginKey = regexp.MustCompile(`^[a-f0-9]{64}$`)
@@ -202,6 +204,9 @@ func (w skillWorkspace) changePlugin(req pluginbundle.Request, b pluginbundle.Bu
 		}
 		// Bind confirmation to the folder names shown, including conflict aliases.
 		data, _ := json.Marshal(b.Release)
+		if req.Scope == "personal" {
+			data = append([]byte("personal\x00"), data...)
+		}
 		b.Digest = fmt.Sprintf("%x", sha256.Sum256(data))
 	}
 	old, exists := idx[id]
@@ -363,6 +368,11 @@ func handlePluginPackages(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "project unavailable"})
 		return
 	}
+	if (req.Scope == "personal") != strings.HasPrefix(req.Action, "personal:") {
+		c.JSON(400, gin.H{"error": "invalid plugin scope"})
+		return
+	}
+	req.Action = strings.TrimPrefix(req.Action, "personal:")
 	var b pluginbundle.Bundle
 	if req.Action == "inspect" || req.Action == "install" {
 		b, err = pluginbundle.Inspect(c.Request.Context(), req.Request)
@@ -372,7 +382,7 @@ func handlePluginPackages(c *gin.Context) {
 		}
 	}
 	workspaceSkillsMu.Lock()
-	result, err := w.changePlugin(req.Request, b)
+	result, err := w.managePackages(c.GetHeader("X-Plugin-Actor"), req.Request, b)
 	workspaceSkillsMu.Unlock()
 	if err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})

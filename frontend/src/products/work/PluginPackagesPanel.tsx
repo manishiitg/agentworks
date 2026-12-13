@@ -18,6 +18,8 @@ async function archiveData(file: File): Promise<string> {
 export function PluginPackagesPanel({ workspacePath, onChanged, packageId }: { workspacePath: string; packageId?: string; onChanged: () => void }) {
   const [records, setRecords] = useState<PluginRecord[]>([])
   const [source, setSource] = useState('')
+  const [personalAvailable, setPersonalAvailable] = useState(false)
+  const [target, setTarget] = useState<'project' | 'personal'>('project')
   const [preview, setPreview] = useState<PackageRelease>()
   const [choices, setChoices] = useState<string[]>([])
   const [selected, setSelected] = useState<string[]>([])
@@ -27,7 +29,7 @@ export function PluginPackagesPanel({ workspacePath, onChanged, packageId }: { w
   const [error, setError] = useState('')
   const ticket = useRef(0)
   const inspected = useRef<PackageAction>({ action: 'inspect' })
-  const previous = records.find(p => p.current.id === preview?.id)?.current
+  const previous = records.find(p => p.scope === inspected.current.scope && p.current.id === preview?.id)?.current
   const dropped = previous?.skills.filter(s => !selected.includes(s.name)) ?? []
 
   async function run(request: PackageAction, file?: File) {
@@ -40,8 +42,14 @@ export function PluginPackagesPanel({ workspacePath, onChanged, packageId }: { w
       if (file) request = { ...request, action: 'inspect', archive: await archiveData(file) }
       const result = await skillsApi.packages(workspacePath, { ...request, include_inventory: true })
       if (seq !== ticket.current) return
-      setRecords(result.installed.map(record => {
-        const inventory = result.inventory?.[record.current.id]
+      setPersonalAvailable(!!result.personal_available)
+      if (!result.personal_available) setTarget('project')
+      const all: PluginRecord[] = [
+        ...result.installed.map(r => ({ ...r, scope: 'project' as const })),
+        ...(result.personal ?? []).map(r => ({ ...r, scope: 'personal' as const })),
+      ]
+      setRecords(all.map(record => {
+        const inventory = result.inventory?.[(record.scope === 'personal' ? 'personal:' : '') + record.current.id]
         return inventory?.digest === record.current.digest ? { ...record, inventory } : record
       }))
       const next = result.preview
@@ -49,7 +57,8 @@ export function PluginPackagesPanel({ workspacePath, onChanged, packageId }: { w
       setChoices(next?.choices ?? [])
       setPreview(next?.choices?.length ? undefined : next)
       if (next?.skills) {
-        const prior = result.installed.find(r => r.current.id === next.id)?.current
+        const prior = all.find(r => r.current.id === next.id && r.scope === request.scope)?.current
+          ?? (request.id ? result.installed.find(r => r.current.id === request.id)?.current : undefined)
         setSelected(next.skills.filter(s => !prior || prior.skills.some(old => old.name === s.name)).map(s => s.name))
       }
       if (request.action !== 'inspect' && request.action !== 'list') {
@@ -83,7 +92,8 @@ export function PluginPackagesPanel({ workspacePath, onChanged, packageId }: { w
     <fieldset disabled={busy} className="min-w-0 space-y-3">
       {preview ? <>
         <strong className="break-all">{preview.name} · {label(preview)}</strong>
-        <p className="break-all text-xs text-muted-foreground">{preview.source === 'zip' ? 'Local ZIP · Publisher unverified' : 'GitHub · ' + preview.source} · This project</p>
+        <p className="break-all text-xs text-muted-foreground">{preview.source === 'zip' ? 'Local ZIP · Publisher unverified' : 'GitHub · ' + preview.source} · {inspected.current.scope === 'personal' ? 'For me · Across my projects on this host' : 'This project only'}</p>
+        {inspected.current.scope === 'personal' && records.some(r => r.scope === 'project' && r.current.id === preview.id) && <p>The project version stays active here.</p>}
         {!!preview.unavailable?.length && <p role="status">Optional features staying off · {preview.unavailable.join(', ')}</p>}
         {!!preview.adapters?.length && <details className="text-xs">
           <summary className="cursor-pointer">CLI compatibility · {preview.adapters[0].host}</summary>
@@ -123,7 +133,13 @@ export function PluginPackagesPanel({ workspacePath, onChanged, packageId }: { w
         {choices.map(c => <button type="button" className={button} key={c} onClick={() => void run({ ...inspected.current, choice: c })}>{c}</button>)}
         <button type="button" className={button} onClick={() => void run({ action: 'list' })}>Cancel</button>
       </> : <>
-        {!packageId && <form className="space-y-2" onSubmit={e => { e.preventDefault(); void run({ action: 'inspect', source: source.trim() }) }}>
+        {!packageId && <form className="space-y-2" onSubmit={e => { e.preventDefault(); void run({ action: 'inspect', scope: target, source: source.trim() }) }}>
+          {personalAvailable && <label className="block text-xs">Install for{' '}
+            <select className="rounded border border-border bg-background p-1" value={target} onChange={e => setTarget(e.target.value === 'personal' ? 'personal' : 'project')}>
+              <option value="project">This project only</option>
+              <option value="personal">For me · My projects on this host</option>
+            </select>
+          </label>}
           <label className="block text-xs">Public GitHub URL or plugin@owner/repo
             <input className="mt-1 w-full rounded-md border border-border bg-background p-2" value={source} onChange={e => setSource(e.target.value)} placeholder="owner/repository" />
           </label>
@@ -131,37 +147,41 @@ export function PluginPackagesPanel({ workspacePath, onChanged, packageId }: { w
             <button className={primary} disabled={!source.trim()}>Inspect plugin</button>
             <label className="text-xs">or ZIP <input type="file" className="max-w-48" accept=".zip" onChange={e => {
               const file = e.target.files?.[0]
-              if (file) void run({ action: 'inspect' }, file)
+              if (file) void run({ action: 'inspect', scope: target }, file)
               e.target.value = ''
             }} /></label>
           </div>
         </form>}
         {!busy && !records.length && !packageId && !error && <p className="text-xs text-muted-foreground">No community plugins installed. Inspect a package to choose its skills.</p>}
         {packageId && !busy && !error && !records.some(r => r.current.id === packageId) && !message && <p>This plugin is no longer installed.</p>}
-        {records.filter(r => !packageId || r.current.id === packageId).map(({ current, previous: last, inventory }) => <div className="space-y-2 border-t border-border pt-3" key={current.id}>
+        {records.filter(r => !packageId || r.current.id === packageId).map(({ current, previous: last, inventory, scope }) => <div className="space-y-2 border-t border-border pt-3" key={scope + ':' + current.id}>
           <strong className="break-all">{current.name}</strong>
-          <p className="break-all text-xs text-muted-foreground">{inventory?.scope === 'project' && 'This project only · '}{label(current)} · {current.source}</p>
+          <p className="break-all text-xs text-muted-foreground">{scope === 'personal' ? 'For me · ' : 'This project only · '}{label(current)} · {current.source}</p>
           <details><summary className="cursor-pointer">{current.skills.length} skills</summary>
             {current.skills.map(s => {
               const status = inventory?.guides[s.alias]
-              const reason = status === 'local_override' ? 'A local skill takes this name.' :
+              const reason = status === 'project_override' ? 'The project version takes precedence.' :
+                status === 'local_override' ? 'A local skill takes this name.' :
                 status === 'content_unavailable' ? 'Guide missing or changed. Inspect the source again.' : undefined
               return <p key={s.name} className="break-words text-xs">/{s.alias} · {reason ?? s.description}</p>
             })}</details>
           {current.skills.filter(s => s.setup && (!inventory || inventory.guides[s.alias] === 'available')).map(s => <p key={s.name} className="rounded-md bg-muted p-2 text-xs">Optional setup · Run /{s.alias} in chat to configure this project.</p>)}
-          {confirm?.id === current.id ? <div className="space-y-2">
-            <p>{confirm.action === 'remove' ? 'Remove this plugin and its rollback copy for this project? Your own files stay in place.' : 'Restore ' + (last && label(last)) + ' and its skill selection?'}</p>
+          {confirm?.id === current.id && confirm.scope === scope ? <div className="space-y-2">
+            <p>{confirm.action === 'remove' ? (scope === 'personal' ? 'Remove your personal copy and rollback across your projects on this host? Project pins stay.' : 'Remove this project pin and its rollback copy? Your own files stay in place.') : 'Restore ' + (last && label(last)) + ' and its skill selection?'}</p>
+            {confirm.action === 'remove' && scope === 'project' && records.filter(p => p.scope === 'personal' && p.current.id === current.id).map(p => <p key={p.current.id}>Your personal release · {label(p.current)} will apply here instead.</p>)}
             <button type="button" className={button} onClick={() => setConfirm(undefined)}>Cancel</button>
             <button type="button" className={primary} onClick={() => void run(confirm)}>Confirm</button>
           </div> : <div className="flex flex-wrap gap-2">
             {current.source === 'zip' ? <label className={button}>Upload a newer ZIP<input type="file" className="sr-only" accept=".zip" onChange={e => {
               const file = e.target.files?.[0]
-              if (file) void run({ action: 'inspect', id: current.id }, file)
+              if (file) void run({ action: 'inspect', scope, id: current.id }, file)
               e.target.value = ''
             }} /></label> :
-              <button type="button" className={button} onClick={() => void run({ action: 'inspect', id: current.id, source: current.source, choice: current.choice })}>Check for updates</button>}
-            {last && <button type="button" className={button} onClick={() => setConfirm({ action: 'rollback', id: current.id, base: current.digest })}>Roll back</button>}
-            <button type="button" className={button} onClick={() => setConfirm({ action: 'remove', id: current.id, base: current.digest })}>Remove…</button>
+              <button type="button" className={button} onClick={() => void run({ action: 'inspect', scope, id: current.id, source: current.source, choice: current.choice })}>Check for updates</button>}
+            {personalAvailable && scope === 'project' && current.source !== 'zip' && !records.some(p => p.scope === 'personal' && p.current.id === current.id) &&
+              <button type="button" className={button} onClick={() => void run({ action: 'inspect', scope: 'personal', id: current.id, source: current.source, choice: current.choice })}>Also install for me</button>}
+            {last && <button type="button" className={button} onClick={() => setConfirm({ action: 'rollback', scope, id: current.id, base: current.digest })}>Roll back</button>}
+            <button type="button" className={button} onClick={() => setConfirm({ action: 'remove', scope, id: current.id, base: current.digest })}>Remove…</button>
           </div>}
         </div>)}
       </>}

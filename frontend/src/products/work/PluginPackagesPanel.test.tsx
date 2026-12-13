@@ -47,3 +47,32 @@ it('shows an inspect step, sends only the chosen skills and retains the selectio
   expect(changed).toHaveBeenCalledTimes(1)
   await act(async () => root.unmount())
 })
+
+it('reviews an independent personal copy and warns before revealing it', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const current: PackageRelease = {
+    id: 'sample', version: '1', source: 'example/sample', choice: '', name: 'sample', digest: 'pin',
+    skills: [{ name: 'one', description: 'sample', files: 1, hash: 'one', alias: 'one' }],
+  }
+  const project = { personal_available: true, installed: [{ current }] }
+  const api = vi.mocked(skillsApi.packages)
+  api.mockResolvedValueOnce(project)
+    .mockResolvedValueOnce({ ...project, preview: { ...current, digest: 'preview' } })
+    .mockResolvedValueOnce({ ...project, personal: [{ current: { ...current, digest: 'personal' } }] })
+  const click = async (text: string) => {
+    const btn = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.trim() === text)
+    expect(btn, text).toBeTruthy()
+    await act(async () => { btn!.click() })
+  }
+  await act(async () => root.render(<PluginPackagesPanel workspacePath="Crew/example" onChanged={vi.fn()} />))
+  await click('Also install for me')
+  expect(host.textContent).toContain('project version stays active')
+  await click('Install 1 skill')
+  expect(api).toHaveBeenLastCalledWith('Crew/example', expect.objectContaining({ scope: 'personal', action: 'install', digest: 'preview', base: undefined }))
+  await click('Remove…')
+  expect(host.textContent).toContain('Your personal release')
+  expect(host.querySelectorAll('button').length).toBeGreaterThan(2)
+  await act(async () => root.unmount())
+})
