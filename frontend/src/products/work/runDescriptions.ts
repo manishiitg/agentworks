@@ -8,7 +8,9 @@ export function howStarted(meta: RunMetadata | undefined): string {
   const label = meta.trigger_label ? ` “${meta.trigger_label}”` : ''
   switch (meta.triggered_by) {
     case 'cron': case 'schedule': case 'workflow_schedule': return `by schedule${label}`
-    case 'webhook': return `by webhook${label}`
+    case 'webhook':
+      if ((!meta.trigger_label && meta.updates_to) || meta.trigger_label?.trim().toLowerCase() === 'project invocation') return 'from chat'
+      return `by webhook${label}`
     case 'watcher': return `by Watcher${label}`
     case 'interactive': return 'from chat'
     case 'agent_message': return "from an agent's message"

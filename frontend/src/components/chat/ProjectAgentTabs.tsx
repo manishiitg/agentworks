@@ -43,7 +43,7 @@ import { WATCH_SLACK_CHAT_PROMPT, WATCH_UPDATES_CHAT_PROMPT } from './SlackWatch
 import { agentMessagePrompt } from './AgentMessageFrom'
 import { agentTeamShareFromRow } from './AgentInTeamMark'
 import { useMobileViewport } from '../../hooks/useMobileViewport'
-import { fillOpenChatDraft, setUpAgentInstructions, setUpAgentPurpose, sendToTab } from '../../utils/agentPurposeDraft'
+import { fillOpenChatDraft, fillOwnTabDraft, setUpAgentInstructions, setUpAgentPurpose, sendToTab } from '../../utils/agentPurposeDraft'
 import { AGENT_STATE_WORD, useAgentMenuState } from './agentMenuState'
 import { AgentMark, PersonPresenceDot } from './AgentIcon'
 import { useAuthStore } from '../../stores/useAuthStore'
@@ -236,15 +236,27 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
   useEffect(() => {
     if (!sidebarAction || surface !== 'work' || sidebarAction.projectId !== placeProject || !projectActionReady || opening ||
       (sidebarAction.action !== 'new' && sidebarAction.action !== 'chat' && sidebarAction.action !== 'skills' &&
-        sidebarAction.action !== 'new-workflow' && sidebarAction.action !== 'new-app') ||
+        sidebarAction.action !== 'new-workflow' && sidebarAction.action !== 'new-app' && sidebarAction.action !== 'draft') ||
       (sidebarAction.action === 'chat' && checkingLocalImport)) return
     if (!takeSidebarProjectAction(sidebarAction)) return
     if (sidebarAction.action === 'new' && sideChatsHere) openNewAgentAction()
     else if (sidebarAction.action === 'chat' && canImportChat) onImportLocalChat?.()
     else if (sidebarAction.action === 'skills' && canDiscoverSkills) onDiscoverSkills?.()
-    else if (sidebarAction.action === 'new-workflow' || sidebarAction.action === 'new-app') {
-      const prompt = sidebarAction.action === 'new-workflow' ? NEW_WORKFLOW_DRAFT_PROMPT : NEW_APP_DRAFT_PROMPT
-      if (!placeProject || !fillOpenChatDraft(placeProject, prompt)) {
+    else if (sidebarAction.action === 'new-workflow' || sidebarAction.action === 'new-app' || sidebarAction.action === 'draft') {
+      const prompt = sidebarAction.action === 'draft'
+        ? (sidebarAction.draft || '')
+        : sidebarAction.action === 'new-workflow'
+          ? NEW_WORKFLOW_DRAFT_PROMPT
+          : NEW_APP_DRAFT_PROMPT
+      if (!prompt.trim()) return
+      const targetTab = sidebarAction.agentKey
+        ? tabs.find(tab => tab.metadata?.agentProfileConversationKey === sidebarAction.agentKey)
+        : undefined
+      const drafted = Boolean(
+        (targetTab && fillOwnTabDraft(targetTab.tabId, prompt))
+        || (placeProject && fillOpenChatDraft(placeProject, prompt)),
+      )
+      if (!drafted) {
         if (sideChatsHere && placeProject) {
           void startBlankChat().then(ok => {
             if (!ok || !fillOpenChatDraft(placeProject, prompt)) {

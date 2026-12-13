@@ -13,11 +13,11 @@ export function CrewRunRow({ showDetails, detail, onDetail, onAsk, ...row }: {
   /** The section open in this run now, or null (also null when another run is the open one). */
   detail: Detail
   onDetail: (detail: Detail) => void
-  onAsk: () => void | Promise<void>
+  onAsk?: () => void | Promise<void>
 } & Omit<ComponentProps<typeof PageRow>, 'action' | 'below'>) {
-  const pills = <span className="flex items-center gap-2">
+  const pills = onAsk ? <span className="flex items-center gap-2">
     <RowButton title="Ask about this run" onClick={() => void onAsk()}>Ask</RowButton>
-  </span>
+  </span> : undefined
   const below = showDetails ? <div className="space-y-2">
     {showDetails && <div className="flex flex-wrap items-center justify-end gap-2">
       <RowButton pressed={detail === 'costs'} onClick={() => onDetail(detail === 'costs' ? null : 'costs')}>Cost details</RowButton>

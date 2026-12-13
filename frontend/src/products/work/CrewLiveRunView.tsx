@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { ChevronRight, FileText, RefreshCw } from 'lucide-react'
 import { runAgentActivityApi, type AgentActivityItem } from '../../api/runAgentActivity'
 import { runEvidenceApi, type RunEvidenceItem } from '../../api/runEvidence'
@@ -9,6 +9,7 @@ import type { RelaySourceGraph } from '../../components/workflow/relayGraphAnnot
 import { agentApi } from '../../services/api'
 import type { RunFolderInfo, RunPythonAgent, RunPythonStep } from '../../services/api-types'
 import { formatCost, formatDuration } from '../../components/workflow/costs/helpers'
+import { MarkdownRenderer } from '../../components/ui/MarkdownRenderer'
 import { requestOpenProjectFile } from '../../utils/projectFileLinks'
 import { formatAgentCli, mergeAgentActivity } from './CrewAgentActivity'
 import { CrewRunFiles } from './CrewRunFiles'
@@ -79,13 +80,21 @@ export function buildLiveRunSteps(
     return matched
   }
 
+  const isFinished = runState(meta) === 'finished'
   const task = runTaskName(tasks, meta)
   const taskFileSteps = task ? (codeSteps[taskFileName(task)] ?? []) : []
   const items: LiveStepItem[] = []
 
   if (taskFileSteps.length > 0) {
-    const rows = taskStepRows(taskFileSteps, persistedSteps)
-    rows.forEach((row, idx) => {
+    const rawRows = taskStepRows(taskFileSteps, persistedSteps)
+    // On a completed run, hide unexecuted branch steps so a 100% succeeded run never shows phantom "Not run" items (#7684).
+    const rows = isFinished ? rawRows.filter(row => Boolean(row.recorded)) : rawRows
+    const recordedRows = rows
+      .filter(row => Boolean(row.recorded))
+      .sort((a, b) => (a.recorded?.started_at ?? '').localeCompare(b.recorded?.started_at ?? ''))
+    const waitingRows = rows.filter(row => !row.recorded)
+    const orderedRows = [...recordedRows, ...waitingRows]
+    orderedRows.forEach((row, idx) => {
       const step = row.recorded
       const agents = agentsForStep(step)
       const status = step ? toStepStatus(step.status) : 'waiting'
@@ -110,35 +119,23 @@ export function buildLiveRunSteps(
       })
     })
   } else {
-    const usedSteps = new Set<RunPythonStep>()
     const outlineNodes = (outline?.nodes ?? []).filter(node => !node.id.startsWith('other-') && (node.type === 'script' || node.type === 'agent'))
-    let idx = 0
+    const outlineByCall = new Map<string, (typeof outlineNodes)[number]>()
     for (const node of outlineNodes) {
-      const matched = persistedSteps.filter(step => !usedSteps.has(step) && step.source_call && step.source_call === node.call)
-      if (matched.length === 0) {
-        idx += 1
-        items.push({
-          id: `outline:${node.id}`,
-          num: String(idx),
-          title: node.label,
-          kind: node.type === 'agent' ? 'agent' : 'script',
-          status: 'waiting',
-          summary: isRunning ? 'Waiting to start' : 'Not reached',
-          agents: [],
-        })
-        continue
-      }
-      for (const step of matched) {
-        usedSteps.add(step)
-        idx += 1
+      if (node.call && !outlineByCall.has(node.call)) outlineByCall.set(node.call, node)
+    }
+    if (persistedSteps.length > 0) {
+      // Order recorded steps chronologically by started_at so parallel groups and final verification steps appear in real execution order (#7684).
+      persistedSteps.forEach((step, idx) => {
         const agents = agentsForStep(step)
+        const matchedNode = step.source_call ? outlineByCall.get(step.source_call) : undefined
         const status = toStepStatus(step.status)
-        const kind: 'script' | 'agent' = agents.length > 0 || node.type === 'agent' ? 'agent' : 'script'
+        const kind: 'script' | 'agent' = agents.length > 0 || matchedNode?.type === 'agent' ? 'agent' : 'script'
         const activeAgent = agents.find(item => item.status === 'running') ?? agents[agents.length - 1]
         items.push({
           id: step.id,
-          num: String(idx),
-          title: matched.length === 1 ? node.label : step.name,
+          num: String(idx + 1),
+          title: step.name || matchedNode?.label || `Step ${idx + 1}`,
           kind,
           status,
           duration: stepDurationText(step, agents),
@@ -147,25 +144,19 @@ export function buildLiveRunSteps(
           step,
           agents,
         })
-      }
-    }
-    for (const step of persistedSteps) {
-      if (usedSteps.has(step)) continue
-      idx += 1
-      const agents = agentsForStep(step)
-      const status = toStepStatus(step.status)
-      const activeAgent = agents.find(item => item.status === 'running') ?? agents[agents.length - 1]
-      items.push({
-        id: step.id,
-        num: String(idx),
-        title: step.name,
-        kind: agents.length > 0 ? 'agent' : 'script',
-        status,
-        duration: stepDurationText(step, agents),
-        summary: step.detail || activeAgent?.detail || (status === 'running' ? 'Working…' : undefined),
-        parallelGroup: step.parallel_group,
-        step,
-        agents,
+      })
+    } else {
+      // Before any step has started, show the static outline preview.
+      outlineNodes.forEach((node, idx) => {
+        items.push({
+          id: `outline:${node.id}`,
+          num: String(idx + 1),
+          title: node.label,
+          kind: node.type === 'agent' ? 'agent' : 'script',
+          status: 'waiting',
+          summary: isRunning ? 'Waiting to start' : 'Not reached',
+          agents: [],
+        })
       })
     }
   }
@@ -234,6 +225,19 @@ function findReferencedRunFile(item: AgentActivityItem, runFiles: CrewRunFileIte
   return undefined
 }
 
+/** Rewrites raw `file:///...` links in agent Markdown into inline run-file links or clean code labels (#7684). */
+function formatAgentMarkdown(text: string, runFiles: CrewRunFileItem[]): string {
+  return text.replace(/\[([^\]]+)\]\(file:\/\/[^)]+\)/g, (_whole, label: string, _offset: number, _src: string) => {
+    const cleanLabel = label.trim()
+    const matched = runFiles.find(file => {
+      const base = file.name.split('/').pop() || file.name
+      return cleanLabel === file.name || cleanLabel === base || cleanLabel.endsWith(`/${file.name}`)
+    })
+    if (matched) return `[${cleanLabel}](#run-file:${encodeURIComponent(matched.path)})`
+    return `\`${cleanLabel}\``
+  })
+}
+
 function LiveAgentStream({
   workspacePath,
   runFolder,
@@ -264,7 +268,6 @@ function LiveAgentStream({
   const offsetRef = useRef(0)
 
   const transcriptPath = `${workspacePath}/runs/${runFolder}/logs/helpers/${agent.id}-provider.log`
-  const cliInfo = formatAgentCli(agent.provider, agent.model)
 
   useEffect(() => {
     setItems([])
@@ -340,15 +343,23 @@ function LiveAgentStream({
   const inputText = asked.map(item => item.text).join('\n\n')
   const inputIsLong = inputText.length > 260 || inputText.split('\n').length > 4
 
-  // Deduplicated created files touched by this agent's tools, surfaced right on Output (#7659).
+  // Deduplicated created files touched by this agent's tools or referenced in its final output (#7659, #7684).
   const agentFiles = useMemo(() => {
     const seen = new Map<string, CrewRunFileItem>()
     for (const tool of toolItems) {
       const matched = findReferencedRunFile(tool, runFiles)
       if (matched && !seen.has(matched.path)) seen.set(matched.path, matched)
     }
+    if (finalOutput?.text) {
+      for (const file of runFiles) {
+        const base = file.name.split('/').pop() || file.name
+        if (base && base.length >= 3 && (finalOutput.text.includes(file.name) || finalOutput.text.includes(base))) {
+          if (!seen.has(file.path)) seen.set(file.path, file)
+        }
+      }
+    }
     return Array.from(seen.values())
-  }, [toolItems, runFiles])
+  }, [toolItems, finalOutput?.text, runFiles])
 
   const traceSummaryParts = [
     toolItems.length > 0 ? `${toolItems.length} tool${toolItems.length === 1 ? '' : 's'}` : '',
@@ -364,25 +375,17 @@ function LiveAgentStream({
     })
   }
 
+  const handleMarkdownClick = (event: ReactMouseEvent<HTMLDivElement>) => {
+    const anchor = (event.target as HTMLElement | null)?.closest('a')
+    if (!anchor) return
+    const href = anchor.getAttribute('href') || ''
+    if (href.startsWith('#run-file:')) {
+      event.preventDefault()
+      onOpenFile(decodeURIComponent(href.slice('#run-file:'.length)))
+    }
+  }
+
   return <div data-testid="live-agent-stream" className="space-y-3">
-    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-      <div className="flex flex-wrap items-center gap-2 tabular-nums">
-        <span>
-          {agent.name ? `${agent.name} · ` : ''}
-          {live ? 'Working now' : failed ? 'Stopped with error' : 'Finished'}
-          {agent.duration_ms ? ` · ${formatDuration(agent.duration_ms)}` : ''}
-        </span>
-        {cliInfo && (
-          <span
-            data-testid="agent-cli-badge"
-            className="inline-flex items-center rounded-full border border-violet-500/35 bg-violet-500/10 px-2 py-0.5 text-[11px] font-medium text-violet-600 dark:text-violet-400"
-            title={cliInfo.full}
-          >
-            {cliInfo.full}
-          </span>
-        )}
-      </div>
-    </div>
 
     {error && (
       <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive">
@@ -427,7 +430,9 @@ function LiveAgentStream({
             <time className="text-[11px] tabular-nums text-muted-foreground">{formatClock(finalOutput.at)}</time>
           )}
         </div>
-        <p className="whitespace-pre-wrap break-words text-[13.5px] leading-relaxed text-foreground">{finalOutput.text}</p>
+        <div onClick={handleMarkdownClick} className="prose prose-sm max-w-none text-[13.5px] leading-relaxed text-foreground dark:prose-invert">
+          <MarkdownRenderer content={formatAgentMarkdown(finalOutput.text, runFiles)} />
+        </div>
         {agentFiles.length > 0 && (
           <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-dashed border-border pt-2">
             <span className="text-[11px] text-muted-foreground">Files:</span>
@@ -557,9 +562,11 @@ function LiveAgentStream({
                 }
                 if (item.kind === 'said') {
                   return (
-                    <div key={`say:${idx}`} className="rounded-lg border-l-[3px] border-violet-500/65 bg-muted/45 px-3 py-2 text-xs leading-relaxed">
+                    <div key={`say:${idx}`} onClick={handleMarkdownClick} className="rounded-lg border-l-[3px] border-violet-500/65 bg-muted/45 px-3 py-2 text-xs leading-relaxed">
                       <time className="mb-0.5 block text-[11px] tabular-nums text-muted-foreground">{formatClock(item.at)}{agent.name ? ` · ${agent.name}` : ''}</time>
-                      <p className="whitespace-pre-wrap break-words">{item.text}</p>
+                      <div className="prose prose-xs max-w-none dark:prose-invert">
+                        <MarkdownRenderer content={formatAgentMarkdown(item.text, runFiles)} />
+                      </div>
                     </div>
                   )
                 }

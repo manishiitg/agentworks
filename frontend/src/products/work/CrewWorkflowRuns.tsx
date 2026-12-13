@@ -224,7 +224,7 @@ function UpdatesTo({ sessionId }: { sessionId?: string }) {
 }
 
 /** The Runs tab: one card whose header says how the week went and what it cost, filters, then the runs by day. A run opens in its own row, with why it failed, how it started, what it was given, its steps and what its AI steps did. */
-export function CrewWorkflowRuns({ workflowId, workspacePath, script = false, tasks = [], folders, loading, onAsk, view, onView }: {
+export function CrewWorkflowRuns({ workflowId, workspacePath, script = false, tasks = [], folders, loading, onAsk, hideAsk = false, view, onView }: {
   workflowId: string
   workspacePath: string
   /** Which run (or the Costs view) is open. The page owns it so its back arrow can close it first. */
@@ -239,6 +239,8 @@ export function CrewWorkflowRuns({ workflowId, workspacePath, script = false, ta
   loading: boolean
   onRefresh: () => Promise<void>
   onAsk: (task: string) => void | Promise<void>
+  /** Hide the repeated Ask buttons on the card header and every run row (used in full-width History & costs). */
+  hideAsk?: boolean
 }) {
   const open = view.run
   const showCosts = view.costs
@@ -285,7 +287,7 @@ export function CrewWorkflowRuns({ workflowId, workspacePath, script = false, ta
   let lastDay = ''
   return <PageCard title="Runs" testId="workflow-runs"
     hint={<>{headline}{headline && ' · '}<button type="button" onClick={() => setShowCosts(true)} className="text-primary hover:underline">Costs by day and step</button></>}
-    onAsk={() => onAsk("Tell me how this workflow's recent runs went.")}>
+    onAsk={hideAsk ? undefined : () => onAsk("Tell me how this workflow's recent runs went.")}>
     {(page?.summary.total ?? 0) > 0 && <div className="flex flex-wrap items-center gap-1.5 px-4 pb-3" role="group" aria-label="Filter runs">
       <RowButton pressed={filter === 'all'} onClick={() => { setFilter('all'); setLimit(RUNS_PAGE) }}>All</RowButton>
       <RowButton pressed={filter === 'failed'} onClick={() => { setFilter('failed'); setLimit(RUNS_PAGE) }}>Failed ({summary?.failed ?? 0})</RowButton>
@@ -324,7 +326,7 @@ export function CrewWorkflowRuns({ workflowId, workspacePath, script = false, ta
           ]}
           aside={cost ? formatCost(cost) : undefined}
           showDetails={!script}
-          detail={isOpen ? view.detail : null} onDetail={detail => onView({ run: folder.name, costs: false, detail })} onAsk={() => onAsk(`Tell me what happened in the run "${folder.name}".`)}
+          detail={isOpen ? view.detail : null} onDetail={detail => onView({ run: folder.name, costs: false, detail })} onAsk={hideAsk ? undefined : () => onAsk(`Tell me what happened in the run "${folder.name}".`)}
           open={isOpen} onToggle={() => setOpen(isOpen ? null : folder.name)}>
           {isOpen && <OpenedRun key={`${workflowId}:${folder.name}`} workflowId={workflowId} workspacePath={workspacePath} script={script} folder={folder} task={task} codeSteps={codeSteps} cost={cost} costKnown={totals !== null} detail={view.detail} onAsk={onAsk} />}
         </CrewRunRow>

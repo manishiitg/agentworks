@@ -21,6 +21,8 @@ type ExecutableBinding struct {
 	Root        string `json:"workspace_path"`
 	Kind        string `json:"kind"`
 	RuntimeRoot string `json:"runtime_root"`
+	// LinkedAgent is the conversation_key of the project agent that owns/maintains this workflow (#7684).
+	LinkedAgent string `json:"linked_agent,omitempty"`
 }
 
 type ExecutableLayout struct {

@@ -380,3 +380,52 @@ func TestCrewWorkflowCreateKeepsItsDescription(t *testing.T) {
 		t.Fatalf("description: got %q", got)
 	}
 }
+
+func TestCrewExecutableLinkedAgentCreateAndUpdate(t *testing.T) {
+	svc, _, ctx := newCrewCreationTestEnv(t)
+	t.Setenv("AGENT_PRODUCTS", "work,agentworks")
+	crew, err := svc.CreateCrewProject(ctx, CreateCrewRequest{UserID: "owner", WorkflowPath: "Workflow/build", Title: "Reports", Purpose: "Run reports", IdempotencyKey: "linked-agent-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	api := &StreamingAPI{projectActions: svc}
+
+	// Foreign project agent key is rejected on create.
+	if w := crewWorkflowRequest(api, ctx, http.MethodPost, crew.CrewID, "", `{"name":"Bad link","kind":"script","linked_agent":"other-project:chat:tab-1"}`); w.Code != http.StatusBadRequest {
+		t.Fatalf("foreign linked_agent on create: HTTP%d %s, want 400", w.Code, w.Body)
+	}
+
+	agentA := crew.CrewID + codeChatSideMarker + "agent-a"
+	w := crewWorkflowRequest(api, ctx, http.MethodPost, crew.CrewID, "", `{"name":"Linked flow","kind":"script","linked_agent":"`+agentA+`"}`)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create with linked_agent: HTTP%d %s", w.Code, w.Body)
+	}
+	var created crewExecutableBinding
+	if err := json.Unmarshal(w.Body.Bytes(), &created); err != nil {
+		t.Fatalf("decode created: %v", err)
+	}
+	if created.LinkedAgent != agentA {
+		t.Fatalf("created linked_agent=%q want %q", created.LinkedAgent, agentA)
+	}
+
+	// Update linked_agent via PATCH without renaming, and reject foreign project keys.
+	if bad := crewWorkflowRequest(api, ctx, http.MethodPatch, crew.CrewID, "", `{"id":"`+created.ID+`","linked_agent":"other-project"}`); bad.Code != http.StatusBadRequest {
+		t.Fatalf("foreign linked_agent on patch: HTTP%d %s, want 400", bad.Code, bad.Body)
+	}
+	agentB := crew.CrewID + codeChatSideMarker + "agent-b"
+	patch := crewWorkflowRequest(api, ctx, http.MethodPatch, crew.CrewID, "", `{"id":"`+created.ID+`","linked_agent":"`+agentB+`"}`)
+	if patch.Code != http.StatusOK {
+		t.Fatalf("patch linked_agent: HTTP%d %s", patch.Code, patch.Body)
+	}
+
+	list := crewWorkflowRequest(api, ctx, http.MethodGet, crew.CrewID, "", "")
+	var listed struct {
+		Executables []crewExecutableBinding `json:"executables"`
+	}
+	if err := json.Unmarshal(list.Body.Bytes(), &listed); err != nil || len(listed.Executables) != 1 {
+		t.Fatalf("list: %v %s", err, list.Body)
+	}
+	if listed.Executables[0].LinkedAgent != agentB {
+		t.Fatalf("listed linked_agent=%q want %q", listed.Executables[0].LinkedAgent, agentB)
+	}
+}
