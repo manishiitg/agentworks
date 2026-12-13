@@ -73,21 +73,22 @@ export function TeamThemes({ target, folder }: { target: TeamTarget; folder?: st
     await teamRequest(target, route(theme.path, theme.hash), 'DELETE')
     return `Stopped sharing “${theme.name}”. Copies teammates already added stay with them.`
   })
+  if (!shared.length && !saved.length && !line) return null
   return <section aria-label="Shared themes" className="space-y-1.5">
-    <h4 className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Themes <span className="font-normal normal-case tracking-normal">· share a look; teammates add it only if they want it</span></h4>
-    <ul className="space-y-1.5">{shared.map(theme => <li key={theme.path} className="flex items-center gap-3 rounded-xl border border-border bg-muted/20 px-3 py-2">
+
+    <ul className="space-y-1.5">{shared.map(theme => <li key={theme.path} className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-muted/20 px-3 py-2">
       <Palette className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-      <span className="min-w-0 flex-1"><span className="block truncate font-medium">{theme.name}</span><span className="block text-[11px] text-muted-foreground">{[theme.mine ? 'Shared by you' : theme.author && `Shared by ${theme.author}`, shortAgo(theme.modified_at)].filter(Boolean).join(' · ')}</span></span>
+      <span className="min-w-0 grow basis-4/5"><span className="block [overflow-wrap:anywhere] text-[13px] font-medium">{theme.name}</span><span className="block text-[11px] text-muted-foreground">Theme · Optional · {[theme.mine ? 'Shared by you' : theme.author && `Shared by ${theme.author}`, shortAgo(theme.modified_at)].filter(Boolean).join(' · ')}</span></span>
       {!theme.mine && <button type="button" disabled={busy} onClick={() => void use(theme)} className="rounded-lg border border-border px-2.5 py-1 text-xs hover:bg-muted disabled:opacity-50" aria-label={`Add ${theme.name} to my themes`}>Use</button>}
       {theme.mine && <button type="button" disabled={busy} onClick={() => void stop(theme)} className="rounded-lg px-2 py-1 text-xs text-muted-foreground hover:bg-muted disabled:opacity-50" aria-label={`Stop sharing ${theme.name}`}>Stop sharing</button>}
     </li>)}</ul>
-    {!shared.length && <p className="text-xs text-muted-foreground">No shared themes yet.</p>}
-    {saved.length > 0 && <div className="flex flex-wrap items-center gap-2 text-xs">
-      <label className="flex items-center gap-2"><span className="text-muted-foreground">Share one of your themes</span>
-        <select aria-label="Theme to share" value={choice} disabled={busy} onChange={event => setPick(event.target.value)} className="max-w-48 rounded border border-input bg-background px-2 py-1">{saved.map(theme => <option key={theme.name} value={theme.name}>{theme.name}</option>)}</select>
+    {saved.length > 0 && <details className="space-y-2 text-xs">
+      <summary className="cursor-pointer font-medium text-primary">Share a theme</summary>
+      <label className="block min-w-0">
+        <select aria-label="Theme to share" value={choice} disabled={busy} onChange={event => setPick(event.target.value)} className="w-full min-w-0 rounded border border-input bg-background px-2 py-1">{saved.map(theme => <option key={theme.name} value={theme.name}>{theme.name}</option>)}</select>
       </label>
       <button type="button" disabled={busy || !choice} onClick={() => void share()} className="rounded-lg border border-border px-2.5 py-1 hover:bg-muted disabled:opacity-50">Share with the Team</button>
-    </div>}
+    </details>}
     {line && <p role="status" className="text-xs text-muted-foreground">{line}</p>}
   </section>
 }

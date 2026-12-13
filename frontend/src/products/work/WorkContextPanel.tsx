@@ -415,6 +415,7 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
       teamHidden={teamHidden}
       workspacePath={mainWorkspacePath}
       onOpen={open}
+      onPlugins={byId.has('memory:skills') ? () => openID('memory:skills') : undefined}
       onSelectPerson={selectPerson}
       onToggleTeamCollapsed={() => { saveCollapsed(!collapsed); setTeamPerson({ scope: teamScope }); setTeamPane({ scope: teamScope, view: 'live' }) }}
       onOpenTeamPane={openTeamPane}

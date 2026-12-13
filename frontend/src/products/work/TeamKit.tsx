@@ -1,22 +1,16 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState } from 'react'
 import { KeyRound, ListChecks, Plug, ScrollText, Sparkles } from 'lucide-react'
 import { shortAgo } from '../../components/chat/AgentIcon'
-import { sendToOpenChat } from '../../utils/agentPurposeDraft'
+import { fillLastAgentDraft, sendToOpenChat } from '../../utils/agentPurposeDraft'
 import { useChatStore } from '../../stores/useChatStore'
-import { changeTeamWay, teamFailure, teamKit, teamRequest, type TeamKitItem, type TeamKitView, type TeamTarget } from './teamApi'
+import { changeTeamWay, teamFailure, teamKit, type TeamKitItem, type TeamKitView, type TeamTarget } from './teamApi'
 import { TeamSetups, type TeamSetupList } from './TeamSetups'
-import { TeamCommands } from './TeamCommands'
 import { TeamSchedules } from './TeamSchedules'
 import { DefaultPluginsPanel } from './DefaultPluginsPanel'
 import { TeamThemes } from './TeamThemes'
 import { TID } from '../../testids'
 
-/** The Team kit (#3141, owner 18 Nov; #6077, owner 6 Dec): grouped by what the person has to do, not by type. "Your
- * agent sets up" holds the setup steps and the tools, skills, keys and sign-ins they ask for; "Already yours" holds what
- * reaches every agent by itself (Team instructions, the project's skills, the Team's apps and keys); "Add if you want"
- * holds the optional copies (themes, schedules, shared skills, commands). The server builds the kit (setup_kit); this
- * only shows it and sends the person's own requests. How we ship has its own Team tab. */
-
+// Setup and optional additions share a list. Only the server decides what's missing.
 const sectionIcon: Record<TeamKitItem['section'], typeof Plug> = { instructions: ScrollText, skills: Sparkles, tools: Plug, steps: ListChecks }
 const mineLabel: Record<string, [string, string]> = {
   auto: ['Everyone has it', 'text-muted-foreground'],
@@ -90,7 +84,7 @@ function KitRow({ item, names, target, projectId, onChanged }: { item: TeamKitIt
 
 /** One row per person, one column per item that is not automatic: names and states only, never a value. */
 function ByPerson({ view }: { view: TeamKitView }) {
-  const items = view.items.filter(item => !item.everyone && item.people?.length)
+  const items = view.items.filter(item => item.kind !== 'step' && !item.everyone && item.people?.length)
   if (!items.length) return <p className="text-xs text-muted-foreground">Everything in the kit reaches every agent automatically.</p>
   const cell = (item: TeamKitItem, person: string) => item.people?.find(p => p.person_id === person)?.state
   return <div className="overflow-x-auto"><table className="w-full border-collapse text-left text-[12px]">
@@ -105,11 +99,14 @@ function ByPerson({ view }: { view: TeamKitView }) {
   </div>
 }
 
-export function TeamKit({ target, projectId, list, refreshKey, folder, workspacePath }: { workspacePath?: string; target: TeamTarget; projectId: string; list?: TeamSetupList; refreshKey: number; folder?: string }) {
+export function TeamKit({ target, projectId, list, refreshKey, folder, workspacePath, onPlugins }: { onPlugins?: () => void; workspacePath?: string; target: TeamTarget; projectId: string; list?: TeamSetupList; refreshKey: number; folder?: string }) {
   const { view, error } = useTeamKit(target, refreshKey)
-  const [byPerson, setByPerson] = useState(false)
   const [line, setLine] = useState('')
   const names = Object.fromEntries((view?.people ?? []).map(p => [p.person_id, p.you ? 'You' : p.name]))
+  const sharePlugin = () => {
+    const prompt = `Help me share a plugin as an onboarding step for Team ${target.project}. Ask which plugin and who the step is for. Check that its approved source is accessible to those people. Show me the source, included skills and commands, audience and checklist before sharing. After I confirm, use team_sync setup_share with instructions in the Team folder that reference the plugin, not copied files. Each recipient reviews and installs the plugin themselves. Do not grant access, install anything or share credentials.`
+    if (!fillLastAgentDraft(projectId, prompt)) setLine('Open one of your agent chats here to draft a plugin step.')
+  }
   const apply = () => {
     if (!view?.apply_ask) return
     if (sendToOpenChat(projectId, view.apply_ask)) setLine('Asked your agent to set up what you are missing. It ticks each item once it has checked it.')
@@ -119,46 +116,40 @@ export function TeamKit({ target, projectId, list, refreshKey, folder, workspace
   const items = (view?.items ?? []).filter(item => item.kind !== 'step')
   const setUp = items.filter(item => !item.everyone)
   const yours = items.filter(item => item.everyone)
-  const group = 'space-y-1.5'
-  const heading = (title: string, text: string, extra?: ReactNode) => <div className="flex flex-wrap items-center gap-2">
-    <h4 className="text-sm font-semibold">{title}</h4>{extra}<p className="w-full text-xs text-muted-foreground">{text}</p>
-  </div>
-  const optional: [string, ReactNode][] = [
-    ['Themes', <TeamThemes target={target} folder={folder} />],
-    ['Schedules', <TeamSchedules target={target} folder={folder} />],
-    ['Commands', <TeamCommands target={target} folder={folder} />],
-  ]
-  return <div data-testid={TID.TEAM_KIT} className="space-y-5 text-sm">
-    <TeamSetups key={`${target.connection || ''}:${target.project}`} target={target} projectId={projectId} list={list} refreshKey={refreshKey}>
-      {view && view.missing > 0 && <p className="text-xs text-muted-foreground">{view.missing} missing for you</p>}
-      {yours.length > 0 && <section aria-label="Already yours" className={group}>
-        {heading('Already yours', 'Available to every agent in this Team.')}
-        <ul className="space-y-1.5">{yours.map(item => <KitRow key={item.id} item={item} names={names} target={target} projectId={projectId} onChanged={setLine} />)}</ul>
+  const skills = yours.filter(item => item.section === 'skills')
+  const automatic = yours.filter(item => item.section !== 'skills')
+  const renderItems = (rows: TeamKitItem[]) => <ul className="space-y-1.5">{rows.map(item =>
+    <KitRow key={item.id} item={item} names={names} target={target} projectId={projectId} onChanged={setLine} />
+  )}</ul>
+  const progress = view && setUp.some(item => item.people?.length)
+    ? <details><summary className="cursor-pointer font-medium">Connections by person</summary><ByPerson view={view} /></details>
+    : null
+  return <div data-testid={TID.TEAM_KIT} className="min-w-0 text-sm">
+    <TeamSetups key={`${target.connection || ''}:${target.project}`} target={target} projectId={projectId} list={list} refreshKey={refreshKey} progressDetails={progress}>
+      {error && !view && <p role="alert" className="text-destructive">{error}</p>}
+      {setUp.length > 0 && <section aria-label="Connections" className="space-y-2">
+        <h4 className="font-semibold">Connections</h4>
+        {view && view.missing > 0 && <p className="text-muted-foreground">{view.missing} missing for you</p>}
+        {renderItems(setUp)}
+        {view && view.missing > 0 && !list?.to_do && <button type="button" onClick={apply} className="rounded-lg bg-primary px-2.5 py-1 font-semibold text-primary-foreground">Set me up</button>}
       </section>}
-      {(setUp.length > 0 || error) && <details aria-label="Your agent sets up" className={group}>
-        <summary className="cursor-pointer font-semibold">Your agent sets up</summary>
-        <p className="text-muted-foreground">Sign in or provide a key by name when asked.</p>
-        {error && !view && <p role="alert" className="text-xs text-destructive">{error}</p>}
-        {view && byPerson ? <ByPerson view={view} /> : <>
-          {setUp.length > 0 && <ul className="space-y-1.5">{setUp.map(item => <KitRow key={item.id} item={item} names={names} target={target} projectId={projectId} onChanged={setLine} />)}</ul>}
-        </>}
-        <div className="flex flex-wrap items-center gap-2 pt-1">
-          {view && view.missing > 0 && !list?.to_do && <button type="button" onClick={apply} className="rounded-lg bg-primary px-2.5 py-1 text-xs font-semibold text-primary-foreground hover:opacity-90">Set me up</button>}
-          {view && <button type="button" aria-pressed={byPerson} onClick={() => setByPerson(!byPerson)} className="rounded-lg border border-border px-2.5 py-1 text-xs text-muted-foreground hover:bg-muted">{byPerson ? 'Back to the list' : 'Who has what'}</button>}
-        </div>
-        {line && <p role="status" className="text-xs text-muted-foreground">{line}</p>}
+      {line && <p role="status" className="text-muted-foreground">{line}</p>}
+      {(onPlugins || skills.length > 0 || workspacePath?.startsWith('Crew/')) && <details className="rounded-xl border border-border p-2">
+        <summary className="cursor-pointer text-[13px] font-medium">Plugins <span className="text-xs text-muted-foreground">· Optional</span></summary>
+        <p className="my-2 text-muted-foreground">Plugins bundle skills and commands. Review a plugin before adding it to your project.</p>
+        {onPlugins ? <button type="button" className="font-medium text-primary hover:underline" onClick={onPlugins}>Open plugins →</button>
+          : workspacePath?.startsWith('Crew/') && <DefaultPluginsPanel workspacePath={workspacePath} />}
+        <button type="button" onClick={sharePlugin} className="mt-2 block text-primary hover:underline">Draft a plugin step</button>
+        {skills.length > 0 && <><h4 className="mt-3 font-medium">Already in this project</h4>{renderItems(skills)}</>}
       </details>}
-      <details aria-label="Add if you want" className={group}>
-        <summary className="cursor-pointer font-semibold">Add if you want</summary>
-        {workspacePath?.startsWith('Crew/') && <details className="rounded-xl border border-border bg-muted/20 px-3 py-2">
-          <summary className="cursor-pointer text-sm font-medium">Project plugins</summary>
-          <DefaultPluginsPanel workspacePath={workspacePath} />
-        </details>}
-        {optional.map(([title, content]) => <details key={title} className="rounded-xl border border-border bg-muted/20 px-3 py-2">
-          <summary className="cursor-pointer text-sm font-medium">{title}</summary>
-          <div className="pt-2">{content}</div>
-        </details>)}
-      </details>
+      {folder !== undefined && <>
+        <TeamSchedules target={target} folder={folder} />
+        <TeamThemes target={target} folder={folder} />
+      </>}
+      {automatic.length > 0 && <details aria-label="Already yours" className="border-t border-border pt-2">
+        <summary className="cursor-pointer font-medium">Already yours · {automatic.length}</summary>
+        {renderItems(automatic)}
+      </details>}
     </TeamSetups>
   </div>
 }
