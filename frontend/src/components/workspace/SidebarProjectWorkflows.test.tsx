@@ -5,12 +5,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
   apiGet: vi.fn(),
+  target: vi.fn(),
+  linked: vi.fn(),
   workflowRunsList: vi.fn(),
   openWorkflow: vi.fn(),
   setCompanyOpen: vi.fn(),
   startCreateDraft: vi.fn(),
 }))
 
+vi.mock('../../products/work/teamApi', () => ({ crewTerminalTarget: mocks.target, crewSidebarWorkflows: mocks.linked }))
 vi.mock('../../stores/useAuthStore', () => ({ useAuthStore: () => 'owner' }))
 vi.mock('../../services/api', async importOriginal => ({
   ...await importOriginal<typeof import('../../services/api')>(),
@@ -51,6 +54,7 @@ beforeEach(() => {
   document.body.appendChild(host)
   root = createRoot(host)
   vi.clearAllMocks()
+  mocks.target.mockResolvedValue({ project: "demo" })
   resetSidebarWorkflowChannelsForTests()
 })
 
@@ -240,4 +244,18 @@ describe('SidebarProjectWorkflows (#7543)', () => {
       tab: 'live',
     })
   })
+})
+
+it('opens a linked workflow through its own project and connection even with a matching local ID', async () => {
+  mocks.target.mockResolvedValue({ project: 'team', localProject: 'demo', connection: 'cloud' })
+  mocks.linked.mockResolvedValue([{ id: 'same', projectId: 'online', title: 'Shared', workspacePath: 'Workflow/remote' }])
+  mocks.apiGet.mockResolvedValue({ data: { executions: [], executables: [{id:'same',workspace_path:'Workflow/local',manifest:{label:'Local'}}] } })
+  mocks.workflowRunsList.mockResolvedValue({ folders: [] })
+  await act(async () => root.render(<SidebarProjectWorkflows projectId="demo" />))
+  const toggle = host.querySelector<HTMLButtonElement>('button[aria-expanded]')!
+  if (toggle.getAttribute('aria-expanded') === 'false') await act(async () => toggle.click())
+  const remote = host.querySelector<HTMLButtonElement>('button[title="Shared"]')!
+  await act(async () => remote.click())
+  expect(mocks.openWorkflow).toHaveBeenCalledWith(expect.objectContaining({projectId:'online',workflowId:'same',connection:'cloud',workspacePath:'Workflow/remote'}))
+  expect(mocks.workflowRunsList).toHaveBeenCalledWith('Workflow/remote', expect.objectContaining({connection:'cloud'}))
 })

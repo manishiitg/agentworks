@@ -1,3 +1,4 @@
+import { crewSidebarWorkflows, crewTerminalTarget } from '../../products/work/teamApi'
 import { SidebarPlace } from './SidebarPlace'
 import { useProjectDisclosure } from './useProjectDisclosure'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -21,6 +22,12 @@ export type SidebarWorkflowRow = {
   id: string
   title: string
   workspacePath: string
+  projectId?: string
+  connection?: string
+}
+
+function rowKey(row: SidebarWorkflowRow) {
+  return JSON.stringify([row.connection, row.projectId, row.id])
 }
 
 export type WorkflowRowStatus = {
@@ -144,19 +151,39 @@ function matchesExecution(row: SidebarWorkflowRow, exec: ActiveWorkflowExecution
 export function SidebarProjectWorkflows({ projectId, connection }: { projectId: string; connection?: string }) {
   const { open, toggle, explicitlyClosed } = useProjectDisclosure('workflows', projectId, connection)
   const [showAll, setShowAll] = useState(false)
-  const [rows, setRows] = useState<SidebarWorkflowRow[]>([])
+  const [ownRows, setRows] = useState<SidebarWorkflowRow[]>([])
   const [loadedFor, setLoadedFor] = useState('')
   const [latestRuns, setLatestRuns] = useState<Record<string, RunFolderInfo | undefined>>({})
   const loadedProjectRef = useRef('')
   const scopeKey = `${connection || ''}|${projectId}`
   const loaded = loadedFor === scopeKey
-  const currentId = useProjectWorkflowPage(state => state.page?.projectId === projectId && state.page.connection === connection ? state.page.workflowId : undefined)
+  const current = useProjectWorkflowPage(state => state.page)
+  const selected = (row: SidebarWorkflowRow) => current?.projectId === (row.projectId ?? projectId)
+    && current.connection === row.connection && current.workflowId === row.id
+  const [online, setOnline] = useState<{ scope: string; rows: SidebarWorkflowRow[] }>()
+  const [refresh, setRefresh] = useState(0)
+  useEffect(() => {
+    if (connection || !open) return
+    let active = true
+    async function load() {
+      const team = await crewTerminalTarget(projectId)
+      if (!team.connection || !team.localProject) return []
+      return (await crewSidebarWorkflows(team)).map(row => ({ ...row, connection: team.connection }))
+    }
+    void load().catch(() => []).then(next => {
+      if (active) setOnline({ scope: scopeKey, rows: next })
+    })
+    return () => { active = false }
+  }, [projectId, connection, open, scopeKey, refresh])
+  const linked = useMemo(() => online?.scope === scopeKey ? online.rows : [], [online, scopeKey])
+  const rows = useMemo(() => [...(loaded ? ownRows : []), ...linked], [loaded, ownRows, linked])
 
   const loadWorkflows = (project: string, conn?: string) => {
     const config = conn ? { params: { crew_id: project }, connection: conn } : { params: { crew_id: project } }
     return api.get<{ executables?: CrewExecutable[] }>('/api/crew-executables', config)
       .then(res => (res.data?.executables ?? []).map(item => ({
         id: item.id,
+        connection: conn,
         title: item.manifest?.label?.trim() || item.id,
         workspacePath: item.workspace_path,
       })))
@@ -174,59 +201,66 @@ export function SidebarProjectWorkflows({ projectId, connection }: { projectId: 
       if (!active) return
       setRows(next)
       setLoadedFor(scopeKey)
-      // Check latest run once for the initial visible slice so recently failed or running workflows surface immediately.
-      const slice = next.slice(0, INLINE_WORKFLOW_LIMIT)
-      if (!slice.length) return
-      void Promise.allSettled(
-        slice.map(row => workflowRunsApi.list(row.workspacePath, { limit: 1, connection }).then(page => [row.id, page.folders[0]] as const)),
-      ).then(results => {
-        if (!active) return
-        setLatestRuns(prev => {
-          const updated = { ...prev }
-          for (const res of results) {
-            if (res.status === 'fulfilled') updated[res.value[0]] = res.value[1]
-          }
-          return updated
-        })
-      })
     })
     return () => { active = false }
   }, [projectId, connection, open, scopeKey])
+
+  useEffect(() => {
+    let active = true
+    // Check latest run once for the initial visible slice so recently failed or running workflows surface immediately.
+    const slice = rows.slice(0, INLINE_WORKFLOW_LIMIT)
+    if (!slice.length) return
+    void Promise.allSettled(
+      slice.map(row => workflowRunsApi.list(row.workspacePath, { limit: 1, connection: row.connection }).then(page => [rowKey(row), page.folders[0]] as const)),
+    ).then(results => {
+      if (!active) return
+      setLatestRuns(prev => {
+        const updated = { ...prev }
+        for (const res of results) {
+          if (res.status === 'fulfilled') updated[res.value[0]] = res.value[1]
+        }
+        return updated
+      })
+    })
+    return () => { active = false }
+  }, [rows])
 
   // Refresh list when workflows are created, renamed, or deleted from chat.
   useLiveRefetch(
     () => {
       if (!projectId) return
+      setRefresh(n => n + 1)
       void loadWorkflows(projectId, connection).then(next => setRows(next))
     },
     { kinds: ['sessions', 'plan'], refreshOnFocus: false, fallbackMs: 60_000, safetyMs: 120_000, minIntervalMs: 5_000 },
   )
 
-  const activeExecutions = useSharedActiveExecutions(rows.length > 0, connection)
+  const activeExecutions = useSharedActiveExecutions(ownRows.length > 0, connection)
+  const remoteExecutions = useSharedActiveExecutions(linked.length > 0, linked[0]?.connection)
 
   const executionById = useMemo(() => {
     const map = new Map<string, ActiveWorkflowExecution>()
     for (const row of rows) {
-      const exec = activeExecutions.find(item => matchesExecution(row, item))
-      if (exec) map.set(row.id, exec)
+      const exec = (row.projectId ? remoteExecutions : activeExecutions).find(item => matchesExecution(row, item))
+      if (exec) map.set(rowKey(row), exec)
     }
     return map
-  }, [rows, activeExecutions])
+  }, [rows, activeExecutions, remoteExecutions])
 
   const runningRows = useMemo(
-    () => rows.filter(row => executionById.has(row.id) || runState(latestRuns[row.id]?.metadata) === 'running'),
+    () => rows.filter(row => executionById.has(rowKey(row)) || runState(latestRuns[rowKey(row)]?.metadata) === 'running'),
     [rows, executionById, latestRuns],
   )
 
   // Poll live step metadata ONLY for workflows that are currently running so the sidebar shows the active step.
-  const runningKey = runningRows.map(row => row.id).join(',')
+  const runningKey = runningRows.map(row => rowKey(row)).join(',')
   useEffect(() => {
     if (!runningKey) return
     let active = true
     const poll = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
       void Promise.allSettled(
-        runningRows.map(row => workflowRunsApi.list(row.workspacePath, { limit: 1, connection }).then(page => [row.id, page.folders[0]] as const)),
+        runningRows.map(row => workflowRunsApi.list(row.workspacePath, { limit: 1, connection: row.connection }).then(page => [rowKey(row), page.folders[0]] as const)),
       ).then(results => {
         if (!active) return
         setLatestRuns(prev => {
@@ -245,14 +279,14 @@ export function SidebarProjectWorkflows({ projectId, connection }: { projectId: 
 
   const statuses = new Map<string, WorkflowRowStatus>()
   for (const row of rows) {
-    statuses.set(row.id, workflowRowLiveSummary(latestRuns[row.id], executionById.get(row.id)))
+    statuses.set(rowKey(row), workflowRowLiveSummary(latestRuns[rowKey(row)], executionById.get(rowKey(row))))
   }
 
-  const runningCount = rows.filter(row => statuses.get(row.id)?.state === 'running').length
-  const failedCount = rows.filter(row => statuses.get(row.id)?.state === 'failed').length
+  const runningCount = rows.filter(row => statuses.get(rowKey(row))?.state === 'running').length
+  const failedCount = rows.filter(row => statuses.get(rowKey(row))?.state === 'failed').length
   // Auto-surface running or failed workflows right underneath when collapsed (approved mockup decision).
   const surfacedRows = rows.filter(row => {
-    const st = statuses.get(row.id)?.state
+    const st = statuses.get(rowKey(row))?.state
     return st === 'running' || st === 'failed'
   })
 
@@ -262,18 +296,18 @@ export function SidebarProjectWorkflows({ projectId, connection }: { projectId: 
   const hasMore = open && rows.length > INLINE_WORKFLOW_LIMIT
 
   const openWorkflow = (row: SidebarWorkflowRow) => {
-    if (currentId === row.id) {
+    if (selected(row)) {
       useProjectWorkflowPage.getState().close()
       return
     }
-    const info = statuses.get(row.id)
+    const info = statuses.get(rowKey(row))
     useCompanyPageStore.getState().setOpen(false)
     useProjectWorkflowPage.getState().open({
-      projectId,
+      projectId: row.projectId ?? projectId,
       workflowId: row.id,
       workspacePath: row.workspacePath,
       title: row.title,
-      connection,
+      connection: row.connection,
       runFolder: info?.runFolder,
       tab: 'live',
     })
@@ -299,8 +333,8 @@ export function SidebarProjectWorkflows({ projectId, connection }: { projectId: 
     </button>
     {(open || visibleRows.length > 0) && <div role="list" className="pl-3">
       {visibleRows.map(row => {
-        const info = statuses.get(row.id) ?? { state: 'idle' }
-        const isSelected = currentId === row.id
+        const info = statuses.get(rowKey(row)) ?? { state: 'idle' }
+        const isSelected = selected(row)
         const isLive = info.state === 'running' || info.state === 'failed'
         const dotClass = info.state === 'running'
           ? 'bg-amber-500 animate-pulse'
@@ -310,7 +344,7 @@ export function SidebarProjectWorkflows({ projectId, connection }: { projectId: 
               ? 'bg-emerald-500'
               : 'bg-muted-foreground/35'
         return <button
-          key={row.id}
+          key={rowKey(row)}
           role="listitem"
           type="button"
           title={info.subtitle ? `${row.title} — ${info.subtitle}` : row.title}
@@ -327,7 +361,7 @@ export function SidebarProjectWorkflows({ projectId, connection }: { projectId: 
               </span>
             )}
           </span>
-          <SidebarPlace connection={connection}/>
+          <SidebarPlace connection={row.connection}/>
         </button>
       })}
       {hasMore && <button type="button" onClick={() => setShowAll(value => !value)} className={`${sidebarNestedAgentRowClass} font-medium text-primary hover:bg-muted`}>
