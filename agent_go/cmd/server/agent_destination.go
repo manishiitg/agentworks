@@ -33,23 +33,19 @@ type agentDestinationReport struct {
 }
 
 type agentAutomationInventory struct {
-	Schedules       int `json:"schedules"`
-	Watchers        int `json:"watchers"`
-	PausedSchedules int `json:"paused_schedules"`
-	PausedWatchers  int `json:"paused_watchers"`
+	Movable         []string `json:"movable_timer_ids,omitempty"`
+	Schedules       int      `json:"schedules"`
+	Watchers        int      `json:"watchers"`
+	PausedSchedules int      `json:"paused_schedules"`
+	PausedWatchers  int      `json:"paused_watchers"`
 }
 
-// Only this owner's messages going to this exact chat. Other members' timers,
-// workflows and automations with independent chats do not follow this agent.
-func chatAutomationInventory(manifest productProjectManifest, chat string) agentAutomationInventory {
+func chatAutomationInventory(jobs []productScheduleJob) agentAutomationInventory {
 	var out agentAutomationInventory
-	for _, s := range manifest.Schedules {
-		if s.RunAs != "" || s.WorkflowID != "" || s.Isolated || s.New {
-			continue
-		}
-		target := firstNonEmptyTrimmed(scheduleChatKey(productScheduleJob{ProjectID: manifest.ID, Schedule: s}), manifest.ID)
-		if target != chat {
-			continue
+	for _, job := range jobs {
+		s := job.Effective()
+		if portableTimer(s) {
+			out.Movable = append(out.Movable, s.ID)
 		}
 		switch {
 		case s.Condition != nil && s.Enabled:
@@ -81,9 +77,8 @@ func destinationProviderState(place aiPlaceView, provider string) string {
 // resolved the connection. No setup actions, account switches or timer writes.
 func (api *StreamingAPI) agentDestinationCheck(ctx context.Context, user string, conn desktopConnection, root, project, chat string, needs agentRequirements) agentDestinationReport {
 	report := agentDestinationReport{Source: needs, ProviderState: "unknown", AutomationState: "unknown"}
-	manifest := productProjectManifest{ID: project, OwnerID: user}
-	if err := loadCrewTimerActions(ctx, root, &manifest); err == nil {
-		inventory := chatAutomationInventory(manifest, chat)
+	if jobs, err := api.destinationChatJobs(ctx, user, project, chat); err == nil {
+		inventory := chatAutomationInventory(jobs)
 		report.AutomationState = "remain_at_source"
 		report.Staying = &inventory
 	}

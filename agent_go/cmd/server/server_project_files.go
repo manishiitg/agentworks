@@ -168,7 +168,7 @@ func (api *StreamingAPI) registerServerProjectFilesTool(registrar definitionTool
 		}
 		// Continue online (#4520, v3): plan shows what code found, propose saves this chat's agent's changes as the plan
 		// card (the person moves it from the card, in code); answer replies to the online agent during the handoff.
-		if action == "continue_online_plan" || action == "continue_online_propose" || action == "continue_online_answer" {
+		if action == "move_chat_timer" || action == "continue_online_plan" || action == "continue_online_propose" || action == "continue_online_answer" {
 			if api.anotherPersonsTurn(sessionID, userID) {
 				return "", fmt.Errorf("only the project's owner moves a chat online, from their own turn")
 			}
@@ -182,6 +182,16 @@ func (api *StreamingAPI) registerServerProjectFilesTool(registrar definitionTool
 			self, err := api.codeChatsFor(ctx, userID, sessionID, workspacePath)
 			if err != nil {
 				return "", err
+			}
+			if action == "move_chat_timer" {
+				id := strings.TrimSpace(stringToolArg(args, "schedule_id"))
+				moved, err := api.moveChatTimer(ctx, userID, sessionID, roots.ID, self.Self.Key, id)
+				if err != nil {
+					log.Printf("[AGENT_DESTINATION] event=timer_refused project=%s actor=%s reason=transfer_incomplete", roots.ID, userID)
+					return "", err
+				}
+				log.Printf("[AGENT_DESTINATION] event=timer_moved project=%s actor=%s schedule=%s destination_schedule=%s", roots.ID, userID, id, moved)
+				return out(map[string]any{"source_paused": true, "destination_schedule_id": moved})
 			}
 			var result map[string]any
 			if action == "continue_online_plan" {
@@ -242,7 +252,8 @@ func (api *StreamingAPI) registerServerProjectFilesTool(registrar definitionTool
 	}
 	parameters := map[string]interface{}{
 		"type": "object", "required": []string{"action"}, "properties": map[string]interface{}{
-			"action":          map[string]interface{}{"type": "string", "enum": []string{"projects", "create_project", "create_agent", "continue_online_plan", "continue_online_propose", "continue_online_answer", "list", "search", "read", "write"}, "description": "projects lists the server projects you can open; create_project makes a new online project for this project's Team (name); create_agent makes a named agent in a server project you own or co-own (project, name); continue_online_plan shows what moving this chat online would take; continue_online_propose saves your changes and handoff note (changes, handoff_note) and starts the move by itself when you changed nothing and no GitHub key is missing, else shows the plan card for the person to check; continue_online_answer answers the online agent's question during the handoff (project, chat_id, message); list, search, read and write work on one project's files."},
+			"action":          map[string]interface{}{"type": "string", "enum": []string{"projects", "create_project", "create_agent", "continue_online_plan", "continue_online_propose", "continue_online_answer", "move_chat_timer", "list", "search", "read", "write"}, "description": "projects lists the server projects you can open; create_project makes a new online project for this project's Team (name); create_agent makes a named agent in a server project you own or co-own (project, name); continue_online_plan shows what moving this chat online would take; continue_online_propose saves your changes and handoff note (changes, handoff_note) and starts the move by itself when you changed nothing and no GitHub key is missing, else shows the plan card for the person to check; continue_online_answer answers the online agent's question during the handoff (project, chat_id, message); list, search, read and write work on one project's files."},
+			"schedule_id":     map[string]interface{}{"type": "string", "description": "move_chat_timer: only after this chat has continued online and the person requests the move. Choose one movable_timer_ids entry from continue_online_plan. The Mac timer stays disabled for its history. Paused timers stay paused online. Never for Watchers or workflow timers."},
 			"keep_ai_account": map[string]interface{}{"type": "boolean", "description": "continue_online_propose: require the same server-backed AI account and carry the model and effort. Use when the plan verifies the same route or the person requires it. A mismatch stops the move; never retry without it unless the person chooses another account."},
 			"handoff_note":    map[string]interface{}{"type": "string", "description": "continue_online_propose: your note for the online agent: the task, where it stands, decisions made, what is next, and keys or access it will need (names only, never values)."},
 			"changes": map[string]interface{}{"type": "array", "description": "continue_online_propose: your changes to the plan, each with a reason.", "items": map[string]interface{}{"type": "object", "required": []string{"path", "action", "reason"}, "properties": map[string]interface{}{

@@ -109,6 +109,7 @@ type continueOnlinePlan struct {
 	Steps  []continueOnlineStep `json:"steps,omitempty"`
 	Done   *continueOnlineDone  `json:"done,omitempty"`
 
+	timers       map[string]bool // protected by continueOnlineCards; at most one transfer per selected ID
 	requirements agentRequirements
 	model        *destinationModel
 	history      []llmtypes.MessageContent
