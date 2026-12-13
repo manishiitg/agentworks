@@ -30,7 +30,10 @@ it('rechecks a Team share before drafting in the current chat and drops a revoke
   expect(fillOwnTabDraft).toHaveBeenCalledTimes(1)
   expect(host.textContent).not.toContain('Guide')
   vi.mocked(teamRequest).mockResolvedValue({plugins:[{id:'company-plugin:guide',digest:'abc',name:'Bundle'}]})
-  vi.mocked(skillsApi.packages).mockResolvedValue({plugins:[{id:'company:guide',digest:'abc',name:'Guide',state:'available'}]} as Awaited<ReturnType<typeof skillsApi.packages>>)
+  vi.mocked(skillsApi.packages).mockResolvedValue({
+    installed: [],
+    plugins: [{ id: 'company:guide', digest: 'abc', state: 'available' }],
+  })
   await act(async () => root.render(<TeamSharedPlugins projectId="local" workspacePath="Crew/local" target={{project:'team'}} setup />))
   expect(host.textContent).toContain('Update AgentWorks')
   expect(host.textContent).not.toContain('Install in chat')
