@@ -852,6 +852,9 @@ func (api *StreamingAPI) desktopMacSharedAgent(ctx context.Context, claims *User
 		// another computer or login (PLAT-746-852). Only the server sets it.
 		OwnAgentMessage bool `json:"own_agent_message"`
 		QueuedRequest   bool `json:"queued_request"`
+		// WasWorking lets awaitMacAgentAnswer wake immediately when a turn
+		// finished between incremental polls (true -> false with no new items).
+		WasWorking bool `json:"was_working"`
 	}
 	_ = json.Unmarshal(call.Args, &args)
 	refuse := func(reason string) crewChatResult {
@@ -974,10 +977,16 @@ func (api *StreamingAPI) desktopMacSharedAgent(ctx context.Context, claims *User
 		own              []codeTurnItem
 		events           []json.RawMessage
 		last             = args.After
+		sawWorking       = args.WasWorking
 	)
 	for {
+		working := api.sessionTurnRunning(conversation.SessionID)
+		idleTransition := sawWorking && !working
+		if working {
+			sawWorking = true
+		}
 		fp, statOK := StatChatHistoryConversation(claims.UserID, conversation.SessionID, conversation.WorkspacePath)
-		if !hasPrevStat || !statOK || fp != prevStatFP {
+		if !hasPrevStat || !statOK || fp != prevStatFP || idleTransition {
 			reads++
 			snap, err := readCodeChatTranscriptSnapshot(claims.UserID, conversation.SessionID, conversation.WorkspacePath, args.After, args.Events)
 			if err != nil {
@@ -985,12 +994,21 @@ func (api *StreamingAPI) desktopMacSharedAgent(ctx context.Context, claims *User
 			}
 			prevStatFP, hasPrevStat = fp, statOK
 			last = snap.last
-			own = []codeTurnItem{}
-			mine := senderOwnTurns(snap.itemsAfter, args.SenderID)
+			// Resolve admitted turns from the full thread so incremental reads
+			// with args.After > 0 still match assistant replies after the prompt.
+			allowed := senderOwnTurns(snap.allItems, args.SenderID)
 			if args.Submission != "" {
-				mine = submissionTurn(mine, args.Submission)
+				allowed = submissionTurn(allowed, args.Submission)
 			}
-			for _, item := range mine {
+			allowedTurns := map[string]bool{}
+			for _, item := range allowed {
+				allowedTurns[item.Turn] = true
+			}
+			own = []codeTurnItem{}
+			for _, item := range snap.itemsAfter {
+				if !allowedTurns[item.Turn] {
+					continue
+				}
 				if at, e := time.Parse(time.RFC3339Nano, item.At); e == nil && (since.IsZero() || !at.Before(since)) {
 					own = append(own, item)
 				}
@@ -1009,15 +1027,14 @@ func (api *StreamingAPI) desktopMacSharedAgent(ctx context.Context, claims *User
 		} else {
 			skippedUnchanged++
 		}
-		working := api.sessionTurnRunning(conversation.SessionID)
 		if args.Events {
-			if len(events) > 0 || time.Now().After(deadline) || ctx.Err() != nil {
+			if len(events) > 0 || idleTransition || time.Now().After(deadline) || ctx.Err() != nil {
 				log.Printf("[CREW_SHARED_AGENT] local project=%s tab=%s operation=read events=%d reads=%d skipped_unchanged=%d ms=%d", project, call.Tab, len(events), reads, skippedUnchanged, time.Since(started).Milliseconds())
-				return reply(200, map[string]any{"events": events, "messages": own, "next_after": max(args.After, last), "working": working})
+				return reply(200, map[string]any{"events": events, "messages": own, "next_after": max(args.After, last), "working": working, "turn_cursor": true})
 			}
-		} else if len(own) > 0 || time.Now().After(deadline) || ctx.Err() != nil {
+		} else if len(own) > 0 || idleTransition || time.Now().After(deadline) || ctx.Err() != nil {
 			log.Printf("[CREW_SHARED_AGENT] local project=%s tab=%s operation=read items=%d reads=%d skipped_unchanged=%d ms=%d", project, call.Tab, len(own), reads, skippedUnchanged, time.Since(started).Milliseconds())
-			return reply(200, map[string]any{"messages": own, "next_after": max(args.After, last), "working": working})
+			return reply(200, map[string]any{"messages": own, "next_after": max(args.After, last), "working": working, "turn_cursor": true})
 		}
 		select {
 		case <-ctx.Done():
@@ -1064,12 +1081,30 @@ func readCodeChatTranscriptSnapshot(userID, sessionID, workspace string, after i
 		return out, err
 	}
 	if !includeEvents {
-		items, last, parseErr := parseCodeChatTranscriptBytes(data, after, 0)
-		if parseErr != nil {
-			return out, parseErr
+		var doc struct {
+			Events []codeChatEventRecord `json:"ui_events"`
 		}
-		out.itemsAfter = items
-		out.last = last
+		if err := json.Unmarshal(data, &doc); err != nil {
+			return out, err
+		}
+		clip := func(s string) string {
+			r := []rune(strings.TrimSpace(s))
+			if len(r) > 8000 {
+				return string(r[:8000]) + "…"
+			}
+			return string(r)
+		}
+		for _, e := range doc.Events {
+			if e.Sequence > out.last {
+				out.last = e.Sequence
+			}
+			if item, ok := codeTurnItemFromEvent(e, clip); ok {
+				out.allItems = append(out.allItems, item)
+				if e.Sequence > after {
+					out.itemsAfter = append(out.itemsAfter, item)
+				}
+			}
+		}
 		return out, nil
 	}
 	var doc struct {

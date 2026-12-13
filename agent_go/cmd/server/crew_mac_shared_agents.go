@@ -1035,12 +1035,25 @@ func updateMacAgentAwaiting(change func([]macAgentAwaiting) []macAgentAwaiting) 
 // macAgentAnswerReadForTest stands in for the Mac in a test.
 var macAgentAnswerReadForTest func(api *StreamingAPI, w macAgentAwaiting, after, wait int) (map[string]any, int)
 
+// macAgentPollMinInterval bounds the minimum delay between non-terminal reads
+// when the cursor did not advance (e.g., older Macs without turn_cursor or
+// queued turns that have not emitted new items yet), preventing a busy spin.
+var macAgentPollMinInterval = 3 * time.Second
+
 // macAgentAnswerRead reads the agent's turn for this message from where it runs.
 func macAgentAnswerRead(api *StreamingAPI, w macAgentAwaiting, after, wait int) (map[string]any, int) {
+	return macAgentAnswerReadWithState(api, w, after, wait, false)
+}
+
+func macAgentAnswerReadWithState(api *StreamingAPI, w macAgentAwaiting, after, wait int, wasWorking bool) (map[string]any, int) {
 	if macAgentAnswerReadForTest != nil {
 		return macAgentAnswerReadForTest(api, w, after, wait)
 	}
-	raw, _ := json.Marshal(map[string]any{"sender_id": w.SenderID, "after": after, "wait_seconds": wait, "submission": w.Submission})
+	payload := map[string]any{"sender_id": w.SenderID, "after": after, "wait_seconds": wait, "submission": w.Submission}
+	if wasWorking {
+		payload["was_working"] = true
+	}
+	raw, _ := json.Marshal(payload)
 	call := crewChatCall{Operation: "agent_read", Tab: w.Tab, Caller: w.Caller, Args: raw}
 	timeout := time.Duration(wait+40) * time.Second
 	var result crewChatResult
@@ -1054,6 +1067,19 @@ func macAgentAnswerRead(api *StreamingAPI, w macAgentAwaiting, after, wait int) 
 	var out map[string]any
 	_ = json.Unmarshal(result.Body, &out)
 	return out, result.Status
+}
+
+func parseNextAfter(v any) int {
+	switch n := v.(type) {
+	case int:
+		return n
+	case int64:
+		return int(n)
+	case float64:
+		return int(n)
+	default:
+		return 0
+	}
 }
 
 // startMacAgentAnswer records the awaited answer, then waits for it in the background.
@@ -1099,14 +1125,18 @@ func (api *StreamingAPI) doneMacAgentAnswer(w macAgentAwaiting) {
 func (api *StreamingAPI) awaitMacAgentAnswer(w macAgentAwaiting) {
 	defer api.doneMacAgentAnswer(w)
 	inbox, submission, from := w.Inbox, w.Submission, w.From
-	read := func(after, wait int) (map[string]any, int) { return macAgentAnswerRead(api, w, after, wait) }
 	started, toldWorking := w.Started, time.Since(w.Started) > 2*time.Minute // a resumed wait already said it
 	if started.IsZero() {
 		started = time.Now()
 	}
 	answer := ""
+	after := 0
+	lastWorking := false
+	polls := 0
 	for time.Since(started) < macAgentReplyWindow {
-		out, status := read(0, 25)
+		polls++
+		pollStart := time.Now()
+		out, status := macAgentAnswerReadWithState(api, w, after, 25, lastWorking)
 		if status != http.StatusOK {
 			time.Sleep(10 * time.Second)
 			continue
@@ -1114,24 +1144,40 @@ func (api *StreamingAPI) awaitMacAgentAnswer(w macAgentAwaiting) {
 		if items, ok := out["messages"].([]any); ok {
 			for _, item := range items {
 				if row, ok := item.(map[string]any); ok && row["role"] == "assistant" {
-					answer, _ = row["text"].(string)
+					if text, _ := row["text"].(string); strings.TrimSpace(text) != "" {
+						answer = text
+					}
 				}
 			}
 		}
-		if working, _ := out["working"].(bool); !working && strings.TrimSpace(answer) != "" {
+		working, _ := out["working"].(bool)
+		if !working && strings.TrimSpace(answer) != "" {
 			if _, done := macAgentAnswered.LoadOrStore(submission, true); !done {
 				time.AfterFunc(macAgentReplyWindow, func() { macAgentAnswered.Delete(submission) })
 				api.appendMacAgentAnswer(inbox, from, answer)
-				log.Printf("[CREW_SHARED_AGENT] inbox=%s submission=%s action=answer_sent", inbox, submission)
+				log.Printf("[CREW_SHARED_AGENT] inbox=%s submission=%s action=answer_sent polls=%d ms=%d", inbox, submission, polls, time.Since(started).Milliseconds())
 			}
 			return
 		}
+		advanced := false
+		if turnCursor, _ := out["turn_cursor"].(bool); turnCursor {
+			if next := parseNextAfter(out["next_after"]); next > after {
+				after = next
+				advanced = true
+			}
+		}
+		lastWorking = working
 		if !toldWorking && time.Since(started) > 2*time.Minute {
 			api.appendMacAgentNotice(inbox, from, "in_progress", "Still working; I'll reply when done.")
 			toldWorking = true
 		}
+		if !advanced && macAgentPollMinInterval > 0 {
+			if remain := macAgentPollMinInterval - time.Since(pollStart); remain > 0 {
+				time.Sleep(remain)
+			}
+		}
 	}
-	log.Printf("[CREW_SHARED_AGENT] inbox=%s submission=%s answer not ready within %s", inbox, submission, macAgentReplyWindow)
+	log.Printf("[CREW_SHARED_AGENT] inbox=%s submission=%s answer not ready within %s polls=%d", inbox, submission, macAgentReplyWindow, polls)
 }
 
 // appendMacAgentNotice adds the server's own notice about a Mac agent's message (Mac off, still working, not delivered)
