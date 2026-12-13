@@ -48,7 +48,8 @@ export function MoveWorkflow({page}: {page: ProjectWorkflowPage}) {
     }
     try {
       const {data} = await api.post<Review>(externalCallPath, {
-        name:'publish_dashboard_online', arguments:{
+        name:'dashboard', arguments:{
+          action:'publish_online',
           crew_id:page.projectId, dashboard_id:'workflow:'+page.workflowId,
           placement:scope, mode:publish ? 'publish' : 'review', online_project:target,
           ...(publish ? {timers,revision:review.revision,expected_revision:review.target_revision,review_key:review.review_key} : {}),
