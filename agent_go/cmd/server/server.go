@@ -1992,8 +1992,8 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 	// tokens count toward, and are limited by, the target's owner.
 	botTokenOwner := botRouteTokenOwner(r.Context(), currentUserID, accountScope.WorkspacePath)
 	turnProvider, turnConnectionID := api.finalQueryTurnConnection(r.Context(), req, sessionID)
-	projectOwned, projectErr := projectAgentSession(req.AgentProfileConversationKey, sessionID)
-	if projectErr != nil || projectOwned && !isServerAccountConnection(turnConnectionID) {
+	projectOwned := projectAgentSession(req.AgentProfileConversationKey, sessionID)
+	if projectOwned && !isServerAccountConnection(turnConnectionID) {
 		log.Printf("[PROJECT_AGENT] event=refused session=%q reason=project_account_required", sessionID)
 		externalError(w, 409, "project_account_required", "Check the project's company AI account before continuing.")
 		return
@@ -2010,8 +2010,8 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		req.AskedBy = sender
-		// A shared server agent is a normal agent (owner, 13 Dec): everyone it is shared with gets normal turns,
-		// never Run mode.
+		// A Team server agent is used by everyone in the project as if they were its maker (owner, 13 Dec,
+		// PLAT-746-2191): normal turns, never Run mode, on the company AI account.
 		req.SharedAgentSender = sender
 		req.LaptopConnection = nil
 		req.DisableLiveInputDelivery = true

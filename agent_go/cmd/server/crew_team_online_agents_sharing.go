@@ -11,8 +11,8 @@ import (
 
 // Sharing all of one's agents in an online project at once, and how one's new agents there start (owner, 26 Nov):
 // "can we easy toggle to like make all of them whole team" and "there should be a default settings for new agents".
-// Both are the maker's own, per online project and Team, and never touch anyone else's agents. A new agent starts
-// Team unless its maker chose Private here (owner, 12 Dec, #7509).
+// Both are the maker's own, per online project and Team, and never touch anyone else's agents. A new agent starts as
+// its maker chose here, else as crewServerAgentsStartInTeam says.
 
 var errCrewTeamOnlineAgentsChoice = errors.New("choose only_me or whole_team")
 
@@ -35,13 +35,9 @@ func setCrewTeamOnlineAgentsSharing(ctx context.Context, team, project, maker, n
 		return 0, errCrewTeamAgentNotYours
 	}
 	owner := crewTeamProjectMakerID(project, maker)
-	// New agents start Team (owner, 12 Dec, #7509); only a Private (only_me) choice is saved.
+	// The maker's choice for new agents is saved as made (only_me or whole_team).
 	if newAgents != "" {
-		value := ""
-		if newAgents == crewShareOnlyMe {
-			value = crewShareOnlyMe
-		}
-		if err = setCrewTeamProjectAgentDefault(project, maker, value); err != nil {
+		if err = setCrewTeamProjectAgentDefault(project, maker, newAgents); err != nil {
 			return 0, err
 		}
 	}

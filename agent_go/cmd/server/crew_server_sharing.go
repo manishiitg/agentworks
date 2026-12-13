@@ -82,13 +82,14 @@ func crewServerProjectRule(project, maker, chatKey string) (inTeam bool, rule cr
 	return a.InTeam, a.Rule, true
 }
 
-// crewServerCoOwnerRule returns the effective rule for co-owners of a server project:
-// saved canonical rule if registered, else Team with no rule (preserving visibility for existing unconfigured agents).
+// crewServerCoOwnerRule returns the effective rule for co-owners of a server project: the saved rule if registered,
+// else how an agent never switched starts (crewServerNewAgentInTeam), with no rule.
 func crewServerCoOwnerRule(project, maker, chatKey string) (bool, crewTeamAgentRule) {
 	if inTeam, rule, registered := crewServerProjectRule(project, maker, chatKey); registered {
 		return inTeam, rule
 	}
-	return true, crewTeamAgentRule{}
+	t, _ := readCrewServerTeamCached(project)
+	return crewServerNewAgentInTeam(project, maker, nil, t.AgentDefaults[maker]), crewTeamAgentRule{}
 }
 
 // crewServerCoOwnerAdmits says whether viewer (an active builder of project) may see/reach maker's agent chatKey.
@@ -124,8 +125,8 @@ func crewServerProjectSharedInLabel(project string) string {
 	return strings.Join(parts, " · ")
 }
 
-// crewServerRegisterNewAgent registers a newly created agent tab on a server project in team.json with the new-agent default
-// so new server-project agents follow the same default as Mac Teams (owner, 12 Dec, #7509: Team).
+// crewServerRegisterNewAgent registers a newly created agent tab on a server project in team.json with the online
+// new-agent default (crewServerNewAgentInTeam).
 func crewServerRegisterNewAgent(ctx context.Context, project, maker, chatKey, name string) {
 	if IsLocalMode() || project == "" || maker == "" || chatKey == "" || !crewLivesOnServer(project) {
 		return
@@ -144,7 +145,7 @@ func crewServerRegisterNewAgent(ctx context.Context, project, maker, chatKey, na
 	if _, exists := t.registeredAgent(maker, chatKey); exists {
 		return
 	}
-	// No initial choice: a new agent starts Team unless its maker chose Private for new agents (owner, 12 Dec, #7509).
+	// No initial choice: the registry applies the online default (crewServerNewAgentInTeam).
 	tab := crewAgentKeyTab(chatKey)
 	if tab == "" {
 		tab = macDefaultTab
@@ -192,9 +193,7 @@ func crewServerEnsureOwnAgent(ctx context.Context, project, person, key string) 
 	if match == nil {
 		return t, "", errCrewTeamAgentNotYours
 	}
-	// Preserve existing unconfigured agent's co-owner state (Full chat) before the requested rule change is applied.
-	existingShared := true
-	match.initialInTeam = &existingShared
+	// An agent never switched is saved as it starts (crewServerNewAgentInTeam) before the requested change is applied.
 	people := []crewTeamAgentsPerson{{UserID: person, Agents: []crewTeamAgent{*match}}}
 	if err := assignCrewTeamAgentIDsWithDefault(t, people, defaultKey); err != nil {
 		return t, "", err

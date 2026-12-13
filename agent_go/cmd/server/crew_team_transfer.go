@@ -350,6 +350,7 @@ func (api *StreamingAPI) handleCrewTeamChunks(w http.ResponseWriter, r *http.Req
 func (api *StreamingAPI) registerCrewTeamRoutes(r *mux.Router) {
 	if !IsLocalMode() {
 		startCrewSyncedChatPruner()
+		go migrateProjectAgentsToTeam()
 	}
 	r.HandleFunc("/crew-team-monitor", api.handleCrewTeamMonitor).Methods("GET")
 	r.HandleFunc("/needs-you", api.handleNeedsYouList).Methods("GET")
@@ -416,7 +417,6 @@ func (api *StreamingAPI) registerCrewTeamRoutes(r *mux.Router) {
 	r.HandleFunc("/crew-teams/{project}/continue-online/destinations", api.handleContinueDestinations).Methods("GET", "POST")
 	r.HandleFunc("/crew-teams/{project}/continue-online/card", api.handleContinueOnlineCard).Methods("GET", "POST")
 	r.HandleFunc("/crew-teams/{project}/hand-offs", api.handleCrewTeamHandOffs).Methods("GET", "POST")
-	r.HandleFunc("/crew-teams/{project}/project-agent/review", api.handleProjectAgentReview).Methods("GET", "POST")
 	r.HandleFunc("/crew-teams/{project}/project-agents", api.handleProjectAgents).Methods("GET", "POST")
 	r.HandleFunc("/crew-teams/{project}/way", api.handleCrewTeamWay).Methods("GET", "POST")
 	r.HandleFunc("/crew-teams/{project}/{op:leave|agent-visibility|agent-rule|online-agents}", api.handleCrewTeamMemberAction).Methods("POST")

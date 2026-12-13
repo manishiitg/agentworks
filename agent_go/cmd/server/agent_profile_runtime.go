@@ -656,10 +656,7 @@ func (api *StreamingAPI) resolveAgentProfileForQuery(ctx context.Context, req *Q
 		// chat owner's tab list so another caller's turn does not drop it (#4560).
 		// Its Replies settings are the chat owner's own, for all their chats (chat_replies_preferences.go).
 		replyTab, replyTabFound := chatContextTabForSession(ctx, tabOwner, sessionID)
-		sharedProject, err := projectAgentSession(req.AgentProfileConversationKey, sessionID)
-		if err != nil {
-			return nil, fmt.Errorf("could not check this agent's connections")
-		}
+		sharedProject := projectAgentSession(req.AgentProfileConversationKey, sessionID)
 		if replyTabFound && !sharedProject {
 			chatSlack = strings.TrimSpace(replyTab.Identity.SlackConnectionID)
 			chatGoogle = strings.TrimSpace(replyTab.Identity.GoogleConnectionID)

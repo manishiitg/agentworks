@@ -77,7 +77,7 @@ func crewTeamRowAudience(t crewTeam, a crewTeamRegisteredAgent) string {
 // only, never from another home's default agent.
 func crewTeamSourceRowAdmits(t crewTeam, viewer string, row crewTeamRegisteredAgent) bool {
 	// Team off keeps people saved; removing the maker from the Team ends their own row's copy.
-	saved := viewer == t.OwnerID || slices.ContainsFunc(t.People, func(p crewTeamPerson) bool { return p.UserID == viewer && !p.Invited }) || crewServerProjectBuilder(t.ProjectID, viewer)
+	saved := viewer == t.OwnerID || slices.ContainsFunc(t.People, func(p crewTeamPerson) bool { return p.UserID == viewer && !p.Invited }) || crewServerProjectMaker(t.ProjectID, viewer)
 	if viewer != "" && viewer == row.OwnerID && saved && crewTeamAccountActive(viewer) {
 		return true
 	}

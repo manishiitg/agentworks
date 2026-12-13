@@ -34,36 +34,26 @@ func (api *StreamingAPI) handleProjectAgents(w http.ResponseWriter, r *http.Requ
 	}
 	tab := r.URL.Query().Get("tab")
 	if tab == "" && !write {
-		rows, err := readProjectAgents(project)
-		if err != nil {
-			externalError(w, 503, "unavailable", "Could not load project agents.")
-			return
-		}
+		// The project's Team agents (crew_shared_server_agent.go). Its maker already has it in their own agent
+		// list, so the menu lists it once.
 		agents := map[string]string{}
-		// A project agent is a normal agent shared with the project (owner, 13 Dec): the people who already have
-		// it in their own agent list see it there, so the menu lists it once.
 		mine := []string{}
-		store := defaultProductConversationRegistryStore()
-		for k, a := range rows {
-			if projectAgentBindingCurrent(ctx, project, k, a) {
-				agents[crewAgentKeyTab(k)] = a.Title
-				if own, _, found, err := store.lookupEntryWithIdentity(ctx, claims.UserID, crewProfileID, k); err == nil && found && own.SessionID == a.Session {
-					mine = append(mine, crewAgentKeyTab(k))
-				}
-			} else {
-				logOnChange("project_agent_binding|"+project+"|"+k, "[PROJECT_AGENT] event=list_skipped project=%q chat=%q reason=stale_binding", project, k)
+		for k, a := range projectTeamAgents(ctx, project) {
+			agents[crewAgentKeyTab(k)] = a.Title
+			if a.StorageUser == claims.UserID {
+				mine = append(mine, crewAgentKeyTab(k))
 			}
 		}
 		slices.Sort(mine)
 		logOnChange("project_agent_list|"+project+"|"+claims.UserID, "[PROJECT_AGENT] event=list_shown project=%q viewer=%q shared=%d in_own_list=%d", project, claims.UserID, len(agents), len(mine))
-		externalJSON(w, map[string]any{"agents": agents, "mine": mine, "manage": crewServerProjectBuilder(project, claims.UserID)})
+		externalJSON(w, map[string]any{"agents": agents, "mine": mine})
 		return
 	}
 	key := project + codeChatSideMarker + tab
 	a, ok := projectAgentForViewer(ctx, project, claims.UserID, key)
 	if !ok {
-		log.Printf("[PROJECT_AGENT] event=refused project=%q user=%q reason=binding_unavailable", project, claims.UserID)
-		externalError(w, 403, "agent_unavailable", "Refresh Project agents to see available chats.")
+		log.Printf("[PROJECT_AGENT] event=refused project=%q user=%q chat=%q reason=not_team_agent", project, claims.UserID, key)
+		externalError(w, 403, "agent_unavailable", "This agent is no longer shared with the Team. Refresh to see the project's agents.")
 		return
 	}
 	root := crewProjectRootByID(project)
@@ -87,7 +77,7 @@ func (api *StreamingAPI) handleProjectAgents(w http.ResponseWriter, r *http.Requ
 				}
 				if current, valid := projectAgentForViewer(ctx, project, claims.UserID, key); !valid || current != a || !crewTeamClaims(claims, project, false) {
 					log.Printf("[PROJECT_AGENT] event=refused project=%q reason=access_changed", project)
-					externalError(w, 403, "agent_unavailable", "Refresh Project agents to see available chats.")
+					externalError(w, 403, "agent_unavailable", "This agent is no longer shared with the Team. Refresh to see the project's agents.")
 					return
 				}
 				cursor, _ = api.eventStore.GetLatestEventIndex(a.Session)
@@ -107,7 +97,7 @@ func (api *StreamingAPI) handleProjectAgents(w http.ResponseWriter, r *http.Requ
 		record, identity, exists, err := defaultProductConversationRegistryStore().lookupEntryWithIdentity(ctx, a.StorageUser, crewProfileID, key)
 		if err != nil || !exists || record.SessionID != a.Session {
 			log.Printf("[PROJECT_AGENT] event=refused project=%q reason=binding_changed", project)
-			externalError(w, 403, "agent_unavailable", "Refresh Project agents to see available chats.")
+			externalError(w, 403, "agent_unavailable", "This agent is no longer shared with the Team. Refresh to see the project's agents.")
 			return
 		}
 		runtime := api.runtimeInfoForRecord(ctx, a.StorageUser, record, identity)
@@ -170,9 +160,9 @@ func (api *StreamingAPI) handleProjectAgents(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	rec, _, found, err := defaultProductConversationRegistryStore().lookupEntryWithIdentity(ctx, a.StorageUser, crewProfileID, key)
-	if err != nil || !found || rec.SessionID != a.Session || !crewServerProjectBuilder(project, a.StorageUser) {
+	if err != nil || !found || rec.SessionID != a.Session || !crewServerProjectMaker(project, a.StorageUser) {
 		log.Printf("[PROJECT_AGENT] event=refused project=%q user=%q reason=runtime_unavailable", project, claims.UserID)
-		externalError(w, 409, "runtime_unavailable", "The original chat is unavailable. Ask a project owner to check setup.")
+		externalError(w, 409, "runtime_unavailable", "This agent's chat is unavailable. Ask its maker to check it.")
 		return
 	}
 	sender := claims.UserID
