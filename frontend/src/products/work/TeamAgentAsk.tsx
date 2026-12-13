@@ -14,7 +14,11 @@ import axios from 'axios'
 import api, { getAuthToken, getDesktopApiBaseUrl } from '../../services/api'
 import type { PollingEvent } from '../../services/api-types'
 import { useAuthStore } from '../../stores/useAuthStore'
+import { useCapabilitiesStore } from '../../stores/useCapabilitiesStore'
+import { useChatDisplayStore } from '../../stores/useChatDisplayStore'
 import { useChatStore } from '../../stores/useChatStore'
+import { MicButton, type MicButtonHandle, type MicState, type VoiceDeliveryMode } from '../../voice/MicButton'
+import { markNextSubmissionVoice } from '../../voice/voiceMessages'
 import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
 import { createUserMessageEvent, withoutOptimisticUserMessage } from '../../utils/chatSubmitHelpers'
 import { clientMessageEventId } from '../../utils/clientMessageIdentity'
@@ -101,11 +105,20 @@ export function AgentAskThread({target,address,label,scope,thread='',enabled,sen
  const admitted=enabled&&!!address&&!!target
  const box=useRef<HTMLTextAreaElement>(null),list=useRef<HTMLDivElement>(null)
  const value=threadScope===scope?draft:''
+ const draftRef=useRef(value);draftRef.current=value
+ const voiceAvailable=useCapabilitiesStore(s=>Boolean(s.capabilities?.voice?.available))
+ const showMicrophone=useChatDisplayStore(s=>s.showMicrophone)
+ const micRef=useRef<MicButtonHandle>(null)
+ const [micState,setMicState]=useState<MicState>('idle')
+ const [micBannerHost,setMicBannerHost]=useState<HTMLDivElement|null>(null)
+ const micMounted=voiceAvailable&&(showMicrophone||micState!=='idle')
+ const canHoldSpaceForVoice=useCallback(()=>document.activeElement===box.current&&!draftRef.current.trim(),[])
  useLayoutEffect(()=>{if(box.current)resizeChatComposerTextarea(box.current,true)},[value])
  useEffect(()=>{list.current?.scrollTo({top:list.current.scrollHeight})},[replies.length])
- const send=async(wait=false)=>{
-  if(!admitted||busy||running||(!draft.trim()&&!files.length)||!target||!address)return
-  const identity=captureChatIdentity(),sendScope=scope,text=draft.trim(),sending=files
+ const send=async(wait=false,overrideText?:string)=>{
+  const text=(overrideText??draft).trim()
+  if(!admitted||busy||running||(!text&&!files.length)||!target||!address)return
+  const identity=captureChatIdentity(),sendScope=scope,sending=files
   setBusy(true);setError('');setOffline(null)
   try{
    const attachments=await Promise.all(sending.map(async file=>({file_name:file.name,file_base64:await fileBase64(file)})))
@@ -122,6 +135,20 @@ export function AgentAskThread({target,address,label,scope,thread='',enabled,sen
   }}
   finally{if(isChatIdentityCurrent(identity)&&currentScope.current===sendScope){setBusy(false);box.current?.focus()}}
  }
+ const sendRef=useRef(send);sendRef.current=send
+ const handleVoiceText=useCallback((spoken:string,autoSubmit=false)=>{
+  const base=draftRef.current
+  const joined=base&&!base.endsWith(' ')&&!base.endsWith('\n')?`${base} ${spoken}`:`${base}${spoken}`
+  const autoSendPhone=useChatDisplayStore.getState().voiceAutoSendPhone
+  const isTouch=typeof window!=='undefined'&&typeof window.matchMedia==='function'&&window.matchMedia('(max-width: 767px), (pointer: coarse)').matches
+  if(spoken.trim()&&(autoSubmit||(autoSendPhone&&isTouch))){
+   setDraft(joined)
+   void sendRef.current(false,joined)
+   return
+  }
+  setDraft(joined)
+  box.current?.focus()
+ },[])
  const stop=async()=>{
   if(!running||!target||stopping)return
   const identity=captureChatIdentity(),sendScope=scope
@@ -168,12 +195,13 @@ export function AgentAskThread({target,address,label,scope,thread='',enabled,sen
      <Button type="button" variant="outline" size="xs" disabled={busy||(!draft.trim()&&!files.length)} onClick={()=>void send(true)}>Send when it's back</Button>
     </div>}
     {top}
+    <div ref={setMicBannerHost} className="relative" />
     <ChatComposerForm product className={mode?modeBoxClass(mode):undefined} onSubmit={event=>{event.preventDefault();if(running)void stop();else void send()}}>
      {files.length>0&&<ChatComposerAttachmentTiles files={files} onRemove={index=>setFiles(old=>old.filter((_,at)=>at!==index))}/>}
      <ChatComposerTextarea product data-testid={TID.TEAM_ASK_INPUT} name="team-ask-input" className="!min-h-[52px]" ref={box} aria-label={label} placeholder={placeholder||`${label}…`} value={value} disabled={!admitted||busy}
       onChange={event=>{setDraft(event.target.value);if(offline)setOffline(null)}}
       onPaste={event=>{const images=getClipboardImageFiles(event.clipboardData);if(images.length&&admitted){event.preventDefault();addFiles(images)}}}
-      onKeyDown={event=>{if(event.key==='Enter'&&!event.shiftKey&&!event.nativeEvent.isComposing){event.preventDefault();if(!running)void send()}}}/>
+      onKeyDown={event=>{if(event.key==='Enter'&&!event.shiftKey&&!event.nativeEvent.isComposing){event.preventDefault();if(micState==='recording'){micRef.current?.stopDictation();return}if(!running)void send()}}}/>
      <ChatComposerControls>
       <span className="flex min-w-0 max-w-full flex-wrap items-center gap-1">
        <ComposerAttachButton uploading={busy&&files.length>0} onAttach={()=>{if(admitted&&!running)picker.current?.click()}}/>
@@ -181,6 +209,7 @@ export function AgentAskThread({target,address,label,scope,thread='',enabled,sen
       </span>
       <span className="flex shrink-0 items-center gap-1">
       {beforeSend}
+      {micMounted&&<MicButton ref={micRef} profileId="" onText={handleVoiceText} onStateChange={setMicState} bannerHost={micBannerHost} shortcutEnabled={admitted&&!running} takesShortcuts disabled={!admitted||busy||Boolean(running)} canHoldSpace={canHoldSpaceForVoice}/>}
       {running
        ?<Button type="submit" variant="ghost" size="icon" data-testid={TID.COMPOSER_STOP} aria-label="Stop your ask" title="Stop your ask" disabled={stopping} className="h-7 w-7 rounded-full p-0 bg-diff-del/15 text-diff-del hover:bg-diff-del/25 hover:text-diff-del">{stopping?<Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true"/>:<Square className="h-3.5 w-3.5" fill="currentColor" aria-hidden="true"/>}</Button>
        :<Button type="submit" variant="ghost" size="xs" data-testid={TID.TEAM_ASK_SEND} data-disabled={!canSend?'true':undefined} aria-label={busy?'Sending':sendLabel||'Send'} title={`${sendLabel||'Send'} (Enter)`} disabled={!canSend} className="w-6 border border-border px-0 text-primary hover:bg-muted [&_svg]:size-3.5">{busy?<Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true"/>:<ArrowUp className="h-3.5 w-3.5" aria-hidden="true"/>}</Button>}
@@ -275,6 +304,18 @@ function TeamPairComposer({
  const inputRef = useRef<HTMLTextAreaElement>(null)
  const picker = useRef<HTMLInputElement>(null)
  const isMobile = useMobileViewport()
+ const draftRef = useRef(draft)
+ draftRef.current = draft
+ const voiceAvailable = useCapabilitiesStore(s => Boolean(s.capabilities?.voice?.available))
+ const showMicrophone = useChatDisplayStore(s => s.showMicrophone)
+ const micRef = useRef<MicButtonHandle>(null)
+ const [micState, setMicState] = useState<MicState>('idle')
+ const [micBannerHost, setMicBannerHost] = useState<HTMLDivElement | null>(null)
+ const micMounted = voiceAvailable && (showMicrophone || micState !== 'idle')
+ const canHoldSpaceForVoice = useCallback(
+  () => document.activeElement === inputRef.current && !draftRef.current.trim(),
+  [],
+ )
  // # tags and one ! skill like the owner's composer (#6275). The server lists what the owner's turn can reach and
  // checks every tag again on send; the browser only shows that list and sends what was picked.
  const [refs, setRefs] = useState<ReferenceContextItem[]>([])
@@ -401,8 +442,8 @@ function TeamPairComposer({
   setError('')
  }
 
- const send = async (deliveryMode: 'steer' | 'queue' = 'steer') => {
-  const text = draft.trim()
+ const send = async (deliveryMode: 'steer' | 'queue' = 'steer', overrideText?: string) => {
+  const text = (overrideText ?? draft).trim()
   const pendingFiles = files
   const sentRefs = refs.filter(item => textMentionsReference(text, item))
   const sentSkill = skill
@@ -466,6 +507,22 @@ function TeamPairComposer({
    if (pendingFiles.length) setUploadingFiles(n => Math.max(0, n - 1))
   }
  }
+ const sendRef = useRef(send)
+ sendRef.current = send
+
+ const handleVoiceText = useCallback((spoken: string, autoSubmit = false, deliveryMode?: VoiceDeliveryMode) => {
+  const base = draftRef.current
+  const joined = base && !base.endsWith(' ') && !base.endsWith('\n') ? `${base} ${spoken}` : `${base}${spoken}`
+  const autoSendPhone = useChatDisplayStore.getState().voiceAutoSendPhone
+  const shouldAutoSend = Boolean(spoken.trim()) && (autoSubmit || (autoSendPhone && isMobile))
+  if (shouldAutoSend) {
+   markNextSubmissionVoice()
+   void sendRef.current(deliveryMode === 'queue' && working ? 'queue' : 'steer', joined)
+   return
+  }
+  setDraft(joined)
+  inputRef.current?.focus()
+ }, [isMobile, working])
 
  const cancelQueued = async (id: string) => {
   if (cancelling) return
@@ -500,6 +557,7 @@ function TeamPairComposer({
    <ChatComposerArea product className="px-3">
     {sessionId && <TodoBar key={sessionId} sessionId={sessionId} busy={working} />}
     {error && <p role="alert" className="mb-1 px-1 text-xs text-destructive">{error}</p>}
+    <div ref={setMicBannerHost} className="relative" />
     <ChatComposerForm product className={modeBoxClass('pairing')} onSubmit={event => { event.preventDefault(); void send() }}>
      {files.length > 0 && <ChatComposerAttachmentTiles files={files} onRemove={index => setFiles(old => old.filter((_, at) => at !== index))} />}
      {skill && <div className="flex px-2 pt-1"><span className="inline-flex max-w-full items-center gap-1 truncate rounded-full bg-muted px-2 py-0.5 text-[11px] text-foreground">Skill: {skill.name}<button type="button" aria-label={`Remove skill ${skill.name}`} onClick={() => setSkill(null)} className="text-muted-foreground hover:text-foreground">×</button></span></div>}
@@ -523,11 +581,13 @@ function TeamPairComposer({
        if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
        if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && working) {
         event.preventDefault()
+        if (micState === 'recording') { micRef.current?.stopDictation('queue'); return }
         void send('queue')
         return
        }
        if (!event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
         event.preventDefault()
+        if (micState === 'recording') { micRef.current?.stopDictation(); return }
         void send('steer')
        }
       }}
@@ -542,6 +602,7 @@ function TeamPairComposer({
        {actions}
       </span>
       <span className="flex shrink-0 items-center gap-1 max-md:gap-1.5">
+       {micMounted && <MicButton ref={micRef} profileId="" onText={handleVoiceText} onStateChange={setMicState} chatBusy={working} bannerHost={micBannerHost} shortcutEnabled takesShortcuts canHoldSpace={canHoldSpaceForVoice} />}
        {working && <Button type="button" variant="ghost" size="icon" data-testid={TID.COMPOSER_STOP} aria-label={`Stop ${name}`} title={`Stop ${name}'s current turn`} disabled={stopping} onClick={() => void stopTurn()} className="h-6 w-6 rounded-full p-0 bg-diff-del/15 text-diff-del hover:bg-diff-del/25 hover:text-diff-del max-md:h-10 max-md:w-10 max-md:bg-destructive max-md:text-destructive-foreground max-md:hover:bg-destructive/90 max-md:hover:text-destructive-foreground max-md:[&_svg]:!h-4 max-md:[&_svg]:!w-4">{stopping ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" /> : <Square className="h-3 w-3" fill="currentColor" aria-hidden="true" />}</Button>}
        <Button type="submit" variant="ghost" size="xs" data-testid={TID.TEAM_ASK_SEND} data-disabled={!canSend ? 'true' : undefined} aria-label={uploadingFiles > 0 ? 'Sending' : `Send to ${name}`} title={working ? `Send to ${name} (Enter to steer, ⌘↵ to queue)` : `Send to ${name} (Enter)`} disabled={!canSend} className={cn('w-6 border border-border px-0 text-primary hover:bg-muted [&_svg]:size-3.5 max-md:h-10 max-md:w-10 max-md:rounded-full max-md:border-0 max-md:bg-primary max-md:text-primary-foreground max-md:hover:bg-primary/90 max-md:hover:text-primary-foreground max-md:disabled:bg-muted max-md:disabled:text-muted-foreground', working && !canSend && 'max-md:hidden')}>
         {uploadingFiles > 0 && !canSend ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />}

@@ -1,7 +1,7 @@
 import { LoadingIndicator } from '../components/ui/LoadingIndicator'
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowUp, Check, Download, Lock, Mic, Square, X } from 'lucide-react'
+import { ArrowUp, Check, Clock, Download, Lock, Mic, Square, X } from 'lucide-react'
 import { useVoiceDictation } from '../../shared/voice/useVoiceDictation'
 import { getApiBaseUrl, getAuthToken } from '../services/api'
 import type { VoiceEngineStatus } from '../services/api-types'
@@ -11,13 +11,15 @@ import { buildVoiceStreamUrl } from './voiceStreamUrl'
 
 /** Shared dictation states for chat composers. */
 export type MicState = 'idle' | 'preparing' | 'recording' | 'transcribing'
+export type VoiceDeliveryMode = 'steer' | 'queue'
 
 export type MicButtonHandle = {
   /** Starts listening, as a press does. No-op while already listening. */
   startDictation: () => void
   /** No-op unless currently recording: stops, waits for the committed
-   *  transcript, and places it in the composer — what Enter does mid-dictation. */
-  stopDictation: () => void
+   *  transcript, and places it in the composer — what Enter does mid-dictation.
+   *  Pass 'queue' (e.g. from ⌘↵ while busy) to auto-submit as queued. */
+  stopDictation: (deliveryMode?: VoiceDeliveryMode) => void
 }
 
 interface MicButtonProps {
@@ -25,12 +27,16 @@ interface MicButtonProps {
    * from AgentWorks' own composer (gated by capabilities.voice.available). */
   profileId: string
   /** Fired ONCE per session, on stop, with the whole utterance. `autoSubmit`
-   * is true only when autoSubmitOnStop() said so at that moment — AgentWorks
-   * never passes autoSubmitOnStop, so it's always false there and the text
-   * only ever lands in the composer for the user to review and send. */
-  onText: (text: string, autoSubmit: boolean) => void
+   * is true when a hold-to-talk release or explicit action (such as ⌘↵ Queue
+   * or phone Queue/Steer) should submit right away; `deliveryMode` says whether
+   * a busy chat should steer or queue. */
+  onText: (text: string, autoSubmit: boolean, deliveryMode?: VoiceDeliveryMode) => void
   /** Lets the composer know when Enter should stop+send instead of send. */
   onStateChange?: (state: MicState) => void
+  /** Whether the host chat currently has an agent turn in flight (enables live
+   * ⌘ Steer↔Queue flipping on hold-release, ⌘↵ hands-free queue, and phone
+   * Queue/Steer actions). */
+  chatBusy?: boolean
   /** Where the full-width live banner renders (a `relative` host above the
    * composer). Falls back to a bubble beside the button. */
   bannerHost?: HTMLElement | null
@@ -108,6 +114,7 @@ export const MicButton = forwardRef(function MicButton({
   profileId,
   onText,
   onStateChange,
+  chatBusy = false,
   bannerHost,
   shortcutEnabled = true,
   takesShortcuts = false,
@@ -122,6 +129,7 @@ export const MicButton = forwardRef(function MicButton({
   const holdSpaceEmpty = useChatDisplayStore(state => state.voiceHoldSpaceEmpty)
   const autoSendHold = useChatDisplayStore(state => state.voiceAutoSendHold)
   const autoSendPhone = useChatDisplayStore(state => state.voiceAutoSendPhone)
+  const voiceBusyDelivery = useChatDisplayStore(state => state.voiceBusyDelivery)
   // The capabilities snapshot is fetched once at app start. If the engine was still loading then,
   // it says "loading" for the rest of the session, and every remount (each workflow or Crew switch)
   // put the loading bar back up until the first poll. An in-flight snapshot is only a hint: start
@@ -136,6 +144,9 @@ export const MicButton = forwardRef(function MicButton({
   const triggerModeRef = useRef<DictationTrigger>('click')
   const [touchSlideCancel, setTouchSlideCancel] = useState(false)
   const [elapsedSec, setElapsedSec] = useState(0)
+  const [cmdFlip, setCmdFlip] = useState(false)
+  const cmdFlipRef = useRef(false)
+  const cmdReleasedAtRef = useRef(0)
   const finishWhenListeningRef = useRef(false)
   const altHoldActiveRef = useRef(false)
   const spaceHoldActiveRef = useRef(false)
@@ -244,23 +255,44 @@ export const MicButton = forwardRef(function MicButton({
     setTouchSlideCancel(false)
   }, [])
 
-  const finish = useCallback(async () => {
+  const finish = useCallback(async (explicitDelivery?: VoiceDeliveryMode) => {
     finishWhenListeningRef.current = false
     clearTouchPress()
     const trigger = triggerModeRef.current
     const isHoldTrigger = trigger === 'hold-alt' || trigger === 'hold-space' || trigger === 'hold-touch'
-    const text = (await stop(isHoldTrigger ? { tailMs: HOLD_RELEASE_TAIL_MS } : undefined)).trim()
     const wasKeyboardHold = trigger === 'hold-alt' || trigger === 'hold-space'
+    const flipped = wasKeyboardHold && (cmdFlipRef.current || (Date.now() - cmdReleasedAtRef.current < 120))
+    cmdFlipRef.current = false
+    cmdReleasedAtRef.current = 0
+    setCmdFlip(false)
+    const text = (await stop(isHoldTrigger ? { tailMs: HOLD_RELEASE_TAIL_MS } : undefined)).trim()
+    if (!text) return
+    if (explicitDelivery) {
+      onText(text, true, explicitDelivery)
+      return
+    }
     const shouldAutoSubmit = autoSubmitOnStop
       ? autoSubmitOnStop()
       : (wasKeyboardHold && useChatDisplayStore.getState().voiceAutoSendHold)
-    if (text) onText(text, shouldAutoSubmit)
-  }, [stop, onText, autoSubmitOnStop, clearTouchPress])
+    const busyDefault = useChatDisplayStore.getState().voiceBusyDelivery
+    const deliveryMode: VoiceDeliveryMode | undefined = chatBusy
+      ? (wasKeyboardHold
+          ? (flipped ? (busyDefault === 'steer' ? 'queue' : 'steer') : busyDefault)
+          : trigger === 'hold-touch'
+            ? busyDefault
+            : undefined)
+      : undefined
+    if (deliveryMode) onText(text, shouldAutoSubmit, deliveryMode)
+    else onText(text, shouldAutoSubmit)
+  }, [stop, onText, autoSubmitOnStop, clearTouchPress, chatBusy])
 
   const cancelDictation = useCallback(() => {
     finishWhenListeningRef.current = false
     altHoldActiveRef.current = false
     spaceHoldActiveRef.current = false
+    cmdFlipRef.current = false
+    cmdReleasedAtRef.current = 0
+    setCmdFlip(false)
     clearTouchPress()
     cancel()
   }, [cancel, clearTouchPress])
@@ -333,29 +365,80 @@ export const MicButton = forwardRef(function MicButton({
   const toggleRef = useRef(toggle)
   toggleRef.current = toggle
 
-  const stopDictation = useCallback(() => {
+  const stopDictation = useCallback((deliveryMode?: VoiceDeliveryMode) => {
     if (micStateRef.current !== 'recording') return
-    void finish()
+    void finish(deliveryMode)
   }, [finish])
   const startDictation = useCallback(() => {
     if (micStateRef.current === 'idle') void beginRef.current('click')
   }, [])
   useImperativeHandle(ref, () => ({ startDictation, stopDictation }), [startDictation, stopDictation])
 
+  // While holding ⌥ or Space on a busy chat, pressing ⌘ (or Ctrl) flips
+  // release delivery live between Steer and Queue.
+  useEffect(() => {
+    if (!chatBusy || micState === 'idle') {
+      cmdFlipRef.current = false
+      cmdReleasedAtRef.current = 0
+      setCmdFlip(false)
+      return
+    }
+    const isFlipKey = (e: KeyboardEvent) => e.key === 'Meta' || e.key === 'Control'
+    const isKeyboardHold = () =>
+      altHoldActiveRef.current
+      || spaceHoldActiveRef.current
+      || triggerModeRef.current === 'hold-alt'
+      || triggerModeRef.current === 'hold-space'
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!isFlipKey(e) || !isKeyboardHold()) return
+      cmdFlipRef.current = true
+      cmdReleasedAtRef.current = 0
+      setCmdFlip(true)
+    }
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (!isFlipKey(e) || !cmdFlipRef.current) return
+      cmdFlipRef.current = false
+      cmdReleasedAtRef.current = Date.now()
+      setCmdFlip(false)
+    }
+    const onBlur = () => {
+      cmdFlipRef.current = false
+      cmdReleasedAtRef.current = 0
+      setCmdFlip(false)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('keyup', onKeyUp)
+    window.addEventListener('blur', onBlur)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('keyup', onKeyUp)
+      window.removeEventListener('blur', onBlur)
+    }
+  }, [chatBusy, micState])
+
   // Esc cancels an active dictation without inserting partial text and before
   // any chat-level Escape handler (such as stopping a running agent turn).
+  // While busy, ⌘↵ / Ctrl↵ finishes hands-free dictation and queues directly.
   useEffect(() => {
     if (micState === 'idle') return
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      e.preventDefault()
-      e.stopPropagation()
-      e.stopImmediatePropagation()
-      cancelDictation()
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        e.stopImmediatePropagation()
+        cancelDictation()
+        return
+      }
+      if (chatBusy && micState === 'recording' && e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey) {
+        e.preventDefault()
+        e.stopPropagation()
+        e.stopImmediatePropagation()
+        void finishRef.current('queue')
+      }
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [micState, cancelDictation])
+  }, [micState, chatBusy, cancelDictation])
 
   const shortcutSelf = useRef({})
   const hasShortcuts = useCallback(() => !shortcutTakers.length || shortcutTakers[shortcutTakers.length - 1] === shortcutSelf.current, [])
@@ -636,13 +719,63 @@ export const MicButton = forwardRef(function MicButton({
   const willAutoSendTouch = autoSubmitOnStop ? autoSubmitOnStop() : autoSendPhone
   const touchHolding = touchDevice && triggerMode === 'hold-touch'
   const showFirstClickTip = !touchDevice && recording && triggerMode === 'click' && !shortcutTipDismissed
+  const isKeyboardHoldMode = triggerMode === 'hold-alt' || triggerMode === 'hold-space'
+  const holdKeyLabel = triggerMode === 'hold-space' ? 'Space' : '⌥'
+  const busyActiveDelivery: VoiceDeliveryMode = cmdFlip
+    ? (voiceBusyDelivery === 'steer' ? 'queue' : 'steer')
+    : voiceBusyDelivery
+  const busyFlipLabel: VoiceDeliveryMode = voiceBusyDelivery === 'steer' ? 'queue' : 'steer'
+  const queueAccent = Boolean(chatBusy && isKeyboardHoldMode && autoSendHold && busyActiveDelivery === 'queue')
+  const showBusyHoldHint = Boolean(!touchDevice && chatBusy && isKeyboardHoldMode && autoSendHold)
   const liveModeHint = touchDevice
     ? ''
     : triggerMode === 'hold-alt'
-      ? (autoSendHold ? 'Release ⌥ to send · Esc cancels' : 'Release ⌥ to finish · Esc cancels')
+      ? (autoSendHold
+          ? (chatBusy ? `Release ⌥ to ${busyActiveDelivery} · hold ⌘ to ${busyFlipLabel} · Esc cancels` : 'Release ⌥ to send · Esc cancels')
+          : 'Release ⌥ to finish · Esc cancels')
       : triggerMode === 'hold-space'
-        ? (autoSendHold ? 'Release Space to send · Esc cancels' : 'Release Space to finish · Esc cancels')
-        : 'Enter or ⌥ to finish · Esc cancels'
+        ? (autoSendHold
+            ? (chatBusy ? `Release Space to ${busyActiveDelivery} · hold ⌘ to ${busyFlipLabel} · Esc cancels` : 'Release Space to send · Esc cancels')
+            : 'Release Space to finish · Esc cancels')
+        : chatBusy
+          ? 'Enter or ⌥ to finish · ⌘↵ to queue · Esc cancels'
+          : 'Enter or ⌥ to finish · Esc cancels'
+
+  const renderDesktopHintContent = () => {
+    if (micState === 'transcribing') return <span>Finishing…</span>
+    if (showBusyHoldHint) {
+      const pillClass = busyActiveDelivery === 'queue'
+        ? 'inline-flex items-center gap-1 rounded-full bg-primary/15 px-1.5 py-0.5 font-semibold text-primary'
+        : 'inline-flex items-center gap-1 rounded-full bg-muted px-1.5 py-0.5 font-semibold text-foreground'
+      return (
+        <span className="inline-flex flex-wrap items-center gap-1.5">
+          <span className={pillClass} data-testid="voice-busy-delivery-pill">
+            {busyActiveDelivery === 'queue' && <Clock className="h-3 w-3" aria-hidden="true" />}
+            {cmdFlip ? `Release to ${busyActiveDelivery}` : `Release ${holdKeyLabel} to ${busyActiveDelivery}`}
+          </span>
+          {!cmdFlip && <span>· hold ⌘ to {busyFlipLabel}</span>}
+          <span>· Esc cancels</span>
+        </span>
+      )
+    }
+    if (chatBusy && !isKeyboardHoldMode) {
+      return (
+        <span className="inline-flex flex-wrap items-center gap-2">
+          <span>{liveModeHint}</span>
+          <button
+            type="button"
+            data-testid="voice-desktop-queue-button"
+            onClick={() => { void finish('queue') }}
+            className="inline-flex items-center gap-1 rounded-full border border-border bg-muted px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-accent"
+          >
+            <Clock className="h-3 w-3" aria-hidden="true" />
+            Queue (⌘↵)
+          </button>
+        </span>
+      )
+    }
+    return <span>{liveModeHint}</span>
+  }
 
   const bannerClass = 'flex items-center gap-2 rounded-xl border border-border bg-card px-3 py-1.5 text-xs text-foreground shadow-sm'
   let banner: React.ReactNode = null
@@ -713,25 +846,43 @@ export const MicButton = forwardRef(function MicButton({
                 <X className="h-3.5 w-3.5" aria-hidden="true" />
                 Cancel
               </button>
+              {chatBusy && willAutoSendTouch && (
+                <button
+                  type="button"
+                  data-testid="voice-queue-button"
+                  aria-label="Queue voice message"
+                  disabled={micState === 'transcribing'}
+                  onClick={() => { void finish('queue') }}
+                  className="inline-flex h-8 items-center gap-1 rounded-full border border-border bg-muted px-3 text-xs font-semibold text-foreground hover:bg-accent disabled:opacity-50"
+                >
+                  <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                  Queue
+                </button>
+              )}
               <button
                 type="button"
                 data-testid="voice-finish-button"
-                aria-label={willAutoSendTouch ? 'Send voice message' : 'Finish dictation'}
+                aria-label={willAutoSendTouch ? (chatBusy ? 'Steer voice message' : 'Send voice message') : 'Finish dictation'}
                 disabled={micState === 'transcribing'}
-                onClick={() => { void finish() }}
+                onClick={() => { void finish(chatBusy && willAutoSendTouch ? 'steer' : undefined) }}
                 className="inline-flex h-8 items-center gap-1 rounded-full bg-primary px-3 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
               >
                 {willAutoSendTouch
                   ? <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
                   : <Check className="h-3.5 w-3.5" aria-hidden="true" />}
-                {willAutoSendTouch ? 'Send' : 'Done'}
+                {willAutoSendTouch ? (chatBusy ? 'Steer' : 'Send') : 'Done'}
               </button>
             </span>
           </span>
         )}
       </span>
     ) : (
-      <span className="flex flex-col gap-1.5 rounded-xl border border-border bg-card px-3 py-2 text-xs text-foreground shadow-sm" role="status">
+      <span
+        className={`flex flex-col gap-1.5 rounded-xl border px-3 py-2 text-xs text-foreground shadow-sm transition-colors ${
+          queueAccent ? 'border-primary/60 bg-primary/5' : 'border-border bg-card'
+        }`}
+        role="status"
+      >
         <span className="flex items-start gap-2">
           <span className="mt-1.5 h-2 w-2 shrink-0 animate-pulse rounded-full bg-red-500" aria-hidden="true" />
           <span className="sr-only">{recording ? 'Listening' : 'Finishing'}</span>
@@ -742,7 +893,9 @@ export const MicButton = forwardRef(function MicButton({
             {transcriptPreview || (recording ? 'Listening…' : 'Finishing…')}
           </span>
           {!transcriptPreview && recording && liveModeHint && (
-            <span className="hidden shrink-0 pt-0.5 text-[11px] text-muted-foreground sm:inline">{liveModeHint}</span>
+            <span className="hidden shrink-0 pt-0.5 text-[11px] text-muted-foreground sm:inline">
+              {renderDesktopHintContent()}
+            </span>
           )}
         </span>
         {transcriptPreview && liveModeHint && (
@@ -750,7 +903,7 @@ export const MicButton = forwardRef(function MicButton({
             data-testid="voice-live-hint-row"
             className="hidden pl-4 text-[11px] text-muted-foreground sm:block"
           >
-            {micState === 'transcribing' ? 'Finishing…' : liveModeHint}
+            {renderDesktopHintContent()}
           </span>
         )}
         {showFirstClickTip && (

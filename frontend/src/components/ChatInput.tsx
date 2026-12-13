@@ -74,7 +74,7 @@ import { chromeCdpInstallCommand, chromeCdpLaunchCommand, chromeCdpVerifyCommand
 import { CHAT_TOOL_COMMAND_EVENT, chatToolCommandFromEvent } from '../utils/chatToolEvents'
 import { loadAgentProfileCapabilityEnabled, loadAgentProfileProviderOptions, loadAgentProfileRuntime, type AgentProfileProviderOption, type AgentProfileRuntime } from '../utils/agentProfileCapabilities'
 import NewChatControl from './ui/NewChatControl'
-import { MicButton, type MicButtonHandle, type MicState } from '../voice/MicButton'
+import { MicButton, type MicButtonHandle, type MicState, type VoiceDeliveryMode } from '../voice/MicButton'
 import { markNextSubmissionVoice } from '../voice/voiceMessages'
 import { useCapabilitiesStore } from '../stores/useCapabilitiesStore'
 import { hasActiveSessionWork } from '../utils/activitySessions'
@@ -722,6 +722,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   const micStateRef = useRef<MicState>('idle')
   // Tracks whether the current composer draft includes dictated speech (#6941).
   const dictatedDraftRef = useRef(false)
+  const pendingVoiceDeliveryRef = useRef<VoiceDeliveryMode | undefined>(undefined)
   const [micBannerHost, setMicBannerHost] = useState<HTMLDivElement | null>(null)
   // While dictating, the mic keeps the send corner even if the box already has text.
   const showMicrophone = useChatDisplayStore(state => state.showMicrophone)
@@ -802,35 +803,40 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     return () => window.cancelAnimationFrame(frame)
   }, [activeTabId])
 
-  const handleVoiceText = useCallback((text: string, autoSubmit = false) => {
+  const handleVoiceText = useCallback((text: string, autoSubmit = false, deliveryMode?: VoiceDeliveryMode) => {
     const base = localInputText
     const joined = base && !base.endsWith(' ') && !base.endsWith('\n') ? `${base} ${text}` : `${base}${text}`
     writeComposerText(joined)
     if (text.trim()) {
       dictatedDraftRef.current = true
     }
-    // Auto-send when requested by desktop Hold ⌥ / Hold Space release (Settings → Voice)
-    // or on phones when Send automatically on phone is enabled; otherwise keep the transcript
-    // in the box so the user can review and edit before sending.
+    // Auto-send when requested by desktop Hold ⌥ / Hold Space release (Settings → Voice),
+    // explicit Queue/Steer actions (⌘↵ or phone buttons), or on phones when Send automatically
+    // on phone is enabled; otherwise keep the transcript in the box to review and edit.
     const autoSendPhone = useChatDisplayStore.getState().voiceAutoSendPhone
     const shouldAutoSend = Boolean(text.trim()) && (
       autoSubmit || (autoSendPhone && window.matchMedia('(max-width: 767px), (pointer: coarse)').matches)
     )
     if (shouldAutoSend) {
       markNextSubmissionVoice()
+      pendingVoiceDeliveryRef.current = deliveryMode === 'queue' && isTurnInFlight ? 'queue' : undefined
       const submitTabId = activeTabId
       if (voiceSubmitTimeoutRef.current !== null) window.clearTimeout(voiceSubmitTimeoutRef.current)
       voiceSubmitTimeoutRef.current = window.setTimeout(() => {
         voiceSubmitTimeoutRef.current = null
-        if (inputOwnerTabIdRef.current !== submitTabId) return
+        if (inputOwnerTabIdRef.current !== submitTabId) {
+          pendingVoiceDeliveryRef.current = undefined
+          return
+        }
         textareaRef.current?.form?.requestSubmit()
       }, 60)
       return
     }
+    pendingVoiceDeliveryRef.current = undefined
     // So Enter immediately sends — without this the composer stays unfocused
     // after dictation and Enter does nothing.
     textareaRef.current?.focus()
-  }, [activeTabId, localInputText, writeComposerText])
+  }, [activeTabId, localInputText, writeComposerText, isTurnInFlight])
 
   // Sync local state FROM store when store changes externally (preset sync, etc.)
   useLayoutEffect(() => {
@@ -2512,7 +2518,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     // While work is in flight, Cmd/Ctrl+Enter queues this message as the next one; plain Enter steers (owner, 10 Nov).
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && isTurnInFlight) {
       e.preventDefault()
-      if (micStateRef.current === 'recording') { micRef.current?.stopDictation(); return }
+      if (micStateRef.current === 'recording') { micRef.current?.stopDictation('queue'); return }
       if (!executeSlashCommandFromQuery(queryToSubmit.trim())) void routeSubmit(queryToSubmit, 'queue')
       return
     }
@@ -2569,13 +2575,16 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   const handleSubmit = useCallback((e: React.FormEvent) => {
     e.preventDefault()
 
+    const deliveryOverride = pendingVoiceDeliveryRef.current
+    pendingVoiceDeliveryRef.current = undefined
+
     // Check for slash commands
     const trimmedQuery = queryToSubmit?.trim() || ''
     if (executeSlashCommandFromQuery(trimmedQuery)) {
       return
     }
 
-    void routeSubmit(queryToSubmit)
+    void routeSubmit(queryToSubmit, deliveryOverride)
   }, [queryToSubmit, executeSlashCommandFromQuery, routeSubmit])
 
   const handleSendButtonClick = useCallback(() => {
@@ -3261,6 +3270,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       profileId={isProductProfile ? (agentProfileId ?? '') : ''}
       onText={handleVoiceText}
       onStateChange={handleMicStateChange}
+      chatBusy={isTurnInFlight}
       bannerHost={micBannerHost}
       shortcutEnabled
       hideButton={compactComposerActions && !micInSendSlot && !isTurnInFlight}
