@@ -118,7 +118,7 @@ func TestWholePluginSharing(t *testing.T) {
 		}
 		const url = "https://github.com/example/kit/tree/1234567890abcdef1234567890abcdef12345678"
 		if external {
-			files[0].Content = `{"name":"kit","description":"test","github":"` + url + `"}`
+			files[0].Content = `{"name":"kit","description":"test","release":"v1.3.2","github":"` + url + `"}`
 			if _, err := store.PublishWithOptions(actor, "", files, opts); err == nil {
 				t.Fatal("mixed link and package")
 			}
@@ -156,7 +156,7 @@ func TestWholePluginSharing(t *testing.T) {
 			t.Fatal(err)
 		}
 		if external {
-			if pkg.PluginGitHub != url || len(pkg.Files) != 1 || raw[0] != '{' {
+			if pkg.CatalogVersion() != "v1.3.2" || pkg.PluginGitHub != url || len(pkg.Files) != 1 || raw[0] != '{' {
 				t.Fatal("expected reference only")
 			}
 		} else {
