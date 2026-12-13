@@ -19,7 +19,7 @@ import { AskButton, teamCard } from './TeamTab'
 import { ShareCrew } from './ShareCrew'
 import { CrewDashboardsTab } from './CrewDashboardsTab'
 import { RemoteControlPhoneQr } from './RemoteControlPhoneQr'
-import { DirectRemoteControlCard } from './DirectRemoteControlCard'
+import { openWorkspaceSettings } from '../../utils/workspaceSettingsNavigation'
 export { openCrewAccess, openCrewAskThread } from './MacSharedAgents'
 import { teamChanged, useTeamTab } from './teamApi'
 import { hasPendingCrewAccess, pendingCrewAccessSection, crewAccessDestination, type CrewAccessSection } from './MacSharedAgents'
@@ -283,8 +283,6 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
   const [sshServerConnections, setSSHServerConnections] = useState<DesktopConnection[]>([])
   const [sshConnectionsLoaded, setSSHConnectionsLoaded] = useState(!sshMachine)
   const [status, setStatus] = useState<SyncStatus | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [reaching, setReaching] = useState(false)
   const [error, setError] = useState('')
   const [reload, setReload] = useState(0)
   useEffect(() => {
@@ -367,17 +365,16 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
   const target = binding?.connection_id || (connections.length === 1 ? connections[0].id : '')
   // A network is named by its server's address, such as agents.example.com.
   const networkName = (id?: string) => { const item = connections.find(c => c.id === id); try { return item ? new URL(item.server).host : '' } catch { return item?.name || '' } }
-  const reach = (via: string) => { setReaching(true); void run('relay', via).finally(() => setReaching(false)) }
   const link = binding?.peer_server ? `${binding.peer_server}/projects/${encodeURIComponent(binding.peer_project_id)}` : ''
   const run = async (action: 'relay' | 'offline', via = target) => {
-    setBusy(true); setError('')
+    setError('')
     try {
       await desktopMachineRequest<{ message?: string }>(sshMachine?.id, `/${encodeURIComponent(via)}/crew-sync/${encodeURIComponent(projectId)}`, 'POST', { action })
       teamChanged(projectId)
       return true
     }
     catch (cause) { setError(cause instanceof Error ? cause.message : 'It did not finish. Your work is kept.'); return false }
-    finally { setBusy(false); setReload(value => value + 1); refreshCrewPlace(projectId) }
+    finally { setReload(value => value + 1); refreshCrewPlace(projectId) }
   }
   const way = (title: string, line: string, action: ReactNode) => <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2 py-2.5 text-sm">
     <div className="min-w-0 flex-1"><p className="font-semibold">{title}</p><p className="text-[12.5px] text-muted-foreground">{line}</p></div>
@@ -406,11 +403,6 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
     return () => document.removeEventListener('keydown', key)
   }, [onBack])
   const network = networkName(target) || 'your server'
-  const pairedConnection = connections.find(item => item.id === binding?.connection_id)
-  const pairedServer = binding?.peer_server || pairedConnection?.server
-  let pairedHost = ''
-  try { pairedHost = pairedServer ? new URL(pairedServer).host : '' } catch { /* Invalid saved address has no display host. */ }
-  const pairedName = pairedConnection?.name || pairedHost
 
   // Two pages from one reply (owner, 11 Nov: Share split into Team and Online): the server puts each tab in a group; the
   // Team page shows the team tab, the Online page the rest. A tab the server does not list for this person falls back
@@ -464,36 +456,20 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
     {/* The Team page inside keeps its own header local when this one sits in the top bar. */}
     <TopBarClaim claimed={showHeader}>
     <div className={flushTeamPage ? '' : 'space-y-3.5 p-4'}>
-    {/* Unified Remote Control card on this computer (#5797 / #5756): works with or without connected servers,
-        letting non-Team projects choose between Just this Mac (direct tunnel) and Via server, with collapsed Details. */}
+    {/* Remote Control is Mac-level only (#7423), covering this Mac and all connected SSH machines. */}
     {here && !online && shown === 'mac' && (
       <section role="tabpanel" id={`crew-access-panel-${projectId}-mac`} aria-labelledby={`crew-access-${projectId}-mac`} className="space-y-3">
-        <DirectRemoteControlCard
-          key={projectId}
-          projectId={projectId}
-          directConnectionId={sshMachine?.id}
-          machineName={sshMachine?.name}
-          connections={connections.map(item => ({ id: item.id, name: item.name, host: networkName(item.id) }))}
-          serverBinding={binding ? {
-            connectionId: binding.connection_id,
-            peerServer: binding.peer_server,
-            peerProjectId: binding.peer_project_id,
-            host: pairedHost,
-            name: pairedName,
-          } : null}
-          serverOnline={Boolean(status.access_mac?.online)}
-          serverLocked={status.access_mac_locked}
-          serverStatusText={status.access_mac?.status}
-          serverKept={status.access_mac?.kept}
-          serverReach={status.access_mac?.reach}
-          hasServerCopies={serverCopies.length > 0}
-          serverBusy={busy || reaching}
-          serverError={error}
-          onServerTurnOn={(via) => { reach(via) }}
-          onServerTurnOff={() => run('offline')}
-          onOpenTeam={() => setSection('team')}
-          onServerConnected={() => setReload(value => value + 1)}
-        />
+        <section aria-label="Remote Control" className={teamCard}>
+          <div className="space-y-2.5">
+            <p className="text-sm font-semibold text-foreground">Remote Control is managed for your whole Mac</p>
+            <p className="text-xs text-muted-foreground">
+              Turning on Remote Control covers this Mac and all connected SSH machines — no per-project toggle needed.
+            </p>
+            <Button type="button" size="sm" variant="outline" onClick={() => openWorkspaceSettings('connections')}>
+              Open Remote Control in Settings
+            </Button>
+          </div>
+        </section>
       </section>
     )}
     {here && online && shown === 'mac' && (link && binding?.peer_project_id ? (
