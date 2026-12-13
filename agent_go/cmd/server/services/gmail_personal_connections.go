@@ -44,7 +44,11 @@ func (g *GmailService) SelectPersonalConnection(ctx context.Context, id, workspa
 			return false, fmt.Errorf("This account is not added to that item. Open its Google apps to see the selected accounts.")
 		}
 		if !selected && !contains && !isOff {
-			// If this account isn't even the owner's active default here, keep the strict error.
+			// Workflows never inherit the all-projects personal default (#7529),
+			// and projects only allow detaching an account that is the active default.
+			if isWorkflowWorkspaceRoot(root) {
+				return false, fmt.Errorf("This account is not added to that item. Open its Google apps to see the selected accounts.")
+			}
 			if def, ok := personalDefaultFromConfig(cfg, owner); !ok || def.ID != c.ID {
 				return false, fmt.Errorf("This account is not added to that item. Open its Google apps to see the selected accounts.")
 			}
@@ -64,7 +68,7 @@ func (g *GmailService) SelectPersonalConnection(ctx context.Context, id, workspa
 			}
 		} else {
 			c.Workspaces = slices.DeleteFunc(c.Workspaces, func(s string) bool { return connectionWorkspaceRoot(s) == root })
-			if owner != "" {
+			if owner != "" && !isWorkflowWorkspaceRoot(root) {
 				setPersonalProjectOffInConfig(cfg, owner, root, true)
 			}
 		}
@@ -210,9 +214,32 @@ func (g *GmailService) IsPersonalProjectOff(owner, workspace string) bool {
 	return personalProjectOffContains(g.GetConfig(), strings.TrimSpace(owner), connectionWorkspaceRoot(workspace))
 }
 
+// isWorkflowWorkspaceRoot reports whether workspace addresses a saved workflow
+// or Python script ("Workflow/<name>", optionally under "_users/<owner>/").
+// Workflows execute as their owning project's run-as user even when triggered
+// by another person, a schedule, or a webhook, so a person's all-projects
+// personal Google default never auto-attaches to a workflow (#7529); it must
+// be explicitly selected on that workflow in Workspaces.
+func isWorkflowWorkspaceRoot(workspace string) bool {
+	root := connectionWorkspaceRoot(workspace)
+	if root == "" {
+		return false
+	}
+	if root == "Workflow" || strings.HasPrefix(root, "Workflow/") {
+		return true
+	}
+	if strings.HasPrefix(root, "_users/") {
+		parts := strings.SplitN(root, "/", 4)
+		if len(parts) >= 3 && parts[2] == "Workflow" {
+			return true
+		}
+	}
+	return false
+}
+
 // ResolvePersonalProjectAccount resolves owner's personal Google account for workspace:
 //   - ("override", true): owner explicitly selected a non-default account for this workspace
-//   - ("default", true): owner's all-projects default (either implicitly or explicitly matching default)
+//   - ("default", true): owner's all-projects default (projects only; never auto-attaches to workflows)
 //   - ("off", false): owner turned personal Google off in this workspace
 //   - ("none", false): owner has no personal Google account for this workspace
 func (g *GmailService) ResolvePersonalProjectAccount(owner, workspace string) (GmailConnection, string, bool) {
@@ -238,11 +265,15 @@ func (g *GmailService) ResolvePersonalProjectAccount(owner, workspace string) (G
 	if len(attached) > 1 {
 		return GmailConnection{}, "ambiguous", false
 	}
+	workflow := isWorkflowWorkspaceRoot(root)
 	if len(attached) == 1 {
-		if hasDef && attached[0].ID == def.ID {
+		if !workflow && hasDef && attached[0].ID == def.ID {
 			return attached[0], "default", true
 		}
 		return attached[0], "override", true
+	}
+	if workflow {
+		return GmailConnection{}, "none", false
 	}
 	if hasDef {
 		return def, "default", true

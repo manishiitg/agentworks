@@ -141,6 +141,11 @@ type GmailUseScope struct {
 	// ChatConnectionID is this chat's personal Google account override for an
 	// owner-typed turn (#7447); empty when following the project.
 	ChatConnectionID string
+	// RequireExplicitSelection disables fallback to the user's all-projects
+	// personal default (#7529): only accounts explicitly selected on this
+	// workspace (Workspaces) or a company default may resolve. Used by shared
+	// workflows/scripts that execute as the project owner for any caller.
+	RequireExplicitSelection bool
 }
 
 // UsableFrom reports whether conn may be used, listed or managed in scope: a
@@ -192,7 +197,10 @@ func (g *GmailService) ConnectionsUsableFrom(scope GmailUseScope) []GmailConnect
 // all-projects default.
 func (g *GmailService) ConnectionForScope(id string, scope GmailUseScope) (GmailConnection, error) {
 	id = strings.TrimSpace(id)
-	chatID := strings.TrimSpace(scope.ChatConnectionID)
+	chatID := ""
+	if !scope.RequireExplicitSelection {
+		chatID = strings.TrimSpace(scope.ChatConnectionID)
+	}
 	target := connectionWorkspaceRoot(scope.Workspace)
 	if target == "" {
 		target = connectionWorkspaceRoot(scope.CodeWorkspace)
@@ -213,7 +221,7 @@ func (g *GmailService) ConnectionForScope(id string, scope GmailUseScope) (Gmail
 			return conn, nil
 		}
 		user := strings.TrimSpace(scope.UserID)
-		if conn.Personal && conn.Enabled && user != "" && conn.OwnerID == user {
+		if !scope.RequireExplicitSelection && conn.Personal && conn.Enabled && user != "" && conn.OwnerID == user {
 			if chatID != "" && conn.ID == chatID {
 				return conn, nil
 			}
@@ -227,7 +235,7 @@ func (g *GmailService) ConnectionForScope(id string, scope GmailUseScope) (Gmail
 	}
 	if strings.TrimSpace(scope.CodeWorkspace) != "" || strings.TrimSpace(scope.Workspace) != "" {
 		user := strings.TrimSpace(scope.UserID)
-		if user != "" && target != "" {
+		if !scope.RequireExplicitSelection && user != "" && target != "" {
 			if conn, source, ok := g.ResolvePersonalProjectAccount(user, target); ok {
 				return conn, nil
 			} else if source == "off" {
