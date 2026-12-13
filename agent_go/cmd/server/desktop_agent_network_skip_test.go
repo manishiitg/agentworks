@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -157,5 +158,77 @@ func TestDesktopAgentNetworkEscalatingBackoffAndReset(t *testing.T) {
 	desktopAgentNetworkCache.Unlock()
 	if hasUntil || hasCount {
 		t.Fatalf("expected invalidateDesktopAgentNetworkCache to clear failUntil/failCount")
+	}
+}
+
+func TestMarkDesktopAgentNetworkCacheStalePreservesBackoffAndServesSWR(t *testing.T) {
+	resetDesktopAgentNetworkCacheForTest()
+	t.Cleanup(resetDesktopAgentNetworkCacheForTest)
+
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := hits.Add(1)
+		if n >= 2 {
+			time.Sleep(150 * time.Millisecond)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if n == 1 {
+			_, _ = w.Write([]byte(`{"agents":[{"id":"agent:v1","target":"agent:v1","agent_id":"a1"}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"agents":[{"id":"agent:v2","target":"agent:v2","agent_id":"a1"}]}`))
+	}))
+	defer srv.Close()
+
+	conn := desktopConnection{
+		ID:     "conn-swr-1",
+		Name:   "srv",
+		Server: srv.URL,
+		Token:  "tok",
+		User:   UserInfo{ID: "u1"},
+	}
+
+	// Cold fetch populates cache with v1.
+	rows, _, ok, mode := desktopAgentNetworkDataForConnectionWithMode(context.Background(), "u1", conn)
+	if !ok || mode != "sync" || len(rows) != 1 || rows[0]["target"] != "network:conn-swr-1:agent:v1" {
+		t.Fatalf("cold fetch: ok=%t mode=%s rows=%+v", ok, mode, rows)
+	}
+
+	// Marking stale (team.changed) must serve v1 immediately (SWR) without blocking on the 150ms refresh.
+	markDesktopAgentNetworkCacheStale("u1", conn.ID)
+	start := time.Now()
+	rows, _, ok, mode = desktopAgentNetworkDataForConnectionWithMode(context.Background(), "u1", conn)
+	elapsed := time.Since(start)
+	if !ok || mode != "swr" || elapsed >= 100*time.Millisecond || len(rows) != 1 || rows[0]["target"] != "network:conn-swr-1:agent:v1" {
+		t.Fatalf("post-stale read: ok=%t mode=%s elapsed=%v rows=%+v, want immediate swr v1", ok, mode, elapsed, rows)
+	}
+
+	// Wait for background SWR refresh to land v2.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		rows, _, ok, mode = desktopAgentNetworkDataForConnectionWithMode(context.Background(), "u1", conn)
+		if ok && mode == "fresh" && len(rows) == 1 && rows[0]["target"] == "network:conn-swr-1:agent:v2" {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if mode != "fresh" || len(rows) != 1 || rows[0]["target"] != "network:conn-swr-1:agent:v2" {
+		t.Fatalf("expected background refresh to store v2, got mode=%s rows=%+v", mode, rows)
+	}
+
+	// Marking stale must NOT wipe failure backoff for failing connections.
+	failKey := "u1\x00conn-swr-1\x00" + srv.URL + "\x00u1"
+	desktopAgentNetworkCache.Lock()
+	desktopAgentNetworkCache.failCount[failKey] = 2
+	desktopAgentNetworkCache.failUntil[failKey] = time.Now().Add(time.Minute)
+	desktopAgentNetworkCache.Unlock()
+
+	markDesktopAgentNetworkCacheStale("u1", conn.ID)
+	desktopAgentNetworkCache.Lock()
+	fc := desktopAgentNetworkCache.failCount[failKey]
+	fu := desktopAgentNetworkCache.failUntil[failKey]
+	desktopAgentNetworkCache.Unlock()
+	if fc != 2 || !fu.After(time.Now()) {
+		t.Fatalf("expected markDesktopAgentNetworkCacheStale to preserve backoff, got count=%d until=%v", fc, fu)
 	}
 }

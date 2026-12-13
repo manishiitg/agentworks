@@ -445,7 +445,7 @@ func (api *StreamingAPI) desktopCrewRelaySession(ctx context.Context, connection
 			// drop cached monitor snapshots (#5962), and wake both the Team tab and top-bar Team monitor at once.
 			clearCrewTeamRefusal(msg.Project)
 			invalidateDesktopProxyCacheScoped(owner, connectionID, true, "/api/crew-teams/", "/api/crews/", "/api/crew-dashboards", "/api/header-summary")
-			invalidateDesktopAgentNetworkCache(owner, connectionID)
+			markDesktopAgentNetworkCacheStale(owner, connectionID)
 			invalidateCrewTeamMonitorCache(owner, connectionID)
 			if msg.State != crewTeamNoteComments {
 				crewTeamWakeFor(msg.Project, true)
