@@ -57,17 +57,3 @@
 }
 
 .team-catch-inline > p { padding-inline: 0; }
-@container team-sidebar (max-width: 360px) {
-  .team-release-servers { grid-template-columns: minmax(0, 1fr); }
-  .team-pipeline { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
-  .team-pipeline > li:nth-child(odd) > .absolute { display: none; }
-  .team-pipeline .truncate { white-space: normal; }
-  .team-release-checks thead { display: none; }
-  .team-release-checks tr {
-    display: grid;
-    grid-template-columns: 2rem minmax(0, 1fr);
-    padding-block: 0.5rem;
-  }
-  .team-release-checks td { padding: 0.125rem; }
-  .team-release-checks td:not(:first-child) { grid-column: 2; }
-}

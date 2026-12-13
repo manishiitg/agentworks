@@ -1,7 +1,7 @@
 import { OwnTerminalAgents } from '../../products/work/OwnTerminalAgents'
 import { Fragment, useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronRight, Cog, FileText, Globe, LayoutDashboard, ListChecks, MoreHorizontal, PanelRight, PinOff, Rocket, Terminal as TerminalIcon, Users, Workflow, X } from 'lucide-react'
+import { ChevronRight, Cog, FileText, Globe, LayoutDashboard, ListChecks, MoreHorizontal, PanelRight, PinOff, Terminal as TerminalIcon, Users, Workflow, X } from 'lucide-react'
 import { AgentActionsMenu, useCrewAgentsStore, type CrewAgentRow, type CrewClosedAgent } from '../chat/AgentCard'
 import { AgentMark, latestTime } from '../chat/AgentIcon'
 import { ownerShortName } from '../chat/chatTabName'
@@ -187,7 +187,7 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
   const rawToolTabs = useProjectSidebarToolTabs(projectId)
   const toolTabs = developerMode
     ? rawToolTabs
-    : rawToolTabs.filter(tab => tab.kind === 'page' && tab.page !== 'deploys' && tab.page !== 'workflows')
+    : rawToolTabs.filter(tab => tab.kind === 'page' && tab.page !== 'workflows')
   const pageRegistrations = useSidebarPageRegistrations()
   const unavailableReasonForPin = (tab: SidebarToolTab): string | null => {
     if (tab.kind === 'terminal' && !local) return 'Terminal is only available on local projects.'
@@ -1404,7 +1404,6 @@ function sidebarPageIcon(page: SidebarPageKind) {
   switch (page) {
     case 'autopilot': return <ListChecks aria-hidden="true" className={cls} />
     case 'team': return <Users aria-hidden="true" className={cls} />
-    case 'deploys': return <Rocket aria-hidden="true" className={cls} />
     case 'workflows': return <Workflow aria-hidden="true" className={cls} />
     case 'dashboard': return <LayoutDashboard aria-hidden="true" className={cls} />
     case 'file': return <FileText aria-hidden="true" className={cls} />

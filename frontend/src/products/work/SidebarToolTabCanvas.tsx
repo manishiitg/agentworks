@@ -1,7 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { create } from 'zustand'
-import { ArrowLeft, Columns2, ExternalLink, FileText, Globe, LayoutDashboard, ListChecks, Loader2, Maximize2, Monitor, MoreHorizontal, PanelRight, PinOff, Plus, RefreshCw, Rocket, Rows2, Server, Smartphone, Terminal as TerminalIcon, Users, Workflow, X } from 'lucide-react'
+import { ArrowLeft, Columns2, ExternalLink, FileText, Globe, LayoutDashboard, ListChecks, Loader2, Maximize2, Monitor, MoreHorizontal, PanelRight, PinOff, Plus, RefreshCw, Rows2, Server, Smartphone, Terminal as TerminalIcon, Users, Workflow, X } from 'lucide-react'
 import api from '../../services/api'
 import { isLocalPreviewWorkspace } from '../../components/workspace/previewEnvironment'
 import { forwardSSHPreviewPort, listSSHPreviewPorts, type SSHPreviewPort } from '../../services/desktopConnections'
@@ -85,7 +85,6 @@ function pageHeaderIcon(page: SidebarPageKind) {
   switch (page) {
     case 'autopilot': return <ListChecks aria-hidden="true" className={cls} />
     case 'team': return <Users aria-hidden="true" className={cls} />
-    case 'deploys': return <Rocket aria-hidden="true" className={cls} />
     case 'workflows': return <Workflow aria-hidden="true" className={cls} />
     case 'dashboard': return <LayoutDashboard aria-hidden="true" className={cls} />
     case 'file': return <FileText aria-hidden="true" className={cls} />

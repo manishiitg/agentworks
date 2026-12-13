@@ -2179,9 +2179,9 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
     // Team pins are shortcuts to the same menu, including when restored on startup.
     if (!selected || isShared || sidebarToolTab?.kind !== 'page') return
     const page = sidebarToolTab.page
-    if (page !== 'team' && page !== 'deploys') return
+    if (page !== 'team') return
     closeSidebarToolTab()
-    openCrewAccess(selected.id, '', 'team', page === 'deploys' ? 'deploys' : undefined)
+    openCrewAccess(selected.id, '', 'team')
   }, [selected?.id, isShared, sidebarToolTab])
   useEffect(() => {
     const open = (event: Event) => {
