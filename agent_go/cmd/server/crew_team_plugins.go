@@ -160,7 +160,7 @@ func crewTeamPlugins(team crewTeam, person, dismiss string) (any, error) {
 				continue
 			}
 			id := companySkillSourcePrefix + item.Slug
-			if len(item.PluginGuides) > 0 {
+			if item.IsPlugin() {
 				id = catalogBundlePrefix + item.Slug
 			}
 			event := notices[item.Slug]
@@ -285,7 +285,7 @@ func (api *StreamingAPI) handlePluginNotices(w http.ResponseWriter, r *http.Requ
 				continue
 			}
 			id := companySkillSourcePrefix + item.Slug
-			if len(item.PluginGuides) > 0 {
+			if item.IsPlugin() {
 				id = catalogBundlePrefix + item.Slug
 			}
 			rows = append(rows, chatPluginNotice{catalogPluginRef{id, item.Version}, item.Name, event, audience, item.Description, item.PublishedByName})

@@ -23,6 +23,7 @@ type catalogPluginRef struct {
 
 type resolvedCatalogPlugin struct {
 	catalogPluginRef
+	GitHub         string   `json:"github,omitempty"`
 	Guides         []string `json:"guides,omitempty"`
 	Name           string   `json:"name"`
 	State          string   `json:"state"`
@@ -50,7 +51,7 @@ func resolveCatalogPlugins(ctx context.Context, root string, refs []catalogPlugi
 		return nil, err
 	}
 	for _, row := range rows {
-		if len(row.Guides) == 0 {
+		if row.GitHub == "" && len(row.Guides) == 0 {
 			continue
 		}
 		inventory, err := projectPluginRequest(ctx, root, pluginbundle.Request{Action: "list"})
@@ -76,21 +77,21 @@ func joinCatalogPlugins(visible []companyskills.SkillSummary, refs []catalogPlug
 	needsStandalone := false
 	for _, item := range visible {
 		id := companySkillSourcePrefix + item.Slug
-		if len(item.PluginGuides) > 0 {
+		if item.IsPlugin() {
 			id = catalogBundlePrefix + item.Slug
 		}
 		pins, ok := requested[id]
 		if refs != nil && !ok || item.Slug == "" || item.Version == "" {
 			continue
 		}
-		row := resolvedCatalogPlugin{catalogPluginRef: catalogPluginRef{id, item.Version}, Name: item.Name, Guides: item.PluginGuides, State: "available"}
+		row := resolvedCatalogPlugin{catalogPluginRef: catalogPluginRef{id, item.Version}, Name: item.Name, GitHub: item.PluginGitHub, Guides: item.PluginGuides, State: "available"}
 		for _, pin := range pins {
 			if pin != "" && pin != item.Version {
 				row.VersionDiffers = true
 			}
 		}
 		out = append(out, row)
-		if len(row.Guides) == 0 {
+		if row.GitHub == "" && len(row.Guides) == 0 {
 			needsStandalone = true
 		}
 	}
@@ -113,7 +114,7 @@ func joinCatalogPlugins(visible []companyskills.SkillSummary, refs []catalogPlug
 	}
 	for i := range out {
 		row := &out[i]
-		if len(row.Guides) > 0 {
+		if row.GitHub != "" || len(row.Guides) > 0 {
 			continue
 		}
 		slug := strings.TrimPrefix(row.ID, companySkillSourcePrefix)
@@ -151,7 +152,7 @@ func requestCatalogBundle(ctx context.Context, root string, input pluginbundle.R
 	// Resolve on BOTH preview and install. Package bytes and the reviewed
 	// selection digest cannot be supplied as evidence of current access.
 	pkg, err := fetchCompanySkillPackage(ctx, companySkillActor(ctx), root, slug)
-	if err != nil || pkg == nil || pkg.Slug != slug || len(pkg.PluginGuides) == 0 {
+	if err != nil || pkg == nil || pkg.Slug != slug || !pkg.IsPlugin() {
 		log.Printf("[PLUGINS] event=catalog_refused reason=release_unavailable actor=%s", owner)
 		return nil, errors.New("this published plugin is unavailable")
 	}
@@ -166,9 +167,10 @@ func matchCatalogBundles(rows []resolvedCatalogPlugin, inventory map[string]any)
 	type installed struct {
 		PolicyBlocked bool `json:"policy_blocked"`
 		Current       struct {
-			Source  string `json:"source"`
-			Version string `json:"version"`
-			Skills  []struct {
+			Source         string `json:"source"`
+			Version        string `json:"version"`
+			UpstreamSkills int    `json:"upstream_skills"`
+			Skills         []struct {
 				Name string `json:"name"`
 			} `json:"skills"`
 		} `json:"current"`
@@ -187,7 +189,7 @@ func matchCatalogBundles(rows []resolvedCatalogPlugin, inventory map[string]any)
 	}
 	for i := range rows {
 		row := &rows[i]
-		if len(row.Guides) == 0 {
+		if row.GitHub == "" && len(row.Guides) == 0 {
 			continue
 		}
 		pkg, ok := bySource[row.ID]
@@ -201,7 +203,7 @@ func matchCatalogBundles(rows []resolvedCatalogPlugin, inventory map[string]any)
 			row.State = "hidden"
 		case pkg.Current.Version != row.Digest:
 			row.State = "different_version"
-		case len(pkg.Current.Skills) != len(row.Guides):
+		case row.GitHub != "" && len(pkg.Current.Skills) != pkg.Current.UpstreamSkills, row.GitHub == "" && len(pkg.Current.Skills) != len(row.Guides):
 			row.State = "partial"
 		default:
 			row.State = "installed"
@@ -260,7 +262,7 @@ func withCatalogReader(ctx context.Context, owner, root string) context.Context 
 		}
 		versions := map[string]string{}
 		for _, item := range rows {
-			if len(item.PluginGuides) > 0 {
+			if item.IsPlugin() {
 				versions[catalogBundlePrefix+item.Slug] = item.Version
 			}
 		}

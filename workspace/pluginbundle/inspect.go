@@ -53,6 +53,9 @@ type Skill struct {
 	Setup       bool     `json:"setup,omitempty"`
 }
 type Release struct {
+	Upstream        string   `json:"upstream,omitempty"`
+	UpstreamSkills  int      `json:"upstream_skills,omitempty"`
+	UpstreamVersion string   `json:"upstream_version,omitempty"`
 	PullRead        bool     `json:"pull_read,omitempty"`
 	ComponentDigest string   `json:"component_digest,omitempty"`
 	Format          string   `json:"format,omitempty"`
@@ -91,6 +94,9 @@ func Inspect(ctx context.Context, r Request) (Bundle, error) {
 	if len(data) > 0 && strings.HasPrefix(r.Source, "company-plugin:") {
 		if !slug.MatchString(strings.TrimPrefix(r.Source, "company-plugin:")) || r.Choice != "" {
 			return Bundle{}, errors.New("invalid catalog source")
+		}
+		if data[0] == '{' {
+			return inspectCatalogLink(ctx, r.Source, data)
 		}
 		source = r.Source
 	}

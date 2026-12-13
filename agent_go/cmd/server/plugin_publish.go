@@ -14,10 +14,14 @@ import (
 )
 
 type catalogPublication struct {
-	Files  []companyskills.SkillFileInput `json:"files"`
-	Access string                         `json:"access"`
-	Users  []string                       `json:"allowed_users"`
-	Teams  []string                       `json:"allowed_teams"`
+	GitHub      string                         `json:"github,omitempty"`
+	Name        string                         `json:"name,omitempty"`
+	Description string                         `json:"description,omitempty"`
+	Choice      string                         `json:"choice,omitempty"`
+	Files       []companyskills.SkillFileInput `json:"files"`
+	Access      string                         `json:"access"`
+	Users       []string                       `json:"allowed_users"`
+	Teams       []string                       `json:"allowed_teams"`
 }
 
 func validatePluginTargets(actor companyskills.Actor, users, teams []string) error {
@@ -46,14 +50,26 @@ func validatePluginTargets(actor companyskills.Actor, users, teams []string) err
 }
 
 func (p catalogPublication) submit(ctx context.Context, root string, actor companyskills.Actor, preview string) (*companyskills.SkillSummary, error) {
+	if p.GitHub != "" {
+		if len(p.Files) != 0 {
+			return nil, errors.New("share the pinned GitHub link without uploading repository files")
+		}
+		raw, _ := json.Marshal(map[string]string{"name": p.Name, "description": p.Description, "github": p.GitHub, "choice": p.Choice})
+		p.Files = []companyskills.SkillFileInput{{Path: "plugin.json", Content: string(raw)}}
+	} else if p.Choice != "" || p.Name != "" || p.Description != "" {
+		return nil, errors.New("provide the pinned GitHub link or use the internal plugin manifest")
+	}
+	if err := companyskills.CheckPublicationFiles(p.Files); err != nil {
+		return nil, err
+	}
 	// Never send a root SKILL.md to an older server that might publish a
 	// standalone skill immediately. The root manifest is mandatory.
 	manifest := false
 	for _, f := range p.Files {
 		if f.Path == "plugin.json" {
 			manifest = true
-		} else if !strings.HasPrefix(f.Path, "skills/") {
-			return nil, errors.New("choose only plugin.json and the skills directory")
+		} else if f.Path == "SKILL.md" {
+			return nil, errors.New("put guides under skills/<name>/SKILL.md")
 		}
 	}
 	if !manifest || p.Access != "users" && p.Access != "company" {
@@ -123,6 +139,11 @@ func (api *StreamingAPI) publishGuidePlugin(ctx context.Context, root string, ar
 		audience = fmt.Sprintf("people %q and teams %q, plus the publisher and admins", s.AllowedUsers, s.AllowedTeams)
 	}
 	prompt := fmt.Sprintf("Publish %s (%s, %d files) to %s? Guides: %s. This makes the release available to install; it does not install it.", s.Slug, s.Version, s.FileCount, audience, strings.Join(s.PluginGuides, ", "))
+	if s.PluginGitHub != "" {
+		prompt = fmt.Sprintf("Share %s with %s? GitHub link only: %s (selection %q). No files or permissions are transferred. Recipients review before installing.", s.Slug, audience, s.PluginGitHub, s.PluginChoice)
+	} else {
+		prompt += fmt.Sprintf(" Includes scripts: %t. No permissions transfer or scripts run.", s.HasScripts)
+	}
 	const allow = publicationChoice
 	question := map[string]any{"native_request_kind": "command_approval", "questions": []any{map[string]any{"id": "plugin_publish", "header": "Publish plugin", "question": prompt, "options": []any{map[string]any{"label": "Cancel"}, map[string]any{"label": allow}}}}}
 	ask, cancel := context.WithTimeout(ctx, 5*time.Minute)
@@ -146,7 +167,7 @@ func (api *StreamingAPI) publishGuidePlugin(ctx context.Context, root string, ar
 	if err != nil {
 		return "", err
 	}
-	log.Printf("[PLUGINS] event=catalog_published actor=%s project=%s slug=%s guides=%d access=%s", owner, root, result.Slug, len(result.PluginGuides), result.Access)
+	log.Printf("[PLUGINS] event=catalog_published actor=%s project=%s slug=%s guides=%d access=%s link_only=%t files=%d", owner, root, result.Slug, len(result.PluginGuides), result.Access, result.PluginGitHub != "", result.FileCount)
 	data, err := json.Marshal(result)
 	return string(data), err
 }

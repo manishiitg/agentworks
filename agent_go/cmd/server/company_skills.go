@@ -409,7 +409,7 @@ func fetchCompanySkillPackage(ctx context.Context, actor companyskills.Actor, wo
 }
 
 func installFetchedCompanySkillPackage(actor companyskills.Actor, workspaceAPIURL, workspacePath string, pkg *companyskills.SkillPackage, forceReset bool) (*companyskills.SkillPackage, error) {
-	if pkg != nil && len(pkg.PluginGuides) > 0 {
+	if pkg != nil && pkg.IsPlugin() {
 		return nil, fmt.Errorf("inspect %s%s with the plugin installer and choose guides before installing", catalogBundlePrefix, pkg.Slug)
 	}
 	files, err := decodeCompanySkillPackageFiles(pkg)
@@ -482,7 +482,7 @@ func syncInstalledCompanySkills(ctx context.Context, actor companyskills.Actor, 
 	}
 	bySlug := make(map[string]companyskills.SkillSummary, len(visible))
 	for _, item := range visible {
-		if len(item.PluginGuides) == 0 {
+		if !item.IsPlugin() {
 			bySlug[item.Slug] = item
 		}
 	}

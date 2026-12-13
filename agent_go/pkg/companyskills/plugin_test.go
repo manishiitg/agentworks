@@ -98,3 +98,79 @@ func TestGuidePluginPublication(t *testing.T) {
 		t.Fatal("revoked user retained catalog access")
 	}
 }
+
+func TestWholePluginSharing(t *testing.T) {
+	for _, external := range []bool{false, true} {
+		root := t.TempDir()
+		store, err := New(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		actor := Actor{UserID: "publisher", IsAdmin: true}
+		recipient := Actor{UserID: "reader", TeamIDs: []string{"design"}}
+		opts := PublishOptions{AllowPlugin: true, Access: AccessUsers, AllowedTeams: []string{"design"}}
+		files := []SkillFileInput{
+			{Path: "plugin.json", Content: `{"name":"kit","description":"preview","files":["commands/release.md","skills/check/SKILL.md","scripts/test.sh","templates/note.txt"]}`},
+			{Path: "commands/release.md", Content: "Prepare a release."},
+			{Path: "skills/check/SKILL.md", Content: "---\nname: check\ndescription: Check\n---\nReview"},
+			{Path: "scripts/test.sh", Content: "echo test"},
+			{Path: "templates/note.txt", Content: "Example"},
+		}
+		const url = "https://github.com/example/kit/tree/1234567890abcdef1234567890abcdef12345678"
+		if external {
+			files[0].Content = `{"name":"kit","description":"test","github":"` + url + `"}`
+			if _, err := store.PublishWithOptions(actor, "", files, opts); err == nil {
+				t.Fatal("mixed link and package")
+			}
+			files = files[:1]
+		} else {
+			if _, err := store.PublishWithOptions(actor, "", files[:4], opts); err == nil {
+				t.Fatal("missing support file")
+			}
+			if _, err := store.PublishWithOptions(Actor{UserID: "writer"}, "", files, opts); err == nil {
+				t.Fatal("script authority bypass")
+			}
+		}
+		preview, err := store.PublishWithOptions(actor, "", files, opts)
+		if err != nil || !preview.PreviewOnly || !preview.IsPlugin() || store.HasSkills() {
+			t.Fatal("preview", err)
+		}
+		opts.PluginPreview = preview.PluginPreview
+		s, err := store.PublishWithOptions(actor, "", files, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		store, err = New(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.GetFor(Actor{UserID: "stranger"}, "kit"); err == nil {
+			t.Fatal("wrong audience")
+		}
+		pkg, err := store.GetFor(recipient, "kit")
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := PluginArchive(pkg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if external {
+			if pkg.PluginGitHub != url || len(pkg.Files) != 1 || raw[0] != '{' {
+				t.Fatal("expected reference only")
+			}
+		} else {
+			b, err := pluginbundle.Inspect(context.Background(), pluginbundle.Request{Source: "company-plugin:kit", Archive: raw})
+			if err != nil || b.Version != s.Version || len(b.Skills) != 2 || string(b.Files["release"]["scripts/test.sh"]) != "echo test" || string(b.Files["check"]["templates/note.txt"]) != "Example" || string(b.Files["release"]["commands/release.md"]) != "Prepare a release." {
+				t.Fatal("incomplete", err)
+			}
+		}
+		pkg.Files[0].Content += " "
+		if _, err := PluginArchive(pkg); err == nil {
+			t.Fatal("tampered release")
+		}
+	}
+	if CheckPublicationFiles([]SkillFileInput{{Path: "credentials.json", Content: "{}"}}) == nil {
+		t.Fatal("private settings")
+	}
+}
