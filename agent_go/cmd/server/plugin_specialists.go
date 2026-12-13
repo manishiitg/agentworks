@@ -23,6 +23,7 @@ type specialistApproval struct {
 }
 type specialistRun struct {
 	mu        sync.Mutex
+	journal   specialistJournal
 	approved  specialistApproval
 	tasks     []specialistTask
 	remaining specialistApproval
@@ -42,6 +43,17 @@ func specialistDenied(reason string) error {
 // retain the same ledger. A worker cannot add roles, change a model, or
 // create a second budget. Render in ordinary chat when no safe host exists.
 func newSpecialistRun(a specialistApproval, tasks []specialistTask, inspect func(context.Context, specialistTask) (specialistApproval, error)) (*specialistRun, error) {
+	s, err := validateSpecialistPlan(a, tasks, inspect)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.beginJournal(); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+func validateSpecialistPlan(a specialistApproval, tasks []specialistTask, inspect func(context.Context, specialistTask) (specialistApproval, error)) (*specialistRun, error) {
 	if inspect == nil || a.Owner == "" || a.Project == "" || a.Host == "" || a.Activation == "" || a.Revision == "" || a.Run == "" || !time.Now().Before(a.Deadline) || a.Tokens <= 0 || a.CostMicros <= 0 || a.ToolCalls < 0 || len(tasks) == 0 || len(tasks) > discussMaxModels {
 		return nil, specialistDenied("invalid_approval")
 	}
@@ -66,7 +78,7 @@ type specialistExecutor interface {
 func (s *specialistRun) runNext(ctx context.Context, host specialistExecutor) (string, error) {
 	s.mu.Lock()
 	i := s.next
-	if s.stopped || i >= len(s.tasks) || ctx.Err() != nil || !time.Now().Before(s.approved.Deadline) {
+	if s.stopped || len(s.active) > 0 || i >= len(s.tasks) || ctx.Err() != nil || !time.Now().Before(s.approved.Deadline) {
 		s.mu.Unlock()
 		return "", specialistDenied("not_runnable")
 	}
@@ -89,17 +101,33 @@ func (s *specialistRun) runNext(ctx context.Context, host specialistExecutor) (s
 		s.mu.Unlock()
 		return "", specialistDenied("stale_dispatch")
 	}
-	if s.remaining.Tokens < t.Tokens || s.remaining.ToolCalls < t.ToolCalls || s.remaining.CostMicros < t.CostMicros {
+	if !s.charge(t) {
 		s.mu.Unlock()
 		return "", specialistDenied("shared_limit")
 	}
-	s.remaining.Tokens -= t.Tokens
-	s.remaining.ToolCalls -= t.ToolCalls
-	s.remaining.CostMicros -= t.CostMicros
+	if err := s.journal.append("reserve", i); err != nil {
+		s.stopped = true
+		s.mu.Unlock()
+		return "", err
+	}
 	s.active[i] = cancel
 	s.next++
 	s.mu.Unlock()
-	defer func() { s.mu.Lock(); delete(s.active, i); s.mu.Unlock() }()
+	completed := false
+	defer func() {
+		s.mu.Lock()
+		delete(s.active, i)
+		if !completed {
+			s.stopped = true
+		}
+		s.mu.Unlock()
+	}()
+	// The durable reservation can block. Recheck the same account and grant
+	// after that write and before handing the task to a provider.
+	current, err = s.inspect(ctx, t)
+	if err != nil || current != s.approved || ctx.Err() != nil || run.Err() != nil || !host.EnforcesLimits(t) {
+		return "", specialistDenied("cancelled_before_dispatch")
+	}
 	log.Printf("[PLUGIN_ROLE] event=reserved run=%s role_index=%d tokens=%d calls=%d cost_micros=%d", current.Run, i, t.Tokens, t.ToolCalls, t.CostMicros)
 	result, err := host.Execute(run, t)
 	if err != nil || run.Err() != nil || ctx.Err() != nil {
@@ -111,15 +139,29 @@ func (s *specialistRun) runNext(ctx context.Context, host specialistExecutor) (s
 	if err != nil || current != s.approved || s.stopped || ctx.Err() != nil || run.Err() != nil {
 		return "", specialistDenied("stale_result")
 	}
+	if err := s.journal.append("complete", i); err != nil {
+		return "", err
+	}
+	completed = true
+	if ctx.Err() != nil || run.Err() != nil {
+		return "", specialistDenied("cancelled_after_completion")
+	}
 	return result, nil
 }
 
 func (s *specialistRun) stop() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.stopped {
+		return
+	}
 	s.stopped = true
 	for _, cancel := range s.active {
 		cancel()
+	}
+	if err := s.journal.append("stop", s.next); err != nil {
+		log.Printf("[PLUGIN_ROLE] event=stop_unconfirmed run=%s reason=stale_or_unavailable", s.approved.Run)
+		return
 	}
 	log.Printf("[PLUGIN_ROLE] event=stop run=%s active=%d", s.approved.Run, len(s.active))
 }
