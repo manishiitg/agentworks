@@ -6,7 +6,7 @@ import { setRemoteDashboardFolder } from '../../utils/remoteSessions'
  * another place or agent opens. Side by side with the chat was tried and dropped (owner, 3 Dec: too cramped; "just
  * keeping open in new tab"). A project on another connection (an online project seen from the Mac) opens the same way
  * (owner, 4 Dec): its connection routes the page's requests to that server while it is open. */
-export type ProjectDashboardPage = { projectId: string; workspace: string; path?: string; title: string; connection?: string }
+export type ProjectDashboardPage = { removableId?: string; projectId: string; workspace: string; path?: string; title: string; connection?: string }
 export const useProjectDashboardPage = create<{ page: ProjectDashboardPage | null; open: (page: ProjectDashboardPage) => void; close: () => void }>(set => ({
   page: null,
   // Set before the page renders, so its first reads already go to the right server.

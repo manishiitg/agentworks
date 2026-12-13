@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { CloudUpload, X } from 'lucide-react'
+import { CloudUpload, Share, X } from 'lucide-react'
 import api from '../../services/api'
 import { isLocalDeployment } from '../productSurfaceConfig'
 import type { ProjectDashboardPage } from './projectDashboardOpen'
@@ -34,7 +34,13 @@ type Selection = Record<'linked_agents' | 'linked_functions' | 'tables' | 'workf
 const empty: Selection = { linked_agents: [], linked_functions: [], tables: [], workflows: [], timers: [], assets: [] }
 const field = 'mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-sm'
 
-export function PublishApp({ page }: { page: ProjectDashboardPage }) {
+export function canPublishLocalApp(page: ProjectDashboardPage) {
+  return isLocalDeployment() && !page.connection && page.path?.startsWith('db/reports/managed/')
+}
+
+export function PublishApp({ page, share = false }: { page: ProjectDashboardPage; share?: boolean }) {
+  const heading = share ? 'Share with Team' : 'Send to dev box'
+  const headingId = share ? 'share-app-heading' : 'publish-app-heading'
   const initialKey = useRef<string | undefined>(undefined)
   const modal = useRef<HTMLDialogElement>(null)
   const [project, setProject] = useState('')
@@ -47,7 +53,7 @@ export function PublishApp({ page }: { page: ProjectDashboardPage }) {
   const [approved, setApproved] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  if (!isLocalDeployment() || page.connection || !page.path?.startsWith('db/reports/managed/')) return null
+  if (!canPublishLocalApp(page)) return null
 
   async function request(target: string, publish = false, edit = false) {
     if (busy) return
@@ -69,7 +75,11 @@ export function PublishApp({ page }: { page: ProjectDashboardPage }) {
         ...(publish ? { ...selected, review_key:review.review_key, required_functions: required.split(',').map(v=>v.trim()).filter(Boolean), agent_routes: routes, app_roles:roles, revision: review.revision, expected_revision: review.target_revision } : {}),
       }, { timeout: 210000 })
       if (edit && publish) { modal.current?.close(); return }
-      if (target && !publish && review.projects) data.projects = review.projects
+      if (!edit && !publish) {
+        // Personal links use the server's ssh: destination keys, never Team access.
+        data.projects = target ? review.projects : data.projects?.filter(p => p.id.startsWith('ssh:') !== share)
+        if (target) data.blocked = review.blocked
+      }
       initialKey.current = data.review_key
       setReview(data)
       const links = { ...empty }
@@ -78,7 +88,7 @@ export function PublishApp({ page }: { page: ProjectDashboardPage }) {
       setRequired((data.links?.required_functions || []).join(', '))
       setRoutes(data.agent_routes || {})
       if (edit) return
-      if (!data.saved && !data.projects?.length) setError('Connect a Team project or link your dev box first.')
+      if (!data.saved && !data.projects?.length) setError(share ? 'Connect an online Team project to share this app.' : 'Link your personal dev box first.')
     } catch (cause) {
       const response = (cause as { response?: { data?: { message?: string; error?: string | { message?: string } } } }).response?.data
       const detail = typeof response?.error === 'string' ? response.error : response?.error?.message
@@ -128,14 +138,14 @@ export function PublishApp({ page }: { page: ProjectDashboardPage }) {
     </label>
   }
   return <>
-    <button type="button" className="h-8 rounded-md px-2 text-xs hover:bg-muted" onClick={()=>{modal.current?.showModal();void request('',false,true)}}>App links</button>
-    <button type="button" className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-2 text-xs hover:bg-muted" title="Move app" aria-label="Move app" onClick={() => { modal.current?.showModal(); void request('') }}>
-      <CloudUpload className="h-4 w-4" /><span>Move app</span>
+    {!share && <button type="button" className="h-8 rounded-md px-2 text-xs hover:bg-muted" onClick={()=>{modal.current?.showModal();void request('',false,true)}}>App links</button>}
+    <button type="button" className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-2 text-xs hover:bg-muted" title={heading} onClick={() => { modal.current?.showModal(); void request('') }}>
+      {share ? <Share className="h-4 w-4" /> : <CloudUpload className="h-4 w-4" />}<span>{share ? 'Share' : heading}</span>
     </button>
-    <dialog ref={modal} aria-labelledby="publish-app-heading" onCancel={event => { if (busy) event.preventDefault() }}
+    <dialog ref={modal} aria-labelledby={headingId} onCancel={event => { if (busy) event.preventDefault() }}
       className="m-auto max-h-[85dvh] w-[min(30rem,94vw)] overflow-auto rounded-xl border border-border bg-background p-5 text-sm text-foreground shadow-xl backdrop:bg-overlay/40">
       <header className="flex items-center justify-between gap-4">
-        <h2 id="publish-app-heading" className="text-base font-semibold">{editing ? 'App links' : review.saved ? 'App saved' : 'Move app'}</h2>
+        <h2 id={headingId} className="text-base font-semibold">{editing ? 'App links' : review.saved ? (share ? 'App shared' : 'App sent') : heading}</h2>
         <button type="button" aria-label="Close" disabled={busy} onClick={() => modal.current?.close()}><X className="h-4 w-4" /></button>
       </header>
       <p className="mb-4 mt-1 truncate text-muted-foreground">{page.title}</p>
@@ -146,14 +156,15 @@ export function PublishApp({ page }: { page: ProjectDashboardPage }) {
         {!!Object.keys(review.moved || {}).length && <p>Schedules moved · {Object.keys(review.moved || {}).length}</p>}
         {review.personal_machine ? <p>Open Apps in the dev box project.</p> : <a href={review.url} target="_blank" rel="noreferrer" className="block break-all text-primary underline">Open online app</a>}
       </div> : <div className="space-y-4">
-        {!editing && <label className="block">Destination project
+        {!editing && <p className="text-sm">{share ? 'This app will run online for people who already have access to the selected project.' : 'This sends a private copy to your machine. It does not share the app with your Team.'}</p>}
+        {!editing && <label className="block">{share ? 'Online Team project' : 'Private dev box'}
           <select className={field} value={project} disabled={busy} onChange={event => void request(event.target.value)}>
             <option value="">Select a project</option>
             {review.projects?.map(p => <option key={p.id} disabled={review.blocked?.includes(p.id)} value={p.id}>{p.name}</option>)}
           </select>
         </label>}
         {review.revision && (editing || review.review_key) && <>
-          <p className="rounded-md bg-muted p-3 text-xs">{editing ? 'Choose what this app uses. Nothing is sent until you publish. Leave everything clear for a standalone app.' : review.audience + '. Publishing updates linked workflow code and functions. Existing online data stays in place.'}</p>
+          <p className="rounded-md bg-muted p-3 text-xs">{editing ? 'Choose what this app uses. Nothing is sent when you save these links. Leave everything clear for a standalone app.' : review.audience + '. This updates linked workflow code and functions. Existing online data stays in place.'}</p>
           {choices('workflows', 'Python workflows', review.workflows)}
           {choices('linked_functions', 'Project functions', names(review.functions))}
           {(editing || required) && <label className="block">Required online functions
@@ -187,7 +198,7 @@ export function PublishApp({ page }: { page: ProjectDashboardPage }) {
         <footer className="flex items-center justify-end gap-3">
           {busy && <span role="status">Checking destination and app…</span>}
           {error && <button type="button" disabled={busy} onClick={() => void request(project,false,editing)}>Refresh review</button>}
-          <button type="button" className="rounded-md bg-primary px-3 py-2 text-primary-foreground disabled:opacity-50" disabled={busy || !!error || !review.revision || (!editing && (!review.review_key || (!!selected.tables.length && !approved) || selected.timers.some(id=>!review.timer_workflows?.[id] && !recipient(id)) || selected.linked_agents.some(id=>!routes[id] || (routes[id]==='new:'+id && !roles[id]?.trim()))))} onClick={() => void request(project, true, editing)}>{editing ? 'Save links' : review.personal_machine ? 'Send to dev box' : review.target_revision ? 'Update online app' : 'Publish to Team'}</button>
+          <button type="button" className="rounded-md bg-primary px-3 py-2 text-primary-foreground disabled:opacity-50" disabled={busy || !!error || !review.revision || (!editing && (!review.review_key || (!!selected.tables.length && !approved) || selected.timers.some(id=>!review.timer_workflows?.[id] && !recipient(id)) || selected.linked_agents.some(id=>!routes[id] || (routes[id]==='new:'+id && !roles[id]?.trim()))))} onClick={() => void request(project, true, editing)}>{editing ? 'Save links' : review.personal_machine ? 'Send to dev box' : review.target_revision ? 'Update shared app' : 'Share with Team'}</button>
         </footer>
       </div>}
     </dialog>
