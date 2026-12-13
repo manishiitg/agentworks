@@ -15,11 +15,12 @@ import (
 // Only the destination project's own automatic grants. No personal fallback,
 // account IDs, OAuth data, skill bodies or key values travel with this check.
 type destinationResources struct {
-	VaultKnown    bool     `json:"vault_known"`
-	Providers     []string `json:"providers,omitempty"`
-	Keys          []string `json:"keys,omitempty"`
-	SkillsKnown   bool     `json:"skills_known"`
-	CompanySkills []string `json:"company_skills,omitempty"`
+	AcceptsMachineChat bool     `json:"accepts_machine_chat,omitempty"`
+	VaultKnown         bool     `json:"vault_known"`
+	Providers          []string `json:"providers,omitempty"`
+	Keys               []string `json:"keys,omitempty"`
+	SkillsKnown        bool     `json:"skills_known"`
+	CompanySkills      []string `json:"company_skills,omitempty"`
 }
 
 func (api *StreamingAPI) destinationProjectResources(ctx context.Context, project, person string) *destinationResources {
@@ -134,7 +135,9 @@ func (api *StreamingAPI) handleDestinationResources(w http.ResponseWriter, r *ht
 		}
 		root = roots.Virtual
 		if !write {
-			externalJSON(w, api.localDestinationResources(r.Context(), claims.UserID, root))
+			snapshot := api.localDestinationResources(r.Context(), claims.UserID, root)
+			snapshot.AcceptsMachineChat = roots.ID == project && roots.Owner == claims.UserID && machineContinuationAllowed(claims, project)
+			externalJSON(w, snapshot)
 			return
 		}
 	} else {
