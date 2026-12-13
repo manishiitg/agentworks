@@ -561,6 +561,19 @@ func TestServerCoOwnersReachEachOthersAgents(t *testing.T) {
 	if back, err := f.api.resolveBridgeMessageAgent(ownerCtx, &UserClaims{UserID: "owner", Username: "owner"}, bridgeChatAddress("other", "work", "team", otherChat.ConversationKey), ""); err != nil || back.ShareOwnerUserID != "other" {
 		t.Fatalf("owner to co-owner's agent: %+v %v", back, err)
 	}
+	// #7763: a saved app transcript can have UI events without model history.
+	path := externalCommandCrewState + "/builder/conversation/2026-10-24/session-" + otherChat.SessionID + "-conversation.json"
+	f.write(t, path, `{"ui_events":[{"sequence":1,"timestamp":"2026-10-24T01:00:00Z","type":"user_message","data":{"data":{"content":"Remember sales 4200"}}},{"sequence":2,"timestamp":"2026-10-24T01:00:01Z","type":"unified_completion","data":{"data":{"final_result":"Recorded sales 4200"}}},{"sequence":3,"type":"user_message","data":{"data":{"content":"internal envelope","metadata":{"source":"team_pair","sender_label":"Colleague","display_content":"Break it down"}}}},{"sequence":4,"type":"tool_call_start","data":{"data":{"tool_name":"internal tool"}}}]}`)
+	projectRequest := func(person, method, query string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, "/project-agents"+query, strings.NewReader(`{"message":"What were sales?"}`))
+		req = req.WithContext(context.WithValue(req.Context(), UserContextKey, &UserClaims{UserID: person, Username: person}))
+		w := httptest.NewRecorder()
+		f.api.handleProjectAgents(w, mux.SetURLVars(req, map[string]string{"project": "team"}))
+		return w
+	}
+	if w := projectRequest("owner", "GET", "?tab=helper"); w.Code != 403 {
+		t.Fatalf("unpromoted chat visible: %d", w.Code)
+	}
 	// Promotion of a co-owner's agent must not depend on their continued seat.
 	f.api.projectActions = NewProjectActionDispatcher(f.api, f.api.agentProfiles)
 	review := func(method, reviewKey string) *httptest.ResponseRecorder {
@@ -580,6 +593,14 @@ func TestServerCoOwnersReachEachOthersAgents(t *testing.T) {
 	}
 	if w := review(http.MethodPost, preview.ReviewKey); w.Code != 200 {
 		t.Fatalf("promote: %d %s", w.Code, w.Body.String())
+	}
+	if w := projectRequest("owner", "GET", ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"helper"`) {
+		t.Fatalf("project agent list: %d %s", w.Code, w.Body.String())
+	}
+	for _, person := range []string{"owner", "other"} {
+		if w := projectRequest(person, "GET", "?tab=helper"); w.Code != 200 || !strings.Contains(w.Body.String(), "Remember sales 4200") || !strings.Contains(w.Body.String(), "Recorded sales 4200") || !strings.Contains(w.Body.String(), "Colleague: Break it down") || strings.Contains(w.Body.String(), "internal") {
+			t.Errorf("shared pre-promotion messages for %s: %d %s", person, w.Code, w.Body.String())
+		}
 	}
 	// As a User the same person reaches nobody else's agent, and the old thread stops both ways.
 	if _, err := defaultProjectOwners().RemoveCoOwner("work", "test-team", "other"); err != nil {
@@ -616,6 +637,11 @@ func TestServerCoOwnersReachEachOthersAgents(t *testing.T) {
 	resetCrewOwnerCache()
 	if _, ok := projectAgentForViewer(otherCtx, "team", "other", ownerChat.ConversationKey); ok {
 		t.Fatal("project agent outlived access")
+	}
+	for _, method := range []string{"GET", "POST"} {
+		if w := projectRequest("other", method, "?tab=helper"); w.Code != 403 || !strings.Contains(w.Body.String(), "project_access") {
+			t.Fatalf("removed creator %s: %d %s", method, w.Code, w.Body.String())
+		}
 	}
 	if a, ok := projectAgentForViewer(ownerCtx, "team", "owner", otherChat.ConversationKey); !ok || a.StorageUser != "owner" || a.Session != otherChat.SessionID {
 		t.Fatal("co-owner departure lost the project agent")
