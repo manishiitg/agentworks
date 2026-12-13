@@ -64,29 +64,43 @@ func TestPluginSpecialistRun(t *testing.T) {
 	})); got != "" || err == nil {
 		t.Fatal("stale result")
 	}
-	current = a
 	a.Run += "x"
 	current = a
 	s, err = newSpecialistRun(a, []specialistTask{task}, inspect)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Dispatch waits for a durable reservation. Do not time the build
+	// host's filesystem against the cancellation deadline.
+	parent, cancel := context.WithTimeout(parent, 30*time.Second)
+	defer cancel()
 	started := make(chan struct{})
+	cancelled := make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
 		_, err := s.runNext(parent, specialistFixture(func(ctx context.Context, _ specialistTask) (string, error) {
 			close(started)
 			<-ctx.Done()
+			close(cancelled)
 			return "", ctx.Err()
 		}))
 		done <- err
 	}()
 	select {
 	case <-started:
-	case <-time.After(time.Second):
-		t.Fatal("dispatch not started")
+	case err := <-done:
+		t.Fatal("dispatch refused", err)
+	case <-parent.Done():
+		t.Fatal("dispatch not started before deadline")
 	}
-	s.stop()
+	stopped := make(chan struct{})
+	go func() { s.stop(); close(stopped) }()
+	select {
+	case <-cancelled:
+	case <-time.After(time.Second):
+		t.Fatal("stop did not cancel child promptly")
+	}
+	<-stopped
 	select {
 	case err := <-done:
 		if err == nil {
