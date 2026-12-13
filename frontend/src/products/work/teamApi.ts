@@ -819,7 +819,9 @@ export function onMacRemoteControl(workspace = getRawActiveWorkspaceId()): boole
  * person owns; its default agent there is just one of its agents, never this project's. Empty outside the Mac app's own Crew. */
 const onlineProjectsSeen = new Map<string, { at: number; projects: TeamOnlineProject[] }>()
 let onlineProjectsForgotten = 0
-export async function onlineAgentSideChats(profileId: string, projectId: string, workspace = getRawActiveWorkspaceId()): Promise<AgentProfileSideChat[]> {
+// Project agents are available to project users too. Only the personal
+// side-chat list below requires can_make_agents.
+export async function linkedAgentProjects(projectId: string, workspace = getRawActiveWorkspaceId()) {
   // A phone on this Mac's Remote Control lists them too, through the Mac (owner, 9 Dec, #6758).
   if (!teammateAgentsListed(workspace) && !onMacRemoteControl(workspace)) return []
   const identity = captureChatIdentity()
@@ -854,10 +856,18 @@ export async function onlineAgentSideChats(profileId: string, projectId: string,
     // An answer asked for before a project was made must not hide that project for a minute (#6795).
     if (forgotten === onlineProjectsForgotten) onlineProjectsSeen.set(seenKey, seen)
   }
+  if (!isChatIdentityCurrent(identity)) return []
+  return seen.projects.map(online => ({ online, connection: binding.connection }))
+}
+
+export async function onlineAgentSideChats(profileId: string, projectId: string, workspace = getRawActiveWorkspaceId()): Promise<AgentProfileSideChat[]> {
+  const projects = await linkedAgentProjects(projectId, workspace)
+  const headers = { Authorization: `Bearer ${getAuthToken() || ''}` }
   const out: AgentProfileSideChat[] = []
-  for (const online of seen.projects) {
+  for (const {online, connection} of projects) {
+    const base = `${getDesktopApiBaseUrl()}/api/connections/${encodeURIComponent(connection)}`
     // The project's own requests (attaching a file, listing its files for @) go to that server too (#4504).
-    registerRemoteProject(online.project_id, binding.connection)
+    registerRemoteProject(online.project_id, connection)
     const response = await fetch(`${base}/api/agent-profiles/${encodeURIComponent(profileId)}/side-chats?project_id=${encodeURIComponent(online.project_id)}`, { headers })
     if (response.status >= 500) throw new Error('This project’s server can’t be reached.')
     if (!response.ok) continue
@@ -866,9 +876,9 @@ export async function onlineAgentSideChats(profileId: string, projectId: string,
       if (!row.session_id || !row.conversation_key) continue
       // Teammates' chats there come with the Team's own list (teamSideChats).
       if (row.can_write === false || !online.can_make_agents) continue
-      registerRemoteSession(row.session_id, binding.connection)
+      registerRemoteSession(row.session_id, connection)
       out.push({ ...row, is_default_agent: false, chat_location: undefined, agent_id: undefined, tab_owner_id: `project:${online.project_id}`, tab_owner_name: `${online.name} · online`,
-        online_project: { id: online.project_id, name: online.name, connection: binding.connection } })
+        online_project: { id: online.project_id, name: online.name, connection: connection } })
     }
   }
   return out

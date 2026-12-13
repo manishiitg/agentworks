@@ -1,19 +1,44 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Cloud, Send, Users, X } from 'lucide-react'
-import { teamRequest, type TeamTarget } from './teamApi'
+import { linkedAgentProjects, teamRequest, type TeamTarget } from './teamApi'
 import { isLocalDeployment } from '../productSurfaceConfig'
 
 type Review = { title: string; people: string[]; project_apps: string[]; schedules: string[]; review_key: string }
 type Line = { line: number; role: string; text: string }
 type Selection = { tab: string; title: string; review?: boolean }
-type Props = { project: string; connection?: string; source?: string }
+type Props = { project: string; connection?: string; source?: string; label?: string }
 
 function errorText(error: unknown) {
   return error instanceof Error ? error.message : 'Could not open this agent. Try again.'
 }
 
-export function ProjectAgents({ project, connection, source }: Props) {
+/** Use the linked server project, never the local Team ID, for list, read and send. */
+export function LinkedProjectAgents({ project }: {project: string}) {
+  const [targets, setTargets] = useState<Awaited<ReturnType<typeof linkedAgentProjects>>>([])
+  useEffect(() => {
+    let generation = 0
+    const refresh = async () => {
+      const current = ++generation
+      const next = await linkedAgentProjects(project, 'local').catch(() => [])
+      if (current !== generation) return
+      setTargets(next)
+    }
+    void refresh()
+    window.addEventListener('focus', refresh)
+    window.addEventListener('project-agents-changed', refresh)
+    return () => {
+      generation++
+      window.removeEventListener('focus', refresh)
+      window.removeEventListener('project-agents-changed', refresh)
+    }
+  }, [project])
+  return <>{targets.map(({online, connection}) =>
+    <ProjectAgents key={connection + ':' + online.project_id} project={online.project_id} connection={connection} label={online.name} />
+  )}</>
+}
+
+export function ProjectAgents({ project, connection, source, label }: Props) {
   const [agents, setAgents] = useState<Record<string, string>>({})
   const [manage, setManage] = useState(false)
   const [open, setOpen] = useState<Selection>()
@@ -21,10 +46,24 @@ export function ProjectAgents({ project, connection, source }: Props) {
   useEffect(() => {
     if (local) return
     let live = true
+    let priorCount = -1
     const refresh = () => {
       teamRequest<{ agents: Record<string, string>; manage: boolean }>({ project, connection }, '/project-agents')
-        .then(data => { if (live) { setAgents(data.agents); setManage(data.manage) } })
-        .catch(() => { if (live) { setAgents({}); setManage(false) } })
+        .then(data => {
+          if (!live) return
+          setAgents(data.agents)
+          setManage(data.manage)
+          const count = Object.keys(data.agents).length
+          if (label && count !== priorCount) console.info('[PROJECT_AGENT] event=linked_list', {project, count})
+          priorCount = count
+        })
+        .catch(() => {
+          if (!live) return
+          if (label && priorCount !== -2) console.info('[PROJECT_AGENT] event=linked_list', {project, reason: 'unavailable'})
+          priorCount = -2
+          setAgents({})
+          setManage(false)
+        })
     }
     refresh()
     window.addEventListener('project-agents-changed', refresh)
@@ -34,13 +73,13 @@ export function ProjectAgents({ project, connection, source }: Props) {
       window.removeEventListener('project-agents-changed', refresh)
       window.removeEventListener('focus', refresh)
     }
-  }, [project, connection, local])
+  }, [project, connection, local, label])
   if (local || (source ? !manage && !agents[source] : !Object.keys(agents).length)) return null
   return <>
     {source ? <button className="flex items-center gap-1 rounded-md px-2 py-1 text-xs hover:bg-muted" onClick={() => setOpen({ tab: source, title: agents[source], review: !agents[source] })}>
       <Users size={14} />{agents[source] ? 'Project agent' : 'Share'}
     </button> : <section className="px-3 py-1 text-sm">
-      <div className="flex items-center gap-2 py-1 text-xs text-muted-foreground"><Users size={14} />Project agents</div>
+      <div className="flex items-center gap-2 py-1 text-xs text-muted-foreground"><Users size={14} />Project agents{label && <span className="truncate" title={label}>· {label}</span>}</div>
       {Object.entries(agents).map(([tab,title]) => <button key={tab} onClick={() => setOpen({tab,title})} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 hover:bg-muted">
         <span className="truncate">{title}</span><Cloud size={14} className="text-primary" />
       </button>)}
