@@ -133,3 +133,50 @@ func TestDestinationTimerCutover(t *testing.T) {
 		})
 	}
 }
+
+func TestPRWatcherMoveBindsDestinationBeforePause(t *testing.T) {
+	for _, mode := range []string{"match", "different_login", "different_head", "wrong_chat", "paused"} {
+		t.Run(mode, func(t *testing.T) {
+			original := conditiontrigger.GitHubPR{Login: "author", ConnectionID: "source-id", ChatKey: "source-chat", SessionID: "source-session", Worktree: "source-path", Repository: "example/repo", Number: 1, Mode: "checks", HeadSHA: "commit"}
+			s := productschedule.Schedule{ID: "one", Name: "status", Enabled: mode != "paused", Condition: &conditiontrigger.Config{GitHubPR: &original, Target: conditiontrigger.Target{Kind: "agent"}}}
+			paused, enabled := false, false
+			remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var args map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&args); err != nil {
+					t.Error(err)
+					return
+				}
+				data, _ := json.Marshal(args)
+				if strings.Contains(string(data), "source-") || strings.Contains(string(data), "author") || strings.Contains(string(data), "commit") {
+					t.Error("sent a local binding")
+				}
+				if args["action"] == "update" {
+					if !paused || args["expected_revision"] != "rev" || args["id"] != "dest-watch" {
+						t.Error("unverified activation")
+					}
+					enabled = true
+				} else if args["trigger"].(map[string]any)["enabled"] != false {
+					t.Error("must stage paused")
+				}
+				got := original
+				got.ChatKey = "dest" + codeChatSideMarker + "online"
+				got.SessionID = "target-session"
+				got.ConnectionID = "target-account"
+				switch mode {
+				case "different_login":
+					got.Login = "other"
+				case "different_head":
+					got.HeadSHA = "different"
+				case "wrong_chat":
+					got.ChatKey = "different"
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"id": "dest-watch", "revision": "rev", "enabled": enabled, "github_pr": got})
+			}))
+			defer remote.Close()
+			_, err := stagePRWatch(context.Background(), "owner", desktopConnection{Server: remote.URL}, "dest", "online", s, func() bool { paused = true; return true })
+			if (err == nil) != (mode == "match" || mode == "paused") || paused != (mode == "match") || enabled != paused {
+				t.Fatalf("paused=%t active=%t err=%v", paused, enabled, err)
+			}
+		})
+	}
+}
