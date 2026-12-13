@@ -50,10 +50,8 @@ func (api *StreamingAPI) observeNativeAsyncQuestion(sessionID string, record llm
 	}
 	// Replay must not resurrect an answered/expired card. This is only done on
 	// question records, never on routine activity/status polls.
-	for _, event := range api.eventStore.GetAllEventsRaw(sessionID) {
-		if event.ID == promptID+":requested" || event.ID == promptID+":settled" {
-			return nil
-		}
+	if found, _ := api.eventStore.HasAnyEventIDNoHydrate(sessionID, promptID+":requested", promptID+":settled"); found {
+		return nil
 	}
 	when := record.Timestamp
 	if when.IsZero() {
