@@ -30,8 +30,8 @@ func TestConfiguredBrowserCLIInSandbox(t *testing.T) {
 		t.Fatalf("managed CLI: %v %s", err, expected)
 	}
 	var major, minor, patch int
-	if _, err := fmt.Sscanf(strings.TrimSpace(string(expected)), "agent-browser %d.%d.%d", &major, &minor, &patch); err != nil || (major == 0 && (minor < 38 || minor == 38 && patch < 2)) {
-		t.Fatalf("agent-browser >=0.38.2 required, got %q", expected)
+	if _, err := fmt.Sscanf(strings.TrimSpace(string(expected)), "agent-browser %d.%d.%d", &major, &minor, &patch); err != nil || (major == 0 && minor < 45) {
+		t.Fatalf("agent-browser >=0.45.0 required, got %q", expected)
 	}
 	t.Setenv("NATIVE_WORKSPACE", "")
 	work := t.TempDir()

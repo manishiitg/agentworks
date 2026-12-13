@@ -183,19 +183,19 @@ esac
 # The model proxy for company logins used from the Mac app (PLAT-856-441), as on rootless servers.
 "${SSH[@]}" "bash -s -- '$REMOTE_TOOLS_DIR'" < "$REPO_ROOT/deploy/common/install-cli-proxy-api.sh"
 export PATH="$REMOTE_TOOLS_DIR/bin:$PATH"
-# Teaching needs CDP URL discovery and stable target IDs (agent-browser 0.38.2).
+# Teaching needs CDP URL discovery and stable target IDs (agent-browser 0.45.0).
 # Upgrade only this service account's tool prefix; leave system tools intact.
 if ! python3 - <<'BROWSER_VERSION'
 import re, subprocess, sys
 try:
     output = subprocess.check_output(["agent-browser", "--version"], text=True)
     match = re.search(r"agent-browser (\d+)\.(\d+)\.(\d+)", output)
-    sys.exit(0 if match and tuple(map(int, match.groups())) >= (0, 38, 2) else 1)
+    sys.exit(0 if match and tuple(map(int, match.groups())) >= (0, 45, 0) else 1)
 except (OSError, subprocess.CalledProcessError):
     sys.exit(1)
 BROWSER_VERSION
 then
-  npm install -g --allow-scripts=agent-browser --prefix "$REMOTE_TOOLS_DIR" agent-browser@0.38.2
+  npm install -g --include=optional --allow-scripts=agent-browser --prefix "$REMOTE_TOOLS_DIR" agent-browser@0.45.0
 fi
 agent-browser --version
 bash "$REPO_ROOT/deploy/common/install-coding-clis.sh" "$REMOTE_TOOLS_DIR" "$HOME"

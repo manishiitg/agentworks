@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Local launcher setup only; sourcing this file starts nothing.
-AGENT_BROWSER_VERSION=0.42.0
+AGENT_BROWSER_VERSION=0.45.0
 
 ensure_dev_agent_browser() {
     local installed target="$AGENT_BROWSER_VERSION"
@@ -12,7 +12,7 @@ ensure_dev_agent_browser() {
         return 0
     fi
     echo "📦 Installing agent-browser@$target..."
-    dev_setup npm install -g "agent-browser@$target" || return 1
+    dev_setup npm install -g --include=optional "agent-browser@$target" || return 1
     command -v agent-browser >/dev/null 2>&1 || return 1
 }
 
