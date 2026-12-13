@@ -170,10 +170,10 @@ func TestCatalogBundleStatus(t *testing.T) {
 		skills  int
 		state   string
 	}{
-		{"v", false, 1, "partial"}, {"old", false, 2, "different_version"}, {"v", false, 2, "installed"}, {"v", true, 2, "hidden"},
+		{"v", false, 1, "partial"}, {"old", false, 2, "different_version"}, {"v", false, 2, "installed"}, {"v", true, 2, "hidden"}, {"v", false, 2, "policy_blocked"},
 	} {
 		rows := []resolvedCatalogPlugin{{catalogPluginRef: catalogPluginRef{"company-plugin:sample", "v"}, Guides: []string{"first", "second"}, State: "available"}}
-		record := map[string]any{"hidden": tc.hidden, "current": map[string]any{"source": rows[0].ID, "version": tc.version, "skills": make([]struct{}, tc.skills)}}
+		record := map[string]any{"policy_blocked": tc.state == "policy_blocked", "hidden": tc.hidden, "current": map[string]any{"source": rows[0].ID, "version": tc.version, "skills": make([]struct{}, tc.skills)}}
 		if err := matchCatalogBundles(rows, map[string]any{"personal": []any{record}}); err != nil || rows[0].State != tc.state {
 			t.Fatal(tc.state, rows[0], err)
 		}

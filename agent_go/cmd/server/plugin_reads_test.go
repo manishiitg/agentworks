@@ -41,6 +41,10 @@ func TestPluginReadBroker(t *testing.T) {
 	if err != nil || a.Scope != "personal" {
 		t.Fatal(err)
 	}
+	inventory["installed"] = []any{map[string]any{"current": release, "activation": "blocked", "policy_blocked": true}}
+	if _, err := bindPluginRead(a, inventory); err == nil {
+		t.Fatal("blocked project fell through to personal account")
+	}
 	inventory["installed"] = []any{map[string]any{"current": release}}
 	if _, err := bindPluginRead(a, inventory); err == nil {
 		t.Fatal("broken pin fell through")

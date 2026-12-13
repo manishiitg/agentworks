@@ -23,6 +23,7 @@ import (
 // private to this project and addressed by content, never by archive paths.
 // Normal project edits live separately in skills/ and win name collisions.
 type pluginRecord struct {
+	PolicyBlocked bool `json:"policy_blocked,omitempty"` // response only; derived from operator policy
 	// Rotate even on rollback to identical bytes: a release digest is not a grant.
 	Activation string          `json:"activation,omitempty"`
 	HiddenIn   map[string]bool `json:"hidden_in,omitempty"` // private index only
@@ -53,6 +54,7 @@ func (w skillWorkspace) pluginGuide(local map[string]bool, s pluginbundle.Skill)
 }
 
 type pluginResult struct {
+	PolicyStatus      string                     `json:"policy_status,omitempty"`
 	PersonalAvailable bool                       `json:"personal_available,omitempty"`
 	Personal          []pluginRecord             `json:"personal,omitempty"`
 	Inventory         map[string]pluginInventory `json:"inventory,omitempty"`
@@ -186,7 +188,7 @@ func (w skillWorkspace) pluginAliases(idx pluginIndex, b *pluginbundle.Bundle) e
 	return nil
 }
 
-func (w skillWorkspace) changePlugin(req pluginbundle.Request, b pluginbundle.Bundle) (pluginResult, error) {
+func (w skillWorkspace) changePlugin(req pluginbundle.Request, b pluginbundle.Bundle, policy managedPluginPolicy) (pluginResult, error) {
 	var out pluginResult
 	idx, err := w.pluginIndex()
 	if err != nil {
@@ -334,6 +336,10 @@ func (w skillWorkspace) changePlugin(req pluginbundle.Request, b pluginbundle.Bu
 			record.HiddenIn = old.HiddenIn
 			idx[id] = record
 		}
+		if req.Scope != "personal" && policy.Required[id] != "" && idx[id].Current.Digest != policy.Required[id] {
+			log.Printf("[PLUGINS] event=refused project=%q package=%s reason=required_project_pin action=%s", policy.Project, id, req.Action)
+			return out, errors.New("this managed project requires a specific plugin release and selection")
+		}
 		if err := idx.validateGuidePins(req.Scope); err != nil {
 			log.Printf("[PLUGINS] event=refused package=%s reason=invalid_guide_pins action=%s", id, req.Action)
 			return out, err
@@ -360,6 +366,13 @@ func (w skillWorkspace) changePlugin(req pluginbundle.Request, b pluginbundle.Bu
 	default:
 		return out, errors.New("unknown plugin action")
 	}
+	blocked := policy.blocked(idx, req.Scope == "personal")
+	if len(policy.Required) > 0 && req.Scope != "personal" && !w.hideCatalog {
+		out.PolicyStatus = "pins_matched"
+		if len(blocked) > 0 {
+			out.PolicyStatus = "project_pins_needed"
+		}
+	}
 	// Only explicit management requests inspect guides. Ordinary catalog listings
 	// and chat startup do not rescan roots or read any package blobs.
 	if req.IncludeInventory && len(idx) > 0 {
@@ -371,6 +384,10 @@ func (w skillWorkspace) changePlugin(req pluginbundle.Request, b pluginbundle.Bu
 			}
 			v := pluginInventory{Scope: "project", Digest: p.Current.Digest, Guides: map[string]string{}}
 			for _, skill := range p.Current.Skills {
+				if blocked[id] {
+					v.Guides[skill.Alias] = "policy_blocked"
+					continue
+				}
 				_, status := w.pluginGuide(local, skill)
 				v.Guides[skill.Alias] = status
 				if status != "available" {
@@ -381,7 +398,8 @@ func (w skillWorkspace) changePlugin(req pluginbundle.Request, b pluginbundle.Bu
 		}
 	}
 	out.Installed = []pluginRecord{}
-	for _, p := range idx {
+	for id, p := range idx {
+		p.PolicyBlocked = blocked[id]
 		if w.hideCatalog && strings.HasPrefix(p.Current.Source, "company-plugin:") {
 			continue
 		}
