@@ -174,4 +174,29 @@ func TestReadNewClaudeTranscriptMessagesKeepsFinalLineWithoutNewlineOrTimestamp(
 	if got := builderConversationMessageText(messages[2]); got != "Final message without trailing newline" {
 		t.Fatalf("last message = %q, want final line preserved", got)
 	}
+
+	// Appending the trailing newline later must promote the row cleanly without duplicating it.
+	f, err := os.OpenFile(transcriptPath, os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatalf("open transcript for append: %v", err)
+	}
+	if _, err := f.WriteString("\n" + `{"type":"user","timestamp":"2026-12-12T08:02:00.000Z","message":{"role":"user","content":"Follow-up after newline"}}` + "\n"); err != nil {
+		f.Close()
+		t.Fatalf("append transcript: %v", err)
+	}
+	f.Close()
+
+	afterNewline, _, err := readNewClaudeTranscriptMessages(transcriptPath, time.Time{})
+	if err != nil {
+		t.Fatalf("unexpected error after append: %v", err)
+	}
+	if len(afterNewline) != 4 {
+		t.Fatalf("expected 4 deduplicated messages after trailing newline append, got %d: %+v", len(afterNewline), afterNewline)
+	}
+	if got := builderConversationMessageText(afterNewline[2]); got != "Final message without trailing newline" {
+		t.Fatalf("message[2] = %q, want preserved final line", got)
+	}
+	if got := builderConversationMessageText(afterNewline[3]); got != "Follow-up after newline" {
+		t.Fatalf("message[3] = %q, want follow-up message", got)
+	}
 }

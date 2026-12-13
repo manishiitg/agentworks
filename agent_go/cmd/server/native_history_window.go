@@ -28,12 +28,14 @@ type nativeHistoryRow struct {
 	stamp   time.Time
 }
 type nativeHistoryCache struct {
-	mu       sync.Mutex
-	info     os.FileInfo
-	offset   int64
-	rows     []nativeHistoryRow
-	stamp    time.Time
-	complete bool // Every visible prompt is retained verbatim from the file start.
+	mu            sync.Mutex
+	info          os.FileInfo
+	offset        int64
+	rows          []nativeHistoryRow
+	trailing      []nativeHistoryRow
+	trailingStamp time.Time
+	stamp         time.Time
+	complete      bool // Every visible prompt is retained verbatim from the file start.
 }
 
 var nativeHistoryWindows = struct {
@@ -141,13 +143,15 @@ func readNativeTranscriptWindow(path, provider string, since time.Time, display 
 			rows, stamp, complete = nil, time.Time{}, start == 0
 		}
 		end := bytes.LastIndexByte(raw, '\n') + 1
-		consumed := end
 		rowOffset := start
+		// Terminal display streaming requires newline-terminated JSONL rows so an
+		// in-progress append never advances the cursor. Prompt/import reads may
+		// still surface a valid final JSONL line lacking a trailing newline
+		// without advancing cache.offset past the last newline.
 		var trailingLine []byte
-		if end < len(raw) {
+		if !display && end < len(raw) {
 			if candidate := bytes.TrimSpace(raw[end:]); len(candidate) > 0 && len(candidate) <= 4<<20 && json.Valid(candidate) {
 				trailingLine = candidate
-				consumed = len(raw)
 			}
 		}
 		if reset && start > 0 {
@@ -157,24 +161,15 @@ func readNativeTranscriptWindow(path, provider string, since time.Time, display 
 		} else {
 			raw = raw[:end]
 		}
-		trailingOffset := start + int64(end)
-		for len(raw) > 0 || len(trailingLine) > 0 {
+		for len(raw) > 0 {
 			if err := ctx.Err(); err != nil {
 				return nil, time.Time{}, err
 			}
-			var line []byte
-			var lineOffset int64
-			if len(raw) > 0 {
-				next := bytes.IndexByte(raw, '\n')
-				line = raw[:next]
-				lineOffset = rowOffset
-				rowOffset += int64(next + 1)
-				raw = raw[next+1:]
-			} else {
-				line = trailingLine
-				lineOffset = trailingOffset
-				trailingLine = nil
-			}
+			next := bytes.IndexByte(raw, '\n')
+			line := raw[:next]
+			lineOffset := rowOffset
+			rowOffset += int64(next + 1)
+			raw = raw[next+1:]
 			identity := fmt.Sprintf("%s:%d:%x", provider, lineOffset, sha256.Sum256(line))
 			// Large tool/image rows are not visible prose; skip before JSON decoding.
 			if len(line) > 4<<20 || !json.Valid(line) {
@@ -221,16 +216,51 @@ func readNativeTranscriptWindow(path, provider string, since time.Time, display 
 				}
 			}
 		}
-		cache.rows, cache.stamp, cache.offset, cache.info, cache.complete = rows, stamp, start+int64(consumed), info, complete
+		var trailing []nativeHistoryRow
+		var trailingStamp time.Time
+		if len(trailingLine) > 0 {
+			var message builderConversationMessage
+			var at time.Time
+			var ok bool
+			if provider == "codex-cli" {
+				message, at, ok = parseCodexTranscriptLine(trailingLine)
+			} else {
+				message, at, ok = parseClaudeTranscriptLine(trailingLine)
+			}
+			if ok {
+				message.NativeID = fmt.Sprintf("%s:%d:%x", provider, start+int64(end), sha256.Sum256(trailingLine))
+				text := builderConversationMessageText(message)
+				message.nativeTextBytes = len(text)
+				message.Parts = []builderConversationPart{{Text: boundedNativeText(text)}}
+				if at.IsZero() {
+					at = info.ModTime()
+				}
+				trailing = []nativeHistoryRow{{message, at}}
+				trailingStamp = at
+			}
+		}
+		cache.rows, cache.stamp, cache.trailing, cache.trailingStamp, cache.offset, cache.info, cache.complete = rows, stamp, trailing, trailingStamp, start+int64(end), info, complete
 		cache.trim()
 	}
-	messages := make([]builderConversationMessage, 0, len(cache.rows))
+	messages := make([]builderConversationMessage, 0, len(cache.rows)+len(cache.trailing))
 	for _, row := range cache.rows {
 		if row.stamp.After(since) {
 			messages = append(messages, row.message)
 		}
 	}
-	return messages, cache.stamp, nil
+	for _, row := range cache.trailing {
+		if row.stamp.After(since) {
+			messages = append(messages, row.message)
+		}
+	}
+	if len(messages) > nativeHistoryMessages {
+		messages = messages[len(messages)-nativeHistoryMessages:]
+	}
+	outStamp := cache.stamp
+	if cache.trailingStamp.After(outStamp) {
+		outStamp = cache.trailingStamp
+	}
+	return messages, outStamp, nil
 }
 
 func recentNativePromptTime(path, provider, text string, fallback time.Time) time.Time {
@@ -240,6 +270,12 @@ func recentNativePromptTime(path, provider, text string, fallback time.Time) tim
 	cache := nativeHistoryWindow(path, provider)
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
+	for i := len(cache.trailing) - 1; i >= 0; i-- {
+		row := cache.trailing[i]
+		if row.message.Role == "human" && strings.Join(strings.Fields(nativeTranscriptMessageText(path, provider, row.message)), " ") == strings.Join(strings.Fields(text), " ") {
+			return row.stamp
+		}
+	}
 	for i := len(cache.rows) - 1; i >= 0; i-- {
 		row := cache.rows[i]
 		if row.message.Role == "human" && strings.Join(strings.Fields(nativeTranscriptMessageText(path, provider, row.message)), " ") == strings.Join(strings.Fields(text), " ") {
