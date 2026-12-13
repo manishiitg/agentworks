@@ -1,15 +1,27 @@
 import { openTerminalConversation, useShownTerminalConversation } from './terminalConversationSelection'
 import { SharedChatComposer } from './TeamAgentAsk'
-import { NativeMessages } from './TerminalConversation'
+import { TerminalEventTranscript } from '../../components/TerminalEventTranscript'
+import type { PollingEvent } from '../../services/api-types'
 import { agentApi } from '../../services/api'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Cloud, Users, X } from 'lucide-react'
-import { linkedAgentProjects, teamRequest, type TeamTarget } from './teamApi'
+import { linkedAgentProjects, teamRequest, teamFailure, type TeamTarget } from './teamApi'
 import { isLocalDeployment } from '../productSurfaceConfig'
 
 type Review = { title: string; people: string[]; project_apps: string[]; schedules: string[]; review_key: string }
-type Line = { line: number; role: string; text: string }
+type Line = { role: string; text: string; sender?: string; mine?: boolean; at?: string }
+type Transcript = { lines?: Line[]; working: boolean; partial?: string; revision: string; cursor: number }
+
+// Feed only the project's display projection into the normal chat renderer.
+// Do not borrow the personal tab's session, controls, tools or event store.
+function sharedMessage(row: Line, index: number): PollingEvent {
+  const type = row.role === 'user' ? 'user_message' : 'unified_completion'
+  const data = row.role === 'user'
+    ? {content:row.text, metadata: {source:'team_pair', sender_label:row.mine ? 'You' : row.sender || 'Project member', project_peer:!row.mine}}
+    : {final_result:row.text}
+  return { id: 'shared:' + index, sequence: index + 1, type, timestamp:row.at, data:{type, data} }
+}
 type Selection = { tab: string; title: string; review?: boolean }
 type ReportRows = (connection: string | undefined, project: string, tabs: string[]) => void
 type Props = { reportRows?: ReportRows; project: string; connection?: string; source?: string; label?: string; parentProject?: string }
@@ -107,37 +119,59 @@ export function ProjectAgentChat({target,selection,close,onShared}: {target: Tea
   const {project,connection} = target
   const reviewing = !!selection.review
   const [review,setReview] = useState<Review>()
-  const [lines,setLines] = useState<Line[]>([])
+  const [events,setEvents] = useState<PollingEvent[]>()
+  const [working,setWorking] = useState(false)
+  const [partial,setPartial] = useState('')
   const [error,setError] = useState('')
   const [pending,setPending] = useState(false)
   const [retry,setRetry] = useState(0)
-  const tail = useRef<HTMLDivElement>(null)
   const tab = encodeURIComponent(selection.tab)
   const path = (reviewing ? '/project-agent/review' : '/project-agents') + '?tab=' + tab
   useEffect(() => {
-    const controller = new AbortController()
-    const signal = controller.signal
+    let live = true
+    let controller: AbortController | undefined
     let timer: number | undefined
+    let since = ''
     const load = async () => {
+      controller = new AbortController()
+      const {signal} = controller
+      const timeout = window.setTimeout(() => controller?.abort(), 20000)
       try {
-        if (reviewing) setReview(await teamRequest<Review>({project,connection},path,'GET',undefined,false,signal))
-        else {
-          const data = await teamRequest<{lines:Line[]}>({project,connection},path,'GET',undefined,false,signal)
-          if (!signal.aborted) setLines(data.lines)
+        if (reviewing) {
+          const next = await teamRequest<Review>({project,connection},path,'GET',undefined,false,signal)
+          if (live) setReview(next)
+          return
         }
+        const data = await teamRequest<Transcript>({project,connection},path+since,'GET',undefined,false,signal)
+        if (!live) return
+        if (data.lines) setEvents(data.lines.map(sharedMessage))
+        setWorking(Boolean(data.working))
+        setPartial(data.partial || '')
+        setError('')
+        since = data.revision ? '&revision='+encodeURIComponent(data.revision)+'&after='+data.cursor : ''
+        timer = window.setTimeout(load, since ? 350 : 4000)
       } catch (e) {
-        if (!signal.aborted) { setLines([]); setReview(undefined); setError(errorText(e)) }
-        return
-      }
-      if (!reviewing && !signal.aborted) timer = window.setTimeout(load, 4000)
+        if (!live) return
+        const {status,code} = teamFailure(e)
+        const transient = !status || status >= 500 || status === 408 || status === 429 || code === 'history_pending'
+        setWorking(false)
+        setPartial('')
+        if (reviewing || !transient) {
+          setReview(undefined)
+          setEvents(undefined)
+          setError(errorText(e))
+          return
+        }
+        setError(code === 'history_pending' ? 'Waiting for the conversation…' : 'Reconnecting…')
+        timer = window.setTimeout(load, 2500)
+      } finally { window.clearTimeout(timeout) }
     }
     void load()
-    return () => { controller.abort(); window.clearTimeout(timer) }
+    return () => { live = false; controller?.abort(); window.clearTimeout(timer) }
   }, [project,connection,path,reviewing,retry])
-  useEffect(() => { tail.current?.scrollIntoView({block:'nearest'}) }, [lines.length])
   // Keep uploads scoped to the signed-in sender. Reuse successful uploads on retry.
   const uploads = useRef(new WeakMap<File, string>())
-  async function sendProject(text: string, files: File[]) {
+  async function sendProject(text: string, files: File[], submission: string, mode: 'steer' | 'queue') {
     const paths: string[] = []
     for (const file of files) {
       const saved = uploads.current.get(file) || (await agentApi.uploadCrewChatFile(file, project, connection)).filepath
@@ -146,7 +180,15 @@ export function ProjectAgentChat({target,selection,close,onShared}: {target: Tea
       paths.push(saved)
     }
     const message = paths.length ? [text, '📁 Files in context: ' + paths.join(', ')].filter(Boolean).join('\n\n') : text
-    await teamRequest(target, path, 'POST', {message})
+    try {
+      await teamRequest(target, path, 'POST', {message, submission_id:submission, delivery_mode:mode})
+    } catch (cause) {
+      if ([401,403,404].includes(teamFailure(cause).status || 0)) {
+        setEvents(undefined); setPartial(''); setWorking(false); setError(errorText(cause))
+        setRetry(n => n + 1)
+      }
+      throw cause
+    }
     setError('')
     setRetry(n => n + 1)
   }
@@ -169,20 +211,21 @@ export function ProjectAgentChat({target,selection,close,onShared}: {target: Tea
         <div><strong>Schedules</strong><p>{review.schedules.length ? review.schedules.join(', ') + ' · No second copy.' : 'No schedules'}</p></div>
         <p className="text-muted-foreground">Instructions and skills stay with this chat. Project owners and co-owners manage setup.</p>
       </> : !error && <p>Checking project access and setup…</p> : <>
-        <div className="min-h-0 flex-1 overflow-y-auto p-4">
-          <NativeMessages messages={lines.map(line => ({Role:line.role, Parts:[{Text:line.text}]}))} name={title}/>
-          <div ref={tail}/>
+        <div className="flex min-h-0 flex-1 flex-col">
+          <TerminalEventTranscript terminal={null} events={events} searchable assistantLabel={title}
+            loading={!events && !error} streamingText={partial} hasStreamingText={!!partial}
+            streamingStatus={working && !partial ? 'Working…' : ''} hasStreamingStatus={working && !partial} />
         </div>
       </>}
       {error && <div role="alert" className="text-destructive">{error} <button className="underline" onClick={() => {setError('');setRetry(n=>n+1)}}>Refresh</button></div>}
       {reviewing ? <form onSubmit={e=>{e.preventDefault();void promote()}} className="flex items-center justify-end gap-2">
         <button type="button" onClick={close}>Cancel</button>
         <button className="rounded-lg bg-primary px-3 py-2 font-medium text-primary-foreground disabled:opacity-50" disabled={pending || !review}>Make project agent</button>
-      </form> : <SharedChatComposer tabId={selection.tab} target={target} agentId={selection.tab} name={title}
-        person="Project owners" place="online" working={false} joined sendProject={sendProject}
+      </form> : events && <SharedChatComposer tabId={selection.tab} target={target} agentId={selection.tab} name={title}
+        person="Project owners" place="online" working={working} joined sendProject={sendProject}
         actions={<span className="text-xs text-muted-foreground">Shared with project</span>} onPairEnded={setError} />}
   </>
-  if (!reviewing) return <div className="mx-auto flex h-full min-h-0 w-full max-w-3xl flex-col gap-2 px-4 pb-4 text-sm">
+  if (!reviewing) return <div className="mx-auto flex h-full min-h-0 w-full flex-col gap-2 px-4 pb-4 text-sm">
     {body}
   </div>
   return <div className="fixed inset-0 z-[200] flex items-center justify-center bg-overlay/60 p-4" onKeyDown={e => { if (e.key==='Escape') close() }}>

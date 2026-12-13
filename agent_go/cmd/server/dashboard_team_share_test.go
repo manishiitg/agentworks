@@ -280,11 +280,24 @@ func TestAppPublishChecksTeamAndOnlineOwner(t *testing.T) {
 	if w := save("other"); w.Code != 409 || !strings.Contains(w.Body.String(), "you own") {
 		t.Fatalf("member: %d %s", w.Code, w.Body)
 	}
+	choices := func(person string) appTeamDestinations {
+		c := &UserClaims{UserID: person, Username: person}
+		return f.api.shareDestinations(context.WithValue(context.Background(), UserContextKey, c), c, team, []crewTeamTabOnlineProject{{ProjectID: "team"}, {ProjectID: "removed"}})
+	}
+	if got := choices("owner"); len(got.Projects) != 0 || got.Unavailable != 2 {
+		t.Fatal("public or removed destination was offered")
+	}
 	if w := save("owner"); w.Code != 409 || !strings.Contains(w.Body.String(), "beyond its Team") {
 		t.Fatalf("company audience: %d %s", w.Code, w.Body)
 	}
 	if err := defaultProjectOwners().SetPrivate("work", "test-team", true); err != nil {
 		t.Fatal(err)
+	}
+	if got := choices("owner"); len(got.Projects) != 1 || got.Projects[0].ProjectID != "team" {
+		t.Fatalf("missing eligible project: %+v", got)
+	}
+	if got := choices("other"); len(got.Projects) != 0 {
+		t.Fatal("a link alone must not qualify a non-owner")
 	}
 	if w := save("owner"); w.Code != 409 || !strings.Contains(w.Body.String(), "audience") {
 		t.Fatalf("unreviewed audience: %d %s", w.Code, w.Body)

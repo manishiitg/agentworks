@@ -108,6 +108,12 @@ func TestCatalogLinkStatus(t *testing.T) {
 	if err != nil || len(rows) != 1 || rows[0].ID != "company-plugin:kit" || rows[0].GitHub != link {
 		t.Fatal("link misclassified", err)
 	}
+	// #7642: the same slug under the other kind is not a match.
+	refs := []catalogPluginRef{catalogReference(visible[0]), {ID: "company:kit", Digest: "v1"}}
+	exact, err := joinCatalogPlugins(visible, refs, nil)
+	if err != nil || len(exact) != 1 || exact[0].catalogPluginRef != refs[0] || exact[0].VersionDiffers {
+		t.Fatal("Team reference not resolved exactly", err)
+	}
 	for i, state := range []string{"partial", "installed"} {
 		inv := map[string]any{"installed": []any{map[string]any{"current": map[string]any{"source": "company-plugin:kit", "version": "v1", "upstream_skills": 2, "skills": make([]struct{}, i+1)}}}}
 		if err := matchCatalogBundles(rows, inv); err != nil || rows[0].State != state {

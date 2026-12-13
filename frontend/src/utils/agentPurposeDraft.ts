@@ -94,7 +94,10 @@ export function sendToOpenChat(projectId: string, prompt: string): boolean {
 /** Sends a message to one of the viewer's own agent chats as a normal queued send (Catch up's Send, #7405). */
 export function sendToOwnTab(tabId: string, prompt: string, onQueued?: () => void): boolean {
   if (!prompt.trim() || !ownWritableTabs().some(tab => tab.tabId === tabId)) return false
-  void sendWorkspacePaneMessageToChat({ tabId, message: prompt }).then(() => onQueued?.()).catch(error => console.warn('[CatchUp] could not send to the chosen chat', error))
+  void sendWorkspacePaneMessageToChat({ tabId, message: prompt }).then(() => onQueued?.()).catch(() => {
+    console.warn('[TEAM_CATCH_UP] event=refused reason=send_failed', {tabId})
+    useChatStore.getState().addToast('Could not send Catch up. Open that chat and try again.', 'error')
+  })
   window.dispatchEvent?.(new Event('agentworks:reveal-chat'))
   return true
 }

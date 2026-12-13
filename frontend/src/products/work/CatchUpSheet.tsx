@@ -1,3 +1,4 @@
+import { useShownTerminalConversation } from './terminalConversationSelection'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Bot, Check, ChevronDown, MessageSquare, Plus, Repeat, Sun, Users, X } from 'lucide-react'
 import api from '../../services/api'
@@ -71,9 +72,12 @@ export function CatchUpSheet({ inline = false, currentTeam, teamPicker, teams, h
   const [repeat, setRepeat] = useState<string | null>(null) // null: once now; text: when, in the person's words
   const [editing, setEditing] = useState<{ id?: string; name: string; prompt: string } | null>(null)
   const agents = ownWritableTabs(projectId)
-  const active = useChatStore(state => state.activeTabId)
-  // Without a project (Teams overview) nothing is picked for the person: the open chat may be any project's (#7405 live check).
-  const [to, setTo] = useState(() => projectId ? agents.find(tab => tab.tabId === active)?.tabId || agents[0]?.tabId || NEW_CHAT : '')
+  const shown = useShownTerminalConversation(projectId)
+  const active = useChatStore(state => shown ? undefined : state.activeTabId)
+  // Follow the visible personal chat until the person explicitly selects another destination.
+  // A project agent has no personal credentials: do not target a hidden tab by recency.
+  const [choice, setTo] = useState<string>()
+  const to = choice ?? (projectId ? agents.find(tab => tab.tabId === active)?.tabId || '' : '')
 
   useEffect(() => {
     void api.get<{ buttons?: CatchUpButton[] }>('/api/catch-up-buttons').then(({ data }) => setMine((data.buttons || []).map(b => ({ ...b, custom: true })))).catch(() => {})
@@ -112,7 +116,7 @@ export function CatchUpSheet({ inline = false, currentTeam, teamPicker, teams, h
   }) : ''
   const message = prompt && repeat !== null ? catchUpSchedulePrompt(repeat, prompt) : prompt
   const target = agents.find(tab => tab.tabId === to)
-  const ready = Boolean(to && picked && (teamMode ? selectedTeams.length > 0 : me || whoName) && (!inline || ((target || to === NEW_CHAT) && (repeat === null || repeat.trim()))))
+  const ready = Boolean((target || to === NEW_CHAT) && picked && (teamMode ? selectedTeams.length > 0 : me || whoName) && (!inline || repeat === null || repeat.trim()))
   const shared = Boolean(target && isShared?.(target))
 
   const switchKind = (next: CatchUpKind) => { setKind(next); setSince(kept[next].since); setButton(kept[next].button || ''); setEditing(null); setOpen('') }
@@ -169,6 +173,14 @@ export function CatchUpSheet({ inline = false, currentTeam, teamPicker, teams, h
       {failure && <p role="alert" className="px-6 pt-2 text-xs text-destructive">{failure}</p>}
 
   </>
+  const destination = (
+        <label className={inline ? 'block w-full' : 'inline-flex max-w-full items-center gap-1.5 rounded-full border border-border bg-background py-1 pl-3 pr-1 text-sm'}>{inline ? 'Send to' : <Bot className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />}
+          <select aria-label="Send to" value={to} onChange={event => setTo(event.target.value)} className={inline ? selectClass : "max-w-[14rem] truncate bg-transparent py-1 pr-1 text-sm outline-none"}>
+            {!target && to !== NEW_CHAT && <option value="" disabled>Pick an agent</option>}
+            {agents.map(tab => <option key={tab.tabId} value={tab.tabId}>{tab.name}{tab.tabId === active ? ' (open now)' : ''}{isShared?.(tab) ? ' · chat shared' : ''}</option>)}
+            {projectId && <option value={NEW_CHAT}>a new private chat</option>}
+          </select></label>
+  )
   const sendButton = (
     <button type="button" disabled={!ready} onClick={() => go(true)}
       className={inline
@@ -183,19 +195,14 @@ export function CatchUpSheet({ inline = false, currentTeam, teamPicker, teams, h
         <p className="text-sm"><span className="font-semibold">Repeat this</span><span className="text-muted-foreground"> · say when, any way you like. Your agent sets it up and you can change it by asking.</span></p>
         <input aria-label="When should it repeat" value={repeat} onChange={event => setRepeat(event.target.value)} placeholder={inline ? "Every weekday at 9" : "every weekday at 9 · three times a day · every other day"} className={`${field} mt-2 h-9`} />
       </div>}
-      {!to && <p role="alert" className="px-6 pt-2.5 text-xs text-destructive">{agents.length ? 'Pick which of your agents gets it (below).' : 'Open one of your agents first, then Catch up.'}</p>}
+      {!inline && !to && <p role="alert" className="px-6 pt-2.5 text-xs text-destructive">{agents.length ? 'Pick which of your agents gets it (below).' : 'Open one of your agents first, then Catch up.'}</p>}
       {!inline && shared && <p className="mx-5 mt-2.5 text-xs text-warning sm:mx-6">This chat is shared{sharedWith ? ` with ${sharedWith}` : ' with the Team'}, so teammates may see this.
         {projectId && <button type="button" onClick={() => setTo(NEW_CHAT)} className="ml-1 font-medium text-primary hover:underline">Use a private chat</button>}</p>}
       {message && <details className={inline ? "text-xs" : "mx-5 mt-2.5 text-xs sm:mx-6"}><summary className="cursor-pointer text-primary">See exactly what your agent gets</summary>
         <p className="mt-1.5 whitespace-pre-wrap rounded-lg bg-muted px-3 py-2">{message}</p></details>}
 
       <div className={inline ? 'flex flex-wrap items-center gap-2' : 'flex flex-wrap items-center gap-2 px-5 pb-5 pt-4 sm:px-6'}>
-        <label className={inline ? 'block w-full' : 'inline-flex max-w-full items-center gap-1.5 rounded-full border border-border bg-background py-1 pl-3 pr-1 text-sm'}>{inline ? 'Send to' : <Bot className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />}
-          <select aria-label="Send to" value={to} onChange={event => setTo(event.target.value)} className={inline ? selectClass : "max-w-[14rem] truncate bg-transparent py-1 pr-1 text-sm outline-none"}>
-            {!to && <option value="" disabled>Pick an agent</option>}
-            {agents.map(tab => <option key={tab.tabId} value={tab.tabId}>{tab.name}{tab.tabId === active ? ' (open now)' : ''}{isShared?.(tab) ? ' · chat shared' : ''}</option>)}
-            {projectId && <option value={NEW_CHAT}>a new private chat</option>}
-          </select></label>
+        {(!inline || target || to === NEW_CHAT) && destination}
         <button type="button" aria-pressed={repeat !== null} onClick={() => setRepeat(repeat === null ? '' : null)}
           className={`${inline ? "w-full justify-center rounded-lg text-xs" : "rounded-full text-sm"} inline-flex items-center gap-1.5 border px-3 py-1.5 ${repeat !== null ? 'border-primary font-medium text-primary' : 'border-border bg-background hover:bg-muted'}`}><Repeat className="h-4 w-4" aria-hidden="true" />Repeat</button>
         <button type="button" disabled={!ready} onClick={() => go(false)} className="px-2 py-1.5 text-sm text-muted-foreground hover:text-foreground disabled:opacity-50">Edit first</button>
@@ -228,9 +235,9 @@ export function CatchUpSheet({ inline = false, currentTeam, teamPicker, teams, h
       </details>}
       {otherTeams && shared && <p className="text-warning">This shared chat will see updates from other Teams. <button type="button" className="text-primary" onClick={() => setTo(NEW_CHAT)}>Use private chat</button></p>}
       <div className="space-y-1.5">
-        {sendButton}
+        {!target && to !== NEW_CHAT ? destination : sendButton}
         <p className="flex min-w-0 flex-wrap items-center justify-center gap-x-1 text-center">
-          {to === NEW_CHAT ? 'New private chat' : !target ? 'Choose a chat in Customize' :
+          {to === NEW_CHAT ? 'New private chat' : !target ? null :
             <span className="max-w-full truncate" title={target.name}>To: {target.name}</span>}
           {shared && !otherTeams && <>
             <span className="text-warning">Shared{sharedWith ? ' with ' + sharedWith : ' chat'}</span>

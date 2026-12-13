@@ -21,6 +21,16 @@ type catalogPluginRef struct {
 	Digest string `json:"digest"`
 }
 
+// Setup, notifications and installation must agree even when a linked
+// GitHub release has no inline guides. Never resolve a bundle as a skill.
+func catalogReference(item companyskills.SkillSummary) catalogPluginRef {
+	prefix := companySkillSourcePrefix
+	if item.IsPlugin() {
+		prefix = catalogBundlePrefix
+	}
+	return catalogPluginRef{prefix + item.Slug, item.Version}
+}
+
 type resolvedCatalogPlugin struct {
 	Release string `json:"release,omitempty"`
 	catalogPluginRef
@@ -77,15 +87,12 @@ func joinCatalogPlugins(visible []companyskills.SkillSummary, refs []catalogPlug
 	out := []resolvedCatalogPlugin{}
 	needsStandalone := false
 	for _, item := range visible {
-		id := companySkillSourcePrefix + item.Slug
-		if item.IsPlugin() {
-			id = catalogBundlePrefix + item.Slug
-		}
-		pins, ok := requested[id]
+		ref := catalogReference(item)
+		pins, ok := requested[ref.ID]
 		if refs != nil && !ok || item.Slug == "" || item.Version == "" {
 			continue
 		}
-		row := resolvedCatalogPlugin{catalogPluginRef: catalogPluginRef{id, item.Version}, Name: item.Name, GitHub: item.PluginGitHub, Release: item.PluginRelease, Guides: item.PluginGuides, State: "available"}
+		row := resolvedCatalogPlugin{catalogPluginRef: ref, Name: item.Name, GitHub: item.PluginGitHub, Release: item.PluginRelease, Guides: item.PluginGuides, State: "available"}
 		for _, pin := range pins {
 			if pin != "" && pin != item.Version {
 				row.VersionDiffers = true

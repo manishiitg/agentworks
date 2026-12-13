@@ -573,6 +573,7 @@ function messageAttachmentPaths(metadata?: Record<string, unknown>): string[] {
 
 const UserTranscriptMessage: React.FC<{ content: string; timestamp: string; eventTimestamp?: string; metadata?: Record<string, unknown>; compactBottom?: boolean; onResend?: (text: string) => void; sessionId?: string; editEventId?: string; editSequence?: number; itemKey?: string; limitTag?: boolean }> = ({ content: rawContent, timestamp, eventTimestamp, metadata, compactBottom = false, onResend, sessionId, editEventId, editSequence, itemKey, limitTag = false }) => {
   const isTeamPair = metadata?.source === 'team_pair'
+  const projectPeer = isTeamPair && metadata?.project_peer === true
   const pairSender = isTeamPair && typeof metadata?.sender_label === 'string' && metadata.sender_label.trim() ? metadata.sender_label.trim() : ''
   const effectiveRaw = isTeamPair && typeof metadata?.display_content === 'string' ? metadata.display_content : rawContent
   const content = getDisplaySafeUserMessageContent(effectiveRaw)
@@ -769,7 +770,7 @@ const UserTranscriptMessage: React.FC<{ content: string; timestamp: string; even
 
   if (!collapsible) {
     return (
-      <div data-testid={TID.CHAT_MESSAGE} data-role="user" data-theme-message-role="user" onContextMenu={handleContextMenu} className={`group/user-msg ml-auto mt-2 flex max-w-[90%] flex-col items-end text-right md:max-w-[75%] ${compactBottom ? 'mb-1' : 'mb-2'}`}>
+      <div data-testid={TID.CHAT_MESSAGE} data-role="user" data-theme-message-role="user" onContextMenu={handleContextMenu} className={`group/user-msg ${projectPeer ? 'mr-auto items-start text-left' : 'ml-auto items-end text-right'} mt-2 flex max-w-[90%] flex-col md:max-w-[75%] ${compactBottom ? 'mb-1' : 'mb-2'}`}>
         {pairSender && <div className="mb-0.5 px-1 text-[11px] font-medium text-muted-foreground">{pairSender}</div>}
         {attachments.length > 0 && <UserAttachments paths={attachments} />}
         {editor ? <div className="w-full rounded-2xl bg-muted px-4 py-3">{editor}</div> : artifactComments ? <ArtifactCommentsCard message={artifactComments} /> : shown !== '' && <div data-theme-message-body="" data-testid="transcript-user-bubble" className="max-w-full whitespace-pre-wrap break-words rounded-2xl bg-muted px-4 py-3 text-left text-[length:calc(14px*var(--chat-scale,1))] leading-[calc(20px*var(--chat-scale,1))] text-foreground"><ChatFilePathText text={shown} /></div>}
@@ -794,7 +795,7 @@ const UserTranscriptMessage: React.FC<{ content: string; timestamp: string; even
   }
 
   return (
-    <article data-testid={TID.CHAT_MESSAGE} data-role="user" data-theme-message-role="user" onContextMenu={handleContextMenu} className={`group/user-msg ml-auto mt-4 w-[min(92%,52rem)] rounded-lg border border-border bg-muted/30 px-4 py-3 text-left ${compactBottom ? 'mb-1' : 'mb-4'}`}>
+    <article data-testid={TID.CHAT_MESSAGE} data-role="user" data-theme-message-role="user" onContextMenu={handleContextMenu} className={`group/user-msg ${projectPeer ? 'mr-auto' : 'ml-auto'} mt-4 w-[min(92%,52rem)] rounded-lg border border-border bg-muted/30 px-4 py-3 text-left ${compactBottom ? 'mb-1' : 'mb-4'}`}>
       {pairSender && <div className="mb-1 text-[11px] font-medium text-muted-foreground">{pairSender}</div>}
       {attachments.length > 0 && <UserAttachments paths={attachments} />}
       {editor ?? <div data-theme-message-body="" className="whitespace-pre-wrap break-words text-[length:calc(13px*var(--chat-scale,1))] leading-[calc(24px*var(--chat-scale,1))] text-foreground/90"><ChatFilePathText text={shown} /></div>}

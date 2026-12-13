@@ -505,22 +505,10 @@ func (api *StreamingAPI) receiveOnlineApp(r *http.Request, c *UserClaims, id, ex
 			return out, fmt.Errorf("Choose a server project belonging to this Team")
 		}
 	}
-	out.stage = "project_owner"
-	crew, _, _, ok := api.externalCrewResolve(ctx, c, in.Online)
-	if !ok || !crew.OwnedByCaller || crew.OwnerID != c.UserID {
-		return out, fmt.Errorf("Choose an online project you own")
-	}
-	t, e := api.dashboardTarget(ctx, c, crew.Binding.WorkspacePath)
-	if e != nil || t.ID != in.Online || !dashboardAuthoringAllowed(c, &t) {
-		return out, fmt.Errorf("App editing access is required")
-	}
-	if p, e := readPublishedProject(ctx, t.Root); e != nil || p != nil {
-		return out, fmt.Errorf("Choose an editable online project")
-	}
-	out.stage = "audience_check"
-	state, e := api.readRunShare(ctx, c, t)
-	if e != nil || state.Mode != runSharePrivate {
-		return out, fmt.Errorf("This project shares pages beyond its Team. Choose a Team-only project")
+	t, stage, e := api.checkShareDestination(ctx, c, in.Online)
+	out.stage = stage
+	if e != nil {
+		return out, e
 	}
 	out.Audience, out.ReviewKey = appAudience(t, c.UserID)
 	out.Agents, e = appAgents(ctx, c.UserID, t)
