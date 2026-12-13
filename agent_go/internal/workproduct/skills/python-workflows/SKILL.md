@@ -7,6 +7,12 @@ description: "Create or edit the project's single Python workflow (script.json, 
 
 A new workflow is a Python script: a `script.json` that declares its inputs and outputs, and a `main.py` that does the work with the `agentworks` helpers. There is no plan file to build. Ordinary Python decides the order: functions, `if`/`elif`, loops.
 
+## Share a workflow
+
+If it powers an app, link it to the app and publish together using `panel-dashboard` → Share from a Mac. Do not transfer it twice. For a standalone local Python workflow use `dashboard action=publish_online` with `dashboard_id=workflow:<workflow ID>` and `placement=team`. Review destinations with `mode=review`, then review the exact `online_project` and show its audience. Publish with the same IDs and placement, `mode=publish`, reviewed `revision`, `review_key`, `expected_revision` from `target_revision` if present, and only selected workflow timers. Check the saved destination and pending schedules. A private dev box uses `placement=machine`, not Team access.
+
+For an existing online workflow check its own sharing controls. Verify the requested access and return only a link supplied for that destination. Do not change project-wide app access to share a workflow or claim that a successful copy proves it ran.
+
 ## Several workflows per project
 
 A project can have several workflows, each with its own name (unique in the project), ID, files, runs and tasks. Make a separate workflow for a separate purpose (for example one for GitHub and one for Slack). A new task of the same job is a new path inside its workflow, not a new workflow:

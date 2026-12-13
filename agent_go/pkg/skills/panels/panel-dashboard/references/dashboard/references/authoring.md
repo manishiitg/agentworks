@@ -9,7 +9,7 @@ external_tools: ["dashboard"]
 Follow the user’s design and motion preferences. These instructions describe
 platform operations, data access and finished defaults when no design is supplied.
 
-Sharing a product means sharing its dashboard: people use the work there through its pages and available function buttons. Apps have no chat: people ask in the project's own chat. Project includes projects formerly called Code; existing Builder and Run roles apply to both origins. Use the current dashboard sharing controls and returned links; a copied URL alone does not give access. Describe people as Builder or Run in replies, never as permission-level labels.
+Sharing app pages alone gives access to their content and data, not project membership or permission to run functions. Check the online audience and URL with `panel-access` → `references/sharing/SKILL.md`. Apps have no chat: people ask in the project's own chat. Project includes projects formerly called Code; existing Builder and Run roles apply to both origins. Use the current dashboard sharing controls and returned links; a copied URL alone does not give access. Describe people as Builder or Run in replies, never as permission-level labels.
 
 A private project has no automatic dashboard. When sharing needs one, ask before
 creating the standard starting page; listing dashboards and publishing Actions do not create it.
@@ -283,7 +283,7 @@ Apps and Artifacts are pages for everyone. They have no chat: no Ask
 button, chat panel or "ask about this" menu, and a page cannot send messages
 into a chat (`report.sendChatMessage` and `report.chat` do not exist). People ask
 in the project's own chat; to let people outside the project ask, its owner
-shares an agent as a bot. For an action someone starts from the page, use a
+shares an agent as a bot. For an action an authorized project user starts from the page, use a
 function button (below): the person fills its form and presses Run.
 
 ## Page look for the function form

@@ -5,6 +5,14 @@ admitted tools and exact people/agents returned by the server. A link grants no
 access by itself. The server decides what the caller can change; a guide does
 not grant permission or another person's tab controls.
 
+## Share an app and return a link
+
+- **Link only:** find the exact page using `dashboard action=list`, then `action=link` with its ID. Prefer the returned `short_url`, otherwise `url`. Never invent a URL. A local link is for this Mac, not a Team URL. Do not publish, change access or turn on public access for a link request alone.
+- **Local live app:** follow `panel-dashboard` → Share from a Mac. Publish to the intended online project with `placement=team`, then continue **there**. A personal machine transfer, a synced folder or a shared chat does not share a live app. For a standalone Python workflow use the workflow procedure instead; do not invent an app link.
+- **Online:** use `share action=get` with the destination page's `dashboard_id` (native `get_dashboard_share`). Check the actual project, audience and existing public copies. If the requested people already have access, return the live link. “Share with my Team” does not mean “remove everyone else”. If the intended Team is not part of this project, report that gap rather than opening it to the company.
+- **Change only what was requested:** use `share action=set` (native `share_dashboard`) in the online project. The signed-in choices below affect **every project page**. Explain that scope before a change. For additions, merge requested emails with existing entries: `emails` replaces the list. Do not switch to a narrower audience or disable a public copy unless requested. Report unrecognized accounts.
+- **Verify:** re-read access and get the destination's live link. For a public copy use its returned public URL instead. Check the correct page opens where possible. An owner opening it does not prove recipient access. Return one clearly labeled Open link, who can open it, sign-in requirements and any verification gaps. Do not claim delivery to a channel unless actually sent.
+
 ## A project on the server
 
 Sharing is three separate things; the right menu shows them as **People**, **Bots** and **Dashboard**:
@@ -14,13 +22,15 @@ Sharing is three separate things; the right menu shows them as **People**, **Bot
   project for others, offer once to create `WELCOME.md` with starter buttons so people don't land on a blank screen.
 - **Bots** are its agents that others *use* without joining, each in their own private chat, with the functions the
   maker ticks. Use `bots` and read `references/bots/SKILL.md`.
-- **Dashboard** Share is one choice of four (`share_dashboard`, `access`): **Team** (`team`, only People: the
+- **App** Share is one choice of four (`share_dashboard`, `access`): **Team** (`team`, only People: the
   default), **Specific people** (`people`, the Team plus the people in `emails`), **Whole company** (`company`,
   anyone at the company with the link) or **Anyone with the link** (`public`, a frozen copy of one page, no sign-in;
   the main owner's, per page by `dashboard_id`). Someone with only the dashboard opens its pages and their data,
   never the project, its chats, agents or files, and gets no Ask or function buttons. To let people ask or use the
   project without joining, share an agent as a bot. A project only on a Mac (no online copy and no Team) shares nothing:
-  its link opens on that Mac (`local_only`, refusal `mac_only`); put it online or start a Team to share.
+  its link opens on that Mac (`local_only`, refusal `mac_only`); share the live app through an online project.
+
+Only the main owner can request a public page. Explain first that the frozen copy exposes query results, including hidden columns. It has no live actions. Repeating public refreshes that snapshot; switching that page back to signed-in access disables its public link.
 
 ## A project on a Mac
 

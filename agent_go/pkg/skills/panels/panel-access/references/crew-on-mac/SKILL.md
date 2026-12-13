@@ -1,5 +1,7 @@
 # A project on this Mac
 
+For “share my app with the Team”, use the online project flow in `panel-dashboard`, not Mac remote control. A local link, personal dev box or synced folder is not a live Team URL. Verify access and return the online link using `panel-access` → `references/sharing/SKILL.md`.
+
 Inspect `manage_crew_sync action=status` before answering where work runs. Use
 only the current admitted actions from the owner's Mac app. Connecting a laptop,
 syncing a shared folder, reaching the same local chat and publishing an agent are
