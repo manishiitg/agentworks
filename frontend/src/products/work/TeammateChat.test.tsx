@@ -11,7 +11,7 @@ const type=async(value:string)=>act(async()=>{Object.getOwnPropertyDescriptor(HT
 import { openTeammateAgent } from './openTeammateAgent'
 import { TeammateBoxActions, TeammateChatIdentity, useTeammateChatIdentity } from './TeammateChatIdentity'
 function BoxActions({tabId}:{tabId:string}){const identity=useTeammateChatIdentity(tabId);return identity?<TeammateBoxActions tabId={tabId} identity={identity}/>:null}
-import { TeamAgentAsk, TeammateAsk } from './TeamAgentAsk'
+import { SharedChatComposer, TeamAgentAsk, TeammateAsk } from './TeamAgentAsk'
 import { useChatShareLines } from './ChatEmptyState'
 import { useCrewWorksElsewhere } from './CrewWorksElsewhere'
 const f=vi.hoisted(()=>({tabs:{} as Record<string,any>,events:{} as Record<string,any[]>,open:vi.fn(),navigate:vi.fn(),ask:vi.fn(),post:vi.fn(),pairSend:vi.fn().mockResolvedValue({}),toast:vi.fn(),refresh:vi.fn().mockResolvedValue(undefined),team:{} as any,identity:1}))
@@ -231,4 +231,19 @@ it('paints an optimistic Chat together bubble immediately on send and rolls back
  expect(f.events['sess-pair']).toHaveLength(0)
  expect(textbox().value).toBe('Ship it')
  expect(host.querySelector('[role="alert"]')?.textContent).toContain('Mac offline')
+})
+
+
+// #7811: a project seat is not a Pair invitation, even with a matching tab ID.
+it('sends through the project binding without joining or writing to a personal Pair', async () => {
+ const {crewPairManage, crewPairQueue} = await import('./teamApi')
+ const sendProject = vi.fn().mockResolvedValue(undefined)
+ await act(async () => root.render(<SharedChatComposer tabId="watch" agentId="peer" target={{project:'crew'}}
+  name="Shared" person="Project owners" place="online" working={false} sendProject={sendProject} onPairEnded={vi.fn()} />))
+ await type('What changed?')
+ await act(async () => {host.querySelector('form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))})
+ expect(sendProject).toHaveBeenCalledWith('What changed?', [])
+ expect(crewPairManage).not.toHaveBeenCalled()
+ expect(crewPairQueue).not.toHaveBeenCalled()
+ expect(f.pairSend).not.toHaveBeenCalled()
 })

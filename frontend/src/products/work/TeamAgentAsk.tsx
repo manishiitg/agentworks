@@ -279,9 +279,10 @@ function createOptimisticPairUserMessage(
 /** Direct live composer for a teammate in a Chat together session (#4863): matches the normal chat composer
  * (instant optimistic send, attachments, image paste/drop, compact Send button) and lets the teammate cancel only
  * their own unstarted queued messages. Owner controls stay locked/hidden. */
-function TeamPairComposer({
- tabId, sessionId, target, agentId, name, person, place, working, runtime, joined, startedAt, actions, onPairEnded,
+export function SharedChatComposer({
+ tabId, sessionId, target, agentId, name, person, place, working, runtime, joined, startedAt, actions, onPairEnded, sendProject,
 }: {
+ sendProject?: (text: string, files: File[]) => Promise<void>
  tabId: string; sessionId?: string; target: TeamTarget; agentId: string; name: string; person: string; place: string; working: boolean; runtime?: AskAgentRuntime; joined?: boolean; startedAt?: string; actions?: ReactNode; onPairEnded: (message: string, code?: string) => void
 }) {
  const authUser = useAuthStore(s => s.user)
@@ -347,6 +348,7 @@ function TeamPairComposer({
   })
  }, [refsKey, target, agentId])
  const updateTrigger = (box: HTMLTextAreaElement) => {
+  if (sendProject) return
   const next = getComposerTrigger(box.value, box.selectionStart, box.selectionEnd)
   if (next?.kind === '!') {
    // ! opens this chat's skills, as in the owner's composer; the typed ! is not part of the message.
@@ -387,14 +389,14 @@ function TeamPairComposer({
  endedRef.current = onPairEnded
  const joinRecordedRef = useRef('')
  useEffect(() => {
-  if (joined || !agentId || typeof crewPairManage !== 'function') return
+  if (sendProject || joined || !agentId || typeof crewPairManage !== 'function') return
   const key = `${target.project}:${agentId}:${startedAt || ''}`
   if (joinRecordedRef.current === key) return
   joinRecordedRef.current = key
   void Promise.resolve(crewPairManage(target, { agent_id: agentId, action: 'join' })).catch(() => {
    if (joinRecordedRef.current === key) joinRecordedRef.current = ''
   })
- }, [joined, target.project, target.connection, agentId, startedAt])
+ }, [sendProject, joined, target.project, target.connection, agentId, startedAt])
  useLayoutEffect(() => { if (inputRef.current) resizeChatComposerTextarea(inputRef.current, true) }, [draft])
 
  const offlineNotifiedRef = useRef(false)
@@ -428,13 +430,14 @@ function TeamPairComposer({
  }, [target.project, target.connection, agentId, handlePairFailure])
 
  useEffect(() => {
+  if (sendProject) return
   setQueued([])
   queueReqRef.current += 1
   queueInFlightRef.current = false
   loadQueue()
   const timer = window.setInterval(() => { if (!document.hidden) loadQueue() }, working ? 3000 : 4000)
   return () => { queueReqRef.current += 1; window.clearInterval(timer) }
- }, [loadQueue, working])
+ }, [loadQueue, working, sendProject])
 
  const addFiles = (more: File[]) => {
   if (!more.length) return
@@ -451,7 +454,7 @@ function TeamPairComposer({
   const submissionId = `pair-${randomUUID()}`
   const displayText = text || pendingFiles.map(file => file.name).join(', ') || (sentSkill ? `Skill: ${sentSkill.name}` : '')
   const store = useChatStore.getState()
-  const sessionId = store.chatTabs?.[tabId]?.sessionId || ''
+  const sessionId = sendProject ? '' : store.chatTabs?.[tabId]?.sessionId || ''
   let optimisticId = ''
 
   // Clear immediately and paint an optimistic bubble so typing feels instant (#5070).
@@ -480,6 +483,10 @@ function TeamPairComposer({
   inputRef.current?.focus()
 
   try {
+   if (sendProject) {
+    await sendProject(text, pendingFiles)
+    return
+   }
    const attachments = pendingFiles.length
     ? await Promise.all(pendingFiles.map(async file => ({ file_name: file.name, file_base64: await fileBase64(file) })))
     : undefined
@@ -502,7 +509,7 @@ function TeamPairComposer({
    if (pendingFiles.length) setFiles(current => (current.length ? current : pendingFiles))
    if (sentRefs.length) setRefs(current => (current.length ? current : sentRefs))
    if (sentSkill) setSkill(current => current ?? sentSkill)
-   if (!handlePairFailure(cause)) setError(teamFailure(cause).message)
+   if (sendProject || !handlePairFailure(cause)) setError(teamFailure(cause).message)
   } finally {
    if (pendingFiles.length) setUploadingFiles(n => Math.max(0, n - 1))
   }
@@ -747,7 +754,7 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
      onEarlier={() => {}}
     />
    )}
-   <TeamPairComposer tabId={tabId} sessionId={sessionId} target={ask.target} agentId={agentId} name={name} person={person} place={place} working={Boolean(working)} runtime={runtime} joined={Boolean(identity.pair?.joined)} startedAt={identity.pair?.started_at} actions={boxActions}
+   <SharedChatComposer tabId={tabId} sessionId={sessionId} target={ask.target} agentId={agentId} name={name} person={person} place={place} working={Boolean(working)} runtime={runtime} joined={Boolean(identity.pair?.joined)} startedAt={identity.pair?.started_at} actions={boxActions}
     onPairEnded={(message, code) => {
      wasPairScopeRef.current = ''
      const isPrivate = !identity.readable && (code === 'pair_ended_private' || !identity.inTeam)
