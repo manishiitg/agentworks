@@ -22,6 +22,7 @@ type catalogPluginRef struct {
 }
 
 type resolvedCatalogPlugin struct {
+	Release string `json:"release,omitempty"`
 	catalogPluginRef
 	GitHub         string   `json:"github,omitempty"`
 	Guides         []string `json:"guides,omitempty"`
@@ -84,7 +85,7 @@ func joinCatalogPlugins(visible []companyskills.SkillSummary, refs []catalogPlug
 		if refs != nil && !ok || item.Slug == "" || item.Version == "" {
 			continue
 		}
-		row := resolvedCatalogPlugin{catalogPluginRef: catalogPluginRef{id, item.Version}, Name: item.Name, GitHub: item.PluginGitHub, Guides: item.PluginGuides, State: "available"}
+		row := resolvedCatalogPlugin{catalogPluginRef: catalogPluginRef{id, item.Version}, Name: item.Name, GitHub: item.PluginGitHub, Release: item.PluginRelease, Guides: item.PluginGuides, State: "available"}
 		for _, pin := range pins {
 			if pin != "" && pin != item.Version {
 				row.VersionDiffers = true

@@ -14,6 +14,7 @@ import (
 )
 
 type catalogPublication struct {
+	release     string
 	GitHub      string                         `json:"github,omitempty"`
 	Name        string                         `json:"name,omitempty"`
 	Description string                         `json:"description,omitempty"`
@@ -54,7 +55,11 @@ func (p catalogPublication) submit(ctx context.Context, root string, actor compa
 		if len(p.Files) != 0 {
 			return nil, errors.New("share the pinned GitHub link without uploading repository files")
 		}
-		raw, _ := json.Marshal(map[string]string{"name": p.Name, "description": p.Description, "github": p.GitHub, "choice": p.Choice})
+		fields := map[string]string{"name": p.Name, "description": p.Description, "github": p.GitHub, "choice": p.Choice}
+		if p.release != "" {
+			fields["release"] = p.release
+		}
+		raw, _ := json.Marshal(fields)
 		p.Files = []companyskills.SkillFileInput{{Path: "plugin.json", Content: string(raw)}}
 	} else if p.Choice != "" || p.Name != "" || p.Description != "" {
 		return nil, errors.New("provide the pinned GitHub link or use the internal plugin manifest")
@@ -119,6 +124,9 @@ func (api *StreamingAPI) publishGuidePlugin(ctx context.Context, root string, ar
 	if len(raw) > 16<<20 || json.Unmarshal([]byte(raw), &p) != nil {
 		return "", errors.New("provide a JSON plugin_publication with access and files")
 	}
+	if err := p.pinRelease(ctx, nil); err != nil {
+		return "", err
+	}
 	s, err := p.submit(ctx, root, actor, "")
 	if err != nil {
 		return "", err
@@ -140,7 +148,15 @@ func (api *StreamingAPI) publishGuidePlugin(ctx context.Context, root string, ar
 	}
 	prompt := fmt.Sprintf("Publish %s (%s, %d files) to %s? Guides: %s. This makes the release available to install; it does not install it.", s.Slug, s.Version, s.FileCount, audience, strings.Join(s.PluginGuides, ", "))
 	if s.PluginGitHub != "" {
-		prompt = fmt.Sprintf("Share %s with %s? GitHub link only: %s (selection %q). No files or permissions are transferred. Recipients review before installing.", s.Slug, audience, s.PluginGitHub, s.PluginChoice)
+		link := s.PluginGitHub
+		if p.release != "" {
+			if s.PluginRelease != p.release || s.PluginGitHub != p.GitHub {
+				return "", errors.New("server did not verify the selected release")
+			}
+			repo, _, _ := strings.Cut(link, "/tree/")
+			link = repo + "/releases/tag/" + p.release
+		}
+		prompt = fmt.Sprintf("Share %s with %s? GitHub link only: %s. No files or permissions are transferred. Recipients review before installing.", s.Slug, audience, link)
 	} else {
 		prompt += fmt.Sprintf(" Includes scripts: %t. No permissions transfer or scripts run.", s.HasScripts)
 	}

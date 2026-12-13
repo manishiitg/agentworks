@@ -95,7 +95,18 @@ type SkillFileInput struct {
 
 func (s SkillSummary) IsPlugin() bool { return s.PluginGitHub != "" || len(s.PluginGuides) > 0 }
 
+func (s SkillSummary) CatalogVersion() string {
+	if s.PluginGitHub != "" {
+		if s.PluginRelease == "" {
+			return "GitHub"
+		}
+		return s.PluginRelease
+	}
+	return s.DisplayVersion
+}
+
 type SkillSummary struct {
+	PluginRelease     string   `json:"plugin_release,omitempty"`
 	PluginGitHub      string   `json:"plugin_github,omitempty"`
 	PluginChoice      string   `json:"plugin_choice,omitempty"`
 	PluginGuides      []string `json:"plugin_guides,omitempty"`
@@ -775,6 +786,7 @@ func (s *Store) PublishWithOptions(actor Actor, slug string, files []SkillFileIn
 	})
 	summary.PluginGitHub, summary.PluginChoice = origin.GitHub, origin.Choice
 	summary.PluginGuides = guides
+	summary.PluginRelease = origin.Release
 	if summary.IsPlugin() {
 		if finalAccess == AccessCompany && (len(allowedUsers) > 0 || len(reqTeams) > 0) {
 			return nil, csErr("INVALID_ARGUMENT", "Choose the whole organization or selected people and teams, not both.")

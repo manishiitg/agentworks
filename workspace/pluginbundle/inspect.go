@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"net/http"
 	"path"
 	"regexp"
@@ -152,7 +153,7 @@ func Inspect(ctx context.Context, r Request) (Bundle, error) {
 			return Bundle{}, errors.New("could not download the release")
 		}
 	}
-	files, err := archiveFiles(data)
+	files, err := readArchive(data, len(r.Archive) == 0)
 	if err != nil {
 		return Bundle{}, err
 	}
@@ -180,7 +181,8 @@ func under(t tree, root string) tree {
 	}
 	return out
 }
-func archiveFiles(data []byte) (tree, error) {
+func archiveFiles(data []byte) (tree, error) { return readArchive(data, false) }
+func readArchive(data []byte, github bool) (tree, error) {
 	if len(data) > MaxArchive {
 		return nil, errors.New("ZIP exceeds 16 MiB")
 	}
@@ -192,12 +194,32 @@ func archiveFiles(data []byte) (tree, error) {
 	t := tree{}
 	seen := map[string]bool{}
 	wrapper := ""
+	var ignoredAlias string
 	for _, f := range z.File {
 		name := strings.TrimSuffix(f.Name, "/")
-		if !safe(name) || seen[strings.ToLower(name)] || (!f.Mode().IsRegular() && !f.Mode().IsDir()) {
+		if !safe(name) || seen[strings.ToLower(name)] {
 			return nil, errors.New("unsafe path, duplicate entry or link in archive")
 		}
 		seen[strings.ToLower(name)] = true
+		if !f.Mode().IsRegular() && !f.Mode().IsDir() {
+			// Only the repository documentation alias outside the package. Never
+			// follow or materialize a link. Confirm the archive root after parsing.
+			root, rel, _ := strings.Cut(name, "/")
+			if !github || ignoredAlias != "" || rel != "AGENTS.md" || f.Mode().Type() != fs.ModeSymlink || f.UncompressedSize64 != uint64(len("CLAUDE.md")) {
+				return nil, errors.New("unsafe archive link")
+			}
+			rc, err := f.Open()
+			if err != nil {
+				return nil, err
+			}
+			target, err := io.ReadAll(io.LimitReader(rc, 10))
+			rc.Close()
+			if err != nil || string(target) != "CLAUDE.md" {
+				return nil, errors.New("unsafe archive link")
+			}
+			ignoredAlias = root
+			continue
+		}
 		if f.Mode().IsDir() {
 			continue
 		}
@@ -222,6 +244,12 @@ func archiveFiles(data []byte) (tree, error) {
 			wrapper = ""
 		}
 		t[name] = raw
+	}
+	if ignoredAlias != "" {
+		if wrapper != ignoredAlias || t[wrapper+"/CLAUDE.md"] == nil || t[wrapper+"/SKILL.md"] != nil || wrapper == "skills" || wrapper == ".claude-plugin" || wrapper == ".codex-plugin" {
+			return nil, errors.New("unsafe archive link")
+		}
+		log.Print("[PLUGINS] event=archive_doc_alias_skipped reason=github_root_docs")
 	}
 	if wrapper != "skills" && wrapper != ".claude-plugin" && wrapper != ".codex-plugin" {
 		t = under(t, wrapper)

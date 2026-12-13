@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -16,7 +17,10 @@ import (
 
 const pluginManifest = "plugin.json"
 
+var releaseTag = regexp.MustCompile(`^v?[0-9]{1,8}\.[0-9]{1,8}\.[0-9]{1,8}(-[a-zA-Z0-9.-]{1,48})?$`)
+
 type guideManifest struct {
+	Release     string   `json:"release,omitempty"`
 	GitHub      string   `json:"github,omitempty"`
 	Choice      string   `json:"choice,omitempty"`
 	Files       []string `json:"files,omitempty"`
@@ -42,7 +46,14 @@ func guideArchive(files map[string][]byte, version string) (guideManifest, []str
 		}
 	}
 	if m.GitHub != "" {
-		if len(files) != 1 || len(fields) != 3 && !(len(fields) == 4 && fields["choice"] != nil) || fields["github"] == nil || fields["files"] != nil {
+		for key := range fields {
+			switch key {
+			case "name", "description", "github", "choice", "release":
+			default:
+				return invalid()
+			}
+		}
+		if len(files) != 1 || fields["github"] == nil || m.Release != "" && !releaseTag.MatchString(m.Release) {
 			return invalid()
 		}
 		data, err := linkDescriptor(m, version)
@@ -141,7 +152,7 @@ func PluginArchive(pkg *SkillPackage) ([]byte, error) {
 		return nil, invalid
 	}
 	m, _, archive, err := guideArchive(files, pkg.Version)
-	if err != nil || pkg.Slug != m.Name || m.GitHub != pkg.PluginGitHub || m.Choice != pkg.PluginChoice {
+	if err != nil || pkg.Slug != m.Name || m.GitHub != pkg.PluginGitHub || m.Choice != pkg.PluginChoice || m.Release != pkg.PluginRelease {
 		return nil, invalid
 	}
 	return archive, nil

@@ -173,7 +173,7 @@ func crewTeamPlugins(team crewTeam, person, dismiss string) (any, error) {
 				event = ""
 				changed = true
 			}
-			rows = append(rows, teamPluginRow{catalogPluginRef{id, item.Version}, item.Name, item.DisplayVersion, event})
+			rows = append(rows, teamPluginRow{catalogPluginRef{id, item.Version}, item.Name, item.CatalogVersion(), event})
 		}
 		return changed
 	})

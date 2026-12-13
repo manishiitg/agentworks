@@ -133,3 +133,32 @@ func TestPluginPullDeclaration(t *testing.T) {
 		}
 	}
 }
+
+func TestPluginGitHubRootDocs(t *testing.T) {
+	for _, tc := range []struct {
+		link, target string
+		github, ok   bool
+	}{
+		{"AGENTS.md", "CLAUDE.md", true, true},
+		{"AGENTS.md", "CLAUDE.md", false, false},
+		{"AGENTS.md", "../CLAUDE.md", true, false},
+		{"skills/demo/AGENTS.md", "CLAUDE.md", true, false},
+		{"scripts/run", "CLAUDE.md", true, false},
+	} {
+		var buf bytes.Buffer
+		z := zip.NewWriter(&buf)
+		h := zip.FileHeader{Name: "repo/" + tc.link}
+		h.SetMode(os.ModeSymlink | 0777)
+		w, _ := z.CreateHeader(&h)
+		w.Write([]byte(tc.target))
+		for p, data := range map[string][]byte{"CLAUDE.md": []byte("docs"), "skills/demo/SKILL.md": guide("demo")} {
+			w, _ := z.Create("repo/" + p)
+			w.Write(data)
+		}
+		z.Close()
+		tree, err := readArchive(buf.Bytes(), tc.github)
+		if (err == nil) != tc.ok || tree["AGENTS.md"] != nil || tc.ok && len(tree) != 2 {
+			t.Fatalf("%+v %v", tc, err)
+		}
+	}
+}
