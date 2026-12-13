@@ -39,6 +39,7 @@ export function canPublishLocalApp(page: ProjectDashboardPage) {
 }
 
 export function PublishApp({ page, share = false }: { page: ProjectDashboardPage; share?: boolean }) {
+  const placement = share ? 'team' : 'machine'
   const heading = share ? 'Share with Team' : 'Send to dev box'
   const headingId = share ? 'share-app-heading' : 'publish-app-heading'
   const initialKey = useRef<string | undefined>(undefined)
@@ -71,14 +72,13 @@ export function PublishApp({ page, share = false }: { page: ProjectDashboardPage
     try {
       const { data } = await api.post<Review>('/api/dashboards', {
         action: 'publish_online', mode: edit ? (publish ? 'save_links' : 'links') : (publish ? 'publish' : 'review'), workspace: page.workspace,
-        dashboard_id: page.path!.split('/')[3], online_project: target,
+        dashboard_id: page.path!.split('/')[3], online_project: target, placement: edit ? undefined : placement,
         ...(publish ? { ...selected, review_key:review.review_key, required_functions: required.split(',').map(v=>v.trim()).filter(Boolean), agent_routes: routes, app_roles:roles, revision: review.revision, expected_revision: review.target_revision } : {}),
       }, { timeout: 210000 })
       if (edit && publish) { modal.current?.close(); return }
-      if (!edit && !publish) {
-        // Personal links use the server's ssh: destination keys, never Team access.
-        data.projects = target ? review.projects : data.projects?.filter(p => p.id.startsWith('ssh:') !== share)
-        if (target) data.blocked = review.blocked
+      if (target && !edit && !publish) {
+        data.projects = review.projects
+        data.blocked = review.blocked
       }
       initialKey.current = data.review_key
       setReview(data)
@@ -101,7 +101,7 @@ export function PublishApp({ page, share = false }: { page: ProjectDashboardPage
     setApproved(false)
     try {
       const {data} = await api.post<Review>('/api/dashboards', { action:'publish_online', mode:'review', workspace:page.workspace,
-        dashboard_id:page.path!.split('/')[3], online_project:project, tables:selected.tables }, {timeout:120000})
+        dashboard_id:page.path!.split('/')[3], online_project:project, placement, tables:selected.tables }, {timeout:120000})
       if (data.revision !== review.revision || data.target_revision !== review.target_revision || !data.table_review?.length) throw new Error()
       setReview({...data, projects: review.projects, blocked: review.blocked})
     } catch { setError('Could not read the selected rows. Refresh the review before sending.') }
