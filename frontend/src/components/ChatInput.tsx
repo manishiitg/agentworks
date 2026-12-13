@@ -11,6 +11,7 @@ import { NextCardForwardLine } from './chat/WorkerForwardLine'
 import type { NextOption } from '../utils/nextSteps'
 import { chatSessionRuntime } from '../utils/chatSessionInfo'
 import { BtwPanel } from './chat/BtwPanel'
+import { PluginCommandPanel } from './chat/PluginCommandPanel'
 import { DiscussPanel } from './chat/DiscussPanel'
 import { LimitsPanel } from './chat/LimitsPanel'
 import { SecondOpinionPanel } from './chat/SecondOpinionPanel'
@@ -3433,6 +3434,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
           {activeTabId && <BtwPanel tabId={activeTabId} onAddToChat={text => routeSubmit(text, 'queue')} />}
           {activeTabId && <LimitsPanel tabId={activeTabId} busy={isTurnInFlight} />}
           {activeTabId && <SecondOpinionPanel tabId={activeTabId} workspacePath={agentProfileWorkspace || ''} onAddToChat={text => routeSubmit(text, 'queue')} />}
+          {activeTabId && agentProfileId === 'work' && <PluginCommandPanel key={activeTabId} tabId={activeTabId} workspacePath={agentProfileWorkspace || ''} onDraft={text => writeComposerText([inputText, text].filter(Boolean).join('\n\n'))} />}
           {activeTabId && <DiscussPanel tabId={activeTabId} workspacePath={agentProfileWorkspace || ''} onAddToChat={text => routeSubmit(text, 'queue')} />}
           {tabSessionId && activeTabId && <TodoBar key={tabSessionId} sessionId={tabSessionId} busy={isTurnInFlight}
             onContinue={isViewOnly ? undefined : () => { void onSubmit(TODO_CONTINUE_MESSAGE, { sourceTabId: activeTabId, deliveryMode: 'steer', submissionId: randomUUID() }) }} />}

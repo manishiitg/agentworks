@@ -31,7 +31,7 @@ func TestDefaultPluginLifecycle(t *testing.T) {
 			Plugins []defaultPlugin `json:"plugins"`
 			Manage  bool            `json:"can_manage"`
 		}
-		if err := json.Unmarshal(w.Body.Bytes(), &data); err != nil || len(data.Plugins) != 2 || !data.Manage {
+		if err := json.Unmarshal(w.Body.Bytes(), &data); err != nil || len(data.Plugins) != 4 || !data.Manage {
 			t.Fatalf("bad catalog: %s", w.Body)
 		}
 		return data.Plugins
@@ -63,4 +63,8 @@ func TestDefaultPluginLifecycle(t *testing.T) {
 	call("owner", `{"id":"agentworks.review","installed":true}`, 200)
 	check("review", true)
 	check("discuss", false)
+	check("grill-me", true)
+	call("owner", `{"id":"agentworks.grill-me","installed":false}`, 200)
+	check("grill-me", false)
+	check("simplify", true)
 }
