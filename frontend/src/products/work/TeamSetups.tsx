@@ -203,8 +203,8 @@ export function TeamSetups({target,projectId,list,refreshKey,children}:{children
   </div>
   {!list?<p>Loading setup steps…</p>:!rows.length?<p className="text-muted-foreground">Add a prompt and a checklist for your teammates.</p>:<>
    <p className="text-muted-foreground">{list.to_do} left · {rows.filter(row=>row.for_you&&finished(row)).length} done · {rows.filter(row=>row.skipped).length} skipped</p>
-   {hasWork&&<div className="flex flex-wrap items-center gap-2">
-    <select name="team-setup-agent" aria-label="Your connected agent" className="min-w-0 max-w-full flex-1 rounded-lg border border-border bg-background p-2" value={agent} disabled={busy||!targets.length} onChange={e=>{setAgent(e.target.value);setNotice('')}}>
+   {hasWork&&<div className="grid min-w-0 gap-2">
+    <select name="team-setup-agent" aria-label="Your connected agent" className="w-full min-w-0 max-w-full rounded-lg border border-border bg-background p-2" value={agent} disabled={busy||!targets.length} onChange={e=>{setAgent(e.target.value);setNotice('')}}>
      {!targets.length&&<option value="">Choose your agent</option>}
      {targets.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}
     </select>

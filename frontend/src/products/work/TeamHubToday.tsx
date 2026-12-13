@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Sparkles } from 'lucide-react'
 import { sendToOpenChat } from '../../utils/agentPurposeDraft'
 import { useChatStore } from '../../stores/useChatStore'
 import { CatchUpSheet } from './CatchUpSheet'
@@ -18,34 +17,29 @@ import {
   type TeamTarget,
 } from './teamApi'
 
-/**
- * Team › Catch up (was Today; #5666, #5703, #6041; owner 8 Dec, `team-tabs-naming-mockup` v2): nothing prefilled. A hero
- * asks "What has the Team been doing?" with one Catch up button that opens the one Catch up window (CatchUpSheet; owner,
- * 12 Dec, #7405), and the Team search with its quick questions. Stored daily summaries sit behind a quiet
- * "Past summaries" line; their schedule is under Always-on agents (owner, 10 Dec). Always-on agents have their own tab (TeamAlwaysOnAgents).
- */
+/** Team Catch up stays in the tab. The overview can still open the same form as a dialog. */
 export function TeamHubToday({
   target,
   projectId,
   teamState,
   view,
+  initialPeople,
   showSummary = false,
 }: {
   target: TeamTarget
   projectId: string
   teamState: TeamTabState
   view: TeamTabView
+  initialPeople?: string[]
   showSummary?: boolean
 }) {
   const [digest, setDigest] = useState<TeamDigestView | null>(null)
   const [digestLoading, setDigestLoading] = useState(true)
   const [digestError, setDigestError] = useState('')
   const [selectedDate, setSelectedDate] = useState('')
-  const [catchUpOpen, setCatchUpOpen] = useState(false)
   const [pastOpen, setPastOpen] = useState(showSummary)
 
   useEffect(() => {
-    setCatchUpOpen(false)
     setPastOpen(showSummary)
   }, [target.project, target.connection]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -112,39 +106,20 @@ export function TeamHubToday({
 
   return (
     <section aria-label="Catch up" className="team-hub-today space-y-4">
-      <section aria-label="What has the Team been doing?" className="space-y-3 rounded-xl border border-border bg-card p-5">
-        <div className="space-y-1 text-center">
-          <h3 className="text-base font-semibold text-foreground">What has the Team been doing?</h3>
-          <p className="text-xs text-muted-foreground">Your own agent looks through the Team's shared work and tells you what matters.</p>
-        </div>
-        <div className="flex justify-center">
-          <button
-            type="button"
-            onClick={() => setCatchUpOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-60"
-          >
-            <Sparkles className="h-4 w-4" aria-hidden="true" />
-            Catch up
-          </button>
-        </div>
-        <TeamHubSearchBar target={target} onAskInChat={askInProjectChat} bare />
-      </section>
-
-      {catchUpOpen && (
-        <CatchUpSheet
+      <CatchUpSheet inline key={projectId}
           projectId={projectId}
           here={teamName}
-          initialKind="me"
+          initialPeople={initialPeople}
+          initialKind={initialPeople?.length ? "others" : "me"}
           teams={[{ name: teamName, people: view.people.filter(p => p.note !== 'invited') }]}
           isShared={tab => teamCanReadChat(teamState, tab)}
           sharedWith={view.team.name}
-          onClose={() => setCatchUpOpen(false)}
         />
-      )}
 
       {/* Past summaries: the scheduled daily summary keeps running; it is just not shown first (owner, 9 Dec). */}
-      <p className="flex flex-wrap items-center gap-x-2 gap-y-1 px-1 text-xs text-muted-foreground">
-        <span>Past summaries:</span>
+      <details open={pastOpen} className="border-t border-border pt-2 text-xs">
+        <summary className="cursor-pointer font-medium">Past summaries</summary>
+      <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
         {(digest?.available_dates || []).slice(0, 3).map(entry => (
           <button key={entry.date} type="button" onClick={() => { setSelectedDate(entry.date); setPastOpen(true) }}
             className={`hover:underline ${pastOpen && (selectedDate || digest?.selected_date) === entry.date ? 'font-medium text-foreground' : 'text-primary'}`}>
@@ -174,6 +149,11 @@ export function TeamHubToday({
         </div>
       )}
 
+      </details>
+      <details className="border-t border-border pt-2 text-xs">
+        <summary className="mb-2 cursor-pointer font-medium">Search shared work</summary>
+        <TeamHubSearchBar target={target} onAskInChat={askInProjectChat} bare />
+      </details>
     </section>
   )
 }

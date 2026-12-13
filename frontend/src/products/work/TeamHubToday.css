@@ -28,3 +28,51 @@
   word-break: normal;
   overflow-wrap: anywhere;
 }
+
+/* The workspace column stays narrow even on a desktop monitor. */
+[data-team-sidebar] {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  container: team-sidebar / inline-size;
+}
+
+[data-team-sidebar] :is(.team-section-card, section[aria-label="Always-on agents"], section[aria-label="Always-on schedules"]) {
+  padding: 0;
+  border: none;
+  background: transparent;
+  font-size: 0.8125rem;
+}
+
+[data-team-sidebar] .team-open-files {
+  flex-basis: 100%;
+  order: 1;
+  justify-content: center;
+  padding-block: 0.5rem;
+}
+
+.team-catch-inline > :is(label, details, div, p) {
+  margin-inline: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.team-catch-inline > p { padding-inline: 0; }
+.team-catch-inline > div:last-child > button {
+  padding: 0.5rem 0.625rem;
+  font-size: 0.75rem;
+}
+
+@container team-sidebar (max-width: 360px) {
+  .team-release-servers { grid-template-columns: minmax(0, 1fr); }
+  .team-pipeline { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+  .team-pipeline > li:nth-child(odd) > .absolute { display: none; }
+  .team-pipeline .truncate { white-space: normal; }
+  .team-release-checks thead { display: none; }
+  .team-release-checks tr {
+    display: grid;
+    grid-template-columns: 2rem minmax(0, 1fr);
+    padding-block: 0.5rem;
+  }
+  .team-release-checks td { padding: 0.125rem; }
+  .team-release-checks td:not(:first-child) { grid-column: 2; }
+}
