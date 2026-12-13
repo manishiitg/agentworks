@@ -30,6 +30,7 @@ export type CatchUpChoice = {
   kind: CatchUpKind
   /** For me: the Teams to look at. What others did: the Teams picked as a whole. */
   teams: string[]
+  teamProjects?: string[]
   allTeams: boolean
   /** What others did: the people picked (names). */
   people: string[]
@@ -57,7 +58,9 @@ export function catchUpPrompt(c: CatchUpChoice) {
       `Use the Team's shared work (team_sync search${c.allTeams ? ' with project="all"' : ''}), give each point its source and time, and say what you couldn't check.`
   }
   const who = [...c.people, ...(c.teams.length ? [teamWords(c.teams)] : [])]
-  const person = c.people.length ? ' (project="all", person set to each person, so their work in every Team counts)' : ''
+  const person = c.teamProjects?.length
+    ? ` separately for only the selected Teams (project IDs in order: ${c.teamProjects.join(', ')}). Do not include any other Team`
+    : c.people.length ? ' (project="all", person set to each person, so their work in every Team counts)' : ''
   return `What did ${names(who)} do, ${sinceWords[c.since]}? Tell me ${ask}\n` +
     `Use team_sync search${person}, give each point its Team, source and time, and say what you couldn't check.`
 }
