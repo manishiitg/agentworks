@@ -91,6 +91,18 @@ func TestTeamPluginRecipientNotices(t *testing.T) {
 	if got := chat("other", "team", ""); len(got) != 1 || got[0].Notice != event || got[0].Audience != "Team" {
 		t.Fatalf("missing Team event: %#v", got)
 	}
+	// #7789: accept an invitation after publication, without a new share.
+	team.People[1].Invited = false
+	if err := writeCrewTeam(team); err != nil {
+		t.Fatal(err)
+	}
+	earlier := chat("invited", "team", "")
+	if len(earlier) != 1 || earlier[0].Notice == "" || earlier[0].Notice == event || len(chat("invited", "unrelated", "")) != 0 {
+		t.Fatal("earlier share not scoped to the new member and project")
+	}
+	if len(chat("invited", "team", earlier[0].Notice)) != 0 || len(chat("invited", "team", "")) != 0 || len(chat("other", "team", "")) != 1 {
+		t.Fatal("earlier share dismissal must persist for only the new member")
+	}
 	change := func(teams ...string) {
 		t.Helper()
 		if _, err := store.UpdateAccess(author, "guide", "users", []string{"other"}, teams); err != nil {
