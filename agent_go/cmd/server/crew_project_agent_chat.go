@@ -70,7 +70,7 @@ func (api *StreamingAPI) handleProjectAgents(w http.ResponseWriter, r *http.Requ
 			switch role {
 			case "human", "user":
 				role = "user"
-				text = cleanChatHistoryQuery(text)
+				text = projectAgentUserText(text)
 			case "assistant", "ai":
 				role = "assistant"
 			default:
@@ -95,7 +95,7 @@ func (api *StreamingAPI) handleProjectAgents(w http.ResponseWriter, r *http.Requ
 						item.Sender = meta.SenderLabel
 						item.Text = meta.DisplayContent
 					}
-					item.Text = cleanChatHistoryQuery(item.Text)
+					item.Text = projectAgentUserText(item.Text)
 					if item.Sender != "" && item.Text != "" {
 						item.Text = item.Sender + ": " + item.Text
 					}
@@ -137,4 +137,37 @@ func (api *StreamingAPI) handleProjectAgents(w http.ResponseWriter, r *http.Requ
 	req.Header.Set("Idempotency-Key", id)
 	log.Printf("[PROJECT_AGENT] event=send project=%q user=%q chat=%q", project, sender, key)
 	api.handleAgentProfileChatQuery(w, mux.SetURLVars(req, map[string]string{"id": crewProfileID}))
+}
+
+// Strip only generated envelopes on the shared read path, including transcripts
+// saved before sharing. Do not flatten the person's paragraphs or rewrite storage.
+func projectAgentUserText(raw string) string {
+	text := strings.TrimSpace(raw)
+	for {
+		before := text
+		text = cleanChatHistoryQuery(text)
+		if strings.HasPrefix(text, continuityNoticeOpen) {
+			if _, rest, ok := strings.Cut(text, continuityNoticeClose+sessionModeSplit); ok {
+				text = strings.TrimSpace(rest)
+			} else if strings.HasSuffix(text, continuityNoticeClose) {
+				return ""
+			}
+		}
+		if text == before {
+			break
+		}
+	}
+	for _, marker := range []string{chatRepliesMarker, turnContextMarker} {
+		if i := strings.LastIndex(text, "\n\n"+marker); i >= 0 {
+			tail := strings.TrimSpace(text[i+2+len(marker):])
+			if strings.HasPrefix(tail, "Reminder:") || strings.HasPrefix(tail, "Plan turn:") || strings.HasPrefix(tail, "This message is not from") || strings.HasPrefix(tail, "Worker:") || strings.HasPrefix(tail, "Current local time:") || strings.HasPrefix(tail, dictatedTurnContextNote) || strings.Contains(tail, "\nCurrent local time:") {
+				text = strings.TrimSpace(text[:i])
+			}
+		}
+	}
+	if first, body, ok := strings.Cut(text, "\n\n"); ok && strings.HasPrefix(first, "[Teammate message from ") && strings.HasSuffix(first, " in your shared chat — reply directly in this chat]") {
+		name := strings.TrimSuffix(strings.TrimPrefix(first, "[Teammate message from "), " in your shared chat — reply directly in this chat]")
+		return name + ": " + body
+	}
+	return text
 }

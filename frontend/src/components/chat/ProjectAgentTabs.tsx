@@ -905,7 +905,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
       {/* Work overlaps remain separate from Team presence. */}
       <div className="ml-auto flex shrink-0 items-center gap-1.5">
         {source && shareProject && ownChat?.tabId !== canonicalTabId && (!remote || remote.kind === 'online' || !remote.kind) &&
-          <ProjectAgents key={JSON.stringify([shareProject,remote?.connection,source])} project={shareProject} connection={remote?.connection} source={source} />}
+          <ProjectAgents key={JSON.stringify([shareProject,remote?.connection,source])} project={shareProject} parentProject={placeProject} connection={remote?.connection} source={source} />}
         {ownTeamRow && openTab && (() => {
           const showOverlap = Boolean(chatTeam.target && ownTeamRow.overlaps?.length)
           return <>

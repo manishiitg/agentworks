@@ -563,7 +563,7 @@ func TestServerCoOwnersReachEachOthersAgents(t *testing.T) {
 	}
 	// #7763: a saved app transcript can have UI events without model history.
 	path := externalCommandCrewState + "/builder/conversation/2026-10-24/session-" + otherChat.SessionID + "-conversation.json"
-	f.write(t, path, `{"ui_events":[{"sequence":1,"timestamp":"2026-10-24T01:00:00Z","type":"user_message","data":{"data":{"content":"Remember sales 4200"}}},{"sequence":2,"timestamp":"2026-10-24T01:00:01Z","type":"unified_completion","data":{"data":{"final_result":"Recorded sales 4200"}}},{"sequence":3,"type":"user_message","data":{"data":{"content":"internal envelope","metadata":{"source":"team_pair","sender_label":"Colleague","display_content":"Break it down"}}}},{"sequence":4,"type":"tool_call_start","data":{"data":{"tool_name":"internal tool"}}}]}`)
+	f.write(t, path, `{"ui_events":[{"sequence":1,"timestamp":"2026-10-24T01:00:00Z","type":"user_message","data":{"data":{"content":"[AGENTWORKS CONVERSATION CONTINUITY]\ninternal\n[/AGENTWORKS CONVERSATION CONTINUITY]\n\n[USER MESSAGE]\nRemember sales 4200\n\n⚙️ Chat settings: Reminder: internal\n\n⚙️ Turn context: Current local time: internal"}}},{"sequence":2,"timestamp":"2026-10-24T01:00:01Z","type":"unified_completion","data":{"data":{"final_result":"Recorded sales 4200"}}},{"sequence":3,"type":"user_message","data":{"data":{"content":"internal envelope","metadata":{"source":"team_pair","sender_label":"Colleague","display_content":"Break it down"}}}},{"sequence":4,"type":"tool_call_start","data":{"data":{"tool_name":"internal tool"}}}]}`)
 	projectRequest := func(person, method, query string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, "/project-agents"+query, strings.NewReader(`{"message":"What were sales?"}`))
 		req = req.WithContext(context.WithValue(req.Context(), UserContextKey, &UserClaims{UserID: person, Username: person}))
@@ -801,5 +801,13 @@ func TestServerUnifiedAgentSharingAndInTeamRow(t *testing.T) {
 	}
 	if !sawInTeam {
 		t.Fatalf("expected In Team row under People, got: %+v", lines)
+	}
+}
+
+func TestProjectAgentUserText(t *testing.T) {
+	const message = "Keep this paragraph.\n\n⚙️ Chat settings: is a label in the manual."
+	wrapped := continuityNoticeOpen + "\nprivate\n" + continuityNoticeClose + sessionModeSplit + crewPairChatPrompt("Colleague", message) + "\n\n" + turnContextMarker + " Current local time: today"
+	if got := projectAgentUserText(wrapped); got != "Colleague: "+message {
+		t.Fatalf("shared message: %q", got)
 	}
 }
