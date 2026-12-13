@@ -95,6 +95,10 @@ it('does not render GitHub inside Secrets and allows viewing/hiding own secrets 
   expect(host.textContent).not.toContain('dummy-revealed-secret')
   expect(host.querySelector('[aria-label="View LENT_KEY"]')).toBeNull()
 
+  expect(host.querySelector('[aria-label="Search secrets"]')).toBeTruthy()
+  expect(host.querySelector('[aria-label="View API_KEY"]')).toBeNull()
+  expect(host.querySelector('[aria-label="Actions for LENT_KEY"]')).toBeNull()
+  act(() => host.querySelector<HTMLButtonElement>('[aria-label="Actions for API_KEY"]')!.click())
   const viewBtn = host.querySelector<HTMLButtonElement>('[aria-label="View API_KEY"]')!
   await act(async () => { viewBtn.click() })
   expect(revealGlobalSecret).toHaveBeenCalledWith('VLT_v1__API_KEY')

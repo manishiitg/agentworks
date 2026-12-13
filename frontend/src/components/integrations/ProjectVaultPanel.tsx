@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Building2, Check, ChevronDown, Copy, Eye, EyeOff, KeyRound, Laptop, Plug, Plus } from 'lucide-react'
+import { Building2, Check, ChevronDown, Copy, Eye, EyeOff, KeyRound, Laptop, MoreHorizontal, Plug, Plus } from 'lucide-react'
 import {
   copyPersonalSecretToProjectVault,
   loadProjectVault,
@@ -129,8 +129,14 @@ export function ProjectVaultPanel({
   const data = result?.scope === scope ? result.inventory : undefined
   const secretsOnly = itemKinds?.every(kind => kind === 'shared_secret')
 
+  const compact = flat && secretsOnly
+  const [query, setQuery] = useState('')
+  const [actionsId, setActionsId] = useState<string>()
+
   // Reset sensitive/ephemeral state whenever active project, account or server changes.
   useEffect(() => {
+    setQuery('')
+    setActionsId(undefined)
     setRevealed({})
     setRevealing({})
     setCopied('')
@@ -659,12 +665,27 @@ export function ProjectVaultPanel({
     const healthy = item.status === 'connected' || item.status === 'online'
     const status = item.kind === 'computer' ? (healthy ? 'Online' : 'Offline') : healthy ? 'Connected' : 'Needs attention'
     const shownValue = secret ? revealed[item.id] : undefined
+    const canOfferTeam = team && item.source === 'you' && !item.everywhere && !item.id.startsWith('srv_') && (item.kind === 'mcp' || secret)
+    const hasActions = item.can_move || item.can_reveal || renderItemActions || canOfferTeam
+    const expanded = !compact || actionsId === item.id
+    const origin = item.source || groupName
+    const place = item.everywhere ? 'All my computers' : item.location === 'mac' ? 'This Mac' : item.location === 'server' ? 'Server' : ''
+    const name = item.name || item.provider
     return (
-      <div key={`${item.kind}:${item.id}`} data-item-kind={item.kind} data-item-id={item.id} className="flex min-h-12 flex-wrap items-center gap-3 px-3 py-2">
-        <Checkbox aria-label={`Use ${item.name || item.provider} from ${groupName}`} checked={item.selected} disabled={disabled || busy || !item.can_select} onCheckedChange={() => { void toggle(item) }} />
-        <Icon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-        <button type="button" disabled={disabled} onClick={() => { void openDraft(vaultItemDraft(item, groupName)) }} className={`min-w-0 flex-1 basis-40 truncate text-left hover:underline ${secret ? 'font-mono text-xs' : ''}`} title={item.name || item.provider}>{item.name || item.provider}</button>
-        <div className="ml-auto flex flex-wrap items-center gap-3">
+      <div key={`${item.kind}:${item.id}`} data-item-kind={item.kind} data-item-id={item.id}
+        className={compact ? 'flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 px-1 py-2' : 'flex min-h-12 flex-wrap items-center gap-3 px-3 py-2'}>
+        <Checkbox aria-label={`Use ${name} from ${groupName}`} checked={item.selected} disabled={disabled || busy || !item.can_select} onCheckedChange={() => { void toggle(item) }} />
+        {!compact && <Icon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />}
+        <div className={compact ? 'min-w-0 flex-1' : 'contents'}>
+          <button type="button" disabled={disabled} onClick={() => { void openDraft(vaultItemDraft(item, groupName)) }} className={`min-w-0 text-left hover:underline ${compact ? 'block w-full [overflow-wrap:anywhere]' : 'flex-1 basis-40 truncate'} ${secret ? 'font-mono text-xs' : ''}`} title={name}>{name}</button>
+          {compact && <div className="mt-0.5 break-words text-xs text-muted-foreground">{[origin === 'you' ? 'You' : origin, place].filter(Boolean).join(' · ')}</div>}
+        </div>
+        {compact && hasActions && <button type="button" aria-label={`Actions for ${name}`} aria-expanded={expanded}
+          className="grid h-8 w-8 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground aria-expanded:bg-muted"
+          onClick={() => { setActionsId(expanded ? undefined : item.id); setRevealed({}) }}>
+          <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+        </button>}
+        {expanded && <div className={compact ? 'flex basis-full flex-wrap items-center gap-2 pl-7' : 'ml-auto flex flex-wrap items-center gap-3'}>
           {item.can_move || item.everywhere
             ? <VaultPlaceMenu item={item} disabled={disabled} onError={setError} onMoved={async message => {
                 setRevealed(old => { const next = { ...old }; delete next[item.id]; return next })
@@ -672,7 +693,7 @@ export function ProjectVaultPanel({
                 await refresh()
               }} />
             : <LocationBadge location={item.location} />}
-          {(flat || item.source) && <span className="text-xs text-muted-foreground">{flat ? (item.source || groupName) : `(${item.source})`}</span>}
+          {!compact && (flat || item.source) && <span className="text-xs text-muted-foreground">{flat ? (item.source || groupName) : `(${item.source})`}</span>}
           {secret && item.can_reveal && (
             <div className="flex shrink-0 items-center gap-0.5">
               <Button type="button" size="xs" variant="ghost" disabled={Boolean(revealing[item.id])} aria-label={shownValue !== undefined ? `Hide ${item.name}` : `View ${item.name}`} title={shownValue !== undefined ? 'Hide secret value' : 'View secret value'} onClick={() => { void toggleReveal(item) }}>
@@ -684,10 +705,10 @@ export function ProjectVaultPanel({
             </div>
           )}
           {renderItemActions?.(item)}
-          {team && item.source === 'you' && !item.everywhere && !item.id.startsWith('srv_') && (item.kind === 'mcp' || item.kind === 'shared_secret') && <AddToTeamControl team={team} kind={secret ? 'secret' : 'app'} id={secret ? item.name : item.id} provider={item.provider} signIn={item.sign_in} />}
+          {team && canOfferTeam && <AddToTeamControl team={team} kind={secret ? 'secret' : 'app'} id={secret ? item.name : item.id} provider={item.provider} signIn={item.sign_in} />}
           {!secret && <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground" title={status}><span aria-label={status} className={`h-2 w-2 rounded-full ${healthy ? 'bg-emerald-500' : 'bg-red-500'}`} />{status}</span>}
-        </div>
-        {shownValue !== undefined && (
+        </div>}
+        {expanded && shownValue !== undefined && (
           <div className="flex basis-full items-center gap-2 rounded-md border border-border bg-muted/40 px-2.5 py-1.5 pl-10">
             <code className="min-w-0 flex-1 break-all font-mono text-xs text-foreground">{shownValue}</code>
             <Button type="button" size="xs" variant="ghost" onClick={() => setRevealed(old => { const next = { ...old }; delete next[item.id]; return next })}>Hide</Button>
@@ -706,11 +727,14 @@ export function ProjectVaultPanel({
     return true
   })
 
+  const search = query.trim().toLowerCase()
+  const visibleRows = compact && search ? flatRows?.filter(({ item }) => item.name.toLowerCase().includes(search)) : flatRows
+
   return (
     <section aria-label={title || (secretsOnly ? 'Shared secrets' : 'Integrations')} className="space-y-4 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-xs text-muted-foreground">{secretsOnly ? 'Choose the secrets this project can use. Their source is shown beside each name; use the eye icon to view or copy secrets you own.' : 'Tick what this project uses. Ask in chat to connect an app or add a secret.'}</p>
-        <LocationBadge location={data?.project_place} />
+        <p className="text-xs text-muted-foreground">{secretsOnly ? 'Select the secrets this project can use.' : 'Tick what this project uses. Ask in chat to connect an app or add a secret.'}</p>
+        {!compact && <LocationBadge location={data?.project_place} />}
       </div>
       {(error || setup.error) && <p role="alert" className="text-xs text-destructive">{error || setup.error}</p>}
       {notice && <p role="status" className="text-xs text-muted-foreground">{notice}</p>}
@@ -728,7 +752,12 @@ export function ProjectVaultPanel({
       {data?.notices.map(noticeLine => <p key={noticeLine} role="status" className="text-xs text-muted-foreground">{noticeLine}</p>)}
       {groups?.length === 0 && <p className="py-4 text-muted-foreground">{secretsOnly ? 'No secrets are available to this project yet.' : 'No accounts or secrets yet. Ask this chat to connect your first app.'}</p>}
       {flat ? (
-        <div className="divide-y divide-border rounded-lg border border-border" aria-label="Secret list">{flatRows?.map(({ item, groupName }) => row(item, groupName))}</div>
+        <>
+          {compact && Boolean(flatRows?.length) && <Input type="search" aria-label="Search secrets" placeholder="Search by name" value={query}
+            onChange={event => { setQuery(event.target.value); setActionsId(undefined); setRevealed({}) }} />}
+          {compact && search && visibleRows?.length === 0 && <p role="status" className="text-sm text-muted-foreground">No matching secrets.</p>}
+          <div className={compact ? 'divide-y divide-border/60' : 'divide-y divide-border rounded-lg border border-border'} aria-label="Secret list">{visibleRows?.map(({ item, groupName }) => row(item, groupName))}</div>
+        </>
       ) : (
         groups?.map(vault => (
           <details key={`${scope}:${vault.id}`} open={!vault.collapsed} className="overflow-hidden rounded-lg border border-border">
