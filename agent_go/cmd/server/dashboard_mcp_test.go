@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -258,5 +259,35 @@ if (typeof FutureBrowserAPI !== 'undefined') new FutureBrowserAPI();
 	f.api.handleDashboards(roleDenied, adminRequest(http.MethodPost, "/api/dashboards", string(data), owner, nil))
 	if roleDenied.Code != http.StatusForbidden {
 		t.Fatal("disabled account retained dashboard editing", roleDenied.Code, roleDenied.Body.String())
+	}
+}
+
+// #7565: never round large identifiers or overwrite rows already in the destination.
+func TestAppSeedPreservesIDsAndRejectsExistingTables(t *testing.T) {
+	db, e := sql.Open("sqlite", ":memory:")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer db.Close()
+	seed := appSeed{Name: "events", Schema: "CREATE TABLE events(id INTEGER PRIMARY KEY, label TEXT)", Columns: []string{"id", "label"}, Rows: `[[9007199254740993,"one"],[2,null]]`}
+	statements, e := appSeedStatements([]appSeed{seed})
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, op := range statements {
+		if _, e = db.Exec(op.SQL, op.Params...); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if _, e = db.Exec(statements[0].SQL); e == nil {
+		t.Fatal("reimport must refuse existing data")
+	}
+	var id int64
+	if e = db.QueryRow("SELECT id FROM events WHERE label IS NOT NULL").Scan(&id); e != nil || id != 9007199254740993 {
+		t.Fatalf("id %d: %v", id, e)
+	}
+	seed.Schema = "CREATE TABLE other(id INTEGER)"
+	if _, e = appSeedStatements([]appSeed{seed}); e == nil {
+		t.Fatal("accepted mismatched table")
 	}
 }

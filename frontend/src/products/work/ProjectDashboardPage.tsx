@@ -1,3 +1,4 @@
+import { PublishApp } from './PublishApp'
 import { ExternalLink } from 'lucide-react'
 import api from '../../services/api'
 import { ReportView } from '../../components/workflow/ReportViewer'
@@ -35,7 +36,7 @@ function DashboardPage({ page }: { page: OpenPage }) {
   const close = useProjectDashboardPage(state => state.close)
   // A motion page also offers Export video (people who build it) and Videos (everyone who opens it), owner 9 Dec.
   const motion = useMotionPage(page.workspace, page.path)
-  const actions = <>{motion && <MotionDashboardVideoActions workspace={page.workspace} page={motion} />}<button type="button" onClick={() => void openInBrowser(page.workspace, page.path)} aria-label="Open in browser" title={window.electronAPI?.openExternal ? 'Open in your browser' : 'Open in a new tab'} className={iconButton}><ExternalLink className="h-3.5 w-3.5" /></button></>
+  const actions = <><PublishApp page={page} />{motion && <MotionDashboardVideoActions workspace={page.workspace} page={motion} />}<button type="button" onClick={() => void openInBrowser(page.workspace, page.path)} aria-label="Open in browser" title={window.electronAPI?.openExternal ? 'Open in your browser' : 'Open in a new tab'} className={iconButton}><ExternalLink className="h-3.5 w-3.5" /></button></>
   return <div className="h-full min-h-0 bg-background">
     <ReportView workspacePath={page.workspace} documentPath={page.path} publishedView headerActions={actions} onClose={close} />
   </div>
