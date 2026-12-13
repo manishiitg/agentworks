@@ -34,12 +34,13 @@ type agentDestinationReport struct {
 }
 
 type agentAutomationInventory struct {
-	MovablePR       []string `json:"movable_pr_watch_ids,omitempty"`
-	Movable         []string `json:"movable_timer_ids,omitempty"`
-	Schedules       int      `json:"schedules"`
-	Watchers        int      `json:"watchers"`
-	PausedSchedules int      `json:"paused_schedules"`
-	PausedWatchers  int      `json:"paused_watchers"`
+	StayingReasons  map[string]int `json:"not_movable_by_reason,omitempty"`
+	MovablePR       []string       `json:"movable_pr_watch_ids,omitempty"`
+	Movable         []string       `json:"movable_timer_ids,omitempty"`
+	Schedules       int            `json:"schedules"`
+	Watchers        int            `json:"watchers"`
+	PausedSchedules int            `json:"paused_schedules"`
+	PausedWatchers  int            `json:"paused_watchers"`
 }
 
 func chatAutomationInventory(jobs []productScheduleJob) agentAutomationInventory {
@@ -48,9 +49,13 @@ func chatAutomationInventory(jobs []productScheduleJob) agentAutomationInventory
 		s := job.Effective()
 		if portablePRWatch(s) {
 			out.MovablePR = append(out.MovablePR, s.ID)
-		}
-		if portableTimer(s) {
+		} else if portableTimer(s) {
 			out.Movable = append(out.Movable, s.ID)
+		} else {
+			if out.StayingReasons == nil {
+				out.StayingReasons = make(map[string]int)
+			}
+			out.StayingReasons[automationStayReason(s)]++
 		}
 		switch {
 		case s.Condition != nil && s.Enabled:

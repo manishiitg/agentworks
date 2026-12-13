@@ -7,9 +7,11 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/conditiontrigger"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/productschedule"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/projectactions"
 )
 
 // #7535: a teammate's job, a workflow or a dedicated chat is not part of
@@ -101,7 +103,7 @@ func TestDestinationTimerCutover(t *testing.T) {
 			s := productschedule.Schedule{ID: "source", Name: "Daily", Enabled: mode != "paused", CronExpression: "0 9 * * *", Timezone: "Asia/Kolkata", Messages: []string{"Check"}}
 			paused, enabled := false, false
 			remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				reply := ScheduledJobResponse{WorkflowID: "target", ChatKey: "target" + codeChatSideMarker + "tab", ID: "remote", CronExpression: s.CronExpression, Timezone: s.Timezone}
+				reply := ScheduledJobResponse{WorkflowID: "target", ChatKey: "target" + codeChatSideMarker + "tab", ID: "remote", Messages: s.Messages, CronExpression: s.CronExpression, Timezone: s.Timezone}
 				switch r.URL.Path {
 				case "/api/scheduler/jobs":
 					var in CreateScheduleRequest
@@ -178,5 +180,38 @@ func TestPRWatcherMoveBindsDestinationBeforePause(t *testing.T) {
 				t.Fatalf("paused=%t active=%t err=%v", paused, enabled, err)
 			}
 		})
+	}
+}
+
+func TestDestinationTimerPreservesFutureOccurrences(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	s := productschedule.Schedule{Messages: []string{"Check"}, Timezone: "Asia/Kolkata", RunAt: "2026-01-01T00:15:00Z"}
+	req, ok := destinationTimerRequest(s, now)
+	if !ok || len(req.CalendarItems) != 1 || req.CalendarItems[0].Time != "05:45" || req.Enabled {
+		t.Fatal("one-time instant was not staged in the source time zone")
+	}
+	s.RunAt = ""
+	s.When = &projectactions.When{Timezone: "Asia/Kolkata", Dates: []projectactions.Date{{Date: "2026-01-01", Time: "05:45"}, {Date: "2026-01-02", Time: "05:45"}}}
+	req, ok = destinationTimerRequest(s, now)
+	svc, _ := newProductScheduleTestService(t, []string{"u1"})
+	job, err := svc.Job(context.Background(), "u1", "product:family:checkin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	job.Schedule = productschedule.Schedule{ID: "checkin", Timezone: req.Timezone, Messages: req.Messages, When: &projectactions.When{Timezone: req.Timezone, Dates: crewScheduleDates(req.CalendarItems)}}
+	reply := svc.jobResponse(job, "_users/u1/Chats")
+	if !ok || len(req.CalendarItems) != 2 || !stagedTimerMatches(req, reply) {
+		t.Fatal("calendar dates were lost")
+	}
+	reply.CalendarItems = reply.CalendarItems[:1]
+	if stagedTimerMatches(req, reply) {
+		t.Fatal("a partial calendar must never pause the original")
+	}
+	if _, ok := destinationTimerRequest(s, now.Add(time.Hour)); ok {
+		t.Fatal("past or pending date cannot be replayed")
+	}
+	s.When.Dates[1].Input = json.RawMessage(`{"messages":["different"]}`)
+	if _, ok := destinationTimerRequest(s, now); ok {
+		t.Fatal("a per-date override must not be dropped")
 	}
 }

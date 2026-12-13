@@ -6,7 +6,9 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/productschedule"
 )
@@ -61,12 +63,96 @@ func (api *StreamingAPI) destinationChatJobs(ctx context.Context, user, project,
 	return out, nil
 }
 
+// Count reasons, not detector names, messages, file paths or secret names.
+func automationStayReason(s productschedule.Schedule) string {
+	if c := s.Condition; c != nil {
+		switch {
+		case c.GitHubPR != nil && c.GitHubPR.FollowsHead():
+			return "requires_checkout_and_review_history"
+		case c.GitHubPR != nil:
+			return "missing_pr_binding"
+		case c.EffectiveReplyWait() != nil:
+			return "waiting_on_original_account_and_thread"
+		case c.CheckMode == "inbox":
+			return "bound_to_original_inbox"
+		case c.WakesOnEvents():
+			return "bound_to_original_webhook"
+		default:
+			return "private_script_and_event_history"
+		}
+	}
+	if s.When != nil && s.When.After != nil {
+		return "depends_on_another_schedule"
+	}
+	if s.RunAt != "" || (s.When != nil && len(s.When.Dates) > 0) {
+		return "date_due_or_custom_input"
+	}
+	return "requires_original_timer_settings"
+}
+
 // A schedule is moved only after the person chose it, to the chat that this
 // session actually opened. Never recreate a Watcher as a message timer: its
 // ledger, account grants and target belong to the Watcher service.
 func portableTimer(s productschedule.Schedule) bool {
-	return s.Condition == nil && s.WorkflowID == "" && !s.Isolated && !s.New && s.RunAt == "" && s.CronExpression != "" && s.Timezone != "" &&
-		len(s.Messages) == 1 && (s.When == nil || (s.When.After == nil && len(s.When.Dates) == 0))
+	_, ok := destinationTimerRequest(s, time.Now())
+	return ok
+}
+
+// Use the scheduler's canonical date form. Replaying past occurrences or
+// dropping a per-date payload would change what the person scheduled.
+func destinationTimerRequest(s productschedule.Schedule, now time.Time) (CreateScheduleRequest, bool) {
+	req := CreateScheduleRequest{EntityType: "product", ProductProfileID: crewProfileID, Name: s.Name, Description: s.Description, Messages: s.Messages, Timezone: s.Timezone}
+	if s.Condition != nil || s.WorkflowID != "" || s.Isolated || s.New || s.CadenceHours != 0 || s.QuietMinutes != 0 || len(s.Messages) != 1 || strings.TrimSpace(s.Messages[0]) == "" || (s.When != nil && s.When.After != nil) {
+		return req, false
+	}
+	if s.When != nil && len(s.When.Dates) > 0 {
+		if s.CronExpression != "" || s.RunAt != "" || s.When.Cron != "" {
+			return req, false
+		}
+		req.Timezone = scheduleTimezoneOrDefault(s.When.Timezone)
+		req.ScheduleType = "calendar"
+		for _, date := range s.When.Dates {
+			if len(date.Input) > 0 {
+				return req, false
+			}
+			req.CalendarItems = append(req.CalendarItems, CalendarScheduleItem{Date: date.Date, Time: date.Time})
+		}
+	} else if s.RunAt != "" {
+		at, err := s.RunAtTime()
+		req.Timezone = scheduleTimezoneOrDefault(s.Timezone)
+		loc, zoneErr := time.LoadLocation(req.Timezone)
+		if err != nil || zoneErr != nil || s.CronExpression != "" {
+			return req, false
+		}
+		local := at.In(loc)
+		item := CalendarScheduleItem{Date: local.Format("2006-01-02"), Time: local.Format("15:04")}
+		roundTrip, err := calendarItemRunTime(WorkflowSchedule{Timezone: req.Timezone}, item)
+		if err != nil || !roundTrip.Equal(at) {
+			return req, false
+		}
+		req.ScheduleType = "calendar"
+		req.CalendarItems = []CalendarScheduleItem{item}
+	} else {
+		req.CronExpression = s.CronExpression
+		return req, req.CronExpression != "" && req.Timezone != ""
+	}
+	for _, item := range req.CalendarItems {
+		at, err := calendarItemRunTime(WorkflowSchedule{Timezone: req.Timezone}, item)
+		if err != nil || !at.After(now) {
+			return req, false
+		}
+	}
+	return req, true
+}
+
+func stagedTimerMatches(req CreateScheduleRequest, got ScheduledJobResponse) bool {
+	if got.Timezone != req.Timezone || got.CronExpression != req.CronExpression || !slices.Equal(got.Messages, req.Messages) {
+		return false
+	}
+	if req.ScheduleType != "calendar" {
+		return len(got.CalendarItems) == 0
+	}
+	return got.ScheduleType == "calendar" && slices.EqualFunc(req.CalendarItems, got.CalendarItems, func(a, b CalendarScheduleItem) bool { return a.Date == b.Date && a.Time == b.Time })
 }
 
 func (api *StreamingAPI) moveChatTimer(ctx context.Context, user, session, project, chat, id string) (string, error) {
@@ -121,20 +207,23 @@ func (api *StreamingAPI) moveChatTimer(ctx context.Context, user, session, proje
 			return err == nil && !paused.Schedule.Enabled
 		})
 	}
-	return "", fmt.Errorf("choose one of this chat's recurring message schedules. Only reporting PR Watchers can move this way")
+	return "", fmt.Errorf("choose one of this chat's recurring or future dated message schedules. Only reporting PR Watchers can move this way")
 }
 
 // Verify the paused destination before touching the original timer. Once the
 // enable request is sent its outcome can be unknown: never resume both.
 func stageChatTimer(ctx context.Context, user string, conn desktopConnection, dest, tab string, s productschedule.Schedule, pause func() bool) (string, error) {
-	req := CreateScheduleRequest{EntityType: "product", ProductProfileID: crewProfileID, ProductProjectID: dest, ChatID: tab,
-		Name: s.Name, Description: s.Description, Messages: s.Messages, CronExpression: s.CronExpression, Timezone: s.Timezone, Enabled: false}
+	req, ok := destinationTimerRequest(s, time.Now())
+	if !ok {
+		return "", fmt.Errorf("this schedule cannot move without changing its timing or input")
+	}
+	req.ProductProjectID, req.ChatID = dest, tab
 	var created ScheduledJobResponse
 	if err := crewTeamRemoteJSON(ctx, user, conn, http.MethodPost, "/api/scheduler/jobs", req, &created); err != nil {
 		return "", fmt.Errorf("could not confirm the paused online schedule; check the destination. The Mac schedule is unchanged")
 	}
 	log.Printf("[AGENT_DESTINATION] event=timer_staged actor=%s project=%s tab=%s schedule=%s", user, dest, tab, created.ID)
-	if created.ID == "" || created.WorkflowID != dest || created.ChatKey != dest+codeChatSideMarker+tab || created.Enabled || created.CronExpression != s.CronExpression || created.Timezone != s.Timezone {
+	if created.ID == "" || created.WorkflowID != dest || created.ChatKey != dest+codeChatSideMarker+tab || created.Enabled || !stagedTimerMatches(req, created) || !portableTimer(s) {
 		return "", fmt.Errorf("the online schedule did not match this chat and time. Check it before enabling; the Mac schedule is unchanged")
 	}
 	if !s.Enabled {
@@ -144,7 +233,7 @@ func stageChatTimer(ctx context.Context, user string, conn desktopConnection, de
 		return "", fmt.Errorf("could not confirm the Mac pause; the online schedule remains paused")
 	}
 	var active ScheduledJobResponse
-	if err := crewTeamRemoteJSON(ctx, user, conn, http.MethodPost, "/api/scheduler/jobs/"+url.PathEscape(created.ID)+"/enable", nil, &active); err != nil || !active.Enabled || active.ID != created.ID || active.ChatKey != created.ChatKey {
+	if err := crewTeamRemoteJSON(ctx, user, conn, http.MethodPost, "/api/scheduler/jobs/"+url.PathEscape(created.ID)+"/enable", nil, &active); err != nil || !active.Enabled || active.ID != created.ID || active.ChatKey != created.ChatKey || !stagedTimerMatches(req, active) {
 		return "", fmt.Errorf("the Mac schedule is paused. Check whether the online schedule is on before resuming either one")
 	}
 	return created.ID, nil
