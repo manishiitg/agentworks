@@ -592,6 +592,13 @@ func MutateWorkflowDB(c *gin.Context) {
 
 	response := models.MutationResponse{Results: make([]models.MutationStatementResult, 0, len(req.Statements))}
 	for i, statement := range req.Statements {
+		if name := statement.RequireNewTable; name != "" {
+			var exists bool
+			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name = ? COLLATE NOCASE)", name).Scan(&exists); err != nil || exists {
+				c.JSON(http.StatusConflict, models.APIResponse[any]{Success: false, Message: "Mutation rejected", Error: "Initial import requires a new table"})
+				return
+			}
+		}
 		if len(statement.ParamSets) > 0 {
 			receipt, execErr := execParamSets(ctx, tx, statement)
 			if execErr != nil {

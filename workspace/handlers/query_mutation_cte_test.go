@@ -84,3 +84,31 @@ func TestMutateWorkflowDBAcceptsCTEPrefixedInsert(t *testing.T) {
 		t.Fatalf("CTE-prefixed mutation inserted %d rows, want 1", count)
 	}
 }
+
+// #7653: allow a first app seed, but never append to a pre-existing table.
+func TestInitialAppImportRefusesExistingTable(t *testing.T) {
+	rel, abs, router := setupWorkflowDBTest(t)
+	db, e := sql.Open("sqlite", abs)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer db.Close()
+	if e = db.Ping(); e != nil {
+		t.Fatal(e)
+	}
+	req := models.MutationRequest{DBPath: rel, Statements: []models.MutationStatement{
+		{SQL: "CREATE TABLE IF NOT EXISTS sales(total INTEGER)", RequireNewTable: "sales"},
+		{SQL: "INSERT INTO sales(total) SELECT json_extract(value,'$[0]') FROM json_each(?)", Params: []any{"[[10400]]"}},
+	}}
+	for _, want := range []int{http.StatusOK, http.StatusConflict} {
+		r := postWorkflowDBTest(t, router, "/api/mutate", req)
+		if r.Code != want {
+			t.Fatalf("want %d got %d: %s", want, r.Code, r.Body)
+		}
+		req.Statements[0].RequireNewTable = "SALES"
+	}
+	var n int
+	if e = db.QueryRow("SELECT COUNT(*) FROM sales").Scan(&n); e != nil || n != 1 {
+		t.Fatalf("rows=%d err=%v", n, e)
+	}
+}

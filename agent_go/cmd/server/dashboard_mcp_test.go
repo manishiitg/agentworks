@@ -15,6 +15,7 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/livefeed"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/accesstokens"
+	"github.com/manishiitg/coding-agent-loop/workspace/sqlpolicy"
 	wf "github.com/manishiitg/coding-agent-loop/workspace/workflowfiles"
 )
 
@@ -275,11 +276,14 @@ func TestAppSeedPreservesIDsAndRejectsExistingTables(t *testing.T) {
 		t.Fatal(e)
 	}
 	for _, op := range statements {
+		if e = sqlpolicy.ValidateMutation(op.SQL); e != nil {
+			t.Fatal(e)
+		}
 		if _, e = db.Exec(op.SQL, op.Params...); e != nil {
 			t.Fatal(e)
 		}
 	}
-	if _, e = db.Exec(statements[0].SQL); e == nil {
+	if statements[0].RequireNewTable != seed.Name {
 		t.Fatal("reimport must refuse existing data")
 	}
 	var id int64

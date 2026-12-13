@@ -29,8 +29,10 @@ type QueryResponse struct {
 // MutationStatement is one permitted DML operation in an atomic workflow DB
 // mutation. Schema changes use the workflow migration path, not this API.
 type MutationStatement struct {
-	SQL    string        `json:"sql" binding:"required"`
-	Params []interface{} `json:"params,omitempty"`
+	// RequireNewTable rejects a collision inside the same transaction as an initial import.
+	RequireNewTable string        `json:"require_new_table,omitempty"`
+	SQL             string        `json:"sql" binding:"required"`
+	Params          []interface{} `json:"params,omitempty"`
 	// ParamSets runs SQL once per entry (an executemany), inside the same
 	// transaction. It excludes Params: a statement has one or the other. The
 	// receipt for the statement sums the rows affected over every set.
