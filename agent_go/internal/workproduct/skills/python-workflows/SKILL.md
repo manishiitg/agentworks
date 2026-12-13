@@ -1,6 +1,6 @@
 ---
 name: python-workflows
-description: "Create or edit the project's single Python workflow (script.json, main.py, inputs, agents, checks)."
+description: "Create or edit a Python workflow in this project (script.json, main.py, inputs, agents, checks)."
 ---
 
 # Write a workflow as a Python script
@@ -11,7 +11,7 @@ A new workflow is a Python script: a `script.json` that declares its inputs and 
 
 If it powers an app, link it to the app and publish together using `panel-dashboard` → Share from a Mac. Do not transfer it twice. For a standalone local Python workflow use `dashboard action=publish_online` with `dashboard_id=workflow:<workflow ID>` and `placement=team`. Review destinations with `mode=review`, then review the exact `online_project` and show its audience. Publish with the same IDs and placement, `mode=publish`, reviewed `revision`, `review_key`, `expected_revision` from `target_revision` if present, and only selected workflow timers. Check the saved destination and pending schedules. A private dev box uses `placement=machine`, not Team access.
 
-For an existing online workflow check its own sharing controls. Verify the requested access and return only a link supplied for that destination. Do not change project-wide app access to share a workflow or claim that a successful copy proves it ran.
+For an existing online workflow check its own sharing controls. Verify the requested access and return only a link supplied for that destination. For Runs and Setup, use the destination project, not a fabricated /d/ or public app URL. Do not change project-wide app access to share a workflow or claim that a successful copy proves it ran.
 
 ## Several workflows per project
 
@@ -33,7 +33,7 @@ import gate
 gate.run_gate()
 ```
 
-First list this project's workflows with `crew_workflow_files action=list`. Change the matching workflow for a new task of the same job; create another one for a different purpose. A name already used by another workflow of the project is refused (HTTP409), so pick a different name. To copy one from this or another accessible project (no # tag needed), find its workflow ID with `workspace action=references_list` and pass `copy_from` to `create`; only the code comes across. To make one, use `crew_workflow_files action=create kind=script` with a `name` and a `description` (one or two plain sentences saying what the workflow is for; always give it), then write `script.json`, `main.py` and helper files with its `write` action. Run from project chat with the admitted bound `runs action=start`, or `functions action=run_trigger` using the returned workflow address, and inspect the saved result. The workflow page shows steps, files and runs; ask for changes in chat.
+First list this project's workflows with `crew_workflow_files action=list`. Change the matching workflow for a new task of the same job; create another one for a different purpose. A name already used by another workflow of the project is refused (HTTP409), so pick a different name. To copy one from this or another accessible project (no # tag needed), find its workflow ID with `workspace action=references_list` and pass `copy_from` to `create`; only the code comes across. This is not Share: configure destination data, connections, secrets, linked agent, schedules and webhooks separately. To make one, use `crew_workflow_files action=create kind=script` with a `name` and a `description` (one or two plain sentences saying what the workflow is for; always give it), then write `script.json`, `main.py` and helper files with its `write` action. Run from project chat with the admitted bound `runs action=start`, or `functions action=run_trigger` using the returned workflow address, and inspect the saved result. The workflow page shows steps, files and runs; ask for changes in chat.
 
 ## External MCP and CLI
 
