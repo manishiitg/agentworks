@@ -60,7 +60,7 @@ func TestAgentRemovalHTTPPreviewsThenRemovesAndSchedulesRunInOwnChat(t *testing.
 			t.Fatal(createErr)
 		}
 		if key == "team:chat:remove" {
-			if err = store.writeMainChatPointer(ctx, externalCommandCrewSettings+"/product.json", key, record.SessionID); err != nil {
+			if err = store.writeMainChatPointer(ctx, externalCommandCrewRoot+"/product.json", key, record.SessionID); err != nil {
 				t.Fatal(err)
 			}
 		}
