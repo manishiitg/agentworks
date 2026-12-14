@@ -1559,6 +1559,10 @@ function checkForUpdates(manual = false) {
       const picked = pickDesktopUpdate(releases, currentVersion, nightly, target);
       const release = picked && picked.release;
       const latestVersion = picked && picked.version;
+      if (picked) {
+        updateState.behind = picked.behind || 1;
+        markUpdateWaiting(currentVersion);
+      }
       if (!picked) {
         console.log(`[UPDATE] event=up_to_date platform=${process.platform} arch=${process.arch} current=${currentVersion} nightly=${nightly} manual=${manual}`);
         if (updateState.status === 'available' || updateState.status === 'error') {
@@ -1676,13 +1680,39 @@ let updateState = {
   total: 0,
   message: null,
   auto: false,
+  behind: 0,
 };
+
+// The growing update nudge (#8071): when this version first had an update
+// waiting, and until when the person asked to be reminded tomorrow. Only an
+// installed app gets here; an app run from source never checks for updates.
+function markUpdateWaiting(currentVersion) {
+  const { waitingSince } = require('./lib/updateNudge');
+  const settings = loadSettings();
+  const next = waitingSince(settings.updateWaiting, currentVersion, Date.now());
+  if (next !== settings.updateWaiting) saveSettings({ ...settings, updateWaiting: next, updateSnoozeUntil: 0 });
+}
+
+let lastNudgeStage = '';
+function updateNudgePayload() {
+  const { nudgeStage } = require('./lib/updateNudge');
+  const settings = loadSettings();
+  const snoozedUntil = Number(settings.updateSnoozeUntil) || 0;
+  const { stage, waitingDays } = nudgeStage({ behind: updateState.behind, since: settings.updateWaiting?.since, snoozedUntil, now: Date.now() });
+  if (stage !== lastNudgeStage) {
+    lastNudgeStage = stage;
+    console.log(`[UPDATE] event=nudge_stage stage=${stage} version=${updateState.version} current=${app.getVersion()} behind=${updateState.behind} waiting_days=${waitingDays}`);
+  }
+  return { stage, behind: updateState.behind, waitingDays, snoozedUntil: snoozedUntil || undefined };
+}
 
 function getUpdateStatusPayload() {
   if (!updateState.status || updateState.status === 'idle') {
-    return { status: 'idle' };
+    return { status: 'idle', packaged: app.isPackaged };
   }
   return {
+    packaged: app.isPackaged,
+    ...(updateState.status === 'ready' ? updateNudgePayload() : {}),
     status: updateState.status,
     version: updateState.version || undefined,
     releaseUrl: updateState.releaseUrl || undefined,
@@ -1976,6 +2006,14 @@ ipcMain.on('check-for-updates', () => {
 });
 ipcMain.on('restart-to-install', () => {
   if (updateState.dmgPath) void installDownloadedUpdate();
+});
+// Close the card or "Remind me tomorrow": hide the update nudge for a day (#8071).
+ipcMain.on('snooze-update', () => {
+  const { DAY_MS } = require('./lib/updateNudge');
+  const until = Date.now() + DAY_MS;
+  saveSettings({ ...loadSettings(), updateSnoozeUntil: until });
+  console.log(`[UPDATE] event=snoozed version=${updateState.version} stage=${lastNudgeStage} until=${new Date(until).toISOString()}`);
+  sendUpdateProgress(getUpdateStatusPayload());
 });
 
 function killChildren() {

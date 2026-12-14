@@ -82,6 +82,7 @@ function releaseHasAssetWithChecksum(release, assetName) {
 // platform failed smoke tests and was omitted).
 function pickDesktopUpdate(releases, currentVersion, nightly, target = null) {
   let best = null;
+  let behind = 0; // installable releases newer than this app: the update nudge grows with it (#8071)
   for (const r of Array.isArray(releases) ? releases : []) {
     if (!r || r.draft) continue;
     const tag = String(r.tag_name || '');
@@ -93,12 +94,13 @@ function pickDesktopUpdate(releases, currentVersion, nightly, target = null) {
       assetName = desktopUpdateAsset(m[1], target.arch, target.platform, target.env);
       if (!releaseHasAssetWithChecksum(r, assetName)) continue;
     }
+    if (isNewerVersion(m[1], currentVersion)) behind++;
     if (!best || isNewerVersion(m[1], best.version)) {
       best = assetName ? { release: r, version: m[1], assetName } : { release: r, version: m[1] };
     }
   }
   if (!best || !isNewerVersion(best.version, currentVersion)) return null;
-  return best;
+  return { ...best, behind };
 }
 
 function parseSha256File(text) {

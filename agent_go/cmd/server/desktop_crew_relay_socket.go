@@ -311,6 +311,7 @@ func (api *StreamingAPI) desktopCrewRelaySession(ctx context.Context, connection
 	log.Printf("[CREW_RELAY] desktop connect connection=%s crews=%d machine_kind=%s version=%q", connectionID, len(crews), currentMachineKind(), appVersion)
 	desktopRelayLive.Store(connectionID, true)
 	defer desktopRelayLive.Delete(connectionID)
+	defer desktopUpdatePolicies.Delete(connectionID)
 	// A reconnect may follow a brief offline window: force an immediate full Team sync round
 	// to pull missed changes and clear any saved offline error (#5886).
 	crewTeamWakeFor("", true)
@@ -439,6 +440,8 @@ func (api *StreamingAPI) desktopCrewRelaySession(ctx context.Context, connection
 				pairsMu.Unlock()
 				log.Printf("[CREW_RELAY] project=%s not reached from this computer: another of your computers serves it", msg.Project)
 			}
+		case "update.policy":
+			desktopUpdatePolicySet(connectionID, connection.Name, msg)
 		case "team.changed":
 			// Someone's change to a Team's shared files or record landed on the server: hard-evict Team proxy reads
 			// (preserving avatars) so pair_start/pair_stop/agent-forks never serve a stale SWR frame (#5974),

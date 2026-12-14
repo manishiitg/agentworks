@@ -93,4 +93,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => ipcRenderer.removeListener('update-progress', handler);
   },
   restartToInstall: () => ipcRenderer.send('restart-to-install'),
+  // Close the update card or "Remind me tomorrow": hides the update nudge for a day (#8071).
+  snoozeUpdate: () => ipcRenderer.send('snooze-update'),
 });

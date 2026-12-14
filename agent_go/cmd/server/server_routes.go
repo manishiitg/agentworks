@@ -657,6 +657,8 @@ func (api *StreamingAPI) newServerRouter() (*mux.Router, *mux.Router) {
 	apiRouter.HandleFunc("/voice/status", api.handleVoiceStatus).Methods("GET", "OPTIONS")
 	apiRouter.HandleFunc("/voice/warm", api.handleVoiceWarm).Methods("POST", "OPTIONS")
 	apiRouter.HandleFunc("/voice/unload", api.handleVoiceUnload).Methods("POST", "OPTIONS")
+	// Update nudge for the Mac app (#8071, behind the update_nudge feature flag).
+	apiRouter.HandleFunc("/update-nudge", api.handleUpdateNudge).Methods("GET", "OPTIONS")
 	// Voice Vocabulary (#7978, behind the voice_vocabulary feature flag, #8043).
 	apiRouter.HandleFunc("/voice/vocabulary", api.handleVoiceVocabulary).Methods("GET", "PUT", "POST", "OPTIONS")
 	apiRouter.HandleFunc("/voice/vocabulary/suggest", api.handleVoiceVocabularySuggest).Methods("POST", "OPTIONS")
