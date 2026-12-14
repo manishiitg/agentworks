@@ -466,7 +466,7 @@ export const WorkContextPanel = memo(function WorkContextPanel({ workspacePath, 
       {byId.has('dashboard') && accessItems.length === 0 && <WorkspaceDashboardMenu key={`${scope}:dashboards`} documents={documents} createTarget={dashboardChatTarget} onSelect={path => {
         // A motion page always opens full width, like from the left menu (owner, 9 Dec).
         const motion = documents.find(document => document.path === path && document.motion)
-        if (motion && projectId) { useProjectDashboardPage.getState().open({ projectId, workspace: workspacePath, path, title: motion.title }); return }
+        if (motion && projectId) { useProjectDashboardPage.getState().open({ projectId, workspace: workspacePath, path, title: motion.title, connection: remoteConnId }); return }
         const dashboard = byId.get('dashboard'); if (dashboard) open({ ...dashboard, reportPath: path })
       }}/>}
     </>}

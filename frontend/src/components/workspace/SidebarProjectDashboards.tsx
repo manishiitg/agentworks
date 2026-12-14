@@ -5,12 +5,12 @@ import { useEffect, useRef, useState } from 'react'
 import { ChevronRight, CirclePlay, LayoutGrid, Plus } from 'lucide-react'
 import api from '../../services/api'
 import { crewDashboardsTab, crewTerminalTarget } from '../../products/work/teamApi'
-import { useProjectDashboardPage } from '../../products/work/projectDashboardOpen'
+import { projectDashboardKey, useProjectDashboardPage, type ProjectDashboardPage } from '../../products/work/projectDashboardOpen'
 import { useCompanyPageStore } from '../../products/work/company/companyPageStore'
 import { sidebarAgentDisclosureClass, sidebarNestedAgentRowClass } from './sidebarAgentLayout'
 import { startSidebarProjectCreateDraft } from './sidebarProjectCreateDraft'
 
-type Row = { removableId?: string; key: string; title: string; workspace: string; path?: string; connection?: string; motion?: boolean; space?: string }
+type Row = ProjectDashboardPage & { motion?: boolean; space?: string }
 
 const INLINE_DASHBOARD_LIMIT = 5
 
@@ -37,9 +37,9 @@ export function SidebarProjectDashboards({ projectId, connection, preferences = 
     fallbackMs: 60_000, safetyMs: 120_000, minIntervalMs: 5_000,
   })
   const loadedProjectRef = useRef('')
-  const scopeKey = `${connection || ''}|${projectId}`
+  const scopeKey = JSON.stringify([connection, projectId])
   const loaded = loadedFor === scopeKey
-  const current = useProjectDashboardPage(state => state.page?.projectId === projectId ? `${state.page.workspace}|${state.page.path || ''}` : undefined)
+  const current = useProjectDashboardPage(state => state.page ? projectDashboardKey(state.page) : undefined)
   useEffect(() => {
     // Load on mount / project switch and refresh when opening, but never refetch on collapse.
     if (!open && loadedProjectRef.current === scopeKey) return
@@ -54,7 +54,7 @@ export function SidebarProjectDashboards({ projectId, connection, preferences = 
       if (!team.connection || !team.localProject || team.sshConnection) return []
       const lists = await loadSidebarDashboardsTab(team)
       const out: Row[] = []
-      for (const list of lists) for (const item of list.items) if (item.workspace && (item.kind === 'dashboard' || item.kind === 'motion')) out.push({ key: `${item.workspace}|${item.path}`, title: item.title, workspace: item.workspace, path: item.path, connection: team.connection, motion: item.kind === 'motion', space: item.space })
+      for (const list of lists) for (const item of list.items) if (item.workspace && (item.kind === 'dashboard' || item.kind === 'motion')) out.push({ projectId, title: item.title, workspace: item.workspace, path: item.path, connection: team.connection, motion: item.kind === 'motion', space: item.space })
       return out
     }).catch(() => [] as Row[])
     void Promise.allSettled([
@@ -69,23 +69,30 @@ export function SidebarProjectDashboards({ projectId, connection, preferences = 
         for (const list of ownLists.value) for (const item of list.items) if ((item.kind === 'dashboard' || item.kind === 'motion') && !item.from_team) {
           // A dashboard of an online project in this Team carries that project's workspace (owner, 4 Dec).
           const workspace = item.workspace || list.workspace
-          next.push({ key: `${workspace}|${item.path}`, title: item.title, workspace, path: item.path, removableId: item.can_delete && workspace === list.workspace ? item.id : undefined, motion: item.kind === 'motion' })
+          next.push({ projectId, connection, title: item.title, workspace, path: item.path, removableId: item.can_delete && workspace === list.workspace ? item.id : undefined, motion: item.kind === 'motion' })
         }
       }
-      if (workflows.status === 'fulfilled') for (const item of workflows.value.data.dashboards || []) next.push({ key: `${item.workspace_path}|`, title: item.name, workspace: item.workspace_path })
-      if (team.status === 'fulfilled') for (const row of team.value) if (!next.some(own => own.key === row.key)) next.push(row)
-      setRows(next)
+      if (workflows.status === 'fulfilled') for (const item of workflows.value.data.dashboards || []) next.push({ projectId, connection, title: item.name, workspace: item.workspace_path })
+      if (team.status === 'fulfilled') next.push(...team.value)
+      const unique = new Map<string, Row>()
+      for (const row of next) {
+        const key = projectDashboardKey(row)
+        if (!unique.has(key)) unique.set(key, row)
+      }
+      setRows([...unique.values()])
       setLoadedFor(scopeKey)
     })
     return () => { active = false }
   }, [projectId, connection, open, scopeKey, refresh])
   const show = (row: Row) => {
-    if (current === row.key && useProjectDashboardPage.getState().page?.connection === (row.connection ?? connection)) {
+    const closing = current === projectDashboardKey(row)
+    console.info('[APPS] event=sidebar_app', { project: row.projectId, connection: row.connection ?? 'here', closing })
+    if (closing) {
       useProjectDashboardPage.getState().close()
       return
     }
     useCompanyPageStore.getState().setOpen(false)
-    useProjectDashboardPage.getState().open({ projectId, workspace: row.workspace, path: row.path, title: row.title, removableId: row.removableId, connection: row.connection ?? connection })
+    useProjectDashboardPage.getState().open(row)
     window.dispatchEvent(new Event('close-app-sidebar'))
   }
   const visibleRows = showAll ? rows : rows.slice(0, INLINE_DASHBOARD_LIMIT)
@@ -97,11 +104,14 @@ export function SidebarProjectDashboards({ projectId, connection, preferences = 
       <ChevronRight aria-hidden="true" className={`ml-auto h-3 w-3 shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} />
     </button>
     {open && <div role="list" className="pl-3">
-      {visibleRows.map(row => <button key={row.key} role="listitem" type="button" title={row.title} onClick={() => show(row)} aria-current={current === row.key ? 'page' : undefined} className={`${sidebarNestedAgentRowClass} gap-1.5 pr-2 hover:bg-muted hover:text-foreground ${current === row.key ? 'bg-muted text-foreground' : 'text-muted-foreground'}`}>
-        {/* Motion pages live only here (owner, 9 Dec), marked with a play icon. */}
-        {row.motion && <CirclePlay aria-label="Motion" className="h-3 w-3 shrink-0" />}
-        <span className="truncate">{row.title}</span><SidebarPlace connection={row.connection ?? connection} space={row.space}/>
-      </button>)}
+      {visibleRows.map(row => {
+        const key = projectDashboardKey(row)
+        return <button key={key} role="listitem" type="button" title={row.title} onClick={() => show(row)} aria-current={current === key ? 'page' : undefined} className={`${sidebarNestedAgentRowClass} gap-1.5 pr-2 hover:bg-muted hover:text-foreground ${current === key ? 'bg-muted text-foreground' : 'text-muted-foreground'}`}>
+          {/* Motion pages live only here (owner, 9 Dec), marked with a play icon. */}
+          {row.motion && <CirclePlay aria-label="Motion" className="h-3 w-3 shrink-0" />}
+          <span className="truncate">{row.title}</span><SidebarPlace connection={row.connection} space={row.space}/>
+        </button>
+      })}
       {hasMore && <button type="button" onClick={() => setShowAll(value => !value)} className={`${sidebarNestedAgentRowClass} font-medium text-primary hover:bg-muted`}>
         <span>{showAll ? 'Show fewer' : `All ${rows.length} apps…`}</span>
       </button>}

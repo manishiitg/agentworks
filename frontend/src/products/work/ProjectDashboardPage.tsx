@@ -6,7 +6,7 @@ import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
 import api from '../../services/api'
 import { ReportView } from '../../components/workflow/ReportViewer'
 import { useChatStore } from '../../stores/useChatStore'
-import { useProjectDashboardPage, type ProjectDashboardPage as OpenPage } from './projectDashboardOpen'
+import { projectDashboardKey, useProjectDashboardPage, type ProjectDashboardPage as OpenPage } from './projectDashboardOpen'
 import { MotionDashboardVideoActions, useMotionPage } from './MotionDashboardVideos'
 
 const iconButton = 'inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-background/95 text-muted-foreground shadow-sm backdrop-blur-sm transition-colors hover:bg-muted hover:text-foreground'
@@ -32,7 +32,7 @@ async function openInBrowser(workspace: string, path?: string) {
 export default function ProjectDashboardPage() {
   const page = useProjectDashboardPage(state => state.page)
   if (!page) return null
-  return <DashboardPage key={`${page.workspace}|${page.path || ''}`} page={page} />
+  return <DashboardPage key={projectDashboardKey(page)} page={page} />
 }
 
 function DashboardPage({ page }: { page: OpenPage }) {

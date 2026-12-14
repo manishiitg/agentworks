@@ -10,7 +10,7 @@ const projects = new Map<string, string>()
 const folders = new Map<string, string[]>()
 // A server project's dashboard opened full width from the left menu (owner, 4 Dec: "online same as mac"): its folder
 // routes to that server while the page is open, without opening the project itself.
-const pageFolders = new Map<string, string>()
+let pageFolder: { path: string; connection?: string } | undefined
 let sessionProject: (sessionId: string) => string | undefined = () => undefined
 let openProject: () => string | null | undefined = () => undefined
 // When a chat inside a Mac project runs on another server or SSH machine (#6730),
@@ -29,7 +29,8 @@ const removed = (connectionId: string) => saved !== undefined && !saved.has(conn
 
 export function setSavedConnections(ids?: readonly string[]) {
   saved = ids && new Set(ids)
-  for (const routes of [sessions, projects, serverListed, pageFolders]) {
+  if (pageFolder?.connection && removed(pageFolder.connection)) pageFolder = undefined
+  for (const routes of [sessions, projects, serverListed]) {
     for (const [key, connection] of routes) if (removed(connection)) routes.delete(key)
   }
   for (const project of folders.keys()) if (!projects.has(project)) folders.delete(project)
@@ -37,11 +38,10 @@ export function setSavedConnections(ids?: readonly string[]) {
 
 export function registerRemoteSession(sessionId: string, connectionId: string) { if (!removed(connectionId)) sessions.set(sessionId, connectionId) }
 
-/** The dashboard page's folder on another connection, or none (a project here, or the page closed). */
+/** An open local page must also override a same-path remote chat. Closing releases the override. */
 export function setRemoteDashboardFolder(folder?: string, connectionId?: string) {
-  pageFolders.clear()
   const clean = folder?.replace(/^\/+|\/+$/g, '')
-  if (clean && connectionId) pageFolders.set(clean, connectionId)
+  pageFolder = clean ? { path: clean, connection: connectionId } : undefined
 }
 
 /** A project that lives on another connection and opens in this window, with its workspace and files folders. */
@@ -85,8 +85,13 @@ export function setPlaceProjects(ids: readonly string[]) {
   for (const id of ids) placeProjects.add(id)
 }
 
+/** An in-place registration cannot override either source of window-owned IDs. */
+export function windowOwnsProject(projectId: string): boolean {
+  return windowListed.has(projectId) || placeProjects.has(projectId)
+}
+
 export function remoteProjectConnection(projectId?: string | null): string | undefined {
-  if (!projectId || windowListed.has(projectId) || placeProjects.has(projectId)) return undefined
+  if (!projectId || windowOwnsProject(projectId)) return undefined
   return projects.get(projectId) ?? serverListed.get(projectId)
 }
 
@@ -106,9 +111,7 @@ export function remoteSessionConnection(sessionId?: string | null): string | und
 export function folderConnection(path: unknown): string | undefined {
   if (typeof path !== 'string' || !path) return undefined
   const clean = path.replace(/^\/+/, '')
-  for (const [folder, connection] of pageFolders) {
-    if (clean === folder || clean.startsWith(`${folder}/`)) return connection
-  }
+  if (pageFolder && (clean === pageFolder.path || clean.startsWith(`${pageFolder.path}/`))) return pageFolder.connection
   if (activePaneProject) {
     const paneConn = remoteProjectConnection(activePaneProject)
     if (paneConn && folders.get(activePaneProject)?.some(folder => clean === folder || clean.startsWith(`${folder}/`))) {
@@ -131,7 +134,7 @@ function decoded(value: string): string { try { return decodeURIComponent(value)
 /** Which connection a request belongs to, from the project, chat or folder it names; undefined keeps it on the
  * window's own server. Requests that name none of them (menu, settings, account) never leave this Mac. */
 export function remoteRequestConnection(request: { url?: string; params?: unknown; headers?: unknown; data?: unknown }): string | undefined {
-  if (!sessions.size && !projects.size && !serverListed.size && !pageFolders.size) return undefined
+  if (!sessions.size && !projects.size && !serverListed.size && !pageFolder) return undefined
   const url = request.url || ''
   const path = url.split('?')[0]
   const query = new URLSearchParams(url.includes('?') ? url.slice(url.indexOf('?') + 1) : '')
@@ -162,7 +165,7 @@ export function remoteRequestConnection(request: { url?: string; params?: unknow
   if (namedProject) {
     // This window's own project stays here even while a teammate's server agent is its open chat (the left menu's
     // group change for a Mac project went to the Team server and was refused).
-    if (windowListed.has(namedProject) || placeProjects.has(namedProject)) return undefined
+    if (windowOwnsProject(namedProject)) return undefined
     const own = remoteProjectConnection(namedProject)
     if (own) return own
     // A server project restored before it was registered still follows its own chat, never another project's.

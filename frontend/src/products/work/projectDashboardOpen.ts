@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
 import { setRemoteDashboardFolder } from '../../utils/remoteSessions'
 
 /** A project's dashboard opened from the left menu (owner, 29 Nov: "open a full width dashboard… that's why we add
@@ -7,6 +8,11 @@ import { setRemoteDashboardFolder } from '../../utils/remoteSessions'
  * keeping open in new tab"). A project on another connection (an online project seen from the Mac) opens the same way
  * (owner, 4 Dec): its connection routes the page's requests to that server while it is open. */
 export type ProjectDashboardPage = { removableId?: string; projectId: string; workspace: string; path?: string; title: string; connection?: string }
+/** Selection, navigation and the mounted report must agree even when two servers use the same path. */
+export function projectDashboardKey(page: ProjectDashboardPage) {
+  return JSON.stringify([page.connection ?? getRawActiveWorkspaceId(), page.projectId, page.workspace, page.path || ''])
+}
+
 export const useProjectDashboardPage = create<{ page: ProjectDashboardPage | null; open: (page: ProjectDashboardPage) => void; close: () => void }>(set => ({
   page: null,
   // Set before the page renders, so its first reads already go to the right server.
