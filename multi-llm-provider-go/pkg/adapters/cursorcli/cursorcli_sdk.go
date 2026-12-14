@@ -96,6 +96,9 @@ type cursorSDKEvent struct {
 	Attempt int `json:"attempt"`
 	// mcp_blocked: MCP servers the team's Cursor policy refused; the bridge runs without them.
 	Servers []string `json:"servers"`
+	// tool_approval (SDK 1.6 onToolApproval): one operation Auto-review asks the attending person about.
+	RequestID string          `json:"request_id"`
+	Approval  json.RawMessage `json:"approval"`
 }
 
 // cursorRememberedParams keeps, per Cursor account and model, the default settings a start found in the account's
@@ -922,6 +925,15 @@ func (c *CursorCLIAdapter) consumeSDKTurn(ctx context.Context, s *cursorSDKSessi
 	} else if goalTurn.end {
 		request["goal_end"] = cursorGoalEndNote
 	}
+	// SDK 1.6: in an Auto-review chat with someone watching this turn, what Auto-review would refuse is asked of
+	// them instead. Unattended turns (schedules, agent messages) keep Auto-review's refusal (#6887).
+	approvals := llmtypes.CodingAgentAutoReviewForSession(ctx, owner) && llmtypes.CodingAgentQuestionsAvailable(ctx)
+	if approvals {
+		request["approvals"] = true
+	}
+	if c.logger != nil && llmtypes.CodingAgentAutoReviewForSession(ctx, owner) {
+		c.logger.Infof("[NATIVE_APPROVAL] provider=cursor-cli session=%s event=turn approvals=%t", owner, approvals)
+	}
 	if err := p.send(request); err != nil {
 		return nil, err
 	}
@@ -950,6 +962,15 @@ func (c *CursorCLIAdapter) consumeSDKTurn(ctx context.Context, s *cursorSDKSessi
 		select {
 		case event := <-p.events:
 			switch event.Type {
+			case "tool_approval":
+				// Answered off the event loop: the run keeps streaming while the card waits.
+				go func(id string, raw json.RawMessage) {
+					approved, reason := cursorToolApproval(ctx, owner, raw)
+					_ = p.send(map[string]any{"type": "tool_approval_answer", "request_id": id, "approved": approved, "reason": reason})
+				}(event.RequestID, event.Approval)
+				continue
+			case "tool_approval_cancel":
+				continue
 			case "delta":
 				kind := llmtypes.StreamChunkTypeContent
 				if event.Kind == "thinking" {

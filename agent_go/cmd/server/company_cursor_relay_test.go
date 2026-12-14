@@ -8,6 +8,7 @@ func TestCursorRelayAllowsTeamReposButNotChats(t *testing.T) {
 	for path, want := range map[string]bool{
 		"aiserver.v1.DashboardService/GetTeamReposOrEmptyIfNotInTeam": true,
 		"agent.v1.AgentService/RunSSE":                                true,
+		"aiserver.v1.AiService/AvailableModels":                       true,
 		"aiserver.v1.AiService/GetConversationSummary":                false,
 		"agent.v1.AgentService/ListAgents":                            false,
 	} {

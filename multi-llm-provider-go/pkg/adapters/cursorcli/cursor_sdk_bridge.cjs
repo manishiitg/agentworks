@@ -5,6 +5,7 @@
 // helper_progress, reconnect, mcp_blocked. The SDK logs to stdout
 // too, so every protocol line carries a marker and Go ignores the rest.
 const { createInterface } = require('node:readline');
+const { randomUUID } = require('node:crypto');
 const emit = value => process.stdout.write('\u0001aw ' + JSON.stringify(value) + '\n');
 const short = error => String(error?.message || error || 'Error').split('\n')[0].slice(0, 300);
 // Slow IPv6/NAT64 networks: Node gives each address 250 ms to connect, so every Cursor request can time out
@@ -428,6 +429,20 @@ async function main() {
   // So a turn waits for every steer's outcome before it ends, and answers each one the run did not
   // take (or never confirmed) as a follow-up: an accepted message is never dropped.
   let steers = [], steerIntakes = Promise.resolve();
+  // SDK 1.6 onToolApproval: in an Auto-review turn someone is watching, what Auto-review would refuse goes to that
+  // person (Go shows the approval card). Unattended turns never set it, so Auto-review refuses as before.
+  const toolApprovals = new Map();
+  const onToolApproval = async (approval, context) => {
+    const rejected = reason => ({ kind: 'rejected', reason });
+    if (context?.signal?.aborted) return rejected('The run was cancelled.');
+    const id = randomUUID();
+    const answer = new Promise(resolve => toolApprovals.set(id, resolve));
+    const abort = () => { toolApprovals.get(id)?.(rejected('The run was cancelled.')); toolApprovals.delete(id); emit({ type: 'tool_approval_cancel', request_id: id }); };
+    context?.signal?.addEventListener('abort', abort, { once: true });
+    emit({ type: 'tool_approval', request_id: id, approval });
+    try { return await answer; }
+    finally { context?.signal?.removeEventListener('abort', abort); toolApprovals.delete(id); }
+  };
   const settle = (entry, outcome) => {
     if (entry.settled) return;
     entry.settled = true;
@@ -474,6 +489,7 @@ async function main() {
   lines.on('line', line => {
     const request = JSON.parse(line);
     if(request.type==='image_frame'){imageFrames.accept(request);return;}
+    if (request.type === 'tool_approval_answer') { toolApprovals.get(request.request_id)?.(request.approved === true ? { kind: 'approved' } : { kind: 'rejected', reason: String(request.reason || 'Not approved.') }); toolApprovals.delete(request.request_id); return; }
     if (request.type === 'stop_shell') { emit({ type: 'shell_stopped', id: request.id, accepted: terminals?.stop(request.shell_id) === true }); return; }
     // A compaction is not a person's turn: the host keeps the message for the next one.
     if (summarizing && request.type === 'steer') { emit({ type: 'steer_accepted', id: request.id, accepted: false }); return; }
@@ -621,6 +637,7 @@ async function main() {
           // Reassert the selected variant on every turn, including resumed/follow-up runs.
           model: start.model,
           ...(turnMode ? { mode: turnMode } : {}),
+          ...(request.approvals ? { local: { onToolApproval } } : {}),
           onDelta: ({ update }) => {
             if (update.type === 'turn-ended') observation.afterEnd = true;
             if (update.type === 'text-delta' || update.type === 'tool-call-started') streamed = true;
@@ -691,7 +708,7 @@ async function main() {
             if (!/already has active run/i.test(short(error)) && error?.name !== 'AgentBusyError') throw error;
             const cancelled = await cancelStale(agent.agentId).catch(() => false);
             emit({ type: 'stale', agent_id: agent.agentId, action: cancelled ? 'cancelled' : 'forced' });
-            run = await agent.send(await imageFrames.message(text), cancelled ? sendOptions : { ...sendOptions, local: { force: true } });
+            run = await agent.send(await imageFrames.message(text), cancelled ? sendOptions : { ...sendOptions, local: { ...sendOptions.local, force: true } });
           }
           if (turnMode) sentMode = turnMode;
         }
