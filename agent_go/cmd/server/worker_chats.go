@@ -102,6 +102,7 @@ func workerTurnFor(ctx context.Context, owner, sessionID string, tab chatContext
 func (api *StreamingAPI) markWorkerTurn(sessionID string, w workerTurn) func() {
 	api.closeWorkerQuestions(sessionID, w.ParentName)
 	api.workerForwardAnswered(sessionID, w.ParentName)
+	setWorkerKept(sessionID, false, "parent_message")
 	api.resolveNextCard(sessionID, "", "parent_turn")
 	workerTurns.Store(sessionID, w)
 	return func() { workerTurns.CompareAndDelete(sessionID, w) }

@@ -255,6 +255,7 @@ func (api *StreamingAPI) workerNextCardAfterTurn(sessionID, trigger string, pers
 	}
 	parentName := workerParentName(ctx, owner, tab.ProfileID, tab.Identity.ForkedFrom)
 	plan := planWorkerForwardFor(tab.Identity, parentName, "next_card", trigger, false, false, personTurn)
+	plan.keptWithPerson(sessionID)
 	if plan.Reason != "" {
 		if plan.Reason != "not_worker" {
 			log.Printf("[WORKER_FORWARD] event=kept session=%s prompt=%s parent=%s reason=%s kind=next_card", sessionID, workerNextCardPromptID, plan.ParentKey, plan.Reason)
@@ -384,6 +385,7 @@ func (api *StreamingAPI) workerNextCardAction(sessionID, action string) error {
 	switch action {
 	case "keep":
 		api.dropWorkerNextCard(sessionID, "keep_for_me")
+		setWorkerKept(sessionID, true, "keep_for_me")
 		return nil
 	case "now":
 		if !api.forwardNextCardToParent(sessionID, card, "person") {

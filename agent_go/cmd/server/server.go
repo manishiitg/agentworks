@@ -2639,6 +2639,10 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 	// Chat sessions are in-memory only — tracked via activeSessions map
 	// below. No persistent session metadata.
 
+	if idleRun == nil && (isScheduledCrewChatDelivery(r.Context()) || isScheduledSessionIdentity("", req.TriggeredBy)) {
+		// A scheduled turn ends a worker's Keep for me hold (worker_forward_hold.go).
+		setWorkerKept(sessionID, false, "scheduled")
+	}
 	if idleRun == nil && !req.IsAutoNotification && !strings.EqualFold(strings.TrimSpace(req.TriggeredBy), "cron") {
 		api.clearSessionStopped(sessionID)
 		delivered, _ := r.Context().Value(deliveredAgentMessageKey{}).(map[string]interface{})
