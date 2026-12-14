@@ -74,9 +74,7 @@ type crewTeamTabReply struct {
 	// Trackers are where the Team tracks work: its Ship it file's tracker and those found from its agents' work.
 	Trackers     []apicontract.TeamTracker     `json:"trackers,omitempty"`
 	PendingForks []apicontract.TeamPendingFork `json:"pending_forks,omitempty"`
-	// PanelTabs: which tabs this viewer gets and which opens first; the app only renders them (#7830).
-	PanelTabs *apicontract.TeamPanelTabs `json:"panel_tabs,omitempty"`
-	// TeamPanel: the panel without tabs (#8102), behind the team_brain flag.
+	// TeamPanel: the Team panel without tabs (#8102): online count, ⚙ menu and the slim onboarding lines.
 	TeamPanel *apicontract.TeamPanelView `json:"team_panel,omitempty"`
 }
 
@@ -269,11 +267,8 @@ func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabR
 }
 
 func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, recordedLocal bool) (out crewTeamTabReply) {
-	// The panel's tabs follow everything else in the reply, on every return path (#7830).
-	defer func() {
-		out.PanelTabs = crewTeamPanelTabsFor(ctx, t, viewer, &out)
-		out.TeamPanel = crewTeamPanelFor(ctx, t, viewer, &out)
-	}()
+	// The panel follows everything else in the reply, on every return path (#8102).
+	defer func() { out.TeamPanel = crewTeamPanelFor(ctx, t, viewer, &out) }()
 	// #2965 speed: where a slow Team tab spends its time (cumulative ms at each step).
 	start, laps := time.Now(), []string{}
 	lap := func(step string) { laps = append(laps, fmt.Sprintf("%s=%d", step, time.Since(start).Milliseconds())) }

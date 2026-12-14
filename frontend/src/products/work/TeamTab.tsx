@@ -6,8 +6,8 @@ import { captureChatIdentity } from '../../utils/chatIdentity'
 import { PagePinMenu } from './PagePinMenu'
 import { PROJECT_PAGE_BODY, ProjectBackButton, ProjectPageHeader } from '../../components/workspace/ProjectPageHeader'
 import { Avatar, type AvatarFields } from '../../components/ui/Avatar'
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { ChevronRight, Folder, Loader2, Sparkle, Terminal, X } from 'lucide-react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { ChevronRight, Folder, Loader2, Terminal, X } from 'lucide-react'
 import { useLiveRefetch } from '../../hooks/useLiveRefetch'
 import api, { getAuthToken, getDesktopApiBaseUrl } from '../../services/api'
 import { desktopMachineRequest } from '../../services/desktopConnections'
@@ -25,15 +25,14 @@ import { TeamWizard } from './TeamWizard'
 import { TeamKit } from './TeamKit'
 import { TeamAlwaysOnAgents } from './TeamAlwaysOnAgents'
 import { useCatchUpActivity } from './useCatchUpActivity'
-import { TeamHubToday } from './TeamHubToday'
 import { CrewTeamPanel } from './CrewTeamPanel'
 import type { PeopleListSlot } from './TeamPanel'
 import { TeamHubLiveBoard } from './TeamHubLiveBoard'
 import { useTeamSetupsList } from './useTeamSetupsList'
-import { TeamRequests } from './TeamRequests'
 import ProfileSettings from '../../components/workspace/ProfileSettings'
 import { InviteShareList } from './InviteShareList'
 import { TeamPanelHeader, TeamPanelLines } from './TeamPanelShell'
+import type { TeamPanelView } from '../../generated/team'
 import { CatchUpSheet } from './CatchUpSheet'
 import { teamCanReadChat } from './catchUpDraft'
 import { applyInviteShares, shareableAgents, useInviteShareTicks } from './inviteShares'
@@ -141,19 +140,18 @@ export function teamSettlingServer(projectId: string): string {
 }
 
 type TeamDestination = CrewTeamSection | 'settings' | 'context'
-const olderServerTabs = (macTeam: boolean, todo?: number) => ({
-  open: 'today',
-  tabs: [{ key: 'today', label: 'Catch up' }, { key: 'people', label: 'People' }],
-  more: macTeam
-    ? [{ key: 'onboarding', label: 'Onboarding', count: todo || 0 }, { key: 'context', label: 'Context' }, { key: 'online', label: 'Always-on agents' }, { key: 'sync', label: 'Files' }, { key: 'instructions', label: 'Instructions' }, { key: 'settings', label: 'Team settings' }]
-    : [{ key: 'agents', label: 'Search people and agents' }],
-})
-// Sections inside a tab: Working now and Search agents open People.
-const insidePeople: TeamDestination[] = ['live', 'agents']
+// Places inside the people list itself (Working now, Search agents) open the list, not a sheet.
+const insidePeople: TeamDestination[] = ['people', 'live', 'agents']
+// A Team server older than the app sends no team_panel (a Mac reads its Team from the Team's server): the same panel,
+// counted from the people the server sent, with the full menu, so it is never only a people list.
+const panelFrom = (view: TeamTabView): TeamPanelView => view.team_panel ?? {
+  online: view.people.filter(person => person.you || person.presence?.online).length,
+  menu: [{ key: 'context', label: 'Team context' }, { key: 'sync', label: 'Files', note: 'Instructions' },
+    ...(view.panel_kind === 'mac_team' ? [{ key: 'onboarding' as const, label: 'Onboarding steps' }] : []), { key: 'settings', label: 'Team settings' }],
+}
 
 export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, people, initialTab, inline }: { inline?: { onPlugins?: () => void; roster: (catchUp: (users?: string[]) => void, list?: PeopleListSlot) => ReactNode; select: (id?: string) => void }; projectId: string; goOnline?: TeamGoOnline; onBack?: () => void; agents?: ReactNode; people?: ReactNode; workspacePath?: string; initialTab?: CrewTeamSection }) {
   const state = useTeamTab(projectId)
-  const tabId = useId()
   const [section, setSection] = useState<{ project: string; tab: TeamDestination } | undefined>(() => {
     const requested = initialTab ?? (inline ? undefined : pendingCrewTeamSection(projectId))
     return requested ? { project: projectId, tab: requested } : undefined
@@ -163,7 +161,7 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
     if (requested) setSection({ project: projectId, tab: requested })
     const open = (event: Event) => {
       const detail = (event as CustomEvent<{ projectId: string; teamSection?: CrewTeamSection }>).detail
-      if (inline && detail?.teamSection !== 'onboarding' && detail?.teamSection !== 'requests' && detail?.teamSection !== 'online') return
+      if (inline && detail?.teamSection !== 'onboarding' && detail?.teamSection !== 'online') return
       if (detail?.projectId === projectId) setSection(detail.teamSection ? { project: projectId, tab: detail.teamSection } : undefined)
     }
     window.addEventListener('agentworks:open-crew-access', open)
@@ -181,16 +179,9 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
   const macTeam = view?.panel_kind === 'mac_team'
   const setups=useTeamSetupsList(target,projectId,macTeam&&!error)
   const requested = section?.project === projectId ? section.tab : undefined
-  // The server decides the tabs, what sits under More and the tab the panel opens on (#7830).
-  // A server older than the app sends no panel_tabs (the Team read goes to the server the Team lives on): show Catch up
-  // and People with every other page as a row, so the panel is never People only.
-  const panelTabs = view?.panel_tabs ?? (hasTeamPanel(view) ? olderServerTabs(macTeam, setups.data?.to_do) : undefined)
   useEffect(() => {
-    if (view && hasTeamPanel(view) && !view.panel_tabs) console.info('[CREW_TEAM] event=panel_tabs_missing', { project: projectId, kind: view.panel_kind })
-  }, [projectId, view?.panel_kind, !!view?.panel_tabs])
-  const teamTabs = (panelTabs?.tabs ?? []) as { key: TeamDestination; label: string; count?: number }[]
-  const moreLinks = (panelTabs?.more ?? []) as { key: TeamDestination; label: string; count?: number }[]
-  const start = (panelTabs?.open || 'today') as TeamDestination
+    if (view && hasTeamPanel(view) && !view.team_panel) console.info('[CREW_TEAM] event=team_panel_missing', { project: projectId, kind: view.panel_kind })
+  }, [projectId, view?.panel_kind, !!view?.team_panel])
   const [notice, setNotice] = useState('') // the server's line after a partly saved wizard, until dismissed
   const [personId, setPersonId] = useState<string>()
   const [liveRefusalNote, setLiveRefusalNote] = useState('')
@@ -241,16 +232,12 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
     <Button size="sm" variant="outline" onClick={retryTeam}>Try again</Button></div> : <p role="status" className="p-4 text-sm text-muted-foreground">Loading Team…</p>
   const { team } = view
   const online = !team.on && !!people
-  // The Team panel without tabs (owner approved mockup, 14 Dec, #8102), when the server sends it (team_brain flag): the
-  // people list is the page, and everything else is a sheet from the ⚙ menu with ‹ Back.
-  const shell = !online && hasTeamPanel(view) ? view.team_panel : undefined
-  const showTabs = !shell && hasTeamPanel(view) && teamTabs.length > 0
-  const known = (key: TeamDestination) => key === 'people' || insidePeople.includes(key) || teamTabs.some(tab => tab.key === key) || moreLinks.some(link => link.key === key)
-  const destination = requested && known(requested) ? requested : start
-  const sheet = shell && requested && requested !== 'today' && requested !== 'people' && !insidePeople.includes(requested) ? requested : undefined
-  const selected: TeamDestination = shell ? sheet ?? 'people' : showTabs ? destination : 'people'
-  const underMore = !shell && moreLinks.some(link => link.key === selected) && !insidePeople.includes(selected)
-  const current = shell ? (sheet ? '' : 'home') : insidePeople.includes(selected) ? 'people' : underMore ? '' : selected
+  // The Team panel (owner approved mockup and "new mock is final", 14 Dec, #8102): no tabs; the people list is the page,
+  // and everything else is a sheet from the ⚙ menu with ‹ Back.
+  const shell = !online && hasTeamPanel(view) ? panelFrom(view) : undefined
+  const sheet = shell && requested && !insidePeople.includes(requested) ? requested : undefined
+  const selected: TeamDestination = sheet ?? (requested && insidePeople.includes(requested) ? requested : 'people')
+  const current = shell && !sheet ? 'home' : sheet ? '' : 'people'
   const working = (view.reachable || []).filter(r => r.activity === 'running' || r.activity === 'waiting').length
   const choose = (tab: TeamDestination) => {
     if (inline) {
@@ -263,41 +250,23 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
   }
   if (team.on) wentOnline.delete(projectId)
   if (view.new_team && !noTeam && !online) return <TeamWizard target={target} onNo={() => setNoTeam(true)} offset={settling ? 1 : 0} />
-  const catchUp = (users?: string[]) => { if (shell) setCatchUpPeople(users); else { choose('today'); setCatchUpPeople(users) } }
+  const catchUp = (users?: string[]) => setCatchUpPeople(users)
   const teamName = team.name || 'This Team'
   return <div data-team-sidebar={inline ? "true" : undefined} className="mx-auto w-full min-w-0 max-w-md text-sm">
     {shell && <div className={inline ? 'pb-1' : 'sticky top-0 z-10 border-b border-border bg-background px-3 py-2'}>
       <TeamPanelHeader name={team.name} panel={shell} back={inline ? undefined : back} pin={inline ? undefined : <PagePinMenu projectId={projectId} page="team"/>} onPick={key => choose(key as TeamDestination)} />
     </div>}
-    {(showTabs || online) && <div className={inline ? 'pb-1' : 'sticky top-0 z-10 space-y-2 border-b border-border bg-background px-3 py-2'}>
+    {online && <div className={inline ? 'pb-1' : 'sticky top-0 z-10 space-y-2 border-b border-border bg-background px-3 py-2'}>
       {!inline && <div className="flex items-center gap-2">
         {back}
-        <div className="min-w-0 flex-1">
-          <h2 className="truncate font-semibold">Team{team.name ? ' · ' + team.name : ''}</h2>
-          {team.on && <p className="text-xs text-muted-foreground">{view.people.length} {view.people.length === 1 ? 'person' : 'people'} · {view.people.filter(p => p.active).length} active</p>}
-        </div>
+        <h2 className="min-w-0 flex-1 truncate font-semibold">Team{team.name ? ' · ' + team.name : ''}</h2>
         <PagePinMenu projectId={projectId} page="team"/>
-      </div>}
-      {showTabs && <div role="tablist" aria-label="Team" className="flex flex-wrap items-center gap-0.5 rounded-lg bg-muted p-1">
-        {teamTabs.map(({ key: tab, label, count }, index) => <button type="button" key={tab} role="tab" id={tabId + tab}
-          aria-selected={current === tab} aria-controls={tabId + 'content'} tabIndex={current === tab ? 0 : -1}
-          onClick={() => choose(tab)}
-          onKeyDown={event => {
-            if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
-            event.preventDefault()
-            const next = (event.key === 'Home' ? teamTabs[0] : event.key === 'End' ? teamTabs[teamTabs.length - 1] : teamTabs[(index + (event.key === 'ArrowLeft' ? -1 : 1) + teamTabs.length) % teamTabs.length]).key
-            choose(next)
-            document.getElementById(tabId + next)?.focus()
-          }}
-          className={`flex-auto rounded-md px-1 py-1.5 text-xs font-medium ${current === tab ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>
-          {label}{tab === 'today' && activity.fresh && <span title="New shared work from teammates"><Sparkle fill="currentColor" role="img" aria-label="New shared work from teammates" className="ml-1 inline-block h-2.5 w-2.5 align-[-0.05em] text-success" /></span>}{!!count && <span className="text-primary"> ({count})</span>}
-        </button>)}
       </div>}
     </div>}
     <div className={inline ? "min-w-0 space-y-3 pt-2" : "min-w-0 space-y-3 p-3"}>
       {notice && <p role="alert" className="flex items-start gap-2 rounded-lg border border-destructive/40 px-3 py-2 text-xs text-destructive"><span className="min-w-0 flex-1">{notice}</span><button type="button" aria-label="Dismiss" onClick={() => setNotice('')} className="shrink-0 hover:text-foreground"><X className="h-3.5 w-3.5" /></button></p>}
-      <div role={showTabs ? 'tabpanel' : undefined} id={tabId + 'content'} aria-labelledby={showTabs && current ? tabId + current : undefined} className="min-w-0 space-y-3">
-        {(underMore || sheet) && <button type="button" className="text-xs font-medium text-primary hover:underline" onClick={() => shell ? setSection(undefined) : choose(start)}>‹ Back</button>}
+      <div className="min-w-0 space-y-3">
+        {sheet && <button type="button" className="text-xs font-medium text-primary hover:underline" onClick={() => setSection(undefined)}>‹ Back</button>}
         {shell && current === 'home' && <>
           <TeamPanelLines panel={shell} target={target} onOnboarding={() => choose('onboarding')} />
           <CatchUpSheet onTeamSent={activity.markSent} inline key={target.project + ':' + (catchUpPeople?.join(',') || '')} projectId={projectId}
@@ -307,13 +276,11 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
             : inline ? inline.roster(catchUp, peopleList)
             : <CrewTeamPanel inline scope={projectId} projectId={projectId} team={state} selectedPerson={personId} onPersonSelect={setPersonId} onPanelView={() => setSection(undefined)} onCatchUp={catchUp} list={peopleList} />}
         </>}
-        {selected === 'requests' && <TeamRequests view={view} target={target} />}
-        {selected === 'today' && <TeamHubToday onTeamSent={activity.markSent} target={target} projectId={projectId} teamState={state} view={view} initialPeople={catchUpPeople} />}
         {current === 'people' && inline?.roster(catchUp, peopleList)}
         {current === 'people' && !inline && <>
           {/* One list (#7981): the roster with each person's role and menu, then the Teams and Add a person. */}
           {!online && (team.on || view.panel_kind === 'online_team') ? <CrewTeamPanel inline scope={projectId} projectId={projectId} team={state} selectedPerson={personId}
-              onPersonSelect={setPersonId} onPanelView={() => choose('people')} onCatchUp={users => { choose('today'); setCatchUpPeople(users) }} list={peopleList} />
+              onPersonSelect={setPersonId} onPanelView={() => choose('people')} onCatchUp={catchUp} list={peopleList} />
             : <PeopleCard view={view} target={target} projectId={projectId} onPerson={setPersonId} />}
           {online && macTeam && <details key={'activity-' + selected} open={selected === 'live'} className={card}>
             <summary className="cursor-pointer font-medium">Working now · {working}</summary>
@@ -342,7 +309,7 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
           </details>}
         </>}
         {selected === 'context' && <TeamContext onAgents={() => choose('online')} key={[captureChatIdentity(), target.connection, target.sshConnection, target.project].join(':')} target={target} projectId={projectId} />}
-        {(selected === 'instructions' || (shell && selected === 'sync')) && <TeamInstructions target={target} projectId={projectId} refreshKey={setups.version} />}
+        {(selected === 'instructions' || selected === 'sync') && <TeamInstructions target={target} projectId={projectId} refreshKey={setups.version} />}
         {selected === 'onboarding' && (setups.error?<p role="alert" className="text-sm text-destructive">{setups.error}</p>:<TeamKit sharedPlugins={macTeam} onPlugins={inline?.onPlugins} workspacePath={workspacePath} key={`${captureChatIdentity()}:${target.connection||''}:${target.project}`} target={target} projectId={projectId} list={setups.data} refreshKey={setups.version} folder={team.folder.folders?.find(item=>!item.file)?.path}/>)}
         {selected === 'online' && liveRefusalNote && <p role="status" className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-foreground">{liveRefusalNote}</p>}
         {selected === 'online' && <TeamAlwaysOnAgents target={target} projectId={projectId} view={view} onSelectTab={tab => setSection({ project: projectId, tab })} onRefusalNote={setLiveRefusalNote} />}
@@ -361,13 +328,6 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
           return <><FolderLine view={view} target={target} projectId={projectId} />{team.on && <CrewWhereRow projectId={projectId} />}{team.folder_access ? <section aria-label="Files" className={card}><div className="flex flex-wrap items-center gap-2"><h3 className="flex-1 font-semibold">Files</h3>{sharedFolder && <button type="button" onClick={() => openCrewFilesFolder(projectId, sharedFolder)} className="team-open-files inline-flex shrink-0 items-center gap-1 rounded-full border border-border px-2.5 py-0.5 text-xs hover:bg-muted"><Folder className="h-3 w-3 text-amber-500" aria-hidden="true" />Open files</button>}<AskButton projectId={projectId} card="sync" /></div><TeamSyncPanel target={target} name={team.name} projectId={projectId} server={view.sync} /></section> : <p className="text-xs text-muted-foreground">Nothing to sync yet.</p>}</>
         })()}
       </div>
-      {/* No More tab (owner, 14 Dec 17:28): what isn't a tab is a row at the bottom of the panel, as the server lists it. */}
-      {showTabs && moreLinks.length > 0 && <nav aria-label="More for this Team" className="divide-y divide-border border-t border-border pt-1">
-        {moreLinks.map(link => <button key={link.key} type="button" aria-current={selected === link.key ? 'page' : undefined} onClick={() => choose(link.key)}
-          className={`flex w-full items-center justify-between rounded-md px-2 py-2 text-left text-xs font-medium hover:bg-muted ${selected === link.key ? 'text-primary' : ''}`}>
-          {link.label}{!!link.count && <span className="ml-1 text-primary">({link.count})</span>}<ChevronRight aria-hidden="true" className="ml-auto h-3.5 w-3.5 text-muted-foreground" />
-        </button>)}
-      </nav>}
     </div>
   </div>
 }

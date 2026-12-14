@@ -3,11 +3,11 @@ import { useState, type ReactNode } from 'react'
 import { ChevronRight, Settings } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
 import { teamChanged, teamFailure, teamRequest, type TeamTarget } from './teamApi'
-import type { TeamPanelTab, TeamPanelView } from '../../generated/team'
+import type { TeamPanelMenuItem, TeamPanelView } from '../../generated/team'
 
 /** The Team panel's header (owner approved mockup "team-panel-mockup", 14 Dec, #8102): no tabs, "Team · name · N online"
  * and one ⚙ menu whose rows the server lists. */
-export function TeamPanelHeader({ name, panel, back, pin, onPick }: { name: string; panel: TeamPanelView; back?: ReactNode; pin?: ReactNode; onPick: (key: TeamPanelTab['key']) => void }) {
+export function TeamPanelHeader({ name, panel, back, pin, onPick }: { name: string; panel: TeamPanelView; back?: ReactNode; pin?: ReactNode; onPick: (key: TeamPanelMenuItem['key']) => void }) {
   return <div className="flex items-center gap-2">
     {back}
     <p className="min-w-0 flex-1 truncate"><span className="font-semibold">Team{name ? ' · ' + name : ''}</span>

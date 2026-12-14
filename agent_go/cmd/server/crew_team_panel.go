@@ -13,15 +13,15 @@ import (
 // crewTeamTodayWindow is how far back a person's agents count as "today" in the Team panel (#8102).
 const crewTeamTodayWindow = 24 * time.Hour
 
-// crewTeamPanelFor is the Team panel without tabs (owner approved 14 Dec, #8102), behind the team_brain flag: each
+// crewTeamPanelFor is the Team panel without tabs (owner approved 14 Dec, #8102), for everyone (owner, 19:14: no test flag): each
 // person's today line, how many people are online, the ⚙ menu and the slim onboarding lines. The app only shows it.
 func crewTeamPanelFor(ctx context.Context, t crewTeam, viewer string, out *crewTeamTabReply) *apicontract.TeamPanelView {
 	macTeam := out.PanelKind == "mac_team"
-	if (!macTeam && out.PanelKind != "online_team") || !teamBrainOn() {
+	if !macTeam && out.PanelKind != "online_team" {
 		return nil
 	}
 	crewTeamFillToday(out, time.Now())
-	panel := &apicontract.TeamPanelView{Menu: []apicontract.TeamPanelTab{}}
+	panel := &apicontract.TeamPanelView{Menu: []apicontract.TeamPanelMenuItem{}}
 	today := 0
 	for _, p := range out.People {
 		if p.You || (p.Presence != nil && p.Presence.Online) {
@@ -53,15 +53,15 @@ func crewTeamPanelFor(ctx context.Context, t crewTeam, viewer string, out *crewT
 		} else if sources > 1 {
 			note = fmt.Sprintf("%d sources", sources)
 		}
-		panel.Menu = append(panel.Menu, apicontract.TeamPanelTab{Key: "context", Label: "Team context", Note: note},
-			apicontract.TeamPanelTab{Key: "sync", Label: "Files", Note: "Instructions"})
+		panel.Menu = append(panel.Menu, apicontract.TeamPanelMenuItem{Key: "context", Label: "Team context", Note: note},
+			apicontract.TeamPanelMenuItem{Key: "sync", Label: "Files", Note: "Instructions"})
 		owner := viewer == t.OwnerID
 		if owner || steps > 0 {
-			panel.Menu = append(panel.Menu, apicontract.TeamPanelTab{Key: "onboarding", Label: "Onboarding steps"})
+			panel.Menu = append(panel.Menu, apicontract.TeamPanelMenuItem{Key: "onboarding", Label: "Onboarding steps"})
 		}
 		panel.SetUpOnboarding = owner && steps == 0 && !crewTeamOnboardingHintDismissed(viewer, t.ProjectID)
 	}
-	panel.Menu = append(panel.Menu, apicontract.TeamPanelTab{Key: "settings", Label: "Team settings"})
+	panel.Menu = append(panel.Menu, apicontract.TeamPanelMenuItem{Key: "settings", Label: "Team settings"})
 	keys := make([]string, 0, len(panel.Menu))
 	for _, item := range panel.Menu {
 		keys = append(keys, item.Key)
