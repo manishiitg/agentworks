@@ -46,6 +46,12 @@ import type {
   WorkflowScheduleSummary,
 } from '../generated/sessions'
 import type { PollingEvent, RuntimeSnapshot, TerminalSnapshot } from '../../shared/session/types'
+
+// Workflow run-folder state types are generated from agent_go/pkg/apicontract/workflow_state.go.
+import type { ActiveWorkflowExecution, RunFolderInfo, Variable, VariablesManifest, WorkflowPhase, WorkflowWorkspaceState, WorkflowWorkspaceStateResponse } from '../generated/workflow-state';
+export type { ActiveWorkflowExecution, RunFolderInfo, RunMetadata, RunMetadataFailedStep, RunMetadataLLM, RunMetadataModels, RunPythonAgent, RunPythonAsk, RunPythonEvidence, RunPythonResumeCall, RunPythonStep, StepProgress, Variable, VariableGroup, VariablesManifest, WorkflowPhase, WorkflowPhaseOption, WorkflowWorkspaceState, WorkflowWorkspaceStateResponse } from '../generated/workflow-state';
+export type WorkspaceStateResponse = WorkflowWorkspaceStateResponse;
+export type WorkspaceState = WorkflowWorkspaceState;
 export type {
   AgentContextRef,
   AgentProfileChatRequest,
@@ -1546,21 +1552,6 @@ export interface WorkflowStatusResponse {
 }
 
 // Workflow Constants API types
-export interface WorkflowPhaseOption {
-  id: string;
-  label: string;
-  description: string;
-  group: string;
-  default: boolean;
-}
-
-export interface WorkflowPhase {
-  id: string;
-  title: string;
-  description: string;
-  options?: WorkflowPhaseOption[];
-}
-
 export interface CapabilitiesResponse {
   native_goals?: Record<string, boolean>;
   /** Programs whose chats run a message in their own plan mode (the Plan switch, /plan). */
@@ -1630,7 +1621,7 @@ export interface WorkflowConstantsResponse {
 }
 
 // Workflow Run Folders API types
-// RunFolderInfo is defined below (near WorkspaceState) with metadata field
+// RunFolderInfo is generated (generated/workflow-state.ts).
 
 export interface RunFoldersResponse {
  default_run_folder?: string;
@@ -1683,28 +1674,6 @@ export const ExecutionStrategy = {
 } as const;
 
 // Variable Groups API types
-export interface Variable {
-  name: string;
-  value?: string;  // Optional workflow default
-  type?: 'string' | 'integer' | 'number' | 'boolean' | 'object' | 'array';
-  required?: boolean;
-  schema?: Record<string, unknown>;
-  description: string;
-}
-
-export interface VariableGroup {
-  name: string;  // Unique identifier and display label
-  values: Record<string, string>;  // Variable name -> value mapping
-  enabled?: boolean; // Retired execution flag; saved values have no enabled state.
-}
-
-export interface VariablesManifest {
-  objective: string;  // Templated objective with {{VARS}}
-  variables: Variable[];  // Variable definitions
-  groups?: VariableGroup[];  // Array of variable groups (multi-group mode)
-  extraction_date: string;
-}
-
 export interface VariableGroupsResponse {
   success: boolean;
   manifest?: VariablesManifest;
@@ -2109,148 +2078,6 @@ export interface ParsedReportPlan {
 }
 
 // Consolidated workspace state (NEW - single API call for all workspace data)
-export interface WorkspaceStateResponse {
-  success: boolean;
-  data?: WorkspaceState;
-  error?: string;
-}
-
-export interface WorkspaceState {
- default_run_folder?: string;
-  run_folders: RunFolderInfo[];
-  variables_manifest?: VariablesManifest;
-  phases: WorkflowPhase[];
-  active_executions?: ActiveWorkflowExecution[];
-}
-
-export interface ActiveWorkflowExecution {
-  query_id: string;
-  session_id: string;
-  preset_query_id?: string;
-  workspace_path: string;
-  run_folder?: string;
-  triggered_by: string;
-  started_at: string;
-}
-
-export interface RunMetadataLLM {
-  provider?: string;
-  model_id?: string;
-}
-
-export interface RunMetadataModels {
-  allocation_mode?: string; // "manual" or "tiered"
-  execution_llm?: RunMetadataLLM;
-  builder_llm?: RunMetadataLLM;
-  tier_1?: RunMetadataLLM;
-  tier_2?: RunMetadataLLM;
-  tier_3?: RunMetadataLLM;
-  temp_override?: RunMetadataLLM;
-  temp_override_2?: RunMetadataLLM;
-}
-
-/** One @step or agent call a Python run recorded in its own metadata (so a run still lists its steps when no inspection rows exist). */
-export interface RunPythonStep {
-  execution_id: string;
-  id: string;
-  name: string;
-  source_call?: string;
-  started_at: string;
-  completed_at?: string;
-  duration_ms?: number;
-  status: string; // "running", "completed", "failed"
-  detail?: string;
-  log_note?: string;
-  /** Shared by the steps one parallel() call ran at the same time. */
-  parallel_group?: string;
-}
-
-/** One agent() call of a Python run and the step it ran in (#6485); its activity is read on demand. */
-export interface RunPythonAgent {
-  id: string;
-  name: string;
-  provider?: string;
-  model?: string;
-  source_call?: string;
-  step_execution_id?: string;
-  step_name?: string;
-  conversation_id?: string;
-  started_at: string;
-  completed_at?: string;
-  duration_ms?: number;
-  status: string; // "running", "completed", "failed"
-  detail?: string;
-}
-
-/** A check() or notify() a Python run recorded in its own metadata (the latest 200). */
-export interface RunPythonEvidence {
-  step_execution_id?: string;
-  step_name?: string;
-  id: string;
-  kind: 'check' | 'notify';
-  at: string;
-  name?: string;
-  ok?: boolean;
-  detail: string;
-  source_call?: string;
-}
-
-export interface RunMetadata {
-  /** Server-recorded Crew asks. Reply bytes stay in answer_file, read only when opened. */
-  python_asks?: Record<string, {
-    id: string;
-    crew: string;
-    status: string;
-    inbox_id?: string;
-    message_id?: string;
-    reply_message_id?: string;
-    detail?: string;
-    log_file?: string;
-    answer_file?: string;
-  }>;
-  /** Current server-computed eligibility; full Resume admission may still refuse. */
-  can_resume?: boolean;
-  python_resume_calls?: Array<{ key: string; action: string; reused: boolean; reason: string; execution_id: string; at: string; source_call?: string }>;
-  created_at: string;
-  /** The attempt that produced this run folder. */
-  execution_id?: string;
-  python_steps?: Record<string, RunPythonStep>;
-  python_agents?: Record<string, RunPythonAgent>;
-  python_evidence?: RunPythonEvidence[];
-  started_at?: string;
-  completed_at?: string;
-  duration_ms?: number;
-  status: string; // "running", "completed", "failed", "canceled"
-  /** The server's trigger: "cron", "webhook", "interactive", "external", "email", "manual", ... (#6485). */
-  triggered_by?: string;
-  /** The earlier execution this run resumed, when it is a Resume. */
-  resume_of?: string;
-  /** The schedule's or webhook's name, when one started the run. */
-  trigger_label?: string;
-  /** Why the run did not finish, and the Python step it failed at. */
-  error?: string;
-  failed_step?: { id: string; name: string };
-  /** A person stopped the run (its status stays "failed"). */
-  stopped?: boolean;
-  /** The chat session the run's notify() updates went to. */
-  updates_to?: string;
-  /** The saved setting (input preset) the run started with; a workflow's tasks are named by their saved settings. */
-  input_preset?: string | null;
-  models?: RunMetadataModels;
-}
-
-export interface RunFolderInfo {
-  name: string;
-  metadata?: RunMetadata;
-}
-
-export interface WorkflowPhase {
-  id: string;
-  title: string;
-  description: string;
-  options?: WorkflowPhaseOption[];
-}
-
 /** One additional Google Workspace service (beyond Gmail) a connection is
  *  authorized for, and at what access level. */
 export interface GoogleServiceGrant {
