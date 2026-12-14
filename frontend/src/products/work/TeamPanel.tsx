@@ -1,3 +1,4 @@
+import { OnlineProjectRow } from './OnlineProjectRow'
 import { agentPurposeTooltip } from '../../utils/agentPurposeTooltip'
 import type { TeamOnlineProject, TeamOverlap, TeamPairRequest, TeamTabPerson, TeamTarget, WorkContext } from './teamApi'
 import { TeamSidebarRowActions } from './TeamSidebarRowActions'
@@ -175,6 +176,7 @@ export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agen
     </div>
    })}
    {files}
+   {target&&!target.sshConnection&&<OnlineProjectRow key={JSON.stringify(target)} target={target} current={onlineProjects.map(p=>p.name).join(", ")} />}
    {linkedProjects}
   </section>
  }
@@ -220,6 +222,7 @@ export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agen
      </div>})}
    </>}
    {!selected&&files&&<div className={teammates.length+onlineProjects.length>0?'border-t border-border/60 pt-2':undefined}>{files}</div>}
+   {!selected&&target&&!target.sshConnection&&<OnlineProjectRow key={JSON.stringify(target)} target={target} current={onlineProjects.map(p=>p.name).join(", ")} />}
    {!selected&&linkedProjects}
   </>}
   {view==='agents'&&<><input type="search" name="team-agents-search" aria-label="Search Team agents" placeholder="Search agents or people…" value={query} onChange={e=>setQuery(e.target.value)} className="w-full rounded border border-border bg-background px-2 py-1.5 text-xs"/><div aria-label="All Team agents" className="space-y-0.5">{results.map(row=>agent(row))}{!results.length&&<p className="text-xs text-muted-foreground">No matching agents.</p>}</div></>}
