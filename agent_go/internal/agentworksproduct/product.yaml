@@ -364,6 +364,9 @@ chat:
       - get_workflow
       - get_settings
       - get_secret_sources
+      - settings_list_linked_projects
+      - settings_link_project
+      - settings_unlink_project
       - browser_connections
       - appearance
       - profile_picture

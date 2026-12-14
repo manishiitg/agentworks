@@ -34,6 +34,24 @@
   },
   {
     "family": "settings",
+    "name": "list_linked_projects",
+    "member": "settings_list_linked_projects",
+    "description": "List projects linked to this project and eligible projects you can link."
+  },
+  {
+    "family": "settings",
+    "name": "link_project",
+    "member": "settings_link_project",
+    "description": "Link another project to this project (bidirectional, agents only, filtered by existing access). Owner or co-owner only."
+  },
+  {
+    "family": "settings",
+    "name": "unlink_project",
+    "member": "settings_unlink_project",
+    "description": "Remove a project link from both projects. Owner or co-owner only."
+  },
+  {
+    "family": "settings",
     "name": "appearance",
     "member": "appearance",
     "description": "Read, apply, save or reset your personal app themes, typography and custom CSS."

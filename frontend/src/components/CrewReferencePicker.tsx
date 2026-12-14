@@ -62,6 +62,132 @@ export interface CrewReference {
   agentWorks?: boolean
 }
 
+export interface MentionPickerItem {
+  id: string
+  target: string
+  kind: 'own_agent' | 'team_member' | 'team_agent' | 'linked_agent'
+  name: string
+  purpose?: string
+  owner?: string
+  owner_id?: string
+  project_id?: string
+  project_name?: string
+  device_id?: string
+  machine_name?: string
+  chat_id?: string
+  agent_id?: string
+  online?: boolean
+  is_main?: boolean
+  shared_agents?: number
+}
+
+export interface MentionPickerLinkedGroup {
+  project_id: string
+  project_name: string
+  device_id?: string
+  machine_name?: string
+  agents: MentionPickerItem[]
+}
+
+export interface MentionPickerPayload {
+  project_id: string
+  own_agents: MentionPickerItem[]
+  team_members: MentionPickerItem[]
+  team_agents: MentionPickerItem[]
+  linked_projects: MentionPickerLinkedGroup[]
+}
+
+export function buildGroupsFromMentionPicker(
+  payload: MentionPickerPayload,
+  rawQuery: string,
+): { groups: Array<{ key: string; title: string; items: CrewReference[] }>; flatItems: CrewReference[] } {
+  const q = rawQuery.trim().toLowerCase()
+  const matches = (item: MentionPickerItem, groupTitle?: string) => {
+    if (!q) return true
+    const hay = [item.name, item.purpose, item.owner, item.project_name, item.machine_name, groupTitle]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase()
+    return hay.includes(q)
+  }
+
+  const toRef = (
+    item: MentionPickerItem,
+    section: ReferenceSectionKey,
+    opts?: { linked?: boolean; groupTitle?: string },
+  ): CrewReference => {
+    const isPerson = item.kind === 'team_member'
+    const badge = isPerson
+      ? 'Teammate'
+      : item.kind === 'team_agent'
+        ? (item.owner || 'Team')
+        : item.kind === 'linked_agent'
+          ? (item.is_main ? 'Main' : item.online ? 'Online' : undefined)
+          : (item.online ? 'Online' : undefined)
+    const secondaryLabel = isPerson
+      ? (item.shared_agents && item.shared_agents > 0
+          ? `${item.shared_agents} shared ${item.shared_agents === 1 ? 'agent' : 'agents'}`
+          : 'Ask directly')
+      : (item.purpose || undefined)
+    return {
+      presetId: isPerson ? `person:${item.owner_id || item.target}` : `agent:${item.target}`,
+      label: item.name,
+      workspacePath: item.target,
+      kind: isPerson ? 'person' : 'agent',
+      section,
+      agentId: item.agent_id,
+      chatId: item.chat_id,
+      ownerCrewId: item.project_id,
+      projectId: item.project_id,
+      machineName: item.machine_name,
+      linked: opts?.linked,
+      online: item.online,
+      badge,
+      secondaryLabel,
+      matchAliases: [item.owner, item.project_name, item.machine_name, opts?.groupTitle].filter(Boolean) as string[],
+    }
+  }
+
+  const groups: Array<{ key: string; title: string; items: CrewReference[] }> = []
+
+  const ownItems = (payload.own_agents || [])
+    .filter(item => matches(item, 'Your agents'))
+    .map(item => toRef(item, 'this_project'))
+  if (ownItems.length > 0) {
+    groups.push({ key: 'this_project', title: 'Your agents', items: ownItems })
+  }
+
+  const memberItems = (payload.team_members || [])
+    .filter(item => matches(item, 'Team members'))
+    .map(item => toRef(item, 'team'))
+  if (memberItems.length > 0) {
+    groups.push({ key: 'team_members', title: 'Team members', items: memberItems })
+  }
+
+  const teamAgentItems = (payload.team_agents || [])
+    .filter(item => matches(item, 'Team agents'))
+    .map(item => toRef(item, 'team'))
+  if (teamAgentItems.length > 0) {
+    groups.push({ key: 'team_agents', title: 'Team agents', items: teamAgentItems })
+  }
+
+  for (const lg of payload.linked_projects || []) {
+    const title = lg.machine_name ? `${lg.project_name} · ${lg.machine_name}` : lg.project_name
+    const linkedItems = (lg.agents || [])
+      .filter(item => matches(item, title))
+      .map(item => toRef(item, 'linked', { linked: true, groupTitle: title }))
+    if (linkedItems.length > 0) {
+      const key = `linked:${lg.device_id ? `${lg.device_id}:` : ''}${lg.project_id}`
+      groups.push({ key, title, items: linkedItems })
+    }
+  }
+
+  return {
+    groups,
+    flatItems: groups.flatMap(g => g.items),
+  }
+}
+
 export interface DirectoryAgentRow {
   id?: string
   agent_id?: string
@@ -567,6 +693,7 @@ export interface CrewReferenceSourceData {
   projects: Array<{ id: string; title: string; workspace_path: string; shared?: boolean }>
   agents: DirectoryAgentRow[]
   this_project_id?: string
+  mention_picker?: MentionPickerPayload
 }
 export interface CrewReferenceSource {
   status: 'loading' | 'ready' | 'error'
@@ -618,6 +745,8 @@ const REFERENCE_PERSIST_MAX_AGE_MS = 24 * 60 * 60 * 1000
 const REFERENCE_STORAGE_PREFIX = 'agentworks:crew-ref-cache:v1:'
 
 const globalReferenceCache = new Map<string, GlobalReferenceCache>()
+const mentionPickerCache = new Map<string, { status: 'loading' | 'ready' | 'error'; data?: MentionPickerPayload; updatedAt: number }>()
+const inFlightMentionRefresh = new Map<string, Promise<void>>()
 const inFlightProjectsRefresh = new Map<string, Promise<boolean>>()
 const inFlightAgentsRefresh = new Map<string, Promise<boolean>>()
 const inFlightRemoteAgentsRefresh = new Map<string, Promise<void>>()
@@ -659,6 +788,8 @@ function notifyReferenceCacheListeners() {
 
 onChatIdentityInvalidate(() => {
   globalReferenceCache.clear()
+  mentionPickerCache.clear()
+  inFlightMentionRefresh.clear()
   inFlightProjectsRefresh.clear()
   inFlightAgentsRefresh.clear()
   inFlightRemoteAgentsRefresh.clear()
@@ -669,6 +800,8 @@ onChatIdentityInvalidate(() => {
 /** Test helper to clear the in-memory and persisted reference cache between test cases. */
 export function clearCrewReferenceCache() {
   globalReferenceCache.clear()
+  mentionPickerCache.clear()
+  inFlightMentionRefresh.clear()
   inFlightProjectsRefresh.clear()
   inFlightAgentsRefresh.clear()
   inFlightRemoteAgentsRefresh.clear()
@@ -1167,6 +1300,54 @@ export function CrewReferencePicker({
     }
   }, [])
 
+  // Fetch server-decided scoped # mention picker payload for the active project (#7862).
+  useEffect(() => {
+    if (!isOpen || source || !trimmedProjectId) return
+    const existing = mentionPickerCache.get(scopeKey)
+    const fresh = existing && existing.status === 'ready' && Date.now() - existing.updatedAt < REFERENCE_OPEN_STALE_MS
+    if (fresh || inFlightMentionRefresh.has(scopeKey)) return
+    const identity = captureChatIdentity()
+    if (!existing) {
+      mentionPickerCache.set(scopeKey, { status: 'loading', updatedAt: Date.now() })
+      notifyReferenceCacheListeners()
+    }
+    const connOpt = remoteConnId ? { workspaceConnectionId: remoteConnId } : {}
+    const req = api
+      .get<{ mention_picker?: MentionPickerPayload }>('/api/agent-directory', {
+        skipSessionContext: true,
+        params: {
+          crew: trimmedProjectId,
+          view: 'mention',
+          ...(currentConversationKey ? { current_chat: currentConversationKey } : {}),
+        },
+        ...connOpt,
+      })
+      .then(res => {
+        if (!isChatIdentityCurrent(identity)) return
+        const mp = res.data?.mention_picker
+        if (mp) {
+          mentionPickerCache.set(scopeKey, { status: 'ready', data: mp, updatedAt: Date.now() })
+        } else {
+          mentionPickerCache.set(scopeKey, { status: 'ready', updatedAt: Date.now() })
+        }
+        notifyReferenceCacheListeners()
+      })
+      .catch(() => {
+        if (!isChatIdentityCurrent(identity)) return
+        const cur = mentionPickerCache.get(scopeKey)
+        if (!cur?.data) {
+          mentionPickerCache.set(scopeKey, { status: 'error', updatedAt: Date.now() })
+          notifyReferenceCacheListeners()
+        }
+      })
+      .finally(() => {
+        if (inFlightMentionRefresh.get(scopeKey) === req) {
+          inFlightMentionRefresh.delete(scopeKey)
+        }
+      })
+    inFlightMentionRefresh.set(scopeKey, req)
+  }, [isOpen, source, trimmedProjectId, scopeKey, remoteConnId, currentConversationKey])
+
   // On open: render immediately from the global warm cache / localStorage snapshot (0ms),
   // and only trigger a silent background refresh when stale (or on non-project test contexts).
   useEffect(() => {
@@ -1305,7 +1486,15 @@ export function CrewReferencePicker({
     }
   }, [isOpen, cacheVersion, globalScopeKey, storageKey, excludedPath, currentConversationKey, trimmedProjectId, remoteConnId, sshRemoteConnId, siblingSshMachines, connectedConnections, connectedInventory, source, unifiedDir.data, teamPeople, userID])
 
-  const hasAnyAgents = allAgents.length > 0
+  const activeMentionPicker = useMemo(() => {
+    void cacheVersion
+    if (!isOpen) return undefined
+    if (source) return source.data?.mention_picker
+    if (!trimmedProjectId) return undefined
+    return mentionPickerCache.get(scopeKey)?.data
+  }, [isOpen, source, trimmedProjectId, scopeKey, cacheVersion])
+
+  const hasAnyAgents = allAgents.length > 0 || Boolean(activeMentionPicker)
   const query = searchQuery.toLowerCase().trim()
 
   // Support `#project/agent` shortcut syntax in addition to explicit `→` / click drill-down.
@@ -1500,6 +1689,10 @@ export function CrewReferencePicker({
       }
     }
 
+    if (!effectiveDrillProject && activeMentionPicker) {
+      return buildGroupsFromMentionPicker(activeMentionPicker, query)
+    }
+
     const compactQuery = query ? normalizeCompact(query) : ''
     const queryTokens = query ? tokenizeQuery(query) : []
 
@@ -1546,7 +1739,7 @@ export function CrewReferencePicker({
     const builtFlat = scoredGroups.flatMap(group => group.items)
 
     return { groups: builtGroups, flatItems: builtFlat }
-  }, [effectiveDrillProject, effectiveDrillQuery, drillState?.agents, allAgents, allProjects, query])
+  }, [effectiveDrillProject, effectiveDrillQuery, drillState?.agents, allAgents, allProjects, query, activeMentionPicker])
 
   // Always highlight the top visible match so Enter / Tab select immediately
   // and arrow keys (or Ctrl+N / Ctrl+P) move straight down the list.
@@ -1565,8 +1758,10 @@ export function CrewReferencePicker({
 
   const loadingReferences = effectiveDrillProject
     ? (!drillState || drillState.status === 'loading')
-    : cacheStatus === 'loading'
-  const loadError = effectiveDrillProject ? drillState?.status === 'error' : cacheStatus === 'error'
+    : activeMentionPicker
+      ? false
+      : cacheStatus === 'loading'
+  const loadError = effectiveDrillProject ? drillState?.status === 'error' : activeMentionPicker ? false : cacheStatus === 'error'
   const nothingMatches = !effectiveDrillProject && isOpen && !loadError && !loadingReferences && !!query && flatItems.length === 0
 
   // Keyboard-first picker: Enter / Tab pick the active row, arrows & Ctrl+N/P

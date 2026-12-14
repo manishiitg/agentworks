@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { openOwnOnlineAgent } from './openOwnOnlineAgent'
 import { openTerminalConversation } from './terminalConversationSelection'
 import { TeamFilesRow } from './TeamFilesRow'
+import { TeamLinkedProjectsSection } from './TeamLinkedProjectsSection'
 import { TeamPanel, type TeamPanelAgent, type TeamPanelView, type TeamPanelShared } from './TeamPanel'
 import type { TeamTabState } from './teamApi'
 import { openTeammateAgent } from './openTeammateAgent'
@@ -71,7 +72,7 @@ export function CrewTeamPanel({ inline=false, scope, projectId, team, panelView=
  const openShared=(row:TeamPanelShared)=>{openCrewAccess(projectId,'','team','agents');window.setTimeout(()=>document.getElementById(`team-agent-card-${row.key}`)?.scrollIntoView({block:'center'}),300)}
  const current=activeTab ? openChatTeamAgent(team,projectId) : undefined
  return <>
-  <TeamPanel inline={inline} overlaps={current?.overlaps} connection={target?.connection} target={target||undefined} onlineProjects={team.view.online_projects} onOpenProject={openProject} onCatchUp={triggerCatchUp} files={(team.view.team.folder_access || (setupsToDo ?? 0) > 0) ? <TeamFilesRow projectId={projectId} target={target||undefined} sync={team.view.sync} enabled={!!team.view.team.folder_access} folder={team.view.team.folder.folders?.find(item=>!item.file)?.path} setupsToDo={setupsToDo}/> : undefined} selectedPerson={selectedPerson} onPersonSelect={onPersonSelect} people={team.view.people} view={panelView} onNavigate={onPanelView} shared={shared} onShared={openShared} scope={scope} agents={rows} onAsk={ask}/>
+  <TeamPanel inline={inline} overlaps={current?.overlaps} connection={target?.connection} target={target||undefined} onlineProjects={team.view.online_projects} onOpenProject={openProject} onCatchUp={triggerCatchUp} files={(team.view.team.folder_access || (setupsToDo ?? 0) > 0) ? <TeamFilesRow projectId={projectId} target={target||undefined} sync={team.view.sync} enabled={!!team.view.team.folder_access} folder={team.view.team.folder.folders?.find(item=>!item.file)?.path} setupsToDo={setupsToDo}/> : undefined} linkedProjects={<TeamLinkedProjectsSection projectId={projectId} connection={target?.connection}/>} selectedPerson={selectedPerson} onPersonSelect={onPersonSelect} people={team.view.people} view={panelView} onNavigate={onPanelView} shared={shared} onShared={openShared} scope={scope} agents={rows} onAsk={ask}/>
   {!onCatchUp && catchUp && <CatchUpSheet projectId={projectId} here={team.view.team.name || team.view.shared_in || 'This Team'} initialKind={catchUp.users?.length ? 'others' : 'me'} initialPeople={catchUp.users} onClose={() => setCatchUp(null)}
    teams={[{ name: team.view.team.name || team.view.shared_in || 'This Team', people: (team.view.people || []).filter(p => p.note !== 'invited') }]}
    isShared={tab => teamCanReadChat(team, tab)} sharedWith={team.view.team.name} />}

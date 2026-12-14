@@ -75,14 +75,23 @@ func (api *StreamingAPI) admitTurnAgentRefs(ctx context.Context, req *QueryReque
 		}
 		seen[key] = true
 
-		// #7215, #7480: #person:<user_id> tags admit any joined member of the caller's active Team
-		// for this project (local Team record or admitted network Team directory/people; never display name).
+		// #7215, #7480, #7862: #person:<user_id> tags admit any joined member of the caller's active Team
+		// for THIS project only (never people from linked projects; never display name).
 		if strings.HasPrefix(key, "person:") {
 			personID := strings.TrimSpace(requested[len("person:"):])
+			thisProjectIDs := crewProjectMatchIDs(projectID)
 			teamLabel, inTeam := admitTurnTeamPerson(projectID, claims.UserID, personID)
-			matchedRows, rowLabel := matchDirectoryRowsByOwnerID(directory, personID)
-			dirTeamLabel, inDirTeam := matchDirectoryTeamPerson(directory, personID)
+			matchedRows, rowLabel := matchDirectoryRowsByOwnerIDForProjects(directory, personID, thisProjectIDs)
+			dirTeamLabel, inDirTeam := matchDirectoryTeamPersonForProjects(directory, personID, thisProjectIDs)
 			if !inTeam && !inDirTeam && len(matchedRows) == 0 {
+				// Distinguish a person who only exists in a linked project vs someone not in any admitted Team (#7862).
+				linkedRows, _ := matchDirectoryRowsByOwnerID(directory, personID)
+				_, inLinkedTeam := matchDirectoryTeamPerson(directory, personID)
+				if len(linkedRows) > 0 || inLinkedTeam {
+					refusedCount++
+					log.Printf("[CREW_REACH] event=refused project=%s target=person:%s reason=person_from_linked_project", projectID, logUsernameForUserID(personID))
+					continue
+				}
 				if hasMissingOwnerIDTeamRow(directory) {
 					log.Printf("[AGENT_REF] event=owner_id_missing project=%s user=%s person=%s reason=owner_id_missing", projectID, sanitizeUserIDForPath(claims.UserID), logUsernameForUserID(personID))
 				}
@@ -467,6 +476,10 @@ func admitTurnTeamPerson(projectID, callerUserID, personID string) (string, bool
 // matchDirectoryRowsByOwnerID finds all already-admitted Team agent rows belonging to ownerID
 // (exact match on stable owner_id, never display label). Never widens visibility beyond directory["agents"].
 func matchDirectoryRowsByOwnerID(directory map[string]interface{}, ownerID string) ([]map[string]interface{}, string) {
+	return matchDirectoryRowsByOwnerIDForProjects(directory, ownerID, nil)
+}
+
+func matchDirectoryRowsByOwnerIDForProjects(directory map[string]interface{}, ownerID string, projectIDs []string) ([]map[string]interface{}, string) {
 	want := strings.TrimSpace(ownerID)
 	if want == "" {
 		return nil, ""
@@ -480,6 +493,13 @@ func matchDirectoryRowsByOwnerID(directory map[string]interface{}, ownerID strin
 		}
 		if yours, _ := row["yours"].(bool); yours {
 			continue
+		}
+		if len(projectIDs) > 0 {
+			rowCrew := strings.TrimSpace(stringField(row["crew_id"]))
+			rowTeam := strings.TrimSpace(stringField(row["team_project_id"]))
+			if (rowCrew != "" || rowTeam != "") && !slices.Contains(projectIDs, rowCrew) && !slices.Contains(projectIDs, rowTeam) {
+				continue
+			}
 		}
 		rowOwnerID := strings.TrimSpace(stringField(row["owner_id"]))
 		if rowOwnerID == "" || rowOwnerID != want {
@@ -496,6 +516,10 @@ func matchDirectoryRowsByOwnerID(directory map[string]interface{}, ownerID strin
 // matchDirectoryTeamPerson checks whether personID is a current human member of any Team in the caller's
 // live admitted directory["team_people"] (#7215), even when that teammate has no shared agents yet.
 func matchDirectoryTeamPerson(directory map[string]interface{}, personID string) (string, bool) {
+	return matchDirectoryTeamPersonForProjects(directory, personID, nil)
+}
+
+func matchDirectoryTeamPersonForProjects(directory map[string]interface{}, personID string, projectIDs []string) (string, bool) {
 	want := strings.TrimSpace(personID)
 	if want == "" {
 		return "", false
@@ -505,6 +529,12 @@ func matchDirectoryTeamPerson(directory map[string]interface{}, personID string)
 		uid := strings.TrimSpace(stringField(person["user_id"]))
 		if uid == "" || uid != want {
 			continue
+		}
+		if len(projectIDs) > 0 {
+			teamID := strings.TrimSpace(stringField(person["team_project_id"]))
+			if teamID != "" && !slices.Contains(projectIDs, teamID) {
+				continue
+			}
 		}
 		return strings.TrimSpace(stringField(person["name"])), true
 	}

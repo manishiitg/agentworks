@@ -28,7 +28,12 @@ import (
 // anything. Secret values are write-only and owner-only; never returned.
 
 func isExternalSettingsTool(name string) bool {
-	return name == "get_settings" || name == "update_settings" || name == "get_secret_sources" || name == "get_project_models" || name == "set_project_models"
+	return name == "get_settings" || name == "update_settings" || name == "get_secret_sources" || name == "get_project_models" || name == "set_project_models" ||
+		name == "settings_list_linked_projects" || name == "settings_link_project" || name == "settings_unlink_project"
+}
+
+func isExternalLinkedProjectsTool(name string) bool {
+	return name == "settings_list_linked_projects" || name == "settings_link_project" || name == "settings_unlink_project"
 }
 
 func externalSettingsDefinitions(add func(string, string, bool, bool, map[string]any, ...string)) {
@@ -75,6 +80,23 @@ func externalSettingsDefinitions(add func(string, string, bool, bool, map[string
 		props["browser_cdp_port"] = map[string]any{"type": "integer", "minimum": 1, "maximum": 65535, "description": "Local Chrome debugging port; defaults to 9222."}
 	}
 	add("update_settings", "Change a workflow's, Flow's or project's settings. Send only what changes. Workflows and Flows need owner or editor access, projects their owner; setting or removing secret values needs owner. MCP servers come from your own connections, shared Vault connections the server allows you, or the catalog; one that still needs a sign-in is attached and listed under pending_sign_in. Returns the new settings.", true, false, props)
+	crewOnly := map[string]any{
+		"crew_id": externalString("Project ID from workspace action=list."),
+	}
+	add("settings_list_linked_projects", "List projects linked to this project and eligible projects you can link. Pass crew_id.", false, false, crewOnly)
+	linkProps := map[string]any{
+		"crew_id":           externalString("Project ID from workspace action=list."),
+		"target_project_id": externalString("Target project ID or workspace_path to link."),
+		"target_device_id":  externalString("Optional target device ID for cross-device links."),
+		"agents":            names,
+	}
+	add("settings_link_project", "Link another project to this project (bidirectional, agents only, filtered by viewer access). Owner or co-owner only. Pass crew_id and target_project_id.", true, false, linkProps, "target_project_id")
+	unlinkProps := map[string]any{
+		"crew_id":           externalString("Project ID from workspace action=list."),
+		"target_project_id": externalString("Target project ID or workspace_path to unlink."),
+		"target_device_id":  externalString("Optional target device ID for cross-device links."),
+	}
+	add("settings_unlink_project", "Unlink a linked project from both sides. Owner or co-owner only. Pass crew_id and target_project_id.", true, false, unlinkProps, "target_project_id")
 }
 
 // externalSettingsState is the part of a workflow's or Crew's capabilities
@@ -553,7 +575,7 @@ func (api *StreamingAPI) externalCrewSettingsCall(w http.ResponseWriter, r *http
 	crewID := externalArg(args, "crew_id")
 	if t := claims.AccessToken; t != nil {
 		scope := "crews:read"
-		if name == "update_settings" {
+		if name == "update_settings" || name == "settings_link_project" || name == "settings_unlink_project" {
 			scope = "crews:write"
 		}
 		if !t.Allows(scope) || !t.AllowsCrew(workspaceTokenProjectID(crewID)) {
@@ -566,10 +588,14 @@ func (api *StreamingAPI) externalCrewSettingsCall(w http.ResponseWriter, r *http
 		externalError(w, 404, "not_found", "Project not found or not allowed for this connection.")
 		return
 	}
-	if name == "update_settings" && refuseCrewOwnerOnline(w, r, project.ID, claims.UserID) {
+	if (name == "update_settings" || name == "settings_link_project" || name == "settings_unlink_project") && refuseCrewOwnerOnline(w, r, project.ID, claims.UserID) {
 		return
 	}
 	root := crew.Binding.WorkspacePath
+	if isExternalLinkedProjectsTool(name) {
+		api.externalCrewLinkedProjectsCall(w, r, name, args, project.ID, root, crew.OwnedByCaller)
+		return
+	}
 	if name == "get_secret_sources" {
 		externalJSON(w, api.secretSources(ctx, claims.UserID, root))
 		return
@@ -719,4 +745,123 @@ func addWorkflowSettingsView(view map[string]any, manifest *WorkflowManifest) {
 		grants = nonNilStrings(manifest.Access.AllowedKBWriters)
 	}
 	view["kb_write_grants"] = grants
+}
+
+func (api *StreamingAPI) externalCrewLinkedProjectsCall(w http.ResponseWriter, r *http.Request, name string, args map[string]any, projectID, root string, ownedByCaller bool) {
+	ctx := r.Context()
+	claims := GetUserFromContext(ctx)
+	if name == "settings_list_linked_projects" {
+		resp, err := buildLinkedProjectsResponse(ctx, api, claims.UserID, projectID, root, ownedByCaller)
+		if err != nil {
+			externalError(w, http.StatusInternalServerError, "read_failed", "Could not load linked projects.")
+			return
+		}
+		externalJSON(w, resp)
+		return
+	}
+
+	targetRaw := strings.TrimSpace(externalArg(args, "target_project_id"))
+	targetDeviceID := strings.TrimSpace(externalArg(args, "target_device_id"))
+	if !ownedByCaller {
+		log.Printf("[CREW_LINK] event=link_refused project=%s target=%s actor=%s reason=not_owner", projectID, targetRaw, sanitizeUserIDForPath(claims.UserID))
+		externalError(w, http.StatusForbidden, "forbidden", "Only the project owner or a co-owner can change linked projects.")
+		return
+	}
+	if targetRaw == "" {
+		externalError(w, http.StatusBadRequest, "invalid_arguments", "target_project_id is required.")
+		return
+	}
+
+	var selectedAgents []string
+	if rawAgents, ok := args["agents"]; ok {
+		if arr, ok := rawAgents.([]any); ok {
+			for _, item := range arr {
+				if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+					selectedAgents = append(selectedAgents, strings.TrimSpace(s))
+				}
+			}
+		} else if arr, ok := rawAgents.([]string); ok {
+			selectedAgents = append(selectedAgents, arr...)
+		}
+	}
+
+	resolveTargetPath := func() (string, string) {
+		if targetDeviceID != "" {
+			return "machine:device:" + targetDeviceID + ":" + targetRaw, "device"
+		}
+		if isLinkedMachineTarget(targetRaw) {
+			return targetRaw, "device"
+		}
+		if isCrewProjectPath(targetRaw) {
+			return targetRaw, "project"
+		}
+		if crews, err := listAccessibleCrewProjects(ctx, claims.UserID, ""); err == nil {
+			for _, crew := range crews {
+				id, _ := crew["id"].(string)
+				wp, _ := crew["workspace_path"].(string)
+				if strings.EqualFold(strings.TrimSpace(id), targetRaw) && strings.TrimSpace(wp) != "" {
+					return wp, "project"
+				}
+			}
+		}
+		if byID := crewProjectRootByID(targetRaw); byID != "" {
+			return byID, "project"
+		}
+		return "", "project"
+	}
+
+	targetPath, scope := resolveTargetPath()
+	if targetPath == "" {
+		log.Printf("[CREW_LINK] event=link_refused project=%s target=%s actor=%s reason=target_not_accessible", projectID, targetRaw, sanitizeUserIDForPath(claims.UserID))
+		externalError(w, http.StatusNotFound, "not_found", "Target project not found or not accessible.")
+		return
+	}
+
+	if name == "settings_link_project" {
+		var err error
+		if isLinkedMachineTarget(targetPath) {
+			_, _, err = saveLinkedMachineProject(ctx, claims.UserID, projectID, root, targetPath, linkedMachineSaveMeta{}, selectedAgents, false)
+		} else {
+			_, _, _, err = saveLinkedProjectWithOptions(ctx, claims.UserID, root, targetPath, selectedAgents, false)
+		}
+		if err != nil {
+			status := http.StatusBadRequest
+			reason := "link_failed"
+			if strings.Contains(err.Error(), "not found") || strings.Contains(err.Error(), "not accessible") {
+				status = http.StatusNotFound
+				reason = "target_not_accessible"
+			} else if strings.Contains(err.Error(), "owner") || strings.Contains(err.Error(), "does not allow") {
+				status = http.StatusForbidden
+				reason = "not_owner"
+			}
+			log.Printf("[CREW_LINK] event=link_refused project=%s target=%s actor=%s reason=%s", projectID, targetRaw, sanitizeUserIDForPath(claims.UserID), reason)
+			externalError(w, status, "link_failed", err.Error())
+			return
+		}
+		log.Printf("[CREW_LINK] event=link project=%s target=%s actor=%s scope=%s result=ok", projectID, targetRaw, sanitizeUserIDForPath(claims.UserID), scope)
+	} else {
+		var err error
+		if isLinkedMachineTarget(targetPath) {
+			_, err = removeLinkedMachineProject(ctx, claims.UserID, projectID, root, targetPath, false)
+		} else {
+			_, err = removeLinkedProject(ctx, claims.UserID, root, targetPath)
+		}
+		if err != nil {
+			status := http.StatusBadRequest
+			if strings.Contains(err.Error(), "owner") {
+				status = http.StatusForbidden
+			}
+			log.Printf("[CREW_LINK] event=link_refused project=%s target=%s actor=%s reason=unlink_failed", projectID, targetRaw, sanitizeUserIDForPath(claims.UserID))
+			externalError(w, status, "unlink_failed", err.Error())
+			return
+		}
+		log.Printf("[CREW_LINK] event=unlink project=%s target=%s actor=%s scope=%s result=ok", projectID, targetRaw, sanitizeUserIDForPath(claims.UserID), scope)
+	}
+
+	resp, err := buildLinkedProjectsResponse(ctx, api, claims.UserID, projectID, root, ownedByCaller)
+	if err != nil {
+		externalError(w, http.StatusInternalServerError, "read_failed", "Saved, but could not reload linked projects.")
+		return
+	}
+	externalJSON(w, resp)
 }
