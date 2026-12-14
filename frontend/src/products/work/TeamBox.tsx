@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { ChevronDown, GitFork, Hash, Plus, Sun, Users } from 'lucide-react'
 import { Avatar } from '../../components/ui/Avatar'
 import { ForkToTeammate } from '../../components/chat/ForkToTeammate'
+import { useChatShareWord } from '../../components/chat/chatShareWord'
 import { CHAT_INSERT_QUOTE_EVENT, withInsert, type InsertQuoteDetail } from '../../components/chat/ReplyQuote'
 import { useChatStore } from '../../stores/useChatStore'
 import { sendAgentSetup } from '../../utils/agentPurposeDraft'
@@ -58,6 +59,9 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId }: {
   const teamName = view?.team?.name || 'This Team'
   const mine = Boolean(agent?.mine && agent.kind !== 'terminal')
   const inTeam = Boolean(agent?.in_team)
+  // Where company Teams are on, a chat teammates read is Shared, not Team (#8127); the keys stay team / only_me.
+  const shareWord = useChatShareWord(target?.connection)
+  const shared = shareWord === 'Shared'
   // Paired state (#7538): active Pair session or persistent Pair grant, shown clearly even when the teammate is offline.
   const grants = agent?.chat_access || {}
   const pairEveryone = Boolean((agent?.pair?.active && agent.pair.scope === 'whole_team') || grants['*'] === 'participate')
@@ -178,12 +182,14 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId }: {
     useChatStore.getState().addToast(`Open ${agent?.name || 'this agent'}'s own chat and ask it to set up its purpose and limits.`, 'info')
   }
   const canChange = card?.ask ? card.ask.can_change : Boolean(agent?.can_change)
-  const fixedLine = agent?.online_project && inTeam ? 'This chat belongs to the Team project.' : !canChange ? (card?.ask?.fixed || agent?.fixed || '') : ''
+  const fixedLine = agent?.online_project && inTeam ? (shared ? 'This chat is shared with everyone in this project.' : 'This chat belongs to the Team project.') : !canChange ? (card?.ask?.fixed || agent?.fixed || '') : ''
   const shareLine = inTeam
-    ? 'Teammates can read this chat and ask its agent.'
+    ? (shared ? 'Everyone in this project can read this chat and ask its agent.' : 'Teammates can read this chat and ask its agent.')
     : 'Only you see this chat. You can still fork it to a teammate when needed.'
 
-  const label = `Team${pairedLine ? `, ${pairedLine}` : ''}${mine && !inTeam ? ', this chat is Private' : ''}`
+  // The pill's word: Team, or with company Teams Shared while the chat is shared (a Private chat shows only Private).
+  const pillWord = !shared ? 'Team' : inTeam || !mine ? 'Shared' : ''
+  const label = `${pillWord || 'Who sees this chat'}${pairedLine ? `, ${pairedLine}` : ''}${mine && !inTeam ? ', this chat is Private' : ''}`
   const segment = (on: boolean) => `rounded-md px-2.5 py-1 text-xs disabled:cursor-not-allowed disabled:opacity-60 ${on ? 'bg-background font-semibold text-primary shadow-sm' : 'text-muted-foreground hover:text-foreground'}`
 
   const menu = teammates.length === 0 ? <>
@@ -226,7 +232,7 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId }: {
           <div className="flex items-center gap-2 px-2.5 pt-1 text-sm">
             <span>This chat</span>
             <div role="radiogroup" aria-label="Who sees this chat" title={!canChange ? card?.ask?.fixed || undefined : undefined} className="ml-auto inline-flex rounded-lg bg-muted p-0.5">
-              <button type="button" role="radio" aria-checked={inTeam} disabled={!canChange || busy || (!inTeam && !cardRead)} onClick={() => void share('team')} className={segment(inTeam)}>Team</button>
+              <button type="button" role="radio" aria-checked={inTeam} disabled={!canChange || busy || (!inTeam && !cardRead)} onClick={() => void share('team')} className={segment(inTeam)}>{shareWord}</button>
               <button type="button" role="radio" aria-checked={!inTeam} disabled={!canChange || busy} onClick={() => void share('only_me')} className={segment(!inTeam)}>Private</button>
             </div>
           </div>
@@ -250,7 +256,7 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId }: {
           {here.has(person.user_id) && <span aria-hidden="true" className="absolute -bottom-px -right-px h-1.5 w-1.5 rounded-full bg-success ring-1 ring-background" />}
         </span>)}</span>
         : <Users aria-hidden="true" className="h-3.5 w-3.5" />}
-      <span className="max-sm:hidden">Team</span>
+      {pillWord && <span className="max-sm:hidden">{pillWord}</span>}
       {showPaired && <span title={pairedNames.join(', ')} className="inline-flex items-center gap-1 rounded-full bg-success/15 px-1.5 text-[11px] font-medium text-success"><span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-success" />{pairedLine}</span>}
       {mine && !inTeam && <span className="rounded-full bg-muted px-1.5 text-[11px] max-sm:hidden">Private</span>}
       <ChevronDown aria-hidden="true" className="h-3 w-3 max-sm:hidden" />

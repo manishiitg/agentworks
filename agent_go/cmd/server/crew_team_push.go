@@ -61,7 +61,7 @@ func pushCrewTeamNote(project, kind string, revision uint64, everyone, force boo
 		return
 	}
 	people := map[string]bool{t.OwnerID: true}
-	for _, p := range t.People {
+	for _, p := range t.peopleRows() {
 		if everyone || !p.Invited {
 			people[p.UserID] = true
 		}
@@ -113,7 +113,7 @@ func pushCrewTeamBusy(project string) {
 		return
 	}
 	members := map[string]bool{t.OwnerID: true}
-	for _, p := range t.People {
+	for _, p := range t.peopleRows() {
 		if !p.Invited && crewTeamAccountActive(p.UserID) {
 			members[p.UserID] = true
 		}

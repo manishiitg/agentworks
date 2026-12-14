@@ -225,7 +225,7 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 	}
 	owner.Active, owner.ActiveLabel = teamActive(owner.UserID, owner.MacOn || (onMac && IsLocalMode()))
 	out := []crewTeamAgentsPerson{owner}
-	for _, p := range t.People {
+	for _, p := range t.peopleRows() {
 		if p.Invited || !crewTeamAccountActive(p.UserID) {
 			continue
 		}

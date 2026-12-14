@@ -821,7 +821,16 @@ func writeCrewTeamWithAgents(t crewTeam, choices func(map[string]crewTeamRegiste
 	return err
 }
 func (t crewTeam) member(user string) bool {
-	return user != "" && (user == t.OwnerID || t.On && slices.ContainsFunc(t.People, func(p crewTeamPerson) bool { return p.UserID == user && !p.Invited }))
+	if user == "" || user == t.OwnerID {
+		return user != ""
+	}
+	if !t.On {
+		return false
+	}
+	if crewTeamPeopleFromProject(t) {
+		return crewProjectPeopleHas(t.ProjectID, user) // an online project's People (#8127, company_teams.go)
+	}
+	return slices.ContainsFunc(t.People, func(p crewTeamPerson) bool { return p.UserID == user && !p.Invited })
 }
 func (t crewTeam) edits(user string) bool {
 	// Every joined member reads and writes the shared folder; there is no per-person switch (owner, 5 Nov).

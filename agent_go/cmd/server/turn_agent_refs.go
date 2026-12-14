@@ -433,12 +433,7 @@ func admitTurnTeamPerson(projectID, callerUserID, personID string) (string, bool
 		if uid == t.OwnerID {
 			return IsLocalMode() || crewTeamAccountActive(uid)
 		}
-		for _, p := range t.People {
-			if !p.Invited && p.UserID == uid {
-				return IsLocalMode() || crewTeamAccountActive(uid)
-			}
-		}
-		return false
+		return t.member(uid) && (IsLocalMode() || crewTeamAccountActive(uid))
 	}
 
 	admits := func(t crewTeam) bool {

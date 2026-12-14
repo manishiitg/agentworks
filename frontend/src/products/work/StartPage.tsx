@@ -11,6 +11,7 @@ import { FolderSetupSheet, FolderSetupSummary, useClaudeFolderChoice, useFolderC
 import type { ImportedLocalChat, LocalChat } from './LocalChatPicker'
 import { ConnectSSHModal } from './ConnectSSHModal'
 import { PLACE_BROWSER, PlaceCards, type PlaceCard } from './PlaceCards'
+import { WhoWorksHereChip, whoWorksHereEmpty, type WhoWorksHere } from './WhoWorksHereChip'
 import { desktopRequest, setSSHConnectionKey } from '../../services/desktopConnections'
 import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 
@@ -53,7 +54,7 @@ export function StartPage({ projects, onThread, mode, place, projectId, projectF
   servers?: StartServer[]
   submitting?: boolean
   error?: string | null
-  onSend: (text: string, folder: StartFolder, server?: StartServer, runsOn?: RunsOnSelection, newFolder?: boolean) => void
+  onSend: (text: string, folder: StartFolder, server?: StartServer, runsOn?: RunsOnSelection, newFolder?: boolean, whoWorksHere?: WhoWorksHere) => void
   /** Bring in a folder (#6160, #7241): its chats and its Claude Code, Codex and Cursor setup, offered once a folder is
    * chosen. Mode new creates the project from the folder first; it returns the results to show, or nothing when the
    * project opens. */
@@ -103,6 +104,8 @@ export function StartPage({ projects, onThread, mode, place, projectId, projectF
   // New project on this Mac (or an SSH machine): the model and login the person picked (#6225).
   const [runsOn, setRunsOn] = useState<RunsOnSelection>()
   const [model, setModel] = useState<{ display_label?: string; reasoning_effort?: string }>()
+  // Who works here (#8127): Just me until the person picks Teams or people; the server adds them after making it.
+  const [who, setWho] = useState<WhoWorksHere>({ teams: [], people: [] })
   const projectCount = projects?.length
   useEffect(() => {
     if (mode === 'new' && projectCount !== undefined) console.info('[CREW_PLACE]', { event: 'new_picker', projects: projectCount, machines: servers.length })
@@ -144,6 +147,9 @@ export function StartPage({ projects, onThread, mode, place, projectId, projectF
   const setupFolder = mode === 'new' ? (folder ? folderName(folder) : '') : projectFolder || ''
   const targetAvailable = !target || projects?.some(p => p.id === target.id && p.connection === target.connection)
   const placeOffline = Boolean(liveServer && !liveServer.online)
+  // A new project made online (on this server, or on a server this Mac is connected to) can start with people; one on
+  // this Mac or an SSH machine stays Just me until Mac projects get People (Phase 4).
+  const makesOnline = mode === 'new' && !target && (liveServer ? !isSSH : !canChooseFolder && place !== 'This Mac')
   const send = () => {
     if (text.trim() && !submitting && !placeOffline) {
       if (target) {
@@ -151,7 +157,9 @@ export function StartPage({ projects, onThread, mode, place, projectId, projectF
         return
       }
       const makeNewFolder = supportsFolderAndImport && choice === 'new'
-      onSend(text.trim(), supportsFolderAndImport ? folder : undefined, liveServer, supportsFolderAndImport ? runsOn : undefined, makeNewFolder || undefined)
+      const args = [text.trim(), supportsFolderAndImport ? folder : undefined, liveServer, supportsFolderAndImport ? runsOn : undefined, makeNewFolder || undefined] as const
+      if (makesOnline && !whoWorksHereEmpty(who)) onSend(...args, who)
+      else onSend(...args)
     }
   }
   const pickPlace = (next?: StartServer) => {
@@ -160,6 +168,7 @@ export function StartPage({ projects, onThread, mode, place, projectId, projectF
       setSheet(false)
       setChoice('new')
       setRunsOn(undefined)
+      setWho({ teams: [], people: [] })
     }
     setServer(next)
     setMenu(false)
@@ -291,6 +300,7 @@ export function StartPage({ projects, onThread, mode, place, projectId, projectF
         </div>}
 
         </div>
+        {makesOnline && <WhoWorksHereChip connection={liveServer?.id} value={who} onChange={setWho} disabled={submitting} />}
         {placeOffline && liveServer && <div role="alert" className="w-full mt-2 rounded-xl border border-destructive/40 bg-destructive/5 p-3 text-xs">
           <p className="font-medium text-foreground">Can&apos;t reach {liveServer.name}{liveServer.sshError ? ` — ${liveServer.sshError}` : ''}.</p>
           <div className="mt-2 flex flex-wrap gap-2">

@@ -193,6 +193,9 @@ func (api *StreamingAPI) handleCreateAgentProfileProject(w http.ResponseWriter, 
 		FirstMessage string `json:"first_message,omitempty"`
 		// NewFolder makes ~/AgentWorks/<name> on this computer for the project (#6754).
 		NewFolder bool `json:"new_folder,omitempty"`
+		// WhoWorksHere is the New screen's optional "Who works here" (#8127): company Teams and people the server adds
+		// to the new online project's People once it is made. Left out, the project stays private.
+		WhoWorksHere *newProjectPeople `json:"who_works_here,omitempty"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 2<<20)).Decode(&input); err != nil {
 		log.Printf("[CREW_PROJECT] event=create_refused profile=%s user=%s status=%d reason=invalid_body", logContextValue(profileID), logContextValue(userID), http.StatusBadRequest)
@@ -230,10 +233,16 @@ func (api *StreamingAPI) handleCreateAgentProfileProject(w http.ResponseWriter, 
 	} else {
 		logNewTarget("chosen_folder", id, "created")
 	}
-	warningsCount := 0
+	warnings := []string{}
 	if setupErr != nil {
-		response["warnings"] = []string{projectCreationWarning(setupErr)}
-		warningsCount = 1
+		warnings = append(warnings, projectCreationWarning(setupErr))
+	}
+	if profileID == crewProfileID {
+		warnings = append(warnings, api.addNewProjectPeople(claims, id, input.WhoWorksHere)...)
+	}
+	warningsCount := len(warnings)
+	if warningsCount > 0 {
+		response["warnings"] = warnings
 	}
 	log.Printf("[CREW_PROJECT] event=created profile=%s project=%s user=%s has_folder=%t new_folder=%t warnings=%d ms=%d", logContextValue(profileID), logContextValue(id), logContextValue(userID), strings.TrimSpace(spec.RootPath) != "", input.NewFolder, warningsCount, time.Since(started).Milliseconds())
 	writeAgentProfileJSON(w, http.StatusCreated, response)

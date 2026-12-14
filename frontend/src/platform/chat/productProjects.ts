@@ -254,6 +254,8 @@ export async function createProductProject<P extends string>(options: {
   newFolder?: boolean
   /** The start page's first message: with no title, the server names the project from it (#4439). */
   firstMessage?: string
+  /** Who works here (#8127): Teams and people the server adds to the new online project's People. */
+  whoWorksHere?: { teams: string[]; people: string[] }
   product: P
   title: string
   description: string
@@ -271,7 +273,7 @@ export async function createProductProject<P extends string>(options: {
   const description = options.description.trim()
   if (options.product === 'work') {
     const created = await agentApi.createProductProject(options.product, {
-      name: title, purpose: description, root_path: options.rootPath, first_message: options.firstMessage, ...(options.newFolder ? { new_folder: true } : {}),
+      name: title, purpose: description, root_path: options.rootPath, first_message: options.firstMessage, ...(options.newFolder ? { new_folder: true } : {}), ...(options.whoWorksHere ? { who_works_here: options.whoWorksHere } : {}),
       llm_config: options.llmConfig,
       selected_skills: options.selectedSkills, files: options.initialFiles,
     }, options.connection)

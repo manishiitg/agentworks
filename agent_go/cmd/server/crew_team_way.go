@@ -108,7 +108,7 @@ func syncCrewTeamVault(ctx context.Context, project string, team crewTeam) error
 		return err
 	}
 	want := map[string]bool{}
-	for _, p := range team.People {
+	for _, p := range team.peopleRows() {
 		if p.UserID != "" && !p.Invited && crewTeamAccountActive(p.UserID) {
 			want[p.UserID] = true
 		}

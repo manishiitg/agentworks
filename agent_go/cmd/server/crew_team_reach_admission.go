@@ -371,7 +371,7 @@ func crewTeamDirectoryPeople(viewer string, loadTeam func(string) (crewTeam, err
 			continue
 		}
 		addPerson(t, t.OwnerID)
-		for _, p := range t.People {
+		for _, p := range t.peopleRows() {
 			if p.Invited {
 				continue
 			}
