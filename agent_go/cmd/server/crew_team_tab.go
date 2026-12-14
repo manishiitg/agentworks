@@ -670,6 +670,14 @@ func crewTeamSoloAgents(ctx context.Context, t crewTeam, setups crewTabSetupSour
 		}
 	} else {
 		agents = memberTeamAgentsWithDefault(ctx, t, t.OwnerID, t.OwnerID, defaultKey)
+		// Finding an online agent here is not making it: one not yet registered stays its maker's only (#7878).
+		// Only an agent registered when it is made starts Team (crewServerRegisterNewAgent).
+		if !IsLocalMode() && crewLivesOnServer(t.ProjectID) {
+			private := false
+			for i := range agents {
+				agents[i].initialInTeam = &private
+			}
+		}
 	}
 	people := []crewTeamAgentsPerson{{UserID: t.OwnerID, Agents: agents}}
 	if err := assignCrewTeamAgentIDsWithDefault(t, people, defaultKey); err != nil {
