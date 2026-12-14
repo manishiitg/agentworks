@@ -6,7 +6,7 @@ import type { CrewAsk } from './YourComputerPanel'
 // Opening the Access page at a tab (WorkSurface listens), from an agent's tab or the side panel's Access lines.
 // Team is its own page; Artifacts is its own page; the remaining tabs make up Online (owner, 11 Nov: Share split into Team and Online).
 // today = Catch up, online = Always-on agents, onboarding = Onboarding (was Setup; owner, 14 Dec), requests = Requests, sync = Files (owner, 8 Dec, `team-tabs-naming-mockup` v2).
-export type CrewTeamSection = 'today' | 'online' | 'onboarding' | 'requests' | 'live' | 'people' | 'agents' | 'sync' | 'instructions'
+export type CrewTeamSection = 'online' | 'onboarding' | 'live' | 'people' | 'agents' | 'sync' | 'instructions'
 export type CrewAccessSection = 'mac' | 'team' | 'artifacts' | 'dashboards' | 'tasks' | 'autopilot'
 export const crewAccessDestination = (section: CrewAccessSection): CrewAccessSection => section === 'dashboards' ? 'artifacts' : section
 let pendingAccess: { projectId: string; tab: string; section: CrewAccessSection; teamSection?: CrewTeamSection } | null = null

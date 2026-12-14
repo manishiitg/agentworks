@@ -889,7 +889,6 @@ type TeamTabView struct {
 	PairRequests    []TeamPairRequest `json:"pair_requests,omitempty"`
 	Trackers        []TeamTracker     `json:"trackers,omitempty"`
 	PendingForks    []TeamPendingFork `json:"pending_forks,omitempty"`
-	PanelTabs       *TeamPanelTabs    `json:"panel_tabs,omitempty"`
 	TeamPanel       *TeamPanelView    `json:"team_panel,omitempty"`
 }
 
@@ -897,27 +896,18 @@ type TeamTabView struct {
 // and a ⚙ menu. The server decides the menu and the slim lines; the app only shows them.
 type TeamPanelView struct {
 	Online int            `json:"online"`
-	Menu   []TeamPanelTab `json:"menu"`
+	Menu   []TeamPanelMenuItem `json:"menu"`
 	// Onboarding is how many onboarding steps the viewer has left: one slim line while it is above zero.
 	Onboarding int `json:"onboarding,omitempty"`
 	// SetUpOnboarding: the owner sees "Set up onboarding for new teammates" while the Team has no steps, until Not now.
 	SetUpOnboarding bool `json:"set_up_onboarding,omitempty"`
 }
 
-// TeamPanelTab is one entry of the Team panel's tab row or its More list (#7830).
-type TeamPanelTab struct {
-	Key   string `json:"key" jsonschema:"enum=requests,enum=onboarding,enum=today,enum=people,enum=context,enum=more,enum=online,enum=sync,enum=instructions,enum=settings,enum=agents"`
+// TeamPanelMenuItem is one row of the Team panel's ⚙ menu; each opens as a sheet with ‹ Back (#8102).
+type TeamPanelMenuItem struct {
+	Key   string `json:"key" jsonschema:"enum=context,enum=sync,enum=onboarding,enum=settings"`
 	Label string `json:"label"`
-	Count int    `json:"count,omitempty"`
 	Note  string `json:"note,omitempty"`
-}
-
-// TeamPanelTabs is the server's choice of the Team panel's tabs for this viewer: the tab row (Catch up and People plus
-// at most one more), the rows at the bottom of the panel (More), and the tab the panel opens on (#7830).
-type TeamPanelTabs struct {
-	Tabs []TeamPanelTab `json:"tabs"`
-	More []TeamPanelTab `json:"more"`
-	Open string         `json:"open"`
 }
 
 // --- Dashboards tab (GET /api/crew-teams/{project}/dashboards-tab) ---

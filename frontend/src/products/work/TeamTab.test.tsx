@@ -12,18 +12,8 @@ import { useChatStore } from '../../stores/useChatStore'
 const setupState=vi.hoisted(()=>({data:{setups:[] as any[],to_do:0},version:1,error:''}))
 const teamViewOverride=vi.hoisted(()=>({agents:[] as any[],reachable:[] as any[],online_projects:[] as any[]}))
 vi.mock('./useTeamSetupsList',()=>({useTeamSetupsList:()=>setupState}))
-// The server decides the panel's tabs (#7830); this mirrors crewTeamPanelTabsFor for the cases below.
-const panelTabs = (project: string, todo: number) => {
-  const tab = (key: string, label: string, count?: number) => ({ key, label, ...(count ? { count } : {}) })
-  if (project === 'off' || project === 'old-server') return undefined
-  if (project === 'server-team') return { open: 'today', tabs: [tab('today', 'Catch up'), tab('people', 'People')], more: [tab('agents', 'Search people and agents')] }
-  const onboarding = tab('onboarding', 'Onboarding', todo)
-  return { open: todo ? 'onboarding' : 'today', tabs: [...(todo ? [onboarding] : []), tab('today', 'Catch up'), tab('people', 'People')],
-    more: [...(todo ? [] : [onboarding]), tab('context', 'Context'), tab('online', 'Always-on agents'), tab('sync', 'Files'), tab('instructions', 'Instructions'), tab('settings', 'Team settings')] }
-}
 vi.mock('./teamApi', () => ({
   useTeamTab: (project: string) => ({ target: { project }, view: {
-    panel_tabs: panelTabs(project, setupState.data.to_do),
     team_panel: project === 'panel' ? { online: 2, onboarding: 1, set_up_onboarding: true, menu: [{ key: 'context', label: 'Team context', note: '4 sources' }, { key: 'settings', label: 'Team settings' }] } : undefined,
     panel_kind: project === 'server-team' ? 'online_team' : project === 'off' ? undefined : 'mac_team',
     team: { on: project !== 'off' && project !== 'server-team', name: 'Acme Team', folder: { folders: [] } }, people: project === 'activity' ? [{ user_id: 'self', name: 'Me', you: true }] : [], agents: teamViewOverride.agents, reachable: teamViewOverride.reachable, online_projects: teamViewOverride.online_projects, intro: '',
@@ -45,101 +35,66 @@ vi.mock('../../utils/openAgentTab', () => ({ openAgentTab: vi.fn() }))
 vi.mock('../../services/liveFeed', () => ({ liveFeed: { subscribe: () => () => {}, getStatus:()=> 'live', onStatus:()=>()=>{} } }))
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
-// The Team Hub tabs are Today, Live, People, Agents, Sync, Release process and Kit; there is no Activity or Decisions tab (#4730, #5666, #6033, #6041, #6077, #6084).
-it('ignores own and unreadable chat activity and keeps the sparkle on tab open (#7637)', async () => {
+// #7594: a project shortcut must not steal the sidebar's people list; Onboarding opens as a sheet with ‹ Back (#8102).
+it.each(['inline', 'server-team'])('keeps the %s roster as the page and opens sheets with Back', async project => {
   const host = document.createElement('div')
   const root = createRoot(host)
-  const render = () => act(async () => root.render(<TeamTab projectId="activity" />))
-  const cue = () => host.querySelector('[role="tab"] [aria-label="New shared work from teammates"]')
-  const row = { person_id: 'peer', chat_readable: true, last_message_at: '2026-01-01T10:00:00Z' }
-  try {
-    teamViewOverride.reachable = [{ ...row, person_id: 'self' }, { ...row, chat_readable: false }]
-    await render()
-    expect(cue()).toBeNull()
-    teamViewOverride.reachable = [row]
-    await render()
-    expect(cue()).not.toBeNull()
-  } finally {
-    teamViewOverride.reachable = []
-    await act(async () => root.unmount())
-  }
-})
-
-// #7594: a project shortcut must not steal the default sidebar's tab.
-it.each(['inline', 'server-team'])('keeps the %s roster independent of full-page shortcuts and switches in place', async project => {
-  const host = document.createElement('div')
-  const root = createRoot(host)
-  const tab = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(b => b.textContent?.startsWith(name))!
+  const button = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.trim() === name)
   try {
     await act(async () => root.render(<TeamTab projectId={project} inline={{ roster: () => <span>Roster</span>, select: vi.fn() }} />))
     await act(async () => openCrewAccess(project, '', 'team', 'sync'))
-    expect(tab('Catch up').getAttribute('aria-selected')).toBe('true')
-    await act(async () => tab('People').click())
-    expect(tab('People').getAttribute('aria-selected')).toBe('true')
+    expect(host.querySelector('[role="tablist"]')).toBeNull()
     expect(host.textContent).toContain('Roster')
-    await act(async () => tab('Catch up').click())
-    expect(host.querySelector('[role="dialog"]')).toBeNull()
     // One Catch up view (owner, 14 Dec): no since, kind or Customize controls.
     expect(host.querySelector('[role="radiogroup"]')).toBeNull()
-    expect(host.querySelector('select[aria-label="Since"]')).toBeNull()
     expect(host.querySelector('select[aria-label="Send to"]')).not.toBeNull()
-    expect(tab('More')).toBeUndefined()
+    await act(async () => openCrewAccess(project, '', 'team', 'onboarding'))
     expect(host.textContent).not.toContain('Roster')
-    if (project === 'server-team') {
-      expect(host.textContent).not.toContain('Team settings')
-      expect(tab('Onboarding')).toBeUndefined()
-    }
-    await act(async () => tab('People').click())
+    await act(async () => button('‹ Back')!.click())
     expect(host.textContent).toContain('Roster')
   } finally { await act(async () => root.unmount()) }
 })
 
-it('keeps activity and agent links inside People, and project tools as rows at the bottom (#7552)', async () => {
+it('opens Working now and Search agents on the people list, and Files as a sheet (#7552, #8102)', async () => {
   const host = document.createElement('div')
   document.body.append(host)
   const root = createRoot(host)
-  const tab = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(button => button.textContent?.startsWith(name))!
   try {
     await act(async () => root.render(<TeamTab projectId="one" />))
-    expect(tab('Catch up').getAttribute('aria-selected')).toBe('true')
-    await act(async () => tab('Catch up').click())
-    expect(host.querySelector('section[aria-label="Catch up"]')).not.toBeNull()
-    await act(async () => [...host.querySelectorAll<HTMLButtonElement>('nav[aria-label="More for this Team"] button')].find(b => b.textContent === 'Always-on agents')!.click())
-    expect(host.querySelector('section[aria-label="Always-on agents"]')).not.toBeNull()
-    expect(host.querySelector('section[aria-label="Always-on schedules"]')).not.toBeNull()
     // People is one list (#7981): the roster, not separate board or agent boxes.
     for (const section of ['live', 'agents'] as const) {
       await act(async () => openCrewAccess('one', '', 'team', section))
-      expect(tab('People').getAttribute('aria-selected')).toBe('true')
       expect(host.querySelector('section[aria-label="Team people"]')).not.toBeNull()
       expect(host.querySelector('section[aria-label="Live team board"]')).toBeNull()
     }
+    await act(async () => openCrewAccess('one', '', 'team', 'online'))
+    expect(host.querySelector('section[aria-label="Always-on agents"]')).not.toBeNull()
     await act(async () => openCrewAccess('one', '', 'team', 'sync'))
-    expect(host.querySelector('[role="tab"][aria-selected="true"]')).toBeNull()
-    expect(host.querySelector('nav[aria-label="More for this Team"] [aria-current="page"]')?.textContent).toBe('Files')
+    expect(host.querySelector('section[aria-label="Team people"]')).toBeNull()
+    expect(host.textContent).toContain('‹ Back')
     // An online project shows the same People card as a Mac project (#7981), not a separate co-owners list.
     await act(async () => root.render(<TeamTab projectId="off" people={<p>Old people page</p>} agents={<p>My agents</p>} />))
     expect(host.textContent).toContain('My agents')
     expect(host.textContent).not.toContain('Old people page')
     expect(host.querySelector('section[aria-label="People"]')).not.toBeNull()
     await act(async () => root.render(<TeamTab projectId="off" />))
-    expect(host.querySelector('[role="tablist"]')).toBeNull()
     expect(host.querySelector('section[aria-label="People"]')).not.toBeNull()
   } finally { await act(async () => root.unmount()); host.remove() }
 })
 
-// A server older than the app sends no panel_tabs: the panel still shows Catch up and People and the bottom rows, never
-// People only (14 Dec, a Mac on a newer build than its Team's server).
-it('falls back to Catch up, People and rows when the server sends no tabs', async () => {
+// A Team server older than the app sends no team_panel: the same panel with its header and ⚙ menu, never only a
+// people list (14 Dec, a Mac on a newer build than its Team's server).
+it('shows the panel header and menu when the server sends no team_panel', async () => {
   const host = document.createElement('div'); document.body.append(host); const root = createRoot(host)
   try {
     await act(async () => root.render(<TeamTab projectId="old-server" />))
-    expect([...host.querySelectorAll('[role="tab"]')].map(tab => tab.textContent)).toEqual(['Catch up', 'People'])
-    expect(host.querySelector('nav[aria-label="More for this Team"]')?.textContent).toContain('Team settings')
+    expect(host.querySelector('[role="tablist"]')).toBeNull()
+    expect(host.textContent).toContain('0 online')
+    expect(host.querySelector('[aria-label="Team menu"]')).not.toBeNull()
   } finally { await act(async () => root.unmount()); host.remove() }
 })
 
-// #8102 (owner approved mockup, 14 Dec): with the server's team_panel there are no tabs; the header counts who is
+// #8102 (owner approved mockup, 14 Dec): no tabs; the header counts who is
 // online, the slim lines come from the server, and Not now hides the owner's set-up line through the server.
 it('shows the Team panel without tabs when the server sends team_panel', async () => {
   const host = document.createElement('div'); document.body.append(host); const root = createRoot(host)
@@ -155,26 +110,14 @@ it('shows the Team panel without tabs when the server sends team_panel', async (
   } finally { await act(async () => root.unmount()); host.remove() }
 })
 
-// The compact link must select the one existing Team strip, not an in-card page.
-// Owner, 14 Dec (#7830): Onboarding (was Setup) is a tab only while the viewer has unfinished steps, else a bottom row.
-it('opens Onboarding while steps are left and keeps it as a row once done',async()=>{
+// Onboarding opens as a sheet from the ⚙ menu or the slim line, with the viewer's steps (#8102).
+it('opens Onboarding as a sheet with the viewer\'s steps',async()=>{
  setupState.data={to_do:1,setups:[{id:'setup',pending:true,title:'Example setup',revision:1,instruction_revision:1,instructions_available:true,done:1,total:2,for_you:true,assigned_to:[],people:[{person_id:'peer',name:'Colleague',done:2,total:2}]}]}
  const host=document.createElement('div');document.body.append(host);const root=createRoot(host)
  try {
-  await act(async()=>root.render(<TeamTab projectId="setups-project"/>))
-  expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Onboarding (1)')
   await act(async()=>{openCrewAccess('setups-project','','team','onboarding');root.render(<TeamTab projectId="setups-project"/>)})
-  const tabs=()=>[...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
-  expect(tabs().map(tab=>tab.textContent?.replace(/\s+/g,' ').trim())).toEqual(['Onboarding (1)','Catch up','People'])
-  const setup=()=>tabs().find(tab=>tab.textContent?.startsWith('Onboarding'))
-  expect(setup()!.getAttribute('aria-selected')).toBe('true')
   expect(host.textContent).toContain('Example setup');expect(host.textContent).toContain('1 of 2')
-  await act(async()=>setup()!.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true})))
-  expect(document.activeElement).toBe(tabs()[1])
-  setupState.data={setups:[],to_do:0}
-  await act(async()=>{openCrewAccess('setups-project','','team','onboarding');root.render(<TeamTab projectId="setups-project"/>)})
-  expect(setup()).toBeUndefined()
-  expect(host.querySelector('nav[aria-label="More for this Team"] [aria-current="page"]')?.textContent).toBe('Onboarding')
+  expect(host.textContent).toContain('‹ Back')
  } finally {setupState.data={setups:[],to_do:0};await act(async()=>root.unmount());host.remove()}
 })
 
