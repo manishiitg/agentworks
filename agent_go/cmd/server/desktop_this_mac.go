@@ -21,6 +21,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
+	"golang.org/x/sync/singleflight"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentworksclient"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/common"
@@ -147,6 +148,9 @@ func mintThisMacToken(ctx context.Context, owner string, c desktopConnection) (s
 
 var errThisMacUnsupportedSSH = errors.New("folders on this computer are not mounted on SSH machines")
 
+// Startup and opening a project can both request the same connection.
+var thisMacConnect singleflight.Group
+
 // ensureThisMac connects this Mac to one saved server as the person's computer, asking for the connection first when
 // it has none. It returns at once; the connection keeps itself open in the background.
 func (api *StreamingAPI) ensureThisMac(ctx context.Context, owner, connection string) (string, error) {
@@ -154,6 +158,13 @@ func (api *StreamingAPI) ensureThisMac(ctx context.Context, owner, connection st
 	if err != nil {
 		return "", err
 	}
+	_, err, _ = thisMacConnect.Do(owner+"|"+connection, func() (any, error) {
+		return api.connectThisMac(ctx, owner, connection, device)
+	})
+	return device, err
+}
+
+func (api *StreamingAPI) connectThisMac(ctx context.Context, owner, connection, device string) (string, error) {
 	if thisMacStatus(connection) != "" {
 		return device, nil
 	}
@@ -254,7 +265,7 @@ func (api *StreamingAPI) runThisMac(ctx context.Context, owner string, c desktop
 	}
 }
 
-// startThisMacConnections reconnects, when the app starts, every server this Mac was already connected to.
+// startThisMacConnections reconnects, when the app starts, each signed-in company server, including those without a device token.
 func (api *StreamingAPI) startThisMacConnections() context.CancelFunc {
 	if !IsLocalMode() {
 		return func() {}
@@ -292,8 +303,19 @@ func (api *StreamingAPI) reconnectSavedThisMacConnections(owner string) {
 			}
 			continue
 		}
+		if c.Token == "" {
+			logOnChange("this_mac_login|"+c.ID, "[CREW_THIS_MAC] event=connect_skipped connection=%s reason=signed_out", c.ID)
+			continue
+		}
 		if c.DeviceToken != "" {
 			api.startThisMac(owner, c, device)
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		_, err := api.ensureThisMac(ctx, owner, c.ID)
+		cancel()
+		if err != nil {
+			log.Printf("[CREW_THIS_MAC] event=connect_failed connection=%s reason=startup_connect", c.ID)
 		}
 	}
 }
@@ -338,6 +360,20 @@ func (api *StreamingAPI) handleThisMac(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// A hostname prefix can be shared by two Macs. Only the CLI's persisted ID
+// identifies an existing folder selection as belonging to this installation.
+func sameMacCLIIdentity(id string) bool {
+	if !localfiles.ValidID(id) {
+		return false
+	}
+	config, err := agentworksclient.DefaultConfigPath()
+	if err != nil {
+		return false
+	}
+	raw, err := os.ReadFile(filepath.Join(filepath.Dir(config), "computer-id"))
+	return err == nil && strings.TrimSpace(string(raw)) == id
+}
+
 // handleThisMacDownloads links the person's Downloads folder (Read) to a server project opened in this Mac app (owner,
 // 28 Nov), as this Mac's own projects already have it (mac_downloads_access.go), so files saved there reach the
 // project's agent without a settings screen. It does so only when the person has no computer saved for that project
@@ -369,14 +405,6 @@ func (api *StreamingAPI) linkThisMacDownloads(ctx context.Context, owner, connec
 		return false, err
 	}
 	downloads := filepath.Join(home, "Downloads")
-	if common.HostDownloadsRemoved.Load() {
-		logOnChange("this_mac_dl|"+connection+"|"+project, "[CREW_THIS_MAC] event=downloads_skipped connection=%s project=%s reason=downloads_removed", connection, project)
-		return false, nil
-	}
-	if info, err := os.Stat(downloads); err != nil || !info.IsDir() {
-		logOnChange("this_mac_dl|"+connection+"|"+project, "[CREW_THIS_MAC] event=downloads_skipped connection=%s project=%s reason=no_downloads_dir", connection, project)
-		return false, nil
-	}
 	c, err := desktopConnectionFor(owner, connection)
 	if err != nil {
 		return false, err
@@ -418,13 +446,34 @@ func (api *StreamingAPI) linkThisMacDownloads(ctx context.Context, owner, connec
 	if err != nil {
 		return false, err
 	}
-	if saved.DeviceID != "" || len(saved.Folders) > 0 {
-		logOnChange("this_mac_dl|"+connection+"|"+project, "[CREW_THIS_MAC] event=downloads_skipped connection=%s project=%s device=%s folders=%d reason=already_configured", connection, project, saved.DeviceID, len(saved.Folders))
-		return false, nil
+	configured := saved.DeviceID != "" || len(saved.Folders) > 0
+	if configured {
+		current, err := thisMacDeviceID()
+		if err != nil {
+			return false, err
+		}
+		if saved.DeviceID != current {
+			logOnChange("this_mac_mismatch|"+connection+"|"+project, "[CREW_THIS_MAC] event=device_mismatch connection=%s project=%s saved=%s current=%s", connection, project, saved.DeviceID, current)
+			if !sameMacCLIIdentity(saved.DeviceID) {
+				return false, nil
+			}
+		}
+	} else {
+		if common.HostDownloadsRemoved.Load() {
+			logOnChange("this_mac_dl|"+connection+"|"+project, "[CREW_THIS_MAC] event=downloads_skipped connection=%s project=%s reason=downloads_removed", connection, project)
+			return false, nil
+		}
+		if info, err := os.Stat(downloads); err != nil || !info.IsDir() {
+			logOnChange("this_mac_dl|"+connection+"|"+project, "[CREW_THIS_MAC] event=downloads_skipped connection=%s project=%s reason=no_downloads_dir", connection, project)
+			return false, nil
+		}
 	}
 	device, err := api.ensureThisMac(ctx, owner, connection)
 	if err != nil {
 		return false, err
+	}
+	if configured && saved.DeviceID == device {
+		return false, nil
 	}
 	// The server checks the folder on the computer before saving it, so wait until this Mac is online.
 	for thisMacStatus(connection) != "online" {
@@ -433,6 +482,15 @@ func (api *StreamingAPI) linkThisMacDownloads(ctx context.Context, owner, connec
 			return false, errors.New("this Mac did not come online in time")
 		case <-time.After(250 * time.Millisecond):
 		}
+	}
+	if configured {
+		before := saved.DeviceID
+		saved.DeviceID = device
+		if _, _, err := call(http.MethodPut, saved); err != nil {
+			return false, err
+		}
+		log.Printf("[CREW_THIS_MAC] event=device_updated connection=%s project=%s previous=%s device=%s folders=%d reason=local_cli_identity", connection, project, before, device, len(saved.Folders))
+		return true, nil
 	}
 	if _, _, err := call(http.MethodPut, crewLaptopSettings{DeviceID: device, Folders: []localfiles.FolderSelection{{Path: downloads, Access: "read"}}}); err != nil {
 		return false, err
