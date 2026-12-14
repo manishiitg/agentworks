@@ -24,14 +24,14 @@ async function refused(what, request, reason) {
   assert.match(String(answer.error.message), reason, `${what} was refused for another reason`)
 }
 
-// The agent's name in the chat header opens its sharing (#7232).
-const shareIcon = page => page.locator('[data-agent-header] [data-agent-access]').filter({ visible: true }).first()
-const choice = (menu, option) => menu.locator(`[data-testid="agent-sharing-option"][data-id="${option}"]`)
+// In a project with a Team, the Team box in the chat header holds the chat's sharing: Team or Private.
+const shareIcon = page => page.getByTestId('team-box').filter({ visible: true }).first()
+const choice = (menu, option) => menu.getByRole('radiogroup', { name: 'Who sees this chat' }).getByRole('radio', { name: option === 'team' ? 'Team' : 'Private', exact: true })
 
 async function openMenu(context, place) {
   await openChat(context, place)
   await shareIcon(context.page).click()
-  const menu = context.page.getByRole('dialog', { name: /^Sharing for/ })
+  const menu = context.page.getByRole('dialog', { name: 'Team', exact: true })
   await menu.waitFor()
   return menu
 }
@@ -50,7 +50,7 @@ async function share(context, place, ...options) {
   }
   for (const option of options) {
     const button = choice(menu, option)
-    if (await button.getAttribute('data-selected') === 'true') continue
+    if (await button.getAttribute('aria-checked') === 'true') continue
     const saved = page.waitForResponse(response => response.url().endsWith('/agent-rule'))
     await button.click()
     assert.ok((await saved).ok(), `Choosing "${option}" was not saved`)
@@ -256,7 +256,7 @@ export const sharing = [
       needsAddress(place)
       if (place.id === 'online') throw new Skip('An online agent in a Team project is always Team')
       const menu = await openMenu(context, place)
-      await choice(menu, 'only_me').and(context.page.locator('[data-selected="true"]')).waitFor()
+      await choice(menu, 'only_me').and(context.page.locator('[aria-checked="true"]')).waitFor()
       await context.page.keyboard.press('Escape')
     },
   },
