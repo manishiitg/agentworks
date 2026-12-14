@@ -1926,12 +1926,12 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 	queryLogCtx := requestLogContext(r.Context(), req, sessionID)
 	registerServerLogContext(queryLogCtx, sessionID, queryID)
 	queryLogger := queryLogCtx.Logger(api.logger)
-	queryPreview := truncateForLog(req.Query, 80)
+	queryKind := "chat"
 	if command, known, _ := parseNativeGoalCommand(req.Query, sessionID); known {
-		queryPreview = "native_goal:" + command.Action
+		queryKind = "native_goal:" + command.Action
 	}
 	events.TurnSpeedStart(sessionID, startTime)
-	logfWithContext(queryLogCtx, "[LATENCY_DEBUG] T+0ms | Request received | query_preview=%q", queryPreview)
+	logfWithContext(queryLogCtx, "[LATENCY_DEBUG] T+0ms | Request received | query_kind=%s query_bytes=%d", queryKind, len(req.Query))
 	logfWithContext(queryLogCtx, "[USER_ID_DEBUGGING] HTTP handler: currentUserID=%q (from auth context)", currentUserID)
 
 	// PLAT-262: resolved fresh from this request's own live auth claims, not
@@ -2708,14 +2708,14 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 	}
 	logfWithContext(
 		queryLogCtx,
-		"[QUERY] session=%s enable_browser_access=%v browser_mode=%q cdp_port=%d enabled_servers=%v llm_guidance_len=%d query=%q",
+		"[QUERY] session=%s enable_browser_access=%v browser_mode=%q cdp_port=%d enabled_servers=%v llm_guidance_len=%d query_bytes=%d",
 		sessionID,
 		enableBrowserAccess,
 		getBrowserMode(req),
 		cdpPort,
 		req.EnabledServers,
 		len(req.LLMGuidance),
-		req.Query,
+		len(req.Query),
 	)
 	events.TurnSpeedStep(sessionID, "setup")
 	logfWithContext(queryLogCtx, "[LATENCY_DEBUG] T+%dms | Session setup complete | sessionID=%s", time.Since(startTime).Milliseconds(), sessionID)
@@ -6356,7 +6356,7 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 			}
 			api.conversationMux.Unlock()
 		}
-		logfWithContext(queryLogCtx, "[STREAMING_LIFECYCLE] T+%dms | Starting StreamWithEvents | session=%s query=%.80s", time.Since(startTime).Milliseconds(), sessionID, chatQuery)
+		logfWithContext(queryLogCtx, "[STREAMING_LIFECYCLE] T+%dms | Starting StreamWithEvents | session=%s query_bytes=%d", time.Since(startTime).Milliseconds(), sessionID, len(chatQuery))
 		chatQuery = withSessionMode(agentSessionModeForTurn(req, currentUserID, sessionID, resolvedProfile, currentUserIsReadOnly), chatQuery)
 		clearDeliveredSender = api.expectDeliveredAgentMessage(r.Context(), sessionID, chatQuery)
 		agentCtx = automaticContinuePresentation(agentCtx, req, chatQuery)

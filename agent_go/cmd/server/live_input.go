@@ -647,7 +647,7 @@ func (api *StreamingAPI) deliverQueryAsLiveInputNow(w http.ResponseWriter, r *ht
 	}
 	api.recordAttributedCodingAgentUserMessage(sessionID, message, provider, messageID, deliveryStatus, clientMessageIDFromContext(r.Context()), attribution)
 	api.persistLiveInputUserMessage(r.Context(), sessionID, message)
-	log.Printf("[QUERY→LIVE] Delivered /api/query message to retained CLI for session %s status=%s: %.80s", sessionID, deliveryStatus, message)
+	log.Printf("[QUERY→LIVE] Delivered /api/query message to retained CLI for session %s status=%s message_bytes=%d", sessionID, deliveryStatus, len(message))
 
 	w.Header().Set("Content-Type", "application/json")
 	response := QueryResponse{
@@ -837,7 +837,7 @@ func (api *StreamingAPI) handleLiveInputMessage(w http.ResponseWriter, r *http.R
 				provider := string(delivery.Provider)
 				messageID := api.recordMCPAgentSessionLiveInputAt(sessionID, req.Message, provider, clientMessageIDFromContext(r.Context()), delivery.TurnID, deliveryStartedAt, snapshotExecutionID)
 				writeRetainedTerminalLiveInputResponseWithMessageID(w, sessionID, provider, messageID)
-				log.Printf("[LIVE INPUT] Delivered through durable mcpagent session=%s provider=%s transport=%s: %.80s", sessionID, provider, delivery.Transport, req.Message)
+				log.Printf("[LIVE INPUT] Delivered through durable mcpagent session=%s provider=%s transport=%s message_bytes=%d", sessionID, provider, delivery.Transport, len(req.Message))
 				api.persistLiveInputUserMessage(r.Context(), sessionID, req.Message)
 				return
 			} else {
@@ -983,7 +983,7 @@ func (api *StreamingAPI) handleLiveInputMessage(w http.ResponseWriter, r *http.R
 		api.watchCrewTurnSnapshot(executionID)
 		api.markRetainedMainCodingTurnRunning(sessionID, executionID)
 	}
-	log.Printf("[LIVE INPUT] Delivered user message to provider %s session %s status=%s: %.80s", provider, sessionID, deliveryStatus, req.Message)
+	log.Printf("[LIVE INPUT] Delivered user message to provider %s session %s status=%s message_bytes=%d", provider, sessionID, deliveryStatus, len(req.Message))
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(LiveInputResponse{

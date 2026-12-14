@@ -70,8 +70,8 @@ func ServeStream(m *Manager, upgrader *websocket.Upgrader, w http.ResponseWriter
 				send(StreamMessage{Type: "final", Text: result.Text, EndOfUtterance: true})
 			}
 			// Audio far shorter than the session means the browser dropped samples.
-			log.Printf("[VOICE] session ended: chunks=%d audio_seconds=%.1f wall_seconds=%.1f final_text=%q",
-				audioChunks, float64(totalSamples)/float64(SampleRate), time.Since(opened).Seconds(), result.Text)
+			log.Printf("[VOICE] session ended: chunks=%d audio_seconds=%.1f wall_seconds=%.1f final_chars=%d",
+				audioChunks, float64(totalSamples)/float64(SampleRate), time.Since(opened).Seconds(), len([]rune(result.Text)))
 			return
 		}
 		switch msgType {

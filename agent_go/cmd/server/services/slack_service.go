@@ -2637,7 +2637,7 @@ func (s *SlackService) handleAppMentionEvent(ev *slackevents.AppMentionEvent, ra
 		threadTS = ev.TimeStamp
 	}
 
-	log.Printf("[SLACK_BOT] AppMention from user=%s channel=%s thread=%s: %s", ev.User, ev.Channel, threadTS, botTruncate(text, 80))
+	log.Printf("[SLACK_BOT] AppMention from user=%s channel=%s thread=%s text_bytes=%d", ev.User, ev.Channel, threadTS, len(text))
 
 	userName, userEmail := s.resolveSlackUser(ev.User)
 	ctx := context.Background()

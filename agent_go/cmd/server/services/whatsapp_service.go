@@ -2689,14 +2689,14 @@ func (w *WhatsAppService) HandleMessage(ctx context.Context, msg *whatsappbot.Me
 	}
 
 	if routedSlug != "" && presetRoute != nil {
-		log.Printf("[WHATSAPP] Incoming message from %s (%s) → user=%s, routed via @%s to workflow %s: %s",
-			info.Sender.User, chatJID, owner.UserID, routedSlug, presetRoute.WorkflowID, botTruncate(text, 80))
+		log.Printf("[WHATSAPP] Incoming message from %s (%s) → user=%s, routed via @%s to workflow %s text_bytes=%d",
+			info.Sender.User, chatJID, owner.UserID, routedSlug, presetRoute.WorkflowID, len(text))
 	} else if routedSlug != "" && presetProfile != nil {
-		log.Printf("[WHATSAPP] Incoming message from %s (%s) → user=%s, routed via @%s to profile %s (%s): %s",
-			info.Sender.User, chatJID, owner.UserID, routedSlug, presetProfile.ProfileID, presetProfile.ConversationKey, botTruncate(text, 80))
+		log.Printf("[WHATSAPP] Incoming message from %s (%s) → user=%s, routed via @%s to profile %s (%s) text_bytes=%d",
+			info.Sender.User, chatJID, owner.UserID, routedSlug, presetProfile.ProfileID, presetProfile.ConversationKey, len(text))
 	} else {
-		log.Printf("[WHATSAPP] Incoming message from %s (%s) → user=%s: %s",
-			info.Sender.User, chatJID, owner.UserID, botTruncate(text, 80))
+		log.Printf("[WHATSAPP] Incoming message from %s (%s) → user=%s text_bytes=%d",
+			info.Sender.User, chatJID, owner.UserID, len(text))
 	}
 
 	// 👀 the instant we accept it; the bot manager swaps/clears it as the run progresses.

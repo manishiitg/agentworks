@@ -41,7 +41,7 @@ func logBotOutboundMessage(platform string, threadID ThreadID, kind string, mess
 	if platform == "" {
 		platform = threadID.Platform
 	}
-	log.Printf("[BOT_SEND] platform=%s kind=%s channel=%s thread=%s parts=%d blocks=%d chars=%d preview=%q",
+	log.Printf("[BOT_SEND] platform=%s kind=%s channel=%s thread=%s parts=%d blocks=%d chars=%d",
 		platform,
 		kind,
 		threadID.ChannelID,
@@ -49,18 +49,7 @@ func logBotOutboundMessage(platform string, threadID ThreadID, kind string, mess
 		parts,
 		blockCount,
 		len(message),
-		botMessageLogPreview(message),
 	)
-}
-
-func botMessageLogPreview(message string) string {
-	const maxPreviewRunes = 240
-	preview := strings.Join(strings.Fields(message), " ")
-	runes := []rune(preview)
-	if len(runes) > maxPreviewRunes {
-		preview = string(runes[:maxPreviewRunes]) + "..."
-	}
-	return preview
 }
 
 func multiAgentChatLLMConfigForRequest(preset *workflowtypes.PresetLLMConfig) map[string]interface{} {
@@ -1185,7 +1174,7 @@ func (m *BotConversationManager) HandleIncomingMessage(msg BotIncomingMessage) {
 	}
 
 	threadKey := threadID.Key()
-	log.Printf("[BOT_MANAGER] Incoming message from %s user=%s thread=%s: %s", msg.Platform, msg.UserID, threadKey, botTruncate(msg.Text, 100))
+	log.Printf("[BOT_MANAGER] Incoming message from %s user=%s thread=%s text_bytes=%d", msg.Platform, msg.UserID, threadKey, len(msg.Text))
 
 	m.mu.RLock()
 	active, exists := m.sessions[threadKey]
@@ -1824,7 +1813,7 @@ func (m *BotConversationManager) startFollowUpTurn(active *activeBotSession, msg
 	if source == "" {
 		source = "follow-up"
 	}
-	log.Printf("[BOT_MANAGER] Sending %s to session %s: %s", source, sessionID, botTruncate(msg.Text, 80))
+	log.Printf("[BOT_MANAGER] Sending %s to session %s text_bytes=%d", source, sessionID, len(msg.Text))
 	active.mu.Lock()
 	builderDone := active.builderDone
 	active.mu.Unlock()
@@ -1948,7 +1937,7 @@ func (m *BotConversationManager) handleBlockingResponse(active *activeBotSession
 		}
 		// Unknown blocking event, or an older human-feedback event without a
 		// request ID — preserve the prior follow-up behavior as a fallback.
-		log.Printf("[BOT_MANAGER] Responding to %s for session %s: %s", blockingEvt, sid, botTruncate(msg.Text, 80))
+		log.Printf("[BOT_MANAGER] Responding to %s for session %s text_bytes=%d", blockingEvt, sid, len(msg.Text))
 		m.clearBlockingState(active)
 		if m.followUpSession != nil && sid != "" {
 			go func() {
@@ -2410,7 +2399,7 @@ func (m *BotConversationManager) HandleMessageSync(ctx context.Context, msg BotI
 		active.mu.Unlock()
 		log.Printf("[BOT_MANAGER] HandleMessageSync: found active session %s (status=%s) for thread %s", sessionID, status, threadID.Key())
 		if m.followUpSession != nil {
-			log.Printf("[BOT_MANAGER] HandleMessageSync: injecting follow-up into session %s: %s", sessionID, botTruncate(msg.Text, 80))
+			log.Printf("[BOT_MANAGER] HandleMessageSync: injecting follow-up into session %s text_bytes=%d", sessionID, len(msg.Text))
 			m.resetActiveForNewTurn(active)
 			err := m.followUpSession(ctx, m.turnRequestForActive(active, msg.Text, uid, msg.Platform, threadID), sessionID, uid)
 			if err != nil {
@@ -3405,8 +3394,8 @@ func (m *BotConversationManager) buildQueryRequest(query string, userID string, 
 		}
 	}
 
-	log.Printf("[BOT_MANAGER] buildQueryRequest: query=%s skills=%v servers=%v",
-		botTruncate(query, 60), req["selected_skills"], req["servers"])
+	log.Printf("[BOT_MANAGER] buildQueryRequest: query_bytes=%d skills=%v servers=%v",
+		len(query), req["selected_skills"], req["servers"])
 
 	return req
 }
@@ -3708,13 +3697,6 @@ func (m *BotConversationManager) ignoreOtherUserMention(active *activeBotSession
 }
 
 // Helper functions (prefixed with bot to avoid collisions)
-
-func botTruncate(s string, maxLen int) string {
-	if len(s) <= maxLen {
-		return s
-	}
-	return s[:maxLen] + "..."
-}
 
 func botNormalizeText(s string) string {
 	s = strings.TrimSpace(s)
