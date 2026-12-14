@@ -190,6 +190,10 @@ func (api *StreamingAPI) handleCrewTeamProjects(w http.ResponseWriter, r *http.R
 // changeCrewTeamProject adds or removes one online project with every check the Team panel's add has; the panel, chat
 // and the Team setup's Finish all come here. It returns the saved Team, or the status, code and sentence of a refusal.
 func changeCrewTeamProject(team, user, action, member string) (crewTeam, int, string, string) {
+	return changeCrewTeamProjectReviewed(team, user, action, member, "")
+}
+func changeCrewTeamProjectReviewed(team, user, action, member, key string) (crewTeam, int, string, string) {
+	defer lockPublication("space-link:" + member)()
 	dir, err := crewTeamDir(team)
 	if err != nil {
 		return crewTeam{}, 400, "team_invalid", "Choose a valid team."
@@ -206,7 +210,7 @@ func changeCrewTeamProject(team, user, action, member string) (crewTeam, int, st
 		log.Printf("[CREW_TEAM] project=%s actor=%s event=project_%s_refused member=%s reason=%q", team, logUsernameForUserID(user), action, member, refusal)
 		return crewTeam{}, 403, "team_forbidden", refusal
 	}
-	if action == "add" && !t.hasProject(member) {
+	if (action == "add" || action == "replace") && !t.hasProject(member) {
 		files, err := crewTeamProjectFilesRoot(member)
 		if err != nil {
 			return crewTeam{}, 409, "project_unavailable", "That project's folder is unavailable now. Try again in a minute."
@@ -227,6 +231,13 @@ func changeCrewTeamProject(team, user, action, member string) (crewTeam, int, st
 			return false, nil
 		}
 		switch {
+		case action == "replace":
+			row, e := reviewSpaceLink(*latest, user, member)
+			if e != nil || key == "" || row.Key != key || row.Space != "team" {
+				refusal = "The audience changed. Review again."
+				return false, nil
+			}
+			latest.Projects = []crewTeamProject{{ProjectID: member, AddedBy: user, AddedAt: time.Now().UTC().Format(time.RFC3339)}}
 		case action == "add" && !latest.hasProject(member):
 			latest.Projects = append(latest.Projects, crewTeamProject{ProjectID: member, AddedBy: user, AddedAt: time.Now().UTC().Format(time.RFC3339)})
 		case action == "remove":

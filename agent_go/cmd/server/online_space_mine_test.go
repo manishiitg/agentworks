@@ -97,3 +97,29 @@ func TestMineSpaceOnlineAndLinked(t *testing.T) {
 	}
 	call("other", "source", "team", 403)
 }
+
+func TestSpaceLinkReviewOwnerAndAudience(t *testing.T) {
+	newExternalCrewCommandFixture(t)
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	r := defaultProjectOwners()
+	if _, err := r.AddCoOwner(crewProfileID, "test-team", "other"); err != nil {
+		t.Fatal(err)
+	}
+	team := crewTeam{ProjectID: "source", OwnerID: "owner", On: true, People: []crewTeamPerson{{UserID: "other"}}, Projects: []crewTeamProject{{ProjectID: "prior"}}}
+	if err := writeCrewTeam(team); err != nil {
+		t.Fatal(err)
+	}
+	row, err := reviewSpaceLink(team, "owner", "team")
+	if err != nil || row.Space != "team" || row.Key == "" || len(row.People) != 2 {
+		t.Fatalf("owner review: %+v %v", row, err)
+	}
+	other, err := reviewSpaceLink(team, "other", "team")
+	if err != nil || other.Key != "" || other.Owner == "" {
+		t.Fatal("co-owner got link authority")
+	}
+	team.People = append(team.People, crewTeamPerson{UserID: "new"})
+	changed, err := reviewSpaceLink(team, "owner", "team")
+	if err != nil || changed.Key == row.Key {
+		t.Fatal("stale audience accepted")
+	}
+}
