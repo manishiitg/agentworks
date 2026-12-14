@@ -99,7 +99,6 @@ func (t *crewTeam) editChatAccess(id, owner, action, scope string, people []stri
 		}
 	}
 	if action == "participate" {
-		p.KeepOpen = true
 		p.LastActivityAt = now
 	}
 	if p.Scope == crewTeamAudienceWholeTeam || len(p.People) > 0 {

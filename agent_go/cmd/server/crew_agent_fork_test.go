@@ -845,7 +845,7 @@ func TestCrewTeamReadChatOwnChatHint(t *testing.T) {
 }
 
 // #7525: forking a chat to a teammate with pair_with_sender=true records the parent link on the new
-// recipient-owned chat, opens a KeepOpen Pair session for the sender on completion (never for uninvolved
+// recipient-owned chat, opens a Pair session for the sender on completion (never for uninvolved
 // teammates), keeps the sender's Pair revocable by the recipient, and exposes pending forks only to sender/recipient.
 func TestCrewAgentForkToTeammateAutoPairsAndLinksParent(t *testing.T) {
 	f, _ := newExternalCrewCommandFixture(t)
@@ -907,7 +907,7 @@ func TestCrewAgentForkToTeammateAutoPairsAndLinksParent(t *testing.T) {
 		t.Fatalf("unexpected prepared copy: %+v", prepared)
 	}
 
-	// Completing the fork makes it Team-visible and opens a KeepOpen Pair session for the sender only.
+	// Completing the fork makes it Team-visible and opens a Pair session for the sender only.
 	team, err = readCrewTeam("team")
 	if err != nil {
 		t.Fatal(err)
@@ -923,7 +923,7 @@ func TestCrewAgentForkToTeammateAutoPairsAndLinksParent(t *testing.T) {
 	if !ok || !copyRow.InTeam || copyRow.OwnerID != "recipient" || copyRow.ForkedFromAgentID != source.ID || copyRow.ForkedFromOwnerID != "owner" {
 		t.Fatalf("completed copy row missing Team/parent state: ok=%t row=%+v", ok, copyRow)
 	}
-	// Sender stays paired past the 2-hour idle timeout (KeepOpen=true); uninvolved teammate is not paired.
+	// Sender stays paired (a Pair has no time limit); uninvolved teammate has no Pair.
 	later := now.Add(5 * time.Hour)
 	if !after.pairAllows(copyRow.ID, "owner", later) {
 		t.Fatal("sender lost auto-pair on accepted teammate fork")
@@ -943,10 +943,10 @@ func TestCrewAgentForkToTeammateAutoPairsAndLinksParent(t *testing.T) {
 		t.Fatalf("unexpected note-only fork first-turn note: %s", noteOnlyText)
 	}
 	// Recipient remains owner and can stop pairing at any time (sender cannot stop it for them).
-	if _, _, _, err := setCrewTeamPairSession(t.Context(), "team", "owner", copyRow.ID, "stop", "", nil, nil); err == nil {
+	if _, _, _, err := setCrewTeamPairSession(t.Context(), "team", "owner", copyRow.ID, "stop", "", nil); err == nil {
 		t.Fatal("sender stopped pairing on recipient's forked chat")
 	}
-	stopped, _, _, err := setCrewTeamPairSession(t.Context(), "team", "recipient", copyRow.ID, "stop", "", nil, nil)
+	stopped, _, _, err := setCrewTeamPairSession(t.Context(), "team", "recipient", copyRow.ID, "stop", "", nil)
 	if err != nil {
 		t.Fatalf("recipient could not stop auto-pair: %v", err)
 	}

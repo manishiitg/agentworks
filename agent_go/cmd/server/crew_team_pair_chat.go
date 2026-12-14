@@ -191,12 +191,13 @@ func admitCrewPairChat(r *http.Request, project, agentID string) (crewPairAdmitt
 		return crewPairAdmitted{}, http.StatusForbidden, "pair_unsupported", "Pair is not available for terminal agents. Ask it on the side instead."
 	}
 	now := time.Now().UTC()
-	if !t.pairAllows(a.ID, caller, now) {
-		if a.InTeam {
-			return crewPairAdmitted{}, http.StatusForbidden, "pair_ended_shared", ownerName + " stopped pairing — teammates can still ask and read this chat."
-		}
+	// A Team agent takes every teammate's messages; a Private one only those of people with a Pair on it (#7998).
+	team, paired := t.teamWrites(a, caller), t.pairAllows(a.ID, caller, now)
+	if !team && !paired {
+		logOnChange("team_send|"+project+"|"+a.ID+"|"+caller, "[CREW_TEAM] event=team_send project=%s agent=%s sender=%s in_team=%t paired=false outcome=refused reason=private_not_paired", project, a.ID, logUsernameForUserID(caller), a.InTeam)
 		return crewPairAdmitted{}, http.StatusForbidden, "pair_ended_private", ownerName + " stopped pairing. This chat is private again."
 	}
+	logOnChange("team_send|"+project+"|"+a.ID+"|"+caller, "[CREW_TEAM] event=team_send project=%s agent=%s sender=%s in_team=%t paired=%t outcome=allowed", project, a.ID, logUsernameForUserID(caller), a.InTeam, paired)
 	senderName := firstNonEmptyTrimmed(crewPersonShortName(caller), claims.Username, caller)
 	return crewPairAdmitted{team: t, agent: a, ownerID: owner, ownerName: ownerName, senderID: caller, senderName: senderName}, 0, "", ""
 }

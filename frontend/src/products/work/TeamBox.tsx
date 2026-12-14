@@ -72,7 +72,13 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId }: {
       ...teammates.filter(person => pairedIDs.has(person.user_id)).map(person => person.name),
       ...(agent?.pair?.active ? (agent.pair.people || []).filter(person => !teammates.some(t => t.user_id === person.user_id)).map(person => person.name) : []),
     ]
-  const pairedLine = isPaired ? (pairedNames.length > 0 ? `Can also reply: ${pairedNames.join(', ')}` : 'Others can reply') : ''
+  // Badge (owner, 14 Dec): a Team agent already takes every teammate's messages (#7998), so it shows just "Team";
+  // a paired Private chat names who it is paired with in plain words.
+  const pairedCount = Math.max(pairedNames.length, pairedIDs.size)
+  const showPaired = isPaired && !inTeam
+  const pairedLine = !showPaired ? '' : pairEveryone ? 'Paired with everyone'
+    : pairedCount === 1 && pairedNames.length === 1 ? `Paired with ${pairedNames[0]}`
+    : `Paired with ${pairedCount || 1} ${pairedCount === 1 ? 'person' : 'people'}`
   // Who is reading this chat now (#4863): live faces come first, then paired teammates, then the rest.
   const chatShared = Boolean(agent && (Object.keys(grants).length > 0 || agent.in_team || agent.pair?.active))
   const live = useChatPresence(chatShared && mine ? target : undefined, agent?.id, sessionId)
@@ -191,7 +197,7 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId }: {
       <span className="flex -space-x-1.5">{faces.slice(0, 4).map(person => <span key={person.user_id} className="inline-flex rounded-full ring-2 ring-popover"><Avatar {...person} connection={target?.connection} className="h-4 w-4 text-[8px]" /></span>)}</span>
       <span className="min-w-0 truncate">{teamName} · {teammates.length + 1} people</span>
     </div>
-    {isPaired && <p className="flex items-center gap-1.5 px-2.5 pb-1 text-xs font-medium text-success"><span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-success" />{pairedLine}</p>}
+    {showPaired && <p className="flex items-center gap-1.5 px-2.5 pb-1 text-xs font-medium text-success" title={pairedNames.join(', ')}><span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-success" />{pairedLine}</p>}
     {here.size > 0 && <p className="px-2.5 pb-1 text-xs text-muted-foreground">Here now · {faces.filter(person => here.has(person.user_id)).map(person => person.name).join(', ')}</p>}
     {mine && agent?.id && <button type="button" className={item} onClick={() => openSheet('fork')}>
       <GitFork aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
@@ -237,7 +243,7 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId }: {
   return <>
     <button ref={trigger} type="button" data-testid="team-box" aria-haspopup="dialog" aria-expanded={open} aria-label={label} title={label}
       onClick={() => setOpen(value => !value)}
-      className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-9 ${isPaired ? 'border-success bg-success/10 text-success hover:border-success hover:bg-success/15' : `text-muted-foreground hover:border-primary hover:text-foreground ${open ? 'border-primary' : 'border-border'}`}`}>
+      className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-9 ${showPaired ? 'border-success bg-success/10 text-success hover:border-success hover:bg-success/15' : `text-muted-foreground hover:border-primary hover:text-foreground ${open ? 'border-primary' : 'border-border'}`}`}>
       {faces.length > 0
         ? <span className="flex items-center -space-x-1.5">{faces.slice(0, 3).map(person => <span key={person.user_id} className="relative inline-flex rounded-full ring-2 ring-background">
           <Avatar {...person} connection={target?.connection} className="h-5 w-5 text-[9px]" />
@@ -245,7 +251,7 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId }: {
         </span>)}</span>
         : <Users aria-hidden="true" className="h-3.5 w-3.5" />}
       <span className="max-sm:hidden">Team</span>
-      {isPaired && <span className="inline-flex items-center gap-1 rounded-full bg-success/15 px-1.5 text-[11px] font-medium text-success"><span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-success" />Others can reply</span>}
+      {showPaired && <span title={pairedNames.join(', ')} className="inline-flex items-center gap-1 rounded-full bg-success/15 px-1.5 text-[11px] font-medium text-success"><span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-success" />{pairedLine}</span>}
       {mine && !inTeam && <span className="rounded-full bg-muted px-1.5 text-[11px] max-sm:hidden">Private</span>}
       <ChevronDown aria-hidden="true" className="h-3 w-3 max-sm:hidden" />
     </button>

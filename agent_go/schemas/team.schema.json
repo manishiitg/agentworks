@@ -1198,9 +1198,6 @@
         "pair": {
           "$ref": "#/$defs/TeamPairState"
         },
-        "pair_expires_at": {
-          "type": "string"
-        },
         "pair_names": {
           "items": {
             "type": "string"
@@ -1997,13 +1994,7 @@
         "active": {
           "type": "boolean"
         },
-        "expires_at": {
-          "type": "string"
-        },
         "joined": {
-          "type": "boolean"
-        },
-        "keep_open": {
           "type": "boolean"
         },
         "last_activity_at": {
