@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { skillArguments, skillDraft, slashSkills, slashToken, needsShortcutCatalog } from './inlineSkills'
+import { skillShortcutRow, skillArguments, skillDraft, slashSkills, slashToken, needsShortcutCatalog } from './inlineSkills'
 import { skillMessageLabel } from './chatMessageContent'
 
 const skills = Array.from({ length: 42 }, (_, i) => ({
@@ -49,4 +49,33 @@ it('matches the submitted slash command even with leading whitespace', () => {
   expect(needsShortcutCatalog('compact', 'builtin')).toBe(false)
   expect(needsShortcutCatalog('review', 'builtin')).toBe(true)
   expect(needsShortcutCatalog('check', undefined)).toBe(true)
+})
+
+it('binds either prefix to the same skill and strips only its leading token', () => {
+  for (const prefix of ['/', '$'] as const) {
+    const draft = skillDraft(skills[0], 'first\nsecond $HOME', undefined, prefix)
+    expect(draft.inputText).toBe(prefix + 'review-0 first\nsecond $HOME')
+    expect(draft.requestedSkillId).toBe(skills[0].id)
+    expect(slashToken(draft.inputText)).toBe('review-0')
+    expect(skillArguments(draft.inputText, 'review-0')).toBe('first\nsecond $HOME')
+    expect(skillArguments(prefix + 'review-01', 'review-0')).toBeUndefined()
+  }
+  expect(skillDraft(skills[1], '$review-0 topic', 'review-0', '$').inputText).toBe('$review-1 topic')
+})
+
+it('does not interpret money, shell syntax or paths as dollar shortcuts', () => {
+  for (const input of ['$50', '$PATH', '$MY_VAR', '${HOME}', '$home/path', '$(pwd)', '$ ask', 'echo $home']) {
+    expect(slashToken(input)).toBeUndefined()
+  }
+  expect(slashToken('$example:check text')).toBe('example:check')
+})
+
+it('never dispatches a saved built-in command through the skills-only prefix', () => {
+  const choices = [skills[0], skills[1], { ...skills[0], id: 'agentworks.review' }]
+  const row = { choices, selected: 'agentworks.review', saved: true }
+  expect(skillShortcutRow(row, 'review', '/')).toBe(row)
+  expect(skillShortcutRow(row, 'review', '$')).toEqual({ choices: choices.slice(0, 2), saved: false })
+  const saved = { ...row, selected: skills[1].id }
+  expect(skillShortcutRow(saved, 'review', '$')?.selected).toBe(skills[1].id)
+  expect(skillShortcutRow({ ...row, selected: undefined }, 'review', '$')?.saved).toBe(true)
 })

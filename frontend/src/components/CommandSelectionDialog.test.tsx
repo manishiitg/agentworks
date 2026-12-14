@@ -44,6 +44,16 @@ it('keeps app commands first, name-matched skills next and the Skills entry last
  await press('ArrowDown')
  await press('Enter')
  expect(select).toHaveBeenLastCalledWith('__native_skill:0')
+ // The dollar palette uses the same groups, but even exact app command names
+ // cannot capture Enter here.
+ const dollar = grouped.map(row => ({ ...row, label: '$fork' }))
+ await act(async () => root.render(<CommandSelectionDialog {...props} skillsOnly searchQuery="fork" skillCommands={dollar} />))
+ expect(headings()).toEqual(['Your skills', 'Notes', 'Helpers', 'Notes', 'Notes', 'Your commands'])
+ expect([...list.querySelectorAll('[role="option"]')].every(row => row.textContent?.includes('$fork'))).toBe(true)
+ await press('Enter')
+ expect(select).toHaveBeenLastCalledWith('__native_skill:1')
+ await act(async () => root.render(<CommandSelectionDialog {...props} skillsOnly searchQuery="fork" skillCommands={[]} />))
+ expect(list.textContent).toContain('No skills found')
  // A partial match in the first section must not steal Enter from an exact match.
  await act(async () => root.render(<CommandSelectionDialog {...props} commands={[...commands, cmd('mine-more')]} searchQuery="mine" />))
  await press('Enter')
