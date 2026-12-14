@@ -61,8 +61,12 @@ async function share(context, place, ...options) {
 // Only this chat has this in it.
 const inChat = place => `from-agent-${place.id}.txt`
 
-/** This place's agent in the Team panel of Ben's screen, among Anna's agents. */
+/** This place's agent in the Team panel of Ben's screen, among Anna's agents. The panel opens on Catch up; people and
+ * their agents are on its People tab. */
 async function bensPanelRow(page, place) {
+  const tab = page.getByRole('tablist', { name: 'Team' }).getByRole('tab', { name: 'People', exact: true }).filter({ visible: true }).first()
+  await tab.waitFor()
+  if (await tab.getAttribute('aria-selected') !== 'true') await tab.click()
   const row = page.locator(`[data-testid="team-agent"][data-id="${place.agentId}"]`).first()
   const people = page.getByRole('button', { name: place.id === 'online' ? /^Show always-on agents in/ : /^Show Anna's agents/i }).first()
   await row.or(people).first().waitFor()
@@ -108,14 +112,6 @@ async function allRefused(context, place) {
   await refused('Asking it', () => ask(context, place, 'Are you there?'), /: 40[0-9] /)
 }
 
-/** Anna's Pair menu, at the message box of the chat. */
-async function openPairMenu(context, place) {
-  await openChat(context, place)
-  await context.page.getByTestId('chat-pair-button').filter({ visible: true }).first().click()
-  const menu = context.page.getByRole('dialog', { name: 'Pair in this chat' })
-  await menu.waitFor()
-  return menu
-}
 
 /** Ben, pairing, writes in the chat itself: it answers on his screen, and Anna sees his message in hers. */
 async function writeAsBen(context, place, message) {
@@ -132,8 +128,9 @@ async function writeAsBen(context, place, message) {
   await context.page.getByTestId('chat-messages').filter({ visible: true }).first().getByText(message).first().waitFor()
 }
 
+/** Anna stops pairing, in the chat's Team box. */
 async function stopPairing(context, place) {
-  const menu = await openPairMenu(context, place)
+  const menu = await openMenu(context, place)
   await menu.getByRole('button', { name: 'Stop pairing' }).click()
   await menu.waitFor({ state: 'detached' })
   await refused('Writing in it', () => context.ben.api('POST', `/api/crew-teams/${place.team}/pair-send`, { agent_id: place.agentId, message: 'Still here?' }), /pair_ended/)
@@ -217,9 +214,10 @@ export const sharing = [
       const { page } = context.ben
       await openAsBen(context, place)
       await page.getByRole('button', { name: /^Ask anna to pair/i }).filter({ visible: true }).first().click()
-      await page.getByRole('button', { name: 'Send request' }).click()
-      const menu = await openPairMenu(context, place)
-      await menu.getByRole('button', { name: /^Pair with ben/i }).click({ timeout: 60_000 })
+      // One click sends the request; Anna allows it in the chat's Team box.
+      const menu = await openMenu(context, place)
+      await menu.getByRole('button', { name: 'Allow', exact: true }).click({ timeout: 60_000 })
+      await context.page.keyboard.press('Escape')
       await writeAsBen(context, place, `Hello, pairing in ${place.id}`)
       await stopPairing(context, place)
       await page.getByText(/stopped pairing/).filter({ visible: true }).first().waitFor({ timeout: 60_000 })
@@ -239,9 +237,12 @@ export const sharing = [
     async run(context, place) {
       needsAddress(place)
       if (place.id === 'online') throw new Skip('An online agent in a Team project is always Team')
-      const menu = await openPairMenu(context, place)
-      await menu.getByRole('checkbox', { name: /ben/i }).click()
-      await menu.getByRole('button', { name: /^Start pairing with/ }).click()
+      // Anna invites Ben to pair, in the chat's Team box.
+      const menu = await openMenu(context, place)
+      await menu.getByRole('button', { name: 'Invite', exact: true }).click()
+      await menu.getByRole('button', { name: /^ben$/i }).click()
+      await menu.getByRole('group', { name: 'Chat permission' }).getByRole('button', { name: 'Pair', exact: true }).click()
+      await menu.getByRole('button', { name: 'Send invite' }).click()
       await menu.waitFor({ state: 'detached' })
       await joinAsBen(context, place)
       await writeAsBen(context, place, `Hello, pairing in private in ${place.id}`)
