@@ -24,6 +24,7 @@ const panelTabs = (project: string, todo: number) => {
 vi.mock('./teamApi', () => ({
   useTeamTab: (project: string) => ({ target: { project }, view: {
     panel_tabs: panelTabs(project, setupState.data.to_do),
+    team_panel: project === 'panel' ? { online: 2, onboarding: 1, set_up_onboarding: true, menu: [{ key: 'context', label: 'Team context', note: '4 sources' }, { key: 'settings', label: 'Team settings' }] } : undefined,
     panel_kind: project === 'server-team' ? 'online_team' : project === 'off' ? undefined : 'mac_team',
     team: { on: project !== 'off' && project !== 'server-team', name: 'Acme Team', folder: { folders: [] } }, people: project === 'activity' ? [{ user_id: 'self', name: 'Me', you: true }] : [], agents: teamViewOverride.agents, reachable: teamViewOverride.reachable, online_projects: teamViewOverride.online_projects, intro: '',
   } }),
@@ -135,6 +136,22 @@ it('falls back to Catch up, People and rows when the server sends no tabs', asyn
     await act(async () => root.render(<TeamTab projectId="old-server" />))
     expect([...host.querySelectorAll('[role="tab"]')].map(tab => tab.textContent)).toEqual(['Catch up', 'People'])
     expect(host.querySelector('nav[aria-label="More for this Team"]')?.textContent).toContain('Team settings')
+  } finally { await act(async () => root.unmount()); host.remove() }
+})
+
+// #8102 (owner approved mockup, 14 Dec): with the server's team_panel there are no tabs; the header counts who is
+// online, the slim lines come from the server, and Not now hides the owner's set-up line through the server.
+it('shows the Team panel without tabs when the server sends team_panel', async () => {
+  const host = document.createElement('div'); document.body.append(host); const root = createRoot(host)
+  const { teamRequest } = await import('./teamApi')
+  try {
+    await act(async () => root.render(<TeamTab projectId="panel" />))
+    expect(host.querySelector('[role="tablist"]')).toBeNull()
+    expect(host.textContent).toContain('2 online')
+    expect(host.textContent).toContain('1 step left')
+    const notNow = [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Not now')!
+    await act(async () => notNow.click())
+    expect(teamRequest).toHaveBeenCalledWith({ project: 'panel' }, '/checklists', 'POST', { action: 'setup_hint_dismiss' })
   } finally { await act(async () => root.unmount()); host.remove() }
 })
 
