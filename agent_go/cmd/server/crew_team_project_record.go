@@ -84,6 +84,10 @@ func (t crewTeam) withProjectRecords() crewTeam {
 		if agents == nil {
 			agents = maps.Clone(t.Agents)
 		}
+		if row.InTeam != a.InTeam && row.savedInTeam == nil {
+			saved := a.InTeam
+			row.savedInTeam = &saved
+		}
 		agents[id] = row
 		logOnChange("team_project_record_row|"+t.ProjectID+"|"+id, "[CREW_TEAM] project=%s event=project_record_row agent=%s online_project=%s team_copy_in_team=%t in_team=%t reason=%q",
 			t.ProjectID, id, crewTeamRowProject(t, a.OwnerID), a.InTeam, row.InTeam, "the project's own record differs from the Team's copy")
@@ -138,4 +142,24 @@ func crewServerNotifyLinkedTeams(project string) {
 		pushCrewTeamRecordChangedForce(jt)
 	}
 	queueCrewOfflineLinkedCopies(project)
+}
+
+// Keep the effective view in memory, but never write it back over a linked copy.
+// Pair, purpose and pruning writes are not project sharing decisions.
+func (t crewTeam) forRegistryWrite() crewTeam {
+	var rows map[string]crewTeamRegisteredAgent
+	for id, row := range t.Agents {
+		if row.savedInTeam == nil {
+			continue
+		}
+		if rows == nil {
+			rows = maps.Clone(t.Agents)
+		}
+		row.InTeam = *row.savedInTeam
+		rows[id] = row
+	}
+	if rows != nil {
+		t.Agents = rows
+	}
+	return t
 }
