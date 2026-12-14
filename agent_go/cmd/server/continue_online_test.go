@@ -153,6 +153,15 @@ func TestContinueOnlineAutoStartRule(t *testing.T) {
 			}
 		})
 	}
+	// Live test on 14 Dec (#8089): the chat's agent unticked a login on the card. Only the person unticks, so the
+	// agent's drop is ignored and the move still waits for the person's Move click; the person's untick applies.
+	plan := continueOnlinePlan{Space: "mine", Also: []continueOnlineAlso{{ID: "a1", Source: "~/.aws/credentials", Kind: "file"}}}
+	if !plan.setLine("also:a1", false, "not needed", "agent") || plan.Also[0].Dropped || plan.agentUntick != 1 || plan.shouldAutoStart() {
+		t.Fatalf("agent untick: dropped=%v ignored=%d autoStart=%v, want kept, 1 ignored, waits for Move", plan.Also[0].Dropped, plan.agentUntick, plan.shouldAutoStart())
+	}
+	if plan.setLine("also:a1", false, "You unticked it.", "you"); !plan.Also[0].Dropped {
+		t.Fatal("the person's untick must drop the line")
+	}
 }
 
 // Continue on this Mac (#6721 v4, part 2): a clean checkout switches to the online branch; a dirty checkout with
