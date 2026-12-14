@@ -14,7 +14,7 @@ import (
 // their personal skills folder, or (Plugin set) a Claude Code plugin they
 // installed and turned on. The picker lists them so a person can choose one.
 type claudePluginSkill struct {
-	Name, Description, Plugin, Path string
+	Name, Description, Plugin, PluginKey, Path string
 }
 
 // claudeConfigHome is where Claude keeps its settings and plugins for the
@@ -134,7 +134,11 @@ func claudePluginSkills(configHome, projectDir string) []claudePluginSkill {
 			if entry.Scope != "user" && (projectDir == "" || filepath.Clean(entry.ProjectPath) != filepath.Clean(projectDir)) {
 				continue
 			}
-			out = append(out, skillsInFolder(filepath.Join(entry.InstallPath, "skills"), plugin)...)
+			installedSkills := skillsInFolder(filepath.Join(entry.InstallPath, "skills"), plugin)
+			for i := range installedSkills {
+				installedSkills[i].PluginKey = key
+			}
+			out = append(out, installedSkills...)
 			break
 		}
 	}

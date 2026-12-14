@@ -27,6 +27,40 @@ interface CommandSelectionDialogProps extends ComposerPickerProps, ComposerCatal
 
 const EMPTY_SKILL_COMMANDS: CommandDefinition[] = []
 
+// Keep the picker flat: headings never consume a keyboard index and each
+// option retains its original command (including opaque skill selectors).
+function groupCommands(commands: CommandDefinition[], skills: CommandDefinition[]) {
+  const controls: CommandDefinition[] = []
+  const personal: CommandDefinition[] = []
+  const plugins = new Map<string, CommandDefinition[]>()
+  const browse: CommandDefinition[] = []
+  for (const cmd of commands) {
+    if (cmd.source === 'user') personal.push(cmd)
+    else controls.push(cmd)
+  }
+  for (const cmd of skills) {
+    if (cmd.command === '__skills__') {
+      browse.push(cmd)
+      continue
+    }
+    const group = cmd.skillGroup
+    if (!group) personal.push(cmd)
+    else {
+      if (!plugins.has(group.id)) plugins.set(group.id, [])
+      plugins.get(group.id)!.push(cmd)
+    }
+  }
+  const rows: { cmd: CommandDefinition; heading?: string }[] = []
+  const append = (items: CommandDefinition[], heading?: string) => {
+    for (const cmd of items) rows.push({ cmd, heading })
+  }
+  append(controls, 'AgentWorks')
+  append(personal, 'Your commands')
+  for (const items of plugins.values()) append(items, items[0].skillGroup?.name)
+  append(browse)
+  return rows
+}
+
 export const CommandSelectionDialog: React.FC<CommandSelectionDialogProps> = ({
   isOpen,
   onClose,
@@ -63,11 +97,11 @@ export const CommandSelectionDialog: React.FC<CommandSelectionDialogProps> = ({
   }, [isOpen, workspacePath, commands])
 
   // Filter commands based on search query and current mode
-  const filteredCommands = useMemo(() => {
+  const { filteredCommands, initialIndex } = useMemo(() => {
     const allCommands = getComposerCommands({ commands, nativeGoalSupported, nativePlanSupported, agentProfileId, modeCategory, workshopMode, canWriteWorkflow })
 
     if (!searchQuery.trim()) {
-      return [...allCommands, ...skillCommands]
+      return { filteredCommands: groupCommands(allCommands, skillCommands), initialIndex: 0 }
     }
 
     const query = searchQuery.toLowerCase().trim()
@@ -93,10 +127,13 @@ export const CommandSelectionDialog: React.FC<CommandSelectionDialogProps> = ({
       return a.command.localeCompare(b.command)
     })
 
-    return [...filtered, ...skillCommands]
+    // Keep Enter on the best search match even when its section comes later.
+    const rows = groupCommands(filtered, skillCommands)
+    const initialIndex = filtered.length ? rows.findIndex(row => row.cmd === filtered[0]) : 0
+    return { filteredCommands: rows, initialIndex }
   }, [nativeGoalSupported, nativePlanSupported, agentProfileId, searchQuery, modeCategory, workshopMode, canWriteWorkflow, revision, commands, skillCommands])
 
-  useEffect(() => { setSelectedIndex(0) }, [searchQuery, isOpen, filteredCommands])
+  useEffect(() => { setSelectedIndex(initialIndex) }, [searchQuery, isOpen, filteredCommands, initialIndex])
   useEffect(() => {
     if (isOpen) onActiveOptionChange?.(filteredCommands[selectedIndex] ? `${optionListId}-${selectedIndex}` : undefined)
   }, [isOpen, filteredCommands, selectedIndex, optionListId, onActiveOptionChange])
@@ -119,12 +156,12 @@ export const CommandSelectionDialog: React.FC<CommandSelectionDialogProps> = ({
         const shortcut = commands ? undefined : agentProfileId
           ? findProductOrUserCommand(searchQuery.trim(), modeCategory, workshopMode, canWriteWorkflow)
           : findCommand(searchQuery.trim(), modeCategory, workshopMode, canWriteWorkflow)
-        if (selectedIndex === 0 && shortcut?.menuHidden) {
+        if (selectedIndex === initialIndex && shortcut?.menuHidden) {
           onSelectCommand(shortcut.command)
           return
         }
         if (filteredCommands.length > 0 && selectedIndex >= 0 && selectedIndex < filteredCommands.length) {
-          onSelectCommand(filteredCommands[selectedIndex].command)
+          onSelectCommand(filteredCommands[selectedIndex].cmd.command)
         } else { onClose() }
       } else if (event.key === 'ArrowDown') {
         event.preventDefault()
@@ -137,7 +174,7 @@ export const CommandSelectionDialog: React.FC<CommandSelectionDialogProps> = ({
 
     document.addEventListener('keydown', handleKeyDown)
     return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [agentProfileId, isOpen, onClose, onSelectCommand, filteredCommands, selectedIndex, searchQuery, modeCategory, workshopMode, canWriteWorkflow, pickerInputRef, commands])
+  }, [agentProfileId, isOpen, onClose, onSelectCommand, filteredCommands, selectedIndex, initialIndex, searchQuery, modeCategory, workshopMode, canWriteWorkflow, pickerInputRef, commands])
 
   // Scroll selected item into view
   useEffect(() => {
@@ -192,10 +229,10 @@ export const CommandSelectionDialog: React.FC<CommandSelectionDialogProps> = ({
             {searchQuery ? 'No commands found' : 'No commands available'}
           </div>
         ) : (
-          filteredCommands.map((cmd, index) => (
+          filteredCommands.map(({ cmd, heading }, index) => (
             <React.Fragment key={cmd.command}>
-              {cmd.skillGroup && cmd.skillGroup !== filteredCommands[index - 1]?.skillGroup && (
-                <div role="presentation" className="border-t border-border px-3 pt-2 pb-1 text-xs font-medium text-muted-foreground truncate">{cmd.skillGroup}</div>
+              {heading && (heading !== filteredCommands[index - 1]?.heading || cmd.skillGroup?.id !== filteredCommands[index - 1]?.cmd.skillGroup?.id) && (
+                <div role="presentation" className="border-t border-border px-3 pt-2 pb-1 text-xs font-medium text-muted-foreground truncate">{heading}</div>
               )}
               <div
                 id={`${optionListId}-${index}`}
@@ -203,11 +240,11 @@ export const CommandSelectionDialog: React.FC<CommandSelectionDialogProps> = ({
                 data-id={cmd.command}
                 data-selected={index === selectedIndex ? 'true' : undefined}
                 role="option"
-                aria-label={cmd.skillGroup ? cmd.label + ' · ' + cmd.skillGroup : undefined}
+                aria-label={cmd.skillGroup && heading ? cmd.label + ' · ' + heading : undefined}
                 tabIndex={0}
                 aria-selected={index === selectedIndex}
                 onMouseDown={event => event.preventDefault()}
-                className={`group px-3 py-2 cursor-pointer flex items-center gap-2 text-sm transition-colors ${
+                className={`group ${cmd.command === '__skills__' ? 'border-t border-border' : ''} px-3 py-2 cursor-pointer flex items-center gap-2 text-sm transition-colors ${
                   index === selectedIndex
                     ? 'bg-primary/10 text-primary border-l-2 border-primary'
                     : 'hover:bg-secondary'
@@ -229,7 +266,7 @@ export const CommandSelectionDialog: React.FC<CommandSelectionDialogProps> = ({
                     {onEditCommand && (
                       <button
                         type="button"
-                        className="p-1 hover:bg-gray-200 dark:hover:bg-gray-600 rounded"
+                        className="p-1 hover:bg-accent hover:text-accent-foreground rounded"
                         onClick={(e) => { e.stopPropagation(); onEditCommand(cmd) }}
                         title="Edit command"
                       >
@@ -239,7 +276,7 @@ export const CommandSelectionDialog: React.FC<CommandSelectionDialogProps> = ({
                     {onDeleteCommand && (
                       <button
                         type="button"
-                        className="p-1 hover:bg-red-100 dark:hover:bg-red-900/30 rounded text-red-500"
+                        className="p-1 hover:bg-destructive/10 rounded text-destructive"
                         onClick={(e) => { e.stopPropagation(); onDeleteCommand(cmd) }}
                         title="Delete command"
                       >

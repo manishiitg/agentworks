@@ -54,6 +54,7 @@ func (w skillWorkspace) pluginGuide(local map[string]bool, s pluginbundle.Skill)
 }
 
 type pluginResult struct {
+	ResolvedScope     string                     `json:"resolved_scope,omitempty"`
 	PolicyStatus      string                     `json:"policy_status,omitempty"`
 	PersonalAvailable bool                       `json:"personal_available,omitempty"`
 	Personal          []pluginRecord             `json:"personal,omitempty"`
@@ -194,6 +195,11 @@ func (w skillWorkspace) changePlugin(req pluginbundle.Request, b pluginbundle.Bu
 	if err != nil {
 		return out, err
 	}
+	return w.changeIndexedPlugin(idx, req, b, policy)
+}
+
+func (w skillWorkspace) changeIndexedPlugin(idx pluginIndex, req pluginbundle.Request, b pluginbundle.Bundle, policy managedPluginPolicy) (pluginResult, error) {
+	var out pluginResult
 	id := req.ID
 	if req.Action == "inspect" || req.Action == "install" {
 		if len(b.Choices) > 0 {
@@ -428,11 +434,14 @@ func handlePluginPackages(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "project unavailable"})
 		return
 	}
-	if (req.Scope == "personal") != strings.HasPrefix(req.Action, "personal:") {
+	if (req.Scope == "personal") != strings.HasPrefix(req.Action, "personal:") ||
+		(req.Scope == "default") != strings.HasPrefix(req.Action, "default:") {
 		c.JSON(400, gin.H{"error": "invalid plugin scope"})
 		return
 	}
-	req.Action = strings.TrimPrefix(req.Action, "personal:")
+	if req.Scope == "personal" || req.Scope == "default" {
+		req.Action = strings.TrimPrefix(req.Action, req.Scope+":")
+	}
 	// An older workspace must reject this action rather than silently
 	// treating an organization bundle as an unrestricted ZIP.
 	if strings.HasPrefix(req.Source, "company-plugin:") {

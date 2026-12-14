@@ -150,6 +150,9 @@ People using the shared project on the website see its dashboard and the selecte
   `request_id` to detect concurrent edits and retry safely. Other users
   cannot modify the project's memory or skills, even with a write-capable
   connection; their writable area remains `shared/<their id>/`.
+  Preserve frontmatter on edits. Save a new standalone skill with YAML `user-invocable: false`. Then offer
+  /<name>; only on request set `user-invocable: true` and use the chosen
+  shortcut without / as YAML `name`. Leave imported metadata unchanged.
   To select a newly authored skill, use `settings` or `workspace action=update`
   with `skills` after writing it. This does not edit server-wide or built-in skills.
 

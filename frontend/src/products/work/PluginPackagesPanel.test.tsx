@@ -30,6 +30,13 @@ it('shows an inspect step, sends only the chosen skills and retains the selectio
     await act(async () => { btn!.click() })
   }
   await act(async () => root.render(<PluginPackagesPanel workspacePath="Crew/example" onChanged={changed} />))
+  const target = host.querySelector('select')!
+  expect(target.value).toBe('')
+  expect(host.querySelector<HTMLInputElement>('input[type="file"]')!.disabled).toBe(true)
+  await act(async () => {
+    target.value = 'project'
+    target.dispatchEvent(new Event('change', { bubbles: true }))
+  })
   await act(async () => { host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
   expect(host.textContent).toContain('scripts/check.sh')
   expect(host.textContent).toContain('local-darwin')
@@ -37,12 +44,12 @@ it('shows an inspect step, sends only the chosen skills and retains the selectio
   expect(changed).not.toHaveBeenCalled()
   await act(async () => host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[1].click())
   await click('Install 1 skill')
-  expect(api).toHaveBeenLastCalledWith('Crew/example', expect.objectContaining({ action: 'install', selected: ['one'], digest: 'preview' }))
+  expect(api).toHaveBeenLastCalledWith('Crew/example', expect.objectContaining({ action: 'install', scope: 'project', selected: ['one'], digest: 'preview' }))
   expect(host.textContent).toContain('This project only')
   expect(host.textContent).toContain('A local skill takes this name.')
   await click('Check for updates')
   await click('Update 1 skill')
-  expect(api).toHaveBeenLastCalledWith('Crew/example', expect.objectContaining({ base: 'installed', digest: 'update', selected: ['one'] }))
+  expect(api).toHaveBeenLastCalledWith('Crew/example', expect.objectContaining({ scope: 'project', base: 'installed', digest: 'update', selected: ['one'] }))
   expect(host.textContent).toContain('package changed')
   expect(changed).toHaveBeenCalledTimes(1)
   await act(async () => root.unmount())
@@ -93,4 +100,38 @@ it('hides a personal plugin just in this project, then offers to show it again',
     expect(api).toHaveBeenLastCalledWith('Crew/example', expect.objectContaining({ action, scope: 'personal', id: 'sample', base: 'personal' }))
   }
   await act(async () => root.unmount())
+})
+
+it('defaults new installs to personal but confirms existing project pins in place', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  const current: PackageRelease = {
+    id: 'sample', version: '1', source: 'example/sample', choice: '', name: 'sample', digest: 'pin',
+    skills: [{ name: 'one', description: 'sample', files: 1, hash: 'one', alias: 'one' }],
+  }
+  const api = vi.mocked(skillsApi.packages)
+  for (const scope of ['personal', 'project'] as const) {
+    const list = { personal_available: true, installed: scope === 'project' ? [{ current }] : [] }
+    api.mockResolvedValueOnce(list)
+      .mockResolvedValueOnce({ ...list, resolved_scope: scope, preview: { ...current, digest: 'preview' } })
+      .mockResolvedValueOnce(list)
+    await act(async () => root.render(<PluginPackagesPanel key={scope} workspacePath="Crew/example" onChanged={vi.fn()} />))
+    expect(host.querySelector('select')!.selectedOptions[0].textContent).toContain('For me')
+    const source = host.querySelector<HTMLInputElement>('input[placeholder="owner/repository"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(source, current.source)
+      source.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const inspect = host.querySelector('form button') as HTMLButtonElement
+    expect(inspect.disabled).toBe(false)
+    await act(async () => inspect.click())
+    expect(api).toHaveBeenLastCalledWith('Crew/example', expect.objectContaining({ action: 'inspect', source: current.source, scope: undefined }))
+    const confirm = Array.from(host.querySelectorAll('button')).find(button => button.textContent?.includes('1 skill'))
+    await act(async () => confirm!.click())
+    expect(api).toHaveBeenLastCalledWith('Crew/example', expect.objectContaining({ action: 'install', scope, base: scope === 'project' ? 'pin' : undefined }))
+  }
+  await act(async () => root.unmount())
+  host.remove()
 })

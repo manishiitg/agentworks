@@ -63,6 +63,11 @@ type preparedPlugin struct {
 func (out *nativeSkillCatalog) pluginChoice(sk skills.Skill, provider string) nativeSkillChoice {
 	release := skills.PluginProjectionID(sk.FilePath)
 	choice := nativeSkillChoice{pluginPath: sk.FilePath, ArgumentHint: sk.Frontmatter.ArgumentHint, Name: sk.FolderName, Description: sk.Frontmatter.Description, Source: "Plugin · " + sk.Source, Provider: provider}
+	// Workspace documents have a canonical plugins/<id>/<digest>/<alias>/SKILL.md path.
+	if rest, ok := strings.CutPrefix(sk.FilePath, "plugins/"); ok {
+		id, _, _ := strings.Cut(rest, "/")
+		choice.Group = &skillCommandGroup{ID: "plugin:" + id, Name: firstNonEmptyTrimmed(sk.Source, id)}
+	}
 	mode := "reader"
 	prepared, ok := out.projected[sk.FolderName]
 	if ok && out.adapter.Native && out.adapter.Provider == provider && prepared.release == release && skills.PluginBodyMatches(sk, prepared.body) {

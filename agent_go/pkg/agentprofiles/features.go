@@ -486,7 +486,7 @@ func FeaturePromptExtensions(profile Profile) []string {
 		case "secrets":
 			rule = "Refer to secrets by name only; never print values or save them in files."
 		case "skills":
-			rule = "Edit reusable skills only when requested, under `skills/<name>/SKILL.md` in this workspace."
+			rule = "Edit reusable skills only when requested, under `skills/<name>/SKILL.md` in this workspace. New standalone skills: save `user-invocable: false`, then offer /<name>; set true only on request. Preserve metadata on edits."
 		case "mcp":
 			if feature.Options["scope"] == "personal" {
 				rule = "MCP accounts live in Vault under existing grants; only Builders change project selection."

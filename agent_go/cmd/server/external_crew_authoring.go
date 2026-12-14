@@ -21,6 +21,7 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workspaceref"
 	"github.com/manishiitg/coding-agent-loop/workspace/publication"
 	wf "github.com/manishiitg/coding-agent-loop/workspace/workflowfiles"
+	"gopkg.in/yaml.v3"
 )
 
 // External Crew authoring (crews:write): create a Crew from a local CLI,
@@ -221,6 +222,51 @@ func writeCrewSpecFiles(ctx context.Context, root string, files map[string]strin
 
 func crewLocalSkillManifest(name string) string { return "skills/" + name + "/SKILL.md" }
 
+func projectSkillDefinition(rel string) bool {
+	return strings.HasPrefix(rel, "skills/") && strings.HasSuffix(rel, "/SKILL.md") && strings.Count(rel, "/") == 2
+}
+
+// Default new definitions and retain guidance-only on ordinary rewrites. Never infer author
+// intent from a missing flag at discovery time: imports and legacy installs
+// use the defaults of their own format.
+func authoredSkillDocument(project, rel, content, previous string, exists bool) string {
+	if !projectSkillDefinition(rel) {
+		return content
+	}
+	front, _, err := skills.ParseSkillFile(content)
+	if err != nil || front.UserInvocable != nil {
+		return content
+	}
+	if exists {
+		old, _, err := skills.ParseSkillFile(previous)
+		if err != nil || old.UserInvocable == nil || *old.UserInvocable {
+			return content
+		}
+	}
+	// Keep comments, unknown metadata and the original body byte-for-byte.
+	eol := "\n"
+	if strings.HasPrefix(content, "---\r\n") {
+		eol = "\r\n"
+	}
+	updated := "---" + eol + "user-invocable: false" + content[3:]
+	if _, _, err := skills.ParseSkillFile(updated); err != nil {
+		// A flow-style map or null flag cannot take another block key.
+		header, body, _ := strings.Cut(content[3:], "\n---")
+		var fields map[string]yaml.Node
+		if yaml.Unmarshal([]byte(header), &fields) != nil || fields == nil {
+			return content
+		}
+		fields["user-invocable"] = yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "false"}
+		data, err := yaml.Marshal(fields)
+		if err != nil {
+			return content
+		}
+		updated = "---\n" + string(data) + "---" + body
+	}
+	log.Printf("[PROJECT_SKILL] event=author_default project=%q existing=%t folder=%q user_invocable=false", project, exists, path.Base(path.Dir(rel)))
+	return updated
+}
+
 // checkCrewSkillsAvailable accepts built-in skills and project-local skills (skills/<name>/SKILL.md) either already in
 // the Crew or arriving in this same call. Unknown names fail before anything
 // is written.
@@ -370,11 +416,17 @@ func (api *StreamingAPI) externalCrewAuthoringCall(w http.ResponseWriter, r *htt
 			externalError(w, http.StatusBadRequest, "invalid_arguments", err.Error())
 			return
 		}
+		projectID := uuid.NewString()
+		if name == "create_crew" {
+			for rel, content := range spec.Files {
+				spec.Files[rel] = authoredSkillDocument(projectID, strings.TrimSpace(rel), content, "", false)
+			}
+		}
 		enableSchedules := name == "create_crew"
 		if name == "import_crew" {
 			enableSchedules, _ = args["enable_schedules"].(bool)
 		}
-		crewID, setupErr := api.createCrewFromSpec(ctx, claims, spec, enableSchedules)
+		crewID, setupErr := api.createWorkspaceFromSpec(ctx, claims, "work", spec, enableSchedules, projectID)
 		if setupErr != nil && crewID == "" {
 			externalError(w, http.StatusBadRequest, "crew_not_created", externalCrewCreateError(crewID, setupErr))
 			return
@@ -731,6 +783,17 @@ func (api *StreamingAPI) updateCrewFromSpec(ctx context.Context, claims *UserCla
 			return err
 		}
 	}
+	for rel, content := range update.Files {
+		clean := strings.TrimSpace(rel)
+		if !projectSkillDefinition(clean) {
+			continue
+		}
+		previous, exists, err := readFileFromWorkspace(ctx, root+"/"+clean)
+		if err != nil {
+			return err
+		}
+		update.Files[rel] = authoredSkillDocument(crew.Binding.ResourceID, clean, content, previous, exists)
+	}
 	if err := writeCrewSpecFiles(ctx, root, update.Files); err != nil {
 		return err
 	}
@@ -1070,15 +1133,20 @@ func (api *StreamingAPI) externalCrewWriteRequest(w http.ResponseWriter, r *http
 		}
 	}
 	expected := externalArg(args, "expected_revision")
-	if expected == "" {
+	authored := upload < 0 && projectSkillDefinition(clean)
+	var previous string
+	if expected == "" || authored && expected != wf.MissingRevision {
 		current, err := externalFileRequest(ctx, wf.Request{Root: root, Operation: "read", Path: clean})
 		if err != nil {
 			externalFailure(w, err)
 			return refused, false
 		}
-		expected = wf.MissingRevision
-		if current.Exists {
+		previous = current.Content
+		if expected == "" {
 			expected = current.Revision
+			if !current.Exists {
+				expected = wf.MissingRevision
+			}
 		}
 	}
 	requestID := externalArg(args, "request_id")
@@ -1087,6 +1155,18 @@ func (api *StreamingAPI) externalCrewWriteRequest(w http.ResponseWriter, r *http
 	}
 	req := wf.WriteRequest{Root: root, Path: rel, Content: externalArg(args, "content"), ContentBase64: externalArg(args, "content_base64"), ExpectedRevision: expected, RequestID: requestID,
 		Actor: claims.UserID, Identity: wf.EditIdentity{UserID: claims.UserID, Username: claims.Username, Source: "public_mcp"}}
+	if authored {
+		apply := func(content string) string {
+			return authoredSkillDocument(crew.Binding.ResourceID, clean, content, previous, expected != wf.MissingRevision)
+		}
+		if hasText {
+			req.Content = apply(req.Content)
+		} else if data, err := base64.StdEncoding.DecodeString(req.ContentBase64); err == nil && utf8.Valid(data) {
+			if updated := apply(string(data)); updated != string(data) {
+				req.ContentBase64 = base64.StdEncoding.EncodeToString([]byte(updated))
+			}
+		}
+	}
 	if claims.AccessToken != nil {
 		req.Identity.ConnectionID = claims.AccessToken.ID
 		req.Guard = claims.AccessToken.FileGuard

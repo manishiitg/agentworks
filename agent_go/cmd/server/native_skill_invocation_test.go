@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -271,7 +272,8 @@ func TestProjectSkillsAppearInSlashPickerAndDispatch(t *testing.T) {
 	t.Setenv("AGENTWORKS_STATE_ROOT", state)
 	workspace := externalCommandCrewRoot
 	releaseSkillMD := "---\nname: release-check\ndescription: Verify release checklist\n---\nCheck git status and tests."
-	hiddenSkillMD := "---\nname: hidden-helper\ndescription: Internal helper\nuser-invocable: false\n---\nHidden."
+	var optedIn atomic.Bool
+	const hiddenSkillMD = "---\nname: hidden-helper\ndescription: Internal helper\nuser-invocable: false\n---\nHidden."
 
 	f, _ := newExternalCrewCommandFixture(t, func(router *gin.Engine) {
 		router.POST("/api/skills/workspace/list", func(c *gin.Context) {
@@ -281,6 +283,10 @@ func TestProjectSkillsAppearInSlashPickerAndDispatch(t *testing.T) {
 			_ = c.ShouldBindJSON(&body)
 			docs := []map[string]any{}
 			if strings.TrimSuffix(body.WorkspacePath, "/") == workspace {
+				helper := hiddenSkillMD
+				if optedIn.Load() {
+					helper = strings.Replace(helper, "user-invocable: false", "user-invocable: true", 1)
+				}
 				docs = append(docs,
 					map[string]any{"folder_name": "pack-release-check", "source_type": "plugin", "source": "pack", "file_path": "plugins/package/pack-release-check/SKILL.md", "document": releaseSkillMD},
 					map[string]any{
@@ -291,7 +297,7 @@ func TestProjectSkillsAppearInSlashPickerAndDispatch(t *testing.T) {
 					map[string]any{
 						"folder_name": "hidden-helper",
 						"file_path":   workspace + "/skills/hidden-helper/SKILL.md",
-						"document":    hiddenSkillMD,
+						"document":    helper,
 					},
 				)
 			}
@@ -326,6 +332,15 @@ func TestProjectSkillsAppearInSlashPickerAndDispatch(t *testing.T) {
 	}
 	if len(catalog.Skills) != 2 || !strings.HasPrefix(catalog.Skills[0].ID, "plugin:") || catalog.Skills[0].Name != "pack-release-check" || catalog.Skills[1].ID != "project:release-check" || catalog.Skills[1].Name != "release-check" || catalog.Skills[1].Source != "Project skill" {
 		t.Fatalf("unexpected project skill catalog: %+v", catalog.Skills)
+	}
+
+	guide := QueryRequest{Query: "Run checks", SelectedFolder: workspace, RequestedSkillID: "project:hidden-helper"}
+	if _, err := f.api.prepareRequestedSkill(makeReq("owner"), &guide, "s1", "claude-code"); err == nil {
+		t.Fatal("accepted agent-only guidance by selector")
+	}
+	optedIn.Store(true)
+	if _, err := f.api.prepareRequestedSkill(makeReq("owner"), &guide, "s1", "claude-code"); err != nil || guide.requestedSkillName != "hidden-helper" {
+		t.Fatalf("explicit slash opt-in unavailable: %v", err)
 	}
 
 	pluginReq := QueryRequest{Query: "Run checks", SelectedFolder: workspace, RequestedSkillID: catalog.Skills[0].ID}

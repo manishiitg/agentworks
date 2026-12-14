@@ -26,6 +26,10 @@ library and grants no permissions. Built-in platform skills remain managed.
   available skill-creator guide when useful; installing another package is not
   a prerequisite for writing their own procedure. Preserve unrelated content
   and revision/request identities required by the tool.
+- Preserve frontmatter on edits. Save new standalone skills with `user-invocable: false`. After saving,
+  offer /<name>. Only on request set `user-invocable: true` and use the
+  chosen shortcut without / as YAML `name`. Leave model invocation, existing
+  skills and imported metadata alone.
 - Select a skill for Crew/Builder discovery through `settings` or the current
   workspace update tool. Do not edit platform settings files manually. A saved
   selection is not proof an execution agent loaded the skill.
