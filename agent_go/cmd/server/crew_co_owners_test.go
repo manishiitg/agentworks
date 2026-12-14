@@ -630,6 +630,15 @@ func TestServerCoOwnersReachEachOthersAgents(t *testing.T) {
 		t.Fatal(err)
 	}
 	resetCrewOwnerCache()
+	// #7971: the project roster includes Users even though they cannot Pair as builders.
+	panelRecord, readErr := readCrewTeamOrNew("team", "owner")
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	panel := crewTeamTabFor(ownerCtx, panelRecord, "owner")
+	if panel.PanelKind != "online_team" || len(panel.People) != 2 {
+		t.Fatalf("expected owner and User in online Team panel: kind=%s people=%d", panel.PanelKind, len(panel.People))
+	}
 	if _, err := f.api.resolveBridgeMessageAgent(otherCtx, &UserClaims{UserID: "other", Username: "other"}, ownerAddress, otherAgent.ID); err == nil {
 		t.Fatal("a User reached the owner's agent")
 	}

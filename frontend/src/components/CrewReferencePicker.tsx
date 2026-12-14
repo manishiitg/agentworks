@@ -14,7 +14,6 @@ import { LINKED_PROJECTS_CHANGED_EVENT } from '../products/work/WorkLinkedProjec
 import { remoteProjectConnection } from '../utils/remoteSessions'
 import { useConnectedWorkStore } from '../stores/useConnectedWorkStore'
 import { isLocalDeployment } from '../products/productSurfaceConfig'
-import { openCrewAccess } from '../products/work/MacSharedAgents'
 import { fetchSiblingSshMachines, type SiblingSshMachine } from '../products/work/siblingSshMachines'
 import { useTeamTab, type TeamTabPerson } from '../products/work/teamApi'
 import {
@@ -1818,11 +1817,7 @@ export function CrewReferencePicker({
   const handleOpenTeamLinkedProjects = () => {
     if (!trimmedProjectId) return
     onClose()
-    const el = document.getElementById(`team-linked-projects-${trimmedProjectId}`)
     window.dispatchEvent(new CustomEvent('agentworks:open-team-linked-projects', { detail: { projectId: trimmedProjectId } }))
-    if (!el) {
-      openCrewAccess(trimmedProjectId, '', 'team')
-    }
   }
 
   const handleLinkFromSearchHint = async (hint: MentionPickerSearchHint) => {

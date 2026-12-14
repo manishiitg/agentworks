@@ -704,6 +704,7 @@ type TeamTabPresence struct {
 
 // TeamTabPerson is one person row in TeamTabView.
 type TeamTabPerson struct {
+	ProjectAgents map[string]string `json:"project_agents,omitempty"`
 	UserAvatarFields
 	Activity    TeamActivityStatus `json:"activity,omitempty"`
 	UserID      string             `json:"user_id"`
@@ -865,6 +866,7 @@ type TeamHelpLine struct {
 
 // TeamTabView is the response of GET /api/crew-teams/{id}/tab.
 type TeamTabView struct {
+	PanelKind       string                    `json:"panel_kind,omitempty"`
 	Reachable       []TeamPanelReachableAgent `json:"reachable"`
 	OnlineProjects  []TeamOnlineProject       `json:"online_projects,omitempty"`
 	Team            Team                      `json:"team"`

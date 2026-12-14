@@ -91,7 +91,7 @@ export const WorkContextPanel = memo(function WorkContextPanel({ workspacePath, 
   const readCollapsed = () => { try { return localStorage.getItem(collapseKey) === '1' } catch { return false } }
   const [collapse, setCollapse] = useState<{ key: string; value: boolean }>(() => ({ key: collapseKey, value: readCollapsed() }))
   const collapsed = collapse.key === collapseKey ? collapse.value : readCollapsed()
-  const teamActive = Boolean(teamState.view?.team.on || teamState.view?.shared_in)
+  const teamActive = Boolean(teamState.view?.panel_kind === 'online_team' || teamState.view?.team.on || teamState.view?.shared_in)
   const showTeam = !teamActive || !collapsed
   const saveCollapsed = (value: boolean) => {
     setCollapse({ key: collapseKey, value })
@@ -193,7 +193,7 @@ export const WorkContextPanel = memo(function WorkContextPanel({ workspacePath, 
     </WorkspaceCompactGroup>)
 
   const teamLines = accessTree.filter(line => line.group === 'team' && line.kind !== 'team' && line.kind !== 'team_live')
-  const noTeamYet = !teamActive && !access?.co_owners && !teamState.error && !teamLines.length
+  const noTeamYet = teamState.view?.panel_kind !== 'own_space' && !teamActive && !access?.co_owners && !teamState.error && !teamLines.length
   const teamItem = accessItems.find(item => item.id === 'mcp:team')
   const remoteItem = accessItems.find(item => item.id === 'mcp:online')
   const artifactsItem = accessItems.find(item => item.id === 'mcp:artifacts')
@@ -416,7 +416,7 @@ export const WorkContextPanel = memo(function WorkContextPanel({ workspacePath, 
   const teamAccessItems = accessItems.filter(item => item.id !== 'mcp:online' && item.id !== 'mcp:artifacts')
   const showAccessFooter = teamAccessItems.length > 0 && !(noTeamYet && teamHidden && teamAccessItems.every(item => item.id === 'mcp:team'))
 
-  const inlineTeam = !!teamState.view?.team.on && !teamState.view.new_team
+  const inlineTeam = teamState.view?.panel_kind === 'online_team' || (!!teamState.view?.team.on && !teamState.view.new_team)
   const teamMenu = showAccessFooter && <WorkContextAccessFooter
       inline={inlineTeam}
       projectId={mainProjectId}
