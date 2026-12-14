@@ -585,6 +585,8 @@ func externalTokenAllows(c *UserClaims, tool externalTool) bool {
 	switch tool.Name {
 	case "appearance", "profile_picture":
 		return true // Only the authenticated caller's own display is read or changed.
+	case "voice_vocabulary":
+		return true // The caller's own words; a project's list rechecks project access.
 	case "get_file_link":
 		return t.Allows("files:read") || t.Allows("crews:read")
 	case "list_files", "read_file", "search_files", "list_step_code":

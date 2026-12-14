@@ -370,6 +370,7 @@ chat:
       - browser_connections
       - appearance
       - profile_picture
+      - voice_vocabulary # local-only alpha; defined only while AGENTWORKS_VOICE_VOCABULARY is on (#7978)
       - manage_laptop_access
       - manage_my_vaults
       - execute_local_shell_command

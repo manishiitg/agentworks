@@ -36,6 +36,7 @@ export async function openTeamSetupChat(
   projectId: string,
   prompt: string,
   reason = 'team_setup_ask',
+  chatName = TEAM_SETUP_CHAT_NAME,
 ): Promise<{ tabId: string; sessionId: string; conversationKey: string } | null> {
   const cleanPrompt = prompt.trim()
   if (!projectId || !cleanPrompt) {
@@ -59,10 +60,10 @@ export async function openTeamSetupChat(
     // Pass an explicit name and no trigger/opened_from so the server always allocates a fresh conversation.
     const conversation = await agentApi.resolveAgentProfileConversation(profileId, {
       conversation_key: conversationKey,
-      name: TEAM_SETUP_CHAT_NAME,
+      name: chatName,
     })
     const chatStore = useChatStore.getState()
-    const tabId = await chatStore.createChatTab(TEAM_SETUP_CHAT_NAME, {
+    const tabId = await chatStore.createChatTab(chatName, {
       mode: 'multi-agent',
       agentProfileId: profileId,
       agentProfileProjectId: projectId,
@@ -80,7 +81,7 @@ export async function openTeamSetupChat(
       agentProfileConversationId: conversation.conversation_id,
       agentProfileMCPSelectionInitialized: true,
     }, conversation.session_id)
-    chatStore.renameTab(tabId, TEAM_SETUP_CHAT_NAME)
+    chatStore.renameTab(tabId, chatName)
     if (templateConfig && (templateConfig.selectedServers?.length || templateConfig.selectedSkills?.length)) {
       chatStore.setTabConfig(tabId, {
         ...(templateConfig.selectedServers?.length ? { selectedServers: templateConfig.selectedServers } : {}),

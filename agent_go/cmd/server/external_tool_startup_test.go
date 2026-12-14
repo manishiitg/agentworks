@@ -20,9 +20,13 @@ func TestExternalToolCatalogInitializes(t *testing.T) {
 	// PLAT-856-433: catalog initialization is cached. Each installation must
 	// start in a fresh process, just as the owner's local launcher does.
 	if os.Getenv("AGENTWORKS_TEST_CATALOG_CHILD") == "" {
-		for _, mode := range []string{"local", "server", "multi-user"} {
+		// local-voice-words: the Voice Vocabulary alpha adds voice_vocabulary (#7978).
+		for _, mode := range []string{"local", "local-voice-words", "server", "multi-user"} {
 			t.Run(mode, func(t *testing.T) {
-				deployment, multi := "local", "false"
+				deployment, multi, voiceWords := "local", "false", ""
+				if mode == "local-voice-words" {
+					voiceWords = "1"
+				}
 				if mode == "server" {
 					deployment = "server"
 				}
@@ -32,6 +36,7 @@ func TestExternalToolCatalogInitializes(t *testing.T) {
 				t.Setenv("AGENTWORKS_TEST_CATALOG_CHILD", mode)
 				t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", deployment)
 				t.Setenv("MULTI_USER_MODE", multi)
+				t.Setenv("AGENTWORKS_VOICE_VOCABULARY", voiceWords)
 				t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
 				cmd := exec.Command(os.Args[0], "-test.run=^TestExternalToolCatalogInitializes$", "-test.v")
 				cmd.Env = os.Environ()
@@ -52,6 +57,13 @@ func TestExternalToolCatalogInitializes(t *testing.T) {
 	}
 	if len(catalog) == 0 {
 		t.Fatal("startup tool catalog is empty")
+	}
+	voiceWords := false
+	for _, tool := range catalog {
+		voiceWords = voiceWords || tool.Name == "voice_vocabulary"
+	}
+	if want := os.Getenv("AGENTWORKS_TEST_CATALOG_CHILD") == "local-voice-words"; voiceWords != want {
+		t.Fatalf("voice_vocabulary offered=%t, want %t (alpha, local only)", voiceWords, want)
 	}
 	visualSchema, err := chatvisuals.AuthorSchema()
 	if err != nil {
@@ -102,7 +114,8 @@ func assertStartupComputerUseExposure(t *testing.T) {
 				found = true
 			}
 		}
-		want := os.Getenv("AGENTWORKS_TEST_CATALOG_CHILD") == "local" && user == "owner"
+		mode := os.Getenv("AGENTWORKS_TEST_CATALOG_CHILD")
+		want := (mode == "local" || mode == "local-voice-words") && user == "owner"
 		if found != want {
 			t.Fatalf("computer_use listed=%v want=%v for %s", found, want, user)
 		}

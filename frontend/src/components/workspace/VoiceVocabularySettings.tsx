@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { X } from 'lucide-react'
 import { getApiBaseUrl, getAuthToken } from '../../services/api'
-import { useChatStore } from '../../stores/useChatStore'
 import { Button } from '../ui/Button'
+import { openPrepareVoiceWords } from '../../voice/prepareVoiceWords'
+import { unkeepVoicePhrase } from '../../voice/voiceVocabulary'
+import { useActiveVoiceProject } from '../../voice/VoiceWordPrompt'
 
 // Settings → Voice → Names and terms (#7978, local-only alpha). Two lists:
 // Just me (the person's own) and This project (the project of the open chat).
@@ -21,16 +23,8 @@ function headers(): HeadersInit {
   return { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }
 }
 
-function useOpenProjectWorkspace(): string | undefined {
-  return useChatStore((s) => {
-    const tab = s.activeTabId ? s.chatTabs[s.activeTabId] : undefined
-    const meta = tab?.metadata as { agentProfileId?: string; agentProfileWorkspace?: string } | undefined
-    return meta?.agentProfileId === 'work' ? meta.agentProfileWorkspace : undefined
-  })
-}
-
 export function VoiceVocabularySettings() {
-  const workspace = useOpenProjectWorkspace()
+  const { workspace, projectId } = useActiveVoiceProject()
   const [data, setData] = useState<VocabResponse | null>(null)
   const [scope, setScope] = useState<Scope>('personal')
   const [query, setQuery] = useState('')
@@ -118,14 +112,25 @@ export function VoiceVocabularySettings() {
 
   return (
     <section aria-label="Names and terms" className="space-y-4 rounded-xl border border-border bg-card p-4">
-      <div className="min-w-0">
-        <h3 className="flex items-center gap-2 text-sm font-semibold text-foreground">
-          Names and terms
-          <span className="rounded-full bg-primary/15 px-1.5 text-[10px] font-semibold text-primary">Alpha</span>
-        </h3>
-        <p className="mt-1 text-xs text-muted-foreground">
-          Words dictation should always spell your way: people, products and project words. Fixed as you speak, with no AI call and no wait.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <h3 className="flex items-center gap-2 text-sm font-semibold text-foreground">
+            Names and terms
+            <span className="rounded-full bg-primary/15 px-1.5 text-[10px] font-semibold text-primary">Alpha</span>
+          </h3>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Words dictation should always spell your way: people, products and project words. Fixed as you speak, with no AI call and no wait.
+          </p>
+        </div>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={!projectId}
+          title={projectId ? 'An agent in this project finds the names and terms dictation gets wrong. You choose what to save.' : 'Open a chat in a project first.'}
+          onClick={() => { if (projectId) void openPrepareVoiceWords(projectId) }}
+        >
+          Prepare with agent
+        </Button>
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -249,6 +254,19 @@ export function VoiceVocabularySettings() {
         <p className="text-[11px] text-muted-foreground">
           {terms.length} of 500 words · {scope === 'personal' ? 'Only used when you dictate' : 'Shared with everyone who works in this project'}
         </p>
+      )}
+      {scope === 'personal' && (data.personal.keep?.length ?? 0) > 0 && (
+        <div className="flex flex-wrap items-center gap-1 text-[11px] text-muted-foreground">
+          <span className="mr-1">Never changed:</span>
+          {data.personal.keep!.map((k) => (
+            <span key={k} className="inline-flex items-center gap-1 rounded-full border border-border px-2">
+              {k}
+              <button type="button" aria-label={`Allow changing ${k} again`} onClick={() => void unkeepVoicePhrase(k).then(load)} className="hover:text-foreground">
+                <X className="h-3 w-3" />
+              </button>
+            </span>
+          ))}
+        </div>
       )}
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
 

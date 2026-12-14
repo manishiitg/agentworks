@@ -26,6 +26,9 @@ func (api *StreamingAPI) registerWorkspacePanelChatTools(reg definitionToolRegis
 		names = []string{"settings", "models", "manage_messaging", "list_crew_snapshots", "compare_crew_snapshot", "undo_crew_reply", "crew_file_limit", "crew_git_status", "crew_git_diff", "crew_git_branch_compare", "crew_git_branch_diff"}
 	}
 	names = append(names, "appearance", "profile_picture")
+	if voiceVocabularyEnabled() {
+		names = append(names, "voice_vocabulary") // Voice Vocabulary alpha (#7978)
+	}
 	catalog, err := externalTools()
 	if err != nil {
 		return err
@@ -94,6 +97,24 @@ func (api *StreamingAPI) registerWorkspacePanelChatTools(reg definitionToolRegis
 					return "", errors.New(strings.TrimSpace(recorder.Body.String()))
 				}
 				return recorder.Body.String(), nil
+			}
+			if name == "voice_vocabulary" {
+				api.lastQueryMu.RLock()
+				personalTurn := api.lastQueryRequests[session]
+				api.lastQueryMu.RUnlock()
+				if personalTurn.AgentMessageFromOtherPerson || claims == nil || claims.UserID != user {
+					return "", errors.New("Only the person themselves can change their voice words, from their own chat.")
+				}
+				bound := ""
+				if _, ok := projectVoiceVocabRoot(root); ok {
+					bound = root
+				}
+				out, refusal := api.voiceVocabularyToolCall(ctx, user, args, bound)
+				if refusal != nil {
+					return "", errors.New(refusal.message)
+				}
+				raw, _ := json.Marshal(out)
+				return string(raw), nil
 			}
 			if name == "appearance" {
 				if claims == nil || claims.UserID != user {

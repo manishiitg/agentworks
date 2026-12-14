@@ -193,7 +193,9 @@ type voiceVocabProjectRO struct {
 // handleVoiceVocabulary is GET and PUT /api/voice/vocabulary.
 //
 // GET ?workspace=Crew/<project> returns both lists (the project one only when
-// the caller can read the project). PUT saves one whole list:
+// the caller can read the project). POST makes one change (voiceVocabChange:
+// add/remove words, keep/unkeep a heard phrase, or log a dismissed save
+// prompt). PUT saves one whole list:
 // {"scope":"personal"|"project","workspace":..., "terms":[...], "sound_alike":bool, "keep":[...], "source":"manual"}.
 func (api *StreamingAPI) handleVoiceVocabulary(w http.ResponseWriter, r *http.Request) {
 	user := GetUserIDFromContext(r.Context())
@@ -208,6 +210,20 @@ func (api *StreamingAPI) handleVoiceVocabulary(w http.ResponseWriter, r *http.Re
 	ctx := r.Context()
 	if r.Method == http.MethodPut {
 		api.saveVoiceVocabulary(w, r, user)
+		return
+	}
+	if r.Method == http.MethodPost {
+		var change voiceVocabChange
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256*1024)).Decode(&change); err != nil {
+			writeVoiceJSON(w, http.StatusBadRequest, map[string]string{"error": "That change could not be read."})
+			return
+		}
+		out, refusal := changeVoiceVocabulary(ctx, user, change)
+		if refusal != nil {
+			writeVoiceJSON(w, refusal.status, map[string]string{"error": refusal.message, "reason": refusal.reason})
+			return
+		}
+		writeVoiceJSON(w, http.StatusOK, out)
 		return
 	}
 	resp := voiceVocabResponse{Enabled: true, Personal: loadPersonalVoiceVocab(ctx, user)}
