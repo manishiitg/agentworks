@@ -419,12 +419,37 @@ export function useVoiceDictation(options: VoiceDictationOptions) {
     waiter?.('')
   }, [stopCapture, closeSocket, clearTailTimer, setStateBoth])
 
+  /** Keep (#7978): puts the heard words back for one underlined change and
+   *  tells the server to leave that phrase alone for the rest of this
+   *  recording. `never` is only reported here; the caller saves it. */
+  const keepMark = useCallback((mark: VoiceMark, never = false) => {
+    const committed = committedRef.current
+    const same = (m: VoiceMark) => m.start === mark.start && m.end === mark.end
+    if (mark.end <= committed.length && committed.slice(mark.start, mark.end) === mark.to) {
+      const next = committed.slice(0, mark.start) + mark.from + committed.slice(mark.end)
+      const delta = mark.from.length - mark.to.length
+      committedRef.current = next
+      committedMarksRef.current = committedMarksRef.current
+        .filter(m => !same(m))
+        .map(m => (m.start >= mark.end ? { ...m, start: m.start + delta, end: m.end + delta } : m))
+      setTranscript(prev => (prev.startsWith(committed) ? next + prev.slice(committed.length) : next))
+      setMarks(committedMarksRef.current)
+    } else {
+      // In the live phrase: the server's next update already leaves it alone.
+      setMarks(prev => prev.filter(m => !same(m)))
+    }
+    const ws = wsRef.current
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ action: 'vocab_keep', text: mark.from, kind: mark.kind, never }))
+    }
+  }, [])
+
   const clearError = useCallback(() => {
     setError(null)
     if (stateRef.current === 'error') setStateBoth('idle')
   }, [setStateBoth])
 
-  return { state, error, level, liveText, transcript, marks, start, stop, cancel, clearError }
+  return { state, error, level, liveText, transcript, marks, keepMark, start, stop, cancel, clearError }
 }
 
 function joinPhrases(base: string, text: string): string {

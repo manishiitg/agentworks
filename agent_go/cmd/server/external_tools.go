@@ -86,6 +86,7 @@ func externalTools() ([]externalTool, error) {
 		externalAgentMessageDefinition(add)
 		appearanceToolDefinition(add)
 		userAvatarToolDefinition(add)
+		voiceVocabularyToolDefinition(add)
 		externalServerProductDefinitions(add)
 		handOffToolDefinition(add)
 		add("list_workflows", "List workflows visible to the signed-in user (compact by default; compact: false adds every manifest).", false, false, p)
@@ -387,6 +388,9 @@ func externalTools() ([]externalTool, error) {
 				return
 			}
 			tool, ok := byName[name]
+			if !ok && externalToolSwitchedOff(name) {
+				continue
+			}
 			if !ok {
 				externalCatalogErr = fmt.Errorf("product.yaml admits unknown external tool %q", name)
 				return
@@ -437,6 +441,18 @@ func externalTools() ([]externalTool, error) {
 	})
 	return externalCatalog, externalCatalogErr
 }
+
+// externalToolSwitchedOff reports a tool product.yaml admits but Go defines
+// only while its installation switch is on (a local-only alpha), so its
+// absence is expected rather than drift.
+func externalToolSwitchedOff(name string) bool {
+	switch name {
+	case "voice_vocabulary":
+		return !voiceVocabularyEnabled()
+	}
+	return false
+}
+
 func externalError(w http.ResponseWriter, status int, code, message string) {
 	externalErrorWithReason(w, status, code, "", message)
 }
@@ -695,6 +711,10 @@ func (api *StreamingAPI) dispatchExternalCall(w http.ResponseWriter, r *http.Req
 	}
 	if tool.Name == "profile_picture" {
 		api.externalUserAvatar(w, r, call.Arguments)
+		return
+	}
+	if tool.Name == "voice_vocabulary" {
+		api.externalVoiceVocabulary(w, r, call.Arguments)
 		return
 	}
 	if tool.Name == "appearance" {

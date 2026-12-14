@@ -2,7 +2,10 @@ package voicestt
 
 import (
 	"context"
+	"encoding/json"
+	"log"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf16"
 )
@@ -88,7 +91,54 @@ type VocabMatcher struct {
 	maxWords   int                 // longest listed phrase, in words
 	byKey      map[string][]string // phonetic key -> terms eligible for sound-alike matching
 	soundAlike bool
+	mu         sync.RWMutex
 	keep       map[string]bool // normalized phrases the person chose never to change
+}
+
+// Keep stops a heard phrase from changing for the rest of this stream (the
+// person pressed Keep on an underlined word).
+func (m *VocabMatcher) Keep(phrase string) {
+	n := normalizePhrase(phrase)
+	if m == nil || n == "" {
+		return
+	}
+	m.mu.Lock()
+	m.keep[n] = true
+	m.keep[strings.ReplaceAll(n, " ", "")] = true
+	m.mu.Unlock()
+}
+
+// vocabControl is a client text frame about the vocabulary:
+// {"action":"vocab_keep","text":"sorab","kind":"listed","never":false}.
+type vocabControl struct {
+	Action string `json:"action"`
+	Text   string `json:"text"`
+	Kind   string `json:"kind"`
+	Never  bool   `json:"never"`
+}
+
+// handleVocabControl applies a vocab_keep frame to the stream's filter and
+// reports whether the frame was one (so the helper proxy does not forward it).
+// "Never change this" is saved to the person's list by the app's own API call;
+// here it only stops later changes in this stream.
+func handleVocabControl(f TextFilter, data []byte) bool {
+	var ctrl vocabControl
+	if json.Unmarshal(data, &ctrl) != nil || ctrl.Action != "vocab_keep" {
+		return false
+	}
+	if m, ok := f.(*VocabMatcher); ok {
+		m.Keep(ctrl.Text)
+	}
+	scope := "message"
+	if ctrl.Never {
+		scope = "never"
+	}
+	kind := ReplacementListed
+	if ctrl.Kind == ReplacementSoundsLike {
+		kind = ReplacementSoundsLike
+	}
+	log.Printf("[VOICE] event=vocab_undo kind=%s scope=%s", kind, scope)
+	return true
 }
 
 // NewVocabMatcher builds a matcher. Earlier lists win on clashes, so pass the
@@ -148,6 +198,8 @@ func (m *VocabMatcher) Apply(text string) (string, []Replacement) {
 	if m.Empty() || text == "" {
 		return text, nil
 	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	toks := tokenizeVocab(text)
 	var out strings.Builder
 	var reps []Replacement
@@ -433,6 +485,92 @@ func editRatio(a, b string) float64 {
 		longer = len(rb)
 	}
 	return float64(prev[len(rb)]) / float64(longer)
+}
+
+// VocabSuggestion is a spelling the person fixed by hand that they could save:
+// Heard is what dictation wrote, Term is what they changed it to.
+type VocabSuggestion struct {
+	Heard string `json:"heard"`
+	Term  string `json:"term"`
+}
+
+// SuggestFixes compares dictated text with the person's edit of it and returns
+// the word fixes worth saving (at most 3). A fix qualifies only when the two
+// spellings sound alike (or differ only in case or spacing) and the new one is
+// not ordinary English: rewordings, typed additions and grammar fixes never do.
+func SuggestFixes(before, after string) []VocabSuggestion {
+	a, b := tokenizeVocab(before), tokenizeVocab(after)
+	if len(a) == 0 || len(b) == 0 || len(a) > 400 || len(b) > 400 {
+		return nil
+	}
+	// Word-level longest common subsequence; the unmatched runs are the edits.
+	lcs := make([][]int, len(a)+1)
+	for i := range lcs {
+		lcs[i] = make([]int, len(b)+1)
+	}
+	for i := len(a) - 1; i >= 0; i-- {
+		for j := len(b) - 1; j >= 0; j-- {
+			if a[i].text == b[j].text {
+				lcs[i][j] = lcs[i+1][j+1] + 1
+			} else {
+				lcs[i][j] = max(lcs[i+1][j], lcs[i][j+1])
+			}
+		}
+	}
+	var out []VocabSuggestion
+	seen := map[string]bool{}
+	consider := func(ha, hb []vocabToken) {
+		if len(ha) == 0 || len(hb) == 0 || len(ha) > 3 || len(hb) > 3 || len(out) >= 3 {
+			return
+		}
+		for _, t := range append(append([]vocabToken{}, ha...), hb...) {
+			if t.protected {
+				return
+			}
+		}
+		heard := before[ha[0].start:ha[len(ha)-1].end]
+		term := after[hb[0].start:hb[len(hb)-1].end]
+		heardKey, termKey := lettersOnly(heard), lettersOnly(term)
+		if len([]rune(termKey)) < 3 || heard == term {
+			return
+		}
+		allCommon := true
+		for _, t := range hb {
+			if !commonEnglish[strings.ToLower(t.text)] {
+				allCommon = false
+			}
+		}
+		if allCommon {
+			return
+		}
+		if heardKey != termKey && phoneticKey(heardKey) != phoneticKey(termKey) && editRatio(heardKey, termKey) > 0.34 {
+			return // a rewording, not a misheard spelling
+		}
+		if key := strings.ToLower(heard) + "\x00" + term; !seen[key] {
+			seen[key] = true
+			out = append(out, VocabSuggestion{Heard: heard, Term: term})
+		}
+	}
+	i, j := 0, 0
+	for i < len(a) || j < len(b) {
+		si, sj := i, j
+		for i < len(a) && j < len(b) && a[i].text != b[j].text {
+			if lcs[i+1][j] >= lcs[i][j+1] {
+				i++
+			} else {
+				j++
+			}
+		}
+		if i == len(a) || j == len(b) {
+			i, j = len(a), len(b)
+		}
+		consider(a[si:i], b[sj:j])
+		if i < len(a) && j < len(b) {
+			i++
+			j++
+		}
+	}
+	return out
 }
 
 // commonEnglish words are never turned into a term by a sound-alike match

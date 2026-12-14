@@ -647,7 +647,7 @@ const UserTranscriptMessage: React.FC<{ content: string; timestamp: string; even
   const [forkingThis, setForkingThis] = useState(false)
   const activeInlineAction = editing || rewinding
   const editor = canEdit && editing
-    ? <EditResendEditor eventId={editEventId!} sequence={editSequence!} text={content} onClose={() => setEditing(false)} />
+    ? <EditResendEditor eventId={editEventId!} sequence={editSequence!} text={content} dictated={metadata?.dictated === true} onClose={() => setEditing(false)} />
     : canRewind && rewinding
       ? <RewindConfirmEditor eventId={editEventId!} sequence={editSequence!} text={content} onClose={() => setRewinding(false)} />
       : null

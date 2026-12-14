@@ -8,6 +8,7 @@ import type { VoiceEngineStatus } from '../services/api-types'
 import { useCapabilitiesStore } from '../stores/useCapabilitiesStore'
 import { useChatDisplayStore } from '../stores/useChatDisplayStore'
 import { buildVoiceStreamUrl } from './voiceStreamUrl'
+import { keepVoicePhrase } from './voiceVocabulary'
 
 /** Shared dictation states for chat composers. */
 export type MicState = 'idle' | 'preparing' | 'recording' | 'transcribing'
@@ -178,7 +179,9 @@ export const MicButton = forwardRef(function MicButton({
   // a browser cannot set a custom header on a WebSocket upgrade; profile_id
   // (when set) is what the server gates the product's capability on.
   const streamUrl = useCallback(() => buildVoiceStreamUrl({ profileId, workspace: vocabularyWorkspace }), [profileId, vocabularyWorkspace])
-  const { state, error, transcript, marks, start, stop, cancel, clearError } = useVoiceDictation({ streamUrl, onLevel: handleMicLevel })
+  const { state, error, transcript, marks, keepMark, start, stop, cancel, clearError } = useVoiceDictation({ streamUrl, onLevel: handleMicLevel })
+  // The underlined word the person clicked in the live banner (#7978).
+  const [pickedMark, setPickedMark] = useState<VoiceMark | null>(null)
 
   const micState: MicState =
     state === 'starting' ? 'preparing'
@@ -188,6 +191,13 @@ export const MicButton = forwardRef(function MicButton({
   const micStateRef = useRef<MicState>(micState)
   micStateRef.current = micState
   useEffect(() => { onStateChange?.(micState) }, [micState, onStateChange])
+  useEffect(() => { if (micState === 'idle') setPickedMark(null) }, [micState])
+  const keepPicked = useCallback((never: boolean) => {
+    if (!pickedMark) return
+    keepMark?.(pickedMark, never)
+    if (never) void keepVoicePhrase(pickedMark.from)
+    setPickedMark(null)
+  }, [pickedMark, keepMark])
 
   const authHeaders = useCallback((): HeadersInit | undefined => {
     const token = getAuthToken()
@@ -815,6 +825,17 @@ export const MicButton = forwardRef(function MicButton({
     return <span>{liveModeHint}</span>
   }
 
+  // Keep / Never change for the underlined word the person clicked (#7978).
+  const keepButton = 'rounded-md border border-border px-1.5 py-0.5 text-foreground hover:bg-muted'
+  const markActions = pickedMark ? (
+    <span data-testid="voice-vocab-mark-actions" className="flex flex-wrap items-center gap-2 border-t border-border pt-1.5 text-[11px] text-muted-foreground">
+      <span className="min-w-0">Heard “{pickedMark.from}” → changed to <span className="font-medium text-foreground">{pickedMark.to}</span></span>
+      <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => keepPicked(false)} className={keepButton}>Keep “{pickedMark.from}”</button>
+      <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => keepPicked(true)} className={keepButton}>Never change this</button>
+      <button type="button" aria-label="Close" onMouseDown={event => event.preventDefault()} onClick={() => setPickedMark(null)} className="ml-auto rounded p-0.5 hover:bg-muted hover:text-foreground"><X className="h-3 w-3" /></button>
+    </span>
+  ) : null
+
   const bannerClass = 'flex items-center gap-2 rounded-xl border border-border bg-card px-3 py-1.5 text-xs text-foreground shadow-sm'
   let banner: React.ReactNode = null
   if (preparing) {
@@ -839,9 +860,10 @@ export const MicButton = forwardRef(function MicButton({
             className={`min-w-0 flex-1 whitespace-pre-wrap break-words text-[13px] leading-5 ${transcriptPreview ? '' : 'italic text-muted-foreground'}`}
             title={transcript || undefined}
           >
-            {transcriptPreview ? <MarkedTranscript transcript={transcript} preview={transcriptPreview} marks={marks} /> : 'Listening…'}
+            {transcriptPreview ? <MarkedTranscript transcript={transcript} preview={transcriptPreview} marks={marks} onPick={setPickedMark} /> : 'Listening…'}
           </span>
         </span>
+        {markActions}
         {touchHolding ? (
           <span className="flex items-center justify-between gap-2 border-t border-border pt-2">
             <span className={`text-[11px] ${touchSlideCancel ? 'font-semibold text-destructive' : 'text-muted-foreground'}`}>
@@ -929,7 +951,7 @@ export const MicButton = forwardRef(function MicButton({
             className={`min-w-0 flex-1 whitespace-pre-wrap break-words leading-5 ${transcriptPreview ? '' : 'italic text-muted-foreground'}`}
             title={transcript || undefined}
           >
-            {transcriptPreview ? <MarkedTranscript transcript={transcript} preview={transcriptPreview} marks={marks} /> : (recording ? 'Listening…' : 'Finishing…')}
+            {transcriptPreview ? <MarkedTranscript transcript={transcript} preview={transcriptPreview} marks={marks} onPick={setPickedMark} /> : (recording ? 'Listening…' : 'Finishing…')}
           </span>
           {!transcriptPreview && recording && liveModeHint && (
             <span className="hidden shrink-0 pt-0.5 text-[11px] text-muted-foreground sm:inline">
@@ -937,6 +959,7 @@ export const MicButton = forwardRef(function MicButton({
             </span>
           )}
         </span>
+        {markActions}
         {transcriptPreview && liveModeHint && (
           <span
             data-testid="voice-live-hint-row"
@@ -1091,7 +1114,7 @@ function latestTranscriptPreview(transcript: string, maxChars = 420): string {
 // Underlines the words Voice Vocabulary changed (#7978): solid when the heard
 // spelling was on a list, dotted when it only sounded like a listed word.
 // `preview` may be the tail of `transcript` (see latestTranscriptPreview).
-function MarkedTranscript({ transcript, preview, marks }: { transcript: string; preview: string; marks?: VoiceMark[] }) {
+function MarkedTranscript({ transcript, preview, marks, onPick }: { transcript: string; preview: string; marks?: VoiceMark[]; onPick?: (mark: VoiceMark) => void }) {
   if (!marks || marks.length === 0) return <>{preview}</>
   const ellipsis = preview.startsWith('…') && preview !== transcript
   const body = ellipsis ? preview.slice(1) : preview
@@ -1103,16 +1126,25 @@ function MarkedTranscript({ transcript, preview, marks }: { transcript: string; 
     const end = m.end - base
     if (start < at || end > body.length || body.slice(start, end) !== m.to) continue
     if (start > at) parts.push(body.slice(at, start))
-    parts.push(
-      <span
+    const title = m.kind === 'sounds_like' ? `Heard "${m.from}" (sounded like ${m.to})` : `Heard "${m.from}"`
+    const underline = `underline decoration-primary decoration-[1.5px] underline-offset-4 ${m.kind === 'sounds_like' ? 'decoration-dotted' : ''}`
+    parts.push(onPick ? (
+      <button
         key={`${start}-${end}`}
+        type="button"
         data-testid="voice-vocab-mark"
-        className={`underline decoration-primary decoration-[1.5px] underline-offset-4 ${m.kind === 'sounds_like' ? 'decoration-dotted' : ''}`}
-        title={m.kind === 'sounds_like' ? `Heard "${m.from}" (sounded like ${m.to})` : `Heard "${m.from}"`}
+        title={`${title}. Click to keep what you said.`}
+        onMouseDown={event => event.preventDefault()}
+        onClick={() => onPick(m)}
+        className={`${underline} cursor-pointer rounded-sm hover:bg-primary/10`}
       >
         {body.slice(start, end)}
-      </span>,
-    )
+      </button>
+    ) : (
+      <span key={`${start}-${end}`} data-testid="voice-vocab-mark" className={underline} title={title}>
+        {body.slice(start, end)}
+      </span>
+    ))
     at = end
   }
   parts.push(body.slice(at))

@@ -110,6 +110,9 @@ func ServeStream(m *Manager, upgrader *websocket.Upgrader, w http.ResponseWriter
 				send(StreamMessage{Type: "partial", Text: result.Text})
 			}
 		case websocket.TextMessage:
+			if handleVocabControl(filter, data) {
+				continue
+			}
 			var ctrl struct {
 				Action string `json:"action"`
 			}

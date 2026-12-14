@@ -324,3 +324,18 @@ it('re-bases vocabulary marks from each phrase onto the joined transcript', asyn
   expect(latest.marks.map((m) => latest.transcript.slice(m.start, m.end))).toEqual(['Ishaan', 'Fluxboard'])
   expect(latest.marks.map((m) => m.kind)).toEqual(['listed', 'sounds_like'])
 })
+
+it('Keep on an underlined word puts back what was heard and tells the server', async () => {
+  await act(async () => { await latest.start() })
+  const ws = FakeWebSocket.instances[0]
+  await act(async () => {
+    ws.receive({ type: 'final', text: 'ask Sorabh', replacements: [{ from: 'sorab', to: 'Sorabh', start: 4, end: 10, kind: 'listed' }] })
+    ws.receive({ type: 'final', text: 'about Fluxboard', replacements: [{ from: 'flux bored', to: 'Fluxboard', start: 6, end: 15, kind: 'sounds_like' }] })
+  })
+  const sentBefore = ws.sent.length
+  await act(async () => { latest.keepMark(latest.marks[0]) })
+  expect(latest.transcript).toBe('ask sorab about Fluxboard')
+  // The later mark moved with the shorter word.
+  expect(latest.marks.map((m) => latest.transcript.slice(m.start, m.end))).toEqual(['Fluxboard'])
+  expect(ws.sent.slice(sentBefore)).toEqual([JSON.stringify({ action: 'vocab_keep', text: 'sorab', kind: 'listed', never: false })])
+})

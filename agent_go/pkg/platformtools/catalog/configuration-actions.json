@@ -58,6 +58,12 @@
   },
   {
     "family": "settings",
+    "name": "voice_vocabulary",
+    "member": "voice_vocabulary",
+    "description": "Voice words (alpha, local only): list, add or remove the names and project terms dictation should spell one way."
+  },
+  {
+    "family": "settings",
     "name": "profile",
     "member": "profile_picture",
     "description": "Read, set or remove your own profile picture: an offered icon or an admitted project image."

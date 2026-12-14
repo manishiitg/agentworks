@@ -24,6 +24,9 @@ vi.mock('../../products/productSurfaceConfig', () => ({
   isLocalDeployment: () => true,
 }))
 
+// The Names and terms card loads its own list; these tests script the engine's fetches.
+vi.mock('./VoiceVocabularySettings', () => ({ VoiceVocabularySettings: () => null }))
+
 vi.mock('../../../shared/voice/useVoiceDictation', () => ({
   useVoiceDictation: () => ({
     state: 'idle',

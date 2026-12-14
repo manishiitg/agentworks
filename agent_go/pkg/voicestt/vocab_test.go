@@ -62,3 +62,40 @@ func TestVocabMatcherOffsetsAreUTF16(t *testing.T) {
 		t.Fatalf("got %q %+v", got, reps)
 	}
 }
+
+// Keep on an underlined word stops that phrase changing for the rest of the
+// stream, including its sound-alike.
+func TestVocabMatcherKeepStopsLaterChanges(t *testing.T) {
+	m := NewVocabMatcher([][]VocabTerm{{{Text: "Sorabh", SoundsLike: []string{"sorab"}}}}, true, nil)
+	if !handleVocabControl(m, []byte(`{"action":"vocab_keep","text":"sorab","kind":"listed"}`)) {
+		t.Fatal("vocab_keep frame not handled")
+	}
+	if got, reps := m.Apply("ask sorab today"); got != "ask sorab today" || len(reps) != 0 {
+		t.Fatalf("kept phrase changed: %q %+v", got, reps)
+	}
+	if handleVocabControl(m, []byte(`{"action":"finish"}`)) {
+		t.Fatal("finish must reach the engine")
+	}
+}
+
+// Learning from a fix (#7978): only a misheard spelling the person corrected
+// is offered, never a rewording, an added sentence or an ordinary-word edit.
+func TestVocabMatcherSuggestsOnlySpellingFixes(t *testing.T) {
+	cases := []struct {
+		name, before, after string
+		want                []VocabSuggestion
+	}{
+		{"spelling fix", "the flux bored export failed", "the Fluxboard export failed", []VocabSuggestion{{Heard: "flux bored", Term: "Fluxboard"}}},
+		{"case and spacing", "ask about agent works today", "ask about AgentWorks today", []VocabSuggestion{{Heard: "agent works", Term: "AgentWorks"}}},
+		{"two fixes", "ask sorab about castrel", "ask Sorabh about Kestrel", []VocabSuggestion{{Heard: "sorab", Term: "Sorabh"}, {Heard: "castrel", Term: "Kestrel"}}},
+		{"rewording", "ask sorab about the export", "ask Priya about the export", nil},
+		{"typed addition", "the export failed", "Hi team, the export failed", nil},
+		{"ordinary word fix", "put it over their", "put it over there", nil},
+		{"code is not a word", "open the file", "open the main.go file", nil},
+	}
+	for _, c := range cases {
+		if got := SuggestFixes(c.before, c.after); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: got %+v want %+v", c.name, got, c.want)
+		}
+	}
+}
