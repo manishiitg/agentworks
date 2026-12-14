@@ -4,8 +4,10 @@ import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { useProjectDashboardPage } from '../../products/work/projectDashboardOpen'
 import { folderConnection, registerRemoteProject, setRemoteActivePaneProject, unregisterRemoteProject } from '../../utils/remoteSessions'
+import { crewDashboardsTab } from '../../products/work/teamApi'
 import { SidebarProjectDashboards } from './SidebarProjectDashboards'
 
+vi.mock('../../services/clientEvents', () => ({ reportClientEvent: vi.fn() }))
 vi.mock('../../hooks/useLiveRefetch', () => ({ useLiveRefetch: () => {} }))
 vi.mock('../../services/api', () => ({ default: { get: async () => ({ data: {} }) } }))
 vi.mock('../../products/work/company/companyPageStore', () => ({ useCompanyPageStore: { getState: () => ({ setOpen: vi.fn() }) } }))
@@ -13,11 +15,11 @@ vi.mock('./sidebarProjectCreateDraft', () => ({ startSidebarProjectCreateDraft: 
 vi.mock('./SidebarPlace', () => ({ SidebarPlace: () => null }))
 vi.mock('../../products/work/teamApi', () => ({
   crewTerminalTarget: async () => ({ project: 'peer', localProject: 'notes', connection: 'online' }),
-  crewDashboardsTab: async ({ connection }: { connection?: string }) => ({
+  crewDashboardsTab: vi.fn(async ({ connection }: { connection?: string }) => ({
     filter: 'sidebar',
     workspace: 'Crew/notes',
     items: [{ kind: 'dashboard', title: connection || 'local', path: 'summary', workspace: 'Crew/notes' }],
-  }),
+  })),
 }))
 
 it('switches same-path apps between SSH, Team and local without carrying selection or folder routing across', async () => {
@@ -48,5 +50,26 @@ it('switches same-path apps between SSH, Team and local without carrying selecti
     useProjectDashboardPage.getState().close()
     setRemoteActivePaneProject()
     unregisterRemoteProject('pane')
+  }
+})
+
+it('does not present failed apps as empty or keep apps from a previous account', async () => {
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const render = (account: string) => root.render(<SidebarProjectDashboards projectId="other" connection="machine" preferences={{ account, connection: 'machine' }} />)
+  const expand = () => host.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')?.click()
+  try {
+    await act(async () => render('one'))
+    await act(async () => expand())
+    expect(host.textContent).toContain('machine')
+    vi.mocked(crewDashboardsTab).mockRejectedValueOnce(new Error('offline')).mockRejectedValueOnce(new Error('offline'))
+    await act(async () => render('two'))
+    await act(async () => expand())
+    expect(host.textContent).not.toContain('machine')
+    expect(host.textContent).not.toContain('Add a new app')
+    await act(async () => host.querySelector<HTMLButtonElement>('[role="alert"] button')!.click())
+    expect(host.textContent).toContain('machine')
+  } finally {
+    await act(async () => root.unmount())
   }
 })

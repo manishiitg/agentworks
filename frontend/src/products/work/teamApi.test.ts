@@ -343,3 +343,18 @@ it('never sends an SSH machine server connection ID directly to this Mac proxy i
     connectedWorkConnections.length = 0
   }
 })
+
+it('drops refused linked agents even when another project is offline during the same read', async () => {
+  get.mockResolvedValue({ data: { binding: { connection_id: 'conn-1', peer_project_id: 'peer', side: 'local' } } })
+  const projects = ['a', 'b', 'c'].map(project_id => ({ project_id, name: project_id, can_make_agents: true }))
+  const rows = (key: string) => remoteFetchResponse(200, [{ session_id: key, conversation_key: key }])
+  vi.spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(remoteFetchResponse(200, { online_projects: projects }))
+    .mockResolvedValueOnce(rows('a')).mockResolvedValueOnce(rows('b')).mockResolvedValueOnce(rows('c'))
+    .mockResolvedValueOnce(remoteFetchResponse(403, {}))
+    .mockResolvedValueOnce(remoteFetchResponse(503, {}))
+    .mockResolvedValueOnce(rows('updated'))
+  const before = await onlineAgentSideChats('work', 'mixed', 'local')
+  const after = await onlineAgentSideChats('work', 'mixed', 'local', before)
+  expect(after.map(row => row.conversation_key)).toEqual(['b', 'updated'])
+})

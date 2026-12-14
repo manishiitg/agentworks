@@ -1,3 +1,4 @@
+import { useSidebarIdentity, SidebarListNotice, useSidebarList, useSidebarSectionKey, type SidebarSectionProps } from './sidebarData'
 import { crewSidebarWorkflows, crewTerminalTarget } from '../../products/work/teamApi'
 import { SidebarPlace } from './SidebarPlace'
 import { useProjectDisclosure, sidebarPreferenceScope, type SidebarPreferenceScope } from './useProjectDisclosure'
@@ -156,12 +157,12 @@ function fetchActiveChannel(connectionKey: string, connection?: string) {
     .catch(() => { /* Active status is advisory: keep last known state on transient failure. */ })
     .finally(() => {
       channel.inflight = false
-      scheduleActiveChannel(connectionKey, connection)
+      if (activeChannels.get(connectionKey) === channel) scheduleActiveChannel(connectionKey, connection)
     })
 }
 
 function useSharedActiveExecutions(enabled: boolean, connection?: string): ActiveWorkflowExecution[] {
-  const key = connection || '__local__'
+  const key = JSON.stringify([useSidebarIdentity(), connection])
   const [executions, setExecutions] = useState<ActiveWorkflowExecution[]>(() => activeChannels.get(key)?.executions ?? [])
   useEffect(() => {
     if (!enabled) return
@@ -220,70 +221,41 @@ function matchesExecution(row: SidebarWorkflowRow, exec: ActiveWorkflowExecution
  * auto-surfaces right underneath with its active step or failure line; clicking opens it full width on its live/latest run.
  */
 export function SidebarProjectWorkflows({ projectId, connection, preferences = sidebarPreferenceScope(connection) }: { projectId: string; connection?: string; preferences?: SidebarPreferenceScope }) {
+  const props = { projectId, connection, preferences }
+  return <ProjectWorkflows key={useSidebarSectionKey(props)} {...props} />
+}
+
+function ProjectWorkflows({ projectId, connection, preferences }: SidebarSectionProps) {
+  const [refresh, setRefresh] = useState(0)
+  const retry = () => setRefresh(n => n + 1)
   const { open, toggle, explicitlyClosed } = useProjectDisclosure('workflows', projectId, preferences)
   const [showAll, setShowAll] = useState(false)
-  const [ownRows, setRows] = useState<SidebarWorkflowRow[]>([])
-  const [loadedFor, setLoadedFor] = useState('')
   const [latestRuns, setLatestRuns] = useState<Record<string, RunFolderInfo | undefined>>({})
-  const loadedProjectRef = useRef('')
   const fetchedRunsRef = useRef<Set<string>>(new Set())
   const prevRunningRef = useRef<Map<string, SidebarWorkflowRow>>(new Map())
-  const scopeKey = `${connection || ''}|${projectId}`
-  const loaded = loadedFor === scopeKey
   const current = useProjectWorkflowPage(state => state.page)
   const selected = (row: SidebarWorkflowRow) => current?.projectId === (row.projectId ?? projectId)
     && current.connection === row.connection && current.workflowId === row.id
-  const [online, setOnline] = useState<{ scope: string; rows: SidebarWorkflowRow[] }>()
-  const [refresh, setRefresh] = useState(0)
-  useEffect(() => {
-    if (connection || !open) return
-    let active = true
-    async function load() {
-      const team = await crewTerminalTarget(projectId)
-      if (!team.connection || !team.localProject || team.sshConnection) return []
-      return (await crewSidebarWorkflows(team)).map(row => ({ ...row, connection: team.connection }))
-    }
-    void load().catch(() => []).then(next => {
-      if (active) {
-        setOnline(prev => (prev && prev.scope === scopeKey && sameWorkflowRows(prev.rows, next) ? prev : { scope: scopeKey, rows: next }))
-      }
-    })
-    return () => { active = false }
-  }, [projectId, connection, open, scopeKey, refresh])
-  const linked = useMemo(() => online?.scope === scopeKey ? online.rows : [], [online, scopeKey])
-  const rows = useMemo(() => [...(loaded ? ownRows : []), ...linked], [loaded, ownRows, linked])
-
-  const loadWorkflows = (project: string, conn?: string) => {
-    const config = conn ? { params: { crew_id: project }, connection: conn } : { params: { crew_id: project } }
-    return api.get<{ executables?: CrewExecutable[] }>('/api/crew-executables', config)
-      .then(res => (res.data?.executables ?? []).map(item => ({
-        id: item.id,
-        connection: conn,
-        title: item.manifest?.label?.trim() || item.id,
-        workspacePath: item.workspace_path,
-      })))
-      .catch(() => [] as SidebarWorkflowRow[])
-  }
-
-  // Load on mount / project switch and refresh when opening, but never refetch on collapse.
-  useEffect(() => {
-    if (!open && loadedProjectRef.current === scopeKey) return
-    const switched = loadedProjectRef.current !== scopeKey
-    loadedProjectRef.current = scopeKey
-    if (switched) {
-      fetchedRunsRef.current.clear()
-      prevRunningRef.current.clear()
-      setRows([])
-      setLatestRuns({})
-    }
-    let active = true
-    void loadWorkflows(projectId, connection).then(next => {
-      if (!active) return
-      setRows(prev => (sameWorkflowRows(prev, next) ? prev : next))
-      setLoadedFor(scopeKey)
-    })
-    return () => { active = false }
-  }, [projectId, connection, open, scopeKey])
+  const online = useSidebarList<SidebarWorkflowRow>(projectId, 'workflows-linked', !connection && open ? refresh : null, async bind => {
+    const team = await crewTerminalTarget(projectId)
+    if (!team.connection || !team.localProject || team.sshConnection || !bind(team.connection, team.project)) return []
+    return (await crewSidebarWorkflows(team)).map(row => ({ ...row, connection: team.connection }))
+  }, sameWorkflowRows)
+  const own = useSidebarList<SidebarWorkflowRow>(projectId, 'workflows', refresh, async () => {
+    const config = connection ? { params: { crew_id: projectId }, connection } : { params: { crew_id: projectId } }
+    const res = await api.get<{ executables?: CrewExecutable[] }>('/api/crew-executables', config)
+    return (res.data?.executables ?? []).map(item => ({
+      id: item.id,
+      connection,
+      title: item.manifest?.label?.trim() || item.id,
+      workspacePath: item.workspace_path,
+    }))
+  }, sameWorkflowRows)
+  const ownRows = own.rows
+  const linked = online.rows
+  const lists = connection ? [own] : [own, online]
+  const rows = useMemo(() => [...ownRows, ...linked], [ownRows, linked])
+  const loaded = lists.every(list => list.state === 'ready' || list.state === 'empty' || list.state === 'refreshing')
 
   const initialSlice = useMemo(() => rows.slice(0, INLINE_WORKFLOW_LIMIT), [rows])
   const initialSliceKey = initialSlice.map(row => `${rowKey(row)}|${row.workspacePath}`).join('\x00')
@@ -311,18 +283,12 @@ export function SidebarProjectWorkflows({ projectId, connection, preferences = s
       })
     })
     return () => { active = false }
-  }, [scopeKey, initialSliceKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [initialSliceKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Refresh list on plan changes for this connection (not every chat sessions event); keep previous
   // array references when the workflow list did not change (#7918).
   useLiveRefetch(
-    () => {
-      if (!projectId) return
-      if (open) setRefresh(n => n + 1)
-      void loadWorkflows(projectId, connection).then(next =>
-        setRows(prev => (sameWorkflowRows(prev, next) ? prev : next)),
-      )
-    },
+    retry,
     { kinds: ['plan'], connection, refreshOnFocus: false, fallbackMs: 60_000, safetyMs: 300_000, minIntervalMs: 15_000 },
   )
 
@@ -431,7 +397,7 @@ export function SidebarProjectWorkflows({ projectId, connection, preferences = s
   }
 
   return <div role="group" aria-label="Workflows" className="-mt-1 mb-1">
-    <button type="button" aria-expanded={open} onClick={toggle} className={sidebarAgentDisclosureClass}>
+    <button type="button" aria-expanded={open} onClick={() => { if (!open) retry(); toggle() }} className={sidebarAgentDisclosureClass}>
       <Workflow aria-hidden="true" className="h-3 w-3 shrink-0" />
       <span className="truncate">{rows.length > 0 ? `Workflows · ${rows.length}` : 'Workflows'}</span>
       {runningCount > 0 && (
@@ -483,9 +449,7 @@ export function SidebarProjectWorkflows({ projectId, connection, preferences = s
       {hasMore && <button type="button" onClick={() => setShowAll(value => !value)} className={`${sidebarNestedAgentRowClass} font-medium text-primary hover:bg-muted`}>
         <span>{showAll ? 'Show fewer' : `All ${rows.length} workflows…`}</span>
       </button>}
-      {open && !loaded && rows.length === 0 && (
-        <div className={`${sidebarNestedAgentRowClass} text-xs text-muted-foreground/70`}>Loading…</div>
-      )}
+      {open && <SidebarListNotice lists={lists} retry={retry} />}
       {open && loaded && (
         <button
           type="button"

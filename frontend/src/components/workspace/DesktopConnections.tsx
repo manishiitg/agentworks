@@ -1,8 +1,13 @@
+import { remoteProjectConnection } from '../../utils/remoteSessions'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { sidebarAgentSource, sidebarRows, sidebarTabScope, useRestoredSidebarTabs } from './sidebarAgentSource'
 import { SSHMachineBadge } from '../SSHMachineBadge'
 import { requestSidebarProjectAction, type SidebarProjectAction } from '../../products/work/sidebarProjectActions'
-import { listProjectSideChats, projectChatCreated, withCreatedChats, type ProjectChatCreated } from '../../products/work/sideChatListCache'
+import { sidebarAgentLists } from './sidebarAgentLists'
+import { sidebarChats } from './sidebarChats'
+import { sidebarRefused } from '../../products/work/sidebarRead'
+import { admitted, reading, unavailable, SidebarListNotice, useSidebarIdentity, useSidebarFailureLog, type SidebarList } from './sidebarData'
+import { projectChatCreated, withCreatedChats, type ProjectChatCreated } from '../../products/work/sideChatListCache'
 import { useCapabilitiesStore } from '../../stores/useCapabilitiesStore'
 import { useTerminalConversationSelection } from '../../products/work/terminalConversationSelection'
 import { useSidebarToolTabsStore } from '../../products/work/sidebarToolTabs'
@@ -13,7 +18,7 @@ import { queueTeammateAgent } from '../../products/work/openTeammateAgent'
 import { agentsElsewhere, lastAgentsElsewhere } from '../../products/work/agentsElsewhere'
 import { matchesWorkConversation, workConversationAgent, workConversationKey } from '../../utils/workConversationKey'
 import { openAgentTab } from '../../utils/openAgentTab'
-import { agentApi, getAuthToken, getDesktopApiBaseUrl, getLocalApiBaseUrl } from '../../services/api'
+import { agentApi } from '../../services/api'
 import type { AgentProfileSideChat } from '../../services/api-types'
 import { openAppPage, openAppProduct, useProjectsPage } from '../../utils/appNavigation'
 import { useCompanyPageStore } from '../../products/work/company/companyPageStore'
@@ -31,7 +36,7 @@ import { isCaptureMode } from '../../utils/captureMode'
 import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
 import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
 import { desktopLabels } from '../../utils/desktopPlatform'
-import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { connectedLocations, hasDesktopConnections, useConnectedWorkPolling, useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import type { DesktopConnection, DesktopProject } from '../../services/desktopConnections'
 import { SidebarProjectRow, openSidebarProject } from './SidebarServerGroup'
@@ -133,6 +138,7 @@ function ProjectMenu({ children, top, projects, directory, account }: ProjectMen
   const localMode = useCapabilitiesStore(state => state.capabilities?.local_mode === true)
   const isMobile = useMobileViewport()
   const desktop = hasDesktopConnections()
+  const menuIdentity = useSidebarIdentity()
   const active = getRawActiveWorkspaceId()
   const state = useConnectedWorkStore()
   useConnectedWorkPolling(desktop)
@@ -450,7 +456,7 @@ function ProjectMenu({ children, top, projects, directory, account }: ProjectMen
         open(project)
       }} />
     return crew
-      ? <ExpandableCrew key={key} account={account} projectId={project.id} connectionId={connection.id} macCopy={where === 'mac'} selected={isOpenProject(project)} initialOpen={pinnedShortcut || isOpenProject(project)}>{row}</ExpandableCrew>
+      ? <ExpandableCrew key={JSON.stringify([menuIdentity, account, active, key])} account={account} projectId={project.id} connectionId={connection.id} macCopy={where === 'mac'} selected={isOpenProject(project)} initialOpen={pinnedShortcut || isOpenProject(project)}>{row}</ExpandableCrew>
       : <Fragment key={key}>{row()}</Fragment>
   }
   if (!directory) {
@@ -470,7 +476,7 @@ function ProjectMenu({ children, top, projects, directory, account }: ProjectMen
       ...recentRows,
       ...rows.filter(project => runningProjectIds.has(project.id) || waitingProjectIds.has(project.id)),
       ...(pinnedRows.length === 0 && sectionedRows.length === 0 && recentRows.length === 0 ? rows.slice(0, 8) : []),
-    ].filter((project, index, all) => all.findIndex(other => other.id === project.id) === index).slice(0, 12)
+    ].filter((project, index, all) => all.findIndex(other => keyFor(other) === keyFor(project)) === index).slice(0, 12)
     const switchButtonClass = 'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
     const switchToThreads = rows.length > 0 && <button type="button" data-testid={TID.SIDEBAR_THREADS_TOGGLE} onClick={() => selectSidebarMode('threads')} aria-label="Switch to Threads view" className={switchButtonClass}>
       <ArrowLeftRight className="h-3 w-3 shrink-0" aria-hidden="true" />
@@ -918,11 +924,14 @@ function ExpandableCrew({ account, projectId, connectionId, macCopy, selected, i
   const activeAgent=useChatStore(state=>state.activeTabId)
   useEffect(()=>{if(!selected)return;const box=selectedRef.current,viewport=box?.closest<HTMLElement>('[data-sidebar-project-scroll]');if(box&&viewport)revealSidebarTarget(box,viewport)},[selected,projectId,activeAgent,activeNative,saved])
   useEffect(() => { if (selected && saved !== true) toggle(key, false) }, [selected,activeAgent,activeNative]) // eslint-disable-line react-hooks/exhaustive-deps
-  const [loadedChats, setLoadedChats] = useState<{ identity: number; chats: AgentProfileSideChat[] }>({ identity: captureChatIdentity(), chats: [] })
-  const chats = isChatIdentityCurrent(loadedChats.identity) ? loadedChats.chats : []
+  const [list, setList] = useState<SidebarList<AgentProfileSideChat>>(() => reading())
+  const [team, setTeam] = useState<SidebarList<AgentProfileSideChat>>(() => reading())
+  const { chats, lists } = useMemo(() => sidebarAgentLists(list, team), [list, team])
+  useSidebarFailureLog(projectId, 'teammates', team)
+  const failed = list.state === 'failed' || list.state === 'revoked'
+  useSidebarFailureLog(projectId, 'agents', list)
   const liveProjectId = useCrewAgentsStore(state => state.projectId)
   const restoringTabs = useCrewAgentsStore(state => state.restoringTabs)
-  const [failed, setError] = useState(false)
   const userId = useAuthStore(state => state.user?.id ?? 'local')
   const tabScope = sidebarTabScope(connectionId, userId, 'work', projectId)
   const restoredKeys = useRestoredSidebarTabs(state => state.get(tabScope))
@@ -963,56 +972,44 @@ function ExpandableCrew({ account, projectId, connectionId, macCopy, selected, i
       const detail = (event as CustomEvent<ProjectChatCreated>).detail
       if (detail?.projectId !== projectId || detail.connectionId !== connectionId || detail.identity !== identity || !isChatIdentityCurrent(identity)) return
       additions = withCreatedChats(additions, [detail.chat])
-      setLoadedChats(previous => ({ identity, chats: withCreatedChats(previous.identity === identity ? previous.chats : [], [detail.chat]) }))
+      setList(previous => previous.state === 'revoked' ? previous : admitted(withCreatedChats(previous.rows, [detail.chat])))
       console.info('[LEFT_MENU] event=chat_created', { project: projectId, connection: connectionId, conversation: detail.chat.conversation_key })
     }
     window.addEventListener(projectChatCreated, onCreated)
-    const stopOnRefusal = (status?: number) => {
-      if (status === 401 || status === 403 || status === 404 || status === 422) {
-        setLoadedChats({ identity, chats: [] })
-        if (timer !== undefined) window.clearInterval(timer)
-        timer = undefined
-      }
-    }
     const load = async () => {
       const generation = ++read
       additions = []
+      setList(previous => reading(previous))
+      const current = () => !cancelled && generation === read && isChatIdentityCurrent(identity)
       try {
-        const current = connectionId === getRawActiveWorkspaceId()
-        let result: AgentProfileSideChat[]
-        if (current) result = await listProjectSideChats('work', projectId, true, reload > 0)
-        else {
-          const base = connectionId === 'local' ? getLocalApiBaseUrl() : `${getDesktopApiBaseUrl()}/api/connections/${connectionId}`
-          const response = await fetch(`${base}/api/agent-profiles/work/side-chats?project_id=${encodeURIComponent(projectId)}&with_default=1`, { headers: { Authorization: `Bearer ${getAuthToken() || ''}` }, signal: AbortSignal.timeout(15000) })
-          if (!response.ok) {
-            throw Object.assign(new Error('Chats unavailable'), { status: response.status })
-          }
-          result = await response.json()
-        }
-        // A failed Team read leaves the person's own agents listed (owner, 11 Nov: a Team failure hid them all), and
-        // keeps the teammates' agents last read, so they do not drop out and come back (owner, 20 Nov).
-        const teammates = await teamSideChats('work', projectId, connectionId).catch(() => undefined)
+        const result = await sidebarChats(projectId, connectionId, reload > 0)
+        if (!current()) return
+        // Do not wait for Team to show own agents. A Team failure retains
+        // only its own transient fallback and has its own retry notice.
+        setTeam(previous => reading(previous))
+        void teamSideChats('work', projectId, connectionId).then(rows => {
+          if (current()) setTeam(admitted(rows))
+        }, cause => {
+          if (current()) setTeam(previous => unavailable(previous, cause))
+        })
         // The agents that run online, on a machine or on this Mac are in the same list as when the project is open, so
         // switching projects doesn't move the menu (owner, 10 Dec).
         const show = (elsewhere: AgentProfileSideChat[]) => {
           if (cancelled || generation !== read || !isChatIdentityCurrent(identity)) return
-          const confirmed = additions
-          setLoadedChats(previous => {
-            const kept = teammates ?? (previous.identity === identity ? previous.chats.filter(chat => chat.conversation_key.includes(':team:')) : [])
-            const rows = [...withCreatedChats(Array.isArray(result) ? result : [], confirmed), ...kept, ...elsewhere]
-            return { identity, chats: rows.filter((row, index) => rows.findIndex(other => other.conversation_key === row.conversation_key) === index) }
-          })
-          setError(false)
+          setList(admitted([...withCreatedChats(result, additions), ...elsewhere]))
         }
+        // The elsewhere readers use the active workspace's bindings.
+        if ((remoteProjectConnection(projectId) ?? getRawActiveWorkspaceId()) !== connectionId) { show([]); return }
         show(lastAgentsElsewhere('work', projectId))
         const elsewhere = await agentsElsewhere('work', projectId, ELSEWHERE_FRESH_MS).catch(() => undefined)
         if (elsewhere) show(elsewhere)
       } catch (cause) {
-        const status = (cause as { response?: { status?: number }; status?: number } | null | undefined)?.response?.status
-          ?? (cause as { status?: number } | null | undefined)?.status
-        if (cancelled || generation !== read || !isChatIdentityCurrent(identity)) return
-        stopOnRefusal(status)
-        setError(true)
+        if (!current()) return
+        if (sidebarRefused(cause)) {
+          setTeam(admitted<AgentProfileSideChat>([]))
+          if (timer !== undefined) window.clearInterval(timer)
+        }
+        setList(previous => unavailable(previous, cause))
       }
     }
     void load()
@@ -1080,9 +1077,9 @@ function ExpandableCrew({ account, projectId, connectionId, macCopy, selected, i
     return result
   }))
   const orderedOwn = [...own.filter(chat => chat.is_default_agent), ...own.filter(chat => !chat.is_default_agent)]
-  const source = sidebarAgentSource(selected, here, liveProjectId === projectId, restoringTabs, chats.length > 0, restored)
+  const source = sidebarAgentSource(selected && (remoteProjectConnection(projectId) ?? getRawActiveWorkspaceId()) === connectionId, here, liveProjectId === projectId, restoringTabs, chats.length > 0, restored)
   const live = source === 'live'
-  const { shown, hidden, closedAgents, error } = sidebarRows(orderedOwn, openPins, source, failed, restoredKeys)
+  const { shown, hidden, closedAgents } = sidebarRows(orderedOwn, openPins, source, failed, restoredKeys)
   const preferences = { account, connection: connectionId }
   useEffect(() => {
     if (expanded) reportClientEvent('project_menu_listed', {
@@ -1132,7 +1129,6 @@ function ExpandableCrew({ account, projectId, connectionId, macCopy, selected, i
       sidebarOrder: index,
       open: async () => open(chat),
     })),
-    error,
     local: here,
     connectionId,
   }
@@ -1144,7 +1140,8 @@ function ExpandableCrew({ account, projectId, connectionId, macCopy, selected, i
   } : undefined
   return <div ref={selectedRef} className={expanded ? 'mt-2.5 pb-1 first:mt-0 last:pb-0' : undefined}>
     {children(expanded, () => toggle(key, initialOpen), activityLabel, undefined, () => { if (!expanded) toggle(key, initialOpen) }, prefetchDefault)}
-    {expanded && <SidebarCrewAgents sharedKeys={sharedKeys} projectId={projectId} selected={selected} preferences={preferences} loaded={loaded} sharedRows={
+    {expanded && (failed || !live || team.state === 'failed' || team.state === 'revoked') && <SidebarListNotice lists={lists} retry={() => setReload(value => value + 1)} />}
+    {expanded && list.state !== 'revoked' && <SidebarCrewAgents sharedKeys={sharedKeys} projectId={projectId} selected={selected} preferences={preferences} loaded={loaded} sharedRows={
       connectionId === 'local' && hasDesktopConnections()
         ? <LinkedProjectAgents reportRows={reportRows} key={key} project={projectId} />
         // A Mac project's online copy has no online agents of its own to share; don't ask for them.

@@ -3,6 +3,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import { SidebarThreadsView } from './SidebarThreadsView'
+import { invalidateChatIdentity } from '../../utils/chatIdentity'
 import { clearSideChatListCache } from '../../products/work/sideChatListCache'
 import { agentApi } from '../../services/api'
 import { useChatStore } from '../../stores/useChatStore'
@@ -15,6 +16,7 @@ const f = vi.hoisted(() => ({
   teamByProject: {} as Record<string, import('../../products/work/teamApi').TeamTabState>,
 }))
 
+vi.mock('../../services/clientEvents', () => ({ reportClientEvent: vi.fn() }))
 vi.mock('../../hooks/useLiveRefetch', () => ({ useLiveRefetch: () => {} }))
 vi.mock('../../products/work/teamApi', async actual => {
   const real = await actual<typeof import('../../products/work/teamApi')>()
@@ -232,5 +234,34 @@ it('shows Worker or Child and parent name on nested thread subtitles with clean 
   } finally {
     await act(async () => root.unmount())
     host.remove()
+  }
+})
+
+it('keeps only admitted threads on a partial refresh and never reuses them for another account', async () => {
+  const row = (name: string) => ({ can_write: true, conversation_key: name, name, pinned: true, session_id: name })
+  let round = 0
+  vi.spyOn(agentApi, 'listAgentProfileSideChats').mockImplementation(async (_profile, id) => {
+    if (round === 2) throw new Error('offline')
+    if (id === 'first') return [row('Kept')]
+    if (id === 'second' && !round) return [row('Removed')]
+    if (id === 'second') throw { status: 403 }
+    throw new Error('offline')
+  })
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const projects = ['first', 'second', 'third'].map(id => ({ id, name: id }))
+  try {
+    await act(async () => root.render(<SidebarThreadsView projects={projects} scope="one" />))
+    expect(host.textContent).toContain('Removed')
+    round++
+    await act(async () => host.querySelector<HTMLButtonElement>('[role="alert"] button')!.click())
+    expect(host.textContent).toContain('Kept')
+    expect(host.textContent).not.toContain('Removed')
+    round++
+    await act(async () => invalidateChatIdentity())
+    expect(host.textContent).not.toContain('Kept')
+    expect(host.querySelector('[role="alert"]')).not.toBeNull()
+  } finally {
+    await act(async () => root.unmount())
   }
 })

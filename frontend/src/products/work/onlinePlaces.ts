@@ -1,3 +1,4 @@
+import { sidebarRefused } from './sidebarRead'
 import { randomUUID } from '../../utils/randomUUID'
 import { agentApi } from '../../services/api'
 import type { AgentProfileSideChat } from '../../services/api-types'
@@ -84,6 +85,7 @@ export async function onlinePlaceSideChats(profileId: string, projectId: string)
       const rows = await listProjectSideChats(profileId, place.place_project, false, true)
       lastMacChats.set(kept, rows)
     } catch (cause) {
+      if (sidebarRefused(cause)) lastMacChats.delete(kept)
       console.warn('[CREW_PLACE]', { event: 'mac_list_failed', project: projectId, target_project: place.place_project, reason: cause instanceof Error ? cause.message : 'unreachable' })
     }
     return placeChats(place, lastMacChats.get(kept) ?? [])

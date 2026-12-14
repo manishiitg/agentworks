@@ -166,7 +166,7 @@ export async function listSSHChats(profileId: string, projectId: string, linked:
   const out: AgentProfileSideChat[] = []
   for (const target of linked) {
     registerRemoteProject(target.id, target.connectionId, target.workspacePath)
-    const kept = `${identity}:${projectId}:${target.id}`
+    const kept = JSON.stringify([identity, profileId, projectId, target.connectionId, target.id])
     const conn = connections.find(item => item.id === target.connectionId)
     if (conn?.ssh_state === 'offline') {
       console.info('[CREW_PLACE]', { event: 'ssh_list_skipped', project: projectId, target_project: target.id, connection: target.connectionId, reason: 'tunnel_offline' })

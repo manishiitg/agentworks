@@ -15,3 +15,9 @@ it('keeps a project’s online and machine agents for the left menu, also when i
   expect(keys(await agentsElsewhere('work', 'p'))).toEqual(['srv:chat:b', 'box:chat:a'])
   expect(keys(lastAgentsElsewhere('work', 'p'))).toEqual(['srv:chat:b', 'box:chat:a'])
 })
+
+it('forgets refused agents without removing independently admitted machine agents', async () => {
+  online.mockResolvedValueOnce([{ conversation_key: 'linked' }]).mockRejectedValueOnce({ status: 403 })
+  await agentsElsewhere('work', 'other')
+  expect((await agentsElsewhere('work', 'other')).map(row => row.conversation_key)).toEqual(['box:chat:a'])
+})
