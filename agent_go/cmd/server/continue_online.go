@@ -105,6 +105,8 @@ type continueOnlinePlan struct {
 	OwnerName string `json:"owner_name,omitempty"`
 	// Carry is what moves with the chat besides files: the GitHub login, SSH keys and the project's keys (#8025).
 	Carry *continueOnlineCarry `json:"carry,omitempty"`
+	// Also is what else the chat used here (#8089): .env files, CLI logins, exported tokens. Ticked unless unticked.
+	Also []continueOnlineAlso `json:"also,omitempty"`
 
 	// The card: set by continue_online_propose, then by the move.
 	ID     string               `json:"id,omitempty"`
@@ -145,7 +147,8 @@ func (plan *continueOnlinePlan) shouldAutoStart() bool {
 	if plan.Machine && len(plan.Files)+len(plan.Setup)+len(plan.Repos) > 0 {
 		return false
 	}
-	return !plan.agentChanged && !plan.needsKey()
+	// The chat also used things only the person can choose to move (#8089): the card waits for their one click.
+	return !plan.agentChanged && !plan.needsKey() && len(plan.activeAlso()) == 0
 }
 
 type continueOnlineStep struct {
@@ -239,6 +242,9 @@ func (api *StreamingAPI) collectContinueOnline(ctx context.Context, userID, macP
 		api.continueOnlineDestination(ctx, userID, plan)
 	}
 	continueOnlineCollectFiles(plan, roots)
+	if !plan.Machine {
+		continueOnlineFindAlso(plan, roots)
+	}
 	if plan.Machine {
 		for i := range plan.Repos {
 			plan.Repos[i].Fetch = "unknown"
@@ -1029,6 +1035,9 @@ func continueOnlineFirstMessage(plan *continueOnlinePlan, branches []continueOnl
 	}
 	if setup {
 		b.WriteString("\nThe Mac project's instructions, memory and skills are in from-mac/setup/. Read them and follow what applies here.\n")
+	}
+	if also := alsoFirstMessageLines(plan); len(also) > 0 {
+		b.WriteString("\nAlso moved from the Mac through this project's Vault (put back at every turn):\n- " + strings.Join(also, "\n- ") + "\n")
 	}
 	if len(plan.Skipped) > 0 {
 		b.WriteString("\nNot copied:\n- " + strings.Join(plan.Skipped, "\n- ") + "\n")

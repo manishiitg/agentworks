@@ -310,13 +310,13 @@ func (api *StreamingAPI) continueOnlineCarryKeys(ctx context.Context, userID str
 // home, so git uses the keys through core.sshCommand). GitHub works for git over https through a credential helper
 // that reads the token file, and for gh through its hosts file. Files are group-readable for the person's slot, as
 // the secret-read file is; ssh accepts a key it does not own.
-func restoreOnlineKeys(project, person, home string, secrets []resolvedSecret) {
+func restoreOnlineKeys(project, person, home, workDir string, secrets []resolvedSecret) {
 	if strings.TrimSpace(home) == "" {
 		return
 	}
 	keys := map[string]string{}
 	for _, secret := range secrets {
-		if secret.Name == onlineKeyGitHub || secret.Name == onlineKeyKnownHosts || strings.HasPrefix(secret.Name, onlineKeySSHPrefix) {
+		if onlineCarriedName(secret.Name) {
 			keys[secret.Name] = secret.Value
 		}
 	}
@@ -381,12 +381,14 @@ func restoreOnlineKeys(project, person, home string, secrets []resolvedSecret) {
 		}
 		git = append(git, "[core]", "\tsshCommand = "+command)
 	}
+	files, filesFailed := restoreCarriedFiles(home, workDir, secrets, write, mode)
+	failed += filesFailed
 	include := false
 	if len(git) > 1 && write(onlineKeysGitConfig, strings.Join(git, "\n")+"\n", 0o640) {
 		include = ensureGitInclude(filepath.Join(home, ".gitconfig"), filepath.Join(home, onlineKeysGitConfig))
 	}
-	logOnChange("online_keys_restore|"+project+"|"+person, "[ONLINE_KEYS] event=restored project=%s maker=%s kind=ssh count=%d github=%t git_include=%t failed=%d outcome=ok",
-		project, logUsernameForUserID(person), len(idents), keys[onlineKeyGitHub] != "", include, failed)
+	logOnChange("online_keys_restore|"+project+"|"+person, "[ONLINE_KEYS] event=restored project=%s maker=%s kind=ssh count=%d github=%t files=%d git_include=%t failed=%d outcome=ok",
+		project, logUsernameForUserID(person), len(idents), keys[onlineKeyGitHub] != "", files, include, failed)
 }
 
 // onlineKeyFileMode is 0600 when this process is the home's owner (a single-account server) and 0640 when the home
@@ -422,7 +424,7 @@ func ensureGitInclude(gitconfig, include string) bool {
 
 // restoreOnlineTurnKeys is the turn-start hook: on the server, for an online project's chat, it reads the project's
 // Vault keys and restores the carried ones in the turn's private home.
-func (api *StreamingAPI) restoreOnlineTurnKeys(ctx context.Context, person, workspace, home string) {
+func (api *StreamingAPI) restoreOnlineTurnKeys(ctx context.Context, person, workspace, home, workDir string) {
 	if IsLocalMode() {
 		return
 	}
@@ -432,8 +434,7 @@ func (api *StreamingAPI) restoreOnlineTurnKeys(ctx context.Context, person, work
 	}
 	wanted := false
 	for _, name := range api.crewVaultSecretNames(ctx, project) {
-		short := vaultSecretShortName(name)
-		if short == onlineKeyGitHub || short == onlineKeyKnownHosts || strings.HasPrefix(short, onlineKeySSHPrefix) {
+		if onlineCarriedName(vaultSecretShortName(name)) {
 			wanted = true
 			break
 		}
@@ -446,5 +447,10 @@ func (api *StreamingAPI) restoreOnlineTurnKeys(ctx context.Context, person, work
 		logOnChange("online_keys_read|"+project+"|"+person, "[ONLINE_KEYS] event=restored project=%s maker=%s outcome=failed reason=vault_read", project, logUsernameForUserID(person))
 		return
 	}
-	restoreOnlineKeys(project, person, home, secrets)
+	restoreOnlineKeys(project, person, home, workDir, secrets)
+}
+
+// onlineCarriedName is a Vault name a move from the Mac wrote and every turn puts back.
+func onlineCarriedName(name string) bool {
+	return name == onlineKeyGitHub || name == onlineKeyKnownHosts || strings.HasPrefix(name, onlineKeySSHPrefix) || strings.HasPrefix(name, onlineCarriedFilePrefix)
 }

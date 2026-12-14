@@ -4895,7 +4895,7 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 				// `mcpbridge secret NAME` in the CLI's own shell (session_value_read.go).
 				api.writeSecretReadFile(sessionID, cliPrivateHome(finalProvider, chatWorkingDir, chatRuntimeDir))
 				// Keys a chat brought from the Mac (GitHub login, SSH keys) are set up again each turn (#8025).
-				api.restoreOnlineTurnKeys(context.Background(), currentUserID, req.SelectedFolder, cliPrivateHome(finalProvider, chatWorkingDir, chatRuntimeDir))
+				api.restoreOnlineTurnKeys(context.Background(), currentUserID, req.SelectedFolder, cliPrivateHome(finalProvider, chatWorkingDir, chatRuntimeDir), chatWorkingDir)
 			}
 			if fullCLIOn = profileAgentToolsMode == "full" && isCodingAgentProvider(finalProvider, finalModelID) && llmAgent.CodingAgentToolsMode() == "full"; fullCLIOn {
 				log.Printf("[PRODUCT_TOOL_GATE] session=%s full_cli=true duplicate_file_and_terminal_actions=off", sessionID)
