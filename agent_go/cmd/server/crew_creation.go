@@ -336,6 +336,7 @@ func ensureCrewCreationTrigger(ctx context.Context, svc *ProjectActionDispatcher
 // writeCrewCreationManifests writes a fresh crew's runtime manifest, identity
 // manifest, and code folder, mirroring the UI creation layout.
 type crewCreationOptions struct {
+	MineFor     string
 	SyncBinding *crewroot.SyncBinding
 	Restore     bool
 	LocalRoot   string
@@ -447,7 +448,7 @@ func writeCrewCreationManifests(ctx context.Context, userID string, profile agen
 		}
 	}()
 	if err := defaultProjectOwners().Register(projectOwnerRecord{
-		Product: profileID, Folder: filepath.Base(filepath.ToSlash(workspacePath)), OwnerID: userID, ProjectID: crewID,
+		MineFor: settings.MineFor, Product: profileID, Folder: filepath.Base(filepath.ToSlash(workspacePath)), OwnerID: userID, ProjectID: crewID,
 		CanonicalRoot: workspacePath,
 		LocalRoot:     settings.LocalRoot,
 		Shared:        workspaceref.MustParse(filepath.ToSlash(workspacePath)).IsShared(), Private: true, AudienceConfigured: true,

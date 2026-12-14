@@ -43,6 +43,8 @@ const (
 
 // projectOwnerRecord is one project's server-controlled identity.
 type projectOwnerRecord struct {
+	// MineFor is a private source-project binding. Never derive it from a mutable manifest.
+	MineFor string `json:"mine_for,omitempty"`
 	Product string `json:"product"` // "work"
 	Folder  string `json:"folder"`  // <slug>-<id8>, the project's folder name (kept when a Crew moves)
 	OwnerID string `json:"owner_id"`
@@ -597,6 +599,9 @@ func (r *projectOwnerRegistry) modify(fn func(map[string]projectOwnerRecord) (bo
 	}
 	changed, err := fn(work)
 	if err != nil || !changed {
+		return err
+	}
+	if err := validateMineSpaces(work); err != nil {
 		return err
 	}
 	encoded, err := json.MarshalIndent(projectOwnerFile{SchemaVersion: projectOwnerSchema, Projects: work}, "", "  ")

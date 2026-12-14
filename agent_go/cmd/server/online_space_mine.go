@@ -1,0 +1,108 @@
+package server
+
+import (
+	"encoding/json"
+	"errors"
+	"log"
+	"net/http"
+	"strings"
+
+	"github.com/gorilla/mux"
+)
+
+// Called under the registry write lock, including for audience and owner edits.
+func validateMineSpaces(records map[string]projectOwnerRecord) error {
+	seen := make(map[[2]string]bool)
+	for _, rec := range records {
+		if rec.MineFor == "" {
+			continue
+		}
+		key := [2]string{rec.OwnerID, rec.MineFor}
+		reason := ""
+		switch {
+		case rec.Product != crewProfileID || rec.OwnerID == "" || rec.ProjectID == "" || !validDirectRemoteProjectID(rec.MineFor):
+			reason = "invalid_binding"
+		case !rec.Private || len(rec.CoOwners)+len(rec.Users)+len(rec.RunPeople)+len(rec.SharedAgents)+len(rec.Bots) > 0:
+			reason = "mine_only"
+		case seen[key]:
+			reason = "duplicate_binding"
+		}
+		if reason != "" {
+			log.Printf("[ONLINE_SPACE] event=refused project=%q actor=%q reason=%s", rec.ProjectID, rec.OwnerID, reason)
+			return errors.New("Keep one Just me project per person and Mac project. Move shared items to Team instead.")
+		}
+		seen[key] = true
+	}
+	return nil
+}
+
+type mineSpaceView struct {
+	Project string `json:"project"`
+	Name    string `json:"name"`
+	Created bool   `json:"created"`
+}
+
+// The Mac ID is an opaque key within this account. It grants no access to
+// the source project, its files or its Team.
+func (api *StreamingAPI) handleMineSpace(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	source := strings.TrimSpace(mux.Vars(r)["project"])
+	c := GetUserFromContext(r.Context())
+	create := r.Method == http.MethodPost
+	actor := ""
+	if c != nil {
+		actor = c.UserID
+	}
+	refuse := func(status int, reason, msg string) {
+		logOnChange("mine_refusal|"+actor+"|"+source, "[ONLINE_SPACE] event=refused actor=%q source=%q reason=%s", actor, source, reason)
+		externalError(w, status, reason, msg)
+	}
+	if IsLocalMode() || !websiteDeviceClaims(c) || !validDirectRemoteProjectID(source) || !crewTeamClaims(c, source, create) {
+		refuse(403, "account_required", "Use your own signed-in server account and Mac project.")
+		return
+	}
+	if create {
+		defer lockPublication("mine:" + actor + ":" + source)()
+	}
+	records, err := defaultProjectOwners().All()
+	if err != nil {
+		refuse(503, "registry_unavailable", "Could not check your online projects. Try again.")
+		return
+	}
+	for _, rec := range records {
+		if rec.OwnerID != actor || rec.MineFor != source || rec.Product != crewProfileID {
+			continue
+		}
+		if create {
+			log.Printf("[ONLINE_SPACE] event=linked actor=%q source=%q project=%q reason=existing_mine", actor, source, rec.ProjectID)
+		}
+		externalJSON(w, mineSpaceView{Project: rec.ProjectID, Name: crewTeamProjectName(rec.ProjectID)})
+		return
+	}
+	if !create {
+		externalJSON(w, mineSpaceView{})
+		return
+	}
+	var input struct {
+		Name string `json:"name"`
+	}
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&input) != nil {
+		refuse(400, "invalid_name", "Give the project a name.")
+		return
+	}
+	name := strings.TrimSpace(input.Name)
+	if name == "" {
+		name = "Just me"
+	}
+	if status, msg := projectCreationGate(c, crewProfileID); status != 0 {
+		refuse(status, "creation_denied", msg)
+		return
+	}
+	id, err := api.createWorkspace(r.Context(), c, crewProfileID, crewSpec{Name: name}, false, workspaceCreation{MineFor: source})
+	if err != nil {
+		refuse(409, "creation_failed", "Could not create your Just me project. Check the project name and try again.")
+		return
+	}
+	log.Printf("[ONLINE_SPACE] event=created actor=%q source=%q project=%q reason=first_mine", actor, source, id)
+	externalJSON(w, mineSpaceView{Project: id, Name: name, Created: true})
+}
