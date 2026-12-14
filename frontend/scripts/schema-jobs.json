@@ -90,6 +90,12 @@
     "outputPath": "src/generated/notifications.ts"
   },
   {
+    "name": "product-webhooks",
+    "kind": "api",
+    "schemaPath": "../agent_go/schemas/product-webhooks.schema.json",
+    "outputPath": "src/generated/product-webhooks.ts"
+  },
+  {
     "name": "project-vault",
     "kind": "api",
     "schemaPath": "../agent_go/schemas/project-vault.schema.json",
