@@ -352,6 +352,8 @@ func (api *StreamingAPI) handleLogin(w http.ResponseWriter, r *http.Request) {
 		log.Printf("[PUBLIC_NETWORK] internal_test_login user_id=%s provider=simple", userID)
 	}
 	// Generate JWT token with provider information
+	// A person with no picture gets their Slack one, once, in the background (#8027).
+	api.prefillSlackAvatar(userID)
 	token, err := GenerateJWTWithProvider(userID, extUser.Username, extUser.Email, extUser.Provider)
 	if err != nil {
 		log.Printf("[AUTH] Failed to generate token: %v", err)
@@ -552,6 +554,8 @@ func (api *StreamingAPI) handleAuthCallback(w http.ResponseWriter, r *http.Reque
 	// The token names the directory account, not the display name the person chose at the provider.
 	extUser.Username = rec.Username
 	// Generate JWT token with provider information
+	// A person with no picture gets their Slack one, once, in the background (#8027).
+	api.prefillSlackAvatar(userID)
 	token, err := GenerateJWTWithProvider(userID, extUser.Username, extUser.Email, extUser.Provider)
 	if err != nil {
 		log.Printf("[AUTH] Failed to generate token: %v", err)
@@ -626,6 +630,7 @@ func (api *StreamingAPI) handleDesktopConnectExchange(w http.ResponseWriter, r *
 	}
 
 	user := entry.User
+	api.prefillSlackAvatar(user.UserID)
 	token, err := GenerateJWTWithProvider(user.UserID, user.Username, user.Email, user.Provider)
 	if err != nil {
 		log.Printf("[AUTH] Failed to generate desktop connect token: %v", err)

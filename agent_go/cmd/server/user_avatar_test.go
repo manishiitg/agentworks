@@ -296,3 +296,27 @@ func TestSlackProfileImageBoundary(t *testing.T) {
 		}
 	}
 }
+
+// #8027: a person with no picture gets their company Slack one, saved with no set time so a picture they set anywhere
+// wins; a picture they already set is never replaced.
+func TestSlackAvatarPrefillNeverReplacesASetPicture(t *testing.T) {
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	t.Setenv("MULTI_USER_MODE", "true")
+	withMemoryUserDirectory(t, `{"users":[{"id":"new","username":"new","email":"new@example.com","role":"member"},{"id":"set","username":"set","email":"set@example.com","role":"member","avatar":{"icon":"star","color":"blue","revision":"r1"},"avatar_updated_at":"2026-12-01T00:00:00Z"}]}`)
+	prev := companySlackPicture
+	companySlackPicture = func(context.Context, string) (string, string) { return "c2xhY2s=", "ready" }
+	t.Cleanup(func() { companySlackPicture = prev })
+	api := &StreamingAPI{}
+	api.runSlackAvatarPrefill("new")
+	api.runSlackAvatarPrefill("set")
+	dir, err := readUserDirectoryFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := dir.byID("new"); got.Avatar == nil || got.Avatar.JPEG != "c2xhY2s=" || got.AvatarUpdatedAt != "" {
+		t.Fatalf("pre-filled picture = %+v at %q", got.Avatar, got.AvatarUpdatedAt)
+	}
+	if got := dir.byID("set"); got.Avatar == nil || got.Avatar.Icon != "star" || got.Avatar.JPEG != "" || got.AvatarUpdatedAt != "2026-12-01T00:00:00Z" {
+		t.Fatalf("a set picture was replaced: %+v at %q", got.Avatar, got.AvatarUpdatedAt)
+	}
+}
