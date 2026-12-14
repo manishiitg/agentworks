@@ -403,6 +403,7 @@ func apiSchemaTargets() []apiSchemaTarget {
 		{name: "crew-inspection.schema.json", schema: apicontract.CrewInspectionSchema{}},
 		{name: "crew-panel.schema.json", schema: apicontract.CrewPanelSchema{}},
 		{name: "google-app.schema.json", schema: apicontract.GoogleAppSchema{}},
+		{name: "knowledgebase.schema.json", schema: apicontract.KnowledgebaseSchema{}},
 		{name: "livefeed.schema.json", schema: apicontract.LiveFeedSchema{}},
 		{name: "mcp-config.schema.json", schema: apicontract.MCPConfigSchema{}},
 		{name: "mcp-gateway-admin.schema.json", schema: apicontract.MCPGatewayAdminSchema{}},

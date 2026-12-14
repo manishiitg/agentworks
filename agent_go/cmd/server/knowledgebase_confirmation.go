@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/knowledgebase"
 )
 
@@ -105,7 +106,7 @@ func (api *StreamingAPI) handleKnowledgebaseAccessProposals(w http.ResponseWrite
 		return
 	}
 	if r.Method == http.MethodGet {
-		proposals := []knowledgeAccessProposal{}
+		proposals := []apicontract.KnowledgeAccessProposal{}
 		paths, err := filepath.Glob(filepath.Join(root, "approval_*.json"))
 		if err != nil {
 			knowledgebaseHTTPError(w, r, "proposal_list", err)
@@ -118,18 +119,14 @@ func (api *StreamingAPI) handleKnowledgebaseAccessProposals(w http.ResponseWrite
 			}
 			var p knowledgeAccessProposal
 			if json.Unmarshal(b, &p) == nil && p.Owner == claims.UserID && time.Now().Before(p.Expires) {
-				p.EncryptedPAT = ""
-				proposals = append(proposals, p)
+				// The stored backup credential (encrypted_pat) never leaves the server.
+				proposals = append(proposals, apicontract.KnowledgeAccessProposal{ID: p.ID, Owner: p.Owner, Arguments: p.Arguments, ExpiresAt: p.Expires})
 			}
 		}
-		knowledgebaseWriteJSON(w, map[string]any{"proposals": proposals})
+		knowledgebaseWriteJSON(w, apicontract.KnowledgeAccessProposalsResponse{Proposals: proposals})
 		return
 	}
-	var request struct {
-		ID      string  `json:"id"`
-		Approve bool    `json:"approve"`
-		PAT     *string `json:"pat,omitempty"`
-	}
+	var request apicontract.KnowledgeAccessDecisionRequest
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&request) != nil || len(request.ID) != 64 || strings.Trim(request.ID, "0123456789abcdef") != "" {
 		externalError(w, 400, "INVALID_ARGUMENT", "Invalid proposal.")
 		return

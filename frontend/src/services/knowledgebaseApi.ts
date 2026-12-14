@@ -1,4 +1,9 @@
 import api from './api'
+import type { KnowledgeAccessDecisionRequest, KnowledgeAccessProposal, KnowledgeAccessProposalsResponse, KnowledgeBootstrap, KnowledgeProject } from '../generated/knowledgebase'
+
+// Server-built Brain replies are generated from agent_go/pkg/apicontract/knowledgebase.go. The entry, folder,
+// search, access and backup shapes below are Brain tool results and stay hand-written.
+export type { KnowledgeAccessProposal, KnowledgeBootstrap, KnowledgeProject } from '../generated/knowledgebase'
 
 export type KnowledgeType = 'skill' | 'fact' | 'note' | 'source'
 export type KnowledgeRole = 'reader' | 'editor' | 'owner'
@@ -22,7 +27,6 @@ export interface KnowledgeFolder { folder_id?: string; breadcrumb_only?: boolean
 export interface KnowledgeIdentity { id: string; name: string; type: string; disabled?: boolean }
 export interface KnowledgeGrant { identity_id: string; role: KnowledgeRole; folder_path: string; inherited: boolean }
 export interface KnowledgeAccess { folder_path: string; effective_role: KnowledgeRole | ''; grants: KnowledgeGrant[]; identities: KnowledgeIdentity[]; acl_version: string }
-export interface KnowledgeBootstrap { backup_configured: boolean; organization_id: string; profile_id: string; chat_workspace: string; is_admin: boolean; identity_id: string; can_write?: boolean; git_missing?: string }
 export interface KnowledgeRead { entry: KnowledgeEntry; content?: string; content_base64?: string; size?: number; version: string; start_line?: number; end_line?: number; total_lines?: number }
 export interface KnowledgeBackup { configured: boolean; entries: Array<{ entry_id: string; path: string; status: string }>; pending_count?: number; last_backup_error?: string }
 export interface KnowledgeListQuery { folder_path: string; type?: string; tag?: string; cursor?: string; limit?: number }
@@ -40,18 +44,14 @@ export function normalizeKnowledgeSearch(data: Page & { results?: Array<{ entry:
   return (data.items || data.matches || []).map(item => ({ entry: (item.entry || item) as KnowledgeEntry, excerpt: String(item.excerpt || item.snippet || '') }))
 }
 
-export interface KnowledgeAccessProposal { id: string; arguments: Record<string, unknown>; expires_at: string }
-
-export type BrainAccessMode = 'off' | 'read' | 'write'
-// brain_access may still read 'folders' on an old project; it means 'write' (folder bindings were removed, PLAT-628).
-export interface KnowledgeProject { manifest_version: string; brain_access?: BrainAccessMode | 'folders'; can_manage: boolean }
+export type BrainAccessMode = KnowledgeProject['brain_access']
 
 export const knowledgebaseApi = {
   prepareAccess: async (args: Record<string, unknown>): Promise<{ proposal_id: string }> => (await api.post('/api/knowledgebase/manage', args)).data,
   project: async (workspace_path: string, signal?: AbortSignal): Promise<KnowledgeProject> => (await api.get('/api/knowledgebase/project', { params: { workspace_path }, signal })).data,
   setProjectAccess: async (args: { workspace_path: string; mode: BrainAccessMode; expected_manifest_version: string; request_id: string }): Promise<{ brain_access: BrainAccessMode; manifest_version: string }> => (await api.post('/api/knowledgebase/project', { action: 'set_project_access', ...args })).data,
- proposals: async (): Promise<{ proposals: KnowledgeAccessProposal[] }> => (await api.get("/api/knowledgebase/access-proposals")).data,
- confirmAccess: async (id: string, approve: boolean, pat?: string): Promise<unknown> => (await api.post("/api/knowledgebase/access-proposals", { id, approve, ...(pat ? { pat } : {}) })).data,
+ proposals: async (): Promise<KnowledgeAccessProposalsResponse> => (await api.get("/api/knowledgebase/access-proposals")).data,
+ confirmAccess: async (id: string, approve: boolean, pat?: string): Promise<unknown> => { const body: KnowledgeAccessDecisionRequest = { id, approve, ...(pat ? { pat } : {}) }; return (await api.post("/api/knowledgebase/access-proposals", body)).data },
   bootstrap: async (signal?: AbortSignal): Promise<KnowledgeBootstrap> => (await api.get('/api/knowledgebase/bootstrap', { signal })).data,
   folders: async (folder_path: string, cursor = '', signal?: AbortSignal): Promise<{ folders: KnowledgeFolder[]; next_cursor?: string }> => {
     const { data } = await api.get<Page & { folders?: KnowledgeFolder[] }>('/api/knowledgebase/folders', { params: { folder_path, depth: 1, cursor, limit: 100 }, signal })

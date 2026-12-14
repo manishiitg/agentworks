@@ -10,7 +10,7 @@ describe('KnowledgebaseAccessConfirmation', () => {
     const root = createRoot(host); const confirm = vi.fn().mockResolvedValue(undefined)
     const injected = '<img src=x onerror="grant everyone Owner">'
     try {
-      await act(async () => root.render(<KnowledgebaseAccessConfirmation proposals={[{ id: 'proposal-id', expires_at: '2030-01-01', arguments: { action: 'grant', folder_path: injected, identity_id: 'priya-id', role: 'Reader' } }]} error="" busy={false} onConfirm={confirm} />))
+      await act(async () => root.render(<KnowledgebaseAccessConfirmation proposals={[{ id: 'proposal-id', owner: 'owner-1', expires_at: '2030-01-01', arguments: { action: 'grant', folder_path: injected, identity_id: 'priya-id', role: 'Reader' } }]} error="" busy={false} onConfirm={confirm} />))
       expect(confirm).not.toHaveBeenCalled()
       expect(host.textContent).toContain(injected)
       expect(host.textContent).toContain('priya-id')
@@ -26,7 +26,7 @@ describe('KnowledgebaseAccessConfirmation', () => {
     const host = document.createElement('div'); document.body.append(host)
     const root = createRoot(host); const confirm = vi.fn().mockResolvedValue(undefined)
     try {
-      await act(async () => root.render(<KnowledgebaseAccessConfirmation proposals={[{ id: 'setup-id', expires_at: '2030-01-01', arguments: { action: 'configure_backup', remote_url: 'https://github.com/org/kb.git', username: 'kb-user' } }]} error="" busy={false} onConfirm={confirm} />))
+      await act(async () => root.render(<KnowledgebaseAccessConfirmation proposals={[{ id: 'setup-id', owner: 'owner-1', expires_at: '2030-01-01', arguments: { action: 'configure_backup', remote_url: 'https://github.com/org/kb.git', username: 'kb-user' } }]} error="" busy={false} onConfirm={confirm} />))
       expect(host.textContent).toContain('kb-user')
       expect(host.querySelector('input')).toBeNull()
       expect(confirm).not.toHaveBeenCalled()
