@@ -222,6 +222,9 @@
         "continued_from_mac": {
           "type": "string"
         },
+        "continued_online": {
+          "type": "string"
+        },
         "conversation_id": {
           "type": "string"
         },

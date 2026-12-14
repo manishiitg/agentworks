@@ -41,8 +41,8 @@ func TestOnlineKeysCarryAndRestoreWithoutLoggingValues(t *testing.T) {
 	if len(got) != 3 {
 		t.Fatalf("public keys and config stay on the Mac, got %v", got)
 	}
-	summary := carrySummary([]onlineKeyItem{{kind: "github", name: onlineKeyGitHub}, {kind: "ssh", name: "SSH_KEY_ID_ED25519"}, {kind: "ssh", name: onlineKeyKnownHosts}, {kind: "secret", name: "API_KEY"}})
-	if summary == nil || !summary.GitHub || summary.SSH != 1 || summary.Keys != 1 || !strings.Contains(summary.Line, "Anyone working in it uses them") {
+	summary := carrySummary([]onlineKeyItem{{kind: "github", name: onlineKeyGitHub}, {kind: "ssh", name: "SSH_KEY_ID_ED25519"}, {kind: "ssh", name: onlineKeyKnownHosts}, {kind: "secret", name: "API_KEY"}}, 2)
+	if summary == nil || !summary.GitHub || summary.SSH != 1 || summary.Keys != 1 || summary.Apps != 2 || !strings.Contains(summary.Line, "Anyone working in it uses them") {
 		t.Fatalf("carry summary %+v", summary)
 	}
 

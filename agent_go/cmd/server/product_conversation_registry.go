@@ -195,6 +195,8 @@ type ProductAgentIdentity struct {
 	// its parent and the agent list says where it came from. Forks made before it was kept have none.
 	ForkedFrom       string `json:"forked_from,omitempty"`
 	ContinuedFromMac bool   `json:"continued_from_mac,omitempty"`
+	// ContinuedOnlineAs is the online agent this Mac chat continued as (#8053): its sibling, never its worker.
+	ContinuedOnlineAs string `json:"continued_online_as,omitempty"`
 	// ForkNote is the one-time line that tells a new fork it is a fork and not its parent. It is shown to the fork's
 	// agent on its first turn, then cleared (takeForkNote).
 	ForkNote string `json:"fork_note,omitempty"`
@@ -424,11 +426,13 @@ type chatContextChange struct {
 	UnrelatedTask    *string
 	ForkedFrom       *string
 	ContinuedFromMac bool
-	ForkNote         *string
-	MessageLimit     *chatMessageLimitRequest
-	Worker           *bool
-	OnQuestion       *string
-	ForwardMinutes   *int
+	// ContinuedOnlineAs records the online sibling on the Mac chat it came from (#8053).
+	ContinuedOnlineAs *string
+	ForkNote          *string
+	MessageLimit      *chatMessageLimitRequest
+	Worker            *bool
+	OnQuestion        *string
+	ForwardMinutes    *int
 	// SlackConnection is the chat's own Slack workspace (#7326); "" follows the project again.
 	SlackConnection *string
 	// GoogleConnection is the chat's own personal Google account (#7447); "" follows the project again.
@@ -468,6 +472,9 @@ func (store productConversationRegistryStore) setChatContextOptions(ctx context.
 	}
 	if change.ContinuedFromMac {
 		identity.ContinuedFromMac = true
+	}
+	if change.ContinuedOnlineAs != nil {
+		identity.ContinuedOnlineAs = strings.TrimSpace(*change.ContinuedOnlineAs)
 	}
 	if change.ForkedFrom != nil {
 		identity.ForkedFrom = strings.TrimSpace(*change.ForkedFrom)

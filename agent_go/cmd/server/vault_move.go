@@ -42,6 +42,9 @@ type vaultMoveRequest struct {
 	Credential string `json:"credential,omitempty"`
 	AuthScheme string `json:"auth_scheme,omitempty"`
 	Transport  string `json:"transport,omitempty"`
+	// CrewID puts the app in that online project's vault instead of the person's own (a chat moving online carries
+	// its apps, #8053). A key app comes with its key; a sign-in app is added for one sign-in there, its token stays.
+	CrewID string `json:"crew_id,omitempty"`
 }
 
 // vaultMoveAppName is the app's name in the plain lines: the catalog app, or a custom app's label.
@@ -75,16 +78,20 @@ func (api *StreamingAPI) handleVaultMeImport(w http.ResponseWriter, r *http.Requ
 		writeUsersError(w, http.StatusForbidden, "Apps are moved here from your Mac.")
 		return
 	}
-	if !personVaultActive(person) || !vaultConfigured() {
-		writeUsersError(w, http.StatusForbidden, "Your account can't keep its own Vault apps on this server.")
-		return
-	}
 	var in vaultMoveRequest
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
 	dec.DisallowUnknownFields()
 	if dec.Decode(&in) != nil || dec.Decode(&struct{}{}) != io.EOF || strings.TrimSpace(in.UpstreamURL) == "" || len(in.Label) > 100 ||
-		in.OAuthServer != "" && (len(in.Token) == 0 || len(in.Config) == 0) || in.OAuthServer == "" && strings.TrimSpace(in.Provider) == "" {
+		in.CrewID == "" && in.OAuthServer != "" && (len(in.Token) == 0 || len(in.Config) == 0) || in.OAuthServer == "" && strings.TrimSpace(in.Provider) == "" {
 		writeUsersError(w, http.StatusBadRequest, "Move a signed-in app from your Mac's Vault.")
+		return
+	}
+	if in.CrewID != "" {
+		api.importVaultAppToCrew(w, r, person, in)
+		return
+	}
+	if !personVaultActive(person) || !vaultConfigured() {
+		writeUsersError(w, http.StatusForbidden, "Your account can't keep its own Vault apps on this server.")
 		return
 	}
 	app := vaultMoveAppName(in.OAuthServer, firstNonEmptyTrimmed(in.Label, in.Provider))
@@ -124,6 +131,69 @@ func importVaultKeyApp(ctx context.Context, person string, in vaultMoveRequest) 
 	if err != nil {
 		return "", "", err
 	}
+	return importVaultKeyAppTo(ctx, person, vaultID, in)
+}
+
+// importVaultAppToCrew puts an app a chat used on the Mac into the online project's vault as the chat moves there
+// (#8053, owner 14 Dec: everything the chat uses moves). Only the project's owners may (crewVaultFor). A key app is
+// made with its key; a sign-in app from the catalog is added for one sign-in there, and the Mac keeps its own sign-in.
+func (api *StreamingAPI) importVaultAppToCrew(w http.ResponseWriter, r *http.Request, person string, in vaultMoveRequest) {
+	ctx := r.Context()
+	crew := strings.TrimSpace(in.CrewID)
+	logLine := func(result, reason string) {
+		log.Printf("[VAULT_MOVE] event=crew_import user=%s project=%s provider=%s sign_in=%t result=%s reason=%q", logUsernameForUserID(person), crew, firstNonEmptyTrimmed(in.OAuthServer, in.Provider), in.OAuthServer != "", result, reason)
+	}
+	if !vaultConfigured() {
+		logLine("refused", "no_vault")
+		writeUsersError(w, http.StatusForbidden, "This server has no Vault for apps.")
+		return
+	}
+	vaultID, err := api.crewVaultFor(ctx, person, crew)
+	if err != nil {
+		logLine("refused", "not_project_owner")
+		writeUsersError(w, http.StatusForbidden, "Only the online project's owners can add its apps.")
+		return
+	}
+	defer forgetCrewVaultContents(crew)
+	app := vaultMoveAppName(in.OAuthServer, firstNonEmptyTrimmed(in.Label, in.Provider))
+	if in.OAuthServer != "" {
+		if isCustomVaultOAuthServer(in.OAuthServer) {
+			logLine("refused", "custom_sign_in")
+			writeUsersJSON(w, http.StatusBadGateway, map[string]any{"error": app + " needs its own sign-in online; add it in the project's Vault."})
+			return
+		}
+		body, _ := json.Marshal(map[string]string{"Provider": in.OAuthServer, "Label": strings.TrimSpace(in.Label)})
+		data, err := vaultPersonRequest(ctx, person, http.MethodPost, "/api/vaults/"+url.PathEscape(vaultID)+"/connectors", body)
+		var made struct{ ID, Label string }
+		switch {
+		case err != nil && strings.Contains(err.Error(), "already exists"):
+			logLine("already_here", "")
+			writeUsersJSON(w, http.StatusConflict, map[string]any{"error": app + " is already in this project."})
+		case err != nil || json.Unmarshal(data, &made) != nil || !vaultConnectionID.MatchString(made.ID):
+			logLine("error", "add_failed")
+			writeUsersJSON(w, http.StatusBadGateway, map[string]any{"error": app + " couldn't be added to the online project; add it in its Vault."})
+		default:
+			logLine("added", "needs_sign_in")
+			writeUsersJSON(w, http.StatusOK, map[string]any{"id": made.ID, "label": firstNonEmptyTrimmed(made.Label, in.Label), "needs_sign_in": true})
+		}
+		return
+	}
+	id, label, err := importVaultKeyAppTo(ctx, person, vaultID, in)
+	switch {
+	case errors.Is(err, errVaultAppAlreadyHere):
+		logLine("already_here", "")
+		writeUsersJSON(w, http.StatusConflict, map[string]any{"error": app + " is already in this project."})
+	case err != nil:
+		logLine("error", "key_app_failed")
+		writeUsersJSON(w, http.StatusBadGateway, map[string]any{"error": app + " doesn't work from this server, so it stays on the Mac."})
+	default:
+		logLine("added", "")
+		writeUsersJSON(w, http.StatusOK, map[string]any{"id": id, "label": label})
+	}
+}
+
+// importVaultKeyAppTo makes an app with its saved key in vaultID (the person's own vault or an online project's).
+func importVaultKeyAppTo(ctx context.Context, person, vaultID string, in vaultMoveRequest) (string, string, error) {
 	label := firstNonEmptyTrimmed(in.Label, in.Provider)
 	connectors := "/api/vaults/" + url.PathEscape(vaultID) + "/connectors"
 	payload := map[string]any{
