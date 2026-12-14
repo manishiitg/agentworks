@@ -66,6 +66,7 @@ type codexExecItem struct {
 	NativeArguments   string                 `json:"-"`
 	SenderThreadID    string                 `json:"sender_thread_id,omitempty"`
 	ReceiverThreadIDs []string               `json:"receiver_thread_ids,omitempty"`
+	AgentPath         string                 `json:"agent_path,omitempty"`
 	Prompt            string                 `json:"prompt,omitempty"`
 	AgentsStates      json.RawMessage        `json:"agents_states,omitempty"`
 	// image_generation fields — Codex app-server imageGeneration item.
@@ -142,7 +143,11 @@ func codexToolItemArgs(item *codexExecItem) string {
 		return compactCodexJSON(item.Changes)
 	}
 	if item.Type == "collab_tool_call" {
-		raw, _ := json.Marshal(map[string]interface{}{"receiver_thread_ids": item.ReceiverThreadIDs, "prompt": item.Prompt})
+		args := map[string]interface{}{"receiver_thread_ids": item.ReceiverThreadIDs, "prompt": item.Prompt}
+		if path := strings.TrimSpace(item.AgentPath); path != "" {
+			args["agent_path"] = path
+		}
+		raw, _ := json.Marshal(args)
 		return string(raw)
 	}
 	if item.Type == "mcp_tool_call" {

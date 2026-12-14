@@ -74,12 +74,14 @@ export function useChatHelpers(sessionId: string | undefined, events: PollingEve
   const [codex, setCodex] = useState<Record<string, ChatHelperState>>({})
   // A running Codex helper the server can stop on its own (#3245).
   const [codexStop, setCodexStop] = useState<Record<string, string | undefined>>({})
+  // Real name read from the child rollout when the spawn event had no prompt/path (#7945).
+  const [codexName, setCodexName] = useState<Record<string, string | undefined>>({})
   const askFor = useMemo(() => collected.filter(helper => helper.stateFromServer && helper.toolCallId)
     .slice(-CODEX_STATE_LIMIT).map(helper => helper.toolCallId as string), [collected])
   const pending = askFor.filter(id => codex[id] === undefined || codex[id] === 'running')
   const pendingKey = pending.join('|')
 
-  useEffect(() => { setCodex({}); setCodexStop({}) }, [sessionId])
+  useEffect(() => { setCodex({}); setCodexStop({}); setCodexName({}) }, [sessionId])
   useEffect(() => {
     if (!sessionId || !pendingKey) return
     const identity = captureChatIdentity()
@@ -92,11 +94,14 @@ export function useChatHelpers(sessionId: string | undefined, events: PollingEve
       try {
         const next: Record<string, ChatHelperState> = {}
         const stops: Record<string, string | undefined> = {}
+        const names: Record<string, string | undefined> = {}
         await Promise.all(ids.map(async id => {
           try {
             const found = await agentApi.getSessionSubagent(sessionId, id)
             next[id] = found.running ? 'running' : found.transcript?.status === 'failed' ? 'failed' : 'done'
             stops[id] = found.running ? found.stop_id : undefined
+            const rawName = found.transcript?.name?.trim()
+            if (rawName && !['Agent', 'Task', 'Helper agent', 'Subagent'].includes(rawName)) names[id] = rawName
           } catch (failure) {
             // Gone (404): its conversation was cleared; keep it listed without a state.
             if ((failure as { response?: { status?: number } }).response?.status === 404) next[id] = 'unknown'
@@ -105,6 +110,7 @@ export function useChatHelpers(sessionId: string | undefined, events: PollingEve
         if (!disposed && isChatIdentityCurrent(identity)) {
           setCodex(previous => ({ ...previous, ...next }))
           setCodexStop(previous => ({ ...previous, ...stops }))
+          if (Object.keys(names).length > 0) setCodexName(previous => ({ ...previous, ...names }))
         }
       } finally {
         inFlight = false
@@ -120,8 +126,12 @@ export function useChatHelpers(sessionId: string | undefined, events: PollingEve
   const helpers = useMemo(() => collected.map(helper => {
     if (!helper.stateFromServer || !helper.toolCallId) return helper
     const state = codex[helper.toolCallId], stopId = codexStop[helper.toolCallId]
-    return state && (state !== helper.state || stopId !== helper.stopId) ? { ...helper, state, stopId } : helper
-  }), [collected, codex, codexStop])
+    const polledName = codexName[helper.toolCallId]
+    const name = helper.name === 'Helper agent' && polledName ? polledName : helper.name
+    return (state && (state !== helper.state || stopId !== helper.stopId)) || name !== helper.name
+      ? { ...helper, ...(state ? { state, stopId } : {}), name }
+      : helper
+  }), [collected, codex, codexStop, codexName])
   return helpers
 }
 
