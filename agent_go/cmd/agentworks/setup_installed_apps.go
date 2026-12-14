@@ -28,6 +28,10 @@ func setupInstalledApps(ctx context.Context, o *options, installed func(string) 
 			continue
 		}
 		next := "restart " + app.name
+		if app.provider == "claude" {
+			// Claude Code 2.1.339 loads a newly installed plugin into open chats on its own (#8077).
+			next = "open chats load it on their own (older Claude Code: type /reload-plugins)"
+		}
 		if app.provider == "muse" {
 			next += "; review its AgentWorks hook approval"
 		} else if app.provider == "codex" && runtime.GOOS != "windows" && hooksPluginInstalled("codex") {
