@@ -142,6 +142,11 @@ func (plan *continueOnlinePlan) needsKey() bool {
 // shouldAutoStart is true when the move starts by itself without waiting for a click (#6721 v4): the Mac agent kept
 // code's plan as is and no repository needs a GitHub key.
 func (plan *continueOnlinePlan) shouldAutoStart() bool {
+	// The private destination can go straight to preparation. Keep the Move
+	// card when the plan includes accounts, keys or tools (#8089).
+	if plan.Carry != nil {
+		return false
+	}
 	// The old machine action only carried text. Show the actual payload before
 	// publishing branches or writing files to a linked folder.
 	if plan.Machine && len(plan.Files)+len(plan.Setup)+len(plan.Repos) > 0 {

@@ -110,6 +110,14 @@ func TestContinueOnlineAutoStartRule(t *testing.T) {
 		want bool
 	}{
 		{
+			name: "ordinary private chat starts without a second click",
+			plan: continueOnlinePlan{Space: "mine"},
+			want: true,
+		}, {
+			name: "private destination alone does not approve login transfer",
+			plan: continueOnlinePlan{Space: "mine", Carry: &continueOnlineCarry{GitHub: true}},
+			want: false,
+		}, {
 			name: "machine must not silently upload project memory",
 			plan: continueOnlinePlan{Machine: true, Setup: []continueOnlineFile{{Path: "MEMORY.md"}}},
 			want: false,
