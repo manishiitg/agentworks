@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it } from 'vitest'
-import { reportFillsViewport } from './reportHostRuntime'
+import { readReportDocumentState, reportFillsViewport } from './reportHostRuntime'
 
 afterEach(() => { document.head.innerHTML = ''; document.body.innerHTML = '' })
 
@@ -20,4 +20,12 @@ it('fits a page whose root is as tall as the window to the pane', () => {
 
 it('keeps sizing a min-height page by its content', () => {
   expect(page('.app { min-height: 100vh }')).toBe(false)
+})
+
+it('does not count a fixed overlay as page height after switching to a shorter tab', () => {
+  document.body.innerHTML = '<main>Short tab</main><aside style="position:fixed"></aside>'
+  const [page, overlay] = Array.from(document.body.children)
+  page.getBoundingClientRect = () => new DOMRect(0, 0, 600, 320)
+  overlay.getBoundingClientRect = () => new DOMRect(0, 0, 600, 900)
+  expect(readReportDocumentState(document).height).toBe(320)
 })

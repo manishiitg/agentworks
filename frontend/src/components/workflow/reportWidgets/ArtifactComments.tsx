@@ -230,7 +230,7 @@ export function useArtifactComments(url: string | undefined, refresh: number | u
   const comments = useMemo<PageComments | undefined>(() => view ? {
     picking, voice, reveal,
     marks: [
-      ...live.flatMap(comment => comment.where ? [{ id: comment.comment_id, pin: letter(comment.by_name), place: comment.where, state: comment.status as 'new' | 'sent' | 'answered', active: comment.comment_id === active }] : []),
+      ...view.comments.flatMap(comment => comment.where && (comment.status !== 'resolved' || active === comment.comment_id) ? [{ id: comment.comment_id, pin: letter(comment.by_name), place: comment.where, state: comment.status === 'resolved' ? 'answered' as const : comment.status, active: comment.comment_id === active }] : []),
       ...(draft?.place ? [{ id: DRAFT, place: draft.place, state: 'new' as const, active: true }] : []),
     ],
   } : undefined, [view, live, picking, voice, reveal, active, draft])
@@ -245,7 +245,7 @@ export function useArtifactComments(url: string | undefined, refresh: number | u
   const shown = view?.comments.find(comment => comment.comment_id === active)
   const working = <span className="animate-pulse text-muted-foreground motion-reduce:animate-none">{agent} is working on it</span>
   const alert = error && <p role="alert" className="px-3.5 pb-2 text-xs text-destructive">{error}</p>
-  const row = (comment: Comment) => <button key={comment.comment_id} type="button" aria-pressed={comment.comment_id === active} onClick={() => { setDraft(null); setError(''); show(comment.comment_id) }}
+  const row = (comment: Comment) => <button key={comment.comment_id} type="button" aria-pressed={comment.comment_id === active} onClick={() => { setDraft(null); setError(''); if (!beside) setOpen(false); show(comment.comment_id) }}
     className={`flex w-full gap-2.5 rounded-xl p-2.5 text-left text-sm hover:bg-muted ${comment.comment_id === active ? 'bg-muted' : ''} ${comment.status === 'resolved' ? 'opacity-70' : ''}`}>
     <Face name={comment.by_name} />
     <span className="min-w-0 flex-1">

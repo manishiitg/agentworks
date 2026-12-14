@@ -39,10 +39,18 @@ function HtmlReportFrameComponent({ html, title, className, autoHeight = false, 
     const element = frame.current
     if (!element || !latest.current.autoHeight) return
     // Once per page and whenever the choice changes (#5374), so a cut-off report can be explained.
-    const fit = state.fitViewport ? `viewport reason=${state.fitReason || 'authored'}` : 'content'
+    // #8124: a published page is a browser viewport, not an inline widget.
+    // Measuring its children feeds 100vh + margins back into the next resize.
+    const pane = element.closest<HTMLElement>('[data-report-viewport]')
+    const page = pane?.dataset.reportViewport === 'page'
+    const fit = page ? 'viewport reason=page' : state.fitViewport ? `viewport reason=${state.fitReason || 'authored'}` : 'content'
     if (state.state === 'ready' && fitLogged.current !== fit) { fitLogged.current = fit; console.info(`[REPORT_FRAME] event=fit mode=${fit} title=${JSON.stringify(latest.current.title)}`) }
     let height = state.height
-    if (state.fitViewport) {
+    if (page && pane) {
+      const padding = element.parentElement?.closest('[data-report-shell]')
+      const style = padding && getComputedStyle(padding)
+      height = pane.clientHeight - (style ? parseFloat(style.paddingTop) + parseFloat(style.paddingBottom) : 0)
+    } else if (state.fitViewport) {
       const bounds = element.closest('[data-report-viewport]')?.getBoundingClientRect()
       height = Math.min(window.innerHeight, bounds?.bottom ?? window.innerHeight) - Math.max(element.getBoundingClientRect().top, bounds?.top ?? 0)
     }
@@ -100,7 +108,11 @@ function HtmlReportFrameComponent({ html, title, className, autoHeight = false, 
     const theme = new MutationObserver(changed)
     theme.observe(window.document.documentElement, { attributes: true, attributeFilter: ['class'] })
     const viewport = new ResizeObserver(changed)
-    if (frame.current) viewport.observe(frame.current)
+    if (frame.current) {
+      viewport.observe(frame.current)
+      const pane = frame.current.closest('[data-report-viewport="page"]')
+      if (pane) viewport.observe(pane)
+    }
     window.addEventListener('resize', changed)
     return () => { theme.disconnect(); viewport.disconnect(); window.removeEventListener('resize', changed) }
   }, [])
