@@ -36,8 +36,6 @@ const name = (row:TeamPanelAgent) => row.name
 const working = (row:TeamPanelAgent) => row.activity==='running'||row.activity==='waiting'
 const person = (row:TeamPanelAgent) => row.person
 const status = (row:TeamPanelAgent) => row.task_state==='needs_you' ? 'needs you' : row.task_state==='blocked' ? 'blocked' : row.task_state==='stalled' ? 'stalled' : row.typing ? 'typing…' : row.activity==='waiting' ? `waiting for ${row.mine?'you':row.person}` : row.activity==='running' ? 'running' : row.mine||row.online ? 'idle' : 'offline'
-// What a person did today and when (#8102), from the server's Team reply (with the team_brain flag off, what they are on now).
-const today = (item?:TeamTabPerson) => ({line:item?.today||item?.doing||'',at:item?.today_at})
 const runtime = (row:TeamPanelAgent, includeHelper=false) => [person(row),row.place==='mac'?'Mac':'Server',row.cli||row.engine,includeHelper&&row.client_build&&`AgentWorks ${row.client_build}${row.update_needed?' · Update needed':''}`,row.model_id,row.reasoning_effort].filter(Boolean).join(' · ')
 
 /** Shared Mac/web live panel; detail views replace the right panel, not inline disclosures. */
@@ -149,11 +147,9 @@ export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agen
   const projectGroups=onlineProjects.map(project=>({id:project.id,label:onlineProjects.length>1?'Always-on agents · '+project.name:'Always-on agents',item:undefined as TeamTabPerson|undefined,person:undefined as CrewPeoplePerson|undefined,project}))
   const withAgents=(group:typeof personGroups[number])=>{
    const members=agents.filter(row=>!row.worker && (panelKind!=='online_team'||row.in_team) && (group.project ? row.online_project===group.project.project_id : row.person_id===group.id))
-   const day=today(group.item)
-   // Someone whose agent is working right now counts as active today even before the server has a line for them.
-   const now=members.some(working)
-   const at=day.at||(now?new Date().toISOString():undefined)
-   return {...group,members,day:day.line,at,when:day.at?formatChatClock(day.at):now?'Now':'',invited:Boolean(group.person?.invited)}
+   // What they did today and when come from the server (#8102); no line is "Quiet today".
+   const at=group.item?.today_at
+   return {...group,members,day:group.item?.today||'',at,when:at?formatChatClock(at):'',invited:Boolean(group.person?.invited)}
   }
   const everyone=personGroups.map(withAgents)
   const active=everyone.filter(g=>!g.invited&&g.at)
