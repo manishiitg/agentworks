@@ -43,7 +43,7 @@ export function WorkerForwardLine({ prompt, onAction }: {
     </span>
     {onAction && <>
       <button type="button" disabled={busy} onClick={() => void act('now')} className="rounded-md border border-border bg-background px-2 py-1 font-medium text-foreground hover:bg-muted disabled:opacity-50">Send to {parent} now</button>
-      <button type="button" disabled={busy} onClick={() => void act('keep')} className="rounded-md px-2 py-1 hover:bg-muted hover:text-foreground disabled:opacity-50">Keep for me</button>
+      <button type="button" disabled={busy} onClick={() => void act('keep')} title="Keeps this and its later questions and next steps with you, until its parent writes or a schedule runs." className="rounded-md px-2 py-1 hover:bg-muted hover:text-foreground disabled:opacity-50">Keep for me</button>
     </>}
     {error && <span role="alert" className="w-full text-destructive">{error}</span>}
   </div>
@@ -89,7 +89,7 @@ export function NextCardForwardLine({ forwardAt, parent, awaitingFrom, onAction 
     </span>
     {onAction && <>
       <button type="button" disabled={busy} onClick={() => void act('now')} className="rounded-md border border-border bg-background px-2 py-1 font-medium text-foreground hover:bg-muted disabled:opacity-50">Let {to} pick now</button>
-      <button type="button" disabled={busy} onClick={() => void act('keep')} className="rounded-md px-2 py-1 hover:bg-muted hover:text-foreground disabled:opacity-50">Keep for me</button>
+      <button type="button" disabled={busy} onClick={() => void act('keep')} title="Keeps this and its later questions and next steps with you, until its parent writes or a schedule runs." className="rounded-md px-2 py-1 hover:bg-muted hover:text-foreground disabled:opacity-50">Keep for me</button>
     </>}
     {error && <span role="alert" className="w-full text-destructive">{error}</span>}
   </div>

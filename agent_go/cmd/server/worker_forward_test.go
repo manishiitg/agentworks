@@ -118,6 +118,13 @@ func TestWorkerForwardSendsUnlessPersonActs(t *testing.T) {
 		t.Fatal("a message the person types stops the countdown and keeps the question with them")
 	}
 
+	restoreKept := workerKeptPath
+	keptFile := filepath.Join(t.TempDir(), "worker-kept.json")
+	workerKeptPath = func() (string, error) { return keptFile, nil }
+	resetKept := func() { workerKeptMu.Lock(); workerKept, workerKeptLoaded = nil, false; workerKeptMu.Unlock() }
+	resetKept()
+	defer func() { workerKeptPath = restoreKept; resetKept() }()
+
 	kept := forwardTestCard(session, "prompt-kept", time.Now().Add(time.Hour))
 	api.codingAgentClarificationsMu.Lock()
 	api.codingAgentClarifications[session] = kept
@@ -127,6 +134,27 @@ func TestWorkerForwardSendsUnlessPersonActs(t *testing.T) {
 	}
 	if err := api.workerQuestionForwardAction(session, "prompt-kept", "now"); err == nil {
 		t.Fatal("a kept question can't be sent on afterwards")
+	}
+
+	// Keep for me holds the worker's later cards with the person (owner, 14 Dec): the person's own messages and a
+	// restart keep the hold; the parent's message ends it.
+	on := true
+	held := func() workerForwardPlan {
+		plan := planWorkerForwardFor(ProductAgentIdentity{ForkedFrom: "chat-parent", Worker: &on}, "Release planner", "next_card", "", false, false, true)
+		plan.keptWithPerson(session)
+		return plan
+	}
+	if plan := held(); plan.Reason != "kept_for_person" || plan.Minutes != 0 {
+		t.Fatalf("after Keep for me the next card stays with the person, got %+v", plan)
+	}
+	api.workerForwardPersonWrote(session)
+	resetKept() // a restart reads the hold back from disk
+	if plan := held(); plan.Reason != "kept_for_person" {
+		t.Fatalf("the person's message and a restart keep the hold, got %+v", plan)
+	}
+	api.markWorkerTurn(session, workerTurn{ParentKey: "chat-parent", ParentName: "Release planner", Inbox: "inbox-1"})()
+	if plan := held(); plan.Reason != "" || plan.Minutes != 15 {
+		t.Fatalf("the parent's message ends the hold, got %+v", plan)
 	}
 }
 

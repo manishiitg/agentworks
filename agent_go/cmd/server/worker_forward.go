@@ -115,6 +115,14 @@ func planWorkerForwardFor(identity ProductAgentIdentity, parentName, requestKind
 	return plan
 }
 
+// keptWithPerson stops a countdown the plan would start while the person holds the worker's cards (Keep for me,
+// worker_forward_hold.go).
+func (plan *workerForwardPlan) keptWithPerson(sessionID string) {
+	if plan.Reason == "" && workerKeptWithPerson(sessionID) {
+		plan.Reason, plan.Minutes = "kept_for_person", 0
+	}
+}
+
 // currentConversationTurnTrigger is the running turn's triggered_by ("" when none is running).
 func (api *StreamingAPI) currentConversationTurnTrigger(sessionID string) string {
 	if api == nil || strings.TrimSpace(sessionID) == "" {
@@ -163,6 +171,7 @@ func (api *StreamingAPI) prepareWorkerForward(p *pendingCodingAgentClarification
 	}
 	parentName := workerParentName(ctx, owner, tab.ProfileID, tab.Identity.ForkedFrom)
 	plan := planWorkerForwardFor(tab.Identity, parentName, p.requestKind, api.currentConversationTurnTrigger(p.sessionID), false, false, false)
+	plan.keptWithPerson(p.sessionID)
 	if plan.Reason != "" {
 		if plan.Reason != "not_worker" {
 			log.Printf("[WORKER_FORWARD] event=kept session=%s prompt=%s parent=%s reason=%s", p.sessionID, p.promptID, plan.ParentKey, plan.Reason)
@@ -311,7 +320,11 @@ func (api *StreamingAPI) keepWorkerQuestion(p *pendingCodingAgentClarification, 
 		return false
 	}
 	p.forwardKept = true
-	_ = api.emitWorkerForwardState(p, "kept", "Kept for you.")
+	message := "Kept for you."
+	if reason == "keep_for_me" {
+		message = "Kept for you. Its next questions stay with you too, until its parent writes or a schedule runs."
+	}
+	_ = api.emitWorkerForwardState(p, "kept", message)
 	log.Printf("[WORKER_FORWARD] event=kept session=%s prompt=%s parent=%s reason=%s", p.sessionID, p.promptID, p.forwardParentKey, reason)
 	return true
 }
@@ -393,6 +406,7 @@ func (api *StreamingAPI) workerQuestionForwardAction(sessionID, promptID, action
 	if action == "keep" {
 		api.keepWorkerQuestion(p, "keep_for_me")
 		api.codingAgentClarificationsMu.Unlock()
+		setWorkerKept(sessionID, true, "keep_for_me")
 		return nil
 	}
 	api.codingAgentClarificationsMu.Unlock()
