@@ -121,14 +121,17 @@ vi.mock('./useTeamSetupsList', () => ({
   useTeamSetupsList: () => ({ data: undefined, error: '', version: 0 }),
 }))
 
-vi.mock('../../services/liveFeed', () => ({
-  liveFeed: { subscribe: () => () => {} },
-}))
+vi.mock('../../services/liveFeed', () => {
+  // YourComputerPanel wakes on its project's feed (#8001): forProject, getStatus and onStatus.
+  const liveFeed = { subscribe: () => () => {}, getStatus: () => 'live', onStatus: () => () => {}, forProject: () => liveFeed }
+  return { liveFeed }
+})
 
 import { YourComputerPanel } from './YourComputerPanel'
 import { CrewWhereRow, CrewWorksElsewhere } from './CrewWorksElsewhere'
 import { TeamTab } from './TeamTab'
 import { teamRequest } from './teamApi'
+import { invalidateChatIdentity } from '../../utils/chatIdentity'
 
 const flush = async () => {
   for (let i = 0; i < 4; i++) {
@@ -142,6 +145,7 @@ afterEach(async () => {
   root = undefined
   document.body.innerHTML = ''
   vi.restoreAllMocks()
+  invalidateChatIdentity() // forget the shared crew-sync binding read (#8074)
 })
 
 beforeEach(() => {

@@ -3,6 +3,7 @@ import api from '../../services/api'
 import { linkedAgentProjects, teamRequest, teamSideChats } from './teamApi'
 vi.mock('../../services/api', () => ({ default: { get: vi.fn() }, getAuthToken: () => 'test', onAuthTokenChange: vi.fn(), getDesktopApiBaseUrl: () => 'http://desktop', getLocalApiBaseUrl: () => 'http://local' }))
 vi.mock('../../utils/desktopConnection', () => ({ getRawActiveWorkspaceId: () => 'local' }))
+vi.mock('../../services/liveFeed', () => ({ liveFeed: { subscribe: () => () => {} } }))
 vi.mock('../../stores/useConnectedWorkStore', () => ({ hasDesktopConnections: () => true, useConnectedWorkStore: {} }))
 vi.mock('../../utils/remoteSessions', async original => ({ ...await original<typeof import('../../utils/remoteSessions')>(), registerRemoteSession: vi.fn(), registerRemoteProject: vi.fn() }))
 
