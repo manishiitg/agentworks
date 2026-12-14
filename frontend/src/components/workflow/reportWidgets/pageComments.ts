@@ -1,3 +1,4 @@
+import { readReportTabSelection, restoreReportTabSelection, type ReportTabSelection } from './reportTabSelection'
 import { exclude, markedCrop, pinContext } from './commentContext'
 // Runs inside an Artifact: marks the parts people commented on, and lets them choose a part to comment on (#7168).
 // It works on any page, with nothing needed in it.
@@ -6,6 +7,7 @@ import { exclude, markedCrop, pinContext } from './commentContext'
 export type CommentPlace = {
   /** Child positions from <html>. */
   path: number[]
+  tab?: ReportTabSelection
   scope?: string
   location?: ReturnType<typeof pinContext>
   point?: { u: number; v: number }
@@ -139,14 +141,40 @@ export function findCommentPlace(doc: Document, place: CommentPlace, read: () =>
   return element && !(place.after && starts(element, place.after)) ? element : null
 }
 
+// #8123: restore only explicit tab navigation, never an arbitrary button
+// near the comment. A tab may mount its contents only after activation.
+export function revealCommentPanel(doc: Document, place: CommentPlace) {
+  const target = place.path.reduce<Element | null>((el, index) => el?.children[index] ?? null, doc.documentElement)
+  const panel = target?.closest('[role="tabpanel"][id]')
+  // Older scoped pins saved the active tab key with the panel, not a tab object.
+  const candidates = Array.from(doc.querySelectorAll('button[data-tab]')).filter(button =>
+    place.scope?.split('/').includes(button.getAttribute('data-tab')!) && button.closest('.tabs,[role="tablist"]'))
+  const tab = place.tab ?? (panel && place.scope?.split('/').includes(panel.id)
+    ? { attribute: 'aria-controls' as const, value: panel.id }
+    : candidates.length === 1 ? { attribute: 'data-tab' as const, value: candidates[0].getAttribute('data-tab')! } : undefined)
+  const current = readReportTabSelection(doc)
+  if (tab && ['id', 'data-tab', 'aria-controls'].includes(tab.attribute) && tab.value &&
+      (tab.attribute !== current?.attribute || tab.value !== current?.value)) {
+    restoreReportTabSelection(doc, tab)
+  }
+}
+
+export function expandCommentDetails(doc: Document, place: CommentPlace) {
+  const at = findCommentPlace(doc, place)
+  const element = at && ('startContainer' in at ? at.startContainer.parentElement : at)
+  for (let parent = element?.closest('details'); parent; parent = parent.parentElement?.closest('details')) {
+    parent.open = true
+  }
+}
+
 function placeOf(doc: Document, element: Element): CommentPlace {
   const path: number[] = []
   for (let at = element; at !== doc.documentElement && at.parentElement; at = at.parentElement) path.unshift(Array.prototype.indexOf.call(at.parentElement.children, at))
-  if (element === doc.body || element === doc.documentElement) return { path, scope: scopeOf(element), tag: element.localName }
+  if (element === doc.body || element === doc.documentElement) return { path, tab: readReportTabSelection(doc) ?? undefined, scope: scopeOf(element), tag: element.localName }
   const rest = doc.createRange()
   rest.selectNodeContents(doc.body)
   rest.setStartAfter(element)
-  return { path, scope: scopeOf(element), tag: element.tagName.toLowerCase(), after: bare(rest.toString()).slice(0, MAX_NEAR) || undefined }
+  return { path, tab: readReportTabSelection(doc) ?? undefined, scope: scopeOf(element), tag: element.tagName.toLowerCase(), after: bare(rest.toString()).slice(0, MAX_NEAR) || undefined }
 }
 
 export function elementCommentPlace(doc: Document, element: Element): CommentPlace {
@@ -366,7 +394,7 @@ export function installPageComments(doc: Document, notify: (event: PageCommentEv
     void capture(element, place, x, y, tidy(words || element.getAttribute('alt') || element.getAttribute('aria-label') || '').slice(0, 200))
   }, true)
   win.addEventListener('click', event => {
-    if (state && !state.picking && event.target !== host && !selected() && state.marks.some(mark => mark.active)) notify({ type: 'away' })
+    if (!restoring && state && !state.picking && event.target !== host && !selected() && state.marks.some(mark => mark.active)) notify({ type: 'away' })
   })
   win.addEventListener('keydown', event => { if (state?.picking && event.key === 'Escape') { ++pickingID; event.preventDefault(); notify({ type: 'cancel' }) } }, true)
   win.addEventListener('scroll', () => { redraw(); showBar() }, { capture: true, passive: true })
@@ -376,10 +404,8 @@ export function installPageComments(doc: Document, notify: (event: PageCommentEv
   doc.addEventListener('toggle', () => redraw(), true)
   let watching = false
 
-  let opened = false
+  let restoring = false
   return next => {
-    // A version that opens later does not jump back to a part shown earlier.
-    if (!opened) { opened = true; revealed = next?.reveal?.token }
     state = next
     if (!state) { host.remove(); cursor.remove(); return }
     if (!host.isConnected) doc.documentElement.append(host)
@@ -395,14 +421,31 @@ export function installPageComments(doc: Document, notify: (event: PageCommentEv
     draw()
     if (state.reveal && state.reveal.token !== revealed) {
       revealed = state.reveal.token
-      const at = found.get(state.reveal.id)
-      if (!at) return
-      const element = at instanceof win.Element ? at : at.startContainer.parentElement
-      element?.scrollIntoView({ block: 'center' })
-      const point = state.marks.find(mark => mark.id === state?.reveal?.id)?.place.point
-      if (point) win.scrollBy(0, pointAt(at.getBoundingClientRect(), point).top - win.innerHeight / 2)
-      notify({ type: 'at', top: point ? pointAt(at.getBoundingClientRect(), point).top : at.getBoundingClientRect().top })
-      redraw()
+      const { id, token } = state.reveal
+      const place = state.marks.find(mark => mark.id === id && mark.active)?.place
+      if (!place) return
+      restoring = true
+      try { revealCommentPanel(doc, place) } finally { restoring = false }
+      let attempts = 0
+      const jump = () => {
+        if (state?.reveal?.token !== token || !state.marks.some(mark => mark.id === id && mark.active)) return
+        expandCommentDetails(doc, place)
+        locate()
+        const at = found.get(id)
+        const element = at instanceof win.Element ? at : at?.startContainer.parentElement
+        if (!at || !element || !at.getClientRects().length || element.checkVisibility?.({ checkVisibilityCSS: true }) === false) {
+          if (++attempts < 8) win.setTimeout(jump, 75)
+          else console.info('[ARTIFACT_COMMENTS] event=jump id=%s reason=not_visible', id)
+          return
+        }
+        element.scrollIntoView({ block: 'center', behavior: 'instant' })
+        const point = place.point
+        if (point) win.scrollBy({ top: pointAt(at.getBoundingClientRect(), point).top - win.innerHeight / 2, behavior: 'instant' })
+        notify({ type: 'at', top: point ? pointAt(at.getBoundingClientRect(), point).top : at.getBoundingClientRect().top })
+        console.info('[ARTIFACT_COMMENTS] event=jump id=%s visible=true', id)
+        redraw()
+      }
+      win.requestAnimationFrame(jump)
     }
   }
 }

@@ -358,10 +358,10 @@ function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, 
         <div
           tabIndex={0}
           aria-label="Page content"
-          data-report-viewport
+          data-report-viewport={publishedView ? 'page' : 'embedded'}
           className={`min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-y-contain ${!loading && !error && !report ? 'flex flex-col' : ''}`}
         >
-          <div className={`${shellClass} ${!loading && !error && !report ? 'flex flex-1 items-center justify-center' : ''}`}>
+          <div data-report-shell className={`${shellClass} ${!loading && !error && !report ? 'flex flex-1 items-center justify-center' : ''}`}>
             {loading && !report && <div className="flex min-h-64 items-center justify-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading page…</div>}
             {error && <div className="m-3 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">Failed to load report: {error}</div>}
 

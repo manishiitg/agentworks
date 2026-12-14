@@ -696,6 +696,8 @@ export function readReportDocumentState(doc: Document | null): ReportHostState {
   let height = 0
   const scrollY = doc.defaultView?.scrollY ?? 0
   for (const child of Array.from(doc.body?.children ?? [])) {
+    // #8124: the fixed comment layer occupies the viewport, not document space.
+    if (child.hasAttribute('data-aw-comments') || win?.getComputedStyle(child).position === 'fixed') continue
     const bottom = child.getBoundingClientRect().bottom + scrollY
     if (bottom > height) height = bottom
   }

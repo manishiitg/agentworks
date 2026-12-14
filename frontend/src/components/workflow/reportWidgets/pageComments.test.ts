@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { expect, it } from 'vitest'
-import { elementCommentPlace, findCommentPlace, wordsCommentPlace } from './pageComments'
+import { revealCommentPanel, expandCommentDetails, elementCommentPlace, findCommentPlace, wordsCommentPlace } from './pageComments'
 
 const show = (html: string) => { document.body.innerHTML = html }
 const words = (selector: string, from: number, to: number) => {
@@ -71,4 +71,30 @@ it('scopes reused buttons and selected words to the original active tab', () => 
   panel('first')
   expect(at(pin)).toBe('<go>')
   expect(at(selected)).toBe('Open')
+})
+
+// #8123: a tab can unmount its content and render it again with the disclosure closed.
+it('restores the pinned tab and opens details without clicking the pinned action', () => {
+  show('<div role="tablist"><button data-tab="a" class="on">A</button><button data-tab="b">B</button></div><main></main>')
+  const [a, b] = document.querySelectorAll('button')
+  const content = document.querySelector('main')!
+  let clicks = 0
+  a.onclick = () => {
+    a.className = 'on'
+    b.className = ''
+    content.innerHTML = '<details><summary>Section</summary><button id="go">Save</button></details>'
+    content.querySelector('button')!.onclick = () => { clicks++ }
+  }
+  a.click()
+  content.querySelector('details')!.open = true
+  const pin = elementCommentPlace(document, content.querySelector('button')!)
+  content.replaceChildren()
+  b.className = 'on'
+  a.className = ''
+  expect(at(pin)).toBeNull()
+  revealCommentPanel(document, pin)
+  expandCommentDetails(document, pin)
+  expect(content.querySelector('details')?.open).toBe(true)
+  expect(at(pin)).toBe('<go>')
+  expect(clicks).toBe(0)
 })
