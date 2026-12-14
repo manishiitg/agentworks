@@ -200,8 +200,7 @@ func (api *StreamingAPI) crewChecklistAction(ctx context.Context, claims *UserCl
 			progress := setup.Progress[claims.UserID]
 			done := crewChecklistDone(setup, progress, current)
 			forYou := crewChecklistFor(setup, claims.UserID)
-			skipped := forYou && done < len(setup.Items) && progress.Skipped
-			pending := forYou && done < len(setup.Items) && !skipped
+			skipped, pending := crewChecklistPending(setup, progress, done, forYou)
 			if pending {
 				todo++
 			}
@@ -256,7 +255,7 @@ func (api *StreamingAPI) crewChecklistAction(ctx context.Context, claims *UserCl
 			}
 			if setup.reading() {
 				summary["instruction"] = crewChecklistInstruction{Path: setup.Instruction.Path, Revision: current}
-				summary["instructions"] = "Open the shared Artifact in Team Setup and mark it read yourself."
+				summary["instructions"] = "Open the shared Artifact in Team Onboarding and mark it read yourself."
 				return summary, nil
 			}
 			text, err := crewChecklistReadInstructions(project, setup.Instruction.Path, state)

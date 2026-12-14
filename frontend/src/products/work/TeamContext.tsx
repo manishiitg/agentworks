@@ -7,7 +7,7 @@ import { teamFailure, teamRequest, type TeamTarget } from './teamApi'
 type Source = { id: string; kind: string; title: string; purpose?: string; url?: string; path?: string }
 // The Team brain is the Team's own Brain folder; Brain pages are company pages the Team relies on (#7831).
 const BRAIN = 'Team brain', PAGE = 'Brain page'
-type Catalog = { version: number; sources: Source[]; available?: Source[]; unavailable?: string[] }
+type Catalog = { version: number; sources: Source[]; available?: Source[]; unavailable?: string[]; team_brain_on?: boolean }
 const field = 'mt-1 block w-full min-w-0 rounded-md border border-border bg-background p-2 text-sm text-foreground'
 const link = 'rounded px-1 py-1 text-xs font-medium text-primary hover:underline'
 const empty = { id: '', title: '', kind: '', url: '', purpose: '' }
@@ -129,7 +129,8 @@ export function TeamContext({ target, projectId, onAgents }: { target: TeamTarge
     </div>
     <p className="text-xs text-muted-foreground">Tell agents where to look. Adding a source doesn’t change who can open it.</p>
     {catalog.unavailable?.map(kind => <p key={kind} className="text-xs text-muted-foreground">{kind} couldn’t load. Try refreshing.</p>)}
-    {!term && <div className="rounded-lg border border-primary/40 bg-primary/5 p-2.5">
+    {/* Behind the team_brain feature flag (#8043): the server says whether the Team brain is on here. */}
+    {catalog.team_brain_on && !term && <div className="rounded-lg border border-primary/40 bg-primary/5 p-2.5">
       <div className="flex items-center gap-2">
         <BookOpen className="h-4 w-4 shrink-0 text-primary" />
         <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
@@ -147,7 +148,7 @@ export function TeamContext({ target, projectId, onAgents }: { target: TeamTarge
       </>}</div>
       {error}
     </div>}
-    {(pages.length > 0 || !term) && <div>
+    {catalog.team_brain_on && (pages.length > 0 || !term) && <div>
       <div className="flex items-center gap-1 pt-1"><span className="text-xs font-medium text-muted-foreground">Company pages this Team relies on</span>
         {!term && <button type="button" className={link + ' ml-auto'} onClick={() => show(emptyPage, true)}>+ Add</button>}</div>
       {rows(pages)}

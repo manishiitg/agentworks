@@ -886,6 +886,22 @@ type TeamTabView struct {
 	PairRequests    []TeamPairRequest `json:"pair_requests,omitempty"`
 	Trackers        []TeamTracker     `json:"trackers,omitempty"`
 	PendingForks    []TeamPendingFork `json:"pending_forks,omitempty"`
+	PanelTabs       *TeamPanelTabs    `json:"panel_tabs,omitempty"`
+}
+
+// TeamPanelTab is one entry of the Team panel's tab row or its More list (#7830).
+type TeamPanelTab struct {
+	Key   string `json:"key" jsonschema:"enum=requests,enum=onboarding,enum=today,enum=people,enum=context,enum=more,enum=online,enum=sync,enum=instructions,enum=settings,enum=agents"`
+	Label string `json:"label"`
+	Count int    `json:"count,omitempty"`
+}
+
+// TeamPanelTabs is the server's choice of the Team panel's tabs for this viewer: the tab row (at most 4, More last),
+// what sits under More, and the tab the panel opens on (#7830).
+type TeamPanelTabs struct {
+	Tabs []TeamPanelTab `json:"tabs"`
+	More []TeamPanelTab `json:"more"`
+	Open string         `json:"open"`
 }
 
 // --- Dashboards tab (GET /api/crew-teams/{project}/dashboards-tab) ---

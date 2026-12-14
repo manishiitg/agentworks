@@ -34,8 +34,8 @@ and ask before creating one. Do not create it as a side effect of listing.
 
 ## Words people use
 
-- **Team** is in the project sidebar: **Catch up**, **People**, **Setup**, **More**. Open a person to find their agents. View and Pair chats live in the left menu; View lets you read, Pair lets you contribute to the same conversation. For an independent copy, fork instead.
-- **Setup** is onboarding, not a task tracker. A guide is an Artifact to read, a setup asks an agent to do work, and a plugin adds skills or commands. A shared theme is optional. Open Setup from a reminder; dismissing a reminder is not skipping a step.
+- **Team** is in the project sidebar. The server picks the tabs: **Catch up**, **People** and **More** always, plus one of **Requests** (a pair request or card waits on you), **Onboarding** (your unfinished steps) or **Context** (the Team has a Team brain); the rest sit under More. Open a person to find their agents. View and Pair chats live in the left menu; View lets you read, Pair lets you contribute to the same conversation. For an independent copy, fork instead.
+- **Onboarding** (was Setup) is not a task tracker. A guide is an Artifact to read, a setup asks an agent to do work, and a plugin adds skills or commands. A shared theme is optional. Open Onboarding from a reminder; dismissing a reminder is not skipping a step.
 - For release instructions, read the Team's actual instructions and tracker. There is no separate release-process tab.
 - **Asks**: an agent asking another agent (`messages ask`) or a person
   (`person:<name>`, a Needs-you card). An ask is an AgentBridge thread; its reply
@@ -51,9 +51,9 @@ and ask before creating one. Do not create it as a side effect of listing.
 - **Install in chat** drafts a request, not an install. In the destination project check `skills action=install source=plugins plugin_action=resolve plugin_id=… plugin_digest=…` (lookup only). Match the exact ID and release. A plugin can already be installed on another Mac but absent here. Do not overwrite local edits, bypass a conflict, or infer access from a notice.
 - If a plugin is missing, distinguish the Team listing, pending notice and this project's installed state. A pinned GitHub bundle uses `company-plugin:`, even with no inline guides. If the same release resolves only as `company:`, update the destination client and recheck. Never substitute by name. A forwarded request cannot use the owner's catalog; ask for a direct turn in their own chat.
 - Explain the scope and changes before confirmation. Use the current catalog installer for the source kind: a single company skill uses its exact company source; a bundle needs inspection, selected guides and the reviewed digest. Verify again in the destination and report the resulting state. If access is refused, use the returned reason; never borrow the publisher's credentials.
-- Use the current eligible chat for individual setup or remaining steps; ask if none is eligible. Never pick an unrelated agent. A shared project conversation can cover a personal tab. Do not route to that hidden tab; choose an explicit eligible destination for Setup or Catch up and open a personal chat before drafting an install. Check reading and installation steps separately; do not run a guide as an agent prompt.
+- Use the current eligible chat for individual setup or remaining steps; ask if none is eligible. Never pick an unrelated agent. A shared project conversation can cover a personal tab. Do not route to that hidden tab; choose an explicit eligible destination for Onboarding or Catch up and open a personal chat before drafting an install. Check reading and installation steps separately; do not run a guide as an agent prompt.
 
-## When the person says "check Team Setup" (also called Kit)
+## When the person says "check Team Onboarding" (also Setup or Kit)
 
 1. Read the kit: `team_sync` `setup_kit` in project chat; over MCP (Claude Code,
    Codex) `workspace` action `team_setup_kit` with `crew_id` from
@@ -207,7 +207,7 @@ out, paste or message a key's value, and report the name only.
 Sharing a skill with a Team (#6644): Team Kit no longer stores separate `shared-skills/*.json` files. Use **Company Skills** (`company_skills` tool with `action="publish"` or `action="set_access"`, `access="users"`, and `allowed_teams=["<team name or Crew ID>"]`) so teammates can browse, install, invoke via `/`, and receive automatic updates.
 
 Updating a shared command, schedule or theme (#3458): copies are never linked to
-the shared file, so you compare. When the person asks, when Setup's "Ask my agent
+the shared file, so you compare. When the person asks, when Onboarding's "Ask my agent
 to update" message arrives, and once at the start of a session when a quick look at
 the Team's `commands/`, `schedules/` and `themes/` files shows a teammate's item
 whose same-named copy the person has differs, do this:

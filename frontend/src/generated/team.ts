@@ -816,6 +816,7 @@ export interface TeamTabView {
   online_projects?: TeamOnlineProject[];
   pair_requests?: TeamPairRequest[];
   panel_kind?: string;
+  panel_tabs?: TeamPanelTabs;
   pending_forks?: TeamPendingFork[];
   people: TeamTabPerson[];
   reachable: TeamPanelReachableAgent[];
@@ -829,6 +830,27 @@ export interface TeamConfirm {
   happens: string[];
   stays: string[];
   title: string;
+}
+export interface TeamPanelTabs {
+  more: TeamPanelTab[];
+  open: string;
+  tabs: TeamPanelTab[];
+}
+export interface TeamPanelTab {
+  count?: number;
+  key:
+    | "requests"
+    | "onboarding"
+    | "today"
+    | "people"
+    | "context"
+    | "more"
+    | "online"
+    | "sync"
+    | "instructions"
+    | "settings"
+    | "agents";
+  label: string;
 }
 export interface TeamPendingFork {
   created_at?: string;

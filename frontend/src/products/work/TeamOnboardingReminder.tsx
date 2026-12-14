@@ -39,7 +39,7 @@ export function TeamOnboardingReminder({ project, children }: { project?: string
       <p className="text-[11px] text-muted-foreground">Your team has shared setup steps with you.</p>
     </div>
     <div className="flex items-center gap-2">
-      <button type="button" className="rounded-md bg-primary px-2.5 py-1 font-medium text-primary-foreground" onClick={() => openCrewAccess(project, '', 'team', 'setups')}>Open Setup</button>
+      <button type="button" className="rounded-md bg-primary px-2.5 py-1 font-medium text-primary-foreground" onClick={() => openCrewAccess(project, '', 'team', 'onboarding')}>Open Onboarding</button>
       <button type="button" aria-label="Dismiss onboarding reminder" className="p-1 text-muted-foreground hover:text-foreground" onClick={dismiss}><X className="h-4 w-4" /></button>
     </div>
   </div>

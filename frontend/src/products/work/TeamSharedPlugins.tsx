@@ -15,7 +15,7 @@ const states: Record<string, string> = {
   policy_blocked: 'Blocked by policy', available: 'Available',
 }
 
-// Shared plugins the viewer hasn't installed are optional Team onboarding rows in Setup (installed ones are not to-dos).
+// Shared plugins the viewer hasn't installed are optional Team onboarding rows in Onboarding (installed ones are not to-dos).
 // The server says what is shared (setup_plugins) and this computer says what is installed (resolve).
 const actionable = (state?: string) => state !== 'update_client' && state !== 'installed' && state !== 'policy_blocked'
 
@@ -98,7 +98,7 @@ export function TeamSharedPlugins({ target, projectId, workspacePath, setup, onC
     return () => window.clearTimeout(timer)
   }, [hidden])
   const dismiss = (notice: string) => {
-    setHidden(setup ? 'Marked as seen. It stays here until you install it.' : "Hidden here. It's still in Setup → Shared plugins.")
+    setHidden(setup ? 'Marked as seen. It stays here until you install it.' : "Hidden here. It's still in Onboarding → Shared plugins.")
     void refresh(notice)
   }
   const visible = setup ? (open ? todo : todo.slice(0, 2)) : todo.slice(0, 1)

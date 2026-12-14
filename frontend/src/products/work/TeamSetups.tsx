@@ -144,7 +144,7 @@ export function TeamSetups({target,projectId,list,refreshKey,children,progressDe
    setAgentError('')
   }).catch(()=>{
    if(!active||!isChatIdentityCurrent(identity))return
-   setLoaded({scope,rows:[]});setChoice(undefined);setAgentError('Could not load agents. Reopen Setup to try again.')
+   setLoaded({scope,rows:[]});setChoice(undefined);setAgentError('Could not load agents. Reopen Onboarding to try again.')
   })
   return()=>{active=false}
  },[hasWork,refreshKey,scope,conversation,chatKey])
