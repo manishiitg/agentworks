@@ -753,7 +753,7 @@ function PersonMenu({ person, connection, pending, closed, onAction }: { person:
   const [photo, setPhoto] = useState(false)
   return <>
     {(person.you || (!!person.actions?.length && !closed)) && <DropdownMenu.Root>
-      <DropdownMenu.Trigger aria-label={`Actions for ${person.name}`} className="rounded-md px-1.5 py-1 text-xs hover:bg-muted">•••</DropdownMenu.Trigger>
+      <DropdownMenu.Trigger aria-label={`Actions for ${person.name}`} className="shrink-0 whitespace-nowrap rounded-md px-1 py-1 text-xs leading-none hover:bg-muted">•••</DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content align="end" sideOffset={4} collisionPadding={8}
           className="z-[9999] rounded-lg border border-border bg-background p-1 text-sm text-foreground shadow-lg">
