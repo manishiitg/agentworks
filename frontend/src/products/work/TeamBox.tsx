@@ -209,7 +209,7 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId }: {
     {here.size > 0 && <p className="px-2.5 pb-1 text-xs text-muted-foreground">Here now · {faces.filter(person => here.has(person.user_id)).map(person => person.name).join(', ')}</p>}
     {mine && agent?.id && <button type="button" className={item} onClick={() => openSheet('fork')}>
       <GitFork aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
-      <span>Fork this chat to a teammate<span className={sub}>Hand off this chat (full history or note only) and stay paired</span></span>
+      <span>Fork this chat to a teammate<span className={sub}>They get a copy with its history to continue</span></span>
     </button>}
     {/* Where a forked chat came from (#7525): one line here instead of a bar above the composer that never went away.
         Ask only while the original is still a Team agent you can reach; otherwise the line just says where it came from. */}
