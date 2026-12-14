@@ -4,10 +4,9 @@ import type { TeamNeedAnswer } from './TeamActivity'
 import type { TaskFileContent } from './TaskAttachments'
 import { crewPairRequest, teamChanged, teamError, teamRequest, type TeamPairRequest, type TeamTabView, type TeamTarget } from './teamApi'
 
-/** What waits on this viewer, as the server listed it in the Team reply: teammates asking to pair with one of your
- * chats, and cards that need your answer. The Requests tab (#7830) says when nothing waits; Catch up's "Needs you"
- * (with a title) shows nothing then. */
-export function TeamRequests({ view, target, title }: { view: TeamTabView; target: TeamTarget; title?: string }) {
+/** Team › Requests (#7830): what waits on this viewer, as the server listed it in the Team reply: teammates asking to
+ * pair with one of your chats, and cards that need your answer. The tab exists only while one is waiting. */
+export function TeamRequests({ view, target }: { view: TeamTabView; target: TeamTarget }) {
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const pairs = (view.pair_requests || []).filter(req => req.status === 'pending')
@@ -24,9 +23,8 @@ export function TeamRequests({ view, target, title }: { view: TeamTabView; targe
     teamChanged(target.project)
     return out
   }
-  if (!pairs.length && !needs.length) return title ? null : <p className="text-xs text-muted-foreground">Nothing is waiting on you.</p>
-  return <section aria-label={title || 'Requests'} className="space-y-2">
-    {title && <h4 className="text-xs font-medium text-muted-foreground">{title}</h4>}
+  if (!pairs.length && !needs.length) return <p className="text-xs text-muted-foreground">Nothing is waiting on you.</p>
+  return <section aria-label="Requests" className="space-y-2">
     {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
     <ol className="divide-y divide-border rounded-lg border border-border">
       {pairs.map(req => <li key={req.id} className="p-2.5 text-xs">

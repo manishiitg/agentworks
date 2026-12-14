@@ -1,6 +1,5 @@
 import { CatchUpSheet } from './CatchUpSheet'
 import { teamCanReadChat } from './catchUpDraft'
-import { TeamRequests } from './TeamRequests'
 import { formatRelativeIso } from '../../utils/relativeTime'
 import './TeamHubToday.css'
 import {
@@ -9,8 +8,8 @@ import {
   type TeamTarget,
 } from './teamApi'
 
-/** Team Catch up (owner, 14 Dec 17:28: "we need to simplify"): one view. The Catch me up button on top, then what
- * needs you (only if anything does), then what teammates' agents did lately, all from the Team read. */
+/** Team Catch up (owner, 14 Dec: "we need to simplify"): the Catch me up button, then what teammates' agents did
+ * lately, from the Team read. Needs you stays in the top bar only (owner, 18:42: it's about the person, not the Team). */
 export function TeamHubToday({
   target,
   projectId,
@@ -44,7 +43,6 @@ export function TeamHubToday({
           isShared={tab => teamCanReadChat(teamState, tab)}
           sharedWith={view.team.name}
         />
-      <TeamRequests view={view} target={target} title="Needs you" />
       <div className="space-y-1">
         <h4 className="text-xs font-medium text-muted-foreground">Recent Team activity</h4>
         {recent.length ? <ol className="divide-y divide-border">
