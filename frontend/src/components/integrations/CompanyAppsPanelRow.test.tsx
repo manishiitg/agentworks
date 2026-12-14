@@ -86,3 +86,29 @@ it('offers Ask for access and shows a company account as such', async () => {
   expect(apiPost).toHaveBeenCalledWith('/api/company-apps/connect', { workspace_path: 'Crew/demo', name: 'Brain' })
   expect(host.textContent).toContain('Asked. An administrator sees it in Organization › Connections.')
 })
+
+it('shows a copy-link icon next to Finish signing in for Google and logs without the URL', async () => {
+  const authUrl = 'https://accounts.google.com/o/oauth2/v2/auth?state=secret-token-123'
+  apiGet.mockResolvedValue({ data: { collapsed: false, panel_hidden: false, to_connect: 1, apps: [
+    { name: 'Google', state: 'connect', needs_you: true },
+  ] } })
+  apiPost.mockResolvedValueOnce({ data: { name: 'Google', auth_url: authUrl, connection_id: 'gmail_001' } })
+  const opened = vi.spyOn(window, 'open').mockReturnValue(null)
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+  const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+  const host = await render()
+  await act(async () => { (host.querySelector('[aria-expanded="false"]') as HTMLButtonElement).click() })
+  await act(async () => { button(host, 'Connect').click() })
+  const googleRow = host.querySelector('[data-testid="company-app-panel-Google"]') as HTMLElement
+  expect(googleRow.textContent).toContain('Finish signing in…')
+  const copyBtn = button(googleRow, 'Copy Google sign-in link')
+  expect(copyBtn).toBeTruthy()
+  await act(async () => { copyBtn.click() })
+  expect(writeText).toHaveBeenCalledWith(authUrl)
+  expect(copyBtn.getAttribute('title')).toBe('Link copied')
+  expect(info).toHaveBeenCalledWith('[GOOGLE_CONNECT] event=link_copied', { surface: 'organization_panel' })
+  expect(JSON.stringify(info.mock.calls)).not.toContain('secret-token-123')
+  opened.mockRestore()
+  info.mockRestore()
+})

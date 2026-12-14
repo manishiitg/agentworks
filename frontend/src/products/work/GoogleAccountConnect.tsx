@@ -3,6 +3,7 @@ import { ArrowRight, Check, ChevronDown, Loader2, Minus, Plus, ShieldCheck } fro
 import { Button } from '../../components/ui/Button'
 import ConnectionIcon from '../../components/connectors/ConnectionIcon'
 import { GmailSetupGuide } from '../../components/workflow/bots/GmailSetupGuide'
+import { SignInLinkRow, logGoogleConnectLinkCopied } from '../../components/integrations/SignInLinkRow'
 import { prepareSignInWindow } from '../../utils/signInWindow'
 import { googleAppApi } from '../../api/googleApp'
 import { CHANGE_GOOGLE_ACCESS_EVENT, GOOGLE_ACCESS_SERVICES, GOOGLE_SERVICES, googleAccessLabel, type GoogleAccessLevel } from './googleAccountAccess'
@@ -32,7 +33,6 @@ export function GoogleAccountConnect({ onChanged, canConnect = true, initiallyEx
   const [opened, setOpened] = useState(false)
   const [tabOpened, setTabOpened] = useState(false)
   const [authUrl, setAuthUrl] = useState('')
-  const [copied, setCopied] = useState(false)
   const [expanded, setExpanded] = useState(initiallyExpanded)
   const contentId = useId()
   const [changing, setChanging] = useState<{ id: string; email: string; gmail: Level; levels: Record<string, Level> } | null>(null)
@@ -110,7 +110,7 @@ export function GoogleAccountConnect({ onChanged, canConnect = true, initiallyEx
         result = await googleAppApi.connectWithClient(name, request)
       }
       setTabOpened(signIn.open(result.auth_url))
-      setOpened(true); setAuthUrl(result.auth_url); setCopied(false)
+      setOpened(true); setAuthUrl(result.auth_url)
       if (changing) setChanging({ ...changing, gmail, levels: { ...levels } })
       // The account list refreshes when the person comes back from Google, not before.
       if (focusListener.current) window.removeEventListener('focus', focusListener.current)
@@ -217,11 +217,10 @@ export function GoogleAccountConnect({ onChanged, canConnect = true, initiallyEx
       </div>
       <p className="mt-3 text-xs leading-5 text-muted-foreground">Gmail can still send workflow notifications when agent access is removed.</p>
       {error && <p role="alert" className="mt-2 text-xs text-destructive">{error}</p>}
-      {opened && <div className="mt-2 text-xs text-muted-foreground">
+      {opened && <div className="mt-2 space-y-1.5 text-xs text-muted-foreground">
         <p role="status">{tabOpened ? 'Finish signing in with Google, then return here. This list updates when you come back.' : 'Your browser blocked the sign-in tab. Open Google sign-in below.'}</p>
-        <a href={authUrl} target="_blank" rel="noopener noreferrer" className="mt-1 inline-block text-primary underline">Open Google sign-in</a>
-        <button type="button" className="mt-1 text-primary underline" onClick={() => { void navigator.clipboard.writeText(authUrl).then(() => setCopied(true)).catch(() => setError('Could not copy the sign-in link.')) }}>{copied ? 'Link copied' : 'Copy sign-in link'}</button>
-        <p className="mt-1">Use this link if the account is in a different browser profile.</p>
+        <SignInLinkRow url={authUrl} label="Open Google sign-in" copyLabel="Copy sign-in link" size="xs" onCopied={() => logGoogleConnectLinkCopied('google_account_connect')} onCopyError={setError} />
+        <p>Use this link if the account is in a different browser profile.</p>
       </div>}
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
         <div className="flex min-w-0 items-start gap-2 text-xs text-muted-foreground">

@@ -96,7 +96,16 @@ describe('PersonalAccountsPanel compact project Google mode (#5921)', () => {
     await act(async () => signIn.click())
     expect(api.post).toHaveBeenCalledWith('/api/integrations/google/accounts', { workspace_path: 'Crew/demo', action: 'connect', everything: true })
     expect(host.textContent).toContain('We opened Google in your default browser')
-    expect([...host.querySelectorAll('button')].some(b => b.textContent === 'Copy sign-in link')).toBe(true)
+    const copyBtn = [...host.querySelectorAll('button')].find(b => b.textContent === 'Copy sign-in link')!
+    expect(copyBtn).toBeTruthy()
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+    await act(async () => copyBtn.click())
+    expect(writeText).toHaveBeenCalledWith('https://accounts.example.com/o/oauth2/auth?x=1')
+    expect(info).toHaveBeenCalledWith('[GOOGLE_CONNECT] event=link_copied', { surface: 'personal_accounts' })
+    expect(JSON.stringify(info.mock.calls)).not.toContain('x=1')
+    info.mockRestore()
   })
 
   it('names the Google apps that Google left out and offers to ask again', async () => {

@@ -4,6 +4,7 @@ import type { PersonCompanyApp } from '../../api/companyApps'
 import { useCompanyApps } from './useCompanyApps'
 import { CompanyAppIcon } from './CompanyAppIcon'
 import { CompanyVaultSharedList } from './CompanyVaultSharedList'
+import { SignInCopyIconButton, logGoogleConnectLinkCopied } from './SignInLinkRow'
 
 /**
  * "Your company's apps" in a project's Connections list (#6340): the apps an administrator picked, each with a
@@ -12,7 +13,7 @@ import { CompanyVaultSharedList } from './CompanyVaultSharedList'
  * that is saved on their account for every project and never disconnects anything.
  */
 export function CompanyAppsConnections({ workspacePath, onOpenSetup }: { workspacePath: string; onOpenSetup?: (screen: string) => boolean | void }) {
-  const { data, pending, error, note, connect, saveView, addVaultItem } = useCompanyApps(workspacePath, true, onOpenSetup)
+  const { data, pending, signInUrls, error, reportError, note, connect, saveView, addVaultItem } = useCompanyApps(workspacePath, true, onOpenSetup)
   const [showHidden, setShowHidden] = useState(false)
   if (!data) return null
   // The company Vault list shows whenever the server sends it (a project on a server with Vault), even with no apps.
@@ -27,7 +28,19 @@ export function CompanyAppsConnections({ workspacePath, onOpenSetup }: { workspa
     let right
     if (isHidden) right = <button type="button" className="font-medium text-primary" onClick={() => void saveView({ name: app.name, hidden: false })}>Show</button>
     else if (step === 'working') right = <span className="text-muted-foreground">Connecting…</span>
-    else if (step === 'signing_in' && app.state !== 'connected') right = <span className="text-muted-foreground">Finish signing in…</span>
+    else if (step === 'signing_in' && app.state !== 'connected') right = (
+      <span className="inline-flex items-center gap-1 text-muted-foreground">
+        <span>Finish signing in…</span>
+        {signInUrls[app.name] && (
+          <SignInCopyIconButton
+            url={signInUrls[app.name]}
+            appName={app.name}
+            onCopied={() => { if (app.name.toLowerCase() === 'google') logGoogleConnectLinkCopied('organization_connections') }}
+            onCopyError={reportError}
+          />
+        )}
+      </span>
+    )
     else if (app.state === 'connected') right = <span className="text-success">Connected</span>
     else if (app.state === 'waiting_for_admin') right = <span className="text-muted-foreground" title="Your admin is setting this app up">Waiting for your admin</span>
     else if (app.state === 'asked') right = <span className="text-muted-foreground">Asked an admin</span>

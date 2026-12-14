@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Check, Copy } from 'lucide-react'
 import { Button } from '../ui/Button'
+import { logGoogleConnectLinkCopied } from './SignInLinkRow'
 
 /**
  * An open Slack sign-in, shown inside the card of the workspace it belongs to (#7318). Sign-in opens the default
@@ -25,15 +26,18 @@ export function SlackSignInWait({ url, workspace, redirectURI, onCancel, onCopyE
     return () => window.clearTimeout(timer)
   }, [copied])
   const copy = async (text: string, what: 'link' | 'redirect') => {
-    try { await navigator.clipboard.writeText(text); setCopied(what) }
-    catch { onCopyError?.(what === 'link' ? 'Could not copy the sign-in link. Use Open again, or right-click it to copy.' : 'Could not copy the address. Select it and copy it.') }
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopied(what)
+      if (what === 'link' && service === 'Google') logGoogleConnectLinkCopied('personal_accounts')
+    } catch { onCopyError?.(what === 'link' ? 'Could not copy the sign-in link. Use Open again, or right-click it to copy.' : 'Could not copy the address. Select it and copy it.') }
   }
   const named = workspace?.trim()
   return <div role="group" aria-label={named ? `Sign-in link for ${named}` : `${service} sign-in link`} className={`${compact ? 'mt-2' : 'mt-3'} rounded-md border border-primary/40 bg-primary/5 p-3 text-sm`}>
     <p className="font-medium">{named ? <>This link is for <b>{named}</b></> : `Finish signing in to ${service}`}</p>
     <p className="mt-0.5 text-xs text-muted-foreground">
       We opened {service} in your default browser. Signed in to {service} in another browser? Copy the link and open it there.
-      {service === 'Google' ? ' Pick your company account, then click Allow.' : named ? <> On Slack’s page, check the top right says <b>{named}</b>, then click Allow.</> : ' Pick your workspace at the top right, then click Allow.'} This updates by itself.
+      {service === 'Google' ? ' Pick your organization account, then click Allow.' : named ? <> On Slack’s page, check the top right says <b>{named}</b>, then click Allow.</> : ' Pick your workspace at the top right, then click Allow.'} This updates by itself.
     </p>
     <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 text-xs">
       <Button type="button" size="xs" onClick={() => void copy(url, 'link')}>
