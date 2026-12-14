@@ -1026,6 +1026,8 @@ it('shows Pick on live paired teammate rows and hides Pick on view-only or offli
   'crew:team:live': { id: 'a-live', can_pair_write: true, pair: { joined: true } },
   'crew:team:off': { id: 'a-off', can_pair_write: true },
   'crew:team:view': { id: 'a-view', chat_invited: true },
+  // A Team agent takes teammates' messages without a Pair (#7998): a plain row, no "Join".
+  'crew:team:team': { id: 'a-team', can_pair_write: true, in_team: true },
  }
  try {
   await act(async () => root.render(<SidebarCrewAgents projectId="crew" loaded={{
@@ -1035,12 +1037,14 @@ it('shows Pick on live paired teammate rows and hides Pick on view-only or offli
     { tabId: 't-live', key: 'crew:team:live', name: 'Live Pair', isDefault: false, ownerId: 'mate', owner: 'Ana', sessionId: 's-live', session: pickingSession('s-live') },
     { tabId: 't-off', key: 'crew:team:off', name: 'Offline Pair', isDefault: false, ownerId: 'mate', owner: 'Ana', sessionId: 's-off', session: pickingSession('s-off') },
     { tabId: 't-view', key: 'crew:team:view', name: 'View Only', isDefault: false, ownerId: 'mate', owner: 'Ana', sessionId: 's-view', session: pickingSession('s-view') },
+    { tabId: 't-team', key: 'crew:team:team', name: 'Team Agent', isDefault: false, ownerId: 'mate', owner: 'Ana', sessionId: 's-team' },
    ],
   }} />))
   const rowText = (name: string) => [...host.querySelectorAll('[role="listitem"]')].find(el => el.textContent?.includes(name))
   expect(rowText('Live Pair')?.querySelector('[data-testid="sidebar-next-pick"]')).toBeTruthy()
   expect(rowText('Offline Pair')?.querySelector('[data-testid="sidebar-next-pick"]')).toBeNull()
   expect(rowText('View Only')?.querySelector('[data-testid="sidebar-next-pick"]')).toBeNull()
+  expect(rowText('Team Agent')?.textContent ?? '').not.toContain('Join')
  } finally {
   f.team = {}
   f.teamAgentsByKey = {}
