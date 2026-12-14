@@ -142,7 +142,7 @@ it('hides Send a copy from the normal agent menu and ForkToTeammate sends only t
   expect([...dialog.querySelectorAll('button')].some(button=>button.textContent?.startsWith('Invited'))).toBe(false)
   await act(async()=>peer.click())
   expect(teamRequest).toHaveBeenCalledOnce()
-  expect(teamRequest).toHaveBeenCalledWith({project:'local-crew'},'/agent-fork-local','POST',{operation:'send',agent_id:'own-agent',recipient_id:'peer',pair_with_sender:true})
+  expect(teamRequest).toHaveBeenCalledWith({project:'local-crew'},'/agent-fork-local','POST',{operation:'send',agent_id:'own-agent',recipient_id:'peer'})
   expect(dialog.textContent).toContain('Fork sent')
   await act(async()=>[...dialog.querySelectorAll('button')].find(button=>button.textContent==='Done')!.click())
   expect([...document.querySelectorAll('[role="dialog"]')].find(node=>node.textContent?.includes('Fork sent'))).toBeUndefined()

@@ -5,7 +5,7 @@ import { teamChanged, teamError, type TeamTabState } from '../../products/work/t
 
 /**
  * Fork a chat to a teammate (#7525): one click on a teammate sends them a copy of this chat, with its history, as their own
- * chat; it stays nested under this one. No note, no history switch (owner, 14 Dec: "why do we have so many options?"):
+ * chat; it stays nested under this one. No Pair is started (Pair is its own action), no note, no history switch (owner, 14 Dec: "why do we have so many options?"):
  * anything else they need, say in the chat.
  */
 export function ForkToTeammate({ state, agentId, name, close }: { state: TeamTabState; agentId: string; name: string; close: () => void }) {
@@ -22,7 +22,7 @@ export function ForkToTeammate({ state, agentId, name, close }: { state: TeamTab
     if (!state.target || busy) return
     setBusy(recipient); setError('')
     try {
-      await actOnAgentFork(state.target, 'send', { agent_id: agentId, recipient_id: recipient, pair_with_sender: true })
+      await actOnAgentFork(state.target, 'send', { agent_id: agentId, recipient_id: recipient })
       teamChanged()
       setSent(recipientName)
     } catch (cause) { setError(teamError(cause)) }
