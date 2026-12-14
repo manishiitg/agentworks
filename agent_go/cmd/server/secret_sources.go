@@ -6,24 +6,16 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 // This snapshot explains a product's saved secret choices: the Vault secrets it selects, lent by its owner. It never
 // reads a value.
-type secretSourceView struct {
-	Status   string            `json:"status"`
-	Note     string            `json:"note"`
-	Warnings []string          `json:"warnings"`
-	Secrets  []secretSourceRow `json:"secrets"`
-}
-
-type secretSourceRow struct {
-	Name             string `json:"name"`
-	DisplayName      string `json:"display_name"`
-	VaultAvailable   *bool  `json:"vault_available"`
-	ConfiguredSource string `json:"configured_source"`
-	Explanation      string `json:"explanation"`
-}
+type (
+	secretSourceView = apicontract.SecretSources
+	secretSourceRow  = apicontract.SecretSourceRow
+)
 
 func unavailableSecretSources() secretSourceView {
 	return secretSourceView{Status: "unavailable", Note: "Secret sources are unavailable. Refresh this product's Settings and try again.", Warnings: []string{}, Secrets: []secretSourceRow{}}

@@ -411,6 +411,7 @@ func apiSchemaTargets() []apiSchemaTarget {
 		{name: "product-webhooks.schema.json", schema: apicontract.ProductWebhooksSchema{}},
 		{name: "project-vault.schema.json", schema: apicontract.ProjectVaultSchema{}},
 		{name: "provider-accounts.schema.json", schema: apicontract.ProviderAccountsSchema{}},
+		{name: "secrets.schema.json", schema: apicontract.SecretsSchema{}},
 		{name: "sessions.schema.json", schema: apicontract.SessionsSchema{}},
 		{name: "sidebar.schema.json", schema: apicontract.SidebarSchema{}},
 		{name: "team.schema.json", schema: apicontract.TeamSchema{}},
