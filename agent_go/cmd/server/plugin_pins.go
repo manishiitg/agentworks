@@ -26,16 +26,18 @@ import (
 type portablePluginPin struct {
 	ID          string   `json:"id"`
 	Source      string   `json:"source"`
+	Version     string   `json:"version,omitempty"`
 	Choice      string   `json:"choice,omitempty"`
 	Selected    []string `json:"selected"`
 	Fingerprint string   `json:"fingerprint"`
 	Revision    string   `json:"revision,omitempty"`
 }
 type pluginPinChange struct {
-	ID     string             `json:"id"`
-	Base   string             `json:"base,omitempty"`
-	Remove bool               `json:"remove,omitempty"`
-	Save   *portablePluginPin `json:"save,omitempty"`
+	Account string             `json:"account,omitempty"` // Precondition only; never selects the owner.
+	ID      string             `json:"id"`
+	Base    string             `json:"base,omitempty"`
+	Remove  bool               `json:"remove,omitempty"`
+	Save    *portablePluginPin `json:"save,omitempty"`
 }
 type pluginPinList struct {
 	Pins []portablePluginPin `json:"pins"`
@@ -43,12 +45,16 @@ type pluginPinList struct {
 
 const pluginPinRoute = "/api/my-plugin-pins"
 
+var pinVersionPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$`)
 var pinIDPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 var pinSourcePattern = regexp.MustCompile(`^([a-z0-9][a-z0-9-]{0,38}/[a-z0-9_.-]{1,100}(/tree/[a-zA-Z0-9_.-]+(/[a-zA-Z0-9_.-]+)*)?|company-plugin:[a-z0-9][a-z0-9-]{0,63})$`)
 var pinSlug = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$`)
 var pinFormat = regexp.MustCompile(`^([.]claude-plugin/plugin[.]json|[.]codex-plugin/plugin[.]json|plugin[.]json|gemini-extension[.]json)$`)
 
 func (p portablePluginPin) valid() bool {
+	if p.Version != "" && !pinVersionPattern.MatchString(p.Version) {
+		return false
+	}
 	if !pinIDPattern.MatchString(p.ID) || !pinIDPattern.MatchString(p.Fingerprint) || len(p.Source) > 512 || !pinSourcePattern.MatchString(p.Source) || strings.Contains(p.Source, "..") || len(p.Selected) == 0 || len(p.Selected) > 128 {
 		return false
 	}
@@ -69,7 +75,7 @@ func (p portablePluginPin) valid() bool {
 // Recompute from the selected guide bytes' hashes and component digest, not
 // the preview digest: hosts can choose different non-conflicting aliases.
 func pinForRelease(r pluginbundle.Release, selected []string) (portablePluginPin, error) {
-	p := portablePluginPin{ID: r.ID, Source: r.Source, Choice: r.Choice}
+	p := portablePluginPin{ID: r.ID, Source: r.Source, Choice: r.Choice, Version: r.Version}
 	if len(r.GuidePins) > 0 {
 		return p, errors.New("project dependency pins are not portable")
 	}
@@ -182,7 +188,8 @@ func (api *StreamingAPI) handleMyPluginPins(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	u := GetUserFromContext(r.Context())
-	if u == nil || u.ExecutionPrincipal != nil || u.Provider == "bot_owner" || u.Provider == slackDMProvider {
+	if u == nil || u.ExecutionPrincipal != nil || u.Provider == "bot_owner" || u.Provider == "bot_route" || u.Provider == slackDMProvider {
+		log.Printf("[PLUGIN_SYNC] event=refused user=%s reason=delegated_caller", person)
 		externalError(w, 403, "FORBIDDEN", "Use your own account.")
 		return
 	}
@@ -193,6 +200,11 @@ func (api *StreamingAPI) handleMyPluginPins(w http.ResponseWriter, r *http.Reque
 		d.DisallowUnknownFields()
 		if d.Decode(&in) != nil || d.Decode(new(any)) != io.EOF {
 			externalError(w, 400, "INVALID_ARGUMENT", "Invalid plugin pin.")
+			return
+		}
+		if in.Account != "" && in.Account != person {
+			log.Printf("[PLUGIN_SYNC] event=refused user=%s reason=account_changed", person)
+			externalError(w, 403, "FORBIDDEN", "Your signed-in account changed.")
 			return
 		}
 		change = &in
@@ -210,7 +222,14 @@ func (api *StreamingAPI) handleMyPluginPins(w http.ResponseWriter, r *http.Reque
 	if change != nil && change.Save != nil {
 		markVaultHome(person)
 	}
-	externalJSON(w, list)
+	externalJSON(w, homePluginPins{Account: person, pluginPinList: list})
+}
+
+// Only the transport carries the authenticated account. Do not store it in
+// a pin or return it to the model.
+type homePluginPins struct {
+	Account string `json:"account"`
+	pluginPinList
 }
 
 // Freeze the destination before prompting. Never fail over to a different
@@ -224,19 +243,28 @@ func (d pinDestination) exchange(ctx context.Context, change *pluginPinChange) (
 	if d.remote == nil {
 		return personalPinStore(d.person, change)
 	}
+	home := d.remote
+	origin, err := desktopServerURL(home.Server)
+	if err != nil || origin.Scheme != "https" || origin.String() != strings.TrimRight(home.Server, "/") || home.Kind == desktopConnectionKindSSH || home.ID == "" || home.User.ID == "" || home.Token == "" {
+		log.Printf("[PLUGIN_SYNC] event=refused user=%s reason=unverified_home", d.person)
+		return pluginPinList{}, errors.New("connect a signed-in HTTPS home server to sync personal pins")
+	}
 	method := http.MethodGet
 	var payload any
 	if change != nil {
 		method = http.MethodPut
-		payload = change
+		bound := *change
+		bound.Account = home.User.ID
+		payload = bound
 	}
 	status, body, err := remoteCompanySkillsDo(ctx, d.person, *d.remote, method, pluginPinRoute, payload, remoteCompanySkillsPkgTimeout)
 	if status == 409 {
 		return pluginPinList{}, errPinChanged
 	}
-	var list pluginPinList
-	if err != nil || status != 200 || json.Unmarshal(body, &list) != nil || !validPinList(list) {
+	var reply homePluginPins
+	if err != nil || status != 200 || json.Unmarshal(body, &reply) != nil || reply.Account != home.User.ID || !validPinList(reply.pluginPinList) {
+		log.Printf("[PLUGIN_SYNC] event=refused user=%s status=%d account_match=%t reason=unverified_reply", d.person, status, reply.Account == home.User.ID)
 		return pluginPinList{}, errors.New("could not verify plugin pins on your home server; check the connection and server version")
 	}
-	return list, nil
+	return reply.pluginPinList, nil
 }
