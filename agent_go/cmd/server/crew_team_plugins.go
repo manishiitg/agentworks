@@ -58,7 +58,8 @@ func teamPluginNotices(person string, update func(map[string]string) bool) error
 func recordTeamPluginShare(before, after companyskills.SkillSummary) {
 	wasCompany := before.Slug != "" && before.Access == companyskills.AccessCompany
 	isCompany := after.Slug != "" && after.Access == companyskills.AccessCompany
-	if wasCompany == isCompany && slices.Equal(before.AllowedTeams, after.AllowedTeams) {
+	sameRecipients := wasCompany == isCompany && slices.Equal(before.AllowedTeams, after.AllowedTeams)
+	if sameRecipients && before.IsPlugin() == after.IsPlugin() && slices.Equal(before.AllowedUsers, after.AllowedUsers) {
 		return
 	}
 	old, current := map[string]bool{}, map[string]bool{}
@@ -100,22 +101,46 @@ func recordTeamPluginShare(before, after companyskills.SkillSummary) {
 		}
 	}
 	slug := firstNonEmptyTrimmed(after.Slug, before.Slug)
+	// Include direct grants in the recipient union without announcing
+	// them as Team shares. Only committed losses create withdrawal events.
 	for person := range current {
 		if !old[person] {
 			old[person] = false
 		}
 	}
+	for _, person := range append(slices.Clone(before.AllowedUsers), after.AllowedUsers...) {
+		if !old[person] {
+			old[person] = false
+		}
+	}
 	for person, had := range old {
-		if had == current[person] {
+		if person == "" {
+			continue
+		}
+		hadAccess := before.IsPlugin() && person != before.PublishedBy && (had || slices.Contains(before.AllowedUsers, person))
+		hasAccess := after.IsPlugin() && (current[person] || slices.Contains(after.AllowedUsers, person))
+		if had == current[person] && hadAccess == hasAccess {
 			continue
 		}
 		err := teamPluginNotices(person, func(pending map[string]string) bool {
+			key := withdrawalPrefix(person) + slug
+			changed := false
+			if hadAccess && !hasAccess {
+				pending[key] = uuid.NewString()
+				changed = true
+			} else if hasAccess && pending[key] != "" {
+				delete(pending, key)
+				changed = true
+			}
+			if had == current[person] {
+				return changed
+			}
 			dismissed := "dismissed:" + slug
 			hadDismissal := pending[dismissed] != ""
 			delete(pending, dismissed)
 			if !current[person] || person == after.PublishedBy || person == after.UpdatedBy {
 				if pending[slug] == "" {
-					return hadDismissal
+					return hadDismissal || changed
 				}
 				delete(pending, slug)
 			} else {

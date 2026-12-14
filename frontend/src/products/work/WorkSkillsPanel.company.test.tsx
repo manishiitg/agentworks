@@ -179,3 +179,21 @@ it('lists packages, project skills and built-ins together and opens a draft in t
   expect(host.querySelector('form')).toBeNull()
   await act(async () => root.unmount())
 })
+
+it('dismisses a no-install notice on this device without suppressing later withdrawals', async () => {
+  const { skillsApi } = await import('../../api/skills')
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const open = async (event: string, key: number) => {
+    vi.mocked(skillsApi.packages).mockResolvedValueOnce({ installed: [], withdrawals: [event] })
+    await act(async () => root.render(<WorkSkillsPanel key={key} workspacePath="Crew/empty" projectId="empty" tabId="a" onSelectedSkillsChange={async () => {}} />))
+  }
+  const done = () => Array.from(host.querySelectorAll('button')).find(b => b.textContent === 'Done')
+  await open('first', 1)
+  await act(async () => { done()!.click() })
+  await open('first', 2)
+  expect(done()).toBeUndefined()
+  await open('next', 3)
+  expect(done()).toBeTruthy()
+  await act(async () => root.unmount())
+})

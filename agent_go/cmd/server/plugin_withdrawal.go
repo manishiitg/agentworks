@@ -13,6 +13,7 @@ import (
 // A missing item is evidence only on a complete, fresh, actor-scoped list.
 // Retention must be explicitly enabled by the original publishing server.
 type pluginSharePolicy struct {
+	withdrawals     []pluginWithdrawal
 	binding         string
 	complete, allow bool
 	versions        map[string]string
@@ -57,14 +58,24 @@ func (p pluginSharePolicy) status(binding, source, version string) (string, bool
 // The workspace client decodes into map[string]any. Annotate only installed
 // catalog entries, not discovery results, using one lookup across both scopes.
 func markPluginShares(ctx context.Context, root string, result map[string]any) {
+	notices := ctx.Value(pluginWithdrawalListKey{}) == true
 	var policy *pluginSharePolicy
+	var installed []string
+	if notices {
+		p := currentSharePolicy(ctx, root)
+		policy = &p
+	}
 	for _, key := range []string{"installed", "personal"} {
 		records, _ := result[key].([]any)
 		for _, item := range records {
 			record, _ := item.(map[string]any)
 			release, _ := record["current"].(map[string]any)
 			source, _ := release["source"].(string)
-			if !strings.HasPrefix(source, catalogBundlePrefix) || record["archived"] == true {
+			if !strings.HasPrefix(source, catalogBundlePrefix) {
+				continue
+			}
+			installed = append(installed, source)
+			if record["archived"] == true {
 				continue
 			}
 			if policy == nil {
@@ -95,6 +106,11 @@ func markPluginShares(ctx context.Context, root string, result map[string]any) {
 				record["can_keep"] = true
 			}
 		}
+	}
+	if notices && policy.complete {
+		ids := policy.uninstalledNotices(installed)
+		result["withdrawals"] = ids
+		logOnChange("plugin_withdrawal_count|"+root+"|"+policy.binding, "[PLUGINS] event=uninstalled_withdrawals project=%q count=%d", root, len(ids))
 	}
 }
 

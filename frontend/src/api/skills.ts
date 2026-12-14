@@ -88,11 +88,11 @@ export interface PackageAction {
   digest?: string
   selected?: string[]
 }
-export interface PackageResponse { cleanup_incomplete?: boolean; resolved_scope?: PluginInventory['scope']; plugins?: { id: string; digest: string; state: string }[]; personal_available?: boolean; personal?: PluginRecord[]; inventory?: Record<string, PluginInventory>; installed: PluginRecord[]; preview?: PackageRelease & { choices?: string[] } }
+export interface PackageResponse { withdrawals?: string[]; cleanup_incomplete?: boolean; resolved_scope?: PluginInventory['scope']; plugins?: { id: string; digest: string; state: string }[]; personal_available?: boolean; personal?: PluginRecord[]; inventory?: Record<string, PluginInventory>; installed: PluginRecord[]; preview?: PackageRelease & { choices?: string[] } }
 
 export const skillsApi = {
-  packages: async (workspacePath: string, request: PackageAction): Promise<PackageResponse> => {
-    return (await api.post('/api/skills/plugins/packages', request, { params: { workspace_path: workspacePath } })).data
+  packages: async (workspacePath: string, request: PackageAction, withdrawals = false): Promise<PackageResponse> => {
+    return (await api.post('/api/skills/plugins/packages', request, { params: { workspace_path: workspacePath, withdrawals: withdrawals ? 1 : undefined } })).data
   },
   defaultPlugins: async (workspacePath: string, change?: { id: string; installed: boolean }): Promise<PluginCatalog> => {
     const url = '/api/skills/plugins/defaults'

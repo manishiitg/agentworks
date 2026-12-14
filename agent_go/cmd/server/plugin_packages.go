@@ -83,7 +83,12 @@ func (api *StreamingAPI) pluginPackagesHandler(w http.ResponseWriter, r *http.Re
 		http.Error(w, "Choose a package up to 16 MiB.", 400)
 		return
 	}
-	result, err := api.requestPluginSource(r.Context(), r.URL.Query().Get("workspace_path"), input)
+	ctx := r.Context()
+	if input.Action == "list" && r.URL.Query().Get("withdrawals") == "1" {
+		ctx = context.WithValue(ctx, pluginWithdrawalListKey{}, true)
+		w.Header().Set("Cache-Control", "no-store")
+	}
+	result, err := api.requestPluginSource(ctx, r.URL.Query().Get("workspace_path"), input)
 	if err != nil {
 		http.Error(w, err.Error(), 400)
 		return

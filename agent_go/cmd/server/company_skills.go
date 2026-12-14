@@ -1154,15 +1154,21 @@ func (api *StreamingAPI) handleListCompanySkills(w http.ResponseWriter, r *http.
 		writeCompanySkillsError(w, err)
 		return
 	}
+	var withdrawals []pluginWithdrawal
+	if actor.UserID != "" && r.URL.Query().Get("withdrawals") == "1" && r.URL.Query().Get("query") == "" {
+		w.Header().Set("Cache-Control", "no-store")
+		withdrawals = pluginWithdrawals(actor.UserID, items)
+	}
 	externalJSON(w, map[string]any{
-		"skills":              items,
-		"plugin_catalog_complete": r.URL.Query().Get("query") == "",
+		"withdrawals":                 withdrawals,
+		"skills":                      items,
+		"plugin_catalog_complete":     r.URL.Query().Get("query") == "",
 		"allow_withdrawn_plugin_copy": os.Getenv("AGENTWORKS_ALLOW_WITHDRAWN_PLUGIN_COPY") == "true",
-		"available":           true,
-		"can_publish":         true,
-		"can_publish_scripts": actor.IsAdmin,
-		"current_user_id":     actor.UserID,
-		"is_admin":            actor.IsAdmin,
+		"available":                   true,
+		"can_publish":                 true,
+		"can_publish_scripts":         actor.IsAdmin,
+		"current_user_id":             actor.UserID,
+		"is_admin":                    actor.IsAdmin,
 	})
 }
 
