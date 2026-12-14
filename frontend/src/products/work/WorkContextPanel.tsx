@@ -1,5 +1,5 @@
 import { hasTeamPanel } from './teamPanelKind'
-import { memo, useCallback, useContext, useEffect, useState } from 'react'
+import { memo, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { Layers, ListChecks, Plug, Plus, RefreshCw, Route, Server, Users, Zap } from 'lucide-react'
 import { openConnectedServers } from '../../components/workspace/ConnectedServersMenuItem'
 import { WorkspacePanelVisibilityContext } from '../../components/workspace/WorkspacePanelToggle'
@@ -44,6 +44,7 @@ import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import { TID } from '../../testids'
 import { useCompanyApps } from '../../components/integrations/useCompanyApps'
 import { CompanyAppsPanelRow } from '../../components/integrations/CompanyAppsPanelRow'
+import { OPEN_COMPANY_APP_SETUP_EVENT, type CompanyAppSetupRequest } from '../../components/integrations/CompanyAppsChatNotice'
 
 // Memoized so WorkWorkspacePane state transitions (e.g., streaming turnRunning
 // or projectAccess updates) do not re-render the full right-panel context tree
@@ -209,7 +210,22 @@ export const WorkContextPanel = memo(function WorkContextPanel({ workspacePath, 
   const macElsewhere = data?.mac_elsewhere === true
   // Company apps (#6340, owner's pick A + B): the panel lists the ones that need this person, the plug button counts them.
   const companyAppsOn = panelVisible && !macElsewhere && byId.has('mcp:connected')
-  const companyApps = useCompanyApps(workspacePath, companyAppsOn, screen => { const item = byId.get(screen); if (item) open(item); else showMenu('integrations') })
+  const openCompanySetup = (screen: string) => { const item = byId.get(screen); if (item) open(item); else showMenu('integrations') }
+  const companyApps = useCompanyApps(workspacePath, companyAppsOn, openCompanySetup)
+  // Connect in the chat's Organization notice opens the same setup screen here (Google apps, Slack as me).
+  const openCompanySetupRef = useRef(openCompanySetup)
+  openCompanySetupRef.current = openCompanySetup
+  useEffect(() => {
+    const onOpenSetup = (event: Event) => {
+      const detail = (event as CustomEvent<CompanyAppSetupRequest>).detail
+      if (!detail || detail.handled) return
+      detail.handled = true
+      console.info('[COMPANY_APPS]', { event: 'chat_notice_open_setup', screen: detail.screen })
+      openCompanySetupRef.current(detail.screen)
+    }
+    window.addEventListener(OPEN_COMPANY_APP_SETUP_EVENT, onOpenSetup)
+    return () => window.removeEventListener(OPEN_COMPANY_APP_SETUP_EVENT, onOpenSetup)
+  }, [])
   const companyToConnect = companyAppsOn ? companyApps.data?.to_connect ?? 0 : 0
   const hasChangesRow = Boolean(!macElsewhere && reviewSessionId && allowed('files'))
   const standardMode = developerToolsActive === false
