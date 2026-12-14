@@ -5,13 +5,21 @@ import Foundation
 /// rolling-window re-decoding, pause-based utterance endpointing, and quiet-point
 /// splitting past 30 s so every final segment matches offline accuracy.
 public actor RollingStreamSession: VoiceStreamHandler {
-    private static let speechRMSThreshold: Float = 0.008
+    internal static let speechRMSThreshold: Float = 0.004
+    internal static let maxPreRollSamples: Int = AudioPCM.sampleRate // 1.0 s
     private static let partialIntervalSamples: Int = Int(0.9 * Double(AudioPCM.sampleRate))
     private static let minPartialAudioSamples: Int = Int(0.45 * Double(AudioPCM.sampleRate))
     private static let pauseCommitSamples: Int = Int(1.2 * Double(AudioPCM.sampleRate))
     private static let maxUtteranceSamples: Int = 30 * AudioPCM.sampleRate
 
-    private let manager: CohereModelManager
+    internal typealias WindowTranscriber = @Sendable (
+        [Float],
+        CohereAsrConfig.Language?,
+        CohereAsrConfig.TranscriptMode
+    ) async throws -> String
+
+    private let transcribeWindowFn: WindowTranscriber
+    private let onCloseFn: @Sendable () async -> Void
     private let language: CohereAsrConfig.Language?
     private let transcriptMode: CohereAsrConfig.TranscriptMode
     private let openedAt = ContinuousClock.now
@@ -22,6 +30,8 @@ public actor RollingStreamSession: VoiceStreamHandler {
     private var samplesSinceLastPartial = 0
     private var audioChunks = 0
     private var totalSamples = 0
+    private var droppedPreRollSamples = 0
+    private var loggedFirstSpeech = false
     private var lastPartialText = ""
     private var closed = false
 
@@ -32,9 +42,36 @@ public actor RollingStreamSession: VoiceStreamHandler {
         language: CohereAsrConfig.Language? = nil,
         transcriptMode: CohereAsrConfig.TranscriptMode = .clean
     ) {
-        self.manager = manager
+        self.transcribeWindowFn = { samples, lang, mode in
+            try await manager.transcribeWindow(
+                samples: samples,
+                language: .some(lang),
+                transcriptMode: mode
+            )
+        }
+        self.onCloseFn = {
+            await manager.finishStreamSession()
+        }
         self.language = language
         self.transcriptMode = transcriptMode
+    }
+
+    internal init(
+        transcribeWindow: @escaping WindowTranscriber,
+        onClose: @escaping @Sendable () async -> Void = {},
+        language: CohereAsrConfig.Language? = nil,
+        transcriptMode: CohereAsrConfig.TranscriptMode = .clean
+    ) {
+        self.transcribeWindowFn = transcribeWindow
+        self.onCloseFn = onClose
+        self.language = language
+        self.transcriptMode = transcriptMode
+    }
+
+    private func elapsedMsSinceOpen() -> Int {
+        let elapsed = openedAt.duration(to: .now)
+        return Int(elapsed.components.seconds * 1000)
+            + Int(elapsed.components.attoseconds / 1_000_000_000_000_000)
     }
 
     public func accept(pcm16: Data, emit: @escaping @Sendable (StreamMessage) -> Void) async {
@@ -47,7 +84,7 @@ public actor RollingStreamSession: VoiceStreamHandler {
         let chunkRMS = AudioPCM.rms(samples)
 
         if audioChunks == 1 {
-            logVoice("event=first_audio_chunk samples=\(samples.count) rms=\(String(format: "%.4f", chunkRMS))")
+            logVoice("event=first_audio_chunk samples=\(samples.count) rms=\(String(format: "%.4f", chunkRMS)) first_chunk_ms=\(elapsedMsSinceOpen())")
         } else if audioChunks % 50 == 0 {
             let audioSec = Double(totalSamples) / Double(AudioPCM.sampleRate)
             logVoice("event=audio_progress chunks=\(audioChunks) audio_s=\(String(format: "%.1f", audioSec)) rms=\(String(format: "%.4f", chunkRMS))")
@@ -55,6 +92,14 @@ public actor RollingStreamSession: VoiceStreamHandler {
 
         let isSpeech = chunkRMS >= Self.speechRMSThreshold
         if isSpeech {
+            if !hasSpeechInOpen && !loggedFirstSpeech {
+                loggedFirstSpeech = true
+                let preRollSec = Double(openSamples.count) / Double(AudioPCM.sampleRate)
+                let droppedSec = Double(droppedPreRollSamples) / Double(AudioPCM.sampleRate)
+                logVoice(
+                    "event=speech_started chunk=\(audioChunks) speech_ms=\(elapsedMsSinceOpen()) rms=\(String(format: "%.4f", chunkRMS)) preroll_s=\(String(format: "%.2f", preRollSec)) dropped_preroll_s=\(String(format: "%.2f", droppedSec))"
+                )
+            }
             hasSpeechInOpen = true
             trailingSilenceSamples = 0
         } else if hasSpeechInOpen {
@@ -65,11 +110,13 @@ public actor RollingStreamSession: VoiceStreamHandler {
             openSamples.append(contentsOf: samples)
             samplesSinceLastPartial += samples.count
         } else {
-            // Keep up to 0.35 s of pre-roll so the first syllable isn't clipped.
+            // Keep up to 1.0 s of pre-roll so soft opening words aren't clipped
+            // while CoreAudio AGC or quiet consonants ramp up.
             openSamples.append(contentsOf: samples)
-            let maxPreRoll = Int(0.35 * Double(AudioPCM.sampleRate))
-            if openSamples.count > maxPreRoll {
-                openSamples.removeFirst(openSamples.count - maxPreRoll)
+            if openSamples.count > Self.maxPreRollSamples {
+                let overflow = openSamples.count - Self.maxPreRollSamples
+                openSamples.removeFirst(overflow)
+                droppedPreRollSamples += overflow
             }
             return
         }
@@ -117,11 +164,7 @@ public actor RollingStreamSession: VoiceStreamHandler {
 
         do {
             let started = ContinuousClock.now
-            let text = try await manager.transcribeWindow(
-                samples: audio,
-                language: .some(language),
-                transcriptMode: transcriptMode
-            )
+            let text = try await transcribeWindowFn(audio, language, transcriptMode)
             let elapsed = started.duration(to: .now)
             let ms = Int(elapsed.components.seconds * 1000)
                 + Int(elapsed.components.attoseconds / 1_000_000_000_000_000)
@@ -142,18 +185,14 @@ public actor RollingStreamSession: VoiceStreamHandler {
         let wallSec = Double(wall.components.seconds) + Double(wall.components.attoseconds) / 1e18
         let audioSec = Double(totalSamples) / Double(AudioPCM.sampleRate)
         logVoice("event=stream_closed chunks=\(audioChunks) audio_s=\(String(format: "%.1f", audioSec)) wall_s=\(String(format: "%.1f", wallSec))")
-        await manager.finishStreamSession()
+        await onCloseFn()
     }
 
     private func runPartialDecode(snapshot: [Float], emit: @escaping @Sendable (StreamMessage) -> Void) async {
         defer { inFlightPartial = nil }
         if closed || Task.isCancelled { return }
         do {
-            let text = try await manager.transcribeWindow(
-                samples: snapshot,
-                language: .some(language),
-                transcriptMode: transcriptMode
-            )
+            let text = try await transcribeWindowFn(snapshot, language, transcriptMode)
             if closed || Task.isCancelled { return }
             if !text.isEmpty && text != lastPartialText {
                 lastPartialText = text
@@ -190,11 +229,7 @@ public actor RollingStreamSession: VoiceStreamHandler {
 
         guard !head.isEmpty else { return }
         do {
-            let text = try await manager.transcribeWindow(
-                samples: head,
-                language: .some(language),
-                transcriptMode: transcriptMode
-            )
+            let text = try await transcribeWindowFn(head, language, transcriptMode)
             if !text.isEmpty {
                 emit(StreamMessage(type: "final", text: text, endOfUtterance: true))
             }
