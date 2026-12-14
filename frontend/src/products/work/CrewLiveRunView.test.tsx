@@ -73,12 +73,12 @@ describe('buildLiveRunSteps (#7543)', () => {
         created_at: '2026-12-13T09:00:00Z',
         status: 'running',
         python_steps: {
-          s1: { execution_id: 's1', id: 's1', name: 'Fetch logs', started_at: '2026-12-13T09:00:00Z', status: 'completed', duration_ms: 4000 },
-          s2: { execution_id: 's2', id: 's2', name: 'Analyze', started_at: '2026-12-13T09:00:05Z', status: 'running' },
+          s1: { execution_id: 's1', id: 's1', name: 'Fetch logs', started_at: '2026-12-13T09:00:00Z', status: 'completed', duration_ms: 4000, source_call: '', log_note: '' },
+          s2: { execution_id: 's2', id: 's2', name: 'Analyze', started_at: '2026-12-13T09:00:05Z', status: 'running', source_call: '', duration_ms: 0, log_note: '' },
         },
         python_agents: {
-          a1: { id: 'a1', name: 'Log analyst', provider: 'agy-cli', model: 'gemini-4-hydrogen-high', step_execution_id: 's2', started_at: '2026-12-13T09:00:06Z', status: 'running' },
-          a2: { id: 'a2', name: 'Helper outside step', provider: 'claude-code', model: 'claude-sonnet-5-5', started_at: '2026-12-13T09:00:08Z', status: 'completed' },
+          a1: { id: 'a1', name: 'Log analyst', provider: 'agy-cli', model: 'gemini-4-hydrogen-high', step_execution_id: 's2', started_at: '2026-12-13T09:00:06Z', status: 'running', duration_ms: 0 },
+          a2: { id: 'a2', name: 'Helper outside step', provider: 'claude-code', model: 'claude-sonnet-5-5', started_at: '2026-12-13T09:00:08Z', status: 'completed', duration_ms: 0 },
         },
       },
     }
@@ -97,10 +97,10 @@ describe('buildLiveRunSteps (#7543)', () => {
         created_at: '2026-12-13T09:00:00Z',
         status: 'completed',
         python_steps: {
-          s_prep: { execution_id: 's_prep', id: 's_prep', name: 'Prepare payload', source_call: 'main.py:10', started_at: '2026-12-13T09:00:00Z', status: 'completed', duration_ms: 100 },
-          s_par1: { execution_id: 's_par1', id: 's_par1', name: 'Codex checker', started_at: '2026-12-13T09:00:01Z', status: 'completed', duration_ms: 10000, parallel_group: 'g1' },
-          s_par2: { execution_id: 's_par2', id: 's_par2', name: 'AGY scout', started_at: '2026-12-13T09:00:01Z', status: 'completed', duration_ms: 12000, parallel_group: 'g1' },
-          s_verify: { execution_id: 's_verify', id: 's_verify', name: 'Verify and save', source_call: 'main.py:50', started_at: '2026-12-13T09:00:14Z', status: 'completed', duration_ms: 200 },
+          s_prep: { execution_id: 's_prep', id: 's_prep', name: 'Prepare payload', source_call: 'main.py:10', started_at: '2026-12-13T09:00:00Z', status: 'completed', duration_ms: 100, log_note: '' },
+          s_par1: { execution_id: 's_par1', id: 's_par1', name: 'Codex checker', started_at: '2026-12-13T09:00:01Z', status: 'completed', duration_ms: 10000, parallel_group: 'g1', source_call: '', log_note: '' },
+          s_par2: { execution_id: 's_par2', id: 's_par2', name: 'AGY scout', started_at: '2026-12-13T09:00:01Z', status: 'completed', duration_ms: 12000, parallel_group: 'g1', source_call: '', log_note: '' },
+          s_verify: { execution_id: 's_verify', id: 's_verify', name: 'Verify and save', source_call: 'main.py:50', started_at: '2026-12-13T09:00:14Z', status: 'completed', duration_ms: 200, log_note: '' },
         },
       },
     }
@@ -126,13 +126,13 @@ describe('CrewLiveRunView (#7543, #7648)', () => {
         created_at: '2026-12-13T09:00:00Z',
         status: 'running',
         python_steps: {
-          p1: { execution_id: 'p1', id: 'p1', name: 'Collect snapshots', started_at: '2026-12-13T09:00:00Z', status: 'completed', duration_ms: 3000 },
-          p2a: { execution_id: 'p2a', id: 'p2a', name: 'Inspect API errors', started_at: '2026-12-13T09:00:04Z', status: 'running', parallel_group: 'pg-1' },
-          p2b: { execution_id: 'p2b', id: 'p2b', name: 'Inspect worker queue', started_at: '2026-12-13T09:00:04Z', status: 'running', parallel_group: 'pg-1' },
+          p1: { execution_id: 'p1', id: 'p1', name: 'Collect snapshots', started_at: '2026-12-13T09:00:00Z', status: 'completed', duration_ms: 3000, source_call: '', log_note: '' },
+          p2a: { execution_id: 'p2a', id: 'p2a', name: 'Inspect API errors', started_at: '2026-12-13T09:00:04Z', status: 'running', parallel_group: 'pg-1', source_call: '', duration_ms: 0, log_note: '' },
+          p2b: { execution_id: 'p2b', id: 'p2b', name: 'Inspect worker queue', started_at: '2026-12-13T09:00:04Z', status: 'running', parallel_group: 'pg-1', source_call: '', duration_ms: 0, log_note: '' },
         },
         python_agents: {
-          agA: { id: 'agA', name: 'API analyst', provider: 'agy-cli', model: 'gemini-4-hydrogen-high', step_execution_id: 'p2a', started_at: '2026-12-13T09:00:05Z', status: 'running' },
-          agB: { id: 'agB', name: 'Worker analyst', provider: 'claude-code', model: 'claude-sonnet-5-5', step_execution_id: 'p2b', started_at: '2026-12-13T09:00:05Z', status: 'running' },
+          agA: { id: 'agA', name: 'API analyst', provider: 'agy-cli', model: 'gemini-4-hydrogen-high', step_execution_id: 'p2a', started_at: '2026-12-13T09:00:05Z', status: 'running', duration_ms: 0 },
+          agB: { id: 'agB', name: 'Worker analyst', provider: 'claude-code', model: 'claude-sonnet-5-5', step_execution_id: 'p2b', started_at: '2026-12-13T09:00:05Z', status: 'running', duration_ms: 0 },
         },
       },
     }
@@ -195,6 +195,7 @@ describe('CrewLiveRunView (#7543, #7648)', () => {
             provider: 'agy-cli',
             model: 'gemini-4-hydrogen-high',
             started_at: '2026-12-13T09:00:00Z',
+            duration_ms: 0,
             status: 'completed',
           },
         },

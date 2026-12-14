@@ -7,7 +7,7 @@ import type { RunPythonStep } from '../../services/api-types'
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
 const tasks = ['github-issues-tracker', 'slack-message-notifier']
-const step = (id: string, name: string, file: string, status = 'completed'): RunPythonStep => ({ execution_id: id, id, name, source_call: `${file}:fn@${file}:10`, status, started_at: '2026-01-01T00:00:00Z', completed_at: '2026-01-01T00:00:05Z' })
+const step = (id: string, name: string, file: string, status = 'completed'): RunPythonStep => ({ execution_id: id, id, name, source_call: `${file}:fn@${file}:10`, status, started_at: '2026-01-01T00:00:00Z', completed_at: '2026-01-01T00:00:05Z', duration_ms: 0, log_note: '' })
 
 async function mount(latestSteps: RunPythonStep[], onDeleteTask?: (task: string) => void, more: Partial<React.ComponentProps<typeof CrewWorkflowTasks>> = {}) {
   const host = document.createElement('div')
@@ -29,7 +29,7 @@ it('splits the latest run by task file and keeps every other step', () => {
     step('2', 'Write report', 'src/github_issues_tracker.py'),
     step('3', 'Read incoming message', 'slack_message_notifier.py'),
     step('4', 'Set up', 'main.py'),
-    { ...step('5', 'No source call', 'x.py'), source_call: undefined },
+    { ...step('5', 'No source call', 'x.py'), source_call: '' },
   ])
   expect(byTask.get('github-issues-tracker')?.map(item => item.id)).toEqual(['1', '2'])
   expect(byTask.get('slack-message-notifier')?.map(item => item.id)).toEqual(['3'])
@@ -175,7 +175,7 @@ it('shows each task\'s description, or says there is none', async () => {
 
 it('lists every step written in the code, with the latest run\'s record where it ran', () => {
   const code = [{ title: 'Fetch issues', description: 'Reads issues.', kind: 'script' as const, line: 1 }, { title: 'Write report', description: 'Writes the report.', kind: 'agent' as const, line: 9 }, { title: 'Save', kind: 'script' as const, line: 20 }]
-  const step = (id: string, name: string, status = 'completed'): RunPythonStep => ({ execution_id: 'e', id, name, started_at: '2026-01-01T00:00:00Z', status })
+  const step = (id: string, name: string, status = 'completed'): RunPythonStep => ({ execution_id: 'e', id, name, started_at: '2026-01-01T00:00:00Z', status, source_call: '', duration_ms: 0, log_note: '' })
   const rows = taskStepRows(code, [step('r1', 'fetch issues', 'failed'), step('r2', 'Made up while running')])
   expect(rows.map(row => row.title)).toEqual(['Fetch issues', 'Write report', 'Save', 'Made up while running'])
   expect(rows[0].recorded?.status).toBe('failed')

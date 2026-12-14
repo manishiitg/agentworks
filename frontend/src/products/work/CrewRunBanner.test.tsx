@@ -6,7 +6,7 @@ import { CrewRunBanner } from './CrewRunBanner'
 import type { RunFolderInfo, RunPythonStep } from '../../services/api-types'
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
-const step = (id: string, name: string, status: string, detail?: string): RunPythonStep => ({ execution_id: 'e', id, name, started_at: `2026-01-01T00:00:0${id}Z`, status, detail })
+const step = (id: string, name: string, status: string, detail?: string): RunPythonStep => ({ execution_id: 'e', id, name, started_at: `2026-01-01T00:00:0${id}Z`, status, detail, source_call: '', duration_ms: 0, log_note: '' })
 const run = (status: string, duration_ms = 4200) => ({ name: 'run-1', metadata: { status, duration_ms } }) as unknown as RunFolderInfo
 
 async function render(props: React.ComponentProps<typeof CrewRunBanner>) {
