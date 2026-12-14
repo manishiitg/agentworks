@@ -236,8 +236,10 @@ function clearStoppedForProjects(...projects: Array<string | undefined>) {
     stoppedTeamReads.clear()
     stoppedOnlineProjects.clear()
     stoppedMacBindings.clear()
+    dropMacBindingReads()
     return
   }
+  dropMacBindingReads(wanted)
   for (const [key, entry] of stoppedTeamReads) {
     if (wanted.has(entry.project) || (entry.localProject && wanted.has(entry.localProject))) {
       stoppedTeamReads.delete(key)
@@ -267,6 +269,7 @@ onChatIdentityInvalidate(() => {
   stoppedTeamReads.clear()
   stoppedOnlineProjects.clear()
   stoppedMacBindings.clear()
+  dropMacBindingReads()
   onlineProjectsSeen.clear()
   teamSideChatsRefusedUntil.clear()
 })
@@ -314,14 +317,60 @@ async function teamFetch<T>(target: TeamTarget, route: string, method: string, b
   return (response.status === 204 ? '' : raw === 'blob' ? await response.blob() : raw ? await response.text() : await response.json()) as T
 }
 
+type MacBinding = { connection: string; peer: string; side?: string }
+
+// One crew-sync binding read per identity + machine + project, shared by every caller (sidebar targets,
+// terminal targets, linked agents, side chats) instead of one read each (#8074). Not a timed cache: an
+// entry lives until the binding can change, which the server announces with a crew_panel notice for the
+// project (crewroot.OnSyncWritten, #8001), or until team-updated, a live-feed drop, a failed read or an
+// identity change.
+const macBindingReads = new Map<string, { project: string; read: Promise<MacBinding | undefined>; stop: () => void; callers: number }>()
+
+function dropMacBindingRead(key: string, why: string) {
+  const entry = macBindingReads.get(key)
+  if (!entry) return
+  macBindingReads.delete(key)
+  entry.stop()
+  // Before: one GET /api/crew-sync per caller (callers=); now one read for all of them (reads=1).
+  if (entry.callers > 1) console.info('[CREW_TEAM] event=mac_binding_shared', { project: entry.project, callers: entry.callers, reads: 1, reason: why })
+}
+
+function dropMacBindingReads(projects?: Set<string>) {
+  for (const [key, entry] of [...macBindingReads]) {
+    if (!projects || projects.has(entry.project)) dropMacBindingRead(key, projects ? 'team_updated' : 'reset')
+  }
+}
+
 /** A local or SSH machine's Crew is kept online through its crew-sync binding; undefined elsewhere. */
-async function macBinding(project: string, workspace = getRawActiveWorkspaceId()): Promise<{ connection: string; peer: string; side?: string } | undefined> {
+async function macBinding(project: string, workspace = getRawActiveWorkspaceId()): Promise<MacBinding | undefined> {
   const ssh = isSSHConnectionId(workspace)
   if (workspace !== 'local' && !ssh) return undefined
   const identity = captureChatIdentity()
   const key = `${identity}\x00${workspace}\x00${project}`
   const stopped = stoppedMacBindings.get(key)
   if (stopped) throw stopped.error
+  const shared = macBindingReads.get(key)
+  if (shared) {
+    shared.callers++
+    return shared.read.then(binding => binding && { ...binding })
+  }
+  const feed = liveFeed.forConnection?.(workspace, project) ?? liveFeed
+  const stopNotices = feed.subscribe(['crew_panel'], null, notice => {
+    if (!notice || notice.kind === 'crew_panel') dropMacBindingRead(key, 'crew_panel')
+  }, project)
+  // A dropped live feed can miss the notice, so the next caller reads again.
+  let feedStatus = feed.getStatus?.()
+  const stopStatus = feed.onStatus?.(status => {
+    if (feedStatus === 'live' && status !== 'live') dropMacBindingRead(key, 'feed_down')
+    feedStatus = status
+  })
+  const read = readMacBinding(project, workspace, ssh, identity, key)
+  macBindingReads.set(key, { project, read, stop: () => { stopNotices(); stopStatus?.() }, callers: 1 })
+  read.catch(() => { if (macBindingReads.get(key)?.read === read) dropMacBindingRead(key, 'read_failed') })
+  return read.then(binding => binding && { ...binding })
+}
+
+async function readMacBinding(project: string, workspace: string, ssh: boolean, identity: number, key: string): Promise<MacBinding | undefined> {
   const route = `/api/crew-sync/${encodeURIComponent(project)}`
   type Binding = { binding?: { connection_id: string; peer_project_id: string; side?: string } }
   let data: Binding
