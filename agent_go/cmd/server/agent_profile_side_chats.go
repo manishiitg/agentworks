@@ -234,6 +234,10 @@ func (api *StreamingAPI) sideChatsTimed(r *http.Request, userID string, slot pro
 		if tab.OwnerID == userID {
 			row.TeamNewInTeam = joinDefault(record)
 		}
+		if tab.Identity.ContinuedFromMac {
+			row.ContinuedFromMac = crewPersonShortName(tab.OwnerID)
+			logOnChange("continued_row|"+userID+"|"+record.ConversationKey, "[CONTINUE_ONLINE] event=sidebar_row project=%s chat=%s viewer=%s own=%t nested=%t", projectID, record.ConversationKey, userID, row.CanWrite, row.ForkedFrom != "")
+		}
 		if row.ForkedFrom != "" {
 			logOnChange("worker_mark|"+record.ConversationKey, "[WORKER] event=menu_mark chat=%s parent=%s worker=%t", record.ConversationKey, row.ForkedFrom, row.Worker)
 		}

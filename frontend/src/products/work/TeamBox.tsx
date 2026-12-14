@@ -72,7 +72,7 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId }: {
       ...teammates.filter(person => pairedIDs.has(person.user_id)).map(person => person.name),
       ...(agent?.pair?.active ? (agent.pair.people || []).filter(person => !teammates.some(t => t.user_id === person.user_id)).map(person => person.name) : []),
     ]
-  const pairedLine = isPaired ? (pairedNames.length > 0 ? `Paired with ${pairedNames.join(', ')}` : 'Paired') : ''
+  const pairedLine = isPaired ? (pairedNames.length > 0 ? `Can also reply: ${pairedNames.join(', ')}` : 'Others can reply') : ''
   // Who is reading this chat now (#4863): live faces come first, then paired teammates, then the rest.
   const chatShared = Boolean(agent && (Object.keys(grants).length > 0 || agent.in_team || agent.pair?.active))
   const live = useChatPresence(chatShared && mine ? target : undefined, agent?.id, sessionId)
@@ -172,7 +172,7 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId }: {
     useChatStore.getState().addToast(`Open ${agent?.name || 'this agent'}'s own chat and ask it to set up its purpose and limits.`, 'info')
   }
   const canChange = card?.ask ? card.ask.can_change : Boolean(agent?.can_change)
-  const fixedLine = !canChange ? (card?.ask?.fixed || agent?.fixed || '') : ''
+  const fixedLine = agent?.online_project && inTeam ? 'This chat belongs to the Team project.' : !canChange ? (card?.ask?.fixed || agent?.fixed || '') : ''
   const shareLine = inTeam
     ? 'Teammates can read this chat and ask its agent.'
     : 'Only you see this chat. You can still fork it to a teammate when needed.'
@@ -245,7 +245,7 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId }: {
         </span>)}</span>
         : <Users aria-hidden="true" className="h-3.5 w-3.5" />}
       <span className="max-sm:hidden">Team</span>
-      {isPaired && <span className="inline-flex items-center gap-1 rounded-full bg-success/15 px-1.5 text-[11px] font-medium text-success"><span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-success" />Paired</span>}
+      {isPaired && <span className="inline-flex items-center gap-1 rounded-full bg-success/15 px-1.5 text-[11px] font-medium text-success"><span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-success" />Others can reply</span>}
       {mine && !inTeam && <span className="rounded-full bg-muted px-1.5 text-[11px] max-sm:hidden">Private</span>}
       <ChevronDown aria-hidden="true" className="h-3 w-3 max-sm:hidden" />
     </button>

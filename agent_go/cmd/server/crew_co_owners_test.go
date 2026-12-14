@@ -677,6 +677,17 @@ func TestServerCoOwnersReachEachOthersAgents(t *testing.T) {
 	if inTeam, _ := crewServerCoOwnerRule("team", "other", made.ConversationKey); !inTeam {
 		t.Fatal("a chat made with New chat by someone working in a Team project did not start Team")
 	}
+	// #7987: a continuation must be registered on the destination before importing history.
+	continued := chat("other", "team:chat:continued")
+	if registerContinuedAgent(otherCtx, "team", "other", continued.ConversationKey, "Continued", onlineSpaceMine) {
+		t.Fatal("accepted a personal continuation in a Team project")
+	}
+	if !registerContinuedAgent(otherCtx, "team", "other", continued.ConversationKey, "Continued", onlineSpaceTeam) {
+		t.Fatal("missing destination registration for a continuation")
+	}
+	if a, ok := projectAgentForViewer(ownerCtx, "team", "owner", continued.ConversationKey); !ok || a.Session != continued.SessionID {
+		t.Fatal("continued agent unreachable by a teammate")
+	}
 	if _, err := defaultProjectOwners().RemoveUser("work", "test-team", "other"); err != nil {
 		t.Fatal(err)
 	}
