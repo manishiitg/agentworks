@@ -3,6 +3,8 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -176,5 +178,35 @@ func TestProjectGoalProgress(t *testing.T) {
 	}
 	if _, err := projectGoalOf(list, "g9"); err == nil {
 		t.Fatal("a task was tied to a goal that doesn't exist")
+	}
+}
+
+// Autopilot's lead sees the Team's context links only with autopilot_team_context on (test installations),
+// and only watchable links: Brain folders and pages stay out.
+func TestAutopilotTeamContextFollowsFlag(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	dir, err := crewTeamDir("p1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	book := teamSourceBook{Version: 2, Sources: []teamSource{
+		{ID: "ref-1", Kind: teamBrainKind, Title: "Team brain", Path: "Shared/Teams/p1"},
+		{ID: "ref-2", Kind: "Slack", Title: "#bugs", Purpose: "Bug reports", URL: "https://example.com/archives/C1"},
+	}}
+	raw, _ := json.Marshal(book)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "team-context.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AGENTWORKS_INSTALL_RING", "customer")
+	if refs := autopilotTeamContext("p1"); refs != nil {
+		t.Fatalf("flag off but got %v", refs)
+	}
+	t.Setenv("AGENTWORKS_INSTALL_RING", "test")
+	refs := autopilotTeamContext("p1")
+	if len(refs) != 1 || refs[0].Kind != "Slack" || refs[0].URL != "https://example.com/archives/C1" {
+		t.Fatalf("refs = %+v", refs)
 	}
 }
