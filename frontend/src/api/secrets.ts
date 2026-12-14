@@ -60,8 +60,10 @@ export const secretsApi = {
     const response = await api.get('/api/secrets/global/reveal', { params: { name } });
     return response.data;
   },
-  encrypt: async (value: string): Promise<{ encrypted: string }> => {
-    const response = await api.post('/api/secrets/encrypt', { value });
+  // A project key must be encrypted by the server that stores it: the ciphertext only opens there (#7990). Naming the
+  // project's workspace_path sends this request to the same server as storeWorkflowSecret; the server ignores it.
+  encrypt: async (value: string, workspacePath?: string): Promise<{ encrypted: string }> => {
+    const response = await api.post('/api/secrets/encrypt', workspacePath ? { value, workspace_path: workspacePath } : { value });
     return response.data;
   },
 

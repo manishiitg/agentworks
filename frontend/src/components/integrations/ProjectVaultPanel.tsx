@@ -276,7 +276,7 @@ export function ProjectVaultPanel({
       setError('')
       setNotice('')
       try {
-        const { encrypted } = await secretsApi.encrypt(newKeyValue)
+        const { encrypted } = await secretsApi.encrypt(newKeyValue, workspacePath)
         await secretsApi.storeWorkflowSecret(workspacePath, name, encrypted)
         setAddingKey(false)
         setNewKeyName('')
