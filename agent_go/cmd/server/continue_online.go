@@ -308,10 +308,12 @@ func (api *StreamingAPI) continueOnlineDestination(ctx context.Context, userID s
 		}
 		return
 	}
-	if pick != nil {
-		log.Printf("[AGENT_DESTINATION] event=pick_refused project=%s user=%s reason=server_target_changed", plan.macProject, userID)
-		plan.Problem = firstNonEmptyTrimmed(plan.Problem, "The chosen project is unavailable. Choose again from Continue online.")
+	if pick == nil {
+		plan.Problem = firstNonEmptyTrimmed(plan.Problem, "No Team project is available for this repository.")
+		return
 	}
+	log.Printf("[AGENT_DESTINATION] event=pick_refused project=%s user=%s reason=server_target_changed", plan.macProject, userID)
+	plan.Problem = firstNonEmptyTrimmed(plan.Problem, "The chosen project is unavailable. Choose again from Continue online.")
 }
 
 func (api *StreamingAPI) onlinePlaces(ctx context.Context, plan *continueOnlinePlan) []continuePlace {
@@ -321,13 +323,7 @@ func (api *StreamingAPI) onlinePlaces(ctx context.Context, plan *continueOnlineP
 		return nil
 	}
 	plan.conn, plan.team, plan.Server = conn, binding.PeerProjectID, conn.Name
-	var view struct {
-		OnlineProjects []struct {
-			ProjectID     string `json:"project_id"`
-			Name          string `json:"name"`
-			CanMakeAgents bool   `json:"can_make_agents"`
-		} `json:"online_projects"`
-	}
+	var view continueTeamView
 	if err := crewTeamRemoteJSON(ctx, local.UserID, conn, http.MethodGet, "/api/crew-teams/"+url.PathEscape(binding.PeerProjectID)+"/tab", nil, &view); err != nil {
 		plan.Problem = firstNonEmptyTrimmed(plan.Problem, conn.Name+" could not be reached: "+laptopActionErrorText(err.Error()))
 		return nil
@@ -340,7 +336,29 @@ func (api *StreamingAPI) onlinePlaces(ctx context.Context, plan *continueOnlineP
 		mine.Project = personal.Project
 		mine.ProjectName = firstNonEmptyTrimmed(personal.Name, mineSpaceName(plan.macName))
 	}
-	shared := continuePlace{Kind: "server", Space: "team", Name: "Team", Team: plan.team, Connection: conn.ID}
+	shared := view.teamPlace(plan.team, conn.ID)
+	if !view.Team.On && mine.Problem == "" {
+		logOnChange("continue_destination|"+plan.macProject+"|"+conn.ID, "[CONTINUE_ONLINE] event=destination team_off=true picked=mine project=%s team=%s", plan.macProject, plan.team)
+	}
+	return []continuePlace{mine, shared}
+}
+
+type continueTeamView struct {
+	Team struct {
+		On bool `json:"on"`
+	} `json:"team"`
+	CanSwitch      bool                       `json:"can_switch"`
+	CanLeave       bool                       `json:"can_leave"`
+	OnlineProjects []crewTeamTabOnlineProject `json:"online_projects"`
+}
+
+func (view continueTeamView) teamPlace(team, connection string) continuePlace {
+	shared := continuePlace{Kind: "server", Space: "team", Name: "Team", Team: team, Connection: connection}
+	// Only the owner or a joined member can add this Team to a new project.
+	if !view.Team.On || !(view.CanSwitch || view.CanLeave) {
+		shared.Problem = "The Team is unavailable for this chat."
+		return shared
+	}
 	switch len(view.OnlineProjects) {
 	case 0:
 		shared.ProjectName = "Create the Team online project"
@@ -355,7 +373,7 @@ func (api *StreamingAPI) onlinePlaces(ctx context.Context, plan *continueOnlineP
 	default:
 		shared.Problem = "Ask the owner to keep one Team online project."
 	}
-	return []continuePlace{mine, shared}
+	return shared
 }
 
 func mineSpaceRoute(team string) string {
@@ -374,12 +392,22 @@ func (api *StreamingAPI) createContinuationProject(ctx context.Context, user str
 	return string(data), err
 }
 
+func continuationSpace(t crewTeam, c *UserClaims, project string) string {
+	if t.On && t.member(c.UserID) && t.hasProject(project) {
+		return onlineSpaceTeam
+	}
+	if continueOwnSpace(t, c, project) {
+		return onlineSpaceMine
+	}
+	return ""
+}
+
 func continueOwnSpace(t crewTeam, c *UserClaims, project string) bool {
-	if !websiteDeviceClaims(c) || !t.On || !t.member(c.UserID) || len(t.Projects) > 1 {
+	if !websiteDeviceClaims(c) || !t.member(c.UserID) || (t.On && len(t.Projects) > 1) {
 		return false
 	}
 	key := "team:" + t.ProjectID
-	if len(t.Projects) == 1 {
+	if t.On && len(t.Projects) == 1 {
 		key = t.Projects[0].ProjectID
 	}
 	rec, ok := crewOwnerRecord(project)
@@ -1110,20 +1138,17 @@ func (api *StreamingAPI) handleContinueFromMac(w http.ResponseWriter, r *http.Re
 		return
 	}
 	project := strings.TrimSpace(in.ProjectID)
-	t, err := readCrewTeam(team)
-	if err != nil || !t.On || !t.member(claims.UserID) || (!t.hasProject(project) && !continueOwnSpace(t, claims, project)) {
+	t, err := readCrewTeamOrNew(team, claims.UserID)
+	in.space = continuationSpace(t, claims, project)
+	if err != nil || in.space == "" {
 		log.Printf("[CONTINUE_ONLINE] event=handoff_refused team=%s actor=%s project=%s reason=project_not_in_team read_err=%t team_on=%t member=%t has_project=%t", team, actor, project, err != nil, err == nil && t.On, err == nil && t.member(claims.UserID), err == nil && t.hasProject(project))
 		externalError(w, 404, "project_not_in_team", "That online project isn't used by this Team now.")
 		return
 	}
-	if !crewTeamProjectMakerAllowed(t, project, claims.UserID) && !continueOwnSpace(t, claims, project) {
+	if in.space == onlineSpaceTeam && !crewTeamProjectMakerAllowed(t, project, claims.UserID) {
 		log.Printf("[CONTINUE_ONLINE] event=handoff_refused team=%s actor=%s project=%s reason=not_in_project", team, actor, project)
 		externalError(w, 403, "not_in_project", "Only people who work in that project make agents there. Ask "+crewOwnerDisplayName(ownerOfCrewProjectID(project))+" to add you.")
 		return
-	}
-	in.space = onlineSpaceTeam
-	if !t.hasProject(project) {
-		in.space = onlineSpaceMine
 	}
 	log.Printf("[ONLINE_SPACE] event=continuation_choice team=%s project=%s actor=%s space=%s new=%t", team, project, claims.UserID, in.space, in.ChatID == "")
 	api.startContinuedChat(w, r, claims, team, project, in)
@@ -1283,8 +1308,8 @@ func (api *StreamingAPI) handleContinueFromMacCheck(w http.ResponseWriter, r *ht
 		return
 	}
 	actor := logUsernameForUserID(claims.UserID)
-	t, err := readCrewTeam(team)
-	if err != nil || !t.On || !t.member(claims.UserID) || (!t.hasProject(project) && !continueOwnSpace(t, claims, project)) {
+	t, err := readCrewTeamOrNew(team, claims.UserID)
+	if err != nil || continuationSpace(t, claims, project) == "" {
 		logOnChange("continue_online_check_refused|project|"+team+"|"+project+"|"+claims.UserID, "[CONTINUE_ONLINE] event=check_refused team=%s actor=%s project=%s reason=project_not_in_team read_err=%t team_on=%t member=%t has_project=%t", team, actor, project, err != nil, err == nil && t.On, err == nil && t.member(claims.UserID), err == nil && t.hasProject(project))
 		externalError(w, 404, "project_not_in_team", "That online project isn't used by this Team now.")
 		return

@@ -50,11 +50,13 @@ func mineSource(c *UserClaims, source, via string) (key, own, reason string) {
 	case "mac":
 		return "mac:" + source, "", ""
 	case "team":
-		t, err := readCrewTeam(source)
-		if err != nil || !t.On || !t.member(c.UserID) {
+		// A bound Mac without a running Team still has an owner. Never
+		// follow dormant Team links or use a former member's access.
+		t, err := readCrewTeamOrNew(source, c.UserID)
+		if err != nil || !t.member(c.UserID) {
 			return "", "", "team_unavailable"
 		}
-		if len(t.Projects) == 0 {
+		if !t.On || len(t.Projects) == 0 {
 			return "team:" + source, "", ""
 		}
 		if len(t.Projects) != 1 {

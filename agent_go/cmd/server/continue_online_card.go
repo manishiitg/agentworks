@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -541,6 +542,24 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 		finish(n, "Machine project checked")
 	}
 	if plan.NewProject && plan.ProjectID == "" {
+		// A proposal can sit open while the Team is switched off or linked
+		// elsewhere. Do not create a project for a stale destination.
+		if plan.Space == onlineSpaceTeam {
+			n := step("Checking the Team")
+			check := &continueOnlinePlan{macProject: plan.macProject, macName: plan.macName}
+			places := api.onlinePlaces(ctx, check)
+			if check.conn.ID != conn.ID || check.team != plan.team || check.conn.User.ID != conn.User.ID ||
+				!slices.ContainsFunc(places, func(p continuePlace) bool {
+					return p.Space == onlineSpaceTeam && p.Problem == "" && p.Project == ""
+				}) {
+				fail(n, "team_destination_changed", "Team unavailable or already linked", "The Team changed. Nothing moved. Open Continue online again.")
+				return
+			}
+			finish(n, "Team checked")
+		}
+		if stopped() {
+			return
+		}
 		n := step("Making " + plan.ProjectName)
 		made, err := api.createContinuationProject(ctx, userID, plan)
 		var created struct {
