@@ -19,8 +19,14 @@ import (
 	"github.com/manishiitg/multi-llm-provider-go/pkg/projectfile"
 )
 
+type skillCommandGroup struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
 type nativeSkillChoice struct {
-	ArgumentHint string `json:"argument_hint,omitempty"`
+	Group        *skillCommandGroup `json:"group,omitempty"`
+	ArgumentHint string             `json:"argument_hint,omitempty"`
 	pluginPath   string
 	ID           string `json:"id"`
 	Name         string `json:"name"`
@@ -67,6 +73,7 @@ func mcpSessionSkillChoices(sessionID, provider string, listed map[string]bool) 
 			Name:        item.QualifiedName,
 			Description: item.Entry.Description,
 			Source:      "MCP server: " + item.ServerAlias,
+			Group:       &skillCommandGroup{ID: "mcp:" + item.ServerName, Name: item.ServerAlias},
 			Provider:    provider,
 		})
 	}
@@ -184,12 +191,14 @@ func currentNativeSkillChoices(snapshot runtimeSkillsResponse, requestedProvider
 				continue
 			}
 			listed[skill.Name] = true
+			var group *skillCommandGroup
 			source := "Your skills"
 			if skill.Plugin != "" {
 				source = "From plugin: " + skill.Plugin
+				group = &skillCommandGroup{ID: "native:" + skill.PluginKey, Name: skill.Plugin}
 			}
 			hash := sha256.Sum256([]byte(snapshot.SessionID + "\x00" + snapshot.Provider + "\x00personal\x00" + skill.Path))
-			out.Skills = append(out.Skills, nativeSkillChoice{ID: hex.EncodeToString(hash[:16]), Name: skill.Name, Description: skill.Description, Source: source, Provider: snapshot.Provider, NativePath: skill.Path})
+			out.Skills = append(out.Skills, nativeSkillChoice{ID: hex.EncodeToString(hash[:16]), Name: skill.Name, Description: skill.Description, Source: source, Group: group, Provider: snapshot.Provider, NativePath: skill.Path})
 		}
 	}
 	appendMCPSkills()

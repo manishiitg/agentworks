@@ -75,7 +75,7 @@ export interface PackageAction {
   digest?: string
   selected?: string[]
 }
-export interface PackageResponse { plugins?: { id: string; digest: string; state: string }[]; personal_available?: boolean; personal?: PluginRecord[]; inventory?: Record<string, PluginInventory>; installed: PluginRecord[]; preview?: PackageRelease & { choices?: string[] } }
+export interface PackageResponse { resolved_scope?: PluginInventory['scope']; plugins?: { id: string; digest: string; state: string }[]; personal_available?: boolean; personal?: PluginRecord[]; inventory?: Record<string, PluginInventory>; installed: PluginRecord[]; preview?: PackageRelease & { choices?: string[] } }
 
 export const skillsApi = {
   packages: async (workspacePath: string, request: PackageAction): Promise<PackageResponse> => {
@@ -176,7 +176,7 @@ export interface DiscoveredSkill {
   document?: string; files?: string[]
 }
 export interface NativeSkillDiscovery { skills: DiscoveredSkill[]; message: string }
-export interface NativeSkillChoice { argument_hint?: string; id: string; name: string; description: string; source: string; provider: string }
+export interface NativeSkillChoice { group?: { id: string; name: string }; argument_hint?: string; id: string; name: string; description: string; source: string; provider: string }
 export interface NativeSkillCatalog { skills: NativeSkillChoice[]; provider: string; prepared: boolean; supported: boolean; message: string }
 
 export default skillsApi;

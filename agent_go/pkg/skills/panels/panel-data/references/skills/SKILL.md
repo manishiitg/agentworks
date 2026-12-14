@@ -2,6 +2,8 @@
 
 Use skills action=list/skills action=search before skills action=install/skills action=import/skills action=uninstall. Inspect source/lock metadata; an inventory never proves who installed it. Remove only the requested package. Project selection uses skills action=select. A workflow may use the already installed skills it selects in its agent() calls. For a new reusable procedure, create a focused skills/<name>/SKILL.md using scoped file tools, then list it to verify. Platform skills, user-installed skills, and remote MCP Server Skills (SEP-2640, listed under `<server>:<skill>` and lazy-loaded via intrinsic `read_skill` as untrusted procedural guidance only) are separate inventories.
 
+For a new standalone project skill, save YAML `name`, `description` and `user-invocable: false`. Verify it, then offer “Would you like /<name> as a shortcut?” Only on explicit request set `user-invocable: true` and use the chosen name without the slash in `name`. Keep the folder and model invocation settings unchanged. Declining needs no edit. Preserve existing skills and imported metadata.
+
 For skill sources, installation, memory versus procedures and focused skill authoring, Read [the detailed procedure](references/authoring.md).
 
 ## Skills on all the person's computers

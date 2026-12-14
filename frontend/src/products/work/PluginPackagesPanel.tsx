@@ -19,7 +19,9 @@ export function PluginPackagesPanel({ workspacePath, onChanged, packageId }: { w
   const [records, setRecords] = useState<PluginRecord[]>([])
   const [source, setSource] = useState('')
   const [personalAvailable, setPersonalAvailable] = useState(false)
-  const [target, setTarget] = useState<'project' | 'personal'>('project')
+  const [target, setTarget] = useState<'default' | 'project' | 'personal'>('default')
+  const needsChoice = !personalAvailable && target !== 'project'
+  const scope = target === 'default' ? undefined : target
   const [preview, setPreview] = useState<PackageRelease>()
   const [choices, setChoices] = useState<string[]>([])
   const [selected, setSelected] = useState<string[]>([])
@@ -43,7 +45,7 @@ export function PluginPackagesPanel({ workspacePath, onChanged, packageId }: { w
       const result = await skillsApi.packages(workspacePath, { ...request, include_inventory: true })
       if (seq !== ticket.current) return
       setPersonalAvailable(!!result.personal_available)
-      if (!result.personal_available) setTarget('project')
+      if (!result.personal_available || request.action === 'install') setTarget('default')
       const all: PluginRecord[] = [
         ...result.installed.map(r => ({ ...r, scope: 'project' as const })),
         ...(result.personal ?? []).map(r => ({ ...r, scope: 'personal' as const })),
@@ -53,6 +55,10 @@ export function PluginPackagesPanel({ workspacePath, onChanged, packageId }: { w
         return inventory?.digest === record.current.digest ? { ...record, inventory } : record
       }))
       const next = result.preview
+      if (next?.skills && !request.scope) {
+        if (!result.resolved_scope) throw new Error('Could not verify installation scope. Choose a scope explicitly.')
+        request = { ...request, scope: result.resolved_scope }
+      }
       inspected.current = next ? request : { action: 'inspect' }
       setChoices(next?.choices ?? [])
       setPreview(next?.choices?.length ? undefined : next)
@@ -135,21 +141,25 @@ export function PluginPackagesPanel({ workspacePath, onChanged, packageId }: { w
         {choices.map(c => <button type="button" className={button} key={c} onClick={() => void run({ ...inspected.current, choice: c })}>{c}</button>)}
         <button type="button" className={button} onClick={() => void run({ action: 'list' })}>Cancel</button>
       </> : <>
-        {!packageId && <form className="space-y-2" onSubmit={e => { e.preventDefault(); void run({ action: 'inspect', scope: target, source: source.trim() }) }}>
-          {personalAvailable && <label className="block text-xs">Install for{' '}
-            <select className="rounded border border-border bg-background p-1" value={target} onChange={e => setTarget(e.target.value === 'personal' ? 'personal' : 'project')}>
+        {!packageId && <form className="space-y-2" onSubmit={e => { e.preventDefault(); if (!needsChoice) void run({ action: 'inspect', scope, source: source.trim() }) }}>
+          {!personalAvailable && !busy && <p>Personal installation is unavailable here. Choose this project only to continue.</p>}
+          <label className="block text-xs">Install for{' '}
+            <select className="rounded border border-border bg-background p-1" value={needsChoice ? '' : target} onChange={e => setTarget(e.target.value as typeof target)}>
+              {personalAvailable ? <>
+                <option value="default">For me · My projects on this host (keep existing pins)</option>
+                <option value="personal">Personal copy even if pinned here</option>
+              </> : <option value="" disabled>Choose scope</option>}
               <option value="project">This project only</option>
-              <option value="personal">For me · My projects on this host</option>
             </select>
-          </label>}
+          </label>
           <label className="block text-xs">Public GitHub URL or plugin@owner/repo
             <input className="mt-1 w-full rounded-md border border-border bg-background p-2" value={source} onChange={e => setSource(e.target.value)} placeholder="owner/repository" />
           </label>
           <div className="flex flex-wrap items-center gap-2">
-            <button className={primary} disabled={!source.trim()}>Inspect plugin</button>
-            <label className="text-xs">or ZIP <input type="file" className="max-w-48" accept=".zip" onChange={e => {
+            <button className={primary} disabled={needsChoice || !source.trim()}>Inspect plugin</button>
+            <label className="text-xs">or ZIP <input type="file" disabled={needsChoice} className="max-w-48" accept=".zip" onChange={e => {
               const file = e.target.files?.[0]
-              if (file) void run({ action: 'inspect', scope: target }, file)
+              if (file) void run({ action: 'inspect', scope }, file)
               e.target.value = ''
             }} /></label>
           </div>

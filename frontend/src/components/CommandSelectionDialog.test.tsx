@@ -23,14 +23,33 @@ it('keeps app commands first, name-matched skills next and the Skills entry last
  const skills=options[2] as HTMLElement
  await act(async () => skills.click())
  expect(select).toHaveBeenCalledWith('__skills__')
- const grouped = ['A', 'A', 'B'].map((skillGroup, i) => ({ ...cmd('__native_skill:' + i, '/check-' + i), skillGroup }))
- await act(async () => root.render(<CommandSelectionDialog {...props} searchQuery="" skillCommands={grouped} />))
- const list = document.querySelector('[role="listbox"]')!
- expect([...list.querySelectorAll('[role="presentation"]')].map(el => el.textContent)).toEqual(['A', 'B'])
- expect(list.querySelectorAll('[role="option"]')).toHaveLength(5)
- await act(async () => list.querySelectorAll<HTMLElement>('[role="option"]')[4].click())
- expect(select).toHaveBeenCalledWith('__native_skill:2')
- await act(async () => root.render(<CommandSelectionDialog {...props} searchQuery="under" skillCommands={[cmd('__native_skill:opaque','plugin:understand'),cmd('__skills__','Skills…')]} />))
+ const grouped = [
+  { id: 'plugin:a', name: 'Notes' }, undefined, { id: 'native:b', name: 'Helpers' },
+  { id: 'plugin:a', name: 'Notes' }, { id: 'plugin:c', name: 'Notes' },
+  { id: 'mcp:d', name: 'Notes' }, { id: 'plugin:e', name: 'Your commands' },
+ ].map((skillGroup, i) => ({
+  ...cmd('__native_skill:' + i, '/check'), skillGroup,
+ }))
+ const commands: CommandDefinition[] = [{ ...cmd('mine'), source: 'user' }, cmd('fork')]
+ await act(async () => root.render(<CommandSelectionDialog {...props} commands={commands} searchQuery="" skillCommands={grouped} />))
+ const list = host.querySelector('[role="listbox"]')!
+ const headings = () => [...list.querySelectorAll('[role="presentation"]')].map(el => el.textContent)
+ expect(headings()).toEqual(['AgentWorks', 'Your commands', 'Notes', 'Helpers', 'Notes', 'Notes', 'Your commands'])
+ expect([...list.querySelectorAll('[role="option"]')].map(el => el.getAttribute('data-id'))).toEqual([
+  'fork', 'mine', '__native_skill:1', '__native_skill:0', '__native_skill:3', '__native_skill:2', '__native_skill:4', '__native_skill:5', '__native_skill:6',
+ ])
+ const press = async (key: string) => act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key })) })
+ await press('ArrowDown')
+ await press('ArrowDown')
+ await press('ArrowDown')
+ await press('Enter')
+ expect(select).toHaveBeenLastCalledWith('__native_skill:0')
+ // A partial match in the first section must not steal Enter from an exact match.
+ await act(async () => root.render(<CommandSelectionDialog {...props} commands={[...commands, cmd('mine-more')]} searchQuery="mine" />))
+ await press('Enter')
+ expect(select).toHaveBeenLastCalledWith('mine')
+ await act(async () => root.render(<CommandSelectionDialog {...props} searchQuery="under" skillCommands={[{ ...cmd('__native_skill:opaque','plugin:understand'), skillGroup: { id: 'native:b', name: 'Helpers' } },cmd('__skills__','Skills…')]} />))
+ expect(headings()).toEqual(['Helpers'])
  const skill=document.querySelector<HTMLElement>('[role="option"]')!
  expect(skill.textContent).toContain('plugin:understand')
  await act(async () => skill.click())
@@ -69,14 +88,14 @@ it('previews admitted commands on hover and uses the existing search and select 
   expect(choose).not.toHaveBeenCalled()
   expect(search).not.toHaveBeenCalled()
   await act(async () => item('/fork')!.click())
-  expect(choose).toHaveBeenCalledTimes(1)
+  await vi.waitFor(() => expect(choose).toHaveBeenCalledTimes(1))
   expect(choose).toHaveBeenCalledWith('fork')
   expect(search).not.toHaveBeenCalled()
 
   await render()
   await act(async () => item('Slash commands')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })))
   await act(async () => item('Search all commands')!.click())
-  expect(search).toHaveBeenCalledTimes(1)
+  await vi.waitFor(() => expect(search).toHaveBeenCalledTimes(1))
   expect(choose).toHaveBeenCalledTimes(1)
  } finally { await act(async () => root.unmount()); host.remove() }
 })

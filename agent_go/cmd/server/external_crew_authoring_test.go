@@ -30,6 +30,44 @@ func crewAuthoringFile(t *testing.T, env triggerLinkEnv, path string) string {
 	return env.mock.files[path]
 }
 
+func TestChatSkillCreationDefaultsToGuidanceOnly(t *testing.T) {
+	f, _ := newExternalCrewCommandFixture(t)
+	write := func(rel, body string) string {
+		t.Helper()
+		code, out := externalCrewRequest(t, triggerLinkEnv{api: f.api}, crewWriter("owner"), "write_crew_file", map[string]any{
+			"crew_id": "team", "path": rel, "content": body,
+		})
+		if code != 200 {
+			t.Fatalf("write %s: %d %v", rel, code, out)
+		}
+		return f.read(t, externalCommandCrewRoot+"/"+rel)
+	}
+	const doc = "---\nname: review\ndescription: Review changes\ncustom: preserved\n---\nReview the diff."
+	const rel = "skills/review/SKILL.md"
+	got := write(rel, doc)
+	front, body, err := skills.ParseSkillFile(got)
+	if err != nil || front.UserInvocable == nil || *front.UserInvocable || front.DisableModelInvocation || body != "Review the diff." || !strings.Contains(got, "custom: preserved") {
+		t.Fatalf("new skill must remain readable without registering a command: %q (%v)", got, err)
+	}
+	if changed := write(rel, doc+" Updated."); changed != got+" Updated." {
+		t.Fatal("ordinary rewrite enabled a command")
+	}
+	const encodedPath = "skills/encoded/SKILL.md"
+	code, out := externalCrewRequest(t, triggerLinkEnv{api: f.api}, crewWriter("owner"), "write_crew_file", map[string]any{
+		"crew_id": "team", "path": encodedPath, "content_base64": base64.StdEncoding.EncodeToString([]byte(strings.Replace(doc, "review", "encoded", 1))),
+	})
+	if code != 200 || !strings.Contains(f.read(t, externalCommandCrewRoot+"/"+encodedPath), "user-invocable: false") {
+		t.Fatalf("encoded skill did not default to guidance: %d %v", code, out)
+	}
+	optIn := strings.Replace(doc, "name: review", "name: audit\nuser-invocable: true", 1)
+	if got := write("skills/audit/SKILL.md", optIn); got != optIn {
+		t.Fatal("lost explicit opt-in")
+	}
+	if got := write("skills/review/references/SKILL.md", doc); got != doc {
+		t.Fatal("rewrote a supporting document")
+	}
+}
+
 func TestExternalCrewAuthoringRoundTrip(t *testing.T) {
 	ensureProjectStateRoot(t)
 	env := newTriggerLinkEnv(t)

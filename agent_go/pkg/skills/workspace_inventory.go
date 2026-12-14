@@ -355,8 +355,8 @@ func PluginRequest(ctx context.Context, workspaceAPIURL, root string, input plug
 	if strings.HasPrefix(input.Source, "company-plugin:") {
 		input.Action = "catalog:" + input.Action
 	}
-	if input.Scope == "personal" {
-		input.Action = "personal:" + input.Action
+	if input.Scope == "personal" || input.Scope == "default" {
+		input.Action = input.Scope + ":" + input.Action
 	}
 	var result map[string]any
 	err := workspaceSkillCall(ctx, workspaceAPIURL, "plugins", struct {

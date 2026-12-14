@@ -32,7 +32,11 @@ func TestPluginCompatibility(t *testing.T) {
 	v := codingCLIVersion{installed: "1.0.0", status: "supported"}
 	cat.adapter = pluginAdapterFor(provider, "app-server", v)
 	sk.Frontmatter.ArgumentHint = "Optional topic"
+	sk.Source = "Tools"
 	native := cat.pluginChoice(sk, provider)
+	if native.Group == nil || native.Group.ID != "plugin:tools" || native.Group.Name != "Tools" {
+		t.Fatal("picker must group by plugin identity, not its display name")
+	}
 	if native.ArgumentHint != sk.Frontmatter.ArgumentHint {
 		t.Fatal("picker lost argument hint")
 	}

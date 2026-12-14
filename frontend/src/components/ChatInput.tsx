@@ -1668,7 +1668,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     const matches: CommandDefinition[] = showCommandDialog
       ? slashSkills(nativeSkillCatalog.catalog.skills, commandSearchQuery).map(skill => ({
         command: '__native_skill:' + skill.id, label: '/' + skill.name, description: skill.description,
-        skillGroup: skill.source, icon: <Wand2 size={16} />, source: 'builtin', execute: () => {},
+        skillGroup: skill.group, icon: <Wand2 size={16} />, source: 'builtin', execute: () => {},
       })) : []
     return [...matches, { command: '__skills__', label: 'Skills…', description: 'Browse and refresh skills', icon: <Wand2 size={16} />, source: 'builtin', execute: () => {} }]
   }, [activeTab?.metadata?.agentProfileId, slashCommands, showCommandDialog, commandSearchQuery, nativeSkillCatalog.catalog.skills])

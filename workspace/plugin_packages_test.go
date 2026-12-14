@@ -283,8 +283,8 @@ func TestPersonalPluginScopes(t *testing.T) {
 	}
 	install := func(scope, name string) pluginRecord {
 		prefix := ""
-		if scope == "personal" {
-			prefix = "personal:"
+		if scope == "personal" || scope == "default" {
+			prefix = scope + ":"
 		}
 		in := map[string]any{"scope": scope, "action": prefix + "inspect", "archive": buf.Bytes()}
 		var result pluginResult
@@ -293,7 +293,7 @@ func TestPersonalPluginScopes(t *testing.T) {
 		}
 		in["digest"] = result.Preview.Digest
 		in["selected"] = []string{name}
-		if scope == "personal" {
+		if scope == "personal" || scope == "default" {
 			in["scope"] = "project"
 			in["action"] = "install"
 			call("first", "owner", "/plugins", in, 400)
@@ -303,12 +303,22 @@ func TestPersonalPluginScopes(t *testing.T) {
 		if err := json.Unmarshal([]byte(call("first", "owner", "/plugins", in, 200)), &result); err != nil {
 			t.Fatal(err)
 		}
-		if scope == "personal" {
+		if scope == "personal" || scope == "default" {
 			return result.Personal[0]
 		}
 		return result.Installed[0]
 	}
-	own := install("personal", "demo")
+	defaultPreview := func(want string) {
+		t.Helper()
+		in := map[string]any{"scope": "default", "action": "default:inspect", "archive": buf.Bytes()}
+		call("first", "", "/plugins", in, 400)
+		var result pluginResult
+		if err := json.Unmarshal([]byte(call("first", "owner", "/plugins", in, 200)), &result); err != nil || result.ResolvedScope != want {
+			t.Fatalf("default scope = %s, want %s: %v", result.ResolvedScope, want, err)
+		}
+	}
+	defaultPreview("personal")
+	own := install("default", "demo")
 	check := func(project, actor string, want bool) {
 		t.Helper()
 		if strings.Contains(call(project, actor, "/list", map[string]any{}, 200), "private-guide") != want {
@@ -338,6 +348,23 @@ func TestPersonalPluginScopes(t *testing.T) {
 	call("first", "owner", "/plugins", visibility, 200)
 	check("first", "owner", true)
 	pin := install("project", "other")
+	defaultPreview("project")
+	// A damaged personal listing cannot strand a valid project preview without its scope.
+	indices, err := filepath.Glob(filepath.Join(state, "personal-plugins", "*", ".plugin-packages", "index.json"))
+	if err != nil || len(indices) != 1 {
+		t.Fatalf("personal index: %v %v", indices, err)
+	}
+	backup, err := os.ReadFile(indices[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(indices[0], []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	defaultPreview("project")
+	if err := os.WriteFile(indices[0], backup, 0600); err != nil {
+		t.Fatal(err)
+	}
 	check("first", "owner", false)
 	check("second", "owner", true)
 	remove := map[string]any{"action": "remove", "id": pin.Current.ID, "base": pin.Current.Digest}

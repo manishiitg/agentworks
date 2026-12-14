@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"log"
 	"path/filepath"
 	"strings"
 
@@ -97,17 +98,56 @@ func (w skillWorkspace) managePackages(actor string, r pluginbundle.Request, b p
 		return pluginResult{}, err
 	}
 	personal, ok := w.personalStore(actor)
+	// Resolve under the same lock as the write, after the source has supplied
+	// its stable ID. Reuse this index for the project listing or mutation.
+	var index pluginIndex
+	projectID := ""
+	if w.crew != nil {
+		projectID = w.crew.ID
+	}
+	requested := r.Scope
+	logScope := func(reason string) {
+		log.Printf("[PLUGINS] event=scope project=%q actor=%q plugin=%q action=%q requested=%q resolved=%q reason=%s", projectID, actor, b.ID, r.Action, requested, r.Scope, reason)
+	}
+	if r.Scope == "default" {
+		if !ok || (r.Action != "inspect" && r.Action != "install") {
+			logScope("personal_unavailable")
+			return pluginResult{}, errors.New("personal scope unavailable; choose this project explicitly")
+		}
+		index, err = w.pluginIndex()
+		if err != nil {
+			logScope("project_index_unavailable")
+			return pluginResult{}, err
+		}
+		r.Scope = "personal"
+		if _, pinned := index[b.ID]; pinned {
+			r.Scope = "project"
+			logScope("existing_pin")
+		} else {
+			logScope("new_install")
+		}
+	}
 	private := r.Scope == "personal"
 	if !private && (r.Action == "hide" || r.Action == "show") {
+		logScope("personal_required")
 		return pluginResult{}, errors.New("only personal plugins can be hidden")
 	}
 	if private && !ok || !private && r.Scope != "" && r.Scope != "project" {
+		logScope("scope_unavailable")
 		return pluginResult{}, errors.New("plugin scope unavailable")
 	}
 	if !ok {
 		// Other project builders never get the owner's publication metadata.
 		w.hideCatalog = true
-		return w.changePlugin(r, b, policy)
+		result, err := w.changePlugin(r, b, policy)
+		result.ResolvedScope = r.Scope
+		return result, err
+	}
+	changeProject := func(req pluginbundle.Request) (pluginResult, error) {
+		if index != nil {
+			return w.changeIndexedPlugin(index, req, b, policy)
+		}
+		return w.changePlugin(req, b, policy)
 	}
 	list := pluginbundle.Request{Action: "list", IncludeInventory: r.IncludeInventory}
 	projectReq, personalReq := r, list
@@ -118,7 +158,7 @@ func (w skillWorkspace) managePackages(actor string, r pluginbundle.Request, b p
 	// Read the non-target first so a failed listing cannot hide a successful write.
 	var project, own pluginResult
 	if private {
-		project, err = w.changePlugin(projectReq, b, policy)
+		project, err = changeProject(projectReq)
 		if err == nil {
 			own, err = personal.changePlugin(personalReq, b, policy)
 		}
@@ -126,13 +166,19 @@ func (w skillWorkspace) managePackages(actor string, r pluginbundle.Request, b p
 	} else {
 		own, err = personal.changePlugin(personalReq, b, policy)
 		if err != nil {
-			return w.changePlugin(projectReq, b, policy)
+			if r.Action != "list" {
+				logScope("personal_listing_unavailable")
+			}
+			project, err = changeProject(projectReq)
+			project.ResolvedScope = r.Scope
+			return project, err
 		}
-		project, err = w.changePlugin(projectReq, b, policy)
+		project, err = changeProject(projectReq)
 	}
 	if err != nil {
 		return pluginResult{}, err
 	}
+	project.ResolvedScope = r.Scope
 	project.PersonalAvailable = true
 	project.Personal = own.Installed
 	if len(own.Inventory) > 0 {

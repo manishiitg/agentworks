@@ -42,9 +42,12 @@ func projectPluginRequest(ctx context.Context, root string, input pluginbundle.R
 	if ctx.Value(pluginToolCallKey{}) != nil && !isOwnerOriginatedTurn(chatSessionIDFromContext(ctx), actor) {
 		actor = ""
 	}
-	if input.Scope == "personal" && actor == "" {
+	if input.Scope == "" && (input.Action == "inspect" || input.Action == "install") {
+		input.Scope = "default"
+	}
+	if (input.Scope == "personal" || input.Scope == "default") && actor == "" {
 		log.Printf("[PLUGINS] event=refused project=%s reason=personal_owner_required", root)
-		return nil, fmt.Errorf("use your own project chat to manage personal plugins")
+		return nil, fmt.Errorf("personal plugins require your own project chat; choose project explicitly for this project only")
 	}
 	ctx = skills.WithPluginActor(ctx, actor)
 	result, err := skills.PluginRequest(ctx, getWorkspaceAPIURL(), ref.Root, input)
@@ -59,7 +62,7 @@ func projectPluginRequest(ctx context.Context, root string, input pluginbundle.R
 		}
 	}
 	if input.Action != "list" {
-		log.Printf("[PLUGINS] event=package scope=%q action=%q user=%s project=%s selected=%d", input.Scope, input.Action, user.UserID, ref.Root, len(input.Selected))
+		log.Printf("[PLUGINS] event=package scope=%q resolved=%v action=%q user=%s project=%s selected=%d", input.Scope, result["resolved_scope"], input.Action, user.UserID, ref.Root, len(input.Selected))
 	}
 	return result, nil
 }
