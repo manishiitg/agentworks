@@ -4,7 +4,7 @@ import { useLiveRefetch } from '../../hooks/useLiveRefetch'
 import { SidebarPlace } from './SidebarPlace'
 import { useProjectDisclosure, sidebarPreferenceScope, type SidebarPreferenceScope } from './useProjectDisclosure'
 import { useEffect, useMemo, useState } from 'react'
-import { ChevronRight, CirclePlay, LayoutGrid, MessageSquare, Plus, Table2 } from 'lucide-react'
+import { ChevronRight, CirclePlay, Cloud, LayoutGrid, MessageSquare, Plus, Table2, Trash2 } from 'lucide-react'
 import api from '../../services/api'
 import { crewDashboardsTab, crewTerminalTarget } from '../../products/work/teamApi'
 import { projectDashboardKey, useProjectDashboardPage, type ProjectDashboardPage } from '../../products/work/projectDashboardOpen'
@@ -75,9 +75,18 @@ function ProjectDashboards({ projectId, connection, preferences }: SidebarSectio
     const key = projectDashboardKey(row)
     if (!unique.has(key)) unique.set(key, row)
   }
-  const rows = [...unique.values()]
+  const listed = [...unique.values()]
   const loaded = lists.every(list => list.state === 'ready' || list.state === 'empty' || list.state === 'refreshing')
-  const groups = useAppGroups(projectId, connection, rows, open ? refresh : null)
+  const groups = useAppGroups(projectId, connection, listed, open ? refresh : null)
+  // A moved app shows once (#8041): the online copy comes first and this Mac's copy sits behind it until removed.
+  const movedTo = new Map<string, string>()
+  for (const row of listed) { const online = row.appId ? groups.apps[row.appId]?.online : undefined; if (online) movedTo.set(online.dashboard, projectDashboardKey(row)) }
+  const onlineOf = new Map<string, Row>()
+  const rows = listed.filter(row => {
+    const local = row.connection !== connection ? movedTo.get(row.path?.split('/')[3] ?? '') : undefined
+    if (local) onlineOf.set(local, row)
+    return !local
+  })
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
   const toggleGroup = (key: string) => setExpanded(current => {
     const next = new Set(current)
@@ -108,8 +117,18 @@ function ProjectDashboards({ projectId, connection, preferences }: SidebarSectio
       {visibleRows.map(row => {
         const key = projectDashboardKey(row)
         const group = row.appId ? groups.apps[row.appId] : undefined
-        return <AppGroupRow key={key} row={row} group={group} statuses={groups.statuses} selected={current === key} open={expanded.has(key)}
-          onToggle={() => toggleGroup(key)} onOpen={() => show(row)} projectId={projectId} connection={connection} workflowRows={groups.workflowRows} />
+        const online = onlineOf.get(key)
+        const removeMacCopy = group?.online && row.removableId ? async () => {
+          sidebarEvent('app=remove_mac_copy', projectId, preferences.connection, sidebarCode(key))
+          try {
+            await api.post('/api/dashboards', { action: 'delete', workspace: row.workspace, dashboard_id: row.removableId })
+            if (current === key) useProjectDashboardPage.getState().close()
+          } catch { sidebarEvent('app=remove_mac_copy reason=delete_failed', projectId, preferences.connection, sidebarCode(key)) }
+          retry()
+        } : undefined
+        return <AppGroupRow key={key} row={row} group={group} statuses={groups.statuses} selected={current === key || (!!online && current === projectDashboardKey(online))} open={expanded.has(key)}
+          onToggle={() => toggleGroup(key)} onOpen={() => show(online ?? row)} onOpenMacCopy={online ? () => show(row) : undefined} onRemoveMacCopy={removeMacCopy}
+          projectId={projectId} connection={connection} workflowRows={groups.workflowRows} />
       })}
       {hasMore && <button type="button" onClick={() => setShowAll(value => !value)} className={`${sidebarNestedAgentRowClass} font-medium text-primary hover:bg-muted`}>
         <span>{showAll ? 'Show fewer' : `All ${rows.length} apps…`}</span>
@@ -171,9 +190,9 @@ export function openAppAgent(projectId: string, agentId: string, connection?: st
 
 /** One app in the left menu as a group (#8041): its name opens the page; the arrow shows the agent, workflows and
  * tables it uses. Apps from a linked online project have no saved links here and show as a plain row. */
-function AppGroupRow({ row, group, statuses, selected, open, onToggle, onOpen, projectId, connection, workflowRows }: {
+function AppGroupRow({ row, group, statuses, selected, open, onToggle, onOpen, onOpenMacCopy, onRemoveMacCopy, projectId, connection, workflowRows }: {
   row: Row; group?: AppGroup; statuses: Record<string, WorkflowRowStatus>; selected: boolean; open: boolean
-  onToggle: () => void; onOpen: () => void; projectId: string; connection?: string
+  onToggle: () => void; onOpen: () => void; onOpenMacCopy?: () => void; onRemoveMacCopy?: () => void; projectId: string; connection?: string
   workflowRows: { id: string; title: string; workspacePath: string; connection?: string }[]
 }) {
   const workflows = (group?.workflows ?? []).flatMap(id => {
@@ -196,6 +215,7 @@ function AppGroupRow({ row, group, statuses, selected, open, onToggle, onOpen, p
         {row.motion && <CirclePlay aria-label="Motion" className="h-3 w-3 shrink-0" />}
         <span className="min-w-0 flex-1 truncate text-left">{row.title}</span>
         {mark && <span role="img" aria-label={mark === 'failed' ? 'A workflow failed' : 'A workflow is running'} title={mark === 'failed' ? 'A workflow failed' : 'A workflow is running'} className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotClass(mark)}`} />}
+        {group?.online && <Cloud role="img" aria-label="Online" className="h-3 w-3 shrink-0 text-primary" />}
         {agent && <span title={`Agent: ${agent.name}`} className="grid h-3.5 w-3.5 shrink-0 place-items-center rounded-full bg-primary/15 text-[9px] font-semibold text-primary">{agent.name.slice(0, 1).toUpperCase()}</span>}
         <SidebarPlace connection={row.connection} space={row.space}/>
       </button>
@@ -222,6 +242,19 @@ function AppGroupRow({ row, group, statuses, selected, open, onToggle, onOpen, p
       {group.tables > 0 && <button type="button" role="listitem" onClick={onOpen} className={`${rowClass} text-muted-foreground`}>
         <Table2 aria-hidden="true" className="h-3 w-3 shrink-0" />
         <span className="min-w-0 flex-1 truncate text-left text-foreground">{group.tables === 1 ? '1 table' : `${group.tables} tables`}</span>
+      </button>}
+      {group.online && onOpenMacCopy && <button type="button" role="listitem" onClick={onOpenMacCopy} className={`${rowClass} text-muted-foreground`}>
+        <LayoutGrid aria-hidden="true" className="h-3 w-3 shrink-0" />
+        <span className="min-w-0 flex-1 truncate text-left text-foreground">Mac copy</span>
+        <span className="shrink-0 text-[10.5px]">backup</span>
+      </button>}
+      {group.online && !onOpenMacCopy && group.online.url && <a role="listitem" href={group.online.url} target="_blank" rel="noreferrer" className={`${rowClass} text-muted-foreground`}>
+        <Cloud aria-hidden="true" className="h-3 w-3 shrink-0" />
+        <span className="min-w-0 flex-1 truncate text-left text-foreground">Open the online app</span>
+      </a>}
+      {onRemoveMacCopy && <button type="button" role="listitem" onClick={onRemoveMacCopy} className={`${rowClass} text-muted-foreground/80`}>
+        <Trash2 aria-hidden="true" className="h-3 w-3 shrink-0" />
+        <span className="truncate">Remove the Mac copy</span>
       </button>}
     </div>}
   </div>

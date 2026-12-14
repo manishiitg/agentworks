@@ -1,6 +1,7 @@
 package server
 
 import (
+	"log"
 	"net/http"
 	"regexp"
 	"sort"
@@ -14,9 +15,42 @@ import (
 // parts under the app and leaves linked workflows out of the Workflows section.
 
 type crewAppUse struct {
-	Agents    []appChoice `json:"agents"`
-	Workflows []string    `json:"workflows"`
-	Tables    int         `json:"tables"`
+	Agents    []appChoice    `json:"agents"`
+	Workflows []string       `json:"workflows"`
+	Tables    int            `json:"tables"`
+	Online    *crewAppOnline `json:"online,omitempty"`
+}
+
+// crewAppOnline is where a moved app now lives: the online project, the app's ID there and its link. The left menu
+// shows the online app first and keeps this Mac copy behind it until the person removes it.
+type crewAppOnline struct {
+	Project   string `json:"project"`
+	Dashboard string `json:"dashboard"`
+	URL       string `json:"url,omitempty"`
+}
+
+func appOnlineKey(project, app string) string { return "online:" + project + ":" + app }
+
+// recordAppOnline saves where a moved app went. A failed save only costs the merged row, so it is logged, not returned.
+func recordAppOnline(project, app, online, dashboard, link string) {
+	receipt, err := openAppReceipt(appOnlineKey(project, app))
+	if err == nil {
+		receipt.IDs = map[string]string{"project": online, "dashboard": dashboard, "url": link}
+		err = receipt.save()
+	}
+	if err != nil {
+		log.Printf("[APP_PUBLISH] event=online_recorded project=%q app=%q target=%q saved=false reason=receipt_unwritable", project, app, online)
+		return
+	}
+	log.Printf("[APP_PUBLISH] event=online_recorded project=%q app=%q target=%q dashboard=%q saved=true", project, app, online, dashboard)
+}
+
+func readAppOnline(project, app string) *crewAppOnline {
+	receipt, err := openAppReceipt(appOnlineKey(project, app))
+	if err != nil || receipt.IDs["dashboard"] == "" {
+		return nil
+	}
+	return &crewAppOnline{Project: receipt.IDs["project"], Dashboard: receipt.IDs["dashboard"], URL: receipt.IDs["url"]}
 }
 
 const crewAppUsesMax = 200
@@ -72,7 +106,7 @@ func (api *StreamingAPI) handleCrewAppUses(w http.ResponseWriter, r *http.Reques
 			logOnChange("app_uses_unreadable:"+projectID+":"+id, "[SIDEBAR] event=app_group project=%s app=%s reason=links_unreadable", projectID, id)
 			continue
 		}
-		use := crewAppUse{Agents: []appChoice{}, Workflows: append([]string{}, links.Workflows...), Tables: len(links.Tables)}
+		use := crewAppUse{Agents: []appChoice{}, Workflows: append([]string{}, links.Workflows...), Tables: len(links.Tables), Online: readAppOnline(projectID, id)}
 		if len(links.Agents) > 0 && agentNames == nil {
 			agentNames = map[string]string{}
 			choices, e := appAgents(r.Context(), caller, dashboardTarget{Root: root, Kind: "crew", ID: projectID})
@@ -93,7 +127,7 @@ func (api *StreamingAPI) handleCrewAppUses(w http.ResponseWriter, r *http.Reques
 		}
 		sort.Strings(use.Workflows)
 		apps[id] = use
-		logOnChange("app_group:"+projectID+":"+id, "[SIDEBAR] event=app_group project=%s app=%s agents=%d agents_missing=%d workflows=%d tables=%d", projectID, id, len(use.Agents), missing, len(use.Workflows), use.Tables)
+		logOnChange("app_group:"+projectID+":"+id, "[SIDEBAR] event=app_group project=%s app=%s agents=%d agents_missing=%d workflows=%d tables=%d online=%t", projectID, id, len(use.Agents), missing, len(use.Workflows), use.Tables, use.Online != nil)
 	}
 	writeAIJSON(w, map[string]any{"apps": apps})
 }
