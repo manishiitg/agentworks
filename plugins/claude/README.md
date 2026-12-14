@@ -30,7 +30,8 @@ a one-line notice and, on the next prompt, tells Claude that this chat is separa
 from the original and must not attach under the original's AgentWorks name. It
 never attaches, detaches or renames anything itself.
 
-After updating the installed plugin, run `/reload-plugins` in Claude to load the
+Claude Code 2.1.339 or later loads a newly installed plugin into open chats on its
+own. After an update, or on an older version, run `/reload-plugins` to load the
 mod. Claude and your organization's settings decide whether mods can run; review
 any trust prompt yourself. Installing or loading this UI does not attach a chat.
 
