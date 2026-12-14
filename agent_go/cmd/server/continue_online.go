@@ -278,7 +278,7 @@ func (api *StreamingAPI) continueOnlineDestination(ctx context.Context, userID s
 		if row.Project == "" {
 			plan.NewProject, plan.ProjectName = true, strings.TrimSpace(plan.macName+" online")
 			if row.Space == "mine" {
-				plan.ProjectName = plan.macName + " · Just me"
+				plan.ProjectName = row.ProjectName
 			}
 			plan.CanAddKey = false
 		}
@@ -314,7 +314,7 @@ func (api *StreamingAPI) onlinePlaces(ctx context.Context, plan *continueOnlineP
 		mine.Problem = "Could not check your own space. Try again."
 	} else {
 		mine.Project = personal.Project
-		mine.ProjectName = firstNonEmptyTrimmed(personal.Name, "Create your own online space")
+		mine.ProjectName = firstNonEmptyTrimmed(personal.Name, mineSpaceName(plan.macName))
 	}
 	shared := continuePlace{Kind: "server", Space: "team", Name: "Team", Team: plan.team, Connection: conn.ID}
 	switch len(view.OnlineProjects) {
@@ -343,7 +343,7 @@ func (api *StreamingAPI) createContinuationProject(ctx context.Context, user str
 		return api.createOnlineProjectFromMac(ctx, user, plan.macProject, plan.conn, plan.ProjectName)
 	}
 	var out mineSpaceView
-	if err := crewTeamRemoteJSON(ctx, user, plan.conn, http.MethodPost, mineSpaceRoute(plan.team), map[string]string{"name": plan.ProjectName}, &out); err != nil {
+	if err := crewTeamRemoteJSON(ctx, user, plan.conn, http.MethodPost, mineSpaceRoute(plan.team), map[string]string{"name": plan.macName}, &out); err != nil {
 		return "", err
 	}
 	data, err := json.Marshal(out)
