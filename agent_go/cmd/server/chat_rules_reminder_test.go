@@ -134,3 +134,42 @@ func TestChatRulesReminderSurvivesRestartAndMatchesQuestionsWithOptions(t *testi
 		t.Fatalf("already-reminded chat after restart = %q, want empty", r)
 	}
 }
+
+// A parent or worker chat forgot the link after compaction (owner, 14 Dec): the relationship reminder rides on any
+// turn, including one another agent sent, and only when the link may have faded; a restarted server reminds a
+// compacted chat once, but not one already reminded after its compaction.
+func TestRelationshipReminderAfterCompactionOnAnyTurn(t *testing.T) {
+	session, restarted, reminded := "relationship-test", "relationship-restart", "relationship-reminded"
+	defer func() {
+		relationshipReminders.Lock()
+		delete(relationshipReminders.bySession, session)
+		delete(relationshipReminders.bySession, restarted)
+		delete(relationshipReminders.bySession, reminded)
+		relationshipReminders.Unlock()
+	}()
+	t0 := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	if r := relationshipReminderReason(session, "agent-msg-1", t0, nil); r != "" {
+		t.Fatalf("a fresh chat has the link in its instructions, got %q", r)
+	}
+	if r := relationshipReminderReason(session, "agent-msg-2", t0.Add(time.Minute), nil); r != "" {
+		t.Fatalf("an ordinary turn gets nothing, got %q", r)
+	}
+	compacted := storeevents.Event{Type: string(agentevents.ContextCompaction), Timestamp: t0.Add(2 * time.Minute), Data: &agentevents.AgentEvent{Data: &agentevents.ContextCompactionEvent{Phase: "end"}}}
+	if r := relationshipReminderReason(session, "agent-msg-3", t0.Add(3*time.Minute), []storeevents.Event{compacted}); r != "compaction" {
+		t.Fatalf("a compaction is followed by the relationship reminder, got %q", r)
+	}
+	// The chat rules reminder keeps its own state: the relationship reminder did not use up its compaction reminder.
+	if _, tracked := chatRulesReminders.bySession[session]; tracked {
+		t.Fatal("the relationship reminder must not share the chat rules reminder's state")
+	}
+
+	prior := []storeevents.Event{chatRulesReply(t0, "done"), compacted}
+	if r := relationshipReminderReason(restarted, "after-restart", t0.Add(3*time.Minute), prior); r != "compaction" {
+		t.Fatalf("after a restart a compacted chat is reminded once, got %q", r)
+	}
+	alreadyReminded := append(prior, storeevents.Event{Type: string(agentevents.UserMessage), Timestamp: t0.Add(150 * time.Second),
+		Data: &agentevents.AgentEvent{Data: &agentevents.UserMessageEvent{Content: "hi\n\n" + chatRepliesMarker + " Reminder: You have 2 workers " + relationshipReminderMarker + ": ..."}}})
+	if r := relationshipReminderReason(reminded, "after-restart", t0.Add(3*time.Minute), alreadyReminded); r != "" {
+		t.Fatalf("a chat reminded after its compaction is not reminded again on restart, got %q", r)
+	}
+}

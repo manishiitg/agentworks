@@ -42,10 +42,19 @@ type chatRulesState struct {
 	lastReminder        time.Time
 }
 
-var chatRulesReminders = struct {
+type chatRulesStore struct {
 	sync.Mutex
 	bySession map[string]*chatRulesState
-}{bySession: map[string]*chatRulesState{}}
+}
+
+var chatRulesReminders = &chatRulesStore{bySession: map[string]*chatRulesState{}}
+
+// relationshipReminders tracks the parent/worker reminder separately (worker-parent-awareness spec, owner 14 Dec):
+// the same triggers, but counted on every turn of a chat that has a parent or workers, not only the person's own.
+var relationshipReminders = &chatRulesStore{bySession: map[string]*chatRulesState{}}
+
+// relationshipReminderMarker is in every relationship reminder line, so a restart can find the last one.
+const relationshipReminderMarker = "(see Where you sit)"
 
 // chatRulesBootstrapState reconstructs reminder baselines from persisted events when the server restarted mid-chat.
 // Returns nil for a fresh chat with no prior completions so its first turn stays unreminded.
@@ -75,17 +84,49 @@ func chatRulesBootstrapState(events []storeevents.Event) *chatRulesState {
 
 // chatRulesReminderReason is why this person turn gets a reminder, or "". It counts the turn once per message (key).
 func chatRulesReminderReason(sessionID, key string, now time.Time, card bool, events []storeevents.Event) string {
-	chatRulesReminders.Lock()
-	defer chatRulesReminders.Unlock()
-	st := chatRulesReminders.bySession[sessionID]
+	return chatRulesReminders.reason(sessionID, key, now, card, events, chatRulesBootstrapState)
+}
+
+// relationshipReminderReason is why this turn (any turn) of a parent or worker chat gets the one-line relationship
+// reminder, or "": the same compaction, long-break and every-20 triggers as the chat rules reminder.
+func relationshipReminderReason(sessionID, key string, now time.Time, events []storeevents.Event) string {
+	return relationshipReminders.reason(sessionID, key, now, false, events, relationshipBootstrapState)
+}
+
+// relationshipBootstrapState: after a restart, the last relationship reminder is found in the person-side messages.
+func relationshipBootstrapState(events []storeevents.Event) *chatRulesState {
+	var lastReply, lastReminder time.Time
+	for _, event := range events {
+		switch event.Type {
+		case string(agentevents.EventTypeUnifiedCompletion):
+			if event.Timestamp.After(lastReply) {
+				lastReply = event.Timestamp
+			}
+		case string(agentevents.UserMessage):
+			content := chatRulesEventField(event, "content")
+			if strings.Contains(content, chatRepliesMarker) && strings.Contains(content, relationshipReminderMarker) && event.Timestamp.After(lastReminder) {
+				lastReminder = event.Timestamp
+			}
+		}
+	}
+	if lastReply.IsZero() {
+		return nil
+	}
+	return &chatRulesState{lastTurn: lastReply, lastReminder: lastReminder}
+}
+
+func (store *chatRulesStore) reason(sessionID, key string, now time.Time, card bool, events []storeevents.Event, bootstrap func([]storeevents.Event) *chatRulesState) string {
+	store.Lock()
+	defer store.Unlock()
+	st := store.bySession[sessionID]
 	if st == nil {
-		st = chatRulesBootstrapState(events)
+		st = bootstrap(events)
 		if st == nil {
 			// Fresh chat with no prior completions: the app runs with the current instructions.
-			chatRulesReminders.bySession[sessionID] = &chatRulesState{lastKey: key, lastTurn: now, lastReminder: now}
+			store.bySession[sessionID] = &chatRulesState{lastKey: key, lastTurn: now, lastReminder: now}
 			return ""
 		}
-		chatRulesReminders.bySession[sessionID] = st
+		store.bySession[sessionID] = st
 	}
 	if key == st.lastKey && now.Sub(st.lastTurn) < 2*time.Minute {
 		return st.lastReason

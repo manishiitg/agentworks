@@ -648,10 +648,11 @@ func (api *StreamingAPI) resolveAgentProfileForQuery(ctx context.Context, req *Q
 		return nil, err
 	}
 	agentRole := ""
+	var relationship agentRelationship
 	chatSlack := ""
 	chatGoogle := ""
 	if profile.ID == workproduct.ProfileID {
-		agentRole = agentRolePrompt(ctx, tabOwner, profile.ID, req.AgentProfileConversationKey, workspacePath)
+		agentRole, relationship = agentRoleAndRelationship(ctx, tabOwner, profile.ID, req.AgentProfileConversationKey, workspacePath)
 		// The chat's reply style is a standing rule of the chat, looked up from the
 		// chat owner's tab list so another caller's turn does not drop it (#4560).
 		// Its Replies settings are the chat owner's own, for all their chats (chat_replies_preferences.go).
@@ -691,12 +692,36 @@ func (api *StreamingAPI) resolveAgentProfileForQuery(ctx context.Context, req *Q
 		if replyTabFound && !strings.Contains(req.Query, chatRepliesMarker) {
 			attended := chatPersonAppTurn(ctx, req, sessionID)
 			planTurn := isNativePlanTurnRequest(req)
+			var recent []internalevents.Event
+			recentLoaded := false
+			recentEvents := func() []internalevents.Event {
+				if !recentLoaded {
+					recent, recentLoaded = api.eventStore.LastEventsRaw(sessionID, 200), true
+				}
+				return recent
+			}
 			reason := ""
 			if attended && !planTurn && (chatNextStepsOn(replyTab.Identity) || normalizedUnrelatedAsk(replyTab.Identity)) && api.eventStore != nil {
-				reason = chatRulesReminderReason(sessionID, req.Query, time.Now(), chatNextStepsOn(replyTab.Identity), api.eventStore.LastEventsRaw(sessionID, 200))
+				reason = chatRulesReminderReason(sessionID, req.Query, time.Now(), chatNextStepsOn(replyTab.Identity), recentEvents())
+			}
+			// A parent or worker chat is reminded of that link on any turn, only when it may have faded (compaction,
+			// long break, every 20 turns), riding on the same one-line note (worker-parent-awareness spec, owner 14 Dec).
+			relLine, relRole := relationship.reminderLine()
+			relReason := ""
+			if relLine != "" && api.eventStore != nil {
+				relReason = relationshipReminderReason(sessionID, req.Query, time.Now(), recentEvents())
 			}
 			workerUnattended := !attended && req.worker == nil && strings.TrimSpace(req.AgentMessageInbox) == "" && replyTab.Identity.workerOn()
-			if note := chatRulesTurnNote(replyTab.Identity, attended, reason != "", workerUnattended, planTurn); note != "" {
+			note := chatRulesTurnNote(replyTab.Identity, attended, reason != "", workerUnattended, planTurn)
+			if relReason != "" {
+				if note == "" {
+					note = chatRepliesMarker + " Reminder: " + relLine
+				} else {
+					note += " " + relLine
+				}
+				log.Printf("[CHAT_RULES] event=reminder session=%s kind=relationship role=%s reason=%s workers=%d attended=%t", sessionID, relRole, relReason, relationship.Workers, attended)
+			}
+			if note != "" {
 				req.Query = strings.TrimRight(req.Query, "\n") + "\n\n" + note
 				log.Printf("[CHAT_REPLIES] session=%s action=note attended=%t reminder=%q worker_card=%t plan_turn=%t", sessionID, attended, reason, workerUnattended, planTurn)
 			}

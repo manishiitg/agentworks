@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -197,5 +198,33 @@ func TestAgentPlaceFollowsLeftMenu(t *testing.T) {
 	}
 	if solo := agentPlacePrompt(document, "work", "p", "p:chat:solo"); solo != "" {
 		t.Fatalf("an agent alone at the top got %q", solo)
+	}
+	if _, rel := agentPlace(document, "work", "p", "p:chat:fix"); rel.ParentName != "Lead" || rel.Workers != 0 {
+		t.Fatalf("a worker's link names its parent, got %+v", rel)
+	}
+
+	// A parent forgot the workers past the first 8 (owner, 14 Dec): every active worker is named with its purpose,
+	// and archived ones are only counted.
+	for i := range 10 {
+		k := fmt.Sprintf("p:chat:w%d", i)
+		document.Entries[key(k)] = ProductConversationRecord{}
+		document.Agents[key(k)] = ProductAgentIdentity{Name: fmt.Sprintf("Helper %d", i), ForkedFrom: "p:chat:lead", Worker: &on}
+	}
+	document.Entries[key("p:chat:old")] = ProductConversationRecord{}
+	document.Agents[key("p:chat:old")] = ProductAgentIdentity{Name: "Retired", ForkedFrom: "p:chat:lead", Worker: &on, Unpinned: true}
+	fixer := document.Agents[key("p:chat:fix")]
+	fixer.Purpose = "Login bugs"
+	document.Agents[key("p:chat:fix")] = fixer
+	lead, rel := agentPlace(document, "work", "p", "p:chat:lead")
+	for i := range 10 {
+		if !strings.Contains(lead, fmt.Sprintf("Helper %d", i)) {
+			t.Fatalf("worker %d is missing from the parent's place: %q", i, lead)
+		}
+	}
+	if !strings.Contains(lead, "Login bugs") || strings.Contains(lead, "Retired") || !strings.Contains(lead, "1 archived") {
+		t.Fatalf("parent's place shows purposes and only counts archived workers: %q", lead)
+	}
+	if rel.Workers != 11 || rel.ParentName != "" {
+		t.Fatalf("parent's link counts its 11 active workers, got %+v", rel)
 	}
 }
