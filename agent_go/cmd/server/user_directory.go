@@ -941,6 +941,9 @@ type userWriteRequest struct {
 	// shared account: a list, ["*"] for every model, or null/[] to fall back
 	// to the account's list. Accounts not named keep their override.
 	AccountAllowedModels map[string][]string `json:"account_allowed_models"`
+	// Teams replaces the person's company Teams by name, making any that don't exist (#8127); [] takes them out of
+	// every Team. Only where company Teams are on.
+	Teams *[]string `json:"teams"`
 }
 
 // applyRoleWrite stamps a requested role after validating it; no role leaves it unchanged.
@@ -1001,6 +1004,20 @@ func (api *StreamingAPI) handleAdminUpdateUser(w http.ResponseWriter, r *http.Re
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeUsersError(w, http.StatusBadRequest, "invalid body")
 		return
+	}
+	var teams []string
+	if req.Teams != nil {
+		if !companyTeamsOn() {
+			featureFlagRefused(companyTeamsFlag, "person_teams_users")
+			writeUsersError(w, http.StatusBadRequest, companyTeamsOffForPeople)
+			return
+		}
+		cleaned, err := cleanCompanyTeamNames(*req.Teams)
+		if err != nil {
+			writeUsersError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		teams = cleaned
 	}
 	userDirectoryMutationMu.Lock()
 	defer userDirectoryMutationMu.Unlock()
@@ -1143,6 +1160,20 @@ func (api *StreamingAPI) handleAdminUpdateUser(w http.ResponseWriter, r *http.Re
 	// another account. Resolve the target again for the response and log.
 	rec = dir.byID(id)
 	log.Printf("[USERS] %s updated user %s (role=%s products=%v crew_reviewer=%v vault_reader=%v disabled=%v experience_mode=%q token_limits=%+v account_token_limits=%s account_allowed_models=%s)", callerID, rec.Username, roleForRecord(rec), rec.Products, rec.CrewReviewer, rec.VaultReader, rec.Disabled, rec.ExperienceMode, rec.TokenLimits.normalized(), accountTokenLimitsSummary(rec.AccountTokenLimits), accountAllowedModelsSummary(rec.AccountAllowedModels))
+	if req.Teams != nil {
+		source := "users_page"
+		if mcp != nil {
+			source = "users_tool"
+		}
+		left, err := setPersonCompanyTeams(callerID, id, teams, true, source)
+		if err != nil {
+			writeUsersError(w, http.StatusInternalServerError, "the access change was saved, but the person's Teams could not be saved; try again")
+			return
+		}
+		for _, team := range left {
+			api.stopCompanyTeamLeavers(team, []string{id}, nil)
+		}
+	}
 	writeUsersJSON(w, http.StatusOK, viewOf(*rec))
 }
 

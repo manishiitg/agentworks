@@ -468,14 +468,16 @@ PY
 # Add a person (an account an administrator provisions) and give them a slot, in one step. Signing in
 # never creates an account. The account is created by the server's own `add-user` command with the
 # service environment, so it has the same shape as one made in the Users panel.
+# [teams] (company Teams, comma-separated, such as "Engineering,QA") puts the person in those Teams, made when missing.
 cmd_adduser() {
-  local email="${1:-}" role="${2:-member}" products="${3:-code}"
-  [[ "$email" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]] || { echo "usage: adduser <email> [admin|member] [products]" >&2; exit 2; }
+  local email="${1:-}" role="${2:-member}" products="${3:-code}" teams="${4:-}"
+  [[ "$email" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]] || { echo "usage: adduser <email> [admin|member] [products] [teams]" >&2; exit 2; }
   [[ "$role" =~ ^(admin|member)$ ]] || { echo "role must be admin or member" >&2; exit 2; }
   [[ "$products" =~ ^[a-z0-9_,-]+$ ]] || { echo "products must be a comma-separated list like code" >&2; exit 2; }
+  [[ -z "$teams" || ! "$teams" =~ [[:cntrl:]] ]] || { echo "teams must be a comma-separated list like Engineering,QA" >&2; exit 2; }
   [[ -x "$HOME_DIR/current/bin/$PRODUCT-agent" ]] || { echo "No $PRODUCT-agent in $HOME_DIR/current/bin." >&2; exit 1; }
   local out id
-  out="$(runuser -u "$PRODUCT" -- env HOME="$SERVICE_HOME" bash -c 'set -a; . "$1/.env"; set +a; exec "$1/current/bin/$2-agent" server add-user --email "$3" --role "$4" --products "$5"' _ "$HOME_DIR" "$PRODUCT" "$email" "$role" "$products")"
+  out="$(runuser -u "$PRODUCT" -- env HOME="$SERVICE_HOME" bash -c 'set -a; . "$1/.env"; set +a; exec "$1/current/bin/$2-agent" server add-user --email "$3" --role "$4" --products "$5" ${6:+--teams "$6"}' _ "$HOME_DIR" "$PRODUCT" "$email" "$role" "$products" "$teams")"
   printf '%s\n' "$out" | tail -1
   id="$(printf '%s' "$out" | tail -1 | python3 -c 'import json,sys; print(json.loads(sys.stdin.read())["id"])')"
   cmd_assign "$id"
@@ -858,5 +860,5 @@ case "${1:-}" in
   adduser) shift; cmd_adduser "$@" ;;
   release) shift; cmd_release "$@" ;;
   status) cmd_status ;;
-  *) echo "usage: provision-slots.sh init | ensure | native-session | userns [--print] | userns-retire | shared | docker [slotNN ...] | docker-on-demand | adduser <email> [role] [products] | assign <user-id> [slot] | release <user-id> | status" >&2; exit 2 ;;
+  *) echo "usage: provision-slots.sh init | ensure | native-session | userns [--print] | userns-retire | shared | docker [slotNN ...] | docker-on-demand | adduser <email> [role] [products] [teams] | assign <user-id> [slot] | release <user-id> | status" >&2; exit 2 ;;
 esac

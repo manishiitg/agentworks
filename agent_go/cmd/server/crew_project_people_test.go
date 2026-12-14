@@ -1,12 +1,15 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
+	"github.com/spf13/cobra"
 )
 
 // One People list for an online project (#7981): one role per person, a Member adds and removes Members (as on a Mac),
@@ -185,5 +188,64 @@ func TestCompanyTeamsRefusedWhileTheFlagIsOff(t *testing.T) {
 	}
 	if crewIsCoOwner(root, "bob") {
 		t.Fatal("a company Team granted a project with the flag off")
+	}
+}
+
+// #8127 (owner, 14 Dec: Teams are set when a user is added): add-user --teams makes a missing Team with the new person
+// in it and adds them to one that exists; where company Teams are off it refuses --teams and makes no account.
+func TestAddUserTeamsMakesMissingTeamWithThePerson(t *testing.T) {
+	companyTeamsTestProject(t, "test")
+	addUser := func(args ...string) (string, error) {
+		t.Helper()
+		c := &cobra.Command{}
+		addUserFlags(c)
+		if err := c.ParseFlags(args); err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		c.SetOut(&out)
+		err := runAddUser(c, nil)
+		var got struct {
+			ID string `json:"id"`
+		}
+		_ = json.Unmarshal(out.Bytes(), &got)
+		return got.ID, err
+	}
+	members := func(name string) []string {
+		t.Helper()
+		teams, err := readCompanyTeams()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, team := range teams {
+			if strings.EqualFold(team.Name, name) {
+				return team.Members
+			}
+		}
+		return nil
+	}
+	dev, err := addUser("--email", "dev@example.com", "--teams", "Engineering, QA")
+	if err != nil || dev == "" {
+		t.Fatalf("add-user --teams: id=%q err=%v", dev, err)
+	}
+	if got := members("Engineering"); len(got) != 1 || got[0] != dev {
+		t.Fatalf("Engineering = %v, want only the new person", got)
+	}
+	if got := members("QA"); len(got) != 1 || got[0] != dev {
+		t.Fatalf("QA = %v, want only the new person", got)
+	}
+	qa, err := addUser("--email", "qa@example.com", "--teams", "engineering")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := members("Engineering"); len(got) != 2 || got[1] != qa {
+		t.Fatalf("an existing Team got a second Team or lost a person: %v", got)
+	}
+	t.Setenv("AGENTWORKS_INSTALL_RING", "")
+	if _, err := addUser("--email", "ops@example.com", "--teams", "Ops"); err == nil {
+		t.Fatal("--teams was accepted with company Teams off")
+	}
+	if dir, _ := readUserDirectoryFile(); dir.byEmail("ops@example.com") != nil {
+		t.Fatal("a refused --teams still made the account")
 	}
 }

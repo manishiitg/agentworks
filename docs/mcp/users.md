@@ -19,6 +19,11 @@ still follows the same product access. Updates also support `disabled`,
 `create_products` allows creation in none, and `clear_create_products: true`
 restores the role default. Do not combine that flag with `create_products`.
 
+Where company Teams are on, list/get show each person's `teams`, and update's
+`teams` (Team names) replaces the person's company Teams, making any Team that
+doesn't exist yet; `[]` takes them out of every Team. Accounts get their first
+Teams when they are added: `server add-user --email person@example.com --teams Engineering,QA`.
+
 Changing administrator access requires `confirm` equal to `user_id`. The shared
 handler refuses self-demotion, self-disable and removing the last active admin.
 Updates and deletions save a durable `request_id` receipt with the directory: retry
