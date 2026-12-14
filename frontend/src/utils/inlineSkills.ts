@@ -69,6 +69,7 @@ export type SkillSendTrigger = 'enter' | 'queue' | 'send' | 'voice' | 'form' | '
 // The draft ref changes synchronously on consumption, before React re-renders.
 export function skillSendBlock(trigger: SkillSendTrigger, submitted: string, current: string, args: string) {
   if (submitted !== current) return 'stale'
+  if (!args.trim() && (trigger === 'enter' || trigger === 'queue')) return 'needs_text'
   if (!args.trim() && (trigger === 'form' || trigger === 'voice' || trigger === 'panel')) return 'implicit'
   return undefined
 }
