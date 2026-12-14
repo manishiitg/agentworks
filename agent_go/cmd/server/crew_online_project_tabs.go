@@ -48,7 +48,7 @@ func (api *StreamingAPI) onlineProjectTabs(r *http.Request, project, person stri
 			}
 			row.IsDefaultAgent, row.AgentID = false, ""
 			row.TabOwnerID, row.TabOwnerName = crewTeamProjectMemberID(online), name+" · online"
-			row.OnlineProject = &apicontract.SidebarOnlineProject{ID: online, Name: name}
+			row.OnlineProject = &apicontract.SidebarOnlineProject{ID: online, Name: name, Space: t.onlineSpaceOf(online)}
 			out = append(out, row)
 		}
 	}

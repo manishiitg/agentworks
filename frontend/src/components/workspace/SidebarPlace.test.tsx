@@ -21,6 +21,9 @@ it('leaves Mac rows bare and matches chat marks for online and machine rows', ()
   expect(row()).toBe('')
   expect(row('cloud')).toBe(cloud)
   expect(row('box')).toBe(machine)
+  // #7878: an online row carries its project's space from the server.
+  expect(renderToStaticMarkup(<SidebarPlace connection="cloud" space="team" />)).toContain('>Team<')
+  expect(renderToStaticMarkup(<SidebarPlace connection="cloud" space="mine" />)).toContain('>Only you<')
   windowPlace.mac = false
   expect(row()).toBe(cloud)
   windowPlace.id = 'box'

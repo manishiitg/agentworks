@@ -24,6 +24,8 @@ export type SidebarWorkflowRow = {
   workspacePath: string
   projectId?: string
   connection?: string
+  /** A linked online project's space from the server (#7878): team or mine. */
+  space?: string
 }
 
 function rowKey(row: SidebarWorkflowRow) {
@@ -361,7 +363,7 @@ export function SidebarProjectWorkflows({ projectId, connection }: { projectId: 
               </span>
             )}
           </span>
-          <SidebarPlace connection={row.connection}/>
+          <SidebarPlace connection={row.connection} space={row.space}/>
         </button>
       })}
       {hasMore && <button type="button" onClick={() => setShowAll(value => !value)} className={`${sidebarNestedAgentRowClass} font-medium text-primary hover:bg-muted`}>

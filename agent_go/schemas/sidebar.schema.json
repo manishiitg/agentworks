@@ -399,6 +399,9 @@
         },
         "name": {
           "type": "string"
+        },
+        "space": {
+          "type": "string"
         }
       },
       "required": [

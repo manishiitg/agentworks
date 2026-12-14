@@ -28,10 +28,10 @@ export function AgentSetupMark({ setup, className = 'inline-flex' }: { setup?: T
   </span>
 }
 
-/** Where an agent runs, from the server's row (owner, 15 Nov): a cloud for an agent on the server; nothing on a Mac,
- * except an online project's agent on your own computer ('laptop', #6952).
+/** Where an agent runs, from the server's row (owner, 15 Nov): a cloud for an agent on the server, with its online
+ * space (Team or Only you, #7878); nothing on a Mac, except an online project's agent on your own computer ('laptop', #6952).
  * The left menu and the chat header use this one mark. */
-export function AgentPlaceMark({ place, label, accentColor }: { place?: 'mac' | 'server' | 'ssh' | 'laptop'; label?: string; accentColor?: string }) {
+export function AgentPlaceMark({ place, label, accentColor, space }: { place?: 'mac' | 'server' | 'ssh' | 'laptop'; label?: string; accentColor?: string; space?: string }) {
   const sshColor = useConnectedWorkStore(state => {
     if (place !== 'ssh' || accentColor) return undefined
     const target = label?.trim()
@@ -39,7 +39,10 @@ export function AgentPlaceMark({ place, label, accentColor }: { place?: 'mac' | 
     return state.connections.find(item => item.kind === 'ssh' && (item.name === target || item.id === target))?.accent_color
   })
   if (place === 'server') {
-    return <span title="Runs on the server, always available" aria-label="Runs on the server, always available" role="img" className="shrink-0"><Cloud aria-hidden="true" className="h-3 w-3 text-sky-500" /></span>
+    // The online project's space, from the server (#7878): ☁ Team or ☁ Only you; no word when it is not known.
+    const word = space === 'team' ? 'Team' : space === 'mine' ? 'Only you' : ''
+    const line = space === 'team' ? 'Online in the Team project: everyone in it can use this' : space === 'mine' ? 'Online in your own space: only you see this' : 'Runs on the server, always available'
+    return <span title={line} aria-label={line} role="img" className="inline-flex shrink-0 items-center gap-0.5 text-[10px] text-muted-foreground"><Cloud aria-hidden="true" className="h-3 w-3 text-sky-500" />{word && <span aria-hidden="true">{word}</span>}</span>
   }
   if (place === 'laptop') {
     const line = `Runs on ${desktopLabels().thisComputer}`

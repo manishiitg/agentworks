@@ -172,6 +172,7 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId }: {
     useChatStore.getState().addToast(`Open ${agent?.name || 'this agent'}'s own chat and ask it to set up its purpose and limits.`, 'info')
   }
   const canChange = card?.ask ? card.ask.can_change : Boolean(agent?.can_change)
+  const fixedLine = !canChange ? (card?.ask?.fixed || agent?.fixed || '') : ''
   const shareLine = inTeam
     ? 'Teammates can read this chat and ask its agent.'
     : 'Only you see this chat. You can still fork it to a teammate when needed.'
@@ -214,14 +215,17 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId }: {
           <button type="button" className="rounded-md px-2.5 py-1.5 text-muted-foreground hover:bg-muted" onClick={() => setSetupAsk('')}>Cancel</button>
         </div>
       </div> : <>
-        <div className="flex items-center gap-2 px-2.5 pt-1 text-sm">
-          <span>This chat</span>
-          <div role="radiogroup" aria-label="Who sees this chat" title={!canChange ? card?.ask?.fixed || undefined : undefined} className="ml-auto inline-flex rounded-lg bg-muted p-0.5">
-            <button type="button" role="radio" aria-checked={inTeam} disabled={!canChange || busy || (!inTeam && !cardRead)} onClick={() => void share('team')} className={segment(inTeam)}>Team</button>
-            <button type="button" role="radio" aria-checked={!inTeam} disabled={!canChange || busy} onClick={() => void share('only_me')} className={segment(!inTeam)}>Private</button>
+        {/* An online agent has no switch: its project decides, and the server says how (#7878). */}
+        {fixedLine ? <p className="px-2.5 pb-1 pt-1 text-xs text-muted-foreground">{fixedLine}</p> : <>
+          <div className="flex items-center gap-2 px-2.5 pt-1 text-sm">
+            <span>This chat</span>
+            <div role="radiogroup" aria-label="Who sees this chat" title={!canChange ? card?.ask?.fixed || undefined : undefined} className="ml-auto inline-flex rounded-lg bg-muted p-0.5">
+              <button type="button" role="radio" aria-checked={inTeam} disabled={!canChange || busy || (!inTeam && !cardRead)} onClick={() => void share('team')} className={segment(inTeam)}>Team</button>
+              <button type="button" role="radio" aria-checked={!inTeam} disabled={!canChange || busy} onClick={() => void share('only_me')} className={segment(!inTeam)}>Private</button>
+            </div>
           </div>
-        </div>
-        <p className="px-2.5 pb-1 pt-1 text-xs text-muted-foreground">{shareLine}</p>
+          <p className="px-2.5 pb-1 pt-1 text-xs text-muted-foreground">{shareLine}</p>
+        </>}
       </>}
       {error && <p role="alert" className="px-2.5 pb-1 text-xs text-destructive">{error}</p>}
       {target && <div className="px-2.5 pb-1.5 pt-1">

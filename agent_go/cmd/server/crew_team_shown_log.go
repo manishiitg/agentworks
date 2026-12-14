@@ -22,6 +22,8 @@ func logCrewTeamShownRows(t crewTeam, viewer string, rows []crewTeamTabAgent) {
 		purposeSet, limitsSet := strings.TrimSpace(row.Purpose) != "", strings.TrimSpace(row.WhenOthersAsk) != ""
 		shown := fmt.Sprintf("in_team=%t needs_setup=%t purpose_set=%t limits_set=%t can_change=%t place=%s machine_kind=%s",
 			row.InTeam, row.NeedsSetup, purposeSet, limitsSet, row.CanChange, row.Place, firstNonEmptyTrimmed(row.MachineKind, "none"))
+		// space: the online project's Team / own space that decides the row's Team value (#7878); none for a Mac agent.
+		shown += " space=" + firstNonEmptyTrimmed(t.onlineSpaceOf(firstNonEmptyTrimmed(row.OnlineProject, t.ProjectID)), "none")
 		saved, mismatch := "saved=none", []string{}
 		if a, ok := t.Agents[row.ID]; ok {
 			savedPurpose := strings.TrimSpace(a.Purpose) != ""
@@ -42,10 +44,10 @@ func logCrewTeamShownRows(t crewTeam, viewer string, rows []crewTeamTabAgent) {
 				}
 			}
 		} else if !IsLocalMode() && crewLivesOnServer(t.ProjectID) {
-			// An online agent not registered yet reads as it starts; a row that shows otherwise is a mismatch.
-			startsTeam, _ := crewServerCoOwnerRule(t.ProjectID, viewer, row.WatchKey)
-			saved = fmt.Sprintf("saved=none starts_in_team=%t", startsTeam)
-			if startsTeam != row.InTeam {
+			// An online agent not registered yet reads by its project's rule; a row that shows otherwise is a mismatch.
+			ruleTeam, _ := crewServerCoOwnerRule(t.ProjectID, viewer, row.WatchKey)
+			saved = fmt.Sprintf("saved=none rule_in_team=%t", ruleTeam)
+			if ruleTeam != row.InTeam {
 				mismatch = append(mismatch, "in_team")
 			}
 		}

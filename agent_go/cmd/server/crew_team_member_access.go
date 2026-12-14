@@ -22,10 +22,6 @@ func (api *StreamingAPI) handleCrewTeamMemberAction(w http.ResponseWriter, r *ht
 		externalError(w, 403, "team_forbidden", "Open this Team with your own account.")
 		return
 	}
-	if mux.Vars(r)["op"] == "online-agents" {
-		handleCrewTeamOnlineAgents(w, r, project, claims.UserID)
-		return
-	}
 	t, err := readCrewTeam(project)
 	op := mux.Vars(r)["op"]
 	serverBuilder := (op == "agent-rule" || op == "agent-visibility") && crewServerProjectBuilder(project, claims.UserID)
@@ -72,7 +68,11 @@ func (api *StreamingAPI) handleCrewTeamMemberAction(w http.ResponseWriter, r *ht
 			externalError(w, 400, "invalid_agent", "Choose your agent and whether it is shared.")
 			return
 		}
-		if err = setCrewTeamAgentChoice(r.Context(), project, crewTeamRuleActor(t, claims.UserID, in.Key), in.Key, *in.InTeam); errors.Is(err, errCrewTeamAgentNotYours) {
+		var spaceRule errOnlineSpaceRule
+		if err = setCrewTeamAgentChoice(r.Context(), project, crewTeamRuleActor(t, claims.UserID, in.Key), in.Key, *in.InTeam); errors.As(err, &spaceRule) {
+			externalError(w, 409, "online_space_rule", spaceRule.Error())
+			return
+		} else if errors.Is(err, errCrewTeamAgentNotYours) {
 			externalError(w, 403, "agent_not_yours", "Choose one of your own agents in this Team.")
 			return
 		} else if err != nil {

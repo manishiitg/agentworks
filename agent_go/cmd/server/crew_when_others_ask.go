@@ -197,7 +197,10 @@ func handleCrewTeamAgentRule(w http.ResponseWriter, r *http.Request, project, pe
 	targetProject, person, key := crewTeamProjectRecordTarget(r.Context(), project, person, in.Key)
 	in.Key = key
 	refuse := func(err error) {
+		var spaceRule errOnlineSpaceRule
 		switch {
+		case errors.As(err, &spaceRule):
+			externalError(w, 409, "online_space_rule", spaceRule.Error())
 		case errors.Is(err, errCrewTeamAgentNotYours):
 			externalError(w, 403, "agent_not_yours", "Only the agent's own person changes its Team settings. Choose one of your own agents.")
 		case errors.Is(err, errCrewShareUnknown):
@@ -220,6 +223,9 @@ func handleCrewTeamAgentRule(w http.ResponseWriter, r *http.Request, project, pe
 	reg := t.Agents[stored]
 	rule := reg.Rule
 	inTeam := t.agentInTeam(person, stored)
+	if onlineProjectSpace(targetProject) != "" {
+		inTeam = onlineAgentInTeam(targetProject, person, reg.ChatKey, reg.InTeam, true)
+	}
 	externalJSON(w, map[string]any{"in_team": inTeam, "when_others_ask": rule.WhenOthersAsk, "has_rule": rule.WhenOthersAsk != "", "share": crewShareMode(inTeam), "purpose": reg.Purpose, "tab": reg.Tab})
 }
 

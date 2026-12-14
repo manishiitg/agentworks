@@ -266,7 +266,8 @@ func crewTeamOwnAgentMatch(row crewTeamAgent, key string, main bool) string {
 	return ""
 }
 
-// setCrewTeamAgentChoice saves the person's own Team / Private for one of their agents. Only the agent's own person
+// setCrewTeamAgentChoice saves the person's own Team / Private for one of their Mac Team agents (an online agent's
+// project decides it, #7878). Only the agent's own person
 // chooses (owner, 5 Nov: Only me is per person); a server agent must be one of their chats in this Crew. A person may
 // have no shared agent at all (owner, 26 Nov). Purpose helps discovery, not admission.
 func setCrewTeamAgentChoice(ctx context.Context, project, person, key string, inTeam bool) error {
@@ -287,6 +288,27 @@ func setCrewTeamAgentChoice(ctx context.Context, project, person, key string, in
 	t, stored, err := crewTeamOwnAgent(ctx, project, person, key)
 	if err != nil {
 		return err
+	}
+	// An online agent has no switch: its project decides (#7878), also on a Team's copy of it. Asking for what it
+	// already is changes nothing.
+	reg, ok := t.Agents[stored]
+	if !ok {
+		if fresh, e := readCrewTeamRecord(project); e == nil {
+			reg, ok = fresh.Agents[stored]
+		}
+	}
+	space, now := onlineProjectSpace(project), false
+	if online, isProject := crewTeamMemberProjectID(person); isProject && online != project {
+		space, now = t.onlineSpaceOf(online), t.withProjectRecord(reg).InTeam
+	} else if space != "" {
+		now = onlineAgentInTeam(project, person, reg.ChatKey, reg.InTeam, ok)
+	}
+	if space != "" {
+		if now == inTeam {
+			return nil
+		}
+		log.Printf("[ONLINE_SPACE] event=refused project=%s actor=%s agent=%s space=%s in_team=%t reason=online_space_rule", project, logUsernameForUserID(person), stored, space, inTeam)
+		return errOnlineSpaceRule{space: space}
 	}
 	was := t.agentInTeam(person, stored)
 	if err = updateCrewTeamRegisteredAgent(project, person, stored, func(a *crewTeamRegisteredAgent) { a.InTeam = inTeam }); err != nil {

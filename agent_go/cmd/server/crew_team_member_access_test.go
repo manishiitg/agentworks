@@ -373,7 +373,7 @@ func TestCrewTeamAgentRulePersistsAndReturnsPurpose(t *testing.T) {
 	api := &StreamingAPI{}
 	router := mux.NewRouter()
 	api.registerCrewTeamRoutes(router.PathPrefix("/api").Subrouter())
-	r := httptest.NewRequest("POST", "/api/crew-teams/rule-purpose/agent-rule", strings.NewReader(`{"agent_key":"`+key+`","share":"team","purpose":"New purpose for helper","when_others_ask":"Answer questions only."}`))
+	r := httptest.NewRequest("POST", "/api/crew-teams/rule-purpose/agent-rule", strings.NewReader(`{"agent_key":"`+key+`","purpose":"New purpose for helper","when_others_ask":"Answer questions only."}`))
 	r = r.WithContext(context.WithValue(r.Context(), UserContextKey, &UserClaims{UserID: "member", Username: "member"}))
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, r)

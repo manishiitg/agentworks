@@ -168,6 +168,7 @@ export interface CrewDashboardsTabItem {
   kind: "dashboard" | "artifact" | "motion";
   line: string;
   path: string;
+  space?: string;
   team_shared?: boolean;
   title: string;
   when?: string;
@@ -668,6 +669,7 @@ export interface TeamOnlineProject {
   line: string;
   name: string;
   project_id: string;
+  space?: string;
 }
 export interface PairAttachment {
   file_base64: string;

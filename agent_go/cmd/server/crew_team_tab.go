@@ -349,7 +349,7 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 	for _, p := range byPerson {
 		if project, isProject := crewTeamMemberProjectID(p.UserID); isProject && !listed[project] {
 			listed[project] = true
-			out.OnlineProjects = append(out.OnlineProjects, crewTeamTabOnlineProject{ID: crewTeamProjectMemberID(project), ProjectID: project, Name: strings.TrimPrefix(p.Name, "Project: "), Line: "Online 24/7 on the server", CanMakeAgents: crewTeamProjectMakerAllowed(t, project, viewer)})
+			out.OnlineProjects = append(out.OnlineProjects, crewTeamTabOnlineProject{ID: crewTeamProjectMemberID(project), ProjectID: project, Name: strings.TrimPrefix(p.Name, "Project: "), Line: "Online 24/7 on the server", CanMakeAgents: crewTeamProjectMakerAllowed(t, project, viewer), Space: t.onlineSpaceOf(project)})
 		}
 	}
 	seen := map[string]crewTeamAgentsPerson{}
@@ -432,7 +432,10 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 			}
 			// Shared is per person (owner, 5-6 Nov): each person switches their own agents, the default agent too; someone else's
 			// agent just reads Shared.
-			if mine {
+			if space := t.onlineSpaceOf(row.OnlineProject); mine && space != "" {
+				// An online project's agent has no switch: its project decides (#7878).
+				row.Fixed = onlineSpaceFixedLine(space, a.InTeam)
+			} else if mine {
 				row.CanChange = true
 			} else {
 				row.Fixed = "Shared"

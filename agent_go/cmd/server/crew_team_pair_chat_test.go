@@ -805,8 +805,7 @@ func TestCrewTeamPairOnOnlineProjectChatReachesLinkedTeam(t *testing.T) {
 		t.Fatal("someone outside the Pair joined it from the linked Team")
 	}
 	// #6102: the project's own record decides every online agent row the Team reads. An Only me chat there is not
-	// shared through the Team's stale copy, a shared one stays shared, and the maker's Only me default for new agents
-	// is read from the project too.
+	// shared through the Team's stale copy, and a shared one stays shared.
 	read, err := readCrewTeam("mac-team")
 	if err != nil {
 		t.Fatal(err)
@@ -816,9 +815,6 @@ func TestCrewTeamPairOnOnlineProjectChatReachesLinkedTeam(t *testing.T) {
 	}
 	if !read.Agents["team-agent-linked"].InTeam {
 		t.Fatal("a shared online chat was read as Only me")
-	}
-	if got := crewTeamNewAgentDefault(read, crewTeamProjectMakerID("pair-proj", "owner")); got != crewShareOnlyMe {
-		t.Fatalf("the maker's new-agent default read from the Team is %q, want the project's Only me", got)
 	}
 	// #6799: a Pair started from the Team (the owner's Mac app) is on the Team's record; it opens the Only me chat on
 	// the project for the picked person, and for nobody else.
