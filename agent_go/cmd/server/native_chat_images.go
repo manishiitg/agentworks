@@ -347,6 +347,13 @@ func (api *StreamingAPI) queueDeferredChatImage(w http.ResponseWriter, r *http.R
 	}
 	input, known := r.Context().Value(retainedQueueInputKey{}).(retainedQueueInput)
 	if !known || conversationTurnQueueExecution(r.Context()) || isQueuedMessageSteer(r.Context()) {
+		if isQueuedMessageSteer(r.Context()) {
+			// Proven non-delivery during a queued steer retry: mark unavailable so
+			// deliverQueuedMessageAsSteer restores the turn to the queue instead of
+			// marking it "Delivery unconfirmed" and skipping drain at turn end.
+			w.Header().Set("X-Queued-Steer-Unavailable", "true")
+			w.Header().Set("X-Queued-Steer-Reason", firstNonEmptyTrimmed(deliveryErr.Reason, "queue_required"))
+		}
 		if deliveryErr.Reason == "foreground_tool_busy" {
 			writeAgentProfileError(w, http.StatusConflict, "A command is still running. Send again or press ⌘↵ to queue your message.")
 		} else {
@@ -360,10 +367,14 @@ func (api *StreamingAPI) queueDeferredChatImage(w http.ResponseWriter, r *http.R
 	} else {
 		log.Printf("[CHAT_IMAGE] session=%s provider=%s native=false action=queued reason=native_turn_not_ready", session, deliveryErr.Provider)
 	}
+	// This turn already proved live steer cannot accept the message; wait for the
+	// current turn to finish instead of letting the 2s watcher re-steer it immediately.
+	queuedReq := input.Request
+	queuedReq.DisableLiveInputDelivery = true
 	if input.LiveInput {
-		return api.queueLiveInputTurnResponse(w, r, GetUserIDFromContext(r.Context()), session, input.Request)
+		return api.queueLiveInputTurnResponse(w, r, GetUserIDFromContext(r.Context()), session, queuedReq)
 	}
-	return api.queueConversationTurnResponse(w, r, GetUserIDFromContext(r.Context()), session, input.Request)
+	return api.queueConversationTurnResponse(w, r, GetUserIDFromContext(r.Context()), session, queuedReq)
 }
 
 // Use the same saved chat choice/server default as the coding runtime. Live

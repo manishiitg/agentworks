@@ -383,6 +383,15 @@ func (api *StreamingAPI) claimOldestConversationTurn(ctx context.Context, sessio
 			heads = append(heads, head)
 		}
 		if head.ID == "" {
+			failedRows := 0
+			for _, pending := range turns {
+				if pending.UserID == owner && pending.SessionID == sessionID && pending.StartedAt == nil && pending.DeliveryError != "" {
+					failedRows++
+				}
+			}
+			if failedRows > 0 {
+				log.Printf("[TURN_QUEUE] event=drain_skipped session=%s owner=%s failed_rows=%d reason=delivery_unconfirmed", sessionID, owner, failedRows)
+			}
 			// Keep the file lock through index cleanup: a concurrent enqueue
 			// must register again after we remove this empty membership.
 			api.conversationTurnQueueMu.Lock()

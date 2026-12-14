@@ -444,3 +444,81 @@ func TestAgentMessageLiveFirstRequiresRecordedOwnSender(t *testing.T) {
 		t.Fatal("recorded external caller acquired owner live delivery")
 	}
 }
+
+// Regression: when live steer hits foreground_tool_busy, the message is queued
+// with DisableLiveInputDelivery=true so the 2s watcher never re-steers it into
+// the same busy tool, and drains cleanly as the next turn when the running turn
+// ends. Even if a queued steer retry hits DeliveryErrorKindQueueRequired, it
+// reports X-Queued-Steer-Unavailable so the row is restored instead of marked
+// "Delivery unconfirmed".
+func TestForegroundToolBusySteerQueuesAndDrainsWithoutUnconfirmed(t *testing.T) {
+	api := newConversationTurnQueueTestAPI(map[string]string{})
+	api.eventStore = events.NewEventStore(32)
+	t.Cleanup(api.eventStore.Stop)
+
+	// Hold the input lane to simulate a running turn with a busy foreground tool.
+	release, err := api.acquireSessionInputLane(context.Background(), "chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	busyErr := &mcpagent.CodingAgentDeliveryError{
+		Kind:     mcpagent.DeliveryErrorKindQueueRequired,
+		Provider: llm.ProviderClaudeCode,
+		Reason:   "foreground_tool_busy",
+	}
+	baseCtx := context.WithValue(context.Background(), UserContextKey, &UserClaims{UserID: "owner"})
+	baseCtx = context.WithValue(baseCtx, chatSubmissionContextKey{}, chatSubmissionContext{ComposerInput: true, ID: "sub-busy-1"})
+	origReq := QueryRequest{Query: "follow up while tool runs", AgentMode: "multi-agent", DeliveryMode: "steer"}
+	ctx := context.WithValue(baseCtx, retainedQueueInputKey{}, retainedQueueInput{Request: origReq})
+	r := httptest.NewRequest(http.MethodPost, "/api/query", nil).WithContext(ctx)
+	w := httptest.NewRecorder()
+	if !api.queueDeferredChatImage(w, r, "chat", busyErr) {
+		t.Fatal("foreground_tool_busy was not queued")
+	}
+	if w.Code != http.StatusOK {
+		t.Fatalf("queue response = %d %s", w.Code, w.Body.String())
+	}
+
+	turns := api.mustReadTurnQueueForTest(t, "owner")
+	if len(turns) != 1 {
+		t.Fatalf("expected 1 queued turn, got %d", len(turns))
+	}
+	if !turns[0].Request.DisableLiveInputDelivery {
+		t.Fatal("foreground_tool_busy fallback must disable live auto-steer so the 2s watcher waits for turn end")
+	}
+	if autoSteerablePersonTurn(turns[0]) {
+		t.Fatal("foreground_tool_busy queued turn must not be eligible for autoSteerQueuedConversationTurn")
+	}
+	if turns[0].DeliveryError != "" {
+		t.Fatalf("unexpected delivery error on queued fallback: %q", turns[0].DeliveryError)
+	}
+
+	// If a queued steer retry still hits DeliveryErrorKindQueueRequired (e.g. manual Steer now on a busy tool),
+	// queueDeferredChatImage must signal X-Queued-Steer-Unavailable so deliverQueuedMessageAsSteer restores it
+	// rather than marking it "Delivery unconfirmed".
+	steerCtx := context.WithValue(baseCtx, queuedMessageSteerKey{}, true)
+	steerReq := httptest.NewRequest(http.MethodPost, "/api/query", nil).WithContext(steerCtx)
+	steerRec := httptest.NewRecorder()
+	if !api.queueDeferredChatImage(steerRec, steerReq, "chat", busyErr) {
+		t.Fatal("queued steer foreground_tool_busy was not handled")
+	}
+	if steerRec.Code != http.StatusConflict || steerRec.Header().Get("X-Queued-Steer-Unavailable") != "true" || steerRec.Header().Get("X-Queued-Steer-Reason") != "foreground_tool_busy" {
+		t.Fatalf("queued steer refusal headers/status wrong: code=%d unavailable=%q reason=%q", steerRec.Code, steerRec.Header().Get("X-Queued-Steer-Unavailable"), steerRec.Header().Get("X-Queued-Steer-Reason"))
+	}
+
+	// Once the running turn releases the input lane, the queued message drains automatically as the next turn.
+	drained := make(chan queuedConversationTurn, 1)
+	api.queuedTurnRunner = func(turn queuedConversationTurn) {
+		drained <- turn
+	}
+	release()
+	select {
+	case claimed := <-drained:
+		if claimed.ID != turns[0].ID {
+			t.Fatalf("expected queued turn %s to drain after turn end, got %q", turns[0].ID, claimed.ID)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("queued turn %s did not drain after input lane release", turns[0].ID)
+	}
+}
