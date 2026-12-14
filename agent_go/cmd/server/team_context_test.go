@@ -40,9 +40,15 @@ func TestTeamContextMembershipAndVersionedRemoval(t *testing.T) {
 	if v.Full || v.Version != 1 || len(v.Sources) != 1 || v.Sources[0].URL != "https://docs.google.com/document/d/example/edit" {
 		t.Fatalf("bad delta: %+v", v)
 	}
-	call("owner", `{"action":"context_remove","context_version":1,"source_id":"`+v.Sources[0].ID+`"}`, 200)
-	delta := call("other", `{"action":"context","context_since":1}`, 200)
-	if delta.Version != 2 || len(delta.Sources) != 0 || len(delta.Removed) != 1 || delta.Removed[0] != v.Sources[0].ID {
+	// The agent's batch fill adds the new link and skips the one already there instead of failing the rest.
+	filled := call("owner", `{"action":"context_save","context_version":1,"sources":[{"source_url":"https://docs.google.com/document/d/example/edit","source_title":"Again","source_purpose":"Dup"},{"source_url":"https://wiki.example.com/runbook?x=1","source_title":"Runbook","source_purpose":"On-call steps"}]}`, 200)
+	if filled.Added != 1 || len(filled.Skipped) != 1 || len(filled.Sources) != 2 || filled.Sources[1].Kind != "Link" || filled.Sources[1].URL != "https://wiki.example.com/runbook" {
+		t.Fatalf("bad agent fill: %+v", filled)
+	}
+	call("owner", `{"action":"context_remove","context_version":2,"source_id":"`+filled.Sources[1].ID+`"}`, 200)
+	call("owner", `{"action":"context_remove","context_version":3,"source_id":"`+v.Sources[0].ID+`"}`, 200)
+	delta := call("other", `{"action":"context","context_since":3}`, 200)
+	if delta.Version != 4 || len(delta.Sources) != 0 || len(delta.Removed) != 1 || delta.Removed[0] != v.Sources[0].ID {
 		t.Fatalf("removed reference resurfaced: %+v", delta)
 	}
 }

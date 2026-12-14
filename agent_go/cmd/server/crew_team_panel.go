@@ -47,7 +47,7 @@ func crewTeamPanelFor(ctx context.Context, t crewTeam, viewer string, out *crewT
 			sources = len(book.Sources)
 		}
 	}
-	note := "Add a source"
+	note := "Let the agent fill it"
 	if sources == 1 {
 		note = "1 source"
 	} else if sources > 1 {
