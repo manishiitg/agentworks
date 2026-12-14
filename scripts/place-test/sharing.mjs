@@ -24,7 +24,8 @@ async function refused(what, request, reason) {
   assert.match(String(answer.error.message), reason, `${what} was refused for another reason`)
 }
 
-const shareIcon = page => page.locator('[data-agent-header] button[title$="click to edit"]').filter({ visible: true }).first()
+// The agent's name in the chat header opens its sharing (#7232).
+const shareIcon = page => page.locator('[data-agent-header] [data-agent-access]').filter({ visible: true }).first()
 const choice = (menu, option) => menu.locator(`[data-testid="agent-sharing-option"][data-id="${option}"]`)
 
 async function openMenu(context, place) {
@@ -35,10 +36,18 @@ async function openMenu(context, place) {
   return menu
 }
 
-/** Anna chooses how the chat is shared, in the menu of the icon next to its name. */
+/** Anna chooses how the chat is shared (Private or Team), in the menu of its name. An online agent in a Team project
+ * has no choice: it is always Team (#7878). */
 async function share(context, place, ...options) {
   const { page } = context
   const menu = await openMenu(context, place)
+  if (place.id === 'online') {
+    const offersPrivate = await choice(menu, 'only_me').isVisible()
+    await page.keyboard.press('Escape')
+    assert.ok(!offersPrivate, 'An online agent in a Team project offers Private')
+    if (options.some(option => option !== 'team')) throw new Skip('An online agent in a Team project is always Team')
+    return
+  }
   for (const option of options) {
     const button = choice(menu, option)
     if (await button.getAttribute('data-selected') === 'true') continue
@@ -141,13 +150,13 @@ export const sharing = [
     },
   },
   {
-    name: 'Whole chat: a teammate sees it and can read it',
+    name: 'Team: a teammate sees it and can read it',
     async run(context, place) {
       // An agent says what it is for before it is shared; its own chat does that for a person.
       const mine = await until('Anna\'s Team page does not list this agent', async () => (await team(context.anna, place)).agents.find(row => row.mine && row.name.startsWith(place.chat)), 60_000)
       await context.anna.api('POST', `/api/crew-teams/${place.team}/agent-rule`, { agent_key: mine.key, purpose: 'Helps with the test project.', when_others_ask: 'Anything it can do.' })
       place.agentId = mine.id
-      await share(context, place, 'team', 'whole')
+      await share(context, place, 'team')
       const row = await until('Ben does not see the shared agent', () => bensRow(context, place), 60_000)
       place.address = row.address
       await openAsBen(context, place)
@@ -155,7 +164,7 @@ export const sharing = [
     },
   },
   {
-    name: 'Whole chat: a teammate\'s agent can read it',
+    name: 'Team: a teammate\'s agent can read it',
     async run(context, place) {
       needsAddress(place)
       let last
@@ -217,39 +226,6 @@ export const sharing = [
     },
   },
   {
-    name: 'Summaries only: a teammate sees it, but cannot read it',
-    async run(context, place) {
-      needsAddress(place)
-      await share(context, place, 'summaries')
-      assert.ok(await bensRow(context, place), 'Ben does not see the agent')
-      for (const [what, request] of ways(context, place)) await refused(what, request, /summaries only|summaries_only/)
-    },
-  },
-  {
-    name: 'People I pick: only a picked teammate sees it and can read it',
-    async run(context, place) {
-      needsAddress(place)
-      const { page } = context
-      await share(context, place, 'whole')
-      const menu = await openMenu(context, place)
-      const saved = async act => {
-        const reply = page.waitForResponse(response => response.url().endsWith('/agent-rule'))
-        await act()
-        assert.ok((await reply).ok(), 'The choice was not saved')
-      }
-      await saved(() => menu.getByRole('radio', { name: 'People I pick' }).click())
-      await until('Ben, who was not picked, still sees the agent', async () => !await bensRow(context, place))
-      await allRefused(context, place)
-      const add = menu.getByLabel('Add person')
-      const ben = await add.locator('option').filter({ hasText: /ben/i }).first().getAttribute('value')
-      await saved(() => add.selectOption(ben))
-      await until('Ben, who was picked, does not see the agent', () => bensRow(context, place))
-      await until('Ben, who was picked, cannot read the chat', async () => JSON.stringify(await read(context, place).catch(() => '')).includes(inChat(place)))
-      await saved(() => menu.getByRole('radio', { name: 'Everyone on the team' }).click())
-      await page.keyboard.press('Escape')
-    },
-  },
-  {
     name: 'Private: a teammate does not see it, and is refused',
     async run(context, place) {
       needsAddress(place)
@@ -262,6 +238,7 @@ export const sharing = [
     name: 'Private: Anna can still pair with a teammate in it',
     async run(context, place) {
       needsAddress(place)
+      if (place.id === 'online') throw new Skip('An online agent in a Team project is always Team')
       const menu = await openPairMenu(context, place)
       await menu.getByRole('checkbox', { name: /ben/i }).click()
       await menu.getByRole('button', { name: /^Start pairing with/ }).click()
@@ -277,6 +254,7 @@ export const sharing = [
     name: 'The sharing menu shows what was chosen',
     async run(context, place) {
       needsAddress(place)
+      if (place.id === 'online') throw new Skip('An online agent in a Team project is always Team')
       const menu = await openMenu(context, place)
       await choice(menu, 'only_me').and(context.page.locator('[data-selected="true"]')).waitFor()
       await context.page.keyboard.press('Escape')
