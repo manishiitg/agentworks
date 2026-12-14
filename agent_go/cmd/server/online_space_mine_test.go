@@ -10,13 +10,13 @@ func TestMineSpaceIsPersonalAndUnique(t *testing.T) {
 	f, _ := newExternalCrewCommandFixture(t)
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	r := defaultProjectOwners()
-	rec := projectOwnerRecord{Product: crewProfileID, Folder: "sample", OwnerID: "owner", ProjectID: "private", Private: true, Shared: true, MineFor: "mac"}
+	rec := projectOwnerRecord{Product: crewProfileID, Folder: "sample", OwnerID: "owner", ProjectID: "private", Private: true, Shared: true, MineFor: "mac:mac"}
 	if err := r.Register(rec); err != nil {
 		t.Fatal(err)
 	}
 	call := func(user, method string) mineSpaceView {
 		w := httptest.NewRecorder()
-		f.api.handleMineSpace(w, adminRequest(method, "/", "{}", &UserClaims{UserID: user, Username: user}, map[string]string{"project": "mac"}))
+		f.api.handleMineSpace(w, adminRequest(method, "/?via=mac", "{}", &UserClaims{UserID: user, Username: user}, map[string]string{"project": "mac"}))
 		var got mineSpaceView
 		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &got) != nil {
 			t.Fatalf("space: %d %s", w.Code, w.Body.String())
@@ -49,4 +49,51 @@ func TestMineSpaceIsPersonalAndUnique(t *testing.T) {
 	if got := call("other", "GET"); got.Project != "private2" {
 		t.Fatal("wrong space for second person")
 	}
+}
+
+// #7878: a linked Mac and the server project must find the very same Mine.
+func TestMineSpaceOnlineAndLinked(t *testing.T) {
+	f, _ := newExternalCrewCommandFixture(t)
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	call := func(user, project, via string, status int) string {
+		w := httptest.NewRecorder()
+		f.api.handleMineSpace(w, adminRequest("GET", "/?via="+via, "", &UserClaims{UserID: user, Username: user}, map[string]string{"project": project}))
+		var got mineSpaceView
+		if w.Code != status || json.Unmarshal(w.Body.Bytes(), &got) != nil {
+			t.Fatalf("%s: %d %s", via, w.Code, w.Body.String())
+		}
+		return got.Project
+	}
+	if call("owner", "team", "online", 200) != "team" {
+		t.Fatal("sole owner already has a personal space")
+	}
+	call("other", "team", "online", 403)
+	r := defaultProjectOwners()
+	if _, err := r.AddUser(crewProfileID, "test-team", "other"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Register(projectOwnerRecord{Product: crewProfileID, Folder: "personal", ProjectID: "personal", OwnerID: "other", Private: true, Shared: true, MineFor: "team"}); err != nil {
+		t.Fatal(err)
+	}
+	if call("other", "team", "online", 200) != "personal" || call("owner", "team", "online", 200) != "" {
+		t.Fatal("wrong personal space for server project")
+	}
+	team := crewTeam{ProjectID: "source", OwnerID: "owner", On: true, People: []crewTeamPerson{{UserID: "other"}}, Projects: []crewTeamProject{{ProjectID: "team"}}}
+	if err := writeCrewTeam(team); err != nil {
+		t.Fatal(err)
+	}
+	if call("other", "source", "team", 200) != "personal" {
+		t.Fatal("Mac did not resolve server project")
+	}
+	if _, err := r.RemoveUser(crewProfileID, "test-team", "other"); err != nil {
+		t.Fatal(err)
+	}
+	if call("owner", "team", "online", 200) != "" || call("other", "team", "online", 200) != "personal" {
+		t.Fatal("linked Team alone makes the project shared")
+	}
+	team.People = nil
+	if err := writeCrewTeam(team); err != nil {
+		t.Fatal(err)
+	}
+	call("other", "source", "team", 403)
 }
