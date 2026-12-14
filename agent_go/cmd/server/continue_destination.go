@@ -15,6 +15,7 @@ import (
 )
 
 type continuePlace struct {
+	Space       string `json:"space,omitempty"`
 	Kind        string `json:"kind"`
 	Connection  string `json:"connection"`
 	Team        string `json:"team,omitempty"`
@@ -25,7 +26,7 @@ type continuePlace struct {
 }
 
 func (p continuePlace) matches(q continuePlace) bool {
-	return p.Problem == "" && p.Connection != "" && p.Connection == q.Connection && p.Kind == q.Kind && p.Team == q.Team && p.Project == q.Project
+	return p.Problem == "" && p.Connection != "" && p.Connection == q.Connection && p.Space == q.Space && p.Kind == q.Kind && p.Team == q.Team && p.Project == q.Project
 }
 
 type continueSource struct{ user, project, chat string }

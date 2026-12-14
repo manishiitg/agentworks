@@ -63,7 +63,7 @@ func continueOnlineAgentView(plan *continueOnlinePlan) map[string]any {
 		}
 		return out
 	}
-	out := map[string]any{"goes_to": plan.ProjectName, "new_project": plan.NewProject, "server": plan.Server, "messages": plan.Messages, "repositories": repos, "files": lines(plan.Files), "setup": lines(plan.Setup), "stays_on_mac": plan.Skipped}
+	out := map[string]any{"space": plan.Space, "goes_to": plan.ProjectName, "new_project": plan.NewProject, "server": plan.Server, "messages": plan.Messages, "repositories": repos, "files": lines(plan.Files), "setup": lines(plan.Setup), "stays_on_mac": plan.Skipped}
 	if plan.Problem != "" {
 		out["problem"] = plan.Problem
 	}
@@ -494,7 +494,7 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 	}
 	if plan.NewProject && plan.ProjectID == "" {
 		n := step("Making " + plan.ProjectName)
-		made, err := api.createOnlineProjectFromMac(ctx, userID, plan.macProject, plan.conn, plan.ProjectName)
+		made, err := api.createContinuationProject(ctx, userID, plan)
 		var created struct {
 			Project string `json:"project"`
 			Name    string `json:"name"`
@@ -509,7 +509,7 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 			fail(n, "create_project_failed", why, "The online project could not be made: "+why+". Try again.")
 			return
 		}
-		if created.Team != "in its Users" {
+		if plan.Space != "mine" && created.Team != "in its Users" {
 			// The online agent starts only in a project the Team is in: stop here, not two steps later. Try again makes
 			// the same call, which returns the same project and adds the Team again.
 			teamErr := strings.TrimPrefix(created.Team, "not added: ")
