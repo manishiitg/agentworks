@@ -223,7 +223,10 @@ func TestWorkspaceGitNoRepoIsEmpty(t *testing.T) {
 	docs, _ := gitTestEnv(t)
 	writeFile(t, filepath.Join(docs, "_users", "alice", "Chats", "Code", "projects", "empty", "readme.md"), "x")
 	code, body := gitGet(t, "alice", url.Values{"workspace_path": {"_users/alice/Chats/Code/projects/empty"}})
-	if code != http.StatusOK || len(body["repos"].([]any)) != 0 {
+	// An empty project lists "repos": [], not null. Comma-ok so a regression
+	// fails this test instead of panicking and hiding every later test.
+	repos, isList := body["repos"].([]any)
+	if code != http.StatusOK || !isList || len(repos) != 0 {
 		t.Fatalf("no repo: %d %v", code, body)
 	}
 }

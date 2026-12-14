@@ -953,7 +953,10 @@ func workspaceGitStatusRepos(ctx context.Context, realBase string) (_ []workspac
 		return nil, false
 	case res := <-ch:
 		out := res.Val.(workspaceGitStatusReposResult)
-		cp := append([]workspaceGitRepo(nil), out.repos...)
+		// make+copy keeps an empty list empty: append onto nil turned it into
+		// nil, which the status API sent as "repos": null.
+		cp := make([]workspaceGitRepo, len(out.repos))
+		copy(cp, out.repos)
 		return cp, out.more
 	}
 }
