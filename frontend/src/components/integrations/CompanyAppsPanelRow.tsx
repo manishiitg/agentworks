@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ChevronDown, ChevronRight, X } from 'lucide-react'
+import { ChevronRight } from 'lucide-react'
 import type { PersonCompanyApp } from '../../api/companyApps'
 import { CompanyAppIcon } from './CompanyAppIcon'
 import { SignInCopyIconButton, logGoogleConnectLinkCopied } from './SignInLinkRow'
@@ -10,7 +10,7 @@ const MAX_ROWS = 6
 /**
  * "Company services" on the project panel (#6340, owner's pick A + B, 8 Dec): the company's apps that need one click from
  * this person (Connect, Sign in again, Use here), right on the panel instead of only inside Connections. An app leaves
- * the row once it works here; with nothing left, the row is gone. × hides the row for this person only; the apps stay
+ * the row once it works here; with nothing left, the row is gone. Hide for me hides the row for this person only; the apps stay
  * in Connections and the plug button keeps its dot. The server decides which apps need the person.
  *
  * It starts folded to one line with connected/total (owner, 9 Dec); a click opens it, and the choice is kept for this
@@ -67,18 +67,18 @@ export function CompanyAppsPanelRow({ companyApps, onOpenConnections, onHidden, 
     : app.state === 'use_here' && app.name === 'Brain' ? 'You can read it, not used here yet'
     : app.state === 'sign_in_again' ? <span className="text-amber-600 dark:text-amber-400">Signed out</span>
     : app.state === 'use_here' ? 'Connected, not used here yet' : 'Not connected'
+  // Same title row as Team (owner, 14 Dec): name and "N of M connected" on the left, the caret on the right. "Hide for
+  // me" sits inside the open section instead of an × on the title row.
   return <section aria-label="Organization" data-testid="company-apps-panel-row" className="space-y-0.5 border-t border-border pt-1.5">
-    <div className="flex items-center gap-1.5 px-1 text-[11px] font-medium text-muted-foreground">
-      <button type="button" aria-expanded={open} onClick={toggle} className="flex min-w-0 flex-1 items-center gap-1 text-left hover:text-foreground">
-        {open ? <ChevronDown aria-hidden="true" className="h-3 w-3 shrink-0"/> : <ChevronRight aria-hidden="true" className="h-3 w-3 shrink-0"/>}
-        <span>Organization</span>
-        <span className="ml-auto tabular-nums" title={`${connected} of ${data.apps.length} connected · ${data.to_connect ?? needs.length} to connect`}>
-          {connected}/{data.apps.length}{needs.length > 0 && <span aria-hidden="true" className="ml-1 inline-block h-1.5 w-1.5 rounded-full bg-amber-500 align-middle"/>}
-        </span>
-      </button>
-      <button type="button" title="Hide for me" aria-label="Hide organization on this panel" onClick={() => { void saveView({ panel_hidden: true }); onHidden?.() }}
-        className="grid h-5 w-5 shrink-0 place-items-center rounded hover:bg-muted hover:text-foreground"><X aria-hidden="true" className="h-3 w-3"/></button>
-    </div>
+    <button type="button" aria-expanded={open} onClick={toggle} title={`${connected} of ${data.apps.length} connected · ${data.to_connect ?? needs.length} to connect`}
+      className="flex w-full min-w-0 items-center gap-1.5 px-1 py-1 text-left">
+      <span className="min-w-0 truncate text-xs font-medium hover:text-primary">Organization</span>
+      <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">{connected} of {data.apps.length} connected</span>
+      <span className="ml-auto inline-flex shrink-0 items-center gap-1 text-[10px] text-muted-foreground">
+        {needs.length > 0 && <span className="text-amber-700 dark:text-amber-300">{needs.length} to connect</span>}
+        <ChevronRight aria-hidden="true" className={`h-3 w-3 ${open ? 'rotate-90' : ''}`}/>
+      </span>
+    </button>
     {open && shown.map(app => <div key={app.name} data-testid={`company-app-panel-${app.name}`} className="flex items-center gap-2 rounded-md px-1 py-1 text-sm">
       <span aria-hidden="true" className="shrink-0"><CompanyAppIcon name={app.name} size="xs" /></span>
       <span className="min-w-0 flex-1 leading-tight">
@@ -87,7 +87,10 @@ export function CompanyAppsPanelRow({ companyApps, onOpenConnections, onHidden, 
       </span>
       <span className="shrink-0 text-xs">{action(app)}</span>
     </div>)}
-    {open && listed.length > shown.length && <button type="button" onClick={onOpenConnections} className="px-1 py-0.5 text-xs text-muted-foreground hover:text-foreground">+{listed.length - shown.length} more</button>}
+    {open && <div className="flex items-center gap-3 px-1 py-0.5 text-xs text-muted-foreground">
+      {listed.length > shown.length && <button type="button" onClick={onOpenConnections} className="hover:text-foreground">+{listed.length - shown.length} more</button>}
+      <button type="button" aria-label="Hide organization on this panel" onClick={() => { void saveView({ panel_hidden: true }); onHidden?.() }} className="ml-auto hover:text-foreground">Hide for me</button>
+    </div>}
     {note && <p role="status" className="px-1 text-[11px] text-muted-foreground">{note}</p>}
     {error && <p role="alert" className="px-1 text-[11px] text-destructive">{error}</p>}
   </section>

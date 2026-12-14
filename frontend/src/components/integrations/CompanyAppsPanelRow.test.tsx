@@ -45,7 +45,8 @@ it('lists the apps that need the person and hides the row for them only', async 
   const host = await render(more)
   // Folded by default (owner, 9 Dec): one line with connected/total; a click opens it and is remembered.
   expect(host.textContent).toContain('Organization')
-  expect(host.textContent).toContain('4/9')
+  expect(host.textContent).toContain('4 of 9 connected')
+  expect(host.textContent).toContain('4 to connect')
   expect(host.querySelector('[data-testid="company-app-panel-Jam"]')).toBeNull()
   await act(async () => { (host.querySelector('[aria-expanded="false"]') as HTMLButtonElement).click() })
   expect(localStorage.getItem('test.company-apps-open')).toBe('1')
