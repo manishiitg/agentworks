@@ -252,7 +252,7 @@ func crewTeamSameFolderKey(folder string) string {
 func (api *StreamingAPI) previewCrewTeamJoinFolder(w http.ResponseWriter, r *http.Request, claims *UserClaims, connectionID, project, folder string) {
 	team := firstNonEmptyTrimmed(r.URL.Query().Get("name"), "this Team")
 	refuse := func(code, reason, message string) {
-		log.Printf("[TEAM_JOIN] project=%s event=folder_preview_refused reason=%s", project, reason)
+		log.Printf("[TEAM_JOIN] project=%s connection=%s event=folder_preview_refused reason=%s", project, connectionID, reason)
 		externalError(w, 400, code, message)
 	}
 	machineLabel := machineDisplayLabel(currentMachineKind(), desktopMacDisplayName())
@@ -293,7 +293,7 @@ func (api *StreamingAPI) previewCrewTeamJoinFolder(w http.ResponseWriter, r *htt
 		if strings.TrimSpace(target.chatInstructions) != "" {
 			confirm += " The Team's chat instructions replace this project's; yours are kept in a backup file."
 		}
-		log.Printf("[TEAM_JOIN] project=%s local_project=%s event=folder_preview kind=link agents=%d place=mac machine_kind=%s", project, local, target.AgentCount, currentMachineKind())
+		log.Printf("[TEAM_JOIN] project=%s connection=%s local_project=%s event=folder_preview kind=link agents=%d place=mac machine_kind=%s", project, connectionID, local, target.AgentCount, currentMachineKind())
 		reply := map[string]any{"kind": "link", "folder": target.Folder, "project_id": local, "name": target.Name, "confirm": confirm, "use": "Join with this project"}
 		if moveNotice != "" {
 			reply["move_notice"] = moveNotice
@@ -308,7 +308,7 @@ func (api *StreamingAPI) previewCrewTeamJoinFolder(w http.ResponseWriter, r *htt
 			return
 		}
 	}
-	log.Printf("[TEAM_JOIN] project=%s event=folder_preview kind=new place=mac machine_kind=%s", project, currentMachineKind())
+	log.Printf("[TEAM_JOIN] project=%s connection=%s event=folder_preview kind=new place=mac machine_kind=%s", project, connectionID, currentMachineKind())
 	reply := map[string]any{"kind": "new", "folder": filepath.Clean(folder), "confirm": fmt.Sprintf("The Team's project %s is made in this folder. Files already there stay as they are.", team), "use": "Join here"}
 	if moveNotice != "" {
 		reply["move_notice"] = moveNotice

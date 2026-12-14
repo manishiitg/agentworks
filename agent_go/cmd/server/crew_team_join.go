@@ -180,7 +180,7 @@ func (api *StreamingAPI) joinCrewTeamOnMac(w http.ResponseWriter, r *http.Reques
 					blocked++
 				}
 			}
-			log.Printf("[TEAM_JOIN] project=%s person=%s event=existing_list_shown projects=%d cannot_join=%d team_repos=%d suggested=%t", project, claims.UserID, len(projects), blocked, len(repos), suggested)
+			log.Printf("[TEAM_JOIN] project=%s person=%s connection=%s event=existing_list_shown projects=%d cannot_join=%d team_repos=%d suggested=%t", project, claims.UserID, connectionID, len(projects), blocked, len(repos), suggested)
 			reply["projects"] = projects
 		}
 		if c, cErr := desktopConnectionFor(claims.UserID, connectionID); cErr == nil {
