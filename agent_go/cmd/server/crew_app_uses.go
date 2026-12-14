@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
 )
 
 // App groups in the left menu (#8041, owner-approved mockup 14 Dec): each app shows the agent, workflows and tables it
@@ -48,6 +50,12 @@ func (api *StreamingAPI) handleCrewAppUses(w http.ResponseWriter, r *http.Reques
 	root := project.Binding.WorkspacePath
 	if isExternalCrewDirectCall(r.Context()) && !api.externalCrewReferenceAllowed(r.Context(), claims, root, false) {
 		http.Error(w, "This project is outside the connection's access.", 403)
+		return
+	}
+	// Behind the app_groups flag (#8043): off, there are no groups and the menu lists apps and workflows as before.
+	if !featureflags.On("app_groups") {
+		featureFlagRefused("app_groups", "app_uses")
+		writeAIJSON(w, map[string]any{"apps": map[string]crewAppUse{}})
 		return
 	}
 	var ids []string
