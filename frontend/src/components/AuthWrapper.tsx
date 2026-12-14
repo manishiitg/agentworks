@@ -288,7 +288,7 @@ export function AuthWrapper({ children }: AuthWrapperProps) {
         /></Suspense>
       );
     }
-    return <DashboardsPageContext.Provider value={dashboardList}><Suspense fallback={<WorkspaceLoading />}><AppShell key={`${activeWorkspaceId || 'local'}:${user?.id || 'local'}`}><Suspense fallback={<div role="status" className="grid h-full place-items-center">Opening page…</div>}><ProductRouteBoundary account={user?.id} allowedProducts={user?.allowed_products}>{children}</ProductRouteBoundary></Suspense></AppShell></Suspense></DashboardsPageContext.Provider>;
+    return <DashboardsPageContext.Provider value={dashboardList}><Suspense fallback={<WorkspaceLoading />}><AppShell key={`${activeWorkspaceId || 'local'}:${user?.id || 'local'}`}><Suspense fallback={<div role="status" className="grid h-full place-items-center">Opening page…</div>}><ProductRouteBoundary serverBrain={user?.brain_available} account={user?.id} allowedProducts={user?.allowed_products}>{children}</ProductRouteBoundary></Suspense></AppShell></Suspense></DashboardsPageContext.Provider>;
   }
 
   // Multi-user mode: require authentication (login only, no registration)
@@ -319,5 +319,5 @@ export function AuthWrapper({ children }: AuthWrapperProps) {
     );
   }
 
-  return <DashboardsPageContext.Provider value={dashboardList}><Suspense fallback={<WorkspaceLoading />}><AppShell key={`${activeWorkspaceId || 'local'}:${user?.id || 'local'}`}><Suspense fallback={<div role="status" className="grid h-full place-items-center">Opening page…</div>}><ProductRouteBoundary account={user?.id} allowedProducts={user?.allowed_products}>{children}</ProductRouteBoundary></Suspense></AppShell></Suspense></DashboardsPageContext.Provider>;
+  return <DashboardsPageContext.Provider value={dashboardList}><Suspense fallback={<WorkspaceLoading />}><AppShell key={`${activeWorkspaceId || 'local'}:${user?.id || 'local'}`}><Suspense fallback={<div role="status" className="grid h-full place-items-center">Opening page…</div>}><ProductRouteBoundary serverBrain={user?.brain_available} account={user?.id} allowedProducts={user?.allowed_products}>{children}</ProductRouteBoundary></Suspense></AppShell></Suspense></DashboardsPageContext.Provider>;
 }

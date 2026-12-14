@@ -721,6 +721,7 @@ func (api *StreamingAPI) handleGetCurrentUser(w http.ResponseWriter, r *http.Req
 	avatar := avatarFieldsFor(user.UserID, "")
 	response["avatar_url"], response["avatar_icon"], response["avatar_color"] = avatar.AvatarURL, avatar.AvatarIcon, avatar.AvatarColor
 	response["experience_mode"] = experienceModeForUser(user.UserID)
+	response["brain_available"] = !IsLocalMode() && knowledgebaseProductAllowed(user)
 	response["is_admin"] = acc.Admin
 	response["can_create"] = acc.CanCreate
 	response["can_create_in"] = canCreateInProducts(acc)

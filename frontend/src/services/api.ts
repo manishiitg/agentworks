@@ -2505,6 +2505,7 @@ export interface AuthUser {
   can_write_workflows?: boolean
   can_manage_workflow_access?: boolean
   workflow_permissions_enabled?: boolean
+  brain_available?: boolean
   // null/undefined means unrestricted -- the deployment's own enabledProductSurfaces
   // (and every workflow) applies. An array narrows to exactly those products,
   // per-user; an EMPTY array means none.

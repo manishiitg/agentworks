@@ -61,10 +61,11 @@ export function ProductSurfaceSwitcher({ className, standalone = false, menuOnly
   const pageHeader = useProductNavigationToolbarStore(state => state.targetKind === 'page')
   const productSurface = useProductSurfaceStore((state) => state.productSurface)
   const resourceProduct = productSurface === 'knowledgebase' || productSurface === 'mcp-gateway'
+  const serverBrain = useAuthStore(state => state.user?.brain_available)
   const allowedProducts = useAuthStore((state) => state.user?.allowed_products)
   const [open, setOpen] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
-  const visibleProductIDs = useMemo(() => navigationProductSurfaceIDs(allowedProducts), [allowedProducts])
+  const visibleProductIDs = useMemo(() => navigationProductSurfaceIDs(allowedProducts, serverBrain), [allowedProducts, serverBrain])
   const gatewayUrl = gatewayAdminUrl()
   // The gateway renders inside the app like any other surface, but only
   // exists when a gateway URL is configured for this deployment.

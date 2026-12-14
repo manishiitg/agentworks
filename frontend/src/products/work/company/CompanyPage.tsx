@@ -5,6 +5,7 @@ import { useCanReviewCode } from '../../../hooks/useCanReviewCode'
 import { connectedLocations, useConnectedWorkStore } from '../../../stores/useConnectedWorkStore'
 import { gatewayAdminUrl, isLocalDeployment, navigationProductSurfaceIDs } from '../../productSurfaceConfig'
 import { openProductWorkspace } from '../../../utils/productWorkspaceNavigation'
+import { ConnectedBrains } from './ConnectedBrains'
 import { BrainMark } from '../../knowledgebase/BrainMark'
 import { VaultMark } from '../../mcp-gateway/VaultMark'
 import { CompanyKeysPanel } from '../../mcp-gateway/CompanyKeysPanel'
@@ -30,6 +31,7 @@ export default function CompanyPage() {
   const tab = useCompanyPageStore(state => state.tab)
   const show = useCompanyPageStore(state => state.show)
   const close = useCompanyPageStore(state => state.setOpen)
+  const serverBrain = useAuthStore(state => state.user?.brain_available)
   const allowed = useAuthStore(state => state.user?.allowed_products)
   const canSeeCosts = useCanReviewCode()
   const canManageVault = useAuthStore(state => state.user?.is_admin === true || state.user?.is_vault_reader === true)
@@ -37,7 +39,7 @@ export default function CompanyPage() {
   // Bots live on the servers (#4545): a Mac shows them only while it is signed in to one.
   const local = isLocalDeployment()
   const hasBots = useConnectedWorkStore(state => !local || connectedLocations(state).some(connection => connection.id !== 'local' && state.inventory[connection.id]?.status === 'connected'))
-  const products = navigationProductSurfaceIDs(allowed)
+  const products = navigationProductSurfaceIDs(allowed, serverBrain)
   const hasBrain = products.includes('knowledgebase')
   const hasVault = products.includes('mcp-gateway') && gatewayAdminUrl() !== null
   const bots = useBots()
@@ -64,6 +66,7 @@ export default function CompanyPage() {
     </header>
     <nav aria-label="Organization" className="flex shrink-0 items-end gap-1 overflow-x-auto border-b border-border px-3">
       {tabs.filter(item => item.id === 'bots').map(tabButton)}
+      {local && <ConnectedBrains className={tabClass(false)} />}
       {hasBrain && <button type="button" className={tabClass(false)} title="Opens the Brain" onClick={() => openScreen('knowledgebase')}><BrainMark className="h-3.5 w-3.5" />Brain<ExternalLink aria-hidden="true" className="h-3 w-3 opacity-60" /></button>}
       {tabs.filter(item => item.id !== 'bots').map(tabButton)}
     </nav>

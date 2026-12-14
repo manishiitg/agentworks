@@ -41,12 +41,12 @@ function withPreservedRootCallbacks(targetPath: string, currentSearch: string): 
 }
 
 type Status = 'loading' | 'ready' | 'disabled' | 'unavailable' | 'error'
-export function ProductRouteBoundary({ children, account, allowedProducts }: { children: ReactNode; account?: string; allowedProducts?: string[] | null }) {
+export function ProductRouteBoundary({ children, account, allowedProducts, serverBrain }: { serverBrain?: boolean; children: ReactNode; account?: string; allowedProducts?: string[] | null }) {
   useEffect(installWorkspaceStateFlush, [])
   const workspace = useWorkspaceConnectionStore(state => state.activeWorkspaceId)
   const [location, setLocation] = useState(() => window.location.pathname + window.location.search)
   const [attempt, setAttempt] = useState(0)
-  const permissionKey = allowedProducts == null ? 'unrestricted' : JSON.stringify([...allowedProducts].map(value => value.toLowerCase()).sort())
+  const permissionKey = String(serverBrain) + (allowedProducts == null ? 'unrestricted' : JSON.stringify([...allowedProducts].map(value => value.toLowerCase()).sort()))
   const activeResolution = useRef<AbortController | null>(null)
   const [resolution, setResolution] = useState<{ location: string; account?: string; status: Status; attempt: number; permissionKey: string; workspace?: string; message?: string }>({ location: '', status: 'loading', attempt: 0, permissionKey: '' })
   const status = resolution.location === location && resolution.account === account && resolution.workspace === workspace && resolution.attempt === attempt && resolution.permissionKey === permissionKey ? resolution.status : 'loading'
@@ -102,7 +102,7 @@ export function ProductRouteBoundary({ children, account, allowedProducts }: { c
       return () => controller.abort()
     }
     let route = parseProductRoute(requested)
-    const enabled = enabledProductSurfaces()
+    const enabled = enabledProductSurfaces(serverBrain)
     const allowed = intersectAllowedProductSurfaces(enabled, allowedProducts)
     if (route === undefined && isLegacyAppPath(requested) && LEGACY_APP_ROOTS.has(legacyAppRoot(requested)) && allowed.length) {
       window.history.replaceState({}, '', '/')
