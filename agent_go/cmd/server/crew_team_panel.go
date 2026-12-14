@@ -21,10 +21,12 @@ func crewTeamPanelFor(ctx context.Context, t crewTeam, viewer string, out *crewT
 	if out.PanelKind != "mac_team" && out.PanelKind != "online_team" {
 		return nil
 	}
-	crewTeamFillToday(out, time.Now())
+	counts := crewTeamFillToday(out, time.Now())
 	panel := &apicontract.TeamPanelView{Menu: []apicontract.TeamPanelMenuItem{}}
 	today := 0
+	byPerson := make([]string, 0, len(out.People))
 	for _, p := range out.People {
+		byPerson = append(byPerson, fmt.Sprintf("%s:%d", p.UserID, counts[p.UserID]))
 		if p.You || (p.Presence != nil && p.Presence.Online) {
 			panel.Online++
 		}
@@ -65,26 +67,36 @@ func crewTeamPanelFor(ctx context.Context, t crewTeam, viewer string, out *crewT
 	for _, item := range panel.Menu {
 		keys = append(keys, item.Key)
 	}
-	logOnChange("team_panel|"+t.ProjectID+"|"+viewer, "[CREW_TEAM] event=team_panel project=%s viewer=%s kind=%s people=%d active_today=%d online=%d menu=%s onboarding=%d set_up_onboarding=%t steps=%d", t.ProjectID, viewer, out.PanelKind, len(out.People), today, panel.Online, strings.Join(keys, ","), panel.Onboarding, panel.SetUpOnboarding, steps)
+	logOnChange("team_panel|"+t.ProjectID+"|"+viewer, "[CREW_TEAM] event=team_panel project=%s viewer=%s kind=%s people=%d active_today=%d online=%d today_by_person=%s menu=%s onboarding=%d set_up_onboarding=%t steps=%d", t.ProjectID, viewer, out.PanelKind, len(out.People), today, panel.Online, strings.Join(byPerson, ","), strings.Join(keys, ","), panel.Onboarding, panel.SetUpOnboarding, steps)
 	return panel
 }
 
-// crewTeamFillToday sets each person's today line from their agents' newest work in the reach rows the viewer already
-// may see: the chat title, else the last message, with when it happened. No line means "Quiet today".
-func crewTeamFillToday(out *crewTeamTabReply, now time.Time) {
+// crewTeamFillToday sets each person's today line from their agents' newest work the viewer already sees: teammates'
+// reach rows and the viewer's own agents (without them "you" was always Quiet today, owner 22:51). The chat title, else
+// the last message, with when it happened; no line means "Quiet today". It returns each person's agents active today.
+func crewTeamFillToday(out *crewTeamTabReply, now time.Time) map[string]int {
 	type latest struct {
 		line string
 		at   time.Time
 	}
-	best := map[string]latest{}
-	for _, row := range out.Reachable {
-		at, err := time.Parse(time.RFC3339, row.LastMessageAt)
-		line := strings.TrimSpace(firstNonEmptyTrimmed(row.Title, row.LastMessage))
-		if err != nil || row.PersonID == "" || line == "" || now.Sub(at) > crewTeamTodayWindow {
-			continue
+	best, counts := map[string]latest{}, map[string]int{}
+	consider := func(person string, preview apicontract.SidebarMessagePreview) {
+		at, err := time.Parse(time.RFC3339, preview.LastMessageAt)
+		line := strings.TrimSpace(firstNonEmptyTrimmed(preview.Title, preview.LastMessage))
+		if err != nil || person == "" || line == "" || now.Sub(at) > crewTeamTodayWindow {
+			return
 		}
-		if cur, ok := best[row.PersonID]; !ok || at.After(cur.at) {
-			best[row.PersonID] = latest{line: line, at: at}
+		counts[person]++
+		if cur, ok := best[person]; !ok || at.After(cur.at) {
+			best[person] = latest{line: line, at: at}
+		}
+	}
+	for _, row := range out.Reachable {
+		consider(row.PersonID, row.SidebarMessagePreview)
+	}
+	for _, row := range out.Agents {
+		if row.Mine {
+			consider(row.OwnerID, row.SidebarMessagePreview)
 		}
 	}
 	for i := range out.People {
@@ -96,6 +108,7 @@ func crewTeamFillToday(out *crewTeamTabReply, now time.Time) {
 			out.People[i].Today, out.People[i].TodayAt = line, b.at.UTC().Format(time.RFC3339)
 		}
 	}
+	return counts
 }
 
 // The owner's "Not now" on "Set up onboarding for new teammates" hides it for good (#8102); it stays reachable from
