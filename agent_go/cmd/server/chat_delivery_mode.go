@@ -407,6 +407,7 @@ func (api *StreamingAPI) deliverQueuedMessageAsSteer(turn queuedConversationTurn
 	}
 	nativeBinding := queuedSteerNativeBinding(turn)
 	endedUnconfirmed := false
+	httpStatus := 0
 	req := turn.Request
 	req.DeliveryMode = "steer"
 	reqMap, err := queryRequestToMap(req)
@@ -431,13 +432,17 @@ func (api *StreamingAPI) deliverQueuedMessageAsSteer(turn queuedConversationTurn
 					api.handleQuery(recorded, request)
 					endedUnconfirmed = recorded.header.Get("X-Live-Input-Ended-Unconfirmed") == "true"
 					if recorded.header.Get("X-Queued-Steer-Unavailable") == "true" {
-						api.restoreQueuedSteer(turn, recovered...)
+						reason := firstNonEmptyTrimmed(recorded.header.Get("X-Queued-Steer-Reason"), "steer_unavailable")
+						log.Printf("[TURN_QUEUE] event=steer_deferred session=%s turn=%s reason=%s", turn.SessionID, turn.ID, reason)
+						disableLiveSteer := reason == "foreground_tool_busy" || reason == "native_turn_not_ready"
+						api.restoreQueuedSteerWithOptions(turn, disableLiveSteer, recovered...)
 						return
 					}
 					status := recorded.status
 					if status == 0 {
 						status = http.StatusOK
 					}
+					httpStatus = status
 					var response QueryResponse
 					if decodeErr := json.Unmarshal(recorded.body.Bytes(), &response); decodeErr != nil || status >= 400 || strings.TrimSpace(response.Status) == "" {
 						err = fmt.Errorf("Delivery was not confirmed. Check the chat before resending")
@@ -449,10 +454,16 @@ func (api *StreamingAPI) deliverQueuedMessageAsSteer(turn queuedConversationTurn
 	storageCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	if err == nil {
+		log.Printf("[TURN_QUEUE] event=steered session=%s turn=%s", turn.SessionID, turn.ID)
 		if removeErr := api.removeConversationTurn(storageCtx, turn); removeErr != nil {
 			logTurnQueue("cannot remove steered message %s: %v", turn.ID, removeErr)
 		}
 	} else {
+		dropReason := "steer_unconfirmed"
+		if endedUnconfirmed {
+			dropReason = "ended_unconfirmed"
+		}
+		log.Printf("[TURN_QUEUE] event=dropped session=%s turn=%s reason=%s status=%d", turn.SessionID, turn.ID, dropReason, httpStatus)
 		// Keep an ambiguous failure visible, but never auto-dispatch it again.
 		lock := productConversationRegistryMutex(conversationTurnQueuePath(turn.UserID))
 		lock.Lock()
@@ -480,6 +491,10 @@ func (api *StreamingAPI) deliverQueuedMessageAsSteer(turn queuedConversationTurn
 }
 
 func (api *StreamingAPI) restoreQueuedSteer(turn queuedConversationTurn, recovered ...string) {
+	api.restoreQueuedSteerWithOptions(turn, false, recovered...)
+}
+
+func (api *StreamingAPI) restoreQueuedSteerWithOptions(turn queuedConversationTurn, disableLiveSteer bool, recovered ...string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	lock := productConversationRegistryMutex(conversationTurnQueuePath(turn.UserID))
@@ -489,6 +504,9 @@ func (api *StreamingAPI) restoreQueuedSteer(turn queuedConversationTurn, recover
 		for i := range turns {
 			if turns[i].ID == turn.ID && turns[i].UserID == turn.UserID && turns[i].SessionID == turn.SessionID && turns[i].Steering {
 				turns[i].StartedAt, turns[i].Steering = nil, false
+				if disableLiveSteer && turns[i].Request.DeliveryMode != "queue" {
+					turns[i].Request.DisableLiveInputDelivery = true
+				}
 				if len(recovered) > 0 {
 					turns[i].Request.Query = strings.Join(append(recovered, turns[i].Request.Query), "\n\n")
 				}
