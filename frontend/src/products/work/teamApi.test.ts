@@ -3,19 +3,21 @@ import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-const { request, get, liveSubscribe, liveUnsubscribe, liveCallbacks } = vi.hoisted(() => {
+const { request, get, liveSubscribe, liveUnsubscribe, liveCallbacks, connectedWorkConnections } = vi.hoisted(() => {
   const liveUnsubscribe = vi.fn()
-  const liveCallbacks: Array<() => void> = []
-  const liveSubscribe = vi.fn((_kinds: unknown, _conn: unknown, cb: () => void) => {
+  const liveCallbacks: Array<(notice?: { kind: string; project?: string }) => void> = []
+  const liveSubscribe = vi.fn((_kinds: unknown, _conn: unknown, cb: (notice?: { kind: string; project?: string }) => void) => {
     liveCallbacks.push(cb)
     return liveUnsubscribe
   })
+  const connectedWorkConnections: Array<{ id: string; kind?: string }> = []
   return {
     request: vi.fn(),
     get: vi.fn(),
     liveSubscribe,
     liveUnsubscribe,
     liveCallbacks,
+    connectedWorkConnections,
   }
 })
 
@@ -40,13 +42,13 @@ vi.mock('../../stores/useCapabilitiesStore', () => ({
 }))
 vi.mock('../../stores/useConnectedWorkStore', () => ({
   hasDesktopConnections: () => true,
-  useConnectedWorkStore: { getState: () => ({ connections: [] }) },
+  useConnectedWorkStore: { getState: () => ({ connections: connectedWorkConnections }) },
 }))
 vi.mock('../../utils/desktopConnection', () => ({
   getRawActiveWorkspaceId: () => 'local',
 }))
 
-import { forgetOnlineProjects, isSteadyTeamRefusal, onlineAgentSideChats, teamChanged, teamFailure, teamRequest, useChatTeam, useTeamTab } from './teamApi'
+import { forgetOnlineProjects, isSteadyTeamRefusal, linkedAgentProjects, onlineAgentSideChats, teamChanged, teamFailure, teamRequest, teamSideChats, useChatTeam, useTeamTab } from './teamApi'
 import { invalidateChatIdentity } from '../../utils/chatIdentity'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
@@ -274,5 +276,70 @@ it('uses the joined Team for an online tab and clears it on a switch to an unlin
     expect(host.textContent).toBe('')
   } finally {
     await act(async () => { root.unmount() })
+  }
+})
+
+it('ignores unscoped sessions notices and reuses resolved crew-sync binding across reloads (#7913)', async () => {
+  vi.useFakeTimers()
+  get.mockResolvedValue({ data: { binding: { connection_id: 'conn-1', peer_project_id: 'peer-1', side: 'local' } } })
+  request.mockResolvedValue({ data: { agents: [] } })
+  const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+    remoteFetchResponse(200, { team: { on: true, folder: { id: 'f1' } }, agents: [] }),
+  )
+  function Probe() {
+    const state = useTeamTab('mac-proj', 'local')
+    return React.createElement('span', null, state.target?.folderId || '')
+  }
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  try {
+    await act(async () => {
+      root.render(React.createElement(Probe))
+      await flushMicrotasks()
+    })
+    expect(get).toHaveBeenCalledTimes(1)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    // Unscoped global sessions notice must NOT trigger a reload.
+    await act(async () => {
+      vi.advanceTimersByTime(20_000)
+      liveCallbacks.at(-1)?.({ kind: 'sessions', project: '' })
+      vi.advanceTimersByTime(100)
+      await flushMicrotasks()
+    })
+    expect(get).toHaveBeenCalledTimes(1)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    // Scoped crew_panel notice reloads /tab WITHOUT re-fetching /api/crew-sync/{project}.
+    await act(async () => {
+      liveCallbacks.at(-1)?.({ kind: 'crew_panel', project: 'mac-proj' })
+      vi.advanceTimersByTime(0)
+      await flushMicrotasks()
+    })
+    expect(get).toHaveBeenCalledTimes(1)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+
+    // Explicit team-updated invalidates the remembered binding so /api/crew-sync/{project} is re-read.
+    await act(async () => {
+      teamChanged('mac-proj')
+      await flushMicrotasks()
+    })
+    expect(get).toHaveBeenCalledTimes(2)
+  } finally {
+    await act(async () => { root.unmount() })
+    vi.useRealTimers()
+  }
+})
+
+it('never sends an SSH machine server connection ID directly to this Mac proxy in linkedAgentProjects/teamSideChats (#7913)', async () => {
+  connectedWorkConnections.length = 0
+  connectedWorkConnections.push({ id: 'ssh-box', kind: 'ssh' })
+  const fetchMock = vi.spyOn(globalThis, 'fetch')
+  try {
+    expect(await linkedAgentProjects('ssh-proj', 'ssh-box')).toEqual([])
+    expect(await teamSideChats('work', 'ssh-proj', 'ssh-box')).toEqual([])
+    expect(fetchMock).not.toHaveBeenCalled()
+  } finally {
+    connectedWorkConnections.length = 0
   }
 })

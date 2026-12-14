@@ -169,7 +169,7 @@ export function SidebarProjectWorkflows({ projectId, connection }: { projectId: 
     let active = true
     async function load() {
       const team = await crewTerminalTarget(projectId)
-      if (!team.connection || !team.localProject) return []
+      if (!team.connection || !team.localProject || team.sshConnection) return []
       return (await crewSidebarWorkflows(team)).map(row => ({ ...row, connection: team.connection }))
     }
     void load().catch(() => []).then(next => {

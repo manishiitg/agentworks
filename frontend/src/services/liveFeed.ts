@@ -126,6 +126,13 @@ class LiveFeed {
     return this
   }
 
+  forConnection(connection?: string | null, project?: string | null): LiveFeed {
+    if (this.followsRemoteProjects && connection && connection !== 'local' && connection !== getRawActiveWorkspaceId()) {
+      return connectionLiveFeed(connectionApiBase(connection))
+    }
+    return this.forProject(project)
+  }
+
   getStatus(): LiveFeedStatus {
     return this.status
   }

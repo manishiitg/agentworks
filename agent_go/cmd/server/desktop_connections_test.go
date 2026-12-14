@@ -2,12 +2,14 @@ package server
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"github.com/gorilla/websocket"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -762,5 +764,26 @@ func TestDesktopConnectionPatchAccentColor(t *testing.T) {
 	saved, err = readDesktopConnections(owner)
 	if err != nil || len(saved) != 1 || saved[0].AccentColor != "" {
 		t.Fatalf("cleared saved = %+v err=%v, want empty accent_color", saved, err)
+	}
+}
+
+func TestDesktopProxyConnectionNotFoundLogsPath(t *testing.T) {
+	desktopTestEnvironment(t)
+	var logBuf bytes.Buffer
+	origOut := log.Writer()
+	log.SetOutput(&logBuf)
+	t.Cleanup(func() { log.SetOutput(origOut) })
+
+	api := &StreamingAPI{}
+	r := desktopTestRequest(http.MethodGet, "/api/connections/missing-conn-7913/api/workflow/runs", "", "owner")
+	r = mux.SetURLVars(r, map[string]string{"connection": "missing-conn-7913", "path": "api/workflow/runs"})
+	w := httptest.NewRecorder()
+	api.handleDesktopConnectionProxy(w, r)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", w.Code)
+	}
+	want := `[CREW_CONNECTION] event=proxy_refused connection=missing-conn-7913 path="/api/workflow/runs" reason=connection_not_found`
+	if !strings.Contains(logBuf.String(), want) {
+		t.Fatalf("expected log containing %q, got:\n%s", want, logBuf.String())
 	}
 }

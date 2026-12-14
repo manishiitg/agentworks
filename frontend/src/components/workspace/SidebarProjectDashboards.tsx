@@ -51,7 +51,7 @@ export function SidebarProjectDashboards({ projectId, connection }: { projectId:
     // A Mac project whose Team lives online (owner, 4 Dec): the Team's online projects and their dashboards are on that
     // server, so they are read there, through the Mac's binding, and open through it.
     const teamProjects = connection ? Promise.resolve<Row[]>([]) : crewTerminalTarget(projectId).then(async team => {
-      if (!team.connection || !team.localProject) return []
+      if (!team.connection || !team.localProject || team.sshConnection) return []
       const lists = await loadSidebarDashboardsTab(team)
       const out: Row[] = []
       for (const list of lists) for (const item of list.items) if (item.workspace && (item.kind === 'dashboard' || item.kind === 'motion')) out.push({ key: `${item.workspace}|${item.path}`, title: item.title, workspace: item.workspace, path: item.path, connection: team.connection, motion: item.kind === 'motion', space: item.space })

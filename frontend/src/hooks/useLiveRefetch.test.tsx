@@ -116,4 +116,63 @@ describe('useLiveRefetch (#4732)', () => {
       localStream.close()
     }
   })
+
+  it('subscribes to explicit connection feed and ignores unscoped sessions notices when configured (#7913)', async () => {
+    const localStream = makeStream()
+    const sshStream = makeStream()
+    vi.spyOn(globalThis, 'fetch').mockImplementation(url => {
+      if (String(url).includes('/api/connections/ssh-box/api/live')) {
+        return Promise.resolve(sshStream.response)
+      }
+      return Promise.resolve(localStream.response)
+    })
+
+    const unsubLocal = liveFeed.subscribe(['sessions'], null, () => {})
+    await vi.advanceTimersByTimeAsync(0)
+    localStream.push('event: resync\ndata: {}\n\n')
+    await vi.advanceTimersByTimeAsync(0)
+
+    const refetch = vi.fn()
+    function Probe() {
+      useLiveRefetch(refetch, {
+        kinds: ['sessions', 'crew_panel'],
+        project: 'ssh-proj',
+        connection: 'ssh-box',
+        ignoreUnscopedSessions: true,
+        fallbackMs: 60_000,
+        safetyMs: 0,
+      })
+      return null
+    }
+    const host = document.createElement('div')
+    const root = createRoot(host)
+    try {
+      await act(async () => { root.render(<Probe />) })
+      await vi.advanceTimersByTimeAsync(0)
+      sshStream.push('event: resync\ndata: {}\n\n')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(refetch).toHaveBeenCalledTimes(1)
+
+      // Local Mac global sessions chatter must NOT wake the SSH connection watcher.
+      localStream.push('event: change\ndata: {"kind":"sessions","project":""}\n\n')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(refetch).toHaveBeenCalledTimes(1)
+
+      // Unscoped sessions on the SSH feed itself is also ignored when ignoreUnscopedSessions=true.
+      sshStream.push('event: change\ndata: {"kind":"sessions","project":""}\n\n')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(refetch).toHaveBeenCalledTimes(1)
+
+      // Project-scoped crew_panel notice on the SSH feed DOES trigger refetch.
+      sshStream.push('event: change\ndata: {"kind":"crew_panel","project":"ssh-proj"}\n\n')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(refetch).toHaveBeenCalledTimes(2)
+    } finally {
+      await act(async () => root.unmount())
+      unsubLocal()
+      localStream.close()
+      sshStream.close()
+      connectionLiveFeed('/api/connections/ssh-box').reset({ reopen: false })
+    }
+  })
 })
