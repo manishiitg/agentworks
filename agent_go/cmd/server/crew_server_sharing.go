@@ -241,8 +241,9 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 	for _, a := range ownAgents {
 		reg, registered := t.registeredAgent(viewer, a.ChatKey)
 		id := a.ChatKey
-		inTeam := true
-		rule := crewTeamAgentRule{}
+		// An agent never switched (an app publish or another path that did not register it) shows as it starts,
+		// the same as everywhere else that reads it (crewServerCoOwnerRule), not Team.
+		inTeam, rule := crewServerCoOwnerRule(t.ProjectID, viewer, a.ChatKey)
 		if registered {
 			id = reg.ID
 			inTeam = reg.InTeam

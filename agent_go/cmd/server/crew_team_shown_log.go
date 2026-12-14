@@ -32,6 +32,13 @@ func logCrewTeamShownRows(t crewTeam, viewer string, rows []crewTeamTabAgent) {
 			if savedPurpose != purposeSet {
 				mismatch = append(mismatch, "purpose")
 			}
+		} else if !IsLocalMode() && crewLivesOnServer(t.ProjectID) {
+			// An online agent not registered yet reads as it starts; a row that shows otherwise is a mismatch.
+			startsTeam, _ := crewServerCoOwnerRule(t.ProjectID, viewer, row.WatchKey)
+			saved = fmt.Sprintf("saved=none starts_in_team=%t", startsTeam)
+			if startsTeam != row.InTeam {
+				mismatch = append(mismatch, "in_team")
+			}
 		}
 		line := shown + " " + saved
 		key := t.ProjectID + "|" + viewer + "|" + row.ID
