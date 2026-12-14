@@ -7,7 +7,8 @@ import { setRemoteDashboardFolder } from '../../utils/remoteSessions'
  * another place or agent opens. Side by side with the chat was tried and dropped (owner, 3 Dec: too cramped; "just
  * keeping open in new tab"). A project on another connection (an online project seen from the Mac) opens the same way
  * (owner, 4 Dec): its connection routes the page's requests to that server while it is open. */
-export type ProjectDashboardPage = { removableId?: string; projectId: string; workspace: string; path?: string; title: string; connection?: string }
+/** appId: this project's own saved app, whose links say what it uses (#8041). */
+export type ProjectDashboardPage = { removableId?: string; appId?: string; projectId: string; workspace: string; path?: string; title: string; connection?: string }
 /** Selection, navigation and the mounted report must agree even when two servers use the same path. */
 export function projectDashboardKey(page: ProjectDashboardPage) {
   return JSON.stringify([page.connection ?? getRawActiveWorkspaceId(), page.projectId, page.workspace, page.path || ''])

@@ -798,6 +798,7 @@ func (api *StreamingAPI) registerProductRoutes(router, apiRouter *mux.Router) {
 
 	apiRouter.HandleFunc("/crew-executables", api.handleCrewExecutables).Methods("GET", "POST", "PATCH", "DELETE")
 	apiRouter.HandleFunc("/crew-dashboards", api.handleCrewDashboards).Methods("GET")
+	apiRouter.HandleFunc("/crew-app-uses", api.handleCrewAppUses).Methods("GET")
 	apiRouter.HandleFunc("/crew-script-file", api.handleCrewScriptFile).Methods("GET", "PUT")
 	apiRouter.HandleFunc("/crew-script-graph", api.handleCrewScriptGraph).Methods("GET")
 	apiRouter.HandleFunc("/crew-workflow-uses", api.handleCrewWorkflowUses).Methods("GET")

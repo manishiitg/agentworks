@@ -1,4 +1,5 @@
 import { canPublishLocalApp, PublishApp } from './PublishApp'
+import { AppUsesChips } from './AppUsesChips'
 import { useEffect, useRef } from 'react'
 import { Ellipsis, ExternalLink, Trash2 } from 'lucide-react'
 import { fillOpenChatDraft } from '../../utils/agentPurposeDraft'
@@ -72,7 +73,7 @@ function DashboardPage({ page }: { page: OpenPage }) {
     else useChatStore.getState().addToast('Open your own agent chat in the app’s project, then try again.', 'info')
   }
   // Keep the controls mounted: dismissing More must not cancel export progress.
-  const actions = <details ref={more} className="relative">
+  const actions = <><AppUsesChips page={page} /><details ref={more} className="relative">
     <summary aria-label="More app actions" title="More app actions" className={iconButton + ' cursor-pointer list-none [&::-webkit-details-marker]:hidden'}>
       <Ellipsis className="h-4 w-4" />
     </summary>
@@ -87,7 +88,7 @@ function DashboardPage({ page }: { page: OpenPage }) {
         <span>Remove app…<span className="block text-muted-foreground">Draft a request to your agent</span></span>
       </button>}
     </div>
-  </details>
+  </details></>
   return <div className="h-full min-h-0 bg-background">
     <ReportView workspacePath={page.workspace} documentPath={page.path} publishedView shareAction={canPublishLocalApp(page) ? <PublishApp page={page} share /> : undefined} headerActions={actions} onClose={close} />
   </div>

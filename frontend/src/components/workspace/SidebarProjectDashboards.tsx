@@ -3,14 +3,20 @@ import { bindLinkedTarget, SidebarListNotice, useSidebarList, useSidebarSectionK
 import { useLiveRefetch } from '../../hooks/useLiveRefetch'
 import { SidebarPlace } from './SidebarPlace'
 import { useProjectDisclosure, sidebarPreferenceScope, type SidebarPreferenceScope } from './useProjectDisclosure'
-import { useState } from 'react'
-import { ChevronRight, CirclePlay, LayoutGrid, Plus } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { ChevronRight, CirclePlay, LayoutGrid, MessageSquare, Plus, Table2 } from 'lucide-react'
 import api from '../../services/api'
 import { crewDashboardsTab, crewTerminalTarget } from '../../products/work/teamApi'
 import { projectDashboardKey, useProjectDashboardPage, type ProjectDashboardPage } from '../../products/work/projectDashboardOpen'
 import { useCompanyPageStore } from '../../products/work/company/companyPageStore'
 import { sidebarAgentDisclosureClass, sidebarNestedAgentRowClass } from './sidebarAgentLayout'
-import { startSidebarProjectCreateDraft } from './sidebarProjectCreateDraft'
+import { startSidebarDraft, startSidebarProjectCreateDraft } from './sidebarProjectCreateDraft'
+import { sidebarGroupKey, useSidebarAppGroups, type AppGroup, type AppUse } from './sidebarAppGroups'
+import { openSidebarWorkflow, type WorkflowRowStatus } from './SidebarProjectWorkflows'
+import { useChatStore } from '../../stores/useChatStore'
+import { openAgentTab } from '../../utils/openAgentTab'
+import { openProjectInPlace } from '../../utils/openProjectInPlace'
+import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
 
 type Row = ProjectDashboardPage & { motion?: boolean; space?: string }
 
@@ -47,7 +53,7 @@ function ProjectDashboards({ projectId, connection, preferences }: SidebarSectio
     const out: Row[] = []
     for (const list of lists) for (const item of list.items) if ((item.kind === 'dashboard' || item.kind === 'motion') && !item.from_team) {
       const workspace = item.workspace || list.workspace
-      out.push({ projectId, connection, title: item.title, workspace, path: item.path, removableId: item.can_delete && workspace === list.workspace ? item.id : undefined, motion: item.kind === 'motion' })
+      out.push({ projectId, connection, title: item.title, workspace, path: item.path, removableId: item.can_delete && workspace === list.workspace ? item.id : undefined, motion: item.kind === 'motion', appId: workspace === list.workspace ? item.id : undefined })
     }
     return out
   })
@@ -71,6 +77,14 @@ function ProjectDashboards({ projectId, connection, preferences }: SidebarSectio
   }
   const rows = [...unique.values()]
   const loaded = lists.every(list => list.state === 'ready' || list.state === 'empty' || list.state === 'refreshing')
+  const groups = useAppGroups(projectId, connection, rows, open ? refresh : null)
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
+  const toggleGroup = (key: string) => setExpanded(current => {
+    const next = new Set(current)
+    if (next.has(key)) next.delete(key)
+    else next.add(key)
+    return next
+  })
   const show = (row: Row) => {
     const closing = current === projectDashboardKey(row)
     sidebarEvent(`app=${closing ? 'close' : 'open'}`, row.projectId, row.connection ?? preferences.connection, sidebarCode(projectDashboardKey(row)))
@@ -93,11 +107,9 @@ function ProjectDashboards({ projectId, connection, preferences }: SidebarSectio
     {open && <div role="list" className="pl-3">
       {visibleRows.map(row => {
         const key = projectDashboardKey(row)
-        return <button key={key} role="listitem" type="button" title={row.title} onClick={() => show(row)} aria-current={current === key ? 'page' : undefined} className={`${sidebarNestedAgentRowClass} gap-1.5 pr-2 hover:bg-muted hover:text-foreground ${current === key ? 'bg-muted text-foreground' : 'text-muted-foreground'}`}>
-          {/* Motion pages live only here (owner, 9 Dec), marked with a play icon. */}
-          {row.motion && <CirclePlay aria-label="Motion" className="h-3 w-3 shrink-0" />}
-          <span className="truncate">{row.title}</span><SidebarPlace connection={row.connection} space={row.space}/>
-        </button>
+        const group = row.appId ? groups.apps[row.appId] : undefined
+        return <AppGroupRow key={key} row={row} group={group} statuses={groups.statuses} selected={current === key} open={expanded.has(key)}
+          onToggle={() => toggleGroup(key)} onOpen={() => show(row)} projectId={projectId} connection={connection} workflowRows={groups.workflowRows} />
       })}
       {hasMore && <button type="button" onClick={() => setShowAll(value => !value)} className={`${sidebarNestedAgentRowClass} font-medium text-primary hover:bg-muted`}>
         <span>{showAll ? 'Show fewer' : `All ${rows.length} apps…`}</span>
@@ -113,6 +125,104 @@ function ProjectDashboards({ projectId, connection, preferences }: SidebarSectio
           <span className="truncate">{rows.length === 0 ? 'Add a new app' : 'New app'}</span>
         </button>
       )}
+    </div>}
+  </div>
+}
+
+/** Reads what each of this project's apps uses (one request per list change, only while Apps is open) and shares it
+ * with the Workflows section and agent rows through the app-groups store. */
+function useAppGroups(projectId: string, connection: string | undefined, rows: Row[], refresh: number | null) {
+  const key = sidebarGroupKey(projectId, connection)
+  const ids = useMemo(() => rows.flatMap(row => row.appId ? [row.appId] : []).sort().join(','), [rows])
+  const titles = useMemo(() => Object.fromEntries(rows.flatMap(row => row.appId ? [[row.appId, row.title]] : [])), [rows])
+  const setApps = useSidebarAppGroups(state => state.setApps)
+  useEffect(() => {
+    if (refresh === null || !ids) return
+    let active = true
+    const config = connection ? { params: { crew_id: projectId, apps: ids }, connection } : { params: { crew_id: projectId, apps: ids } }
+    void api.get<{ apps?: Record<string, AppUse> }>('/api/crew-app-uses', config).then(res => {
+      if (!active) return
+      const apps: Record<string, AppGroup> = {}
+      for (const [id, use] of Object.entries(res.data?.apps ?? {})) apps[id] = { ...use, title: titles[id] ?? id }
+      setApps(key, apps)
+    }).catch(() => { /* A group without its parts still opens its page; the next refresh tries again. */ })
+    return () => { active = false }
+  }, [key, ids, refresh, connection, projectId, setApps]) // eslint-disable-line react-hooks/exhaustive-deps
+  const apps = useSidebarAppGroups(state => state.apps[key]) ?? {}
+  const workflows = useSidebarAppGroups(state => state.workflows[key])
+  return { apps, statuses: workflows?.statuses ?? {}, workflowRows: workflows?.rows ?? [] }
+}
+
+export function dotClass(state: WorkflowRowStatus['state'] | undefined) {
+  return state === 'running' ? 'bg-amber-500 animate-pulse' : state === 'failed' ? 'bg-destructive' : state === 'done' ? 'bg-emerald-500' : 'bg-muted-foreground/35'
+}
+
+export function openAppAgent(projectId: string, agentId: string, connection?: string) {
+  const conversationKey = `${projectId}:chat:${agentId}`
+  const tab = Object.values(useChatStore.getState().chatTabs).find(item => item.metadata?.agentProfileConversationKey === conversationKey)
+  sidebarEvent(`app_agent=open via=${tab ? 'tab' : 'route'}`, projectId, connection, sidebarCode(agentId))
+  if (tab) {
+    openAgentTab(tab.tabId)
+    return
+  }
+  useProjectDashboardPage.getState().close()
+  openProjectInPlace(connection || getRawActiveWorkspaceId(), { surface: 'work', id: projectId, agent: agentId }, 'left_menu_app_agent')
+}
+
+/** One app in the left menu as a group (#8041): its name opens the page; the arrow shows the agent, workflows and
+ * tables it uses. Apps from a linked online project have no saved links here and show as a plain row. */
+function AppGroupRow({ row, group, statuses, selected, open, onToggle, onOpen, projectId, connection, workflowRows }: {
+  row: Row; group?: AppGroup; statuses: Record<string, WorkflowRowStatus>; selected: boolean; open: boolean
+  onToggle: () => void; onOpen: () => void; projectId: string; connection?: string
+  workflowRows: { id: string; title: string; workspacePath: string; connection?: string }[]
+}) {
+  const workflows = (group?.workflows ?? []).flatMap(id => {
+    const wf = workflowRows.find(item => item.id === id)
+    return wf ? [wf] : []
+  })
+  const states = workflows.map(wf => statuses[wf.id]?.state)
+  const mark = states.includes('failed') ? 'failed' : states.includes('running') ? 'running' : undefined
+  const agent = group?.agents[0]
+  const rowClass = `${sidebarNestedAgentRowClass} gap-1.5 pr-2 hover:bg-muted hover:text-foreground`
+  return <div role="listitem" className={open ? 'my-0.5 rounded-md bg-card/50 pb-0.5 ring-1 ring-inset ring-border/60' : undefined}>
+    <div className={`flex min-w-0 items-center rounded-md ${selected ? 'bg-muted text-foreground' : 'text-muted-foreground'}`}>
+      {group ? <button type="button" aria-expanded={open} aria-label={`${open ? 'Hide' : 'Show'} what ${row.title} uses`} onClick={onToggle}
+        className="grid h-[26px] w-5 shrink-0 place-items-center rounded-md hover:bg-muted hover:text-foreground max-md:min-h-10">
+        <ChevronRight aria-hidden="true" className={`h-3 w-3 transition-transform ${open ? 'rotate-90' : ''}`} />
+      </button> : <span className="w-1 shrink-0" />}
+      <button type="button" title={row.title} onClick={onOpen} aria-current={selected ? 'page' : undefined}
+        className={`${sidebarNestedAgentRowClass} !pl-1 gap-1.5 pr-2 hover:bg-muted hover:text-foreground`}>
+        {/* Motion pages live only here (owner, 9 Dec), marked with a play icon. */}
+        {row.motion && <CirclePlay aria-label="Motion" className="h-3 w-3 shrink-0" />}
+        <span className="min-w-0 flex-1 truncate text-left">{row.title}</span>
+        {mark && <span role="img" aria-label={mark === 'failed' ? 'A workflow failed' : 'A workflow is running'} title={mark === 'failed' ? 'A workflow failed' : 'A workflow is running'} className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotClass(mark)}`} />}
+        {agent && <span title={`Agent: ${agent.name}`} className="grid h-3.5 w-3.5 shrink-0 place-items-center rounded-full bg-primary/15 text-[9px] font-semibold text-primary">{agent.name.slice(0, 1).toUpperCase()}</span>}
+        <SidebarPlace connection={row.connection} space={row.space}/>
+      </button>
+    </div>
+    {open && group && <div role="list" aria-label={`${row.title} uses`} className="ml-[15px] border-l border-border pl-1.5">
+      {group.agents.map(item => <button key={item.id} type="button" role="listitem" onClick={() => openAppAgent(projectId, item.id, connection)} className={`${rowClass} text-muted-foreground`}>
+        <MessageSquare aria-hidden="true" className="h-3 w-3 shrink-0" />
+        <span className="min-w-0 flex-1 truncate text-left text-foreground">{item.name}</span>
+        <span className="shrink-0 text-[10.5px]">agent</span>
+      </button>)}
+      {group.agents.length === 0 && <button type="button" role="listitem" onClick={() => startSidebarDraft(projectId, 'app-agent', `Connect the "${row.title}" app to an agent in this project, so the agent looks after it.`, connection)} className={`${rowClass} text-muted-foreground/80`}>
+        <Plus aria-hidden="true" className="h-3 w-3 shrink-0" />
+        <span className="truncate">Connect an agent</span>
+      </button>}
+      {workflows.map(wf => {
+        const info = statuses[wf.id]
+        return <button key={wf.id} type="button" role="listitem" title={info?.subtitle ? `${wf.title} — ${info.subtitle}` : wf.title} onClick={() => openSidebarWorkflow(wf, projectId, info?.runFolder)} className={`${rowClass} text-muted-foreground`}>
+          <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotClass(info?.state)}`} />
+          <span className="min-w-0 flex-1 truncate text-left text-foreground">{wf.title}</span>
+          {info?.state === 'failed' && <span className="shrink-0 text-[10.5px] text-destructive">failed</span>}
+          {info?.state === 'running' && <span className="shrink-0 text-[10.5px]">running</span>}
+        </button>
+      })}
+      {group.tables > 0 && <button type="button" role="listitem" onClick={onOpen} className={`${rowClass} text-muted-foreground`}>
+        <Table2 aria-hidden="true" className="h-3 w-3 shrink-0" />
+        <span className="min-w-0 flex-1 truncate text-left text-foreground">{group.tables === 1 ? '1 table' : `${group.tables} tables`}</span>
+      </button>}
     </div>}
   </div>
 }

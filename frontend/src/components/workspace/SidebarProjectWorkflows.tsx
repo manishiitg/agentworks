@@ -15,6 +15,7 @@ import { useLiveRefetch } from '../../hooks/useLiveRefetch'
 import { liveFeed } from '../../services/liveFeed'
 import { sidebarAgentDisclosureClass, sidebarNestedAgentRowClass, sidebarSelectedRowClass } from './sidebarAgentLayout'
 import { startSidebarProjectCreateDraft } from './sidebarProjectCreateDraft'
+import { linkedWorkflowIds, sidebarGroupKey, useSidebarAppGroups } from './sidebarAppGroups'
 
 const INLINE_WORKFLOW_LIMIT = 5
 const ACTIVE_POLL_MS = 5_000
@@ -215,6 +216,21 @@ function matchesExecution(row: SidebarWorkflowRow, exec: ActiveWorkflowExecution
   return false
 }
 
+/** Open a workflow full width on its live or latest run; shared by the Workflows section and app groups (#8041). */
+export function openSidebarWorkflow(row: SidebarWorkflowRow, projectId: string, runFolder?: string) {
+  useCompanyPageStore.getState().setOpen(false)
+  useProjectWorkflowPage.getState().open({
+    projectId: row.projectId ?? projectId,
+    workflowId: row.id,
+    workspacePath: row.workspacePath,
+    title: row.title,
+    connection: row.connection,
+    runFolder,
+    tab: 'live',
+  })
+  window.dispatchEvent(new Event('close-app-sidebar'))
+}
+
 /**
  * A project's workflows in the left menu (#7543): a quiet footer disclosure matching SidebarProjectDashboards,
  * capped to 5 inline rows with an "All N workflows…" toggle. When collapsed, any running or failed workflow
@@ -256,8 +272,17 @@ function ProjectWorkflows({ projectId, connection, preferences }: SidebarSection
   const lists = connection ? [own] : [own, online]
   const rows = useMemo(() => [...ownRows, ...linked], [ownRows, linked])
   const loaded = lists.every(list => list.state === 'ready' || list.state === 'empty' || list.state === 'refreshing')
+  // A workflow linked to an app is listed under that app, not here (#8041): each item shows once.
+  const groupKey = sidebarGroupKey(projectId, connection)
+  const appLinkedKey = useSidebarAppGroups(state => linkedWorkflowIds(state.apps[groupKey]))
+  const appLinked = useMemo(() => new Set(appLinkedKey ? appLinkedKey.split('\n') : []), [appLinkedKey])
+  const listedRows = useMemo(() => rows.filter(row => row.projectId || !appLinked.has(row.id)), [rows, appLinked])
 
-  const initialSlice = useMemo(() => rows.slice(0, INLINE_WORKFLOW_LIMIT), [rows])
+  // Status for the visible slice plus every app-linked workflow, whose dot shows in its app group.
+  const initialSlice = useMemo(
+    () => [...listedRows.slice(0, INLINE_WORKFLOW_LIMIT), ...rows.filter(row => !row.projectId && appLinked.has(row.id))],
+    [listedRows, rows, appLinked],
+  )
   const initialSliceKey = initialSlice.map(row => `${rowKey(row)}|${row.workspacePath}`).join('\x00')
   useEffect(() => {
     let active = true
@@ -364,42 +389,37 @@ function ProjectWorkflows({ projectId, connection, preferences }: SidebarSection
     statuses.set(rowKey(row), workflowRowLiveSummary(latestRuns[rowKey(row)], executionById.get(rowKey(row))))
   }
 
-  const runningCount = rows.filter(row => statuses.get(rowKey(row))?.state === 'running').length
-  const failedCount = rows.filter(row => statuses.get(rowKey(row))?.state === 'failed').length
+  const statusesKey = JSON.stringify(ownRows.map(row => [row.id, statuses.get(rowKey(row))]))
+  const setGroupWorkflows = useSidebarAppGroups(state => state.setWorkflows)
+  useEffect(() => {
+    setGroupWorkflows(groupKey, ownRows, Object.fromEntries(ownRows.map(row => [row.id, statuses.get(rowKey(row)) ?? { state: 'idle' as const }])))
+  }, [groupKey, statusesKey]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const runningCount = listedRows.filter(row => statuses.get(rowKey(row))?.state === 'running').length
+  const failedCount = listedRows.filter(row => statuses.get(rowKey(row))?.state === 'failed').length
   // Auto-surface running or failed workflows right underneath when collapsed (approved mockup decision).
-  const surfacedRows = rows.filter(row => {
+  const surfacedRows = listedRows.filter(row => {
     const st = statuses.get(rowKey(row))?.state
     return st === 'running' || st === 'failed'
   })
 
   const visibleRows = open
-    ? (showAll ? rows : rows.slice(0, INLINE_WORKFLOW_LIMIT))
+    ? (showAll ? listedRows : listedRows.slice(0, INLINE_WORKFLOW_LIMIT))
     : explicitlyClosed ? [] : surfacedRows
-  const hasMore = open && rows.length > INLINE_WORKFLOW_LIMIT
+  const hasMore = open && listedRows.length > INLINE_WORKFLOW_LIMIT
 
   const openWorkflow = (row: SidebarWorkflowRow) => {
     if (selected(row)) {
       useProjectWorkflowPage.getState().close()
       return
     }
-    const info = statuses.get(rowKey(row))
-    useCompanyPageStore.getState().setOpen(false)
-    useProjectWorkflowPage.getState().open({
-      projectId: row.projectId ?? projectId,
-      workflowId: row.id,
-      workspacePath: row.workspacePath,
-      title: row.title,
-      connection: row.connection,
-      runFolder: info?.runFolder,
-      tab: 'live',
-    })
-    window.dispatchEvent(new Event('close-app-sidebar'))
+    openSidebarWorkflow(row, projectId, statuses.get(rowKey(row))?.runFolder)
   }
 
   return <div role="group" aria-label="Workflows" className="-mt-1 mb-1">
     <button type="button" aria-expanded={open} onClick={() => { if (!open) retry(); toggle() }} className={sidebarAgentDisclosureClass}>
       <Workflow aria-hidden="true" className="h-3 w-3 shrink-0" />
-      <span className="truncate">{rows.length > 0 ? `Workflows · ${rows.length}` : 'Workflows'}</span>
+      <span className="truncate">{listedRows.length > 0 ? `Workflows · ${listedRows.length}` : 'Workflows'}</span>
       {runningCount > 0 && (
         <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-500/15 px-1.5 text-[10px] font-medium leading-4 text-amber-600 dark:text-amber-400">
           <span aria-hidden="true" className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-500" />
@@ -447,7 +467,7 @@ function ProjectWorkflows({ projectId, connection, preferences }: SidebarSection
         </button>
       })}
       {hasMore && <button type="button" onClick={() => setShowAll(value => !value)} className={`${sidebarNestedAgentRowClass} font-medium text-primary hover:bg-muted`}>
-        <span>{showAll ? 'Show fewer' : `All ${rows.length} workflows…`}</span>
+        <span>{showAll ? 'Show fewer' : `All ${listedRows.length} workflows…`}</span>
       </button>}
       {open && <SidebarListNotice lists={lists} retry={retry} />}
       {open && loaded && (
@@ -457,7 +477,7 @@ function ProjectWorkflows({ projectId, connection, preferences }: SidebarSection
           className={`${sidebarNestedAgentRowClass} gap-1.5 pr-2 text-xs text-muted-foreground/80 hover:bg-muted hover:text-foreground`}
         >
           <Plus aria-hidden="true" className="h-3 w-3 shrink-0" />
-          <span className="truncate">{rows.length === 0 ? 'Add a new workflow' : 'New workflow'}</span>
+          <span className="truncate">{listedRows.length === 0 ? 'Add a new workflow' : 'New workflow'}</span>
         </button>
       )}
     </div>}

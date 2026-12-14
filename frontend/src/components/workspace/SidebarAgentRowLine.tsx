@@ -1,4 +1,5 @@
-import { Eye, GripVertical, Users } from 'lucide-react'
+import { Eye, GripVertical, LayoutGrid, Users } from 'lucide-react'
+import { appOfAgentAnywhere, useSidebarAppGroups } from './sidebarAppGroups'
 import { useEffect, useState, type ComponentProps } from 'react'
 import { AgentInTeamMark, describeAgentShare, type AgentTeamShare } from '../chat/AgentInTeamMark'
 import { AgentMark, AgentPlaceMark, AgentSetupMark, enabledAgentAutomations, shortAgo } from '../chat/AgentIcon'
@@ -96,6 +97,8 @@ export function AgentRowLine({ agentId, projectId, name, continuedFromMac, conti
   onPrefetch?: () => void
 }) {
   const ago = shortAgo(lastAt)
+  // The agent of an app keeps its row here, with a small mark naming the app (#8041, owner-approved mockup).
+  const app = useSidebarAppGroups(store => appOfAgentAnywhere(store.apps, projectId, agentId))
   // A calm row (owner, 7 Dec, updated 8–9 Dec): rows stay calm at rest, while Team sharing mark (except during live
   // pairing so there is at most one people icon), schedule clock, coding CLI icon and last-active age reveal inline on
   // hover/focus alongside the full row tooltip.
@@ -138,6 +141,7 @@ export function AgentRowLine({ agentId, projectId, name, continuedFromMac, conti
     </span> : <span className="block min-w-0 truncate">{name}</span>}
     {/* Where it runs (owner, 15 Nov); terminal sessions keep their program mark. */}
     <AgentPlaceMark place={place} label={placeLabel} space={space} />
+    {app && <span role="img" aria-label={`Agent of the ${app} app`} title={`Agent of the ${app} app`} className="inline-flex shrink-0 text-muted-foreground/70"><LayoutGrid aria-hidden="true" className="h-3 w-3" strokeWidth={1.75} /></span>}
     {status && !pairJoin && <span className="shrink-0 text-[10px] text-muted-foreground">{status}</span>}
     <span className="flex-1" />
     {/* Pairing marks stay visible on the right so chat names align cleanly (#6088, #6103); worker status lives in the tooltip and header (owner, 8 Dec). */}
