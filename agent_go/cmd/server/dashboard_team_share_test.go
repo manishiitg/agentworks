@@ -246,8 +246,8 @@ func TestDashboardsTabSkipsUnusedQuestionResources(t *testing.T) {
 	}
 }
 
-// #7565: the Team must contain the destination and only the destination
-// builder can install code. Exercise creation and a stale retry via HTTP.
+// #7878: a joined member can publish to a linked Team-only destination.
+// Keep wider audiences, stale reviews and removed members out.
 func TestAppPublishChecksTeamAndOnlineOwner(t *testing.T) {
 	f, _ := newExternalCrewCommandFixture(t)
 	// A stale destination from the other dialog cannot switch the audience.
@@ -277,7 +277,7 @@ func TestAppPublishChecksTeamAndOnlineOwner(t *testing.T) {
 	if err := writeCrewTeam(team); err != nil {
 		t.Fatal(err)
 	}
-	if w := save("other"); w.Code != 409 || !strings.Contains(w.Body.String(), "you own") {
+	if w := save("other"); w.Code != 409 || !strings.Contains(w.Body.String(), "beyond its Team") {
 		t.Fatalf("member: %d %s", w.Code, w.Body)
 	}
 	choices := func(person string) appTeamDestinations {
@@ -296,8 +296,8 @@ func TestAppPublishChecksTeamAndOnlineOwner(t *testing.T) {
 	if got := choices("owner"); len(got.Projects) != 1 || got.Projects[0].ProjectID != "team" {
 		t.Fatalf("missing eligible project: %+v", got)
 	}
-	if got := choices("other"); len(got.Projects) != 0 {
-		t.Fatal("a link alone must not qualify a non-owner")
+	if got := choices("other"); len(got.Projects) != 1 || got.Projects[0].ProjectID != "team" {
+		t.Fatalf("member destination: %+v", got)
 	}
 	if w := save("owner"); w.Code != 409 || !strings.Contains(w.Body.String(), "audience") {
 		t.Fatalf("unreviewed audience: %d %s", w.Code, w.Body)
@@ -310,8 +310,15 @@ func TestAppPublishChecksTeamAndOnlineOwner(t *testing.T) {
 		t.Fatalf("review: %s", review.Body)
 	}
 	key = preview.ReviewKey
-	if w := save("owner"); w.Code != 200 || !strings.Contains(w.Body.String(), "target_revision") {
-		t.Fatalf("owner: %d %s", w.Code, w.Body)
+	if w := save("other"); w.Code != 200 || !strings.Contains(w.Body.String(), "target_revision") {
+		t.Fatalf("member publication: %d %s", w.Code, w.Body)
+	}
+	team.People = nil
+	if err := writeCrewTeam(team); err != nil {
+		t.Fatal(err)
+	}
+	if w := save("other"); w.Code != 409 || !strings.Contains(w.Body.String(), "belonging") {
+		t.Fatalf("removed member: %d %s", w.Code, w.Body)
 	}
 	if w := save("owner"); w.Code != 409 || !strings.Contains(w.Body.String(), "latest") {
 		t.Fatalf("stale: %d %s", w.Code, w.Body)

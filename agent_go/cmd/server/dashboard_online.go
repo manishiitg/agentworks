@@ -544,6 +544,7 @@ func appSelected(values []string, id string) bool {
 func (api *StreamingAPI) receiveOnlineApp(r *http.Request, c *UserClaims, id, expected string, in appPublishOptions) (appPublishResult, error) {
 	var out appPublishResult
 	ctx := r.Context()
+	var team crewTeam
 	out.stage = "receiver_access"
 	if c.Scope != "" || !regexp.MustCompile("^app-[0-9a-f]{24}$").MatchString(id) {
 		return out, fmt.Errorf("Use your signed-in server account")
@@ -557,12 +558,13 @@ func (api *StreamingAPI) receiveOnlineApp(r *http.Request, c *UserClaims, id, ex
 		if IsLocalMode() || c.AccessToken != nil || !crewTeamClaims(c, in.Team, false) {
 			return out, fmt.Errorf("Use your signed-in server account")
 		}
-		team, e := readCrewTeam(in.Team)
-		if e != nil || team.ProjectID != in.Team || !team.On || !team.member(c.UserID) || !team.hasProject(in.Online) || !crewLivesOnServer(in.Online) || crewRelayTwin(in.Online) {
+		var e error
+		team, e = readCrewTeam(in.Team)
+		if e != nil || team.ProjectID != in.Team {
 			return out, fmt.Errorf("Choose a server project belonging to this Team")
 		}
 	}
-	t, stage, e := api.checkShareDestination(ctx, c, in.Online)
+	t, stage, e := api.checkShareDestination(ctx, c, team, in.Online)
 	out.stage = stage
 	if e != nil {
 		return out, e

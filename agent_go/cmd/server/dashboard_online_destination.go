@@ -161,7 +161,7 @@ func (v appTeamDestinations) resolve(source, pick, network string, out *appPubli
 		out.Projects = append(out.Projects, appChoice{p.ProjectID, label})
 	}
 	if len(seen) == 0 && v.Unavailable > 0 {
-		return &appDestinationFailure{reason: "no_eligible_destination", message: "No linked project is available for sharing. Choose a Team-only online project you own, or ask its owner to share the item."}
+		return &appDestinationFailure{reason: "no_eligible_destination", message: "No linked project is available for sharing. Ask the project owner to check the Team link and sharing settings."}
 	}
 	if len(seen) == 0 {
 		return &appDestinationFailure{reason: "no_link", message: "Link an online project. In its Access → Users, add this Team, or ask the project owner to do it."}
@@ -179,7 +179,11 @@ func appDigest(v any) string {
 }
 
 func appAudience(t dashboardTarget, owner string) (string, string) {
-	ids := append(crewCoOwnerIDs(t.Root), owner)
+	ids := []string{owner}
+	if !IsLocalMode() {
+		// The sender may be a member. Bind review to the actual audience, including the main owner once.
+		ids = projectAgentAudience(t.ID)
+	}
 	sort.Strings(ids)
 	audience := fmt.Sprintf("%s · All %d people with project access, including linked Teams", t.Title, len(ids))
 	if IsLocalMode() {
@@ -196,8 +200,8 @@ func (api *StreamingAPI) shareDestinations(ctx context.Context, c *UserClaims, t
 	for _, p := range projects {
 		id := p.ProjectID
 		reason := "team_access"
-		if team.On && team.member(c.UserID) && team.hasProject(id) && !IsLocalMode() && c.Scope == "" && c.AccessToken == nil && crewLivesOnServer(id) && !crewRelayTwin(id) {
-			_, stage, err := api.checkShareDestination(ctx, c, id)
+		if team.On && !IsLocalMode() {
+			_, stage, err := api.checkShareDestination(ctx, c, team, id)
 			if err == nil {
 				out.Projects = append(out.Projects, p)
 				continue
@@ -212,14 +216,24 @@ func (api *StreamingAPI) shareDestinations(ctx context.Context, c *UserClaims, t
 
 // Shared by discovery, destination review and final publication. The review key
 // still binds publication to the current audience and the reviewed revision.
-func (api *StreamingAPI) checkShareDestination(ctx context.Context, c *UserClaims, id string) (dashboardTarget, string, error) {
-	crew, _, _, ok := api.externalCrewResolve(ctx, c, id)
-	if !ok || !crew.OwnedByCaller || crew.OwnerID != c.UserID {
-		return dashboardTarget{}, "project_owner", fmt.Errorf("Choose an online project you own")
+func (api *StreamingAPI) checkShareDestination(ctx context.Context, c *UserClaims, team crewTeam, id string) (dashboardTarget, string, error) {
+	var t dashboardTarget
+	var e error
+	if IsLocalMode() {
+		crew, _, _, ok := api.externalCrewResolve(ctx, c, id)
+		if !ok || !crew.OwnedByCaller || crew.OwnerID != c.UserID {
+			return dashboardTarget{}, "project_owner", fmt.Errorf("Choose an online project you own")
+		}
+		t, e = api.dashboardTarget(ctx, c, crew.Binding.WorkspacePath)
+	} else {
+		if reason := teamSpaceRefusal(team, c, id); reason != "" {
+			return dashboardTarget{}, reason, fmt.Errorf("Choose a server project belonging to this Team")
+		}
+		t, e = api.dashboardTarget(ctx, c, crewProjectRootByID(id))
+
 	}
-	t, e := api.dashboardTarget(ctx, c, crew.Binding.WorkspacePath)
 	if e != nil || t.ID != id || !dashboardAuthoringAllowed(c, &t) {
-		return dashboardTarget{}, "project_owner", fmt.Errorf("App editing access is required")
+		return dashboardTarget{}, "author_access", fmt.Errorf("App editing access is required")
 	}
 	if p, e := readPublishedProject(ctx, t.Root); e != nil || p != nil {
 		return dashboardTarget{}, "project_owner", fmt.Errorf("Choose an editable online project")
