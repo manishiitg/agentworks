@@ -49,7 +49,7 @@ func projectAliases(project pluginIndex) map[string]bool {
 // A project pin masks the entire personal release, including skills omitted
 // from the project selection. An unreadable project index never falls through.
 func (w skillWorkspace) effectivePackages(actor string) ([]effectivePackage, error) {
-	project, err := w.pluginIndex()
+	project, _, err := w.pluginIndex()
 	if err != nil {
 		return nil, err
 	}
@@ -69,7 +69,7 @@ func (w skillWorkspace) effectivePackages(actor string) ([]effectivePackage, err
 	if !ok {
 		return out, nil
 	}
-	idx, err := personal.pluginIndex()
+	idx, _, err := personal.pluginIndex()
 	if err != nil {
 		return out, nil
 	}
@@ -101,6 +101,7 @@ func (w skillWorkspace) managePackages(actor string, r pluginbundle.Request, b p
 	// Resolve under the same lock as the write, after the source has supplied
 	// its stable ID. Reuse this index for the project listing or mutation.
 	var index pluginIndex
+	var pending map[string]bool
 	projectID := ""
 	if w.crew != nil {
 		projectID = w.crew.ID
@@ -114,7 +115,7 @@ func (w skillWorkspace) managePackages(actor string, r pluginbundle.Request, b p
 			logScope("personal_unavailable")
 			return pluginResult{}, errors.New("personal scope unavailable; choose this project explicitly")
 		}
-		index, err = w.pluginIndex()
+		index, pending, err = w.pluginIndex()
 		if err != nil {
 			logScope("project_index_unavailable")
 			return pluginResult{}, err
@@ -145,7 +146,7 @@ func (w skillWorkspace) managePackages(actor string, r pluginbundle.Request, b p
 	}
 	changeProject := func(req pluginbundle.Request) (pluginResult, error) {
 		if index != nil {
-			return w.changeIndexedPlugin(index, req, b, policy)
+			return w.changeIndexedPlugin(index, pending, req, b, policy)
 		}
 		return w.changePlugin(req, b, policy)
 	}
@@ -163,7 +164,6 @@ func (w skillWorkspace) managePackages(actor string, r pluginbundle.Request, b p
 			own, err = personal.changePlugin(personalReq, b, policy)
 		}
 		project.Preview = own.Preview
-		project.CleanupIncomplete = own.CleanupIncomplete
 	} else {
 		own, err = personal.changePlugin(personalReq, b, policy)
 		if err != nil {
@@ -180,6 +180,7 @@ func (w skillWorkspace) managePackages(actor string, r pluginbundle.Request, b p
 		return pluginResult{}, err
 	}
 	project.ResolvedScope = r.Scope
+	project.CleanupIncomplete = project.CleanupIncomplete || own.CleanupIncomplete
 	project.PersonalAvailable = true
 	project.Personal = own.Installed
 	if len(own.Inventory) > 0 {

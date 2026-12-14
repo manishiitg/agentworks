@@ -23,9 +23,10 @@ import (
 // private to this project and addressed by content, never by archive paths.
 // Normal project edits live separately in skills/ and win name collisions.
 type pluginRecord struct {
-	Archived       bool   `json:"archived,omitempty"`
-	CatalogBinding string `json:"catalog_binding,omitempty"`
-	PolicyBlocked  bool   `json:"policy_blocked,omitempty"` // response only; derived from operator policy
+	Pending        map[string]bool `json:"pending_cleanup,omitempty"` // reserved metadata record only
+	Archived       bool            `json:"archived,omitempty"`
+	CatalogBinding string          `json:"catalog_binding,omitempty"`
+	PolicyBlocked  bool            `json:"policy_blocked,omitempty"` // response only; derived from operator policy
 	// Rotate even on rollback to identical bytes: a release digest is not a grant.
 	Activation         string            `json:"activation,omitempty"`
 	VisibilityRevision map[string]string `json:"visibility_revision,omitempty"` // private index only
@@ -70,19 +71,21 @@ type pluginResult struct {
 var pluginKey = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 func (w skillWorkspace) pluginDir() string { return filepath.Join(w.config, ".plugin-packages") }
-func (w skillWorkspace) pluginIndex() (pluginIndex, error) {
+func (w skillWorkspace) pluginIndex() (pluginIndex, map[string]bool, error) {
 	idx := pluginIndex{}
 	if err := refuseSymlinkComponents(w.config, filepath.Join(w.pluginDir(), "index.json")); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	raw, err := os.ReadFile(filepath.Join(w.pluginDir(), "index.json"))
 	if os.IsNotExist(err) {
-		return idx, nil
+		return idx, nil, nil
 	}
 	if err != nil || json.Unmarshal(raw, &idx) != nil || idx == nil {
-		return nil, errors.New("cannot read the project plugin index")
+		return nil, nil, errors.New("cannot read the project plugin index")
 	}
-	return idx, nil
+	pending := idx[cleanupRecord].Pending
+	delete(idx, cleanupRecord)
+	return idx, pending, nil
 }
 func (w skillWorkspace) pluginBlob(key string) ([]byte, error) {
 	if !pluginKey.MatchString(key) {
@@ -198,14 +201,14 @@ func (w skillWorkspace) pluginAliases(idx pluginIndex, b *pluginbundle.Bundle) e
 
 func (w skillWorkspace) changePlugin(req pluginbundle.Request, b pluginbundle.Bundle, policy managedPluginPolicy) (pluginResult, error) {
 	var out pluginResult
-	idx, err := w.pluginIndex()
+	idx, pending, err := w.pluginIndex()
 	if err != nil {
 		return out, err
 	}
-	return w.changeIndexedPlugin(idx, req, b, policy)
+	return w.changeIndexedPlugin(idx, pending, req, b, policy)
 }
 
-func (w skillWorkspace) changeIndexedPlugin(idx pluginIndex, req pluginbundle.Request, b pluginbundle.Bundle, policy managedPluginPolicy) (pluginResult, error) {
+func (w skillWorkspace) changeIndexedPlugin(idx pluginIndex, pending map[string]bool, req pluginbundle.Request, b pluginbundle.Bundle, policy managedPluginPolicy) (pluginResult, error) {
 	var out pluginResult
 	id := req.ID
 	if req.Action == "inspect" || req.Action == "install" {
@@ -244,6 +247,7 @@ func (w skillWorkspace) changeIndexedPlugin(idx pluginIndex, req pluginbundle.Re
 		return out, errors.New("this is an inactive local copy; remove it before reinstalling")
 	}
 	before := idx.keys()
+	retained := before
 	var staged []string
 	committed := false
 	defer func() {
@@ -385,39 +389,31 @@ func (w skillWorkspace) changeIndexedPlugin(idx pluginIndex, req pluginbundle.Re
 			log.Printf("[PLUGINS] event=refused package=%s reason=invalid_guide_pins action=%s", id, req.Action)
 			return out, err
 		}
-		data, err := json.Marshal(idx)
-		if err != nil {
-			return out, err
+		// Commit the exact unreachable keys together with deactivation. A crash
+		// after the rename leaves a replayable journal, never a directory sweep.
+		retained = idx.keys()
+		if pending == nil {
+			pending = map[string]bool{}
 		}
-		if err := w.writePluginFile("index.json", data); err != nil {
+		for key := range before {
+			if !retained[key] && pluginKey.MatchString(key) {
+				pending[key] = true
+			}
+		}
+		for key := range pending {
+			if retained[key] {
+				delete(pending, key)
+			}
+		}
+		if err := w.savePluginIndex(idx, pending); err != nil {
 			return out, err
 		}
 		committed = true
-		retained := idx.keys()
-		for key := range before {
-			if !retained[key] && pluginKey.MatchString(key) {
-				// Retry one transient unlink failure before releasing the index lock.
-				// Recheck content on both attempts; never sweep unrelated files.
-				for attempt := 1; attempt <= 2; attempt++ {
-					if _, err := w.pluginBlob(key); err != nil {
-						if !os.IsNotExist(err) {
-							out.CleanupIncomplete = true
-							log.Printf("[PLUGINS] event=cleanup reason=changed_or_unreadable hash=%s", key)
-						}
-						break
-					}
-					if err := os.Remove(filepath.Join(w.pluginDir(), key)); err == nil || os.IsNotExist(err) {
-						break
-					}
-					log.Printf("[PLUGINS] event=cleanup reason=remove_failed hash=%s attempt=%d", key, attempt)
-					if attempt == 2 {
-						out.CleanupIncomplete = true
-					}
-				}
-			}
-		}
 	default:
 		return out, errors.New("unknown plugin action")
+	}
+	if len(pending) > 0 {
+		out.CleanupIncomplete = w.retryPluginCleanup(idx, pending, retained, committed)
 	}
 	blocked := policy.blocked(idx, req.Scope == "personal")
 	if len(policy.Required) > 0 && req.Scope != "personal" && !w.hideCatalog {
