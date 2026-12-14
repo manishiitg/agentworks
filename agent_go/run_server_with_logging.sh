@@ -242,6 +242,9 @@ done
 # after .env loading. Source builds always enable all core products.
 configure_local_product_profile() {
     export AGENTWORKS_DEPLOYMENT_MODE=local
+    # Run from source is a test installation: it gets features still at feature
+    # flag stage "test" (#8043). The installed Mac app leaves this unset.
+    export AGENTWORKS_INSTALL_RING="${AGENTWORKS_INSTALL_RING:-test}"
     if [ "$LOCAL_SERVER_PRODUCTS" = true ]; then
         export AGENTWORKS_LOCAL_SERVER_PRODUCTS=1
         export VITE_DEPLOYMENT_MODE=local-full

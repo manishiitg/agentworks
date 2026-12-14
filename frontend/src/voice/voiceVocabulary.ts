@@ -1,6 +1,6 @@
 import { getApiBaseUrl, getAuthToken } from '../services/api'
 
-// Voice Vocabulary (#7978, local-only alpha): the app's calls to
+// Voice Vocabulary (#7978, behind the voice_vocabulary feature flag): the app's calls to
 // /api/voice/vocabulary. The server decides whether the feature is on (it
 // suggests nothing and refuses changes while it is off), matches words in the
 // voice stream, and judges which hand fixes are worth saving; the app only

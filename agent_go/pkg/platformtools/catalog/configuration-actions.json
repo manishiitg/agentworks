@@ -60,7 +60,7 @@
     "family": "settings",
     "name": "voice_vocabulary",
     "member": "voice_vocabulary",
-    "description": "Voice words (alpha, local only): list, add or remove the names and project terms dictation should spell one way."
+    "description": "Voice words (in testing): list, add or remove the names and project terms dictation should spell one way."
   },
   {
     "family": "settings",
