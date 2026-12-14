@@ -19,14 +19,15 @@ import (
 )
 
 type nativeSkillChoice struct {
-	pluginPath  string
-	generated   bool
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	Source      string `json:"source"`
-	Provider    string `json:"provider"`
-	NativePath  string `json:"-"`
+	ArgumentHint string `json:"argument_hint,omitempty"`
+	pluginPath   string
+	generated    bool
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Description  string `json:"description"`
+	Source       string `json:"source"`
+	Provider     string `json:"provider"`
+	NativePath   string `json:"-"`
 }
 
 type nativeSkillCatalog struct {
@@ -317,11 +318,12 @@ func appendProjectSkillChoices(r *http.Request, out *nativeSkillCatalog, request
 			continue
 		}
 		out.Skills = append(out.Skills, nativeSkillChoice{
-			ID:          selector,
-			Name:        name,
-			Description: sk.Frontmatter.Description,
-			Source:      source,
-			Provider:    provider,
+			ID:           selector,
+			Name:         name,
+			Description:  sk.Frontmatter.Description,
+			ArgumentHint: sk.Frontmatter.ArgumentHint,
+			Source:       source,
+			Provider:     provider,
 		})
 		added++
 	}
@@ -345,6 +347,16 @@ func (api *StreamingAPI) nativeSkillCatalogHandler(w http.ResponseWriter, r *htt
 	catalog := currentNativeSkillChoices(snapshot, requestedProvider)
 	appendCompanySkillChoices(r, &catalog, requestedProvider)
 	appendProjectSkillChoices(r, &catalog, requestedProvider)
+	plugins, hints := 0, 0
+	for _, choice := range catalog.Skills {
+		if choice.pluginPath != "" {
+			plugins++
+		}
+		if choice.ArgumentHint != "" {
+			hints++
+		}
+	}
+	log.Printf("[PLUGINS] event=slash_catalog session=%s choices=%d plugin_commands=%d hints=%d", snapshot.SessionID, len(catalog.Skills), plugins, hints)
 	writeUsersJSON(w, 200, catalog)
 }
 

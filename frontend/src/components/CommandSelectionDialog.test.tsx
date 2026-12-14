@@ -23,6 +23,13 @@ it('keeps app commands first, name-matched skills next and the Skills entry last
  const skills=options[2] as HTMLElement
  await act(async () => skills.click())
  expect(select).toHaveBeenCalledWith('__skills__')
+ const grouped = ['A', 'A', 'B'].map((skillGroup, i) => ({ ...cmd('__native_skill:' + i, '/check-' + i), skillGroup }))
+ await act(async () => root.render(<CommandSelectionDialog {...props} searchQuery="" skillCommands={grouped} />))
+ const list = document.querySelector('[role="listbox"]')!
+ expect([...list.querySelectorAll('[role="presentation"]')].map(el => el.textContent)).toEqual(['A', 'B'])
+ expect(list.querySelectorAll('[role="option"]')).toHaveLength(5)
+ await act(async () => list.querySelectorAll<HTMLElement>('[role="option"]')[4].click())
+ expect(select).toHaveBeenCalledWith('__native_skill:2')
  await act(async () => root.render(<CommandSelectionDialog {...props} searchQuery="under" skillCommands={[cmd('__native_skill:opaque','plugin:understand'),cmd('__skills__','Skills…')]} />))
  const skill=document.querySelector<HTMLElement>('[role="option"]')!
  expect(skill.textContent).toContain('plugin:understand')

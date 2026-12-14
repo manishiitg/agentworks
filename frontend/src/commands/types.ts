@@ -59,6 +59,7 @@ export interface CommandContext {
 }
 
 export interface CommandDefinition {
+  skillGroup?: string
   label?: string // Optional picker presentation; command identity is unchanged.
   command: string
   // Compatibility names resolve to this command without adding menu entries.
