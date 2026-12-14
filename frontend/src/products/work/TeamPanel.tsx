@@ -39,7 +39,7 @@ const status = (row:TeamPanelAgent) => row.task_state==='needs_you' ? 'needs you
 const runtime = (row:TeamPanelAgent, includeHelper=false) => [person(row),row.place==='mac'?'Mac':'Server',row.cli||row.engine,includeHelper&&row.client_build&&`AgentWorks ${row.client_build}${row.update_needed?' · Update needed':''}`,row.model_id,row.reasoning_effort].filter(Boolean).join(' · ')
 
 /** Shared Mac/web live panel; detail views replace the right panel, not inline disclosures. */
-export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agents,onAsk,people=[],selectedPerson,onPersonSelect,onNavigate,view='live',shared=[],onShared,files,panelKind,onlineProjects=[],onOpenProject,onCatchUp}: {
+export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agents,onAsk,people=[],selectedPerson,onPersonSelect,onNavigate,view='live',shared=[],onShared,files,panelKind,teamName,onlineProjects=[],onOpenProject,onCatchUp}: {
  inline?:boolean
  connection?:string
  target?:TeamTarget
@@ -55,7 +55,7 @@ export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agen
  view?:TeamPanelView; onNavigate:(view:TeamPanelView)=>void; shared?:TeamPanelShared[]; onShared?:(row:TeamPanelShared)=>void
  /** The shared folder's sync row (TeamFilesRow), under the working agents in the live view. */
  files?:ReactNode
- /** Compact linked-projects section for one-action linking in the Team panel (#7862). */
+ teamName?:string
  panelKind?:string
 }) {
  const [query,setQuery]=useState('')
@@ -129,6 +129,8 @@ export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agen
  const avatarConnection=connection||personal[0]?.connection||agents[0]?.connection
  const ordered=[...busy,...rows.filter(row=>!working(row)&&row.online),...rows.filter(row=>!working(row)&&!row.online)]
  const results=ordered.filter(row=>[name(row),runtime(row),status(row),row.work_context?.repo,row.work_context?.branch,row.work_context?.issue_ref,row.work_context?.pr_number?`PR #${row.work_context.pr_number}`:''].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
+ const onlineRow=panelKind==='mac_team'&&target&&!target.sshConnection&&onOpenProject&&
+  <OnlineProjectRow key={JSON.stringify(target)} target={target} teamName={teamName||'Team'} current={onlineProjects.find(p=>p.space!=='mine')} onOpen={onOpenProject}/>
  if(inline && view==='live'){
   const needle=query.trim().toLowerCase()
   const groups=[
@@ -176,7 +178,7 @@ export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agen
     </div>
    })}
    {files}
-   {panelKind==='mac_team'&&target&&!target.sshConnection&&<OnlineProjectRow key={JSON.stringify(target)} target={target} current={onlineProjects.map(p=>p.name).join(", ")} />}
+   {onlineRow}
   </section>
  }
  return <section data-testid={TID.TEAM_PANEL} data-view={view} aria-label={view==='live'?'Team live panel':titles[view]} className={`min-w-0 ${view==='live'?'space-y-2.5 text-[11px]':'space-y-2 text-sm'}`}>
@@ -221,7 +223,7 @@ export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agen
      </div>})}
    </>}
    {!selected&&files&&<div className={teammates.length+onlineProjects.length>0?'border-t border-border/60 pt-2':undefined}>{files}</div>}
-   {!selected&&panelKind==='mac_team'&&target&&!target.sshConnection&&<OnlineProjectRow key={JSON.stringify(target)} target={target} current={onlineProjects.map(p=>p.name).join(", ")} />}
+   {!selected&&onlineRow}
   </>}
   {view==='agents'&&<><input type="search" name="team-agents-search" aria-label="Search Team agents" placeholder="Search agents or people…" value={query} onChange={e=>setQuery(e.target.value)} className="w-full rounded border border-border bg-background px-2 py-1.5 text-xs"/><div aria-label="All Team agents" className="space-y-0.5">{results.map(row=>agent(row))}{!results.length&&<p className="text-xs text-muted-foreground">No matching agents.</p>}</div></>}
   {view==='shared'&&<div aria-label="Your shared agents">{shared.map(row=><button key={row.key} type="button" onClick={()=>onShared?.(row)} className={button}><Users aria-hidden="true" className="h-4 w-4 shrink-0 text-muted-foreground"/><span className="min-w-0 flex-1"><span className="block truncate text-xs">{row.name}</span><span className="block text-[10px] text-muted-foreground">Whole team</span></span><Pencil aria-hidden="true" className="h-3 w-3 text-muted-foreground"/></button>)}</div>}
