@@ -204,6 +204,7 @@ func enterPrivateTmp(policy LandlockPolicy) error {
 	if err := maskDir("/tmp", "mode=1777", privateTmpKeepPaths(policy)); err != nil {
 		return fmt.Errorf("mount private /tmp: %w", err)
 	}
+	rehomeSSHIncludes(sshIncludeDir)
 	for _, root := range policy.PrivateRoots {
 		root = filepath.Clean(root)
 		if err := maskDir(root, "mode=0711", keepPathsUnder(policy, root)); err != nil {
@@ -224,6 +225,38 @@ func enterPrivateTmp(policy LandlockPolicy) error {
 		return fmt.Errorf("clear ambient capabilities: %w", err)
 	}
 	return nil
+}
+
+// sshIncludeDir holds the host's extra ssh settings, pulled in by /etc/ssh/ssh_config's Include line.
+const sshIncludeDir = "/etc/ssh/ssh_config.d"
+
+// rehomeSSHIncludes lets ssh and git over SSH work in the sandbox (#7992). ssh refuses an Included settings file
+// unless root or the user owns it, and this user namespace maps only the user's own id, so root's files show as
+// nobody's and every ssh stopped with "Bad owner or permissions". The folder gets a tmpfs the user owns, holding
+// copies of the same files (symlinks followed), so ssh reads the same settings. Nothing changes on the host.
+// It never stops the command: a failure is one line on stderr and ssh then fails as it did before.
+func rehomeSSHIncludes(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) == 0 {
+		return
+	}
+	copies := map[string][]byte{}
+	for _, entry := range entries {
+		data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		if err != nil {
+			continue // a folder, or a file ssh could not read either
+		}
+		copies[entry.Name()] = data
+	}
+	if err := unix.Mount("tmpfs", dir, "tmpfs", unix.MS_NOSUID|unix.MS_NODEV, "mode=0755"); err != nil {
+		fmt.Fprintf(os.Stderr, "agentworks sandbox: ssh settings in %s could not be prepared (%v); ssh may report bad permissions\n", dir, err)
+		return
+	}
+	for name, data := range copies {
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0o644); err != nil {
+			fmt.Fprintf(os.Stderr, "agentworks sandbox: ssh setting %s could not be copied (%v)\n", name, err)
+		}
+	}
 }
 
 // maskDir replaces what a folder shows with an empty tmpfs, keeping only the listed paths inside it: each is held
