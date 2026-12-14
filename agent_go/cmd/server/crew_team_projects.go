@@ -261,6 +261,10 @@ func crewTeamProjectChangeRefusal(t crewTeam, user, member, memberRoot, action s
 		}
 		return "Only this Team's owner, or that project's owner or co-owners, can take it out of the Team."
 	}
+	if rec, ok := crewOwnerRecord(member); ok && rec.MineFor != "" {
+		logOnChange("mine_link|"+member+"|"+t.ProjectID, "[ONLINE_SPACE] event=refused project=%q team=%q actor=%q reason=mine_only", member, t.ProjectID, user)
+		return "This is a Just me project. Move the item to Team instead."
+	}
 	// Adding: the project's main owner or a co-owner puts a Team they are in into the project's Users (#4087; co-owners
 	// owner, 26 Nov).
 	switch {

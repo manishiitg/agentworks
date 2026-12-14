@@ -476,6 +476,7 @@ func (api *StreamingAPI) createWorkspaceFromSpec(ctx context.Context, claims *Us
 
 // workspaceCreation carries what only server code may choose for a new Crew: its identity.
 type workspaceCreation struct {
+	MineFor     string
 	SyncBinding *crewroot.SyncBinding
 	ReservedID  string
 	Restore     bool
@@ -545,7 +546,7 @@ func (api *StreamingAPI) createWorkspace(ctx context.Context, claims *UserClaims
 	if projectExistsAtPath(ctx, workspacePath) {
 		return "", fmt.Errorf("crew folder collision; retry")
 	}
-	if _, err := writeCrewCreationManifests(ctx, userID, profile, profileID, "", spec.Name, crewID, workspacePath, nil, crewCreationOptions{SyncBinding: creation.SyncBinding, LLMConfig: spec.LLMConfig, LocalRoot: spec.RootPath, Restore: creation.Restore}); err != nil {
+	if _, err := writeCrewCreationManifests(ctx, userID, profile, profileID, "", spec.Name, crewID, workspacePath, nil, crewCreationOptions{MineFor: creation.MineFor, SyncBinding: creation.SyncBinding, LLMConfig: spec.LLMConfig, LocalRoot: spec.RootPath, Restore: creation.Restore}); err != nil {
 		return "", err
 	}
 	if spec.ChatInstructions != "" {
