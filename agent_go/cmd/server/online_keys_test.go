@@ -2,11 +2,14 @@ package server
 
 import (
 	"bytes"
+	"encoding/json"
 	"log"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
 // Moving a chat online carries its SSH keys and GitHub login (owner, 14 Dec, #8025), and every online turn sets them
@@ -48,12 +51,47 @@ func TestOnlineKeysCarryAndRestoreWithoutLoggingValues(t *testing.T) {
 
 	// Restore: the online turn's home gets the key files, known_hosts and a git config that uses them.
 	home := t.TempDir()
-	restoreOnlineKeys("proj-1", "owner", home, []resolvedSecret{
+	// What else the chat used (#8089): a home login goes back where it was, a .env is linked next to the code once its
+	// folder exists, and a path that leaves the home or working folder is never written.
+	work := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(work, "code", "app"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	carried := func(file carriedFile) string { data, _ := json.Marshal(file); return string(data) }
+	restoreOnlineKeys("proj-1", "owner", home, work, []resolvedSecret{
 		{Name: "SSH_KEY_ID_ED25519", Value: privateKey},
 		{Name: onlineKeyKnownHosts, Value: "github.com ssh-ed25519 AAAA\n"},
 		{Name: onlineKeyGitHub, Value: token},
 		{Name: "UNRELATED", Value: "other"},
+		{Name: carriedFileSecretName(".aws/credentials"), Value: carried(carriedFile{Home: ".aws/credentials", Content: "[default]\naws_secret_access_key=fakeAwsSecret\n"})},
+		{Name: carriedFileSecretName("code/app/.env"), Value: carried(carriedFile{Work: "code/app/.env", Content: "API_KEY=fakeEnvSecret\n"})},
+		{Name: carriedFileSecretName("code/later/.env"), Value: carried(carriedFile{Work: "code/later/.env", Content: "API_KEY=fakeEnvSecret\n"})},
+		{Name: "CARRIED_FILE_ESCAPE", Value: carried(carriedFile{Home: "../escape", Content: "x"})},
 	})
+	if data, err := os.ReadFile(filepath.Join(home, ".aws", "credentials")); err != nil || !strings.Contains(string(data), "fakeAwsSecret") {
+		t.Fatalf("AWS login not restored: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(work, "code", "app", ".env")); err != nil || !strings.Contains(string(data), "fakeEnvSecret") {
+		t.Fatalf(".env not linked next to the code: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(work, "code", "later")); !os.IsNotExist(err) {
+		t.Fatal("a .env must not create the folder a later clone needs empty")
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(home), "escape")); !os.IsNotExist(err) {
+		t.Fatal("a carried file left the home folder")
+	}
+	// Only names leave the Mac before the move: a .env row lists its keys, never values.
+	mac2 := t.TempDir()
+	if err := os.WriteFile(filepath.Join(mac2, ".env"), []byte("export API_KEY=fakeEnvSecret\n# c\nDB_URL=x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rows, why := (&continueOnlinePlan{}).alsoFor(".env", crewroot.Roots{Files: mac2})
+	if why != "" || len(rows) != 1 || rows[0].Kind != "env" || strings.Join(rows[0].Names, ",") != "API_KEY,DB_URL" {
+		t.Fatalf(".env row = %+v %q", rows, why)
+	}
+	if out, _ := json.Marshal(rows); strings.Contains(string(out), "fakeEnvSecret") {
+		t.Fatal("a .env value reached the card")
+	}
 	key, err := os.ReadFile(filepath.Join(home, onlineKeysHomeDir, "id_ed25519"))
 	if err != nil || string(key) != privateKey {
 		t.Fatalf("ssh key not restored: %v", err)
@@ -74,7 +112,7 @@ func TestOnlineKeysCarryAndRestoreWithoutLoggingValues(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(home, ".config", "gh", "hosts.yml")); err != nil {
 		t.Fatalf("gh login not restored: %v", err)
 	}
-	if strings.Contains(logs.String(), token) || strings.Contains(logs.String(), "fake-key-body") {
+	if strings.Contains(logs.String(), token) || strings.Contains(logs.String(), "fake-key-body") || strings.Contains(logs.String(), "fakeAwsSecret") || strings.Contains(logs.String(), "fakeEnvSecret") {
 		t.Fatal("a key value reached the log")
 	}
 }

@@ -336,7 +336,8 @@ func (api *StreamingAPI) registerServerProjectFilesTool(registrar definitionTool
 				result, err = api.continueOnlinePlanTool(ctx, userID, roots.ID, self.Self.Key, self.Self.Name)
 			} else {
 				changes, _ := args["changes"].([]any)
-				result, err = api.continueOnlinePropose(ctx, userID, sessionID, roots.ID, self.Self.Key, self.Self.Name, stringToolArg(args, "handoff_note"), changes, args["keep_ai_account"] == true)
+				alsoUsed, _ := args["also_used"].([]any)
+				result, err = api.continueOnlinePropose(ctx, userID, sessionID, roots.ID, self.Self.Key, self.Self.Name, stringToolArg(args, "handoff_note"), changes, alsoUsed, args["keep_ai_account"] == true)
 			}
 			if err != nil {
 				return "", err
@@ -422,6 +423,10 @@ func (api *StreamingAPI) registerServerProjectFilesTool(registrar definitionTool
 				"path":   map[string]interface{}{"type": "string", "description": "A line from continue_online_plan (a repository, <repo>/<file> or a copied file), or for add a file on this Mac."},
 				"action": map[string]interface{}{"type": "string", "enum": []string{"drop", "keep", "add"}},
 				"reason": map[string]interface{}{"type": "string", "description": "One short line the person sees on the card."},
+			}}},
+			"also_used": map[string]interface{}{"type": "array", "description": "continue_online_propose: what else this chat used here that the online agent needs, beyond the plan's also_used: a .env file, a login file or folder in the home folder, or an exported variable ($NAME). Paths and names only; the person unticks what stays.", "items": map[string]interface{}{"type": "object", "required": []string{"source"}, "properties": map[string]interface{}{
+				"source": map[string]interface{}{"type": "string", "description": "A .env path, ~/<login file or folder>, or $NAME."},
+				"why":    map[string]interface{}{"type": "string", "description": "One short line the person sees."},
 			}}},
 			"chat_id":           map[string]interface{}{"type": "string", "description": "continue_online_answer: the online agent's chat_id from the message about its question."},
 			"message":           map[string]interface{}{"type": "string", "description": "continue_online_answer: your answer to the online agent."},

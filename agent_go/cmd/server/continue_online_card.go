@@ -64,6 +64,21 @@ func continueOnlineAgentView(plan *continueOnlinePlan) map[string]any {
 		return out
 	}
 	out := map[string]any{"space": plan.Space, "goes_to": plan.ProjectName, "new_project": plan.NewProject, "server": plan.Server, "messages": plan.Messages, "repositories": repos, "files": lines(plan.Files), "setup": lines(plan.Setup), "stays_on_mac": plan.Skipped}
+	if len(plan.Also) > 0 {
+		also := []string{}
+		for _, row := range plan.Also {
+			line := row.Source + " (" + row.Label
+			if len(row.Names) > 0 {
+				line += ": " + strings.Join(row.Names, ", ")
+			}
+			line += ")"
+			if row.Problem != "" {
+				line += " can't move: " + row.Problem
+			}
+			also = append(also, line)
+		}
+		out["also_used"] = also
+	}
 	if plan.Problem != "" {
 		out["problem"] = plan.Problem
 	}
@@ -84,7 +99,7 @@ func (api *StreamingAPI) continueOnlinePlanTool(ctx context.Context, userID, mac
 		out["project_dependency_check"] = api.destinationResourceCheck(ctx, userID, plan)
 		out["destination_check"] = api.agentDestinationCheck(ctx, userID, plan.conn, plan.macRoot, plan.macProject, plan.sourceKey, plan.requirements)
 	}
-	out["next"] = "Review it against what the online agent needs. Then call continue_online_propose once with changes (only if you drop, keep a shell-made change, or add a file, each with a reason) and handoff_note. If you pass no changes and no GitHub key is missing, the move starts by itself on the card; otherwise the card waits for the person's click."
+	out["next"] = "Review it against what the online agent needs. also_used lists logins and .env files this chat's commands used; pass also_used in continue_online_propose with anything else this chat used here that the online agent needs (another .env, a login file or folder in the home folder, or an exported variable as $NAME), names and paths only, never values. Then call continue_online_propose once with changes (only if you drop, keep a shell-made change, or add a file, each with a reason) and handoff_note. If you pass no changes and no GitHub key is missing, the move starts by itself on the card; otherwise the card waits for the person's click."
 	if plan.Machine {
 		out["next"] = "Review the proposed files, setup and branches. Use continue_online_propose with the same destination and a handoff note. The machine uses its own accounts. Never include secret values."
 	}
@@ -93,7 +108,7 @@ func (api *StreamingAPI) continueOnlinePlanTool(ctx context.Context, userID, mac
 
 // continueOnlinePropose is continue_online_propose: code's plan with the Mac agent's changes, checked against the
 // rules, saved as this chat's card.
-func (api *StreamingAPI) continueOnlinePropose(ctx context.Context, userID, sessionID, macProject, chatKey, chatName, note string, changes []any, keepAI bool) (map[string]any, error) {
+func (api *StreamingAPI) continueOnlinePropose(ctx context.Context, userID, sessionID, macProject, chatKey, chatName, note string, changes, alsoUsed []any, keepAI bool) (map[string]any, error) {
 	if strings.TrimSpace(note) == "" {
 		log.Printf("[CONTINUE_ONLINE] event=propose_refused project=%s reason=empty_handoff_note", macProject)
 		return nil, fmt.Errorf("pass handoff_note: what the online agent needs to carry on (the task, where it stands, decisions made, what is next, keys it needs by name)")
@@ -155,11 +170,19 @@ func (api *StreamingAPI) continueOnlinePropose(ctx context.Context, userID, sess
 			problems = append(problems, path+": action must be drop, keep or add")
 		}
 	}
+	if len(alsoUsed) > 0 {
+		if plan.Machine {
+			problems = append(problems, "also_used: a dev box uses its own logins; leave also_used out")
+		} else {
+			problems = append(problems, plan.addAgentAlso(alsoUsed, roots)...)
+		}
+	}
 	if len(problems) > 0 {
 		log.Printf("[CONTINUE_ONLINE] event=propose_refused project=%s problems=%d reason=invalid_changes", macProject, len(problems))
 		return nil, fmt.Errorf("nothing saved; fix these and propose again:\n- %s", strings.Join(problems, "\n- "))
 	}
 	plan.ID, plan.Note, plan.Ready, plan.agentChanged = uuid.NewString(), strings.TrimSpace(note), true, len(changes) > 0
+	logAlsoFound(plan, userID)
 	autoStart := plan.shouldAutoStart()
 	if autoStart {
 		plan.Status = "moving"
@@ -180,7 +203,7 @@ func (api *StreamingAPI) continueOnlinePropose(ctx context.Context, userID, sess
 		return out, nil
 	}
 	out["card"] = "shown above the message box"
-	out["next"] = "The plan card is waiting for the person because you changed the plan or a GitHub key is missing. Tell them in one line what to check and to click Move online. Do not move anything yourself; if they ask for a change, propose again."
+	out["next"] = "The plan card is waiting for the person because you changed the plan, a GitHub key is missing, or it lists what else this chat used (they untick what stays). Tell them in one line what to check and to click Move online. Do not move anything yourself; if they ask for a change, propose again."
 	if plan.Machine {
 		out["next"] = "Review files, setup and branches on the card before sending to the dev box. The machine uses its own accounts."
 	}
@@ -190,6 +213,11 @@ func (api *StreamingAPI) continueOnlinePropose(ctx context.Context, userID, sess
 // setLine ticks or unticks one line: a repository by name, one of its changes as <repo>/<path>, or a copied file.
 func (plan *continueOnlinePlan) setLine(path string, send bool, reason, by string) bool {
 	found := false
+	for i := range plan.Also {
+		if row := &plan.Also[i]; (path == "also:"+row.ID || path == row.Source) && row.Problem == "" {
+			row.Dropped, found = !send, true
+		}
+	}
 	for i := range plan.Repos {
 		repo := &plan.Repos[i]
 		if path == repo.Name {
@@ -227,6 +255,9 @@ func (plan *continueOnlinePlan) addFile(path, reason string, roots crewroot.Root
 		path = filepath.Join(roots.Files, path)
 	}
 	path = filepath.Clean(path)
+	if isEnvFileName(filepath.Base(path)) {
+		return "a .env file holds keys: pass it in also_used, and its keys go to the online project's Vault"
+	}
 	used, total := map[string]bool{}, int64(0)
 	for _, list := range [][]continueOnlineFile{plan.Files, plan.Setup} {
 		for _, f := range list {
@@ -523,9 +554,13 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 	}
 	// Everything the chat used moves with it (owner, 14 Dec, #8025): GitHub login, SSH keys and the project's keys.
 	if !plan.Machine && plan.ProjectID != "" {
-		if items := api.continueOnlineKeyItems(ctx, userID, plan); len(items) > 0 {
+		// And what else it used that the person kept ticked (#8089).
+		also, alsoProblems := alsoKeyItems(ctx, plan, userID)
+		items := mergeOnlineKeyItems(api.continueOnlineKeyItems(ctx, userID, plan), also)
+		if len(items) > 0 || len(alsoProblems) > 0 {
 			n := step("Moving " + continueOnlineCount(len(items), "key"))
 			saved, failed := api.continueOnlineCarryKeys(ctx, userID, plan, items)
+			failed = append(failed, alsoProblems...)
 			text := "Moved " + continueOnlineCount(saved, "key")
 			if len(failed) > 0 {
 				text += "; not moved: " + strings.Join(failed, ", ")

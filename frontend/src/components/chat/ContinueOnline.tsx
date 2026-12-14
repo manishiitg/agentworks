@@ -15,6 +15,8 @@ type ContinueOnlinePlan = {
   can_add_key?: boolean; owner_name?: string
   /** What moves besides files (#8025): the server's one plain line. */
   carry?: { github: boolean; ssh_keys: number; keys: number; line: string }
+  /** What else the chat used here (#8089): names and sources only, ticked unless the person unticks it. */
+  also?: { id: string; label: string; source: string; kind: 'env' | 'file' | 'shell'; names?: string[]; by?: string; why?: string; dropped?: boolean; problem?: string }[]
   id?: string; status?: 'proposed' | 'moving' | 'moved' | 'failed'; note?: string
   steps?: { text: string; state: 'running' | 'done' | 'failed' }[]
   done?: { project: string; project_name: string; agent: string; chat_id: string; reply?: string; still_working?: boolean; follow_up?: string }
@@ -184,6 +186,26 @@ function PlanCard({ project, chatKey, tabId, streaming }: { project: string; cha
           {editing ? plan.setup.map(line => lineRow(line.path, <>{line.path} → {line.to}</>, line)) : setupKept > 0 && <li className="flex gap-2 py-0.5"><span aria-hidden className="w-3 text-emerald-600">✓</span>Instructions, memory and {count(setupKept, 'setup file')} → from-mac/setup/</li>}
         </ul>
         {plan.carry?.line && <><p className={section}>Keys</p><p className="pl-1">{plan.carry.line}</p></>}
+        {plan.also && plan.also.length > 0 && <div data-testid="continue-online-also">
+          <p className={section}>Your agent also used these here</p>
+          <ul className="pl-1">
+            {plan.also.map(row => {
+              const key = `also:${row.id}`
+              const on = !row.problem && ticked(key, row)
+              return <li key={row.id} className="py-0.5">
+                <label className="flex cursor-pointer items-start gap-2">
+                  <input type="checkbox" className="mt-0.5" checked={on} disabled={!!row.problem} onChange={() => tick(key, row)} aria-label={`Move ${row.source}`} />
+                  <span className="min-w-0 flex-1">
+                    <span className={on ? '' : 'text-muted-foreground'}>{row.label} <span className="break-all font-mono text-[11px]">{row.source}</span></span>
+                    {row.names && row.names.length > 0 && row.kind === 'env' && <span className="block break-all text-[11px] text-muted-foreground">{row.names.join(', ')}</span>}
+                    {row.problem ? <span className="block text-[11px] text-muted-foreground">Can't move: {row.problem}</span> : row.why && <span className="block text-[11px] text-primary">Agent: {row.why}</span>}
+                  </span>
+                </label>
+              </li>
+            })}
+          </ul>
+          <p className="pl-1 text-[11px] text-muted-foreground">Ticked ones go to the online project's Vault. Anyone working in it uses them.</p>
+        </div>}
         <p className={section}>Conversation</p>
         <details className="pl-1"><summary className="cursor-pointer">{count(plan.messages, 'message')} and the agent's handoff note</summary><p className="mt-1 whitespace-pre-wrap rounded-md bg-muted/60 p-2">{plan.note}</p></details>
         {plan.skipped.length > 0 && <><p className={section}>Stays here</p><ul className="pl-1 text-muted-foreground">{plan.skipped.map(item => <li key={item}>{item}</li>)}</ul></>}
