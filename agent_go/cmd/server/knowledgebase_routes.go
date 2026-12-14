@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/knowledgebase"
 )
@@ -355,7 +356,7 @@ func (api *StreamingAPI) handleKnowledgebaseViewer(w http.ResponseWriter, r *htt
 			knowledgebaseHTTPError(w, r, "backup_config", err)
 			return
 		}
-		knowledgebaseWriteJSON(w, map[string]any{"organization_id": cfg.OrganizationID, "profile_id": "knowledgebase", "chat_workspace": "Chats/Knowledgebase", "is_admin": currentUserIsAdmin(r), "identity_id": claims.UserID, "can_write": service.CanWriteSomewhere(knowledgebasePrincipal(r, claims)), "backup_configured": backupConfigured, "git_missing": knowledgebase.GitMissingMessage()})
+		knowledgebaseWriteJSON(w, apicontract.KnowledgeBootstrap{OrganizationID: cfg.OrganizationID, ProfileID: "knowledgebase", ChatWorkspace: "Chats/Knowledgebase", IsAdmin: currentUserIsAdmin(r), IdentityID: claims.UserID, CanWrite: service.CanWriteSomewhere(knowledgebasePrincipal(r, claims)), BackupConfigured: backupConfigured, GitMissing: knowledgebase.GitMissingMessage()})
 		return
 	case "folders":
 		tool = "list_knowledgebase_folders"

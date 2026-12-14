@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/common"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/knowledgebase"
 	"github.com/manishiitg/mcpagent/executor"
@@ -141,7 +142,7 @@ func (api *StreamingAPI) handleKnowledgebaseProject(w http.ResponseWriter, r *ht
 			externalError(w, http.StatusForbidden, "FORBIDDEN", "Project access is required.")
 			return
 		}
-		knowledgebaseWriteJSON(w, map[string]any{"manifest_version": project.Version, "brain_access": project.BrainMode(), "can_manage": containsID(project.Owners, claims.UserID) && workflowAccessForClaims(claims) != WorkflowAccessRead})
+		knowledgebaseWriteJSON(w, apicontract.KnowledgeProject{ManifestVersion: project.Version, BrainAccess: project.BrainMode(), CanManage: containsID(project.Owners, claims.UserID) && workflowAccessForClaims(claims) != WorkflowAccessRead})
 		return
 	}
 	args := map[string]any{}

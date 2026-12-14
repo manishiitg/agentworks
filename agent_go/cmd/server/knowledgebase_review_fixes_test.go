@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentprofiles"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/knowledgebase"
 )
 
@@ -31,6 +32,21 @@ func TestKnowledgebaseAccessRequiresFrozenInteractiveConfirmation(t *testing.T) 
 	}
 	if err := json.Unmarshal([]byte(result), &pending); err != nil {
 		t.Fatal(err)
+	}
+	// Wire contract: the pending list decodes strictly into apicontract and never carries the stored backup credential.
+	listReq := httptest.NewRequest(http.MethodGet, "/api/knowledgebase/access-proposals", nil)
+	listReq = listReq.WithContext(context.WithValue(listReq.Context(), UserContextKey, admin))
+	listed := httptest.NewRecorder()
+	api.handleKnowledgebaseAccessProposals(listed, listReq)
+	listBody := listed.Body.String()
+	strict := json.NewDecoder(strings.NewReader(listBody))
+	strict.DisallowUnknownFields()
+	var proposals apicontract.KnowledgeAccessProposalsResponse
+	if err := strict.Decode(&proposals); err != nil || len(proposals.Proposals) != 1 || proposals.Proposals[0].ID != pending.ID || proposals.Proposals[0].Owner != "admin" {
+		t.Fatalf("access proposals do not match the contract: %v %s", err, listBody)
+	}
+	if strings.Contains(listBody, "encrypted_pat") {
+		t.Fatal("access proposals exposed the stored backup credential field")
 	}
 	outsider := knowledgebase.Principal{IdentityID: "outsider"}
 	if _, err := s.Call(ctx, outsider, "read_knowledgebase", map[string]any{"path": "Payments/Checkout/retries.md"}); err == nil {

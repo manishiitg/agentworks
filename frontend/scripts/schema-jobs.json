@@ -60,6 +60,12 @@
     "outputPath": "src/generated/google-app.ts"
   },
   {
+    "name": "knowledgebase",
+    "kind": "api",
+    "schemaPath": "../agent_go/schemas/knowledgebase.schema.json",
+    "outputPath": "src/generated/knowledgebase.ts"
+  },
+  {
     "name": "livefeed",
     "kind": "api",
     "schemaPath": "../agent_go/schemas/livefeed.schema.json",
