@@ -400,6 +400,7 @@ func apiSchemaTargets() []apiSchemaTarget {
 		{name: "chat-submit.schema.json", schema: apicontract.ChatSubmitSchema{}},
 		{name: "commands.schema.json", schema: apicontract.CommandsSchema{}},
 		{name: "condition-triggers.schema.json", schema: apicontract.ConditionTriggersSchema{}},
+		{name: "crew-inspection.schema.json", schema: apicontract.CrewInspectionSchema{}},
 		{name: "crew-panel.schema.json", schema: apicontract.CrewPanelSchema{}},
 		{name: "google-app.schema.json", schema: apicontract.GoogleAppSchema{}},
 		{name: "livefeed.schema.json", schema: apicontract.LiveFeedSchema{}},
