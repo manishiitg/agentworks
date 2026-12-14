@@ -166,6 +166,14 @@ export function useArtifactComments(url: string | undefined, refresh: number | u
   useEffect(() => {
     setView(null); setFailed(false); setError(''); setOpen(false); setPicking(false); setDraft(null); setActive(''); setAnchor(null); setMissing([]); setReveal(undefined)
   }, [url])
+  const followed = useRef('')
+  useEffect(() => {
+    const pin = /^#comment-([ct]-[a-f0-9]{12})$/.exec(window.location.hash)?.[1]
+    if (!pin || followed.current === pin || !view?.comments.some(c => c.comment_id === pin)) return
+    followed.current = pin
+    setActive(pin)
+    setReveal({ id: pin, token: ++token.current })
+  }, [view])
   const load = useCallback(async () => {
     if (!url) return
     try {
