@@ -253,7 +253,7 @@ func linkedPluginCatalog(ctx context.Context, owner string, c desktopConnection)
 		logOnChange("plugin_account|"+owner+"|"+c.ID, "[PLUGINS] event=catalog_refused actor=%s reason=account_changed", owner)
 		return pluginSharePolicy{}, nil, errors.New("sign in again to check your company plugins")
 	}
-	return pluginSharePolicy{binding: binding, complete: result.PluginCatalogComplete, allow: result.AllowWithdrawnPluginCopy}, result.Skills, nil
+	return pluginSharePolicy{binding: binding, withdrawals: result.Withdrawals, complete: result.PluginCatalogComplete, allow: result.AllowWithdrawnPluginCopy}, result.Skills, nil
 }
 
 func visiblePluginCatalog(ctx context.Context, person, root string) ([]companyskills.SkillSummary, pluginSharePolicy, error) {
@@ -272,6 +272,9 @@ func visiblePluginCatalog(ctx context.Context, person, root string) ([]companysk
 			return nil, policy, errors.New("the plugin catalog is unavailable")
 		}
 		items, err = store.ListFor(companySkillActor(ctx), "")
+		if err == nil && ctx.Value(pluginWithdrawalListKey{}) == true {
+			policy.withdrawals = pluginWithdrawals(person, items)
+		}
 		policy.complete = true
 	}
 	if err != nil {

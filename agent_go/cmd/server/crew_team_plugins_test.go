@@ -103,6 +103,16 @@ func TestTeamPluginRecipientNotices(t *testing.T) {
 	if len(chat("invited", "team", earlier[0].Notice)) != 0 || len(chat("invited", "team", "")) != 0 || len(chat("other", "team", "")) != 1 {
 		t.Fatal("earlier share dismissal must persist for only the new member")
 	}
+	withdrawals := func(user string) []pluginWithdrawal {
+		t.Helper()
+		w := httptest.NewRecorder()
+		f.api.handleListCompanySkills(w, adminRequest("GET", "/api/company-skills?withdrawals=1", "", &UserClaims{UserID: user, Username: user}, nil))
+		var out remoteCompanySkillsListResponse
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &out) != nil || !out.PluginCatalogComplete {
+			t.Fatalf("catalog status %d", w.Code)
+		}
+		return out.Withdrawals
+	}
 	change := func(teams ...string) {
 		t.Helper()
 		if _, err := store.UpdateAccess(author, "guide", "users", []string{"other"}, teams); err != nil {
@@ -118,11 +128,29 @@ func TestTeamPluginRecipientNotices(t *testing.T) {
 		t.Fatal("dismissal lost across sessions")
 	}
 	change()
+	lost := withdrawals("invited")
+	if len(lost) != 1 || lost[0].Event == "" || len(withdrawals("other")) != 0 || len(withdrawals("owner")) != 0 || len(withdrawals("stranger")) != 0 {
+		t.Fatal("withdrawal should only reach the recipient who lost access, even if they dismissed the share")
+	}
+	policy := pluginSharePolicy{complete: true, withdrawals: lost}
+	if len(policy.uninstalledNotices(nil)) != 1 || len(policy.uninstalledNotices([]string{"company-plugin:guide"})) != 0 {
+		t.Fatal("an installed copy needs its own review instead of a no-install notice")
+	}
+	policy.complete = false
+	if len(policy.uninstalledNotices(nil)) != 0 {
+		t.Fatal("incomplete catalog produced a withdrawal")
+	}
 	if len(rows("other", "", 200)) != 0 {
 		t.Fatal("direct permission leaked into Team list")
 	}
 	change("team")
+	if len(withdrawals("invited")) != 0 {
+		t.Fatal("restored access retained a withdrawal")
+	}
 	change()
+	if again := withdrawals("invited"); len(again) != 1 || again[0].Event == lost[0].Event {
+		t.Fatal("new withdrawal reused a dismissed event")
+	}
 	change("team")
 	if fresh := rows("other", event, 200)[0].Notice; fresh == "" || fresh == event {
 		t.Fatal("stale dismissal hid new share")

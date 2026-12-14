@@ -39,6 +39,7 @@ const (
 )
 
 type remoteCompanySkillsListResponse struct {
+	Withdrawals []pluginWithdrawal `json:"withdrawals,omitempty"`
 	PluginCatalogComplete bool `json:"plugin_catalog_complete"`
 	AllowWithdrawnPluginCopy bool `json:"allow_withdrawn_plugin_copy"`
 	Skills            []companyskills.SkillSummary `json:"skills"`
@@ -224,6 +225,7 @@ func remoteCompanySkillsDo(ctx context.Context, person string, conn desktopConne
 }
 
 func storeRemoteCompanySkillsCache(owner string, conn desktopConnection, resp remoteCompanySkillsListResponse) uint64 {
+	resp.Withdrawals = nil
 	if resp.Skills == nil {
 		resp.Skills = []companyskills.SkillSummary{}
 	}
@@ -276,6 +278,8 @@ func remoteCompanySkillsListFresh(ctx context.Context, person string, conn deskt
 	route := "/api/company-skills"
 	if q := strings.TrimSpace(query); q != "" {
 		route += "?query=" + url.QueryEscape(q)
+	} else if ctx.Value(pluginWithdrawalListKey{}) == true {
+		route += "?withdrawals=1"
 	}
 	started := time.Now()
 	status, body, err := remoteCompanySkillsDo(ctx, person, conn, http.MethodGet, route, nil, remoteCompanySkillsTimeout)
