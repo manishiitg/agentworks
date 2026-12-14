@@ -237,8 +237,14 @@ type WorkflowWorkspaceStateResponse struct {
 	Error   string                  `json:"error,omitempty"`
 }
 
+// RunEvidenceResponse is GET /api/workspace/run-evidence: the checks and notices one run recorded.
+type RunEvidenceResponse struct {
+	Items []RunPythonEvidence `json:"items"`
+}
+
 // WorkflowStateSchema is the root schema container exported to workflow-state.schema.json.
 type WorkflowStateSchema struct {
 	ActiveExecutions ActiveExecutionsResponse       `json:"active_executions"`
 	Response         WorkflowWorkspaceStateResponse `json:"response"`
+	RunEvidence      RunEvidenceResponse            `json:"run_evidence"`
 }

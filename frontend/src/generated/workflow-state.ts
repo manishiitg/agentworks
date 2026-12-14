@@ -10,6 +10,7 @@ export type RuntimePhase = "canceled" | "completed" | "failed" | "idle" | "runni
 export interface WorkflowStateSchema {
   active_executions: ActiveExecutionsResponse;
   response: WorkflowWorkspaceStateResponse;
+  run_evidence: RunEvidenceResponse;
 }
 export interface ActiveExecutionsResponse {
   executions: ActiveWorkflowExecution[];
@@ -283,4 +284,7 @@ export interface Variable {
   };
   type?: "string" | "integer" | "number" | "boolean" | "object" | "array";
   value: string;
+}
+export interface RunEvidenceResponse {
+  items: RunPythonEvidence[];
 }

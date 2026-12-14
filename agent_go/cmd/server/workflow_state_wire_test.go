@@ -12,7 +12,7 @@ import (
 	orchtypes "github.com/manishiitg/coding-agent-loop/agent_go/pkg/orchestrator/types"
 )
 
-// TestWorkflowStateWireContractsMatch pins GET /api/workspace/state and
+// TestWorkflowStateWireContractsMatch pins GET /api/workspace/state, GET /api/workspace/run-evidence and
 // GET /api/workflow/active-executions to pkg/apicontract. The server keeps its
 // own structs (run_metadata.json is storage), so every pair must match on JSON
 // names, and a fully populated reply must decode strictly into the contract.
