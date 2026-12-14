@@ -1,3 +1,4 @@
+import { markedCrop, pinContext } from './commentContext'
 // Runs inside an Artifact: marks the parts people commented on, and lets them choose a part to comment on (#7168).
 // It works on any page, with nothing needed in it.
 
@@ -5,6 +6,9 @@
 export type CommentPlace = {
   /** Child positions from <html>. */
   path: number[]
+  location?: ReturnType<typeof pinContext>
+  point?: { u: number; v: number }
+  preview?: string
   tag: string
   /** The marked words (or the start of the part's own words), without spaces. */
   text?: string
@@ -109,6 +113,7 @@ export function findCommentPlace(doc: Document, place: CommentPlace, read: () =>
 function placeOf(doc: Document, element: Element): CommentPlace {
   const path: number[] = []
   for (let at = element; at !== doc.documentElement && at.parentElement; at = at.parentElement) path.unshift(Array.prototype.indexOf.call(at.parentElement.children, at))
+  if (element === doc.body || element === doc.documentElement) return { path, tag: element.localName }
   const rest = doc.createRange()
   rest.selectNodeContents(doc.body)
   rest.setStartAfter(element)
@@ -210,6 +215,8 @@ export function installPageComments(doc: Document, notify: (event: PageCommentEv
     const ids = [...found].filter(([, at]) => !at).map(([id]) => id)
     if (missing !== ids.join()) { missing = ids.join(); notify({ type: 'missing', ids }) }
   }
+  const pointAt = (rect: DOMRect, point: NonNullable<CommentPlace['point']>) =>
+    new win.DOMRect(rect.left + rect.width * point.u - 5, rect.top + rect.height * point.v - 5, 10, 10)
   const draw = () => {
     layer.replaceChildren()
     host.classList.toggle('dark', darkPage(doc, win))
@@ -220,6 +227,7 @@ export function installPageComments(doc: Document, notify: (event: PageCommentEv
       if (!at) continue
       const rects = (at instanceof win.Range ? Array.from(at.getClientRects()) : [at.getBoundingClientRect()]).filter(rect => rect.width > 0 && rect.height > 0)
       if (!rects.length) continue
+      if (mark.place.point) rects[0] = pointAt(rects[0], mark.place.point)
       for (const rect of rects.slice(0, 40)) box(rect, `box${at instanceof win.Range ? '' : ' part'}${mark.active ? ' active' : ''}`)
       if (mark.active) anchor = { left: rects[0].left, top: rects[0].top, bottom: rects[rects.length - 1].bottom }
       if (!mark.pin) continue
@@ -269,13 +277,26 @@ export function installPageComments(doc: Document, notify: (event: PageCommentEv
   // The words stay selected while the bar is pressed.
   bar.addEventListener('pointerdown', event => event.preventDefault())
   bar.addEventListener('mousedown', event => event.preventDefault())
+  let pickingID = 0
+  const capture = async (element: Element, place: CommentPlace, x: number, y: number, quote: string, speak = false) => {
+    const id = ++pickingID
+    try {
+      place.location = pinContext(element, x, y)
+      place.preview = await Promise.race([markedCrop(doc, x, y), new Promise<undefined>(resolve => win.setTimeout(() => resolve(undefined), 900))])
+    } catch { /* Text and position still travel when pixels are unavailable. */ }
+    if (id !== pickingID || !state) return
+    notify({ type: 'picked', place, quote: /[\p{L}\p{N}]/u.test(quote) ? quote : place.location?.context.slice(0, 240) || quote, speak })
+  }
   const pick = (aloud: boolean) => {
     const range = selected()
     const place = range && wordsCommentPlace(doc, range)
     if (!range || !place) return
     const quote = tidy(doc.getSelection()?.toString() ?? '')
+    const rect = range.getClientRects()[0] ?? range.getBoundingClientRect()
+    const node = range.startContainer
+    const element = node instanceof win.Element ? node : node.parentElement ?? doc.body
     doc.getSelection()?.removeAllRanges()
-    notify({ type: 'picked', place, quote: quote.slice(0, MAX_WORDS), ...(aloud ? { speak: true } : {}) })
+    void capture(element, place, rect.left + rect.width / 2, rect.top + rect.height / 2, quote.slice(0, MAX_WORDS), aloud)
   }
   comment.addEventListener('click', () => pick(false))
   speak.addEventListener('click', () => pick(true))
@@ -295,15 +316,18 @@ export function installPageComments(doc: Document, notify: (event: PageCommentEv
     event.preventDefault()
     event.stopImmediatePropagation()
     if (type !== 'click') return
-    const element = part(event)
-    if (!element) { notify({ type: 'picked', quote: '' }); return }
-    const words = element instanceof win.HTMLElement ? element.innerText : element.textContent
-    notify({ type: 'picked', place: elementCommentPlace(doc, element), quote: tidy(words || element.getAttribute('alt') || element.getAttribute('aria-label') || '').slice(0, 200) })
+    const element = part(event) ?? doc.documentElement
+    const { clientX: x, clientY: y } = event as MouseEvent
+    const r = element.getBoundingClientRect()
+    const place = element === doc.documentElement ? placeOf(doc, element) : elementCommentPlace(doc, element)
+    place.point = { u: (x - r.left) / (r.width || 1), v: (y - r.top) / (r.height || 1) }
+    const words = element.closest('button,a,label,[role="button"]')?.textContent
+    void capture(element, place, x, y, tidy(words || element.getAttribute('alt') || element.getAttribute('aria-label') || '').slice(0, 200))
   }, true)
   win.addEventListener('click', event => {
     if (state && !state.picking && event.target !== host && !selected() && state.marks.some(mark => mark.active)) notify({ type: 'away' })
   })
-  win.addEventListener('keydown', event => { if (state?.picking && event.key === 'Escape') { event.preventDefault(); notify({ type: 'cancel' }) } }, true)
+  win.addEventListener('keydown', event => { if (state?.picking && event.key === 'Escape') { ++pickingID; event.preventDefault(); notify({ type: 'cancel' }) } }, true)
   win.addEventListener('scroll', () => { redraw(); showBar() }, { capture: true, passive: true })
   win.addEventListener('resize', () => redraw())
   doc.addEventListener('load', () => redraw(), true)
@@ -334,7 +358,9 @@ export function installPageComments(doc: Document, notify: (event: PageCommentEv
       if (!at) return
       const element = at instanceof win.Element ? at : at.startContainer.parentElement
       element?.scrollIntoView({ block: 'center' })
-      notify({ type: 'at', top: at.getBoundingClientRect().top })
+      const point = state.marks.find(mark => mark.id === state?.reveal?.id)?.place.point
+      if (point) win.scrollBy(0, pointAt(at.getBoundingClientRect(), point).top - win.innerHeight / 2)
+      notify({ type: 'at', top: point ? pointAt(at.getBoundingClientRect(), point).top : at.getBoundingClientRect().top })
       redraw()
     }
   }

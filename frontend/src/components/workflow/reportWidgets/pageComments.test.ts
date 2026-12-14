@@ -34,3 +34,19 @@ it('finds a commented part again in a new version of the page', () => {
   show('<h1>Launch</h1><p id="a">We start on 14 October.</p><p id="c">Contact us</p>')
   expect(at(button)).toBeNull()
 })
+
+// #8097: punctuation inside a card and a pin in its padding both need the card.
+it('keeps the visible card context without adjacent private messages', async () => {
+  const { pinContext } = await import('./commentContext')
+  show('<article>Review <span>:</span> launch? <button>Reply</button><div data-private>secret text</div></article>')
+  const article = document.querySelector('article')!
+  for (const el of [article, ...Array.from(article.querySelectorAll('*'))]) {
+    Object.defineProperty(el, 'getClientRects', { value: () => [new DOMRect(0,0,100,50)] })
+  }
+  for (const el of [article, article.querySelector('span')!, document.documentElement]) {
+    const pin = pinContext(el, 12, 20)
+    expect(pin.context).toContain('Review : launch? Reply')
+    expect(pin.context).not.toContain('secret text')
+    expect(pin.x).toBe(12)
+  }
+})

@@ -133,7 +133,7 @@ func TestArtifactCommentsGoToTheAgentThatMadeThePage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	added, err := addArtifactComment(ctx, target.Root, "plan", "owner", "Use the 14th", "7 October", nil)
+	added, err := addArtifactComment(ctx, target.Root, "plan", "owner", "Use the 14th", "7 October", json.RawMessage(`{"tag":"span","location":{"context":"Launch dates"},"preview":"invalid-encoded-pixels"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +210,7 @@ func TestArtifactCommentsGoToTheAgentThatMadeThePage(t *testing.T) {
 		t.Fatalf("send: %d %v", n, err)
 	}
 	shown, forAgent, _ := strings.Cut(message, agentOnlyMarker)
-	if sentTo != "sess-plan" || strings.Contains(shown, added.ID) || !strings.Contains(forAgent, added.ID) || !strings.Contains(message, "7 October") || list().Status != artifactCommentSent || listed.Agent != "Launch agent" {
+	if !strings.Contains(forAgent, "Launch dates") || strings.Contains(message, "invalid-encoded-pixels") || sentTo != "sess-plan" || strings.Contains(shown, added.ID) || !strings.Contains(forAgent, added.ID) || !strings.Contains(message, "7 October") || list().Status != artifactCommentSent || listed.Agent != "Launch agent" {
 		t.Fatalf("sent to %q: %s %+v", sentTo, message, listed)
 	}
 }
