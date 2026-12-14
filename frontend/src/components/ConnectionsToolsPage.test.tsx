@@ -119,3 +119,21 @@ it('opens the Notifications section directly in Settings', async () => {
     expect(host.querySelector('nav button[aria-current="page"]')?.textContent).toBe('Notifications')
   } finally {window.history.replaceState({},'',previous)}
 })
+
+it('shows skills by default and remembers hiding them only for the current account', async () => {
+  const openChat = async (account: string) => {
+    state.account = account
+    await act(async () => root.render(<ConnectionsToolsPage />))
+    const chat = [...host.querySelectorAll('nav button')].find(button => button.textContent === 'Chat') as HTMLButtonElement
+    await act(async () => chat.click())
+    return host.querySelector<HTMLButtonElement>('main [role="switch"]')!
+  }
+  const toggle = await openChat('picker-first')
+  expect(toggle.getAttribute('aria-checked')).toBe('true')
+  await act(async () => toggle.click())
+  expect(toggle.getAttribute('aria-checked')).toBe('false')
+  expect((await openChat('picker-second')).getAttribute('aria-checked')).toBe('true')
+  const restored = await openChat('picker-first')
+  expect(restored.getAttribute('aria-checked')).toBe('false')
+  await act(async () => restored.click())
+})

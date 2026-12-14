@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
-import { Bell, Blocks, Cpu, Globe, KeyRound, Mic, Plug, Sparkles, Users, Terminal, Info, RotateCcw, DollarSign, Server, Palette, Smartphone } from 'lucide-react'
+import { Bell, Blocks, Cpu, Globe, KeyRound, Mic, Plug, Sparkles, Users, Terminal, Info, RotateCcw, DollarSign, Server, Palette, Smartphone, MessageSquare } from 'lucide-react'
 import { WorkspacePageHeader } from './workspace/WorkspacePageHeader'
 import { AccountWhatsAppPanel, AccountGitHubPanel, AccountComputerUsePanel } from './integrations/AccountConnectionPanels'
 import { AccountSlackOverview } from './integrations/AccountSlackOverview'
@@ -12,6 +12,8 @@ import { openLocalSetup } from '../utils/localSetupNavigation'
 import AppearanceSettings from './workspace/AppearanceSettings'
 import ProfileSettings from './workspace/ProfileSettings'
 import VoiceSettings from './workspace/VoiceSettings'
+import { useShowSkillsInSlashMenu, useSetShowSkillsInSlashMenu } from '../hooks/useShowSkillsInSlashMenu'
+import { Switch } from './ui/Switch'
 import { Button } from './ui/Button'
 import { useCanReviewCode } from '../hooks/useCanReviewCode'
 import { useAuthStore } from '../stores/useAuthStore'
@@ -39,6 +41,7 @@ const categories = [
   { id: 'costs', label: 'Costs', icon: DollarSign },
   { id: 'connect', label: 'Connect AI tools', icon: Terminal },
   { id: 'notifications', label: 'Notifications', icon: Bell },
+  { id: 'chat', label: 'Chat', icon: MessageSquare },
   { id: 'voice', label: 'Voice', icon: Mic },
   { id: 'appearance', label: 'Appearance', icon: Palette },
   { id: 'about', label: 'About', icon: Info },
@@ -71,7 +74,7 @@ function ConnectionsToolsContent({ initialSection }: { initialSection?: Category
   )
   const readSection = (): Category => {
     const section = new URLSearchParams(window.location.search).get('section')
-    if (section === 'appearance' || section === 'notifications' || section === 'profile' || section === 'remote' || section === 'voice') return section
+    if (section === 'chat' || section === 'appearance' || section === 'notifications' || section === 'profile' || section === 'remote' || section === 'voice') return section
     return initialSection ?? 'apps'
   }
   const [category, setCategory] = useState<Category>(readSection)
@@ -108,6 +111,7 @@ function ConnectionsToolsContent({ initialSection }: { initialSection?: Category
             {current.id === 'connect' && user && <ConnectContent />}
             {current.id === 'profile' && <ProfileSettings />}
             {current.id === 'notifications' && <NotificationsContent />}
+            {current.id === 'chat' && <ChatSettings />}
             {current.id === 'voice' && <VoiceSettings />}
             {current.id === 'appearance' && <AppearanceSettings />}
             {current.id === 'about' && <div className="space-y-4"><div><h3 className="text-sm font-medium">AgentWorks</h3><p className="text-sm text-muted-foreground">Version {APP_VERSION}</p></div>{window.electronAPI?.getDesktopConnection?.() === 'local' && <Button variant="outline" size="sm" onClick={openLocalSetup}><RotateCcw className="h-4 w-4" />Run setup again</Button>}</div>}
@@ -123,4 +127,21 @@ function AccountVaultSecrets() {
   return canManage
     ? <VaultSecrets mode="vault" />
     : <p role="status" className="text-sm text-muted-foreground">Secrets are managed by Vault managers. Ask a Vault manager to set up the secrets your project needs.</p>
+}
+
+function ChatSettings() {
+  const show = useShowSkillsInSlashMenu()
+  const save = useSetShowSkillsInSlashMenu()
+  const [failed, setFailed] = useState(false)
+  return <section className="max-w-lg space-y-3">
+    <h3 className="font-semibold">Advanced</h3>
+    <div className="flex items-center justify-between gap-4 rounded-lg border border-border p-4">
+      <div className="space-y-1 text-sm">
+        <label htmlFor="slash-skills" className="font-medium">Show skills in slash menu</label>
+        <p id="slash-skills-help" className="text-muted-foreground">Turn off to show only commands when you type /. Type $ for skills anytime. This applies to all your projects on this device.</p>
+      </div>
+      <Switch id="slash-skills" aria-describedby="slash-skills-help" checked={show} onCheckedChange={next => setFailed(!save(next))} />
+    </div>
+    {failed && <p role="alert" className="text-sm text-destructive">Could not save this setting. Allow local storage and try again.</p>}
+  </section>
 }
